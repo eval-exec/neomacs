@@ -1982,6 +1982,12 @@ pub struct NativeFrameInsets {
     pub top: u32,
     pub right: u32,
     pub bottom: u32,
+    /// Height of an external native toolbar inside `top` (e.g., macOS
+    /// `NSToolbar` reported by AppKit alongside the overlay title bar, matching
+    /// GNU `FRAME_TOOLBAR_HEIGHT (f)` in `src/nsterm.h:1071-1078`). Always `0`
+    /// on Linux, Windows, child frames, and frames without a visible native
+    /// external toolbar.
+    pub tool_bar_height: u32,
 }
 
 impl NativeFrameInsets {
@@ -1990,6 +1996,7 @@ impl NativeFrameInsets {
         top: 0,
         right: 0,
         bottom: 0,
+        tool_bar_height: 0,
     };
 
     pub const fn new(left: u32, top: u32, right: u32, bottom: u32) -> Self {
@@ -1998,11 +2005,21 @@ impl NativeFrameInsets {
             top,
             right,
             bottom,
+            tool_bar_height: 0,
         }
     }
 
+    pub const fn with_tool_bar_height(mut self, tool_bar_height: u32) -> Self {
+        self.tool_bar_height = tool_bar_height;
+        self
+    }
+
     pub const fn is_zero(self) -> bool {
-        self.left == 0 && self.top == 0 && self.right == 0 && self.bottom == 0
+        self.left == 0
+            && self.top == 0
+            && self.right == 0
+            && self.bottom == 0
+            && self.tool_bar_height == 0
     }
 
     pub const fn horizontal(self) -> u32 {
@@ -2013,10 +2030,22 @@ impl NativeFrameInsets {
         self.top.saturating_add(self.bottom)
     }
 
-    /// Title-bar height (`top_off - bottom_off`), matching GNU
-    /// `src/xfns.c:6940-6942` and `src/nsfns.m:3602-3603`.
+    /// External native toolbar height embedded inside `top` (`0` when absent).
+    pub const fn tool_bar_height(self) -> u32 {
+        let max_top = self.top.saturating_sub(self.bottom);
+        if self.tool_bar_height <= max_top {
+            self.tool_bar_height
+        } else {
+            max_top
+        }
+    }
+
+    /// Title-bar height (`top_off - bottom_off - tool_bar_height`), matching
+    /// GNU `src/xfns.c:6940-6942` and `src/nsfns.m:3602-3603`.
     pub const fn title_bar_height(self) -> u32 {
-        self.top.saturating_sub(self.bottom)
+        self.top
+            .saturating_sub(self.bottom)
+            .saturating_sub(self.tool_bar_height())
     }
 
     /// External border `(horizontal, vertical)` width, matching GNU

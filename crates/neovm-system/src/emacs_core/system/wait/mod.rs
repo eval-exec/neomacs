@@ -1209,6 +1209,8 @@ pub trait WaitContextExt {
 
     fn service_timers_without_redisplay(&mut self) -> Result<(), Flow>;
 
+    fn swallow_events(&mut self, do_display: bool) -> Result<(), Flow>;
+
     fn service_wait_request_once_outcome(
         &mut self,
         request: &WaitRequest,
@@ -1427,6 +1429,61 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         let mut request = WaitRequest::timer_service(false);
         request.quit = WaitQuitPolicy::PreserveForReadChar;
         self.service_wait_request_once(&request)
+    }
+
+    /// Mirrors GNU `swallow_events (bool do_display)` (`src/keyboard.c:4675-4686`),
+    /// `get_input_pending (READABLE_EVENTS_DO_TIMERS_NOW)` (`src/keyboard.c:8049-8063`),
+    /// and `readable_events (READABLE_EVENTS_DO_TIMERS_NOW)` (`src/keyboard.c:3637-3714`).
+    ///
+    /// Uniform owner rule across every timer-servicing wait path (`sit-for`,
+    /// `sleep-for`, `accept-process-output`, `input-pending-p`, `redisplay`):
+    /// ungated across Main, Green workers, and `ParallelActive` owners (the
+    /// latter hold the serial `WorldTurn` lock via `ParallelClass::World`).
+    /// All owners share the World's `CommandLoop` (`timers_run`, `keyboard`,
+    /// `idle_start_time`) and `HostInputReceiver`, and route host-affine events
+    /// through `Context::host_route_tier()`.
+    fn swallow_events(&mut self, do_display: bool) -> Result<(), Flow> {
+        // GNU `swallow_events` (`src/keyboard.c:4675-4686`) never re-syncs
+        // `current_kboard`; frame/terminal switches already own kboard sync,
+        // keeping the fast and slow paths identical after `select_input_terminal_kboard`.
+        //
+        // GNU `process_special_events ()` (`src/keyboard.c:4679`):
+        // stage ready transport and thread events without discarding readable
+        // command input or servicing internal media/presentation frontend
+        // events (`PresentationRetired`, `LayoutInvalidated`,
+        // `ImageStateChanged`). Internal frontend events stay queued for
+        // command-loop / input-wait servicing so `Fredisplay` neither mutates
+        // `media_generation` ahead of its own layout pass (breaking
+        // cursor-only replay on unrelated async tool-bar decodes) nor loses
+        // `ImageStateChanged`'s host half while `display_host` is taken.
+        self.pull_ready_host_events_for_swallow_events()?;
+
+        let old_timers_run = self.timers_run();
+        // GNU `get_input_pending (READABLE_EVENTS_DO_TIMERS_NOW)` (`src/keyboard.c:8052-8060`):
+        // `input_pending = (!NILP (Vquit_flag) || readable_events (flags));`
+        // Short-circuit on `quit-flag` BEFORE `readable_events` / `timer_check`.
+        //
+        // GNU only runs a second `readable_events` pass after `gobble_input()`
+        // when `!input_pending && (!interrupt_input || interrupts_deferred)`.
+        // On Linux TTY/X11 (`interrupt_input == true`), input arrives
+        // asynchronously and GNU runs `timer_check()` once per `swallow_events`
+        // call. When no timer actually ran (`timers_run == old_timers_run`),
+        // the trailing redisplay check is already false and we skip the
+        // redundant second event pull and readability scan.
+        if self.quit_flag_value().is_nil() {
+            // GNU `readable_events (READABLE_EVENTS_DO_TIMERS_NOW)` (`src/keyboard.c:3639-3640`):
+            // run `timer_check ()` before checking low-level readable events.
+            let _ = self.service_pending_timers_with_wait_policy(false)?;
+            if self.timers_run() != old_timers_run {
+                self.pull_ready_host_events_for_swallow_events()?;
+                if do_display && !self.has_pending_readable_events() {
+                    // GNU `swallow_events` (`src/keyboard.c:4684-4685`):
+                    // `redisplay_preserve_echo_area (7)`.
+                    self.redisplay()?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn service_wait_request_once_outcome(

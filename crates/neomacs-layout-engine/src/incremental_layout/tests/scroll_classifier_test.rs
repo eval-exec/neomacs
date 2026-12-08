@@ -40,6 +40,7 @@ fn synthetic_key(window_start: i64, point: i64) -> RetainedWindowKey {
         glyph_matrix_rows: None,
         font_pixel_size: 16.0,
         extra_line_spacing: 0.0,
+        default_line_pixel_height: 16,
         selective_display: 0,
         selected: true,
         scroll_margin: Default::default(),
@@ -112,6 +113,9 @@ fn synthetic_matrix(base: i64, n_body: usize) -> RetainedWindowMatrix {
         chrome_modified_flag: false,
         chrome_fingerprints: None,
         start_at_line_beg: true,
+        cached_body_face_ids: std::sync::OnceLock::new(),
+        cached_all_face_ids: std::sync::OnceLock::new(),
+        body_content_id: 0,
     }
 }
 
@@ -124,7 +128,16 @@ fn synthetic_matrix(base: i64, n_body: usize) -> RetainedWindowMatrix {
 /// in full every time for a window nothing had touched.
 #[test]
 fn cursor_only_reuses_an_untouched_window_whose_point_sits_on_the_last_row() {
-    let mut m = synthetic_matrix(0, 5); // rows span 0-9, 10-19, ... 40-49
+    let mut m = synthetic_matrix(0, 5); // rows span 0-9, 10-19, ... 40-49 (y=0..80)
+    // Make row 4 (y=64..80) partially clipped at the bottom of the text body
+    // (height 72) with more buffer below it.
+    m.key.partition =
+        WindowPartitionSignature::from_regions(neovm_core::window::PresentedWindowRegions {
+            outer: Rect::new(0.0, 0.0, 800.0, 88.0),
+            text_body: Rect::new(0.0, 0.0, 800.0, 72.0),
+            mode_line: Some(Rect::new(0.0, 72.0, 800.0, 16.0)),
+            ..Default::default()
+        });
     // Point on the last body row, and the buffer does NOT end there.
     m.key.point = 45;
     for row in m.matrix.rows.iter_mut() {
@@ -138,17 +151,117 @@ fn cursor_only_reuses_an_untouched_window_whose_point_sits_on_the_last_row() {
     );
     assert!(
         m.cursor_only_replay(&unchanged).is_ok(),
-        "an untouched window must reuse its body verbatim"
+        "an untouched window must reuse its body verbatim even when the last row is clipped"
     );
 
-    // The same geometry with point MOVED onto that row keeps declining:
-    // a full pass might answer the move by scrolling.
+    // The same clipped geometry with point MOVED onto that row keeps declining:
+    // a full pass answers the move by scrolling the clipped row into view.
     let mut moved = m.key.clone();
     moved.point = 46;
     assert_eq!(
         m.cursor_only_replay(&moved).err(),
         Some(CursorOnlyDecline::PointMoveMayScrollDown),
-        "a point move onto the last row with buffer below still declines"
+        "a point move onto a clipped last row with buffer below still declines"
+    );
+
+    // When the last row fits completely inside the text body (y=64..80 <= 80)
+    // and is not continued, GNU `try_cursor_movement` (`src/xdisp.c:20099`)
+    // never scrolls on a move onto it with `scroll-margin == 0`, so cursor-only
+    // reuses the body instead of forcing a full layout.
+    let mut exact_fit = synthetic_matrix(0, 5);
+    exact_fit.key.partition =
+        WindowPartitionSignature::from_regions(neovm_core::window::PresentedWindowRegions {
+            outer: Rect::new(0.0, 0.0, 800.0, 96.0),
+            text_body: Rect::new(0.0, 0.0, 800.0, 80.0),
+            mode_line: Some(Rect::new(0.0, 80.0, 800.0, 16.0)),
+            ..Default::default()
+        });
+    exact_fit.key.point = 35;
+    for row in exact_fit.matrix.rows.iter_mut() {
+        MatrixRow::make_mut(row).ends_at_zv = false;
+    }
+    let mut moved_exact = exact_fit.key.clone();
+    moved_exact.point = 45;
+    assert!(
+        exact_fit.cursor_only_replay(&moved_exact).is_ok(),
+        "a point move onto a fully visible, non-continued last row with scroll-margin 0 must reuse"
+    );
+
+    // With `scroll-margin > 0` and rows taller than one frame line (e.g.
+    // `line-spacing`), the last row's index is below `last_usable_row`, yet
+    // GNU's pixel-based `last_y = text_bottom - margin` (`src/xdisp.c:19938`)
+    // still triggers a scroll. Cursor-only must decline so the full pass runs.
+    // Physical tall-row geometry: 5 rows of 32px (`char_height = 16`,
+    // `line-spacing = 16`, `default_line_pixel_height = 32`) in a 160px body
+    // (10 frame lines, 5 effective lines). With `scroll-margin = 2`, GNU clamps
+    // to 1 line = 32px (`last_y = 128`): row 4 (`y=128..160`) is inside the
+    // pixel margin and must decline even though row ordinal 4 <= last_usable_row.
+    let mut tall_margin = synthetic_matrix(0, 5);
+    for (idx, row) in tall_margin.matrix.rows.iter_mut().enumerate() {
+        let r = MatrixRow::make_mut(row);
+        r.ends_at_zv = false;
+        r.pixel_y = (idx as f32) * 32.0;
+        r.height_px = 32.0;
+    }
+    tall_margin.key.partition =
+        WindowPartitionSignature::from_regions(neovm_core::window::PresentedWindowRegions {
+            outer: Rect::new(0.0, 0.0, 800.0, 176.0),
+            text_body: Rect::new(0.0, 0.0, 800.0, 160.0),
+            mode_line: Some(Rect::new(0.0, 160.0, 800.0, 16.0)),
+            ..Default::default()
+        });
+    tall_margin.key.extra_line_spacing = 16.0;
+    tall_margin.key.default_line_pixel_height = 32;
+    tall_margin.key.viewport_rows = 10; // 160 / 16 frame lines -> last_usable_row = 7 > 4
+    tall_margin.key.scroll_margin = neovm_core::window::ScrollMargin::from_lisp_values(2, None);
+    tall_margin.key.point = 35;
+    let mut moved_margin = tall_margin.key.clone();
+    moved_margin.point = 45;
+    assert_eq!(
+        tall_margin.cursor_only_replay(&moved_margin).err(),
+        Some(CursorOnlyDecline::PointMoveMayScrollDown),
+        "a point move onto an exact-fit last row with scroll-margin > 0 must decline to scroll"
+    );
+
+    // Physical interior tall-row case (GNU `window_scroll_margin` with
+    // `default_line_pixel_height = 32` = 16 + 16): 10 rows of 32px fill a
+    // 320px body (`viewport_rows = 20` frame lines, 10 effective lines). With
+    // `scroll-margin = 2`, GNU gives `2 * 32 = 64px` (`last_y = 256`):
+    //   - row 7 (`y = 224..256`, bottom == 256) is outside the margin (allowed);
+    //   - row 8 (`y = 256..288`, interior row `last_body_index - 1`, bottom 288 > 256)
+    //     is inside GNU's pixel margin even though row 8 <= last_usable_row(20) = 17,
+    //     and must decline.
+    let mut tall_interior = synthetic_matrix(0, 10);
+    for (idx, row) in tall_interior.matrix.rows.iter_mut().enumerate() {
+        let r = MatrixRow::make_mut(row);
+        r.ends_at_zv = false;
+        r.pixel_y = (idx as f32) * 32.0;
+        r.height_px = 32.0;
+    }
+    tall_interior.key.partition =
+        WindowPartitionSignature::from_regions(neovm_core::window::PresentedWindowRegions {
+            outer: Rect::new(0.0, 0.0, 800.0, 336.0),
+            text_body: Rect::new(0.0, 0.0, 800.0, 320.0),
+            mode_line: Some(Rect::new(0.0, 320.0, 800.0, 16.0)),
+            ..Default::default()
+        });
+    tall_interior.key.extra_line_spacing = 16.0;
+    tall_interior.key.default_line_pixel_height = 32;
+    tall_interior.key.viewport_rows = 20; // 320 / 16 frame lines -> last_usable_row = 17
+    tall_interior.key.scroll_margin = neovm_core::window::ScrollMargin::from_lisp_values(2, None);
+    tall_interior.key.point = 15; // row 1 (y=32..64)
+    let mut moved_outside = tall_interior.key.clone();
+    moved_outside.point = 75; // row 7 (y=224..256 == 320 - 64)
+    assert!(
+        tall_interior.cursor_only_replay(&moved_outside).is_ok(),
+        "row 7 ends exactly at last_y = 256 and must remain cursor-only eligible"
+    );
+    let mut moved_interior = tall_interior.key.clone();
+    moved_interior.point = 85; // row 8 (y=256..288 > 320 - 64 = 256)
+    assert_eq!(
+        tall_interior.cursor_only_replay(&moved_interior).err(),
+        Some(CursorOnlyDecline::PointMoveMayScrollDown),
+        "a point move onto interior tall row 8 inside GNU's 64px scroll-margin must decline"
     );
 }
 
@@ -923,4 +1036,121 @@ fn font_capacity_changes_refuse_cursor_and_scroll_reuse() {
         assert!(retained.cursor_only_replay(&cursor).is_err());
         assert!(retained.scroll_replay(&scrolled).is_none());
     }
+}
+
+/// GH #840 Wave 3 (W3-3b): `CursorOnlyReplay` and `GnuNoRedisplaySkip` reuse
+/// lazily cached `FaceId` slices from `RetainedWindowMatrix` instead of
+/// rescanning every glyph on every replay frame, matching the raw glyph scan
+/// bit-for-bit.
+#[test]
+fn cursor_only_and_gnu_skip_cached_face_ids_match_raw_glyph_scan() {
+    let mut retained = synthetic_matrix(0, 4);
+    for (row_idx, face_id) in [(0, 3u32), (1, 7u32), (2, 3u32), (3, 11u32)] {
+        let row = MatrixRow::make_mut(&mut retained.matrix.rows[row_idx]);
+        row.glyphs[GlyphArea::Text.index()].push(
+            neomacs_display_protocol::glyph_matrix::Glyph::char(
+                'a',
+                FaceId::new(face_id),
+                row.start_charpos,
+            ),
+        );
+    }
+    // Mode-line row carries a distinct face (19) not present in body rows.
+    let ml = MatrixRow::make_mut(&mut retained.matrix.rows[4]);
+    ml.glyphs[GlyphArea::Text.index()].push(neomacs_display_protocol::glyph_matrix::Glyph::char(
+        '-',
+        FaceId::new(19),
+        0,
+    ));
+
+    let replay1 = retained
+        .cursor_only_replay(&retained.key)
+        .expect("cursor_only_replay 1");
+    let replay2 = retained
+        .cursor_only_replay(&retained.key)
+        .expect("cursor_only_replay 2");
+    assert!(
+        std::sync::Arc::ptr_eq(&replay1.body_face_ids, &replay2.body_face_ids),
+        "repeated cursor-only replays must share the cached body_face_ids Arc"
+    );
+    let mut cached_ids = std::collections::BTreeSet::new();
+    replay1.extend_retained_face_ids(&mut cached_ids);
+    assert_eq!(
+        cached_ids.into_iter().collect::<Vec<_>>(),
+        vec![FaceId::new(3), FaceId::new(7), FaceId::new(11)],
+        "cursor-only body face IDs must match distinct non-default body glyph faces"
+    );
+    assert_eq!(
+        replay1.retained_face_ids(),
+        vec![FaceId::new(3), FaceId::new(7), FaceId::new(11)]
+    );
+
+    // GnuNoRedisplaySkip must include both body and mode-line face IDs.
+    std::sync::Arc::make_mut(&mut retained.display_snapshot).regions_materialized = true;
+    retained.gnu_accuracy = Some(neovm_core::window::GnuWindowAccuracy {
+        buffer_id: neovm_core::buffer::BufferId(1),
+        modified_tick: 1,
+        overlay_modified_tick: 0,
+        accessible_chars: neovm_core::buffer::CharRange::new(
+            neovm_core::buffer::CharPos0::ZERO,
+            neovm_core::buffer::CharPos0::new(40),
+        ),
+        redisplay_optimizations: neovm_core::window::RedisplayOptimizationsRevision::default(),
+    });
+    let skip1 = retained
+        .gnu_no_redisplay_skip()
+        .expect("gnu_no_redisplay_skip 1");
+    let skip2 = retained
+        .gnu_no_redisplay_skip()
+        .expect("gnu_no_redisplay_skip 2");
+    assert!(
+        std::sync::Arc::ptr_eq(&skip1.cached_face_ids, &skip2.cached_face_ids),
+        "repeated gnu_no_redisplay_skip calls must share the cached all_face_ids Arc"
+    );
+    assert_eq!(
+        skip1.retained_face_ids(),
+        vec![
+            FaceId::new(3),
+            FaceId::new(7),
+            FaceId::new(11),
+            FaceId::new(19)
+        ]
+    );
+}
+
+#[test]
+fn default_line_pixel_height_matches_gnu_precedence() {
+    use neovm_core::window::DisplayFrameManagerExt;
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer = eval.buffer_manager().current_buffer_id().unwrap();
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("F1", 800, 600, buffer);
+    assert!(eval.frame_manager_mut().select_frame(frame));
+    let window = eval.frame_manager().get(frame).unwrap().selected_window;
+
+    // Baseline: no buffer, default, or frame line-spacing.
+    assert_eq!(default_line_pixel_height(16.0, window, buffer, &eval), 16);
+
+    // Frame parameter fallback when buffer and default are nil.
+    eval.eval_str("(modify-frame-parameters nil '((line-spacing . 5)))")
+        .unwrap();
+    assert_eq!(default_line_pixel_height(16.0, window, buffer, &eval), 21);
+
+    // Default `line-spacing` overrides frame parameter when buffer-local is nil.
+    eval.eval_str("(set-default 'line-spacing 0.5)").unwrap();
+    assert_eq!(default_line_pixel_height(16.0, window, buffer, &eval), 24);
+
+    // Buffer-local fixnum overrides default `line-spacing`.
+    eval.eval_str("(progn (make-local-variable 'line-spacing) (setq line-spacing 16))")
+        .unwrap();
+    assert_eq!(default_line_pixel_height(16.0, window, buffer, &eval), 32);
+
+    // Buffer-local float uses GNU's `(int)(f * height + 0.5)` rounding.
+    eval.eval_str("(setq line-spacing 0.25)").unwrap();
+    assert_eq!(default_line_pixel_height(15.0, window, buffer, &eval), 19);
+
+    // Buffer-local `nil` falls back to default `line-spacing` (GNU xdisp.c:1605).
+    eval.eval_str("(setq line-spacing nil)").unwrap();
+    assert_eq!(default_line_pixel_height(16.0, window, buffer, &eval), 24);
 }

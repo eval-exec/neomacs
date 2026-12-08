@@ -30,10 +30,8 @@ fn native_x11_focus_routes_typing_to_the_focused_frame() {
         Some(other) => panic!("unsupported NEOMACS_GUI_TEST_BACKEND={other:?}"),
     }
     let root = neomacs_infra::workspace_root();
-    let artifacts = neomacs_gui_tests::fresh_artifact_dir(root.join(format!(
-        "target/neomacs-gui-tests/native-frame-focus-{}",
-        std::process::id()
-    )));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-native-frame-focus")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::Xvfb
         .start_session(&artifacts)
         .expect("isolated headless X11 display");
@@ -169,7 +167,10 @@ fn expect_buffers(
 ) -> Result<(), String> {
     let state = wait_for_state(artifacts, stage, primary.len() + secondary.len(), finished)?;
     fs::write(
-        artifacts.join(format!("{stage}.json")),
+        artifacts.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("{stage}.json"))
+                .expect("relative test fixture path"),
+        ),
         serde_json::to_string_pretty(&state).unwrap(),
     )
     .map_err(|error| error.to_string())?;

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use common::{repo_root, run_neovm_eval, run_oracle_eval};
+use common::repo_root;
 
 fn collect_autoload_symbols(
     path: &Path,
@@ -46,6 +46,9 @@ fn lisp_symbol_list(symbols: &BTreeSet<String>) -> String {
 
 #[test]
 fn compat_bootstrap_runtime_generated_loaddefs_surface_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new(
+        "compat_bootstrap_runtime_generated_loaddefs_surface_matches_gnu_emacs",
+    );
     let root = repo_root();
     let mut symbols = collect_autoload_symbols(&root.join("lisp/emacs-lisp/cl-loaddefs.el"), None);
     let runtime_files = BTreeSet::from(["gv", "icons", "pcase"]);
@@ -66,8 +69,10 @@ fn compat_bootstrap_runtime_generated_loaddefs_surface_matches_gnu_emacs() {
         lisp_symbol_list(&symbols)
     );
 
-    let gnu = run_oracle_eval(&form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(&form).expect("NeoVM evaluation");
+    let gnu = harness
+        .run_oracle_eval(&form)
+        .expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(&form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "generated loaddefs runtime surface mismatch:\nGNU: {}\nNeoVM: {}",

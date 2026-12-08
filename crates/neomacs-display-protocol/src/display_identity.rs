@@ -49,6 +49,7 @@ struct GraphicalConnection {
     /// fonts. Ordinary cache invalidation must not raise this minimum: GNU
     /// font_close_object decrements n_fonts without recomputing it.
     smallest_opened_font_height: AtomicU32,
+    default_scroll_bar_width_px: AtomicU32,
     font_render_options: RwLock<crate::DesktopFontRenderOptions>,
 }
 
@@ -89,6 +90,7 @@ impl GraphicalDisplayIdentity {
                 backend,
                 name: DisplayName::Connection(name),
                 smallest_opened_font_height: AtomicU32::new(0),
+                default_scroll_bar_width_px: AtomicU32::new(0),
                 font_render_options: RwLock::new(Default::default()),
             }),
         })
@@ -100,9 +102,33 @@ impl GraphicalDisplayIdentity {
                 backend,
                 name: DisplayName::BackendLabel,
                 smallest_opened_font_height: AtomicU32::new(0),
+                default_scroll_bar_width_px: AtomicU32::new(0),
                 font_render_options: RwLock::new(Default::default()),
             }),
         }
+    }
+
+    /// Record the native toolkit's default scroll-bar thickness in pixels for
+    /// frames on this graphical connection (e.g. macOS AppKit
+    /// `[NSScroller scrollerWidthForControlSize:scrollerStyle:]`, GNU
+    /// `src/nsterm.m:10586-10608` and `src/nsfns.m:2526-2542`).
+    pub fn observe_default_scroll_bar_width_px(&self, width: u32) {
+        // Relaxed is sound because this store runs once in `finish_gui_connection`,
+        // before any frame exists and before startup publishes this identity.
+        self.connection
+            .default_scroll_bar_width_px
+            .store(width, Ordering::Relaxed);
+    }
+
+    /// Native toolkit default scroll-bar thickness recorded for this graphical
+    /// connection, if any.
+    pub fn default_scroll_bar_width_px(&self) -> Option<u32> {
+        // Paired with the pre-publication store in `finish_gui_connection`.
+        let width = self
+            .connection
+            .default_scroll_bar_width_px
+            .load(Ordering::Relaxed);
+        (width > 0).then_some(width)
     }
 
     /// GNU PGTK consumes these preferences while opening fonts as well as

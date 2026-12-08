@@ -11,6 +11,7 @@ use super::*;
 use neomacs_display_protocol::ImageCacheUsage;
 use neomacs_display_runtime::render_thread::{ImageDecoder, ImageRenderState};
 use neomacs_display_runtime::thread_comm::{RenderCommandSender, WindowCommand};
+use neomacs_test_env::TestScratchDir;
 use serde_json::json;
 use std::{
     fs,
@@ -76,13 +77,8 @@ impl Drop for OwnedChild {
 }
 
 fn run_owned(case: &str) {
-    let root = neomacs_infra::workspace_root().join("tmp/cache-policy");
-    fs::create_dir_all(&root).unwrap();
-    let directory = tempfile::Builder::new()
-        .prefix(case)
-        .tempdir_in(root)
-        .unwrap()
-        .keep();
+    // Declared before OwnedChild so teardown reaps the child before scratch drops.
+    let directory = TestScratchDir::new(&format!("cache-policy-{case}")).unwrap();
     let result_path = directory.join("result.json");
     let output = fs::File::create(directory.join("child.log")).unwrap();
     let fixture = fixture_test_path();

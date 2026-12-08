@@ -5649,9 +5649,18 @@ fn proportional_cluster_preserves_fractional_and_negative_mark_offsets() {
     let (glyphs, _) = svc
         .resolved_glyphs_for_cluster("abc", &family, 400, false, 14.0)
         .unwrap();
+    // On macOS GNU `macfont_shape` (`src/macfont.m:3223-3229`) rounds both
+    // glyph advances (`lround(7.392) = 7`) and horizontal offsets
+    // (`lround(0.9) = 1`, `lround(-7.2) = -7`), placing glyphs at the running
+    // integer pen sum plus `xoff`: `[0 + 1, 7 + (-7), 14 + 0] = [1, 0, 14]`.
+    let expected = if cfg!(target_os = "macos") {
+        vec![1.0, 0.0, 14.0]
+    } else {
+        vec![1.0, -1.0, 14.0]
+    };
     assert_eq!(
         glyphs.iter().map(|glyph| glyph.x).collect::<Vec<_>>(),
-        vec![1.0, -1.0, 14.0]
+        expected
     );
 }
 
@@ -6949,4 +6958,445 @@ fn open_face_font_caches_steady_state_queries_and_invalidates_on_clear() {
         16,
     );
     assert_eq!(svc.open_face_font_misses(), 8);
+}
+
+/// GH #840 Wave 2 (W2-1): `clear_face_cache` mirrors GNU `clear_face_cache`
+/// (`src/xfaces.c:337-342, 754-792`): ordinary calls retain opened fonts until
+/// the 100th call (or `thoroughly == true`) when > 10 fonts are cached, never
+/// unload when <= 10 fonts are cached, and never drop process-global fallback
+/// orders.
+#[test]
+fn clear_face_cache_retains_opened_fonts_and_global_fallback_orders_like_gnu() {
+    let mut svc = make_svc();
+    // Prime > 10 distinct opened fonts (pixel sizes 12..=22 -> 11 entries).
+    for px in 12..=22u32 {
+        svc.open_face_font(
+            "Monospace",
+            None,
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            px,
+        )
+        .expect("open Monospace font");
+    }
+    assert_eq!(svc.open_face_font_misses(), 11);
+
+    // Seed a process-global fallback order entry so we can verify
+    // `clear_face_cache` does not drop global fallback orders.
+    let fallback_key = crate::font::fallback_order::FallbackOrderKey {
+        fontset: crate::font::fallback_order::FaceFontsetId {
+            frame: 99_840,
+            face: 0,
+            face_epoch: 1,
+        },
+        family: "Monospace".to_owned(),
+        weight: 400,
+        slant: 0,
+        width: 5,
+        size: None,
+        fontset_generation: 0,
+    };
+    let dummy_entry = neovm_core::emacs_core::fontset::FontSpecEntry::ExplicitNone;
+    let _ = crate::font::fallback_order::promote_fallback(&fallback_key, &dummy_entry);
+    assert!(
+        crate::font::fallback_order::fallback_order_groups_for_frame(99_840) >= 1,
+        "precondition: fallback order group must be present"
+    );
+
+    // Calls 1..=99 without `thoroughly` must retain all 11 opened fonts.
+    for call in 1..=99 {
+        assert!(
+            !svc.clear_face_cache(false),
+            "non-thorough clear_face_cache call {call} must retain opened fonts"
+        );
+    }
+    for px in 12..=22u32 {
+        svc.open_face_font(
+            "Monospace",
+            None,
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            px,
+        )
+        .expect("retained Monospace font");
+    }
+    assert_eq!(
+        svc.open_face_font_misses(),
+        11,
+        "99 non-thorough clear_face_cache calls must not force re-opening cached fonts"
+    );
+
+    // Call 100 with 11 (> 10) cached fonts purges local font caches, but keeps
+    // process-global fallback orders intact.
+    assert!(
+        svc.clear_face_cache(false),
+        "100th non-thorough clear_face_cache call with > 10 fonts must purge local caches"
+    );
+    assert!(
+        crate::font::fallback_order::fallback_order_groups_for_frame(99_840) >= 1,
+        "clear_face_cache must not drop process-global fallback orders"
+    );
+    // Re-opening 11 fonts after purge misses 11 times.
+    for px in 12..=22u32 {
+        svc.open_face_font(
+            "Monospace",
+            None,
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            px,
+        )
+        .expect("reopen Monospace font after 100th call");
+    }
+    assert_eq!(svc.open_face_font_misses(), 22);
+
+    // `thoroughly == true` with 11 (> 10) cached fonts purges local caches
+    // immediately and still keeps global fallback orders intact.
+    assert!(
+        svc.clear_face_cache(true),
+        "thorough clear_face_cache with > 10 fonts must purge local caches"
+    );
+    assert!(
+        crate::font::fallback_order::fallback_order_groups_for_frame(99_840) >= 1,
+        "thorough clear_face_cache must not drop process-global fallback orders"
+    );
+
+    // With <= 10 cached fonts (5 fonts), neither `thoroughly == true` nor 100
+    // non-thorough calls purge opened fonts (matching GNU `n_fonts > 10`).
+    for px in 12..=16u32 {
+        svc.open_face_font(
+            "Monospace",
+            None,
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            px,
+        )
+        .expect("open 5 Monospace fonts");
+    }
+    assert_eq!(svc.open_face_font_misses(), 27);
+    assert!(
+        !svc.clear_face_cache(true),
+        "thorough clear_face_cache with <= 10 fonts must retain opened fonts"
+    );
+    for _ in 0..100 {
+        assert!(
+            !svc.clear_face_cache(false),
+            "clear_face_cache with <= 10 fonts must retain opened fonts"
+        );
+    }
+    for px in 12..=16u32 {
+        svc.open_face_font(
+            "Monospace",
+            None,
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            px,
+        )
+        .expect("retained 5 Monospace fonts");
+    }
+    assert_eq!(
+        svc.open_face_font_misses(),
+        27,
+        "<= 10 cached fonts must stay retained across clear_face_cache calls"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn materialize_char_font_fast_path_reuses_interned_handle_and_matches_full_path() {
+    use neovm_core::face::{FontSlant, FontWidth};
+
+    // Build two isolated services over the same deterministic native catalog:
+    // `fast_svc` exercises the interned_char_font_cache fast path across many
+    // distinct non-ASCII characters; `fresh_svc` clears caches before each char
+    // so we prove exact field-for-field parity with the full uncached path.
+    let catalog = test_catalog::standard_catalog().to_native_fontconfig();
+    let mut fast_svc = catalog.metrics_service();
+    let mut full_svc = catalog.metrics_service();
+
+    let selection = RealizedFaceFontSelection::new("Monospace", 400, false, 14.0)
+        .with_slant(FontSlant::Normal)
+        .with_width(FontWidth::Normal)
+        .with_fontset(88_612, 1, 1);
+
+    // Distinct non-ASCII characters covered by the bundled catalog (Greek + Cyrillic + symbols).
+    let sample_chars: Vec<char> = ('α'..='ω')
+        .chain('А'..='Я')
+        .chain(['─', '│', '┌', '┐', '└', '┘', '●', '▸', '▾'])
+        .collect();
+
+    // Warm the first character on `fast_svc` so its fallback font is opened and interned.
+    let first = fast_svc
+        .materialized_font_for_realized_face_char(sample_chars[0], selection)
+        .expect("first fallback char should materialize");
+    let expected_identity = first.font.identity.clone();
+
+    // First, test a homogeneous run of 20 distinct Greek letters that all hit
+    // the already-opened fallback font: must trigger 0 FreeType metric probes
+    // and 0 full-catalog Fontconfig candidate scans.
+    crate::font::probe::reset_font_px_metric_probes();
+    crate::font::fontconfig::reset_list_queries_for_test();
+    for ch in 'β'..='φ' {
+        let fast = fast_svc
+            .materialized_font_for_realized_face_char(ch, selection)
+            .expect("Greek fallback char should materialize on fast path");
+        assert_eq!(
+            fast.font.identity, expected_identity,
+            "Greek letter {ch:?} should reuse the already-opened fallback font"
+        );
+    }
+    assert_eq!(
+        crate::font::probe::font_px_metric_probes(),
+        0,
+        "20 distinct chars reusing an already-interned fallback font must run 0 FreeType probes"
+    );
+    assert_eq!(
+        crate::font::fontconfig::list_query_count(),
+        0,
+        "20 distinct chars reusing an already-opened fallback font must run 0 FcFontList scans"
+    );
+
+    // Also verify mixed Cyrillic + box-drawing/symbols across the rest of the sample.
+    for &ch in &sample_chars[1..] {
+        let _ = fast_svc
+            .materialized_font_for_realized_face_char(ch, selection)
+            .expect("fallback char should materialize");
+    }
+
+    // Prove exact field-for-field parity against the full uncached path on a
+    // representative subset of chars that hit the fast path.
+    for &ch in &['β', 'γ', 'δ', 'Б', 'В', 'Г'] {
+        let fast = fast_svc
+            .materialized_font_for_realized_face_char(ch, selection)
+            .expect("fast handle");
+        full_svc.clear_local_caches();
+        let full = full_svc
+            .materialized_font_for_realized_face_char(ch, selection)
+            .expect("full uncached handle");
+        assert_eq!(
+            fast.font.identity, full.font.identity,
+            "identity mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.font.family, full.font.family,
+            "family mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.font.weight, full.font.weight,
+            "weight mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.font.slant, full.font.slant,
+            "slant mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.font.width, full.font.width,
+            "width mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.font.ascent_px, full.font.ascent_px,
+            "ascent mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.font.descent_px, full.font.descent_px,
+            "descent mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.font.space_advance_px, full.font.space_advance_px,
+            "space_advance mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.font.spacing, full.font.spacing,
+            "spacing mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.resolution, full.resolution,
+            "resolution mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.selector_slant, full.selector_slant,
+            "selector_slant mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.px_metrics.map(ObservedFontPxMetrics::metrics),
+            full.px_metrics.map(ObservedFontPxMetrics::metrics),
+            "px_metrics mismatch for {ch:?}"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn notdef_shortcut_caches_uncovered_cjk_but_bypasses_unicode_spaces_and_decomposable_chars() {
+    use neovm_core::face::{FontSlant, FontWidth};
+
+    // Eligibility allowlist must include non-decomposable CJK Unified
+    // Ideographs and PUA, while excluding Unicode spaces (synthesized by
+    // rustybuzz) and precomposed / CJK-compat characters (decomposed by
+    // rustybuzz).
+    assert!(notdef_shortcut_eligible_char('\u{4E00}'));
+    assert!(notdef_shortcut_eligible_char('\u{20000}'));
+    assert!(notdef_shortcut_eligible_char('\u{E000}'));
+    assert!(!notdef_shortcut_eligible_char('\u{2009}')); // THIN SPACE
+    assert!(!notdef_shortcut_eligible_char('\u{202F}')); // NARROW NO-BREAK SPACE
+    assert!(!notdef_shortcut_eligible_char('\u{3000}')); // IDEOGRAPHIC SPACE
+    assert!(!notdef_shortcut_eligible_char('\u{1EC7}')); // LATIN SMALL LETTER E WITH CIRCUMFLEX AND DOT BELOW
+    assert!(!notdef_shortcut_eligible_char('\u{AC00}')); // HANGUL SYLLABLE GA
+    assert!(!notdef_shortcut_eligible_char('\u{F900}')); // CJK COMPATIBILITY IDEOGRAPH
+
+    let catalog = test_catalog::standard_catalog().to_native_fontconfig();
+    let mut cached_svc = catalog.metrics_service();
+    let mut fresh_svc = catalog.metrics_service();
+
+    let selection = RealizedFaceFontSelection::new("Monospace", 400, false, 14.0)
+        .with_slant(FontSlant::Normal)
+        .with_width(FontWidth::Normal)
+        .with_fontset(88_613, 1, 1);
+
+    // Warm `notdef_fallback_cache` with uncovered CJK Extension H chars (not
+    // covered by the bundled standard catalog) on `cached_svc`, and verify the
+    // cached notdef width matches a fresh uncached service bit-for-bit.
+    let w_cjk_1 = cached_svc.char_width_for_realized_face('\u{31350}', selection);
+    let w_cjk_2 = cached_svc.char_width_for_realized_face('\u{31351}', selection);
+    let w_cjk_fresh = fresh_svc.char_width_for_realized_face('\u{31351}', selection);
+    assert!(
+        !cached_svc.notdef_fallback_cache.is_empty(),
+        "uncovered CJK Extension H must populate notdef_fallback_cache"
+    );
+    assert_eq!(
+        w_cjk_1.to_bits(),
+        w_cjk_2.to_bits(),
+        "cached uncovered CJK Extension H must share exact notdef width"
+    );
+    assert_eq!(
+        w_cjk_2.to_bits(),
+        w_cjk_fresh.to_bits(),
+        "cached CJK notdef width ({w_cjk_2}) must match a fresh uncached service ({w_cjk_fresh})"
+    );
+
+    // Unicode spaces and precomposed Vietnamese characters must bypass
+    // `notdef_fallback_cache` and match a fresh uncached service bit-for-bit.
+    for ch in ['\u{2009}', '\u{200A}', '\u{202F}', '\u{3000}', '\u{1EC7}'] {
+        let w_cached = cached_svc.char_width_for_realized_face(ch, selection);
+        fresh_svc.clear_local_caches();
+        let w_fresh = fresh_svc.char_width_for_realized_face(ch, selection);
+        assert_eq!(
+            w_cached.to_bits(),
+            w_fresh.to_bits(),
+            "U+{:04X} ({ch:?}) must bypass notdef_fallback_cache and match full shaping ({w_cached} vs {w_fresh})",
+            u32::from(ch)
+        );
+    }
+}
+
+/// GH #840 Wave 3 (W3-2): steady-state `realize_frame_fonts` must serve both
+/// ASCII and non-ASCII visible chars from cached realized glyph tables with 0
+/// re-encodes on repeated frames, match cold realization bit-for-bit, and
+/// invalidate cleanly on `clear_caches()`.
+#[test]
+fn realize_frame_fonts_caches_steady_state_char_glyphs_without_re_encoding() {
+    use neomacs_display_protocol::face::Face;
+    use neomacs_display_protocol::glyph_matrix::{
+        FrameDisplayState, Glyph, GlyphArea, GlyphMatrix, WindowMatrixEntry,
+    };
+    use neomacs_display_protocol::types::Rect;
+
+    let build_frame = || {
+        let mut state = FrameDisplayState::new(80, 4, 8.0, 16.0);
+        let mut default_face = Face::new(FaceId::new(0));
+        default_face.font_family = std::sync::Arc::from("Monospace");
+        default_face.font_size = 14.0;
+        state.faces.insert(FaceId::new(0), default_face);
+
+        let mut bold_face = Face::new(FaceId::new(1));
+        bold_face.font_family = std::sync::Arc::from("Monospace");
+        bold_face.font_size = 14.0;
+        bold_face.font_weight = 700;
+        state.faces.insert(FaceId::new(1), bold_face);
+
+        let mut matrix = GlyphMatrix::new(2, 80);
+        neomacs_display_protocol::glyph_matrix::MatrixRow::make_mut(&mut matrix.rows[0]).enabled =
+            true;
+        for (i, ch) in "Hello, Org-mode 0123456789! 好世界".chars().enumerate() {
+            neomacs_display_protocol::glyph_matrix::MatrixRow::make_mut(&mut matrix.rows[0]).glyphs
+                [GlyphArea::Text as usize]
+                .push(Glyph::char(ch, FaceId::new(0), i));
+        }
+        neomacs_display_protocol::glyph_matrix::MatrixRow::make_mut(&mut matrix.rows[1]).enabled =
+            true;
+        for (i, ch) in "** Heading: TODO [2026-12-07]".chars().enumerate() {
+            neomacs_display_protocol::glyph_matrix::MatrixRow::make_mut(&mut matrix.rows[1]).glyphs
+                [GlyphArea::Text as usize]
+                .push(Glyph::char(ch, FaceId::new(1), i));
+        }
+        state.window_matrices.push(WindowMatrixEntry {
+            window_id: neomacs_display_protocol::types::DisplayWindowId::new(1),
+            matrix,
+            pixel_bounds: Rect::new(0.0, 0.0, 640.0, 64.0),
+            text_pixel_bounds: Rect::new(0.0, 0.0, 640.0, 64.0),
+            text_clip_bounds: None,
+            selected: true,
+        });
+        state
+    };
+
+    let mut service = Some(make_svc());
+
+    // Frame 1 (cold): resolves each distinct (face, char) once.
+    let mut frame1 = build_frame();
+    realize_frame_fonts(&mut frame1, &mut service);
+    let cold_misses = service.as_ref().unwrap().realized_char_glyph_misses();
+    assert!(
+        cold_misses >= 35,
+        "cold frame must populate realized char glyphs (got {cold_misses} misses)"
+    );
+    assert!(!frame1.char_fonts.is_empty());
+    assert!(!frame1.fonts.is_empty());
+
+    // Frames 2..=10 (steady state): ZERO misses and identical published tables.
+    for iter in 2..=10 {
+        let mut frame = build_frame();
+        realize_frame_fonts(&mut frame, &mut service);
+        assert_eq!(
+            service.as_ref().unwrap().realized_char_glyph_misses(),
+            cold_misses,
+            "steady-state frame {iter} must incur 0 realized char-glyph misses"
+        );
+        assert_eq!(
+            frame.char_fonts, frame1.char_fonts,
+            "steady-state frame {iter} char_fonts must match cold frame bit-for-bit"
+        );
+        assert_eq!(
+            frame.fonts, frame1.fonts,
+            "steady-state frame {iter} fonts must match cold frame bit-for-bit"
+        );
+        for face_id in [FaceId::new(0), FaceId::new(1)] {
+            assert_eq!(
+                frame.faces[&face_id].default_resolved_font_id,
+                frame1.faces[&face_id].default_resolved_font_id
+            );
+            assert_eq!(
+                frame.faces[&face_id].font_file_path,
+                frame1.faces[&face_id].font_file_path
+            );
+        }
+    }
+
+    // `clear_caches()` must invalidate the realized char-glyph caches and
+    // repopulate identically on the next frame.
+    service.as_mut().unwrap().clear_caches();
+    let mut frame_after_clear = build_frame();
+    realize_frame_fonts(&mut frame_after_clear, &mut service);
+    let misses_after_clear = service.as_ref().unwrap().realized_char_glyph_misses();
+    assert_eq!(
+        misses_after_clear,
+        cold_misses * 2,
+        "clear_caches() must invalidate realized char-glyph caches"
+    );
+    assert_eq!(frame_after_clear.char_fonts, frame1.char_fonts);
+    assert_eq!(frame_after_clear.fonts, frame1.fonts);
 }

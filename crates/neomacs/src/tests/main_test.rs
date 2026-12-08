@@ -11,14 +11,14 @@ use super::super::{
     BOOTSTRAP_CORE_FEATURES, BootstrapDisplayConfig, DumpImageKind, EarlyCliAction, FontSizing,
     FrontendKind, Interactivity, PrimaryFrame, PrimaryWindowDisplayHost, PrimaryWindowSize,
     RuntimeMode, StartupOptions, adopt_existing_primary_gui_frame, bootstrap_buffers,
-    bootstrap_frame_metrics, bootstrap_frame_metrics_for_font_sizing,
-    bootstrap_frame_metrics_for_frontend, bootstrap_gui_display_config,
+    bootstrap_frame_metrics, bootstrap_frame_metrics_for_font_sizing, bootstrap_gui_display_config,
     bootstrap_tty_display_config, classify_early_cli_action, configure_gnu_startup_state,
     gui_frame_font_scale_from_observation, load_neomacs_gui_term_layer, parse_startup_options,
     publish_gui_frame, raw_dump_loadup_invocation, raw_loadup_command_line,
     render_fingerprint_text, render_help_text, render_startup_image_error, render_version_text,
     run_gnu_startup, runtime_mode_from_program_name, source_bootstrap_loadup_invocation,
-    startup_dimensions, sync_live_gui_frame_titles, sync_selected_gui_chrome_state,
+    startup_dimensions_for_gui, startup_dimensions_for_tty, sync_live_gui_frame_titles,
+    sync_selected_gui_chrome_state,
 };
 #[cfg(feature = "video")]
 use neomacs_display_protocol::VideoId;
@@ -7742,18 +7742,28 @@ fn bootstrap_buffers_seed_frame_with_renderer_metrics() {
 #[test]
 fn startup_dimensions_gui_matches_gnu_default_text_grid() {
     let metrics = bootstrap_frame_metrics();
-    let (width, height) = startup_dimensions(FrontendKind::Gui, metrics, false, false);
+    let default_display = gui_display_identity();
+    let (width, height) = startup_dimensions_for_gui(metrics, &default_display);
     // GNU's default GUI frame is an 80x36 text grid, minibuffer included
     // (frame.c gui_figure_window_size). The requested window reserves the
     // scroll bar + both 8px fringes on the sides and the menu + tool bars on
     // top, so the text grid lands on 80x36 instead of the chrome eating into
     // it. The GUI oracle row frame_text_height_matches_gnu_* checks the
     // realized frame against GNU.
-    // GNU xfns.c:x_set_scroll_bar_default_width uses the toolkit's pixel
-    // band, not a font cell; startup and layout share that default.
-    let side_chrome = neovm_core::window::GUI_SCROLL_BAR_DEFAULT_WIDTH_PX as f32 + 2.0 * 8.0;
-    let top_chrome = metrics.char_height
-        + neovm_core::window::default_gui_tool_bar_line_height(metrics.font_pixel_size) as f32;
+    // GNU xfns.c:x_set_scroll_bar_default_width / nsfns.m:2526-2542 use the
+    // toolkit's pixel band (not a font cell) plus 2 * internal-border-width
+    // (GNU nsfns.m:1348 = 2 px on macOS, 0 px on Linux GTK3); startup and
+    // layout share both defaults.
+    let border = 2.0 * neovm_core::window::GUI_DEFAULT_INTERNAL_BORDER_WIDTH as f32;
+    let side_chrome =
+        neovm_core::window::GUI_SCROLL_BAR_DEFAULT_WIDTH_PX as f32 + 2.0 * 8.0 + border;
+    let top_chrome = if cfg!(target_os = "macos") {
+        border
+    } else {
+        metrics.char_height
+            + neovm_core::window::default_gui_tool_bar_line_height(metrics.font_pixel_size) as f32
+            + border
+    };
     assert_eq!(
         width,
         (80.0 * metrics.char_width + side_chrome).round() as u32
@@ -7762,36 +7772,102 @@ fn startup_dimensions_gui_matches_gnu_default_text_grid() {
         height,
         (36.0 * metrics.char_height + top_chrome).round() as u32
     );
+
+    // An observed connection scroll-bar width (e.g. macOS 26 NSScroller = 17)
+    // routes through the same `startup_dimensions_for_gui` path.
+    let observed = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+        neomacs_display_protocol::GraphicalBackend::Cocoa,
+        "cocoa-observed-17",
+    )
+    .expect("display identity");
+    observed.observe_default_scroll_bar_width_px(17);
+    let (observed_width, observed_height) = startup_dimensions_for_gui(metrics, &observed);
+    assert_eq!(observed_width, width + 1);
+    assert_eq!(observed_height, height);
+}
+
+#[test]
+fn per_display_default_scroll_bar_width_is_isolated_between_connections() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+    let _bootstrap = bootstrap_buffers(&mut eval, 960, 640, gui_display());
+    let f1 = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame")
+        .id;
+    let buf_id = eval.buffer_manager().current_buffer().unwrap().id();
+    let f2 = eval
+        .frame_manager_mut()
+        .create_frame("F2", 960, 640, buf_id);
+
+    let cocoa_17 = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+        neomacs_display_protocol::GraphicalBackend::Cocoa,
+        "cocoa-17",
+    )
+    .expect("display identity");
+    cocoa_17.observe_default_scroll_bar_width_px(17);
+
+    let x11_default = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+        neomacs_display_protocol::GraphicalBackend::X11,
+        ":99",
+    )
+    .expect("display identity");
+
+    {
+        use neovm_core::window::{DisplayFrameExt as _, FrameDisplayIdentity};
+        eval.frame_manager_mut()
+            .get_mut(f1)
+            .unwrap()
+            .set_display_identity(FrameDisplayIdentity::Graphical(cocoa_17));
+        let frame2 = eval.frame_manager_mut().get_mut(f2).unwrap();
+        frame2.set_display_identity(FrameDisplayIdentity::Graphical(x11_default));
+        frame2.window_system = Some(Value::symbol("neo"));
+        frame2.set_parameter(Value::symbol("window-system"), Value::symbol("neo"));
+        frame2.set_parameter(
+            Value::symbol("vertical-scroll-bars"),
+            Value::symbol("right"),
+        );
+    }
+
+    let sbw1 = eval
+        .eval_str("(list (frame-scroll-bar-width) (frame-parameter nil 'scroll-bar-width) (window-scroll-bar-width))")
+        .expect("f1 scroll-bar queries");
+    assert_eq!(print_value_with_eval(&eval, &sbw1), "(17 17 17)");
+
+    eval.frame_manager_mut().select_frame(f2);
+    let sbw2 = eval
+        .eval_str("(list (frame-scroll-bar-width) (frame-parameter nil 'scroll-bar-width) (window-scroll-bar-width))")
+        .expect("f2 scroll-bar queries");
+    assert_eq!(print_value_with_eval(&eval, &sbw2), "(16 16 16)");
 }
 
 #[test]
 fn startup_dimensions_noninteractive_tty_matches_gnu_initial_frame() {
-    let metrics = bootstrap_frame_metrics_for_frontend(FrontendKind::Tty);
-    assert_eq!(
-        startup_dimensions(FrontendKind::Tty, metrics, true, false),
-        (80, 25)
-    );
+    assert_eq!(startup_dimensions_for_tty(true, false), (80, 25));
 }
 
 #[test]
 fn startup_dimensions_daemon_skips_the_initial_tty_fatal_checks() {
-    let metrics = bootstrap_frame_metrics_for_frontend(FrontendKind::Tty);
     assert!(!initial_tty_fatal_checks_apply(false, true));
     assert!(!initial_tty_fatal_checks_apply(true, false));
     assert!(initial_tty_fatal_checks_apply(false, false));
-    assert_eq!(
-        startup_dimensions(FrontendKind::Tty, metrics, false, true),
-        (80, 25)
-    );
+    assert_eq!(startup_dimensions_for_tty(false, true), (80, 25));
 }
 
 #[test]
 fn bootstrap_frame_metrics_uses_default_face_height_pixels() {
     let metrics = bootstrap_frame_metrics();
-    assert_eq!(
-        metrics.font_pixel_size,
+    let expected = if cfg!(target_os = "macos") {
+        // GNU Emacs 31.1 macos-ns renders at 72 DPI (points == pixels):
+        // face height 100 (10 pt) opens at pixelsize=10.
+        10.0
+    } else if cfg!(windows) {
+        FontSizing::windows_dip().face_height_to_layout_pixels(100)
+    } else {
         face_height_to_gnu_x11_fallback_pixels(100)
-    );
+    };
+    assert_eq!(metrics.font_pixel_size, expected);
 }
 
 #[test]
@@ -8382,11 +8458,20 @@ fn gui_redisplay_keeps_local_bar_requests_independent_of_global_modes() {
         .unwrap();
     assert_eq!(print_value_with_eval(&eval, &result), "(1 2 nil nil)");
     let frame = eval.frame_manager().get(frame_id).unwrap();
-    assert_eq!(frame.menu_bar_height, frame.char_height.round() as u32);
-    assert_eq!(
-        frame.tool_bar_height,
+    let expected_menu_bar_height = if frame.uses_global_macos_menu_bar() {
+        0
+    } else {
+        frame.char_height.round() as u32
+    };
+    assert_eq!(frame.menu_bar_height, expected_menu_bar_height);
+    // GNU macos-ns keeps the tool bar in the external NSToolbar and reserves
+    // no in-window rows for it (nsfns.m:723-771).
+    let expected_tool_bar_height = if frame.uses_native_macos_tool_bar() {
+        0
+    } else {
         2 * default_gui_tool_bar_line_height(frame.font_pixel_size)
-    );
+    };
+    assert_eq!(frame.tool_bar_height, expected_tool_bar_height);
 }
 
 #[test]
@@ -8412,9 +8497,14 @@ fn gui_compact_bar_round_trip_preserves_frame_bar_requests() {
         let frame = eval.frame_manager().get(frame_id).unwrap();
         let line_height = default_gui_tool_bar_line_height(frame.font_pixel_size);
         assert_eq!(frame.menu_bar_height, 0);
+        let in_window_tool_bar = !compact && !frame.uses_native_macos_tool_bar();
         assert_eq!(
             frame.tool_bar_height,
-            if compact { 0 } else { 2 * line_height }
+            if in_window_tool_bar {
+                2 * line_height
+            } else {
+                0
+            }
         );
         assert_eq!(
             frame.compact_bar_height,
@@ -8445,10 +8535,15 @@ fn unselected_compact_frame_keeps_geometry_when_parameters_change() {
     eval.eval_str("(set-frame-parameter compact-test-frame 'name \"renamed\")")
         .unwrap();
     let frame = eval.frame_manager().get(frame_id).unwrap();
+    let expected_ibw = if cfg!(target_os = "macos") { 2 } else { 0 };
+    assert_eq!(frame.internal_border_width(), expected_ibw);
     assert_eq!(frame.root_window().bounds().y, top);
     assert_eq!(frame.menu_bar_height, 0);
     assert_eq!(frame.tool_bar_height, 0);
-    assert_eq!(frame.compact_bar_height as f32, top);
+    assert_eq!(
+        frame.compact_bar_height as f32 + frame.internal_border_width() as f32,
+        top
+    );
 }
 
 #[test]
@@ -8463,11 +8558,18 @@ fn bootstrap_gui_frame_seeds_live_menu_and_tool_bar_rows() {
 
     assert_eq!(frame.frame_parameter_int("menu-bar-lines"), Some(1));
     assert_eq!(frame.frame_parameter_int("tool-bar-lines"), Some(1));
-    assert_eq!(frame.menu_bar_height, frame.char_height.round() as u32);
-    assert_eq!(
-        frame.tool_bar_height,
+    let expected_menu_bar_height = if frame.uses_global_macos_menu_bar() {
+        0
+    } else {
+        frame.char_height.round() as u32
+    };
+    assert_eq!(frame.menu_bar_height, expected_menu_bar_height);
+    let expected_tool_bar_height = if frame.uses_native_macos_tool_bar() {
+        0
+    } else {
         default_gui_tool_bar_line_height(frame.font_pixel_size)
-    );
+    };
+    assert_eq!(frame.tool_bar_height, expected_tool_bar_height);
 }
 
 #[test]
@@ -8903,7 +9005,8 @@ fn gnu_startup_window_pixel_queries_use_live_frame_pixels() {
                  (window-fringes)
                  (window-scroll-bar-width)
                  (window-edges nil nil nil t)
-                 (window-edges nil t nil t))"#,
+                 (window-edges nil t nil t)
+                 (frame-internal-border-width))"#,
         )
         .expect("startup pixel probe should evaluate");
     let items = list_to_vec(&result).expect("pixel query result list");
@@ -8917,11 +9020,14 @@ fn gnu_startup_window_pixel_queries_use_live_frame_pixels() {
     let scroll_bar_width = items[7].as_int().expect("window-scroll-bar-width");
     let outer_edges = list_to_vec(&items[8]).expect("outer window edges");
     let inner_edges = list_to_vec(&items[9]).expect("inner window edges");
+    let internal_border_width = items[10].as_int().expect("frame-internal-border-width");
     let left_fringe = fringes[0].as_int().expect("left fringe");
     let right_fringe = fringes[1].as_int().expect("right fringe");
     let outer_top = outer_edges[1].as_int().expect("outer top edge");
 
-    assert_eq!(pixel_width, 960);
+    let expected_ibw = if cfg!(target_os = "macos") { 2 } else { 0 };
+    assert_eq!(internal_border_width, expected_ibw);
+    assert_eq!(pixel_width, 960 - 2 * internal_border_width);
     assert!(pixel_height > 0);
     assert_eq!(
         body_width,
@@ -8933,18 +9039,18 @@ fn gnu_startup_window_pixel_queries_use_live_frame_pixels() {
     assert_eq!(
         outer_edges,
         vec![
-            Value::fixnum(0),
+            Value::fixnum(internal_border_width),
             Value::fixnum(outer_top),
-            Value::fixnum(pixel_width),
+            Value::fixnum(internal_border_width + pixel_width),
             Value::fixnum(outer_top + pixel_height)
         ]
     );
     assert_eq!(
         inner_edges,
         vec![
-            Value::fixnum(left_fringe),
+            Value::fixnum(internal_border_width + left_fringe),
             Value::fixnum(outer_top),
-            Value::fixnum(pixel_width - right_fringe - scroll_bar_width),
+            Value::fixnum(internal_border_width + pixel_width - right_fringe - scroll_bar_width),
             Value::fixnum(outer_top + body_height)
         ]
     );
@@ -11081,7 +11187,27 @@ fn bootstrap_chrome_test(eval: &mut Context) -> super::super::BootstrapResult {
         assert_eq!(frame.char_height, opened.metrics.height as f32);
         result
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        // Use macOS's native Cocoa display observation and backend (72 DPI,
+        // default Menlo 12px / height 14, matching Tahoma 12px / height 14 for
+        // `tab-line` at :height 1.0) rather than `gui_display()`'s synthetic
+        // X11 backend.
+        let identity = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+            neomacs_display_protocol::GraphicalBackend::Cocoa,
+            "cocoa-test",
+        )
+        .expect("constant synthetic display name");
+        let display = bootstrap_gui_display_config(
+            Interactivity::Interactive,
+            gui_frame_font_scale_from_observation(
+                neomacs_display_protocol::DisplayObservation::Cocoa,
+            ),
+            identity,
+        );
+        bootstrap_buffers(eval, 960, 640, display)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         bootstrap_buffers(eval, 960, 640, gui_display())
     }
@@ -11123,8 +11249,8 @@ fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout()
         let _bootstrap = bootstrap_chrome_test(&mut eval);
         // This row tests unchanged effective chrome heights. The default
         // variable-pitch tab face is 0.9 and can genuinely shrink on first
-        // enable; the separate height-change guard covers that transition.
-        #[cfg(target_os = "linux")]
+        // enable (verified on GNU 31.1 macos-ns as well as Linux); the
+        // separate height-change guard covers that transition.
         eval.eval_str("(set-face-attribute 'tab-line nil :height 1.0)")
             .expect("height-stable tab base, preserving its Sans family and box");
         let frame_id = eval
@@ -11137,11 +11263,11 @@ fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout()
             super::super::frame_layout::enable_cosmic_metrics_for_test(&eval);
         }
         // bootstrap_chrome_test verifies this against opened.metrics.height.
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let frame_height = eval.frame_manager().get(frame_id).unwrap().char_height;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let height_stable_witness = Rc::new(std::cell::Cell::new(false));
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let witness = height_stable_witness.clone();
         eval.install_frontend_redisplay(move |eval| {
             super::super::frame_layout::frontend_redisplay_outcome(eval, |eval| {
@@ -11150,12 +11276,13 @@ fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout()
                     frame_id,
                     super::super::frame_layout::FrameLayoutPurpose::Redisplay,
                 ) {
-                    #[cfg(target_os = "linux")]
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
                     let accepted = display.activate(eval).expect("activate chrome presentation");
-                    #[cfg(target_os = "linux")]
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
                     if cosmic {
                         use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
                         let state = accepted.state();
+                        #[cfg(target_os = "linux")]
                         assert_chrome_fonts_are_pinned(state);
                         let roles = [
                             GlyphRowRole::ModeLine,
@@ -11183,7 +11310,7 @@ fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout()
                             }
                         }
                     }
-                    #[cfg(not(target_os = "linux"))]
+                    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                     let _ = display.activate(eval);
                 }
             })
@@ -11254,7 +11381,7 @@ fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout()
             "cosmic={cosmic}"
         );
 
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if cosmic {
             assert!(
                 height_stable_witness.get(),

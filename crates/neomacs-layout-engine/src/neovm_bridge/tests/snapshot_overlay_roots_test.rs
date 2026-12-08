@@ -886,12 +886,18 @@ fn snapshot_initial_display_when_object_survives_fontification_gc() {
 
 #[test]
 fn layout_stats_capture_counts_retained_overlay_roots() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("layout_stats_capture_counts_retained_overlay_roots")
+            .expect("create owned test scratch");
     // SAFETY: nextest runs this test in its own process. The stats OnceLock
     // must see the path before capture reads it.
-    let dir = std::env::temp_dir().join(format!(
-        "neomacs-overlay-layout-stats-roots-{}",
-        std::process::id()
-    ));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neomacs-overlay-layout-stats-roots-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     std::fs::create_dir_all(&dir).expect("overlay layout stats tempdir");
     unsafe {
         std::env::set_var("NEOMACS_LAYOUT_STATS_FILE", dir.join("stats"));

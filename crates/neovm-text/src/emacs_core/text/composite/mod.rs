@@ -1119,6 +1119,48 @@ pub(crate) fn automatic_composition_spans_in_with_symbols(
         .unwrap_or_default()
 }
 
+/// Step backward `chars` UTF-8 scalar values from `byte_pos` (which must lie
+/// on a UTF-8 char boundary in `bytes`). Returns `None` if fewer than `chars`
+/// scalar values precede `byte_pos`.
+#[inline]
+fn step_back_utf8_chars(bytes: &[u8], mut byte_pos: usize, mut chars: usize) -> Option<usize> {
+    while chars > 0 {
+        if byte_pos == 0 {
+            return None;
+        }
+        byte_pos -= 1;
+        while byte_pos > 0 && (bytes[byte_pos] & 0xC0) == 0x80 {
+            byte_pos -= 1;
+        }
+        chars -= 1;
+    }
+    Some(byte_pos)
+}
+
+/// Step forward up to `max_chars` UTF-8 scalar values from `byte_pos` (which
+/// must lie on a UTF-8 char boundary in `bytes`), clamping at `bytes.len()`.
+/// Returns `(new_byte_pos, actual_chars_stepped)`.
+#[inline]
+fn step_forward_utf8_chars(bytes: &[u8], mut byte_pos: usize, max_chars: usize) -> (usize, usize) {
+    let len = bytes.len();
+    let mut stepped = 0usize;
+    while stepped < max_chars && byte_pos < len {
+        let lead = bytes[byte_pos];
+        let width = if lead < 0x80 {
+            1
+        } else if lead < 0xE0 {
+            2
+        } else if lead < 0xF0 {
+            3
+        } else {
+            4
+        };
+        byte_pos = (byte_pos + width).min(len);
+        stepped += 1;
+    }
+    (byte_pos, stepped)
+}
+
 fn select_automatic_composition_spans(
     composition_function_table: Value,
     syntax: &dyn super::regex_emacs::SyntaxLookup,
@@ -1129,26 +1171,12 @@ fn select_automatic_composition_spans(
         return Vec::new();
     }
 
-    // Byte offsets only: the scan jumps (`trigger = committed_end`), so it
-    // needs random access, but a parallel `Vec<char>` of the whole buffer is
-    // half a megabyte of pure duplication -- the character is one `chars()`
-    // step from the offset we already keep.
-    // `collect` trusts `CharIndices::size_hint`, whose lower bound is one
-    // quarter of the byte length, so an ASCII scan grew and recopied this
-    // table twice on the way up -- once per window per frame.
-    let mut byte_offsets = Vec::with_capacity(text.len() + 1);
-    byte_offsets.extend(text.char_indices().map(|(offset, _)| offset));
-    byte_offsets.push(text.len());
-    let char_count = byte_offsets.len() - 1;
-
     // GNU reads this table through `CHAR_TABLE_REF`, whose ASCII arm
     // (`CHAR_TABLE_REF_ASCII`) is a direct array index off `tbl->ascii`.
-    // Asking the generic entry point once per character instead costs a call
-    // frame, a `Result` channel and three repeated type checks -- 63 Ir a
-    // character, for every character of every window on every frame. Nothing
-    // in this scan runs Lisp, so the table cannot change under it: resolve its
-    // ASCII row once and index it. Every entry stays reachable from the table
-    // itself, which is a root, so holding them here roots nothing new.
+    // Nothing in this scan runs Lisp, so the table cannot change under it:
+    // resolve its ASCII row once and index it. Every entry stays reachable
+    // from the table itself, which is a root, so holding them here roots
+    // nothing new.
     let ascii_rules: [Value; 128] = std::array::from_fn(|ch| {
         super::chartable::ct_lookup_with_symbols(
             &composition_function_table,
@@ -1157,42 +1185,58 @@ fn select_automatic_composition_spans(
         )
         .unwrap_or(Value::NIL)
     });
+    let any_ascii_rule = ascii_rules.iter().any(|rule| !rule.is_nil());
     // Composition-rule tracing rides RUST_LOG like every other diagnostic:
     // `RUST_LOG=neovm_core::emacs_core::text::composite=debug`.
-    tracing::debug!(
-        text_len = text.len(),
-        char_count = char_count,
-        rules_for_dash = ascii_rules.get(0x2D).map(|rule| !rule.is_nil()),
-        rules_non_nil = ascii_rules.iter().filter(|rule| !rule.is_nil()).count(),
-        "select composition spans: scan start"
-    );
+    if tracing::enabled!(tracing::Level::DEBUG) {
+        tracing::debug!(
+            text_len = text.len(),
+            rules_for_dash = ascii_rules.get(0x2D).map(|rule| !rule.is_nil()),
+            rules_non_nil = ascii_rules.iter().filter(|rule| !rule.is_nil()).count(),
+            "select composition spans: scan start"
+        );
+    }
 
+    // Scan directly over UTF-8 bytes without allocating an O(text.len())
+    // `byte_offsets: Vec<usize>` table. When no ASCII character has a
+    // composition rule (the common default), ASCII runs are skipped in a
+    // single byte-slice scan; lookbacks walk backward O(lookback) bytes only
+    // at characters that actually carry rules.
     let bytes = text.as_bytes();
+    let len = bytes.len();
     let mut spans = Vec::new();
     let mut committed_end = 0usize;
-    let mut trigger = 0usize;
-    while trigger < char_count {
-        let offset = byte_offsets[trigger];
-        let lead = bytes[offset];
-        let rules = if lead < 0x80 {
-            ascii_rules[lead as usize]
+    let mut trigger_char = 0usize;
+    let mut trigger_byte = 0usize;
+    while trigger_byte < len {
+        if !any_ascii_rule && bytes[trigger_byte] < 0x80 {
+            match bytes[trigger_byte..].iter().position(|&b| b >= 0x80) {
+                Some(skip) => {
+                    trigger_byte += skip;
+                    trigger_char += skip;
+                }
+                None => break,
+            }
+        }
+
+        let lead = bytes[trigger_byte];
+        let (char_len, rules) = if lead < 0x80 {
+            (1usize, ascii_rules[lead as usize])
         } else {
-            let Some(trigger_char) = text[offset..].chars().next() else {
+            let Some(trigger_c) = text[trigger_byte..].chars().next() else {
                 break;
             };
-            super::chartable::ct_lookup_with_symbols(
+            let rules = super::chartable::ct_lookup_with_symbols(
                 &composition_function_table,
-                i64::from(trigger_char as u32),
+                i64::from(trigger_c as u32),
                 syntax.symbol_mode(),
             )
-            .unwrap_or(Value::NIL)
+            .unwrap_or(Value::NIL);
+            (trigger_c.len_utf8(), rules)
         };
-        // Nearly every character in an ordinary buffer has NO composition
-        // rule. `list_to_vec` opens with `Vec::with_capacity(16)` and so
-        // allocates even for nil, which made this one malloc/free pair per
-        // character of the whole buffer, per frame.
         if rules.is_nil() {
-            trigger += 1;
+            trigger_byte += char_len;
+            trigger_char += 1;
             continue;
         }
 
@@ -1211,44 +1255,51 @@ fn select_automatic_composition_spans(
             else {
                 continue;
             };
-            let Some(start) = trigger.checked_sub(lookback) else {
+            let Some(start_char) = trigger_char.checked_sub(lookback) else {
                 continue;
             };
-            if start < committed_end {
+            if start_char < committed_end {
                 continue;
             }
+            let Some(start_byte) = step_back_utf8_chars(bytes, trigger_byte, lookback) else {
+                continue;
+            };
 
             let pattern_value = fields.at(0);
-            let match_len = if pattern_value.is_nil() {
-                1
+            let (end_byte, end_char) = if pattern_value.is_nil() {
+                let (eb, stepped) = step_forward_utf8_chars(bytes, start_byte, 1);
+                (eb, start_char + stepped)
             } else {
                 let Some(pattern) = pattern_value.as_lisp_string() else {
                     continue;
                 };
-                let suffix = &text[byte_offsets[start]..];
+                let suffix = &text[start_byte..];
                 let Ok(Some(match_len)) = super::regex::looking_at_lisp_pattern_length_with_syntax(
                     pattern, suffix, syntax,
                 ) else {
                     continue;
                 };
-                match_len
+                let (eb, stepped) = step_forward_utf8_chars(bytes, start_byte, match_len);
+                (eb, start_char + stepped)
             };
-            let end = start.saturating_add(match_len).min(char_count);
-            if start < end && trigger < end {
-                matched = Some(AutomaticCompositionSpan::new(
-                    start + char_offset,
-                    end + char_offset,
+            if start_char < end_char && trigger_char < end_char {
+                matched = Some((
+                    AutomaticCompositionSpan::new(start_char + char_offset, end_char + char_offset),
+                    end_char,
+                    end_byte,
                 ));
                 break;
             }
         }
 
-        if let Some(span) = matched {
-            committed_end = span.end() - char_offset;
-            trigger = committed_end;
+        if let Some((span, next_char, next_byte)) = matched {
+            committed_end = next_char;
+            trigger_char = next_char;
+            trigger_byte = next_byte;
             spans.push(span);
         } else {
-            trigger += 1;
+            trigger_byte += char_len;
+            trigger_char += 1;
         }
     }
     spans

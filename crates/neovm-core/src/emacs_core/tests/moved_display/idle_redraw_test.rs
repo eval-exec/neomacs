@@ -210,6 +210,9 @@ fn paint_frame_parameters_invalidate_idle_redisplay_on_main_and_worker() {
                 ("menu-bar-lines", "((menu-bar-lines . 0))"),
                 ("tab-bar-lines", "((tab-bar-lines . 1))"),
                 ("tool-bar-lines", "((tool-bar-lines . 1))"),
+                // GNU `src/nsfns.m:774-779` (`ns_set_tool_bar_position`) rejects
+                // non-`top` positions with an error on macOS GUI frames.
+                #[cfg(not(target_os = "macos"))]
                 ("tool-bar-position", "((tool-bar-position . bottom))"),
                 (
                     "inhibit-double-buffering",

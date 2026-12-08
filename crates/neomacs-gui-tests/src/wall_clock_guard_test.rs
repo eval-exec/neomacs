@@ -1922,10 +1922,7 @@ mod rows {
 
     #[test]
     fn discovery_walks_the_filesystem_not_the_module_tree() {
-        let root = std::env::temp_dir().join(format!(
-            "wall-clock-guard-discovery-{}",
-            crate::timing::unique_nonce()
-        ));
+        let root = neomacs_test_env::TestScratchDir::new("gui-clock-guard-discovery").unwrap();
         fs::create_dir_all(root.join("tests/orphan/deeper")).unwrap();
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("Cargo.toml"), MANIFEST).unwrap();
@@ -1955,7 +1952,6 @@ mod rows {
         )
         .unwrap();
         let findings = scan_crate(&root, &EMPTY);
-        fs::remove_dir_all(&root).unwrap();
         for (file, rule) in [
             ("tests/orphan/deeper/unlinked.rs", "W4-clock"),
             ("examples/clock.rs", "W5-sleep"),

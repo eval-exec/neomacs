@@ -883,16 +883,33 @@ mod tests {
     use crate::telega_fixture::scenario::{AVATAR_COLOR, AvatarAvailability, FixtureScenario};
     use std::path::Path;
 
-    fn temp_root(name: &str) -> PathBuf {
-        let root =
-            std::env::temp_dir().join(format!("neomacs-telega-mock-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).expect("create temp root");
-        root
+    fn temp_root(name: &str) -> neomacs_test_env::TestScratchDir {
+        neomacs_test_env::TestScratchDir::new(name).expect("create mock scratch")
     }
 
-    fn server(name: &str, availability: AvatarAvailability) -> (FixtureServer, FixturePaths) {
-        let paths = FixturePaths::new(temp_root(name));
+    struct OwnedFixtureServer {
+        server: FixtureServer,
+        // Field order closes the server log before its scratch owner drops.
+        _scratch: neomacs_test_env::TestScratchDir,
+    }
+
+    impl std::ops::Deref for OwnedFixtureServer {
+        type Target = FixtureServer;
+
+        fn deref(&self) -> &Self::Target {
+            &self.server
+        }
+    }
+
+    impl std::ops::DerefMut for OwnedFixtureServer {
+        fn deref_mut(&mut self) -> &mut Self::Target {
+            &mut self.server
+        }
+    }
+
+    fn server(name: &str, availability: AvatarAvailability) -> (OwnedFixtureServer, FixturePaths) {
+        let scratch = temp_root(name);
+        let paths = FixturePaths::new(scratch.path());
         paths.create().expect("fixture paths");
         let scenario = FixtureScenario::new(&paths.photos, availability);
         let log = FixtureLog::open(&paths.log).expect("open log");
@@ -904,7 +921,13 @@ mod tests {
                 state: AuthorizationState::WaitTdlibParameters
             }]
         );
-        (server, paths)
+        (
+            OwnedFixtureServer {
+                server,
+                _scratch: scratch,
+            },
+            paths,
+        )
     }
 
     fn read_log(paths: &FixturePaths) -> Vec<LogLine> {
@@ -945,7 +968,6 @@ mod tests {
         );
         assert!(log.iter().any(|line| line.record == "request"
             && line.type_name.as_deref() == Some("setTdlibParameters")));
-        let _ = fs::remove_dir_all(&paths.root);
     }
 
     #[test]
@@ -990,7 +1012,6 @@ mod tests {
                 }
             ]
         );
-        let _ = fs::remove_dir_all(&paths.root);
     }
 
     #[test]
@@ -1015,7 +1036,6 @@ mod tests {
                 FIXTURE_UNIX_TIME
             )
         );
-        let _ = fs::remove_dir_all(&paths.root);
     }
 
     #[test]
@@ -1089,7 +1109,6 @@ mod tests {
             5,
             "every rejected address must be recorded: {violations:?}"
         );
-        let _ = fs::remove_dir_all(&paths.root);
     }
 
     #[test]
@@ -1129,7 +1148,6 @@ mod tests {
                 extra: Some(4)
             }]
         );
-        let _ = fs::remove_dir_all(&paths.root);
     }
 
     #[test]
@@ -1155,7 +1173,6 @@ mod tests {
         assert!(!file.is_downloading_active);
         assert_eq!(file.local_path, chat.avatar.path.to_string_lossy());
         assert!(Path::new(&file.local_path).is_file());
-        let _ = fs::remove_dir_all(&paths.root);
     }
 
     #[test]
@@ -1225,7 +1242,6 @@ mod tests {
         assert!(log.iter().any(|line| line.record == "event"
             && line.type_name.as_deref() == Some("updateFile")
             && line.file_id == Some(chat.file_id)));
-        let _ = fs::remove_dir_all(&paths.root);
     }
 
     #[test]
@@ -1251,7 +1267,6 @@ mod tests {
             chat.replacement.path.to_string_lossy()
         );
         assert!(chat.replacement.exists());
-        let _ = fs::remove_dir_all(&paths.root);
     }
 
     #[test]
@@ -1274,12 +1289,12 @@ mod tests {
             log.iter().any(|line| line.record == "unsupported"
                 && line.type_name.as_deref() == Some("sendMessage"))
         );
-        let _ = fs::remove_dir_all(&paths.root);
     }
 
     #[test]
     fn control_reader_returns_only_new_commands_and_surfaces_invalid_lines() {
-        let paths = FixturePaths::new(temp_root("control"));
+        let scratch = temp_root("control");
+        let paths = FixturePaths::new(scratch.path());
         paths.create().expect("fixture paths");
         let mut reader = ControlReader::new(&paths.control);
         assert!(reader.poll().expect("first poll").is_empty());
@@ -1295,7 +1310,6 @@ mod tests {
         assert!(reader.poll().expect("third poll").is_empty());
         fs::write(&paths.control, "not json\n").expect("rewrite control");
         assert!(reader.poll().is_err());
-        let _ = fs::remove_dir_all(&paths.root);
     }
 
     #[test]

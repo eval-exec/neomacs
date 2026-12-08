@@ -107,26 +107,37 @@ fn emacs_default_suffixes_leave_jka_compr_alone() {
     assert!(!startup.contains("load-suffixes"), "{startup}");
 }
 
-/// Narrowing `load-suffixes` to `.el` globally causes any runtime `byte-compile`
-/// call (for example `cl-generic`'s `cl--generic-compiler`, `cl-generic.el:694-706`,
-/// triggered when loading Magit) to autoload `bytecomp.el` and `byte-opt.el`
-/// uncompiled.  GNU's `bytecomp.el:6073-6090` and `byte-opt.el:2986-3001` then
-/// run their load-time `(eval-when-compile ...)` bootstrap blocks, compiling 13
-/// recursive compiler functions with the interpreted byte-compiler and printing
-/// `"compiling byte-optimize-lapcode...done"` into the echo area.  Preloading
-/// the editor's own precompiled `bytecomp`, `byte-opt`, and `cconv` before
-/// restricting `load-suffixes` eliminates that self-compilation while keeping
-/// every MELPA package file loaded from `.el` source.
+/// By default, `LoadSuffixes::Source` leaves `bytecomp` unloaded so MELPA batch
+/// cases that test unloaded `bytecomp` (`apiwrap`), `describe-function` help
+/// output (`esh-help`), or source-load side effects (`helm-git-grep`) keep
+/// their exact environment.  Opting in via `with_preloaded_compiled_bytecomp`
+/// preloads `bytecomp`, `byte-opt`, and `cconv` before restricting
+/// `load-suffixes` to `.el` so interactive TUI scenarios (such as Magit) avoid
+/// load-time self-compilation in `bytecomp.el:6073-6090` and
+/// `byte-opt.el:2986-3001`.
 #[test]
-fn source_load_suffixes_preload_byte_compiler_before_restricting() {
+fn source_load_suffixes_preload_byte_compiler_only_when_opted_in() {
     let (root, package_dir) = fixture();
-    let prepared =
-        PreparedPackageSet::from_package_dir(("example", "1.2.3"), "example.el", package_dir)
+    let default_source =
+        PreparedPackageSet::from_package_dir(("example", "1.2.3"), "example.el", &package_dir)
             .expect("describe prepared package")
             .with_load_suffixes(LoadSuffixes::Source);
+    let default_startup = default_source.startup_elisp();
+    for feature in ["bytecomp", "byte-opt", "cconv"] {
+        assert!(
+            !default_startup.contains(feature),
+            "default LoadSuffixes::Source must leave {feature} unloaded:\n{default_startup}"
+        );
+    }
+
+    let opted_in =
+        PreparedPackageSet::from_package_dir(("example", "1.2.3"), "example.el", package_dir)
+            .expect("describe prepared package")
+            .with_load_suffixes(LoadSuffixes::Source)
+            .with_preloaded_compiled_bytecomp();
     let _keep_tempdir_alive = root;
 
-    let startup = prepared.startup_elisp();
+    let startup = opted_in.startup_elisp();
     let restrict = startup
         .find("load-suffixes '(\".el\")")
         .unwrap_or_else(|| panic!("the source policy must restrict suffixes:\n{startup}"));
@@ -134,7 +145,7 @@ fn source_load_suffixes_preload_byte_compiler_before_restricting() {
         let needle = format!("(require '{feature})");
         let preload = startup
             .find(&needle)
-            .unwrap_or_else(|| panic!("the source policy must preload {feature}:\n{startup}"));
+            .unwrap_or_else(|| panic!("opted-in source policy must preload {feature}:\n{startup}"));
         assert!(
             preload < restrict,
             "{feature} must be preloaded before suffixes are restricted:\n{startup}"
@@ -143,10 +154,10 @@ fn source_load_suffixes_preload_byte_compiler_before_restricting() {
 }
 
 /// Verify against the attested GNU 31.1 oracle that `LoadSuffixes::Source`
-/// loads the editor's own `bytecomp` / `byte-opt` / `cconv` from `.elc` (not
-/// `.el`), avoiding the load-time self-compilation in `bytecomp.el:6073-6090`
-/// and `byte-opt.el:2986-3001`, while still loading the prepared MELPA package
-/// itself from `.el` source.
+/// with `with_preloaded_compiled_bytecomp` loads the editor's own `bytecomp` /
+/// `byte-opt` / `cconv` from `.elc` (not `.el`), avoiding load-time
+/// self-compilation in `bytecomp.el:6073-6090` and `byte-opt.el:2986-3001`,
+/// while still loading the prepared MELPA package itself from `.el` source.
 #[cfg(unix)]
 #[test]
 fn source_startup_uses_compiled_byte_compiler_without_self_compilation() {
@@ -154,7 +165,8 @@ fn source_startup_uses_compiled_byte_compiler_without_self_compilation() {
     let prepared =
         PreparedPackageSet::from_package_dir(("example", "1.2.3"), "example.el", package_dir)
             .expect("describe prepared package")
-            .with_load_suffixes(LoadSuffixes::Source);
+            .with_load_suffixes(LoadSuffixes::Source)
+            .with_preloaded_compiled_bytecomp();
     let startup = prepared
         .write_startup_file(&root.path().join("launch"))
         .expect("write startup file");

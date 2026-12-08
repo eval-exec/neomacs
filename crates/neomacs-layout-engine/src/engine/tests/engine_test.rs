@@ -18066,7 +18066,7 @@ struct EnrichedMediaLayout {
 /// the window, leaving their specs unwalked.
 fn layout_decoded_enriched_media_document(allow_eval: bool) -> EnrichedMediaLayout {
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let host = RecordingImageDisplayHost::default();
     let image_requests = Arc::clone(&host.requests);
@@ -22010,6 +22010,7 @@ fn next_window_start_from_visible_rows_uses_visual_row_boundaries() {
             start_buffer_pos: Some(LispCharPos1::new(1)),
             end_buffer_pos: Some(LispCharPos1::new(8)),
             end_source: Default::default(),
+            leading_skip: Default::default(),
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -22025,6 +22026,7 @@ fn next_window_start_from_visible_rows_uses_visual_row_boundaries() {
             start_buffer_pos: Some(LispCharPos1::new(9)),
             end_buffer_pos: Some(LispCharPos1::new(16)),
             end_source: Default::default(),
+            leading_skip: Default::default(),
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -22040,6 +22042,7 @@ fn next_window_start_from_visible_rows_uses_visual_row_boundaries() {
             start_buffer_pos: Some(LispCharPos1::new(17)),
             end_buffer_pos: Some(LispCharPos1::new(24)),
             end_source: Default::default(),
+            leading_skip: Default::default(),
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -22055,6 +22058,7 @@ fn next_window_start_from_visible_rows_uses_visual_row_boundaries() {
             start_buffer_pos: Some(LispCharPos1::new(25)),
             end_buffer_pos: Some(LispCharPos1::new(32)),
             end_source: Default::default(),
+            leading_skip: Default::default(),
             fringe: Default::default(),
         },
     ];
@@ -22102,6 +22106,7 @@ fn next_window_start_for_partially_visible_point_row_scrolls_enough_to_fit_row()
             start_buffer_pos: Some(LispCharPos1::new(1)),
             end_buffer_pos: Some(LispCharPos1::new(10)),
             end_source: Default::default(),
+            leading_skip: Default::default(),
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -22117,6 +22122,7 @@ fn next_window_start_for_partially_visible_point_row_scrolls_enough_to_fit_row()
             start_buffer_pos: Some(LispCharPos1::new(11)),
             end_buffer_pos: Some(LispCharPos1::new(20)),
             end_source: Default::default(),
+            leading_skip: Default::default(),
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -22132,6 +22138,7 @@ fn next_window_start_for_partially_visible_point_row_scrolls_enough_to_fit_row()
             start_buffer_pos: Some(LispCharPos1::new(21)),
             end_buffer_pos: Some(LispCharPos1::new(30)),
             end_source: Default::default(),
+            leading_skip: Default::default(),
             fringe: Default::default(),
         },
     ];
@@ -22180,6 +22187,7 @@ fn next_window_start_for_point_line_continuation_advances_last_visible_row() {
             start_buffer_pos: Some(LispCharPos1::new(1)),
             end_buffer_pos: Some(LispCharPos1::new(10)),
             end_source: Default::default(),
+            leading_skip: Default::default(),
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -22195,6 +22203,7 @@ fn next_window_start_for_point_line_continuation_advances_last_visible_row() {
             start_buffer_pos: Some(LispCharPos1::new(11)),
             end_buffer_pos: Some(LispCharPos1::new(20)),
             end_source: Default::default(),
+            leading_skip: Default::default(),
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -22210,6 +22219,7 @@ fn next_window_start_for_point_line_continuation_advances_last_visible_row() {
             start_buffer_pos: Some(LispCharPos1::new(21)),
             end_buffer_pos: Some(LispCharPos1::new(25)),
             end_source: Default::default(),
+            leading_skip: Default::default(),
             fringe: Default::default(),
         },
     ];
@@ -22234,6 +22244,7 @@ fn next_window_start_for_point_line_continuation_advances_last_visible_row() {
             start_buffer_pos: Some(LispCharPos1::new(1)),
             end_buffer_pos: Some(LispCharPos1::new(10)),
             end_source: Default::default(),
+            leading_skip: Default::default(),
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -22249,6 +22260,7 @@ fn next_window_start_for_point_line_continuation_advances_last_visible_row() {
             start_buffer_pos: Some(LispCharPos1::new(11)),
             end_buffer_pos: Some(LispCharPos1::new(27)),
             end_source: Default::default(),
+            leading_skip: Default::default(),
             fringe: Default::default(),
         },
     ];
@@ -22296,6 +22308,7 @@ fn next_window_start_for_point_line_continuation_ignores_newline_terminated_rows
         start_buffer_pos: Some(LispCharPos1::new(1)),
         end_buffer_pos: Some(LispCharPos1::new(14)),
         end_source: Default::default(),
+        leading_skip: Default::default(),
         fringe: Default::default(),
     }];
 
@@ -22339,6 +22352,7 @@ fn next_window_start_for_point_line_continuation_ignores_tail_clipping_when_poin
             start_buffer_pos: Some(LispCharPos1::new(1)),
             end_buffer_pos: Some(LispCharPos1::new(10)),
             end_source: Default::default(),
+            leading_skip: Default::default(),
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -22354,6 +22368,7 @@ fn next_window_start_for_point_line_continuation_ignores_tail_clipping_when_poin
             start_buffer_pos: Some(LispCharPos1::new(11)),
             end_buffer_pos: Some(LispCharPos1::new(20)),
             end_source: Default::default(),
+            leading_skip: Default::default(),
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -22369,6 +22384,7 @@ fn next_window_start_for_point_line_continuation_ignores_tail_clipping_when_poin
             start_buffer_pos: Some(LispCharPos1::new(21)),
             end_buffer_pos: Some(LispCharPos1::new(30)),
             end_source: Default::default(),
+            leading_skip: Default::default(),
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -22384,6 +22400,7 @@ fn next_window_start_for_point_line_continuation_ignores_tail_clipping_when_poin
             start_buffer_pos: Some(LispCharPos1::new(31)),
             end_buffer_pos: Some(LispCharPos1::new(40)),
             end_source: Default::default(),
+            leading_skip: Default::default(),
             fringe: Default::default(),
         },
         DisplayRowSnapshot {
@@ -22399,6 +22416,7 @@ fn next_window_start_for_point_line_continuation_ignores_tail_clipping_when_poin
             start_buffer_pos: Some(LispCharPos1::new(41)),
             end_buffer_pos: Some(LispCharPos1::new(50)),
             end_source: Default::default(),
+            leading_skip: Default::default(),
             fringe: Default::default(),
         },
     ];
@@ -32456,7 +32474,7 @@ fn active_minibuffer_wrapped_overflow_clamps_and_shows_end_tty() {
 #[test]
 fn build_tab_bar_display_roots_transient_string_across_gc() {
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let buf_id = eval
         .buffer_manager()
@@ -32528,7 +32546,7 @@ fn layout_frame_rust_renders_tab_bar_text_from_lisp_tab_bar_keymap() {
     use neovm_core::window::FrameDisplayIdentity;
 
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     eval.set_display_host(Box::new(RecordingImageDisplayHost::default()));
     // Bootstrap may or may not install an initial selected
@@ -32852,7 +32870,7 @@ fn layout_frame_rust_renders_tab_bar_text_from_lisp_tab_bar_keymap() {
 
 #[test]
 fn compact_bar_only_publishes_content_requested_by_the_frame() {
-    let mut eval = create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).unwrap();
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"]).unwrap();
     apply_runtime_startup_state(&mut eval).unwrap();
     let buffer = eval.buffer_manager().current_buffer().unwrap().id();
     let frame_id = eval
@@ -32902,7 +32920,7 @@ fn compact_bar_only_publishes_content_requested_by_the_frame() {
 #[test]
 fn layout_frame_rust_publishes_authoritative_frame_chrome() {
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let buf_id = eval
         .buffer_manager()
@@ -32952,27 +32970,51 @@ fn layout_frame_rust_publishes_authoritative_frame_chrome() {
         .expect("display state");
     let bands = state.frame_chrome.bands();
     let frame = eval.frame_manager().get(frame_id).expect("frame");
-    assert_eq!(
-        bands.len(),
-        3,
-        "published kinds={:?}, frame heights=({}, {}, {}, {}), parent={:?}",
-        bands.iter().map(|band| band.kind()).collect::<Vec<_>>(),
-        frame.menu_bar_height,
-        frame.tool_bar_height,
-        frame.compact_bar_height,
-        frame.tab_bar_height,
-        frame.parent_frame,
-    );
-    assert_eq!(bands[0].kind(), FrameChromeKind::MenuBar);
-    assert_eq!(bands[0].bounds().y(), 0.0);
-    assert_eq!(bands[1].kind(), FrameChromeKind::ToolBar);
-    assert_eq!(bands[1].bounds().y(), bands[0].bounds().height());
-    assert_eq!(bands[2].kind(), FrameChromeKind::TabBar);
-    assert_eq!(
-        bands[2].bounds().y(),
-        bands[0].bounds().height() + bands[1].bounds().height()
-    );
-    let FrameChromeContent::DisplayRow(tab_row) = bands[2].content() else {
+    let tab_band = if cfg!(target_os = "macos") {
+        // On macOS, the menu bar lives in the global screen NSMenu and the
+        // tool bar lives in the window's external NSToolbar (GNU Emacs 31.1
+        // `src/nsfns.m:599-623, 723-771, 3604-3607`), so only the in-window
+        // tab bar publishes a GPU frame-chrome band.
+        assert_eq!(frame.menu_bar_height, 0);
+        assert_eq!(frame.tool_bar_height, 0);
+        assert_eq!(
+            bands.len(),
+            1,
+            "published kinds={:?}, frame heights=({}, {}, {}, {}), parent={:?}",
+            bands.iter().map(|band| band.kind()).collect::<Vec<_>>(),
+            frame.menu_bar_height,
+            frame.tool_bar_height,
+            frame.compact_bar_height,
+            frame.tab_bar_height,
+            frame.parent_frame,
+        );
+        assert_eq!(bands[0].kind(), FrameChromeKind::TabBar);
+        assert_eq!(bands[0].bounds().y(), 0.0);
+        &bands[0]
+    } else {
+        assert_eq!(
+            bands.len(),
+            3,
+            "published kinds={:?}, frame heights=({}, {}, {}, {}), parent={:?}",
+            bands.iter().map(|band| band.kind()).collect::<Vec<_>>(),
+            frame.menu_bar_height,
+            frame.tool_bar_height,
+            frame.compact_bar_height,
+            frame.tab_bar_height,
+            frame.parent_frame,
+        );
+        assert_eq!(bands[0].kind(), FrameChromeKind::MenuBar);
+        assert_eq!(bands[0].bounds().y(), 0.0);
+        assert_eq!(bands[1].kind(), FrameChromeKind::ToolBar);
+        assert_eq!(bands[1].bounds().y(), bands[0].bounds().height());
+        assert_eq!(bands[2].kind(), FrameChromeKind::TabBar);
+        assert_eq!(
+            bands[2].bounds().y(),
+            bands[0].bounds().height() + bands[1].bounds().height()
+        );
+        &bands[2]
+    };
+    let FrameChromeContent::DisplayRow(tab_row) = tab_band.content() else {
         panic!("tab bar must contain a display row");
     };
     assert_eq!(tab_row.row().pixel_y, 0.0);
@@ -32981,7 +33023,7 @@ fn layout_frame_rust_publishes_authoritative_frame_chrome() {
 #[test]
 fn layout_frame_rust_tab_bar_does_not_record_buffer_selection() {
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let buf_id = eval
         .buffer_manager()
@@ -33060,7 +33102,7 @@ fn layout_frame_rust_tab_bar_does_not_record_buffer_selection() {
 #[test]
 fn layout_frame_rust_installs_frame_tab_bar_image_media() {
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let requests = Arc::new(Mutex::new(Vec::new()));
     eval.set_display_host(Box::new(RecordingImageDisplayHost {
@@ -33153,7 +33195,7 @@ fn layout_frame_rust_installs_frame_tab_bar_image_media() {
 #[test]
 fn layout_frame_rust_shrinks_frame_tab_bar_from_stale_reserved_height() {
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let requests = Arc::new(Mutex::new(Vec::new()));
     eval.set_display_host(Box::new(RecordingImageDisplayHost {
@@ -33250,7 +33292,7 @@ fn layout_frame_rust_shrinks_frame_tab_bar_from_stale_reserved_height() {
 #[test]
 fn tty_tab_bar_preserves_explicit_multi_row_reserved_height() {
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let buf_id = eval
         .buffer_manager()
@@ -34832,7 +34874,7 @@ fn cursor_only_reused_mouse_face_is_registered_in_frame_faces() {
 #[test]
 fn fido_vertical_minibuffer_has_no_trailing_blank_display_row() {
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let buf_id = eval
         .buffer_manager()
@@ -34907,7 +34949,7 @@ fn fido_vertical_minibuffer_has_no_trailing_blank_display_row() {
 #[test]
 fn fido_vertical_explicit_overlay_cursor_is_stable_across_unchanged_redisplay() {
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let buf_id = eval
         .buffer_manager()
@@ -34985,7 +35027,7 @@ fn mx_tab_completion_materializes_unique_pointer_source_identities() {
     // `mouse-face`, and leaves the frame ready for the render-thread
     // materialization that reported DuplicateSourceIdentity.
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let buf_id = eval
         .buffer_manager()
@@ -39565,9 +39607,10 @@ fn inactive_echo_area_grows_a_sub_line_mini_window_to_one_line_of_the_font() {
             mini.height, unit,
             "a sub-line mini-window grows to exactly one line of the font"
         );
+        let expected_bottom = frame.height as f32 - frame.internal_border_width() as f32;
         assert_eq!(
             mini.y + mini.height,
-            430.0,
+            expected_bottom,
             "mini-window ends at the frame bottom"
         );
         assert_eq!(
@@ -42587,10 +42630,42 @@ fn issue_941_n2_wrapped_display_and_overlay_string_cursor_replay() {
             ));
             buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
         }
+        let body_px = eval
+            .eval_str("(window-body-width nil t)")
+            .expect("window body width in pixels")
+            .as_fixnum()
+            .expect("integer body width") as f32;
+        let base_px =
+            crate::font::sizing::FontSizing::native_gui().face_height_to_layout_pixels(100);
+        let char_w = crate::font::metrics::test_catalog::metrics_service()
+            .char_width_for_realized_face(
+                'D',
+                crate::font::metrics::RealizedFaceFontSelection::new(
+                    "monospace",
+                    400,
+                    false,
+                    base_px,
+                ),
+            );
+        let body_cols = (body_px / char_w).floor() as usize;
         let mut engine = crate::font::metrics::test_catalog::layout_engine();
         engine.layout_frame_rust(&mut eval, frame_id);
+        let first_row_cols = engine
+            .last_frame_display_state
+            .as_ref()
+            .unwrap()
+            .window_matrices[0]
+            .matrix
+            .rows[0]
+            .glyphs[GlyphArea::Text.index()]
+        .len();
+        assert_eq!(
+            first_row_cols, body_cols,
+            "30-char display string must wrap at window-body-width / realized glyph advance"
+        );
+        let wrapped_col = (32 - body_cols) as u16;
 
-        for (byte, expected_row, expected_col) in [(2, 0, 2), (3, 1, 14), (2, 0, 2)] {
+        for (byte, expected_row, expected_col) in [(2, 0, 2), (3, 1, wrapped_col), (2, 0, 2)] {
             eval.buffer_manager_mut()
                 .get_mut(buf_id)
                 .unwrap()
@@ -42633,10 +42708,46 @@ fn issue_941_n2_wrapped_display_and_overlay_string_cursor_replay() {
             buffer.overlays_mut().insert_overlay(ov);
             buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
         }
+        let body_px = eval
+            .eval_str("(window-body-width nil t)")
+            .expect("window body width in pixels")
+            .as_fixnum()
+            .expect("integer body width") as f32;
+        let base_px =
+            crate::font::sizing::FontSizing::native_gui().face_height_to_layout_pixels(100);
+        let char_w = crate::font::metrics::test_catalog::metrics_service()
+            .char_width_for_realized_face(
+                'P',
+                crate::font::metrics::RealizedFaceFontSelection::new(
+                    "monospace",
+                    400,
+                    false,
+                    base_px,
+                ),
+            );
+        let body_cols = (body_px / char_w).floor() as usize;
         let mut engine = crate::font::metrics::test_catalog::layout_engine();
         engine.layout_frame_rust(&mut eval, frame_id);
+        let first_row_cols = engine
+            .last_frame_display_state
+            .as_ref()
+            .unwrap()
+            .window_matrices[0]
+            .matrix
+            .rows[0]
+            .glyphs[GlyphArea::Text.index()]
+        .len();
+        assert_eq!(
+            first_row_cols, body_cols,
+            "30-char overlay before-string must wrap at window-body-width / realized glyph advance"
+        );
+        let wrapped_col = (32 - body_cols) as u16;
 
-        for (byte, expected_row, expected_col) in [(2, 1, 14), (3, 1, 15), (2, 1, 14)] {
+        for (byte, expected_row, expected_col) in [
+            (2, 1, wrapped_col),
+            (3, 1, wrapped_col + 1),
+            (2, 1, wrapped_col),
+        ] {
             eval.buffer_manager_mut()
                 .get_mut(buf_id)
                 .unwrap()

@@ -9,7 +9,8 @@ use std::{fs, path::PathBuf, time::Duration};
 // Prerequisites: requires GNU GUI Emacs and Xvfb.
 fn gnu_width_only_resize_preserves_native_height() {
     let root = neomacs_infra::crate_root!().join("../..");
-    let artifacts = root.join("target/neomacs-gui-tests/gnu-width-resize");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-frame-resize-oracle")
+        .expect("create owned GUI scratch");
     let backend = GuiBackend::LinuxX11;
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
@@ -52,7 +53,8 @@ fn gnu_width_only_resize_preserves_native_height() {
 /// stays near 65 columns until something flushes a queued resize.
 #[test]
 fn explicit_size_after_font_is_on_the_x_window_before_a_geometry_query() {
-    let (gnu, actual) = sample_explicit_sizes("explicit-size-after-font", &[]);
+    let mut run_scratch = Vec::new();
+    let (gnu, actual) = sample_explicit_sizes("explicit-size-after-font", &[], &mut run_scratch);
     // Frame width 120 is true of the pre-fix binary too. The external column
     // count is what separates a delivered resize from a queued one.
     assert_eq!(gnu.frame.0, 120, "gnu width {gnu:?}");
@@ -82,7 +84,8 @@ fn explicit_size_after_font_is_on_the_x_window_before_a_geometry_query() {
 /// compared.
 #[test]
 fn n827_toolbar_height_matches_gnu_frame_lines_and_text_height() {
-    let (gnu, actual) = sample_explicit_sizes("n827-toolbar-height", &[]);
+    let mut run_scratch = Vec::new();
+    let (gnu, actual) = sample_explicit_sizes("n827-toolbar-height", &[], &mut run_scratch);
     assert_eq!(
         (actual.frame.0, actual.frame.1),
         (gnu.frame.0, gnu.frame.1),
@@ -109,10 +112,14 @@ fn n827_toolbar_height_matches_gnu_frame_lines_and_text_height() {
 /// inhibit 1 adds it (gtkutil.c:1181-1182). `frame-height` and
 /// `frame-text-height` are the compared numbers, under `t`,
 /// `(tool-bar-lines)`, and the default.
-fn assert_explicit_size_after_redisplay(inhibit: &str) {
+fn assert_explicit_size_after_redisplay(
+    inhibit: &str,
+    run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
+) {
     let (gnu, actual) = sample_explicit_sizes(
         &format!("n827-after-redisplay-{inhibit}"),
         &[("N827_INHIBIT", inhibit), ("N827_WHEN", "redisplay")],
+        run_scratch,
     );
     assert_eq!(
         (actual.frame.0, actual.frame.1, actual.text_height),
@@ -123,17 +130,20 @@ fn assert_explicit_size_after_redisplay(inhibit: &str) {
 
 #[test]
 fn n827_after_redisplay_inhibit_t_keeps_requested_text_height() {
-    assert_explicit_size_after_redisplay("t");
+    let mut run_scratch = Vec::new();
+    assert_explicit_size_after_redisplay("t", &mut run_scratch);
 }
 
 #[test]
 fn n827_after_redisplay_inhibit_tool_bar_lines_keeps_requested_text_height() {
-    assert_explicit_size_after_redisplay("tool-bar-lines");
+    let mut run_scratch = Vec::new();
+    assert_explicit_size_after_redisplay("tool-bar-lines", &mut run_scratch);
 }
 
 #[test]
 fn n827_after_redisplay_default_inhibit_keeps_requested_text_height() {
-    assert_explicit_size_after_redisplay("default");
+    let mut run_scratch = Vec::new();
+    assert_explicit_size_after_redisplay("default", &mut run_scratch);
 }
 
 /// Window-setup-hook size, sampled after the command loop redisplays.
@@ -141,7 +151,12 @@ fn n827_after_redisplay_default_inhibit_keeps_requested_text_height() {
 /// requested 40 rows and raw `frame-text-height` match GNU.
 #[test]
 fn n827_window_setup_hook_default_inhibit_grows_to_keep_text_height() {
-    let (gnu, actual) = sample_explicit_sizes("n827-hook-default", &[("N827_INHIBIT", "default")]);
+    let mut run_scratch = Vec::new();
+    let (gnu, actual) = sample_explicit_sizes(
+        "n827-hook-default",
+        &[("N827_INHIBIT", "default")],
+        &mut run_scratch,
+    );
     assert_eq!(
         (actual.frame.0, actual.frame.1, actual.text_height),
         (gnu.frame.0, gnu.frame.1, gnu.text_height),
@@ -155,9 +170,11 @@ fn n827_window_setup_hook_default_inhibit_grows_to_keep_text_height() {
 /// pixels, the same contract as inhibit t.
 #[test]
 fn n827_window_setup_hook_tool_bar_lines_keeps_lines_and_text_plus_tool() {
+    let mut run_scratch = Vec::new();
     let (gnu, actual) = sample_explicit_sizes(
         "n827-hook-tool-bar-lines",
         &[("N827_INHIBIT", "tool-bar-lines")],
+        &mut run_scratch,
     );
     assert_eq!(
         (actual.frame.0, actual.frame.1),
@@ -192,11 +209,13 @@ fn n827_window_setup_hook_tool_bar_lines_keeps_lines_and_text_plus_tool() {
 /// (`xwin` 0).
 #[test]
 fn n827_explicit_size_before_first_redisplay_keeps_requested_rows() {
+    let mut run_scratch = Vec::new();
     let backend = neomacs_gui_tests::requested_backend().unwrap_or(GuiBackend::LinuxX11);
     let (gnu, actual) = sample_explicit_sizes_on(
         backend,
         "n827-before-redisplay",
         &[("N827_WHEN", "before-redisplay")],
+        &mut run_scratch,
     );
     assert_eq!(
         (actual.frame.0, actual.frame.1, actual.text_height),
@@ -211,8 +230,12 @@ fn n827_explicit_size_before_first_redisplay_keeps_requested_rows() {
 /// frame stays 40 rows and raw text height matches.
 #[test]
 fn n827_init_redisplay_allocates_before_the_explicit_size() {
-    let (gnu, actual) =
-        sample_explicit_sizes("n827-init-redisplay", &[("N827_WHEN", "init-redisplay")]);
+    let mut run_scratch = Vec::new();
+    let (gnu, actual) = sample_explicit_sizes(
+        "n827-init-redisplay",
+        &[("N827_WHEN", "init-redisplay")],
+        &mut run_scratch,
+    );
     assert_eq!(
         (actual.frame.0, actual.frame.1, actual.text_height),
         (gnu.frame.0, gnu.frame.1, gnu.text_height),
@@ -224,18 +247,21 @@ fn n827_init_redisplay_allocates_before_the_explicit_size() {
 fn sample_explicit_sizes(
     artifact_name: &str,
     extra_env: &[(&str, &str)],
+    run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
 ) -> (ExplicitSize, ExplicitSize) {
-    sample_explicit_sizes_on(GuiBackend::LinuxX11, artifact_name, extra_env)
+    sample_explicit_sizes_on(GuiBackend::LinuxX11, artifact_name, extra_env, run_scratch)
 }
 
 fn sample_explicit_sizes_on(
     backend: GuiBackend,
     artifact_name: &str,
     extra_env: &[(&str, &str)],
+    run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
 ) -> (ExplicitSize, ExplicitSize) {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests").join(artifact_name);
-    let _ = fs::remove_dir_all(&artifacts);
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-frame-resize-oracle")
+        .expect("create owned GUI scratch");
+    run_scratch.push(artifacts.clone());
     fs::create_dir_all(&artifacts).unwrap();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
@@ -253,17 +279,25 @@ fn sample_explicit_sizes_on(
     if backend == GuiBackend::LinuxWayland {
         let session = neomacs_infra::display::start_weston_pixman_xwayland(&artifacts)
             .expect("pixman weston with xwayland");
+        let run_scratch_1 =
+            neomacs_test_env::TestScratchDir::new(&format!("gui-frame_resize_oracle-{}", "gnu"))
+                .expect("create owned GUI run scratch");
+        run_scratch.push(run_scratch_1.clone());
         let gnu = observe_explicit_size(
             &root,
-            &artifacts.join("gnu"),
+            &run_scratch_1,
             oracle.executable_path(),
             GuiBackend::LinuxX11,
             session.env(),
             extra_env,
         );
+        let run_scratch_2 =
+            neomacs_test_env::TestScratchDir::new(&format!("gui-frame_resize_oracle-{}", "neo"))
+                .expect("create owned GUI run scratch");
+        run_scratch.push(run_scratch_2.clone());
         let actual = observe_explicit_size(
             &root,
-            &artifacts.join("neo"),
+            &run_scratch_2,
             neo,
             GuiBackend::LinuxWayland,
             session.env(),
@@ -274,17 +308,25 @@ fn sample_explicit_sizes_on(
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();
+    let run_scratch_3 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-frame_resize_oracle-{}", "gnu"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_3.clone());
     let gnu = observe_explicit_size(
         &root,
-        &artifacts.join("gnu"),
+        &run_scratch_3,
         oracle.executable_path(),
         backend,
         session.env(),
         extra_env,
     );
+    let run_scratch_4 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-frame_resize_oracle-{}", "neo"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_4.clone());
     let actual = observe_explicit_size(
         &root,
-        &artifacts.join("neo"),
+        &run_scratch_4,
         neo,
         backend,
         session.env(),
@@ -315,7 +357,7 @@ impl ExplicitSize {
 
 fn observe_explicit_size(
     root: &std::path::Path,
-    artifacts: &std::path::Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     binary: PathBuf,
     backend: GuiBackend,
     session_env: &[(String, String)],
@@ -332,7 +374,7 @@ fn observe_explicit_size(
     let mut plan = GuiTestPlan::new(
         backend,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new("explicit-size-after-font", &fixture),
     )
     .without_paint_proof()

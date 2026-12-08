@@ -403,7 +403,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
             params,
             columns,
         );
-        self.source_render.output_emitter().note_row_walk_start(
+        self.source_render.output_emitter().note_row_hscroll_start(
             neovm_core::buffer::LispCharPos1::new(self.progress.charpos().saturating_add(1)),
         );
         // Normal replacement contexts read the configured offset through this

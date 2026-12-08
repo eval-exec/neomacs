@@ -1259,7 +1259,7 @@ impl<'a> BufferSourceHscrollSkipRenderContext<'a> {
                 // skip, src/xdisp.c:25857).
                 source_render
                     .output_emitter()
-                    .note_row_walk_start(LispCharPos1::new(hscroll_start.charpos() + 1));
+                    .note_row_hscroll_start(LispCharPos1::new(hscroll_start.charpos() + 1));
                 progress.apply_source_position(jumped);
                 return DisplayRowTransitionContinuation::Continue;
             }
@@ -1322,7 +1322,7 @@ impl<'a> BufferSourceHscrollSkipRenderContext<'a> {
         // START and never its END; only the first one takes.
         source_render
             .output_emitter()
-            .note_row_walk_start(LispCharPos1::new(hscroll_action.end_charpos()));
+            .note_row_hscroll_start(LispCharPos1::new(hscroll_action.end_charpos()));
 
         if hscroll_action.is_line_break() {
             progress.reset_physical_line_tabs();
@@ -2064,12 +2064,7 @@ impl<'a> BufferSourceInvisibleTextRenderContext<'a> {
             return BufferSourceInvisibleTextRenderOutcome::RenderBoundaryOverlayStrings;
         }
 
-        // A hidden prefix belongs to the source coverage of this row even
-        // though it contributes no glyph. Preserve the walk's start before
-        // advancing the source, just as for horizontally clipped text.
-        source_render
-            .output_emitter()
-            .note_row_walk_start(layout_i64_char_pos_to_lisp_char_pos(progress.charpos()));
+        let invisible_start = layout_i64_char_pos_to_lisp_char_pos(progress.charpos());
         let action = source_walk
             .consume_invisible_checkpoint(
                 buffer,
@@ -2081,6 +2076,18 @@ impl<'a> BufferSourceInvisibleTextRenderContext<'a> {
         let BufferSourceInvisibleTextScanAction::Hidden(hidden_text) = action else {
             return BufferSourceInvisibleTextRenderOutcome::Visible;
         };
+        // A hidden prefix belongs to the source coverage of this row even
+        // though it contributes no glyph. Record the walk's start ONLY when
+        // text was actually hidden, tagging it as an invisible prefix rather
+        // than hscroll so `pos-visible-in-window-p` overshoots to the row's
+        // first visible glyph (GNU `src/xdisp.c:1808-1813`).
+        let invisible_end = layout_i64_char_pos_to_lisp_char_pos(progress.charpos());
+        source_render
+            .output_emitter()
+            .note_row_invisible_prefix_start(invisible_start);
+        source_render
+            .output_emitter()
+            .note_invisible_fontification_stop(invisible_start, invisible_end);
 
         let ellipsis_text = crate::neovm_bridge::buffer_invisible_ellipsis_text(buffer);
         let first_ellipsis_char = ellipsis_text

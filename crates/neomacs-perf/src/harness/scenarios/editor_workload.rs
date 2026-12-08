@@ -584,6 +584,8 @@ pub(crate) fn validate_editor_workload_result(
         | ScenarioId::Scrolling
         | ScenarioId::ScrollingLongLines
         | ScenarioId::BytecodeCallLoop
+        | ScenarioId::GreenThreadYieldPingPong
+        | ScenarioId::GreenThreadMutexHandoffPingPong
         | ScenarioId::LexicalLoop
         | ScenarioId::DynamicBindingLoop
         | ScenarioId::DynamicVariableReadLoop

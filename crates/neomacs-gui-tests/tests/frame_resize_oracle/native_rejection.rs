@@ -23,13 +23,10 @@ fn wayland_rejected_resize_restores_native_grid_before_font_change_like_gnu() {
 }
 
 fn paired_rejection(backend: GuiBackend) {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!(
-        "target/neomacs-gui-tests/native-resize-rejection-{}-{}-{}",
-        backend.slug(),
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-native-rejection")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(oracle.is_attested(), "requires the pinned GNU GUI oracle");
@@ -57,9 +54,13 @@ fn paired_rejection(backend: GuiBackend) {
         },
     )
     .expect("owned Weston with Xwayland is required for the GNU control");
+    let run_scratch_1 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-native_rejection-{}", "gnu"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_1.clone());
     let reference = observe(
         &root,
-        &artifacts.join("gnu"),
+        &run_scratch_1,
         &gnu,
         GuiBackend::LinuxX11,
         &session,
@@ -68,9 +69,13 @@ fn paired_rejection(backend: GuiBackend) {
     let neomacs = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let run_scratch_2 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-native_rejection-{}", "neo"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_2.clone());
     let actual = observe(
         &root,
-        &artifacts.join("neo"),
+        &run_scratch_2,
         &neomacs,
         backend,
         &session,
@@ -116,7 +121,7 @@ fn paired_rejection(backend: GuiBackend) {
 
 fn observe(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     binary: &Path,
     backend: GuiBackend,
     session: &WestonBenchSession,
@@ -127,7 +132,7 @@ fn observe(
     let mut plan = GuiTestPlan::new(
         backend,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new(scenario, &fixture),
     )
     .without_paint_proof()
@@ -146,7 +151,7 @@ fn observe(
     for (key, value) in session.env() {
         plan = plan.with_env(key, value);
     }
-    let paths = GuiArtifactSet::new(artifacts, backend, scenario);
+    let paths = GuiArtifactSet::new(&artifacts, backend, scenario);
     fs::create_dir_all(paths.json.parent().unwrap()).unwrap();
     let command = plan.command_spec();
     // The shared runner removes WAYLAND_DISPLAY and WAYLAND_SOCKET for X11,

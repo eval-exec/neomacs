@@ -35,18 +35,15 @@ struct CloseFixture {
     editor: Editor,
     _keyboard: VirtualKeyboard,
     display: DisplaySession,
-    artifacts: PathBuf,
+    artifacts: neomacs_test_env::TestScratchDir,
     ipc: PathBuf,
 }
 
 impl CloseFixture {
     fn new(mode: &str) -> Self {
         let root = neomacs_infra::workspace_root();
-        let artifacts = root.join(format!(
-            "tmp/neomacs-gui-tests/close-{mode}-{}-{}",
-            std::process::id(),
-            neomacs_gui_tests::unique_nonce()
-        ));
+        let artifacts = neomacs_test_env::TestScratchDir::new("gui-close-confirmation")
+            .expect("create owned GUI scratch");
         fs::create_dir_all(&artifacts).unwrap();
         let display = neomacs_infra::display::start_sway(&artifacts, "output * resolution 1000x700\nxwayland disable\nseat seat0 fallback true\ndefault_border none\n").expect("install sway");
         let runtime = display

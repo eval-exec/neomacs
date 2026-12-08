@@ -10,15 +10,18 @@ use neomacs_gui_tests::{
 };
 use std::{path::PathBuf, time::Duration};
 
-fn run_case(tag: &str, ligature_enabled: bool) -> (PathBuf, PathBuf) {
+fn run_case(
+    tag: &str,
+    ligature_enabled: bool,
+    run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
+) -> (PathBuf, PathBuf) {
     let root = neomacs_infra::crate_root!().join("../..");
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
-    let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/ligature-{tag}-{}",
-        std::process::id()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-ligature-compose")
+        .expect("create owned GUI scratch");
+    run_scratch.push(artifacts.clone());
     std::fs::create_dir_all(&artifacts).unwrap();
     let ready = artifacts.join("ligature.ready");
     let _ = std::fs::remove_file(&ready);
@@ -107,11 +110,12 @@ fn run_case(tag: &str, ligature_enabled: bool) -> (PathBuf, PathBuf) {
 
 #[test]
 fn ligature_rule_composes_on_the_rendered_surface() {
+    let mut run_scratch = Vec::new();
     // Control: the run with the rule stripped must boot and render cleanly
     // (it did before #447's driver). If the ENABLED run crashes where this
     // passes, the crash is in the composition render path.
-    let (disabled_snapshot, _disabled_png) = run_case("off", false);
-    let (enabled_snapshot, _enabled_png) = run_case("on", true);
+    let (disabled_snapshot, _disabled_png) = run_case("off", false, &mut run_scratch);
+    let (enabled_snapshot, _enabled_png) = run_case("on", true, &mut run_scratch);
     // The composed glyph must be recorded in the row's matrix as an
     // AutomaticComposite whose terminal decomposition spans the whole rule
     // match: GNU's terminal composer writes the base cell with cmp->width and

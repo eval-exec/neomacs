@@ -996,8 +996,18 @@ fn vm_process_network_and_signal_builtins_use_direct_runtime_paths() {
 
 #[test]
 fn vm_fileio_builtins_use_shared_default_directory_state() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "vm_fileio_builtins_use_shared_default_directory_state",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let base = std::env::temp_dir().join(format!("neovm-vm-fileio-{}", std::process::id()));
+    let base = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-vm-fileio-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(base.join("subdir")).expect("create subdir");
     std::fs::write(base.join("alpha.txt"), b"alpha").expect("write alpha");
@@ -1043,9 +1053,18 @@ fn vm_fileio_builtins_use_shared_default_directory_state() {
 
 #[test]
 fn vm_fileio_mutation_builtins_use_shared_default_directory_state() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "vm_fileio_mutation_builtins_use_shared_default_directory_sta",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let base =
-        std::env::temp_dir().join(format!("neovm-vm-fileio-mutation-{}", std::process::id()));
+    let base = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-vm-fileio-mutation-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).expect("create base");
     std::fs::write(base.join("alpha.txt"), b"alpha").expect("write alpha");
@@ -1085,11 +1104,18 @@ fn vm_fileio_mutation_builtins_use_shared_default_directory_state() {
 
 #[test]
 fn vm_insert_file_contents_and_write_region_use_shared_runtime_state() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "vm_insert_file_contents_and_write_region_use_shared_runtime_",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let base = std::env::temp_dir().join(format!(
-        "neovm-vm-fileio-insert-write-{}",
-        std::process::id()
-    ));
+    let base = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-vm-fileio-insert-write-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).expect("create base");
     std::fs::write(base.join("alpha.txt"), b"abcdef").expect("write alpha");
@@ -1164,9 +1190,18 @@ fn vm_file_name_helper_builtins_use_direct_dispatch() {
 
 #[test]
 fn vm_dired_builtins_use_shared_default_directory_state() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "vm_dired_builtins_use_shared_default_directory_state",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let base =
-        std::env::temp_dir().join(format!("neovm-vm-dired-default-dir-{}", std::process::id()));
+    let base = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-vm-dired-default-dir-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let fixture = base.join("fixtures");
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&fixture).expect("create fixture dir");
@@ -1210,11 +1245,18 @@ fn vm_dired_builtins_use_shared_default_directory_state() {
 
 #[test]
 fn vm_file_name_completion_callable_predicate_uses_shared_runtime_callback() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "vm_file_name_completion_callable_predicate_uses_shared_runti",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let base = std::env::temp_dir().join(format!(
-        "neovm-vm-file-name-completion-callable-{}",
-        std::process::id()
-    ));
+    let base = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-vm-file-name-completion-callable-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let fixture = base.join("fixtures");
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&fixture).expect("create fixture dir");
@@ -1252,8 +1294,17 @@ fn vm_file_name_completion_callable_predicate_uses_shared_runtime_callback() {
 
 #[test]
 fn vm_file_metadata_builtins_use_shared_runtime_state() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("vm_file_metadata_builtins_use_shared_runtime_state")
+            .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let base = std::env::temp_dir().join(format!("neovm-vm-file-metadata-{}", std::process::id()));
+    let base = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-vm-file-metadata-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).expect("create base");
     let alpha = base.join("alpha.txt");
@@ -1297,11 +1348,18 @@ fn vm_file_metadata_builtins_use_shared_runtime_state() {
 
 #[test]
 fn vm_file_metadata_tail_and_coding_scan_builtins_use_direct_dispatch() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "vm_file_metadata_tail_and_coding_scan_builtins_use_direct_di",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let base = std::env::temp_dir().join(format!(
-        "neovm-vm-file-metadata-tail-{}",
-        std::process::id()
-    ));
+    let base = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-vm-file-metadata-tail-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).expect("create base");
     std::fs::write(base.join("alpha.txt"), b"alpha").expect("write alpha");
@@ -1341,8 +1399,18 @@ fn vm_file_metadata_tail_and_coding_scan_builtins_use_direct_dispatch() {
 
 #[test]
 fn vm_file_setters_and_display_stubs_use_direct_dispatch() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "vm_file_setters_and_display_stubs_use_direct_dispatch",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let base = std::env::temp_dir().join(format!("neovm-vm-file-setters-{}", std::process::id()));
+    let base = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-vm-file-setters-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).expect("create base");
     let base_str = format!("{}/", base.to_string_lossy());

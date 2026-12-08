@@ -1,5 +1,6 @@
 use crate::production_capabilities::CargoCapability;
 use crate::*;
+use neomacs_test_env::TestScratchDir;
 
 /// `perf` and `pin-reference` are launched, not linked, and the launch must
 /// not go through fresh-build's option parser (which would demand a profile).
@@ -53,7 +54,7 @@ fn nix_runtime_closure_includes_the_cxx_standard_library() {
 #[cfg(unix)]
 fn linux_desktop_assets_install_the_runtime_window_identity() {
     let repo_root = repository_root();
-    let fixture = tempdir();
+    let fixture = test_temp_dir();
 
     let output = Command::new("bash")
         .arg(repo_root.join("scripts/install-linux-desktop-assets.sh"))
@@ -570,7 +571,7 @@ fn doom_install_contract_uses_neomacs_in_an_isolated_home() {
     use std::os::unix::fs::PermissionsExt;
 
     let repo_root = repository_root();
-    let fixture = tempdir();
+    let fixture = test_temp_dir();
     let doom_repository = fixture.join("doomemacs");
     let doom_bin = doom_repository.join("bin");
     let fake_neomacs = fixture.join("neomacs");
@@ -930,7 +931,7 @@ fn windows_installer_removes_the_previous_owned_payload_before_replacement() {
 #[cfg(unix)]
 fn windows_uninstall_manifest_names_only_packaged_files_and_empty_directories() {
     let repo_root = repository_root();
-    let fixture = tempdir();
+    let fixture = test_temp_dir();
     let package = fixture.join("package");
     let output = fixture.join("uninstall-files.nsh");
     fs::create_dir_all(package.join("bin")).unwrap();
@@ -965,7 +966,7 @@ fn windows_uninstall_manifest_names_only_packaged_files_and_empty_directories() 
 #[cfg(unix)]
 fn windows_gstreamer_packager_accepts_official_pango_runtime_shape() {
     let repo_root = repository_root();
-    let fixture = tempdir();
+    let fixture = test_temp_dir();
     let gst_root = fixture.join("gstreamer");
     let gst_bin = gst_root.join("bin");
     let package_root = fixture.join("package");
@@ -986,7 +987,13 @@ fn windows_gstreamer_packager_accepts_official_pango_runtime_shape() {
         "pangowin32-1.0-0.dll",
     ];
     for dll in runtime_dlls {
-        fs::write(gst_bin.join(dll), b"fixture").unwrap();
+        fs::write(
+            gst_bin.join(
+                ::neomacs_test_env::RelativeTestPath::new(dll).expect("relative test fixture path"),
+            ),
+            b"fixture",
+        )
+        .unwrap();
     }
 
     let output = Command::new("bash")
@@ -1010,8 +1017,6 @@ fn windows_gstreamer_packager_accepts_official_pango_runtime_shape() {
             "packager must copy {dll} beside neomacs.exe"
         );
     }
-
-    fs::remove_dir_all(fixture).unwrap();
 }
 
 fn parse_options(args: &[&str]) -> FreshBuildOptions {
@@ -1556,7 +1561,7 @@ fn usage_places_preloaded_lisp_compile_before_final_pdump() {
 /// rewritten, so the pipeline only prints its INFO line when it acted).
 #[test]
 fn tracked_ldefs_boot_restore_rewrites_only_a_changed_file() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let path = tempdir.join("ldefs-boot.el");
     let tracked = b";; tracked bootstrap autoloads\n";
     fs::write(&path, b";; regenerated from loaddefs.el\n").unwrap();
@@ -1573,7 +1578,7 @@ fn tracked_ldefs_boot_restore_rewrites_only_a_changed_file() {
 
 #[test]
 fn parse_preloaded_lisp_sources_matches_gnu_lisp_mk_shape() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
     fs::create_dir_all(lisp_root.join("progmodes")).unwrap();
     fs::create_dir_all(lisp_root.join("leim")).unwrap();
@@ -1608,7 +1613,7 @@ fn parse_preloaded_lisp_sources_matches_gnu_lisp_mk_shape() {
 
 #[test]
 fn preloaded_characters_dependencies_match_gnu_makefile_rule() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
     fs::create_dir_all(lisp_root.join("international")).unwrap();
     fs::write(lisp_root.join("international/charscript.el"), "").unwrap();
@@ -1625,7 +1630,7 @@ fn preloaded_characters_dependencies_match_gnu_makefile_rule() {
 
 #[test]
 fn bytecode_rebuild_with_dependencies_follows_newer_dependency_elc() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let source = tempdir.join("characters.el");
     let dependency = tempdir.join("emoji-zwj.el");
     fs::write(&source, "").unwrap();
@@ -1921,7 +1926,7 @@ fn check_leim_list_updater_is_a_prerequisite() {
 
 #[test]
 fn loaddefs_contents_find_a_removed_source() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     fs::write(tempdir.join("present.el"), "").unwrap();
     assert!(!loaddefs_contents_reference_missing_source(
         ";;; Generated autoloads from present.el\n",
@@ -1995,12 +2000,26 @@ fn loaddefs_files_with_missing_sources_scan_named_secondary_outputs() {
 /// removing the primary sources, while secondary seeds and bytecode stay.
 #[test]
 fn incremental_missing_source_forces_full_regeneration_without_touching_bytecode() {
-    let repo = tempdir();
+    let repo = test_temp_dir();
     let lisp = repo.join("lisp");
     fs::create_dir_all(lisp.join("emacs-lisp")).unwrap();
     for stem in ["loaddefs", "emacs-lisp/cl-loaddefs"] {
-        fs::write(lisp.join(format!("{stem}.el")), ";; generated\n").unwrap();
-        fs::write(lisp.join(format!("{stem}.elc")), ";ELC\n").unwrap();
+        fs::write(
+            lisp.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{stem}.el"))
+                    .expect("relative test fixture path"),
+            ),
+            ";; generated\n",
+        )
+        .unwrap();
+        fs::write(
+            lisp.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{stem}.elc"))
+                    .expect("relative test fixture path"),
+            ),
+            ";ELC\n",
+        )
+        .unwrap();
     }
     fs::write(lisp.join("theme-loaddefs.el"), ";; themes\n").unwrap();
     fs::write(
@@ -2010,8 +2029,8 @@ fn incremental_missing_source_forces_full_regeneration_without_touching_bytecode
     .unwrap();
 
     let options = FreshBuildOptions {
-        repo_root: repo.clone(),
-        runtime_root: repo.clone(),
+        repo_root: repo.path().to_path_buf(),
+        runtime_root: repo.path().to_path_buf(),
         bin_dir: repo.join("target/release"),
         profile: BuildProfile::Release,
         production_capabilities: ProductionCapabilities::for_host().unwrap(),
@@ -2053,7 +2072,6 @@ fn incremental_missing_source_forces_full_regeneration_without_touching_bytecode
         lisp.join("loaddefs.elc").is_file(),
         "incremental mode never deletes bytecode it did not prove stale"
     );
-    fs::remove_dir_all(&repo).ok();
 }
 
 /// An output that receives no surviving definitions is never rewritten by the
@@ -2125,7 +2143,7 @@ fn leim_list_generation_prefers_newer_sources_before_loading_quail() {
 fn failed_leim_list_generation_removes_the_partial_output() {
     use std::os::unix::fs::PermissionsExt;
 
-    let repo = tempdir();
+    let repo = test_temp_dir();
     let lisp = repo.join("lisp");
     fs::create_dir_all(lisp.join("leim")).unwrap();
     fs::create_dir_all(repo.join("leim")).unwrap();
@@ -2142,8 +2160,8 @@ fn failed_leim_list_generation_removes_the_partial_output() {
     fs::set_permissions(&bootstrap, fs::Permissions::from_mode(0o755)).unwrap();
 
     let options = FreshBuildOptions {
-        repo_root: repo.clone(),
-        runtime_root: repo.clone(),
+        repo_root: repo.path().to_path_buf(),
+        runtime_root: repo.path().to_path_buf(),
         bin_dir,
         profile: BuildProfile::Release,
         production_capabilities: ProductionCapabilities::for_host().unwrap(),
@@ -2164,7 +2182,6 @@ fn failed_leim_list_generation_removes_the_partial_output() {
         !lisp.join("leim/leim-list.el").exists(),
         "a failed update left a partial list that would pass an mtime check"
     );
-    fs::remove_dir_all(&repo).ok();
 }
 
 #[test]
@@ -2251,7 +2268,7 @@ fn check_reports_subdirs_drift_and_round_trips_through_update() {
 
 #[test]
 fn parse_compile_first_skips_native_entries_by_default() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
     fs::create_dir_all(lisp_root.join("emacs-lisp")).unwrap();
     fs::write(lisp_root.join("emacs-lisp/early.el"), "").unwrap();
@@ -2271,7 +2288,7 @@ endif
 
 #[test]
 fn parse_compile_first_includes_native_entries_when_enabled() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
     fs::create_dir_all(lisp_root.join("emacs-lisp")).unwrap();
     fs::write(lisp_root.join("emacs-lisp/early.el"), "").unwrap();
@@ -2453,12 +2470,17 @@ fn compile_main_rebuild_closure_follows_gnu_make_prerequisites() {
 
 #[test]
 fn compile_main_sources_needing_rebuild_follows_newer_prerequisite_elc() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
     let progmodes = lisp_root.join("progmodes");
     fs::create_dir_all(&progmodes).unwrap();
 
-    let source = |name: &str| progmodes.join(format!("{name}.el"));
+    let source = |name: &str| {
+        progmodes.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("{name}.el"))
+                .expect("relative test fixture path"),
+        )
+    };
     let dep = source("dep");
     let target = source("target");
     let downstream = source("downstream");
@@ -2484,7 +2506,7 @@ fn compile_main_sources_needing_rebuild_follows_newer_prerequisite_elc() {
 
 #[test]
 fn generated_lisp_bytecode_files_collects_nested_elc_files() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
     fs::create_dir_all(lisp_root.join("emacs-lisp")).unwrap();
     fs::create_dir_all(lisp_root.join("org")).unwrap();
@@ -2563,10 +2585,10 @@ fn generated_custom_finder_source_files_match_gnu_autogen_scope() {
 
 #[test]
 fn custom_and_finder_dirs_follow_gnu_subdir_filters() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
+    fs::create_dir_all(&lisp_root).unwrap();
     for dir in [
-        "",
         "calendar",
         "leim",
         "leim/quail",
@@ -2574,7 +2596,10 @@ fn custom_and_finder_dirs_follow_gnu_subdir_filters() {
         "term",
         "term/xterm",
     ] {
-        fs::create_dir_all(lisp_root.join(dir)).unwrap();
+        fs::create_dir_all(lisp_root.join(
+            ::neomacs_test_env::RelativeTestPath::new(dir).expect("relative test fixture path"),
+        ))
+        .unwrap();
     }
 
     let custom = lisp_dirs_for_custom_dependencies(&lisp_root)
@@ -2604,17 +2629,20 @@ fn custom_and_finder_dirs_follow_gnu_subdir_filters() {
 
 #[test]
 fn loaddefs_dirs_follow_gnu_subdirs_almost_filter() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
+    fs::create_dir_all(&lisp_root).unwrap();
     for dir in [
-        "",
         "calendar",
         "obsolete",
         "obsolete/child",
         "term",
         "term/xterm",
     ] {
-        fs::create_dir_all(lisp_root.join(dir)).unwrap();
+        fs::create_dir_all(lisp_root.join(
+            ::neomacs_test_env::RelativeTestPath::new(dir).expect("relative test fixture path"),
+        ))
+        .unwrap();
     }
 
     let dirs = loaddefs_dirs(&lisp_root)
@@ -2633,10 +2661,10 @@ fn loaddefs_dirs_follow_gnu_subdirs_almost_filter() {
 
 #[test]
 fn subdirs_update_dirs_follow_gnu_subdirs_subdirs_filter() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
+    fs::create_dir_all(&lisp_root).unwrap();
     for dir in [
-        "",
         "cedet",
         "cedet/semantic",
         "cedet-extra",
@@ -2648,7 +2676,10 @@ fn subdirs_update_dirs_follow_gnu_subdirs_subdirs_filter() {
         "term",
         "term/xterm",
     ] {
-        fs::create_dir_all(lisp_root.join(dir)).unwrap();
+        fs::create_dir_all(lisp_root.join(
+            ::neomacs_test_env::RelativeTestPath::new(dir).expect("relative test fixture path"),
+        ))
+        .unwrap();
     }
 
     let dirs = lisp_dirs_for_subdirs_update(&lisp_root)
@@ -2672,7 +2703,7 @@ fn subdirs_update_dirs_follow_gnu_subdirs_subdirs_filter() {
 
 #[test]
 fn update_subdirs_file_matches_gnu_script_order_and_filters() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
     fs::create_dir_all(&lisp_root).unwrap();
     for dir in [
@@ -2692,7 +2723,10 @@ fn update_subdirs_file_matches_gnu_script_order_and_filters() {
         "vc",
         "work~",
     ] {
-        fs::create_dir_all(lisp_root.join(dir)).unwrap();
+        fs::create_dir_all(lisp_root.join(
+            ::neomacs_test_env::RelativeTestPath::new(dir).expect("relative test fixture path"),
+        ))
+        .unwrap();
     }
 
     let change = update_subdirs_file(&lisp_root).unwrap();
@@ -2710,7 +2744,7 @@ fn update_subdirs_file_matches_gnu_script_order_and_filters() {
 
 #[test]
 fn update_subdirs_file_removes_stale_file_when_no_subdirs_remain() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
     fs::create_dir_all(&lisp_root).unwrap();
     fs::create_dir_all(lisp_root.join("term")).unwrap();
@@ -2726,7 +2760,7 @@ fn update_subdirs_file_removes_stale_file_when_no_subdirs_remain() {
 
 #[test]
 fn compile_main_sources_follow_gnu_no_byte_compile_filter() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
     fs::create_dir_all(lisp_root.join("sub")).unwrap();
     fs::write(lisp_root.join("a.el"), "").unwrap();
@@ -3177,7 +3211,7 @@ plain-entry
 
 #[test]
 fn executable_fingerprint_patch_is_idempotent() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let binary = tempdir.join("neomacs");
     let mut contents = b"prefix".to_vec();
     contents.extend_from_slice(FINGERPRINT_MAGIC_START);
@@ -3198,7 +3232,7 @@ fn executable_fingerprint_patch_is_idempotent() {
 
 #[test]
 fn executable_fingerprint_patches_all_records() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let binary = tempdir.join("neomacs");
     let mut contents = Vec::new();
     for label in [b"one".as_slice(), b"two".as_slice()] {
@@ -3220,7 +3254,7 @@ fn executable_fingerprint_patches_all_records() {
 
 #[test]
 fn executable_role_copy_replaces_existing_file() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let source = tempdir.join("neomacs");
     let destination = tempdir.join("neomacs-temacs");
     fs::write(&source, b"primary executable").unwrap();
@@ -3234,7 +3268,7 @@ fn executable_role_copy_replaces_existing_file() {
 #[cfg(unix)]
 #[test]
 fn executable_role_copy_breaks_existing_hardlink() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let source = tempdir.join("neomacs");
     let cargo_dep_artifact = tempdir.join("deps-neomacs-temacs");
     let destination = tempdir.join("neomacs-temacs");
@@ -3271,10 +3305,13 @@ fn cargo_program_uses_path_lookup() {
 
 #[test]
 fn resolve_program_on_path_returns_absolute_path_from_path() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let bin = tempdir.join("bin");
     fs::create_dir_all(&bin).unwrap();
-    let cargo = bin.join(executable_name("cargo"));
+    let cargo = bin.join(
+        ::neomacs_test_env::RelativeTestPath::new(executable_name("cargo"))
+            .expect("relative test fixture path"),
+    );
     fs::write(&cargo, "").unwrap();
 
     assert_eq!(
@@ -3286,7 +3323,7 @@ fn resolve_program_on_path_returns_absolute_path_from_path() {
 #[cfg(windows)]
 #[test]
 fn resolve_program_on_path_uses_pathext_before_extensionless_files() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let bin = tempdir.join("bin");
     fs::create_dir_all(&bin).unwrap();
     fs::write(bin.join("gunzip"), "not a Windows executable").unwrap();
@@ -3406,7 +3443,7 @@ fn unidata_generator_args_use_gnu_batch_shape() {
 
 #[test]
 fn generated_unidata_source_files_match_gnu_gen_clean_shape() {
-    let tempdir = tempdir();
+    let tempdir = test_temp_dir();
     let repo = tempdir.join("repo");
     let lisp = repo.join("lisp");
     let admin = repo.join("admin/unidata");
@@ -3525,7 +3562,7 @@ fn motion_parity_repo_root() -> PathBuf {
 #[test]
 #[cfg(unix)]
 fn motion_parity_compare_refuses_two_sweeps_of_different_frames() {
-    let fixture = tempdir();
+    let fixture = test_temp_dir();
     let wide = fixture.join("gnu-160.txt");
     let narrow = fixture.join("neo-80.txt");
     fs::write(&wide, motion_parity_fixture((160, 49), 160, 47, "(0 1)")).unwrap();
@@ -3552,7 +3589,7 @@ fn motion_parity_compare_refuses_two_sweeps_of_different_frames() {
 #[test]
 #[cfg(unix)]
 fn motion_parity_compare_allows_a_geometry_mismatch_only_when_asked() {
-    let fixture = tempdir();
+    let fixture = test_temp_dir();
     let wide = fixture.join("gnu-160.txt");
     let narrow = fixture.join("neo-80.txt");
     fs::write(&wide, motion_parity_fixture((160, 49), 160, 47, "(0 1)")).unwrap();
@@ -3578,7 +3615,7 @@ fn motion_parity_compare_allows_a_geometry_mismatch_only_when_asked() {
 #[test]
 #[cfg(unix)]
 fn motion_parity_compare_headline_carries_the_frame_it_measured() {
-    let fixture = tempdir();
+    let fixture = test_temp_dir();
     let gnu = fixture.join("gnu.txt");
     let neo = fixture.join("neo.txt");
     fs::write(&gnu, motion_parity_fixture((80, 23), 80, 21, "(0 1)")).unwrap();
@@ -3604,7 +3641,7 @@ fn motion_parity_compare_headline_carries_the_frame_it_measured() {
 #[test]
 #[cfg(unix)]
 fn motion_parity_compare_refuses_when_the_two_editors_describe_different_windows() {
-    let fixture = tempdir();
+    let fixture = test_temp_dir();
     let gnu = fixture.join("gnu.txt");
     let neo = fixture.join("neo.txt");
     // Same frame -- the same question -- but the two editors answer it with
@@ -3671,7 +3708,7 @@ fn motion_parity_audit_run_fails_when_the_sweep_wrote_no_probes() {
     // 0 -- the question a check must answer is what it reports when the
     // artifact is EMPTY, not only when it is absent.
     let repo_root = motion_parity_repo_root();
-    let fixture = tempdir();
+    let fixture = test_temp_dir();
     let out = fixture.join("no-probes.txt");
     let output = Command::new("bash")
         .arg(repo_root.join("scripts/l205-audit-run.sh"))
@@ -3716,7 +3753,7 @@ fn motion_parity_audit_run_says_when_the_editor_itself_could_not_be_run() {
     // 127 is the shell's own answer for "not found or not executable", and it
     // is what scripts/motion-parity-pty.py deliberately exits with.
     let repo_root = motion_parity_repo_root();
-    let fixture = tempdir();
+    let fixture = test_temp_dir();
     let out = fixture.join("missing-editor.txt");
     let missing = fixture.join("no-such-editor");
     let output = Command::new("bash")
@@ -3784,7 +3821,7 @@ fn motion_parity_compare_refuses_a_sweep_that_did_not_write_its_probes() {
     // and a header-only file -- geometry stamped, no probes -- did the same
     // while looking legitimate.  Ledger 210.
     let repo_root = motion_parity_repo_root();
-    let fixture = tempdir();
+    let fixture = test_temp_dir();
 
     let empty_a = fixture.join("empty-a.txt");
     let empty_b = fixture.join("empty-b.txt");
@@ -3854,8 +3891,8 @@ fn motion_parity_audit_stamps_the_frame_and_the_window_height() {
 
 /// A minimal Lisp tree for `--check`: `lisp/Makefile.in`, `lisp/loadup.el`,
 /// and whatever sources the test adds under `lisp/`.
-fn check_fixture(makefile: &str) -> (PathBuf, PathBuf) {
-    let root = tempdir();
+fn check_fixture(makefile: &str) -> (TestScratchDir, PathBuf) {
+    let root = test_temp_dir();
     let lisp = root.join("lisp");
     fs::create_dir_all(&lisp).unwrap();
     fs::write(lisp.join("Makefile.in"), makefile).unwrap();
@@ -3892,17 +3929,9 @@ fn write_file_newer_than(path: &Path, contents: &str, older: &Path) {
     );
 }
 
-fn tempdir() -> PathBuf {
-    let dir = repository_root().join("tmp").join(format!(
-        "xtask-tests-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir_all(&dir).unwrap();
-    dir
+fn test_temp_dir() -> TestScratchDir {
+    TestScratchDir::new_in(repository_root().join("tmp"), "xtask-tests")
+        .expect("create xtask test scratch")
 }
 
 fn write_elc_newer_than(source: &Path, older: &Path) {
@@ -3944,7 +3973,7 @@ fn write_elc_newer_than(source: &Path, older: &Path) {
 /// unchanged, so a generator added later is covered without being registered.
 #[test]
 fn regenerating_a_lisp_source_with_identical_bytes_does_not_age_its_bytecode() {
-    let root = tempdir();
+    let root = test_temp_dir();
     let lisp = root.join("lisp");
     fs::create_dir_all(lisp.join("cedet/semantic/bovine")).unwrap();
 
@@ -4038,7 +4067,7 @@ fn regenerating_a_lisp_source_with_identical_bytes_does_not_age_its_bytecode() {
 /// nobody listed is still covered.
 #[test]
 fn the_mtime_capture_covers_every_el_under_the_tree_and_no_elc() {
-    let root = tempdir();
+    let root = test_temp_dir();
     let lisp = root.join("lisp");
     fs::create_dir_all(lisp.join("international")).unwrap();
     fs::create_dir_all(lisp.join("nested/deeper")).unwrap();
@@ -4111,7 +4140,7 @@ fn stale_bytecode_count(root: &Path) -> usize {
 /// RED before ledger 207.
 #[test]
 fn a_no_byte_compile_run_deletes_no_bytecode_it_will_not_put_back() {
-    let repo = tempdir();
+    let repo = test_temp_dir();
     let lisp = repo.join("lisp");
     fs::create_dir_all(lisp.join("emacs-lisp")).unwrap();
     fs::create_dir_all(lisp.join("org")).unwrap();
@@ -4126,8 +4155,22 @@ fn a_no_byte_compile_run_deletes_no_bytecode_it_will_not_put_back() {
         "dired-loaddefs",
     ];
     for stem in pairs {
-        fs::write(lisp.join(format!("{stem}.el")), ";; generated\n").unwrap();
-        fs::write(lisp.join(format!("{stem}.elc")), ";ELC\n").unwrap();
+        fs::write(
+            lisp.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{stem}.el"))
+                    .expect("relative test fixture path"),
+            ),
+            ";; generated\n",
+        )
+        .unwrap();
+        fs::write(
+            lisp.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{stem}.elc"))
+                    .expect("relative test fixture path"),
+            ),
+            ";ELC\n",
+        )
+        .unwrap();
     }
     fs::write(
         lisp.join("theme-loaddefs.el"),
@@ -4136,8 +4179,8 @@ fn a_no_byte_compile_run_deletes_no_bytecode_it_will_not_put_back() {
     .unwrap();
 
     let options = FreshBuildOptions {
-        repo_root: repo.clone(),
-        runtime_root: repo.clone(),
+        repo_root: repo.path().to_path_buf(),
+        runtime_root: repo.path().to_path_buf(),
         bin_dir: repo.join("target/release"),
         profile: BuildProfile::Release,
         production_capabilities: ProductionCapabilities::for_host().unwrap(),
@@ -4178,7 +4221,6 @@ fn a_no_byte_compile_run_deletes_no_bytecode_it_will_not_put_back() {
          those files now load as source through load-with-code-conversion, \
          which rewrites last-coding-system-used under whatever called `load'"
     );
-    fs::remove_dir_all(&repo).ok();
 }
 
 /// On a run that WILL recompile, primary `.elc` files must go, while secondary
@@ -4188,19 +4230,33 @@ fn a_no_byte_compile_run_deletes_no_bytecode_it_will_not_put_back() {
 /// break, and without it "never delete anything" would satisfy both.
 #[test]
 fn a_recompiling_run_clears_primary_but_keeps_secondary_loaddefs_bytecode() {
-    let repo = tempdir();
+    let repo = test_temp_dir();
     let lisp = repo.join("lisp");
     fs::create_dir_all(lisp.join("emacs-lisp")).unwrap();
     fs::create_dir_all(lisp.join("org")).unwrap();
     for stem in ["loaddefs", "emacs-lisp/cl-loaddefs", "org/org-loaddefs"] {
-        fs::write(lisp.join(format!("{stem}.el")), ";; generated\n").unwrap();
-        fs::write(lisp.join(format!("{stem}.elc")), ";ELC\n").unwrap();
+        fs::write(
+            lisp.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{stem}.el"))
+                    .expect("relative test fixture path"),
+            ),
+            ";; generated\n",
+        )
+        .unwrap();
+        fs::write(
+            lisp.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{stem}.elc"))
+                    .expect("relative test fixture path"),
+            ),
+            ";ELC\n",
+        )
+        .unwrap();
     }
     fs::write(lisp.join("theme-loaddefs.el"), ";; no-byte-compile: t\n").unwrap();
 
     let options = FreshBuildOptions {
-        repo_root: repo.clone(),
-        runtime_root: repo.clone(),
+        repo_root: repo.path().to_path_buf(),
+        runtime_root: repo.path().to_path_buf(),
         bin_dir: repo.join("target/release"),
         profile: BuildProfile::Release,
         production_capabilities: ProductionCapabilities::for_host().unwrap(),
@@ -4231,7 +4287,6 @@ fn a_recompiling_run_clears_primary_but_keeps_secondary_loaddefs_bytecode() {
     assert!(!lisp.join("loaddefs.elc").is_file());
     assert!(!lisp.join("emacs-lisp/cl-loaddefs.elc").is_file());
     assert!(lisp.join("org/org-loaddefs.elc").is_file());
-    fs::remove_dir_all(&repo).ok();
 }
 
 /// **Secondary loaddefs are inputs to the full autoload scrape, not merely
@@ -4251,7 +4306,7 @@ fn a_recompiling_run_clears_primary_but_keeps_secondary_loaddefs_bytecode() {
 /// RED before the loaddefs lifecycle fix.
 #[test]
 fn full_loaddefs_regeneration_keeps_secondary_bootstrap_seeds_loadable() {
-    let repo = tempdir();
+    let repo = test_temp_dir();
     let lisp = repo.join("lisp");
     fs::create_dir_all(lisp.join("net")).unwrap();
     fs::write(lisp.join("loaddefs.el"), ";; generated primary\n").unwrap();
@@ -4264,8 +4319,8 @@ fn full_loaddefs_regeneration_keeps_secondary_bootstrap_seeds_loadable() {
     fs::write(lisp.join("net/tramp-loaddefs.elc"), ";ELC\n").unwrap();
 
     let options = FreshBuildOptions {
-        repo_root: repo.clone(),
-        runtime_root: repo.clone(),
+        repo_root: repo.path().to_path_buf(),
+        runtime_root: repo.path().to_path_buf(),
         bin_dir: repo.join("target/release"),
         profile: BuildProfile::Release,
         production_capabilities: ProductionCapabilities::for_host().unwrap(),
@@ -4302,7 +4357,6 @@ fn full_loaddefs_regeneration_keeps_secondary_bootstrap_seeds_loadable() {
         lisp.join("net/tramp-loaddefs.elc").is_file(),
         "the compiled seed must remain loadable throughout the scrape"
     );
-    fs::remove_dir_all(&repo).ok();
 }
 
 /// **GNU's `compile-main` rule has one home.**
@@ -4318,7 +4372,7 @@ fn full_loaddefs_regeneration_keeps_secondary_bootstrap_seeds_loadable() {
 fn compile_main_reads_gnus_rule_from_the_shared_module() {
     use compile_main_rule::BytecodeCoverage;
 
-    let repo = tempdir();
+    let repo = test_temp_dir();
     let lisp = repo.join("lisp");
     fs::create_dir_all(&lisp).unwrap();
     fs::write(lisp.join("plain.el"), ";;; plain.el\n").unwrap();
@@ -4354,7 +4408,6 @@ fn compile_main_reads_gnus_rule_from_the_shared_module() {
     assert!(compile_main_should_consider(&lisp.join("plain.el")).unwrap());
     assert!(!compile_main_should_consider(&lisp.join("exempt.el")).unwrap());
     assert!(compile_main_should_consider(&lisp.join("kept.el")).unwrap());
-    fs::remove_dir_all(&repo).ok();
 }
 
 // ---------------------------------------------------------------------------
@@ -4419,7 +4472,7 @@ fn motion_parity_delta_output(output: &std::process::Output) -> String {
 #[test]
 #[cfg(unix)]
 fn motion_parity_delta_refuses_a_sweep_that_wrote_nothing() {
-    let fixture = tempdir();
+    let fixture = test_temp_dir();
     let before_gnu = fixture.join("before-gnu.txt");
     let before_neo = fixture.join("before-neo.txt");
     let after_gnu = fixture.join("after-gnu.txt");
@@ -4455,7 +4508,7 @@ fn motion_parity_delta_refuses_a_sweep_that_wrote_nothing() {
 #[test]
 #[cfg(unix)]
 fn motion_parity_delta_refuses_a_before_and_after_taken_in_different_frames() {
-    let fixture = tempdir();
+    let fixture = test_temp_dir();
     let before_gnu = fixture.join("before-gnu.txt");
     let before_neo = fixture.join("before-neo.txt");
     let after_gnu = fixture.join("after-gnu.txt");
@@ -4490,7 +4543,7 @@ fn motion_parity_delta_refuses_a_before_and_after_taken_in_different_frames() {
 #[test]
 #[cfg(unix)]
 fn motion_parity_delta_fails_when_a_probe_that_agreed_becomes_divergent() {
-    let fixture = tempdir();
+    let fixture = test_temp_dir();
     let before_gnu = fixture.join("before-gnu.txt");
     let before_neo = fixture.join("before-neo.txt");
     let after_gnu = fixture.join("after-gnu.txt");
@@ -4536,7 +4589,7 @@ fn motion_parity_delta_fails_when_a_probe_that_agreed_becomes_divergent() {
 #[test]
 #[cfg(unix)]
 fn motion_parity_delta_scores_a_fixed_probe_as_fixed() {
-    let fixture = tempdir();
+    let fixture = test_temp_dir();
     let before_gnu = fixture.join("before-gnu.txt");
     let before_neo = fixture.join("before-neo.txt");
     let after_gnu = fixture.join("after-gnu.txt");
@@ -4590,7 +4643,7 @@ fn write_matching_bootstrap_stamp(options: &FreshBuildOptions) {
 /// Build a hermetic repo fixture with NO `.git` directory, fresh Lisp bytecode,
 /// generated outputs, bootstrap-sensitive Rust/reference inputs, and a matching
 /// `v2` fresh-build stamp.
-fn bootstrap_escalation_fixture() -> (PathBuf, PathBuf, FreshBuildOptions, PipelinePaths) {
+fn bootstrap_escalation_fixture() -> (TestScratchDir, PathBuf, FreshBuildOptions, PipelinePaths) {
     let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
     write_fresh_elc(&lisp.join("loadup.el"));
     fs::write(lisp.join("leaf.el"), "(provide 'leaf)\n").unwrap();
@@ -4656,7 +4709,7 @@ fn bootstrap_escalation_fixture() -> (PathBuf, PathBuf, FreshBuildOptions, Pipel
     fs::write(&unidata_src, "0041;LATIN CAPITAL LETTER A\n").unwrap();
 
     let options = FreshBuildOptions::parse_with_env(
-        root.clone(),
+        root.path().to_path_buf(),
         ["--release"].into_iter().map(OsString::from),
         ParseEnv::default(),
     )
@@ -4720,7 +4773,7 @@ fn check_reports_bootstrap_needed_when_stamp_missing_or_xtask_input_drifts() {
     // Explicit --incremental --check reflects the opt-out (does not report
     // bootstrap work when Lisp artifacts themselves are fresh).
     let inc_check_options = FreshBuildOptions::parse_with_env(
-        root.clone(),
+        root.path().to_path_buf(),
         ["--check", "--incremental"].into_iter().map(OsString::from),
         ParseEnv::default(),
     )
@@ -4728,8 +4781,6 @@ fn check_reports_bootstrap_needed_when_stamp_missing_or_xtask_input_drifts() {
     let opt_out_report = crate::rebuild_check::check(&inc_check_options).unwrap();
     assert!(!opt_out_report.bootstrap_needed());
     assert!(!opt_out_report.has_work(), "{opt_out_report:?}");
-
-    fs::remove_dir_all(&root).ok();
 }
 
 /// TDD case (1): changing any bootstrap-sensitive Rust or reference input on
@@ -4811,8 +4862,6 @@ fn default_fresh_build_auto_escalates_on_bootstrap_sensitive_input_drift_and_set
             BootstrapPlanDecision::IncrementalClean
         );
     }
-
-    fs::remove_dir_all(&root).ok();
 }
 
 /// TDD case (2): a pure leaf `lisp/*.el` edit does NOT escalate to Bootstrap
@@ -4849,8 +4898,6 @@ fn pure_leaf_lisp_edit_and_unidata_outputs_do_not_escalate() {
     let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
     assert!(!report.bootstrap_needed());
     assert_eq!(report.compile_main.files, vec![lisp.join("leaf.el")]);
-
-    fs::remove_dir_all(&root).ok();
 }
 
 /// TDD case (3): a missing stamp or an unreadable (legacy/unknown-header) stamp
@@ -4858,7 +4905,7 @@ fn pure_leaf_lisp_edit_and_unidata_outputs_do_not_escalate() {
 /// written.
 #[test]
 fn missing_or_legacy_stamp_escalates_once_then_settles() {
-    let (root, lisp, options, paths) = bootstrap_escalation_fixture();
+    let (_root, lisp, options, paths) = bootstrap_escalation_fixture();
 
     // Case 3a: stamp missing.
     fs::remove_file(neomacs_test_env::fresh_build_stamp::stamp_path(
@@ -4905,8 +4952,6 @@ fn missing_or_legacy_stamp_escalates_once_then_settles() {
         settled_res.decision,
         BootstrapPlanDecision::IncrementalClean
     );
-
-    fs::remove_dir_all(&root).ok();
 }
 
 /// Explicit `--incremental` opts out of auto-escalation when bootstrap inputs
@@ -4916,7 +4961,7 @@ fn missing_or_legacy_stamp_escalates_once_then_settles() {
 fn explicit_incremental_honors_opt_out_without_clearing_drift() {
     let (root, lisp, auto_options, paths) = bootstrap_escalation_fixture();
     let inc_options = FreshBuildOptions::parse_with_env(
-        root.clone(),
+        root.path().to_path_buf(),
         ["--release", "--incremental"]
             .into_iter()
             .map(OsString::from),
@@ -4957,8 +5002,6 @@ fn explicit_incremental_honors_opt_out_without_clearing_drift() {
             bootstrap_inputs::BootstrapInputDrift::InputsChanged { .. }
         )
     ));
-
-    fs::remove_dir_all(&root).ok();
 }
 
 /// r3 Finding #1 (RED before fix): editing a COMPILE_FIRST byte-compiler file
@@ -4978,7 +5021,7 @@ fn compile_first_byte_compiler_edit_auto_escalates() {
         write_fresh_elc(&lisp.join(name));
     }
     let options = FreshBuildOptions::parse_with_env(
-        root.clone(),
+        root.path().to_path_buf(),
         ["--release"].into_iter().map(OsString::from),
         ParseEnv::default(),
     )
@@ -5003,8 +5046,6 @@ fn compile_first_byte_compiler_edit_auto_escalates() {
     let report = crate::rebuild_check::check(&check_options(&root)).unwrap();
     assert!(report.bootstrap_needed());
     assert!(report.has_work());
-
-    fs::remove_dir_all(&root).ok();
 }
 
 /// r3 Finding #2 (RED before fix): editing crates/xtask/compile-deps.el or
@@ -5043,8 +5084,6 @@ fn xtask_compile_deps_el_and_cargo_toml_edits_auto_escalate() {
         assert!(report.bootstrap_needed(), "--check must report {rel} drift");
         finalize_fresh_build_stamp(&paths, &resolution).unwrap();
     }
-
-    fs::remove_dir_all(&root).ok();
 }
 
 /// r3 Findings #3, #5, and Item 8 (RED before fix): direct Lisp generator
@@ -5114,8 +5153,6 @@ fn direct_lisp_generators_outer_dump_sources_and_preloaded_macros_auto_escalate(
         }
         finalize_fresh_build_stamp(&paths, &resolution).unwrap();
     }
-
-    fs::remove_dir_all(&root).ok();
 }
 
 /// r3 Finding #4 (RED before fix): an escalated or explicit Bootstrap plan
@@ -5258,8 +5295,6 @@ fn bootstrap_plan_forces_unidata_regeneration_even_when_outputs_are_newer() {
         !log_file.exists(),
         "Incremental must skip up-to-date unidata outputs"
     );
-
-    fs::remove_dir_all(&root).ok();
 }
 
 /// Additional hardening: a corrupted/unreadable stamp auto-escalates and
@@ -5286,7 +5321,7 @@ fn corrupted_stamp_auto_escalates_and_no_byte_compile_preserves_prior_fingerprin
     // subsequent default run still detects the drift and escalates.
     fs::write(root.join("crates/xtask/src/main.rs"), "// drifted again\n").unwrap();
     let nbc_options = FreshBuildOptions::parse_with_env(
-        root.clone(),
+        root.path().to_path_buf(),
         ["--release", "--no-byte-compile"]
             .into_iter()
             .map(OsString::from),
@@ -5309,8 +5344,6 @@ fn corrupted_stamp_auto_escalates_and_no_byte_compile_preserves_prior_fingerprin
             bootstrap_inputs::BootstrapInputDrift::InputsChanged { .. }
         )
     ));
-
-    fs::remove_dir_all(&root).ok();
 }
 
 /// r4 Item 8 (RED before fix): the entire `lisp/emacs-lisp/` compiler/macro
@@ -5371,8 +5404,6 @@ fn emacs_lisp_macro_tree_semantic_drivers_and_build_support_auto_escalate() {
         assert!(report.bootstrap_needed(), "--check must report {rel} drift");
         finalize_fresh_build_stamp(&paths, &resolution).unwrap();
     }
-
-    fs::remove_dir_all(&root).ok();
 }
 
 /// r4 real-workspace sanity guard (RED before fix): compute the bootstrap

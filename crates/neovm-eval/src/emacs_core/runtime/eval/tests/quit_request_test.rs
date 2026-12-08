@@ -2056,7 +2056,7 @@ fn sf2_no_production_set_quit_flag_value_calls() {
         ),
         (
             "crates/neovm-eval/src/emacs_core/runtime/eval/command_loop.rs",
-            "Context::record_quit_interrupts_inner",
+            "Context::apply_single_quit_press_effect",
         ),
         (
             "crates/neovm-eval/src/emacs_core/runtime/eval/command_loop.rs",
@@ -3747,4 +3747,403 @@ fn eval_level_abort_for_pending_os_signal_signals_quit_via_double_maybe_quit() {
             assert_eq!(ctx.eval_str("debug-on-quit").unwrap(), Value::T);
         },
     );
+}
+
+// ---------------------------------------------------------------------------
+// Step 11 P2a: Unified single-claimant `QuitRequest::try_claim_quit` rows
+// (Lead #21549 Conditions 1 & 2, Peer #21554 Requirements 1-4)
+// ---------------------------------------------------------------------------
+
+/// Step 11 P2a / Peer Req 4a: N OS threads racing `try_claim_quit(false, ...)`
+/// on 1 press across repeated rounds must yield strictly ONE `Normal { presses: 1 }`
+/// and N-1 `QuitClaim::None` on every round (Linux x86_64 & macOS arm64).
+#[test]
+fn p2a_single_claimant_n_threads_racing_one_press_yields_one_normal_claim() {
+    use neovm_value::quit::{QuitClaim, QuitPollState, QuitRequest, TtyEscapePolicy};
+    use std::sync::{Arc, Barrier};
+
+    const THREADS: usize = 4;
+    const ROUNDS: usize = 200;
+    const POLL_NORMAL: QuitPollState = QuitPollState {
+        inhibit_quit: false,
+        raw_quit_flag_non_nil: false,
+    };
+
+    let req = QuitRequest::new();
+    let start_barrier = Arc::new(Barrier::new(THREADS + 1));
+    let end_barrier = Arc::new(Barrier::new(THREADS + 1));
+    let claims = Arc::new(std::sync::Mutex::new(Vec::<QuitClaim>::new()));
+
+    let mut handles = Vec::with_capacity(THREADS);
+    for _ in 0..THREADS {
+        let r = req.with_non_main_owner(true);
+        let sb = Arc::clone(&start_barrier);
+        let eb = Arc::clone(&end_barrier);
+        let claims = Arc::clone(&claims);
+        handles.push(std::thread::spawn(move || {
+            for _ in 0..ROUNDS {
+                sb.wait();
+                let c = r.try_claim_quit(POLL_NORMAL, TtyEscapePolicy::Suppress);
+                claims.lock().unwrap().push(c);
+                eb.wait();
+            }
+        }));
+    }
+
+    for round in 0..ROUNDS {
+        req.clear();
+        req.set_main_owns_keyboard_quit(false);
+        claims.lock().unwrap().clear();
+        req.request();
+        start_barrier.wait();
+        end_barrier.wait();
+        let results = claims.lock().unwrap();
+        let normal_winners = results
+            .iter()
+            .filter(|c| matches!(c, QuitClaim::Normal { presses: 1 }))
+            .count();
+        let none_losers = results
+            .iter()
+            .filter(|c| matches!(c, QuitClaim::None))
+            .count();
+        assert_eq!(
+            normal_winners, 1,
+            "round {round}: strictly 1 Normal winner expected, got {:?}",
+            *results
+        );
+        assert_eq!(
+            none_losers,
+            THREADS - 1,
+            "round {round}: all other claimants must observe None, got {:?}",
+            *results
+        );
+        assert_eq!(req.owned_pending(), 0);
+    }
+
+    for h in handles {
+        h.join().unwrap();
+    }
+}
+
+/// Step 11 P2a / Peer Req 4b + B2 + r6.1 A5:
+/// - N OS threads racing `try_claim_quit` under `inhibit-quit` on 3 presses
+///   yield strictly ONE `ForceQuit { presses: 3 }` and N-1 `None`, with
+///   `force_quit_count == 3`.
+/// - 1 or 2 presses under `inhibit-quit` yield 0 claims and preserve pending.
+/// - A 4th press when `raw_quit_flag_non_nil == true` and `force_quit_count == 3`
+///   yields `QuitClaim::None` (exact `count == 3` crossing, GNU `keyboard.c:12714-12718`).
+/// - When `main_owns_keyboard_quit == true`, non-Main owners observe `QuitClaim::None` (B2).
+#[test]
+fn p2a_single_claimant_n_threads_racing_three_presses_under_inhibit_yields_one_force_quit() {
+    use neovm_value::quit::{QuitClaim, QuitPollState, QuitRequest, TtyEscapePolicy};
+    use std::sync::{Arc, Barrier};
+
+    const THREADS: usize = 4;
+    const ROUNDS: usize = 200;
+    const POLL_NORMAL: QuitPollState = QuitPollState {
+        inhibit_quit: false,
+        raw_quit_flag_non_nil: false,
+    };
+    const POLL_INHIBIT: QuitPollState = QuitPollState {
+        inhibit_quit: true,
+        raw_quit_flag_non_nil: false,
+    };
+    const POLL_INHIBIT_RAW: QuitPollState = QuitPollState {
+        inhibit_quit: true,
+        raw_quit_flag_non_nil: true,
+    };
+
+    let req = QuitRequest::new();
+    let owner = req.with_non_main_owner(true);
+
+    // B2: deferral to Main blocks non-Main claims even for 3 presses.
+    req.set_main_owns_keyboard_quit(true);
+    req.request_n(3);
+    assert_eq!(
+        owner.try_claim_quit(POLL_NORMAL, TtyEscapePolicy::Suppress),
+        QuitClaim::None
+    );
+    assert_eq!(
+        owner.try_claim_quit(POLL_INHIBIT, TtyEscapePolicy::Suppress),
+        QuitClaim::None
+    );
+    assert_eq!(req.owned_pending(), 3);
+    req.clear();
+    req.set_main_owns_keyboard_quit(false);
+
+    // Below 3 presses under inhibit-quit: no claim, presses preserved.
+    req.request_n(2);
+    assert_eq!(
+        owner.try_claim_quit(POLL_INHIBIT, TtyEscapePolicy::Suppress),
+        QuitClaim::None
+    );
+    assert_eq!(req.owned_pending(), 2);
+    req.clear();
+
+    let start_barrier = Arc::new(Barrier::new(THREADS + 1));
+    let end_barrier = Arc::new(Barrier::new(THREADS + 1));
+    let claims = Arc::new(std::sync::Mutex::new(Vec::<QuitClaim>::new()));
+
+    let mut handles = Vec::with_capacity(THREADS);
+    for _ in 0..THREADS {
+        let r = req.with_non_main_owner(true);
+        let sb = Arc::clone(&start_barrier);
+        let eb = Arc::clone(&end_barrier);
+        let claims = Arc::clone(&claims);
+        handles.push(std::thread::spawn(move || {
+            for _ in 0..ROUNDS {
+                sb.wait();
+                let c = r.try_claim_quit(POLL_INHIBIT, TtyEscapePolicy::Suppress);
+                claims.lock().unwrap().push(c);
+                eb.wait();
+            }
+        }));
+    }
+
+    for round in 0..ROUNDS {
+        req.clear();
+        claims.lock().unwrap().clear();
+        req.request_n(3);
+        start_barrier.wait();
+        end_barrier.wait();
+        let results = claims.lock().unwrap();
+        let force_winners = results
+            .iter()
+            .filter(|c| matches!(c, QuitClaim::ForceQuit { presses: 3 }))
+            .count();
+        let none_losers = results
+            .iter()
+            .filter(|c| matches!(c, QuitClaim::None))
+            .count();
+        assert_eq!(
+            force_winners, 1,
+            "round {round}: strictly 1 ForceQuit winner expected, got {:?}",
+            *results
+        );
+        assert_eq!(
+            none_losers,
+            THREADS - 1,
+            "round {round}: all other claimants must observe None, got {:?}",
+            *results
+        );
+        assert_eq!(req.force_quit_count_for_test(), 3);
+        assert_eq!(req.owned_pending(), 0);
+    }
+
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    // Exact count == 3 rule (r6.1 A5): a 4th press while raw quit-flag stayed
+    // non-nil and force_quit_count == 3 does NOT trigger a second ForceQuit.
+    assert_eq!(req.force_quit_count_for_test(), 3);
+    req.request();
+    assert_eq!(
+        owner.try_claim_quit(POLL_INHIBIT_RAW, TtyEscapePolicy::Suppress),
+        QuitClaim::None
+    );
+    assert_eq!(req.owned_pending(), 1);
+    req.clear();
+}
+
+/// `#21794` F1 (HIGH): `set_inhibit_quit_value` on ForceQuit MUST write the
+/// owner slab's `Channel::BufferLocal(buf)` `let` binding when a thread runs
+/// `(with-current-buffer b (setq-local inhibit-quit 'orig) (let ((inhibit-quit t)) ...))`
+/// so (1) the thread actually quits on the 3rd `C-g`, and (2) after the `let`
+/// unwinds, `(buffer-local-value 'inhibit-quit b)` is still `'orig` (not `nil`).
+#[test]
+fn p2a_f1_force_quit_let_over_buffer_local_inhibit_quit_quits_and_restores_local() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    ctx.set_green_threading_mode_at_construction_for_test();
+    ctx.start_green_threads()
+        .expect("start Green threads to project inhibit-quit into owner slabs");
+
+    // Drive real 3x C-g inside `(save-current-buffer (set-buffer b) (set (make-local-variable 'inhibit-quit) 'orig) (let ((inhibit-quit t)) ...))`
+    // using a live Green worker (owner slab active!) so `Channel::BufferLocal(buf)` is exercised directly.
+    ctx.eval_str(
+        r#"(progn
+             (setq p2a-f1-buf (get-buffer-create " *p2a-f1-worker*"))
+             (save-current-buffer
+               (set-buffer p2a-f1-buf)
+               (set (make-local-variable 'inhibit-quit) 'orig))
+             (setq p2a-f1-ready nil
+                   p2a-f1-outcome nil)
+             (setq p2a-f1-th
+                   (make-thread
+                    (lambda ()
+                      (save-current-buffer
+                        (set-buffer p2a-f1-buf)
+                        (setq p2a-f1-outcome
+                              (condition-case nil
+                                  (let ((inhibit-quit t))
+                                    (setq p2a-f1-ready t)
+                                    (while t (thread-yield)))
+                                (quit 'quitted)))))
+                    "p2a-f1-worker"))
+             (while (null p2a-f1-ready) (thread-yield)))"#,
+    )
+    .expect("spawn p2a-f1-worker");
+
+    let control = ctx.green_control();
+    let quit_bg = ctx.quit_requested.clone();
+    let sender = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while control.main_owns_keyboard_quit() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Main never entered thread-join"
+            );
+            std::thread::yield_now();
+        }
+        quit_bg.request_n(3);
+    });
+    let out = ctx
+        .eval_str(
+            r#"(progn
+                 (thread-join p2a-f1-th)
+                 (list p2a-f1-outcome
+                       (local-variable-p 'inhibit-quit p2a-f1-buf)
+                       (buffer-local-value 'inhibit-quit p2a-f1-buf)))"#,
+        )
+        .expect("join p2a-f1-worker");
+    sender.join().unwrap();
+    assert_eq!(
+        crate::emacs_core::print::print_value(&out),
+        "(quitted t orig)",
+        "F1: 3x C-g inside (let ((inhibit-quit t))) over buffer-local 'orig must quit and restore 'orig"
+    );
+    ctx.quit_requested.clear();
+    ctx.set_quit_flag_value(Value::NIL);
+    ctx.set_inhibit_quit_value(Value::NIL);
+    ctx.green_teardown();
+}
+
+/// `#21794` F2 (MEDIUM): ForceQuit clearing a `let`-bound `inhibit-quit` MUST
+/// NOT overwrite `global_quit_flags.inhibit_quit` when the canonical global
+/// `inhibit-quit` is still `t`.
+#[test]
+fn p2a_f2_force_quit_in_let_preserves_global_inhibit_quit_mirror() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    ctx.set_green_threading_mode_at_construction_for_test();
+    ctx.start_green_threads()
+        .expect("start Green threads for owner-slab let");
+    ctx.eval_str("(setq inhibit-quit t)")
+        .expect("global inhibit-quit t");
+    assert!(ctx.quit_requested.load_global_quit_flags().inhibit_quit);
+
+    // Bind `(let ((inhibit-quit t)) ...)` via specbind, then trigger `set_inhibit_quit_value(NIL)`
+    // (as ForceQuit does) and verify the global mirror STILL reflects canonical `t`!
+    let sym = ctx.inhibit_quit_symbol;
+    let saved_spec = ctx.specpdl.len();
+    ctx.specbind_resolved(sym, Value::T)
+        .expect("let-bind inhibit-quit t");
+    ctx.set_inhibit_quit_value(Value::NIL);
+    assert!(
+        ctx.quit_requested.load_global_quit_flags().inhibit_quit,
+        "F2: ForceQuit writing a let-bound inhibit-quit slot must NOT clear global_quit_flags.inhibit_quit"
+    );
+    assert!(
+        !ctx.is_inhibit_quit_live(),
+        "live let-bound inhibit-quit must become nil after ForceQuit"
+    );
+    ctx.unbind_to(saved_spec);
+    assert!(
+        ctx.is_inhibit_quit_live(),
+        "after unwinding let, canonical global inhibit-quit must remain t"
+    );
+    assert!(ctx.quit_requested.load_global_quit_flags().inhibit_quit);
+    ctx.set_inhibit_quit_value(Value::NIL);
+    ctx.green_teardown();
+}
+
+/// `#21794` F3 (LOW): Presses spent on controlling-TTY emergency escape MUST
+/// NOT advance `force_quit_count` (even when `inhibit-quit` is `nil`).
+#[test]
+fn p2a_f3_controlling_tty_escape_does_not_advance_force_quit_count() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static ESCAPES: AtomicUsize = AtomicUsize::new(0);
+    fn accept_escape(_ctx: &mut Context) -> bool {
+        ESCAPES.fetch_add(1, Ordering::SeqCst);
+        true
+    }
+    ESCAPES.store(0, Ordering::SeqCst);
+
+    crate::test_utils::with_unit_tty_emergency_escape_hook(accept_escape, || {
+        let mut ctx = Context::new(crate::test_utils::unit_runtime());
+        ctx.quit_requested.clear();
+        // Prime raw `quit-flag = t` and `force_quit_count = 1`, with `inhibit-quit = nil`.
+        ctx.record_quit_interrupts(1);
+        assert_eq!(ctx.quit_requested.force_quit_count_for_test(), 1);
+
+        // Now a 2nd C-g arrives while `quit-flag` is already non-nil on a controlling TTY:
+        // `maybe_quit()` must invoke emergency escape, consume 1 press, and NOT advance
+        // `force_quit_count` past 1!
+        ctx.quit_requested.request();
+        let _ = ctx.maybe_quit();
+        assert_eq!(
+            ESCAPES.load(Ordering::SeqCst),
+            1,
+            "controlling-TTY emergency escape must run for 2nd press"
+        );
+        assert_eq!(
+            ctx.quit_requested.force_quit_count_for_test(),
+            1,
+            "F3: press spent on controlling-TTY emergency escape must NOT advance force_quit_count"
+        );
+        ctx.quit_requested.clear();
+        ctx.set_quit_flag_value(Value::NIL);
+    });
+}
+
+/// `#21794` F6 (MEDIUM): Main with `(setq-local inhibit-quit t)` receiving 3
+/// `C-g` presses quits via ForceQuit, keeps `(local-variable-p 'inhibit-quit)`
+/// == `t`, sets the buffer-local value to `nil`, and leaves `(default-value
+/// 'inhibit-quit)` untouched.
+#[test]
+fn p2a_f6_main_buffer_local_inhibit_quit_force_quit_keeps_local_and_sets_nil() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    ctx.eval_str(
+        r#"(progn
+             (set-default 'inhibit-quit 'default-kept)
+             (setq p2a-f6-buf (get-buffer-create " *p2a-f6-main*"))
+             (set-buffer p2a-f6-buf)
+             (set (make-local-variable 'inhibit-quit) t))"#,
+    )
+    .expect("setup buffer-local inhibit-quit on Main");
+    assert!(ctx.is_inhibit_quit_live());
+
+    // 1st and 2nd C-g: inhibited, must not quit.
+    ctx.quit_requested.request_n(2);
+    assert!(ctx.maybe_quit().is_ok());
+    assert!(ctx.is_inhibit_quit_live());
+
+    // 3rd C-g: ForceQuit sets buffer-local value to nil (keeping binding) and signals quit!
+    ctx.quit_requested.request();
+    let quit_res = ctx.maybe_quit();
+    assert!(
+        quit_res
+            .as_ref()
+            .err()
+            .and_then(|f| f.as_signal())
+            .is_some_and(|s| s.symbol_name() == "quit"),
+        "F6: 3rd C-g on Main buffer-local inhibit-quit must signal quit, got {quit_res:?}"
+    );
+
+    let post = ctx
+        .eval_str(
+            r#"(save-current-buffer
+                 (set-buffer p2a-f6-buf)
+                 (list (local-variable-p 'inhibit-quit)
+                       inhibit-quit
+                       (default-value 'inhibit-quit)))"#,
+        )
+        .expect("inspect post-ForceQuit state");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&post),
+        "(t nil default-kept)",
+        "F6: ForceQuit on buffer-local inhibit-quit must keep local-variable-p == t, set local to nil, leave default untouched"
+    );
+    ctx.quit_requested.clear();
+    ctx.set_quit_flag_value(Value::NIL);
+    ctx.eval_str("(set-default 'inhibit-quit nil)").unwrap();
 }

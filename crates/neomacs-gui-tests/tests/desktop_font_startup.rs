@@ -248,7 +248,8 @@ fn check_fixture_with_font(
     font: Option<&str>,
 ) -> GuiRunResult {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests").join(scenario);
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-desktop-font-startup")
+        .expect("create owned GUI scratch");
     let receipt = artifacts.join("presentation.sexp");
     match fs::remove_file(&receipt) {
         Ok(()) => {}

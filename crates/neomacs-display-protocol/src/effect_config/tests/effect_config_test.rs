@@ -2985,3 +2985,29 @@ fn every_effect_name_has_a_schema_covering_exactly_its_properties() {
          them: {missing:?}"
     );
 }
+
+#[test]
+fn effect_command_applies_and_reads_typed_without_serde_json_round_trip_21244() {
+    let source = include_str!("../../effect_command.rs");
+    assert!(
+        !source.contains("serde_json"),
+        "effect_command.rs must mutate and read VisualConfig/EffectsConfig via typed dispatch, not serde_json"
+    );
+
+    let baseline = VisualConfig::default();
+    let updated = baseline
+        .apply_effects(&[EffectOperation::set(
+            "cursor-blink",
+            [
+                ("enabled", EffectValue::Bool(false)),
+                ("interval", EffectValue::Number(0.75)),
+            ],
+        )])
+        .expect("typed cursor-blink update");
+    assert!(!updated.cursor_blink.enabled);
+    assert_eq!(updated.cursor_blink.interval, Duration::from_millis(750));
+    let reset = updated
+        .apply_effects(&[EffectOperation::reset("cursor-blink")])
+        .expect("typed cursor-blink reset");
+    assert_eq!(reset, baseline);
+}

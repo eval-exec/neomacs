@@ -1111,6 +1111,19 @@ impl KeyboardRuntime {
         })
     }
 
+    /// Return whether any kboard has queued low-level unread events (GNU
+    /// `kboard->kbd_queue_has_data`, `src/keyboard.c:3701-3712`),
+    /// excluding deferred `unread_switch_frame` (`unread_selection_event`) and
+    /// Lisp `unread-command-events`.
+    ///
+    /// GNU narrows this scan to `current_kboard` when `single_kboard` is set;
+    /// Neomacs does not yet track `single_kboard`, so like the other
+    /// `KeyboardRuntime` predicates below this scans `self.kboards()`.
+    pub(crate) fn has_pending_kboard_unread_events(&self) -> bool {
+        self.kboards()
+            .any(|kboard| !kboard.unread_events.is_empty())
+    }
+
     /// Return whether a keyboard read can consume a queued low-level or
     /// deferred-selection event before consulting the frontend transport.
     /// The filtered `input-pending-p` predicate is intentionally separate.
@@ -1484,6 +1497,12 @@ pub struct CommandLoop {
     /// static with no `DEFVAR`, so unlike the counter it compares against it
     /// is right for it to live here.
     pub last_auto_save_input_events: i64,
+    /// GNU `unsigned timers_run` (`src/keyboard.c:340`, `:4876`): incremented
+    /// whenever `timer_check_2` finishes invoking `timer-event-handler` for a
+    /// ripe timer. Stored as `u32` (GNU's C `unsigned`) so it packs into the
+    /// existing 4-byte padding alongside the bool/enum flags without growing
+    /// `CommandLoop` or shifting `Context` field offsets.
+    pub(crate) timers_run: u32,
     /// Size of the most recently selected non-minibuffer buffer, in
     /// characters. GNU keeps this separately because a minibuffer input wait
     /// should scale idle auto-save latency from the edited buffer, not from
@@ -1519,6 +1538,7 @@ impl CommandLoop {
             idle_start_time: None,
             last_idle_start_time: None,
             last_auto_save_input_events: 0,
+            timers_run: 0,
             last_non_minibuffer_size: 0,
         }
     }

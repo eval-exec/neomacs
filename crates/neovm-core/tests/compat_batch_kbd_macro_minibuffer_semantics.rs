@@ -1,9 +1,9 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 #[test]
 fn batch_keyboard_macro_drives_the_minibuffer_like_gnu_emacs() {
+    let harness =
+        common::CanonicalHarness::new("batch_keyboard_macro_drives_the_minibuffer_like_gnu_emacs");
     let form = r#"(progn
   (defun neovm-test-read-string ()
     (interactive)
@@ -15,8 +15,8 @@ fn batch_keyboard_macro_drives_the_minibuffer_like_gnu_emacs() {
             [?\r]))
   neovm-test-read-string-result)"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
 
     assert_eq!(
         neovm, gnu,
@@ -26,6 +26,9 @@ fn batch_keyboard_macro_drives_the_minibuffer_like_gnu_emacs() {
 
 #[test]
 fn dynamically_bound_minibuffer_hooks_observe_the_real_minibuffer_lifecycle() {
+    let harness = common::CanonicalHarness::new(
+        "dynamically_bound_minibuffer_hooks_observe_the_real_minibuffer_lifecycle",
+    );
     let form = r#"(progn
   (defvar neovm-test-minibuffer-hook-log nil)
   (defvar neovm-test-minibuffer-result nil)
@@ -52,8 +55,8 @@ fn dynamically_bound_minibuffer_hooks_observe_the_real_minibuffer_lifecycle() {
         (nreverse neovm-test-minibuffer-hook-log)
         neovm-test-minibuffer-result))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
 
     assert_eq!(
         neovm, gnu,

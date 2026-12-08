@@ -83,6 +83,9 @@ never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_try_nmjit	run_loop	# INTERPRET
 never	emacs_core/runtime/bytecode/vm.rs	owner_nmjit_refused	run_loop	# INTERPRETER step (3) S3b: #[cold] #[inline(never)] -> ! fail-closed exit when the owner port refuses the compiled call
 always	emacs_core/runtime/bytecode/vm.rs	Vm::owner_alloc_cons	run_loop,inline	# ALLOCATION A1: owner mode only (`if OWNER && owner_mode_active()`, folded away on Main): an Option test and the port's book bump on the Cons/List arms; #[inline(always)]
 never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_ticket_begin	run_loop	# INTERPRETER-r0 step 1: owner mode only (`if OWNER`), #[cold] #[inline(never)]: the ticket bracket's request
+never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_ticket_begin_retry	run_loop	# Step 8a: owner mode only (`if OWNER`), #[cold] #[inline(never)]: cold-admission warm ticket without subtracting retried dispatch
+never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_ticket_begin_for_op	run_loop	# Step 8a: owner mode only (`if OWNER`), #[cold] #[inline(never)]: opcode-attributed ticket bracket request
+never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_attribute_call_escape	run_loop	# Step 8a: owner mode only (`if OWNER`), #[cold] #[inline(never)]: classify Call escape while attached under ticket
 never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_ticket_end	run_loop	# INTERPRETER-r0 step 1: owner mode only, #[cold] #[inline(never)]: the ticket bracket's give-back
 never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_ticket_end_or_abort	run_loop	# INTERPRETER-r0 step 1: owner mode only, #[cold] #[inline(never)]
 never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_stop_or_interrupt	run_loop	# INTERPRETER-r0 step 1: owner mode only, #[cold] #[inline(never)]: the poll's slow path

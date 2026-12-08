@@ -677,45 +677,119 @@ fn position_queries_preserve_end_of_buffer_insertion_rows() {
 }
 
 #[test]
-fn position_queries_keep_full_sparse_fontification_callback_extent() {
+fn position_query_in_fontified_font_lock_buffer_stops_after_target_row() {
+    use neovm_core::{buffer::LispCharPos1, window::WindowLayoutQueryScope};
+    let (mut eval, frame, window) = position_query_fixture(&"ordinary row\n".repeat(40), 400, 320);
+    eval.eval_str(
+        r#"(progn
+             (put-text-property (point-min) (point-max) 'fontified t)
+             (setq fontification-functions
+                   (list (lambda (start)
+                           (put-text-property start (min (point-max) (+ start 80)) 'fontified t)))))"#,
+    )
+    .unwrap();
+    let result = WindowLayoutQueryEngine::new_without_font_metrics()
+        .query_window_layout(
+            &mut eval,
+            frame,
+            window,
+            WindowLayoutQueryScope::Position {
+                target: LispCharPos1::new(2),
+            },
+        )
+        .unwrap();
+    let rows = result.geometry().unwrap().rows.len();
+    assert_eq!(
+        rows, 1,
+        "GNU pos_visible_p (src/xdisp.c:1773) stops after target's row even with fontification-functions set; got {rows} rows"
+    );
+}
+
+#[test]
+fn position_queries_stop_after_target_row_and_skip_post_fold_fontification_like_gnu() {
+    // GNU `pos_visible_p` (src/xdisp.c:1772-1774, 1824) runs `move_it_to` with
+    // `MOVE_TO_POS | MOVE_TO_Y` and completes only the target row. Attested GNU
+    // Emacs 31.1 oracle (`a360712c9d`, `linux-gtk3`) on this exact folded
+    // buffer with `(pos-visible-in-window-p 2 nil t)` and `(posn-at-point 2)`:
+    // `calls=(1)` and `(get-text-property tail 'fontified)` stays `nil`.
     use neovm_core::{buffer::LispCharPos1, window::WindowLayoutQueryScope};
     let hidden = "hidden\n".repeat(2000);
     let text = format!("first\n{hidden}TAIL\n");
     let tail = 7 + hidden.len();
-    let mut observations = Vec::new();
-    for scope in [
-        WindowLayoutQueryScope::Viewport,
-        WindowLayoutQueryScope::Position {
-            target: LispCharPos1::new(2),
-        },
-    ] {
-        let (mut eval, frame, window) = position_query_fixture(&text, 360, 140);
-        eval.eval_str(&format!(r#"(setq buffer-invisibility-spec t) (put-text-property 7 {tail} 'invisible t)
+
+    let vp_first_row = {
+        let (mut eval_vp, frame_vp, window_vp) = position_query_fixture(&text, 360, 140);
+        eval_vp.eval_str(&format!(r#"(setq buffer-invisibility-spec t) (put-text-property 7 {tail} 'invisible t)
             (setq position-fontify-calls nil fontification-functions
                 (list (lambda (start) (setq position-fontify-calls (cons start position-fontify-calls))
                     (put-text-property start (min (point-max) (+ start 80)) 'fontified t))))"#)).unwrap();
-        let result = WindowLayoutQueryEngine::new_without_font_metrics()
-            .query_window_layout(&mut eval, frame, window, scope)
-            .unwrap();
-        let calls = eval
-            .eval_str("(prin1-to-string position-fontify-calls)")
-            .unwrap()
-            .as_runtime_string_owned()
-            .unwrap();
-        let tail_fontified = eval
-            .eval_str(&format!("(get-text-property {tail} 'fontified)"))
+        let vp_result = WindowLayoutQueryEngine::new_without_font_metrics()
+            .query_window_layout(
+                &mut eval_vp,
+                frame_vp,
+                window_vp,
+                WindowLayoutQueryScope::Viewport,
+            )
             .unwrap();
         assert!(
-            tail_fontified.is_t(),
-            "post-fold callback was omitted: {scope:?}"
+            eval_vp
+                .eval_str(&format!("(get-text-property {tail} 'fontified)"))
+                .unwrap()
+                .is_t(),
+            "Viewport query must still fontify visible text after the fold"
         );
-        observations.push((result.geometry().unwrap().rows.clone(), calls));
-    }
-    assert_eq!(observations[0], observations[1]);
+        vp_result.geometry().unwrap().rows[0].clone()
+    };
+
+    let (mut eval, frame, window) = position_query_fixture(&text, 360, 140);
+    eval.eval_str(&format!(
+        r#"(setq buffer-invisibility-spec t) (put-text-property 7 {tail} 'invisible t)
+        (setq position-fontify-calls nil fontification-functions
+            (list (lambda (start) (setq position-fontify-calls (cons start position-fontify-calls))
+                (put-text-property start (min (point-max) (+ start 80)) 'fontified t))))"#
+    ))
+    .unwrap();
+    let pos_result = WindowLayoutQueryEngine::new_without_font_metrics()
+        .query_window_layout(
+            &mut eval,
+            frame,
+            window,
+            WindowLayoutQueryScope::Position {
+                target: LispCharPos1::new(2),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        pos_result.geometry().unwrap().rows.len(),
+        1,
+        "Position query must stop after target row like GNU pos_visible_p"
+    );
+    assert_eq!(
+        pos_result.geometry().unwrap().rows[0],
+        vp_first_row,
+        "target row geometry must match Viewport"
+    );
+    assert!(
+        eval.eval_str("(get-text-property 1 'fontified)")
+            .unwrap()
+            .is_t(),
+        "target row must be fontified"
+    );
+    assert!(
+        eval.eval_str(&format!("(get-text-property {tail} 'fontified)"))
+            .unwrap()
+            .is_nil(),
+        "post-fold tail beyond target row must stay unfontified like GNU pos_visible_p"
+    );
 }
 
 #[test]
-fn position_queries_disable_the_row_stop_when_display_conditions_install_fontification() {
+fn position_queries_fontify_target_row_and_keep_row_stop_when_display_conditions_install_fontification()
+ {
+    // Attested GNU Emacs 31.1 oracle (`a360712c9d`, `linux-gtk3`): when a
+    // `display (when ...)` form installs `fontification-functions` at char 1
+    // during `(pos-visible-in-window-p 3 nil t)`, GNU invokes the hook on the
+    // target row (`f3=t`) and stops after row 1 (`f50=nil`).
     use neovm_core::{buffer::LispCharPos1, window::WindowLayoutQueryScope};
     let (mut eval, frame, window) = position_query_fixture(&"ordinary row\n".repeat(100), 400, 240);
     eval.eval_str(r#"(setq fontification-functions nil position-fontify-calls nil)
@@ -725,7 +799,7 @@ fn position_queries_disable_the_row_stop_when_display_conditions_install_fontifi
                     (setq fontification-functions
                         (list (lambda (start)
                             (setq position-fontify-calls (cons start position-fontify-calls))
-                            (put-text-property start (min (point-max) (+ start 80)) 'fontified t)))))
+                            (put-text-property start (min (point-max) (+ start 20)) 'fontified t)))))
                 nil) . "unused"))"#).unwrap();
     let prefix = WindowLayoutQueryEngine::new_without_font_metrics()
         .query_window_layout(
@@ -737,22 +811,32 @@ fn position_queries_disable_the_row_stop_when_display_conditions_install_fontifi
             },
         )
         .unwrap();
-    let full = WindowLayoutQueryEngine::new_without_font_metrics()
-        .query_window_layout(&mut eval, frame, window, WindowLayoutQueryScope::Viewport)
-        .unwrap();
-    assert!(
-        prefix.geometry().unwrap().rows.len() > 1,
-        "callbacks installed during preparation left a prefix stop"
-    );
     assert_eq!(
-        prefix.geometry().unwrap().rows,
-        full.geometry().unwrap().rows
+        prefix.geometry().unwrap().rows.len(),
+        1,
+        "Position query must stop after target row like GNU pos_visible_p"
     );
     assert!(!eval.eval_str("position-fontify-calls").unwrap().is_nil());
+    assert!(
+        eval.eval_str("(get-text-property 3 'fontified)")
+            .unwrap()
+            .is_t(),
+        "target position must be fontified by callbacks installed during preparation"
+    );
+    assert!(
+        eval.eval_str("(get-text-property 50 'fontified)")
+            .unwrap()
+            .is_nil(),
+        "later rows beyond target must stay unfontified like GNU pos_visible_p"
+    );
 }
 
 #[test]
 fn position_query_cache_observes_newly_enabled_existing_fontification_hooks() {
+    // Attested GNU Emacs 31.1 oracle (`a360712c9d`, `linux-gtk3`): enabling
+    // `fontification-functions` after a callback-free query must bypass the
+    // cached prefix so row 1 is fontified (`f1=t`), while still stopping after
+    // row 1 (`ftail=nil`).
     use neovm_core::{buffer::LispCharPos1, window::WindowLayoutQueryScope};
     let hidden = "hidden\n".repeat(2000);
     let tail = 7 + hidden.len();
@@ -787,15 +871,22 @@ fn position_query_cache_observes_newly_enabled_existing_fontification_hooks() {
         let second = query
             .query_window_layout(&mut eval, frame, window, scope)
             .unwrap();
+        assert_eq!(
+            second.geometry().unwrap().rows.len(),
+            1,
+            "Position query must stop after target row like GNU pos_visible_p"
+        );
         assert!(
-            second.geometry().unwrap().rows.len() > 1,
+            eval.eval_str("(get-text-property 1 'fontified)")
+                .unwrap()
+                .is_t(),
             "cached prefix bypassed newly installed hooks"
         );
         assert!(
             eval.eval_str(&format!("(get-text-property {tail} 'fontified)"))
                 .unwrap()
-                .is_t(),
-            "cached prefix omitted the post-fold callback"
+                .is_nil(),
+            "post-fold tail beyond target row must stay unfontified like GNU pos_visible_p"
         );
         assert!(!eval.eval_str("position-fontify-calls").unwrap().is_nil());
     }
@@ -4868,9 +4959,26 @@ fn tall_partially_visible_point_row_follows_gnu_scroll_and_publishes_cursor() {
             for ln in 1..=30 {
                 text.push_str(&format!("line {ln:02}\n"));
             }
-            // Small graphical window (~140 px text body); tall row (:height 10.0)
-            // is ~230 px > body height.
-            let (mut eval, frame, buffer, window) = incr_editing_frame(&text, 640, 160);
+            // Small graphical window (~7 lines of text body); tall row
+            // (:height 10.0) is strictly taller than the body and line 5 sits
+            // in the bottom half of the body on every platform DPI.
+            let base_px =
+                crate::font::sizing::FontSizing::native_gui().face_height_to_layout_pixels(100);
+            let mut probe_metrics = crate::font::metrics::test_catalog::metrics_service();
+            let base_line_h = probe_metrics
+                .vertical_metrics_for_realized_face_char(
+                    'X',
+                    crate::font::metrics::RealizedFaceFontSelection::new(
+                        "monospace",
+                        400,
+                        false,
+                        base_px,
+                    ),
+                )
+                .map(|m| m.line_height)
+                .expect("monospace vertical metrics for realized GUI frame");
+            let frame_height = (base_line_h * 9.0).round() as u32;
+            let (mut eval, frame, buffer, window) = incr_editing_frame(&text, 640, frame_height);
             realize_test_gui_frame(&mut eval, frame);
             let tall_start = ((tall_line - 1) * 8 + 1) as i64;
             let tall_end = tall_start + 8;
@@ -7447,10 +7555,12 @@ fn tty_row_geometry_only_consumer_and_query_cache_guards() {
     );
     assert!(with_points.point_count() > 0);
 
-    // 2. A carried TtyRowGeometryOnly snapshot from scroll-down (spliced from
-    //    the RowGeometryUntil backward walk) must still settle column-targeted
-    //    `vertical-motion '(10 . 1)` accurately by rejecting the point-free
-    //    snapshot and querying with points.
+    // 2. A carried TtyRowGeometryOnly snapshot from scroll-down (whose newly
+    //    revealed prefix rows from `RowGeometryUntil` are point-free while
+    //    retained overlap suffix rows keep their `FullPresentation` points)
+    //    must still settle column-targeted `vertical-motion '(10 . 1)` on the
+    //    point-free prefix accurately by rejecting the point-free row and
+    //    querying with points.
     let mut display = LayoutEngine::new_without_font_metrics();
     let mut query_engine = LayoutEngine::new_without_font_metrics();
     eval.install_window_layout_query(move |eval, frame, window, scope| {
@@ -7478,7 +7588,17 @@ fn tty_row_geometry_only_consumer_and_query_cache_guards() {
         SnapshotContentKind::TTY_ROW_GEOMETRY_ONLY,
         "TTY scroll-down splicing a RowGeometryUntil walk should carry TtyRowGeometryOnly"
     );
-    assert_eq!(carried.point_count(), 0);
+    let suffix_start = carried
+        .full_points_from_row
+        .expect("spliced TTY scroll-down carried snapshot records FullPresentation suffix start");
+    assert!(
+        suffix_start > 0,
+        "backward-walked prefix rows must stay geometry-only (suffix_start={suffix_start})"
+    );
+    assert!(
+        carried.iter_points().all(|pt| pt.row >= suffix_start),
+        "geometry-only backward-walked prefix rows must emit zero points"
+    );
     let col_after = eval
         .eval_str("(let ((noninteractive nil)) (vertical-motion '(10 . 1)) (current-column))")
         .expect("vertical-motion with goal column")
@@ -7695,6 +7815,14 @@ fn gui_scroll_down_and_burst_use_gui_row_geometry_only_and_bound_work() {
     use std::rc::Rc;
 
     let (mut eval, frame, window) = position_query_fixture("", 640, 578);
+    // Real GUI frames resolve `default` to a concrete monospace family;
+    // `position_query_fixture` starts from `new_context()`'s TTY `"default"`
+    // sentinel, which falls back to a proportional font on macOS where bold
+    // lines are wider than regular lines so pixel-preserving scroll changes col.
+    eval.eval_str(
+        "(internal-set-lisp-face-attribute 'default :family \"monospace\" (selected-frame))",
+    )
+    .expect("set monospace default family");
     eval.eval_str(
         r##"(progn
              (erase-buffer)
@@ -7763,7 +7891,9 @@ fn gui_scroll_down_and_burst_use_gui_row_geometry_only_and_bound_work() {
 
     // 2. Refresh viewport presentation at deep offset, then scroll-down:
     //    must use ONLY PixelsGeometryUntil (GuiRowGeometryOnly) and carry a
-    //    point-free GuiRowGeometryOnly snapshot.
+    //    GuiRowGeometryOnly snapshot whose newly revealed prefix rows are
+    //    point-free while the spliced overlap suffix retains FullPresentation
+    //    points (`full_points_from_row > 0`).
     display.layout_frame_rust(&mut eval, frame);
     activate_last_engine_presentation(&mut eval, &display, frame);
     recorded.borrow_mut().clear();
@@ -7788,7 +7918,22 @@ fn gui_scroll_down_and_burst_use_gui_row_geometry_only_and_bound_work() {
         carried.content_kind,
         SnapshotContentKind::GUI_ROW_GEOMETRY_ONLY
     );
-    assert_eq!(carried.point_count(), 0);
+    // The backward-walked prefix ran `GUI_ROW_GEOMETRY_ONLY` (producing zero
+    // points), while the overlapping suffix spliced from the prior
+    // `FullPresentation` redisplay retains its already-computed points from
+    // `full_points_from_row` onward so `posn-at-point` / `vertical-motion` /
+    // `line-pixel-height` can reuse them without re-walking the viewport.
+    let suffix_start = carried
+        .full_points_from_row
+        .expect("spliced scroll-down carried snapshot records FullPresentation suffix start");
+    assert!(
+        suffix_start > 0,
+        "backward-walked prefix rows must stay geometry-only (suffix_start={suffix_start})"
+    );
+    assert!(
+        carried.iter_points().all(|pt| pt.row >= suffix_start),
+        "geometry-only backward-walked prefix rows must emit zero points"
+    );
 
     // 3. scroll-preserve-screen-position = t with non-zero column (col 12):
     //    scroll-down still runs PixelsGeometryUntil for the page and settles
@@ -8529,5 +8674,470 @@ fn gui_scroll_preserve_x_and_next_line_on_long_wrapped_line_avoids_pos1_rewalk_2
     assert!(
         down_full_rows <= 32,
         "scroll-down + vm FullPresentation row work must stay bounded to viewport (got {down_full_rows} rows): {down_queries:?}"
+    );
+}
+
+/// GH #840 Wave 3 (W3-3a): `line-move-visual` (`next-line`) calls
+/// `vertical-motion` twice per command, moving `window.point` between the two
+/// calls while the viewport rows are completely unchanged.
+/// Reusing the fresh viewport snapshot across bare `window.point` moves must
+/// settle `vertical-motion` with ZERO synchronous layout queries when neither
+/// `display-line-numbers` nor static `composition` text properties are active,
+/// while still failing closed (re-querying) when either guard is active.
+#[test]
+fn vertical_motion_after_point_move_reuses_fresh_viewport_snapshot_zero_queries() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (mut eval, frame, _window) = position_query_fixture("", 640, 360);
+    eval.eval_str(
+        r##"(progn
+             (erase-buffer)
+             (setq truncate-lines nil
+                   mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   display-line-numbers nil)
+             (let ((i 0))
+               (while (< i 40)
+                 (insert (format "line-%02d: The quick brown fox jumps over the lazy dog.\n" i))
+                 (setq i (1+ i))))
+             (goto-char (point-min))
+             (set-window-point nil (point-min))
+             (set-window-start nil (point-min) t))"##,
+    )
+    .expect("setup 40-line viewport buffer");
+
+    let query_count = Arc::new(AtomicUsize::new(0));
+    let query_count_cb = Arc::clone(&query_count);
+    let mut query_engine = LayoutEngine::new();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        query_count_cb.fetch_add(1, Ordering::Relaxed);
+        match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install counting gui layout query");
+
+    let mut display = LayoutEngine::new();
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    query_count.store(0, Ordering::Relaxed);
+
+    // Simulate 10 `line-move-visual` steps inside the visible viewport:
+    // each step moves point (and window-point) and runs `vertical-motion`
+    // without a fresh redisplay in between.
+    let mut visited_lines = Vec::new();
+    for _ in 0..10 {
+        let moved = eval
+            .eval_str(
+                "(let ((noninteractive nil))
+                   (vertical-motion 0)
+                   (set-window-point nil (point))
+                   (let ((n (vertical-motion 1)))
+                     (set-window-point nil (point))
+                     (list n (line-number-at-pos))))",
+            )
+            .expect("vertical-motion after point move");
+        visited_lines.push(neovm_core::emacs_core::print::print_value(&moved));
+    }
+    assert_eq!(
+        visited_lines,
+        (2..=11).map(|n| format!("(1 {n})")).collect::<Vec<_>>(),
+        "vertical-motion must advance one line per step"
+    );
+    assert_eq!(
+        query_count.load(Ordering::Relaxed),
+        0,
+        "vertical-motion inside a fresh viewport after bare window.point changes must run 0 layout queries"
+    );
+
+    // Guard 1: when `display-line-numbers` is active, point movement can
+    // alter line-number gutter width/height, so we MUST fail closed and re-query.
+    eval.eval_str("(set (make-local-variable 'display-line-numbers) 'visual)")
+        .expect("enable visual display-line-numbers");
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    query_count.store(0, Ordering::Relaxed);
+    eval.eval_str(
+        "(let ((noninteractive nil))
+           (forward-char 1)
+           (set-window-point nil (point))
+           (vertical-motion 1))",
+    )
+    .expect("vertical-motion with display-line-numbers visual");
+    assert!(
+        query_count.load(Ordering::Relaxed) >= 1,
+        "display-line-numbers active must fail closed and re-query after point move"
+    );
+
+    // Guard 2: when a static `composition` text property is present anywhere
+    // in the buffer, moving point into its interior can uncompose it, so we
+    // MUST fail closed and re-query.
+    eval.eval_str(
+        "(progn
+           (set (make-local-variable 'display-line-numbers) nil)
+           (goto-char (point-min))
+           (compose-region-internal 1 5 \"X\")
+           (set-window-point nil (point-min)))",
+    )
+    .expect("install static composition property");
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    query_count.store(0, Ordering::Relaxed);
+    eval.eval_str(
+        "(let ((noninteractive nil))
+           (goto-char 3)
+           (set-window-point nil 3)
+           (vertical-motion 1))",
+    )
+    .expect("vertical-motion with static composition property");
+    assert!(
+        query_count.load(Ordering::Relaxed) >= 1,
+        "buffer with static composition property must fail closed and re-query after point move"
+    );
+}
+
+/// GH #840 Wave 3 (W3-3c): `line-move-visual` (`next-line`) calls
+/// `(line-pixel-height)` after moving point inside the visible viewport.
+/// Reusing the fresh viewport snapshot across bare `window.point` moves must
+/// answer `(line-pixel-height)` with ZERO layout queries while matching the
+/// exact row height (including taller face-styled rows), and must still fail
+/// closed (re-query) when `display-line-numbers` or static `composition`
+/// text properties are active.
+#[test]
+fn line_pixel_height_after_point_move_reuses_fresh_viewport_snapshot_zero_queries() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (mut eval, frame, _window) = position_query_fixture("", 640, 360);
+    eval.eval_str(
+        r##"(progn
+             (erase-buffer)
+             (setq truncate-lines nil
+                   mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   display-line-numbers nil)
+             (let ((i 0))
+               (while (< i 30)
+                 (let ((p (point)))
+                   (insert (format "line-%02d: sample text\n" i))
+                   (if (= (% i 3) 1)
+                       (put-text-property p (1- (point)) 'face '(:height 180))))
+                 (setq i (1+ i))))
+             (goto-char (point-min))
+             (set-window-point nil (point-min))
+             (set-window-start nil (point-min) t))"##,
+    )
+    .expect("setup mixed-height viewport buffer");
+
+    let query_count = Arc::new(AtomicUsize::new(0));
+    let query_count_cb = Arc::clone(&query_count);
+    let mut query_engine = LayoutEngine::new();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        query_count_cb.fetch_add(1, Ordering::Relaxed);
+        match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install counting gui layout query");
+
+    let mut display = LayoutEngine::new();
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    query_count.store(0, Ordering::Relaxed);
+
+    let mut heights = Vec::new();
+    for _ in 0..9 {
+        let h = eval
+            .eval_str(
+                "(let ((noninteractive nil))
+                   (forward-line 1)
+                   (line-pixel-height))",
+            )
+            .expect("line-pixel-height after forward-line")
+            .as_fixnum()
+            .expect("fixnum height");
+        heights.push(h);
+    }
+    assert_eq!(
+        query_count.load(Ordering::Relaxed),
+        0,
+        "line-pixel-height inside fresh viewport after bare point moves must run 0 layout queries"
+    );
+    // Line 1 (heights[0]) has :height 180, line 2 (heights[1]) is normal height.
+    assert!(
+        heights[0] > heights[1],
+        "cached viewport line-pixel-height must preserve per-row face heights: {heights:?}"
+    );
+    assert_eq!(heights[0], heights[3]);
+    assert_eq!(heights[1], heights[4]);
+
+    // Guard 1: `display-line-numbers` active must fail closed and re-query.
+    eval.eval_str("(set (make-local-variable 'display-line-numbers) 'visual)")
+        .expect("enable visual display-line-numbers");
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    query_count.store(0, Ordering::Relaxed);
+    eval.eval_str("(let ((noninteractive nil)) (forward-line 1) (line-pixel-height))")
+        .expect("line-pixel-height with display-line-numbers");
+    assert!(
+        query_count.load(Ordering::Relaxed) >= 1,
+        "display-line-numbers active must fail closed and re-query on line-pixel-height"
+    );
+
+    // Guard 2: static `composition` property present must fail closed and re-query.
+    eval.eval_str(
+        "(progn
+           (set (make-local-variable 'display-line-numbers) nil)
+           (goto-char (point-min))
+           (compose-region-internal 1 5 \"X\")
+           (set-window-point nil (point-min)))",
+    )
+    .expect("install static composition");
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    query_count.store(0, Ordering::Relaxed);
+    eval.eval_str("(let ((noninteractive nil)) (goto-char 3) (line-pixel-height))")
+        .expect("line-pixel-height with static composition");
+    assert!(
+        query_count.load(Ordering::Relaxed) >= 1,
+        "static composition property must fail closed and re-query on line-pixel-height"
+    );
+}
+
+/// GH #914 RC5: After `scroll-up` or `scroll-down`, the immediately following
+/// `posn-at-point`, `vertical-motion`, and `line-pixel-height` (the sequence
+/// executed by `next-line` -> `line-move-visual`) must reuse the fresh
+/// scroll-carried snapshot (zero body walks / zero motion & line-height
+/// layout queries) while still running mode-line chrome evaluation and failing
+/// closed for point-dependent `(display (when ...))`, `display-line-numbers`,
+/// static `composition`, and height-changing `header-line-format` `:eval`.
+#[test]
+fn scroll_paging_reuses_carried_snapshots_for_posn_motion_and_line_height() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (mut eval, frame, _window) = position_query_fixture("", 800, 400);
+    eval.eval_str(
+        r##"(progn
+             (erase-buffer)
+             (setq truncate-lines nil
+                   header-line-format nil
+                   tab-line-format nil
+                   display-line-numbers nil
+                   scroll-preserve-screen-position nil
+                   next-screen-context-lines 2)
+             (let ((i 0))
+               (while (< i 120)
+                 (insert (format "line-%03d: sample magit diff content for carried snapshot reuse\n" i))
+                 (setq i (1+ i))))
+             (goto-char (point-min))
+             (set-window-point nil (point-min))
+             (set-window-start nil (point-min) t))"##,
+    )
+    .expect("setup 120-line buffer");
+
+    let query_count = Arc::new(AtomicUsize::new(0));
+    let body_walk_count = Arc::new(AtomicUsize::new(0));
+    let query_count_cb = Arc::clone(&query_count);
+    let body_walk_count_cb = Arc::clone(&body_walk_count);
+    let mut query_engine = LayoutEngine::new();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        query_count_cb.fetch_add(1, Ordering::Relaxed);
+        match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => {
+                if query_engine.query_body_cache_state != crate::engine::QueryBodyCacheState::Reused
+                {
+                    body_walk_count_cb.fetch_add(1, Ordering::Relaxed);
+                }
+                WindowLayoutQueryOutcome::Ready(query)
+            }
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install counting gui layout query");
+
+    let mut display = LayoutEngine::new();
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+
+    // 1. Scroll up, then run posn-at-point + vertical-motion + line-pixel-height.
+    eval.eval_str("(let ((noninteractive nil)) (scroll-up nil))")
+        .expect("scroll-up");
+    query_count.store(0, Ordering::Relaxed);
+    body_walk_count.store(0, Ordering::Relaxed);
+    let up_posn = eval
+        .eval_str("(let ((noninteractive nil)) (nth 2 (posn-at-point)))")
+        .expect("posn-at-point after scroll-up");
+    assert_eq!(
+        body_walk_count.load(Ordering::Relaxed),
+        0,
+        "posn-at-point after scroll-up must reuse carried prefix snapshot without a body walk (posn={up_posn:?})"
+    );
+    query_count.store(0, Ordering::Relaxed);
+    let up_vm = eval
+        .eval_str("(let ((noninteractive nil)) (vertical-motion (cons 0 1)))")
+        .expect("vertical-motion after scroll-up");
+    assert_eq!(up_vm, Value::fixnum(1));
+    assert_eq!(
+        query_count.load(Ordering::Relaxed),
+        0,
+        "vertical-motion after scroll-up must reuse carried prefix snapshot with 0 queries"
+    );
+    let up_lph = eval
+        .eval_str("(let ((noninteractive nil)) (line-pixel-height))")
+        .expect("line-pixel-height after scroll-up");
+    assert!(up_lph.as_fixnum().is_some_and(|h| h > 0));
+    assert_eq!(
+        query_count.load(Ordering::Relaxed),
+        0,
+        "line-pixel-height after scroll-up + vertical-motion must reuse carried snapshot with 0 queries"
+    );
+
+    // Redisplay, then scroll down (point stays at last visible row), then run
+    // posn-at-point + vertical-motion + line-pixel-height.
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    eval.eval_str("(let ((noninteractive nil)) (scroll-down nil))")
+        .expect("scroll-down");
+    query_count.store(0, Ordering::Relaxed);
+    body_walk_count.store(0, Ordering::Relaxed);
+    let down_posn = eval
+        .eval_str("(let ((noninteractive nil)) (nth 2 (posn-at-point)))")
+        .expect("posn-at-point after scroll-down");
+    assert!(
+        down_posn.is_cons(),
+        "posn-at-point on last visible row after scroll-down must return (x . y), got {down_posn:?}"
+    );
+    assert_eq!(
+        body_walk_count.load(Ordering::Relaxed),
+        0,
+        "posn-at-point after scroll-down must reuse carried snapshot without a 38-row body walk"
+    );
+    query_count.store(0, Ordering::Relaxed);
+    let down_vm = eval
+        .eval_str("(let ((noninteractive nil)) (vertical-motion (cons 0 1)))")
+        .expect("vertical-motion after scroll-down");
+    assert_eq!(down_vm, Value::fixnum(1));
+    assert_eq!(
+        query_count.load(Ordering::Relaxed),
+        0,
+        "vertical-motion after scroll-down must reuse carried lookahead row with 0 queries"
+    );
+    let down_lph = eval
+        .eval_str("(let ((noninteractive nil)) (line-pixel-height))")
+        .expect("line-pixel-height after scroll-down");
+    assert!(down_lph.as_fixnum().is_some_and(|h| h > 0));
+    assert_eq!(
+        query_count.load(Ordering::Relaxed),
+        0,
+        "line-pixel-height after scroll-down + vertical-motion must reuse carried lookahead row with 0 queries"
+    );
+
+    // Negative guard 1: display-line-numbers active must fail closed.
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    eval.eval_str("(set (make-local-variable 'display-line-numbers) t)")
+        .expect("enable display-line-numbers");
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    eval.eval_str("(let ((noninteractive nil)) (scroll-up nil))")
+        .expect("scroll-up with line numbers");
+    body_walk_count.store(0, Ordering::Relaxed);
+    eval.eval_str("(let ((noninteractive nil)) (posn-at-point))")
+        .expect("posn-at-point with line numbers");
+    assert!(
+        body_walk_count.load(Ordering::Relaxed) >= 1,
+        "display-line-numbers active must fail closed and run a body walk on posn-at-point"
+    );
+
+    // Negative guard 2: header-line :eval side effect must still run on posn-at-point.
+    eval.eval_str(
+        r##"(progn
+             (set (make-local-variable 'display-line-numbers) nil)
+             (setq b914-hl-evals 0)
+             (setq header-line-format '(:eval (progn (setq b914-hl-evals (1+ b914-hl-evals)) "HDR"))))"##,
+    )
+    .expect("install header-line :eval");
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    eval.eval_str("(let ((noninteractive nil)) (scroll-up nil))")
+        .expect("scroll-up with header-line");
+    let evals_before = eval
+        .eval_str("b914-hl-evals")
+        .expect("read b914-hl-evals")
+        .as_fixnum()
+        .unwrap();
+    body_walk_count.store(0, Ordering::Relaxed);
+    eval.eval_str("(let ((noninteractive nil)) (posn-at-point))")
+        .expect("posn-at-point with header-line");
+    let evals_after = eval
+        .eval_str("b914-hl-evals")
+        .expect("read b914-hl-evals after")
+        .as_fixnum()
+        .unwrap();
+    assert!(
+        evals_after > evals_before,
+        "header-line :eval side effect must execute during posn-at-point"
+    );
+    assert!(
+        body_walk_count.load(Ordering::Relaxed) >= 1,
+        "non-empty header-line must fail closed on carried Position reuse"
+    );
+
+    // Negative guard 3: point-dependent `(display (when ...))` property must
+    // fail closed (both `vertical-motion` and `line-pixel-height` after a bare
+    // point move must re-query rather than reusing a snapshot with HasSitesOrUnknown).
+    eval.eval_str(
+        r##"(progn
+             (setq header-line-format nil)
+             (goto-char (point-min))
+             (put-text-property 1 10 'display '(when (eq (point) 1) "COND"))
+             (set-window-point nil (point-min))
+             (set-window-start nil (point-min) t))"##,
+    )
+    .expect("install point-dependent display-when property");
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    query_count.store(0, Ordering::Relaxed);
+    eval.eval_str(
+        "(let ((noninteractive nil))
+           (goto-char 20)
+           (set-window-point nil 20)
+           (line-pixel-height))",
+    )
+    .expect("line-pixel-height with display-when");
+    assert!(
+        query_count.load(Ordering::Relaxed) >= 1,
+        "point-dependent display (when ...) must fail closed and re-query on line-pixel-height"
+    );
+
+    // Negative guard 4: static `composition` text property must fail closed.
+    eval.eval_str(
+        r##"(progn
+             (remove-text-properties 1 10 '(display nil))
+             (goto-char (point-min))
+             (compose-region-internal 1 5 "X")
+             (set-window-point nil (point-min))
+             (set-window-start nil (point-min) t))"##,
+    )
+    .expect("install static composition");
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    query_count.store(0, Ordering::Relaxed);
+    eval.eval_str(
+        "(let ((noninteractive nil))
+           (goto-char 3)
+           (set-window-point nil 3)
+           (vertical-motion 1))",
+    )
+    .expect("vertical-motion with static composition");
+    assert!(
+        query_count.load(Ordering::Relaxed) >= 1,
+        "static composition property must fail closed and re-query on vertical-motion"
     );
 }

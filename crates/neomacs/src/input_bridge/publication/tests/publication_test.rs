@@ -421,9 +421,10 @@ fn gui_move_and_fullscreen_events_follow_primary_frame_owner() {
     };
     let insets = DisplayEvent::WindowFrameInsetsChanged {
         left: 0,
-        top: 32,
+        top: 52,
         right: 0,
         bottom: 0,
+        tool_bar_height: 20,
         emacs_frame_id: 0,
     };
 
@@ -454,9 +455,10 @@ fn gui_move_and_fullscreen_events_follow_primary_frame_owner() {
             KbInputEvent::WindowFrameInsetsChanged {
                 insets: neovm_core::window::NativeFrameInsets {
                     left: 0,
-                    top: 32,
+                    top: 52,
                     right: 0,
                     bottom: 0,
+                    tool_bar_height: 20,
                 },
                 emacs_frame_id: 42,
             },

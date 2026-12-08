@@ -42,17 +42,20 @@ const PROGRAM: &str = r#"(mapcar
       (list spec (mapcar #'number-to-string '(1.5 -0.0 1.0e+INF -1.0e+INF 0.0e+NaN)))))
   '("%.f" "%.0f" "%.g" "%.3e" "%.99999999999999999g" "%.00000000000000000000003g"))"#;
 
-fn gnu_expected() -> String {
+fn gnu_expected(test_spawn: &crate::test_utils::CanonicalTestSpawn) -> String {
     if std::env::var("UPDATE_EXPECT").as_deref() != Ok("1") {
         return include_str!("float_format_units.expect").to_owned();
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let input = root.join(format!(
-        "../../tmp/float-format-units-{}.el",
-        std::process::id()
-    ));
+    let input = test_spawn.tmpdir().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "float-format-units-{}.el",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     std::fs::write(&input, format!("(prin1 {PROGRAM})\n")).expect("GNU probe");
-    let mut command = crate::test_utils::gnu_probe_command();
+    let mut command = test_spawn.gnu_probe_command();
     let output = command
         .args(["-Q", "--batch", "-l"])
         .arg(input)
@@ -76,8 +79,11 @@ fn gnu_expected() -> String {
 
 #[test]
 fn finite_and_nonfinite_format_boundaries_match_saved_gnu() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "finite_and_nonfinite_format_boundaries_match_saved_gnu",
+    );
     crate::test_utils::init_test_tracing();
-    let expected = gnu_expected();
+    let expected = gnu_expected(&test_spawn);
     let mut context = crate::test_utils::new_context();
     let rows = context
         .eval_str(&format!("(quote {expected})"))

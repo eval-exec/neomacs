@@ -445,11 +445,22 @@ impl<'run> QueryRun<'run> {
                 inputs,
                 layout,
             } => {
-                if let Some(partition) = chrome.partition(self.evaluator, &inputs.window, *layout)
-                    && let Some(query) = self.engine.query_cache.get_position(partition, target)
-                {
-                    self.engine.query_body_cache_state = QueryBodyCacheState::Reused;
-                    return Some(query);
+                if let Some(partition) = chrome.partition(self.evaluator, &inputs.window, *layout) {
+                    if let Some(query) = self.engine.query_cache.get_position(partition, target) {
+                        self.engine.query_body_cache_state = QueryBodyCacheState::Reused;
+                        return Some(query);
+                    }
+                    if let Some(query) = try_reuse_scroll_carried_position_query(
+                        self.evaluator,
+                        frame,
+                        window,
+                        &inputs.window,
+                        *layout,
+                        target,
+                    ) {
+                        self.engine.query_body_cache_state = QueryBodyCacheState::Reused;
+                        return Some(query);
+                    }
                 }
                 Some(chrome)
             }
@@ -470,4 +481,81 @@ impl<'run> QueryRun<'run> {
             )
             .into_query()
     }
+}
+
+/// Reuse a fresh scroll-carried viewport (or overlap prefix) snapshot for a
+/// `WindowLayoutQueryScope::Position` query AFTER `MeasuredPositionChrome` has
+/// evaluated chrome and verified post-chrome freshness.
+///
+/// Shares the `#840` Wave 3 point-freshness gate (`fresh_scroll_carried_snapshot_for_motion`)
+/// and fails closed on any hscroll, vscroll, line numbers, top chrome, active
+/// fontification callbacks, chrome/region mismatch, or missing point coverage.
+fn try_reuse_scroll_carried_position_query(
+    evaluator: &neovm_core::emacs_core::Context,
+    frame: neovm_core::window::FrameId,
+    window: neovm_core::window::WindowId,
+    params: &WindowParams,
+    layout: WindowLayoutBox,
+    target: LispCharPos1,
+) -> Option<neovm_core::window::WindowLayoutQuery> {
+    if params.hscroll != 0
+        || params.vscroll != 0
+        || params.display_line_numbers != crate::types::DisplayLineNumbersMode::Off
+        || layout.chrome().header_line_height != 0.0
+        || layout.chrome().tab_line_height != 0.0
+        || window_source_has_fontification_callbacks(evaluator, params.buffer_id)
+    {
+        return None;
+    }
+    let buf_id = neovm_core::buffer::BufferId(params.buffer_id);
+    let current =
+        evaluator.window_display_snapshot_freshness_at_live_point(frame, window, buf_id)?;
+    let carried =
+        evaluator.fresh_scroll_carried_snapshot_for_motion(frame, window, buf_id, &current)?;
+    if carried.window_id != window
+        || !carried.regions_materialized
+        || carried.line_number_cols != 0
+        || WindowChromeMetrics::from_snapshot(&carried) != layout.chrome()
+        || carried.regions != layout.regions()
+    {
+        return None;
+    }
+    let window_start = crate::coords::layout_i64_char_pos_to_lisp_char_pos(params.window_start);
+    let first_row = carried.rows.first()?;
+    if first_row.start_buffer_pos != Some(window_start) {
+        return None;
+    }
+    let zv = crate::coords::layout_i64_char_pos_to_lisp_char_pos(params.walk_end_charpos().get());
+    let body_height = layout.regions().text_body.height.round().max(1.0) as i64;
+    let target_covered = if let Some(pt) = carried.point_for_buffer_pos(target) {
+        carried.row_has_points(pt.row)
+            && pt.role != neovm_core::window::DisplayPointRole::OverlaidMarker
+    } else {
+        let last_visible = carried
+            .rows
+            .iter()
+            .take_while(|row| row.y - first_row.y < body_height)
+            .last()?;
+        let covers_viewport = last_visible
+            .y
+            .saturating_add(last_visible.height)
+            .saturating_sub(first_row.y)
+            >= body_height
+            || last_visible.end_buffer_pos == Some(zv);
+        covers_viewport && last_visible.end_buffer_pos.is_some_and(|end| target > end)
+    };
+    if !target_covered {
+        return None;
+    }
+    let query_end = carried
+        .rows
+        .iter()
+        .take_while(|row| row.y - first_row.y < body_height)
+        .filter_map(|row| row.end_buffer_pos)
+        .last()
+        .unwrap_or(window_start);
+    Some(neovm_core::window::WindowLayoutQuery::new(
+        query_end,
+        Some((*carried).clone()),
+    ))
 }

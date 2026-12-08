@@ -39,19 +39,19 @@ const PROGRAM: &str = r#"(let (rows)
                     rows)))))))
   (nreverse rows))"#;
 
-fn expectation() -> String {
+fn expectation(test_spawn: &crate::test_utils::CanonicalTestSpawn) -> String {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let fixture = root.join(
         "src/emacs_core/tests/moved_eval/emacs_core/lisp/print/tests/error_string_leaf_gnu.expect",
     );
     if std::env::var("UPDATE_EXPECT").as_deref() == Ok("1") {
-        let script = root.join("../../tmp").join(format!(
+        let script = test_spawn.tmpdir().join(format!(
             "error-string-leaf-oracle-{}.el",
             std::process::id()
         ));
         std::fs::write(&script, format!("(prin1 {PROGRAM})\n")).expect("GNU probe file");
         // Campaign nextest already encloses oracle children in the PID sandbox.
-        let mut command = crate::test_utils::gnu_probe_command();
+        let mut command = test_spawn.gnu_probe_command();
         let output = command
             .args(["-Q", "--batch", "-l"])
             .arg(script)
@@ -72,8 +72,11 @@ fn expectation() -> String {
 
 #[test]
 fn error_string_leaf_gnu_domains_settings_and_circle_fallback() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "error_string_leaf_gnu_domains_settings_and_circle_fallback",
+    );
     crate::test_utils::init_test_tracing();
-    let expected = expectation();
+    let expected = expectation(&test_spawn);
     let mut context = crate::test_utils::runtime_startup_context();
     let actual = context
         .eval_str(PROGRAM)

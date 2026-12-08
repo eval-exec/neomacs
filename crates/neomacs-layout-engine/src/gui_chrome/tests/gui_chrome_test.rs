@@ -134,6 +134,55 @@ fn parse_tool_bar_item_keeps_wrap_separate_from_button_type() {
     assert!(!item.enabled);
 }
 
+/// GNU `parse_tool_bar_item` (`src/keyboard.c:9935-9978`) lets explicit `:label`
+/// win over the menu-item caption, otherwise strips trailing `.`, replaces `-`
+/// with space, applies `upcase-initials`, and drops labels longer than
+/// `tool-bar-max-label-size` while preserving `caption` verbatim for
+/// `nsmenu.m:1183-1185` tooltip fallback.
+#[test]
+fn parse_tool_bar_item_derives_gnu_label_and_preserves_caption() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    eval.setup_thread_locals();
+
+    let with_dots = Value::list(vec![
+        Value::symbol("menu-item"),
+        Value::string("do-foo..."),
+        Value::symbol("ignore"),
+    ]);
+    let item = parse_tool_bar_item(&mut eval, "foo-key", &with_dots, 0).expect("item");
+    assert_eq!(item.caption, "do-foo...");
+    assert_eq!(item.label, "Do Foo");
+
+    let explicit = Value::list(vec![
+        Value::symbol("menu-item"),
+        Value::string("Long descriptive caption"),
+        Value::symbol("ignore"),
+        Value::symbol(":label"),
+        Value::string("Short"),
+    ]);
+    let item = parse_tool_bar_item(&mut eval, "explicit-key", &explicit, 0).expect("item");
+    assert_eq!(item.caption, "Long descriptive caption");
+    assert_eq!(item.label, "Short");
+
+    let empty_caption = Value::list(vec![
+        Value::symbol("menu-item"),
+        Value::string(""),
+        Value::symbol("ignore"),
+    ]);
+    let item = parse_tool_bar_item(&mut eval, "my-tool-btn", &empty_caption, 0).expect("item");
+    assert_eq!(item.caption, "");
+    assert_eq!(item.label, "My Tool Btn");
+
+    let too_long = Value::list(vec![
+        Value::symbol("menu-item"),
+        Value::string("Very Very Long Caption"),
+        Value::symbol("ignore"),
+    ]);
+    let item = parse_tool_bar_item(&mut eval, "long-key", &too_long, 0).expect("item");
+    assert_eq!(item.caption, "Very Very Long Caption");
+    assert_eq!(item.label, "");
+}
+
 #[test]
 fn toolbar_image_extensions_use_typed_gnu_image_domain() {
     assert!(is_supported_toolbar_image_file("open.xpm"));
@@ -472,9 +521,12 @@ fn layout_gui_tool_bar_content_uses_one_height_policy() {
         ToolBarItem {
             index: 0,
             key: "save".to_string(),
+            key_kind: ToolBarKeyKind::Symbol,
             image: None,
+            caption: String::new(),
             label: "Save".to_string(),
             help: String::new(),
+            has_help: false,
             enabled: true,
             selected: false,
             item_type: ToolBarItemType::Button,
@@ -483,9 +535,12 @@ fn layout_gui_tool_bar_content_uses_one_height_policy() {
         ToolBarItem {
             index: 1,
             key: "separator".to_string(),
+            key_kind: ToolBarKeyKind::Symbol,
             image: None,
+            caption: String::new(),
             label: String::new(),
             help: String::new(),
+            has_help: false,
             enabled: false,
             selected: false,
             item_type: ToolBarItemType::Separator,
@@ -494,9 +549,12 @@ fn layout_gui_tool_bar_content_uses_one_height_policy() {
         ToolBarItem {
             index: 2,
             key: "disabled".to_string(),
+            key_kind: ToolBarKeyKind::Symbol,
             image: None,
+            caption: String::new(),
             label: "Disabled".to_string(),
             help: String::new(),
+            has_help: false,
             enabled: false,
             selected: false,
             item_type: ToolBarItemType::Button,
@@ -529,9 +587,12 @@ fn layout_gui_compact_bar_content_places_tools_after_menu_items() {
     let tool_items = vec![ToolBarItem {
         index: 0,
         key: "save".to_string(),
+        key_kind: ToolBarKeyKind::Symbol,
         image: None,
+        caption: String::new(),
         label: "Save".to_string(),
         help: String::new(),
+        has_help: false,
         enabled: true,
         selected: false,
         item_type: ToolBarItemType::Button,
@@ -824,13 +885,23 @@ fn toolbar_source_carries_gnu_raster_provenance() {
 /// rasterize sharply instead of being stretched.
 #[test]
 fn custom_toolbar_icon_directory_marks_every_authored_size_as_a_vector() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "custom_toolbar_icon_directory_marks_every_authored_size_as_a",
+    )
+    .expect("create owned test scratch");
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     eval.setup_thread_locals();
-    let dir = std::env::temp_dir().join(format!("neomacs-toolbar-custom-{}", std::process::id()));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neomacs-toolbar-custom-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     std::fs::create_dir_all(&dir).expect("create custom icon directory");
     for size in [16, 20, 24] {
         std::fs::write(
-            dir.join(format!("open{size}.svg")),
+            dir.join(::neomacs_test_env::RelativeTestPath::new(format!("open{size}.svg")).expect("relative test fixture path")),
             format!(
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{size}\" height=\"{size}\" viewBox=\"0 0 {size} {size}\"><rect x=\"1\" y=\"1\" width=\"2\" height=\"2\"/></svg>"
             ),
@@ -900,4 +971,71 @@ fn toolbar_theme_falls_back_to_gnu_raster_when_no_theme_asset_exists() {
         key.size_spec(),
         ImageSizeSpec::new(AxisSize::AtMost(24), AxisSize::AtMost(24))
     );
+}
+
+#[test]
+fn parse_tool_bar_item_matches_gnu_label_help_and_non_symbol_key_edges() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    eval.setup_thread_locals();
+    eval.eval_str(
+        r#"(progn
+             (setq tool-bar-map (make-sparse-keymap))
+             (define-key tool-bar-map [garbled]
+               '(menu-item "Garbled Caption" ignore :label 123))
+             (define-key tool-bar-map [empty-help]
+               '(menu-item "Caption Should Not Leak" ignore :help ""))
+             (define-key tool-bar-map [nil-help]
+               '(menu-item "Caption Fallback" ignore :help nil))
+             (define-key tool-bar-map [titlecase]
+               '(menu-item "ǆ-ß foo..." ignore))
+             (define-key tool-bar-map [65]
+               '(menu-item "" ignore)))"#,
+    )
+    .expect("setup tool-bar-map edges");
+
+    let items = collect_gui_tool_bar_items(&mut eval);
+    let by_key = |k: &str| {
+        items
+            .iter()
+            .find(|i| i.key == k)
+            .unwrap_or_else(|| panic!("missing item {k} in {items:#?}"))
+    };
+
+    // GNU keyboard.c:9886-9891: non-string :label yields "!!?GARBLED ITEM?!!".
+    assert_eq!(by_key("garbled").label, "!!?GARBLED ITEM?!!");
+
+    // GNU nsmenu.m:1183-1185: :help "" is non-nil (has_help = true, help = ""),
+    // while :help nil has has_help = false so NS falls back to caption.
+    let empty_help = by_key("empty-help");
+    assert!(
+        empty_help.has_help,
+        ":help \"\" must not fall back to caption"
+    );
+    assert_eq!(empty_help.help, "");
+    let nil_help = by_key("nil-help");
+    assert!(!nil_help.has_help, ":help nil must allow caption fallback");
+    assert_eq!(nil_help.caption, "Caption Fallback");
+
+    // GNU keyboard.c:9972: Fupcase_initials uses Unicode titlecase (ǅ, Ss)
+    // and replaces '-' with space after stripping trailing '.'.
+    assert_eq!(by_key("titlecase").label, "ǅ Ss Foo");
+
+    // GNU keyboard.c:9940 & 7247: non-symbol fixnum key preserves Fixnum(65)
+    // and yields an empty derived label when caption is empty.
+    let fixnum_item = by_key("fixnum-65");
+    assert_eq!(fixnum_item.key_kind, ToolBarKeyKind::Fixnum(65));
+    assert_eq!(fixnum_item.label, "");
+
+    // Syntax table word-constituent check: making '_' a word constituent prevents
+    // capitalizing the letter after '_', matching GNU Fupcase_initials.
+    eval.eval_str(
+        r#"(progn
+             (modify-syntax-entry ?_ "w")
+             (setq tool-bar-map (make-sparse-keymap))
+             (define-key tool-bar-map [syn]
+               '(menu-item "foo_bar baz" ignore)))"#,
+    )
+    .expect("setup syntax-table tool-bar-map");
+    let syn_items = collect_gui_tool_bar_items(&mut eval);
+    assert_eq!(syn_items[0].label, "Foo_bar Baz");
 }

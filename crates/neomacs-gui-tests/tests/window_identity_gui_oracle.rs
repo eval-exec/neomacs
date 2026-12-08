@@ -32,7 +32,7 @@ fn neo_binary(root: &Path) -> PathBuf {
 
 fn run_probe(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     backend: GuiBackend,
     session_env: &[(String, String)],
     binary: &Path,
@@ -52,7 +52,7 @@ fn run_probe(
     let mut plan = GuiTestPlan::new(
         backend,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new("window-identity", &fixture),
     )
     .without_paint_proof()
@@ -105,14 +105,11 @@ fn run_probe(
 
 #[test]
 fn wayland_name_flag_sets_sway_app_id() {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
     let neo = neo_binary(&root);
-    let base = root.join(format!(
-        "target/neomacs-gui-tests/window-identity-wayland-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
-    let _ = fs::remove_dir_all(&base);
+    let base = neomacs_test_env::TestScratchDir::new("gui-window-identity-gui-oracle")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&base).unwrap();
     let sway = neomacs_infra::display::start_sway(
         &base.join("sway"),
@@ -121,9 +118,15 @@ fn wayland_name_flag_sets_sway_app_id() {
     .expect("start private headless sway");
 
     // 1. Default (no --name): app_id stays "neomacs".
+    let run_scratch_1 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-window_identity_gui_oracle-{}",
+        "default"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_1.clone());
     let default_records = run_probe(
         &root,
-        &base.join("default"),
+        &run_scratch_1,
         GuiBackend::LinuxWayland,
         sway.env(),
         &neo,
@@ -139,9 +142,15 @@ fn wayland_name_flag_sets_sway_app_id() {
     );
 
     // 2. --name "scratch-emacs" + 2nd frame with different `name`: both windows keep app_id "scratch-emacs".
+    let run_scratch_2 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-window_identity_gui_oracle-{}",
+        "custom"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_2.clone());
     let custom_records = run_probe(
         &root,
-        &base.join("custom"),
+        &run_scratch_2,
         GuiBackend::LinuxWayland,
         sway.env(),
         &neo,
@@ -186,9 +195,15 @@ fn wayland_name_flag_sets_sway_app_id() {
             "org.example.scratch",
         ),
     ] {
+        let run_scratch_3 = neomacs_test_env::TestScratchDir::new(&format!(
+            "gui-window_identity_gui_oracle-{}",
+            label
+        ))
+        .expect("create owned GUI run scratch");
+        run_scratch.push(run_scratch_3.clone());
         let recs = run_probe(
             &root,
-            &base.join(label),
+            &run_scratch_3,
             GuiBackend::LinuxWayland,
             sway.env(),
             &neo,
@@ -203,9 +218,15 @@ fn wayland_name_flag_sets_sway_app_id() {
     }
 
     // 4. --title alone must not override Wayland app_id.
+    let run_scratch_4 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-window_identity_gui_oracle-{}",
+        "title-only"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_4.clone());
     let title_records = run_probe(
         &root,
-        &base.join("title-only"),
+        &run_scratch_4,
         GuiBackend::LinuxWayland,
         sway.env(),
         &neo,
@@ -223,6 +244,7 @@ fn wayland_name_flag_sets_sway_app_id() {
 
 #[test]
 fn x11_name_flag_matches_gnu_oracle_wm_class() {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
@@ -231,12 +253,8 @@ fn x11_name_flag_matches_gnu_oracle_wm_class() {
     );
     let gnu_bin = oracle.executable_path();
     let neo_bin = neo_binary(&root);
-    let base = root.join(format!(
-        "target/neomacs-gui-tests/window-identity-x11-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
-    let _ = fs::remove_dir_all(&base);
+    let base = neomacs_test_env::TestScratchDir::new("gui-window-identity-gui-oracle")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&base).unwrap();
 
     // `gnu_oracle().executable_path()` is canonicalized (e.g. `.../emacs-31.1`),
@@ -274,9 +292,15 @@ fn x11_name_flag_matches_gnu_oracle_wm_class() {
         let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
             .start_session(&base.join(format!("{label}-gnu-x11")))
             .unwrap();
+        let run_scratch_5 = neomacs_test_env::TestScratchDir::new(&format!(
+            "gui-window_identity_gui_oracle-{}",
+            format!("{label}-gnu")
+        ))
+        .expect("create owned GUI run scratch");
+        run_scratch.push(run_scratch_5.clone());
         let gnu = run_probe(
             &root,
-            &base.join(format!("{label}-gnu")),
+            &run_scratch_5,
             GuiBackend::LinuxX11,
             gnu_session.env(),
             &gnu_bin,
@@ -287,9 +311,15 @@ fn x11_name_flag_matches_gnu_oracle_wm_class() {
         let neo_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
             .start_session(&base.join(format!("{label}-neo-x11")))
             .unwrap();
+        let run_scratch_6 = neomacs_test_env::TestScratchDir::new(&format!(
+            "gui-window_identity_gui_oracle-{}",
+            format!("{label}-neo")
+        ))
+        .expect("create owned GUI run scratch");
+        run_scratch.push(run_scratch_6.clone());
         let neo = run_probe(
             &root,
-            &base.join(format!("{label}-neo")),
+            &run_scratch_6,
             GuiBackend::LinuxX11,
             neo_session.env(),
             &neo_bin,
@@ -316,9 +346,15 @@ fn x11_name_flag_matches_gnu_oracle_wm_class() {
         let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
             .start_session(&base.join(format!("{label}-gnu-x11")))
             .unwrap();
+        let run_scratch_7 = neomacs_test_env::TestScratchDir::new(&format!(
+            "gui-window_identity_gui_oracle-{}",
+            format!("{label}-gnu")
+        ))
+        .expect("create owned GUI run scratch");
+        run_scratch.push(run_scratch_7.clone());
         let gnu = run_probe(
             &root,
-            &base.join(format!("{label}-gnu")),
+            &run_scratch_7,
             GuiBackend::LinuxX11,
             gnu_session.env(),
             &gnu_bin,
@@ -337,9 +373,15 @@ fn x11_name_flag_matches_gnu_oracle_wm_class() {
         let neo_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
             .start_session(&base.join(format!("{label}-neo-x11")))
             .unwrap();
+        let run_scratch_8 = neomacs_test_env::TestScratchDir::new(&format!(
+            "gui-window_identity_gui_oracle-{}",
+            format!("{label}-neo")
+        ))
+        .expect("create owned GUI run scratch");
+        run_scratch.push(run_scratch_8.clone());
         let neo = run_probe(
             &root,
-            &base.join(format!("{label}-neo")),
+            &run_scratch_8,
             GuiBackend::LinuxX11,
             neo_session.env(),
             &neo_bin,

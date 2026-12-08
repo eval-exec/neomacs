@@ -19,9 +19,7 @@
 //! specific test remains ignored with that gap stated on the test itself.
 
 use crate::common;
-use common::{
-    ProbeResult, run_neomacs, run_neomacs_with_stdin, run_oracle_emacs, run_oracle_emacs_with_stdin,
-};
+use common::{CanonicalProbes, ProbeResult};
 
 fn assert_status_eq(neomacs: &ProbeResult, emacs: &ProbeResult, label: &str) {
     assert_eq!(
@@ -47,6 +45,7 @@ fn assert_stdout_parity(neomacs: &ProbeResult, emacs: &ProbeResult, label: &str)
 
 #[test]
 fn batch_read_from_minibuffer_honors_read_and_default_with_stdin() {
+    let probes = CanonicalProbes::new();
     let argv = [
         "--quick",
         "--batch",
@@ -56,17 +55,18 @@ fn batch_read_from_minibuffer_honors_read_and_default_with_stdin() {
                       (read-from-minibuffer \"\" nil nil nil)))",
     ];
     let stdin = "(a b)\n\nplain\n";
-    let n = run_neomacs_with_stdin(&argv, stdin);
+    let n = probes.run_neomacs_with_stdin(&argv, stdin);
     assert_eq!(n.status, 0, "batch minibuffer read failed: {n:?}");
     assert_eq!(n.stdout.trim(), "((a b) 42 \"plain\")", "{n:?}");
 
-    let e = run_oracle_emacs_with_stdin(&argv, stdin);
+    let e = probes.run_oracle_emacs_with_stdin(&argv, stdin);
     assert_status_eq(&n, &e, "batch read-from-minibuffer exit");
     assert_stdout_parity(&n, &e, "batch read-from-minibuffer result");
 }
 
 #[test]
 fn batch_read_string_command_variable_honor_default_with_stdin() {
+    let probes = CanonicalProbes::new();
     let argv = [
         "--quick",
         "--batch",
@@ -79,7 +79,7 @@ fn batch_read_string_command_variable_honor_default_with_stdin() {
                       (read-variable \"\" 'fill-column)))",
     ];
     let stdin = "\n\ntyped\n\n\n\n";
-    let n = run_neomacs_with_stdin(&argv, stdin);
+    let n = probes.run_neomacs_with_stdin(&argv, stdin);
     assert_eq!(
         n.status, 0,
         "batch read-string/command/variable failed: {n:?}"
@@ -90,18 +90,19 @@ fn batch_read_string_command_variable_honor_default_with_stdin() {
         "{n:?}"
     );
 
-    let e = run_oracle_emacs_with_stdin(&argv, stdin);
+    let e = probes.run_oracle_emacs_with_stdin(&argv, stdin);
     assert_status_eq(&n, &e, "batch read-string/command/variable exit");
     assert_stdout_parity(&n, &e, "batch read-string/command/variable result");
 }
 
 #[test]
 fn version_flag_exits_zero_and_prints_something() {
+    let probes = CanonicalProbes::new();
     // GNU emacs.c:1508 / 2222 — `--version` prints version info and
     // exits 0. We also handle this via `classify_early_cli_action`
     // which short-circuits before `parse_startup_options`.
-    let n = run_neomacs(&["--version"]);
-    let e = run_oracle_emacs(&["--version"]);
+    let n = probes.run_neomacs(&["--version"]);
+    let e = probes.run_oracle_emacs(&["--version"]);
     assert_status_eq(&n, &e, "--version exit");
     assert!(
         !n.stdout.is_empty(),
@@ -115,12 +116,13 @@ fn version_flag_exits_zero_and_prints_something() {
 
 #[test]
 fn help_flag_exits_zero_and_prints_something() {
+    let probes = CanonicalProbes::new();
     // GNU emacs.c:1720 — `--help` prints usage and exits 0. We do the
     // same via `classify_early_cli_action`. The exact text differs (we
     // ship our own usage table) but both must exit 0 with non-empty
     // output.
-    let n = run_neomacs(&["--help"]);
-    let e = run_oracle_emacs(&["--help"]);
+    let n = probes.run_neomacs(&["--help"]);
+    let e = probes.run_oracle_emacs(&["--help"]);
     assert_status_eq(&n, &e, "--help exit");
     assert!(!n.stdout.is_empty(), "neomacs --help should print");
     assert!(!e.stdout.is_empty(), "emacs --help should print");
@@ -128,13 +130,14 @@ fn help_flag_exits_zero_and_prints_something() {
 
 #[test]
 fn chdir_to_nonexistent_path_fails_with_nonzero_exit() {
+    let probes = CanonicalProbes::new();
     // GNU emacs.c:1551 — chdir failure prints "X: Can't chdir to Y: Z"
     // to stderr and exits 1. Phase 3a mirrors this exit path. We don't
     // diff the exact stderr text (GNU prefixes with argv[0], which
     // differs by binary name) — only the non-zero exit and the
     // characteristic "chdir to" prefix.
-    let n = run_neomacs(&["--chdir", "/this/path/cannot/possibly/exist", "--batch"]);
-    let e = run_oracle_emacs(&["--chdir", "/this/path/cannot/possibly/exist", "--batch"]);
+    let n = probes.run_neomacs(&["--chdir", "/this/path/cannot/possibly/exist", "--batch"]);
+    let e = probes.run_oracle_emacs(&["--chdir", "/this/path/cannot/possibly/exist", "--batch"]);
     assert_status_eq(&n, &e, "--chdir failure exit");
     assert_ne!(n.status, 0, "neomacs should exit non-zero on chdir failure");
     assert!(
@@ -151,14 +154,16 @@ fn chdir_to_nonexistent_path_fails_with_nonzero_exit() {
 
 #[test]
 fn batch_eval_prints_result() {
+    let probes = CanonicalProbes::new();
     let argv = ["--batch", "--eval", "(princ (+ 1 2))"];
-    let n = run_neomacs(&argv);
-    let e = run_oracle_emacs(&argv);
+    let n = probes.run_neomacs(&argv);
+    let e = probes.run_oracle_emacs(&argv);
     assert_stdout_parity(&n, &e, "batch eval parity");
 }
 
 #[test]
 fn chdir_changes_default_directory() {
+    let probes = CanonicalProbes::new();
     let tmp = tempfile::TempDir::new().unwrap();
     let dir = tmp.path().canonicalize().unwrap();
     let dir_str = dir.to_string_lossy().into_owned();
@@ -169,13 +174,14 @@ fn chdir_changes_default_directory() {
         "--eval",
         "(princ default-directory)",
     ];
-    let n = run_neomacs(&argv);
-    let e = run_oracle_emacs(&argv);
+    let n = probes.run_neomacs(&argv);
+    let e = probes.run_oracle_emacs(&argv);
     assert_stdout_parity(&n, &e, "chdir parity");
 }
 
 #[test]
 fn quick_passes_through_to_lisp() {
+    let probes = CanonicalProbes::new();
     // -Q must remain in command-line-args after the C-side peek so the
     // Lisp side can also act on it (Phase 3d).
     let argv = [
@@ -184,8 +190,8 @@ fn quick_passes_through_to_lisp() {
         "--eval",
         "(princ (member \"-Q\" command-line-args))",
     ];
-    let n = run_neomacs(&argv);
-    let e = run_oracle_emacs(&argv);
+    let n = probes.run_neomacs(&argv);
+    let e = probes.run_oracle_emacs(&argv);
     assert_stdout_parity(&n, &e, "-Q peek parity");
 }
 
@@ -198,13 +204,21 @@ fn script_args_fixture() -> tempfile::TempDir {
     )
     .expect("write trusted argument-printing script");
     for name in ["a", "b", "-Q"] {
-        std::fs::write(fixture.path().join(name), b"").expect("write owned plain file");
+        std::fs::write(
+            fixture.path().join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            ),
+            b"",
+        )
+        .expect("write owned plain file");
     }
     fixture
 }
 
 #[test]
 fn script_quick_options_are_consumed_before_loading() {
+    let probes = CanonicalProbes::new();
     let fixture = script_args_fixture();
     let directory = fixture
         .path()
@@ -218,10 +232,10 @@ fn script_quick_options_are_consumed_before_loading() {
             let argv = [
                 "--chdir", directory, options[0], options[1], "--script", "args.el", "a", "b",
             ];
-            let e = run_oracle_emacs(&argv);
+            let e = probes.run_oracle_emacs(&argv);
             assert_eq!(e.status, 0, "GNU script failed for {argv:?}: {e:?}");
             assert_eq!(e.stdout, "(\"a\" \"b\")\n", "GNU argv for {argv:?}: {e:?}");
-            let n = run_neomacs(&argv);
+            let n = probes.run_neomacs(&argv);
             assert_eq!(n.status, 0, "Neomacs script failed for {argv:?}: {n:?}");
             assert_eq!(
                 n.stdout, e.stdout,
@@ -233,6 +247,7 @@ fn script_quick_options_are_consumed_before_loading() {
 
 #[test]
 fn script_preserves_literal_quick_option_after_terminator() {
+    let probes = CanonicalProbes::new();
     let fixture = script_args_fixture();
     let directory = fixture
         .path()
@@ -240,19 +255,20 @@ fn script_preserves_literal_quick_option_after_terminator() {
         .expect("canonical fixture path");
     let directory = directory.to_str().expect("UTF-8 fixture path");
     let argv = ["--chdir", directory, "--script", "args.el", "--", "-Q"];
-    let e = run_oracle_emacs(&argv);
+    let e = probes.run_oracle_emacs(&argv);
     assert_eq!(e.status, 0, "GNU literal script argument failed: {e:?}");
     assert_eq!(
         e.stdout, "(\"--\" \"-Q\")\n",
         "GNU literal script argv: {e:?}"
     );
-    let n = run_neomacs(&argv);
+    let n = probes.run_neomacs(&argv);
     assert_eq!(n.status, 0, "Neomacs literal script argument failed: {n:?}");
     assert_eq!(n.stdout, e.stdout, "literal script argv differs: {n:?}");
 }
 
 #[test]
 fn scripteval_quick_options_are_consumed_before_evaluation() {
+    let probes = CanonicalProbes::new();
     let fixture = script_args_fixture();
     let directory = fixture
         .path()
@@ -266,13 +282,13 @@ fn scripteval_quick_options_are_consumed_before_evaluation() {
         ["--chdir", directory, "-Q", "-x", "args.el", "a", "b"],
         ["--chdir", directory, "-x", "args.el", "-Q", "a", "b"],
     ] {
-        let e = run_oracle_emacs(&argv);
+        let e = probes.run_oracle_emacs(&argv);
         assert_eq!(e.status, 0, "GNU -x failed for {argv:?}: {e:?}");
         assert_eq!(
             e.stdout, "(\"a\" \"b\")\n",
             "GNU -x argv for {argv:?}: {e:?}"
         );
-        let n = run_neomacs(&argv);
+        let n = probes.run_neomacs(&argv);
         assert_eq!(n.status, 0, "Neomacs -x failed for {argv:?}: {n:?}");
         assert_eq!(n.stdout, e.stdout, "-x argv differs for {argv:?}: {n:?}");
     }
@@ -280,27 +296,30 @@ fn scripteval_quick_options_are_consumed_before_evaluation() {
 
 #[test]
 fn no_site_lisp_drops_site_lisp_from_load_path() {
+    let probes = CanonicalProbes::new();
     let argv = [
         "--no-site-lisp",
         "--batch",
         "--eval",
         "(princ (catch 'found (dolist (p load-path nil) (when (and (stringp p) (string-match-p \"site-lisp\" p)) (throw 'found t)))))",
     ];
-    let n = run_neomacs(&argv);
-    let e = run_oracle_emacs(&argv);
+    let n = probes.run_neomacs(&argv);
+    let e = probes.run_oracle_emacs(&argv);
     assert_stdout_parity(&n, &e, "--no-site-lisp parity");
 }
 
 #[test]
 fn batch_implies_noninteractive() {
+    let probes = CanonicalProbes::new();
     let argv = ["--batch", "--eval", "(princ (if noninteractive 't 'nil))"];
-    let n = run_neomacs(&argv);
-    let e = run_oracle_emacs(&argv);
+    let n = probes.run_neomacs(&argv);
+    let e = probes.run_oracle_emacs(&argv);
     assert_stdout_parity(&n, &e, "--batch noninteractive parity");
 }
 
 #[test]
 fn sort_args_orders_options_canonically() {
+    let probes = CanonicalProbes::new();
     // The sort_args (Phase 2) parity check: any permutation of the
     // same flag set must produce the same canonical command-line-args
     // when walked by lisp/startup.el.
@@ -310,10 +329,10 @@ fn sort_args_orders_options_canonically() {
     let argv_a = ["--batch", "-Q", "--eval", probe];
     let argv_b = ["-Q", "--batch", "--eval", probe];
 
-    let na = run_neomacs(&argv_a);
-    let nb = run_neomacs(&argv_b);
-    let ea = run_oracle_emacs(&argv_a);
-    let eb = run_oracle_emacs(&argv_b);
+    let na = probes.run_neomacs(&argv_a);
+    let nb = probes.run_neomacs(&argv_b);
+    let ea = probes.run_oracle_emacs(&argv_a);
+    let eb = probes.run_oracle_emacs(&argv_b);
 
     assert_stdout_parity(&na, &ea, "sort_args parity (variant a)");
     assert_stdout_parity(&nb, &eb, "sort_args parity (variant b)");
@@ -326,6 +345,7 @@ fn sort_args_orders_options_canonically() {
 
 #[test]
 fn double_dash_terminator_passes_through() {
+    let probes = CanonicalProbes::new();
     let argv = [
         "--batch",
         "--eval",
@@ -333,8 +353,8 @@ fn double_dash_terminator_passes_through() {
         "--",
         "literal-arg",
     ];
-    let n = run_neomacs(&argv);
-    let e = run_oracle_emacs(&argv);
+    let n = probes.run_neomacs(&argv);
+    let e = probes.run_oracle_emacs(&argv);
     assert_stdout_parity(&n, &e, "-- terminator parity");
 }
 
@@ -359,6 +379,7 @@ fn double_dash_terminator_passes_through() {
 /// (ledger 203).
 #[test]
 fn batch_never_runs_emacs_startup_hook() {
+    let probes = CanonicalProbes::new();
     let probe = "(progn \
                    (add-hook 'emacs-startup-hook \
                              (lambda () (princ \"STARTUP-HOOK-RAN\"))) \
@@ -366,8 +387,8 @@ fn batch_never_runs_emacs_startup_hook() {
                              (lambda () (princ \"TERM-SETUP-HOOK-RAN\"))) \
                    (princ \"EVAL-DONE\"))";
     let argv = ["--batch", "--quick", "--eval", probe];
-    let n = run_neomacs(&argv);
-    let e = run_oracle_emacs(&argv);
+    let n = probes.run_neomacs(&argv);
+    let e = probes.run_oracle_emacs(&argv);
     assert_stdout_parity(&n, &e, "batch emacs-startup-hook parity");
     assert_eq!(
         e.stdout.trim(),
@@ -388,6 +409,7 @@ fn batch_never_runs_emacs_startup_hook() {
 /// 255 with it.
 #[test]
 fn batch_startup_hook_signal_cannot_reach_a_completed_session() {
+    let probes = CanonicalProbes::new();
     let probe = "(progn \
                    (require 'server) \
                    (add-hook 'emacs-startup-hook \
@@ -396,8 +418,8 @@ fn batch_startup_hook_signal_cannot_reach_a_completed_session() {
                                                           'utf-8 'utf-8))) \
                    (princ \"ALL-PROBES-PASSED\"))";
     let argv = ["--batch", "--quick", "--eval", probe];
-    let n = run_neomacs(&argv);
-    let e = run_oracle_emacs(&argv);
+    let n = probes.run_neomacs(&argv);
+    let e = probes.run_oracle_emacs(&argv);
     assert_stdout_parity(&n, &e, "affe teardown shape stdout");
     assert_eq!(e.status, 0, "GNU completes this batch session cleanly");
     assert_status_eq(&n, &e, "affe teardown shape exit");
@@ -444,13 +466,14 @@ fn assert_stderr_parity(neomacs: &ProbeResult, emacs: &ProbeResult, label: &str)
 /// error message and exits with 255.
 #[test]
 fn batch_uncaught_error_prints_debug_early_backtrace_like_gnu() {
+    let probes = CanonicalProbes::new();
     let probe = "(progn \
                    (defun bt-inner (x) (plist-put x :a 1)) \
                    (defun bt-outer (y) (bt-inner y)) \
                    (bt-outer (list 4)))";
     let argv = ["--batch", "-Q", "--eval", probe];
-    let n = run_neomacs(&argv);
-    let e = run_oracle_emacs(&argv);
+    let n = probes.run_neomacs(&argv);
+    let e = probes.run_oracle_emacs(&argv);
 
     assert_eq!(e.status, 255, "GNU batch uncaught error exits 255: {e:?}");
     assert_status_eq(&n, &e, "batch uncaught --eval exit");
@@ -482,8 +505,8 @@ fn batch_uncaught_error_prints_debug_early_backtrace_like_gnu() {
     .expect("write probe script");
     let script_str = script.to_str().expect("utf-8 script path");
     let argv_file = ["--batch", "-Q", "-l", script_str];
-    let nf = run_neomacs(&argv_file);
-    let ef = run_oracle_emacs(&argv_file);
+    let nf = probes.run_neomacs(&argv_file);
+    let ef = probes.run_oracle_emacs(&argv_file);
     assert_status_eq(&nf, &ef, "batch uncaught -l exit");
     assert_stdout_parity(&nf, &ef, "batch uncaught -l backtrace stdout");
     assert_stderr_parity(&nf, &ef, "batch uncaught -l stderr");
@@ -493,13 +516,14 @@ fn batch_uncaught_error_prints_debug_early_backtrace_like_gnu() {
 /// `debug-early--handler` (`lisp/emacs-lisp/debug-early.el:120-123`).
 #[test]
 fn batch_uncaught_error_respects_backtrace_on_error_noninteractive_nil() {
+    let probes = CanonicalProbes::new();
     let probe = "(progn \
                    (setq backtrace-on-error-noninteractive nil) \
                    (defun bt-inner (x) (plist-put x :a 1)) \
                    (bt-inner (list 4)))";
     let argv = ["--batch", "-Q", "--eval", probe];
-    let n = run_neomacs(&argv);
-    let e = run_oracle_emacs(&argv);
+    let n = probes.run_neomacs(&argv);
+    let e = probes.run_oracle_emacs(&argv);
 
     assert_status_eq(&n, &e, "batch backtrace-on-error-noninteractive=nil exit");
     assert_stdout_parity(&n, &e, "batch backtrace-on-error-noninteractive=nil stdout");
@@ -521,13 +545,14 @@ fn batch_uncaught_error_respects_backtrace_on_error_noninteractive_nil() {
 /// (`lisp/emacs-lisp/debug.el:156-158`) when `debug-on-error` is also `t`.
 #[test]
 fn batch_uncaught_error_with_debug_on_error_does_not_duplicate_backtrace() {
+    let probes = CanonicalProbes::new();
     let probe = "(progn \
                    (setq debug-on-error t) \
                    (defun bt-inner (x) (plist-put x :a 1)) \
                    (bt-inner (list 4)))";
     let argv = ["--batch", "-Q", "--eval", probe];
-    let n = run_neomacs(&argv);
-    let e = run_oracle_emacs(&argv);
+    let n = probes.run_neomacs(&argv);
+    let e = probes.run_oracle_emacs(&argv);
 
     assert_status_eq(&n, &e, "batch debug-on-error=t exit");
     assert_stdout_parity(&n, &e, "batch debug-on-error=t stdout");
@@ -542,18 +567,19 @@ fn batch_uncaught_error_with_debug_on_error_does_not_duplicate_backtrace() {
 /// `handler-bind`, and `quit` does not match `(error)` (`src/eval.c:1996-2039`).
 #[test]
 fn batch_caught_error_and_quit_do_not_trigger_debug_early_handler() {
+    let probes = CanonicalProbes::new();
     let caught =
         "(condition-case e (plist-put (list 4) :a 1) (error (princ (format \"CAUGHT:%S\" e))))";
     let argv_caught = ["--batch", "-Q", "--eval", caught];
-    let nc = run_neomacs(&argv_caught);
-    let ec = run_oracle_emacs(&argv_caught);
+    let nc = probes.run_neomacs(&argv_caught);
+    let ec = probes.run_oracle_emacs(&argv_caught);
     assert_status_eq(&nc, &ec, "batch caught error exit");
     assert_stdout_parity(&nc, &ec, "batch caught error stdout");
     assert_stderr_parity(&nc, &ec, "batch caught error stderr");
 
     let argv_quit = ["--batch", "-Q", "--eval", "(signal 'quit nil)"];
-    let nq = run_neomacs(&argv_quit);
-    let eq = run_oracle_emacs(&argv_quit);
+    let nq = probes.run_neomacs(&argv_quit);
+    let eq = probes.run_oracle_emacs(&argv_quit);
     assert_status_eq(&nq, &eq, "batch quit exit");
     assert_stdout_parity(&nq, &eq, "batch quit stdout");
     assert_stderr_parity(&nq, &eq, "batch quit stderr");
@@ -579,6 +605,7 @@ fn strip_loadup_banner(stderr: &str) -> &str {
 /// `message` to `stderr` prepends a leading `\n` and clears the flag.
 #[test]
 fn batch_message_after_stdout_print_prepends_stderr_newline_exact_bytes() {
+    let probes = CanonicalProbes::new();
     let cases = [
         ("message-only", "(message \"A\")"),
         ("princ-no-nl", "(progn (princ \"OUT\") (message \"MSG\"))"),
@@ -609,8 +636,8 @@ fn batch_message_after_stdout_print_prepends_stderr_newline_exact_bytes() {
 
     for (label, form) in cases {
         let argv = ["--quick", "--batch", "--eval", form];
-        let n = run_neomacs(&argv);
-        let e = run_oracle_emacs(&argv);
+        let n = probes.run_neomacs(&argv);
+        let e = probes.run_oracle_emacs(&argv);
         assert_status_eq(&n, &e, label);
         assert_eq!(
             n.stdout, e.stdout,

@@ -74,6 +74,59 @@ impl ConsFieldKernel {
     }
 }
 
+/// Turn-free uncontended mutex fast-path kernels (`PVM-ARCHITECTURE.md` r7
+/// §3.1 item 2, B22). Operates atomically on `MutexPayload`'s ownership word
+/// and recursive depth; returns `None` on non-mutex argument, contention,
+/// `WAITERS_BIT`, not-owner, recursive depth overflow, or pending signal/quit
+/// on final unlock so the serial builtin runs under a ticket with exact GNU
+/// semantics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MutexKernel {
+    Lock,
+    Unlock,
+}
+
+impl MutexKernel {
+    pub(crate) fn for_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "mutex-lock" => Self::Lock,
+            "mutex-unlock" => Self::Unlock,
+            _ => return None,
+        })
+    }
+
+    #[inline(always)]
+    pub(crate) fn run(
+        self,
+        args: &[Value],
+        world_heap: neovm_value::tagged::gc::HeapIdentity,
+        owner_thread_id: u64,
+        signal_pending: impl FnOnce() -> bool,
+    ) -> Option<Value> {
+        use neovm_value::tagged::header::{MutexObj, VecLikeType};
+        let &arg = args.first()?;
+        if arg.veclike_type() != Some(VecLikeType::Mutex) {
+            return None;
+        }
+        let ptr = arg.as_veclike_ptr()?.cast::<MutexObj>();
+        // SAFETY: `veclike_type() == Some(VecLikeType::Mutex)` proves `ptr`
+        // points to a live, rooted `MutexObj` on the operand stack; the kernel
+        // only reads its immutable `id` and touches its atomic
+        // `owner_state`/`depth` words via `&MutexPayload`.
+        let payload = unsafe { (*ptr).payload() };
+        // Fail closed if a foreign-World mutex ever reached this kernel so it
+        // escapes to the serial path's `expect_mutex_id` rejection.
+        if payload.id().heap_identity() != world_heap {
+            return None;
+        }
+        let ok = match self {
+            Self::Lock => payload.try_lock_uncontended(owner_thread_id),
+            Self::Unlock => payload.try_unlock_uncontended(owner_thread_id, signal_pending),
+        };
+        ok.then_some(Value::NIL)
+    }
+}
+
 /// How an admitted subr runs owner-locally.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PrimitiveArm {
@@ -85,6 +138,8 @@ pub(crate) enum PrimitiveArm {
     /// The owner's fixnum kernel (the numeric split: `+`, `logand`, ...);
     /// anything outside the fixnum case is the builtin under a ticket.
     Fixnum(IntKernel),
+    /// Turn-free uncontended `mutex-lock` / `mutex-unlock` fast path (B22).
+    Mutex(MutexKernel),
 }
 
 /// The owner's fixnum kernels for the primitives with the numeric

@@ -263,6 +263,16 @@ fn frame_font_bindings_identity(
     FrameFontBindingsIdentity(hasher.finish())
 }
 
+/// Pass-local precomputed face raster identity so per-character lookups inside
+/// one text pass avoid re-hashing the face strings and re-probing frame maps
+/// when a face has no per-character font overrides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CachedFaceFontIdentity {
+    base_identity: u64,
+    plain_char_identity: u64,
+    has_char_overrides: bool,
+}
+
 pub fn glyph_font_identity(face: Option<&Face>) -> u64 {
     let Some(face) = face else {
         return 0;
@@ -2110,30 +2120,68 @@ impl WgpuGlyphAtlas {
             .and_then(|by_char| by_char.get(&c).copied())
     }
 
-    /// Stable raster identity for a visible character. Layout's exact
-    /// font/glyph answer participates directly, so row reuse and atlas lookup
-    /// cannot hit a mask produced for an older fallback binding.
-    pub fn glyph_font_identity_for_char(&self, face: Option<&Face>, c: char) -> u64 {
+    /// Precompute the pass-invariant face raster identity for `face`.
+    /// Scoped to a single frame pass; invalidated automatically whenever frame
+    /// faces or font bindings change.
+    pub(crate) fn cached_face_font_identity(&self, face: Option<&Face>) -> CachedFaceFontIdentity {
+        let base_identity = glyph_font_identity(face);
         let mut hasher = DefaultHasher::new();
-        glyph_font_identity(face).hash(&mut hasher);
-        if let Some(face) = face
-            && let Some(glyph) = self.resolved_glyph_for_char(c, face)
-        {
-            glyph.resolved_font_id.hash(&mut hasher);
-            glyph.glyph_id.hash(&mut hasher);
+        base_identity.hash(&mut hasher);
+        let mut has_char_overrides = false;
+        if let Some(face) = face {
+            has_char_overrides = self
+                .frame_char_fonts
+                .get(&face.id)
+                .is_some_and(|by_char| !by_char.is_empty());
+            if let Some(default_id) = face.default_resolved_font_id
+                && self.frame_fonts.contains_key(&default_id)
+                && self.color_font_ids.contains(&default_id)
+            {
+                hash_foreground(face.foreground).hash(&mut hasher);
+            }
         }
-        // A color raster can resolve palette index 0xFFFF to the text
-        // foreground and is drawn untinted, so faces that differ only in
-        // colour must not share glyph identities.  Mask glyphs are excluded:
-        // their colour is applied when the mask is drawn, so their identities
-        // (and cache hit rates) stay colour-independent.
-        if let Some(face) = face
-            && let Some(font) = self.resolved_font_for_char(c, face)
-            && self.color_font_ids.contains(&font.id)
+        CachedFaceFontIdentity {
+            base_identity,
+            plain_char_identity: hasher.finish(),
+            has_char_overrides,
+        }
+    }
+
+    /// Stable raster identity for a visible character using a pass-local
+    /// [`CachedFaceFontIdentity`]. Produces the exact same `u64` as
+    /// [`Self::glyph_font_identity_for_char`].
+    pub(crate) fn glyph_font_identity_for_char_cached(
+        &self,
+        face: Option<&Face>,
+        cached: CachedFaceFontIdentity,
+        c: char,
+    ) -> u64 {
+        if !cached.has_char_overrides {
+            return cached.plain_char_identity;
+        }
+        let Some(face) = face else {
+            return cached.plain_char_identity;
+        };
+        let Some(glyph) = self.resolved_glyph_for_char(c, face) else {
+            return cached.plain_char_identity;
+        };
+        let mut hasher = DefaultHasher::new();
+        cached.base_identity.hash(&mut hasher);
+        glyph.resolved_font_id.hash(&mut hasher);
+        glyph.glyph_id.hash(&mut hasher);
+        if self.frame_fonts.contains_key(&glyph.resolved_font_id)
+            && self.color_font_ids.contains(&glyph.resolved_font_id)
         {
             hash_foreground(face.foreground).hash(&mut hasher);
         }
         hasher.finish()
+    }
+
+    /// Stable raster identity for a visible character. Layout's exact
+    /// font/glyph answer participates directly, so row reuse and atlas lookup
+    /// cannot hit a mask produced for an older fallback binding.
+    pub fn glyph_font_identity_for_char(&self, face: Option<&Face>, c: char) -> u64 {
+        self.glyph_font_identity_for_char_cached(face, self.cached_face_font_identity(face), c)
     }
 
     pub fn glyph_stream_identity_for_composed(

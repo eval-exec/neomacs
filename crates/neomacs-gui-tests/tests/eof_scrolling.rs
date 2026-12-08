@@ -10,10 +10,8 @@ use std::{fs, path::PathBuf, time::Duration};
 #[test]
 fn final_row_scrolling_matches_pinned_gnu_gui() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!(
-        "target/neomacs-gui-tests/eof-{}",
-        std::process::id()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-eof-scrolling")
+        .expect("create owned GUI scratch");
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/eof-scrolling.el");
     let gnu_session = DisplayHarness::Xvfb
         .start_session(artifacts.join("gnu"))

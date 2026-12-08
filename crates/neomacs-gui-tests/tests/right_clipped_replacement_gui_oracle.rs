@@ -10,12 +10,11 @@ use std::{fs, path::PathBuf, time::Duration};
 
 #[test]
 fn right_clipped_display_replacement_keeps_its_later_newline_like_gnu() {
+    let mut case_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!(
-        "tmp/right-clipped-replacement-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts =
+        neomacs_test_env::TestScratchDir::new("gui-right-clipped-replacement-gui-oracle")
+            .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts)
         .expect("owned X11 display");
@@ -26,10 +25,12 @@ fn right_clipped_display_replacement_keeps_its_later_newline_like_gnu() {
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/right-clipped-replacement.el");
     let mut results = Vec::new();
     for (editor, program) in [("gnu", gnu), ("neomacs", neo)] {
+        let plan_scratch = neomacs_test_env::TestScratchDir::new("gui-editor-run").unwrap();
+        case_scratch.push(plan_scratch.clone());
         let mut plan = GuiTestPlan::new(
             GuiBackend::LinuxX11,
             &root,
-            artifacts.join(editor),
+            &plan_scratch,
             GuiScenario::new("right-clipped-replacement", &fixture),
         )
         .without_paint_proof()

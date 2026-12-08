@@ -31,11 +31,8 @@ fn run_svg_scenario(scenario: &str, fixture: &str, introduction: bool) {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     assert!(binary.exists(), "fresh GUI binary required: {binary:?}");
-    let run_id = neomacs_gui_tests::unique_nonce();
-    let artifacts = neomacs_gui_tests::fresh_artifact_dir(root.join(format!(
-        "tmp/svg-animation-gui-{}-{run_id}",
-        std::process::id()
-    )));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-svg-animation")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .expect("start GUI display");
@@ -166,8 +163,14 @@ fn observe_presentations(
                         pixels
                             .save(control.join(format!("{stage}.png")))
                             .map_err(|error| error.to_string())?;
-                        fs::write(control.join(format!("{stage}.ack")), "painted")
-                            .map_err(|error| error.to_string())?;
+                        fs::write(
+                            control.join(
+                                ::neomacs_test_env::RelativeTestPath::new(format!("{stage}.ack"))
+                                    .expect("relative test fixture path"),
+                            ),
+                            "painted",
+                        )
+                        .map_err(|error| error.to_string())?;
                         break;
                     }
                 }

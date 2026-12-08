@@ -15,6 +15,10 @@ fn pentry_e2_loan_compile_contracts() {
     use std::fs;
     use std::path::PathBuf;
 
+    // trybuild runs queued cases after its closure returns.
+    let mutation_scratch = neomacs_test_env::TestScratchDir::new("contract-e2-loan")
+        .expect("create contract mutation scratch");
+
     super::trybuild_lock::with_cases(|cases| {
         let target = fixture_target::FixtureTarget::current();
         for fixture in target
@@ -46,7 +50,7 @@ fn pentry_e2_loan_compile_contracts() {
             manifest.join("../neovm-value/src/tagged/gc/mutator_registration/world_loan.rs"),
         )
         .expect("real loan seam");
-        let output = manifest.join("../../tmp/pentry/e2-loan-mutations");
+        let output = mutation_scratch.path();
 
         let bound_mutations = [
             (
@@ -93,7 +97,10 @@ fn pentry_e2_loan_compile_contracts() {
         for (name, before, after) in bound_mutations {
             assert_eq!(bounds.matches(before).count(), 1, "one bound for {name}");
             assert!(!before.contains('\n') && !after.contains('\n'));
-            let directory = output.join(name);
+            let directory = output.join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            );
             fs::create_dir_all(&directory).expect("isolated mutation directory");
             fs::write(
                 directory.join("loan_bounds.rs"),
@@ -104,7 +111,10 @@ fn pentry_e2_loan_compile_contracts() {
                 fs::read_to_string(manifest.join(format!("tests/pentry_e2_loan_ui/{name}.rs")))
                     .expect("negative fixture body");
             let fixture = fixture.replace("support/loan_bounds.rs", "loan_bounds.rs");
-            let path = directory.join(format!("{name}_mutation.rs"));
+            let path = directory.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}_mutation.rs"))
+                    .expect("relative test fixture path"),
+            );
             fs::write(&path, fixture).expect("negative body against the mutated bound");
             cases.pass(path);
         }
@@ -156,9 +166,15 @@ fn pentry_e2_loan_compile_contracts() {
                 !mutated_body.contains("unsafe"),
                 "mutation must drop unsafe for {name}"
             );
-            let directory = output.join(name);
+            let directory = output.join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            );
             fs::create_dir_all(&directory).expect("isolated constructor mutation directory");
-            let path = directory.join(format!("{name}_mutation.rs"));
+            let path = directory.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}_mutation.rs"))
+                    .expect("relative test fixture path"),
+            );
             fs::write(&path, mutated_body).expect("safe copy of the constructor call");
             cases.pass(path);
         }
@@ -202,9 +218,15 @@ fn pentry_e2_loan_compile_contracts() {
                     .expect("negative fixture body");
             assert_eq!(fixture.matches(before).count(), 1, "one line for {name}");
             assert!(!before.contains('\n') && !after.contains('\n'));
-            let directory = output.join(name);
+            let directory = output.join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            );
             fs::create_dir_all(&directory).expect("isolated custody mutation directory");
-            let path = directory.join(format!("{name}_mutation.rs"));
+            let path = directory.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}_mutation.rs"))
+                    .expect("relative test fixture path"),
+            );
             fs::write(&path, fixture.replacen(before, after, 1)).expect("one-line custody control");
             cases.pass(path);
         }
@@ -215,7 +237,10 @@ fn pentry_e2_loan_compile_contracts() {
             let after = "body: impl FnOnce(&mut SerialContext<'static, 'static, 'heap, 'owner>, BatonWitness<'static, 'heap, 'owner>) -> R,";
             assert_eq!(capability.matches(before).count(), 1, "one scope bound");
             assert!(!before.contains('\n') && !after.contains('\n'));
-            let directory = output.join(name);
+            let directory = output.join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            );
             fs::create_dir_all(&directory).expect("isolated scope directory");
             fs::write(
                 directory.join("capability.rs"),
@@ -229,7 +254,10 @@ fn pentry_e2_loan_compile_contracts() {
                 "../../../neovm-eval/src/emacs_core/runtime/eval/parallel_entry/capability.rs",
                 "capability.rs",
             );
-            let path = directory.join(format!("{name}_mutation.rs"));
+            let path = directory.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}_mutation.rs"))
+                    .expect("relative test fixture path"),
+            );
             fs::write(&path, fixture).expect("scope escape against the static bound");
             cases.pass(path);
         }
@@ -244,7 +272,10 @@ fn pentry_e2_loan_compile_contracts() {
                 "one invariant request marker"
             );
             assert!(!before.contains('\n') && !after.contains('\n'));
-            let directory = output.join(name);
+            let directory = output.join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            );
             fs::create_dir_all(&directory).expect("isolated cross-scope directory");
             fs::write(
                 directory.join("keeper_custody.rs"),
@@ -258,7 +289,10 @@ fn pentry_e2_loan_compile_contracts() {
                 "../../../neovm-eval/src/emacs_core/runtime/eval/parallel_entry/keeper_custody.rs",
                 "keeper_custody.rs",
             );
-            let path = directory.join(format!("{name}_mutation.rs"));
+            let path = directory.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}_mutation.rs"))
+                    .expect("relative test fixture path"),
+            );
             fs::write(&path, fixture).expect("cross-scope against the covariant marker");
             cases.pass(path);
         }
@@ -297,9 +331,15 @@ fn pentry_e2_loan_compile_contracts() {
         for (name, mutated_body) in standalone {
             assert!(!mutated_body.contains("unsafe"));
             assert!(!mutated_body.contains("for<'s>"));
-            let directory = output.join(name);
+            let directory = output.join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            );
             fs::create_dir_all(&directory).expect("isolated standalone control directory");
-            let path = directory.join(format!("{name}_mutation.rs"));
+            let path = directory.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}_mutation.rs"))
+                    .expect("relative test fixture path"),
+            );
             fs::write(&path, mutated_body).expect("standalone custody control");
             cases.pass(path);
         }
@@ -311,6 +351,10 @@ fn pentry_e2_loan_compile_contracts() {
 fn pentry_e2_loan_transfer_compile_contracts() {
     use std::fs;
     use std::path::PathBuf;
+
+    // trybuild runs queued cases after its closure returns.
+    let mutation_scratch = neomacs_test_env::TestScratchDir::new("contract-e2-transfer")
+        .expect("create contract mutation scratch");
 
     super::trybuild_lock::with_cases(|cases| {
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -369,7 +413,7 @@ fn pentry_e2_loan_transfer_compile_contracts() {
             0,
             "heap transfer must not add a `new` constructor"
         );
-        let output = manifest.join("../../tmp/pentry/e2-transfer-mutations");
+        let output = mutation_scratch.path();
         let bound_mutations = [
             (
                 "transfer_heap_root_not_clone",
@@ -505,7 +549,10 @@ fn pentry_e2_loan_transfer_compile_contracts() {
         for (name, before, after) in bound_mutations {
             assert_eq!(bounds.matches(before).count(), 1, "one bound for {name}");
             assert!(!before.contains('\n') && !after.contains('\n'));
-            let directory = output.join(name);
+            let directory = output.join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            );
             fs::create_dir_all(&directory).expect("isolated mutation directory");
             fs::write(
                 directory.join("loan_bounds.rs"),
@@ -516,7 +563,10 @@ fn pentry_e2_loan_transfer_compile_contracts() {
                 fs::read_to_string(manifest.join(format!("tests/pentry_e2_loan_ui/{name}.rs")))
                     .expect("negative fixture body");
             let fixture = fixture.replace("support/loan_bounds.rs", "loan_bounds.rs");
-            let path = directory.join(format!("{name}_mutation.rs"));
+            let path = directory.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}_mutation.rs"))
+                    .expect("relative test fixture path"),
+            );
             fs::write(&path, fixture).expect("negative body against the mutated bound");
             cases.pass(path);
         }
@@ -581,9 +631,15 @@ fn pentry_e2_loan_transfer_compile_contracts() {
                 !mutated_body.contains("unsafe"),
                 "mutation must drop unsafe for {name}"
             );
-            let directory = output.join(name);
+            let directory = output.join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            );
             fs::create_dir_all(&directory).expect("isolated constructor mutation directory");
-            let path = directory.join(format!("{name}_mutation.rs"));
+            let path = directory.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}_mutation.rs"))
+                    .expect("relative test fixture path"),
+            );
             fs::write(&path, mutated_body).expect("safe copy of the constructor call");
             cases.pass(path);
         }
@@ -637,9 +693,15 @@ fn pentry_e2_loan_transfer_compile_contracts() {
                 !mutated_body.contains("unsafe"),
                 "mutation must drop unsafe for {name}"
             );
-            let directory = output.join(name);
+            let directory = output.join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            );
             fs::create_dir_all(&directory).expect("isolated constructor mutation directory");
-            let path = directory.join(format!("{name}_mutation.rs"));
+            let path = directory.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}_mutation.rs"))
+                    .expect("relative test fixture path"),
+            );
             fs::write(&path, mutated_body).expect("safe copy of the constructor call");
             cases.pass(path);
         }
@@ -651,6 +713,10 @@ fn pentry_e2_loan_transfer_compile_contracts() {
 fn pentry_e2_receipt_compile_contracts() {
     use std::fs;
     use std::path::PathBuf;
+
+    // trybuild runs queued cases after its closure returns.
+    let mutation_scratch = neomacs_test_env::TestScratchDir::new("contract-e2-receipt")
+        .expect("create contract mutation scratch");
 
     super::trybuild_lock::with_cases(|cases| {
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -731,7 +797,7 @@ fn pentry_e2_receipt_compile_contracts() {
             1,
             "source-shell in-flight detach stays one unsafe constructor"
         );
-        let output = manifest.join("../../tmp/pentry-r2/e2-receipt-mutations");
+        let output = mutation_scratch.path();
         let bound_mutations = [
             (
                 "receipt_detached_registry_not_clone",
@@ -837,7 +903,10 @@ fn pentry_e2_receipt_compile_contracts() {
         for (name, before, after) in bound_mutations {
             assert_eq!(bounds.matches(before).count(), 1, "one bound for {name}");
             assert!(!before.contains('\n') && !after.contains('\n'));
-            let directory = output.join(name);
+            let directory = output.join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            );
             fs::create_dir_all(&directory).expect("isolated mutation directory");
             fs::write(
                 directory.join("loan_bounds.rs"),
@@ -848,7 +917,10 @@ fn pentry_e2_receipt_compile_contracts() {
                 fs::read_to_string(manifest.join(format!("tests/pentry_e2_loan_ui/{name}.rs")))
                     .expect("negative fixture body");
             let fixture = fixture.replace("support/loan_bounds.rs", "loan_bounds.rs");
-            let path = directory.join(format!("{name}_mutation.rs"));
+            let path = directory.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}_mutation.rs"))
+                    .expect("relative test fixture path"),
+            );
             fs::write(&path, fixture).expect("negative body against the mutated bound");
             cases.pass(path);
         }
@@ -987,9 +1059,15 @@ fn pentry_e2_receipt_compile_contracts() {
                 !mutated_body.contains("unsafe"),
                 "mutation must drop the seal for {name}"
             );
-            let directory = output.join(name);
+            let directory = output.join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            );
             fs::create_dir_all(&directory).expect("isolated constructor mutation directory");
-            let path = directory.join(format!("{name}_mutation.rs"));
+            let path = directory.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}_mutation.rs"))
+                    .expect("relative test fixture path"),
+            );
             fs::write(&path, mutated_body).expect("seal dropped on a local stub");
             cases.pass(path);
         }

@@ -11,7 +11,8 @@ use crate::display_row::face_environment::WindowFaces;
 use crate::display_row::face_state::DisplayRowMeasurementMode;
 use crate::display_row::source_render::{TextRowOutputRenderState, TextRowSourceRenderState};
 use crate::display_text_window_row_lifecycle::{
-    TextWindowBeginRequest, TextWindowCursorEffectsRequest, TextWindowVisibilityRetryOutcome,
+    ForcedStartPointTarget, TextWindowBeginRequest, TextWindowCursorEffectsRequest,
+    TextWindowVisibilityRetryOutcome,
 };
 use crate::font::metrics::FontMetricsService;
 use crate::frame_face_arena::FrameFaceAttempt;
@@ -111,6 +112,40 @@ impl<'a> BodyCompletionRequest<'a> {
             self.buffer_modiff,
             self.walk.clone(),
         )
+    }
+
+    pub(crate) fn is_ordinary_cursor_source(&self) -> bool {
+        self.capture.is_ordinary()
+    }
+
+    /// Check whether `after` matches this attempt's inputs after `force_start`
+    /// clamped point to `point_lisp` (and nothing else mutated during
+    /// `pre-redisplay-function`).
+    pub(crate) fn matches_after_force_start_point_clamp(
+        &self,
+        after: &neovm_core::window::WindowLayoutAttemptFreshness,
+        point_lisp: neovm_core::buffer::LispCharPos1,
+    ) -> bool {
+        self.expected
+            .with_clamped_window_point(point_lisp)
+            .remains_valid_across(
+                after,
+                neovm_core::window::WindowLayoutLispBoundary::BufferBody,
+            )
+    }
+
+    /// Advance this attempt's point certificates after an in-place
+    /// `force_start` point clamp was validated against live inputs.
+    pub(crate) fn advance_for_force_start_point_clamp(
+        &mut self,
+        point_charpos: i64,
+        point_lisp: neovm_core::buffer::LispCharPos1,
+    ) {
+        self.expected = self.expected.with_clamped_window_point(point_lisp);
+        self.key.point = point_charpos;
+        if let ProducedSnapshotIdentity::Live(ref mut token) = self.freshness {
+            token.window.point = point_lisp;
+        }
     }
 
     pub(crate) fn complete(
@@ -357,6 +392,11 @@ pub(crate) enum BufferSourceRenderAttemptOutcome {
     RetryPointIntoWindow {
         /// Layout 0-based charpos point should move to.
         point_charpos: i64,
+        /// Whether live point and `pre-redisplay-function` have already run.
+        point_already_applied: bool,
+        /// Whether `pre-redisplay-function` dirtied live inputs so the retry
+        /// must re-collect `WindowParams` / `BufferSnapshot` before re-walking.
+        re_collect_live_inputs: bool,
     },
     /// A bounded fast-path walk failed its post-walk validation
     /// (`ScrollReplay::expected_walk`): the regenerated span did not sync back
@@ -455,6 +495,10 @@ impl<'emit> BufferSourceOutputState<'emit> {
 
     pub(crate) fn output_target(&mut self) -> TextWindowOutputTarget<'_> {
         self.output.reborrow()
+    }
+
+    pub(crate) fn evaluator_mut(&mut self) -> &mut Context {
+        self.evaluator
     }
 
     pub(crate) fn into_parts(self) -> (TextWindowOutputTarget<'emit>, &'emit mut Context) {
@@ -734,10 +778,10 @@ impl BufferSourceRetryPlan {
     }
 
     /// Target for GNU's `force_start` point move (`src/xdisp.c:20803,
-    /// 20866-20872`): start charpos (layout 0-based) of the text row whose
-    /// bottom reaches `window_box_height / 2`.
-    pub(crate) fn forced_start_point_target(&self) -> Option<i64> {
-        self.retry.forced_start_point_charpos()
+    /// 20866-20872`): start charpos (layout 0-based) and body row index of the
+    /// text row whose bottom reaches `window_box_height / 2`.
+    pub(crate) fn forced_start_point_target(&self) -> Option<ForcedStartPointTarget> {
+        self.retry.forced_start_point_target()
     }
 
     pub(crate) fn should_retry(&self, remaining_visibility_retries: usize) -> Option<i64> {

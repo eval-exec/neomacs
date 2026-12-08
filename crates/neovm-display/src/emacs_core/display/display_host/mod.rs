@@ -12,7 +12,8 @@ pub use neovm_eval::emacs_core::eval::protocol::{
 pub use neovm_eval::emacs_core::eval::protocol::{
     AvailableFontFamilyName, DisplayHost, FontCoverage, FontCoverageRequest, FontCoverageTarget,
     FontGlyphMetricsRequest, FontResolveRequest, FrameFontRequest, GuiResourceQuery,
-    InertRowsHostAuthority, InitialGuiFrameDefaults, SystemFontName, SystemFontRole, SystemFonts,
+    InertRowsHostAuthority, InitialGuiFrameDefaults, OpeningGuiFrameClaim, OpeningGuiFrameToken,
+    SystemFontName, SystemFontRole, SystemFonts,
 };
 
 pub use neovm_eval::emacs_core::eval::font_host::FontGlyphMetricsRepr;

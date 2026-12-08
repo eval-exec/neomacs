@@ -517,14 +517,12 @@ const CASES: &[RetryOracleCase] = &[
 
 fn run_case(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     binary: &Path,
     session_env: &[(String, String)],
     extra_env: &[(&str, &str)],
     case: &RetryOracleCase,
 ) -> String {
-    let _ = fs::remove_dir_all(artifacts);
-    fs::create_dir_all(artifacts).unwrap();
     let form_path = artifacts.join("form.el");
     let result_path = artifacts.join("result.txt");
     fs::write(&form_path, case.form).unwrap();
@@ -556,7 +554,7 @@ fn run_case(
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new(case.name, &form_path),
     )
     .without_paint_proof()
@@ -605,10 +603,10 @@ fn run_case(
 
 #[test]
 fn redisplay_retry_matches_gnu_on_x11() {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = neomacs_gui_tests::fresh_artifact_dir(
-        root.join("target/neomacs-gui-tests/redisplay-retry"),
-    );
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-redisplay-retry-gui-oracle")
+        .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -629,22 +627,20 @@ fn redisplay_retry_matches_gnu_on_x11() {
 
     let mut mismatches = Vec::new();
     for case in CASES {
-        let gnu = run_case(
-            &root,
-            &artifacts.join(format!("gnu-{}", case.name)),
-            &gnu_bin,
-            &session.env(),
-            &[],
-            case,
-        );
-        let neo = run_case(
-            &root,
-            &artifacts.join(format!("neo-{}", case.name)),
-            &neo_bin,
-            &session.env(),
-            &[],
-            case,
-        );
+        let gnu_scratch = neomacs_test_env::TestScratchDir::new(&format!(
+            "gui-redisplay_retry_gui_oracle-gnu-{}",
+            case.name
+        ))
+        .expect("create owned GUI run scratch");
+        run_scratch.push(gnu_scratch.clone());
+        let gnu = run_case(&root, &gnu_scratch, &gnu_bin, &session.env(), &[], case);
+        let neo_scratch = neomacs_test_env::TestScratchDir::new(&format!(
+            "gui-redisplay_retry_gui_oracle-neo-{}",
+            case.name
+        ))
+        .expect("create owned GUI run scratch");
+        run_scratch.push(neo_scratch.clone());
+        let neo = run_case(&root, &neo_scratch, &neo_bin, &session.env(), &[], case);
         if gnu != neo {
             mismatches.push(format!("  {}:\n    gnu: {gnu}\n    neo: {neo}", case.name));
         }

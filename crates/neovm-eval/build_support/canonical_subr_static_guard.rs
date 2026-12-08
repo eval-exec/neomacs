@@ -1011,7 +1011,10 @@ mod tests {
             (CORE.into(), core),
             (UNIT.into(), unit),
         ] {
-            let target = dir.path().join(file);
+            let target = dir.path().join(
+                ::neomacs_test_env::RelativeTestPath::new(file)
+                    .expect("relative test fixture path"),
+            );
             std::fs::create_dir_all(target.parent().unwrap()).unwrap();
             std::fs::write(target, source).unwrap();
         }
@@ -1060,7 +1063,10 @@ mod tests {
                     "use crate::emacs_core::subr::leaf::LeafSpec; pub static SAMPLE_LEAF: LeafSpec = LeafSpec::new(opaque_effects());",
                 ),
             ] {
-                let path = dir.path().join(relative);
+                let path = dir.path().join(
+                    ::neomacs_test_env::RelativeTestPath::new(relative)
+                        .expect("relative test fixture path"),
+                );
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                 std::fs::write(path, source).unwrap();
             }
@@ -1075,7 +1081,10 @@ mod tests {
                     .trim_end_matches(';')
             );
             std::fs::write(
-                dir.path().join(format!("{BUILTINS}/misc_pure.rs")),
+                dir.path().join(
+                    ::neomacs_test_env::RelativeTestPath::new(format!("{BUILTINS}/misc_pure.rs"))
+                        .expect("relative test fixture path"),
+                ),
                 format!("{private}{form}"),
             )
             .unwrap();
@@ -1107,7 +1116,14 @@ mod tests {
                     .trim()
                     .trim_end_matches(';')
             );
-            std::fs::write(dir.path().join(format!("{BUILTINS}/misc_pure.rs")), private).unwrap();
+            std::fs::write(
+                dir.path().join(
+                    ::neomacs_test_env::RelativeTestPath::new(format!("{BUILTINS}/misc_pure.rs"))
+                        .expect("relative test fixture path"),
+                ),
+                private,
+            )
+            .unwrap();
             assert!(
                 validate_static_subr_sources(dir.path(), &[home(Some("make_spec"))]).is_err(),
                 "accepted private {chain}"
@@ -1259,7 +1275,10 @@ mod tests {
             "crates/neovm-eval/src/emacs_core/runtime/rogue.rs".into(),
         ] {
             let dir = fixture(MODULE, CORE_SOURCE, UNIT_SOURCE);
-            let target = dir.path().join(file);
+            let target = dir.path().join(
+                ::neomacs_test_env::RelativeTestPath::new(file)
+                    .expect("relative test fixture path"),
+            );
             std::fs::create_dir_all(target.parent().unwrap()).unwrap();
             let prior = std::fs::read_to_string(&target).unwrap_or_default();
             std::fs::write(target,format!("{prior} fn duplicate()->SubrSpec {{SubrSpec::new(\"sample-op\",NativeFn::ContextVec(entry),SubrArity::new(1,Some(1)))}}")).unwrap();

@@ -12,11 +12,8 @@ use std::{fs, thread, time::Duration};
 #[test]
 fn clatter_process_filter_notification_paints_success() {
     let root = neomacs_infra::workspace_root();
-    let run_id = neomacs_gui_tests::unique_nonce();
-    let control = root.join(format!(
-        "tmp/clatter-notification-gui-{}-{run_id}",
-        std::process::id()
-    ));
+    let control = neomacs_test_env::TestScratchDir::new("gui-clatter-notification")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&control).unwrap();
     let gnu = EmacsRuntime::gnu_emacs();
     let packages =

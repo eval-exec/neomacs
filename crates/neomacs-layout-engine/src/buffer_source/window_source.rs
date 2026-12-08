@@ -108,6 +108,10 @@ impl BufferWindowReadBoundary {
 }
 
 #[cfg(test)]
+pub(crate) static WINDOW_SOURCE_READ_CALLS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
 thread_local! {
     static SYNC_SOURCE_BUDGET_OVERRIDE: std::cell::Cell<Option<bool>> =
         const { std::cell::Cell::new(None) };
@@ -494,12 +498,46 @@ impl BufferWindowSourceRequest {
         self.read_from_resolved_start(window_start.get(), access, out)
     }
 
+    /// Build a zero-read [`BufferWindowSource`] for `CursorOnlyReplay`, which
+    /// installs retained body rows verbatim and never walks `text_buf`.
+    /// Preserves `window_start`, `point_charpos`, `accessible_start`,
+    /// `accessible_end`, and `walk_end` without scanning newlines/properties
+    /// or copying buffer text.
+    pub(crate) fn metadata_without_read<B: LayoutBufferView>(
+        self,
+        window_start: ResolvedWindowStart,
+        access: &RustBufferAccess<'_, B>,
+    ) -> BufferWindowSource {
+        let walk_end = self.walk_end();
+        let read_boundary = match self.measurement_end {
+            Some(end) if end < self.accessible_end => {
+                BufferWindowReadBoundary::MeasurementEnd(CharPos0::new(end.max(0) as usize))
+            }
+            _ => BufferWindowReadBoundary::AccessibleEnd,
+        };
+        BufferWindowSource {
+            window_start: window_start.get(),
+            text_start_byte: 0,
+            bytes_read: 0,
+            point_charpos: self.point_charpos,
+            accessible_start: self.accessible_start,
+            accessible_end: TextPositionAnchor::new(
+                CharPos0::new(self.accessible_end.max(0) as usize),
+                EmacsBytePos::new(access.zv().max(0) as usize),
+            ),
+            walk_end,
+            read_boundary,
+        }
+    }
+
     fn read_from_resolved_start<B: LayoutBufferView>(
         self,
         window_start: i64,
         access: &RustBufferAccess<'_, B>,
         out: &mut Vec<u8>,
     ) -> BufferWindowSource {
+        #[cfg(test)]
+        WINDOW_SOURCE_READ_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let walk_end = self.walk_end();
         let text_start_byte = access.charpos_to_bytepos(window_start) as usize;
         let read_chars = walk_end - window_start + 1;

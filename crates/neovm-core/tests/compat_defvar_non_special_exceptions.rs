@@ -31,10 +31,10 @@
 
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 #[test]
 fn compat_defvar_non_special_exceptions_match_gnu_emacs() {
+    let harness =
+        common::CanonicalHarness::new("compat_defvar_non_special_exceptions_match_gnu_emacs");
     // The three exceptions, then four controls that GNU declares with the same
     // `DEFVAR_LISP` and does NOT un-declare.  Without the controls this pin
     // would pass just as well against a port that made every name lexical.
@@ -56,8 +56,8 @@ fn compat_defvar_non_special_exceptions_match_gnu_emacs() {
  '(features top-level values
    load-path case-fold-search debug-on-error print-length))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "DEFVAR non-special exception mismatch:\nGNU: {}\nNeoVM: {}",
@@ -70,6 +70,8 @@ fn compat_defvar_non_special_exceptions_match_gnu_emacs() {
 /// `features` must not be able to forge an answer out of it.
 #[test]
 fn compat_lexical_features_binding_does_not_reach_featurep() {
+    let harness =
+        common::CanonicalHarness::new("compat_lexical_features_binding_does_not_reach_featurep");
     let form = r#"(list
  (let ((features '(l176-not-really-provided)))
    (featurep 'l176-not-really-provided))
@@ -79,8 +81,8 @@ fn compat_lexical_features_binding_does_not_reach_featurep() {
  (let ((features '(cl-lib pcase gv)))
    (list (featurep 'cl-lib) (featurep 'pcase) (featurep 'gv))))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "lexical `features' binding mismatch:\nGNU: {}\nNeoVM: {}",

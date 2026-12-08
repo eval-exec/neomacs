@@ -13,7 +13,9 @@ use neomacs_display_protocol::frame_chrome::{
     PositionedChromeItem, PositionedMenuHeading, ResolvedMenuLabel, ToolBarContent,
 };
 use neomacs_display_protocol::types::Color;
-use neomacs_display_protocol::{MenuBarItem, ToolBarImageSource, ToolBarItem, ToolBarItemType};
+use neomacs_display_protocol::{
+    MenuBarItem, ToolBarImageSource, ToolBarItem, ToolBarItemType, ToolBarKeyKind,
+};
 use neovm_core::emacs_core::image::{ImageSpecKey, ImageType};
 use neovm_core::emacs_core::intern::intern;
 use neovm_core::emacs_core::keymap::{
@@ -147,9 +149,27 @@ pub fn collect_gui_tool_bar_items(eval: &mut Context) -> Vec<ToolBarItem> {
         &keymap,
         None,
         |key, def| {
-            let key_name = key_symbol_name(&key);
+            let (key_name, key_kind, label_key_name) = if let Some(sym) = key.as_bare_symbol_name()
+            {
+                (sym.to_owned(), ToolBarKeyKind::Symbol, sym.to_owned())
+            } else if let Some(n) = key.as_fixnum() {
+                (
+                    format!("fixnum-{n}"),
+                    ToolBarKeyKind::Fixnum(n),
+                    String::new(),
+                )
+            } else {
+                (key_symbol_name(&key), ToolBarKeyKind::Symbol, String::new())
+            };
             let def = normalize_binding_def(&def);
-            let Some(item) = parse_tool_bar_item(eval, &key_name, &def, items.len() as u32) else {
+            let Some(item) = parse_tool_bar_item_with_key(
+                eval,
+                &key_name,
+                key_kind,
+                &label_key_name,
+                &def,
+                items.len() as u32,
+            ) else {
                 return;
             };
             items.push(item);
@@ -280,6 +300,10 @@ pub(crate) enum MenuHeadingMetrics<'a> {
     Cells(f32),
 }
 
+#[cfg(test)]
+pub(crate) static GUI_MENU_HEADING_SHAPES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 impl MenuHeadingMetrics<'_> {
     fn measure(&mut self, text: &str) -> MenuHeadingText {
         match self {
@@ -287,6 +311,8 @@ impl MenuHeadingMetrics<'_> {
                 width: text.chars().count() as f32 * *width,
             },
             Self::Pixels { service, face } => {
+                #[cfg(test)]
+                GUI_MENU_HEADING_SHAPES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let selection = face.font_selection();
                 let (glyphs, fonts) = service
                     .resolved_glyphs_for_realized_face_cluster(text, selection)
@@ -479,20 +505,36 @@ fn display_images_p(eval: &mut Context) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(test)]
 fn parse_tool_bar_item(
     eval: &mut Context,
     key_name: &str,
     def: &Value,
     index: u32,
 ) -> Option<ToolBarItem> {
-    if key_name.starts_with("separator") || def.as_bare_symbol_name() == Some("menu-bar-separator")
+    parse_tool_bar_item_with_key(eval, key_name, ToolBarKeyKind::Symbol, key_name, def, index)
+}
+
+fn parse_tool_bar_item_with_key(
+    eval: &mut Context,
+    key_name: &str,
+    key_kind: ToolBarKeyKind,
+    label_key_name: &str,
+    def: &Value,
+    index: u32,
+) -> Option<ToolBarItem> {
+    if (key_kind == ToolBarKeyKind::Symbol && key_name.starts_with("separator"))
+        || def.as_bare_symbol_name() == Some("menu-bar-separator")
     {
         return Some(ToolBarItem {
             index,
             key: key_name.to_string(),
+            key_kind,
             image: None,
+            caption: String::new(),
             label: String::new(),
             help: String::new(),
+            has_help: false,
             enabled: false,
             selected: false,
             item_type: ToolBarItemType::Separator,
@@ -500,7 +542,7 @@ fn parse_tool_bar_item(
         });
     }
 
-    let (mut label, plist) = extract_menu_item_label_and_plist(eval, def)?;
+    let (caption, plist) = extract_menu_item_label_and_plist(eval, def)?;
     // `:filter` replaces the binding (keyboard.c:9980-9986). A keymap
     // binding is not a button (keyboard.c:9988-9990). A click resolves
     // that same value again through `get_keyelt` (keymap.c:701-710).
@@ -520,15 +562,24 @@ fn parse_tool_bar_item(
     {
         return None;
     }
-    let caption = label.clone();
-    if label.is_empty() {
-        label = plist_lookup(&plist, MenuItemProperty::Label, eval.symbol_mode())
-            .and_then(|value| value.as_runtime_string_owned())
-            .unwrap_or_default();
-    }
+    // GNU `parse_tool_bar_item` (`src/keyboard.c:9885-9892, 9935-9978`):
+    // explicit `:label` wins over the menu-item caption (non-string `:label`
+    // yields `"!!?GARBLED ITEM?!!"`); when `:label` is absent, derive the label
+    // from caption (stripping trailing `.`) or symbol key name, replacing `-`
+    // with space and calling `upcase-initials`, dropping to empty if it exceeds
+    // `tool-bar-max-label-size`.
+    let label = if let Some(explicit_label) =
+        plist_lookup(&plist, MenuItemProperty::Label, eval.symbol_mode())
+    {
+        explicit_label
+            .as_runtime_string_owned()
+            .unwrap_or_else(|| "!!?GARBLED ITEM?!!".to_string())
+    } else {
+        derive_gnu_tool_bar_label(eval, &caption, label_key_name)
+    };
     let image = plist_lookup(&plist, MenuItemProperty::Image, eval.symbol_mode())
         .and_then(|image| tool_bar_image_source(eval, &image));
-    let help = tool_bar_help_with_binding(
+    let (help, has_help) = tool_bar_help_with_binding(
         eval,
         plist_lookup(&plist, MenuItemProperty::Help, eval.symbol_mode()),
         &caption,
@@ -547,9 +598,12 @@ fn parse_tool_bar_item(
     Some(ToolBarItem {
         index,
         key: key_name.to_string(),
+        key_kind,
         image,
+        caption,
         label,
         help,
+        has_help,
         enabled: if wrap { false } else { enabled },
         selected,
         item_type,
@@ -557,7 +611,49 @@ fn parse_tool_bar_item(
     })
 }
 
-/// Append the binding's key to the tooltip.
+/// Derive `TOOL_BAR_ITEM_LABEL` when no explicit `:label` property was supplied,
+/// matching GNU `parse_tool_bar_item` (`src/keyboard.c:9935-9978`).
+///
+/// Calls Emacs `upcase-initials` (`Fupcase_initials`, `src/keyboard.c:9972`) so
+/// word boundaries follow the current buffer's syntax table and Unicode
+/// titlecase rules.
+fn derive_gnu_tool_bar_label(eval: &mut Context, caption: &str, key_name: &str) -> String {
+    let max_label_size = eval
+        .eval_symbol_by_id(intern("tool-bar-max-label-size"))
+        .ok()
+        .and_then(|v| v.as_fixnum())
+        .unwrap_or(14)
+        .max(0) as usize;
+    let max_buf_bytes = max_label_size.saturating_mul(2).saturating_add(1);
+    let trimmed_caption = caption.trim_end_matches('.');
+    let source = if !caption.is_empty() && caption.len() < max_buf_bytes {
+        trimmed_caption
+    } else if !key_name.is_empty() && key_name.len() < max_buf_bytes {
+        key_name
+    } else {
+        ""
+    };
+    if source.is_empty() || source.len() >= max_buf_bytes {
+        return String::new();
+    }
+    let replaced = source.replace('-', " ");
+    let out = eval
+        .funcall_general(
+            Value::symbol("upcase-initials"),
+            vec![Value::string(&replaced)],
+        )
+        .ok()
+        .and_then(|v| v.as_runtime_string_owned())
+        .unwrap_or(replaced);
+    if out.chars().count() <= max_label_size {
+        out
+    } else {
+        String::new()
+    }
+}
+
+/// Append the binding's key to the tooltip and track whether `TOOL_BAR_ITEM_HELP`
+/// is non-nil (so `:help ""` stays empty rather than falling back to `caption`).
 ///
 /// GNU calls `where-is-internal` with FIRSTONLY t on the binding after
 /// `:filter`, then `key-description` (`keyboard.c:10001-10015`). A nil
@@ -568,31 +664,32 @@ fn tool_bar_help_with_binding(
     help: Option<Value>,
     caption: &str,
     binding: Value,
-) -> String {
+) -> (String, bool) {
     let explicit = help.and_then(|value| value.as_runtime_string_owned());
+    let has_explicit = explicit.is_some();
     let Ok(keys) = eval.funcall_general(
         Value::symbol("where-is-internal"),
         vec![binding, Value::NIL, Value::T, Value::NIL, Value::NIL],
     ) else {
-        return explicit.unwrap_or_default();
+        return (explicit.unwrap_or_default(), has_explicit);
     };
     if keys.is_nil() {
-        return explicit.unwrap_or_default();
+        return (explicit.unwrap_or_default(), has_explicit);
     }
     let Ok(desc) = eval.funcall_general(Value::symbol("key-description"), vec![keys]) else {
-        return explicit.unwrap_or_default();
+        return (explicit.unwrap_or_default(), has_explicit);
     };
     let Some(desc) = desc
         .as_runtime_string_owned()
         .filter(|text| !text.is_empty())
     else {
-        return explicit.unwrap_or_default();
+        return (explicit.unwrap_or_default(), has_explicit);
     };
     let mut text = explicit.unwrap_or_else(|| caption.to_string());
     text.push_str("  (");
     text.push_str(&desc);
     text.push(')');
-    text
+    (text, true)
 }
 
 fn menu_item_binding(eval: &Context, def: &Value) -> Value {

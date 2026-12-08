@@ -119,9 +119,14 @@ const READ_TIMER_GENERATIONS_FORM: &str = r#"(progn
           (cancel-timer later))))
     (nreverse out)))"#;
 
-fn assert_gnu_oracle(form: &str, fixture_name: &str, fixture: &str) {
+fn assert_gnu_oracle(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    form: &str,
+    fixture_name: &str,
+    fixture: &str,
+) {
     crate::test_utils::init_test_tracing();
-    let mut command = crate::test_utils::gnu_probe_command();
+    let mut command = test_spawn.gnu_probe_command();
     let output = command
         .args([
             "-Q",
@@ -171,7 +176,11 @@ fn assert_gnu_oracle(form: &str, fixture_name: &str, fixture: &str) {
 
 #[test]
 fn gnu_read_timer_precedes_preliminary_redisplay_matches_oracle() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_read_timer_precedes_preliminary_redisplay_matches_oracle",
+    );
     assert_gnu_oracle(
+        &test_spawn,
         READ_TIMER_ORDER_FORM,
         "gnu_read_timer_order.expected",
         include_str!("gnu_read_timer_order.expected"),
@@ -180,7 +189,11 @@ fn gnu_read_timer_precedes_preliminary_redisplay_matches_oracle() {
 
 #[test]
 fn gnu_read_timer_preexisting_unread_input_matches_oracle() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_read_timer_preexisting_unread_input_matches_oracle",
+    );
     assert_gnu_oracle(
+        &test_spawn,
         READ_TIMER_UNREAD_FORM,
         "gnu_read_timer_unread.expected",
         include_str!("gnu_read_timer_unread.expected"),
@@ -189,7 +202,11 @@ fn gnu_read_timer_preexisting_unread_input_matches_oracle() {
 
 #[test]
 fn gnu_read_timer_throw_precedes_preliminary_redisplay_matches_oracle() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_read_timer_throw_precedes_preliminary_redisplay_matches_oracle",
+    );
     assert_gnu_oracle(
+        &test_spawn,
         READ_TIMER_THROW_FORM,
         "gnu_read_timer_throw.expected",
         include_str!("gnu_read_timer_throw.expected"),
@@ -198,7 +215,11 @@ fn gnu_read_timer_throw_precedes_preliminary_redisplay_matches_oracle() {
 
 #[test]
 fn gnu_read_timer_defers_callback_created_timer_matches_oracle() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_read_timer_defers_callback_created_timer_matches_oracle",
+    );
     assert_gnu_oracle(
+        &test_spawn,
         READ_TIMER_GENERATIONS_FORM,
         "gnu_read_timer_generations.expected",
         include_str!("gnu_read_timer_generations.expected"),

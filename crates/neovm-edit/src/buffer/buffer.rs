@@ -2062,6 +2062,14 @@ impl BufferTextSnapshot {
         self.text.text_props_tree_present()
     }
 
+    pub fn is_verified_fontified_in_char_range(&self, range: CharRange) -> bool {
+        self.text.is_verified_fontified_in_char_range(range)
+    }
+
+    pub fn record_verified_fontified_char_range(&self, range: CharRange) {
+        self.text.record_verified_fontified_char_range(range);
+    }
+
     pub fn text_prop_at_emacs_byte_pos(&self, pos: EmacsBytePos, name: Value) -> Option<Value> {
         self.text
             .text_props_get_property_at_emacs_byte_pos(pos, name)
@@ -2704,12 +2712,17 @@ pub(crate) struct AutomaticCompositionKey {
     syntax_table: usize,
     category_table: usize,
     char_table_tick: u64,
+    begv: usize,
+    zv: usize,
 }
 
 /// Everything the visible-range composition scan reads: the text and its
 /// properties (ticks), the rule table (identity, plus the global char-table
 /// write tick for edits of it or of the syntax and category tables), the
-/// buffer's syntax and category tables, and the scanned range.
+/// buffer's syntax and category tables, the accessible narrowing bounds
+/// (`BEGV`/`ZV`, which bound anchored patterns like `\'`, `` \` ``, `\>`,
+/// `\b`, `$` as in GNU `autocmp_chars` `src/composite.c:947`), and the
+/// scanned range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AutomaticCompositionVisibleKey {
     chars_tick: i64,
@@ -2718,8 +2731,24 @@ pub(crate) struct AutomaticCompositionVisibleKey {
     syntax_table: usize,
     category_table: usize,
     char_table_tick: u64,
+    begv: usize,
+    zv: usize,
     start: usize,
     end: usize,
+}
+
+impl AutomaticCompositionVisibleKey {
+    #[inline]
+    fn same_invalidation_inputs(&self, other: &Self) -> bool {
+        self.chars_tick == other.chars_tick
+            && self.props_tick == other.props_tick
+            && self.table == other.table
+            && self.syntax_table == other.syntax_table
+            && self.category_table == other.category_table
+            && self.char_table_tick == other.char_table_tick
+            && self.begv == other.begv
+            && self.zv == other.zv
+    }
 }
 
 impl Buffer {
@@ -4431,6 +4460,14 @@ impl Buffer {
         self.text.text_props_tree_present()
     }
 
+    pub fn is_verified_fontified_in_char_range(&self, range: CharRange) -> bool {
+        self.text.is_verified_fontified_in_char_range(range)
+    }
+
+    pub fn record_verified_fontified_char_range(&self, range: CharRange) {
+        self.text.record_verified_fontified_char_range(range);
+    }
+
     pub fn text_props_snapshot(&self) -> TextPropertyTable {
         self.text.text_props_snapshot()
     }
@@ -5417,6 +5454,8 @@ impl Buffer {
             syntax_table: self.slots[BUFFER_SLOT_SYNTAX_TABLE.index()].bits(),
             category_table: self.slots[BUFFER_SLOT_CATEGORY_TABLE.index()].bits(),
             char_table_tick: neovm_value::value::char_table_write_tick(),
+            begv: self.point_min_char_pos().get(),
+            zv: self.point_max_char_pos().get(),
         };
         if let Some((cached_key, spans)) = self.automatic_composition_cache.borrow().as_ref()
             && *cached_key == key
@@ -5518,6 +5557,8 @@ impl Buffer {
                 syntax_table: self.slots[BUFFER_SLOT_SYNTAX_TABLE.index()].bits(),
                 category_table: self.slots[BUFFER_SLOT_CATEGORY_TABLE.index()].bits(),
                 char_table_tick: neovm_value::value::char_table_write_tick(),
+                begv: accessible_start,
+                zv: accessible_end,
                 start,
                 end,
             }
@@ -5525,9 +5566,25 @@ impl Buffer {
         if let Some(key) = key {
             if let Some((cached_key, spans)) =
                 self.automatic_composition_visible_cache.borrow().as_ref()
-                && *cached_key == key
+                && cached_key.same_invalidation_inputs(&key)
+                && cached_key.start <= start
+                && end <= cached_key.end
             {
-                return std::rc::Rc::clone(spans);
+                if cached_key.start == start && cached_key.end == end {
+                    return std::rc::Rc::clone(spans);
+                }
+                // Subset hit inside a wider cached viewport scan (e.g. a narrow
+                // `next-line` / `vertical-motion` query inside the displayed
+                // window): when no cached span straddles `start` or `end`, the
+                // spans inside `[start, end)` are identical and we avoid copying
+                // from the gap buffer, re-scanning, or evicting the wider cache.
+                let lo = spans.partition_point(|s| s.start() < start);
+                let straddles_start = lo > 0 && spans[lo - 1].end() > start;
+                let hi = spans.partition_point(|s| s.start() < end);
+                let straddles_end = hi > lo && spans[hi - 1].end() > end;
+                if !straddles_start && !straddles_end {
+                    return std::rc::Rc::new(spans[lo..hi].to_vec());
+                }
             }
             // Pure ASCII with no ASCII rule composes nothing: skip the copy
             // and the per-character walk (see the predicate's doc).
@@ -5536,8 +5593,15 @@ impl Buffer {
                     .ascii_no_rules(composition_function_table, symbol_mode)
             {
                 let spans = std::rc::Rc::new(Vec::new());
-                *self.automatic_composition_visible_cache.borrow_mut() =
-                    Some((key, std::rc::Rc::clone(&spans)));
+                let mut cache = self.automatic_composition_visible_cache.borrow_mut();
+                let keep_wider = cache.as_ref().is_some_and(|(existing, _)| {
+                    existing.same_invalidation_inputs(&key)
+                        && existing.start <= start
+                        && end <= existing.end
+                });
+                if !keep_wider {
+                    *cache = Some((key, std::rc::Rc::clone(&spans)));
+                }
                 return spans;
             }
         }
@@ -5552,8 +5616,19 @@ impl Buffer {
             symbol_mode,
         ));
         if let Some(key) = key {
-            *self.automatic_composition_visible_cache.borrow_mut() =
-                Some((key, std::rc::Rc::clone(&spans)));
+            let mut cache = self.automatic_composition_visible_cache.borrow_mut();
+            // Intentionally keep a valid wider viewport entry rather than
+            // replacing it with a narrow straddling slice: a rare straddling
+            // narrow query will rescan, while the common full-viewport
+            // redisplay keeps hitting the wider cache with 0 bytes scanned.
+            let keep_wider = cache.as_ref().is_some_and(|(existing, _)| {
+                existing.same_invalidation_inputs(&key)
+                    && existing.start <= start
+                    && end <= existing.end
+            });
+            if !keep_wider {
+                *cache = Some((key, std::rc::Rc::clone(&spans)));
+            }
         }
         spans
     }

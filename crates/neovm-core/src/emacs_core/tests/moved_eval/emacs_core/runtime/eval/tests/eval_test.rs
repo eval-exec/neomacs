@@ -5320,6 +5320,9 @@ fn read_char_mouse_press_uses_clicked_window_geometry() {
             phys_cursor: None,
             buffer_modiff: None,
             layout_freshness: None,
+            display_when_status: neovm_display::window::SnapshotDisplayWhenStatus::NotWalked,
+            invisible_entry_starts: Vec::new(),
+            full_points_from_row: None,
             window_end_record: None,
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
             trailing_newline_ascent: None,
@@ -5349,6 +5352,7 @@ fn read_char_mouse_press_uses_clicked_window_geometry() {
                 start_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(77)),
                 end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(77)),
                 end_source: Default::default(),
+                leading_skip: Default::default(),
                 fringe: Default::default(),
             }],
         }],
@@ -5464,6 +5468,9 @@ fn read_key_sequence_uses_clicked_window_local_map_for_mouse_event() {
             phys_cursor: None,
             buffer_modiff: None,
             layout_freshness: None,
+            display_when_status: neovm_display::window::SnapshotDisplayWhenStatus::NotWalked,
+            invisible_entry_starts: Vec::new(),
+            full_points_from_row: None,
             window_end_record: None,
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
             trailing_newline_ascent: None,
@@ -5493,6 +5500,7 @@ fn read_key_sequence_uses_clicked_window_local_map_for_mouse_event() {
                 start_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(77)),
                 end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(77)),
                 end_source: Default::default(),
+                leading_skip: Default::default(),
                 fringe: Default::default(),
             }],
             logical_cursor_dimensions: None,
@@ -5608,6 +5616,9 @@ fn read_key_sequence_drops_unbound_down_mouse_before_bound_click() {
             phys_cursor: None,
             buffer_modiff: None,
             layout_freshness: None,
+            display_when_status: neovm_display::window::SnapshotDisplayWhenStatus::NotWalked,
+            invisible_entry_starts: Vec::new(),
+            full_points_from_row: None,
             window_end_record: None,
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
             trailing_newline_ascent: None,
@@ -5637,6 +5648,7 @@ fn read_key_sequence_drops_unbound_down_mouse_before_bound_click() {
                 start_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(77)),
                 end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(77)),
                 end_source: Default::default(),
+                leading_skip: Default::default(),
                 fringe: Default::default(),
             }],
             logical_cursor_dimensions: None,
@@ -6315,6 +6327,9 @@ fn read_key_sequence_uses_clicked_window_buffer_local_minor_mode_maps() {
             phys_cursor: None,
             buffer_modiff: None,
             layout_freshness: None,
+            display_when_status: neovm_display::window::SnapshotDisplayWhenStatus::NotWalked,
+            invisible_entry_starts: Vec::new(),
+            full_points_from_row: None,
             window_end_record: None,
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
             trailing_newline_ascent: None,
@@ -6344,6 +6359,7 @@ fn read_key_sequence_uses_clicked_window_buffer_local_minor_mode_maps() {
                 start_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(77)),
                 end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(77)),
                 end_source: Default::default(),
+                leading_skip: Default::default(),
                 fringe: Default::default(),
             }],
         }],
@@ -6455,6 +6471,9 @@ fn read_key_sequence_prefixes_mode_line_mouse_click_for_lookup() {
             phys_cursor: None,
             buffer_modiff: None,
             layout_freshness: None,
+            display_when_status: neovm_display::window::SnapshotDisplayWhenStatus::NotWalked,
+            invisible_entry_starts: Vec::new(),
+            full_points_from_row: None,
             window_end_record: None,
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
             trailing_newline_ascent: None,
@@ -12634,6 +12653,10 @@ fn provide_preserves_features_variable_entries() {
 
 #[test]
 fn require_recursive_cycle_with_early_provide_loads_until_feature_is_provided() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "require_recursive_cycle_with_early_provide_loads_until_featu",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -12642,7 +12665,10 @@ fn require_recursive_cycle_with_early_provide_loads_until_feature_is_provided() 
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-require-recursive-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-require-recursive-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create fixture dir");
     fs::write(
         dir.join("vm-rec-a.el"),
@@ -12678,6 +12704,10 @@ fn require_recursive_cycle_with_early_provide_loads_until_feature_is_provided() 
 
 #[test]
 fn require_recursive_cycle_without_provide_hits_gnu_nesting_guard() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "require_recursive_cycle_without_provide_hits_gnu_nesting_gua",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -12686,7 +12716,12 @@ fn require_recursive_cycle_without_provide_hits_gnu_nesting_guard() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-require-recursive-error-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-require-recursive-error-{unique}"
+        ))
+        .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create fixture dir");
     fs::write(
         dir.join("vm-rec-a.el"),
@@ -31069,9 +31104,9 @@ impl TempDropDir {
     }
 }
 
-impl Drop for TempDropDir {
+impl ::std::ops::Drop for TempDropDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = ::std::fs::remove_dir_all(&self.0);
     }
 }
 

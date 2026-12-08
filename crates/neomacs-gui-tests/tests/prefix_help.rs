@@ -9,7 +9,8 @@ use std::{path::PathBuf, time::Duration};
 /// Check ordinary dispatch, hook state, and presentation for one prefix case.
 fn check_prefix_help(shifted: bool) {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!("tmp/issue-576/gui-{}", std::process::id()));
+    let artifacts =
+        neomacs_test_env::TestScratchDir::new("gui-prefix-help").expect("create owned GUI scratch");
     let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
         Ok("wayland") => GuiBackend::LinuxWayland,
         _ => GuiBackend::LinuxX11,

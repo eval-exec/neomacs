@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use common::{run_neovm_eval, run_oracle_eval};
 use native_regex::Regex as NativeRegex;
 
 fn gnu_xfaces_c_path() -> Option<std::path::PathBuf> {
@@ -44,6 +43,7 @@ fn parse_symbol_list(output: &str) -> BTreeSet<String> {
 
 #[test]
 fn compat_face_surface_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new("compat_face_surface_matches_gnu_emacs");
     let Some(gnu_xfaces_c) = gnu_xfaces_c_path() else {
         eprintln!("skipping face surface audit: GNU xfaces.c not found");
         return;
@@ -55,7 +55,9 @@ fn compat_face_surface_matches_gnu_emacs() {
         r#"(delq nil (mapcar (lambda (name) (and (fboundp name) name)) {source_name_list}))"#
     );
     let exported = parse_symbol_list(
-        &run_oracle_eval(&exported_form).expect("GNU Emacs xfaces surface evaluation"),
+        &harness
+            .run_oracle_eval(&exported_form)
+            .expect("GNU Emacs xfaces surface evaluation"),
     );
 
     let exported_list = symbol_list_literal(&exported);
@@ -68,8 +70,12 @@ fn compat_face_surface_matches_gnu_emacs() {
              {exported_list})"#
     );
 
-    let gnu = run_oracle_eval(&form).expect("GNU Emacs face surface evaluation");
-    let neovm = run_neovm_eval(&form).expect("NeoVM face surface evaluation");
+    let gnu = harness
+        .run_oracle_eval(&form)
+        .expect("GNU Emacs face surface evaluation");
+    let neovm = harness
+        .run_neovm_eval(&form)
+        .expect("NeoVM face surface evaluation");
     assert_eq!(
         neovm, gnu,
         "face subr surface mismatch:\nGNU: {}\nNeoVM: {}",

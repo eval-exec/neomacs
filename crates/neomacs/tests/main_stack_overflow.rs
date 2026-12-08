@@ -617,7 +617,17 @@ fn make_thread_interpreted_recursion_ends_in_a_depth_error() {
 #[test]
 #[cfg(feature = "release-pdump-tests")]
 fn dynamic_l_file_deep_recursion_ends_in_a_clean_lisp_error() {
-    let dir = std::env::temp_dir().join(format!("neomacs-dynamic-l-{}", std::process::id()));
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "dynamic_l_file_deep_recursion_ends_in_a_clean_lisp_error",
+    )
+    .expect("create owned test scratch");
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neomacs-dynamic-l-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     std::fs::create_dir_all(&dir).expect("temp dir");
     let probe = dir.join("probe.el");
     std::fs::write(

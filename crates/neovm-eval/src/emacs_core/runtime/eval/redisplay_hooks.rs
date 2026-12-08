@@ -2024,6 +2024,56 @@ impl Context {
         result
     }
 
+    /// Run `pre-redisplay-function` for a single window after `force_start`
+    /// clamped point into the viewport (GNU `src/xdisp.c:20887-20891`).
+    ///
+    /// Clears this window's and buffer's dirty marks before invoking
+    /// `dsafe_calln (true, Vpre_redisplay_function, Fcons (window, Qnil))`,
+    /// then reports whether the callback re-dirtied the window, the buffer,
+    /// or all windows (requiring a second layout pass). Any pre-existing
+    /// buffer dirty mark is restored after probing so sibling windows sharing
+    /// the buffer keep their pending demand.
+    #[doc(hidden)]
+    pub fn gnu_run_pre_redisplay_for_force_start_clamp(
+        &mut self,
+        window: WindowId,
+        buffer: BufferId,
+    ) -> Result<bool, Flow> {
+        let Some(function) = self.special_variable_value_by_id(PRE_REDISPLAY_FUNCTION.id()) else {
+            return Ok(false);
+        };
+        if !builtins::types::value_is_function(self, function) {
+            return Ok(false);
+        }
+        // `gnu_mark_buffer_redisplay` keys `redisplay_text` by the shared text
+        // root (so indirect buffers share text-dirty state with their base).
+        let text_root = self
+            .edit
+            .buffers
+            .shared_text_root_id(buffer)
+            .unwrap_or(buffer);
+        self.gnu_redisplay_hooks.redisplay_windows.remove(&window);
+        let had_buffer_dirty = self.gnu_redisplay_hooks.redisplay_text.remove(&text_root);
+        let prev_windows_scope =
+            std::mem::replace(&mut self.gnu_redisplay_hooks.windows, PendingScope::None);
+        let window_val = Value::make_window(window.0);
+        let windows = Value::cons(window_val, Value::NIL);
+        let roots = self.save_specpdl_roots();
+        self.push_specpdl_root(function);
+        self.push_specpdl_root(windows);
+        let result = self.dsafe_call(true, function, vec![windows]);
+        self.restore_specpdl_roots(roots);
+        let dirtied = self.gnu_redisplay_hooks.redisplay_windows.contains(&window)
+            || self.gnu_redisplay_hooks.redisplay_text.contains(&text_root)
+            || self.gnu_redisplay_hooks.windows == PendingScope::All;
+        self.gnu_redisplay_hooks.windows.raise(prev_windows_scope);
+        if had_buffer_dirty {
+            self.gnu_redisplay_hooks.redisplay_text.insert(text_root);
+        }
+        result?;
+        Ok(dirtied)
+    }
+
     #[doc(hidden)]
     pub fn redisplay_with_force_flow(&mut self, force: bool) -> EvalResult {
         if let Some(flow) = self.take_deferred_display_flow() {
@@ -2244,7 +2294,7 @@ impl RedisplayTransaction<'_> {
                 && !current_matrices_cleared
                 && (!force || display_query_hooks::redisplay_idle_skip_enabled()?)
                 && !self.eval.echo_area_resize_exact_pending
-                && !(force && self.eval.displayed_buffer_changes_unacknowledged())
+                && !self.eval.displayed_buffer_changes_unacknowledged()
                 && !self.eval.has_pending_visible_window_redisplay_marks()
                 && !self
                     .eval

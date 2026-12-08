@@ -620,7 +620,23 @@ impl<'face, 'params> WindowChromeRowsRenderRequest<'face, 'params> {
                 WindowChromeKind::ModeLine,
             ]
         };
-        self.render_in_order(state, &row_order)
+        let window_id = self.params.window_id;
+        let has_no_chrome = self.params.tab_line_height <= 0.0
+            && self.params.header_line_height <= 0.0
+            && self.params.mode_line_height <= 0.0;
+        let outcome = self.render_in_order(state, &row_order);
+        // When a non-skipped window has all chrome formats inactive, none of
+        // the format evaluators above ran, yet GNU `mark_window_display_accurate`
+        // (`src/xdisp.c:18013-18024, 18371`) unconditionally clears
+        // `w->update_mode_line` for every displayed leaf at commit — including
+        // swallowing a mid-pass `(force-mode-line-update t)` raised by a later
+        // sibling's `:eval`, matching the chrome-bearing path (`engine.rs:6112`).
+        if has_no_chrome && matches!(outcome, WindowChromeRowsRenderOutcome::Rendered { .. }) {
+            state
+                .pass_records
+                .record_zero_chrome_acknowledged(window_id);
+        }
+        outcome
     }
 
     /// GNU pos_visible_p measures mode, tab, header before start_display,

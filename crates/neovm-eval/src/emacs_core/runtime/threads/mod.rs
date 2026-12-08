@@ -866,10 +866,7 @@ pub(crate) fn resume_blocked_thread(
                 Some(mutex) => match ctx.threads.mutex_lock(mutex) {
                     MutexAcquisition::Acquired => Ok(true),
                     MutexAcquisition::Blocked => Ok(false),
-                    MutexAcquisition::DepthExhausted => Err(signal(
-                        LispCondition::Error,
-                        vec![Value::string("Mutex recursion depth limit exceeded")],
-                    )),
+                    MutexAcquisition::DepthExhausted => Err(mutex_depth_limit_error()),
                 },
                 // The wait object is rooted by `event_object`; losing its typed
                 // identity means the mutex object was replaced or corrupted.
@@ -887,10 +884,7 @@ pub(crate) fn resume_blocked_thread(
                 Some(mutex) => match ctx.threads.mutex_relock_after_wait(mutex, depth) {
                     MutexAcquisition::Acquired => Ok(true),
                     MutexAcquisition::Blocked => Ok(false),
-                    MutexAcquisition::DepthExhausted => Err(signal(
-                        LispCondition::Error,
-                        vec![Value::string("Mutex recursion depth limit exceeded")],
-                    )),
+                    MutexAcquisition::DepthExhausted => Err(mutex_depth_limit_error()),
                 },
                 None => Ok(true),
             }
@@ -1287,12 +1281,16 @@ pub fn builtin_mutex_lock(
     }
     match ctx.threads.mutex_lock(id) {
         MutexAcquisition::Acquired => Ok(Value::NIL),
-        MutexAcquisition::DepthExhausted => Err(mutex_depth_limit()),
+        MutexAcquisition::DepthExhausted => Err(mutex_depth_limit_error()),
         MutexAcquisition::Blocked => sim_mutex_lock_blocked(ctx, args[0], id),
     }
 }
 
-fn mutex_depth_limit() -> Flow {
+/// Canonical error signaled when a mutex's checked `u32` recursion depth
+/// reaches `u32::MAX` across Sim, Green, and parallel owner-local paths.
+/// (GNU Emacs 31.1 `src/thread.c:226` increments signed `int count` unchecked;
+/// tracked as a deliberate safety divergence in `tmp/v10x/LOCAL-ISSUES.md`.)
+pub(crate) fn mutex_depth_limit_error() -> Flow {
     signal(
         LispCondition::Error,
         vec![Value::string("Mutex recursion depth limit exceeded")],
@@ -1327,7 +1325,7 @@ fn sim_mutex_lock_blocked(
                 }
                 MutexAcquisition::DepthExhausted => {
                     ctx.threads.clear_thread_blocker(current);
-                    return Err(mutex_depth_limit());
+                    return Err(mutex_depth_limit_error());
                 }
                 MutexAcquisition::Blocked if !ran => {
                     // GNU would keep waiting; a simulated main thread none
@@ -1363,7 +1361,7 @@ fn sim_mutex_lock_blocked(
         }
         MutexAcquisition::DepthExhausted => {
             ctx.threads.set_blocked_wait(current, None);
-            Err(mutex_depth_limit())
+            Err(mutex_depth_limit_error())
         }
         MutexAcquisition::Blocked => Err(Flow::thread_blocked(mutex_value, Value::NIL)),
     }

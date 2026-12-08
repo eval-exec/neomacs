@@ -287,7 +287,8 @@ fn open_rgb(png: &Path) -> image::RgbImage {
 fn gui_cursor_on_rtl_rows_matches_gnu() {
     let root = neomacs_infra::crate_root!().join("../..");
     let backend = GuiBackend::LinuxX11;
-    let artifact_root = root.join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-bidi-gui-cursor-785-oracle")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifact_root)
         .expect("display session should start");

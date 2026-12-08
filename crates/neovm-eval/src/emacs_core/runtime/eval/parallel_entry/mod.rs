@@ -2,6 +2,7 @@
 pub(crate) mod between_commands;
 pub(crate) mod capability;
 pub(crate) mod driver_core;
+pub(crate) mod escape_class;
 pub(crate) mod keeper_custody;
 pub(crate) mod keeper_driver;
 pub(crate) mod live_admission;

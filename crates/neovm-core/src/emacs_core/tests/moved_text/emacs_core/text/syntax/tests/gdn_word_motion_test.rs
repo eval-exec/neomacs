@@ -31,11 +31,15 @@ fn gdn_word_motion_nil_category_sets_use_script_boundary() {
 
 #[test]
 fn gdn_word_motion_compares_script_entries_by_identity() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gdn_word_motion_compares_script_entries_by_identity",
+    );
     assert_eq!(
         runtime_startup_eval_one(SCRIPT_ENTRY_IDENTITY_FORM),
         format!(
             "OK {}",
             gnu_word_motion_fixture(
+                &test_spawn,
                 "gdn-word-script-identity",
                 SCRIPT_ENTRY_IDENTITY_FORM,
                 include_str!("gdn-word-script-identity.expect")
@@ -46,11 +50,15 @@ fn gdn_word_motion_compares_script_entries_by_identity() {
 
 #[test]
 fn gdn_word_motion_preserves_raw_and_non_unicode_character_codes() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gdn_word_motion_preserves_raw_and_non_unicode_character_codes",
+    );
     assert_eq!(
         runtime_startup_eval_one(EMACS_CHARACTER_CODES_FORM),
         format!(
             "OK {}",
             gnu_word_motion_fixture(
+                &test_spawn,
                 "gdn-word-character-codes",
                 EMACS_CHARACTER_CODES_FORM,
                 include_str!("gdn-word-character-codes.expect")
@@ -79,13 +87,18 @@ const SCRIPT_ENTRY_IDENTITY_FORM: &str = r#"(mapcar (lambda (make-entry)
             (lambda () (copy-sequence "script"))
             (lambda () (make-symbol "script"))))"#;
 
-fn gnu_word_motion_fixture(name: &str, form: &str, cached: &str) -> String {
+fn gnu_word_motion_fixture(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    form: &str,
+    cached: &str,
+) -> String {
     if std::env::var("UPDATE_EXPECT").as_deref() != Ok("1") {
         return cached.trim().to_owned();
     }
     // Campaign refreshes supply the mandatory PID/memory sandbox. A whole
     // nextest driver may also already run inside that sandbox.
-    let mut command = crate::test_utils::gnu_probe_command();
+    let mut command = test_spawn.gnu_probe_command();
     let output = command
         .args(["-Q", "--batch", "--eval"])
         .arg(format!("(prin1 {form})"))

@@ -438,6 +438,102 @@ fn glyph_font_identity_discriminates_resolved_font_id() {
     assert_ne!(glyph_font_identity(Some(&a)), glyph_font_identity(Some(&b)));
 }
 
+#[test]
+fn cached_face_font_identity_matches_direct_lookup_across_ascii_fallback_and_color() {
+    use neomacs_display_protocol::face::Face;
+    use neomacs_display_protocol::font::{
+        FontFileAsset, FontOutlineAsset, FontReplay, FontSlantKind, ResolvedCharGlyph,
+        ResolvedFont, ResolvedFontId, ResolvedFontIdentity, ResolvedGlyphId,
+    };
+
+    let Some((_, _, mut atlas)) = try_test_device_and_atlas() else {
+        return;
+    };
+    let mono_id = ResolvedFontId(1);
+    let fallback_id = ResolvedFontId(2);
+    let color_id = ResolvedFontId(3);
+    for id in [mono_id, fallback_id, color_id] {
+        let path = format!("/tmp/font-{}.ttf", id.0);
+        let identity = ResolvedFontIdentity::from_file(&path, 0, None);
+        let asset = FontFileAsset::from_identity(&identity).expect("file asset");
+        atlas.frame_fonts.insert(
+            id,
+            ResolvedFont {
+                id,
+                identity,
+                replay: FontReplay::Swash {
+                    asset: FontOutlineAsset::File(asset),
+                },
+                family: "Mono".to_owned(),
+                full_name: None,
+                postscript_name: None,
+                weight: 400,
+                slant: FontSlantKind::Normal,
+                width: 5,
+                pixel_size: 16.0,
+                ascent_px: 13.0,
+                descent_px: 3.0,
+                space_advance_px: 8.0,
+                glyph_advance: Default::default(),
+                spacing: None,
+            },
+        );
+    }
+    atlas.color_font_ids.insert(color_id);
+
+    let mut plain_face = Face::new(FaceId::new(10));
+    plain_face.font_family = std::sync::Arc::from("Mono");
+    plain_face.default_resolved_font_id = Some(mono_id);
+
+    let mut fallback_face = plain_face.clone();
+    fallback_face.id = FaceId::new(11);
+    atlas.frame_char_fonts.insert(
+        fallback_face.id,
+        [
+            (
+                '★',
+                ResolvedCharGlyph {
+                    resolved_font_id: fallback_id,
+                    glyph_id: ResolvedGlyphId::new(42),
+                    advance_px: 8.0,
+                },
+            ),
+            (
+                '😀',
+                ResolvedCharGlyph {
+                    resolved_font_id: color_id,
+                    glyph_id: ResolvedGlyphId::new(99),
+                    advance_px: 16.0,
+                },
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    );
+
+    let mut color_default_face = plain_face.clone();
+    color_default_face.id = FaceId::new(12);
+    color_default_face.default_resolved_font_id = Some(color_id);
+
+    for face_opt in [
+        None,
+        Some(&plain_face),
+        Some(&fallback_face),
+        Some(&color_default_face),
+    ] {
+        let cached = atlas.cached_face_font_identity(face_opt);
+        for ch in ['a', 'Z', ' ', '★', '😀'] {
+            assert_eq!(
+                atlas.glyph_font_identity_for_char_cached(face_opt, cached, ch),
+                atlas.glyph_font_identity_for_char(face_opt, ch),
+                "cached identity must match direct lookup for face={:?} ch={:?}",
+                face_opt.map(|f| f.id),
+                ch
+            );
+        }
+    }
+}
+
 const TEST_DEVICE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn run_device_request_with_timeout<T: Send + 'static>(

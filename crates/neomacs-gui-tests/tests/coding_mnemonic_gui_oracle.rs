@@ -81,7 +81,12 @@ const PROBE: &str = r#";;; -*- lexical-binding: t -*-
 (kill-emacs 0)
 "#;
 
-fn observe(root: &Path, artifacts: &Path, binary: &Path, editor: &str) -> String {
+fn observe(
+    root: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
+    binary: &Path,
+    editor: &str,
+) -> String {
     let _ = fs::remove_dir_all(artifacts);
     fs::create_dir_all(artifacts).expect("create coding mnemonic artifacts");
     let fixture = artifacts.join("coding-mnemonic.el");
@@ -93,7 +98,7 @@ fn observe(root: &Path, artifacts: &Path, binary: &Path, editor: &str) -> String
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new("coding-mnemonic", &fixture),
     )
     .without_paint_proof()
@@ -135,8 +140,10 @@ fn observe(root: &Path, artifacts: &Path, binary: &Path, editor: &str) -> String
 
 #[test]
 fn coding_mnemonics_preserve_full_emacs_characters_like_gnu_on_x11() {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests/coding-mnemonic");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-coding-mnemonic-gui-oracle")
+        .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -145,13 +152,16 @@ fn coding_mnemonics_preserve_full_emacs_characters_like_gnu_on_x11() {
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
-    let gnu = observe(
-        &root,
-        &artifacts.join("gnu"),
-        &oracle.executable_path(),
-        "gnu",
-    );
-    let actual = observe(&root, &artifacts.join("neo"), &neo, "neo");
+    let run_scratch_1 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-coding_mnemonic_gui_oracle-{}", "gnu"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_1.clone());
+    let gnu = observe(&root, &run_scratch_1, &oracle.executable_path(), "gnu");
+    let run_scratch_2 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-coding_mnemonic_gui_oracle-{}", "neo"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_2.clone());
+    let actual = observe(&root, &run_scratch_2, &neo, "neo");
     assert_eq!(
         actual, gnu,
         "coding mnemonic public values, string types and formatted character codes differ from GNU 31.1"

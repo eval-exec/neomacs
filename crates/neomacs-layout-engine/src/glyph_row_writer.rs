@@ -248,7 +248,13 @@ fn apply_bidi_mirroring(glyph: &mut Glyph, level: u8) {
     }
 }
 
+#[cfg(test)]
+pub(crate) static BIDI_UNIT_VEC_ALLOCS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 fn collect_bidi_units(text: &[Glyph]) -> Vec<BidiGlyphUnit> {
+    #[cfg(test)]
+    BIDI_UNIT_VEC_ALLOCS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut units = Vec::with_capacity(text.len());
     let mut idx = 0;
     while idx < text.len() {
@@ -721,10 +727,14 @@ pub(crate) fn resolve_row_paragraph_direction(
     if configured != ParagraphDirection::Auto {
         return resolve_paragraph_direction_from_chars("", configured);
     }
-    let units = collect_bidi_units(&row.glyphs[GlyphArea::Text.index()]);
-    if LtrBidiUnits::certify(&units).is_some() {
+    let text = &row.glyphs[GlyphArea::Text.index()];
+    if text
+        .iter()
+        .all(|glyph| bidi_char_for_glyph(glyph).is_none_or(|ch| ch < '\u{0590}'))
+    {
         return ResolvedRowParagraphDirection::LeftToRight;
     }
+    let units = collect_bidi_units(text);
     let chars: String = units.iter().map(|unit| unit.ch).collect();
     resolve_paragraph_direction_from_chars(&chars, configured)
 }
@@ -746,6 +756,29 @@ pub(crate) fn reorder_row_bidi_with_direction(
     let text = &row.glyphs[GlyphArea::Text.index()];
     if text.is_empty() {
         return None;
+    }
+
+    // Zero-allocation fast path for simple unboxed LTR rows (no padding,
+    // no non-char media glyphs, no box edges, and all chars < U+0590 unless
+    // bidi reordering is Off). Every glyph is its own 1-column unit at level 0,
+    // so visual order, cursor_col, and box_vertical_edges are identical to
+    // `LtrBidiUnits::finish` without heap-allocating `Vec<BidiGlyphUnit>`.
+    if paragraph_direction != ParagraphDirection::RightToLeft
+        && text.iter().all(|glyph| {
+            let Some(ch) = bidi_char_for_glyph(glyph) else {
+                return false;
+            };
+            glyph.box_vertical_edges == neomacs_display_protocol::face::BoxVerticalEdges::Unboxed
+                && (paragraph_direction == ParagraphDirection::Off || ch < '\u{0590}')
+        })
+    {
+        let text_mut = &mut row.glyphs[GlyphArea::Text.index()];
+        for glyph in text_mut.iter_mut() {
+            glyph.bidi_level = 0;
+        }
+        row.reversed_p = false;
+        let len = text_mut.len();
+        return phys_cursor_col.filter(|&col| (col as usize) < len);
     }
 
     let units = collect_bidi_units(text);

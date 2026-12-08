@@ -397,6 +397,14 @@ impl ByteCodeFunctionExt for ByteCodeFunction {
         // theirs too.
         let (generation, admitted) =
             crate::emacs_core::eval::parallel_exec::owner_ports::owner_admission_of(decoded.ops());
+        if !admitted {
+            let class =
+                crate::emacs_core::eval::parallel_entry::escape_class::classify_bytecode_ops_unadmitted(
+                    decoded.ops(),
+                    self.constants().as_slice(),
+                );
+            lazy.store_owner_escape_class(generation, class as u8);
+        }
         // SAFETY: `owner_admission_of` is the owner-local admission policy
         // of `generation` applied to exactly the decoded instructions
         // published in `lazy`.

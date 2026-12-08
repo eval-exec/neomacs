@@ -4,7 +4,6 @@ use crate::emacs_core::print::{
 };
 use neovm_eval::test_support::authority::{next_print_number_index, reset_print_number_index};
 use neovm_value::value::{Value, list_to_vec};
-use std::path::PathBuf;
 
 const SYMBOLS: &str = r#"(let* ((name (copy-sequence "before")) (live (make-symbol name)))
   (aset name 0 ?a)
@@ -15,9 +14,11 @@ const SYMBOLS: &str = r#"(let* ((name (copy-sequence "before")) (live (make-symb
 
 #[test]
 fn diagnostic_symbol_string_matches_gnu_live_names_and_quoting() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "diagnostic_symbol_string_matches_gnu_live_names_and_quoting",
+    );
     crate::test_utils::init_test_tracing();
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let script = root.join("../../tmp").join(format!(
+    let script = test_spawn.tmpdir().join(format!(
         "diagnostic-symbol-oracle-{}.el",
         std::process::id()
     ));
@@ -26,7 +27,7 @@ fn diagnostic_symbol_string_matches_gnu_live_names_and_quoting() {
     );
     std::fs::write(&script, program).expect("GNU diagnostic symbol probe");
     // Campaign nextest runs inside the PID/memory sandbox, including its GNU child.
-    let mut command = crate::test_utils::gnu_probe_command();
+    let mut command = test_spawn.gnu_probe_command();
     let output = command
         .args(["-Q", "--batch", "-l"])
         .arg(&script)

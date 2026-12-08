@@ -1,9 +1,9 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 #[test]
 fn compat_bootstrap_runtime_core_surface_matches_gnu_emacs() {
+    let harness =
+        common::CanonicalHarness::new("compat_bootstrap_runtime_core_surface_matches_gnu_emacs");
     let form = r#"(list
   (list 'frame
         (featurep 'frame)
@@ -29,8 +29,8 @@ fn compat_bootstrap_runtime_core_surface_matches_gnu_emacs() {
         (fboundp 'face-user-default-spec)
         (autoloadp (symbol-function 'face-user-default-spec))))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "bootstrap runtime core surface mismatch:\nGNU: {}\nNeoVM: {}",

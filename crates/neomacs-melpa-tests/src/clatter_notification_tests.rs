@@ -1,22 +1,15 @@
 //! Real Clatter process filters deliver notifications over an isolated D-Bus.
 
-use crate::{EmacsRuntime, PreparedPackageSet, workspace_root};
+use crate::{EmacsRuntime, PreparedPackageSet};
 use neomacs_melpa_test_support::{
     CLATTER_PIN, clatter_notification::PrivateClatterService, output_with_timeout_pinned,
 };
-use std::{
-    fs,
-    path::Path,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{fs, time::Duration};
 
-fn run_notification_case(
-    label: &str,
-    runtime: EmacsRuntime,
-    packages: &PreparedPackageSet,
-    artifacts: &Path,
-) {
-    let control = artifacts.join(label);
+fn run_notification_case(label: &str, runtime: EmacsRuntime, packages: &PreparedPackageSet) {
+    let artifacts = neomacs_test_env::TestScratchDir::bounded("clatter-dbus")
+        .expect("create bounded Clatter D-Bus artifacts");
+    let control = artifacts.path().to_path_buf();
     let service =
         PrivateClatterService::start(&control).expect("start private GNU notification service");
     let script = service.write_client_script(packages).unwrap();
@@ -83,12 +76,6 @@ fn clatter_process_filter_delivers_real_notification_on_private_dbus() {
     let gnu = EmacsRuntime::gnu_emacs();
     let packages = PreparedPackageSet::from_locked_melpa(&gnu, CLATTER_PIN, "clatter-notify.el")
         .expect("install pinned Clatter through the shared MELPA package cache");
-    let run_id = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let artifacts =
-        workspace_root().join(format!("tmp/clatter-dbus-{}-{run_id}", std::process::id()));
-    run_notification_case("GNU", gnu, &packages, &artifacts);
-    run_notification_case("NEO", EmacsRuntime::neomacs(), &packages, &artifacts);
+    run_notification_case("GNU", gnu, &packages);
+    run_notification_case("NEO", EmacsRuntime::neomacs(), &packages);
 }

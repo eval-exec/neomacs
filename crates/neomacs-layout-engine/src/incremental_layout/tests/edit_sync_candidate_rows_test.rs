@@ -469,6 +469,7 @@ fn fixture_key(window_start: i64, point: i64) -> RetainedWindowKey {
         glyph_matrix_rows: None,
         font_pixel_size: 16.0,
         extra_line_spacing: 0.0,
+        default_line_pixel_height: 16,
         selective_display: 0,
         selected: true,
         scroll_margin: Default::default(),
@@ -541,6 +542,9 @@ fn fixture_matrix(base: i64, n_body: usize) -> RetainedWindowMatrix {
         chrome_modified_flag: false,
         chrome_fingerprints: None,
         start_at_line_beg: true,
+        cached_body_face_ids: std::sync::OnceLock::new(),
+        cached_all_face_ids: std::sync::OnceLock::new(),
+        body_content_id: 0,
     }
 }
 

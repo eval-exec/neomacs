@@ -90,6 +90,14 @@ pub(super) fn excludes_every_query(
             return false;
         }
     }
+    if snapshot.invisible_entry_starts.iter().any(|&pos| {
+        pos.as_i64()
+            .checked_sub(1)
+            .and_then(|value| usize::try_from(value).ok())
+            .is_none_or(|charpos| charpos >= start && charpos < end)
+    }) {
+        return false;
+    }
     true
 }
 

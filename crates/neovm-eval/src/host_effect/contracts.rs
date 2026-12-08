@@ -317,10 +317,24 @@ pub enum FrameHostRequest {
         title_multibyte: bool,
         title: Vec<u8>,
     },
-    /// Whether the host has the graphical connection DISPLAY names (`None`:
-    /// its default); a refusal of the name is the host error.
-    ConnectionAdmitted {
+    /// Resolve the host's graphical connection identity for DISPLAY (`None`:
+    /// its default); a refusal of the name is the host error (S3b.3 class 3a).
+    GraphicalConnectionIdentity {
         display: Option<String>,
+    },
+    /// Atomically claim the host's single opening-frame slot (when
+    /// `claim_opening` is true and no other creator has claimed or adopted it)
+    /// and/or resolve initial GUI frame defaults (`GraphicalDisplayIdentity`,
+    /// startup font, default window dimensions) for opening or daemon
+    /// TTY-reopen frames (S3b.3 class 3b).
+    PrepareInitialGuiFrame {
+        claim_opening: bool,
+        need_defaults_if_not_claimed: bool,
+    },
+    /// Release a previously claimed opening-frame token if frame creation
+    /// aborts before realization (S3b.3 class 3b).
+    ReleaseOpeningGuiFrameClaim {
+        token: u64,
     },
     /// `x-create-frame`: realize a new top-level frame's native window
     /// (class 3b).
@@ -395,7 +409,9 @@ impl FrameHostRequest {
             | Self::FocusRedirects(_)
             | Self::SetResourceDatabase(_)
             | Self::SetWindowIdentity { .. }
-            | Self::ConnectionAdmitted { .. }
+            | Self::GraphicalConnectionIdentity { .. }
+            | Self::PrepareInitialGuiFrame { .. }
+            | Self::ReleaseOpeningGuiFrameClaim { .. }
             | Self::OpeningFramePending
             | Self::WaitForInitialWindowReady
             | Self::PrimaryWindowSize
@@ -418,6 +434,7 @@ impl FrameHostRequest {
                 | Self::RemoveChild { .. }
                 | Self::FocusRedirects(_)
                 | Self::DestroyShaderSurface(_)
+                | Self::ReleaseOpeningGuiFrameClaim { .. }
         )
     }
 }
@@ -438,6 +455,10 @@ pub struct GuiFrameResize {
     pub visibility: FrameVisibilityMode,
     pub decorated: bool,
     pub fullscreen: Option<FrameFullscreenMode>,
+    /// Opening-frame claim token proving this creator won the host's single
+    /// opening-frame slot (S3b.3 class 3b). `None` for ordinary new frames
+    /// and resizes.
+    pub opening_claim: Option<u64>,
 }
 
 /// GNU's fullscreen states, mirrored as plain data for the boundary.
@@ -459,14 +480,46 @@ pub enum FrameVisibilityMode {
     Invisible,
 }
 
+/// The host's initial GUI frame defaults crossing from Main's `DisplayHost`
+/// to a routed worker or parallel owner (S3b.3 class 3b).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InitialGuiDefaultsReply {
+    pub display: SharedHandle<GraphicalDisplayIdentityPayload>,
+    pub font: Encoded<FrameFontMatchPayload>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The host's single-arbiter answer to [`FrameHostRequest::PrepareInitialGuiFrame`]
+/// (S3b.3 class 3b).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrepareInitialGuiFrameReply {
+    /// This creator atomically claimed the host's single opening-frame slot.
+    Claimed {
+        token: u64,
+        defaults: Option<InitialGuiDefaultsReply>,
+        primary_size: Option<(u32, u32)>,
+    },
+    /// Another creator already claimed or adopted the opening frame (or the
+    /// caller did not request a claim). `defaults` is populated only when
+    /// requested for a daemon TTY-reopen frame.
+    NotClaimed {
+        defaults: Option<InitialGuiDefaultsReply>,
+        primary_size: Option<(u32, u32)>,
+    },
+}
+
 /// The host's answer: done, or the host's error message, which the caller
 /// signals as `(error MESSAGE)` exactly as the direct body does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrameHostReply {
     Done,
-    /// The answer to `ConnectionAdmitted`: the connection's backend name
-    /// (`GraphicalBackend`'s label), or `None` when no connection is hosted.
-    Admitted(Option<String>),
+    /// The answer to `GraphicalConnectionIdentity`: the connection's shared
+    /// native identity handle, or `None` when no connection is hosted.
+    ConnectionIdentity(Option<SharedHandle<GraphicalDisplayIdentityPayload>>),
+    /// The answer to `PrepareInitialGuiFrame`: whether this creator won the
+    /// single opening-frame claim plus any initial defaults.
+    InitialGuiFramePrepared(PrepareInitialGuiFrameReply),
     /// The answer to `OpeningFramePending`.
     Pending(bool),
     /// The answer to `PrimaryWindowSize`: (width, height).
@@ -527,6 +580,81 @@ impl<P> std::fmt::Debug for Encoded<P> {
             .finish()
     }
 }
+
+trait ErasedSharedHandle: std::any::Any + Send + Sync {
+    fn as_any(&self) -> &dyn std::any::Any;
+    fn dyn_eq(&self, other: &dyn std::any::Any) -> bool;
+}
+
+impl<T: std::any::Any + Eq + Send + Sync + 'static> ErasedSharedHandle for T {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn dyn_eq(&self, other: &dyn std::any::Any) -> bool {
+        other.downcast_ref::<T>().is_some_and(|rhs| self == rhs)
+    }
+}
+
+/// A typed, opaque `Send + Sync` carrier for shared native identity handles
+/// (`Arc<...>`) that the std-only contract cannot name directly (S3b.3 3a/3b:
+/// `GraphicalDisplayIdentity`).
+///
+/// Unlike [`Encoded<P>`], which serde-serializes plain value snapshots,
+/// [`SharedHandle<P>`] preserves exact `Arc` pointer identity across the
+/// host-service boundary without allocating a global registry or copying
+/// shared atomic/lock state. Both constructor and downcast are `pub(super)`
+/// and restricted to the typed codec in `host_effect::encoded`, so external
+/// crates (and other `neovm-eval` modules) cannot forge handles, `!Send`/`!Sync`
+/// values fail to compile, `PartialEq` compares the inner identity value rather
+/// than the outer carrier `Arc`, and a downcast failure is surfaced as a typed
+/// host-protocol error rather than panicking in production.
+pub struct SharedHandle<P> {
+    inner: std::sync::Arc<dyn ErasedSharedHandle>,
+    _payload: PhantomData<fn() -> P>,
+}
+
+impl<P> SharedHandle<P> {
+    pub(super) fn from_typed<T: std::any::Any + Eq + Send + Sync + 'static>(value: T) -> Self {
+        Self {
+            inner: std::sync::Arc::new(value),
+            _payload: PhantomData,
+        }
+    }
+
+    pub(super) fn downcast_ref<T: std::any::Any + Send + Sync + 'static>(&self) -> Option<&T> {
+        self.inner.as_any().downcast_ref::<T>()
+    }
+}
+
+impl<P> Clone for SharedHandle<P> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: std::sync::Arc::clone(&self.inner),
+            _payload: PhantomData,
+        }
+    }
+}
+
+impl<P> PartialEq for SharedHandle<P> {
+    fn eq(&self, other: &Self) -> bool {
+        self.inner.dyn_eq(other.inner.as_any())
+    }
+}
+
+impl<P> Eq for SharedHandle<P> {}
+
+impl<P> std::fmt::Debug for SharedHandle<P> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SharedHandle")
+            .field("payload", &std::any::type_name::<P>())
+            .finish()
+    }
+}
+
+/// Marker: a [`SharedHandle`] carrying `GraphicalDisplayIdentity` (S3b.3 3a/3b).
+#[derive(Debug)]
+pub enum GraphicalDisplayIdentityPayload {}
 
 /// Marker: an `Encoded` resolved font (`neomacs_display_protocol::font::
 /// ResolvedFont`).

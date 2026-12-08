@@ -41,27 +41,16 @@ use neovm_eval::emacs_core::load::{
 };
 use neovm_value::value::Value;
 
-/// A scratch tree for one test, under the repository's own `tmp/`.
-///
-/// The project rule is "never `/tmp`" -- the shared temp dir has no space and
-/// destroys failure evidence.  `load_test.rs` still reaches for
-/// `std::env::temp_dir()`; this does not.
+/// One owned scratch tree, retained through the fixture's final assertions.
 struct Fixture {
-    root: std::path::PathBuf,
+    root: neomacs_test_env::TestScratchDir,
 }
 
 impl Fixture {
     #[doc(hidden)]
     pub fn new(name: &str) -> Self {
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock before epoch")
-            .as_nanos();
-        let root = crate::test_utils::workspace_root()
-            .join("tmp")
-            .join("stale-bytecode-tests")
-            .join(format!("{name}-{unique}"));
-        std::fs::create_dir_all(&root).expect("create fixture root");
+        let root =
+            neomacs_test_env::TestScratchDir::new(name).expect("create stale-bytecode fixture");
         Self { root }
     }
 
@@ -90,12 +79,6 @@ impl Fixture {
             .expect("reopen compiled")
             .set_modified(shifted)
             .expect("set compiled mtime");
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 

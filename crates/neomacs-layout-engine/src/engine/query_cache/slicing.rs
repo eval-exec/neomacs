@@ -121,6 +121,7 @@ pub(super) fn pixels_suffix(
         row.body_row = row.body_row.checked_sub(row_delta)?;
         row.body_y = row.body_y.checked_sub(y_delta)?;
     }
+    placed.invisible_entry_starts.retain(|&pos| pos >= start);
     placed.logical_cursor = None;
     placed.logical_cursor_dimensions = None;
     placed.phys_cursor = None;

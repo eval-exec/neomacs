@@ -234,15 +234,27 @@ NS-only commands from GNU `ns-win.el' are all ported on `darwin':
   (setq neomacs--darwin-super-bindings-installed t))
 
 ;; GNU's NS port installs separate bindings for the physical Cmd-Q chord
-;; (`term/ns-win.el:141') and the application's `ns-power-off' non-key event
-;; (`term/ns-win.el:177,195'), along with the Nextstep-like Cmd (`super')
-;; keybindings (`term/ns-win.el:101-158').  Both Cmd-Q and `ns-power-off'
-;; initially save buffers and quit; rebinding the chord must preserve the
-;; application-menu route.  Keep these dump-safe defaults on Darwin,
-;; including batch/TTY sessions, as GNU's NS dump does.
+;; (`term/ns-win.el:141'), the application's `ns-power-off' non-key event
+;; (`term/ns-win.el:177,195'), `ns-toggle-toolbar' (`term/ns-win.el:188,201,612-620'),
+;; and the Nextstep-like Cmd (`super') keybindings (`term/ns-win.el:101-158').
+;; Both Cmd-Q and `ns-power-off' initially save buffers and quit; rebinding the
+;; chord must preserve the application-menu route.  Keep these dump-safe
+;; defaults on Darwin, including batch/TTY sessions, as GNU's NS dump does.
 (when (eq system-type 'darwin)
   (make-non-key-event 'ns-power-off)
   (global-set-key [ns-power-off] #'save-buffers-kill-emacs)
+  (make-non-key-event 'ns-toggle-toolbar)
+  (defun ns-toggle-toolbar (&optional frame)
+    "Switch the tool bar on and off in frame FRAME.
+If FRAME is nil, the change applies to the selected frame."
+    (interactive)
+    (modify-frame-parameters
+     frame (list (cons 'tool-bar-lines
+                       (if (> (or (frame-parameter frame 'tool-bar-lines) 0) 0)
+                           0 1))))
+    (if (not (and (boundp 'tool-bar-mode) tool-bar-mode))
+        (tool-bar-mode t)))
+  (global-set-key [ns-toggle-toolbar] #'ns-toggle-toolbar)
   (unless neomacs--darwin-super-bindings-installed
     (neomacs--install-darwin-super-bindings)))
 

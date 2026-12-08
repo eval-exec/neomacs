@@ -609,6 +609,12 @@ impl Context {
             self.rectangle.trace_roots_with(visit);
             group("command_loop");
             neovm_value::gc_trace::GcTrace::trace_roots_with(&*self.command_loop, visit);
+            self.global_state()
+                .native_menu_bar_dispatch
+                .trace_roots_with(visit);
+            self.global_state()
+                .native_tool_bar_dispatch
+                .trace_roots_with(visit);
             group("retained_frame_pins");
             for value in &self.retained_frame_pins {
                 visit(*value);
@@ -916,6 +922,10 @@ impl Context {
     #[inline(always)]
     #[doc(hidden)]
     pub fn setup_thread_locals_inner<const SNAPSHOT_TERMINAL_IDS: bool>(&mut self) {
+        // Any foreign Context installing its thread locals on this OS thread
+        // invalidates a parked same-World fast-reattach marker so the original
+        // owner fails closed to a full `reset_carrier_tls_for_resume`.
+        super::parallel_entry::serial_detach::clear_fast_reattach_marker();
         // Root-based install (see `AliasableBox`): the slot must survive
         // every later `&mut` reborrow this Context takes through its view.
         let already_current = neovm_value::tagged::gc::tagged_heap_is_current(&self.tagged_heap);

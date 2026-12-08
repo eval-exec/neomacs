@@ -15,6 +15,10 @@ fn e51_turn_compile_contracts() {
     use std::fs;
     use std::path::PathBuf;
 
+    // trybuild runs queued cases after its closure returns.
+    let mutation_scratch = neomacs_test_env::TestScratchDir::new("contract-e51-turn")
+        .expect("create contract mutation scratch");
+
     super::trybuild_lock::with_cases(|cases| {
         cases.compile_fail("tests/e51_turn_ui/*.rs");
 
@@ -29,7 +33,7 @@ fn e51_turn_compile_contracts() {
                 .expect("source-local Send test bound");
         let host = fs::read_to_string(manifest.join("tests/e51_turn_ui/support/plain_host.rs"))
             .expect("stand-in host");
-        let output = manifest.join("../../tmp/e51/contract-mutations");
+        let output = mutation_scratch.path();
 
         enum Source {
             Turn,
@@ -74,7 +78,10 @@ fn e51_turn_compile_contracts() {
             ),
         ];
         for (name, source, before, after) in mutations {
-            let directory = output.join(name);
+            let directory = output.join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            );
             fs::create_dir_all(&directory).expect("isolated mutation directory");
             let mutate = |text: &str| {
                 assert_eq!(text.matches(before).count(), 1, "one line for {name}");
@@ -98,7 +105,10 @@ fn e51_turn_compile_contracts() {
                 )
                 .replace("support/thread_bounds.rs", "thread_bounds.rs")
                 .replace("support/plain_host.rs", "plain_host.rs");
-            let path = directory.join(format!("{name}_mutation.rs"));
+            let path = directory.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}_mutation.rs"))
+                    .expect("relative test fixture path"),
+            );
             fs::write(&path, fixture).expect("unchanged negative body with isolated module paths");
             cases.pass(path);
         }

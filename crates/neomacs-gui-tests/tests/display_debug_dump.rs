@@ -9,15 +9,18 @@ use std::{fs, path::PathBuf, time::Duration};
 
 /// Run the fixture once on Wayland with RUST_LOG set to RUST_LOG_VALUE and
 /// return the parsed dump, its raw text and the editor's stderr.
-fn run_dump(tag: &str, rust_log_value: &str) -> (Value, String, String) {
+fn run_dump(
+    tag: &str,
+    rust_log_value: &str,
+    run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
+) -> (Value, String, String) {
     let root = neomacs_infra::workspace_root();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
-    let artifacts = root.join(format!(
-        "tmp/display-debug-dump-{tag}-{}",
-        std::process::id()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-display-debug-dump")
+        .expect("create owned GUI scratch");
+    run_scratch.push(artifacts.clone());
     fs::create_dir_all(&artifacts).unwrap();
     let dump_path = artifacts.join("live-wayland-dump.json");
 
@@ -37,7 +40,6 @@ fn run_dump(tag: &str, rust_log_value: &str) -> (Value, String, String) {
     .without_paint_proof()
     .with_program(binary)
     .with_env("NEOMACS_DEBUG_DISPLAY_DUMP", dump_path.to_string_lossy())
-    .with_env("TMPDIR", root.join("tmp").to_string_lossy())
     .with_env("RUST_LOG", rust_log_value);
     for (key, value) in session.env() {
         plan = plan.with_env(key, value);
@@ -62,7 +64,12 @@ fn run_dump(tag: &str, rust_log_value: &str) -> (Value, String, String) {
 
 #[test]
 fn wayland_display_debug_dump_captures_last_presented_and_frame_snapshot() {
-    let (doc, raw, _stderr) = run_dump("prearmed", "warn,neomacs::cursor_geometry=debug");
+    let mut run_scratch = Vec::new();
+    let (doc, raw, _stderr) = run_dump(
+        "prearmed",
+        "warn,neomacs::cursor_geometry=debug",
+        &mut run_scratch,
+    );
 
     assert_eq!(doc["schema_version"].as_u64(), Some(1));
     assert!(
@@ -162,7 +169,8 @@ fn wayland_display_debug_dump_captures_last_presented_and_frame_snapshot() {
 /// at dump time and nothing redisplayed afterwards.
 #[test]
 fn wayland_display_debug_dump_self_arms_cursor_geometry_without_rust_log() {
-    let (doc, raw, _stderr) = run_dump("unarmed", "warn");
+    let mut run_scratch = Vec::new();
+    let (doc, raw, _stderr) = run_dump("unarmed", "warn", &mut run_scratch);
     assert!(
         doc["cursor_geometry_capture_error"].is_null(),
         "the dump must capture fresh geometry on its own: {raw}"
@@ -197,7 +205,8 @@ fn wayland_display_debug_dump_self_arms_cursor_geometry_without_rust_log() {
 /// so the range was dropped.
 #[test]
 fn wayland_display_debug_dump_window_infos_carry_the_display_range() {
-    let (doc, raw, stderr) = run_dump("range", "warn");
+    let mut run_scratch = Vec::new();
+    let (doc, raw, stderr) = run_dump("range", "warn", &mut run_scratch);
     let frames = doc["frame_snapshot"]["geometry"]["frames"]
         .as_array()
         .expect("snapshot frames");

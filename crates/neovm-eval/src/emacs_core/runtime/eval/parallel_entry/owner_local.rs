@@ -33,7 +33,8 @@ use super::super::parallel_exec::owner_ports::{
     peek_callee_admission,
 };
 use super::super::parallel_exec::vm::{CallEnv, CallEscape, VmEntry, VmExec, VmOutcome};
-use super::driver_core::{EscapePhase, TurnStats};
+use super::driver_core::{EscapeAttribution, EscapePhase, LocalEscapeStats, TurnStats};
+use super::escape_class::classify_entry_refusal;
 use super::keeper_custody::CarriedRoots;
 use super::keeper_driver::{ChannelLend, ChannelPort};
 use super::owner_book::{BookCloseError, OwnerAlloc, OwnerRoots, RegionClosed};
@@ -105,11 +106,27 @@ pub(super) struct OwnerLocalSection<'f, 'g, 'p, 'era, A> {
     /// What the owner may read of World variables while detached, as its
     /// last detach minted it (`TurnHostOps::detach_owner_for_collect`).
     detached: DetachedSnapshot,
+    /// Shared quit request handle (owner-tagged) so detached polls and `nmjit`
+    /// safepoints claim quits atomically through the ONE `try_claim_quit` path
+    /// without escaping for inhibited/deferred/already-claimed presses.
+    quit_requested: neovm_value::quit::QuitRequest,
+    /// A `QuitClaim` already won atomically while detached, carried across
+    /// the ticket request and applied in [`Self::deliver`] before `maybe_quit`.
+    pending_quit_claim: Option<neovm_value::quit::QuitClaim>,
     /// The era's counters, for the per-phase ticket timings (slice 2 item 1a).
     stats: Option<Arc<TurnStats>>,
+    /// Per-owner non-atomic escape accumulator flushed into `stats` on
+    /// `leave()` / `Drop` so hot escapes perform zero shared atomic RMWs.
+    local_stats: LocalEscapeStats,
     /// The owner's allocation book (ALLOCATION A1). Closed, and the close
     /// verified, before every publication of the owner's roots.
     book: OwnerAlloc,
+}
+
+impl<A> Drop for OwnerLocalSection<'_, '_, '_, '_, A> {
+    fn drop(&mut self) {
+        self.flush_local_stats();
+    }
 }
 
 /// The owner's book: uses the per-era production [`OwnerReserveHub`] when
@@ -175,13 +192,16 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             obarray,
             polls_since_lifecycle_check: 0,
             detached: DetachedSnapshot::default(),
+            quit_requested: ev.quit_requested.clone(),
+            pending_quit_claim: None,
             stats,
+            local_stats: LocalEscapeStats::default(),
             book: new_owner_book(owner_key, owner_reserves),
         };
         // The owner's first detach: no ticketed work has run, nothing is
         // held outside the Context.
         match section.detach_and_give_back(ev, Box::new(state), &[]) {
-            Ok(()) => Ok(section),
+            Ok(_) => Ok(section),
             Err((state, error)) => {
                 frame.put_state(*state);
                 Err(error)
@@ -196,8 +216,8 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         ev: &mut Context,
         mut state: Box<State<'g, 'p, 'era, A>>,
         carried: &[Value],
-    ) -> Result<(), (Box<State<'g, 'p, 'era, A>>, PreDetachParkError)> {
-        let started = Instant::now();
+    ) -> Result<Option<Instant>, (Box<State<'g, 'p, 'era, A>>, PreDetachParkError)> {
+        let t0 = self.stats.as_ref().map(|_| Instant::now());
         // The owner's roots as of the give-back: the Context's private roots
         // (walked here, before the detach parks the Context) plus the values
         // the ticket's work returned into Rust locals (`EscapeRoots`). The
@@ -252,8 +272,14 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
                 }
             }
         }
-        self.record(EscapePhase::DetachGiveBack, started.elapsed());
-        let started = Instant::now();
+        let t1 = t0.map(|start| {
+            let now = Instant::now();
+            self.local_stats.record_phase(
+                EscapePhase::DetachGiveBack,
+                now.saturating_duration_since(start),
+            );
+            now
+        });
         loop {
             match state.port.enter_running() {
                 Ok(_) => break,
@@ -262,29 +288,37 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
                 Err(PortRefusal::Failed) => fail_closed(PostDetachParkError::Failed),
             }
         }
-        self.record(EscapePhase::EnterRunning, started.elapsed());
+        let t2 = t1.map(|start| {
+            let now = Instant::now();
+            self.local_stats.record_phase(
+                EscapePhase::EnterRunning,
+                now.saturating_duration_since(start),
+            );
+            now
+        });
         #[cfg(test)]
         self.book
             .note_spot_for_test(super::owner_book::test_grants::Spot::Running);
         self.phase = Phase::Local(state);
-        Ok(())
+        Ok(t2)
     }
 
     /// Step 5 of the park bridge: request with the arena's roots published,
     /// receive, reattach, re-enter the thread, put the state back.
     /// CLOSED: the book closed before ROOTS were walked (ALLOCATION A1); the
     /// request publishes them for the stop that lends the ticket.
+    /// Returns the wait-to-grant duration (`RequestToGrant`).
     fn request_and_reattach(
         &mut self,
         ev: &mut Context,
         roots: &[SharedRoot],
         _closed: &RegionClosed,
-    ) {
+    ) -> std::time::Duration {
         assert_not_in_nmjit_leaf_call("OwnerLocalSection::request_and_reattach");
         let Phase::Local(mut state) = std::mem::replace(&mut self.phase, Phase::Serial) else {
-            return;
+            return std::time::Duration::ZERO;
         };
-        let started = Instant::now();
+        let t0 = self.stats.as_ref().map(|_| Instant::now());
         let (grant, guard) = loop {
             match state.port.request_turn_with_roots(roots) {
                 Ok(granted) => break granted,
@@ -293,8 +327,16 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
                 Err(PortRefusal::Failed) => fail_closed(PostDetachParkError::Failed),
             }
         };
-        self.record(EscapePhase::RequestToGrant, started.elapsed());
-        let started = Instant::now();
+        let (wait_to_grant, t1) = match t0 {
+            Some(start) => {
+                let now = Instant::now();
+                let wait = now.saturating_duration_since(start);
+                self.local_stats
+                    .record_phase(EscapePhase::RequestToGrant, wait);
+                (wait, Some(now))
+            }
+            None => (std::time::Duration::ZERO, None),
+        };
         let (seat, local, guard) = match receive::<ChannelPort<'era>, std::convert::Infallible, A>(
             state.home,
             grant,
@@ -315,21 +357,41 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             }
             Err(TurnStartRefusal::Turn(_)) => unreachable!("receive does not call Turn::resume"),
         };
-        self.record(EscapePhase::Receive, started.elapsed());
-        let started = Instant::now();
+        let t2 = t1.map(|start| {
+            let now = Instant::now();
+            self.local_stats
+                .record_phase(EscapePhase::Receive, now.saturating_duration_since(start));
+            now
+        });
         *state.local_slot = Some(local);
         *state.active_slot = Some((seat, guard));
-        if let Err(refusal) = state.ops.reattach_with(|d, t| ev.reattach(d, t)) {
+        if let Err(refusal) = state.ops.reattach_with(|d, t| ev.reattach_mid_turn(d, t)) {
             fail_closed(PostDetachParkError::Reattach(refusal));
         }
         ev.threads.enter_thread(self.key.id());
         self.frame.put_state(*state);
-        self.record(EscapePhase::Reattach, started.elapsed());
+        if let Some(start) = t2 {
+            let now = Instant::now();
+            self.local_stats
+                .record_phase(EscapePhase::Reattach, now.saturating_duration_since(start));
+        }
+        wait_to_grant
     }
 
-    fn record(&self, phase: EscapePhase, took: std::time::Duration) {
+    fn record_escape_class(
+        &mut self,
+        attribution: EscapeAttribution,
+        wait: std::time::Duration,
+        hold: std::time::Duration,
+    ) {
+        if self.stats.is_some() {
+            self.local_stats.record_class(attribution, wait, hold);
+        }
+    }
+
+    fn flush_local_stats(&mut self) {
         if let Some(stats) = &self.stats {
-            stats.record_escape_phase(phase, took);
+            self.local_stats.flush_into(stats);
         }
     }
 
@@ -340,7 +402,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         &mut self,
         ev: &mut Context,
         result: &R,
-    ) -> Result<(), Flow> {
+    ) -> Result<Option<Instant>, Flow> {
         let state = self
             .frame
             .take_state()
@@ -370,7 +432,11 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             let mut roots = roots.to_vec();
             extend_with_carried(&mut roots, heap, &carried);
             self.request_and_reattach(ev, &roots, closed);
+            if let Some(claim) = self.pending_quit_claim.take() {
+                ev.apply_quit_claim(claim);
+            }
         }
+        self.flush_local_stats();
     }
 
     pub(super) fn is_local(&self) -> bool {
@@ -444,7 +510,10 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
     /// the error is re-signaled now; the ticket path's "newborn before the
     /// first handler" deferral (`deliver_parallel_turn_signal`) does not
     /// apply here, and `finish_make_thread_result` is that handler.
-    fn deliver(&self, ev: &mut Context) -> Result<(), Flow> {
+    fn deliver(&mut self, ev: &mut Context) -> Result<(), Flow> {
+        if let Some(claim) = self.pending_quit_claim.take() {
+            ev.apply_quit_claim(claim);
+        }
         ev.maybe_quit()?;
         if self.hint.check_acquire() || ev.threads.has_pending_thread_signal(self.key.id()) {
             let pending = ev.threads.take_pending_thread_signal(self.key.id());
@@ -454,6 +523,58 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             }
         }
         ev.check_parallel_shutdown(self.key)
+    }
+
+    /// Non-blocking detached quit check using the ONE `QuitRequest::try_claim_quit`
+    /// CAS plus `DetachedSnapshot` + interim `global_quit_flags` (`Acquire`).
+    ///
+    /// Split-borrow helper so `has_pending_quit_for_nmjit` checks
+    /// `&self.quit_requested` directly with zero per-safepoint `Arc` clone
+    /// (`#21794` F5).
+    fn poll_detached_quit_fields(
+        detached: &DetachedSnapshot,
+        pending_quit_claim: &mut Option<neovm_value::quit::QuitClaim>,
+        quit_requested: &neovm_value::quit::QuitRequest,
+    ) -> bool {
+        if pending_quit_claim.is_some() {
+            return true;
+        }
+        let async_low = neovm_value::quit::ASYNC_ATTENTION.load();
+        const NON_QUIT_ASYNC_MASK: u32 = (neovm_value::quit::AsyncSource::ProfilerTick as u32)
+            | (neovm_value::quit::AsyncSource::OsSignal as u32)
+            | (neovm_value::quit::AsyncSource::TerminationSignal as u32);
+        if async_low & NON_QUIT_ASYNC_MASK != 0 {
+            return true;
+        }
+        let global = quit_requested.load_global_quit_flags();
+        let inhibit_quit = detached.inhibit_quit.resolve(global.inhibit_quit);
+        let raw_quit_flag = detached.raw_quit_flag.resolve(global.quit_flag);
+        let throw_on_input = detached.throw_on_input.resolve(global.throw_on_input);
+        if async_low & neovm_value::quit::QUIT_REQUEST_MASK != 0 {
+            let poll = neovm_value::quit::QuitPollState {
+                inhibit_quit,
+                raw_quit_flag_non_nil: raw_quit_flag,
+            };
+            match quit_requested.try_claim_quit(poll, neovm_value::quit::TtyEscapePolicy::Suppress)
+            {
+                claim @ (neovm_value::quit::QuitClaim::Normal { .. }
+                | neovm_value::quit::QuitClaim::ForceQuit { .. }) => {
+                    *pending_quit_claim = Some(claim);
+                    return true;
+                }
+                neovm_value::quit::QuitClaim::None
+                | neovm_value::quit::QuitClaim::ControllingTtyEscape => {}
+            }
+        }
+        (raw_quit_flag || throw_on_input) && !inhibit_quit
+    }
+
+    fn poll_detached_quit(&mut self, quit_requested: &neovm_value::quit::QuitRequest) -> bool {
+        Self::poll_detached_quit_fields(
+            &self.detached,
+            &mut self.pending_quit_claim,
+            quit_requested,
+        )
     }
 }
 
@@ -541,7 +662,7 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
         ctx: &mut Context,
         roots: &[SharedRoot],
         closed: &RegionClosed,
-        f: impl FnOnce(&mut Context) -> R,
+        f: impl FnOnce(&mut Context) -> (EscapeAttribution, R),
     ) -> Result<(R, CallEnv), Flow> {
         if !self.is_local() {
             return Err(signal(
@@ -551,22 +672,45 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
                 )],
             ));
         }
-        self.request_and_reattach(ctx, roots, closed);
-        let result = f(ctx);
+        let started = self.stats.as_ref().map(|_| Instant::now());
+        let park_ns_before = self.frame.detached_park_ns();
+        let wait = self.request_and_reattach(ctx, roots, closed);
+        let (attribution, result) = f(ctx);
         let env = call_env_now(ctx);
-        self.detach_again(ctx, &result)?;
+        let detached = self.detach_again(ctx, &result);
+        if let Some(started) = started {
+            let ended_at = detached
+                .as_ref()
+                .ok()
+                .and_then(|t| *t)
+                .unwrap_or_else(Instant::now);
+            let total = ended_at.saturating_duration_since(started);
+            let nested_park = std::time::Duration::from_nanos(
+                self.frame.detached_park_ns().saturating_sub(park_ns_before),
+            );
+            let hold = total.saturating_sub(wait).saturating_sub(nested_park);
+            self.record_escape_class(attribution, wait, hold);
+        }
+        detached?;
         Ok((result, env))
     }
 
     fn interrupt_pending(&mut self, ctx: &Context) -> bool {
-        if self.hint.peek_relaxed() || !ctx.maybe_quit_hot_ok() {
+        if self.hint.peek_relaxed() {
             return true;
         }
-        if self.poll_word_load().is_ok_and(|w| {
-            w & (neovm_value::tagged::gc::MutatorEntry::POLL_SIGNAL_PENDING
+        if let Ok(w) = self.poll_word_load() {
+            if w & (neovm_value::tagged::gc::MutatorEntry::POLL_SIGNAL_PENDING
                 | neovm_value::tagged::gc::MutatorEntry::POLL_CLOSING)
                 != 0
-        }) {
+            {
+                return true;
+            }
+            if w & neovm_value::tagged::gc::MutatorEntry::POLL_QUIT_PENDING != 0 {
+                let _ = self.read_running_mutator(|m| m.entry().clear_quit_pending());
+            }
+        }
+        if self.poll_detached_quit(&ctx.quit_requested) {
             return true;
         }
         self.polls_since_lifecycle_check += 1;
@@ -575,6 +719,27 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
             return self.control.lifecycle() == Lifecycle::Closing;
         }
         false
+    }
+
+    fn has_pending_quit_for_nmjit(&mut self) -> bool {
+        // Clear-before-check (`#21794` F5): clear `POLL_QUIT_PENDING` before
+        // calling `try_claim_quit` so a racing subsequent `C-g` sets the bit
+        // again (zero lost quit) while an inhibited/lost claim returns cleanly
+        // to the compiled loop without spinning on a stale poll bit.
+        // When a quit IS claimed or active (`true`), re-arm `POLL_QUIT_PENDING`
+        // so the serial owner VM's post-deopt poll (`OwnerPollWords::pending`)
+        // delivers `pending_quit_claim` immediately instead of interpreting the
+        // callee after `pending` was already drained to 0.
+        let _ = self.read_running_mutator(|m| m.entry().clear_quit_pending());
+        let quit = Self::poll_detached_quit_fields(
+            &self.detached,
+            &mut self.pending_quit_claim,
+            &self.quit_requested,
+        );
+        if quit {
+            let _ = self.read_running_mutator(|m| m.entry().set_quit_pending());
+        }
+        quit
     }
 
     fn deliver_interrupt(
@@ -718,6 +883,13 @@ pub(super) fn vmexec_knob() -> bool {
     owner_interpreter_knob() == OwnerInterpreterKnob::VmExec
 }
 
+struct ActiveSerialEscape {
+    attribution: EscapeAttribution,
+    started: Option<Instant>,
+    wait: std::time::Duration,
+    park_ns_before: u64,
+}
+
 /// The serial VM's owner-mode port over the owner's section (INTERPRETER-r0
 /// §1: the protocol VmExec contributed, re-pointed at the serial VM's
 /// hooks): the poll words, the stop and the interrupt at a poll edge, the
@@ -730,11 +902,20 @@ struct SerialOwnerPort<'f, 'g, 'p, 'era, A> {
     /// The section's `SignalHint` pending flag (the section outlives the
     /// port, which holds it).
     hint: *const std::sync::atomic::AtomicBool,
+    /// This World's `HeapIdentity`, copied once so turn-free `MutexKernel`
+    /// enforces same-World identity with zero `RefCell` borrow.
+    heap_identity: HeapIdentity,
+    /// This owner's `ThreadKey::id()` ordinal, copied once so turn-free
+    /// `MutexKernel` runs with zero `RefCell` borrow.
+    owner_thread_id: u64,
     code: OwnerCode<ObarrayCells>,
     /// The section's [`DetachedSnapshot`], copied after every port call that
     /// can detach, so the driver's per-`Call` read borrows nothing.
     detached: DetachedSnapshot,
     stats: Option<Arc<TurnStats>>,
+    /// In-flight escape bracket started by `ticket_begin` and finished on
+    /// `ticket_end` (or `note_run` / `Drop` when an error exits attached).
+    active_escape: Option<ActiveSerialEscape>,
     /// The era's `nmjit` runner, when the era runs `nmjit` for its owners
     /// (INTERPRETER step (3) S3b): the serial owner's `Call` arm enters a
     /// compiled loop through it, as VmExec's `step_call` does.
@@ -759,10 +940,15 @@ impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
         obarray: *const Obarray,
         stats: Option<Arc<TurnStats>>,
     ) -> Option<Self> {
-        let (entry, hint) = {
+        let (entry, hint, heap_identity, owner_thread_id) = {
             let mut guard = section.borrow_mut();
             let entry = guard.read_running_mutator(|mutator| mutator.entry()).ok()?;
-            (entry, guard.hint.pending_word())
+            (
+                entry,
+                guard.hint.pending_word(),
+                guard.heap(),
+                guard.key.id(),
+            )
         };
         let detached = section.borrow().detached;
         Some(Self {
@@ -771,9 +957,12 @@ impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
             section,
             entry,
             hint,
+            heap_identity,
+            owner_thread_id,
             code: OwnerCode::new(ObarrayCells(obarray)),
             detached,
             stats,
+            active_escape: None,
             #[cfg(feature = "jit")]
             nmjit: None,
             #[cfg(feature = "jit")]
@@ -792,6 +981,42 @@ impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
     fn heap(&self) -> HeapIdentity {
         self.section.borrow().heap()
     }
+
+    fn finish_active_escape_with_section(
+        active_escape: &mut Option<ActiveSerialEscape>,
+        section: &mut OwnerLocalSection<'f, 'g, 'p, 'era, A>,
+        ended_at: Option<Instant>,
+    ) {
+        if let Some(active) = active_escape.take()
+            && let Some(started) = active.started
+        {
+            let total = ended_at
+                .unwrap_or_else(Instant::now)
+                .saturating_duration_since(started);
+            let park_ns_after = section.frame.detached_park_ns();
+            let nested_park = std::time::Duration::from_nanos(
+                park_ns_after.saturating_sub(active.park_ns_before),
+            );
+            let hold = total
+                .saturating_sub(active.wait)
+                .saturating_sub(nested_park);
+            section.record_escape_class(active.attribution, active.wait, hold);
+        }
+    }
+
+    fn finish_active_escape(&mut self) {
+        if self.active_escape.is_some() {
+            let mut section = self.section.borrow_mut();
+            Self::finish_active_escape_with_section(&mut self.active_escape, &mut section, None);
+        }
+    }
+}
+
+impl<A> Drop for SerialOwnerPort<'_, '_, '_, '_, A> {
+    fn drop(&mut self) {
+        self.finish_active_escape();
+        self.section.borrow_mut().flush_local_stats();
+    }
 }
 
 impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
@@ -800,7 +1025,14 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         // port; the hint is the section's `SignalHint`, and this port holds
         // the section. A `Vm` holds these words only while this port is
         // installed on it (`Vm::for_owner` borrows the port mutably).
-        unsafe { OwnerPollWords::new(self.entry.poll_word_ptr(), self.hint) }
+        unsafe {
+            OwnerPollWords::new(
+                self.entry.poll_word_ptr(),
+                self.hint,
+                self.heap_identity,
+                self.owner_thread_id,
+            )
+        }
     }
 
     fn stop_or_interrupt(&mut self, ctx: &mut Context, cause: OwnerPollCause) -> Result<(), Flow> {
@@ -857,21 +1089,42 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         }
     }
 
-    fn ticket_begin(&mut self, ctx: &mut Context, carried: &[Value]) {
+    fn ticket_begin(
+        &mut self,
+        ctx: &mut Context,
+        carried: &[Value],
+        attribution: EscapeAttribution,
+    ) {
+        let started = self.stats.as_ref().map(|_| Instant::now());
         let heap = self.heap();
         let mut section = self.section.borrow_mut();
+        let park_ns_before = section.frame.detached_park_ns();
         let closed = section
             .close_owner_book()
             .unwrap_or_else(|error| fail_closed_book(error, "ticket begin"));
         let roots = OwnerRoots::new(ctx, heap, carried, &closed);
-        section.request_and_reattach(ctx, roots.as_slice(), &closed);
+        let wait = section.request_and_reattach(ctx, roots.as_slice(), &closed);
+        self.active_escape = Some(ActiveSerialEscape {
+            attribution,
+            started,
+            wait,
+            park_ns_before,
+        });
+    }
+
+    fn set_active_escape_attribution(&mut self, attribution: EscapeAttribution) {
+        if let Some(active) = &mut self.active_escape {
+            active.attribution = attribution;
+        }
     }
 
     fn ticket_end(&mut self, ctx: &mut Context, carried: &[Value]) -> Result<(), Flow> {
         let mut section = self.section.borrow_mut();
         let ended = section.detach_again(ctx, carried);
         self.detached = section.detached;
-        ended
+        let ended_at = ended.as_ref().ok().and_then(|t| *t);
+        Self::finish_active_escape_with_section(&mut self.active_escape, &mut section, ended_at);
+        ended.map(|_| ())
     }
 
     fn debug_on_next_call(&self) -> bool {
@@ -910,6 +1163,8 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
     }
 
     fn note_run(&mut self, dispatches: u64, escapes: u64) {
+        self.finish_active_escape();
+        self.section.borrow_mut().flush_local_stats();
         #[cfg(feature = "jit")]
         let nmjit_dispatches = std::mem::take(&mut self.nmjit_dispatches);
         if let Some(stats) = &self.stats {
@@ -1167,6 +1422,67 @@ pub(crate) const OWNER_NMJIT_MAX_ARGS: usize = 4;
 /// Test-only: park the next owner compile inside its native extent
 /// (`Mode::NativeStopped`, the engine's roots published) until released, so
 /// a row can rebind the callee and collect while the owner is there.
+/// Test-only count of times a parallel owner entered compiled `nmjit` native
+/// loop execution (`run_loop_dispatch_outcome`), used to deterministically wait
+/// until compiled execution has started without `sleep-for` (`#21864` item 2).
+#[cfg(all(test, feature = "jit"))]
+static OWNER_NMJIT_ENTERED_FOR_TEST: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(all(test, feature = "jit"))]
+pub(crate) fn owner_nmjit_entered_for_test() -> u64 {
+    OWNER_NMJIT_ENTERED_FOR_TEST.load(Ordering::Acquire)
+}
+
+/// Test-only one-shot fence invoked in `bytecode/vm.rs` immediately after
+/// `owner_try_nmjit` returns `None` (`#21864` item 1):
+/// `0` off, `1` armed, `2` paused waiting for `owner_words.pending()` (e.g.
+/// `POLL_STOP_REQUESTED` from Main's `(garbage-collect)`), `3` released.
+#[cfg(all(test, feature = "jit"))]
+static AFTER_OWNER_NMJIT_NONE_PARK: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(0);
+
+#[cfg(all(test, feature = "jit"))]
+pub(crate) fn run_after_owner_nmjit_none_hook_for_test(
+    owner_words: Option<&crate::emacs_core::bytecode::owner_mode::OwnerPollWords>,
+) {
+    if AFTER_OWNER_NMJIT_NONE_PARK
+        .compare_exchange(1, 2, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while AFTER_OWNER_NMJIT_NONE_PARK.load(Ordering::Acquire) != 3
+            && !owner_words.is_some_and(|w| w.pending())
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::yield_now();
+        }
+    }
+}
+
+/// RAII arm for [`run_after_owner_nmjit_none_hook_for_test`] (`#21864` item 1).
+#[cfg(all(test, feature = "jit"))]
+pub(crate) struct AfterOwnerNmjitNoneParkForTest;
+
+#[cfg(all(test, feature = "jit"))]
+impl AfterOwnerNmjitNoneParkForTest {
+    pub(crate) fn arm() -> Self {
+        AFTER_OWNER_NMJIT_NONE_PARK.store(1, Ordering::Release);
+        Self
+    }
+
+    pub(crate) fn is_parked(&self) -> bool {
+        AFTER_OWNER_NMJIT_NONE_PARK.load(Ordering::Acquire) == 2
+    }
+}
+
+#[cfg(all(test, feature = "jit"))]
+impl Drop for AfterOwnerNmjitNoneParkForTest {
+    fn drop(&mut self) {
+        AFTER_OWNER_NMJIT_NONE_PARK.store(3, Ordering::Release);
+    }
+}
+
 /// 0 off, 1 armed, 2 parked, 3 released.
 #[cfg(all(test, feature = "jit"))]
 static COMPILE_PARK_FOR_TEST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -1429,6 +1745,8 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
         };
         rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast::<()>();
 
+        #[cfg(test)]
+        OWNER_NMJIT_ENTERED_FOR_TEST.fetch_add(1, Ordering::Release);
         // SAFETY: `dispatch` came from `self.registry` in the live open era,
         // the parallel owner holds active `RunAccess`, `rt` + `poll_ctx` +
         // `world_bases` + `self.mutator_entry` stay pinned for the entire call,
@@ -1626,8 +1944,35 @@ pub(super) fn run_owner_thread_function<A>(
     nmjit_registry: Option<&Arc<NmjitCodeRegistry>>,
     owner_reserves: Option<&Arc<OwnerReserveHub>>,
 ) -> EvalResult {
+    struct OwnerRunTimerGuard<'a> {
+        started: Instant,
+        stats: Option<&'a Arc<TurnStats>>,
+    }
+    impl Drop for OwnerRunTimerGuard<'_> {
+        fn drop(&mut self) {
+            if let Some(stats) = self.stats {
+                stats.record_owner_run(self.started.elapsed());
+            }
+        }
+    }
+    let _run_timer = OwnerRunTimerGuard {
+        started: Instant::now(),
+        stats,
+    };
+
     let Ok(bc) = admitted_entry(function) else {
-        return ev.apply(function, vec![]);
+        let attribution = classify_entry_refusal(ev, function);
+        let started = Instant::now();
+        let park_ns_before = frame.detached_park_ns();
+        let result = ev.apply(function, vec![]);
+        if let Some(stats) = stats {
+            let nested_park = std::time::Duration::from_nanos(
+                frame.detached_park_ns().saturating_sub(park_ns_before),
+            );
+            let hold = started.elapsed().saturating_sub(nested_park);
+            stats.record_escape_class(attribution, std::time::Duration::ZERO, hold);
+        }
+        return result;
     };
     // INTERPRETER-r0 step 1: the serial VM's owner mode runs the admitted
     // function (verified body: the owner driver is the verified monomorph;
@@ -1648,7 +1993,20 @@ pub(super) fn run_owner_thread_function<A>(
         owner_reserves,
     ) {
         Ok(section) => Rc::new(RefCell::new(section)),
-        Err(_refusal) => return ev.apply(function, vec![]),
+        Err(_refusal) => {
+            let attribution = classify_entry_refusal(ev, function);
+            let started = Instant::now();
+            let park_ns_before = frame.detached_park_ns();
+            let result = ev.apply(function, vec![]);
+            if let Some(stats) = stats {
+                let nested_park = std::time::Duration::from_nanos(
+                    frame.detached_park_ns().saturating_sub(park_ns_before),
+                );
+                let hold = started.elapsed().saturating_sub(nested_park);
+                stats.record_escape_class(attribution, std::time::Duration::ZERO, hold);
+            }
+            return result;
+        }
     };
     let obarray = section.borrow().obarray;
     // The one dispatch on the engine (see `OwnerEngine`).

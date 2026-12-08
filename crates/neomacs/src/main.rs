@@ -432,6 +432,12 @@ fn finish_gui_connection(
             .map_err(|error| format!("failed to observe desktop fonts: {error}"))?;
     #[cfg(target_os = "linux")]
     identity.observe_font_render_options(font_observer.initial_raster_options().desktop_options());
+    #[cfg(target_os = "macos")]
+    if let Some(width) =
+        neomacs_display_runtime::font_defaults::native_scroll_bar_default_width_px()
+    {
+        identity.observe_default_scroll_bar_width_px(width);
+    }
     // Native Wayland consumes logical text DPI from the same settings owner
     // that discovered the desktop fonts. Backing scale remains frame-local.
     let observation = match (host.observation(), font_observer.initial_text_dpi()) {
@@ -1067,82 +1073,91 @@ impl BootstrapDisplayConfig {
     }
 }
 
-fn startup_dimensions(
-    frontend: FrontendKind,
+/// Authoritative initial window sizing for GUI frames, always routing
+/// through the graphical connection's `GraphicalDisplayIdentity` so the
+/// requested width agrees with `frame_config_scroll_bar_width`.
+fn startup_dimensions_for_gui(
     frame_metrics: BootstrapFrameMetrics,
-    noninteractive: bool,
-    daemon: bool,
+    display: &neomacs_display_protocol::GraphicalDisplayIdentity,
 ) -> (u32, u32) {
-    match frontend {
-        FrontendKind::Gui => {
-            // GNU gui_figure_window_size (frame.c) seeds the first GUI frame from
-            // an 80x36 text grid, then adds the scroll bar, fringes, menu bar and
-            // tool bar *outside* that text area. The window we request here is later
-            // divided into chrome + text, so we must reserve BOTH the side and top
-            // chrome up front — otherwise the scroll bar/fringes eat into the columns
-            // (frame 78 wide) and the menu/tool bars eat into the lines (frame 33).
-            //
-            // The text grid is 36 lines, minibuffer included: frame.c
-            // gui_figure_window_size seeds `text_height = 36 * FRAME_LINE_HEIGHT`,
-            // and FRAME_TEXT_HEIGHT covers the root and minibuffer windows. The
-            // pinned 31.1 oracle under the GUI test harness reports
-            // frame-text-height 612 at a 17 px line (root 595 + minibuffer 17)
-            // and frame-height 36, on X11. An earlier 35 here matched a 31.0.90
-            // run on a live desktop, whose window manager can trim the frame.
-            let cols = 80u32;
-            let text_rows = 36u32;
-            // Side chrome the layout reserves outside the text columns: the
-            // default vertical scroll bar plus the two 8px fringes.  GNU's
-            // gui_figure_window_size adds FRAME_SCROLL_BAR_AREA_WIDTH, the
-            // toolkit default (16 px, src/xfns.c:2393-2438), not a character
-            // cell; sharing the layout's constant keeps the requested window
-            // and the text area the layout reserves in agreement.  Reserving
-            // one cell here made the first frame come up one column short
-            // whenever the font's cell was not 16 pixels (13 px DejaVu Sans
-            // Mono: 1069 requested, 79 columns realized).
-            const DEFAULT_FRINGE_PX: f32 = 8.0;
-            let side_chrome = neovm_core::window::GUI_SCROLL_BAR_DEFAULT_WIDTH_PX as f32
-                + 2.0 * DEFAULT_FRINGE_PX;
-            // Top chrome reserved above the text lines for a default GUI frame: a
-            // one-line menu bar (char_height) plus the icon-height tool bar. Both
-            // default on under -Q; if a user disables either this slightly
-            // over-reserves — the same default-configuration assumption the side
-            // chrome makes for the scroll bar. The tool-bar height mirrors GNU's
-            // image + margin + relief model (window::default_gui_tool_bar_line_height).
-            let menu_bar = frame_metrics.char_height;
-            let tool_bar =
-                neovm_core::window::default_gui_tool_bar_line_height(frame_metrics.font_pixel_size)
-                    as f32;
-            let top_chrome = menu_bar + tool_bar;
-            let width = (cols as f32 * frame_metrics.char_width + side_chrome).round() as u32;
-            let height = (text_rows as f32 * frame_metrics.char_height + top_chrome).round() as u32;
-            (width.max(200), height.max(100))
-        }
-        FrontendKind::Tty => {
-            // GNU `make_frame` seeds the initial non-window frame with total
-            // size 80x25. A daemon never reaches `init_tty`
-            // (`dispnew.c:7222-7237`), so it uses that seed too.
-            if !tty_init::initial_tty_fatal_checks_apply(noninteractive, daemon) {
-                return (80, 25);
-            }
-            // TTY frames use 1x1 character cells (GNU Emacs frame.c:1184-1185),
-            // so frame dimensions are in character cells, not pixels.
-            // GNU `init_tty` (term.c:4805-4814) replaces an ioctl side `<= 0`
-            // with termcap `co`/`li`, and `vfatal`s below 3×3. The initial
-            // terminal is the fatal call (dispnew.c:7348). `make-terminal-frame`
-            // does not use this size. The same call opens `/dev/tty` first
-            // and fatals if that open fails (term.c:4464-4470).
-            if let Some(diagnostic) = tty_init::initial_tty_open_failure() {
-                eprintln!("emacs: {diagnostic}");
-                std::process::exit(1);
-            }
-            match tty_init::initial_tty_startup_cells() {
-                Ok(cells) => cells,
-                Err(error) => {
-                    eprintln!("emacs: {error}");
-                    std::process::exit(1);
-                }
-            }
+    let scroll_bar_width_px = display
+        .default_scroll_bar_width_px()
+        .unwrap_or(neovm_core::window::GUI_SCROLL_BAR_DEFAULT_WIDTH_PX);
+    // GNU gui_figure_window_size (frame.c) seeds the first GUI frame from
+    // an 80x36 text grid, then adds the scroll bar, fringes, menu bar and
+    // tool bar *outside* that text area. The window we request here is later
+    // divided into chrome + text, so we must reserve BOTH the side and top
+    // chrome up front — otherwise the scroll bar/fringes eat into the columns
+    // (frame 78 wide) and the menu/tool bars eat into the lines (frame 33).
+    //
+    // The text grid is 36 lines, minibuffer included: frame.c
+    // gui_figure_window_size seeds `text_height = 36 * FRAME_LINE_HEIGHT`,
+    // and FRAME_TEXT_HEIGHT covers the root and minibuffer windows. The
+    // pinned 31.1 oracle under the GUI test harness reports
+    // frame-text-height 612 at a 17 px line (root 595 + minibuffer 17)
+    // and frame-height 36, on X11. An earlier 35 here matched a 31.0.90
+    // run on a live desktop, whose window manager can trim the frame.
+    let cols = 80u32;
+    let text_rows = 36u32;
+    // Side chrome the layout reserves outside the text columns: the
+    // default vertical scroll bar plus the two 8px fringes plus the two
+    // internal borders. GNU's gui_figure_window_size adds
+    // FRAME_SCROLL_BAR_AREA_WIDTH, the toolkit default (16 px on GTK3,
+    // `[NSScroller scrollerWidthForControlSize:scrollerStyle:]` on Cocoa),
+    // not a character cell; sharing the display's default keeps the
+    // requested window and the text area the layout reserves in agreement.
+    const DEFAULT_FRINGE_PX: f32 = 8.0;
+    let border = 2.0 * neovm_core::window::GUI_DEFAULT_INTERNAL_BORDER_WIDTH as f32;
+    let side_chrome = scroll_bar_width_px as f32 + 2.0 * DEFAULT_FRINGE_PX + border;
+    // Top chrome reserved above the text lines for a default GUI frame.
+    // On macOS, the menu bar lives in the global screen menu bar
+    // (`[NSApp setMainMenu:]`) and the tool bar lives in the window's external
+    // `NSToolbar` (GNU Emacs 31.1 `src/nsfns.m:599-623, 723-771, 3604-3607`),
+    // so neither reserves client-view height inside the initial frame; only
+    // the top/bottom internal borders do. Elsewhere, reserve a one-line menu
+    // bar (`char_height`) plus the icon-height tool bar plus the top/bottom
+    // internal borders. Both bars default on under `-Q`; if a user disables
+    // either this slightly over-reserves — the same default-configuration
+    // assumption the side chrome makes for the scroll bar. The tool-bar height
+    // mirrors GNU's image + margin + relief model
+    // (`window::default_gui_tool_bar_line_height`).
+    let top_chrome = if cfg!(target_os = "macos") {
+        border
+    } else {
+        let menu_bar = frame_metrics.char_height;
+        let tool_bar =
+            neovm_core::window::default_gui_tool_bar_line_height(frame_metrics.font_pixel_size)
+                as f32;
+        menu_bar + tool_bar + border
+    };
+    let width = (cols as f32 * frame_metrics.char_width + side_chrome).round() as u32;
+    let height = (text_rows as f32 * frame_metrics.char_height + top_chrome).round() as u32;
+    (width.max(200), height.max(100))
+}
+
+fn startup_dimensions_for_tty(noninteractive: bool, daemon: bool) -> (u32, u32) {
+    // GNU `make_frame` seeds the initial non-window frame with total
+    // size 80x25. A daemon never reaches `init_tty`
+    // (`dispnew.c:7222-7237`), so it uses that seed too.
+    if !tty_init::initial_tty_fatal_checks_apply(noninteractive, daemon) {
+        return (80, 25);
+    }
+    // TTY frames use 1x1 character cells (GNU Emacs frame.c:1184-1185),
+    // so frame dimensions are in character cells, not pixels.
+    // GNU `init_tty` (term.c:4805-4814) replaces an ioctl side `<= 0`
+    // with termcap `co`/`li`, and `vfatal`s below 3×3. The initial
+    // terminal is the fatal call (dispnew.c:7348). `make-terminal-frame`
+    // does not use this size. The same call opens `/dev/tty` first
+    // and fatals if that open fails (term.c:4464-4470).
+    if let Some(diagnostic) = tty_init::initial_tty_open_failure() {
+        eprintln!("emacs: {diagnostic}");
+        std::process::exit(1);
+    }
+    match tty_init::initial_tty_startup_cells() {
+        Ok(cells) => cells,
+        Err(error) => {
+            eprintln!("emacs: {error}");
+            std::process::exit(1);
         }
     }
 }
@@ -1538,6 +1553,7 @@ struct PrimaryWindowDisplayHost {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PrimaryFrame {
     Awaiting,
+    Claimed(neovm_core::emacs_core::display_host::OpeningGuiFrameToken),
     Adopted(FrameId),
     Retired,
 }
@@ -1547,13 +1563,20 @@ impl PrimaryFrame {
         matches!(self, Self::Awaiting)
     }
 
+    fn is_awaiting_or_claimed(self) -> bool {
+        matches!(self, Self::Awaiting | Self::Claimed(_))
+    }
+
     fn id(self) -> Option<FrameId> {
         match self {
             Self::Adopted(frame) => Some(frame),
-            Self::Awaiting | Self::Retired => None,
+            Self::Awaiting | Self::Claimed(_) | Self::Retired => None,
         }
     }
 }
+
+static NEXT_OPENING_GUI_FRAME_CLAIM: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(1);
 
 struct GuiStartupParameters {
     display: BootstrapDisplayConfig,
@@ -1856,6 +1879,98 @@ impl PrimaryWindowDisplayHost {
             .recv_timeout(CLIPBOARD_REPLY_TIMEOUT)
             .map_err(|err| format!("{operation}: {err}"))?
     }
+
+    fn realize_gui_frame_inner(
+        &mut self,
+        request: GuiFrameHostRequest,
+        adopt_primary: bool,
+    ) -> Result<(), String> {
+        let title_string = request.title.as_utf8_str().unwrap_or("Neomacs").to_owned();
+        tracing::debug!(
+            "PrimaryWindowDisplayHost::realize_gui_frame fid=0x{:x} adopt_primary={} size={}x{} title={}",
+            request.frame_id.0,
+            adopt_primary,
+            request.width,
+            request.height,
+            title_string
+        );
+        if adopt_primary {
+            self.primary_frame = PrimaryFrame::Adopted(request.frame_id);
+            let preparing = if let Some(startup) = &mut self.gui_startup
+                && startup.publisher.is_waiting()
+            {
+                *startup
+                    .primary_frame
+                    .lock()
+                    .map_err(|error| error.to_string())? = Some(request.frame_id);
+                startup.pending_request = Some(request.clone());
+                true
+            } else {
+                false
+            };
+            if !preparing {
+                self.send_render_command(
+                    RenderCommand::Window(WindowCommand::SetWindowTitle {
+                        title: title_string.clone(),
+                    }),
+                    "failed to update primary window title",
+                )?;
+                self.send_render_command(
+                    RenderCommand::Window(WindowCommand::SetFrameGeometryHints {
+                        frame: FrameRef::Primary,
+                        geometry_hints: request.geometry_hints,
+                    }),
+                    "failed to update primary window geometry hints",
+                )?;
+                self.send_render_command(
+                    RenderCommand::Window(WindowCommand::AdoptPrimaryFrame {
+                        frame: FrameRef::Frame(request.frame_id.0),
+                    }),
+                    "failed to adopt primary GUI frame",
+                )?;
+                if let Some(fullscreen) = request.fullscreen {
+                    self.send_render_command(
+                        RenderCommand::Window(WindowCommand::SetWindowFullscreen {
+                            frame: FrameRef::Primary,
+                            mode: render_fullscreen_mode(fullscreen),
+                        }),
+                        "failed to set primary GUI frame fullscreen mode",
+                    )?;
+                }
+            }
+        } else {
+            let fullscreen_frame = FrameRef::Frame(request.frame_id.0);
+            self.send_render_command(
+                RenderCommand::Window(WindowCommand::CreateWindow {
+                    frame: FrameRef::Frame(request.frame_id.0),
+                    width: request.width,
+                    height: request.height,
+                    title: title_string,
+                    geometry_hints: request.geometry_hints,
+                    visibility: request.visibility.into(),
+                }),
+                "failed to create additional GUI window",
+            )?;
+            if let Some(fullscreen) = request.fullscreen {
+                self.send_render_command(
+                    RenderCommand::Window(WindowCommand::SetWindowFullscreen {
+                        frame: fullscreen_frame,
+                        mode: render_fullscreen_mode(fullscreen),
+                    }),
+                    "failed to set GUI frame fullscreen mode",
+                )?;
+            }
+        }
+        self.last_window_titles
+            .lock()
+            .map_err(|err| format!("failed to cache GUI frame title: {err}"))?
+            .insert(request.frame_id, request.title);
+        self.last_geometry_hints
+            .lock()
+            .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?
+            .insert(request.frame_id, request.geometry_hints);
+        Ok(())
+    }
 }
 
 fn render_fullscreen_mode(fullscreen: FrameFullscreen) -> WindowFullscreenMode {
@@ -1931,15 +2046,15 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             let error = startup_frame::StartupFrameError::NoUsableFont.to_string();
             return Err(error);
         };
-        let (width, height) = startup_dimensions(FrontendKind::Gui, font.metrics(), false, false);
+        let BootstrapDisplayKind::Gui { identity, .. } = &startup.display.kind else {
+            return Err("initial GUI frame requires a graphical connection".into());
+        };
+        let (width, height) = startup_dimensions_for_gui(font.metrics(), identity);
         let selected = font.into_selected();
         let height_tenths = startup
             .display
             .font_sizing()
             .face_height_tenths_for_layout_pixels(selected.metrics.pixel_size.max(1));
-        let BootstrapDisplayKind::Gui { identity, .. } = &startup.display.kind else {
-            return Err("initial GUI frame requires a graphical connection".into());
-        };
         Ok(Some(
             neovm_core::emacs_core::display_host::InitialGuiFrameDefaults {
                 display: identity.clone(),
@@ -1950,6 +2065,70 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 size: GuiFrameHostSize { width, height },
             },
         ))
+    }
+
+    fn prepare_or_claim_initial_gui_frame(
+        &mut self,
+        claim_opening: bool,
+        need_defaults_if_not_claimed: bool,
+    ) -> Result<neovm_core::emacs_core::display_host::OpeningGuiFrameClaim, String> {
+        if claim_opening && self.primary_frame.is_awaiting() {
+            let defaults = self.prepare_initial_gui_frame()?;
+            let primary_size = self.current_primary_window_size();
+            let raw =
+                NEXT_OPENING_GUI_FRAME_CLAIM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let token = neovm_core::emacs_core::display_host::OpeningGuiFrameToken::new(raw);
+            self.primary_frame = PrimaryFrame::Claimed(token);
+            return Ok(
+                neovm_core::emacs_core::display_host::OpeningGuiFrameClaim::Claimed {
+                    token,
+                    defaults,
+                    primary_size,
+                },
+            );
+        }
+        let defaults = if need_defaults_if_not_claimed {
+            self.prepare_initial_gui_frame()?
+        } else {
+            None
+        };
+        let primary_size = self.current_primary_window_size();
+        Ok(
+            neovm_core::emacs_core::display_host::OpeningGuiFrameClaim::NotClaimed {
+                defaults,
+                primary_size,
+            },
+        )
+    }
+
+    fn release_opening_gui_frame_claim(
+        &mut self,
+        token: neovm_core::emacs_core::display_host::OpeningGuiFrameToken,
+    ) {
+        if self.primary_frame == PrimaryFrame::Claimed(token) {
+            self.primary_frame = PrimaryFrame::Awaiting;
+        }
+    }
+
+    fn realize_gui_frame_with_claim(
+        &mut self,
+        request: GuiFrameHostRequest,
+        opening_claim: Option<neovm_core::emacs_core::display_host::OpeningGuiFrameToken>,
+    ) -> Result<(), String> {
+        let adopt_primary = match (self.primary_frame, opening_claim) {
+            (PrimaryFrame::Claimed(active), Some(token)) if active == token => true,
+            (PrimaryFrame::Awaiting, None) => true,
+            _ => false,
+        };
+        self.realize_gui_frame_inner(request, adopt_primary)
+    }
+
+    fn finish_gui_frame_creation_with_claim(
+        &mut self,
+        request: GuiFrameHostRequest,
+        _opening_claim: Option<neovm_core::emacs_core::display_host::OpeningGuiFrameToken>,
+    ) -> Result<(), String> {
+        self.finish_gui_frame_creation(request)
     }
 
     fn finish_gui_frame_creation(&mut self, request: GuiFrameHostRequest) -> Result<(), String> {
@@ -2115,91 +2294,8 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     }
 
     fn realize_gui_frame(&mut self, request: GuiFrameHostRequest) -> Result<(), String> {
-        let title_string = request.title.as_utf8_str().unwrap_or("Neomacs").to_owned();
-        tracing::debug!(
-            "PrimaryWindowDisplayHost::realize_gui_frame fid=0x{:x} adopted={} size={}x{} title={}",
-            request.frame_id.0,
-            !self.primary_frame.is_awaiting(),
-            request.width,
-            request.height,
-            title_string
-        );
-        if self.primary_frame.is_awaiting() {
-            self.primary_frame = PrimaryFrame::Adopted(request.frame_id);
-            let preparing = if let Some(startup) = &mut self.gui_startup
-                && startup.publisher.is_waiting()
-            {
-                *startup
-                    .primary_frame
-                    .lock()
-                    .map_err(|error| error.to_string())? = Some(request.frame_id);
-                startup.pending_request = Some(request.clone());
-                true
-            } else {
-                false
-            };
-            if !preparing {
-                self.send_render_command(
-                    RenderCommand::Window(WindowCommand::SetWindowTitle {
-                        title: title_string.clone(),
-                    }),
-                    "failed to update primary window title",
-                )?;
-                self.send_render_command(
-                    RenderCommand::Window(WindowCommand::SetFrameGeometryHints {
-                        frame: FrameRef::Primary,
-                        geometry_hints: request.geometry_hints,
-                    }),
-                    "failed to update primary window geometry hints",
-                )?;
-                self.send_render_command(
-                    RenderCommand::Window(WindowCommand::AdoptPrimaryFrame {
-                        frame: FrameRef::Frame(request.frame_id.0),
-                    }),
-                    "failed to adopt primary GUI frame",
-                )?;
-                if let Some(fullscreen) = request.fullscreen {
-                    self.send_render_command(
-                        RenderCommand::Window(WindowCommand::SetWindowFullscreen {
-                            frame: FrameRef::Primary,
-                            mode: render_fullscreen_mode(fullscreen),
-                        }),
-                        "failed to set primary GUI frame fullscreen mode",
-                    )?;
-                }
-            }
-        } else {
-            let fullscreen_frame = FrameRef::Frame(request.frame_id.0);
-            self.send_render_command(
-                RenderCommand::Window(WindowCommand::CreateWindow {
-                    frame: FrameRef::Frame(request.frame_id.0),
-                    width: request.width,
-                    height: request.height,
-                    title: title_string,
-                    geometry_hints: request.geometry_hints,
-                    visibility: request.visibility.into(),
-                }),
-                "failed to create additional GUI window",
-            )?;
-            if let Some(fullscreen) = request.fullscreen {
-                self.send_render_command(
-                    RenderCommand::Window(WindowCommand::SetWindowFullscreen {
-                        frame: fullscreen_frame,
-                        mode: render_fullscreen_mode(fullscreen),
-                    }),
-                    "failed to set GUI frame fullscreen mode",
-                )?;
-            }
-        }
-        self.last_window_titles
-            .lock()
-            .map_err(|err| format!("failed to cache GUI frame title: {err}"))?
-            .insert(request.frame_id, request.title);
-        self.last_geometry_hints
-            .lock()
-            .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?
-            .insert(request.frame_id, request.geometry_hints);
-        Ok(())
+        let adopt_primary = self.primary_frame.is_awaiting();
+        self.realize_gui_frame_inner(request, adopt_primary)
     }
 
     fn list_font_families(
@@ -2286,7 +2382,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     }
 
     fn wait_for_initial_window_ready(&self) {
-        if self.primary_frame.is_awaiting() {
+        if self.primary_frame.is_awaiting_or_claimed() {
             return;
         }
         if self
@@ -2656,6 +2752,26 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         )
     }
 
+    fn update_native_menu_bar(
+        &mut self,
+        snapshot: neomacs_display_protocol::menu::NativeMenuBarSnapshot,
+    ) -> Result<(), String> {
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::UpdateNativeMenuBar { snapshot }),
+            "failed to update native macOS menu bar",
+        )
+    }
+
+    fn update_native_tool_bar(
+        &mut self,
+        snapshot: neomacs_display_protocol::tool_bar::NativeToolBarSnapshot,
+    ) -> Result<(), String> {
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::UpdateNativeToolBar { snapshot }),
+            "failed to update native macOS tool bar",
+        )
+    }
+
     fn set_gui_frame_undecorated(
         &mut self,
         frame_id: neovm_core::window::FrameId,
@@ -2941,9 +3057,9 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         }))
     }
 
-    fn clear_face_cache(&mut self, _thoroughly: bool) {
+    fn clear_face_cache(&mut self, thoroughly: bool) {
         if let Some(metrics) = self.font_metrics.as_mut() {
-            metrics.clear_caches();
+            metrics.clear_face_cache(thoroughly);
         }
     }
 
@@ -3090,9 +3206,9 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         pixel_size: u32,
         wght: Option<f32>,
     ) -> Result<Option<neovm_core::emacs_core::eval::FontPxProbeResult>, String> {
-        let metrics = neomacs_layout_engine::font::probe::probe_font_px_metrics(
-            file, face_index, pixel_size, wght,
-        );
+        let metrics = self
+            .synchronized_font_metrics()
+            .probe_font_px_metrics(file, face_index, pixel_size, wght);
         if let Some(metrics) = metrics {
             self.synchronized_font_metrics()
                 .observe_opened_font_metrics(metrics.ascent, metrics.descent);
@@ -4344,6 +4460,30 @@ fn sync_selected_gui_chrome_state(eval: &mut Context) {
             let _ = host.set_gui_frame_geometry_hints(frame_id, hints);
         });
     }
+
+    #[cfg(target_os = "macos")]
+    if let Some(frame_id) = selected_gui_frame_id {
+        let uses_global = eval
+            .frame_manager()
+            .get(frame_id)
+            .is_some_and(|frame| frame.uses_global_macos_menu_bar());
+        if uses_global {
+            let enabled = menu_enabled && !compact_bar_enabled;
+            let headings: Vec<(String, String)> = menu_items
+                .iter()
+                .map(|item| (item.key.clone(), item.label.clone()))
+                .collect();
+            if let Some(snapshot) =
+                neovm_core::emacs_core::menu::native_menu_bar::build_shallow_snapshot_if_changed(
+                    eval, frame_id.0, enabled, &headings,
+                )
+            {
+                eval.with_local_display_host(|_ctx, host| {
+                    let _ = host.update_native_menu_bar(snapshot);
+                });
+            }
+        }
+    }
 }
 
 /// Allocate this frame's toolkit tool bar on the redisplay that has items.
@@ -4385,6 +4525,97 @@ fn note_redisplayed_linux_tool_bar(eval: &mut Context, frame_id: FrameId) {
             frame_id,
             !items.is_empty(),
         );
+    }
+}
+
+/// Synchronize one top-level macOS GUI frame's native AppKit `NSToolbar`.
+///
+/// Mirrors GNU Emacs 31.1 `update_frame_tool_bar` (`src/nsmenu.m:1119-1256`):
+/// - Runs per top-level frame during redisplay, using the World `BarItemCaches`
+///   so steady-state keystrokes avoid re-evaluating `tool-bar-map` Lisp forms.
+/// - Skips separators (`ToolBarItemType::Separator`) and `:wrap` items, matching
+///   `src/nsmenu.m:1160-1166` and `src/keyboard.c:9926-9930`.
+/// - Falls back to item caption for tooltip text when `:help` is empty
+///   (`src/nsmenu.m:1183-1185`).
+/// - Diffs against World `GlobalState::native_tool_bar_dispatch` so unchanged
+///   frames send zero AppKit traffic.
+fn note_redisplayed_macos_tool_bar(eval: &mut Context, frame_id: FrameId) {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (eval, frame_id);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if throw_on_input_active(eval) {
+            return;
+        }
+        let Some((uses_native_window, visible)) = eval.frame_manager().get(frame_id).map(|frame| {
+            (
+                frame.uses_native_macos_tool_bar() && frame.parent_frame.is_nil(),
+                frame.has_external_macos_tool_bar(),
+            )
+        }) else {
+            return;
+        };
+        if !uses_native_window {
+            return;
+        }
+        let inhibit_implied_resize =
+            neovm_core::emacs_core::frame::tool_bar_lines_implied_resize_inhibited(eval, frame_id);
+        let signatures: Vec<neovm_core::keyboard::NativeToolBarItemSignature> = if visible {
+            let items = frame_layout::collect_with_bar_item_caches(eval, |eval, caches| {
+                caches.gui_tool_bar_items_for_frame(eval, frame_id)
+            });
+            items
+                .into_iter()
+                .filter(|item| {
+                    item.item_type != neomacs_display_protocol::ui_types::ToolBarItemType::Separator
+                        && !item.wrap
+                })
+                .map(|item| {
+                    // GNU `src/nsmenu.m:1183-1185`: fall back to caption ONLY
+                    // when `TOOL_BAR_ITEM_HELP` is `nil` (`!item.has_help`),
+                    // never when `:help ""` was supplied explicitly.
+                    let help = if !item.has_help {
+                        item.caption
+                    } else {
+                        item.help
+                    };
+                    let event_key = match item.key_kind {
+                        neomacs_display_protocol::ui_types::ToolBarKeyKind::Symbol => {
+                            neovm_core::keyboard::NativeMenuBarEventKey::Symbol(
+                                neovm_core::emacs_core::intern::intern(&item.key),
+                            )
+                        }
+                        neomacs_display_protocol::ui_types::ToolBarKeyKind::Fixnum(n) => {
+                            neovm_core::keyboard::NativeMenuBarEventKey::Fixnum(n)
+                        }
+                    };
+                    neovm_core::keyboard::NativeToolBarItemSignature {
+                        key: item.key,
+                        event_key,
+                        label: item.label,
+                        help,
+                        image: item.image,
+                        enabled: item.enabled,
+                        selected: item.selected,
+                        item_type: item.item_type,
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if let Some(snapshot) = eval.publish_native_tool_bar_if_changed(
+            frame_id.0,
+            visible,
+            inhibit_implied_resize,
+            &signatures,
+        ) {
+            eval.with_local_display_host(|_ctx, host| {
+                let _ = host.update_native_tool_bar(snapshot);
+            });
+        }
     }
 }
 
@@ -5133,6 +5364,9 @@ fn run_gui_evaluator_worker(
         #[cfg(target_os = "linux")]
         x11_monitor_tracker,
     }));
+    evaluator.set_native_menu_bar_refresh_handler(
+        neovm_core::emacs_core::menu::native_menu_bar::build_deep_snapshot,
+    );
     let secondary_ttys = secondary_tty::SecondaryTtyRegistry::default();
     let display_input_rx = emacs_comms.input_rx;
     let mut font_changes = font_observer.take_changes();
@@ -5901,13 +6135,8 @@ pub unsafe fn run(mode: RuntimeMode) {
     let interactivity =
         Interactivity::from_noninteractive(startup.noninteractive || startup.daemon.is_some());
     let bootstrap_display = bootstrap_tty_display_config(interactivity);
-    let frame_metrics = BootstrapFrameMetrics::TTY;
-    let (width, height) = startup_dimensions(
-        startup.frontend,
-        frame_metrics,
-        startup.noninteractive,
-        startup.daemon.is_some(),
-    );
+    let (width, height) =
+        startup_dimensions_for_tty(startup.noninteractive, startup.daemon.is_some());
 
     // 2. Initialize the evaluator from the canonical bootstrap surface.
     //    GNU loads the dumped bootstrap image here, then lets the outer
@@ -6388,8 +6617,7 @@ mod batch_zygote_arg_tests {
 pub(crate) fn bootstrap_tty_batch_evaluator(evaluator: &mut Context) {
     let interactivity = Interactivity::from_noninteractive(true);
     let bootstrap_display = bootstrap_tty_display_config(interactivity);
-    let frame_metrics = BootstrapFrameMetrics::TTY;
-    let (width, height) = startup_dimensions(FrontendKind::Tty, frame_metrics, true, false);
+    let (width, height) = startup_dimensions_for_tty(true, false);
 
     evaluator.setup_thread_locals();
     reset_terminal_host();
@@ -6784,19 +7012,6 @@ fn bootstrap_frame_metrics_for_font_sizing(font_sizing: FontSizing) -> Bootstrap
         char_width: metrics.char_width.max(1.0),
         char_height: metrics.line_height.max(1.0),
         font_pixel_size,
-    }
-}
-
-#[cfg(test)]
-fn bootstrap_frame_metrics_for_frontend(frontend: FrontendKind) -> BootstrapFrameMetrics {
-    if frontend == FrontendKind::Tty {
-        BootstrapFrameMetrics {
-            char_width: 1.0,
-            char_height: 1.0,
-            font_pixel_size: 16.0,
-        }
-    } else {
-        bootstrap_frame_metrics()
     }
 }
 
@@ -7718,6 +7933,7 @@ fn publish_gui_frame(
             break;
         }
         note_redisplayed_linux_tool_bar(evaluator, node.frame_id);
+        note_redisplayed_macos_tool_bar(evaluator, node.frame_id);
         note_redisplayed_linux_scroll_bars(evaluator, node.frame_id);
         // Call site 2 (GNU `redisplay_window`, `src/xdisp.c:21496, 21550`):
         // when the frame's selected window updated its mode line, consider the

@@ -255,6 +255,7 @@ struct ChromeResizeFixture {
     requests: std::rc::Rc<std::cell::RefCell<Vec<GuiFrameHostRequest>>>,
     initial_height: u32,
     menu_height: u32,
+    tool_bar_height: u32,
 }
 
 #[test]
@@ -1058,8 +1059,11 @@ impl ChromeResizeFixture {
         // start before that allocation set `ToolkitToolBar::Unallocated`.
         frame.toolkit_tool_bar = crate::window::ToolkitToolBar::Allocated;
         // Keep the text allocation fixed across frontend chrome models. GNU
-        // NS has a global menu; GTK reserves a menu band in this window.
+        // NS has a global screen menu bar (`nsfns.m:610`) and an external
+        // `NSToolbar` (`nsfns.m:723-771, 3606-3607`), reserving 0 in-window
+        // pixels for both; GTK/Win32 reserve in-window bands.
         let menu_height = frame.menu_bar_height;
+        let tool_bar_height = frame.tool_bar_height;
         let initial_height = 560 + frame.external_bar_height();
         frame.resize_pixelwise(800, initial_height);
         let host = RecordingDisplayHost::with_resolved_frame_font(resolved_frame_font(
@@ -1086,6 +1090,7 @@ impl ChromeResizeFixture {
             requests,
             initial_height,
             menu_height,
+            tool_bar_height,
         }
     }
 
@@ -1196,7 +1201,13 @@ fn toolbar_implied_resize_honors_true_parameter_list_and_force_inhibition() {
                 .height,
             fixture.initial_height
         );
-        fixture.assert_geometry(100, 37, 594);
+        // Dropping an in-window tool bar under implied-resize inhibition frees
+        // `fixture.tool_bar_height` px for the text area (34 px -> 594 px / 37
+        // rows on GTK/Win32). On macOS (`uses_native_macos_tool_bar`), the tool
+        // bar is an external `NSToolbar` (`nsfns.m:723-771, 3606-3607`) with
+        // 0 in-window height, so native height stays 560 px (35 rows).
+        let expected_native = 560 + i64::from(fixture.tool_bar_height);
+        fixture.assert_geometry(100, expected_native / 16, expected_native);
     }
 }
 
@@ -1215,15 +1226,22 @@ fn allocated_explicit_size_includes_the_tool_bar_under_inhibition() {
         fixture.eval.eval_str(form).unwrap();
         assert_eq!(fixture.requests.borrow().len(), 1, "{form}");
         let request = fixture.requests.borrow()[0].clone();
-        let toolbar = fixture
-            .eval
-            .frame_manager()
-            .get(fixture.frame_id)
-            .unwrap()
-            .tool_bar_height;
-        assert!(toolbar > 0, "{form}");
+        let (toolbar, native_macos_toolbar) = {
+            let frame = fixture.eval.frame_manager().get(fixture.frame_id).unwrap();
+            (frame.tool_bar_height, frame.uses_native_macos_tool_bar())
+        };
+        if native_macos_toolbar {
+            assert_eq!(
+                toolbar, 0,
+                "{form}: macOS external NSToolbar reserves 0 in-window pixels"
+            );
+        } else {
+            assert!(toolbar > 0, "{form}");
+        }
         // gtkutil.c:1181-1182 adds FRAME_TOOLBAR_HEIGHT once the bar exists.
         // frame-inhibit-implied-resize is not consulted for inhibit 1.
+        // On macOS NS (`nsfns.m:723-771, 3606-3607`), the external NSToolbar
+        // adds 0 client-view pixels.
         assert_eq!(
             (request.width, request.height),
             (720, 640 + toolbar + fixture.menu_height),
@@ -2263,15 +2281,16 @@ fn set_frame_size_text_cells_add_chrome_once() {
         fixture.eval.eval_str("(set-frame-size nil 90 40)").unwrap();
         assert_eq!(fixture.requests.borrow().len(), 1);
         let request = fixture.requests.borrow()[0].clone();
-        // 90x40 text cells are 720x640px. The independent fixture's 34px
-        // toolbar, frontend menu band, two tab rows and borders are additional
-        // allocation; the minibuffer already belongs to the 40 text rows.
+        // 90x40 text cells are 720x640px. The frontend tool bar (34px in-window
+        // on GTK/Win32, 0px external NSToolbar on macOS), frontend menu band,
+        // two tab rows and borders are additional allocation; the minibuffer
+        // already belongs to the 40 text rows.
         let tab_height = tab_lines as u32 * 16;
         let border_height = 2 * border as u32;
         assert_eq!(request.width, 720 + border_height);
         assert_eq!(
             request.height,
-            640 + 34 + fixture.menu_height + tab_height + border_height
+            640 + fixture.tool_bar_height + fixture.menu_height + tab_height + border_height
         );
         assert_eq!(
             fixture
@@ -2341,7 +2360,7 @@ fn set_frame_size_waits_for_resize_ack_past_queued_focus_and_internal_events() {
     );
 
     let frame_id_raw = fixture.frame_id.0;
-    let target_height = 24 * 16 + 34 + fixture.menu_height;
+    let target_height = 24 * 16 + fixture.tool_bar_height + fixture.menu_height;
     let sender_tx = tx.clone();
     let handle = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(15));
@@ -2414,7 +2433,7 @@ fn set_frame_size_honors_x_wait_for_event_timeout_nil_and_reports_committed_geom
     let tx = crate::host_input::HostInputPublisher::install(&mut fixture.eval);
 
     let frame_id_raw = fixture.frame_id.0;
-    let target_height = 24 * 16 + 34 + fixture.menu_height;
+    let target_height = 24 * 16 + fixture.tool_bar_height + fixture.menu_height;
     let sender_tx = tx.clone();
     let handle = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(45));
@@ -2503,7 +2522,7 @@ fn modify_frame_parameters_explicit_size_waits_synchronously_for_ack() {
     })
     .unwrap();
     let frame_id_raw = fixture.frame_id.0;
-    let target_height = 24 * 16 + 34 + fixture.menu_height;
+    let target_height = 24 * 16 + fixture.tool_bar_height + fixture.menu_height;
     let sender_tx = tx.clone();
     let handle = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(15));
@@ -2725,7 +2744,7 @@ fn set_frame_size_uses_safety_bound_when_x_wait_for_event_timeout_is_unbound() {
     // unbound (macOS NS, where GNU `ns_set_window_size` at nsterm.m:1877-1958
     // is synchronous with no timeout).
     let frame_id_raw = fixture.frame_id.0;
-    let target_height = 24 * 16 + 34 + fixture.menu_height;
+    let target_height = 24 * 16 + fixture.tool_bar_height + fixture.menu_height;
     let sender_tx = tx.clone();
     let handle = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(150));

@@ -34,15 +34,12 @@ fn extended_native_key_bindings_match_initialized_gnu_on_x11() {
 
 fn compare(backend: GuiBackend) {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!(
-        "tmp/issue398/gui-{}-{}-{}",
-        backend.slug(),
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-extended-keysyms")
+        .expect("create owned GUI scratch");
     std::fs::create_dir_all(&artifacts).unwrap();
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/extended-keysyms.el");
-    let oracle_root = artifacts.join("gnu");
+    let oracle_root = neomacs_test_env::TestScratchDir::new("gui-extended-keysyms-gnu")
+        .expect("create owned GNU key-event scratch");
     let oracle_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&oracle_root)
         .unwrap();
@@ -184,7 +181,7 @@ fn inject_after_ready(
     backend: GuiBackend,
     env: Vec<(String, String)>,
     ready: PathBuf,
-    artifacts: PathBuf,
+    artifacts: neomacs_test_env::TestScratchDir,
 ) -> thread::JoinHandle<Result<(), String>> {
     thread::spawn(move || {
         let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(30));

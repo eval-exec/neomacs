@@ -1939,7 +1939,13 @@ mod tests {
             put(&docs.join("misc/b.texi"), B_TEXI);
             put(&docs.join("misc/org.org"), ORG);
             put(&docs.join("misc/org-setup.org"), "#+options: toc:nil\n");
-            put(&root.path().join(ORG_EXPORTER), ";; ox-texinfo\n");
+            put(
+                &root.path().join(
+                    ::neomacs_test_env::RelativeTestPath::new(ORG_EXPORTER)
+                        .expect("relative test fixture path"),
+                ),
+                ";; ox-texinfo\n",
+            );
             let home = root.path().join("home");
             fs::create_dir_all(&home).unwrap();
             Self { root, docs, home }

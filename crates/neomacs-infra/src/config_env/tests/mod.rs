@@ -74,9 +74,18 @@ fn package_identity_records_the_elpa_layout() {
         ("dash-20260728.103800", "dash.el"),
         ("compat-30.0.0.1", "compat.el"),
     ] {
-        let dir = elpa.join(name);
+        let dir = elpa.join(
+            ::neomacs_test_env::RelativeTestPath::new(name).expect("relative test fixture path"),
+        );
         fs::create_dir(&dir).expect("package dir");
-        fs::write(dir.join(file), format!(";; {name}\n")).expect("package file");
+        fs::write(
+            dir.join(
+                ::neomacs_test_env::RelativeTestPath::new(file)
+                    .expect("relative test fixture path"),
+            ),
+            format!(";; {name}\n"),
+        )
+        .expect("package file");
     }
 
     let identity = super::package_state::PackageStateIdentity::from_fixture(root)
@@ -148,7 +157,8 @@ fn git_repo(path: &Path, file: &'static str) {
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     };
     git(&["init", "--quiet"]);
-    let file_path = path.join(file);
+    let file_path = path
+        .join(::neomacs_test_env::RelativeTestPath::new(file).expect("relative test fixture path"));
     if let Some(parent) = file_path.parent() {
         fs::create_dir_all(parent).expect("repo file parent dir");
     }
@@ -159,7 +169,9 @@ fn git_repo(path: &Path, file: &'static str) {
 
 #[cfg(unix)]
 fn link_built_straight_package(straight: &Path, pkg: &str, repo: &str, file: &str) {
-    let build_pkg = straight.join("build-31.1").join(pkg);
+    let build_pkg = straight
+        .join("build-31.1")
+        .join(::neomacs_test_env::RelativeTestPath::new(pkg).expect("relative test fixture path"));
     fs::create_dir_all(&build_pkg).expect("build package dir");
     common::symlink(
         Path::new(&format!("../../repos/{repo}/{file}")),

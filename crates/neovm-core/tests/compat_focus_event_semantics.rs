@@ -1,10 +1,8 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
-fn run_case(name: &str, form: &str) {
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+fn run_case(harness: &common::CanonicalHarness, name: &str, form: &str) {
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "focus-event semantics mismatch for {}:\nGNU: {}\nNeoVM: {}",
@@ -14,7 +12,11 @@ fn run_case(name: &str, form: &str) {
 
 #[test]
 fn compat_special_event_map_bootstraps_focus_handlers_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new(
+        "compat_special_event_map_bootstraps_focus_handlers_matches_gnu_emacs",
+    );
     run_case(
+        &harness,
         "special_event_map_bootstraps_focus_handlers",
         r#"
 (list
@@ -26,7 +28,11 @@ fn compat_special_event_map_bootstraps_focus_handlers_matches_gnu_emacs() {
 
 #[test]
 fn compat_special_event_map_bootstraps_delete_frame_handler_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new(
+        "compat_special_event_map_bootstraps_delete_frame_handler_matches_gnu_emacs",
+    );
     run_case(
+        &harness,
         "special_event_map_bootstraps_delete_frame_handler",
         r#"
 (lookup-key special-event-map [delete-frame])
@@ -36,7 +42,9 @@ fn compat_special_event_map_bootstraps_delete_frame_handler_matches_gnu_emacs() 
 
 #[test]
 fn compat_handle_focus_events_match_gnu_emacs() {
+    let harness = common::CanonicalHarness::new("compat_handle_focus_events_match_gnu_emacs");
     run_case(
+        &harness,
         "handle_focus_events",
         r#"
 (progn

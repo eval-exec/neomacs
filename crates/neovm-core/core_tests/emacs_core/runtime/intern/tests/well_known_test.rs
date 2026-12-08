@@ -47,6 +47,9 @@ fn table_identity_matches_the_string_constructor() {
 /// one process and must not inherit the uninterned name.
 #[test]
 fn unintern_keeps_the_well_known_identity_while_lisp_reinterns() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "unintern_keeps_the_well_known_identity_while_lisp_reinterns",
+    );
     const CHILD_ENV: &str = "NEOVM_WELL_KNOWN_UNINTERN_CHILD";
     if std::env::var_os(CHILD_ENV).is_none() {
         let exe = std::env::current_exe().expect("test executable path");
@@ -58,7 +61,7 @@ fn unintern_keeps_the_well_known_identity_while_lisp_reinterns() {
         // The child is a harness-spawned process, so it gets the canonical
         // environment like every other one: inheriting the parent's ambient
         // HOME/TMPDIR/locale/identity would make the probe host-keyed.
-        let mut child = crate::test_utils::canonical_test_command(exe);
+        let mut child = test_spawn.canonical_test_command(exe);
         let status = child
             .args(["--exact", &test_path, "--nocapture"])
             .env(CHILD_ENV, "1")

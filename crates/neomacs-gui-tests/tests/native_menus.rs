@@ -53,11 +53,8 @@ struct Ready {
 #[test]
 fn vanilla_menu_and_resize_preserve_glyph_pixels_like_gnu() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!(
-        "tmp/vanilla-menu-resize-gnu-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-native-menus")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     let display = neomacs_infra::display::start_local_xvfb_with_size(&artifacts, 1280, 800)
         .expect("isolated GNU Xvfb display");
@@ -675,11 +672,8 @@ fn with_native_menu_at_scale(
     exercise: impl FnOnce(&[(String, String)], &str, &Ready, &Path, &mut OwnedChild, &mut OwnedChild),
 ) {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/native-menu-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-native-menus")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     eprintln!(
         "native menu fixture {fixture}, scale {scale}; artifacts: {}",

@@ -69,7 +69,8 @@ fn color_bbox_and_count(img: &image::RgbaImage, rgb: [u8; 3]) -> (usize, Option<
 #[test]
 fn failed_image_display_geometry_and_hollow_box_match_gnu() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!("tmp/failed-image-display-{}", std::process::id()));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-failed-image-display-oracle")
+        .expect("create owned GUI scratch");
     let img_dir = artifacts.join("images");
     fs::create_dir_all(&img_dir).unwrap();
     fs::write(img_dir.join("oob-48x48.gif"), build_oob_48x48_gif()).unwrap();
@@ -232,10 +233,8 @@ fn build_solid_ppm(width: u32, height: u32, rgb: [u8; 3]) -> Vec<u8> {
 #[test]
 fn inline_media_row_paint_order_matches_gnu() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!(
-        "tmp/inline-media-paint-order-{}",
-        std::process::id()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-inline-media-paint-order")
+        .expect("create owned GUI scratch");
     let img_dir = artifacts.join("images");
     fs::create_dir_all(&img_dir).unwrap();
     fs::write(

@@ -131,11 +131,8 @@ fn run_ink_matrix(family: FamilyCase, cases: &[(&str, DisplayResources)]) {
     assert!(oracle.is_attested(), "attested oracle required");
     assert_eq!(fs::canonicalize(&forced).unwrap(), oracle.executable_path());
     let root = neomacs_infra::workspace_root();
-    let nonce = neomacs_gui_tests::unique_nonce();
-    let artifacts = create_dir(root.join(format!(
-        "tmp/neomacs-gui-tests/font-hinting-weight-{}-{nonce}",
-        std::process::id()
-    )));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-font-hinting-weight")
+        .expect("create owned GUI scratch");
     let prefix = forced.parent().unwrap().parent().unwrap();
     let check = Command::new("bash")
         .arg(root.join("scripts/ci/check-gnu-oracle.sh"))
@@ -146,7 +143,14 @@ fn run_ink_matrix(family: FamilyCase, cases: &[(&str, DisplayResources)]) {
         .output()
         .unwrap();
     for (name, bytes) in [("stdout", &check.stdout), ("stderr", &check.stderr)] {
-        fs::write(artifacts.join(format!("oracle-check.{name}")), bytes).unwrap();
+        fs::write(
+            artifacts.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("oracle-check.{name}"))
+                    .expect("relative test fixture path"),
+            ),
+            bytes,
+        )
+        .unwrap();
     }
     fs::write(artifacts.join("oracle-stamp.txt"), oracle.stamp()).unwrap();
     assert!(check.status.success(), "oracle check failed: {check:?}");
@@ -158,9 +162,13 @@ fn run_ink_matrix(family: FamilyCase, cases: &[(&str, DisplayResources)]) {
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let mut case_scratch = Vec::new();
     let mut matrix = Vec::new();
     for (index, &(policy, resources)) in cases.iter().enumerate() {
-        let dir = create_dir(artifacts.join(format!("{index}-{policy}")));
+        let dir =
+            neomacs_test_env::TestScratchDir::new(&format!("gui-font-hinting-{index}-{policy}"))
+                .unwrap();
+        case_scratch.push(dir.clone());
         // Each cell gets a fresh server: the no-resource case cannot inherit
         // another cell's Xft values or a desktop's XSETTINGS manager.
         let display = DisplayHarness::Xvfb.start_session(&dir).unwrap();
@@ -308,7 +316,7 @@ fn fontconfig(artifacts: &Path, plex: &Path, hintstyle: &str) -> PathBuf {
 
 fn run_editor(
     root: &Path,
-    dir: &Path,
+    dir: &neomacs_test_env::TestScratchDir,
     binary: &Path,
     editor: &str,
     fontconfig: &Path,
@@ -318,7 +326,7 @@ fn run_editor(
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         root,
-        dir,
+        &dir,
         GuiScenario::new(
             editor,
             root.join("crates/neomacs-gui-tests/fixtures/font-hinting-weight.el"),
@@ -342,7 +350,7 @@ fn run_editor(
     for (key, value) in display_env {
         plan = plan.with_env(key, value);
     }
-    let files = GuiArtifactSet::new(dir, GuiBackend::LinuxX11, editor);
+    let files = GuiArtifactSet::new(&dir, GuiBackend::LinuxX11, editor);
     plan.write_manifest().unwrap();
     let mut command = plan.command_spec();
     command.env.retain(|(key, _)| {
@@ -354,7 +362,10 @@ fn run_editor(
         )
     });
     fs::write(
-        dir.join(format!("{editor}-capture-command.json")),
+        dir.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("{editor}-capture-command.json"))
+                .expect("relative test fixture path"),
+        ),
         serde_json::to_vec_pretty(&json!({
             "program":command.program, "args":command.args, "env":command.env
         }))

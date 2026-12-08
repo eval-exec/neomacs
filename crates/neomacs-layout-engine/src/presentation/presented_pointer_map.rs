@@ -1,6 +1,6 @@
 //! Production builder for source-addressed pointer presentation metadata.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 use neomacs_display_protocol::glyph_matrix::{GlyphPointerAppearance, GlyphPointerSourceIdentity};
 use neomacs_display_protocol::{
@@ -59,7 +59,7 @@ struct AppearanceAggregate {
 
 /// Aggregates finalized row runs into the frame's canonical source map.
 pub(crate) struct PresentedPointerMapBuilder {
-    positions: HashMap<AppearanceKey, usize>,
+    positions: FxHashMap<AppearanceKey, usize>,
     appearances: Vec<AppearanceAggregate>,
     regions: Vec<PendingRegion>,
     error: Option<PresentedPointerMapBuildError>,
@@ -68,7 +68,7 @@ pub(crate) struct PresentedPointerMapBuilder {
 impl PresentedPointerMapBuilder {
     pub(crate) fn new() -> Self {
         Self {
-            positions: HashMap::new(),
+            positions: FxHashMap::default(),
             appearances: Vec::new(),
             regions: Vec::new(),
             error: None,

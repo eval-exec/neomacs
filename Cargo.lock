@@ -3920,6 +3920,7 @@ dependencies = [
  "neomacs-infra",
  "neomacs-layout-engine",
  "neomacs-renderer-wgpu",
+ "neomacs-test-env",
  "neomacs-video",
  "neomacs-video-model",
  "neomacs-webview",
@@ -4038,6 +4039,7 @@ dependencies = [
  "memchr",
  "neomacs-display-protocol",
  "neomacs-font-materializer",
+ "neomacs-test-env",
  "neomacs-test-fonts",
  "neovm-core",
  "neovm-display",
@@ -4102,6 +4104,7 @@ name = "neomacs-parity-reference"
 version = "0.0.22"
 dependencies = [
  "neomacs-infra",
+ "neomacs-test-env",
  "sha2",
  "tempfile",
 ]
@@ -4116,6 +4119,7 @@ dependencies = [
  "linux-perf-data",
  "neomacs-infra",
  "neomacs-melpa-test-support",
+ "neomacs-test-env",
  "neomacs-test-oracle",
  "rustix 1.1.6",
  "serde",
@@ -4148,6 +4152,7 @@ dependencies = [
  "neomacs-font-materializer",
  "neomacs-infra",
  "neomacs-layout-engine",
+ "neomacs-test-env",
  "neomacs-test-fonts",
  "neomacs-video",
  "objc2-core-foundation",
@@ -4198,6 +4203,7 @@ dependencies = [
  "flate2",
  "fs4",
  "neomacs-infra",
+ "neomacs-test-env",
  "sha2",
  "tar",
  "thiserror 2.0.20",
@@ -4447,6 +4453,7 @@ dependencies = [
  "libc",
  "malachite",
  "memchr",
+ "neomacs-test-env",
  "neovm-value",
  "num_enum",
  "parking_lot",
@@ -4574,6 +4581,7 @@ dependencies = [
  "libc",
  "libloading 0.9.0",
  "malachite",
+ "neomacs-test-env",
  "neovm-edit",
  "neovm-eval",
  "neovm-text",
@@ -4644,6 +4652,7 @@ dependencies = [
  "libc",
  "malachite",
  "memchr",
+ "neomacs-test-env",
  "neovm-display-identity",
  "num_enum",
  "parking_lot",
@@ -6685,10 +6694,11 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.151"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash",
  "indexmap",
  "itoa",
  "memchr",

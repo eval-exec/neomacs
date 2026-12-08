@@ -380,7 +380,8 @@ fn run_live_font(
     expected_grids: Option<String>,
 ) {
     let root = neomacs_infra::crate_root!().join("../..");
-    let artifacts = root.join("target/neomacs-gui-tests").join(scenario);
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-desktop-font-updates")
+        .expect("create owned GUI scratch");
     let config = artifacts.join("settings-config");
     if config.exists() {
         fs::remove_dir_all(&config).unwrap();

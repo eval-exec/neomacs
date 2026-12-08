@@ -360,6 +360,9 @@ pub struct MutatorEntry {
     ///   (`thread-signal` delivery, independent of keyboard `C-g`).
     /// - Bit 2 ([`Self::POLL_CLOSING`]): monotonic era-shutdown latch set when
     ///   the open parallel era closes; never cleared.
+    /// - Bit 3 ([`Self::POLL_QUIT_PENDING`]): keyboard `C-g` raised while Main
+    ///   does not own keyboard quit (`#21794` F5), directing compiled `nmjit`
+    ///   loops on parallel owners into their safepoint slow path.
     poll_word: PollWordLine,
     /// Set while the stopped keeper holds `state` across a body it runs
     /// (`rendezvous::keeper_hold`). Only the keeper thread writes or reads
@@ -401,6 +404,10 @@ impl MutatorEntry {
     /// Bit 2 of [`Self::poll_word`]: the open parallel era is closing
     /// (monotonic shutdown latch; never cleared).
     pub const POLL_CLOSING: u64 = 1 << 2;
+    /// Bit 3 of [`Self::poll_word`]: keyboard `C-g` raised while Main does not
+    /// own keyboard quit (`#21794` F5). Cleared by the owner at its `nmjit`
+    /// safepoint before checking `try_claim_quit`.
+    pub const POLL_QUIT_PENDING: u64 = 1 << 3;
 
     pub fn key(&self) -> MutatorKey {
         self.key
@@ -483,6 +490,27 @@ impl MutatorEntry {
         self.poll_word
             .0
             .fetch_or(Self::POLL_CLOSING, Ordering::Release);
+    }
+
+    /// Mirror a pending keyboard `C-g` into bit 3 of [`Self::poll_word`] so
+    /// compiled `nmjit` loops on parallel owners take their safepoint slow
+    /// path (`#21794` F5).
+    #[inline]
+    #[doc(hidden)]
+    pub fn set_quit_pending(&self) {
+        self.poll_word
+            .0
+            .fetch_or(Self::POLL_QUIT_PENDING, Ordering::SeqCst);
+    }
+
+    /// Clear bit 3 of [`Self::poll_word`] before the owner checks
+    /// `try_claim_quit` at its `nmjit` safepoint (`#21794` F5).
+    #[inline]
+    #[doc(hidden)]
+    pub fn clear_quit_pending(&self) {
+        self.poll_word
+            .0
+            .fetch_and(!Self::POLL_QUIT_PENDING, Ordering::SeqCst);
     }
 
     /// Test-only helper verifying the documented `AtomicU64::from_ptr` Rust

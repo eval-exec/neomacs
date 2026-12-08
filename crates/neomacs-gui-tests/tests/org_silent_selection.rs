@@ -28,11 +28,8 @@ fn org_region_survives_silent_emphasis_visibility_updates() {
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
-    let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/org-selection-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-org-silent-selection")
+        .expect("create owned GUI scratch");
     let backend = GuiBackend::LinuxWayland;
     std::fs::create_dir_all(&artifacts).unwrap();
     let ready = artifacts.join("org-silent-selection.ready");

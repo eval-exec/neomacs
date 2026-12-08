@@ -64,13 +64,11 @@ const FIXTURE_EL: &str = r##";;; -*- lexical-binding: t; -*-
 
 fn observe(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_gui_tests::TestScratchDir,
     backend: GuiBackend,
     binary: &Path,
     session_env: &[(String, String)],
 ) -> Vec<String> {
-    let _ = fs::remove_dir_all(artifacts);
-    fs::create_dir_all(artifacts).unwrap();
     let fixture = artifacts.join("gui-synchronous-bar-resize.el");
     fs::write(&fixture, FIXTURE_EL).unwrap();
     let result_path = artifacts.join("probe-result.txt");
@@ -120,10 +118,12 @@ fn observe(
 #[test]
 fn gui_tab_bar_resize_remains_synchronous_before_redisplay_like_gnu_on_x11() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root
-        .join("target/neomacs-gui-tests")
-        .join("gui-synchronous-bar-resize")
-        .join("x11");
+    let artifacts = neomacs_gui_tests::TestScratchDir::new("synchronous-bar-resize-display")
+        .expect("create owned display scratch");
+    let gnu_artifacts = neomacs_gui_tests::TestScratchDir::new("synchronous-bar-resize-gnu")
+        .expect("create owned GNU scratch");
+    let neo_artifacts = neomacs_gui_tests::TestScratchDir::new("synchronous-bar-resize-neo")
+        .expect("create owned Neo scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -138,7 +138,7 @@ fn gui_tab_bar_resize_remains_synchronous_before_redisplay_like_gnu_on_x11() {
         .unwrap();
     let gnu = observe(
         &root,
-        &artifacts.join("gnu"),
+        &gnu_artifacts,
         GuiBackend::LinuxX11,
         &oracle.executable_path(),
         &gnu_session.env(),
@@ -150,7 +150,7 @@ fn gui_tab_bar_resize_remains_synchronous_before_redisplay_like_gnu_on_x11() {
         .unwrap();
     let actual = observe(
         &root,
-        &artifacts.join("neo"),
+        &neo_artifacts,
         GuiBackend::LinuxX11,
         &neo,
         &neo_session.env(),

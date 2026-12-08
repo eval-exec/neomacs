@@ -19,7 +19,8 @@ fn assert_saved_file(state: &serde_json::Value, file: &std::path::Path) {
 #[test]
 fn shift_jis_save_keeps_original_encoding_through_interactive_command() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!("tmp/coding-save-{}", std::process::id()));
+    let artifacts =
+        neomacs_test_env::TestScratchDir::new("gui-coding-save").expect("create owned GUI scratch");
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/coding-save/init.el");
     let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
         Ok("wayland") => GuiBackend::LinuxWayland,

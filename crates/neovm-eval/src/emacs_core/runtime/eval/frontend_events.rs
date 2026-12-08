@@ -92,10 +92,15 @@ impl FrontendEventQueue {
         &mut self,
         mut predicate: impl FnMut(&InputEvent) -> bool,
     ) -> Vec<InputEvent> {
+        let Some(first_match) = self.events.iter().position(&mut predicate) else {
+            return Vec::new();
+        };
         let mut extracted = Vec::new();
-        let mut kept = VecDeque::with_capacity(self.events.len());
-        while let Some(event) = self.events.pop_front() {
-            if predicate(&event) {
+        let mut kept = VecDeque::with_capacity(self.events.len().saturating_sub(1));
+        for (idx, event) in self.events.drain(..).enumerate() {
+            if idx < first_match {
+                kept.push_back(event);
+            } else if idx == first_match || predicate(&event) {
                 extracted.push(event);
             } else {
                 kept.push_back(event);
@@ -302,6 +307,9 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
         | InputEvent::ToolBarClick { .. }
         | InputEvent::PresentedPointer { .. }
         | InputEvent::MenuBarClick { .. }
+        | InputEvent::NativeMenuBarSelection { .. }
+        | InputEvent::NativeMenuBarEvent { .. }
+        | InputEvent::NativeToolBarSelection { .. }
         // GNU stores a THREAD_EVENT into the main thread's kbd buffer
         // (`src/thread.c:1012`), which sets `input_pending` and wakes a
         // blocked read; `read-event` then either runs its
@@ -357,7 +365,8 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
         | InputEvent::TerminalExited { .. }
         | InputEvent::TerminalTitleChanged { .. }
         | InputEvent::SystemFontsChanged { .. }
-        | InputEvent::SystemFontRenderingChanged { .. } => ServiceDuringWait,
+        | InputEvent::SystemFontRenderingChanged { .. }
+        | InputEvent::NativeMenuBarRefreshRequest { .. } => ServiceDuringWait,
         InputEvent::TtyHangup { .. } => {
             // A lost device is not command input. Wait servicing routes
             // this typed event to handle_tty_hangup_input_event, which

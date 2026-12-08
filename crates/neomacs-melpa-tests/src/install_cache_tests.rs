@@ -145,20 +145,27 @@ fn scenario_load(
 fn concurrent_scenarios_build_a_native_module_once() {
     let marker = unique_marker();
     let package = format!("neomacs-native-cache-fixture-{marker}");
-    let fixture_root = neomacs_infra::melpa_cache_root().join(format!("native-cache-{marker}"));
+    let fixture_root =
+        neomacs_test_env::TestScratchDir::new_in(neomacs_infra::melpa_cache_root(), "native-cache")
+            .expect("create native-cache fixture root");
     let build_log = fixture_root.join("builds");
     let start_log = fixture_root.join("starts");
-    fs::create_dir_all(&fixture_root).expect("create native-cache fixture root");
 
     let repository = fixture_root.join("repository");
     fs::create_dir_all(&repository).expect("create native-cache fixture repository");
     fs::write(
-        repository.join(format!("{package}.el")),
+        repository.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("{package}.el"))
+                .expect("relative test fixture path"),
+        ),
         fixture_source(&package, &build_log, &start_log),
     )
     .expect("write fixture package source");
     fs::write(
-        repository.join(format!("{package}.c")),
+        repository.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("{package}.c"))
+                .expect("relative test fixture path"),
+        ),
         "int neomacs_native_cache_fixture(void) { return 0; }\n",
     )
     .expect("write fixture native source");

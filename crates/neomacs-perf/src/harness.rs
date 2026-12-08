@@ -719,6 +719,9 @@ impl PerfHarness {
             | ScenarioId::SearchPosixBackward => {
                 scenarios::search_shape::prepare(&self.workspace_root, request, run_directory)
             }
+            ScenarioId::GreenThreadYieldPingPong | ScenarioId::GreenThreadMutexHandoffPingPong => {
+                scenarios::green_ping_pong::prepare(&self.workspace_root, request, run_directory)
+            }
             ScenarioId::BytecodeCallLoop => {
                 scenarios::bytecode::prepare(&self.workspace_root, request, run_directory)
             }
@@ -1139,6 +1142,7 @@ enum PreparedWorkload {
     MxTabCompletionSteady,
     Scrolling,
     BytecodeCallLoop,
+    GreenPingPong,
     VmLoop,
     BuiltinCall,
     SearchShape,
@@ -1868,6 +1872,7 @@ enum ScenarioResult {
     MxTabCompletionSteady(scenarios::mx_tab::MxTabCompletionSteadyResult),
     Scrolling(scenarios::scrolling::ScrollingResult),
     BytecodeCallLoop(scenarios::bytecode::BytecodeCallLoopResult),
+    GreenPingPong(scenarios::green_ping_pong::PingPongResult),
     VmLoop(scenarios::vm_loop::VmLoopResult),
     BuiltinCall(scenarios::builtin_call::BuiltinCallResult),
     SearchShape(scenarios::search_shape::SearchShapeResult),
@@ -1884,26 +1889,6 @@ impl ScenarioResult {
         match self {
             Self::SustainedNativeVideo(result) => Some(result.execution_identity()),
             _ => None,
-        }
-    }
-
-    #[cfg(test)]
-    const fn elapsed_us(&self) -> u64 {
-        match self {
-            Self::RustLspTyping(result) => result.elapsed_us,
-            Self::MxTabCompletion(result) => result.elapsed_us,
-            Self::MxTabCompletionSteady(result) => result.base.elapsed_us,
-            Self::Scrolling(result) => result.elapsed_us,
-            Self::BytecodeCallLoop(result) => result.elapsed_us,
-            Self::VmLoop(result) => result.elapsed_us(),
-            Self::BuiltinCall(result) => result.elapsed_us(),
-            Self::SearchShape(result) => result.elapsed_us(),
-            Self::FirstHotLoop(result) => result.elapsed_us(),
-            Self::BoundedSearch(result) => result.elapsed_us(),
-            Self::ElispBenchmarks(result) => result.elapsed_us,
-            Self::EditorWorkload(result) => result.elapsed_us,
-            Self::OrgJournalOpen(result) => result.elapsed_us,
-            Self::SustainedNativeVideo(result) => result.elapsed_cpu_us,
         }
     }
 }
@@ -1962,6 +1947,9 @@ fn parse_scenario_result(
         | ScenarioId::DynamicAliasReadLoop
         | ScenarioId::BufferLocalReadLoop
         | ScenarioId::DynamicRebindingLoop => serde_json::from_str(raw).map(ScenarioResult::VmLoop),
+        ScenarioId::GreenThreadYieldPingPong | ScenarioId::GreenThreadMutexHandoffPingPong => {
+            serde_json::from_str(raw).map(ScenarioResult::GreenPingPong)
+        }
         ScenarioId::BytecodeCallLoop => {
             serde_json::from_str(raw).map(ScenarioResult::BytecodeCallLoop)
         }
@@ -2187,6 +2175,9 @@ fn result_verdict(
 ) -> RunVerdict {
     let mismatches = match result {
         ScenarioResult::BuiltinCall(result) => scenarios::builtin_call::validate(request, result),
+        ScenarioResult::GreenPingPong(result) => {
+            scenarios::green_ping_pong::validate(request, result)
+        }
         ScenarioResult::SearchShape(result) => scenarios::search_shape::validate(request, result),
         ScenarioResult::FirstHotLoop(result) => {
             scenarios::vm_loop::first_entry::validate(request, result)
@@ -2253,6 +2244,9 @@ fn valid_measurements(result: &ScenarioResult, wall_elapsed_us: u128) -> Vec<Mea
     match result {
         ScenarioResult::BuiltinCall(result) => {
             scenarios::builtin_call::measurements(result, wall_elapsed_us)
+        }
+        ScenarioResult::GreenPingPong(result) => {
+            scenarios::green_ping_pong::measurements(result, wall_elapsed_us)
         }
         ScenarioResult::SearchShape(result) => {
             scenarios::search_shape::measurements(result, wall_elapsed_us)
@@ -2332,3 +2326,7 @@ mod tests;
 #[cfg(test)]
 #[path = "harness/tests/editor_arguments_test.rs"]
 mod editor_arguments_tests;
+
+#[cfg(test)]
+#[path = "harness/tests/result_elapsed.rs"]
+mod result_elapsed;

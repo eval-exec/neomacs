@@ -10,8 +10,8 @@ use std::{fs, thread, time::Duration};
 #[test]
 fn idle_timer_preserves_its_epoch_and_paints_amid_background_activity() {
     let root = neomacs_infra::workspace_root();
-    let run_id = neomacs_gui_tests::unique_nonce();
-    let control = root.join(format!("tmp/idle-gui-{}-{run_id}", std::process::id()));
+    let control = neomacs_test_env::TestScratchDir::new("gui-idle-timer-output")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&control).unwrap();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(std::path::PathBuf::from)

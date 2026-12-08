@@ -5,7 +5,6 @@
 //! the exact text mounted into the preview buffer.  Mermaid/KaTeX drawing and
 //! live repaint need external tools or a GUI lane and stay out of this batch.
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use expect_test::expect;
@@ -84,9 +83,9 @@ fn md_oracle() -> CachedMelpaOracle {
 /// `etaf-org-preview-doctor` reports `(executable-find "ffmpeg")`. Binding
 /// `exec-path` to this directory makes GNU Emacs and Neomacs agree, whether
 /// or not the host PATH has ffmpeg.
-fn controlled_ffmpeg_exec_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join("neomacs-etaf-org-ffmpeg-probe");
-    std::fs::create_dir_all(&dir).expect("create the ffmpeg probe directory");
+fn controlled_ffmpeg_exec_dir() -> neomacs_test_env::TestScratchDir {
+    let dir = neomacs_test_env::TestScratchDir::new("etaf-org-ffmpeg-probe")
+        .expect("create the ffmpeg probe directory");
     let program = dir.join("ffmpeg");
     std::fs::write(&program, "#!/bin/sh\nexit 0\n").expect("write the ffmpeg probe");
     mark_ffmpeg_probe_executable(&program);
@@ -178,6 +177,7 @@ fn etaf_md_preview_batch() {
 
 #[test]
 fn etaf_org_preview_batch() {
+    let ffmpeg_dir = controlled_ffmpeg_exec_dir();
     let cases = vec![
         // Headless Org parsing: metadata, outline with TODO/tags, and counts.
         ParityBatchCase::value(
@@ -231,7 +231,7 @@ fn etaf_org_preview_batch() {
             "org_doctor",
             format!(
                 "(let ((exec-path (list \"{}\")))\n  (etaf-org-preview-doctor))\n",
-                controlled_ffmpeg_exec_dir().display()
+                ffmpeg_dir.display()
             ),
             expect![[
                 r#"OK (:required nil :optional (("org" nil "Optional: load Org to resolve id: links and honour org-todo-keywords.") ("ffmpeg" t "Optional: install ffmpeg to preview video files and terminal images.")))"#

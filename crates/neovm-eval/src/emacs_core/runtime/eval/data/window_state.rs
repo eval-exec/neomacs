@@ -1429,6 +1429,59 @@ pub struct DisplayPointSnapshot {
     pub col: i64,
 }
 
+/// Why `start_buffer_pos` precedes the first drawn glyph on a row, when a
+/// leading source range produced no glyph.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DisplayRowLeadingSkip {
+    /// Row starts at its first drawn glyph (no leading hscroll or invisible skip).
+    #[default]
+    None,
+    /// Horizontal scroll clipped characters off the left edge.
+    /// `position_hidden_by_hscroll` returns `true` and `point_for_buffer_pos`
+    /// returns `None` so callers re-walk for the left-of-text-area coordinate.
+    Hscroll,
+    /// Leading characters were hidden by invisibility (not hscroll).
+    /// GNU `pos_visible_p` (`src/xdisp.c:1808-1813`) overshoots the
+    /// invisible run to the first visible glyph on the row.
+    Invisible,
+}
+
+/// Result of the display `(when FORM . SPEC)` walk for a published snapshot.
+///
+/// Motion and position queries use this 3-state record to decide whether bare
+/// point movement can reuse retained rows without re-evaluating point-dependent
+/// `when` forms.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SnapshotDisplayWhenStatus {
+    /// Snapshot was not produced by a settled `display_when` walk (for example,
+    /// synthetic test snapshots or structural/fallback walks). Callers may only
+    /// allow point-ignoring reuse if a conservative buffer source scan proves no
+    /// property, overlay string, variable, or alias can supply `(when ...)`.
+    #[default]
+    NotWalked,
+    /// The display walk settled `DisplayWhenRecord::NoSites`: no `(when ...)`
+    /// display spec was reached anywhere in the walked window.
+    NoSites,
+    /// The display walk saw at least one `(when ...)` site (`Known`) or
+    /// remained unsettled (`Unknown`). Point-ignoring reuse is ALWAYS denied; a
+    /// buffer property-name scan MUST NOT override this state.
+    HasSitesOrUnknown,
+}
+
+impl SnapshotDisplayWhenStatus {
+    /// Combine provenance when splicing rows from multiple snapshots into a
+    /// carried viewport snapshot: `NoSites` holds only when every contributing
+    /// snapshot settled `NoSites`.
+    #[inline]
+    pub const fn combine_for_splice(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::HasSitesOrUnknown, _) | (_, Self::HasSitesOrUnknown) => Self::HasSitesOrUnknown,
+            (Self::NoSites, Self::NoSites) => Self::NoSites,
+            _ => Self::NotWalked,
+        }
+    }
+}
+
 /// Per-row metrics from the last redisplay of a window.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DisplayRowSnapshot {
@@ -1462,6 +1515,9 @@ pub struct DisplayRowSnapshot {
     /// Whether the row ended in buffer text or in pushed display text. A
     /// newline or wrap in a display string does not consume its buffer anchor.
     pub end_source: DisplayRowEndSource,
+    /// Why `start_buffer_pos` precedes the first drawn glyph on this row,
+    /// if a leading source range produced no glyph.
+    pub leading_skip: DisplayRowLeadingSkip,
     /// Fringe bitmaps redisplay laid out on this row.
     pub fringe: RowFringeBitmaps,
 }
@@ -3478,6 +3534,25 @@ pub struct WindowDisplaySnapshot {
     /// cannot leave query-visible layout stale. `None` is reserved for
     /// synthetic test fixtures that intentionally install trusted rows.
     pub layout_freshness: Option<WindowDisplaySnapshotFreshness>,
+    /// Settled `(when FORM . SPEC)` display-spec status from the walk that
+    /// produced this snapshot. `NoSites` allows point-ignoring reuse,
+    /// `HasSitesOrUnknown` always denies it (never overridden by a buffer
+    /// property scan), and `NotWalked` (default for synthetic snapshots) falls
+    /// back to a conservative buffer source scan.
+    pub display_when_status: SnapshotDisplayWhenStatus,
+    /// First buffer charpos of each contiguous invisible span skipped during
+    /// this walk, in walk order. GNU `it_props` (`src/xdisp.c:1012-1022`) runs
+    /// `handle_fontified_prop` (`src/xdisp.c:4667-4688`) BEFORE
+    /// `handle_invisible_prop` (`src/xdisp.c:5206-5244`), so
+    /// `fontification-functions` is invoked at the first char of an unfontified
+    /// invisible run even though the run itself emits no drawn glyphs. Empty
+    /// (zero heap allocation) for walks that skip no invisible spans.
+    pub invisible_entry_starts: Vec<LispCharPos1>,
+    /// For a spliced scroll-carried snapshot combining geometry-only prefix
+    /// rows with `FullPresentation` suffix rows, the first row index whose
+    /// `points` were preserved verbatim from a `FullPresentation` source.
+    /// When `content_kind.has_points()` is true, every row has points.
+    pub full_points_from_row: Option<i64>,
     /// Numeric matrix facts produced with this snapshot. Only the retained
     /// accepted output is current-matrix state; a query snapshot has no
     /// publication authority. Immutable Arc data is safe for concurrent readers.
@@ -4728,6 +4803,14 @@ impl WindowDisplaySnapshotFreshness {
 }
 
 impl WindowDisplaySnapshot {
+    /// Whether this snapshot carries complete per-character display points for
+    /// `row` (either because the whole snapshot has points, or because `row`
+    /// belongs to a spliced `FullPresentation` suffix).
+    #[inline]
+    pub fn row_has_points(&self, row: i64) -> bool {
+        self.content_kind.has_points()
+            || self.full_points_from_row.is_some_and(|start| row >= start)
+    }
     /// Iterate canonical source order without materializing shared row cells.
     pub fn iter_points(&self) -> impl ExactSizeIterator<Item = DisplayPointSnapshot> + '_ {
         super::point_rows::WindowDisplayPointIter::new(&self.points, self.point_rows.as_ref())
@@ -4915,7 +4998,8 @@ impl WindowDisplaySnapshot {
     /// under hscroll 3: (-1 1), `posn-point' nil; GNU 31.1).
     pub fn position_hidden_by_hscroll(&self, pos: LispCharPos1) -> bool {
         self.rows.iter().any(|row| {
-            row.start_buffer_pos.is_some_and(|start| start <= pos)
+            row.leading_skip == DisplayRowLeadingSkip::Hscroll
+                && row.start_buffer_pos.is_some_and(|start| start <= pos)
                 && self
                     .iter_row_points(row.row)
                     .find(|point| point.role.is_position())
@@ -5020,6 +5104,12 @@ impl WindowDisplaySnapshot {
             .last();
         match (previous, next) {
             (Some(_), Some(next)) => Some(next),
+            // Leading invisible prefix (not hscroll): GNU `pos_visible_p`
+            // (`src/xdisp.c:1808-1813`) overshoots the invisible run to the
+            // first visible glyph on the row.
+            (None, Some(next)) if row.leading_skip == DisplayRowLeadingSkip::Invisible => {
+                Some(next)
+            }
             _ => None,
         }
     }
@@ -5381,6 +5471,9 @@ impl PartialEq for WindowDisplaySnapshot {
             && self.line_number_cols == other.line_number_cols
             && self.buffer_modiff == other.buffer_modiff
             && self.layout_freshness == other.layout_freshness
+            && self.display_when_status == other.display_when_status
+            && self.invisible_entry_starts == other.invisible_entry_starts
+            && self.full_points_from_row == other.full_points_from_row
             && self.window_end_record == other.window_end_record
             && self.content_kind == other.content_kind
             && self.posn_matrix == other.posn_matrix
@@ -5415,6 +5508,9 @@ impl Default for WindowDisplaySnapshot {
             line_number_row_capacity: 0,
             buffer_modiff: None,
             layout_freshness: None,
+            display_when_status: SnapshotDisplayWhenStatus::NotWalked,
+            invisible_entry_starts: Vec::new(),
+            full_points_from_row: None,
             posn_matrix: None,
             #[cfg(any(test, feature = "redisplay-test-policy"))]
             test_posn_object_extent_mode: None,
@@ -7984,7 +8080,7 @@ pub fn frame_config_scroll_bar_width(frame: &Frame) -> i32 {
         .and_then(|v| v.as_int())
         .and_then(|value| i32::try_from(value).ok())
         .filter(|value| *value > 0)
-        .unwrap_or(GUI_SCROLL_BAR_DEFAULT_WIDTH_PX as i32)
+        .unwrap_or_else(|| frame_default_scroll_bar_width_px(frame) as i32)
 }
 
 #[doc(hidden)]
@@ -8013,7 +8109,7 @@ pub fn frame_config_scroll_bar_height(frame: &Frame) -> i32 {
         .and_then(|v| v.as_int())
         .and_then(|value| i32::try_from(value).ok())
         .filter(|value| *value > 0)
-        .unwrap_or(GUI_SCROLL_BAR_DEFAULT_WIDTH_PX as i32)
+        .unwrap_or_else(|| frame_default_scroll_bar_width_px(frame) as i32)
 }
 
 #[doc(hidden)]
@@ -8049,6 +8145,21 @@ pub fn frame_has_horizontal_scroll_bar(frame: &Frame) -> bool {
 /// native window was a fraction of a column too narrow and the first frame
 /// came up one column short of the requested grid.
 pub const GUI_SCROLL_BAR_DEFAULT_WIDTH_PX: u32 = 16;
+
+/// Effective default scroll-bar thickness in pixels for a GUI frame that does
+/// not specify an explicit `scroll-bar-width` / `scroll-bar-height`, reading
+/// the native toolkit width recorded on the frame's display connection (e.g.
+/// macOS AppKit `[NSScroller scrollerWidthForControlSize:scrollerStyle:]`,
+/// GNU `src/nsterm.m:10586-10608` and `src/nsfns.m:2526-2542`) before falling
+/// back to [`GUI_SCROLL_BAR_DEFAULT_WIDTH_PX`].
+pub fn frame_default_scroll_bar_width_px(frame: &Frame) -> u32 {
+    match frame.display_identity() {
+        FrameDisplayIdentity::Graphical(display) => display
+            .default_scroll_bar_width_px()
+            .unwrap_or(GUI_SCROLL_BAR_DEFAULT_WIDTH_PX),
+        FrameDisplayIdentity::None => GUI_SCROLL_BAR_DEFAULT_WIDTH_PX,
+    }
+}
 
 // --- E5-K2 data accessors (stage-4 W2/E5) ---
 
@@ -9076,6 +9187,60 @@ impl Frame {
         self.tool_bar_height
     }
 
+    /// Whether this frame uses macOS's global screen menu bar (`[NSApp setMainMenu:]`)
+    /// rather than an in-window GPU menu bar.
+    ///
+    /// Mirrors GNU Emacs 31.1 `macos-ns` (`src/nsfns.m:3604-3605`, `src/nsmenu.m:140`):
+    /// top-level macOS GUI frames reserve zero in-window rows/pixels for the menu bar
+    /// and report `(menu-bar-external . nil)` and `(menu-bar-size 0 . 0)` even while
+    /// `(frame-parameter f 'menu-bar-lines)` is `1`.
+    /// True when this frame uses macOS's global screen menu bar (`[NSApp setMainMenu:]`)
+    /// rather than an in-window menu bar band. Matches GNU Emacs 31.1 `src/nsfns.m:599-623,
+    /// 3604-3605`, where every macOS GUI frame (including child frames) reports
+    /// `FRAME_MENU_BAR_LINES = 0`, `(menu-bar-external . nil)`, and `(menu-bar-size 0 . 0)`.
+    pub fn uses_global_macos_menu_bar(&self) -> bool {
+        cfg!(target_os = "macos") && self.effective_window_system().is_some()
+    }
+
+    /// True when this frame uses macOS's external `NSToolbar` model rather than
+    /// an in-window GPU tool bar band.
+    ///
+    /// Mirrors GNU Emacs 31.1 `macos-ns` (`src/nsfns.m:723-771, 1451, 3554-3614`,
+    /// `src/nsmenu.m:1095-1411`, `src/nsterm.m:9838-9870`): every macOS GUI frame
+    /// (including child frames) reserves zero in-window rows/pixels for the tool
+    /// bar and sets `FRAME_EXTERNAL_TOOL_BAR` whenever `tool-bar-lines > 0`
+    /// without checking `parent-frame`. Top-level decorated frames attach an
+    /// `NSToolbar` to their `NSWindow`; child frames (rendered as GPU overlays
+    /// without a separate `NSWindow`) report `tool-bar-external = t` and
+    /// `tool-bar-size = (0 . 0)` (matching `title-bar-size = (0 . 0)`).
+    pub fn uses_native_macos_tool_bar(&self) -> bool {
+        cfg!(target_os = "macos") && self.effective_window_system().is_some()
+    }
+
+    /// Mirrors GNU `FRAME_MINIBUF_ONLY_P (f)` (`src/frame.h:839`): true when
+    /// the frame's root window is itself the minibuffer window.
+    pub fn is_minibuffer_only(&self) -> bool {
+        self.minibuffer_window == Some(self.root_window().id())
+    }
+
+    /// Mirrors GNU `FRAME_EXTERNAL_TOOL_BAR (f)` on macOS NS (`src/nsfns.m:734-752, 3606-3607`):
+    /// true when a macOS GUI frame is not minibuffer-only, has positive
+    /// `tool-bar-lines`, and is not in Neomacs compact-bar mode (with no
+    /// `parent-frame` check). Note that an undecorated or child macOS frame
+    /// with `tool-bar-lines = 1` still reports `tool-bar-external = t` and
+    /// `tool-bar-size = (0 . 0)` in Neomacs.
+    pub fn has_external_macos_tool_bar(&self) -> bool {
+        if !self.uses_native_macos_tool_bar()
+            || self.compact_bar_height > 0
+            || self.is_minibuffer_only()
+        {
+            return false;
+        }
+        self.known_parameter(FrameParam::ToolBarLines)
+            .and_then(|value| value.as_fixnum())
+            .is_some_and(|lines| lines > 0)
+    }
+
     pub fn chrome_top_height(&self) -> f32 {
         self.menu_bar_height
             .saturating_add(self.reserved_tool_bar_height())
@@ -9233,8 +9398,14 @@ pub fn char_property_window_buffer(
     frames: &FrameManager,
     window: WindowId,
 ) -> neovm_edit::emacs_core::textprop::WindowBufferLookup {
-    match frames.lookup_window(window).and_then(Window::buffer_id) {
-        Some(buffer) => neovm_edit::emacs_core::textprop::WindowBufferLookup::Buffer(buffer),
+    match frames.lookup_window(window) {
+        Some(Window::Leaf { buffer_id, .. }) => {
+            neovm_edit::emacs_core::textprop::WindowBufferLookup::Buffer(*buffer_id)
+        }
+        Some(Window::Internal { children, .. }) => match children.first().copied() {
+            Some(child) => neovm_edit::emacs_core::textprop::WindowBufferLookup::Internal(child),
+            None => neovm_edit::emacs_core::textprop::WindowBufferLookup::Missing,
+        },
         None => neovm_edit::emacs_core::textprop::WindowBufferLookup::Missing,
     }
 }

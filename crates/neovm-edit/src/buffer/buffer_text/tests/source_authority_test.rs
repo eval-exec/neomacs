@@ -402,6 +402,151 @@ fn completed_manager_base_kill_refuses_both_base_and_indirect_authorities() {
     assert!(indirect_authority.owner.upgrade().is_none());
 }
 
+/// GH #840 Wave 3 (W3-3b): `verified_fontified_span` caches verified raw
+/// `fontified` ranges keyed on the monotonic `(content_epoch,
+/// text_props.mutation_tick())` pair, merges adjacent/overlapping verified
+/// spans, stays shared across indirect buffers, and invalidates on property
+/// writes (even after `modified_tick` rollback), char edits, and
+/// `text_props_replace`.
+#[test]
+fn verified_fontified_span_caches_merges_and_invalidates_across_rollback_and_indirect() {
+    let (mut buffers, base) = fixture("0123456789abcdefghij");
+    let indirect = buffers
+        .create_indirect_buffer(base, "fontify-indirect", false)
+        .unwrap();
+    buffers
+        .get_mut(base)
+        .unwrap()
+        .text_props_put_property_in_emacs_byte_range(
+            EmacsByteRange::from_usize(0, 20),
+            Value::symbol("fontified"),
+            Value::T,
+        );
+
+    let r0 = CharRange::new(CharPos0::new(0), CharPos0::new(10));
+    let r1 = CharRange::new(CharPos0::new(10), CharPos0::new(20));
+    let r_full = CharRange::new(CharPos0::new(0), CharPos0::new(20));
+    let r_sub = CharRange::new(CharPos0::new(4), CharPos0::new(16));
+
+    assert!(
+        !buffers
+            .get(base)
+            .unwrap()
+            .is_verified_fontified_in_char_range(r0)
+    );
+    buffers
+        .get(base)
+        .unwrap()
+        .record_verified_fontified_char_range(r0);
+    assert!(
+        buffers
+            .get(base)
+            .unwrap()
+            .is_verified_fontified_in_char_range(r0)
+    );
+    assert!(
+        buffers
+            .get(indirect)
+            .unwrap()
+            .is_verified_fontified_in_char_range(r0)
+    );
+    assert!(
+        !buffers
+            .get(base)
+            .unwrap()
+            .is_verified_fontified_in_char_range(r_full)
+    );
+
+    // Recording adjacent [10, 20) merges into [0, 20) so both [0, 20) and [4, 16) hit.
+    buffers
+        .get(base)
+        .unwrap()
+        .record_verified_fontified_char_range(r1);
+    assert!(
+        buffers
+            .get(base)
+            .unwrap()
+            .is_verified_fontified_in_char_range(r_full)
+    );
+    assert!(
+        buffers
+            .get(base)
+            .unwrap()
+            .is_verified_fontified_in_char_range(r_sub)
+    );
+
+    // Property edit after rolling back `modified_tick` MUST still invalidate.
+    let prop_tick = buffers.get(base).unwrap().props_modified_tick();
+    {
+        let buf = buffers.get_mut(base).unwrap();
+        buf.text.set_modified_tick(prop_tick - 1);
+        buf.text_props_put_property_in_emacs_byte_range(
+            EmacsByteRange::from_usize(5, 6),
+            Value::symbol("fontified"),
+            Value::NIL,
+        );
+        buf.record_text_property_modification();
+    }
+    assert_eq!(buffers.get(base).unwrap().props_modified_tick(), prop_tick);
+    assert!(
+        !buffers
+            .get(base)
+            .unwrap()
+            .is_verified_fontified_in_char_range(r_sub),
+        "property write after tick rollback must invalidate verified fontified span"
+    );
+    assert!(
+        !buffers
+            .get(indirect)
+            .unwrap()
+            .is_verified_fontified_in_char_range(r_sub),
+        "indirect buffer must observe invalidation"
+    );
+
+    // Re-record [0, 20) then mutate text via indirect buffer: must invalidate both.
+    buffers
+        .get(base)
+        .unwrap()
+        .record_verified_fontified_char_range(r_full);
+    assert!(
+        buffers
+            .get(base)
+            .unwrap()
+            .is_verified_fontified_in_char_range(r_full)
+    );
+    buffers.get_mut(indirect).unwrap().insert("!");
+    assert!(
+        !buffers
+            .get(base)
+            .unwrap()
+            .is_verified_fontified_in_char_range(r_full),
+        "char edit must invalidate verified fontified span"
+    );
+
+    // Re-record then replace text_props with a fresh table: must invalidate.
+    buffers
+        .get(base)
+        .unwrap()
+        .record_verified_fontified_char_range(r0);
+    assert!(
+        buffers
+            .get(base)
+            .unwrap()
+            .is_verified_fontified_in_char_range(r0)
+    );
+    buffers
+        .get_mut(base)
+        .unwrap()
+        .replace_text_props_for_test(crate::buffer::TextPropertyTable::new());
+    assert!(
+        !buffers
+            .get(base)
+            .unwrap()
+            .is_verified_fontified_in_char_range(r0),
+        "text_props_replace must clear verified fontified span"
+    );
+}
+
 fn fixture(text: &str) -> (BufferManager, BufferId) {
     crate::test_utils::init_test_tracing();
     let mut buffers = BufferManager::new();

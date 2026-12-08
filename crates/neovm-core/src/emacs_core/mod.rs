@@ -82,7 +82,7 @@ pub use neovm_display::emacs_core::image;
 pub use neovm_display::emacs_core::image_catalog;
 pub use neovm_display::emacs_core::image_path;
 pub use neovm_display::emacs_core::invisibility;
-pub(crate) use neovm_display::emacs_core::menu;
+pub use neovm_display::emacs_core::menu;
 pub use neovm_display::emacs_core::neo;
 pub use neovm_display::emacs_core::shader_surface;
 pub(crate) use neovm_display::emacs_core::sound;
@@ -589,3 +589,11 @@ mod architecture_detached_snapshot_funnel_guard_test;
 #[cfg(test)]
 #[path = "tests/architecture/rootless_turn_witness_guard_test.rs"]
 mod architecture_rootless_turn_witness_guard_test;
+
+#[cfg(test)]
+#[path = "tests/architecture/test_scratch_guard_test.rs"]
+mod architecture_test_scratch_guard_test;
+
+#[cfg(test)]
+#[path = "tests/architecture/test_scratch_repository_test.rs"]
+mod architecture_test_scratch_repository_test;

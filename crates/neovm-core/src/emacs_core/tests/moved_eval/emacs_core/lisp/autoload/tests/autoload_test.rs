@@ -647,16 +647,23 @@ fn autoload_with_type() {
 
 #[test]
 fn autoload_do_load_passes_nomessage_to_load_source_file_function() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "autoload_do_load_passes_nomessage_to_load_source_file_functi",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
 
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("system time")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!(
-        "neovm-autoload-nomessage-{}-{unique}",
-        std::process::id()
-    ));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-autoload-nomessage-{}-{unique}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create autoload test directory");
     fs::write(
         dir.join("vm-auto-file.el"),
@@ -752,16 +759,23 @@ fn named_call_retries_to_void_after_autoload_removes_definition() {
 
 #[test]
 fn require_passes_nomessage_to_load_source_file_function() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "require_passes_nomessage_to_load_source_file_function",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
 
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("system time")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!(
-        "neovm-require-nomessage-{}-{unique}",
-        std::process::id()
-    ));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-require-nomessage-{}-{unique}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create require test directory");
     fs::write(
         dir.join("vm-require-file.el"),

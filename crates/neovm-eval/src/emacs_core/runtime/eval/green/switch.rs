@@ -259,10 +259,10 @@ enum ParkRequest {
     },
     /// The already-admitted parent's next closed semantic turn.
     HostContinue(HostRequestKey),
-    /// Cooperative `BetweenCommands` fairness release (E7-P.2 §1.7 Q-B).
-    FairnessSlice {
-        slice: Duration,
-    },
+    /// Leave `GroupTurn::Idle` open for parallel owners: the cooperative
+    /// `BetweenCommands` fairness release (E7-P.2 §1.7 Q-B) or a
+    /// `thread-yield`'s hand-back to a parked owner.
+    IdleWindow(super::scheduler::IdleWindow),
 }
 
 /// The consumer runs only on its restored requesting owner. It cannot borrow
@@ -1018,11 +1018,18 @@ impl Context {
     /// delivers any pending `thread-signal` symmetrically with [`Self::green_wait`]
     /// (MEDIUM #8).
     pub(crate) fn green_fairness_slice(&mut self, slice: Duration) -> Result<(), Flow> {
+        self.green_idle_window(super::scheduler::IdleWindow::BetweenCommands { slice })
+    }
+
+    /// Park through the single `green_park_impl` path for one
+    /// [`super::scheduler::IdleWindow`], then deliver any pending
+    /// `thread-signal` as [`Self::green_wait`] does.
+    fn green_idle_window(&mut self, window: super::scheduler::IdleWindow) -> Result<(), Flow> {
         let Some(key) = self.green_key() else {
             return Ok(());
         };
         self.green_park_impl(
-            ParkRequest::FairnessSlice { slice },
+            ParkRequest::IdleWindow(window),
             |completion| match completion {
                 ParkCompletion::Ordinary => Ok(()),
                 ParkCompletion::Host { .. }
@@ -1096,7 +1103,7 @@ impl Context {
             ParkRequest::Ordinary(_)
             | ParkRequest::HostContinue(_)
             | ParkRequest::MainNative { .. }
-            | ParkRequest::FairnessSlice { .. } => Ok(()),
+            | ParkRequest::IdleWindow(_) => Ok(()),
         }
     }
 
@@ -1784,7 +1791,7 @@ impl Context {
 
         let Some(seat) = self.green_seat() else {
             return match request {
-                ParkRequest::Ordinary(_) | ParkRequest::FairnessSlice { .. } => {
+                ParkRequest::Ordinary(_) | ParkRequest::IdleWindow(_) => {
                     consume(ParkCompletion::Ordinary)
                 }
                 ParkRequest::Host { .. }
@@ -1998,12 +2005,12 @@ impl Context {
                             None,
                             None,
                         ),
-                        ParkRequest::FairnessSlice { slice } => (
-                            control.transfer_era_fairness_slice(
+                        ParkRequest::IdleWindow(window) => (
+                            control.transfer_era_idle_window(
                                 key,
                                 baton,
                                 receiver.as_channel(),
-                                slice,
+                                window,
                             ),
                             None,
                             None,
@@ -2696,18 +2703,76 @@ impl Context {
         if let Some(refusal) = switch_refusal(self) {
             return Err(signal("error", vec![Value::string(refusal)]));
         }
-        if self.with_green_runtime(|runtime| runtime.exit.get().is_some())
-            || control.yield_peer_ready_or_parked(key)
-        {
-            self.green_wait(Wait::Runnable)?;
-            // If an idle `read_char` yielded a pending `C-g` turn back to this
-            // runnable worker, consume it immediately on resume.
-            return self.maybe_quit();
+        let target = if self.with_green_runtime(|runtime| runtime.exit.get().is_some()) {
+            super::scheduler::YieldTarget::Peer
+        } else {
+            control.yield_target(key)
+        };
+        match target {
+            super::scheduler::YieldTarget::ParkedOwner { quantum } => {
+                let until = self.yield_window_end(quantum);
+                let attention = super::scheduler::YieldAttention::capture(&self.quit_requested);
+                self.green_idle_window(super::scheduler::IdleWindow::YieldHandBack {
+                    until,
+                    attention,
+                })?;
+                // A `C-g` that arrived during the window is consumed here,
+                // as after any other yield.
+                return self.maybe_quit();
+            }
+            super::scheduler::YieldTarget::Peer => {
+                self.green_wait(Wait::Runnable)?;
+                // If an idle `read_char` yielded a pending `C-g` turn back to
+                // this runnable worker, consume it immediately on resume.
+                return self.maybe_quit();
+            }
+            super::scheduler::YieldTarget::Stay => {}
         }
         // GNU's yield reacquires the lock even when no peer runs
         // (src/thread.c:724-732), and that `post_acquire_global_lock` raises
         // a pending error, such as one signalled before this thread ran.
         self.green_raise_pending_signal(key)
+    }
+
+    /// Open this runtime's later yield windows for QUANTUM instead of
+    /// `YIELD_WINDOW_QUANTUM` (test-only).
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn set_yield_window_quantum_for_test(&mut self, quantum: Duration) {
+        if let Some(seat) = self.green_seat() {
+            seat.control.set_yield_window_quantum_for_test(quantum);
+        }
+    }
+
+    /// Yield windows this runtime opened so far (test-only).
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn yield_windows_opened_for_test(&mut self) -> u64 {
+        self.green_seat()
+            .map_or(0, |seat| seat.control.yield_windows_opened_for_test())
+    }
+
+    /// When a yield window opened now for at most QUANTUM closes: no later
+    /// than the next ordinary timer, when that timer is still in the future.
+    /// An overdue timer does not shorten it: Main's yield loop does not run
+    /// timers (GNU's `thread-yield` services none), so it would end every
+    /// window at once. `timer-list` is read first so a session without
+    /// timers asks the timer service nothing.
+    fn yield_window_end(&mut self, quantum: Duration) -> Instant {
+        let now = Instant::now();
+        let window_end = now + quantum;
+        let has_timers = self
+            .eval_symbol("timer-list")
+            .is_ok_and(|timers| !timers.is_nil());
+        if !has_timers {
+            return window_end;
+        }
+        match crate::emacs_core::eval::hooks_proof::timer::next_ordinary_gnu_timer_timeout_before(
+            self,
+        ) {
+            Some(timeout) if !timeout.is_zero() => window_end.min(now + timeout),
+            Some(_) | None => window_end,
+        }
     }
 
     /// Main is ending (its Context drops): every other thread ends without

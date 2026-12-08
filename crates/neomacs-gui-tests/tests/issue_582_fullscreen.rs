@@ -86,7 +86,8 @@ struct Desktop {
     _editor: OwnedProcess,
     _wm: OwnedProcess,
     session: neomacs_gui_tests::DisplaySession,
-    artifacts: PathBuf,
+    artifacts: neomacs_test_env::TestScratchDir,
+    _temporary: neomacs_test_env::TestScratchDir,
     window: String,
     sequence: u32,
     gnu: bool,
@@ -95,11 +96,10 @@ struct Desktop {
 impl Desktop {
     fn start(name: &str, gnu: bool) -> Self {
         let root = neomacs_infra::workspace_root();
-        let artifacts = root
-            .join("target/neomacs-gui-tests/issue-582")
-            .join(format!("{name}-{}", std::process::id()));
+        let artifacts = neomacs_test_env::TestScratchDir::new("gui-issue-582-fullscreen")
+            .expect("create owned GUI scratch");
         fs::create_dir_all(&artifacts).unwrap();
-        let temporary = root.join("tmp");
+        let temporary = neomacs_test_env::TestScratchDir::bounded("gui-kwin-tmp").unwrap();
         fs::create_dir_all(&temporary).unwrap();
         let runtime = artifacts.join("runtime");
         fs::DirBuilder::new().mode(0o700).create(&runtime).unwrap();
@@ -203,6 +203,7 @@ impl Desktop {
             _wm: wm,
             session,
             artifacts,
+            _temporary: temporary,
             window,
             sequence: 0,
             gnu,
@@ -489,17 +490,23 @@ fn numbers_after_equals(property: &str) -> Vec<i64> {
 }
 
 fn tool(env: &[(String, String)], program: &str, args: &[&str]) -> Output {
+    let tool_scratch = neomacs_test_env::TestScratchDir::bounded("gui-window-tool").unwrap();
     Command::new(program)
         .args(args)
         .envs(env.iter().cloned())
         .env("LC_ALL", "C")
-        .env("TMPDIR", neomacs_infra::workspace_root().join("tmp"))
+        .env("TMPDIR", tool_scratch.path())
         .output()
         .unwrap_or_else(|error| panic!("required {program}: {error}"))
 }
 
 fn log(artifacts: &Path, name: &str) -> Stdio {
-    Stdio::from(fs::File::create(artifacts.join(name)).unwrap())
+    Stdio::from(
+        fs::File::create(artifacts.join(
+            ::neomacs_test_env::RelativeTestPath::new(name).expect("relative test fixture path"),
+        ))
+        .unwrap(),
+    )
 }
 
 fn poll<T>(description: &str, mut observe: impl FnMut() -> Option<T>) -> T {

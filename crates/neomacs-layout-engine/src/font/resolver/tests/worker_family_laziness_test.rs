@@ -62,6 +62,7 @@ fn inherited_first_winner_never_resolves_unused_large_family_alternatives() {
         .collect();
     let policy = CapturedCharacterPolicy {
         requested_family: "Family Laziness Base".to_owned(),
+        foundry: None,
         ch: '好',
         families: CapturedFontFamilyPolicy::Inherited(families),
         charset_ranges: Vec::new(),

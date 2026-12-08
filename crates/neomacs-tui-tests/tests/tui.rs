@@ -77,6 +77,8 @@ mod face_color_test;
 mod face_parity;
 #[path = "files_dired.rs"]
 mod files_dired;
+#[path = "force_start_point_clamp_oracle.rs"]
+mod force_start_point_clamp_oracle;
 #[path = "force_window_update.rs"]
 mod force_window_update;
 #[path = "frame_visibility.rs"]
@@ -265,3 +267,6 @@ mod tab_stop_list_display_tui_oracle;
 
 #[path = "continuation_window_start_oracle.rs"]
 mod continuation_window_start_oracle;
+
+#[path = "redisplay_swallow_events_oracle.rs"]
+mod redisplay_swallow_events_oracle;

@@ -1473,7 +1473,7 @@ where
         match slot.arm {
             ParallelArm::Scalar => self.step_scalar(ctx, op, frame, operands, branch_pc, program),
             ParallelArm::Sealed(authority) => {
-                self.step_sealed(op, authority, ctx, frame, operands, branch_pc)
+                self.step_sealed(op, authority, ctx, frame, operands, branch_pc, program)
             }
             ParallelArm::World(WorldSplit::Arith(_)) => {
                 self.step_arith(ctx, op, frame, operands, branch_pc, program)
@@ -1742,6 +1742,7 @@ where
     /// The sealed cons opcodes: read the operands out of the published
     /// segment, call the port, then replace the consumed run with the result
     /// in one store. The segment is unchanged while the core runs.
+    #[allow(clippy::too_many_arguments)]
     fn step_sealed(
         &mut self,
         op: Op,
@@ -1750,6 +1751,7 @@ where
         frame: FrameId,
         operands: OperandCursor,
         branch_pc: usize,
+        program: VmProgram<'_>,
     ) -> Step {
         let Some(name) = sealed_core_name(&op) else {
             return Step::Stop(VmOutcome::Fault(EngineFault::DispatchContract(op)));
@@ -1773,6 +1775,17 @@ where
             }
             CoreOutcome::Signal(flow) => Step::Stop(VmOutcome::Signaled(flow)),
             CoreOutcome::MissingCore => Step::Stop(VmOutcome::MissingCore { name }),
+            // The port runs this operation only under a serial ticket: the one
+            // escape stub takes it, with the operands still on the segment.
+            CoreOutcome::Serial => self.escape(
+                ctx,
+                op,
+                EscapeWhy::UnimplementedSealed(authority),
+                frame,
+                operands,
+                branch_pc,
+                program,
+            ),
         }
     }
 

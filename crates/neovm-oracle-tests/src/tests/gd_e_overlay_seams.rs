@@ -73,3 +73,7 @@ mod deletion_bulk_and_middle_order;
 #[cfg(test)]
 #[path = "gd_e_overlay_seams/multibyte_extended_and_raw_boundaries.rs"]
 mod multibyte_extended_and_raw_boundaries;
+
+#[cfg(test)]
+#[path = "gd_e_overlay_seams/window_object_text_fallback.rs"]
+mod window_object_text_fallback;

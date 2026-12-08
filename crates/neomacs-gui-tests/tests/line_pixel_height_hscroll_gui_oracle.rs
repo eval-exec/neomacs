@@ -40,7 +40,8 @@ fn line_pixel_height_keeps_metrics_when_hscroll_enters_replacement_string_like_g
 
 #[test]
 fn hscrolled_row_does_not_inherit_previous_tall_row_metrics_like_gnu() {
-    let results = paired_case("following-row");
+    let mut case_scratch = Vec::new();
+    let results = paired_case("following-row", &mut case_scratch);
     let reference = &results[0];
     assert!(
         reference["tall-first"]["first"].as_i64().unwrap()
@@ -56,8 +57,60 @@ fn hscrolled_row_does_not_inherit_previous_tall_row_metrics_like_gnu() {
     assert_eq!(results[1], results[0], "paired results: {results:#?}");
 }
 
+#[test]
+fn wrapped_short_face_row_and_default_newline_heights_match_gnu() {
+    let mut case_scratch = Vec::new();
+    let results = paired_case("wrapped-short", &mut case_scratch);
+    let reference = &results[0];
+    let plain = reference["plain"]["visible"].as_i64().unwrap();
+    let all_short_first = reference["all-short"]["first"].as_i64().unwrap();
+    let all_short_second = reference["all-short"]["second"].as_i64().unwrap();
+    let default_nl_first = reference["default-newline"]["first"].as_i64().unwrap();
+    let default_nl_second = reference["default-newline"]["second"].as_i64().unwrap();
+    assert!(
+        all_short_first < plain && all_short_second < plain,
+        "GNU must size wrapped :height 0.7 rows below default {plain}: {reference}"
+    );
+    assert_eq!(
+        all_short_first, all_short_second,
+        "GNU wrapped short-face continuation and short-newline final row must agree: {reference}"
+    );
+    assert!(
+        default_nl_first < plain,
+        "GNU wrapped short-face continuation row without newline must stay below default {plain}: {reference}"
+    );
+    assert_eq!(
+        default_nl_second, plain,
+        "GNU default-face newline must expand the final wrapped row to default {plain}: {reference}"
+    );
+    assert_eq!(results[1], results[0], "paired results: {results:#?}");
+}
+
+#[test]
+fn line_spacing_exact_fit_last_row_scroll_margin_matches_gnu() {
+    let mut case_scratch = Vec::new();
+    let results = paired_case("line-spacing-scroll-margin", &mut case_scratch);
+    let gnu = &results[0]["line-spacing-scroll-margin"];
+    for key in ["exact-last", "interior-tall-margin2", "interior-tall"] {
+        assert!(
+            gnu[key]["window-start"].as_i64().unwrap() > 1,
+            "GNU must scroll for {key} tall row inside pixel scroll-margin: {gnu}"
+        );
+    }
+    assert_eq!(
+        gnu["margin-zero-last"]["window-start"].as_i64().unwrap(),
+        1,
+        "GNU must not scroll on an exact-fit last row when scroll-margin is 0: {gnu}"
+    );
+    assert_eq!(
+        results[1]["line-spacing-scroll-margin"], results[0]["line-spacing-scroll-margin"],
+        "line-spacing-scroll-margin, paired results: {results:#?}"
+    );
+}
+
 fn assert_hidden_metric_case(case: &str) {
-    let results = paired_case(case);
+    let mut case_scratch = Vec::new();
+    let results = paired_case(case, &mut case_scratch);
     let reference = &results[0];
     assert!(
         reference[case]["visible"].as_i64().unwrap()
@@ -79,13 +132,15 @@ fn assert_hidden_metric_case(case: &str) {
     );
 }
 
-fn paired_case(case: &str) -> Vec<serde_json::Value> {
+fn paired_case(
+    case: &str,
+    case_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
+) -> Vec<serde_json::Value> {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!(
-        "tmp/line-height-hscroll-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts =
+        neomacs_test_env::TestScratchDir::new("gui-line-pixel-height-hscroll-gui-oracle")
+            .expect("create owned GUI scratch");
+    case_scratch.push(artifacts.clone());
     let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts)
         .expect("owned X11 display");
@@ -96,10 +151,12 @@ fn paired_case(case: &str) -> Vec<serde_json::Value> {
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/line-pixel-height-hscroll.el");
     let mut results = Vec::new();
     for (editor, program) in [("gnu", gnu), ("neomacs", neo)] {
+        let plan_scratch = neomacs_test_env::TestScratchDir::new("gui-editor-run").unwrap();
+        case_scratch.push(plan_scratch.clone());
         let mut plan = GuiTestPlan::new(
             GuiBackend::LinuxX11,
             &root,
-            artifacts.join(editor),
+            &plan_scratch,
             GuiScenario::new("line-height-hscroll", &fixture),
         )
         .without_paint_proof()

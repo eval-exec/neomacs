@@ -184,6 +184,11 @@ struct World {
     /// GNU's single kbd_buffer. A `Mutex`, not a `RefCell`: a parallel
     /// owner's wait reads it without the Baton.
     host_input: std::sync::Mutex<super::host_input::HostInputReceiver>,
+    /// Lock-free mirror of whether `host_input` holds a `Some(Receiver)`.
+    /// Updated under `host_input`'s mutex in `publish_host_input` /
+    /// `retract_host_input` so batch hot paths (`swallow_events`, `redisplay`)
+    /// avoid locking the mutex when no host input channel is attached.
+    host_input_attached: AtomicBool,
     /// The World's shared cross-thread quit request (GNU single-representation
     /// `Vquit_flag` bridge): main, every Green worker, and every input producer
     /// share this one cell so whichever Lisp thread polls `maybe_quit` or
@@ -383,6 +388,18 @@ impl WorldLease {
             .host_input
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    #[inline(always)]
+    pub(in crate::emacs_core::eval) fn has_host_input_fast(&self) -> bool {
+        self.0.host_input_attached.load(Ordering::Acquire)
+    }
+
+    #[inline(always)]
+    pub(in crate::emacs_core::eval) fn set_host_input_attached(&self, attached: bool) {
+        self.0
+            .host_input_attached
+            .store(attached, Ordering::Release);
     }
 
     /// The World's single shared cross-thread quit request.
@@ -1706,6 +1723,7 @@ impl WorldStorageBuilder {
             display_authority: RefCell::new(None),
             frontend_seams: RefCell::new(super::frontend_seams::FrontendSeams::default()),
             host_input: std::sync::Mutex::new(super::host_input::HostInputReceiver::default()),
+            host_input_attached: AtomicBool::new(false),
             quit_requested: neovm_value::quit::QuitRequest::new(),
             // GNU's default: 20 (frame.c:7424), i.e. 0.2.
             frame_alpha_lower_limit: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(

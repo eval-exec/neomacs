@@ -2824,6 +2824,14 @@ pub struct Vm<'a> {
     owner_attached: bool,
     /// Owner-mode run counters, flushed to the port once per `run_loop`.
     owner_dispatches: u64,
+    /// Dispatches that ended up escaping to a ticket (subtracted on flush so
+    /// `owner_local_dispatches` counts only turn-free opcodes, matching `VmExec`).
+    owner_escaped_dispatches: u64,
+    /// Local dispatch sequence number of the last opcode charged to
+    /// `owner_escaped_dispatches`, so a single dispatched opcode that takes a
+    /// ticket twice (e.g. `vm_try!` or serial `Op::Call` followed by
+    /// `resume_flow!` on a signaled error) is subtracted at most once.
+    owner_last_escaped_dispatch: u64,
     owner_escapes: u64,
     /// Owner mode's one-entry call cache (S2b); never read or written by
     /// Main's monomorph.
@@ -3314,6 +3322,8 @@ impl<'a> Vm<'a> {
             owner: None,
             owner_attached: false,
             owner_dispatches: 0,
+            owner_escaped_dispatches: 0,
+            owner_last_escaped_dispatch: 0,
             owner_escapes: 0,
             owner_recent_call: None,
         }
@@ -3374,11 +3384,14 @@ impl<'a> Vm<'a> {
     /// (`EscapeRoots`, no fallback impl). Counted as an escape.
     #[cold]
     #[inline(never)]
-    fn owner_ticket_begin<
+    fn owner_ticket_begin_attributed<
         R: crate::emacs_core::eval::parallel_entry::owner_local::EscapeRoots + ?Sized,
     >(
         &mut self,
         carried: &R,
+        attribution: crate::emacs_core::eval::parallel_entry::driver_core::EscapeAttribution,
+        counts_as_retry: bool,
+        dispatch_seq: u64,
     ) {
         // Idempotent: a path that took the ticket early (an allocating cold
         // arm before its nonlocal flow) is not counted or requested twice.
@@ -3386,11 +3399,98 @@ impl<'a> Vm<'a> {
             return;
         }
         self.owner_escapes += 1;
+        if !counts_as_retry && dispatch_seq != 0 && self.owner_last_escaped_dispatch != dispatch_seq
+        {
+            self.owner_escaped_dispatches += 1;
+            self.owner_last_escaped_dispatch = dispatch_seq;
+        }
         if let Some(port) = &mut self.owner {
             let mut values = Vec::new();
             carried.escape_roots(&mut values);
-            port.ticket_begin(self.ctx, &values);
+            port.ticket_begin(self.ctx, &values, attribution);
             self.owner_attached = true;
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn owner_ticket_begin<
+        R: crate::emacs_core::eval::parallel_entry::owner_local::EscapeRoots + ?Sized,
+    >(
+        &mut self,
+        carried: &R,
+        dispatch_seq: u64,
+    ) {
+        use crate::emacs_core::eval::parallel_entry::driver_core::{
+            EscapeAttribution, TicketEscapeClass,
+        };
+        self.owner_ticket_begin_attributed(
+            carried,
+            EscapeAttribution::per_op(TicketEscapeClass::OtherWorld),
+            false,
+            dispatch_seq,
+        );
+    }
+
+    /// Cold-admission warm ticket that retries the same `Op::Call` right after
+    /// returning to owner mode: counted as an escape, without subtracting the
+    /// retried opcode from `owner_local_dispatches` (matches `VmExec`'s `Retry`).
+    #[cold]
+    #[inline(never)]
+    fn owner_ticket_begin_retry<
+        R: crate::emacs_core::eval::parallel_entry::owner_local::EscapeRoots + ?Sized,
+    >(
+        &mut self,
+        carried: &R,
+    ) {
+        use crate::emacs_core::eval::parallel_entry::driver_core::{
+            EscapeAttribution, TicketEscapeClass,
+        };
+        self.owner_ticket_begin_attributed(
+            carried,
+            EscapeAttribution::per_op(TicketEscapeClass::OtherWorld),
+            true,
+            0,
+        );
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn owner_ticket_begin_for_op<
+        R: crate::emacs_core::eval::parallel_entry::owner_local::EscapeRoots + ?Sized,
+    >(
+        &mut self,
+        carried: &R,
+        op: Option<&Op>,
+        constants: &[Value],
+        dispatch_seq: u64,
+    ) {
+        use crate::emacs_core::eval::parallel_entry::driver_core::{
+            EscapeAttribution, TicketEscapeClass,
+        };
+        use crate::emacs_core::eval::parallel_entry::escape_class::classify_opcode_escape;
+        let class = op.map_or(TicketEscapeClass::OtherWorld, |op| {
+            classify_opcode_escape(op, constants)
+        });
+        self.owner_ticket_begin_attributed(
+            carried,
+            EscapeAttribution::per_op(class),
+            false,
+            dispatch_seq,
+        );
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn owner_attribute_call_escape(
+        &mut self,
+        func_val: Value,
+        escape: crate::emacs_core::eval::parallel_exec::vm::CallEscape,
+    ) {
+        use crate::emacs_core::eval::parallel_entry::escape_class::classify_callee_escape;
+        let attribution = classify_callee_escape(self.ctx, func_val, Some(escape));
+        if let Some(port) = &mut self.owner {
+            port.set_active_escape_attribution(attribution);
         }
     }
 
@@ -3477,9 +3577,18 @@ impl<'a> Vm<'a> {
     #[inline(never)]
     fn owner_flush_counters(&mut self) {
         let dispatches = std::mem::take(&mut self.owner_dispatches);
+        let escaped_dispatches = std::mem::take(&mut self.owner_escaped_dispatches);
+        self.owner_last_escaped_dispatch = 0;
         let escapes = std::mem::take(&mut self.owner_escapes);
+        debug_assert!(
+            escaped_dispatches <= dispatches,
+            "owner_escaped_dispatches ({escaped_dispatches}) exceeded owner_dispatches ({dispatches})"
+        );
+        let turn_free = dispatches
+            .checked_sub(escaped_dispatches)
+            .expect("owner_escaped_dispatches exceeded owner_dispatches");
         if let Some(port) = &mut self.owner {
-            port.note_run(dispatches, escapes);
+            port.note_run(turn_free, escapes);
         }
     }
 
@@ -6491,7 +6600,7 @@ impl<'a> Vm<'a> {
                     // request holds nothing else outside the published prefix.
                     // An exit leaves the owner attached; a resume gives it back.
                     if OWNER {
-                        self.owner_ticket_begin(&());
+                        self.owner_ticket_begin(&(), owner_dispatches);
                     }
                     let flow: Flow = $flow;
                     match self.resume_flow_out_of_line(
@@ -6565,7 +6674,7 @@ impl<'a> Vm<'a> {
                             // Owner mode: `Return` popped VALUE off the
                             // published prefix; the request carries it.
                             if OWNER {
-                                self.owner_ticket_begin(&value);
+                                self.owner_ticket_begin(&value, owner_dispatches);
                             }
                             match self.complete_interpreter_frame_chain(
                                 callers,
@@ -6657,7 +6766,12 @@ impl<'a> Vm<'a> {
                     // Owner mode: the operation's operands are on the
                     // published prefix; nothing else is held.
                     if OWNER {
-                        self.owner_ticket_begin(&());
+                        self.owner_ticket_begin_for_op(
+                            &(),
+                            ops.get(pc_local.saturating_sub(1)),
+                            func.constants().as_slice(),
+                            owner_dispatches,
+                        );
                     }
                     let result = $expr;
                     let result = if OWNER {
@@ -6695,8 +6809,11 @@ impl<'a> Vm<'a> {
                         None => false,
                     };
                     owner_polls = owner_polls.wrapping_add(1);
-                    let closing = owner_polls & 1023 == 0 && self.owner_lifecycle_closing();
-                    if pending || closing || !self.ctx.maybe_quit_hot_ok() {
+                    let periodic = owner_polls & 1023 == 0;
+                    let closing = periodic && self.owner_lifecycle_closing();
+                    let global_quit =
+                        periodic && self.ctx.quit_requested.has_global_quit_or_throw_flag();
+                    if pending || closing || global_quit || !self.ctx.maybe_quit_hot_ok() {
                         release_bytecode_frame(self.ctx, $position);
                         callers
                             .active_mut()
@@ -7412,7 +7529,7 @@ impl<'a> Vm<'a> {
                                 crate::emacs_core::eval::parallel_exec::vm::CallEscape::ColdAdmission,
                             );
                             publish_phase!();
-                            self.owner_ticket_begin(&[func_val][..]);
+                            self.owner_ticket_begin_retry(&[func_val][..]);
                             self.owner_warm_callee(func_val, n);
                             let ended = self.owner_ticket_end(&());
                             rejoin_phase_checked!();
@@ -7462,7 +7579,29 @@ impl<'a> Vm<'a> {
                             match outcome {
                                 Some(Ok(value)) => owner_nmjit_value = Some(value),
                                 Some(Err(error)) => owner_nmjit_refused(error),
-                                None => {}
+                                None => {
+                                    #[cfg(test)]
+                                    super::super::eval::parallel_entry::owner_local::run_after_owner_nmjit_none_hook_for_test(
+                                        owner_words.as_ref(),
+                                    );
+                                    // `#21864` finding 1: NEVER run `owner_poll!`
+                                    // while holding `target` (`PreparedInterpreterCall`,
+                                    // which is not rooted across a safepoint). If a
+                                    // stop, `thread-signal`, or claimed `C-g`
+                                    // (`POLL_QUIT_PENDING`) is pending after `nmjit`
+                                    // deopts or declines, drop `target` and rewind
+                                    // `pc_local` to `Op::Call` so `poll_quit!` and
+                                    // function-cell resolution both rerun cleanly
+                                    // (matching GNU `Bcall`).
+                                    if owner_words
+                                        .as_ref()
+                                        .is_some_and(super::owner_mode::OwnerPollWords::pending)
+                                    {
+                                        pc_local -= 1;
+                                        owner_dispatches -= 1;
+                                        continue;
+                                    }
+                                }
                             }
                         }
                         if !debug_armed
@@ -7493,7 +7632,7 @@ impl<'a> Vm<'a> {
                                     owner_arm_tickets_for_test::DEPTH
                                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                     publish_phase!();
-                                    self.owner_ticket_begin(&callee_held[..]);
+                                    self.owner_ticket_begin(&callee_held[..], owner_dispatches);
                                     rejoin_phase_raw!();
                                 }
                                 match self.check_live_bytecode_call_depth() {
@@ -7565,7 +7704,7 @@ impl<'a> Vm<'a> {
                                     owner_arm_tickets_for_test::BUDGET
                                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                     publish_phase!();
-                                    self.owner_ticket_begin(&[callee_value][..]);
+                                    self.owner_ticket_begin(&[callee_value][..], owner_dispatches);
                                     rejoin_phase_raw!();
                                 }
                                 let flow = self.reject_bytecode_frame_for_budget(backtrace);
@@ -7663,6 +7802,27 @@ impl<'a> Vm<'a> {
                                                 escape = CallEscape::PrimitiveSignaled;
                                             }
                                         }
+                                        PrimitiveArm::Mutex(kernel) => {
+                                            // Turn-free uncontended mutex-lock /
+                                            // mutex-unlock (B22); contention,
+                                            // WAITERS_BIT, depth overflow, wrong
+                                            // type, not-owner, or pending signal
+                                            // on final unlock returns `None` and
+                                            // runs the serial builtin under a
+                                            // ticket with exact GNU semantics.
+                                            if let Some(words) = owner_words {
+                                                let quit_or_signal = || {
+                                                    !self.ctx.maybe_quit_hot_ok()
+                                                        || words.signal_hint_pending()
+                                                };
+                                                owner_value = kernel.run(
+                                                    &stk!()[args_start..],
+                                                    words.heap_identity(),
+                                                    words.thread_id(),
+                                                    quit_or_signal,
+                                                );
+                                            }
+                                        }
                                         PrimitiveArm::Direct => {
                                             // The UNDISPATCHED builtin call, as
                                             // VmExec's `call_builtin_subr_on_context`:
@@ -7707,7 +7867,8 @@ impl<'a> Vm<'a> {
                                 None => {
                                     self.owner_note_call_escape(escape);
                                     publish_phase!();
-                                    self.owner_ticket_begin(&[func_val][..]);
+                                    self.owner_ticket_begin(&[func_val][..], owner_dispatches);
+                                    self.owner_attribute_call_escape(func_val, escape);
                                     let outcome =
                                         self.owner_serial_stack_call(func_val, args_start, n);
                                     let outcome = self.owner_ticket_end(&outcome).and(outcome);

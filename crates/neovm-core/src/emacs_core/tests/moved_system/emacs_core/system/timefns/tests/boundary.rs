@@ -5,8 +5,12 @@ use neovm_value::value::Value;
 ///
 /// `UPDATE_EXPECT=1` refreshes the fixture from the GNU binary in `EMACS`
 /// (default: the workspace oracle resolver), run through the campaign's Lisp sandbox.
-fn gnu_expectation(name: &str, form: &str) -> String {
-    gnu_expectation_with_suffix(name, form, "")
+fn gnu_expectation(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    form: &str,
+) -> String {
+    gnu_expectation_with_suffix(test_spawn, name, form, "")
 }
 
 /// Like [`gnu_expectation`], recorded in a file suffixed for the host's C
@@ -17,15 +21,24 @@ fn gnu_expectation(name: &str, form: &str) -> String {
 /// `platform_facts::PosixTzSemantics`.  Tests whose form is ZONE-explicit and
 /// whose answer differs read the matching recording; every other boundary
 /// test keeps the single shared file.
-fn gnu_expectation_for_platform(name: &str, form: &str) -> String {
+fn gnu_expectation_for_platform(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    form: &str,
+) -> String {
     let suffix = match crate::emacs_core::platform_facts::POSIX_TZ_SEMANTICS {
         crate::emacs_core::platform_facts::PosixTzSemantics::Glibc => "",
         crate::emacs_core::platform_facts::PosixTzSemantics::Darwin => ".darwin",
     };
-    gnu_expectation_with_suffix(name, form, suffix)
+    gnu_expectation_with_suffix(test_spawn, name, form, suffix)
 }
 
-fn gnu_expectation_with_suffix(name: &str, form: &str, suffix: &str) -> String {
+fn gnu_expectation_with_suffix(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    form: &str,
+    suffix: &str,
+) -> String {
     // The GNU recordings moved with the system layer into neovm-system; the
     // test-owned boundary recordings stayed beside the moved test.
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -40,7 +53,8 @@ fn gnu_expectation_with_suffix(name: &str, form: &str, suffix: &str) -> String {
             .join(&file)
     };
     if std::env::var("UPDATE_EXPECT").as_deref() == Ok("1") {
-        let output = crate::test_utils::gnu_refresh_command()
+        let output = test_spawn
+            .gnu_refresh_command()
             .args(["-Q", "--batch", "--eval"])
             .arg(format!("(prin1 {form})"))
             .output()
@@ -57,8 +71,10 @@ fn gnu_expectation_with_suffix(name: &str, form: &str, suffix: &str) -> String {
 
 #[test]
 fn nul_time_zone_matches_gnu() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("nul_time_zone_matches_gnu");
     let _ctx = crate::test_utils::new_context();
     let expected = gnu_expectation(
+        &test_spawn,
         "nul-time-zone",
         r#"(list (decode-time 0 "UTC\0junk") (format-time-string "%Z %H" 0 "EST5\0x") (current-time-zone 0 "JST-9\0") (decode-time 0 '(3600 "AB\0C")) (encode-time 0 0 0 1 1 1970 "UTC\0junk") (current-time-string 0 "UTC\0junk"))"#,
     );
@@ -95,8 +111,11 @@ fn nul_time_zone_matches_gnu() {
 
 #[test]
 fn calendar_field_overflow_matches_gnu() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("calendar_field_overflow_matches_gnu");
     let _ctx = crate::test_utils::new_context();
     let expected = gnu_expectation(
+        &test_spawn,
         "calendar-field-overflow",
         r#"(condition-case e (encode-time 0 0 0 4294967297 1 2000 t) (error e))"#,
     );
@@ -116,8 +135,11 @@ fn calendar_field_overflow_matches_gnu() {
 
 #[test]
 fn legacy_time_seconds_overflow_matches_gnu() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("legacy_time_seconds_overflow_matches_gnu");
     let _ctx = crate::test_utils::new_context();
     let expected = gnu_expectation(
+        &test_spawn,
         "legacy-time-overflow",
         r#"(condition-case e (decode-time '(2305843009213693951 0) t) (error e))"#,
     );
@@ -137,8 +159,11 @@ fn legacy_time_seconds_overflow_matches_gnu() {
 
 #[test]
 fn encode_time_clamps_numeric_zone_like_gnu() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("encode_time_clamps_numeric_zone_like_gnu");
     let _ctx = crate::test_utils::new_context();
     let expected = gnu_expectation_for_platform(
+        &test_spawn,
         "encode-numeric-zone",
         "(list (encode-time 0 0 0 1 1 2000 most-positive-fixnum) (encode-time 0 0 0 1 1 2000 most-negative-fixnum))",
     );

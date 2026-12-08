@@ -38,11 +38,15 @@ fn is_probe() -> bool {
 
 /// Run test NAME of this module alone, in a fresh process, as a probe, and
 /// return the line its probe printed.
-fn probe_in_fresh_process(name: &str) -> String {
+fn probe_in_fresh_process(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+) -> String {
     let module = module_path!();
     let module = module.split_once("::").map_or(module, |(_, rest)| rest);
     let exe = std::env::current_exe().expect("test binary path");
-    let output = crate::test_utils::canonical_test_command(&exe)
+    let output = test_spawn
+        .canonical_test_command(&exe)
         .arg("--exact")
         .arg(format!("{module}::{name}"))
         .arg("--nocapture")
@@ -65,6 +69,9 @@ fn probe_in_fresh_process(name: &str) -> String {
 
 #[test]
 fn fresh_processes_do_not_draw_the_same_server_key() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "fresh_processes_do_not_draw_the_same_server_key",
+    );
     crate::test_utils::init_test_tracing();
     const NAME: &str = "fresh_processes_do_not_draw_the_same_server_key";
     if is_probe() {
@@ -72,8 +79,8 @@ fn fresh_processes_do_not_draw_the_same_server_key() {
         println!("{PROBE_MARKER}{}", eval_one(&mut ev, SERVER_KEY_DRAWS));
         return;
     }
-    let first = probe_in_fresh_process(NAME);
-    let second = probe_in_fresh_process(NAME);
+    let first = probe_in_fresh_process(&test_spawn, NAME);
+    let second = probe_in_fresh_process(&test_spawn, NAME);
     assert!(first.starts_with("OK \""), "probe result: {first}");
     assert!(second.starts_with("OK \""), "probe result: {second}");
     assert_ne!(
@@ -91,6 +98,9 @@ fn fresh_processes_do_not_draw_the_same_server_key() {
 /// chose.
 #[test]
 fn string_seed_repeats_its_sequence_in_any_process() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "string_seed_repeats_its_sequence_in_any_process",
+    );
     crate::test_utils::init_test_tracing();
     const NAME: &str = "string_seed_repeats_its_sequence_in_any_process";
     let seeded = format!("(progn (random \"neovm-random-seed-probe\") {SERVER_KEY_DRAWS})");
@@ -99,7 +109,7 @@ fn string_seed_repeats_its_sequence_in_any_process() {
         println!("{PROBE_MARKER}{}", eval_one(&mut ev, &seeded));
         return;
     }
-    let first_use = probe_in_fresh_process(NAME);
+    let first_use = probe_in_fresh_process(&test_spawn, NAME);
     assert!(first_use.starts_with("OK \""), "probe result: {first_use}");
     let _serial = IN_PROCESS_DRAWS
         .lock()

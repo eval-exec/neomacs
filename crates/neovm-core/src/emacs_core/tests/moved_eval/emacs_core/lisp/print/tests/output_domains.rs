@@ -2,7 +2,9 @@
 
 #[test]
 fn printer_output_domains_gnu() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("printer_output_domains_gnu");
     super::oracle(
+        &test_spawn,
         "output_domains",
         r###"(let ((print-circle nil) (print-gensym nil)
       (print-escape-nonascii nil) (print-escape-multibyte nil)

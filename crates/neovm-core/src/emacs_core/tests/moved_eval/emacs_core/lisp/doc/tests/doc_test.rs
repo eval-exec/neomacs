@@ -1004,6 +1004,9 @@ fn documentation_stringp_accepts_compiled_file_refs() {
 
 #[test]
 fn documentation_property_eval_reads_compiled_doc_ref() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("documentation_property_eval_reads_compiled_doc_ref")
+            .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = format!(
         "neovm-docref-{}-{}",
@@ -1013,7 +1016,10 @@ fn documentation_property_eval_reads_compiled_doc_ref() {
             .expect("time should be after epoch")
             .as_nanos()
     );
-    let path = std::env::temp_dir().join(format!("{unique}.elc"));
+    let path = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("{unique}.elc"))
+            .expect("relative test fixture path"),
+    );
     std::fs::write(&path, b"#@11 compiled doc\x1f").expect("write doc fixture");
 
     let mut evaluator = crate::test_utils::new_context();
@@ -2056,13 +2062,15 @@ fn every_doc_image_record_round_trips_through_its_position() {
 /// entirely.
 #[test]
 fn a_stale_reference_into_a_compiled_file_is_reread_and_retried() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "a_stale_reference_into_a_compiled_file_is_reread_and_retried",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     // Under the repo's own `tmp/`, not `/tmp`: this project's temp output goes
     // in the tree (and `tmp/` is ignored), so a fixture cannot land on a
     // volume that has no room for it.
-    let dir = crate::test_utils::workspace_root()
-        .as_path()
-        .join("tmp/l194-doc-reread-unit");
+    let dir = scratch.path().to_path_buf();
     std::fs::create_dir_all(&dir).expect("fixture dir");
     let path = dir.join("victim.el");
     let escaped = path.display().to_string();
@@ -2117,13 +2125,15 @@ fn a_stale_reference_into_a_compiled_file_is_reread_and_retried() {
 /// all.
 #[test]
 fn a_reread_that_does_not_repair_the_reference_happens_exactly_once() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "a_reread_that_does_not_repair_the_reference_happens_exactly_",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     // Under the repo's own `tmp/`, not `/tmp`: this project's temp output goes
     // in the tree (and `tmp/` is ignored), so a fixture cannot land on a
     // volume that has no room for it.
-    let dir = crate::test_utils::workspace_root()
-        .as_path()
-        .join("tmp/l194-doc-reread-unit");
+    let dir = scratch.path().to_path_buf();
     std::fs::create_dir_all(&dir).expect("fixture dir");
     let path = dir.join("norepair.el");
     let escaped = path.display().to_string();

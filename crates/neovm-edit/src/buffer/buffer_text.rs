@@ -137,6 +137,14 @@ fn take_byte_to_char_scanned_bytes() -> usize {
 /// One memoized syntax-prop-free run (see
 /// `syntax_prop_free_run_end_at_char_pos`). `epoch == 0` never matches a live
 /// buffer epoch, so the default entry is inert.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct VerifiedFontifiedSpan {
+    content_epoch: u64,
+    props_mutation_tick: u64,
+    start: usize,
+    end: usize,
+}
+
 #[derive(Clone, Copy, Default)]
 struct SyntaxRunMemoEntry {
     epoch: u64,
@@ -378,6 +386,13 @@ struct BufferTextStorage {
     /// Memo ring for `syntax_prop_free_run_end_at_char_pos` (see its doc).
     syntax_run_memo: RefCell<[SyntaxRunMemoEntry; 4]>,
     syntax_run_memo_cursor: Cell<usize>,
+    /// Monotonic-revision verified-fontified span cache for
+    /// `first_unfontified_position_in_state`: when `content_epoch` and
+    /// `text_props.mutation_tick()` still match, every character in
+    /// `[start, end)` is already proven to carry a non-nil raw `fontified`
+    /// property (immune to `restore-buffer-modified-p` tick rollbacks and
+    /// shared automatically across indirect buffers).
+    verified_fontified_span: Cell<VerifiedFontifiedSpan>,
     /// Byte-coordinate run memo for the byte-addressed syntax scanners.
     syntax_byte_run_memo: RefCell<[SyntaxByteRunMemoEntry; 4]>,
     syntax_byte_run_memo_cursor: Cell<usize>,
@@ -489,6 +504,13 @@ pub struct BufferTextStorage {
     /// Memo ring for `syntax_prop_free_run_end_at_char_pos` (see its doc).
     syntax_run_memo: RefCell<[SyntaxRunMemoEntry; 4]>,
     syntax_run_memo_cursor: Cell<usize>,
+    /// Monotonic-revision verified-fontified span cache for
+    /// `first_unfontified_position_in_state`: when `content_epoch` and
+    /// `text_props.mutation_tick()` still match, every character in
+    /// `[start, end)` is already proven to carry a non-nil raw `fontified`
+    /// property (immune to `restore-buffer-modified-p` tick rollbacks and
+    /// shared automatically across indirect buffers).
+    verified_fontified_span: Cell<VerifiedFontifiedSpan>,
     /// Byte-coordinate run memo for the byte-addressed syntax scanners.
     syntax_byte_run_memo: RefCell<[SyntaxByteRunMemoEntry; 4]>,
     syntax_byte_run_memo_cursor: Cell<usize>,
@@ -699,6 +721,7 @@ impl Clone for BufferTextStorage {
             anchor_cache_cursor: Cell::new(anchor_cache_cursor),
             syntax_run_memo: self.syntax_run_memo.clone(),
             syntax_run_memo_cursor: self.syntax_run_memo_cursor.clone(),
+            verified_fontified_span: Cell::new(VerifiedFontifiedSpan::default()),
             // Snapshots do not trace syntax-run memos as GC roots; start empty
             // so no snapshot can retain untraced `Value`s.
             syntax_byte_run_memo: RefCell::new([SyntaxByteRunMemoEntry::default(); 4]),
@@ -859,6 +882,7 @@ impl BufferText {
                 anchor_cache_cursor: Cell::new(0),
                 syntax_run_memo: RefCell::new([SyntaxRunMemoEntry::default(); 4]),
                 syntax_run_memo_cursor: Cell::new(0),
+                verified_fontified_span: Cell::new(VerifiedFontifiedSpan::default()),
                 syntax_byte_run_memo: RefCell::new([SyntaxByteRunMemoEntry::default(); 4]),
                 syntax_byte_run_memo_cursor: Cell::new(0),
                 syntax_char_run_memo: RefCell::new([SyntaxCharRunMemoEntry::default(); 4]),
@@ -1895,6 +1919,60 @@ impl BufferText {
         self.storage.borrow().text_props.interval_tree_present()
     }
 
+    /// Return true when every character in `range` is already proven to have a
+    /// non-nil raw `fontified` text property at the current monotonic
+    /// `(content_epoch, text_props.mutation_tick())` revision.
+    pub fn is_verified_fontified_in_char_range(&self, range: CharRange) -> bool {
+        let start = range.start().get();
+        let end = range.end().get();
+        if start >= end {
+            return true;
+        }
+        let storage = self.storage.borrow();
+        let span = storage.verified_fontified_span.get();
+        span.start < span.end
+            && span.content_epoch == storage.content_epoch
+            && span.props_mutation_tick == storage.text_props.mutation_tick()
+            && span.start <= start
+            && end <= span.end
+    }
+
+    /// Record that every character in `range` was verified to have a non-nil
+    /// raw `fontified` text property at the current monotonic revision, merging
+    /// adjacent or overlapping spans at the same revision.
+    pub fn record_verified_fontified_char_range(&self, range: CharRange) {
+        let start = range.start().get();
+        let end = range.end().get();
+        if start >= end {
+            return;
+        }
+        let storage = self.storage.borrow();
+        let content_epoch = storage.content_epoch;
+        let props_mutation_tick = storage.text_props.mutation_tick();
+        let prev = storage.verified_fontified_span.get();
+        let next = if prev.start < prev.end
+            && prev.content_epoch == content_epoch
+            && prev.props_mutation_tick == props_mutation_tick
+            && start <= prev.end
+            && prev.start <= end
+        {
+            VerifiedFontifiedSpan {
+                content_epoch,
+                props_mutation_tick,
+                start: prev.start.min(start),
+                end: prev.end.max(end),
+            }
+        } else {
+            VerifiedFontifiedSpan {
+                content_epoch,
+                props_mutation_tick,
+                start,
+                end,
+            }
+        };
+        storage.verified_fontified_span.set(next);
+    }
+
     /// GNU `set_buffer_intervals (buffer, NULL)` for the whole-text-delete
     /// site (`src/intervals.c:1324-1328`).
     pub(crate) fn clear_text_prop_tree_presence(&self) {
@@ -1927,6 +2005,9 @@ impl BufferText {
         // Same reason: the new table's syntax tick is not comparable.
         *storage.syntax_safe_positions.borrow_mut() = SyntaxSafePositions::default();
         storage.syntax_cache.clear();
+        storage
+            .verified_fontified_span
+            .set(VerifiedFontifiedSpan::default());
     }
 
     /// Mutate the text-property table. When the mutation moves the table's
@@ -2084,6 +2165,9 @@ impl BufferText {
             EmacsByteLen::new(GAP_BYTES_DFL),
         );
         storage.text_props = Rc::new(text_props);
+        storage
+            .verified_fontified_span
+            .set(VerifiedFontifiedSpan::default());
     }
 
     /// Move the physical or compatibility gap out of a transposition span.

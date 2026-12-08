@@ -84,6 +84,12 @@ pub struct WaitServiceHooks {
     ) -> Result<(), Flow>,
     #[doc(hidden)]
     pub service_timers_without_redisplay: fn(&mut Context) -> Result<(), Flow>,
+    /// GNU `swallow_events (bool do_display)` (`src/keyboard.c:4675-4686`):
+    /// process special events, run `get_input_pending (READABLE_EVENTS_DO_TIMERS_NOW)`,
+    /// and trigger `redisplay_preserve_echo_area (7)` when timers ran with no
+    /// input pending and `do_display` is true.
+    #[doc(hidden)]
+    pub swallow_events: fn(&mut Context, bool) -> Result<(), Flow>,
     #[doc(hidden)]
     pub wait_for_command_input_with_idle_policy:
         fn(
@@ -341,6 +347,10 @@ pub(crate) mod wait {
 
     pub(crate) fn service_timers_without_redisplay(ctx: &mut Context) -> Result<(), Flow> {
         (installed().wait.service_timers_without_redisplay)(ctx)
+    }
+
+    pub(crate) fn swallow_events(ctx: &mut Context, do_display: bool) -> Result<(), Flow> {
+        (installed().wait.swallow_events)(ctx, do_display)
     }
 
     pub(crate) fn wait_for_command_input_with_idle_policy(

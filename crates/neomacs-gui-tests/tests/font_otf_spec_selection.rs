@@ -72,11 +72,8 @@ fn run(engine: Engine) {
             ("gnu", binary)
         }
     };
-    let artifacts = root.join(format!(
-        "target/neomacs-gui-tests/font-otf-spec-{name}-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-font-otf-spec-selection")
+        .expect("create owned GUI scratch");
     let fonts = artifacts.join("fonts");
     fs::create_dir_all(&fonts).unwrap();
     // Pinned, redistributable fixture faces only. Noto Sans Arabic is OFL

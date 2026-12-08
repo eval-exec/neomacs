@@ -1226,8 +1226,7 @@ pub(super) fn connect_network_process_at_explicit_address(
         NetworkAddressSpec::Inet(addr) => {
             if socket_type == NetworkSocketType::Datagram {
                 if server {
-                    let effective_options = tcp_server_socket_options(&socket_options);
-                    let socket = bind_udp_socket(addr, &effective_options)?;
+                    let socket = bind_udp_server_socket(addr, &socket_options)?;
                     let local_addr = socket.local_addr().map_err(|e| {
                         signal(
                             LispCondition::FileError,
@@ -1376,12 +1375,8 @@ pub(super) fn connect_network_process_at_explicit_address(
             }
 
             if server {
-                let effective_options = tcp_server_socket_options(&socket_options);
-                let listener = bind_tcp_listener_socket(
-                    addr,
-                    server_backlog.unwrap_or(5),
-                    &effective_options,
-                )?;
+                let listener =
+                    bind_tcp_listener_socket(addr, server_backlog.unwrap_or(5), &socket_options)?;
                 let local_addr = listener.local_addr().map_err(|e| {
                     signal(
                         LispCondition::FileError,
@@ -2024,9 +2019,8 @@ pub(super) fn connect_datagram_network_process(
         .clone()
         .unwrap_or_else(|| family.loopback_host().to_string());
     if server {
-        let effective_options = tcp_server_socket_options(&socket_options);
         let socket =
-            bind_udp_socket_host(host_str.as_str(), &service_str, family, &effective_options)?;
+            bind_udp_server_socket_host(host_str.as_str(), &service_str, family, &socket_options)?;
         let local_addr = socket.local_addr().map_err(|e| {
             signal(
                 LispCondition::FileError,
@@ -2167,13 +2161,12 @@ pub(super) fn listen_stream_network_process(
     let host_str = host
         .clone()
         .unwrap_or_else(|| family.loopback_host().to_string());
-    let effective_options = tcp_server_socket_options(&socket_options);
     let listener = bind_tcp_listener_host(
         host_str.as_str(),
         &service_str,
         family,
         server_backlog.unwrap_or(5),
-        &effective_options,
+        &socket_options,
     )?;
     let local_addr = listener.local_addr().map_err(|e| {
         signal(
@@ -2731,6 +2724,10 @@ pub(crate) fn builtin_make_network_process(
         return Ok(Value::NIL);
     }
     check_keyword_arg_pairs(&args)?;
+    // GNU resolves :type before validating :name (process.c:4001-4016).
+    // Use the first occurrence, as plist_get does for the saved contact list.
+    let socket_type =
+        parse_network_socket_type(&make_process_keyword_arg(&args, ProcessKeyword::Type))?;
     eval.sync_process_read_config_from_visible_variables();
 
     // ---- Parse all keyword arguments ----
@@ -2743,7 +2740,6 @@ pub(crate) fn builtin_make_network_process(
     let mut local_address_value = Value::NIL;
     let mut remote_address_value = Value::NIL;
     let mut nowait = false;
-    let mut socket_type = NetworkSocketType::Stream;
     let mut contact = Value::list(args.clone());
     let mut filter_val = Value::NIL;
     let mut sentinel_val = Value::NIL;
@@ -2778,7 +2774,6 @@ pub(crate) fn builtin_make_network_process(
                 server_value = value;
             }
             ProcessKeyword::Family => family_value = value,
-            ProcessKeyword::Type => socket_type = parse_network_socket_type(&value)?,
             ProcessKeyword::Nowait => nowait = value.is_truthy(),
             ProcessKeyword::Filter => filter_val = value,
             ProcessKeyword::Sentinel => sentinel_val = value,

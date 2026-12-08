@@ -138,8 +138,24 @@ pub fn builtin_neomacs_thread_parallel_p(eval: &mut Context, args: Vec<Value>) -
 /// The headline metric of PARALLEL-DEFAULT §3.2. Keys: `:tickets-granted`,
 /// `:ticket-hold-ns-total`, `:ticket-hold-ns-max`, `:ticket-hold-buckets`
 /// (a 7-vector: `<= 10us, <= 100us, <= 1ms, <= 10ms, <= 100ms, <= 1s, > 1s`),
-/// `:world-turns-lent`, `:owner-local-dispatches`, `:escapes`, and
-/// `:turn-free-share` (a float, or nil when nothing was dispatched).
+/// `:world-turns-lent`, `:owner-local-dispatches`, `:escapes`,
+/// `:turn-free-share` (a float, or nil when nothing was dispatched),
+/// `:owner-run-ns-total`, `:escape-class-counts`, `:escape-class-ns-total`,
+/// `:escape-class-wait-ns-total`, `:escape-class-hold-ns-total`, and
+/// `:unadmitted-callee-escapes`.
+///
+/// Notes on escape-attribution fields:
+/// - `:escape-class-wait-ns-total` is keeper ticket wait-to-grant time
+///   (`RequestToGrant` on ticketed escapes; `request_turn_rootless` wait on
+///   `:host-route`; `0` on entry refusals).
+/// - `:escape-class-hold-ns-total` is active escape time excluding wait-to-grant
+///   and any nested detached parks/host-routes (covers book-close, root build,
+///   receive, reattach, attached execution, detach/give-back, enter-running).
+/// - `:escape-class-ns-total` is derived in the snapshot as `wait + hold`.
+/// - `:host-route` and whole-body entry refusals are attributed in
+///   `:escape-class-*` without incrementing VM `:escapes`.
+/// - Counters use lock-free `Relaxed` atomics: mid-run snapshots across active
+///   owners are approximate; post-`thread-join` snapshots are exact.
 /// Neomacs-only; GNU has no parallel era.
 #[doc(hidden)]
 pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> EvalResult {
@@ -181,6 +197,20 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
     #[cfg(not(feature = "jit"))]
     let (direct_call_compiles, direct_call_evictions) = (0usize, 0usize);
     let usize_count = |n: usize| Value::fixnum(i64::try_from(n).unwrap_or(i64::MAX));
+    let class_plist = |values: &[u64; crate::emacs_core::eval::parallel_entry::driver_core::TicketEscapeClass::COUNT]| {
+        let mut items = Vec::with_capacity(
+            crate::emacs_core::eval::parallel_entry::driver_core::TicketEscapeClass::COUNT * 2,
+        );
+        for class in crate::emacs_core::eval::parallel_entry::driver_core::TicketEscapeClass::ALL {
+            items.push(Value::keyword_by_name(class.keyword_name()));
+            items.push(count(values[class as usize]));
+        }
+        Value::list(items)
+    };
+    let escape_class_counts = class_plist(&stats.escape_class_count);
+    let escape_class_ns_total = class_plist(&stats.escape_class_ns_total);
+    let escape_class_wait_ns_total = class_plist(&stats.escape_class_wait_ns_total);
+    let escape_class_hold_ns_total = class_plist(&stats.escape_class_hold_ns_total);
     Ok(Value::list(vec![
         Value::keyword_by_name(":tickets-granted"),
         count(stats.tickets_granted),
@@ -222,6 +252,18 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
         count(stats.stop_ns_total),
         Value::keyword_by_name(":stop-ns-max"),
         count(stats.stop_ns_max),
+        Value::keyword_by_name(":owner-run-ns-total"),
+        count(stats.owner_run_ns_total),
+        Value::keyword_by_name(":escape-class-counts"),
+        escape_class_counts,
+        Value::keyword_by_name(":escape-class-ns-total"),
+        escape_class_ns_total,
+        Value::keyword_by_name(":escape-class-wait-ns-total"),
+        escape_class_wait_ns_total,
+        Value::keyword_by_name(":escape-class-hold-ns-total"),
+        escape_class_hold_ns_total,
+        Value::keyword_by_name(":unadmitted-callee-escapes"),
+        count(stats.unadmitted_callee_escapes),
     ]))
 }
 

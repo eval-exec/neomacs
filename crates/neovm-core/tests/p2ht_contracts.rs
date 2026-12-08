@@ -11,6 +11,10 @@ fn p2ht_compile_contracts() {
     use std::fs;
     use std::path::PathBuf;
 
+    // trybuild runs queued cases after its closure returns.
+    let mutation_scratch = neomacs_test_env::TestScratchDir::bounded("contract-p2ht")
+        .expect("create contract mutation scratch");
+
     super::trybuild_lock::with_cases(|cases| {
         cases.compile_fail("tests/p2ht_ui/*.rs");
         cases.compile_fail("tests/p2ht_brand/finish_while_leased.rs");
@@ -52,8 +56,7 @@ fn p2ht_compile_contracts() {
                 "access: &RunAccess<'_, 'a>",
             ),
         ];
-        let output =
-            std::env::temp_dir().join(format!("p2ht-brand-mutations-{}", std::process::id()));
+        let output = mutation_scratch.path();
         for (name, before, after) in mutations {
             assert_eq!(
                 brand.matches(before).count(),
@@ -61,7 +64,10 @@ fn p2ht_compile_contracts() {
                 "one model brand for {name}"
             );
             assert!(!before.contains('\n') && !after.contains('\n'));
-            let directory = output.join(name);
+            let directory = output.join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            );
             fs::create_dir_all(&directory).expect("mutation directory");
             fs::write(
                 directory.join("lease_brand.rs"),
@@ -70,7 +76,10 @@ fn p2ht_compile_contracts() {
             .expect("mutated brand");
             let body = fs::read_to_string(manifest.join(format!("tests/p2ht_brand/{name}.rs")))
                 .expect("model body");
-            let path = directory.join(format!("{name}.rs"));
+            let path = directory.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}.rs"))
+                    .expect("relative test fixture path"),
+            );
             fs::write(&path, body).expect("mutated body");
             cases.pass(path);
         }

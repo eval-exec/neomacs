@@ -1,14 +1,20 @@
 //! GNU 31.1 printer settings fixtures, refreshed only from GNU with UPDATE_EXPECT=1.
 use std::path::PathBuf;
-fn oracle(name: &str, form: &str, fixture: &str) {
+fn oracle(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    form: &str,
+    fixture: &str,
+) {
     crate::test_utils::init_test_tracing();
     let expected = if std::env::var("UPDATE_EXPECT").as_deref() == Ok("1") {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let input = root
-            .join("../../tmp")
+        let input = test_spawn
+            .tmpdir()
             .join(format!("settings-{name}-{}.el", std::process::id()));
         std::fs::write(&input, format!("(prin1 {form})\n")).expect("GNU probe");
-        let output = crate::test_utils::gnu_probe_command()
+        let output = test_spawn
+            .gnu_probe_command()
             .args(["-Q", "--batch", "-l"])
             .arg(input)
             .output()
@@ -40,7 +46,9 @@ fn oracle(name: &str, form: &str, fixture: &str) {
 
 #[test]
 fn printer_settings_gnu_quoted() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("printer_settings_gnu_quoted");
     oracle(
+        &test_spawn,
         "quoted",
         r###"(list (let ((print-quoted nil)) (prin1-to-string '('a #'b `(c ,d)))) (prin1-to-string '(quote x) nil '((quoted . nil))))"###,
         include_str!(concat!(
@@ -52,7 +60,9 @@ fn printer_settings_gnu_quoted() {
 
 #[test]
 fn printer_settings_gnu_nbsp() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("printer_settings_gnu_nbsp");
     oracle(
+        &test_spawn,
         "nbsp",
         r###"(list (append (prin1-to-string (intern "a b")) nil) (eq (read (prin1-to-string (intern "a b"))) (intern "a b")))"###,
         include_str!("settings_gnu/nbsp.expect"),
@@ -61,7 +71,9 @@ fn printer_settings_gnu_nbsp() {
 
 #[test]
 fn printer_settings_gnu_hash_princ() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("printer_settings_gnu_hash_princ");
     oracle(
+        &test_spawn,
         "hash_princ",
         r###"(let ((h (make-hash-table :test 'equal))) (puthash "k" "x" h) (list (format "%s" h) (format "%s" (list h)) (with-output-to-string (princ h)) (prin1-to-string h t)))"###,
         include_str!("settings_gnu/hash_princ.expect"),
@@ -70,7 +82,9 @@ fn printer_settings_gnu_hash_princ() {
 
 #[test]
 fn printer_settings_gnu_unreadable() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("printer_settings_gnu_unreadable");
     oracle(
+        &test_spawn,
         "unreadable",
         r###"(list (let ((print-unreadable-function (lambda (_o _e) "Q"))) (prin1-to-string (list 1 (make-marker) (current-buffer) (obarray-make)))) (let ((print-unreadable-function (lambda (_o _e) t))) (prin1-to-string (make-marker))) (let ((print-unreadable-function (lambda (_o e) (if e "escaped" "bare")))) (list (prin1-to-string (make-marker)) (prin1-to-string (make-marker) t))) (prin1-to-string (make-marker) nil (list (cons 'unreadable-function (lambda (_o _e) "override")))))"###,
         include_str!("settings_gnu/unreadable.expect"),
@@ -79,7 +93,9 @@ fn printer_settings_gnu_unreadable() {
 
 #[test]
 fn printer_settings_gnu_charset() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("printer_settings_gnu_charset");
     oracle(
+        &test_spawn,
         "charset",
         r###"(progn (set-charset-priority 'unicode) (list print-charset-text-property (prin1-to-string (propertize "a" 'charset 'ascii)) (prin1-to-string (propertize "a" 'charset 'ascii 'foo 'bar)) (let ((print-charset-text-property nil)) (prin1-to-string (propertize "é" 'charset 'ascii))) (let ((print-charset-text-property t)) (prin1-to-string (propertize "a" 'charset 'ascii))) (let ((print-charset-text-property 'default)) (prin1-to-string (propertize "é" 'charset 'ascii))) (let ((print-charset-text-property 'default)) (prin1-to-string (propertize "é" 'charset 'unicode)))))"###,
         include_str!(concat!(
@@ -91,7 +107,9 @@ fn printer_settings_gnu_charset() {
 
 #[test]
 fn printer_settings_gnu_overrides() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("printer_settings_gnu_overrides");
     oracle(
+        &test_spawn,
         "overrides",
         r###"(list (prin1-to-string ?a nil '((integers-as-characters . t))) (condition-case e (prin1-to-string 1 nil '((bogus . 1))) (error e)) (condition-case e (prin1-to-string 1 nil '((length . 1) . 3)) (error e)) (condition-case e (prin1-to-string 1 nil '((3 . 1))) (error e)) (condition-case e (prin1-to-string 1 nil (list (cons (make-symbol "length") 1))) (error e)))"###,
         include_str!("settings_gnu/overrides.expect"),
@@ -100,7 +118,10 @@ fn printer_settings_gnu_overrides() {
 
 #[test]
 fn printer_settings_gnu_unreadable_scopes() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("printer_settings_gnu_unreadable_scopes");
     oracle(
+        &test_spawn,
         "unreadable_scopes",
         r###"(let* ((v (vector (make-marker) (make-marker))) (print-unreadable-function (lambda (o _e) (aset v 1 'changed) (concat (if print-unreadable-function "wrong" "nil") (let (chars) (prin1 o (lambda (c) (push c chars))) (apply #'string (nreverse chars))))))) (list (prin1-to-string v) (condition-case e (let ((print-unreadable-function (lambda (_o _e) (error "callback")))) (prin1-to-string (make-marker))) (error e)) (functionp print-unreadable-function)))"###,
         include_str!("settings_gnu/unreadable_scopes.expect"),
@@ -109,7 +130,10 @@ fn printer_settings_gnu_unreadable_scopes() {
 
 #[test]
 fn printer_settings_gnu_unreadable_fallback() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("printer_settings_gnu_unreadable_fallback");
     oracle(
+        &test_spawn,
         "unreadable_fallback",
         r###"(list (let ((print-unreadable-function (lambda (_o _e) nil))) (prin1-to-string (make-marker))) (let ((print-unreadable-function 'unbound-printer)) (prin1-to-string (make-marker))) (prin1-to-string (make-marker) nil (list (cons 'unreadeable-function (lambda (_o _e) "alias")))) (let ((print-unreadable-function (lambda (_o e) (if e "yes" "no")))) (list (format "%S" (list (make-marker))) (format "%s" (list (make-marker))) (with-output-to-string (princ (make-marker))))))"###,
         include_str!("settings_gnu/unreadable_fallback.expect"),
@@ -118,7 +142,10 @@ fn printer_settings_gnu_unreadable_fallback() {
 
 #[test]
 fn printer_settings_gnu_override_scopes() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("printer_settings_gnu_override_scopes");
     oracle(
+        &test_spawn,
         "override_scopes",
         r###"(let ((print-length 99) (print-quoted nil) (print-escape-nonascii nil)) (list (prin1-to-string (make-marker) nil (list (cons 'length 7) (cons 'quoted t) (cons 'unreadable-function (lambda (_o _e) (concat (number-to-string print-length) (if print-quoted "q" "-") (if print-escape-nonascii "e" "-") (if print-unreadable-function "u" "-")))))) (list print-length print-quoted print-escape-nonascii) (condition-case e (prin1-to-string (make-marker) nil (list (cons 'length 7) (cons 'unreadable-function (lambda (_o _e) (error "scope"))))) (error e)) print-length (prin1-to-string (make-marker) nil (list t (cons 'unreadable-function (lambda (_o _e) (concat (if print-length "l" "-") (if print-quoted "q" "-") (if print-charset-text-property "c" "-"))))))))"###,
         include_str!("settings_gnu/override_scopes.expect"),
@@ -127,7 +154,10 @@ fn printer_settings_gnu_override_scopes() {
 
 #[test]
 fn printer_settings_gnu_callback_buffer() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("printer_settings_gnu_callback_buffer");
     oracle(
+        &test_spawn,
         "callback_buffer",
         r###"(with-temp-buffer (let ((origin (current-buffer)) (print-unreadable-function (lambda (_o _e) (set-buffer (get-buffer-create "printer-callback-target")) "Q"))) (list (prin1-to-string (vector (make-marker) (make-marker))) (eq origin (current-buffer)) (condition-case e (let ((print-unreadable-function (lambda (_o _e) (set-buffer (get-buffer-create "printer-callback-target")) (error "changed")))) (prin1-to-string (make-marker))) (error e)) (eq origin (current-buffer)))))"###,
         include_str!("settings_gnu/callback_buffer.expect"),
@@ -136,7 +166,10 @@ fn printer_settings_gnu_callback_buffer() {
 
 #[test]
 fn printer_settings_gnu_buffer_princ() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("printer_settings_gnu_buffer_princ");
     oracle(
+        &test_spawn,
         "buffer_princ",
         r###"(with-temp-buffer (rename-buffer "printer buffer") (let ((print-unreadable-function (lambda (_o _e) nil))) (list (prin1-to-string (current-buffer) t) (format "%s" (list (current-buffer))) (format "%S" (list (current-buffer))))))"###,
         include_str!("settings_gnu/buffer_princ.expect"),
@@ -145,7 +178,10 @@ fn printer_settings_gnu_buffer_princ() {
 
 #[test]
 fn printer_settings_gnu_callback_gc_plists() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("printer_settings_gnu_callback_gc_plists");
     oracle(
+        &test_spawn,
         "callback_gc_plists",
         r###"(let* ((tail (list (make-marker) 'after)) (object (propertize "ab" 'charset 'ascii 'payload tail)) (print-unreadable-function (lambda (_o _e) (set-text-properties 0 2 nil object) (garbage-collect) "Q"))) (list (prin1-to-string object) (text-properties-at 0 object)))"###,
         include_str!("settings_gnu/callback_gc_plists.expect"),
@@ -154,7 +190,10 @@ fn printer_settings_gnu_callback_gc_plists() {
 
 #[test]
 fn printer_settings_gnu_override_watchers() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("printer_settings_gnu_override_watchers");
     oracle(
+        &test_spawn,
         "override_watchers",
         r###"(let* ((print-length 99)
         (print-quoted nil)
@@ -178,7 +217,10 @@ fn printer_settings_gnu_override_watchers() {
 
 #[test]
 fn printer_settings_gnu_live_options() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("printer_settings_gnu_live_options");
     oracle(
+        &test_spawn,
         "live_options",
         r###"(list
   (let ((print-quoted t)
@@ -214,7 +256,10 @@ fn printer_settings_gnu_live_options() {
 
 #[test]
 fn printer_settings_gnu_callback_string_flags() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("printer_settings_gnu_callback_string_flags");
     oracle(
+        &test_spawn,
         "callback_string_flags",
         r###"(list
   (let ((print-unreadable-function (lambda (_o _e) (setq print-escape-nonascii nil) (unibyte-string 200))))
@@ -233,7 +278,10 @@ fn printer_settings_gnu_callback_string_flags() {
 
 #[test]
 fn printer_settings_gnu_shorthand_refresh() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("printer_settings_gnu_shorthand_refresh");
     oracle(
+        &test_spawn,
         "shorthand_refresh",
         r###"(list
   (let ((print-quoted t)
@@ -251,7 +299,10 @@ fn printer_settings_gnu_shorthand_refresh() {
 
 #[test]
 fn printer_settings_gnu_format_source_ownership() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("printer_settings_gnu_format_source_ownership");
     oracle(
+        &test_spawn,
         "format_source_ownership",
         r###"(list
  (let* ((fmt (copy-sequence "%s:%s:%s")) (calls 0)
@@ -290,7 +341,10 @@ fn printer_settings_gnu_format_source_ownership() {
 
 #[test]
 fn printer_settings_gnu_charset_merge_identity() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("printer_settings_gnu_charset_merge_identity");
     oracle(
+        &test_spawn,
         "charset_merge_identity",
         r###"(let* ((print-charset-text-property nil)
                  (left (copy-sequence "x"))
@@ -312,7 +366,11 @@ fn printer_settings_gnu_charset_merge_identity() {
 
 #[test]
 fn printer_settings_gnu_cons_tortoise_callback_gc() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "printer_settings_gnu_cons_tortoise_callback_gc",
+    );
     oracle(
+        &test_spawn,
         "cons_tortoise_callback_gc",
         r###"(let* ((object (list (make-marker) (make-marker) (make-marker)
                               (make-marker) (make-marker) (make-marker)
@@ -339,7 +397,11 @@ fn printer_settings_gnu_cons_tortoise_callback_gc() {
 
 #[test]
 fn printer_settings_gnu_destination_local_callback() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "printer_settings_gnu_destination_local_callback",
+    );
     oracle(
+        &test_spawn,
         "destination_local_callback",
         r###"(with-temp-buffer
   (let* ((origin (current-buffer))
@@ -379,7 +441,10 @@ fn printer_settings_gnu_destination_local_callback() {
 
 #[test]
 fn printer_settings_gnu_default_local_callback() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("printer_settings_gnu_default_local_callback");
     oracle(
+        &test_spawn,
         "default_local_callback",
         r###"(with-temp-buffer
   (let* ((origin (current-buffer))
@@ -479,7 +544,11 @@ const FORMAT_LOCALIZED_SCRATCH_ESCAPE: &str = r###"(progn
 
 #[test]
 fn printer_settings_gnu_format_localized_scratch_escape() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "printer_settings_gnu_format_localized_scratch_escape",
+    );
     oracle(
+        &test_spawn,
         "format_localized_scratch_escape",
         FORMAT_LOCALIZED_SCRATCH_ESCAPE,
         include_str!("settings_gnu/format_localized_scratch_escape.expect"),
@@ -518,7 +587,11 @@ mod output_domains;
 /// The expected fixture must be refreshed from sandboxed GNU, not handwritten.
 #[test]
 fn printer_settings_gnu_format_exact_prin1_result_encoding() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "printer_settings_gnu_format_exact_prin1_result_encoding",
+    );
     oracle(
+        &test_spawn,
         "format_exact_prin1_result_encoding",
         r###"(let ((print-charset-text-property t))
 (let* ((shape
@@ -582,7 +655,11 @@ fn printer_settings_gnu_format_exact_prin1_result_encoding() {
 /// The expected fixture must be refreshed from sandboxed GNU, not handwritten.
 #[test]
 fn printer_settings_gnu_format_exact_prin1_callback_control() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "printer_settings_gnu_format_exact_prin1_callback_control",
+    );
     oracle(
+        &test_spawn,
         "format_exact_prin1_callback_control",
         r###"(let ((shape
        (lambda (text)

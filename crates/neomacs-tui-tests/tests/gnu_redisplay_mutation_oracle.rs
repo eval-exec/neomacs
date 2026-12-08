@@ -924,3 +924,183 @@ fn identical_overlay_rebuild_and_default_header_line_match_gnu() {
         "identical overlay rebuild / setq-default header-line behavior diverges from GNU 31.1\nGNU:\n{gnu}\nNeomacs:\n{neo}"
     );
 }
+
+const ZERO_CHROME_SKIP_PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
+(defvar zcs-c1 0)
+(defvar zcs-c2 0)
+(defvar zcs-wh2 0)
+
+(defun zcs-case (label b1 b2 b2-text var &optional wake-all)
+  (with-current-buffer b1
+    (erase-buffer)
+    (insert "buf1-line1\nbuf1-line2\n")
+    (goto-char (point-min))
+    (kill-local-variable 'header-line-format)
+    (kill-local-variable 'mode-line-format)
+    (kill-local-variable 'tab-line-format))
+  (with-current-buffer b2
+    (erase-buffer)
+    (insert b2-text)
+    (goto-char (point-min))
+    (kill-local-variable 'header-line-format)
+    (kill-local-variable 'mode-line-format)
+    (kill-local-variable 'tab-line-format))
+  (setq-default header-line-format nil)
+  (setq-default mode-line-format nil)
+  (setq-default tab-line-format nil)
+  (switch-to-buffer b1)
+  (delete-other-windows)
+  (let* ((w1 (selected-window))
+         (w2 (split-window-below)))
+    (set-window-buffer w1 b1)
+    (set-window-buffer w2 b2)
+    (force-mode-line-update t)
+    (redisplay t)
+    (redisplay t)
+    (setq zcs-c1 0 zcs-c2 0)
+    (with-current-buffer b1
+      (set-default var
+                   '((:eval (progn
+                              (if (eq (current-buffer) (get-buffer "*zcs-b1*"))
+                                  (setq zcs-c1 (1+ zcs-c1))
+                                (setq zcs-c2 (1+ zcs-c2)))
+                              " CHROME ")))))
+    (redisplay)
+    (let ((skip-res (list zcs-c1 zcs-c2)))
+      (if wake-all
+          (progn
+            (setq zcs-c1 0 zcs-c2 0)
+            (force-mode-line-update t)
+            (redisplay)
+            (list label :skip skip-res :wake (list zcs-c1 zcs-c2)))
+        (list label :skip skip-res)))))
+
+(defun zcs-main ()
+  (let ((output (getenv "ZCS_OUT")))
+    (condition-case err
+        (let ((b1 (get-buffer-create "*zcs-b1*"))
+              (b2 (get-buffer-create "*zcs-b2*"))
+              results)
+          (delete-other-windows)
+          (redisplay t)
+          (dolist (spec
+                   '((two-lines-hl "buf2-l1\nbuf2-l2\n" header-line-format t)
+                     (two-lines-ml "buf2-l1\nbuf2-l2\n" mode-line-format nil)
+                     (two-lines-tl "buf2-l1\nbuf2-l2\n" tab-line-format nil)
+                     (one-line-no-nl-hl "buf2-only" header-line-format nil)
+                     (one-line-no-nl-ml "buf2-only" mode-line-format nil)
+                     (one-line-no-nl-tl "buf2-only" tab-line-format nil)
+                     (empty-hl "" header-line-format t)
+                     (empty-ml "" mode-line-format nil)
+                     (empty-tl "" tab-line-format nil)))
+            (push (zcs-case (nth 0 spec) b1 b2 (nth 1 spec) (nth 2 spec) (nth 3 spec))
+                  results))
+          ;; 1-row-tall window with display (when ...) text property
+          (with-current-buffer b1
+            (erase-buffer)
+            (insert "buf1-line1\nbuf1-line2\n")
+            (goto-char (point-min)))
+          (with-current-buffer b2
+            (erase-buffer)
+            (insert "ab\ncd\nef\n")
+            (goto-char (point-min))
+            (put-text-property 1 3 'display
+                               '(when (progn (setq zcs-wh2 (1+ zcs-wh2)) t) . "XX")))
+          (setq-default header-line-format nil mode-line-format nil tab-line-format nil)
+          (switch-to-buffer b1)
+          (delete-other-windows)
+          (let* ((window-min-height 1)
+                 (w1 (selected-window))
+                 (w2 (split-window-below -1)))
+            (set-window-buffer w1 b1)
+            (set-window-buffer w2 b2)
+            (force-mode-line-update t)
+            (redisplay t)
+            (redisplay t)
+            (setq zcs-c1 0 zcs-c2 0 zcs-wh2 0)
+            (with-current-buffer b1
+              (setq-default header-line-format
+                            '((:eval (progn
+                                       (if (eq (current-buffer) (get-buffer "*zcs-b1*"))
+                                           (setq zcs-c1 (1+ zcs-c1))
+                                         (setq zcs-c2 (1+ zcs-c2)))
+                                       " HL ")))))
+            (redisplay)
+            (push (list 'one-row-tall-when
+                        :w2-h (window-body-height w2)
+                        :hl (list zcs-c1 zcs-c2)
+                        :wh2 zcs-wh2)
+                  results))
+          (with-temp-file output
+            (prin1 (nreverse results) (current-buffer))
+            (terpri (current-buffer))))
+      (error
+       (with-temp-file output
+         (insert "ERROR: " (prin1-to-string err) "\n"))))
+    (kill-emacs 0)))
+
+(setq inhibit-startup-screen t initial-scratch-message nil
+      native-comp-jit-compilation nil native-comp-async-report-warnings-errors 'silent
+      redisplay-dont-pause t)
+(when (fboundp 'menu-bar-mode) (menu-bar-mode -1))
+(when (fboundp 'tool-bar-mode) (tool-bar-mode -1))
+(run-with-timer 0.1 nil #'zcs-main)
+"##;
+
+fn run_zero_chrome_skip_probe(name: &str, program: PathBuf, extra: &[&str]) -> String {
+    let home = neomacs_tui_tests::TuiTempDirectory::new("neomacs-zero-chrome-skip-oracle-");
+    let script = home.path().join("zero-chrome-skip-oracle.el");
+    std::fs::write(&script, ZERO_CHROME_SKIP_PROBE_EL).expect("write zero-chrome-skip probe");
+    let out = home.path().join("zero-chrome-skip-oracle.out");
+    let mut launch = TuiLaunch::new(program.as_os_str()).arg("-nw").arg("-Q");
+    for arg in extra {
+        launch = launch.arg(*arg);
+    }
+    launch = launch
+        .arg("--load")
+        .arg(&script)
+        .env("HOME", home.path())
+        .env("TMPDIR", home.path())
+        .env("ZCS_OUT", &out);
+    let mut session = TuiSession::spawn_launch_on_terminal(
+        launch,
+        name,
+        TuiTerminalConfig::new("xterm-256color", 40, 120),
+    );
+    assert_eq!(
+        session.run_to_completion(Duration::from_secs(60)),
+        TuiProcessOutcome::Exited,
+        "{name} zero-chrome-skip probe did not finish; grid:\n{}",
+        session.text_grid().join("\n")
+    );
+    let result = std::fs::read_to_string(&out)
+        .unwrap_or_else(|error| panic!("{name} zero-chrome-skip probe wrote no trace: {error}"));
+    assert!(
+        !result.starts_with("ERROR:"),
+        "{name} zero-chrome-skip probe errored: {result}"
+    );
+    result
+}
+
+#[test]
+fn zero_chrome_and_one_row_window_skip_matches_gnu() {
+    let gnu = run_zero_chrome_skip_probe(
+        "GNU",
+        neomacs_melpa_test_support::EmacsRuntime::gnu_emacs().executable,
+        &[
+            "-no-comp-spawn",
+            "--eval=(progn(set'native-comp-jit-compilation())(set'native-comp-async-report-warnings-errors'silent))",
+        ],
+    );
+    let program = neomacs_tui_tests::neomacs_binary();
+    assert!(
+        program.exists(),
+        "neomacs binary missing: {}",
+        program.display()
+    );
+    let neo = run_zero_chrome_skip_probe("Neomacs", program, &[]);
+    assert_eq!(
+        neo, gnu,
+        "zero-chrome / 1-row window skip diverges from GNU 31.1\nGNU:\n{gnu}\nNeomacs:\n{neo}"
+    );
+}

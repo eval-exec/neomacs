@@ -247,6 +247,10 @@ pub enum ScenarioId {
     /// Deliberately absent from `STANDARD_SCENARIOS` until it has a measured
     /// baseline so it does not move the board's geometric mean.
     ProcessOutputCarryover,
+    /// Ordinary Green threads, report-only and absent from STANDARD_SCENARIOS.
+    GreenThreadYieldPingPong,
+    /// The same per-worker turn count, using one mutex and condition variable.
+    GreenThreadMutexHandoffPingPong,
 }
 
 impl ScenarioId {
@@ -850,6 +854,22 @@ const SCENARIOS: &[ScenarioSpec] = &[
         primary_metric: MetricName::PerOperationWallTime,
         cross_editor_parity_metrics: &[],
     },
+    ScenarioSpec {
+        id: ScenarioId::GreenThreadYieldPingPong,
+        description: "Two ordinary Green threads alternate N turns per worker with predicate-checked thread-yield; report-only",
+        default_frontend: Frontend::Batch,
+        default_iterations: NonZeroU32::new(200_000).expect("non-zero scenario default"),
+        primary_metric: MetricName::ProcessWallTime,
+        cross_editor_parity_metrics: &[],
+    },
+    ScenarioSpec {
+        id: ScenarioId::GreenThreadMutexHandoffPingPong,
+        description: "Two ordinary Green threads alternate N turns per worker with a mutex and condition variable; report-only",
+        default_frontend: Frontend::Batch,
+        default_iterations: NonZeroU32::new(200_000).expect("non-zero scenario default"),
+        primary_metric: MetricName::ProcessWallTime,
+        cross_editor_parity_metrics: &[],
+    },
 ];
 
 impl ScenarioId {
@@ -931,6 +951,8 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
         ScenarioId::CjkFontLockPulse => &SCENARIOS[54],
         ScenarioId::ProcessOutputCarryover => &SCENARIOS[55],
         ScenarioId::ScrollingLongLines => &SCENARIOS[56],
+        ScenarioId::GreenThreadYieldPingPong => &SCENARIOS[57],
+        ScenarioId::GreenThreadMutexHandoffPingPong => &SCENARIOS[58],
     }
 }
 

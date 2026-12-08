@@ -75,11 +75,8 @@ fn gnu(mode: Mode) {
 fn run(binary: &Path, engine: &str, mode: Mode) {
     let root = neomacs_infra::workspace_root();
     let mode = mode.as_str();
-    let artifacts = root.join(format!(
-        "target/neomacs-gui-tests/word-wrap-{engine}-{mode}-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-word-wrap-cursor")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     let session = DisplayHarness::Xvfb.start_session(&artifacts).unwrap();
     let mut plan = GuiTestPlan::new(

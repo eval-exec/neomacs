@@ -43,8 +43,22 @@ fn attested_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
     std::fs::create_dir_all(&lisp).expect("lisp tree");
     std::fs::write(lisp.join("loadup.el"), "(load \"subr\")\n").expect("loadup");
     for name in ["loaddefs", "subr"] {
-        std::fs::write(lisp.join(format!("{name}.el")), "").expect("source");
-        std::fs::write(lisp.join(format!("{name}.elc")), "").expect("bytecode");
+        std::fs::write(
+            lisp.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}.el"))
+                    .expect("relative test fixture path"),
+            ),
+            "",
+        )
+        .expect("source");
+        std::fs::write(
+            lisp.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}.elc"))
+                    .expect("relative test fixture path"),
+            ),
+            "",
+        )
+        .expect("bytecode");
     }
     let binary = root.join("neomacs");
     std::fs::write(&binary, b"test binary\n").expect("binary");

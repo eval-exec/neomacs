@@ -8,13 +8,14 @@ use neovm_eval::test_support::authority::{TestDirectShapes, direct_shapes_parse_
 /// A noneligible site still calls its native callee through the spec shim.
 /// Both runs use the same caller body and differ only in the one shape bit.
 fn assert_shape_falls_back(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
     name: &str,
     shape: &str,
     program: &'static str,
     observe: &'static str,
     fixture: &str,
 ) {
-    let expected = gnu_expect(name, program, observe, fixture);
+    let expected = gnu_expect(test_spawn, name, program, observe, fixture);
     let baseline = run_in_with(Mode::Direct, TestDirectShapes::OFF, program, observe);
     let shaped = run_in_with(
         Mode::Direct,
@@ -34,12 +35,13 @@ fn assert_shape_falls_back(
 /// Pin each eligible boundary separately: a combined observation could
 /// otherwise bypass the shim for zero arguments while missing eight.
 fn assert_rest_boundary_hits(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
     name: &str,
     program: &'static str,
     observe: &'static str,
     fixture: &str,
 ) {
-    let expected = gnu_expect(name, program, observe, fixture);
+    let expected = gnu_expect(test_spawn, name, program, observe, fixture);
     let baseline = run_in_with(Mode::Direct, TestDirectShapes::OFF, program, observe);
     let shaped = run_in_with(
         Mode::Direct,
@@ -57,6 +59,9 @@ fn assert_rest_boundary_hits(
 
 #[test]
 fn gnu_zero_argument_optional_calls_keep_zero_nargs_and_wide_callees_fall_back() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_zero_argument_optional_calls_keep_zero_nargs_and_wide_callees_fall_back",
+    );
     const PROGRAM: &str = r#"(progn
       (defvar neovm--sz-arm nil)
       (defun neovm--sz-show ()
@@ -77,6 +82,7 @@ fn gnu_zero_argument_optional_calls_keep_zero_nargs_and_wide_callees_fall_back()
       (dotimes (_ neovm--dc-warm)
         (neovm--sz-opt-caller) (neovm--sz-wide-caller)))"#;
     assert_gnu_shape(
+        &test_spawn,
         "optional-zero",
         "optional",
         PROGRAM,
@@ -87,6 +93,7 @@ fn gnu_zero_argument_optional_calls_keep_zero_nargs_and_wide_callees_fall_back()
         true,
     );
     assert_shape_falls_back(
+        &test_spawn,
         "optional-wide",
         "optional",
         PROGRAM,
@@ -97,6 +104,9 @@ fn gnu_zero_argument_optional_calls_keep_zero_nargs_and_wide_callees_fall_back()
 
 #[test]
 fn gnu_rest_zero_and_eight_args_enter_directly_but_nine_and_wide_callees_fall_back() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_rest_zero_and_eight_args_enter_directly_but_nine_and_wide_callees_fall_back",
+    );
     const PROGRAM: &str = r#"(progn
       (defvar neovm--se-arm nil)
       (defun neovm--se-show ()
@@ -122,6 +132,7 @@ fn gnu_rest_zero_and_eight_args_enter_directly_but_nine_and_wide_callees_fall_ba
         (neovm--se-zero) (neovm--se-eight) (neovm--se-nine)
         (neovm--se-wide-caller)))"#;
     assert_gnu_shape(
+        &test_spawn,
         "rest-edges",
         "rest",
         PROGRAM,
@@ -135,6 +146,7 @@ fn gnu_rest_zero_and_eight_args_enter_directly_but_nine_and_wide_callees_fall_ba
         true,
     );
     assert_shape_falls_back(
+        &test_spawn,
         "rest-nine",
         "rest",
         PROGRAM,
@@ -142,18 +154,21 @@ fn gnu_rest_zero_and_eight_args_enter_directly_but_nine_and_wide_callees_fall_ba
         include_str!("direct_call_shape_parity/rest-nine.expect"),
     );
     assert_rest_boundary_hits(
+        &test_spawn,
         "rest-zero",
         PROGRAM,
         "(neovm--se-zero)",
         include_str!("direct_call_shape_parity/rest-zero.expect"),
     );
     assert_rest_boundary_hits(
+        &test_spawn,
         "rest-eight",
         PROGRAM,
         "(neovm--se-eight)",
         include_str!("direct_call_shape_parity/rest-eight.expect"),
     );
     assert_shape_falls_back(
+        &test_spawn,
         "rest-wide",
         "rest",
         PROGRAM,

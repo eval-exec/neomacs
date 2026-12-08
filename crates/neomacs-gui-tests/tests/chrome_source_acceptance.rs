@@ -17,6 +17,7 @@ use std::{
 
 #[test]
 fn late_header_source_mutation_preserves_body_and_queries_like_gnu() {
+    let mut case_scratch = Vec::new();
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
     let gnu = fs::canonicalize(neomacs_test_oracle::gnu::gnu_oracle().executable_path())
         .expect("GNU executable");
@@ -28,11 +29,8 @@ fn late_header_source_mutation_preserves_body_and_queries_like_gnu() {
     let runtime = std::env::var_os("NEOMACS_RUNTIME_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.clone());
-    let nonce = neomacs_gui_tests::unique_nonce();
-    let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/chrome-source-832-{}-{nonce}",
-        std::process::id()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-chrome-source-acceptance")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     let prefix = gnu.parent().unwrap().parent().unwrap();
     let check = Command::new("bash")
@@ -70,6 +68,7 @@ fn late_header_source_mutation_preserves_body_and_queries_like_gnu() {
         "gnu",
         &gnu,
         GuiBackend::LinuxX11,
+        &mut case_scratch,
     );
     let neo_observation = run_editor(
         &root,
@@ -79,6 +78,7 @@ fn late_header_source_mutation_preserves_body_and_queries_like_gnu() {
         "neo",
         &neo,
         GuiBackend::LinuxWayland,
+        &mut case_scratch,
     );
     assert_eq!(
         gnu_observation, neo_observation,
@@ -94,8 +94,10 @@ fn run_editor(
     editor: &str,
     binary: &Path,
     backend: GuiBackend,
+    case_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
 ) -> Vec<Vec<Value>> {
-    let owned = artifacts.join(editor);
+    let owned = neomacs_test_env::TestScratchDir::new("gui-owned-run").unwrap();
+    case_scratch.push(owned.clone());
     fs::create_dir_all(&owned).unwrap();
     let session = DisplayHarness::for_backend(backend)
         .start_session(&owned.join("display"))
@@ -126,7 +128,10 @@ fn run_editor(
         "XDG_STATE_HOME",
         "TMPDIR",
     ] {
-        let directory = owned.join(key.to_ascii_lowercase());
+        let directory = owned.join(
+            ::neomacs_test_env::RelativeTestPath::new(key.to_ascii_lowercase())
+                .expect("relative test fixture path"),
+        );
         fs::create_dir_all(&directory).unwrap();
         plan = plan.with_env(key, directory.to_string_lossy());
     }

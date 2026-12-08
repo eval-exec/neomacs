@@ -1,9 +1,9 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 #[test]
 fn compat_function_shape_semantics_matches_gnu_emacs() {
+    let harness =
+        common::CanonicalHarness::new("compat_function_shape_semantics_matches_gnu_emacs");
     let form = r#"(let ((symbols '(if
                         throw
                         load
@@ -26,8 +26,8 @@ fn compat_function_shape_semantics_matches_gnu_emacs() {
              (autoloadp fn))))
    symbols))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "function shape mismatch:\nGNU: {}\nNeoVM: {}",
@@ -37,6 +37,8 @@ fn compat_function_shape_semantics_matches_gnu_emacs() {
 
 #[test]
 fn compat_public_evaluator_subr_masking_matches_gnu_emacs() {
+    let harness =
+        common::CanonicalHarness::new("compat_public_evaluator_subr_masking_matches_gnu_emacs");
     let form = r#"(let ((before
          (list
           (list 'if (fboundp 'if) (special-form-p 'if)
@@ -59,8 +61,8 @@ fn compat_public_evaluator_subr_masking_matches_gnu_emacs() {
     (fset 'if saved-if)
     (fset 'throw saved-throw)))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "public evaluator subr masking mismatch:\nGNU: {}\nNeoVM: {}",
@@ -70,6 +72,7 @@ fn compat_public_evaluator_subr_masking_matches_gnu_emacs() {
 
 #[test]
 fn compat_gnu_lisp_macro_surface_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new("compat_gnu_lisp_macro_surface_matches_gnu_emacs");
     let form = r#"(let ((symbols '(eval-when-compile
                         declare
                         eval-and-compile
@@ -92,8 +95,8 @@ fn compat_gnu_lisp_macro_surface_matches_gnu_emacs() {
              (car-safe (cdr-safe fn)))))
    symbols))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "GNU Lisp macro surface mismatch:\nGNU: {}\nNeoVM: {}",
@@ -103,6 +106,8 @@ fn compat_gnu_lisp_macro_surface_matches_gnu_emacs() {
 
 #[test]
 fn compat_gnu_owned_callables_masking_matches_gnu_emacs() {
+    let harness =
+        common::CanonicalHarness::new("compat_gnu_owned_callables_masking_matches_gnu_emacs");
     let form = r#"(let ((cases
          '((setq-default . (setq-default vm-mask-a 1))
            (define-error . (define-error 'vm-mask-error "Mask error"))
@@ -129,8 +134,8 @@ fn compat_gnu_owned_callables_masking_matches_gnu_emacs() {
          (fset sym saved))))
    cases))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "GNU-owned callable masking mismatch:\nGNU: {}\nNeoVM: {}",
@@ -140,6 +145,8 @@ fn compat_gnu_owned_callables_masking_matches_gnu_emacs() {
 
 #[test]
 fn compat_loaddefs_runtime_helper_surface_matches_gnu_emacs() {
+    let harness =
+        common::CanonicalHarness::new("compat_loaddefs_runtime_helper_surface_matches_gnu_emacs");
     let form = r#"(let ((symbols '(function-put
                         register-definition-prefixes
                         custom-autoload
@@ -164,8 +171,8 @@ fn compat_loaddefs_runtime_helper_surface_matches_gnu_emacs() {
              (car-safe (cdr-safe fn)))))
    symbols))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "loaddefs runtime helper surface mismatch:\nGNU: {}\nNeoVM: {}",

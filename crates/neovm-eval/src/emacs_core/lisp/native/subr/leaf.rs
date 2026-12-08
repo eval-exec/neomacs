@@ -377,6 +377,12 @@ pub(crate) fn install_subr_leaves(leaves: Vec<Option<&'static LeafSpec>>) {
     LEAF_BY_SUBR.with(|table| *table.borrow_mut() = leaves);
 }
 
+/// Defense-in-depth check used by same-World fast reattach: true only when the
+/// carrier's immutable startup subr-leaf table is still populated.
+pub(crate) fn has_leaf_table() -> bool {
+    LEAF_BY_SUBR.with(|table| !table.borrow().is_empty())
+}
+
 /// What [`record_subr_leaf`] found for the symbol before this registration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LeafChange {

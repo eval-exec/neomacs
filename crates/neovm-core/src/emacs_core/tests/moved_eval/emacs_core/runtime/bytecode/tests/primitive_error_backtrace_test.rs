@@ -115,13 +115,18 @@ fn observe(args: &str) -> String {
     )
 }
 
-fn gnu_expect(name: &str, program: &str, fixture: &str) -> String {
+fn gnu_expect(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    program: &str,
+    fixture: &str,
+) -> String {
     if std::env::var("UPDATE_EXPECT").as_deref() != Ok("1") {
         assert!(!fixture.is_empty(), "refresh {name} from GNU first");
         return fixture.trim_end().to_owned();
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let tmp = root.join("../../tmp");
+    let tmp = test_spawn.tmpdir();
     std::fs::create_dir_all(&tmp).expect("oracle temporary directory");
     let script = tmp.join(format!("carframe-{name}-{}.el", std::process::id()));
     std::fs::write(&script, format!(
@@ -131,7 +136,7 @@ fn gnu_expect(name: &str, program: &str, fixture: &str) -> String {
     // environment and, outside an outer sandbox, the campaign wrapper (an
     // outer sandbox already isolates this test process and its children;
     // nesting systemd scopes from its PID namespace cannot contact the bus).
-    let mut command = crate::test_utils::gnu_probe_command();
+    let mut command = test_spawn.gnu_probe_command();
     let output = command
         .args(["--batch", "-Q", "-l"])
         .arg(&script)
@@ -167,11 +172,25 @@ enum Execution {
     Native(NativeTier),
 }
 
-fn assert_case(name: &str, primitive: Primitive, args: &str, fixture: &str) {
-    assert_case_in(name, primitive, args, fixture, Execution::Dispatch);
+fn assert_case(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    primitive: Primitive,
+    args: &str,
+    fixture: &str,
+) {
+    assert_case_in(
+        test_spawn,
+        name,
+        primitive,
+        args,
+        fixture,
+        Execution::Dispatch,
+    );
 }
 
 fn assert_case_in(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
     name: &str,
     primitive: Primitive,
     args: &str,
@@ -180,7 +199,12 @@ fn assert_case_in(
 ) {
     let setup = setup(primitive);
     let observe = observe(args);
-    let expected = gnu_expect(name, &format!("(progn {setup} {observe})"), fixture);
+    let expected = gnu_expect(
+        test_spawn,
+        name,
+        &format!("(progn {setup} {observe})"),
+        fixture,
+    );
     let mut ctx = crate::test_utils::runtime_startup_context();
     ctx.set_lexical_binding(true);
     ctx.eval_str(&setup)
@@ -246,7 +270,9 @@ macro_rules! oracle_case {
     ($test:ident, $primitive:ident, $args:expr, $fixture:literal) => {
         #[test]
         fn $test() {
+            let test_spawn = crate::test_utils::CanonicalTestSpawn::new("$");
             assert_case(
+                &test_spawn,
                 $fixture,
                 Primitive::$primitive,
                 $args,
@@ -353,12 +379,15 @@ oracle_case!(
 
 #[test]
 fn gnu_bytecode_error_condition_case_pops_frame() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("gnu_bytecode_error_condition_case_pops_frame");
     let setup = setup(Primitive::Car);
     let observe = "(let ((debug-on-error t) (debugger 'carframe--debugger))
       (list (condition-case err (carframe--f 3 nil nil)
               (error (list err (backtrace-frame 0 'car)) ))
             carframe--debugger-calls (backtrace-frame 0 'car)))";
     let expected = gnu_expect(
+        &test_spawn,
         "condition-case",
         &format!("(progn {setup} {observe})"),
         include_str!("primitive_error_backtrace/condition-case.expect"),
@@ -394,6 +423,9 @@ fn gnu_bytecode_error_condition_case_pops_frame() {
 // the primitive frame before it evaluates this unwind-protect cleanup.
 #[test]
 fn gnu_bytecode_error_unwind_protect_pops_primitive_before_cleanup() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_bytecode_error_unwind_protect_pops_primitive_before_cleanup",
+    );
     let setup = setup(Primitive::Car).replace(
         "(car a)",
         "(unwind-protect (car a) (setq carframe--cleanup (backtrace-frame 0 'car)))",
@@ -403,6 +435,7 @@ fn gnu_bytecode_error_unwind_protect_pops_primitive_before_cleanup() {
         observe("3 nil nil")
     );
     let expected = gnu_expect(
+        &test_spawn,
         "unwind-protect",
         &format!("(progn {setup} {observe})"),
         include_str!("primitive_error_backtrace/unwind-protect.expect"),
@@ -431,13 +464,14 @@ fn gnu_bytecode_error_unwind_protect_pops_primitive_before_cleanup() {
 }
 
 #[cfg(feature = "jit")]
-fn assert_native_sites(tier: NativeTier) {
+fn assert_native_sites(test_spawn: &crate::test_utils::CanonicalTestSpawn, tier: NativeTier) {
     if !crate::emacs_core::jit::jit_runtime_enabled() {
         return;
     }
     macro_rules! site {
         ($primitive:ident, $args:expr, $fixture:literal) => {
             assert_case_in(
+                test_spawn,
                 $fixture,
                 Primitive::$primitive,
                 $args,
@@ -461,17 +495,23 @@ fn assert_native_sites(tier: NativeTier) {
 #[cfg(feature = "jit")]
 #[test]
 fn gnu_bytecode_error_frames_exact_baseline() {
-    assert_native_sites(NativeTier::Baseline);
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("gnu_bytecode_error_frames_exact_baseline");
+    assert_native_sites(&test_spawn, NativeTier::Baseline);
 }
 
 #[cfg(feature = "jit")]
 #[test]
 fn gnu_bytecode_error_frames_exact_mir() {
-    assert_native_sites(NativeTier::Mir);
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("gnu_bytecode_error_frames_exact_mir");
+    assert_native_sites(&test_spawn, NativeTier::Mir);
 }
 
 #[cfg(feature = "jit")]
 #[test]
 fn gnu_bytecode_error_frames_exact_opt() {
-    assert_native_sites(NativeTier::Opt);
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("gnu_bytecode_error_frames_exact_opt");
+    assert_native_sites(&test_spawn, NativeTier::Opt);
 }

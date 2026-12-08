@@ -2,10 +2,11 @@ use crate::common;
 
 use std::fs;
 
-use common::{elisp_string, run_neovm_eval, run_oracle_eval};
+use common::elisp_string;
 
 #[test]
 fn compat_file_lock_semantics_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new("compat_file_lock_semantics_matches_gnu_emacs");
     let temp = tempfile::NamedTempFile::new().expect("temp file");
     fs::write(temp.path(), b"x").expect("seed file");
     let file = elisp_string(temp.path());
@@ -30,8 +31,10 @@ fn compat_file_lock_semantics_matches_gnu_emacs() {
           (delete-file lock))))))"#
     );
 
-    let gnu = run_oracle_eval(&form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(&form).expect("NeoVM evaluation");
+    let gnu = harness
+        .run_oracle_eval(&form)
+        .expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(&form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "file lock semantics mismatch:\nGNU: {}\nNeoVM: {}",

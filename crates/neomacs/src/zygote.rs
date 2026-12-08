@@ -471,6 +471,27 @@ mod unix_impl {
         err.raw_os_error() != Some(libc::ESRCH)
     }
 
+    /// Stop and reap each still-owned worker before the server can exit. A
+    /// signal alone transfers a live child to the outer harness or init.
+    fn terminate_and_reap_workers(pids: impl IntoIterator<Item = libc::pid_t>) {
+        let pids: Vec<_> = pids.into_iter().collect();
+        for &pid in &pids {
+            // SAFETY: these are the server's unreaped child PIDs.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        for pid in pids {
+            loop {
+                // SAFETY: wait for this owned child only; no status is needed.
+                if unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) } >= 0 {
+                    break;
+                }
+                if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                    break;
+                }
+            }
+        }
+    }
+
     fn client_disconnected(fd: RawFd) -> bool {
         let mut byte = 0u8;
         // SAFETY: non-blocking peek on valid connected Unix socket fd.
@@ -970,10 +991,15 @@ mod unix_impl {
         };
 
         loop {
+            // Explicit termination cancels in-flight work. Reach the owned
+            // worker kill-and-wait path even if a request never completes.
+            if SHUTDOWN_REQUESTED.load(Ordering::Relaxed) {
+                break;
+            }
             if ready_requests.is_empty()
                 && children.is_empty()
                 && pending.is_empty()
-                && (!lifecycle.is_accepting() || SHUTDOWN_REQUESTED.load(Ordering::Relaxed))
+                && !lifecycle.is_accepting()
             {
                 break;
             }
@@ -1137,9 +1163,7 @@ mod unix_impl {
         }
 
         // Reap any remaining children on signal shutdown.
-        for &pid in children.keys() {
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-        }
+        terminate_and_reap_workers(children.keys().copied());
         if lifecycle.is_accepting() {
             let _ = std::fs::remove_file(socket_path);
         }
@@ -1150,6 +1174,25 @@ mod unix_impl {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn signal_shutdown_reaps_owned_workers_before_returning() {
+            // This child uses only async-signal-safe operations after fork.
+            let pid = unsafe { libc::fork() };
+            assert!(pid >= 0, "fork failed: {}", io::Error::last_os_error());
+            if pid == 0 {
+                loop {
+                    unsafe { libc::pause() };
+                }
+            }
+            terminate_and_reap_workers([pid]);
+            let result = unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+            assert_eq!(result, -1, "worker was not reaped before shutdown returned");
+            assert_eq!(
+                io::Error::last_os_error().raw_os_error(),
+                Some(libc::ECHILD)
+            );
+        }
 
         fn encode_minimal_frame() -> Vec<u8> {
             let mut payload = Vec::new();
@@ -1246,7 +1289,17 @@ mod unix_impl {
 
         #[test]
         fn idle_shutdown_drains_queued_connection_instead_of_exiting() {
-            let dir = std::env::temp_dir().join(format!("nvz-idle-test-{}", std::process::id()));
+            let scratch = neomacs_test_env::TestScratchDir::bounded(
+                "idle_shutdown_drains_queued_connection_instead_of_exiting",
+            )
+            .expect("create owned test scratch");
+            let dir = scratch.path().to_path_buf().join(
+                ::neomacs_test_env::RelativeTestPath::new(format!(
+                    "nvz-idle-test-{}",
+                    std::process::id()
+                ))
+                .expect("relative test fixture path"),
+            );
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let sock = dir.join("z.sock");
@@ -1306,7 +1359,17 @@ mod unix_impl {
 
         #[test]
         fn idle_shutdown_keeps_accepting_when_unlink_fails_until_retry_limit() {
-            let dir = std::env::temp_dir().join(format!("nvz-unlk-test-{}", std::process::id()));
+            let scratch = neomacs_test_env::TestScratchDir::bounded(
+                "idle_shutdown_keeps_accepting_when_unlink_fails_until_retry_",
+            )
+            .expect("create owned test scratch");
+            let dir = scratch.path().to_path_buf().join(
+                ::neomacs_test_env::RelativeTestPath::new(format!(
+                    "nvz-unlk-test-{}",
+                    std::process::id()
+                ))
+                .expect("relative test fixture path"),
+            );
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let sock = dir.join("z.sock");

@@ -367,6 +367,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Run the macOS neomacs --lib unit suite
+        run: cargo nextest run --locked -p neomacs --lib --test-threads num-cpus --no-fail-fast
+
   # The neovm-core package on macOS (unit and integration tests, including the
   # parity families that spawn GNU), run from neomacs-macos-test-build's
   # archive against the pinned NS GNU.  The host-hermetic oracle-parity
@@ -587,7 +590,7 @@ jobs:
         # serialized to 107.9s, and minimax_tictactoe_with_moves from 83.5s
         # past a 360s watchdog (PR #891 runs 46144326637 and 46156792652).
         run: >-
-          cargo nextest run
+          python3 scripts/with-oracle-zygotes.py cargo nextest run
           --archive-file neomacs-macos-tests.tar.zst
           --extract-to "$TMPDIR/nextest"
           --workspace-remap "$GITHUB_WORKSPACE"

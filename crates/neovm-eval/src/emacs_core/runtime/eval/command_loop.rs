@@ -3452,49 +3452,84 @@ impl Context {
         //   drains `self.quit_requested` into its per-Context `self.quit_flag`
         //   (except GNU's controlling-TTY 2nd-`C-g` emergency escape and
         //   non-TTY 3rd-`C-g` `force_quit_count == 3`).
-        // ONE decision function shared by `maybe_quit_slow`, `Context::quit_pending`,
-        // and `quit::quit_pending()` (#18052 r7 R2+R4):
+        // ONE unified single-claimant quit-consumption path (`try_claim_quit`,
+        // PVM-ARCHITECTURE r7 §2.3 B2 + PARALLEL-IN-HOSTED r6.1 A5):
         // - Reads live `inhibit-quit` via the variable system (buffer-local /
         //   `kill-local-variable` / `makunbound` / JIT-bind accurate).
-        // - Uses the exact same `QuitPollDecision` enum so leaf polls and
-        //   `maybe_quit_slow` can never diverge on controlling-TTY escape vs
-        //   non-TTY 3rd-`C-g` force-quit.
-        match self.decide_pending_quit_now() {
-            neovm_value::quit::QuitPollDecision::Continue => {}
-            neovm_value::quit::QuitPollDecision::ControllingTtyEmergencyEscape => {
-                if crate::emacs_core::eval::input_hooks::try_controlling_tty_emergency_escape(self)
-                {
-                    // Spend only the press that triggered emergency escape
-                    // (strictly within this owner's owned presses); keep
-                    // the pending 1st press (or existing `quit_flag`) so
-                    // `quit-flag` remains `t` on resume, matching GNU.
-                    let _ = self.quit_requested.consume_one_owned();
-                } else {
-                    // Host declined emergency escape (`run_emergency_escape`
-                    // returned `false`): fall back to GNU's `force_quit_count`
-                    // path (`tty_host.rs` contract / `src/keyboard.c:12712-12720`).
-                    let effective_pending = self.quit_requested.owned_pending();
-                    if matches!(
-                        neovm_value::quit::decide_pending_quit(
-                            effective_pending,
-                            self.is_inhibit_quit_live(),
-                            !self.quit_flag.is_nil(),
-                            self.quit_requested.force_quit_count(),
-                            false,
-                        ),
-                        neovm_value::quit::QuitPollDecision::DrainAndSignal
+        // - Atomically consumes pending `C-g` presses in a single lock-free CAS
+        //   on `QuitPendingProtocol::pending`, honoring `keyboard_quit_deferred_to_main`
+        //   and Main's callback peer baseline so strictly ONE claimant across
+        //   Main and all owners wins any burst (`Normal` or `ForceQuit`).
+        let inhibit_quit = self.is_inhibit_quit_live();
+        let raw_non_nil = !self.quit_flag.is_nil();
+        #[cfg(debug_assertions)]
+        if self.quit_requested.owned_pending() != 0 {
+            let my_id_cell = self.edit.buffers.current_id_shared();
+            let is_active_carrier = LIVE_QUIT_POLL_VIEW_TLS.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .is_some_and(|v| std::sync::Arc::ptr_eq(&v.current_buffer_id, my_id_cell))
+            });
+            if is_active_carrier && let Some(hook_state) = live_quit_poll_state_for_active_carrier()
+            {
+                debug_assert_eq!(
+                    hook_state,
+                    neovm_value::quit::QuitPollState {
+                        inhibit_quit,
+                        raw_quit_flag_non_nil: raw_non_nil,
+                    },
+                    "live quit-poll hook drifted from Context::maybe_quit_slow"
+                );
+            }
+        }
+        let tty_escape = neovm_value::quit::TtyEscapePolicy::from_bool(
+            crate::emacs_core::eval::input_hooks::has_controlling_tty_emergency_escape(),
+        );
+        loop {
+            let poll = neovm_value::quit::QuitPollState {
+                inhibit_quit: self.is_inhibit_quit_live(),
+                raw_quit_flag_non_nil: !self.quit_flag.is_nil(),
+            };
+            match self.quit_requested.try_claim_quit(poll, tty_escape) {
+                neovm_value::quit::QuitClaim::None => break,
+                neovm_value::quit::QuitClaim::ControllingTtyEscape => {
+                    if crate::emacs_core::eval::input_hooks::try_controlling_tty_emergency_escape(
+                        self,
                     ) {
-                        let presses = self.quit_requested.take_owned_pending();
-                        if presses != 0 {
-                            self.record_quit_interrupts_inner(presses, false);
+                        // Spend only the press that triggered emergency escape
+                        // (strictly within this owner's owned presses) WITHOUT
+                        // advancing `force_quit_count` (GNU `src/keyboard.c:
+                        // 12650-12714`, `#21794` F3).
+                        let _ = self.quit_requested.consume_one_owned();
+                        if self.quit_requested.owned_pending() != 0 {
+                            continue;
                         }
+                        break;
+                    } else {
+                        // Host declined emergency escape (`run_emergency_escape`
+                        // returned `false`): fall back to GNU's non-TTY path via
+                        // the same unified CAS with `TtyEscapePolicy::Suppress`.
+                        let fallback_poll = neovm_value::quit::QuitPollState {
+                            inhibit_quit: self.is_inhibit_quit_live(),
+                            raw_quit_flag_non_nil: !self.quit_flag.is_nil(),
+                        };
+                        let fallback = self.quit_requested.try_claim_quit(
+                            fallback_poll,
+                            neovm_value::quit::TtyEscapePolicy::Suppress,
+                        );
+                        self.apply_quit_claim(fallback);
+                        break;
                     }
                 }
-            }
-            neovm_value::quit::QuitPollDecision::DrainAndSignal => {
-                let presses = self.quit_requested.take_owned_pending();
-                if presses != 0 {
-                    self.record_quit_interrupts(presses);
+                claim @ (neovm_value::quit::QuitClaim::Normal { .. }
+                | neovm_value::quit::QuitClaim::ForceQuit { .. }) => {
+                    self.apply_quit_claim(claim);
+                    if tty_escape == neovm_value::quit::TtyEscapePolicy::Allow
+                        && self.quit_requested.owned_pending() != 0
+                    {
+                        continue;
+                    }
+                    break;
                 }
             }
         }
@@ -3879,10 +3914,14 @@ impl Context {
         }
         neovm_value::quit::decide_pending_quit(
             effective_pending,
-            inhibit_quit,
-            raw_non_nil,
+            neovm_value::quit::QuitPollState {
+                inhibit_quit,
+                raw_quit_flag_non_nil: raw_non_nil,
+            },
             self.quit_requested.force_quit_count(),
-            crate::emacs_core::eval::input_hooks::has_controlling_tty_emergency_escape(),
+            neovm_value::quit::TtyEscapePolicy::from_bool(
+                crate::emacs_core::eval::input_hooks::has_controlling_tty_emergency_escape(),
+            ),
         )
     }
 
@@ -4182,13 +4221,63 @@ impl Context {
             self.quit_flag_symbol,
             value,
         );
+        self.quit_requested
+            .publish_global_quit_flag(!value.is_nil());
     }
 
+    /// Unified GNU press-effect applier (`src/keyboard.c:12715-12719`) shared by
+    /// BOTH [`Self::apply_quit_claim`] and [`Self::record_quit_interrupts_inner`]
+    /// (`#21794` review).
+    #[inline]
+    fn apply_single_quit_press_effect(&mut self, clear_inhibit_quit: bool) {
+        if clear_inhibit_quit {
+            self.set_inhibit_quit_value(Value::NIL);
+        }
+        if self.quit_flag != Value::T {
+            self.set_quit_flag_raw_value(Value::T);
+        }
+    }
+
+    /// Apply a [`neovm_value::quit::QuitClaim`] already won atomically by
+    /// `QuitRequest::try_claim_quit` (which already updated `force_quit_count`
+    /// and drained the claimed presses in ONE CAS). Shared by attached
+    /// `maybe_quit_slow` and detached parallel owners reattaching to deliver a
+    /// won claim.
+    #[inline]
+    pub(crate) fn apply_quit_claim(&mut self, claim: neovm_value::quit::QuitClaim) {
+        match claim {
+            neovm_value::quit::QuitClaim::None
+            | neovm_value::quit::QuitClaim::ControllingTtyEscape => {}
+            neovm_value::quit::QuitClaim::ForceQuit { .. } => {
+                self.apply_single_quit_press_effect(true);
+            }
+            neovm_value::quit::QuitClaim::Normal { .. } => {
+                self.apply_single_quit_press_effect(false);
+            }
+        }
+    }
+
+    /// Set the active binding of `inhibit-quit` without running variable
+    /// watchers (GNU `Vinhibit_quit = Qnil`, `src/keyboard.c:12717-12718`).
+    ///
+    /// Routes through [`Self::set_projected_internal`] (`SetInternalBind::Set`,
+    /// `#21794` F1+F2):
+    /// 1. If this owner holds a `let` binding in its `OwnerSlab` on the channel
+    ///    the store meets (`Channel::BufferLocal(buf)` for `let`-over-local, or
+    ///    `Channel::Default` for plain `let`), writes that slab slot without
+    ///    corrupting the underlying buffer-local or canonical global value.
+    /// 2. Otherwise writes the current buffer's local binding (keeping
+    ///    `local-variable-p == t`) or canonical global storage.
+    /// 3. Publishes the global `inhibit-quit` mirror strictly from
+    ///    `canonical_value_raw` (never leaking a `let` write into the global
+    ///    mirror).
     #[inline(always)]
     #[doc(hidden)]
     pub fn set_inhibit_quit_value(&mut self, value: Value) {
+        let sym = self.inhibit_quit_symbol;
+        let _ =
+            self.set_projected_internal(sym, sym, value, neovm_value::symbol::SetInternalBind::Set);
         self.inhibit_quit = value;
-        self.store_variable(self.inhibit_quit_symbol, value);
     }
 
     /// Run GNU `Fdo_auto_save (Qt, Qnil)` during controlling-TTY emergency
@@ -4260,12 +4349,16 @@ impl Context {
     /// be escaped this way (same limitation as the 1st `C-g`).
     #[doc(hidden)]
     pub fn record_quit_interrupts(&mut self, presses: u32) {
-        self.record_quit_interrupts_inner(presses, true);
+        self.record_quit_interrupts_inner(presses, neovm_value::quit::TtyEscapePolicy::Allow);
     }
 
-    fn record_quit_interrupts_inner(&mut self, presses: u32, try_tty_escape: bool) {
+    fn record_quit_interrupts_inner(
+        &mut self,
+        presses: u32,
+        tty_escape: neovm_value::quit::TtyEscapePolicy,
+    ) {
         for _ in 0..presses {
-            if try_tty_escape
+            if tty_escape == neovm_value::quit::TtyEscapePolicy::Allow
                 && !self.quit_flag.is_nil()
                 && crate::emacs_core::eval::input_hooks::try_controlling_tty_emergency_escape(self)
             {
@@ -4274,12 +4367,7 @@ impl Context {
             let count = self
                 .quit_requested
                 .record_force_quit_press(self.quit_flag.is_nil());
-            if count == 3 {
-                self.set_inhibit_quit_value(Value::NIL);
-            }
-            if self.quit_flag != Value::T {
-                self.set_quit_flag_raw_value(Value::T);
-            }
+            self.apply_single_quit_press_effect(count == 3);
         }
     }
 

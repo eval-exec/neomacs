@@ -123,11 +123,30 @@ fn char_table_ascii(table: Value, mode: SymbolMode) -> Value {
 }
 #[doc(hidden)]
 pub fn set_char_table_ascii(table: Value, value: Value) {
+    // Compare by Lisp object identity (`eq`, i.e. raw tagged bits), never
+    // structural `equal` (`Value::eq` / `PartialEq`), so replacing an equal
+    // non-eq value (cons, string with text properties, detached sub-table)
+    // still stores the new object and bumps the write tick.
+    if table
+        .as_char_table_obj()
+        .is_some_and(|obj| obj.ascii.get().bits() == value.bits())
+    {
+        return;
+    }
     bump_char_table_write_tick();
     let _ = table.with_char_table_mut(|obj| obj.set_ascii(value));
 }
 #[doc(hidden)]
 pub fn set_char_table_contents(table: Value, idx: usize, value: Value) {
+    // Compare by Lisp object identity (`eq`, i.e. raw tagged bits), never
+    // structural `equal`, so stores of equal-but-not-eq values are never dropped.
+    if table.as_char_table_obj().is_some_and(|obj| {
+        obj.contents
+            .get(idx)
+            .is_some_and(|slot| slot.get().bits() == value.bits())
+    }) {
+        return;
+    }
     bump_char_table_write_tick();
     let _ = table.with_char_table_mut(|obj| {
         obj.set_contents(idx, value);
@@ -1825,6 +1844,10 @@ pub fn optimize_char_table_with_symbols(
         }
     }
     set_char_table_ascii(*table, char_table_ascii(*table, mode));
+    // Sub-table collapses below depth 1 mutate inner slots directly via
+    // `sub_char_table_set_slot` without changing top-level identities; bump the
+    // char-table write tick once here so readers observe the optimization.
+    bump_char_table_write_tick();
     Ok(())
 }
 fn optimize_sub_char_table_direct(

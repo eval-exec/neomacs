@@ -103,8 +103,8 @@ mod linux {
             .next()
             .map(|arg| arg.parse().expect("weston or desktop"))
             .unwrap_or_default();
-        let artifacts = neomacs_infra::crate_root!()
-            .join("../../target/neomacs-gui-tests/wayland-subsurface-scale");
+        let artifacts = neomacs_test_env::DiagnosticScratchDir::new("wayland-subsurface-scale")
+            .expect("create manual probe diagnostics");
         let harness = match display {
             ProbeDisplay::Weston => DisplayHarness::WestonHeadless(WaylandOutput::Standard),
             ProbeDisplay::Desktop => DisplayHarness::CurrentDesktopSession,

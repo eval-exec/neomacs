@@ -50,7 +50,7 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t -*-
 (run-with-timer 0.1 nil #'d5-clear-main)
 "##;
 
-fn capture(program: PathBuf, gnu: bool, case: &str) -> String {
+fn capture(program: PathBuf, gnu: bool, case: &str) -> (String, neomacs_test_env::TestScratchDir) {
     let home = neomacs_tui_tests::TuiTempDirectory::new("neomacs-current-matrix-clear-");
     let script = home.path().join("probe.el");
     let out = home.path().join("posns.el");
@@ -84,14 +84,16 @@ fn capture(program: PathBuf, gnu: bool, case: &str) -> String {
         session.text_grid().join("\n")
     );
     let contents = std::fs::read_to_string(out).expect("complete normalized ten-field capture");
-    let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tmp/posn-current-matrix-clear-captures");
-    std::fs::create_dir_all(&artifacts).expect("capture directory");
+    let artifacts = neomacs_test_env::TestScratchDir::new("posn-current-matrix-clear-captures")
+        .expect("create matrix-clear capture artifacts");
     std::fs::write(
-        artifacts.join(format!(
-            "{case}-{}-full.el",
-            if gnu { "gnu" } else { "neo" }
-        )),
+        artifacts.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!(
+                "{case}-{}-full.el",
+                if gnu { "gnu" } else { "neo" }
+            ))
+            .expect("relative test fixture path"),
+        ),
         &contents,
     )
     .expect("retain strict GNU evidence before comparison");
@@ -112,12 +114,13 @@ fn capture(program: PathBuf, gnu: bool, case: &str) -> String {
         8,
         "{case}: expected every full public Task3 posn capture: {contents}"
     );
-    contents
+    (contents, artifacts)
 }
 
 fn compare(case: &str) {
-    let gnu = capture(neomacs_tui_tests::oracle::gnu_oracle_program(), true, case);
-    let neo = capture(neomacs_tui_tests::neomacs_binary(), false, case);
+    let (gnu, _gnu_artifacts) =
+        capture(neomacs_tui_tests::oracle::gnu_oracle_program(), true, case);
+    let (neo, _neo_artifacts) = capture(neomacs_tui_tests::neomacs_binary(), false, case);
     assert_eq!(
         neo, gnu,
         "{case}: fresh GNU full posns; no expected tuple projection"

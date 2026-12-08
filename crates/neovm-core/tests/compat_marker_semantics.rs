@@ -1,7 +1,5 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 struct MarkerCase {
     name: &'static str,
     form: &'static str,
@@ -9,6 +7,7 @@ struct MarkerCase {
 
 #[test]
 fn compat_marker_semantics_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new("compat_marker_semantics_matches_gnu_emacs");
     let cases = [
         MarkerCase {
             name: "marker_object_shape_and_print",
@@ -105,9 +104,11 @@ fn compat_marker_semantics_matches_gnu_emacs() {
     ];
 
     for case in cases {
-        let gnu = run_oracle_eval(case.form)
+        let gnu = harness
+            .run_oracle_eval(case.form)
             .unwrap_or_else(|err| panic!("GNU oracle failed for {}: {err}", case.name));
-        let neovm = run_neovm_eval(case.form)
+        let neovm = harness
+            .run_neovm_eval(case.form)
             .unwrap_or_else(|err| panic!("NeoVM eval failed for {}: {err}", case.name));
         assert_eq!(
             neovm, gnu,

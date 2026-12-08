@@ -36,11 +36,8 @@ fn desktop_text_scale_two_matches_gnu_font_dpi() {
 
 fn check_text_scale(name: &str, factor: &str, dpi: u32, point_pixels: u32) {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/desktop-text-scaling-{name}-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-desktop-text-scaling")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     let schemas = artifacts.join("schemas");
     let config = artifacts.join("settings-config");

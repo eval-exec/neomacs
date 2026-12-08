@@ -81,18 +81,26 @@ pub(crate) enum AdmissionContext {
 /// - `ParallelArm::World(Arith(_) | Return(_))`: admitted for bytecode
 ///   opcodes only (`AdmissionContext::Opcode`); arithmetic primitives stay
 ///   gated through `IntKernel` / ticketed dispatch (A4).
-/// - Every other `Sealed(_)` (`ConsFieldWrite`, `ConsAllocation`, `HashRead`,
-///   `CanonicalSymbol`) and `World(PlainVar(_) | Escape)` is refused.
+/// - `ParallelArm::Sealed(ConsAllocation)`: admitted for the `Cons`/`List`
+///   opcodes only (ALLOCATION A3, policy generation 3). The serial VM bumps
+///   from the owner's book; `VmExec` escapes them to a serial ticket. The
+///   `cons`/`list` primitives reached through a call stay ticketed (A3b).
+/// - Every other `Sealed(_)` (`ConsFieldWrite`, `HashRead`,
+///   `CanonicalSymbol`) and `World(PlainVar(_) | Escape)` is refused, so an
+///   owner never stores into an existing object owner-locally.
 pub(crate) const fn admits_owner_slot(slot: DispatchSlot, ctx: AdmissionContext) -> bool {
     match (slot.arm, ctx) {
         (ParallelArm::Scalar, _) => true,
         (ParallelArm::Sealed(SealedAuthority::ConsFieldRead), _) => true,
         (ParallelArm::Sealed(SealedAuthority::HeaderWord), AdmissionContext::Primitive) => true,
         (ParallelArm::Sealed(SealedAuthority::HeaderWord), AdmissionContext::Opcode) => false,
+        (ParallelArm::Sealed(SealedAuthority::ConsAllocation), AdmissionContext::Opcode) => true,
+        (ParallelArm::Sealed(SealedAuthority::ConsAllocation), AdmissionContext::Primitive) => {
+            false
+        }
         (
             ParallelArm::Sealed(
                 SealedAuthority::ConsFieldWrite
-                | SealedAuthority::ConsAllocation
                 | SealedAuthority::HashRead
                 | SealedAuthority::CanonicalSymbol,
             ),

@@ -615,6 +615,7 @@ where
         //    calls that supply an explicit `native_body` still register via
         //    `begin_parallel_wait` and run `native_body` to completion.
         let is_routed_host_wait = matches!(wait, ParkWait::Host(_)) && native_body.is_none();
+        let park_started = std::time::Instant::now();
         let registered_wait = !matches!(wait, ParkWait::Yield) && !is_routed_host_wait;
         match wait {
             ParkWait::Yield => {}
@@ -706,6 +707,7 @@ where
         // 5. Re-request a fresh serial turn at the ring tail and reattach
         //    (reattach retires the `RootBatchLease`, restores JIT pins, and
         //    restores `DetachedOwner::saved_thread_id`).
+        let host_route_settled = is_routed_host_wait.then(std::time::Instant::now);
         #[cfg(test)]
         invoke_before_park_regrant_hook_for_test();
         let witness = RootlessTurnWitness::parked_in_transport_table(park_token);
@@ -721,6 +723,7 @@ where
                 }
             }
         };
+        let host_route_regranted = is_routed_host_wait.then(std::time::Instant::now);
         let (seat2, local2, guard2) = match receive::<P, std::convert::Infallible, A>(
             state.home,
             grant,
@@ -751,11 +754,28 @@ where
         *state.active_slot = Some((seat2, guard2));
         state
             .ops
-            .reattach_with(|d, t| ev.reattach(d, t))
+            .reattach_with(|d, t| ev.reattach_mid_turn(d, t))
             .map_err(|r| SerialParkFailure::PostDetach(PostDetachParkError::Reattach(r)))?;
         // Enforce this parallel owner's ThreadKey on resume (matching
         // `green/switch.rs:1000` and `reattach_serial_owner`).
         ev.threads.enter_thread(owner_key.id());
+        let park_ended = std::time::Instant::now();
+        let park_total = park_ended.saturating_duration_since(park_started);
+        let park_total_ns = u64::try_from(park_total.as_nanos()).unwrap_or(u64::MAX);
+        frame.add_detached_park_ns(park_total_ns);
+        if let (Some(settled), Some(regranted)) = (host_route_settled, host_route_regranted) {
+            let wait = regranted.saturating_duration_since(settled);
+            let hold = park_total.saturating_sub(wait);
+            if let Some(stats) = ev.parallel_turn_stats() {
+                stats.record_escape_class(
+                    super::driver_core::EscapeAttribution::per_op(
+                        super::driver_core::TicketEscapeClass::HostRoute,
+                    ),
+                    wait,
+                    hold,
+                );
+            }
+        }
         frame.put_state(state);
         Ok(outcome)
     };

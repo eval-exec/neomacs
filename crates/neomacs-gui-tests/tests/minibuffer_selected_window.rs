@@ -12,10 +12,8 @@ fn completion_survives_the_deleted_invoking_window() {
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
-    let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/minibuffer-selected-window-{}",
-        std::process::id()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-minibuffer-selected-window")
+        .expect("create owned GUI scratch");
     let backend = GuiBackend::LinuxWayland;
     std::fs::create_dir_all(&artifacts).unwrap();
     let ready = artifacts.join("minibuffer-selected-window.ready");

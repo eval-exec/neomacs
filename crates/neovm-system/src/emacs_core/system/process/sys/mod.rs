@@ -114,9 +114,12 @@ pub(crate) use child_wait::decode_wait_status;
 
 #[cfg(unix)]
 mod socket_options;
+#[cfg(windows)]
+#[path = "socket_options_windows.rs"]
+mod socket_options;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) use socket_options::set_socket_priority;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) use socket_options::{set_socket_dontroute, set_socket_linger};
 
 cfg_select! {

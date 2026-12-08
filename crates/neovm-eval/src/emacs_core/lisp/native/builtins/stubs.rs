@@ -114,7 +114,10 @@ struct NeomacsGuiFrameGeometry {
     native_insets: neovm_value::display_vocab::NativeFrameInsets,
     /// Menu, tool and compact band excluding the tab bar: the external bars.
     external_bar_height: i64,
+    menu_bar_global: bool,
     menu_bar_height: i64,
+    tool_bar_native_macos: bool,
+    tool_bar_external: bool,
     tool_bar_height: i64,
     tab_bar_height: i64,
     internal_border_width: i64,
@@ -163,6 +166,20 @@ fn neomacs_gui_frame_geometry(
         .copied()
         .filter(|value| !value.is_nil())
         .unwrap_or_else(|| Value::symbol("top"));
+    let tool_bar_native_macos = frame.uses_native_macos_tool_bar();
+    // GNU `src/nsfns.m:3606-3607`: on macOS NS, `tool-bar-external` reflects
+    // `FRAME_EXTERNAL_TOOL_BAR(f)` for every GUI frame (including child frames,
+    // which have `tool-bar-lines = 0` -> `nil`).
+    let tool_bar_external = if cfg!(target_os = "macos") {
+        frame.has_external_macos_tool_bar()
+    } else {
+        true
+    };
+    let tool_bar_height = if tool_bar_native_macos {
+        i64::from(frame.native_frame_insets.tool_bar_height())
+    } else {
+        i64::from(frame.reserved_tool_bar_height())
+    };
     Ok(Some(NeomacsGuiFrameGeometry {
         width: i64::from(frame.width),
         height: i64::from(frame.height),
@@ -170,8 +187,11 @@ fn neomacs_gui_frame_geometry(
         top: frame.top_pos,
         native_insets: frame.native_frame_insets,
         external_bar_height,
+        menu_bar_global: frame.uses_global_macos_menu_bar(),
         menu_bar_height: i64::from(frame.menu_bar_height),
-        tool_bar_height: i64::from(frame.reserved_tool_bar_height()),
+        tool_bar_native_macos,
+        tool_bar_external,
+        tool_bar_height,
         tab_bar_height: i64::from(frame.tab_bar_height),
         internal_border_width: frame.internal_border_width().max(0),
         tool_bar_position,
@@ -209,13 +229,26 @@ pub fn neomacs_frame_geometry_value(
     let Some(geometry) = neomacs_gui_frame_geometry(ctx, frame)? else {
         return Ok(Value::NIL);
     };
+    let outer_width = geometry
+        .width
+        .saturating_add(i64::from(geometry.native_insets.horizontal()));
+    let outer_height = geometry
+        .height
+        .saturating_add(i64::from(geometry.native_insets.vertical()));
     let menu_width = if geometry.menu_bar_height > 0 {
         geometry.width
     } else {
         0
     };
+    // GNU `src/nsfns.m:3573-3575`: on macOS NS, `tool_bar_width` is
+    // `outer_width - 2 * internal_border_width` when `tool_bar_height > 0`,
+    // and `0` otherwise.
     let tool_width = if geometry.tool_bar_height > 0 {
-        geometry.width
+        if geometry.tool_bar_native_macos {
+            (outer_width - 2 * geometry.internal_border_width).max(0)
+        } else {
+            geometry.width
+        }
     } else {
         0
     };
@@ -226,12 +259,6 @@ pub fn neomacs_frame_geometry_value(
     };
     let pair = |car: i64, cdr: i64| Value::cons(Value::fixnum(car), Value::fixnum(cdr));
     let entry = |name: &'static str, value: Value| Value::cons(Value::symbol(name), value);
-    let outer_width = geometry
-        .width
-        .saturating_add(i64::from(geometry.native_insets.horizontal()));
-    let outer_height = geometry
-        .height
-        .saturating_add(i64::from(geometry.native_insets.vertical()));
     let (ext_border_w, ext_border_h) = geometry.native_insets.external_border_size();
     let title_bar_h = geometry.native_insets.title_bar_height();
     Ok(Value::list(vec![
@@ -243,11 +270,27 @@ pub fn neomacs_frame_geometry_value(
         ),
         entry("outer-border-width", Value::fixnum(0)),
         entry("title-bar-size", pair(0, i64::from(title_bar_h))),
-        // Both bars are outside the native frame in the Gtk+/NS reference.
-        entry("menu-bar-external", Value::T),
+        // On macOS NS (`src/nsfns.m:3604-3605`), the menu bar lives in the
+        // system global screen bar outside every window, so GNU reports
+        // `(menu-bar-external . nil)` and `(menu-bar-size 0 . 0)`.
+        entry(
+            "menu-bar-external",
+            if geometry.menu_bar_global {
+                Value::NIL
+            } else {
+                Value::T
+            },
+        ),
         entry("menu-bar-size", pair(menu_width, geometry.menu_bar_height)),
         entry("tab-bar-size", pair(tab_width, geometry.tab_bar_height)),
-        entry("tool-bar-external", Value::T),
+        entry(
+            "tool-bar-external",
+            if geometry.tool_bar_external {
+                Value::T
+            } else {
+                Value::NIL
+            },
+        ),
         entry("tool-bar-position", geometry.tool_bar_position),
         entry("tool-bar-size", pair(tool_width, geometry.tool_bar_height)),
         entry(

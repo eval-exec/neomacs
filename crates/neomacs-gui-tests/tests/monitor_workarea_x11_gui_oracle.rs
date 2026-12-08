@@ -197,7 +197,7 @@ fn parse(output: &str) -> Vec<WorkareaStep> {
 
 fn observe(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     binary: &Path,
     session_env: &[(String, String)],
     mode: &str,
@@ -209,7 +209,7 @@ fn observe(
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new("monitor-workarea-x11", &fixture),
     )
     .without_paint_proof()
@@ -252,8 +252,10 @@ fn neo_binary(root: &Path) -> PathBuf {
 
 #[test]
 fn x11_frame_monitor_workarea_matches_gnu_across_ewmh_and_gtk_workareas() {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests/monitor-workarea-x11/ewmh");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-monitor-workarea-x11-gui-oracle")
+        .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -264,9 +266,15 @@ fn x11_frame_monitor_workarea_matches_gnu_across_ewmh_and_gtk_workareas() {
     let gnu_session = start_xvfb_with_dpi(&artifacts.join("gnu-session"), 1280, 720, 96)
         .expect("start Xvfb for GNU oracle");
     let _gnu_wm = EwmhWorkareaStub::attach(gnu_session.env(), true, [0, 28, 1280, 644]);
+    let run_scratch_1 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-monitor_workarea_x11_gui_oracle-{}",
+        "gnu"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_1.clone());
     let (gnu, gnu_out) = observe(
         &root,
-        &artifacts.join("gnu"),
+        &run_scratch_1,
         &oracle.executable_path(),
         gnu_session.env(),
         "ewmh",
@@ -277,13 +285,13 @@ fn x11_frame_monitor_workarea_matches_gnu_across_ewmh_and_gtk_workareas() {
     let neo_session = start_xvfb_with_dpi(&artifacts.join("neo-session"), 1280, 720, 96)
         .expect("start Xvfb for Neomacs");
     let _neo_wm = EwmhWorkareaStub::attach(neo_session.env(), true, [0, 28, 1280, 644]);
-    let (actual, neo_out) = observe(
-        &root,
-        &artifacts.join("neo"),
-        &neo,
-        neo_session.env(),
-        "ewmh",
-    );
+    let run_scratch_2 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-monitor_workarea_x11_gui_oracle-{}",
+        "neo"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_2.clone());
+    let (actual, neo_out) = observe(&root, &run_scratch_2, &neo, neo_session.env(), "ewmh");
 
     assert_eq!(
         actual, gnu,
@@ -302,8 +310,10 @@ fn x11_frame_monitor_workarea_matches_gnu_across_ewmh_and_gtk_workareas() {
 
 #[test]
 fn x11_frame_monitor_workarea_ignores_stale_property_without_ewmh_wm_check_like_gnu() {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests/monitor-workarea-x11/no-wm");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-monitor-workarea-x11-gui-oracle")
+        .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -314,9 +324,15 @@ fn x11_frame_monitor_workarea_ignores_stale_property_without_ewmh_wm_check_like_
     let gnu_session = start_xvfb_with_dpi(&artifacts.join("gnu-session"), 1280, 720, 96)
         .expect("start Xvfb for GNU oracle");
     let _gnu_prop = EwmhWorkareaStub::attach(gnu_session.env(), false, [0, 28, 1280, 644]);
+    let run_scratch_3 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-monitor_workarea_x11_gui_oracle-{}",
+        "gnu"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_3.clone());
     let (gnu, gnu_out) = observe(
         &root,
-        &artifacts.join("gnu"),
+        &run_scratch_3,
         &oracle.executable_path(),
         gnu_session.env(),
         "no-wm",
@@ -327,13 +343,13 @@ fn x11_frame_monitor_workarea_ignores_stale_property_without_ewmh_wm_check_like_
     let neo_session = start_xvfb_with_dpi(&artifacts.join("neo-session"), 1280, 720, 96)
         .expect("start Xvfb for Neomacs");
     let _neo_prop = EwmhWorkareaStub::attach(neo_session.env(), false, [0, 28, 1280, 644]);
-    let (actual, neo_out) = observe(
-        &root,
-        &artifacts.join("neo"),
-        &neo,
-        neo_session.env(),
-        "no-wm",
-    );
+    let run_scratch_4 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-monitor_workarea_x11_gui_oracle-{}",
+        "neo"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_4.clone());
+    let (actual, neo_out) = observe(&root, &run_scratch_4, &neo, neo_session.env(), "no-wm");
 
     assert_eq!(
         actual, gnu,

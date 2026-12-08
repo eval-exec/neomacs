@@ -245,3 +245,18 @@ fn raw_name_copies_match_the_objc2_wrappers_on_a_describable_font() {
         Some(unsafe { font.post_script_name() }.to_string())
     );
 }
+
+/// GNU Emacs 31.1 `macos-ns` (`src/macfont.m:1119-1160`) does not alias
+/// `"Sans Serif"` / `"sans-serif"` / `"sans"` to Helvetica (`CTFontUIFontType::User`),
+/// so `face-font-family-alternatives` (`lisp/faces.el:136`) can resolve
+/// `variable-pitch` and `tab-line` to Tahoma instead of Helvetica.
+#[test]
+fn coretext_does_not_intercept_sans_serif_ahead_of_face_alternatives() {
+    use crate::font_backend::FontBackend as _;
+
+    let backend = CoreTextBackend::default();
+    assert_eq!(backend.resolve_family("Sans Serif"), "Sans Serif");
+    assert_eq!(backend.resolve_family("sans-serif"), "sans-serif");
+    assert_eq!(backend.resolve_family("sans"), "sans");
+    assert_ne!(backend.resolve_family("monospace"), "monospace");
+}

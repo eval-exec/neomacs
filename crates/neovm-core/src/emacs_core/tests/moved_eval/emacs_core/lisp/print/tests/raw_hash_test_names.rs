@@ -22,8 +22,11 @@ fn character_codes(bytes: Vec<u8>) -> Value {
 
 #[test]
 fn custom_hash_test_names_preserve_raw_bytes_escaping_and_symbol_identity() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "custom_hash_test_names_preserve_raw_bytes_escaping_and_symbol_identity",
+    );
     crate::test_utils::init_test_tracing();
-    let expected = gnu_expectation();
+    let expected = gnu_expectation(&test_spawn);
     let ctx = crate::test_utils::runtime_startup_context();
     let name = LispString::from_emacs_bytes(vec![0xc0, 0x80]);
     let ids = [
@@ -68,14 +71,14 @@ fn custom_hash_test_names_preserve_raw_bytes_escaping_and_symbol_identity() {
     assert_eq!(print_value(&actual), expected.trim_end());
 }
 
-fn gnu_expectation() -> String {
+fn gnu_expectation(test_spawn: &crate::test_utils::CanonicalTestSpawn) -> String {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let fixture = root.join(
         "src/emacs_core/tests/moved_eval/emacs_core/lisp/print/tests/raw_hash_test_names.expect",
     );
     if std::env::var("UPDATE_EXPECT").as_deref() == Ok("1") {
-        let script = root
-            .join("../../tmp")
+        let script = test_spawn
+            .tmpdir()
             .join(format!("raw-hash-test-names-{}.el", std::process::id()));
         let form = r#"(mapcar (lambda (name) (define-hash-table-test name 'eq 'sxhash-eq) (let ((h (make-hash-table :test name))) (list (eq (hash-table-test h) name) (string-to-list (prin1-to-string h)) (string-to-list (prin1-to-string h t)) (string-to-list (format "%s" h))))) (list (intern (string-to-multibyte "\x80")) (make-symbol (string-to-multibyte "\x80")) (make-symbol "a b") (make-symbol "eql")))"#;
         std::fs::write(
@@ -84,7 +87,7 @@ fn gnu_expectation() -> String {
         )
         .unwrap();
         // Campaign nextest runs already enclose this child in a PID sandbox.
-        let mut command = crate::test_utils::gnu_probe_command();
+        let mut command = test_spawn.gnu_probe_command();
         let result = command
             .args(["-Q", "--batch", "-l"])
             .arg(&script)

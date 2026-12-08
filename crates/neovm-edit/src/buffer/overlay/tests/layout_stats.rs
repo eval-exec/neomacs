@@ -6,11 +6,8 @@
 
 use super::*;
 
-fn set_layout_stats_env() {
-    let dir = std::env::temp_dir().join(format!(
-        "neomacs-overlay-layout-stats-{}",
-        std::process::id()
-    ));
+fn set_layout_stats_env(scratch: &neomacs_test_env::TestScratchDir) {
+    let dir = scratch.path();
     std::fs::create_dir_all(&dir).expect("overlay layout stats tempdir");
     // SAFETY: nextest runs this test in its own process, and this runs before
     // any worker can read the once-per-process knob.
@@ -36,7 +33,11 @@ fn three_overlays() -> OverlayList {
 
 #[test]
 fn layout_stats_record_a_whole_buffer_rebuild_and_its_view() {
-    set_layout_stats_env();
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "layout_stats_record_a_whole_buffer_rebuild_and_its_view",
+    )
+    .expect("create owned test scratch");
+    set_layout_stats_env(&scratch);
     crate::test_utils::init_test_tracing();
     assert!(
         overlay_layout_stats_enabled(),
@@ -71,7 +72,11 @@ fn layout_stats_record_a_whole_buffer_rebuild_and_its_view() {
 
 #[test]
 fn layout_stats_range_view_attaches_entries_without_a_rebuild() {
-    set_layout_stats_env();
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "layout_stats_range_view_attaches_entries_without_a_rebuild",
+    )
+    .expect("create owned test scratch");
+    set_layout_stats_env(&scratch);
     crate::test_utils::init_test_tracing();
     reset_overlay_layout_stats();
     let list = three_overlays();

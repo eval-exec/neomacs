@@ -530,12 +530,16 @@ pub(crate) struct GuiFrameNativeWindowState {
     pub(super) last_reported_outer_position: Option<(i32, i32)>,
     /// Last native fullscreen/maximized state observed from the OS window.
     pub(super) last_reported_fullscreen: Option<WindowFullscreenMode>,
-    /// Last native decoration insets (logical Emacs pixels) reported to the evaluator.
-    pub(super) last_reported_frame_insets: Option<(u32, u32, u32, u32)>,
+    /// Last native decoration insets (left, top, right, bottom, tool_bar_height)
+    /// in logical Emacs pixels reported to the evaluator.
+    pub(super) last_reported_frame_insets: Option<(u32, u32, u32, u32, u32)>,
     /// Resize publication and async configure tracking for this native window.
     pub(super) resize_tracker: NativeResizeTracker,
     /// Programmatic vs external move-frame notification gate.
     pub(super) move_gate: ProgrammaticMoveGate,
+    /// Per-window native macOS `NSToolbar` owner (zero TLS).
+    #[cfg(target_os = "macos")]
+    pub(super) macos_tool_bar: Option<super::macos_tool_bar::WindowToolBarState>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -724,7 +728,7 @@ impl GuiFrameNativeWindowState {
         }
     }
 
-    pub(super) fn logical_frame_insets(&self) -> (u32, u32, u32, u32) {
+    pub(super) fn logical_frame_insets(&self) -> (u32, u32, u32, u32, u32) {
         let scale = if self.scale_factor.is_finite() && self.scale_factor > 0.0 {
             self.scale_factor
         } else {
@@ -732,12 +736,22 @@ impl GuiFrameNativeWindowState {
         };
         let to_logical = |px: u32| -> u32 { ((px as f64) / scale).round().max(0.0) as u32 };
         let insets = self.content_insets;
-        (
-            to_logical(insets.left),
-            to_logical(insets.top),
-            to_logical(insets.right),
-            to_logical(insets.bottom),
-        )
+        let left = to_logical(insets.left);
+        let top = to_logical(insets.top);
+        let right = to_logical(insets.right);
+        let bottom = to_logical(insets.bottom);
+        #[cfg(target_os = "macos")]
+        let tool_bar_height = {
+            let (_title_h, tb_h) = super::macos_tool_bar::measure_window_chrome_heights(
+                self.window.as_ref(),
+                self.chrome.decorations_enabled,
+                Some(top.saturating_sub(bottom)),
+            );
+            tb_h.min(top.saturating_sub(bottom))
+        };
+        #[cfg(not(target_os = "macos"))]
+        let tool_bar_height = 0;
+        (left, top, right, bottom, tool_bar_height)
     }
 
     pub(super) fn observe_and_publish_frame_insets(
@@ -746,7 +760,7 @@ impl GuiFrameNativeWindowState {
         emacs_frame_id: u64,
     ) {
         let observed = self.logical_frame_insets();
-        if self.last_reported_frame_insets.is_none() && observed == (0, 0, 0, 0) {
+        if self.last_reported_frame_insets.is_none() && observed == (0, 0, 0, 0, 0) {
             self.last_reported_frame_insets = Some(observed);
             return;
         }
@@ -754,12 +768,13 @@ impl GuiFrameNativeWindowState {
             return;
         }
         self.last_reported_frame_insets = Some(observed);
-        let (left, top, right, bottom) = observed;
+        let (left, top, right, bottom, tool_bar_height) = observed;
         comms.send_input(crate::thread_comm::InputEvent::WindowFrameInsetsChanged {
             left,
             top,
             right,
             bottom,
+            tool_bar_height,
             emacs_frame_id,
         });
     }
@@ -2457,6 +2472,109 @@ impl GuiFrameWindowState {
         self.observe_and_publish_frame_insets(comms, emacs_frame_id);
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn apply_macos_tool_bar_snapshot_and_publish(
+        &mut self,
+        host: &mut super::macos_tool_bar::MacosToolBarHost,
+        comms: &crate::thread_comm::RenderComms,
+        snapshot: neomacs_display_protocol::tool_bar::NativeToolBarSnapshot,
+    ) {
+        let target_fid = self.render.emacs_frame_id;
+        let FrameLifecycle::Active { native, .. } = &mut self.lifecycle else {
+            host.queue_pending_snapshot(snapshot);
+            return;
+        };
+        let old_insets = native.content_insets;
+        let old_surface = (native.width, native.height);
+        let old_content = native.content_size();
+        let inhibit_implied_resize = snapshot.inhibit_implied_resize;
+        let is_fullscreen_or_maximized = native.window.fullscreen().is_some()
+            || native.window.is_maximized()
+            || matches!(
+                native.last_reported_fullscreen,
+                Some(
+                    WindowFullscreenMode::Maximized
+                        | WindowFullscreenMode::Fullscreen
+                        | WindowFullscreenMode::Fullboth
+                        | WindowFullscreenMode::Fullheight
+                )
+            );
+        let decorated = native.chrome.decorations_enabled;
+        if !host.apply_snapshot(
+            native.window.as_ref(),
+            decorated,
+            &mut native.macos_tool_bar,
+            snapshot,
+        ) {
+            return;
+        }
+        native.refresh_content_geometry();
+        // When attaching/detaching the external `NSToolbar` changes top insets
+        // on a windowed frame:
+        // - If `frame-inhibit-implied-resize` does NOT inhibit `tool-bar-lines`,
+        //   preserve the editor content height (`old_content + new_insets`) and
+        //   let the outer window grow/shrink by the toolbar height.
+        // - If `frame-inhibit-implied-resize` DOES inhibit `tool-bar-lines`
+        //   (`src/nsfns.m:770`, `src/frame.c:200-217`), restore `old_surface`
+        //   so AppKit's automatic `setToolbar:` frame resize does not alter the
+        //   outer window height and the toolbar height is absorbed by the
+        //   content area.
+        // On maximized or fullscreen windows the outer frame stays pinned to
+        // the screen/workarea.
+        if !is_fullscreen_or_maximized && native.content_insets != old_insets {
+            let (target_w, target_h) = if inhibit_implied_resize {
+                old_surface
+            } else {
+                native
+                    .content_insets
+                    .surface_size(old_content.0, old_content.1)
+            };
+            let requested = winit::dpi::PhysicalSize::new(target_w, target_h);
+            if let Some(applied) = native.window.request_surface_size(requested.into()) {
+                native.width = applied.width;
+                native.height = applied.height;
+            }
+        }
+        // Re-synchronize chrome/surface state and compare the resulting content
+        // size against `old_content` (captured BEFORE `apply_snapshot` mutated
+        // `native.content_insets` / `native.width` / `native.height`) so Lisp
+        // always receives `WindowResize` when toolbar toggle changes content height
+        // (e.g., under `frame-inhibit-implied-resize = t` or maximized).
+        let _ = self.synchronize_window_chrome();
+        let new_content = self.content_size();
+        if new_content != old_content {
+            let scale_factor = self.scale_factor();
+            let (width, height) = super::state::emacs_pixels_from_window_size(
+                new_content.0,
+                new_content.1,
+                scale_factor,
+            );
+            self.note_published_content_size(target_fid, width, height, scale_factor);
+            comms.send_input(crate::thread_comm::InputEvent::WindowResize {
+                emacs_frame_id: target_fid,
+                width,
+                height,
+                scale_factor,
+            });
+        }
+        self.observe_and_publish_frame_insets(comms, target_fid);
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn sync_macos_tool_bar_decorations(
+        &mut self,
+        host: &mut super::macos_tool_bar::MacosToolBarHost,
+        decorated: bool,
+    ) {
+        if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
+            host.sync_window_decorations(
+                native.window.as_ref(),
+                decorated,
+                &mut native.macos_tool_bar,
+            );
+        }
+    }
+
     pub(super) fn content_size(&self) -> (u32, u32) {
         match &self.lifecycle {
             FrameLifecycle::Active { native, .. } => native.content_size(),
@@ -3050,6 +3168,9 @@ pub(crate) struct GuiFrameWindowManager {
     pub(super) option_as_alt: neomacs_display_protocol::OptionAsAltShape,
     /// Session-level graphical window identity (Wayland `app_id`, X11 `WM_CLASS`).
     window_identity: crate::window_identity::WindowIdentity,
+    /// Render-thread owner for macOS per-window `NSToolbar` coordination (zero TLS).
+    #[cfg(target_os = "macos")]
+    pub(super) macos_tool_bar: super::macos_tool_bar::MacosToolBarHost,
 }
 
 /// A request to create a new OS window.
@@ -3081,6 +3202,89 @@ impl GuiFrameWindowManager {
             fps_enabled: false,
             option_as_alt: neomacs_display_protocol::OptionAsAltShape::Both,
             window_identity: crate::window_identity::WindowIdentity::default(),
+            #[cfg(target_os = "macos")]
+            macos_tool_bar: super::macos_tool_bar::MacosToolBarHost::default(),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn install_macos_tool_bar(
+        &mut self,
+        input_tx: &crossbeam_channel::Sender<crate::thread_comm::InputEvent>,
+        proxy: winit::event_loop::EventLoopProxy,
+    ) {
+        self.macos_tool_bar.install(input_tx, proxy);
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn set_macos_tool_bar_modifier_policy(
+        &self,
+        policy: neomacs_display_protocol::ModifierPolicy,
+    ) {
+        self.macos_tool_bar.set_modifier_policy(policy);
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn apply_macos_tool_bar_snapshot_and_publish(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        snapshot: neomacs_display_protocol::tool_bar::NativeToolBarSnapshot,
+    ) {
+        let fid = snapshot.frame_id;
+        let key = if self.windows.contains_key(&FrameKey::Adopted(fid)) {
+            Some(FrameKey::Adopted(fid))
+        } else if self.is_primary_frame_id(fid) {
+            Some(self.primary_frame_key())
+        } else {
+            None
+        };
+        if let Some(key) = key
+            && let Some(window) = self.windows.get_mut(&key)
+        {
+            window.apply_macos_tool_bar_snapshot_and_publish(
+                &mut self.macos_tool_bar,
+                comms,
+                snapshot,
+            );
+        } else {
+            self.macos_tool_bar.queue_pending_snapshot(snapshot);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn sync_primary_macos_tool_bar_decorations(&mut self, decorated: bool) {
+        let key = self.primary_frame_key();
+        if let Some(window) = self.windows.get_mut(&key) {
+            window.sync_macos_tool_bar_decorations(&mut self.macos_tool_bar, decorated);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn sync_all_macos_tool_bar_decorations_and_publish(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        decorated: bool,
+    ) {
+        for window in self.windows.values_mut() {
+            let target_fid = window.render.emacs_frame_id;
+            window.sync_macos_tool_bar_decorations(&mut self.macos_tool_bar, decorated);
+            window.synchronize_window_chrome_and_publish(comms, target_fid);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn remove_macos_tool_bar(&mut self, emacs_frame_id: u64) {
+        if let Some(window) = self.windows.get_mut(&FrameKey::Adopted(emacs_frame_id))
+            && let FrameLifecycle::Active { native, .. } = &mut window.lifecycle
+        {
+            self.macos_tool_bar.remove_window(
+                emacs_frame_id,
+                Some(native.window.as_ref()),
+                Some(&mut native.macos_tool_bar),
+            );
+        } else {
+            self.macos_tool_bar
+                .remove_window(emacs_frame_id, None, None);
         }
     }
 
@@ -3560,6 +3764,8 @@ impl GuiFrameWindowManager {
                                     last_reported_frame_insets: None,
                                     resize_tracker: NativeResizeTracker::default(),
                                     move_gate: ProgrammaticMoveGate::host_default(),
+                                    #[cfg(target_os = "macos")]
+                                    macos_tool_bar: None,
                                 },
                                 mouse_hidden_for_typing: false,
                                 ime_enabled: false,
@@ -3573,6 +3779,15 @@ impl GuiFrameWindowManager {
                         self.windows.get_mut(&FrameKey::Adopted(req.emacs_frame_id))
                         && let FrameLifecycle::Active { native, .. } = &mut state.lifecycle
                     {
+                        #[cfg(target_os = "macos")]
+                        {
+                            self.macos_tool_bar.apply_pending_for_window(
+                                req.emacs_frame_id,
+                                native.window.as_ref(),
+                                native.chrome.decorations_enabled,
+                                &mut native.macos_tool_bar,
+                            );
+                        }
                         native.refresh_content_geometry();
                         state.render.set_surface_state(native.surface_state());
                         native.seed_published_content_size(req.emacs_frame_id);

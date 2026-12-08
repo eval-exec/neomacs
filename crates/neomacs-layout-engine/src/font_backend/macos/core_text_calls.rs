@@ -7,7 +7,8 @@
 //! those contracts are checked here once rather than at every resolver call.
 
 use super::super::{
-    FontCandidateQuery, FontCandidateScope, FontSlant, FontWidth, PlatformFontDesignMetrics,
+    CoreTextCoverageBitmap, FontCandidateQuery, FontCandidateScope, FontSlant, FontWidth,
+    PlatformFontDesignMetrics,
 };
 use neomacs_display_protocol::font::{FontBackendKind, FontVariationCoord, ResolvedFontIdentity};
 use objc2_core_foundation::{
@@ -50,9 +51,12 @@ pub(super) fn available_family_names() -> Vec<String> {
 }
 
 pub(super) fn resolve_generic_family(family: &str) -> Option<String> {
+    // GNU Emacs 31.1 macos-ns uses `mac-ct` (`src/macfont.m:1119-1160`), which
+    // does not alias "Sans Serif" / "sans-serif" / "sans" to Helvetica
+    // (`CTFontUIFontType::User`), allowing `face-font-family-alternatives`
+    // (`lisp/faces.el:136`) to select Tahoma for `variable-pitch` / `tab-line`.
     let kind = match family.trim().to_ascii_lowercase().as_str() {
         "fixed" | "mono" | "monospace" => CTFontUIFontType::UserFixedPitch,
-        "sans" | "sans-serif" | "sans serif" => CTFontUIFontType::User,
         _ => return None,
     };
     // SAFETY: `None` is explicitly accepted for the optional language and the
@@ -125,6 +129,83 @@ pub(super) fn candidates(query: &FontCandidateQuery) -> Vec<Candidate> {
         .filter(|font| font_supports_query_languages(font, query))
         .filter_map(candidate_from_font)
         .collect()
+}
+
+/// Like [`candidates`], but also snapshots each listed `CTFont`'s own
+/// `CFCharacterSet` bitmap before releasing the CoreText handle.
+///
+/// Used when caching base named-family candidates so that every listed face —
+/// including variable-font named instances whose PostScript names are not
+/// returned by `CTFontManagerCreateFontDescriptorsFromURL(url)` — keeps the
+/// exact character-set coverage CoreText attached to the listed `CTFont`.
+pub(super) fn candidates_with_coverage(
+    query: &FontCandidateQuery,
+) -> Vec<(Candidate, Option<CoreTextCoverageBitmap>)> {
+    let Some(coverage) = CoverageFilter::new(query) else {
+        return Vec::new();
+    };
+    let fonts = match &query.scope {
+        FontCandidateScope::Family(family) => family_fonts(family.as_str()),
+        FontCandidateScope::All => all_fonts(),
+        FontCandidateScope::NativeFallback { base_family } => {
+            fallback_fonts(base_family.as_str(), query)
+        }
+    };
+    fonts
+        .into_iter()
+        .filter(|font| coverage.accepts(font))
+        .filter(|font| font_supports_query_languages(font, query))
+        .filter_map(|font| {
+            let bitmap = font_character_set_bitmap(&font);
+            let candidate = candidate_from_font(font)?;
+            Some((candidate, bitmap))
+        })
+        .collect()
+}
+
+fn font_character_set_bitmap(font: &CTFont) -> Option<CoreTextCoverageBitmap> {
+    // SAFETY: `font` is a live retained CTFont; `character_set()` returns a
+    // retained immutable CFCharacterSet.
+    let charset = unsafe { font.character_set() };
+    // SAFETY: `None` selects CoreFoundation's default allocator; `charset` is live.
+    let data = unsafe { CFCharacterSet::new_bitmap_representation(None, Some(&charset)) }?;
+    Some(CoreTextCoverageBitmap::from_cf_bitmap(&data.to_vec()))
+}
+
+/// Snapshot the `CFCharacterSet` bitmap of one already-opened CoreText font
+/// (GNU `macfont_has_char`, `src/macfont.m:2849-2875`) without retaining any
+/// CoreFoundation object across calls.
+///
+/// Opens via [`open_exact_coretext_font`] first so that when
+/// `identity.file_path` is present, CoreText resolves the descriptor from that
+/// exact file URL. If `CTFontManagerCreateFontDescriptorsFromURL` does not list
+/// a variable-font named instance's PostScript name, falls back to
+/// `CTFont::with_name(postscript_name)` verified against BOTH exact PostScript
+/// name AND matching file URL (when `identity.file_path` is present).
+/// Variation coordinates do not affect `CFCharacterSet` coverage and are
+/// omitted by the caller.
+pub(super) fn font_coverage_bitmap(
+    identity: &ResolvedFontIdentity,
+) -> Option<CoreTextCoverageBitmap> {
+    if let Ok(font) = open_exact_coretext_font(identity, 0.0) {
+        return font_character_set_bitmap(&font);
+    }
+    let ps = identity.postscript_name.as_deref()?;
+    let name = CFString::from_str(ps);
+    // SAFETY: null selects the identity CTM. CoreText silently substitutes a
+    // fallback font when `ps` does not exist, so verify exact PostScript name
+    // and (when present) matching file URL before accepting the handle.
+    let font = unsafe { CTFont::with_name(&name, 0.0, ptr::null()) };
+    if font_postscript_name(&font).as_deref() != Some(ps) {
+        return None;
+    }
+    if let Some(expected_path) = identity.file_path.as_deref() {
+        let descriptor = unsafe { font.font_descriptor() };
+        if descriptor_path(&descriptor).as_deref() != Some(Path::new(expected_path)) {
+            return None;
+        }
+    }
+    font_character_set_bitmap(&font)
 }
 
 pub(super) fn design_metrics(
@@ -546,6 +627,14 @@ impl CoreTextFaceCacheKey {
             font_size_bits: font_size.to_bits(),
         }
     }
+
+    fn matches_request(&self, identity: &ResolvedFontIdentity, font_size: f32) -> bool {
+        self.font_size_bits == font_size.to_bits()
+            && self.file_face_index == identity.file_face_index()
+            && self.file_path == identity.file_path
+            && self.postscript_name == identity.postscript_name
+            && self.variation_coords.as_slice() == identity.variation_coords.as_slice()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -572,6 +661,10 @@ pub(crate) struct CoreTextFaceCache {
 impl CoreTextFaceCache {
     pub(crate) fn clear(&mut self) {
         self.faces.clear();
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.faces.len()
     }
 
     /// Unshaped glyph codes and ink extents from one exact sized CoreText font
@@ -601,16 +694,56 @@ impl CoreTextFaceCache {
         ))
     }
 
+    /// Single-character rounded advance without allocating a batch `Vec` or
+    /// computing ink bounding rects (`src/macfont.m:macfont_glyph_extents`).
+    pub(crate) fn glyph_advance_for_char(
+        &mut self,
+        identity: &ResolvedFontIdentity,
+        font_size: f32,
+        ch: char,
+    ) -> Result<Option<f32>, String> {
+        if !font_size.is_finite() || font_size <= 0.0 {
+            return Err("opened font pixel size must be finite and positive".to_owned());
+        }
+        if identity.backend != FontBackendKind::CoreText {
+            return Err(format!(
+                "CoreText glyph probe does not support backend {:?}",
+                identity.backend
+            ));
+        }
+        let face = self.sized_face(identity, font_size)?;
+        Ok(measure_single_coretext_advance(
+            &face.font,
+            face.spacing,
+            ch,
+        ))
+    }
+
     fn sized_face(
         &mut self,
         identity: &ResolvedFontIdentity,
         font_size: f32,
     ) -> Result<&SizedCoreTextFace, String> {
-        let key = CoreTextFaceCacheKey::from_request(identity, font_size);
-        if let Some(index) = self.faces.iter().position(|face| face.key == key) {
-            let face = self.faces.remove(index).expect("matched face is present");
+        if self
+            .faces
+            .front()
+            .is_some_and(|face| face.key.matches_request(identity, font_size))
+        {
+            return Ok(&self.faces[0]);
+        }
+        if let Some(offset) = self
+            .faces
+            .iter()
+            .skip(1)
+            .position(|face| face.key.matches_request(identity, font_size))
+        {
+            let face = self
+                .faces
+                .remove(offset + 1)
+                .expect("matched face is present");
             self.faces.push_front(face);
         } else {
+            let key = CoreTextFaceCacheKey::from_request(identity, font_size);
             let font = open_exact_coretext_font(identity, font_size)?;
             let spacing = coretext_font_spacing(&font, font_size);
             if self.faces.len() == CORETEXT_FACE_CACHE_CAP {
@@ -800,14 +933,8 @@ fn monospace_width_multiplier(space_width: i32, fwidth: f64) -> i32 {
     }
 }
 
-/// Convert raw CoreText horizontal advance and bounding rect into GNU
-/// `macfont_glyph_extents` integer pixel extents (`src/macfont.m:1265-1368`).
-fn coretext_glyph_extents_from_raw(
-    advance_width: f64,
-    bounds: CGRect,
-    spacing: CoreTextSpacing,
-) -> neomacs_font_materializer::GlyphTextExtents {
-    let (width_int, width_frac) = match spacing {
+fn coretext_rounded_advance_px(advance_width: f64, spacing: CoreTextSpacing) -> (f64, f64) {
+    match spacing {
         CoreTextSpacing::Mono { space_width } => {
             let multiplier = monospace_width_multiplier(space_width, advance_width);
             if multiplier != 0 {
@@ -825,7 +952,17 @@ fn coretext_glyph_extents_from_raw(
             let width_frac = ((advance_width - width_int) * MACFONT_WIDTH_FRAC_SCALE).round();
             (width_int, width_frac)
         }
-    };
+    }
+}
+
+/// Convert raw CoreText horizontal advance and bounding rect into GNU
+/// `macfont_glyph_extents` integer pixel extents (`src/macfont.m:1265-1368`).
+fn coretext_glyph_extents_from_raw(
+    advance_width: f64,
+    bounds: CGRect,
+    spacing: CoreTextSpacing,
+) -> neomacs_font_materializer::GlyphTextExtents {
+    let (width_int, width_frac) = coretext_rounded_advance_px(advance_width, spacing);
     let null_rect = !bounds.origin.x.is_finite()
         || !bounds.origin.y.is_finite()
         || !bounds.size.width.is_finite()
@@ -878,6 +1015,41 @@ fn coretext_glyph_extents_from_raw(
         ascent_px: normalize_zero(max_y as f32),
         descent_px: normalize_zero((-min_y) as f32),
     }
+}
+
+fn measure_single_coretext_advance(
+    font: &CTFont,
+    spacing: CoreTextSpacing,
+    ch: char,
+) -> Option<f32> {
+    let mut utf16 = [0u16; 2];
+    let units = ch.encode_utf16(&mut utf16);
+    let mut glyphs = [0u16; 2];
+    // SAFETY: `units` and `glyphs` both have at least `units.len()` valid
+    // elements for the duration of the CoreText call.
+    let mapped = unsafe {
+        font.glyphs_for_characters(
+            NonNull::new_unchecked(units.as_ptr().cast_mut()),
+            NonNull::new_unchecked(glyphs.as_mut_ptr()),
+            units.len() as isize,
+        )
+    };
+    let glyph = glyphs[0];
+    if !mapped || glyph == 0 {
+        return None;
+    }
+    // SAFETY: `&glyph` points to 1 initialized CGGlyph and null output
+    // pointers are documented by CoreText for single-glyph queries.
+    let advance = unsafe {
+        font.advances_for_glyphs(
+            CTFontOrientation::Default,
+            NonNull::from(&glyph),
+            ptr::null_mut(),
+            1,
+        )
+    };
+    let (width_int, _) = coretext_rounded_advance_px(advance, spacing);
+    Some(normalize_zero(width_int as f32))
 }
 
 fn measure_coretext_glyphs(

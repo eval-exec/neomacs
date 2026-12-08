@@ -6,10 +6,11 @@ publish = false
 license = "GPL-3.0-or-later"
 autotests = false
 
-# Protocol models and compile fixtures only; no production workspace dependency.
+# Protocol models, compile fixtures, and shared test environment only; no runtime dependency.
 [workspace]
 
 [dev-dependencies]
+neomacs-test-env = { path = "../../crates/neomacs-test-env" }
 loom = "=0.7.2"
 static_assertions = "=1.1.0"
 trybuild = "=1.0.121"

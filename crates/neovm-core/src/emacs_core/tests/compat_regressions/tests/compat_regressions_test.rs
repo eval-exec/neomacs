@@ -335,22 +335,21 @@ fn external_debugging_rejects_negative_fixnum() {
     }
 }
 
-fn debugging_output_test_file() -> tempfile::NamedTempFile {
-    let directory = std::env::current_dir()
-        .expect("current workspace directory")
-        .join("tmp/neovm-core-test-artifacts");
-    std::fs::create_dir_all(&directory).expect("create workspace-local test artifact directory");
-    tempfile::Builder::new()
+fn debugging_output_test_file() -> (neomacs_test_env::TestScratchDir, tempfile::NamedTempFile) {
+    let directory = neomacs_test_env::TestScratchDir::new("redirect-debugging-output")
+        .expect("create workspace-local test artifact directory");
+    let output = tempfile::Builder::new()
         .prefix("redirect-debugging-output-")
-        .tempfile_in(directory)
-        .expect("workspace-local debugging output file")
+        .tempfile_in(directory.path())
+        .expect("workspace-local debugging output file");
+    (directory, output)
 }
 
 #[test]
 fn redirect_debugging_output_captures_external_debugging_output() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
-    let output = debugging_output_test_file();
+    let (_directory, output) = debugging_output_test_file();
     let path = output.path();
     let path_value = Value::string(path.to_string_lossy().as_ref());
 
@@ -387,7 +386,7 @@ fn prin1_external_debugging_output_preserves_nested_unibyte_bytes_with_print_cir
         .set_symbol_value("locale-coding-system", Value::symbol("utf-8-unix"));
     eval.obarray_view_mut()
         .set_symbol_value("print-circle", Value::T);
-    let output = debugging_output_test_file();
+    let (_directory, output) = debugging_output_test_file();
     let path = output.path();
     let path_value = Value::string(path.to_string_lossy().as_ref());
 

@@ -593,7 +593,7 @@ mod tests {
                  (aset u ?a 'unrelated))"#,
         );
         let uniprop_like = eval_ok(&mut ctx, "(make-char-table 'char-code-property-table)");
-        neovm_value::chartab::set_char_table_ascii(uniprop_like, neovm_value::value::Value::NIL);
+        neovm_value::chartab::set_char_table_ascii(uniprop_like, neovm_value::value::Value::T);
 
         // F5: unrelated bool-vector writes (like ansi-color basic-faces / bool-vector-intersection).
         eval_ok(

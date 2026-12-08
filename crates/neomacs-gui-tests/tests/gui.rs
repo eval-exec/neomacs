@@ -22,6 +22,12 @@ mod child_frame_sizing;
 #[path = "clatter_notification.rs"]
 mod clatter_notification;
 
+#[path = "clear_face_cache_font_survival.rs"]
+mod clear_face_cache_font_survival;
+
+#[path = "position_query_fontification_extent.rs"]
+mod position_query_fontification_extent;
+
 #[path = "close_confirmation.rs"]
 mod close_confirmation;
 
@@ -56,6 +62,8 @@ mod bidi_paragraph_direction_785_r2_gui_oracle;
 mod composite_shaping_785_gui_oracle;
 #[path = "composition_gstring_metrics_n_orphan.rs"]
 mod composition_gstring_metrics_n_orphan;
+#[path = "composition_narrow_visible_cache.rs"]
+mod composition_narrow_visible_cache;
 #[path = "composition_retry_folded_buffer.rs"]
 mod composition_retry_folded_buffer;
 
@@ -174,6 +182,9 @@ mod indent_bars_stipple;
 #[path = "font_coverage.rs"]
 mod font_coverage;
 
+#[path = "cjk_scroll_font_has_char_gui_oracle.rs"]
+mod cjk_scroll_font_has_char_gui_oracle;
+
 #[path = "font_fallback_composite_ink.rs"]
 mod font_fallback_composite_ink;
 
@@ -271,6 +282,13 @@ mod ligature_compose;
 
 #[path = "macos_native_menus.rs"]
 mod macos_native_menus;
+#[path = "macos_startup_geometry_oracle.rs"]
+mod macos_startup_geometry_oracle;
+
+#[path = "macos_menu_bar_oracle.rs"]
+mod macos_menu_bar_oracle;
+#[path = "macos_tool_bar_oracle.rs"]
+mod macos_tool_bar_oracle;
 
 #[path = "minibuffer_line_gui.rs"]
 mod minibuffer_line_gui;
@@ -470,3 +488,7 @@ mod image_first_property_gui_oracle;
 #[cfg(target_os = "linux")]
 #[path = "window_skip_needs_no_redisplay_gui_oracle.rs"]
 mod window_skip_needs_no_redisplay_gui_oracle;
+
+#[cfg(target_os = "linux")]
+#[path = "motion_display_when_point_dependency.rs"]
+mod motion_display_when_point_dependency;

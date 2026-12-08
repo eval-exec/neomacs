@@ -1,6 +1,5 @@
 use crate::common;
 
-use common::run_oracle_eval;
 use neovm_core::emacs_core::{Context, format_eval_result};
 use neovm_core::window::DisplayFrameManagerExt;
 
@@ -15,6 +14,9 @@ fn run_neovm_eval_minimal_with_frame(form: &str) -> Result<String, String> {
 
 #[test]
 fn compat_delete_frame_sole_frame_error_semantics_match_gnu_emacs() {
+    let harness = common::CanonicalHarness::new(
+        "compat_delete_frame_sole_frame_error_semantics_match_gnu_emacs",
+    );
     let form = r#"(list
   (condition-case err
       (delete-frame nil)
@@ -23,7 +25,7 @@ fn compat_delete_frame_sole_frame_error_semantics_match_gnu_emacs() {
       (delete-frame nil t)
     (error err)))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
     let neovm = run_neovm_eval_minimal_with_frame(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,

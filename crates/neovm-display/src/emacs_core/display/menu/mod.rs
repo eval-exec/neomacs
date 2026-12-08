@@ -9,6 +9,7 @@ use neovm_value::error::{Flow, LispCondition};
 use neovm_value::value::Value;
 use resolve::parse;
 
+pub mod native_menu_bar;
 mod resolve;
 
 mod separators;

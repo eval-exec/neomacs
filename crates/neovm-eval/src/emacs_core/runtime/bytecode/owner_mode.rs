@@ -42,12 +42,13 @@
 
 use super::chunk::ByteCodeFunction;
 use crate::emacs_core::eval::Context;
+use crate::emacs_core::eval::parallel_entry::driver_core::EscapeAttribution;
 use crate::emacs_core::eval::parallel_exec::fixnum_kernel::PrimitiveArm;
 use crate::emacs_core::eval::parallel_exec::owner_ports::CalleeAdmission;
 use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
 use neovm_value::error::Flow;
 use neovm_value::intern::SymId;
-use neovm_value::tagged::gc::MutatorEntry;
+use neovm_value::tagged::gc::{HeapIdentity, MutatorEntry};
 use neovm_value::value::Value;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -59,6 +60,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 pub(crate) struct OwnerPollWords {
     stop: *const u64,
     hint: *const AtomicBool,
+    heap_identity: HeapIdentity,
+    thread_id: u64,
 }
 
 impl OwnerPollWords {
@@ -69,8 +72,37 @@ impl OwnerPollWords {
     /// for as long as the `Vm` holding these words runs. The borrows are
     /// erased here because the words outlive the port's `RefCell` borrow
     /// that produced them.
-    pub(crate) unsafe fn new(stop: *const u64, hint: *const AtomicBool) -> Self {
-        Self { stop, hint }
+    pub(crate) unsafe fn new(
+        stop: *const u64,
+        hint: *const AtomicBool,
+        heap_identity: HeapIdentity,
+        thread_id: u64,
+    ) -> Self {
+        Self {
+            stop,
+            hint,
+            heap_identity,
+            thread_id,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn heap_identity(&self) -> HeapIdentity {
+        self.heap_identity
+    }
+
+    #[inline(always)]
+    pub(crate) fn thread_id(&self) -> u64 {
+        self.thread_id
+    }
+
+    /// `Acquire` check of the owner's `SignalHint` pending flag, used by
+    /// turn-free final `mutex-unlock` so a pending `thread-signal` escapes to
+    /// the serial path to run GNU's `post_acquire_global_lock`.
+    #[inline(always)]
+    pub(crate) fn signal_hint_pending(&self) -> bool {
+        // SAFETY: `self.hint` is live for the run (see `new`).
+        unsafe { (*self.hint).load(Ordering::Acquire) }
     }
 
     /// The fast path: a stop is requested or a signal is pending. The stop
@@ -83,7 +115,7 @@ impl OwnerPollWords {
         // the entry, and written only atomically; `AtomicU64::from_ptr` is
         // the reader `Mutator::poll_word_ptr` documents for Rust callers.
         let stop = unsafe { AtomicU64::from_ptr(self.stop.cast_mut()) }.load(Ordering::Acquire);
-        if stop & MutatorEntry::POLL_STOP_REQUESTED != 0 {
+        if stop & (MutatorEntry::POLL_STOP_REQUESTED | MutatorEntry::POLL_QUIT_PENDING) != 0 {
             return true;
         }
         // SAFETY: as above.
@@ -122,7 +154,17 @@ pub(crate) trait OwnerVmPort {
     /// prepared callee). The owner is collected against the request's roots
     /// until the grant. The VM fills it through `EscapeRoots`
     /// (`Vm::owner_ticket_begin`). The next operation runs attached.
-    fn ticket_begin(&mut self, ctx: &mut Context, carried: &[Value]);
+    fn ticket_begin(
+        &mut self,
+        ctx: &mut Context,
+        carried: &[Value],
+        attribution: EscapeAttribution,
+    );
+
+    /// Refine the active escape's attribution while attached under the ticket
+    /// (used by `Op::Call` after acquiring the ticket so callee symbol
+    /// resolution reads the World only while attached).
+    fn set_active_escape_attribution(&mut self, attribution: EscapeAttribution);
 
     /// Give the ticket back and detach again, carrying CARRIED: the values
     /// the ticket's work returned into Rust locals, which the returned ticket

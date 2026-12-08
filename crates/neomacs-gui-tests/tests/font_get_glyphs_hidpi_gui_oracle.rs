@@ -63,7 +63,7 @@ fn raster_grid(png: &Path) -> Value {
 
 fn observe(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     binary: &Path,
     environment: &[(String, String)],
     fontconfig: &Path,
@@ -76,11 +76,11 @@ fn observe(
     } else {
         GuiBackend::LinuxX11
     };
-    let files = GuiArtifactSet::new(artifacts, backend, "font-get-glyphs-hidpi");
+    let files = GuiArtifactSet::new(&artifacts, backend, "font-get-glyphs-hidpi");
     let mut plan = GuiTestPlan::new(
         backend,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new(
             "font-get-glyphs-hidpi",
             root.join("crates/neomacs-gui-tests/fixtures/font-get-glyphs-hidpi.el"),
@@ -286,12 +286,10 @@ fn assert_one_grid(observation: &Observation) {
 
 #[test]
 fn opened_font_glyphs_match_layout_and_raster_at_native_scale_two() {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!(
-        "tmp/font-get-glyphs-hidpi-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-font-get-glyphs-hidpi-gui-oracle")
+        .expect("create owned GUI scratch");
     let fontconfig = crate::desktop_font_pins::desktop_font_fontconfig(&artifacts);
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
@@ -303,12 +301,18 @@ fn opened_font_glyphs_match_layout_and_raster_at_native_scale_two() {
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let mut observations = Vec::new();
     for height in [113, 120] {
+        let run_scratch_1 = neomacs_test_env::TestScratchDir::new(&format!(
+            "gui-font_get_glyphs_hidpi_gui_oracle-{}",
+            format!("gnu-{height}")
+        ))
+        .expect("create owned GUI run scratch");
+        run_scratch.push(run_scratch_1.clone());
         let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
             .start_session(artifacts.join(format!("gnu-session-{height}")))
             .unwrap();
         observations.push(observe(
             &root,
-            &artifacts.join(format!("gnu-{height}")),
+            &run_scratch_1,
             &oracle.executable_path(),
             session.env(),
             &fontconfig,
@@ -317,6 +321,12 @@ fn opened_font_glyphs_match_layout_and_raster_at_native_scale_two() {
         ));
     }
     for height in [113, 120] {
+        let run_scratch_2 = neomacs_test_env::TestScratchDir::new(&format!(
+            "gui-font_get_glyphs_hidpi_gui_oracle-{}",
+            format!("neo-{height}")
+        ))
+        .expect("create owned GUI run scratch");
+        run_scratch.push(run_scratch_2.clone());
         let session = start_weston_with_desktop(
             &artifacts.join(format!("neo-session-{height}")),
             WaylandOutput::HiDpi4k,
@@ -325,7 +335,7 @@ fn opened_font_glyphs_match_layout_and_raster_at_native_scale_two() {
         .unwrap();
         observations.push(observe(
             &root,
-            &artifacts.join(format!("neo-{height}")),
+            &run_scratch_2,
             &binary,
             session.env(),
             &fontconfig,

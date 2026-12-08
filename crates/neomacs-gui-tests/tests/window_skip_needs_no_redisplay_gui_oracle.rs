@@ -22,7 +22,7 @@ use std::{
 
 fn observe(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     backend: GuiBackend,
     binary: PathBuf,
     session_env: &[(String, String)],
@@ -30,8 +30,6 @@ fn observe(
 ) -> String {
     let fixture =
         root.join("crates/neomacs-gui-tests/fixtures/window-skip-needs-no-redisplay-oracle.el");
-    let _ = fs::remove_dir_all(artifacts);
-    fs::create_dir_all(artifacts).unwrap();
     let result_path = artifacts.join("probe-result.txt");
     let mut plan = GuiTestPlan::new(
         backend,
@@ -82,7 +80,8 @@ fn observe(
 #[test]
 fn window_skip_needs_no_redisplay_matches_gnu_gui_x11() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests/window-skip-needs-no-redisplay-oracle/x11");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-window-skip-needs-no-redisplay")
+        .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -92,12 +91,14 @@ fn window_skip_needs_no_redisplay_matches_gnu_gui_x11() {
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
 
+    let gnu_artifacts = neomacs_test_env::TestScratchDir::new("gui-window-skip-gnu")
+        .expect("create owned GUI run scratch");
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu-session"))
         .unwrap();
     let gnu = observe(
         &root,
-        &artifacts.join("gnu"),
+        &gnu_artifacts,
         GuiBackend::LinuxX11,
         oracle.executable_path(),
         &gnu_session.env(),
@@ -105,12 +106,14 @@ fn window_skip_needs_no_redisplay_matches_gnu_gui_x11() {
     );
     drop(gnu_session);
 
+    let neo_artifacts = neomacs_test_env::TestScratchDir::new("gui-window-skip-neo")
+        .expect("create owned GUI run scratch");
     let neo_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("neo-session"))
         .unwrap();
     let actual = observe(
         &root,
-        &artifacts.join("neo"),
+        &neo_artifacts,
         GuiBackend::LinuxX11,
         neo,
         &neo_session.env(),

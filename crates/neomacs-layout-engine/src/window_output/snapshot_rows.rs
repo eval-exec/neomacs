@@ -15,6 +15,7 @@ pub(crate) struct PreparedWindowRows {
     pub(crate) trailing_newline_ascent: Option<i64>,
     pub(crate) line_number_cols: i64,
     pub(crate) line_number_row_capacity: i64,
+    pub(crate) invisible_entry_starts: Vec<neovm_core::buffer::LispCharPos1>,
 }
 
 impl PreparedWindowRows {
@@ -86,6 +87,7 @@ impl PreparedWindowRows {
             trailing_newline_ascent: None,
             line_number_cols: 0,
             line_number_row_capacity: 0,
+            invisible_entry_starts: Vec::new(),
         }
     }
 }

@@ -173,7 +173,10 @@ fn assert_interactive_parity(form: &str, expected: expect_test::Expect) {
     )
     .unwrap();
     let run = |label: &str, binary: std::path::PathBuf| {
-        let result = temp.path().join(format!("{label}.result"));
+        let result = temp.path().join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("{label}.result"))
+                .expect("relative test fixture path"),
+        );
         run_editor(&binary, &script, &result);
         fs::read_to_string(&result).unwrap()
     };

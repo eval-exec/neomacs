@@ -138,6 +138,16 @@ impl DisplayRowLineEndFinalizer {
             );
             row.height_px = resolved.height;
             row.ascent_px = resolved.ascent;
+        } else if self.measurement_mode.uses_concrete_font_geometry() {
+            // A default-font newline still contributes its own font height to
+            // the row (GNU `gui_produce_glyphs` for '\n',
+            // `src/xdisp.c:33754-33798`), so a row of shorter-face glyphs
+            // followed by a default-face newline expands to the newline's line
+            // height.
+            crate::display_row::builder::DisplayRowVerticalMetrics::new(face.0, face.1)
+                .include_in_row(row);
+            resolved.height = row.height_px;
+            resolved.ascent = row.ascent_px;
         }
 
         // GNU order at a line end -- append_space_for_newline first, then

@@ -1807,12 +1807,15 @@ fn vm_the_dispatch_table_and_the_inventory_agree_on_all_89_opcodes() {
             }
         }
         // The unified `admits_owner_slot(..., AdmissionContext::Opcode)` admits
-        // Scalar, ConsFieldRead (A1/A3), Arith, and Return, and refuses
-        // ConsFieldWrite, ConsAllocation, PlainVar, and Escape (A4).
+        // Scalar, ConsFieldRead (A1/A3), ConsAllocation (ALLOCATION A3),
+        // Arith, and Return, and refuses ConsFieldWrite, PlainVar, and Escape
+        // (A4).
         let expected_admitted = matches!(
             slot.arm,
             ParallelArm::Scalar
-                | ParallelArm::Sealed(SealedAuthority::ConsFieldRead)
+                | ParallelArm::Sealed(
+                    SealedAuthority::ConsFieldRead | SealedAuthority::ConsAllocation
+                )
                 | ParallelArm::World(WorldSplit::Arith(_) | WorldSplit::Return(_))
         );
         assert_eq!(

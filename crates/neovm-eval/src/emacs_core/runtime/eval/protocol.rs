@@ -217,6 +217,44 @@ pub struct InitialGuiFrameDefaults {
     pub size: GuiFrameHostSize,
 }
 
+/// Opaque token proving a frame creator atomically claimed the host's single
+/// opening-frame slot during `prepare_or_claim_initial_gui_frame` (S3b.3 3b).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct OpeningGuiFrameToken(u64);
+
+impl OpeningGuiFrameToken {
+    pub const fn new(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
+/// Result of atomically arbitrating the host's single opening-frame slot
+/// and/or resolving initial graphical defaults (S3b.3 3b).
+#[derive(Clone, Debug)]
+pub enum OpeningGuiFrameClaim {
+    /// This creator won the host's single opening-frame slot and holds `token`.
+    /// It must either realize with `Some(token)` or release `token` if frame
+    /// creation aborts before realization.
+    Claimed {
+        token: OpeningGuiFrameToken,
+        defaults: Option<InitialGuiFrameDefaults>,
+        primary_size: Option<GuiFrameHostSize>,
+    },
+    /// Another creator already claimed/adopted the opening frame, no opening
+    /// frame is pending, or the caller did not ask to claim. `defaults` is
+    /// populated only when requested for a daemon TTY-reopen frame; `primary_size`
+    /// still carries `current_primary_window_size()` when the host provides one
+    /// without an active opening-frame claim.
+    NotClaimed {
+        defaults: Option<InitialGuiFrameDefaults>,
+        primary_size: Option<GuiFrameHostSize>,
+    },
+}
+
 /// A non-empty font-family name crossing from the platform display host into
 /// the evaluator.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -541,6 +579,25 @@ pub trait DisplayHost {
     ) -> Result<(), String> {
         Ok(())
     }
+    /// Update the native macOS global screen menu bar (`[NSApp setMainMenu:]`).
+    ///
+    /// No-op on platforms that render their menu bar inside the frame window.
+    fn update_native_menu_bar(
+        &mut self,
+        _snapshot: neomacs_display_protocol::menu::NativeMenuBarSnapshot,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    /// Update a macOS top-level window's native external `NSToolbar`.
+    ///
+    /// No-op on platforms that render their tool bar inside the frame window.
+    fn update_native_tool_bar(
+        &mut self,
+        _snapshot: neomacs_display_protocol::tool_bar::NativeToolBarSnapshot,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Apply the `undecorated` frame parameter to the platform window.
     ///
     /// GNU dispatches each frame parameter to a backend setter through
@@ -597,10 +654,67 @@ pub trait DisplayHost {
         Ok(None)
     }
 
+    /// Atomically arbitrate the host's single opening-frame slot and resolve
+    /// initial graphical defaults in one host operation (S3b.3 3b).
+    ///
+    /// Hosts that track a single opening primary window must override this
+    /// together with `release_opening_gui_frame_claim`,
+    /// `realize_gui_frame_with_claim`, and `finish_gui_frame_creation_with_claim`
+    /// so concurrent creators never both claim the opening frame.
+    fn prepare_or_claim_initial_gui_frame(
+        &mut self,
+        claim_opening: bool,
+        need_defaults_if_not_claimed: bool,
+    ) -> Result<OpeningGuiFrameClaim, String> {
+        if claim_opening && self.opening_gui_frame_pending() {
+            let defaults = self.prepare_initial_gui_frame()?;
+            let primary_size = self.current_primary_window_size();
+            return Ok(OpeningGuiFrameClaim::Claimed {
+                token: OpeningGuiFrameToken::new(1),
+                defaults,
+                primary_size,
+            });
+        }
+        let defaults = if need_defaults_if_not_claimed {
+            self.prepare_initial_gui_frame()?
+        } else {
+            None
+        };
+        let primary_size = self.current_primary_window_size();
+        Ok(OpeningGuiFrameClaim::NotClaimed {
+            defaults,
+            primary_size,
+        })
+    }
+
+    /// Release an opening-frame claim token if the claiming creator aborts
+    /// before realizing its frame.
+    fn release_opening_gui_frame_claim(&mut self, _token: OpeningGuiFrameToken) {}
+
+    /// Realize a newly built GUI frame, adopting the primary window iff
+    /// `opening_claim` matches this host's active opening claim.
+    fn realize_gui_frame_with_claim(
+        &mut self,
+        request: GuiFrameHostRequest,
+        _opening_claim: Option<OpeningGuiFrameToken>,
+    ) -> Result<(), String> {
+        self.realize_gui_frame(request)
+    }
+
     /// Complete creation after GNU Lisp has applied faces and delayed font
     /// parameters, before user `after-make-frame-functions` run.
     fn finish_gui_frame_creation(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
         Ok(())
+    }
+
+    /// Complete creation for a frame carrying an explicit opening-frame claim
+    /// token (S3b.3 3b).
+    fn finish_gui_frame_creation_with_claim(
+        &mut self,
+        request: GuiFrameHostRequest,
+        _opening_claim: Option<OpeningGuiFrameToken>,
+    ) -> Result<(), String> {
+        self.finish_gui_frame_creation(request)
     }
     /// True if `frame_id` was explicitly destroyed on this display host (used
     /// to surface `HostFrameError::StaleFrame` when a frame is deleted between

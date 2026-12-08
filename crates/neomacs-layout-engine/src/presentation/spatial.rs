@@ -217,7 +217,7 @@ impl PresentationSpatialPlan {
         &self.hit_index
     }
 
-    pub(crate) fn seal(self, state: &mut FrameDisplayState) -> Result<(), PresentedHitError> {
+    pub(crate) fn install_for_seal(self, state: &mut FrameDisplayState) {
         for (window, geometry) in self.windows {
             let Some(info) = state
                 .window_infos
@@ -243,6 +243,11 @@ impl PresentationSpatialPlan {
             }
         }
         state.presented_hit_index = self.hit_index;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seal(self, state: &mut FrameDisplayState) -> Result<(), PresentedHitError> {
+        self.install_for_seal(state);
         state.validate_spatial_projections()
     }
 }

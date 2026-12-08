@@ -14,6 +14,53 @@ fn parse(args: &[&str]) -> Result<PerfCommand, crate::PerfCliError> {
 }
 
 #[test]
+fn green_ping_pong_reports_parse_explicit_whole_process_runs() {
+    for (name, expected) in [
+        (
+            "green-thread-yield-ping-pong",
+            ScenarioId::GreenThreadYieldPingPong,
+        ),
+        (
+            "green-thread-mutex-handoff-ping-pong",
+            ScenarioId::GreenThreadMutexHandoffPingPong,
+        ),
+    ] {
+        let command = parse(&[
+            "run",
+            name,
+            "--iterations",
+            "200000",
+            "--frontend",
+            "batch",
+            "--hardware-counters",
+            "--counter-scope",
+            "whole-process",
+            "--cpu",
+            "6",
+            "--allow-local",
+        ])
+        .expect("explicit report run");
+        let PerfCommand::Run {
+            scenario,
+            iterations,
+            frontend,
+            counters,
+            machine,
+            ..
+        } = command
+        else {
+            panic!("run command changed kind");
+        };
+        assert_eq!(scenario, expected);
+        assert_eq!(iterations.get(), 200_000);
+        assert_eq!(frontend, Some(Frontend::Batch));
+        assert_eq!(counters, Some(CounterScope::WholeProcess));
+        assert_eq!(machine.cpu, Some(6));
+        assert!(machine.allow_local);
+    }
+}
+
+#[test]
 fn run_command_parses_into_a_typed_workload_request() {
     assert_eq!(
         parse(&[

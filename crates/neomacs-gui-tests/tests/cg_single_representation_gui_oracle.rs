@@ -45,13 +45,11 @@ fn gnu_oracle_binary() -> PathBuf {
     oracle.executable_path().to_path_buf()
 }
 
-fn scenario_dir(root: &Path, name: &str) -> PathBuf {
-    let dir = root.join(format!(
-        "target/neomacs-gui-tests/cg-opt-a-{name}-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
-    let _ = fs::remove_dir_all(&dir);
+fn scenario_dir(_root: &Path, name: &str) -> neomacs_test_env::TestScratchDir {
+    let dir = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-cg-single-representation-gui-oracle-{name}"
+    ))
+    .expect("create owned GUI scratch");
     fs::create_dir_all(&dir).expect("create cg option-a artifact directory");
     dir
 }
@@ -309,13 +307,19 @@ const BUSY_WORKER_PROBE_EL: &str = r#";;; -*- lexical-binding: t; -*-
          (kill-emacs 0))))))
 "#;
 
-fn run_gui_probe(binary: &Path, label: &str, elisp: &str) -> JsonValue {
+fn run_gui_probe(
+    binary: &Path,
+    label: &str,
+    elisp: &str,
+    run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
+) -> JsonValue {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
         .expect("workspace root")
         .to_path_buf();
     let artifacts = scenario_dir(&root, label);
+    run_scratch.push(artifacts.clone());
     let script_path = artifacts.join("probe.el");
     let ready_path = artifacts.join("ready");
     let caught_path = artifacts.join("caught");
@@ -363,13 +367,24 @@ fn run_gui_probe(binary: &Path, label: &str, elisp: &str) -> JsonValue {
 
 #[test]
 fn cg_busy_main_no_double_delivery_gui_oracle() {
+    let mut run_scratch = Vec::new();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
         .expect("workspace root")
         .to_path_buf();
-    let gnu = run_gui_probe(&gnu_oracle_binary(), "busy-main-gnu", BUSY_MAIN_PROBE_EL);
-    let neo = run_gui_probe(&neomacs_binary(&root), "busy-main-neo", BUSY_MAIN_PROBE_EL);
+    let gnu = run_gui_probe(
+        &gnu_oracle_binary(),
+        "busy-main-gnu",
+        BUSY_MAIN_PROBE_EL,
+        &mut run_scratch,
+    );
+    let neo = run_gui_probe(
+        &neomacs_binary(&root),
+        "busy-main-neo",
+        BUSY_MAIN_PROBE_EL,
+        &mut run_scratch,
+    );
 
     assert_eq!(
         neo, gnu,
@@ -385,6 +400,7 @@ fn cg_busy_main_no_double_delivery_gui_oracle() {
 
 #[test]
 fn cg_busy_worker_no_double_delivery_gui_oracle() {
+    let mut run_scratch = Vec::new();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
@@ -394,11 +410,13 @@ fn cg_busy_worker_no_double_delivery_gui_oracle() {
         &gnu_oracle_binary(),
         "busy-worker-gnu",
         BUSY_WORKER_PROBE_EL,
+        &mut run_scratch,
     );
     let neo = run_gui_probe(
         &neomacs_binary(&root),
         "busy-worker-neo",
         BUSY_WORKER_PROBE_EL,
+        &mut run_scratch,
     );
 
     assert_eq!(

@@ -976,6 +976,7 @@ fn captured_character_policy_selects_on_a_thread_without_evaluator_state() {
     };
     let policy = CapturedCharacterPolicy::capture(
         "Base Mono",
+        None,
         'あ',
         400,
         FontSlant::Normal,
@@ -1878,6 +1879,7 @@ fn fontset_family(
     resolver
         .resolve_character(
             "DejaVu Sans",
+            None,
             ch,
             400,
             FontSlant::Normal,
@@ -2646,13 +2648,42 @@ fn opened_identity_cache_separates_matched_entity_from_standalone_file_probe() {
     let matched_metrics = resolver
         .open_matched_entity_metrics(&matched, 16, None)
         .expect("matched entity metrics from design_metrics");
-    let file_metrics = resolver
-        .probe_file_entity_metrics(&path, 16, None)
-        .expect("standalone file metrics from FreeType");
-    assert_ne!(
-        matched_metrics, file_metrics,
-        "probe_file_entity_metrics must not receive cached design_metrics from open_matched_entity_metrics"
-    );
+    let file_metrics = resolver.probe_file_entity_metrics(&path, 16, None);
+    #[cfg(target_os = "linux")]
+    {
+        let file_metrics = file_metrics.expect("standalone file metrics from FreeType");
+        assert_ne!(
+            matched_metrics, file_metrics,
+            "probe_file_entity_metrics must not receive cached design_metrics from open_matched_entity_metrics"
+        );
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        // Targets without the Fontconfig/FreeType probe return `None` from
+        // `probe_file_entity_metrics` (`probe.rs:265-266, 975-982`); receiving
+        // `Some(matched_metrics)` would prove cache aliasing.
+        assert_eq!(
+            file_metrics, None,
+            "probe_file_entity_metrics must not receive cached design_metrics from open_matched_entity_metrics"
+        );
+    }
+
+    // Reverse order: populating `StandaloneFile` first (whether `Some(ft)` on
+    // Linux or `None` on macOS/Windows) must never shadow `MatchedEntity`.
+    let reverse_resolver = FontResolver::new(Box::new(EntityCachingBackend {
+        version: Arc::clone(&version),
+        list_calls: Arc::new(AtomicUsize::new(0)),
+        match_calls: Arc::new(AtomicUsize::new(0)),
+        metric_probes: Arc::new(AtomicUsize::new(0)),
+        missing_family: "Never".to_owned(),
+        include_missing_from_version: 0,
+    }));
+    let first_file_metrics = reverse_resolver.probe_file_entity_metrics(&path, 16, None);
+    assert_eq!(first_file_metrics, file_metrics);
+    let second_matched_metrics = reverse_resolver
+        .open_matched_entity_metrics(&matched, 16, None)
+        .expect("open_matched_entity_metrics must not receive cached standalone-file entry");
+    assert_eq!(second_matched_metrics, matched_metrics);
 }
 
 struct DirectWriteFixtureBackend {
@@ -2931,4 +2962,107 @@ fn windows_find_font_prefers_exact_and_closest_weight_over_earlier_relaxed_candi
         )
         .expect("Cascadia Mono unspecified weight");
     assert_eq!(unspecified.matched.weight(), Some(200));
+}
+
+#[test]
+fn character_fallback_prefers_inherited_face_foundry_before_relaxing() {
+    struct FoundryFallbackBackend;
+
+    fn foundry_candidate(family: &str, foundry: &str, path: &str) -> FontCandidate {
+        let mut c = candidate(family, 400, FontSlant::Normal, 0);
+        c.matched.identity = ResolvedFontIdentity::from_file(path, 0, None);
+        c.matched.locator = PlatformFontCandidateLocator::File(
+            FontFileAsset::new(path, 0).expect("valid fixture path"),
+        );
+        c.matched.metadata.foundry = Some(foundry.to_owned());
+        c.matched.metadata.spacing = None;
+        c
+    }
+
+    impl FontBackend for FoundryFallbackBackend {
+        fn kind(&self) -> FontBackendKind {
+            FontBackendKind::Fontconfig
+        }
+
+        fn list_families(&self) -> Vec<FontFamilyName> {
+            Vec::new()
+        }
+
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+
+        fn family_prefers_monospace(&self, family: &str) -> bool {
+            family.contains("Mono")
+        }
+
+        fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+            let RequiredFontCoverage::Character(ch) = query.required else {
+                return Vec::new();
+            };
+            if matches!(query.scope, FontCandidateScope::Family(_)) {
+                return Vec::new();
+            }
+            match ch {
+                // Discovery order puts GOOG ahead of PfEd (matching Ubuntu CI
+                // Fontconfig listing for U+05D0 / U+05D1).
+                '\u{05d0}' | '\u{05d1}' => vec![
+                    foundry_candidate("Noto Serif Hebrew", "GOOG", "/fonts/NotoSerifHebrew.ttf"),
+                    foundry_candidate("DejaVu Sans", "PfEd", "/fonts/DejaVuSans.ttf"),
+                ],
+                // Only GOOG covers U+0915 so PfEd must relax to unconstrained.
+                '\u{0915}' => vec![foundry_candidate(
+                    "Noto Sans Devanagari",
+                    "GOOG",
+                    "/fonts/NotoSansDevanagari.ttf",
+                )],
+                _ => Vec::new(),
+            }
+        }
+
+        fn advance_catalog_generation(&mut self) {}
+
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    let _eval = hold_fontset("(progn)");
+    let resolver = FontResolver::new(Box::new(FoundryFallbackBackend));
+    let fontset = crate::font::fallback_order::FaceFontsetId {
+        frame: 1,
+        face: 1,
+        face_epoch: 1,
+    };
+
+    let resolve = |foundry: Option<&str>, ch: char| {
+        resolver
+            .resolve_character(
+                "DejaVu Sans Mono",
+                foundry,
+                ch,
+                400,
+                FontSlant::Normal,
+                FontWidth::Normal,
+                selection_size(),
+                fontset,
+            )
+            .font
+            .expect("character fallback match")
+            .family()
+            .to_owned()
+    };
+
+    // GNU `font_find_for_lface` (`src/font.c:3267-3280, 3347-3376`):
+    // inherited foundry `"PfEd"` prefers `"DejaVu Sans"` over earlier `"GOOG"`.
+    assert_eq!(resolve(Some("PfEd"), '\u{05d0}'), "DejaVu Sans");
+    // Distinct foundries must not reuse the `"PfEd"` opened fallback or cache entry.
+    assert_eq!(resolve(Some("GOOG"), '\u{05d0}'), "Noto Serif Hebrew");
+    assert_eq!(resolve(Some("GOOG"), '\u{05d1}'), "Noto Serif Hebrew");
+    assert_eq!(resolve(Some("PfEd"), '\u{05d1}'), "DejaVu Sans");
+    // Unmatched foundry relaxes to unconstrained discovery order.
+    assert_eq!(resolve(Some("NONE"), '\u{05d0}'), "Noto Serif Hebrew");
+    assert_eq!(resolve(None, '\u{05d0}'), "Noto Serif Hebrew");
+    // When the inherited foundry has no font covering the character, relax cleanly.
+    assert_eq!(resolve(Some("PfEd"), '\u{0915}'), "Noto Sans Devanagari");
 }

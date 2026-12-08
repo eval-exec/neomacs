@@ -58,6 +58,7 @@ pub(super) struct WindowRowGeometry {
     current_row_first_display_pos: Option<LispCharPos1>,
     current_row_last_display_pos: Option<LispCharPos1>,
     current_row_end_source: DisplayRowEndSource,
+    current_row_leading_skip: neovm_core::window::DisplayRowLeadingSkip,
     truncated_end_buffer_pos: Option<LispCharPos1>,
     /// The end this row was closed at, when it is a position that draws no
     /// glyph of its own. Recorded rather than published on the spot so that
@@ -73,6 +74,8 @@ pub(super) struct WindowRowGeometry {
     current_row_line_number_cols: usize,
     line_number_cols: i64,
     line_number_row_capacity: i64,
+    invisible_entry_starts: Vec<LispCharPos1>,
+    last_invisible_span_end: Option<LispCharPos1>,
 }
 
 impl WindowRowGeometry {
@@ -96,6 +99,7 @@ impl WindowRowGeometry {
             current_row_first_display_pos: None,
             current_row_last_display_pos: None,
             current_row_end_source: DisplayRowEndSource::Buffer,
+            current_row_leading_skip: neovm_core::window::DisplayRowLeadingSkip::None,
             truncated_end_buffer_pos: None,
             current_row_terminator: None,
             current_row_display_string_terminator: None,
@@ -104,6 +108,8 @@ impl WindowRowGeometry {
             current_row_line_number_cols: 0,
             line_number_cols: 0,
             line_number_row_capacity: 0,
+            invisible_entry_starts: Vec::new(),
+            last_invisible_span_end: None,
         }
     }
 
@@ -190,6 +196,7 @@ impl WindowRowGeometry {
         prepared.trailing_newline_ascent = self.last_newline_ascent;
         prepared.line_number_cols = self.line_number_cols;
         prepared.line_number_row_capacity = self.line_number_row_capacity;
+        prepared.invisible_entry_starts = self.invisible_entry_starts;
         prepared
     }
 
@@ -468,6 +475,7 @@ impl WindowRowGeometry {
         x: i64,
     ) {
         self.current_row_line_number_cols = 0;
+        self.current_row_leading_skip = neovm_core::window::DisplayRowLeadingSkip::None;
         self.current_row_progress = Some(CurrentRowProgress {
             display_row_index,
             row,
@@ -569,13 +577,51 @@ impl WindowRowGeometry {
     /// 0` answers 202 for a line starting at 202 at hscroll 0, 5, 20 and 100
     /// alike (`scripts/l212-marker-column-probe.el`).
     ///
-    /// Deliberately narrower than [`Self::note_display_buffer_pos`]: the skipped
-    /// characters are not displayed, so they are the row's START and never its
-    /// END.
+    /// Deliberately narrower than [`Self::note_display_buffer_pos`]: the start
+    /// position does not contribute a drawn glyph end.
     pub(super) fn note_row_walk_start(&mut self, buffer_pos: LispCharPos1) {
         if self.current_row_first_display_pos.is_none() {
             self.current_row_first_display_pos = Some(buffer_pos);
         }
+    }
+
+    /// Record where a horizontally-scrolled row began before hscroll clipped
+    /// its left edge. Horizontal scroll dominates any invisible leading prefix
+    /// on the same row so `position_hidden_by_hscroll` stays true when hscroll
+    /// clipped the row's left edge.
+    pub(super) fn note_row_hscroll_start(&mut self, buffer_pos: LispCharPos1) {
+        if self.current_row_first_display_pos.is_none() {
+            self.current_row_first_display_pos = Some(buffer_pos);
+        }
+        self.current_row_leading_skip = neovm_core::window::DisplayRowLeadingSkip::Hscroll;
+    }
+
+    /// Record where a row's leading invisible span began when the row was not
+    /// clipped by horizontal scroll. Unlike [`Self::note_row_hscroll_start`], a
+    /// leading invisible span is NOT hidden by hscroll: GNU `pos_visible_p`
+    /// (`src/xdisp.c:1808-1813`) overshoots it to the row's first visible glyph.
+    pub(super) fn note_row_invisible_prefix_start(&mut self, buffer_pos: LispCharPos1) {
+        if self.current_row_first_display_pos.is_none() {
+            self.current_row_first_display_pos = Some(buffer_pos);
+            self.current_row_leading_skip = neovm_core::window::DisplayRowLeadingSkip::Invisible;
+        }
+    }
+
+    /// Record the first buffer charpos of a contiguous invisible span skipped
+    /// during the walk. Adjacent invisible runs collapse onto the first run's
+    /// entry charpos, matching GNU `it_props` (`src/xdisp.c:1012-1022`) running
+    /// `handle_fontified_prop` (`src/xdisp.c:4667-4688`) once before
+    /// `handle_invisible_prop` (`src/xdisp.c:5206-5244`) skips the entire
+    /// contiguous invisible region.
+    pub(super) fn note_invisible_fontification_stop(
+        &mut self,
+        start: LispCharPos1,
+        end: LispCharPos1,
+    ) {
+        if self.last_invisible_span_end != Some(start) {
+            self.invisible_entry_starts.push(start);
+        }
+        self.last_invisible_span_end = Some(end);
     }
 
     /// Publish the screen column a truncation `$` or continuation `\` covers,
@@ -703,6 +749,13 @@ impl WindowRowGeometry {
             col: progress.col,
         });
         None
+    }
+
+    #[inline]
+    pub(super) fn reserve_points(&mut self, additional: usize) {
+        if self.content_kind.has_points() {
+            self.points.reserve(additional);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -947,6 +1000,7 @@ impl WindowRowGeometry {
             start_buffer_pos: self.current_row_first_display_pos.take(),
             end_buffer_pos: self.current_row_last_display_pos.take(),
             end_source: std::mem::take(&mut self.current_row_end_source),
+            leading_skip: std::mem::take(&mut self.current_row_leading_skip),
             truncated_end_buffer_pos: self.truncated_end_buffer_pos.take(),
             // Fringe bitmaps are stamped onto the matrix row after the walk
             // that pushes this snapshot row, so they are filled in later from
@@ -993,6 +1047,7 @@ impl WindowRowGeometry {
             start_buffer_pos: None,
             end_buffer_pos: None,
             end_source: DisplayRowEndSource::Buffer,
+            leading_skip: neovm_core::window::DisplayRowLeadingSkip::None,
             truncated_end_buffer_pos: None,
             fringe: Default::default(),
         });

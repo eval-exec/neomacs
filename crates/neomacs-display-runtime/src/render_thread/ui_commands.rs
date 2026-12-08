@@ -234,6 +234,9 @@ impl RenderApp {
                 // to every live window and to windows opened later.
                 self.frame_windows
                     .apply_option_key_policy(policy.option_as_alt_shape());
+                #[cfg(target_os = "macos")]
+                self.frame_windows
+                    .set_macos_tool_bar_modifier_policy(policy);
             }
             ConfigCommand::SetScrollIndicators { enabled } => {
                 self.scroll_indicators_enabled = enabled;

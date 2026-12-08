@@ -69,7 +69,8 @@ pub(crate) fn window_pointer_source_map(
     let mut builder = PresentedPointerMapBuilder::new();
     for entry in &state.window_matrices {
         for (row_index, row) in entry.matrix.rows.iter().enumerate() {
-            if !row.enabled {
+            let runs = row.pointer_runs();
+            if !row.enabled || runs.is_empty() {
                 continue;
             }
             let row_bounds = entry.row_pixel_bounds(row.role);
@@ -89,7 +90,7 @@ pub(crate) fn window_pointer_source_map(
                 } else {
                     row_index as f32 * state.char_height
                 };
-            for run in row.pointer_runs() {
+            for run in runs {
                 let row_origin = if row.reversed_p {
                     row_bounds.x
                 } else {

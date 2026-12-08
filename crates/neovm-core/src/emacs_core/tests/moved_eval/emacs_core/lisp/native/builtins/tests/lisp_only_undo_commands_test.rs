@@ -394,9 +394,19 @@ fn undo_arms_match_gnu() {
 /// modified flag.
 #[test]
 fn undo_clears_the_modified_flag_through_the_first_change_entry_like_gnu() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "undo_clears_the_modified_flag_through_the_first_change_entry",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
 
-    let dir = std::env::temp_dir().join(format!("neo-undo-modtime-{}", std::process::id()));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neo-undo-modtime-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = std::fs::create_dir_all(&dir);
     let dir = dir.to_string_lossy().to_string();
 

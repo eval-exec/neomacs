@@ -63,7 +63,7 @@ fn shape_of((width, height): (u32, u32)) -> CursorShape {
 
 fn observe(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     backend: GuiBackend,
     binary: &Path,
     session_env: &[(String, String)],
@@ -76,7 +76,7 @@ fn observe(
     let mut plan = GuiTestPlan::new(
         backend,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new("frame-cursor-type", &fixture),
     )
     .with_program(binary.to_path_buf())
@@ -114,15 +114,15 @@ fn observe(
 
 /// GNU and Neomacs red-cursor bounding boxes for SHAPE (`None`: the frame
 /// parameter scenario), GNU on X11 and Neomacs on NEO_BACKEND.
-fn observe_both(neo_backend: GuiBackend, shape: Option<&str>) -> ((u32, u32), (u32, u32)) {
+fn observe_both(
+    neo_backend: GuiBackend,
+    shape: Option<&str>,
+    run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
+) -> ((u32, u32), (u32, u32)) {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root
-        .join("target/neomacs-gui-tests")
-        .join("frame-cursor-type")
-        .join(neo_backend.slug())
-        .join(shape.map_or("frame-parameter".to_owned(), |shape| {
-            shape.replace(|c: char| !c.is_ascii_alphanumeric(), "_")
-        }));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-frame-cursor-type-gui-oracle")
+        .expect("create owned GUI scratch");
+    run_scratch.push(artifacts.clone());
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -135,9 +135,15 @@ fn observe_both(neo_backend: GuiBackend, shape: Option<&str>) -> ((u32, u32), (u
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu-session"))
         .unwrap();
+    let run_scratch_1 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-frame_cursor_type_gui_oracle-{}",
+        "gnu"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_1.clone());
     let gnu = observe(
         &root,
-        &artifacts.join("gnu"),
+        &run_scratch_1,
         GuiBackend::LinuxX11,
         &oracle.executable_path(),
         &gnu_session.env(),
@@ -148,9 +154,15 @@ fn observe_both(neo_backend: GuiBackend, shape: Option<&str>) -> ((u32, u32), (u
     let neo_session = DisplayHarness::for_backend(neo_backend)
         .start_session(&artifacts.join("neo-session"))
         .unwrap();
+    let run_scratch_2 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-frame_cursor_type_gui_oracle-{}",
+        "neo"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_2.clone());
     let neo = observe(
         &root,
-        &artifacts.join("neo"),
+        &run_scratch_2,
         neo_backend,
         &neo,
         &neo_session.env(),
@@ -160,8 +172,11 @@ fn observe_both(neo_backend: GuiBackend, shape: Option<&str>) -> ((u32, u32), (u
     (gnu, neo)
 }
 
-fn frame_cursor_type_matches_gnu(neo_backend: GuiBackend) {
-    let (gnu, neo) = observe_both(neo_backend, None);
+fn frame_cursor_type_matches_gnu(
+    neo_backend: GuiBackend,
+    run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
+) {
+    let (gnu, neo) = observe_both(neo_backend, None, run_scratch);
     assert_eq!(
         shape_of(gnu),
         CursorShape::Bar,
@@ -184,8 +199,11 @@ fn frame_cursor_type_matches_gnu(neo_backend: GuiBackend) {
 /// size is compared as (width - box width, height - box height); an hbar's as
 /// (width - box width, height). Frame focus does not enter: GNU narrows only a
 /// bar narrower than its glyph on an unfocused frame.
-fn cursor_bar_sizes_match_gnu(neo_backend: GuiBackend) {
-    let (gnu_box, neo_box) = observe_both(neo_backend, Some("box"));
+fn cursor_bar_sizes_match_gnu(
+    neo_backend: GuiBackend,
+    run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
+) {
+    let (gnu_box, neo_box) = observe_both(neo_backend, Some("box"), run_scratch);
     let relative = |(width, height): (u32, u32), (box_width, box_height): (u32, u32), bar: bool| {
         let width = i64::from(width) - i64::from(box_width);
         let height = if bar {
@@ -197,7 +215,7 @@ fn cursor_bar_sizes_match_gnu(neo_backend: GuiBackend) {
     };
     let mut diverging = Vec::new();
     for (shape, bar) in [("hbar", false), ("(hbar . 5)", false), ("(bar . 99)", true)] {
-        let (gnu, neo) = observe_both(neo_backend, Some(shape));
+        let (gnu, neo) = observe_both(neo_backend, Some(shape), run_scratch);
         let (gnu_rel, neo_rel) = (relative(gnu, gnu_box, bar), relative(neo, neo_box, bar));
         if gnu_rel != neo_rel {
             diverging.push(format!(
@@ -215,20 +233,24 @@ fn cursor_bar_sizes_match_gnu(neo_backend: GuiBackend) {
 
 #[test]
 fn frame_cursor_type_set_after_startup_matches_gnu_on_x11() {
-    frame_cursor_type_matches_gnu(GuiBackend::LinuxX11);
+    let mut run_scratch = Vec::new();
+    frame_cursor_type_matches_gnu(GuiBackend::LinuxX11, &mut run_scratch);
 }
 
 #[test]
 fn frame_cursor_type_set_after_startup_matches_gnu_on_wayland() {
-    frame_cursor_type_matches_gnu(GuiBackend::LinuxWayland);
+    let mut run_scratch = Vec::new();
+    frame_cursor_type_matches_gnu(GuiBackend::LinuxWayland, &mut run_scratch);
 }
 
 #[test]
 fn cursor_bar_sizes_match_gnu_on_x11() {
-    cursor_bar_sizes_match_gnu(GuiBackend::LinuxX11);
+    let mut run_scratch = Vec::new();
+    cursor_bar_sizes_match_gnu(GuiBackend::LinuxX11, &mut run_scratch);
 }
 
 #[test]
 fn cursor_bar_sizes_match_gnu_on_wayland() {
-    cursor_bar_sizes_match_gnu(GuiBackend::LinuxWayland);
+    let mut run_scratch = Vec::new();
+    cursor_bar_sizes_match_gnu(GuiBackend::LinuxWayland, &mut run_scratch);
 }
