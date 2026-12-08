@@ -3476,6 +3476,30 @@ impl GuiFrameWindowManager {
         });
     }
 
+    /// Retain a frame title even while native creation is pending.
+    pub(super) fn set_title(&mut self, emacs_frame_id: u64, title: String) -> bool {
+        if let Some(window_state) = self.get_mut(emacs_frame_id) {
+            window_state.set_title(title);
+            return true;
+        }
+        if self.is_primary_frame_id(emacs_frame_id)
+            && let Some(primary) = self.primary_window_mut()
+        {
+            primary.chrome_mut().title = title;
+            return true;
+        }
+        let mut found = false;
+        for pending in self
+            .pending_creates
+            .iter_mut()
+            .filter(|pending| pending.emacs_frame_id == emacs_frame_id)
+        {
+            pending.title = title.clone();
+            found = true;
+        }
+        found
+    }
+
     /// Retain visibility even while native creation is pending.
     pub(super) fn set_visibility(
         &mut self,

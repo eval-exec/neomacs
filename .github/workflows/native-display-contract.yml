@@ -116,12 +116,13 @@ jobs:
         run: cargo nextest run --locked -p neomacs-gui-tests --test native_display --test-threads num-cpus --no-fail-fast
       - name: Native GUI startup, font, resize, rich scrolling and Windows focus
         if: runner.os == 'Windows'
-        # Keep --test-threads 1 on Windows: frame_focus_windows.rs drives real
-        # desktop foreground focus via SetForegroundWindow/SendInput.
+        # frame_focus_windows.rs posts WM_SETFOCUS/WM_KILLFOCUS and key
+        # messages directly to its own child HWNDs without touching desktop
+        # foreground focus, so the Windows suite runs safely in parallel.
         env:
           NEOMACS_GUI_RESOURCE_FAMILY: Consolas
           NEOMACS_GUI_RESOURCE_FONT: Consolas-16
-        run: cargo nextest run --locked -p neomacs-gui-tests --test native_display --test-threads 1 --no-fail-fast
+        run: cargo nextest run --locked -p neomacs-gui-tests --test native_display --test-threads num-cpus --no-fail-fast
       - name: Upload native evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

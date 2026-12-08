@@ -374,12 +374,6 @@ const SLEEP_ALLOWLIST: &[SleepAllowance] = &[
         reason: "800 ms focus settle before warping the pointer; then the drag's move/press/move cadence",
     },
     SleepAllowance {
-        file: "tests/native_display/frame_focus_windows.rs",
-        scope: "tap",
-        kinds: &[SleepKind::InputCadence],
-        reason: "30 ms between SendInput key taps",
-    },
-    SleepAllowance {
         file: "tests/native_menus/interaction.rs",
         scope: "stable_screen",
         kinds: &[SleepKind::BlindSettle],
@@ -569,7 +563,7 @@ const SLEEP_PINS: &[(&str, SleepPin)] = &[
     (
         "neomacs-gui-tests",
         SleepPin {
-            total: 42,
+            total: 41,
             blind_settle: 16,
         },
     ),
