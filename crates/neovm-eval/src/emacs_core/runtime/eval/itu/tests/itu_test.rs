@@ -955,6 +955,7 @@ fn c3_2_lisp_reachable_cons_mutations_under_itu_never_hit_foreign_heap_and_match
         }
         neomacs_test_oracle::gnu::OracleMode::Verify
         | neomacs_test_oracle::gnu::OracleMode::Live => {
+            let oracle = crate::test_utils::gnu_oracle();
             let owner = crate::test_utils::CanonicalTestSpawn::new("itu-c3-2-reachable-cons");
             let printed_form = format!("(prin1 {form})");
             let output = owner
@@ -967,6 +968,11 @@ fn c3_2_lisp_reachable_cons_mutations_under_itu_never_hit_foreign_heap_and_match
                 "GNU C3-2 comparison failed: {output:?}"
             );
             let gnu = String::from_utf8(output.stdout).expect("GNU printed UTF-8 result");
+            eprintln!(
+                "ITU C3-2 GNU: {}\n{}\nform={form}\nGNU stdout={gnu:?}\nNeo={neo}",
+                oracle.stamp(),
+                oracle.recipe_check_output(),
+            );
             assert_eq!(gnu.trim(), neo);
         }
         neomacs_test_oracle::gnu::OracleMode::Refresh => {
@@ -975,9 +981,27 @@ fn c3_2_lisp_reachable_cons_mutations_under_itu_never_hit_foreign_heap_and_match
     }
 }
 
+#[cfg(feature = "jit")]
+#[derive(Clone, Copy, Debug)]
+enum M3ConsStoreFixture {
+    Handcrafted,
+    GnuCompiledDup,
+}
+
 #[test]
 #[cfg(feature = "jit")]
 fn m3_p10_jit_cons_stores_under_engaged_itu_all_reach_shim_and_notify_sink() {
+    m3_p10_cons_stores_with_exact_opt_fixture(M3ConsStoreFixture::Handcrafted);
+}
+
+#[test]
+#[cfg(feature = "jit")]
+fn m3_p10_gnu_compiled_dup_cons_store_under_engaged_itu_reaches_shim_and_notifies_sink() {
+    m3_p10_cons_stores_with_exact_opt_fixture(M3ConsStoreFixture::GnuCompiledDup);
+}
+
+#[cfg(feature = "jit")]
+fn m3_p10_cons_stores_with_exact_opt_fixture(fixture: M3ConsStoreFixture) {
     use crate::emacs_core::bytecode::ByteCodeFunctionExt;
     use crate::emacs_core::bytecode::opcode::Op;
     use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
@@ -985,6 +1009,29 @@ fn m3_p10_jit_cons_stores_under_engaged_itu_all_reach_shim_and_notify_sink() {
     use neovm_value::intern::intern;
     use neovm_value::tagged::gc::{BarrierWindow, neovm_jit_unobserved_collection_owner};
     use neovm_value::tagged::value::TAG_MASK;
+
+    let (proof_name, expected_raw, expected_ops, expected_depth, expected_store_pc): (
+        &str,
+        &[u8],
+        &[Op],
+        usize,
+        usize,
+    ) = match fixture {
+        M3ConsStoreFixture::Handcrafted => (
+            "p10-bc-opt-unknown-cons-setcar-fixnum",
+            &[192, 160, 135],
+            &[Op::Constant(0), Op::Setcar, Op::Return],
+            2,
+            1,
+        ),
+        M3ConsStoreFixture::GnuCompiledDup => (
+            "p10-bc-opt-gnu-compiled-dup-setcar-fixnum",
+            &[137, 192, 160, 135],
+            &[Op::Dup, Op::Constant(0), Op::Setcar, Op::Return],
+            3,
+            2,
+        ),
+    };
 
     // 1. Start with ITU Off and warm seven ordinary hot-JIT controls.
     //    Compile a separate straightline fixture with an exact Opt witness below.
@@ -1023,7 +1070,13 @@ fn m3_p10_jit_cons_stores_under_engaged_itu_all_reach_shim_and_notify_sink() {
              ;; The owner has no prior consp branch/refinement that could erase
              ;; the explicit adjacent CheckType(CONS) emitted for Setcar.
              (fset 'p10-bc-opt-unknown-cons-setcar-fixnum
-                   (make-byte-code 257 (unibyte-string 192 160 135) [77] 2)))"#,
+                   (make-byte-code 257 (unibyte-string 192 160 135) [77] 2))
+             ;; Exact GNU-compiled duplicate form captured by the attested oracle.
+             ;; Initial stack [c]; dup keeps c beneath the returned stored value.
+             ;; Byte / executable PC: 0 Dup, 1 Constant(0), 2 Setcar, 3 Return.
+             ;; The maximum stack is [c, c, 77], so declared depth is 3.
+             (fset 'p10-bc-opt-gnu-compiled-dup-setcar-fixnum
+                   (make-byte-code 257 (unibyte-string 137 192 160 135) [77] 3)))"#,
     );
     let jit_names = [
         "p10-bc-setcar",
@@ -1078,43 +1131,58 @@ fn m3_p10_jit_cons_stores_under_engaged_itu_all_reach_shim_and_notify_sink() {
     // Own-crate tests call only the private origin, never the signed authority.
     let proof_function = ctx
         .obarray
-        .symbol_function("p10-bc-opt-unknown-cons-setcar-fixnum")
+        .symbol_function(proof_name)
         .expect("registered straightline proof fixture");
     let proof_store_pc = {
         let bc = proof_function
             .get_bytecode_data()
             .expect("straightline proof bytecode");
-        let mapping = bc
-            .executable_gnu_byte_offset_map()
-            .expect("straightline proof GNU byte map");
         assert_eq!(
-            mapping
-                .iter()
-                .map(|entry| (entry.byte_offset, entry.instruction_index))
-                .collect::<Vec<_>>(),
-            vec![(0, 0), (1, 1), (2, 2)],
-            "raw GNU byte offsets must map to the intended executable PCs"
+            bc.gnu_bytecode_bytes()
+                .expect("straightline proof GNU bytes")
+                .as_slice(),
+            expected_raw,
+            "{fixture:?}: retain the exact GNU instruction bytes"
         );
+        assert_eq!(
+            bc.max_stack().get(),
+            expected_depth,
+            "{fixture:?}: declared depth"
+        );
+        assert_eq!(
+            bc.constants().as_slice(),
+            &[neovm_value::value::Value::fixnum(77)],
+            "{fixture:?}: exact stored constant"
+        );
+        // Offset maps are optional for non-Switch streams. The complete raw
+        // bytes and actual decoded sequence establish each fixture's source PC.
         let ops = bc.executable_ops();
-        assert_eq!(ops.len(), 3);
-        assert!(matches!(ops[0], Op::Constant(0)));
-        assert!(matches!(ops[1], Op::Setcar));
-        assert!(matches!(ops[2], Op::Return));
-        mapping
+        assert_eq!(
+            ops, expected_ops,
+            "{fixture:?}: exact executable instructions"
+        );
+        let store_pcs: Vec<_> = ops
             .iter()
-            .find(|entry| entry.byte_offset == 1)
-            .expect("raw GNU byte1 is Setcar")
-            .instruction_index
+            .enumerate()
+            .filter_map(|(pc, op)| matches!(op, Op::Setcar).then_some(pc))
+            .collect();
+        assert_eq!(
+            store_pcs,
+            vec![expected_store_pc],
+            "{fixture:?}: unique Setcar"
+        );
+        store_pcs[0]
     };
     let proof_leaf = crate::test_support::install_exact_tier_leaf_for_test(
         &mut ctx,
         proof_function,
         SelectedTier::Opt,
     );
+    let selected_tier = proof_leaf.selected_tier();
     assert_eq!(
-        proof_leaf.selected_tier(),
+        selected_tier,
         SelectedTier::Opt,
-        "M3 proof fixture requires the actual optimizing producer"
+        "{fixture:?}: M3 proof fixture requires the actual optimizing producer"
     );
     {
         let receipts = proof_leaf
@@ -1123,11 +1191,13 @@ fn m3_p10_jit_cons_stores_under_engaged_itu_all_reach_shim_and_notify_sink() {
             .as_ref()
             .expect("actual Opt compilation must collect emission receipts")
             .borrow();
-        eprintln!("M3 straightline actual-emission receipts: {receipts:?}");
         assert_eq!(receipts.len(), 1, "one explicit store in this native leaf");
         let receipt = &receipts[0];
         assert_eq!(receipt.source_op_pc as usize, proof_store_pc);
-        assert!(!receipt.is_cdr, "raw byte1 must emit Setcar");
+        assert!(
+            !receipt.is_cdr,
+            "{fixture:?}: selected store must emit Setcar"
+        );
         assert!(
             receipt.guarded_owner_exact_word,
             "actual emitted owner proof must be exact-word GuardedCons"
@@ -1135,6 +1205,9 @@ fn m3_p10_jit_cons_stores_under_engaged_itu_all_reach_shim_and_notify_sink() {
         assert!(
             receipt.stored_fixnum_exact_word,
             "actual consumed value proof must be exact-word Fixnum"
+        );
+        eprintln!(
+            "M3 fixture={fixture:?} name={proof_name} raw={expected_raw:?} depth={expected_depth} store_pc={proof_store_pc} selected_tier={selected_tier:?} receipts={receipts:?}"
         );
     }
     // These are cells of the retained native leaf, not a Context-wide total.
@@ -1153,16 +1226,14 @@ fn m3_p10_jit_cons_stores_under_engaged_itu_all_reach_shim_and_notify_sink() {
     let warm_entries = proof_entries.get();
     let warm_exits = proof_exits();
     assert_eq!(
-        eval_str(
-            &mut ctx,
-            "(p10-bc-opt-unknown-cons-setcar-fixnum itu-p10-dummy)",
-        ),
+        eval_str(&mut ctx, &format!("({proof_name} itu-p10-dummy)")),
         "77"
     );
-    assert!(proof_entries.get() > warm_entries);
+    let warm_entries_after = proof_entries.get();
+    let warm_exits_after = proof_exits();
+    assert!(warm_entries_after > warm_entries);
     assert_eq!(
-        proof_exits(),
-        warm_exits,
+        warm_exits_after, warm_exits,
         "Off warm call must remain native"
     );
 
@@ -1244,24 +1315,27 @@ fn m3_p10_jit_cons_stores_under_engaged_itu_all_reach_shim_and_notify_sink() {
     let proof_entries_before = proof_entries.get();
     let proof_exits_before = proof_exits();
     assert_eq!(
-        eval_str(
-            &mut ctx,
-            "(p10-bc-opt-unknown-cons-setcar-fixnum itu-p10-cell)",
-        ),
+        eval_str(&mut ctx, &format!("({proof_name} itu-p10-cell)")),
         "77"
     );
     // No other Lisp evaluation may intervene before these native counters.
+    let proof_entries_after = proof_entries.get();
+    let proof_exits_after = proof_exits();
+    let proof_sink_after = ctx.itu_sink_stats_for_test();
     assert!(
-        proof_entries.get() > proof_entries_before,
+        proof_entries_after > proof_entries_before,
         "the retained exact Opt leaf must actually enter native code"
     );
     assert_eq!(
-        proof_exits(),
-        proof_exits_before,
+        proof_exits_after, proof_exits_before,
         "native entry followed by deopt/rerun/chain/signal is not M3 evidence"
     );
-    assert_eq!(ctx.itu_sink_stats_for_test().published, proof_published + 1);
-    assert_eq!(ctx.itu_sink_stats_for_test().active_reservations, 0);
+    assert_eq!(proof_sink_after.published, proof_published + 1);
+    assert_eq!(proof_sink_after.active_reservations, 0);
+    eprintln!(
+        "M3 fixture={fixture:?} native Off(entries={warm_entries}->{warm_entries_after},exits={warm_exits:?}->{warm_exits_after:?}); engaged(entries={proof_entries_before}->{proof_entries_after},exits={proof_exits_before:?}->{proof_exits_after:?},published={proof_published}->{},active_reservations={})",
+        proof_sink_after.published, proof_sink_after.active_reservations,
+    );
     assert_eq!(eval_str(&mut ctx, "(car itu-p10-cell)"), "77");
 
     // Retain the looping hot-JIT publication control under engagement.
