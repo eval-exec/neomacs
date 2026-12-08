@@ -720,3 +720,310 @@ fn world_itu_write_state_reservation_overflow_and_u64_max_saturation() {
     let post_sat = state.register_proto(vec![watched_addr]);
     assert!(state.is_proto_invalidated(&post_sat));
 }
+
+#[test]
+fn c3_1_green_owners_share_world_tagged_heap_and_cons_write_sink() {
+    use crate::emacs_core::eval::ThreadingMode;
+    use crate::emacs_core::subr::SubrSpec;
+
+    fn probe_world_heap(ctx: &mut Context) -> EvalResult {
+        let heap_id = ctx.tagged_heap.tagged_heap_identity();
+        let heap_ptr = ctx.tagged_heap.heap_root().as_ptr() as usize;
+        let write_state_ptr = ctx.world_lease().itu_write_state()
+            as *const super::write_state::WorldItuWriteState as usize;
+        Ok(Value::string(format!(
+            "{heap_id:?}|0x{heap_ptr:x}|0x{write_state_ptr:x}"
+        )))
+    }
+
+    // Run on a fresh OS thread so no other Context heap is installed.
+    std::thread::spawn(|| {
+        let mut ctx = Context::new_with_threading(
+            ThreadingMode::Green,
+            crate::test_utils::unit_runtime(),
+        );
+        ctx.set_itu_mode_for_test(Some(ItuMode::Verify));
+        ctx.set_itu_trigger_for_test(Some(ItuTrigger::Call1));
+        ctx.register_subr(SubrSpec::fixed0("itu-green-heap-probe", probe_world_heap));
+
+        eval_str(
+            &mut ctx,
+            r#"(fset 'itu-green-fn (eval '(function (lambda () (let ((x 1)) (+ x 10)))) t))"#,
+        );
+        ctx.clear_itu_cache_for_test();
+        assert_eq!(eval_str(&mut ctx, "(itu-green-fn)"), "11");
+        assert!(ctx.tagged_heap.is_itu_cons_engaged());
+
+        let main_probe = eval_str(&mut ctx, "(itu-green-heap-probe)");
+        let worker_probe = eval_str(
+            &mut ctx,
+            r#"(thread-join
+                 (make-thread
+                   (lambda ()
+                     (let ((info (itu-green-heap-probe))
+                           (body (aref (symbol-function 'itu-green-fn) 1)))
+                       ;; Mutate a watched cons from the Green worker thread:
+                       ;; shares World's TaggedHeap and notifies the same sink
+                       ;; without ForeignHeap.
+                       (setcar (cdr (cdr (nth 2 (car body)))) 200)
+                       info))))"#,
+        );
+        assert_eq!(
+            worker_probe, main_probe,
+            "Green worker Context must share World's HeapIdentity, TaggedHeap pointer, and WorldItuWriteState"
+        );
+        assert!(ctx.itu_sink_stats_for_test().cons_invalidations >= 1);
+        assert_eq!(ctx.itu_sink_stats_for_test().active_reservations, 0);
+        assert_eq!(eval_str(&mut ctx, "(itu-green-fn)"), "201");
+    })
+    .join()
+    .expect("C3-1 Green thread test succeeded");
+}
+
+#[test]
+fn c3_2_lisp_reachable_cons_mutations_under_itu_never_hit_foreign_heap_and_match_gnu() {
+    let mut ctx = new_itu_ctx(ItuMode::Verify, ItuTrigger::Call1);
+    let form = r#"(progn
+        (fset 'itu-c3-quote (eval '(function (lambda () '(q1 q2))) t))
+        (fset 'itu-c3-code (eval '(function (lambda () (+ 1 2))) t))
+        (let* ((fresh (cons 'a 'b))
+               (lst (list 1 2 3))
+               (q (itu-c3-quote))
+               (c1 (itu-c3-code))
+               (body (aref (symbol-function 'itu-c3-code) 1))
+               (raw '(lambda () (+ 10 20)))
+               (r1 (funcall raw)))
+          (setcar fresh 'a2)
+          (setcdr fresh 'b2)
+          (setcar (cdr lst) 22)
+          (setcdr (cdr lst) '(33))
+          (setcar q 'q1-mut)
+          (setcdr q '(q2-mut))
+          (setcar (cdr (car body)) 100)
+          (setcar (cdr (car (cdr (cdr raw)))) 1000)
+          (put 'itu-c3-plist-sym 'k1 'v1)
+          (setcdr (symbol-plist 'itu-c3-plist-sym) '(v1-mut))
+          (list fresh
+                lst
+                (itu-c3-quote)
+                (eq q (itu-c3-quote))
+                c1
+                (itu-c3-code)
+                r1
+                (funcall raw)
+                (get 'itu-c3-plist-sym 'k1))))"#;
+
+    let neo = eval_str(&mut ctx, form);
+    assert!(ctx.tagged_heap.is_itu_cons_engaged());
+    assert_eq!(
+        neo,
+        "((a2 . b2) (1 22 33) (q1-mut q2-mut) t 3 102 30 1020 v1-mut)"
+    );
+    assert_eq!(ctx.itu_sink_stats_for_test().active_reservations, 0);
+
+    let mode = neomacs_test_oracle::gnu::OracleMode::from_env()
+        .expect("valid explicit oracle mode for C3-2 comparison");
+    match mode {
+        neomacs_test_oracle::gnu::OracleMode::Snapshot => {
+            eprintln!("ITU C3-2: UNATTESTED snapshot; Neo={neo:?}");
+        }
+        neomacs_test_oracle::gnu::OracleMode::Verify
+        | neomacs_test_oracle::gnu::OracleMode::Live => {
+            let owner = crate::test_utils::CanonicalTestSpawn::new("itu-c3-2-reachable-cons");
+            let printed_form = format!("(prin1 {form})");
+            let output = owner
+                .gnu_probe_command()
+                .args(["--batch", "--quick", "--eval", &printed_form])
+                .output()
+                .expect("run checked GNU C3-2 comparison");
+            assert!(
+                output.status.success(),
+                "GNU C3-2 comparison failed: {output:?}"
+            );
+            let gnu = String::from_utf8(output.stdout).expect("GNU printed UTF-8 result");
+            assert_eq!(gnu.trim(), neo);
+        }
+        neomacs_test_oracle::gnu::OracleMode::Refresh => {
+            panic!("C3-2 comparison requires snapshot, verify or live, never refresh");
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "jit")]
+fn m3_p10_jit_cons_stores_under_engaged_itu_all_reach_shim_and_notify_sink() {
+    use neovm_value::intern::intern;
+    use neovm_value::tagged::gc::{BarrierWindow, neovm_jit_unobserved_collection_owner};
+    use neovm_value::tagged::value::TAG_MASK;
+
+    // 1. Start with ITU Off so Cranelift JIT compiles all 6 bytecode mutators
+    //    with their ordinary inline native cons-store fast paths.
+    let mut ctx = new_itu_ctx(ItuMode::Off, ItuTrigger::Call1);
+    eval_str(
+        &mut ctx,
+        r#"(progn
+             (defvar itu-p10-blv 0)
+             (make-variable-buffer-local 'itu-p10-blv)
+             (setq itu-p10-blv 1)
+             (setq itu-p10-dummy (cons 'd1 'd2))
+             (setq itu-p10-cell (cons 'init-a 'init-b))
+             ;; 2-arg (c v): setcar (160) / setcdr (161)
+             (fset 'p10-bc-setcar (make-byte-code 514 (unibyte-string 1 1 160 135) [] 6))
+             (fset 'p10-bc-setcdr (make-byte-code 514 (unibyte-string 1 1 161 135) [] 6))
+             ;; 1-arg (c): proven fixnum setcar (160) / setcdr (161)
+             (fset 'p10-bc-setcar-fixnum (make-byte-code 257 (unibyte-string 137 192 160 135) [42] 6))
+             (fset 'p10-bc-setcdr-fixnum (make-byte-code 257 (unibyte-string 137 192 161 135) [99] 6))
+             ;; 1-arg (v): BLV varset and BLV varbind + unbind
+             (fset 'p10-bc-blv-set (make-byte-code 257 (unibyte-string 137 16 8 135) [itu-p10-blv] 6))
+             (fset 'p10-bc-blv-let (make-byte-code 257 (unibyte-string 137 24 8 41 135) [itu-p10-blv] 6))
+             ;; 1-arg (xs): guarded-cons + proven-fixnum loop exercising opt-tier
+             ;; `emit_explicit_cons_store_with_proof` (GuardedCons + Fixnum):
+             ;;   0:137 dup; 1:58 consp; 2..4:131 13 0 goto-if-nil 13;
+             ;;   5:137 dup; 6:192 const 77; 7:160 setcar; 8:136 discard;
+             ;;   9:65 cdr; 10..12:130 0 0 goto 0; 13:135 return
+             (fset 'p10-bc-opt-guarded-setcar
+                   (make-byte-code 257
+                     (unibyte-string 137 58 131 13 0 137 192 160 136 65 130 0 0 135)
+                     [77] 6)))"#,
+    );
+    let jit_names = [
+        "p10-bc-setcar",
+        "p10-bc-setcar-fixnum",
+        "p10-bc-setcdr",
+        "p10-bc-setcdr-fixnum",
+        "p10-bc-blv-set",
+        "p10-bc-blv-let",
+        "p10-bc-opt-guarded-setcar",
+    ];
+    // Mark all 6 bytecode mutators hot so Cranelift JIT compiles them while ITU is Off.
+    {
+        use crate::emacs_core::bytecode::ByteCodeFunctionExt;
+        use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
+        use crate::emacs_core::jit::RuntimeStateTieringExt;
+        for name in jit_names {
+            let func = ctx
+                .obarray
+                .symbol_function(name)
+                .expect("registered bytecode function");
+            let bc = func.get_bytecode_data().expect("bytecode data");
+            bc.jit_runtime().set_hot_for_test();
+        }
+    }
+    let warm_once = r#"(progn
+        (p10-bc-setcar itu-p10-dummy 'x)
+        (p10-bc-setcar-fixnum itu-p10-dummy)
+        (p10-bc-setcdr itu-p10-dummy 'y)
+        (p10-bc-setcdr-fixnum itu-p10-dummy)
+        (p10-bc-blv-set 7)
+        (p10-bc-blv-let 8)
+        (p10-bc-opt-guarded-setcar (list 1 2)))"#;
+    for _ in 0..200 {
+        eval_str(&mut ctx, warm_once);
+        if jit_names
+            .iter()
+            .all(|name| ctx.jit_function_compiled_for_test(name))
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    for name in jit_names {
+        assert!(
+            ctx.jit_function_compiled_for_test(name),
+            "expected `{name}` to be Cranelift JIT-compiled before ITU engages"
+        );
+    }
+    assert!(!ctx.tagged_heap.is_itu_cons_engaged());
+
+    // 2. Engage ITU and verify HEAP_JIT_BARRIER widens to BarrierWindow::ALL.
+    ctx.set_itu_mode_for_test(Some(ItuMode::Verify));
+    eval_str(
+        &mut ctx,
+        r#"(progn
+             (fset 'itu-p10-engage (eval '(function (lambda () (+ 1 2))) t))
+             (itu-p10-engage))"#,
+    );
+    assert!(ctx.tagged_heap.is_itu_cons_engaged());
+    assert_eq!(
+        ctx.tagged_heap.jit_barrier_window_for_test(),
+        BarrierWindow::ALL
+    );
+
+    // 3. Watch `itu-p10-cell` and `itu-p10-blv`'s BLV valcell + defcell in
+    //    WorldItuWriteState so every JIT cons store to them MUST notify the sink.
+    let target_cell = ctx.eval_str("itu-p10-cell").expect("read itu-p10-cell");
+    assert!(target_cell.is_cons());
+    let blv_sym = intern("itu-p10-blv");
+    let (blv_valcell, blv_defcell) = {
+        let blv = ctx
+            .obarray
+            .blv(blv_sym)
+            .expect("itu-p10-blv must be localized");
+        (blv.valcell(), blv.defcell())
+    };
+    assert!(blv_valcell.is_cons());
+    assert!(blv_defcell.is_cons());
+
+    let _watch_handle = ctx.world_lease().itu_write_state().register_proto(vec![
+        target_cell.bits() & !TAG_MASK,
+        blv_valcell.bits() & !TAG_MASK,
+        blv_defcell.bits() & !TAG_MASK,
+    ]);
+
+    // 4. Verify every already-JIT-compiled native cons store reaches the shim
+    //    and notifies the World sink (including proven fixnum stores and BLV
+    //    varset / varbind / unbind).
+    let before = ctx.itu_sink_stats_for_test().published;
+    assert_eq!(
+        eval_str(&mut ctx, "(p10-bc-setcar itu-p10-cell 'sym1)"),
+        "sym1"
+    );
+    assert_eq!(ctx.itu_sink_stats_for_test().published, before + 1);
+
+    assert_eq!(
+        eval_str(&mut ctx, "(p10-bc-setcar-fixnum itu-p10-cell)"),
+        "42"
+    );
+    assert_eq!(ctx.itu_sink_stats_for_test().published, before + 2);
+
+    assert_eq!(
+        eval_str(&mut ctx, "(p10-bc-setcdr itu-p10-cell 'sym2)"),
+        "sym2"
+    );
+    assert_eq!(ctx.itu_sink_stats_for_test().published, before + 3);
+
+    assert_eq!(
+        eval_str(&mut ctx, "(p10-bc-setcdr-fixnum itu-p10-cell)"),
+        "99"
+    );
+    assert_eq!(ctx.itu_sink_stats_for_test().published, before + 4);
+
+    assert_eq!(eval_str(&mut ctx, "(p10-bc-blv-set 123)"), "123");
+    assert_eq!(ctx.itu_sink_stats_for_test().published, before + 5);
+
+    // `let` binds (1 store) and unbinds (1 store) the BLV valcell.
+    assert_eq!(eval_str(&mut ctx, "(p10-bc-blv-let 456)"), "456");
+    assert_eq!(ctx.itu_sink_stats_for_test().published, before + 7);
+    assert_eq!(eval_str(&mut ctx, "itu-p10-blv"), "123");
+
+    // Guarded-cons + proven-fixnum loop (`emit_explicit_cons_store_with_proof`):
+    // reset `itu-p10-cell`'s cdr to nil so the loop visits exactly `itu-p10-cell`.
+    eval_str(&mut ctx, "(setcdr itu-p10-cell nil)");
+    let before_opt = ctx.itu_sink_stats_for_test().published;
+    assert_eq!(
+        eval_str(&mut ctx, "(p10-bc-opt-guarded-setcar itu-p10-cell)"),
+        "nil"
+    );
+    assert_eq!(eval_str(&mut ctx, "(car itu-p10-cell)"), "77");
+    assert_eq!(ctx.itu_sink_stats_for_test().published, before_opt + 1);
+    assert_eq!(ctx.itu_sink_stats_for_test().active_reservations, 0);
+
+    // 5. L-b: `neovm_jit_unobserved_collection_owner` must return 0 and never
+    //    re-narrow `HEAP_JIT_BARRIER` away from `BarrierWindow::ALL` while engaged.
+    let refined = unsafe { neovm_jit_unobserved_collection_owner(target_cell.bits() as i64) };
+    assert_eq!(refined, 0);
+    assert_eq!(
+        ctx.tagged_heap.jit_barrier_window_for_test(),
+        BarrierWindow::ALL
+    );
+}
