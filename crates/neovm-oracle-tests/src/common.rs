@@ -45,6 +45,15 @@ fn oracle_mem_limit_bytes() -> u64 {
     mb * 1024 * 1024
 }
 
+/// The GNU address-space cap for one case: the shared cap, raised to the
+/// case's declared floor when it has one.
+fn oracle_mem_limit_bytes_for(sandbox: &OracleSandbox) -> u64 {
+    let floor = sandbox
+        .oracle_address_space_floor_mb()
+        .map_or(0, |mb| mb * 1024 * 1024);
+    oracle_mem_limit_bytes().max(floor)
+}
+
 /// Optional virtual address space cap for spawned release Neomacs binary
 /// checks. Unlike the GNU oracle process, release Neomacs can legitimately
 /// map several gigabytes while running exhaustive recursive parity cases, and
@@ -1288,7 +1297,7 @@ fn run_oracle_eval_with_sandbox(
     let oracle = attested_oracle_emacs();
     let oracle_bin = oracle.executable().to_path_buf();
 
-    let mem_limit = oracle_mem_limit_bytes();
+    let mem_limit = oracle_mem_limit_bytes_for(sandbox);
     let mut cmd = sandbox.pinned_command(&oracle_bin);
     sandbox.configure(&mut cmd);
     cmd.env(OracleEngine::ENV, OracleEngine::Gnu.as_env_value());
@@ -1579,6 +1588,18 @@ fn assert_oracle_parity_expect_with_sandbox(
 
 pub(crate) fn assert_oracle_parity_expect(form: &str, expected: expect_test::Expect) {
     let sandbox = oracle_sandbox(form, &[], &project_lisp_dir());
+    assert_oracle_parity_expect_with_sandbox(form, expected, &sandbox, EvalProgram::Normalized);
+}
+
+/// [`assert_oracle_parity_expect`] for a form whose GNU evaluation needs at
+/// least `oracle_address_space_floor_mb` MiB of address space.
+pub(crate) fn assert_oracle_parity_expect_with_oracle_address_space_floor_mb(
+    form: &str,
+    expected: expect_test::Expect,
+    oracle_address_space_floor_mb: u64,
+) {
+    let sandbox = oracle_sandbox(form, &[], &project_lisp_dir())
+        .with_oracle_address_space_floor_mb(oracle_address_space_floor_mb);
     assert_oracle_parity_expect_with_sandbox(form, expected, &sandbox, EvalProgram::Normalized);
 }
 
@@ -1966,7 +1987,7 @@ fn batch_editor_command(
     match engine {
         OracleEngine::Gnu => {
             cmd.env("EMACSNATIVELOADPATH", "/dev/null");
-            apply_virtual_memory_limit(&mut cmd, oracle_mem_limit_bytes());
+            apply_virtual_memory_limit(&mut cmd, oracle_mem_limit_bytes_for(sandbox));
         }
         OracleEngine::Neomacs => {
             if let Some(mem_limit) = neomacs_binary_mem_limit_bytes() {

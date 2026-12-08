@@ -43,7 +43,11 @@ fn oracle_prop_bitmap_spec_p_pins_the_int_max_bound_on_width() {
             (bitmap-spec-p (list #x80000000 1 data))
             (bitmap-spec-p (list #xffffffff 1 data))))"#;
     let expect = expect_test::expect![[r#""OK (t nil nil)""#]];
-    crate::common::assert_oracle_parity_expect(form, expect);
+    // DATA alone is 256 MiB, so GNU signals `memory-full' under the shared
+    // 500 MiB address-space cap; 1 GiB leaves room for its heap and mappings.
+    crate::common::assert_oracle_parity_expect_with_oracle_address_space_floor_mb(
+        form, expect, 1024,
+    );
 }
 
 #[test]
