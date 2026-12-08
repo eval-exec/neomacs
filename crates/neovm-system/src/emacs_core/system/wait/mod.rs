@@ -680,6 +680,52 @@ impl WaitRequest {
         self.processes.target_process()
     }
 
+    fn to_fd_wait_interest(
+        &self,
+        terminal_id: u64,
+    ) -> neovm_eval::emacs_core::eval::WaiterInterest {
+        use neovm_eval::emacs_core::eval::{ProcessSelectInterest, WaiterInterest};
+        let processes = match self.processes {
+            ProcessWaitPolicy::None => ProcessSelectInterest::None,
+            ProcessWaitPolicy::ServiceAny | ProcessWaitPolicy::Any => ProcessSelectInterest::Any,
+            ProcessWaitPolicy::Target(id) | ProcessWaitPolicy::TlsHandshake(id) => {
+                ProcessSelectInterest::Target {
+                    target: id,
+                    just_this_one: false,
+                }
+            }
+            ProcessWaitPolicy::TargetOnly(id) => ProcessSelectInterest::Target {
+                target: id,
+                just_this_one: true,
+            },
+        };
+        let keyboard = if self.keyboard.waits_for_host_input() {
+            Some(terminal_id)
+        } else {
+            None
+        };
+        WaiterInterest {
+            processes,
+            keyboard,
+            is_read_char: self.keyboard.sets_waiting_for_user_input(),
+        }
+    }
+
+    fn resumed_select_process_mask(&self) -> super::process::types::ResumedSelectProcessMask {
+        match self.processes {
+            ProcessWaitPolicy::None => super::process::types::ResumedSelectProcessMask::None,
+            ProcessWaitPolicy::TargetOnly(id) => {
+                super::process::types::ResumedSelectProcessMask::TargetOnly(id)
+            }
+            ProcessWaitPolicy::ServiceAny
+            | ProcessWaitPolicy::Any
+            | ProcessWaitPolicy::Target(_)
+            | ProcessWaitPolicy::TlsHandshake(_) => {
+                super::process::types::ResumedSelectProcessMask::Claimed
+            }
+        }
+    }
+
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn completes_on_any_process_activity(self) -> bool {
@@ -1077,6 +1123,11 @@ enum WaitProcessService {
     /// owner (`IdleScheduler`/`NativeMain`) so `wait_for_backend_events`
     /// returned `None` instead of decoding OS readiness directly.
     PollContended,
+    /// Post-`SelectTurn::Switched` contended fallback: poll ONLY the fds in
+    /// THIS wait's select mask (never unclaimed descriptors whose lock changed
+    /// while parked; R1B1/R1C), while preserving pre-r10 `PollContended`
+    /// semantics (`has_external_activity() == false`, `#22572` L2).
+    PollContendedMasked(ProcessWaitEvents),
     Ready(ProcessWaitEvents),
 }
 
@@ -1117,7 +1168,10 @@ impl WaitBlockActivity {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn from_source_events(events: ProcessWaitEvents) -> Self {
         let notification_wakeup = events.has_notification_wakeup();
-        let process_service = if !events.has_ready_processes() && !events.has_writable_processes() {
+        let process_service = if !events.has_ready_processes()
+            && !events.has_writable_processes()
+            && !events.has_child_status_processes()
+        {
             WaitProcessService::Poll
         } else {
             WaitProcessService::Ready(events)
@@ -1128,6 +1182,32 @@ impl WaitBlockActivity {
         }
     }
 
+    /// Construct post-`SelectTurn::Switched` activity without widening an empty
+    /// masked event set back to an unmasked `WaitProcessService::Poll` over all
+    /// live processes (attested GNU Emacs 31.1 R1B1 / R1C,
+    /// `src/process.c:5605-5625, 5964-6005`).
+    fn from_masked_select_events(events: ProcessWaitEvents) -> Self {
+        Self {
+            notification_wakeup: events.has_notification_wakeup(),
+            process_service: WaitProcessService::Ready(events),
+        }
+    }
+
+    /// Post-`SelectTurn::Switched` contended fallback: restrict polling to
+    /// `select_mask` (R1B1/R1C) while preserving pre-r10 `PollContended`
+    /// `has_external_activity() == false` so a contended zero-time poll does
+    /// not spuriously flip `run_timers_after_block` (`#22572` L2).
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    fn from_contended_select_mask(select_mask: &[ProcessId]) -> Self {
+        let mut events = ProcessWaitEvents::default();
+        events.ready_processes.extend_from_slice(select_mask);
+        events.writable_processes.extend_from_slice(select_mask);
+        Self {
+            notification_wakeup: false,
+            process_service: WaitProcessService::PollContendedMasked(events),
+        }
+    }
+
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn has_notification_wakeup(&self) -> bool {
         self.notification_wakeup
@@ -1135,7 +1215,14 @@ impl WaitBlockActivity {
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn has_external_activity(&self) -> bool {
-        self.notification_wakeup || matches!(self.process_service, WaitProcessService::Ready(_))
+        self.notification_wakeup
+            || matches!(
+                &self.process_service,
+                WaitProcessService::Ready(events)
+                    if events.has_ready_processes()
+                        || events.has_writable_processes()
+                        || events.has_child_status_processes()
+            )
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -1306,9 +1393,10 @@ pub trait WaitContextExt {
         &mut self,
         request: &WaitRequest,
         wait_time: Duration,
+        fd_release_guard: &mut neovm_eval::emacs_core::eval::WaitFdClaimReleaseGuard,
     ) -> Result<WaitBlockActivity, Flow>;
 
-    fn green_resumed_select_activity(&self) -> WaitBlockActivity;
+    fn green_resumed_select_activity(&self, select_mask: &[ProcessId]) -> WaitBlockActivity;
 
     fn begin_waiting_for_user_input_if_requested(&mut self, request: &WaitRequest) -> Option<bool>;
 
@@ -1545,7 +1633,10 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
             return Ok(requeued);
         }
         let handshake_ready = match (request.processes, &activity.process_service) {
-            (ProcessWaitPolicy::TlsHandshake(id), WaitProcessService::Ready(events)) => {
+            (
+                ProcessWaitPolicy::TlsHandshake(id),
+                WaitProcessService::Ready(events) | WaitProcessService::PollContendedMasked(events),
+            ) => {
                 events.ready_processes_ref().contains(&id)
                     || events.writable_processes_ref().contains(&id)
             }
@@ -1658,12 +1749,16 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
             WaitProcessService::PollContended => {
                 self.poll_process_output_with_writable_for_service_request(&process_request)?
             }
-            WaitProcessService::Ready(events) => {
+            WaitProcessService::Ready(events) | WaitProcessService::PollContendedMasked(events) => {
                 self.poll_ready_process_output_for_service_request(events, &process_request)?
             }
         };
         outcome.absorb_process_activity(process_outcome);
 
+        // Ruling 5: GNU puts read host/tty events into the global `kbd_buffer`,
+        // and `detect_input_pending()` is visible to every thread (`sit-for`
+        // pushes back / never consumes). Never hide pending command input from
+        // Main (or any waiter) behind another thread's keyboard claim.
         if let Some(query) = request.keyboard.input_query()
             && self.stage_pending_command_input_for_wait_request(query)?
         {
@@ -1901,7 +1996,12 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
                     && self.processes_mut().suspend_tls_handshake_polling(id)
             })
             .collect();
-        let result = self.wait_reading_process_output_inner(request);
+        let result = {
+            let mut depth_guard = self.enter_wait_reading_process_output_depth();
+            depth_guard
+                .context_mut()
+                .wait_reading_process_output_inner(request)
+        };
         for id in suspended {
             self.processes_mut().resume_tls_handshake_polling(id);
         }
@@ -1912,6 +2012,20 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         &mut self,
         request: WaitRequest,
     ) -> Result<WaitCompletion, Flow> {
+        // GNU `wait_reading_process_output_unwind` -> `clear_waiting_thread_info`
+        // (`src/process.c:5265-5269, 5372, 682-692`): keep this thread's
+        // `FdWaitTable` claims active across the post-select service/read pass
+        // and clear ALL of this thread's claims on normal return or unwind
+        // (including nested waits; an enclosing outer wait re-claims on its
+        // next iteration).
+        let mut fd_release_guard = self.new_wait_fd_claim_release_guard();
+        // GNU `prev_wait_proc_nbytes_read` (`src/process.c:5868-5870, 6190-6192`):
+        // complete a targeted wait when `wait_proc->nbytes_read` changes, even
+        // if another thread performed the read.
+        let prev_wait_proc_nbytes_read = request
+            .target_pid()
+            .map(|pid| self.processes().nbytes_read(pid));
+
         // GNU src/process.c:5540-5556, on the first pass through the loop:
         // before anything blocks, notify any status that changed while Lisp
         // was busy.  Here that means running `handle_child_signal`'s walk
@@ -1937,6 +2051,11 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
             self.complete_wait_after_required_minimum_drain(&request, outcome)?
         {
             return Ok(completion);
+        }
+        if let (Some(pid), Some(prev)) = (request.target_pid(), prev_wait_proc_nbytes_read)
+            && self.processes().nbytes_read(pid) != prev
+        {
+            return Ok(WaitCompletion::ProcessActivity);
         }
         if self.wait_request_target_terminated(&request) {
             return Ok(WaitCompletion::TargetProcessTerminated);
@@ -1989,7 +2108,11 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
                 } else {
                     Vec::new()
                 };
-            let activity = self.block_for_wait_request(&request, wait_timeout.duration)?;
+            let activity = self.block_for_wait_request(
+                &request,
+                wait_timeout.duration,
+                &mut fd_release_guard,
+            )?;
             // Service cross-thread eval-tasks (e.g. a diagnostics profile
             // capture) here: a `Poller::notify()` wakes this inner block without
             // host input, and the block would otherwise re-loop without ever
@@ -2041,6 +2164,11 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
                 };
                 outcome.absorb_process_activity(late);
                 return Ok(completion);
+            }
+            if let (Some(pid), Some(prev)) = (request.target_pid(), prev_wait_proc_nbytes_read)
+                && self.processes().nbytes_read(pid) != prev
+            {
+                return Ok(WaitCompletion::ProcessActivity);
             }
             if self.wait_request_target_terminated(&request) {
                 let late = record_notify_and_redisplay_status_changes(
@@ -2117,10 +2245,12 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         &mut self,
         request: &WaitRequest,
         wait_time: Duration,
+        fd_release_guard: &mut neovm_eval::emacs_core::eval::WaitFdClaimReleaseGuard,
     ) -> Result<WaitBlockActivity, Flow> {
         // GNU computes this thread's select masks afresh for each select
         // (src/process.c:585-676): reads that a wait of another thread
-        // withheld for a lock that admits this one go back into the poller.
+        // withheld for a lock or claim that now admits this one go back into
+        // the poller.
         super::process::types::rearm_lock_admitted_reads(self);
         // GNU `thread_select`: other Lisp threads run during the wait.
         // Mark Main idle in `read_char` ONLY across the non-Lisp wait window
@@ -2149,9 +2279,24 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
             prev: prev_idle,
             active: read_char_idle,
         };
-        let wait_time = match idle_guard.ctx.green_select_switch(wait_time)? {
+        let interest = request.to_fd_wait_interest(idle_guard.ctx.active_keyboard_terminal_id());
+        let wait_time = match idle_guard.ctx.green_select_switch_with_interest(
+            wait_time,
+            interest,
+            Some(fd_release_guard),
+        )? {
             neovm_eval::emacs_core::eval::SelectTurn::Switched => {
-                return Ok(idle_guard.ctx.green_resumed_select_activity());
+                // Re-arm ONLY process fds in this wait's select mask (claimed by
+                // this thread or its explicit `just-this-one` target) BEFORE
+                // zero-time decoding so `green_resumed_select_activity` sees ready
+                // masked fds immediately without reading descriptors whose lock
+                // changed while this thread was parked (attested GNU Emacs 31.1
+                // R1B1 / R1C, `src/process.c:5605-5625, 5964-6005`).
+                let select_mask = super::process::types::rearm_claimed_reads_for_resumed_select(
+                    idle_guard.ctx,
+                    request.resumed_select_process_mask(),
+                );
+                return Ok(idle_guard.ctx.green_resumed_select_activity(&select_mask));
             }
             neovm_eval::emacs_core::eval::SelectTurn::Block(wait_time) => wait_time,
         };
@@ -2206,6 +2351,23 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         } else {
             Vec::new()
         };
+        let _fd_block_guard = if !wait_time.is_zero() {
+            let guard = idle_guard
+                .ctx
+                .green_fd_wait_claim_for_block(interest, Some(fd_release_guard));
+            if guard.as_ref().is_some_and(|g| g.outcome().already_ready) {
+                if defer_adaptive {
+                    super::process::types::restore_skipping_adaptive_reads(
+                        idle_guard.ctx.processes_mut(),
+                        &suspended,
+                    );
+                }
+                return Ok(WaitBlockActivity::poll());
+            }
+            guard
+        } else {
+            None
+        };
         let blocked = match idle_guard.ctx.wait_block(request, wait_time) {
             WaitBlock::Poll => Ok(WaitBlockActivity::poll()),
             WaitBlock::Poller(interest) => {
@@ -2216,14 +2378,34 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
                 let restore = idle_guard
                     .ctx
                     .begin_waiting_for_user_input_if_requested(request);
-                let activity = idle_guard
+                let activity = match idle_guard
                     .ctx
                     .processes()
                     .wait_for_backend_events(wait_time, interest)
-                    .map_or_else(
-                        WaitBlockActivity::poll_contended,
-                        WaitBlockActivity::from_source_events,
-                    );
+                {
+                    Some(events) => {
+                        // `#22572` M1 (`SelectTurn::Block`): if a `SIGCHLD` or
+                        // child-status `pidfd` woke this direct poller wait,
+                        // fan out the signal wake to any `ParallelSelect`
+                        // workers parked waiting on child status transitions.
+                        //
+                        // Note (`#22630` N3): `poll_events`/`poll_zero_timeout_linux`
+                        // fold `SIGNAL_KEY` into `notification_wakeup` while
+                        // `CHILD_SIGNAL_SEEN` stays true until a status walk
+                        // clears it. If another thread ran a status walk and
+                        // cleared `child_signal_seen()` between the handler and
+                        // this check, that walk already harvested and published
+                        // the child transition itself (no lost wake).
+                        if events.has_child_status_processes()
+                            || (events.has_notification_wakeup()
+                                && crate::emacs_core::os_signal::child_signal_seen())
+                        {
+                            idle_guard.ctx.green_wake_selects_for_os_signal();
+                        }
+                        WaitBlockActivity::from_source_events(events)
+                    }
+                    None => WaitBlockActivity::poll_contended(),
+                };
                 idle_guard.ctx.end_waiting_for_user_input(restore);
                 Ok(activity)
             }
@@ -2258,15 +2440,56 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
     /// recovers writable connect/TLS interest as well as readable output.
     #[cold]
     #[inline(never)]
-    fn green_resumed_select_activity(&self) -> WaitBlockActivity {
+    fn green_resumed_select_activity(&self, select_mask: &[ProcessId]) -> WaitBlockActivity {
         self.processes()
             .wait_for_backend_events(
                 Duration::ZERO,
                 ProcessWaitBackendInterest::NotificationsAndProcesses,
             )
             .map_or_else(
-                WaitBlockActivity::poll_contended,
-                WaitBlockActivity::from_source_events,
+                || {
+                    // Shared OS poller is momentarily leased by `IdleScheduler` /
+                    // `NativeMain`: fall back to nonblocking polling ONLY for
+                    // the fds in THIS wait's select mask (never for unclaimed
+                    // descriptors whose lock changed while this thread was
+                    // parked; attested GNU Emacs 31.1 R1B1 / R1C), preserving
+                    // pre-r10 `has_external_activity() == false` (`#22572` L2).
+                    WaitBlockActivity::from_contended_select_mask(select_mask)
+                },
+                |mut events| {
+                    // For any ready/writable process fd NOT in THIS wait's
+                    // select mask: withhold it on the shared OS poller (preventing
+                    // `MainNative` spin) and wake ONLY an existing parked
+                    // `waiting_thread` claim holder (never waking an unclaimed
+                    // fd's siblings; attested GNU Emacs 31.1 R1A/R1B1/R1C).
+                    // Note (N1): latching `ready_pending = true` on a
+                    // writable-only out-of-mask fd is intentional so a
+                    // deferred connect/write never loses its wakeup if the
+                    // holder exits before draining (at most one bounded empty
+                    // `already_ready` pass on the next claim).
+                    for &pid in events
+                        .ready_processes
+                        .iter()
+                        .chain(events.writable_processes.iter())
+                    {
+                        if !select_mask.contains(&pid) {
+                            self.green_fd_wait_withhold_claimed_process(pid);
+                            self.green_fd_wait_wake_parked_claim_holder(pid);
+                        }
+                    }
+                    // Restrict I/O readiness to the fds in THIS wait's select mask
+                    // (GNU `Available` / `Writeok`, src/process.c:5964-6005). Keep
+                    // `child_status_processes` and `notified` unfiltered: GNU
+                    // unconditionally sets `child_signal_read_fd` in `Available`
+                    // (`src/process.c:5633-5636`).
+                    events
+                        .ready_processes
+                        .retain(|pid| select_mask.contains(pid));
+                    events
+                        .writable_processes
+                        .retain(|pid| select_mask.contains(pid));
+                    WaitBlockActivity::from_masked_select_events(events)
+                },
             )
     }
 
@@ -2315,7 +2538,7 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
                 shortened_by_timer = true;
             }
 
-            if !self.processes().live_process_ids().is_empty() {
+            if self.processes().needs_periodic_process_poll() {
                 timeout = timeout.min(Duration::from_millis(100));
             }
         }

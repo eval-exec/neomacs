@@ -19,8 +19,8 @@ use super::super::green::condition_wait::{
     ConditionSeat, ConditionWait, invalid_wait_state, wait_with_seat,
 };
 use super::super::green::{
-    ConditionId, Control, HostRequestKey, MutexId, OwnerWake, ParallelWaitOutcome, SignalHint,
-    ThreadKey, Wait, mutex_depth_exhausted,
+    ConditionId, Control, HostRequestKey, MutexId, OwnerWake, ParallelWaitOutcome,
+    SelectClaimRelease, SignalHint, ThreadKey, Wait, mutex_depth_exhausted,
 };
 use super::super::owner_bindings::OwnerSlabHandle;
 use super::keeper_custody::CarriedRoots;
@@ -59,8 +59,18 @@ pub(crate) enum ParkWait {
     Join(ThreadKey),
     /// Bounded `sleep-for` / `select-wait` park (`Wait::ParallelSelect`):
     /// not interrupted by ordinary `thread-signal` (`src/thread.c:974-982`),
-    /// woken by OS I/O readiness, deadline expiry, or `Control::close()`.
-    Select { wait_end: std::time::Instant },
+    /// woken by targeted `FdWaitTable` OS I/O readiness, deadline expiry,
+    /// `C-g` when Main is idle, or `Control::close()`.
+    Select {
+        wait_end: std::time::Instant,
+        interest: super::super::green::WaiterInterest,
+        /// When to release `FdWaitTable` claims: `AtWaitExit` keeps claims
+        /// alive across the post-select read pass so `WaitFdClaimReleaseGuard`
+        /// releases them on `wait_reading_process_output_inner` exit (Ruling 4);
+        /// `AtSelectExit` releases immediately when the standalone select wait
+        /// returns.
+        claim_release: SelectClaimRelease,
+    },
     /// Placeholder until E5.5 wires `NativePlan`: not interrupted by
     /// `thread-signal` (GNU `thread_select`, `src/thread.c:612-640`; Row 3).
     Native,
@@ -617,6 +627,15 @@ where
         let is_routed_host_wait = matches!(wait, ParkWait::Host(_)) && native_body.is_none();
         let park_started = std::time::Instant::now();
         let registered_wait = !matches!(wait, ParkWait::Yield) && !is_routed_host_wait;
+        let select_claim_release = match wait {
+            ParkWait::Select { claim_release, .. } => claim_release,
+            ParkWait::Yield
+            | ParkWait::Mutex(_)
+            | ParkWait::Condition(_)
+            | ParkWait::Join(_)
+            | ParkWait::Native
+            | ParkWait::Host(_) => SelectClaimRelease::AtWaitExit,
+        };
         match wait {
             ParkWait::Yield => {}
             ParkWait::Mutex(id) => control.begin_parallel_wait(owner_key, Wait::Mutex(id)),
@@ -626,8 +645,35 @@ where
             ParkWait::Join(target) => {
                 control.begin_parallel_wait(owner_key, Wait::Join(target));
             }
-            ParkWait::Select { wait_end } => {
-                control.begin_parallel_wait(owner_key, Wait::ParallelSelect { wait_end });
+            ParkWait::Select {
+                wait_end, interest, ..
+            } => {
+                // Claim-before-poll (`PARALLEL-IN-HOSTED-r6` §3.3): publish
+                // `waiting_thread` under `Control.state` BEFORE re-checking
+                // nonblocking OS readiness or releasing the serial ticket.
+                let outcome =
+                    control.begin_parallel_select_wait(owner_key, wait_end, interest, &[]);
+                if !outcome.already_ready
+                    && interest.processes != super::super::green::ProcessSelectInterest::None
+                    && let Some(events) = ev.processes().wait_backend.wait_for_events(
+                        ev.processes().process_map(),
+                        std::time::Duration::ZERO,
+                        super::super::data::process_state::ProcessWaitBackendInterest::ProcessesOnly,
+                    )
+                {
+                    let jto_target = interest.processes.just_this_one_target();
+                    let ready_admitted = events
+                        .ready_processes
+                        .iter()
+                        .chain(events.writable_processes.iter())
+                        .any(|&pid| {
+                            interest.processes.matches(pid)
+                                && ev.process_read_admission(pid, jto_target).is_ok()
+                        });
+                    if ready_admitted {
+                        control.wake_select_owner(owner_key);
+                    }
+                }
             }
             ParkWait::Native => control.begin_parallel_wait(owner_key, Wait::Native),
             ParkWait::Host(hk) => {
@@ -657,7 +703,12 @@ where
                         }
                     }
                 } else if registered_wait {
-                    control.end_parallel_wait(owner_key);
+                    // Release `FdWaitTable` claims ONLY for standalone
+                    // `SelectClaimRelease::AtSelectExit` select waits; for
+                    // `AtWaitExit` or non-select waits inside a filter,
+                    // `WaitFdClaimReleaseGuard` owns claim release on
+                    // `wait_reading_process_output_inner` exit.
+                    control.end_parallel_wait(owner_key, select_claim_release);
                 }
                 frame.put_state(state);
                 return Err(SerialParkFailure::PreDetach(PreDetachParkError::Detach(
@@ -686,20 +737,23 @@ where
             ParkWait::Mutex(_) | ParkWait::Condition(_) | ParkWait::Join(_) => {
                 control.wait_parallel_parked(owner_key, &owner_wake, state.port)
             }
-            ParkWait::Select { wait_end } => {
-                control.wait_parallel_select(owner_key, &owner_wake, wait_end)
-            }
+            ParkWait::Select {
+                wait_end,
+                claim_release,
+                ..
+            } => control.wait_parallel_select(owner_key, &owner_wake, wait_end, claim_release),
             ParkWait::Host(hk) if is_routed_host_wait => {
                 control.wait_parallel_host_settlement(owner_key, hk, &owner_wake)
             }
             ParkWait::Native | ParkWait::Host(_) => {
                 // Row 3: `thread-signal` does NOT wake `Wait::Native` or
                 // synthetic `Wait::HostRequest`; run the native wait to its
-                // own completion, then transition back to `ParallelActive`.
+                // own completion, then transition back to `ParallelActive`
+                // without disturbing any enclosing `FdWaitTable` claims.
                 if let Some(run_wait) = native_body {
                     run_wait();
                 }
-                control.end_parallel_wait(owner_key);
+                control.end_parallel_wait(owner_key, SelectClaimRelease::AtWaitExit);
                 ParallelWaitOutcome::Woken
             }
         };
@@ -1275,6 +1329,21 @@ impl Context {
         &mut self,
         wait_time: std::time::Duration,
     ) -> Result<super::super::SelectTurn, Flow> {
+        self.parallel_select_turn_with_interest(
+            wait_time,
+            super::super::green::WaiterInterest::sleep_only(),
+            None,
+        )
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn parallel_select_turn_with_interest(
+        &mut self,
+        wait_time: std::time::Duration,
+        interest: super::super::green::WaiterInterest,
+        wait_release_guard: Option<&mut super::super::green::WaitFdClaimReleaseGuard>,
+    ) -> Result<super::super::SelectTurn, Flow> {
         if wait_time.is_zero() || super::super::green::switch::switch_refusal(self).is_some() {
             return Ok(super::super::SelectTurn::Block(wait_time));
         }
@@ -1282,8 +1351,25 @@ impl Context {
         let wait_end = now
             .checked_add(wait_time)
             .unwrap_or_else(|| now + std::time::Duration::from_secs(365 * 86_400));
-        let (key, outcome) =
-            self.parallel_park_in_turn("select-wait", ParkWait::Select { wait_end }, &(), None)?;
+        let claim_release = if let Some(outer) = wait_release_guard
+            && let Some(control) = self.green_control_if_started()
+            && let Some(owner_key) = active_serial_park_key(self)
+        {
+            outer.arm(control, owner_key);
+            SelectClaimRelease::AtWaitExit
+        } else {
+            SelectClaimRelease::AtSelectExit
+        };
+        let (key, outcome) = self.parallel_park_in_turn(
+            "select-wait",
+            ParkWait::Select {
+                wait_end,
+                interest,
+                claim_release,
+            },
+            &(),
+            None,
+        )?;
         if let ParallelWaitOutcome::Deadlock { invariant } = outcome {
             return Err(parallel_deadlock_flow(invariant));
         }

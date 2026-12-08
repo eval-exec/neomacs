@@ -18,6 +18,7 @@ mod carried;
 mod carrier;
 pub(crate) mod carrier_tls;
 pub(crate) mod condition_wait;
+pub mod fd_wait_table;
 #[allow(
     dead_code,
     reason = "S2 control service stays dormant until owned host adapters activate"
@@ -40,6 +41,10 @@ pub(crate) use carried::{
     SourceWorldCarriers, clear_current_thread_observations_without_ticket,
     restore_current_thread_observations, stash_current_thread_observations,
 };
+#[doc(hidden)]
+pub use fd_wait_table::{
+    ClaimOutcome, FdKey, FdOwnerLock, FdWaitEntry, ProcessSelectInterest, WaiterInterest,
+};
 pub(crate) use host_service::HostRequestKey;
 #[doc(hidden)]
 pub use host_service::{ParallelTarget, SerialTurnId};
@@ -48,10 +53,12 @@ pub(crate) use root_registry::retire_transfer_publication_on_main;
 pub use scheduler::ThreadKey;
 pub(crate) use scheduler::{
     ConditionId, Control, EraCloseError, Lifecycle, MutexId, OwnerWake, ParallelWaitOutcome,
-    QuitClaim, SchedulerIndexInconsistency, SignalHint, Wait,
+    QuitClaim, SchedulerIndexInconsistency, SelectClaimRelease, SignalHint, Wait,
 };
 #[doc(hidden)]
-pub use switch::{GreenSeat, SelectTurn};
+pub use switch::{
+    FdWaitBlockGuard, GreenSeat, SelectTurn, WaitFdClaimReleaseGuard, WaitReadingDepthGuard,
+};
 pub(crate) use switch::{WorldSeatParkedRoots, switch_refusal};
 
 use super::admission::AdmissionError;
@@ -297,6 +304,7 @@ impl Context {
         let baton = self.issue_green_baton()?;
         let control: std::sync::Arc<scheduler::Control> = Default::default();
         control.attach_quit_request(self.quit_requested.clone());
+        self.processes.set_green_fd_wait_control(Some(&control));
         self.install_green_runtime(Box::new(GreenRuntime {
             bootstrap,
             control,
@@ -621,7 +629,7 @@ impl Context {
         };
         let mut views = handle.owner_views_under_serial_seat(seat, current);
         views.tagged_heap.install_tagged_heap();
-        let mut owner = Context::assemble(views, seed);
+        let mut owner = Context::assemble_with_role(views, seed, super::ContextRole::ParallelOwner);
         owner.dynamic_module_registry =
             super::data::dynamic_module_registry::DynamicModuleRegistryHandle::new(Vec::new());
         owner.cached_standard_case_table = case_table;
@@ -652,7 +660,7 @@ impl Context {
         // empty.
         neovm_value::intern::prepare_thread_symbol_caches();
         views.tagged_heap.install_tagged_heap();
-        let mut owner = Context::assemble(views, seed);
+        let mut owner = Context::assemble_with_role(views, seed, super::ContextRole::Green);
         owner.cached_standard_case_table = case_table;
         owner.gc_count = owner.tagged_heap.gc_collections() as u64;
         owner.ensure_owner_slab();
@@ -923,7 +931,7 @@ impl Context {
         };
         let mut views = handle.owner_views_for_test(current);
         views.tagged_heap.install_tagged_heap();
-        let mut owner = Context::assemble(views, seed);
+        let mut owner = Context::assemble_with_role(views, seed, super::ContextRole::Green);
         owner.cached_standard_case_table = case_table;
         owner.gc_count = owner.tagged_heap.gc_collections() as u64;
         owner.ensure_owner_slab();
@@ -972,6 +980,7 @@ impl Context {
         control.install_select(crate::emacs_core::eval::process_hooks::select_handle(
             &mut owner,
         ));
+        owner.processes.set_green_fd_wait_control(Some(&control));
         let receiver = control.register_main();
         owner.take_green_seat(ThreadKey::Main, control, receiver, initial_turn);
         owner.unstow_serial_world_state();
@@ -1002,7 +1011,7 @@ impl Context {
         };
         let mut views = handle.owner_views_for_test(current);
         views.tagged_heap.install_tagged_heap();
-        let mut owner = Context::assemble(views, seed);
+        let mut owner = Context::assemble_with_role(views, seed, super::ContextRole::ParallelOwner);
         owner.dynamic_module_registry =
             super::data::dynamic_module_registry::DynamicModuleRegistryHandle::new(Vec::new());
         owner.cached_standard_case_table = case_table;

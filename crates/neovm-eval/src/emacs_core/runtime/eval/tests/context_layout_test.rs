@@ -878,4 +878,24 @@ fn every_context_offset_is_mains() {
         .map(|(expected, actual, name)| format!("{name}: {} -> {actual}", adjusted(*expected)))
         .collect();
     assert!(moved.is_empty(), "Context fields moved: {moved:#?}");
+
+    // N6 (`#22418`): pin `role` and `wait_reading_process_output_depth` inside
+    // the 7-byte alignment hole between `display_var_fingerprint_memo_active`
+    // and `quit_suspensions` so neither can drift or grow `size_of::<Context>()`.
+    let memo_active_off = offset_of!(Context, display_var_fingerprint_memo_active);
+    assert_eq!(
+        offset_of!(Context, role),
+        memo_active_off + 1,
+        "Context::role must stay packed at +1 after display_var_fingerprint_memo_active"
+    );
+    assert_eq!(
+        offset_of!(Context, wait_reading_process_output_depth),
+        memo_active_off + 4,
+        "Context::wait_reading_process_output_depth must stay packed at +4 after display_var_fingerprint_memo_active"
+    );
+    assert_eq!(
+        offset_of!(Context, quit_suspensions),
+        memo_active_off + 8,
+        "Context::quit_suspensions must stay at +8 after display_var_fingerprint_memo_active"
+    );
 }

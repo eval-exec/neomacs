@@ -187,6 +187,7 @@ impl Context {
         let quit_requested = world.quit_requested().clone();
         quit_requested.set_quit_char(*world.global.quit_char);
         let mut ev = Self {
+            role: super::ContextRole::Main,
             integer_width_context: Default::default(),
             owned_roots: world.owned_roots,
             tagged_heap: world.tagged_heap,
@@ -263,6 +264,7 @@ impl Context {
             _reserved_input_mode_interrupt: true,
             quit_char: world.global.quit_char,
             waiting_for_user_input: false,
+            wait_reading_process_output_depth: 0,
             frames: world.frames,
             modes: world.global.modes,
             threads: world.global.threads,

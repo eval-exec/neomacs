@@ -30,6 +30,103 @@ use std::time::{Duration, Instant};
 #[doc(hidden)]
 pub use crate::host_effect::wake::SelectTurn;
 
+/// RAII guard releasing per-fd `FdWaitTable` claims (and leaving native
+/// Block-mode accounting) when a blocking wait finishes. When handed off to an
+/// outer `WaitFdClaimReleaseGuard` scoped to `wait_reading_process_output_inner`,
+/// `release_on_drop` is `false` so claims survive the post-select read pass.
+#[doc(hidden)]
+pub struct FdWaitBlockGuard {
+    control: Arc<super::scheduler::Control>,
+    key: ThreadKey,
+    outcome: super::fd_wait_table::ClaimOutcome,
+    in_block_mode: bool,
+    release_on_drop: bool,
+}
+
+impl FdWaitBlockGuard {
+    #[inline]
+    pub fn outcome(&self) -> super::fd_wait_table::ClaimOutcome {
+        self.outcome
+    }
+}
+
+impl Drop for FdWaitBlockGuard {
+    fn drop(&mut self) {
+        if self.in_block_mode {
+            self.control.leave_fd_wait_block_mode(self.key);
+        }
+        if self.release_on_drop {
+            self.control.release_fd_wait(self.key);
+        }
+    }
+}
+
+/// Outer RAII guard scoped to `wait_reading_process_output_inner`, matching GNU
+/// `wait_reading_process_output_unwind` -> `clear_waiting_thread_info`
+/// (`src/process.c:5265-5269, 5372, 682-692`). Keeps this thread's
+/// `FdWaitTable` claims alive across the post-select service/read pass and
+/// clears ALL of this thread's claims on normal exit or unwind — including on
+/// nested wait exit, letting any enclosing outer wait re-claim on its next
+/// iteration.
+#[doc(hidden)]
+pub struct WaitFdClaimReleaseGuard {
+    active: Option<(Arc<super::scheduler::Control>, ThreadKey)>,
+}
+
+impl WaitFdClaimReleaseGuard {
+    #[inline]
+    pub fn empty() -> Self {
+        Self { active: None }
+    }
+
+    #[inline]
+    pub fn arm(&mut self, control: Arc<super::scheduler::Control>, key: ThreadKey) {
+        if let Some((_, existing_key)) = &self.active {
+            debug_assert_eq!(
+                *existing_key, key,
+                "WaitFdClaimReleaseGuard::arm called with mismatched ThreadKey"
+            );
+        } else {
+            self.active = Some((control, key));
+        }
+    }
+}
+
+impl Drop for WaitFdClaimReleaseGuard {
+    fn drop(&mut self) {
+        if let Some((control, key)) = self.active.take() {
+            control.release_fd_wait(key);
+        }
+    }
+}
+
+/// Panic-safe RAII guard incrementing `Context::wait_reading_process_output_depth`
+/// on entry and decrementing it on drop (normal return, `Flow`, or panic unwind;
+/// N5 `#22368`). Zero heap allocation and preserves `Context` layout unchanged.
+#[doc(hidden)]
+pub struct WaitReadingDepthGuard<'a> {
+    ctx: &'a mut Context,
+}
+
+impl<'a> WaitReadingDepthGuard<'a> {
+    #[inline]
+    pub fn context_mut(&mut self) -> &mut Context {
+        self.ctx
+    }
+}
+
+impl Drop for WaitReadingDepthGuard<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        debug_assert!(
+            self.ctx.wait_reading_process_output_depth > 0,
+            "WaitReadingDepthGuard::drop called with wait_reading_process_output_depth == 0"
+        );
+        self.ctx.wait_reading_process_output_depth =
+            self.ctx.wait_reading_process_output_depth.saturating_sub(1);
+    }
+}
+
 #[cfg(test)]
 static REPARK_PINNED_READER_FOR_TEST: std::sync::Mutex<
     Option<neovm_value::tagged::transport::HeldRootBatchReaderForTest>,
@@ -447,6 +544,10 @@ impl NativeWaitHandoff for MainNativeHandoff<'_> {
 }
 
 impl MainNativeHandoff<'_> {
+    pub(crate) fn wake_selects_for_os_signal(&self) {
+        self.control.wake_selects_for_os_signal();
+    }
+
     pub(crate) fn into_baton_and_main_job(self) -> (TurnRight, Option<HostRequestKey>) {
         match self.authority {
             MainWaitAuthority::Held(baton) => (baton, self.pending_main_job),
@@ -909,7 +1010,7 @@ impl Context {
                 parked_jit_scratch: Default::default(),
                 active_main_job: None,
             }));
-        let is_non_main = key != ThreadKey::Main;
+        let is_non_main = !self.role.is_main() || key != ThreadKey::Main;
         if self.quit_requested.is_non_main_owner() != is_non_main {
             self.quit_requested = self.quit_requested.with_non_main_owner(is_non_main);
             neovm_value::quit::install_quit_requested_tls(self.quit_requested.clone());
@@ -939,7 +1040,7 @@ impl Context {
                 parked_jit_scratch: Default::default(),
                 active_main_job: None,
             }));
-        let is_non_main = key != ThreadKey::Main;
+        let is_non_main = !self.role.is_main() || key != ThreadKey::Main;
         if self.quit_requested.is_non_main_owner() != is_non_main {
             self.quit_requested = self.quit_requested.with_non_main_owner(is_non_main);
             neovm_value::quit::install_quit_requested_tls(self.quit_requested.clone());
@@ -1372,8 +1473,16 @@ impl Context {
     fn parallel_host_call_settlement(
         &mut self,
         request: OwnedNativeData,
+        defer_quit: bool,
         host_closed: &'static str,
-    ) -> Result<(ThreadKey, super::host_service::NativeSettlement), Flow> {
+    ) -> Result<
+        (
+            ThreadKey,
+            super::host_service::NativeSettlement,
+            Option<OwnedNativeData>,
+        ),
+        Flow,
+    > {
         let Some(owner_key) =
             super::super::parallel_entry::thread_control::active_serial_park_key(self)
         else {
@@ -1396,7 +1505,7 @@ impl Context {
         let control = self.green_control();
         let (target, key) = {
             let authority = super::host_service::HostOwnerAuthority::from_serial_context(self);
-            match control.submit_parallel_host_request(&authority, owner_key, request) {
+            match control.submit_parallel_host_request(&authority, owner_key, request, defer_quit) {
                 Ok(submitted) => submitted,
                 Err(super::host_service::HostRootError::Closed) => {
                     return Err(signal(
@@ -1424,6 +1533,7 @@ impl Context {
             tracing::debug!(?park_err, ?key, "parallel host park ended with failure");
             return Err(park_err);
         }
+        let recovered = control.take_cancelled_parallel_host_request(key);
         // Step 3 + Step 4 of HostRootRecords lock order: acknowledge under
         // Control's lock and retire returned RootBatchLeases AFTER unlocking.
         let (settlement, leases) = {
@@ -1444,7 +1554,7 @@ impl Context {
             }
         };
         self.retire_parallel_host_leases(leases);
-        Ok((owner_key, settlement))
+        Ok((owner_key, settlement, recovered))
     }
 
     #[cold]
@@ -1452,33 +1562,58 @@ impl Context {
         &mut self,
         request: SelectionRequest,
     ) -> Result<SelectionReply, Flow> {
-        let (owner_key, settlement) = self.parallel_host_call_settlement(
-            OwnedNativeData::SelectionRequest(request),
-            "Display host is closed",
-        )?;
-        match decode_selection_settlement_raw(&settlement)? {
-            SelectionTerminal::Reply(reply) => Ok(reply),
-            SelectionTerminal::HostClosed => Err(signal(
-                LispCondition::Error,
-                vec![Value::string("Display host is closed")],
-            )),
-            SelectionTerminal::Interrupted(reason) => match reason {
-                CancelReason::TargetSignal => {
-                    self.green_raise_pending_signal(owner_key)?;
-                    Err(selection_internal_error(
-                        "target signal vanished before its delivery point",
-                    ))
+        let mut pending = OwnedNativeData::SelectionRequest(request);
+        let mut defer_quit = false;
+        loop {
+            let (owner_key, settlement, recovered) =
+                self.parallel_host_call_settlement(pending, defer_quit, "Display host is closed")?;
+            match decode_selection_settlement_raw(&settlement)? {
+                SelectionTerminal::Reply(reply) => return Ok(reply),
+                SelectionTerminal::HostClosed => {
+                    return Err(signal(
+                        LispCondition::Error,
+                        vec![Value::string("Display host is closed")],
+                    ));
                 }
-                CancelReason::TargetQuit => Err(signal(LispCondition::Quit, vec![])),
-                CancelReason::OwnerEnded => Err(signal(
-                    LispCondition::Error,
-                    vec![Value::string("Host request interrupted: owner ended")],
-                )),
-                CancelReason::SessionClosing => Err(signal(
-                    LispCondition::Error,
-                    vec![Value::string("Host request interrupted: session closing")],
-                )),
-            },
+                SelectionTerminal::Interrupted(reason) => match reason {
+                    CancelReason::TargetSignal => {
+                        self.green_raise_pending_signal(owner_key)?;
+                        return Err(selection_internal_error(
+                            "target signal vanished before its delivery point",
+                        ));
+                    }
+                    CancelReason::TargetQuit => {
+                        // Ruling 6: `notify_parallel_owners_of_quit` cancelled
+                        // pre-dispatch without consuming the `C-g` press. Let
+                        // THIS owner decide with its own live dynamic bindings
+                        // (e.g. `let`-bound `inhibit-quit`). If `inhibit-quit`
+                        // is non-nil, `maybe_quit()` returns `Ok(())` leaving
+                        // the press intact, and we retry with `defer_quit = true`;
+                        // if another thread consumed the press while
+                        // `inhibit-quit` is nil, keep `defer_quit = false` so a
+                        // subsequent `C-g` still interrupts the retried call.
+                        self.maybe_quit()?;
+                        if let Some(req) = recovered {
+                            pending = req;
+                            defer_quit = self.is_inhibit_quit_live();
+                            continue;
+                        }
+                        return Err(signal(LispCondition::Quit, vec![]));
+                    }
+                    CancelReason::OwnerEnded => {
+                        return Err(signal(
+                            LispCondition::Error,
+                            vec![Value::string("Host request interrupted: owner ended")],
+                        ));
+                    }
+                    CancelReason::SessionClosing => {
+                        return Err(signal(
+                            LispCondition::Error,
+                            vec![Value::string("Host request interrupted: session closing")],
+                        ));
+                    }
+                },
+            }
         }
     }
 
@@ -1488,34 +1623,59 @@ impl Context {
         request: OwnedNativeData,
         host_closed: &'static str,
     ) -> Result<OwnedNativeData, Flow> {
-        let (owner_key, settlement) = self.parallel_host_call_settlement(request, host_closed)?;
-        match decode_typed_host_settlement_raw(&settlement)? {
-            TypedHostTerminal::Reply(reply) => Ok(reply),
-            TypedHostTerminal::ReplyThenQuit(reply) => {
-                self.set_quit_flag_raw_value(Value::T);
-                Ok(reply)
-            }
-            TypedHostTerminal::HostClosed => Err(signal(
-                LispCondition::Error,
-                vec![Value::string(host_closed)],
-            )),
-            TypedHostTerminal::Interrupted(reason) => match reason {
-                CancelReason::TargetSignal => {
-                    self.green_raise_pending_signal(owner_key)?;
-                    Err(selection_internal_error(
-                        "target signal vanished before its delivery point",
-                    ))
+        let mut pending = request;
+        let mut defer_quit = false;
+        loop {
+            let (owner_key, settlement, recovered) =
+                self.parallel_host_call_settlement(pending, defer_quit, host_closed)?;
+            match decode_typed_host_settlement_raw(&settlement)? {
+                TypedHostTerminal::Reply(reply) => return Ok(reply),
+                TypedHostTerminal::ReplyThenQuit(reply) => {
+                    self.set_quit_flag_raw_value(Value::T);
+                    return Ok(reply);
                 }
-                CancelReason::TargetQuit => Err(signal(LispCondition::Quit, vec![])),
-                CancelReason::OwnerEnded => Err(signal(
-                    LispCondition::Error,
-                    vec![Value::string("Host request interrupted: owner ended")],
-                )),
-                CancelReason::SessionClosing => Err(signal(
-                    LispCondition::Error,
-                    vec![Value::string("Host request interrupted: session closing")],
-                )),
-            },
+                TypedHostTerminal::HostClosed => {
+                    return Err(signal(
+                        LispCondition::Error,
+                        vec![Value::string(host_closed)],
+                    ));
+                }
+                TypedHostTerminal::Interrupted(reason) => match reason {
+                    CancelReason::TargetSignal => {
+                        self.green_raise_pending_signal(owner_key)?;
+                        return Err(selection_internal_error(
+                            "target signal vanished before its delivery point",
+                        ));
+                    }
+                    CancelReason::TargetQuit => {
+                        // Ruling 6: let THIS owner decide with its own live
+                        // bindings (`maybe_quit()`). Under `let`-bound
+                        // `inhibit-quit`, no quit is signaled, the `C-g` press
+                        // stays preserved, and we retry with `defer_quit = true`;
+                        // when `inhibit-quit` is nil, keep `defer_quit = false`
+                        // so a second `C-g` still interrupts the retried call.
+                        self.maybe_quit()?;
+                        if let Some(req) = recovered {
+                            pending = req;
+                            defer_quit = self.is_inhibit_quit_live();
+                            continue;
+                        }
+                        return Err(signal(LispCondition::Quit, vec![]));
+                    }
+                    CancelReason::OwnerEnded => {
+                        return Err(signal(
+                            LispCondition::Error,
+                            vec![Value::string("Host request interrupted: owner ended")],
+                        ));
+                    }
+                    CancelReason::SessionClosing => {
+                        return Err(signal(
+                            LispCondition::Error,
+                            vec![Value::string("Host request interrupted: session closing")],
+                        ));
+                    }
+                },
+            }
         }
     }
 
@@ -2422,23 +2582,442 @@ impl Context {
     /// existing wait backend remains responsible for the block.
     #[doc(hidden)]
     pub fn green_select_switch(&mut self, wait_time: Duration) -> Result<SelectTurn, Flow> {
+        self.green_select_switch_with_interest(
+            wait_time,
+            super::fd_wait_table::WaiterInterest::sleep_only(),
+            None,
+        )
+    }
+
+    /// Select-wait switch carrying the caller's exact descriptor interest for
+    /// per-fd `FdWaitTable` claim-before-poll arbitration
+    /// (`PARALLEL-IN-HOSTED-r6` §3.3).
+    ///
+    /// When `wait_release_guard` is `Some`, claims stay active across the
+    /// post-select service/read pass and are released when `wait_release_guard`
+    /// drops at `wait_reading_process_output` exit (GNU
+    /// `wait_reading_process_output_unwind`, `src/process.c:5265-5269`).
+    #[doc(hidden)]
+    pub fn green_select_switch_with_interest(
+        &mut self,
+        wait_time: Duration,
+        interest: super::fd_wait_table::WaiterInterest,
+        wait_release_guard: Option<&mut WaitFdClaimReleaseGuard>,
+    ) -> Result<SelectTurn, Flow> {
         if self.in_active_serial_turn() {
-            return self.parallel_select_turn(wait_time);
+            return self.parallel_select_turn_with_interest(
+                wait_time,
+                interest,
+                wait_release_guard,
+            );
         }
         if self.green_seat().is_none() {
             return Ok(SelectTurn::Block(wait_time));
         }
-        self.green_select_turn(wait_time)
+        self.green_select_turn_with_interest(wait_time, interest, wait_release_guard)
     }
 
-    /// Wake the Green owner of Lisp thread NATIVE if it waits in a select.
+    /// Fan out an OS-signal / child-status wakeup observed by a `SelectTurn::Block`
+    /// poller wait to parked targeted waiters (`#22572` M1).
+    #[doc(hidden)]
+    pub fn green_wake_selects_for_os_signal(&self) {
+        if let Some(control) = self.green_control_if_started() {
+            control.wake_selects_for_os_signal();
+        }
+    }
+
+    /// Wake the Green owner (Baton `Wait::Select` OR parallel
+    /// `Wait::ParallelSelect`) of Lisp thread NATIVE if it waits in a select.
     /// A wait of another thread saw output of a process locked to NATIVE
     /// and left it unread (GNU's per-thread select masks).  Without a Green
     /// runtime every waiter polls for itself, so there is nothing to wake.
     pub fn green_wake_select_owner(&mut self, native: u64) {
-        if let Some(seat) = self.green_seat() {
-            seat.control.wake_select_owner(ThreadKey::from_id(native));
+        if let Some(control) = self.green_control_if_started() {
+            control.wake_select_owner(ThreadKey::from_id(native));
         }
+    }
+
+    /// Active terminal id for keyboard fd arbitration (`FdKey::Keyboard`).
+    #[doc(hidden)]
+    pub fn active_keyboard_terminal_id(&self) -> u64 {
+        self.command_loop.keyboard.active_terminal_id()
+    }
+
+    /// Create the `WaitFdClaimReleaseGuard` for `wait_reading_process_output_inner`.
+    ///
+    /// Mirrors GNU `record_unwind_protect_int(wait_reading_process_output_unwind, ...)`
+    /// (`src/process.c:5372-5373`): when nested inside an enclosing wait
+    /// (`wait_reading_process_output_depth > 1`) under an active Green runtime,
+    /// arm immediately so even a zero-timeout nested wait that exits on its
+    /// first pass clears outer claims via `release_fd_wait` (`clear_waiting_thread_info`).
+    /// For outermost waits (`depth <= 1`), start empty and arm only when
+    /// `block_for_wait_request` actually claims descriptors (zero lock overhead
+    /// on outermost first-pass polls).
+    #[doc(hidden)]
+    pub fn new_wait_fd_claim_release_guard(&self) -> WaitFdClaimReleaseGuard {
+        let mut guard = WaitFdClaimReleaseGuard::empty();
+        if self.wait_reading_process_output_depth > 1
+            && let Some(control) = self.green_control_if_started()
+        {
+            let key = ThreadKey::from_id(self.threads.current_thread_id());
+            guard.arm(control, key);
+        }
+        guard
+    }
+
+    /// Enter one level of `wait_reading_process_output` nesting on this
+    /// `Context` and return a panic-safe RAII [`WaitReadingDepthGuard`] that
+    /// decrements the depth on drop (normal exit, `Flow`, or unwind).
+    #[doc(hidden)]
+    #[inline]
+    pub fn enter_wait_reading_process_output_depth(&mut self) -> WaitReadingDepthGuard<'_> {
+        self.wait_reading_process_output_depth =
+            self.wait_reading_process_output_depth.saturating_add(1);
+        WaitReadingDepthGuard { ctx: self }
+    }
+
+    /// Claim `FdWaitTable` entries for a blocking native wait (`SelectTurn::Block`)
+    /// and return a RAII guard that releases those claims on drop (unless handed
+    /// off to an outer `WaitFdClaimReleaseGuard`).
+    #[doc(hidden)]
+    pub fn green_fd_wait_claim_for_block(
+        &mut self,
+        interest: super::fd_wait_table::WaiterInterest,
+        wait_release_guard: Option<&mut WaitFdClaimReleaseGuard>,
+    ) -> Option<FdWaitBlockGuard> {
+        let control = self.green_control_if_started()?;
+        let key = ThreadKey::from_id(self.threads.current_thread_id());
+        let release_on_drop = if let Some(outer) = wait_release_guard {
+            outer.arm(Arc::clone(&control), key);
+            false
+        } else {
+            true
+        };
+        control.enter_fd_wait_block_mode(key);
+        let outcome = control.claim_fd_wait(key, interest, &[]);
+        Some(FdWaitBlockGuard {
+            control,
+            key,
+            outcome,
+            in_block_mode: true,
+            release_on_drop,
+        })
+    }
+
+    /// Single GNU `compute_input_wait_mask`-equivalent read-admission seam
+    /// (`src/process.c:588-608, 5605-5610`).
+    ///
+    /// Returns:
+    /// - `Ok(())` if the current thread is allowed to read `process_id`.
+    /// - `Err(owner_id)` if `process_id` is excluded by `read_lock` OR
+    ///   currently claimed by another waiter's `waiting_thread` in `FdWaitTable`.
+    ///
+    /// For `just_this_one_target == Some(process_id)`, `waiting_thread` is
+    /// bypassed per GNU `src/process.c:5605-5610` (while `read_lock` still applies).
+    #[doc(hidden)]
+    pub fn process_read_admission(
+        &self,
+        process_id: neovm_value::heap_types::ProcessId,
+        just_this_one_target: Option<neovm_value::heap_types::ProcessId>,
+    ) -> Result<(), u64> {
+        let reader = self.threads.current_thread_id();
+        let lock_excluding_owner = self.processes.read_lock(process_id).excluding_owner(reader);
+        // Single `Control.state` acquisition (closes `#22524` B2 and N4):
+        // checks per-iteration `active_select_mask` (R1B2 in-flight select
+        // bypass, dropped on later iterations after `set-process-thread`),
+        // `lock_excluding_owner`, `just_this_one_target`, and other-waiter
+        // `waiting_thread` claims atomically.
+        if let Some(control) = self.green_control_if_started() {
+            return control.fd_wait_read_admission(
+                ThreadKey::from_id(reader),
+                process_id,
+                just_this_one_target,
+                lock_excluding_owner,
+            );
+        }
+        if let Some(lock_owner) = lock_excluding_owner {
+            return Err(lock_owner);
+        }
+        Ok(())
+    }
+
+    /// Wake the existing parked claim holder of `process_id` iff it is parked
+    /// in select AND its registered interest accepts `process_id`.
+    #[doc(hidden)]
+    pub fn green_fd_wait_wake_parked_claim_holder(
+        &self,
+        process_id: neovm_value::heap_types::ProcessId,
+    ) {
+        if let Some(control) = self.green_control_if_started() {
+            control.fd_wait_wake_parked_claim_holder(process_id);
+        }
+    }
+
+    /// Withhold `process_id` on the OS poller while another waiter's claim
+    /// excludes the current reader, preventing `MainNative` / `pick_next`
+    /// spinning until the claimer runs.
+    #[doc(hidden)]
+    pub fn green_fd_wait_withhold_claimed_process(
+        &self,
+        process_id: neovm_value::heap_types::ProcessId,
+    ) {
+        if let Some(control) = self.green_control_if_started() {
+            control.fd_wait_withhold_claimed_process(process_id);
+        }
+    }
+
+    /// Re-arm any scheduler-withheld process fds now admitted for the current thread.
+    #[doc(hidden)]
+    pub fn green_fd_wait_rearm_for_reader(&self) {
+        if let Some(control) = self.green_control_if_started() {
+            let reader = ThreadKey::from_id(self.threads.current_thread_id());
+            control.fd_wait_rearm_for_reader(reader);
+        }
+    }
+
+    /// Re-arm scheduler-withheld process fds ONLY within the current thread's
+    /// active select mask, returning that mask for post-`SelectTurn::Switched`
+    /// filtering (attested GNU Emacs 31.1 R1B1 / R1C).
+    #[doc(hidden)]
+    pub fn green_fd_wait_rearm_for_select_mask(
+        &self,
+        jto_target: Option<neovm_value::heap_types::ProcessId>,
+    ) -> Vec<neovm_value::heap_types::ProcessId> {
+        if let Some(control) = self.green_control_if_started() {
+            let reader = ThreadKey::from_id(self.threads.current_thread_id());
+            control.fd_wait_rearm_for_select_mask(reader, jto_target)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Clear latched `ready_pending` for a batch of process ids under ONE lock.
+    #[doc(hidden)]
+    pub fn green_fd_wait_clear_ready_pending_batch(
+        &mut self,
+        pids: &[neovm_value::heap_types::ProcessId],
+    ) {
+        if pids.is_empty() {
+            return;
+        }
+        if let Some(control) = self.green_control_if_started() {
+            control.fd_wait_clear_ready_pending_batch(pids);
+        }
+    }
+
+    /// Synchronize a process's read lock in `FdWaitTable` (`set-process-thread`),
+    /// matching attested GNU Emacs 31.1 `set_proc_thread` (no eviction, no wake).
+    #[doc(hidden)]
+    pub fn green_fd_wait_set_process_lock(
+        &mut self,
+        process_id: neovm_value::heap_types::ProcessId,
+        lock: crate::emacs_core::eval::data::process_state::ProcessReadLock,
+    ) {
+        if let Some(control) = self.green_control_if_started() {
+            control.fd_wait_set_process_lock(process_id, lock.to_fd_owner_lock());
+        }
+    }
+
+    /// Release `FdWaitTable` claims and locks held by a dying thread, matching
+    /// attested GNU Emacs 31.1 `update_processes_for_thread_death` (no wake).
+    #[doc(hidden)]
+    pub fn green_fd_wait_release_dying_thread(
+        &mut self,
+        dying_id: u64,
+        unlocked_processes: &[neovm_value::heap_types::ProcessId],
+    ) {
+        if let Some(control) = self.green_control_if_started() {
+            control.fd_wait_release_dying_thread(dying_id, unlocked_processes);
+        }
+    }
+
+    /// Remove a deactivated/deleted process from `FdWaitTable` (GNU
+    /// `deactivate_process`, `src/process.c:4837-4838`).
+    #[doc(hidden)]
+    pub fn green_fd_wait_remove_process(&mut self, process_id: neovm_value::heap_types::ProcessId) {
+        if let Some(control) = self.green_control_if_started() {
+            control.fd_wait_remove_process(process_id);
+        }
+    }
+
+    /// Clear latched `ready_pending` on `fd` after direct drain.
+    #[doc(hidden)]
+    pub fn green_fd_wait_clear_ready_pending(&mut self, fd: super::fd_wait_table::FdKey) {
+        if let Some(control) = self.green_control_if_started() {
+            control.fd_wait_clear_ready_pending(fd);
+        }
+    }
+
+    /// True iff ANOTHER thread currently holds `FdKey::Keyboard(terminal_id)`
+    /// (e.g. Main parked in `read_char`), so this thread must not steal
+    /// keyboard input from `terminal_id`.
+    #[doc(hidden)]
+    pub fn green_fd_wait_kbd_is_held_by_other(&self, terminal_id: u64) -> bool {
+        let Some(control) = self.green_control_if_started() else {
+            return false;
+        };
+        let key = ThreadKey::from_id(self.threads.current_thread_id());
+        control.fd_wait_kbd_is_held_by_other(key, terminal_id)
+    }
+
+    /// GNU `kbd_is_ours()` (`src/process.c:697-708`): true iff the current
+    /// thread currently holds `FdKey::Keyboard(terminal_id)`.
+    #[doc(hidden)]
+    pub fn green_fd_wait_kbd_is_owned_by(&self, terminal_id: u64) -> bool {
+        let Some(control) = self.green_control_if_started() else {
+            return true;
+        };
+        let key = ThreadKey::from_id(self.threads.current_thread_id());
+        control.fd_wait_kbd_is_owned_by(key, terminal_id)
+    }
+
+    /// Install the one-shot test hook firing right before `FdWaitTable`
+    /// publishes `waiting_thread` (`PARALLEL-IN-HOSTED-r6` §3.3, P2 row 4(f)).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn set_before_fd_wait_register_hook_for_test(
+        &mut self,
+        hook: Option<Box<dyn FnMut() + Send>>,
+    ) {
+        if let Some(control) = self.green_control_if_started() {
+            control.set_before_fd_wait_register_hook_for_test(hook);
+        }
+    }
+
+    /// Total `Wait::ParallelSelect` wakes recorded for a Lisp thread id in tests.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn green_parallel_select_wake_count_for_test(&self, thread_id: u64) -> usize {
+        self.green_control_if_started()
+            .map(|c| c.parallel_select_wake_count_for_test(ThreadKey::from_id(thread_id)))
+            .unwrap_or(0)
+    }
+
+    /// Reset all `Wait::ParallelSelect` wake counters in tests.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn reset_green_parallel_select_wake_counts_for_test(&self) {
+        if let Some(control) = self.green_control_if_started() {
+            control.reset_parallel_select_wake_counts_for_test();
+        }
+    }
+
+    /// Count of live process entries currently in `FdWaitTable` (Ruling 1 leak test).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn green_fd_wait_process_entry_count_for_test(&self) -> usize {
+        self.green_control_if_started()
+            .map(|c| c.fd_wait_process_entry_count_for_test())
+            .unwrap_or(0)
+    }
+
+    /// Count of idle-scheduler OS-poller wait iterations in `pick_next` (Ruling 2 spin test).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn green_select_poll_iterations_for_test(&self) -> usize {
+        self.green_control_if_started()
+            .map(|c| c.select_poll_iterations_for_test())
+            .unwrap_or(0)
+    }
+
+    /// Reset the `pick_next` OS-poller wait iteration counter for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn reset_green_select_poll_iterations_for_test(&self) {
+        if let Some(control) = self.green_control_if_started() {
+            control.reset_select_poll_iterations_for_test();
+        }
+    }
+
+    /// Whether any parallel owner is currently parked in `Wait::ParallelSelect`.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn has_parked_parallel_select_for_test(&self) -> bool {
+        self.green_control_if_started()
+            .is_some_and(|c| c.parallel_select_state_for_test().0)
+    }
+
+    /// Count of transitions into `Wait::ParallelSelect` (Ruling 11 park proof).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn green_parallel_select_parks_for_test(&self) -> usize {
+        self.green_control_if_started()
+            .map(|c| c.parallel_select_parks_for_test())
+            .unwrap_or(0)
+    }
+
+    /// Count of `MainNativeWaitEvent::PhysicalBlockEntered` transitions recorded
+    /// by `MainNativeHandoff` and `PumpHandoff` (H1 / M2 spin tests).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn green_main_native_block_entries_for_test(&self) -> usize {
+        self.green_control_if_started()
+            .map(|c| {
+                c.main_native_events_for_test()
+                    .into_iter()
+                    .filter(|ev| {
+                        matches!(
+                            ev,
+                            super::scheduler::MainNativeWaitEvent::PhysicalBlockEntered
+                        )
+                    })
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
+    /// Test-only helper for M2 (`#22630`): install a delayed pending selection
+    /// adapter on Main's `MainNativePump` so a worker's `(neomacs-clipboard-get)`
+    /// parks Main inside `MainNativePump::run`'s native poller wait for `delay`.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn green_install_delayed_selection_pump_for_test(&mut self, delay: std::time::Duration) {
+        struct NoopPumpDisplayHost;
+        impl crate::emacs_core::eval::protocol::DisplayHost for NoopPumpDisplayHost {
+            fn realize_gui_frame(
+                &mut self,
+                _request: crate::emacs_core::eval::GuiFrameHostRequest,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+            fn resize_gui_frame(
+                &mut self,
+                _request: crate::emacs_core::eval::GuiFrameHostRequest,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+            fn set_clipboard_text(&mut self, _text: Option<&str>) -> Result<(), String> {
+                Ok(())
+            }
+            fn clipboard_text(&mut self) -> Result<Option<String>, String> {
+                Ok(None)
+            }
+            fn set_primary_selection_text(&mut self, _text: Option<&str>) -> Result<(), String> {
+                Ok(())
+            }
+            fn primary_selection_text(&mut self) -> Result<Option<String>, String> {
+                Ok(None)
+            }
+            fn primary_selection_owner(
+                &mut self,
+            ) -> Result<neomacs_display_protocol::SelectionOwner, String> {
+                Ok(neomacs_display_protocol::SelectionOwner::None)
+            }
+        }
+        self.set_display_host(Box::new(NoopPumpDisplayHost));
+        assert!(
+            self.in_hosted_green_session(),
+            "NoopPumpDisplayHost must activate hosted Green session"
+        );
+        let seat = self
+            .green_seat()
+            .expect("green_install_delayed_selection_pump_for_test requires started Green seat");
+        assert_eq!(seat.key, ThreadKey::Main);
+        let installed = seat
+            .receiver
+            .as_mut()
+            .is_some_and(|receiver| receiver.install_delayed_selection_for_test(delay));
+        assert!(installed, "Main receiver must host MainNativePump");
     }
 
     /// Arm the next Main select park for one pending TCP connect.
@@ -2602,14 +3181,46 @@ impl Context {
     #[cold]
     #[inline(never)]
     pub(crate) fn green_select_turn(&mut self, wait_time: Duration) -> Result<SelectTurn, Flow> {
+        self.green_select_turn_with_interest(
+            wait_time,
+            super::fd_wait_table::WaiterInterest::sleep_only(),
+            None,
+        )
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn green_select_turn_with_interest(
+        &mut self,
+        wait_time: Duration,
+        interest: super::fd_wait_table::WaiterInterest,
+        wait_release_guard: Option<&mut WaitFdClaimReleaseGuard>,
+    ) -> Result<SelectTurn, Flow> {
         if wait_time.is_zero() || switch_refusal(self).is_some() {
             return Ok(SelectTurn::Block(wait_time));
         }
-        #[cfg(any(test, feature = "test-support"))]
         let (key, control) = {
             let seat = self.green_seat().expect("seated");
             (seat.key, Arc::clone(&seat.control))
         };
+        let release_on_drop = if let Some(outer) = wait_release_guard {
+            outer.arm(Arc::clone(&control), key);
+            false
+        } else {
+            true
+        };
+        let claim_outcome = control.claim_fd_wait(key, interest, &[]);
+        let _fd_claim_guard = FdWaitBlockGuard {
+            control: Arc::clone(&control),
+            key,
+            outcome: claim_outcome,
+            in_block_mode: false,
+            release_on_drop,
+        };
+        if claim_outcome.already_ready {
+            self.green_raise_pending_signal(key)?;
+            return Ok(SelectTurn::Switched);
+        }
         let wait_end = Instant::now() + wait_time;
         // GNU really_call_select releases the global lock even when no peer
         // is ready. Publish this owner before the scheduler's native wait so
@@ -2625,7 +3236,6 @@ impl Context {
         #[cfg(any(test, feature = "test-support"))]
         SELECT_PARKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if self.green_key() == Some(ThreadKey::Main) {
-            let control = Arc::clone(&self.green_seat().expect("seated").control);
             // When main retains an idle Baton, an earlier sleeping peer must
             // still get its deadline. Runnable peers take the Baton themselves.
             let physical_end = match control.peers(ThreadKey::Main, Instant::now()) {
@@ -2781,12 +3391,13 @@ impl Context {
     #[cold]
     #[inline(never)]
     pub(crate) fn green_teardown(&mut self) {
+        if self.green_key() != Some(ThreadKey::Main) {
+            return;
+        }
+        self.processes.set_green_fd_wait_control(None);
         let Some(seat) = self.green_seat() else {
             return;
         };
-        if seat.key != ThreadKey::Main {
-            return;
-        }
         let control = Arc::clone(&seat.control);
         let mut native_drain = match seat.receiver.as_mut() {
             Some(receiver) => receiver.close_native(),

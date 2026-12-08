@@ -3352,7 +3352,12 @@ pub(crate) fn builtin_make_pipe_process_impl(
             proc.live_io().child_stdout(),
         )
     {
-        ProcessManager::register_child_stdout_with_poller(&poller, stdout, id);
+        ProcessManager::register_child_stdout_with_poller(
+            &poller,
+            processes.scheduler_withhold_table(),
+            stdout,
+            id,
+        );
     }
     Ok(Value::make_process(id))
 }
@@ -4759,10 +4764,12 @@ pub(super) fn builtin_make_process_impl_with_environment(
     // serial / pipe creators already do this; the subprocess path must too.
     // GNU `create_process` also locks the child's descriptors to that thread
     // (`set_proc_thread`, src/process.c:2272); only a subprocess gets this.
+    let initial_lock = ProcessReadLock::Thread(threads.current_thread_id());
     if let Some(proc) = processes.get_mut(id) {
         proc.thread = current_thread_handle(threads);
-        proc.read_lock = ProcessReadLock::Thread(threads.current_thread_id());
+        proc.read_lock = initial_lock;
     }
+    processes.sync_fd_wait_process(id, initial_lock);
 
     // Set filter and sentinel if provided.
     if !filter.is_nil()
@@ -5572,7 +5579,14 @@ pub(crate) fn builtin_set_process_thread(
     args: Vec<Value>,
 ) -> EvalResult {
     let (processes, threads) = eval.processes_and_threads();
-    builtin_set_process_thread_impl(processes, threads, args)
+    let (id, read_lock, value) = builtin_set_process_thread_core(processes, threads, args)?;
+    // GNU `set_proc_thread` (`src/process.c:1455-1459`) updates `fd_callback_info`
+    // only for live descriptors (`infd >= 0`). Never touch `FdWaitTable` for
+    // already-deleted/deactivated process records (R1).
+    if eval.processes().get(id).is_some() {
+        eval.green_fd_wait_set_process_lock(id, read_lock);
+    }
+    Ok(value)
 }
 
 pub(crate) fn builtin_set_process_thread_impl(
@@ -5580,6 +5594,14 @@ pub(crate) fn builtin_set_process_thread_impl(
     threads: &ThreadManager,
     args: Vec<Value>,
 ) -> EvalResult {
+    builtin_set_process_thread_core(processes, threads, args).map(|(_, _, value)| value)
+}
+
+fn builtin_set_process_thread_core(
+    processes: &mut ProcessManager,
+    threads: &ThreadManager,
+    args: Vec<Value>,
+) -> Result<(ProcessId, ProcessReadLock, Value), Flow> {
     expect_args("set-process-thread", &args, 2)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
     let (value, read_lock) = if args[1].is_nil() {
@@ -5605,7 +5627,7 @@ pub(crate) fn builtin_set_process_thread_impl(
         let accepts_output = processes.get(id).is_some_and(process_filter_accepts_output);
         processes.set_process_output_read_interest(id, accepts_output);
     }
-    Ok(value)
+    Ok((id, read_lock, value))
 }
 
 /// (set-process-window-size PROCESS HEIGHT WIDTH) -> t-or-nil

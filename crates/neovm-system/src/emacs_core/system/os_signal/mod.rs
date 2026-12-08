@@ -167,10 +167,13 @@ mod platform;
 ///   stale status, so a caller's await loop still enters its wait (ledger
 ///   180's sentinel-in-the-let shape), while a pure spin that outlives the
 ///   delivery sees `exit` (ledger 180 §9.1-9.2, ledger 184 rows 2-3).
-/// * The wake is still the `pidfd`, not a self-pipe byte: the pidfd is what
-///   GNU's WINDOWSNT `pselect` emulation uses, and this port's
-///   `polling::Poller::wait` catches `ErrorKind::Interrupted` and re-enters.
-///   The signal has no wake job left.
+/// * `note_child_signal` writes one byte to the process-lifetime self-pipe
+///   (`SELF_PIPE_WRITE_FD`, matching GNU `child_signal_notify`,
+///   `src/process.c:7640-7652`) in addition to setting `CHILD_SIGNAL_SEEN`,
+///   saving and restoring `errno`. That wakes the wait poller immediately for
+///   stop, continue, and exit on every Unix (Linux, macOS, BSD) without
+///   relying on a periodic 100ms timer clamp; on Linux, `pidfd` continues to
+///   provide an independent exit wake when `SIGCHLD` is disarmed in tests.
 /// * `catch_child_signal` (src/process.c:8645-8662) also preserves the handler
 ///   it replaces and calls it from `handle_child_signal`'s last line
 ///   (`lib_child_handler (sig)`, :7657, :7769), which keeps Glib's or
@@ -475,10 +478,26 @@ unsafe fn handler_from_address<T: SignalHandlerAbi>(address: usize) -> T {
     unsafe { std::mem::transmute_copy::<usize, T>(&address) }
 }
 
+/// Signal-context `SIGCHLD` handler.
+///
+/// Unlike GNU `handle_child_signal` (`src/process.c:7766-7767`), which only
+/// calls `child_signal_notify ()` when its in-handler `waitpid` walk saw a
+/// changed Emacs child (`if (changed)`), Neomacs cannot safely walk the
+/// Lisp-owned process table in signal context. Writing one coalesced byte to
+/// the self-pipe on every `SIGCHLD` means an unrelated non-Emacs child (e.g.,
+/// a child managed by a linked C library whose handler is chained via
+/// `LIB_CHILD_HANDLER`) causes at most one harmless coalesced poll wake.
 #[cfg(unix)]
 extern "C" fn note_child_signal(signal: libc::c_int) {
-    // Async-signal-safe: one atomic store, no allocation, no lock.
+    // Save and restore errno across the self-pipe write (POSIX signal
+    // hygiene, matching `handle_user_signal` and GNU `child_signal_notify`,
+    // `src/process.c:7640-7652`).
+    let saved = platform::save_errno();
+    // Async-signal-safe: atomic store + single nonblocking 1-byte write to
+    // the process-lifetime self-pipe so blocking waits wake immediately on
+    // child stop, continue, and exit on every Unix.
     CHILD_SIGNAL_SEEN.store(true, Ordering::Release);
+    write_self_pipe_wake();
     let handler = LIB_CHILD_HANDLER.load(Ordering::Acquire);
     if handler != 0 {
         // SAFETY: `install_child_signal_flag` stores only a previous handler
@@ -488,6 +507,7 @@ extern "C" fn note_child_signal(signal: libc::c_int) {
         let handler: extern "C" fn(libc::c_int) = unsafe { handler_from_address(handler) };
         handler(signal);
     }
+    platform::restore_errno(saved);
 }
 
 /// Whether `note_child_signal` is currently installed for `SIGCHLD`.
@@ -495,6 +515,37 @@ pub(crate) fn child_signal_handler_installed() -> bool {
     #[cfg(unix)]
     {
         CHILD_SIGNAL_HANDLER_INSTALLED.load(Ordering::Acquire)
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+/// Whether `note_child_signal` is STILL the live kernel `SIGCHLD` disposition
+/// AND wired to the process-lifetime self-pipe (`SELF_PIPE_WRITE_FD >= 0`), so
+/// child stop/continue/exit transitions wake blocking wait pollers immediately
+/// without a synthetic 100ms scan clamp (`#22572` L3).
+///
+/// Re-verifies the live `sigaction(SIGCHLD)` disposition so if a linked library
+/// (e.g. Glib/GNUstep) or a test replaced `SIGCHLD` before `reclaim_child_signal`
+/// ran, the caller transparently falls back to the 100ms periodic clamp.
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) fn child_signal_wake_active() -> bool {
+    #[cfg(unix)]
+    {
+        if !CHILD_SIGNAL_HANDLER_INSTALLED.load(Ordering::Acquire)
+            || SELF_PIPE_WRITE_FD.load(Ordering::Relaxed) < 0
+        {
+            return false;
+        }
+        // SAFETY: initialized local `sigaction` passed as `oldact` to inspect
+        // the current `SIGCHLD` disposition without modifying it.
+        let mut current: libc::sigaction = unsafe { std::mem::zeroed() };
+        let rc = unsafe { libc::sigaction(libc::SIGCHLD, std::ptr::null(), &mut current) };
+        rc == 0
+            && (current.sa_flags & libc::SA_SIGINFO) == 0
+            && current.sa_sigaction == note_child_signal as usize
     }
     #[cfg(not(unix))]
     {
@@ -741,19 +792,25 @@ impl AsyncSignalScope {
     /// The result is deliberately discarded, for GNU's own stated reason: the
     /// error path it used to have reached `strerror_l` and therefore `malloc`.
     fn wake(&self) {
-        let fd = SELF_PIPE_WRITE_FD.load(Ordering::Relaxed);
-        if fd < 0 {
-            return;
-        }
-        let dummy: u8 = 0;
-        // SAFETY: `write` is async-signal-safe (POSIX.1-2024 §2.4.3); `fd` is
-        // the self-pipe's O_NONBLOCK write end, owned for the process's
-        // lifetime, and the buffer is one byte of stack.  A short write or
-        // EAGAIN is the coalescing this wake wants, so the result is dropped
-        // exactly as GNU drops it.
-        unsafe {
-            libc::write(fd, std::ptr::addr_of!(dummy).cast(), 1);
-        }
+        write_self_pipe_wake();
+    }
+}
+
+#[cfg(unix)]
+#[inline]
+fn write_self_pipe_wake() {
+    let fd = SELF_PIPE_WRITE_FD.load(Ordering::Relaxed);
+    if fd < 0 {
+        return;
+    }
+    let dummy: u8 = 0;
+    // SAFETY: `write` is async-signal-safe (POSIX.1-2024 §2.4.3); `fd` is
+    // the self-pipe's O_NONBLOCK write end, owned for the process's
+    // lifetime, and the buffer is one byte of stack. A short write or
+    // EAGAIN is the coalescing this wake wants, so the result is dropped
+    // exactly as GNU drops it.
+    unsafe {
+        libc::write(fd, std::ptr::addr_of!(dummy).cast(), 1);
     }
 }
 

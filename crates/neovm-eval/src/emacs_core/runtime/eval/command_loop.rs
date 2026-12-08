@@ -3925,17 +3925,20 @@ impl Context {
         )
     }
 
-    /// True when this `Context` is Main (not a non-Main Green worker or
-    /// parallel owner).
+    /// True when this `Context` is Main (fixed at construction via
+    /// [`ContextRole`](super::ContextRole), never inferred from mutable
+    /// World-shared `ThreadManager` state).
+    ///
+    /// Note (R10): production Main-role `Context`s are only ever seated at
+    /// `ThreadKey::Main`, so `is_main_owner()` and `!quit_requested.is_non_main_owner()`
+    /// agree for every production `Context`. A unit test that seats a Main-role
+    /// `Context` at a synthetic worker key reports `is_main_owner() == true`
+    /// while `quit_requested.is_non_main_owner() == true` (harmless outside
+    /// tests).
     #[doc(hidden)]
     #[inline(always)]
     pub fn is_main_owner(&self) -> bool {
-        !self.quit_requested.is_non_main_owner()
-            && self
-                .owner
-                .slab()
-                .and_then(|slab| slab.green_seat())
-                .is_none_or(|seat| seat.key == crate::emacs_core::eval::green::ThreadKey::Main)
+        self.role.is_main()
     }
 
     /// True when another Green owner is currently `Wait::ParallelActive`

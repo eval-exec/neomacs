@@ -328,7 +328,8 @@ struct QuitRequestCell {
     /// Optional scheduler wakeup hook (`#21794` F5 / `PARALLEL-IN-HOSTED-r6` §3.2)
     /// installed once by `Control::attach_quit_request` so `C-g` raises
     /// `MutatorEntry::POLL_QUIT_PENDING` on parallel owners' compiled poll words
-    /// (and in P2b wakes parked parallel owners).
+    /// and wakes parked parallel owners (`Wait::ParallelSelect` / cancellable
+    /// `Wait::HostRequest`) without waiting for timeout.
     wake_hook: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
@@ -584,8 +585,8 @@ impl QuitRequest {
     }
 
     /// Install the scheduler wakeup callback invoked after `request_n` raises
-    /// at least one quit press (`#21794` F5). Wait-free read after one-time
-    /// installation.
+    /// at least one quit press (`#21794` F5 / `PARALLEL-IN-HOSTED-r6` §3.2).
+    /// Wait-free read after one-time installation.
     #[doc(hidden)]
     pub fn set_wake_hook_once(&self, hook: Box<dyn Fn() + Send + Sync>) {
         let _ = self.cell().wake_hook.set(hook);

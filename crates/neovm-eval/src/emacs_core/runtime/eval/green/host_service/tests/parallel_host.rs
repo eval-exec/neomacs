@@ -279,6 +279,7 @@ fn parallel_requester_completion_target_and_stale_turn_rejection() {
             &authority,
             worker,
             OwnedNativeData::SelectionRequest(SelectionRequest::ClipboardGet),
+            false,
         )
         .expect("submit parallel host request");
     assert_eq!(submitted_target.owner, worker);
@@ -426,6 +427,7 @@ fn parallel_host_close_wakes_and_f8_signal_suppression() {
             &authority,
             worker,
             OwnedNativeData::SelectionRequest(SelectionRequest::ClipboardGet),
+            false,
         )
         .expect("submit cancellable request");
     assert!(
@@ -452,6 +454,7 @@ fn parallel_host_close_wakes_and_f8_signal_suppression() {
             OwnedNativeData::FrameHostRequest(
                 crate::host_effect::contracts::FrameHostRequest::Destroy { frame: 1 },
             ),
+            false,
         )
         .expect("submit defers_cancellation request");
     assert!(
@@ -1056,5 +1059,175 @@ fn nested_host_route_and_mutex_park_are_not_double_counted_in_enclosing_escape()
         stats.escape_class_hold_ns_total[ow],
         stats.owner_run_ns_total
     );
+    ctx.green_teardown();
+}
+
+/// Ruling 6 (`#21928`): pre-dispatch `HostRequest` cancellation on `C-g` must
+/// NEVER consume the `C-g` press using only global quit flags; it raises
+/// `POLL_QUIT_PENDING` and cancels the request without consuming the press so
+/// the parallel owner decides with its own live `let`-bound `inhibit-quit`.
+///
+/// Under `(let ((inhibit-quit t)) <host-op>)` + `C-g`:
+/// 1. `notify_parallel_owners_of_quit` cancels the pre-dispatch `Reserved`
+///    request WITHOUT consuming `QuitRequest` (`pending` stays 1).
+/// 2. The woken owner checks `maybe_quit()` with its own live `inhibit-quit = t`
+///    binding -> NO quit, press stays preserved, and `<host-op>` completes.
+/// 3. Once the owner exits `(let ((inhibit-quit t)) ...)` and polls
+///    `(thread-yield)`, the preserved `C-g` press delivers `quit`.
+#[test]
+fn p2b_r6_let_inhibit_quit_host_op_plus_cg_no_quit_and_preserves_press() {
+    use crate::emacs_core::eval::green::Wait;
+
+    // Part 1: deterministic `Control` proof on a `Reserved` pre-dispatch
+    // `SelectionRequest`: firing `C-g` while Main is idle (`!main_owns_keyboard_quit`)
+    // cancels the pre-dispatch request and wakes the owner WITHOUT consuming the
+    // `C-g` press, stashes the request payload zero-clone for resubmission, and
+    // honors `defer_quit = true` on resubmission.
+    {
+        let mut ctx =
+            Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+        let baton = TurnRight::from(ctx.start_green_runtime().unwrap());
+        let control = ctx.with_green_runtime(|rt| Arc::clone(&rt.control));
+        let worker = ThreadKey::Worker(NonZeroU64::new(91).unwrap());
+        let (_wake, _hint) = control.register_parallel(worker);
+        let authority = HostOwnerAuthority::from_baton(&baton);
+
+        let (target, key) = control
+            .submit_parallel_host_request(
+                &authority,
+                worker,
+                OwnedNativeData::SelectionRequest(SelectionRequest::ClipboardGet),
+                false,
+            )
+            .expect("submit cancellable pre-dispatch request");
+        assert!(matches!(
+            control.wait_of(worker),
+            Some(Wait::HostRequest(_))
+        ));
+
+        let prev_idle = ctx.set_read_char_idle_state(true);
+        assert!(!control.main_owns_keyboard_quit());
+        ctx.quit_requested.request();
+
+        assert_eq!(
+            ctx.quit_requested.observe().pending,
+            1,
+            "Ruling 6: pre-dispatch HostRequest cancel MUST NOT consume the C-g press"
+        );
+        assert_eq!(
+            control.wait_of(worker),
+            Some(Wait::ParallelActive),
+            "Ruling 6: pre-dispatch cancel must wake the owner to check its own live inhibit-quit"
+        );
+        let recovered = control
+            .take_cancelled_parallel_host_request(key)
+            .expect("cancelled request payload must be preserved zero-clone for resubmission");
+        assert!(matches!(
+            recovered,
+            OwnedNativeData::SelectionRequest(SelectionRequest::ClipboardGet)
+        ));
+        let (settlement, _) = control
+            .take_parallel_host_settlement(&authority, target, key)
+            .expect("pre-dispatch cancel settled immediately");
+        assert!(matches!(
+            settlement,
+            transport::NativeSettlement::Completed(transport::NativeOutcome::Interrupted(
+                CancelReason::TargetQuit
+            ))
+        ));
+
+        // Resubmitting with `defer_quit = true` (after owner checked `maybe_quit()`
+        // and saw `inhibit-quit = t`) must NOT be cancelled again on C-g.
+        let (_target2, key2) = control
+            .submit_parallel_host_request(&authority, worker, recovered, true)
+            .expect("resubmit with defer_quit=true");
+        control.notify_parallel_owners_of_quit();
+        assert_eq!(
+            control.wait_of(worker),
+            Some(Wait::HostRequest(key2)),
+            "defer_quit=true resubmission must remain pending while inhibit-quit holds"
+        );
+        assert_eq!(ctx.quit_requested.observe().pending, 1);
+
+        ctx.set_read_char_idle_state(prev_idle);
+        ctx.quit_requested.clear();
+        drop(baton);
+        ctx.green_teardown();
+    }
+
+    // Part 2: live E2E hosted parallel owner running
+    // `(let ((inhibit-quit t)) (p1-test-clipboard-roundtrip))` while `C-g`
+    // fires with Main blocked in `Wait::Join` (`!main_owns_keyboard_quit`):
+    // the host op MUST succeed without quitting AND preserve `C-g` so quitting
+    // triggers as soon as `inhibit-quit` unwinds.
+    let (mut ctx, _recorded) = hosted_parallel();
+    let control = ctx.green_control();
+    let quit = ctx.quit_requested.clone();
+
+    let th_val = ctx
+        .eval_str(
+            "(progn
+               (setq p2b-r6-reply nil
+                     p2b-r6-mx (make-mutex \"p2b-r6-mx\")
+                     p2b-r6-ready nil)
+               (mutex-lock p2b-r6-mx)
+               (setq p2b-r6-th
+                     (neomacs-make-parallel-thread
+                      (lambda ()
+                        (condition-case nil
+                            (progn
+                              (let ((inhibit-quit t))
+                                (setq p2b-r6-ready t)
+                                (mutex-lock p2b-r6-mx)
+                                (mutex-unlock p2b-r6-mx)
+                                ;; Synchronize on C-g arriving while Main is parked in
+                                ;; `Wait::Join` with an explicit iteration bound (N5) so
+                                ;; a broken sender fails loudly instead of hanging.
+                                (let ((i 0))
+                                  (while (and (null quit-flag) (< i 200000))
+                                    (setq i (1+ i))
+                                    (thread-yield))
+                                  (if (null quit-flag)
+                                      (error \"p2b-r6 timed out waiting for C-g\")))
+                                (setq p2b-r6-reply (p1-test-clipboard-roundtrip)))
+                              (thread-yield)
+                              'no-quit)
+                          (quit 'caught-preserved-quit)))
+                      \"p2b-r6\"))
+               (while (null p2b-r6-ready)
+                 (thread-yield))
+               p2b-r6-th)",
+        )
+        .expect("spawn parallel owner");
+    assert_eq!(
+        print_value(
+            &ctx.eval_str("(neomacs-thread-parallel-p p2b-r6-th)")
+                .unwrap()
+        ),
+        "t"
+    );
+    let _ = th_val;
+
+    // Unlock mutex and raise C-g from a helper thread as soon as Main enters
+    // `Wait::Join` (`!main_owns_keyboard_quit`), so C-g lands while `p2b-r6-th`
+    // is inside `(let ((inhibit-quit t)) (p1-test-clipboard-roundtrip))`.
+    let control_bg = Arc::clone(&control);
+    let sender = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while control_bg.main_owns_keyboard_quit() && std::time::Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        quit.request();
+    });
+    let outcome = ctx
+        .eval_str("(progn (mutex-unlock p2b-r6-mx) (list (thread-join p2b-r6-th) p2b-r6-reply))")
+        .expect("join parallel owner");
+    sender.join().expect("C-g sender joined");
+    assert_eq!(
+        print_value(&outcome),
+        "(caught-preserved-quit \"from-parallel-owner\")",
+        "host-op under (let ((inhibit-quit t)) ...) must succeed without quitting AND preserve C-g for after the let"
+    );
+    ctx.quit_requested.clear();
     ctx.green_teardown();
 }

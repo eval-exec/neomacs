@@ -6,7 +6,8 @@
 //! S-track newborn Baton regression row.
 
 use crate::emacs_core::eval::green::{
-    ConditionId, Control, HostRequestKey, MutexId, ParallelWaitOutcome, ThreadKey, Wait,
+    ConditionId, Control, HostRequestKey, MutexId, ParallelWaitOutcome, SelectClaimRelease,
+    ThreadKey, Wait,
 };
 use crate::emacs_core::eval::parallel_entry::keeper_driver::{
     ChannelPort, Driver, DriverEnd, GroupPort,
@@ -344,7 +345,7 @@ fn e53a_d1_parallel_participant_never_pollutes_baton_runnable_count_or_ready_que
     control.wake(p1);
     assert!(!owner1.wake().is_pending());
     assert_eq!(control.wait_of(p1), Some(Wait::Native));
-    control.end_parallel_wait(p1);
+    control.end_parallel_wait(p1, SelectClaimRelease::AtWaitExit);
     assert_eq!(control.wait_of(p1), Some(Wait::ParallelActive));
 
     owner1.unregister();
@@ -1485,7 +1486,7 @@ fn e53a_row6_parallel_active_or_native_wait_blocks_false_deadlock() {
             std::thread::sleep(Duration::from_millis(25));
             control.begin_parallel_wait(key, Wait::Native);
             std::thread::sleep(Duration::from_millis(25));
-            control.end_parallel_wait(key);
+            control.end_parallel_wait(key, SelectClaimRelease::AtWaitExit);
 
             // Now unlock the mutex in a serial turn so Baton finishes cleanly.
             let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("unlock turn");
@@ -2014,7 +2015,7 @@ fn e53a_d1_control_wake_leaves_host_request_untouched_on_parallel_owner() {
         "Control::wake must NOT wake OwnerWake for Wait::HostRequest"
     );
     assert_eq!(control.wait_of(p), Some(Wait::HostRequest(hk)));
-    control.end_parallel_wait(p);
+    control.end_parallel_wait(p, SelectClaimRelease::AtWaitExit);
     assert_eq!(control.wait_of(p), Some(Wait::ParallelActive));
     owner.unregister();
 }

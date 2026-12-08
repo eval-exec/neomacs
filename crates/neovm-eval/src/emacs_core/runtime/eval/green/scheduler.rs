@@ -42,6 +42,19 @@ pub(crate) mod wait_core;
 
 pub(crate) use wait_core::{OwnerWake, ParallelParticipant, Participant, SignalHint};
 
+/// When a parallel select wait releases its `FdWaitTable` claims (N1 `#22368`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SelectClaimRelease {
+    /// Standalone select wait (no enclosing `WaitFdClaimReleaseGuard`):
+    /// release claims as soon as the parallel select park returns.
+    AtSelectExit,
+    /// Select wait scoped inside `wait_reading_process_output_inner` (or a
+    /// non-select wait such as `Mutex`/`Join`/`Native`/`Host` inside a filter):
+    /// keep claims across the post-select read pass so the enclosing
+    /// `WaitFdClaimReleaseGuard` releases them on wait exit.
+    AtWaitExit,
+}
+
 /// Outcome of a parallel owner blocking on `OwnerWake` in a releasing wait
 /// (`Wait::Mutex`, `Wait::Condition`, or `Wait::Join`) under E5.3 D8.
 #[derive(Debug)]
@@ -1458,6 +1471,12 @@ pub(super) struct ControlState {
     parallel_host_requests: BTreeMap<HostRequestKey, ParallelHostRequestEntry>,
     /// Terminal settlements awaiting acknowledgement by their parallel owners.
     parallel_host_settlements: BTreeMap<HostRequestKey, super::host_service::NativeSettlement>,
+    /// Unexecuted request payloads saved when `notify_parallel_owners_of_quit`
+    /// cancels a pre-dispatch `Reserved` request without consuming `C-g`, so
+    /// the owner can resubmit with `defer_quit = true` if its own live
+    /// `inhibit-quit` binding suppresses quit (Ruling 6, zero-clone).
+    parallel_host_cancelled_requests:
+        BTreeMap<HostRequestKey, crate::host_effect::contracts::OwnedNativeData>,
     /// Monotonic per-submission `SerialTurnId` sequence for parallel host hops.
     next_serial_turn_id: u64,
     main_os_thread: Option<std::thread::ThreadId>,
@@ -1489,6 +1508,18 @@ pub(super) struct ControlState {
     /// `physical[Main]` and `waits[Main]` into the single lock-free
     /// `main_owns_keyboard_quit` word (#18052 F5/F6/F7).
     main_idle_in_read_char: bool,
+    /// Per-fd lock + single-waiter table (`PARALLEL-IN-HOSTED-r6` §3.3; GNU
+    /// `fd_callback_info[fd]`, `src/process.c:594-608, 682-708`).
+    fd_wait_table: super::fd_wait_table::FdWaitTable,
+    /// Refcount of active native Block-mode `FdWaitBlockGuard`s per thread id
+    /// (`#22272` LOW-A): a waiter in native Block-mode wait is actively waiting
+    /// on the shared OS poller, so `waiter_parked_in_select` treats it as
+    /// parked and prevents a concurrent dispatcher from withholding its own fd.
+    block_mode_fd_waiters: BTreeMap<u64, usize>,
+    /// Test-only counter of targeted/expired/quit wakes delivered to each
+    /// parallel owner while parked in `Wait::ParallelSelect` (P2 rows 4(a)-(b)).
+    #[cfg(any(test, feature = "test-support"))]
+    parallel_select_wake_counts: BTreeMap<ThreadKey, usize>,
     /// Test-only targeted quit requests aimed at a specific owner from a
     /// scheduler callback that only holds `Arc<Control>` (no `Context`). The
     /// target owner transfers its entry into `ThreadManager`'s existing
@@ -1711,6 +1742,21 @@ pub(crate) struct Control {
     /// row can land a press in that window and prove the claim re-decides.
     #[cfg(any(test, feature = "test-support"))]
     between_quit_observe_and_take: Mutex<Option<Box<dyn FnMut() + Send>>>,
+    /// Test-only (`PARALLEL-IN-HOSTED-r6` §3.3, P2 row 4(f)): runs right
+    /// before `FdWaitTable::claim_for_waiter` publishes `waiting_thread`,
+    /// stressing the readiness-vs-registration lost-wakeup window.
+    #[cfg(any(test, feature = "test-support"))]
+    before_fd_wait_register: Mutex<Option<Box<dyn FnMut() + Send>>>,
+    /// Test-only: counts idle-scheduler `pick_next` OS-poller wait iterations
+    /// so regressions can prove O(1) bounded polling when a locked ready fd
+    /// has no eligible waiter (no busy-spin).
+    #[cfg(any(test, feature = "test-support"))]
+    select_poll_iterations: std::sync::atomic::AtomicUsize,
+    /// Test-only: counts transitions into `Wait::ParallelSelect` so E2E tests
+    /// prove `ParkWait::Select` actually parked (rather than spinning in
+    /// `ParallelActive`).
+    #[cfg(any(test, feature = "test-support"))]
+    parallel_select_parks: std::sync::atomic::AtomicUsize,
     /// Lock-free handle to the open era's `RingWaiter` for the active Q-A
     /// `BetweenCommands` fast path (zero mutex locks when `count == 0`).
     /// `era_waiter_reused` falls back to locking `state` only if a test harness
@@ -2152,6 +2198,16 @@ impl Control {
     #[inline]
     fn sync_main_owns_keyboard_quit(&self, state: &ControlState) {
         let owns = Self::compute_main_owns_keyboard_quit(state);
+        // `Control.state` mutex serializes all writers to
+        // `main_owns_keyboard_quit_fast`; skip the `SeqCst` RMW and shared
+        // `QuitRequestCell` cache-line store when ownership did not change.
+        if self
+            .main_owns_keyboard_quit_fast
+            .load(std::sync::atomic::Ordering::Relaxed)
+            == owns
+        {
+            return;
+        }
         // `SeqCst` pairs with `main_owns_keyboard_quit()`'s `SeqCst` load and
         // `request_n`'s `SeqCst` CAS so the "Main stopped owning C-g" handoff
         // has no store-buffering lost-wakeup window under Rust's memory model
@@ -2171,7 +2227,8 @@ impl Control {
 
     /// Attach the World's shared `QuitRequest` so every `Control` state
     /// transition mirrors `main_owns_keyboard_quit` lock-free onto it, and
-    /// install the `C-g` poll-word wakeup hook (`#21794` F5).
+    /// install the `C-g` poll-word + parked-owner wakeup hook (`#21794` F5 /
+    /// `PARALLEL-IN-HOSTED-r6` §3.2).
     /// Stores an untagged cell clone so `Control` holds only the shared
     /// `QuitRequestCell` with zero owner/idle tag bits (#18052 NIT 5).
     pub(crate) fn attach_quit_request(self: &Arc<Self>, request: neovm_value::quit::QuitRequest) {
@@ -2184,13 +2241,36 @@ impl Control {
             }
         }));
         let state = self.state();
-        self.sync_main_owns_keyboard_quit(&state);
+        let owns = Self::compute_main_owns_keyboard_quit(&state);
+        self.main_owns_keyboard_quit_fast
+            .store(owns, std::sync::atomic::Ordering::SeqCst);
+        untagged.set_main_owns_keyboard_quit(owns);
     }
 
-    /// Raise `MutatorEntry::POLL_QUIT_PENDING` on every registered parallel
-    /// owner's compiled `nmjit` poll word when `C-g` arrives (or global
-    /// `inhibit-quit` drops to `nil` with pending presses) while Main does not
-    /// own keyboard `C-g` (`#21794` F5).
+    /// Test-only (`#21887` / `#21905`): inject `POLL_QUIT_PENDING` onto every
+    /// registered parallel owner's poll word regardless of
+    /// `main_owns_keyboard_quit`, simulating the race where Main reclaims
+    /// keyboard ownership between `set_quit_pending()` and the owner's poll.
+    #[cfg(test)]
+    pub(crate) fn raise_quit_pending_on_parallel_owners_for_test(&self) {
+        let state = self.state();
+        for entry in state.parallel_poll_entries.values() {
+            entry.set_quit_pending();
+        }
+    }
+
+    /// Notify running and parked parallel owners when `C-g` arrives (or global
+    /// `inhibit-quit` drops to `nil` with pending presses) while Main does NOT
+    /// own keyboard `C-g` (`#21794` F5 / `PARALLEL-IN-HOSTED-r6` §3.2):
+    ///
+    /// - Raises `MutatorEntry::POLL_QUIT_PENDING` on every registered parallel
+    ///   owner's compiled `nmjit` poll word.
+    /// - Wakes parallel owners parked in `Wait::ParallelSelect` so they resume
+    ///   promptly and evaluate `maybe_quit()` (honoring both global and local
+    ///   `inhibit-quit`, triple-`C-g`, and single-claimant consumption).
+    /// - Cancels pre-dispatch cancellable `Wait::HostRequest` (`Reserved` with
+    ///   `!defers_cancellation`) via single-claimant `try_claim_quit`, and
+    ///   marks/nudges cancellable in-flight `PendingNative` host requests.
     ///
     /// **Lock-order invariant (`#21864` item 4):** no store to global
     /// `inhibit-quit` (or `QuitRequest::request_n`) may run while the current
@@ -2206,15 +2286,102 @@ impl Control {
         if self.main_owns_keyboard_quit() {
             return;
         }
-        let state = self.state();
-        if Self::compute_main_owns_keyboard_quit(&state) {
-            return;
+        let mut need_notify_select = false;
+        {
+            let mut state = self.state();
+            if Self::compute_main_owns_keyboard_quit(&state) {
+                return;
+            }
+            for entry in state.parallel_poll_entries.values() {
+                entry.set_quit_pending();
+            }
+
+            let select_keys: Vec<ThreadKey> = state
+                .participants
+                .iter()
+                .filter_map(|(&key, participant)| {
+                    (participant.is_parallel()
+                        && matches!(state.waits.get(&key), Some(Wait::ParallelSelect { .. })))
+                    .then_some(key)
+                })
+                .collect();
+            for key in select_keys {
+                if Self::wake_parallel_select_owner_locked(&mut state, key) {
+                    need_notify_select = true;
+                }
+            }
+
+            let host_waiters: Vec<(ThreadKey, HostRequestKey)> = state
+                .participants
+                .iter()
+                .filter_map(|(&key, participant)| {
+                    if !participant.is_parallel() {
+                        return None;
+                    }
+                    match state.waits.get(&key) {
+                        Some(Wait::HostRequest(hk)) => Some((key, *hk)),
+                        _ => None,
+                    }
+                })
+                .collect();
+
+            for (owner, hk) in host_waiters {
+                let is_reserved_cancellable = state
+                    .parallel_host_requests
+                    .get(&hk)
+                    .is_some_and(|entry| entry.request.is_some() && !entry.defers_cancellation);
+                if is_reserved_cancellable {
+                    // Ruling 6: NEVER consume the `C-g` press here using only
+                    // global quit flags (which ignores an owner's `let`-bound
+                    // `inhibit-quit`). Raise `POLL_QUIT_PENDING` (above),
+                    // cancel the pre-dispatch cancellable request with
+                    // `CancelReason::TargetQuit`, and wake the owner so it
+                    // decides with its own live bindings at `maybe_quit()`
+                    // (GNU `maybe_quit` runs inside the thread).
+                    if let Some(removed) = state.parallel_host_requests.remove(&hk)
+                        && let Some(req) = removed.request
+                    {
+                        state.parallel_host_cancelled_requests.insert(hk, req);
+                    }
+                    state.services.remove(&hk);
+                    state.pending_services.retain(|k| *k != hk);
+                    state.parallel_host_settlements.entry(hk).or_insert(
+                        super::host_service::NativeSettlement::Completed(
+                            super::host_service::NativeOutcome::Interrupted(
+                                super::host_service::CancelReason::TargetQuit,
+                            ),
+                        ),
+                    );
+                    state.host_roots.mark_terminal(hk);
+                    if let Some(parallel) = state
+                        .participants
+                        .get(&owner)
+                        .and_then(Participant::as_parallel)
+                    {
+                        let wake = parallel.wake.clone();
+                        Self::set_wait(&mut state, owner, Wait::ParallelActive);
+                        wake.wake();
+                    }
+                    need_notify_select = true;
+                } else {
+                    let is_pending_native = matches!(
+                        state.services.get(&hk).map(|m| m.phase),
+                        Some(ServicePhase::PendingNative)
+                    );
+                    if is_pending_native
+                        && let Some(entry) = state.parallel_host_requests.get_mut(&hk)
+                        && !entry.defers_cancellation
+                    {
+                        entry.target_signal_deferred = true;
+                        need_notify_select = true;
+                    }
+                }
+            }
         }
-        for entry in state.parallel_poll_entries.values() {
-            entry.set_quit_pending();
+        if need_notify_select {
+            self.notify_select();
         }
     }
-
     /// Mark whether Main is idle inside `read_char` (not executing Lisp).
     /// Returns the previous value for RAII restoration.
     pub(crate) fn set_main_idle_in_read_char(&self, idle: bool) -> bool {
@@ -4446,6 +4613,8 @@ impl Control {
             }
             Self::remove_key(&mut state, key);
             state.parallel_poll_entries.remove(&key);
+            state.block_mode_fd_waiters.remove(&key.id());
+            state.fd_wait_table.release_dying_thread(key.id(), &[]);
             self.sync_parallel_count(&state);
         }
         self.metadata_changed.notify_all();
@@ -4485,6 +4654,8 @@ impl Control {
             }
             Self::remove_key(&mut state, me);
             state.parallel_poll_entries.remove(&me);
+            state.block_mode_fd_waiters.remove(&me.id());
+            state.fd_wait_table.release_dying_thread(me.id(), &[]);
             self.sync_parallel_count(&state);
         }
         self.metadata_changed.notify_all();
@@ -4579,9 +4750,90 @@ impl Control {
         self.notify_select();
     }
 
+    /// Withhold level-triggered read interest on the OS poller for unclaimed
+    /// ready process fds (leaf lock; call outside `Control.state` where possible).
+    #[inline]
+    fn withhold_processes_on_select(&self, pids: &[(u64, u64)]) {
+        if pids.is_empty() {
+            return;
+        }
+        if let Some(Some(select)) = self.select.get() {
+            crate::emacs_core::eval::process_hooks::select_withhold_unclaimed_processes(
+                *select, pids,
+            );
+        }
+    }
+
+    /// Re-arm previously withheld level-triggered process fds on the OS poller.
+    #[inline]
+    fn rearm_processes_on_select(&self, pids: &[(u64, u64)]) {
+        if pids.is_empty() {
+            return;
+        }
+        if let Some(Some(select)) = self.select.get() {
+            crate::emacs_core::eval::process_hooks::select_rearm_withheld_processes(*select, pids);
+        }
+    }
+
     /// Return a parallel owner to `Wait::ParallelActive` (e.g., after a
-    /// `Wait::Native` or `Wait::HostRequest` wait completes).
-    pub(crate) fn end_parallel_wait(&self, key: ThreadKey) {
+    /// `Wait::Native` or `Wait::HostRequest` wait completes) and release any
+    /// per-fd select claims it held.
+    /// Single definition of the r6/r7 select-wake predicate (`#22272` NIT-A,
+    /// LOW-A): a waiter may receive an fd readiness wake (and clear latches)
+    /// ONLY when it is parked in `Wait::Select` or `Wait::ParallelSelect` or
+    /// holds an active native Block-mode `FdWaitBlockGuard`.
+    #[inline]
+    fn waiter_parked_in_select(
+        waits: &WaitMap,
+        block_mode: &BTreeMap<u64, usize>,
+        waiter_id: u64,
+    ) -> bool {
+        matches!(
+            waits.get(&ThreadKey::from_id(waiter_id)),
+            Some(Wait::Select { .. } | Wait::ParallelSelect { .. })
+        ) || block_mode.contains_key(&waiter_id)
+    }
+
+    /// Mark `key` as actively waiting inside a native Block-mode `FdWaitBlockGuard`
+    /// (`#22272` LOW-A). Paired with [`Self::leave_fd_wait_block_mode`].
+    pub(crate) fn enter_fd_wait_block_mode(&self, key: ThreadKey) {
+        let mut state = self.state();
+        *state.block_mode_fd_waiters.entry(key.id()).or_insert(0) += 1;
+    }
+
+    /// Test-only: call [`Self::transfer`] and assert it returns `Wake::Resume`.
+    #[cfg(test)]
+    pub(crate) fn transfer_expect_resume_for_test(
+        &self,
+        me: ThreadKey,
+        wait: Wait,
+        baton: TurnRight,
+    ) -> TurnRight {
+        let (_tx, rx) = mpsc::sync_channel(1);
+        match self.transfer(me, wait, baton, &rx) {
+            Ok(Wake::Resume(b)) => b,
+            other => panic!("expected Wake::Resume from transfer, got {other:?}"),
+        }
+    }
+
+    /// Leave one nested native Block-mode `FdWaitBlockGuard` (`#22272` LOW-A).
+    pub(crate) fn leave_fd_wait_block_mode(&self, key: ThreadKey) {
+        let mut state = self.state();
+        if let Some(depth) = state.block_mode_fd_waiters.get_mut(&key.id()) {
+            *depth = depth.saturating_sub(1);
+            if *depth == 0 {
+                state.block_mode_fd_waiters.remove(&key.id());
+            }
+        }
+    }
+
+    /// Transition a parallel owner out of a parallel wait back to
+    /// `Wait::ParallelActive`, releasing `key`'s `FdWaitTable` claims iff
+    /// `claim_release == SelectClaimRelease::AtSelectExit` (standalone select
+    /// wait; non-select waits and select waits inside `WaitFdClaimReleaseGuard`
+    /// pass `SelectClaimRelease::AtWaitExit` so claims are released strictly
+    /// when `wait_reading_process_output_inner` exits).
+    pub(crate) fn end_parallel_wait(&self, key: ThreadKey, claim_release: SelectClaimRelease) {
         {
             let mut state = self.state();
             if state
@@ -4591,8 +4843,455 @@ impl Control {
             {
                 Self::set_wait(&mut state, key, Wait::ParallelActive);
             }
+            match claim_release {
+                SelectClaimRelease::AtSelectExit => {
+                    state.fd_wait_table.release_waiter(key.id());
+                }
+                SelectClaimRelease::AtWaitExit => {}
+            }
         }
         self.notify_select();
+    }
+
+    /// Invoke the test-only `before_fd_wait_register` hook (if armed) right
+    /// before claiming `waiting_thread` in `FdWaitTable` (`PARALLEL-IN-HOSTED-r6`
+    /// §3.3, P2 row 4(f)).
+    #[inline]
+    fn fire_before_fd_wait_register_hook(&self) {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            let hook = self
+                .before_fd_wait_register
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            if let Some(mut hook) = hook {
+                hook();
+            }
+        }
+    }
+
+    /// Register a parallel owner's `Wait::ParallelSelect` AND claim eligible
+    /// descriptors in `FdWaitTable` under `Control.state` lock (claim-before-poll
+    /// step 1, `PARALLEL-IN-HOSTED-r6` §3.3).
+    ///
+    /// If any claimed fd already had latched `ready_pending == true` (or the
+    /// session is closing), keeps `key` in `Wait::ParallelActive` with
+    /// `OwnerWake` armed so the caller wakes immediately without parking.
+    pub(crate) fn begin_parallel_select_wait(
+        &self,
+        key: ThreadKey,
+        wait_end: Instant,
+        interest: super::fd_wait_table::WaiterInterest,
+        live_processes: &[(u64, super::fd_wait_table::FdOwnerLock)],
+    ) -> super::fd_wait_table::ClaimOutcome {
+        self.fire_before_fd_wait_register_hook();
+        let (outcome, rearm_pids) = {
+            let mut state = self.state();
+            let claim = state
+                .fd_wait_table
+                .claim_for_waiter(key.id(), interest, live_processes);
+            let immediate_wake = state.closing || claim.outcome.already_ready;
+            if let Some(parallel) = state
+                .participants
+                .get(&key)
+                .and_then(Participant::as_parallel)
+            {
+                if immediate_wake {
+                    parallel.wake.wake();
+                } else {
+                    parallel.wake.clear();
+                }
+            }
+            if immediate_wake {
+                Self::set_wait(&mut state, key, Wait::ParallelActive);
+            } else {
+                #[cfg(any(test, feature = "test-support"))]
+                self.parallel_select_parks
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Self::set_wait(&mut state, key, Wait::ParallelSelect { wait_end });
+            }
+            (claim.outcome, claim.rearm_pids)
+        };
+        self.rearm_processes_on_select(&rearm_pids);
+        self.notify_select();
+        outcome
+    }
+
+    /// Release ALL `FdWaitTable` claims and interest registrations held by
+    /// `key`, matching GNU `clear_waiting_thread_info()`
+    /// (`src/process.c:5265-5268, 5372, 682-692`, attested on GNU Emacs 31.1).
+    /// Only clears `waiting_thread = None` without handing off or waking other
+    /// waiters, while preserving `ready_pending` and `scheduler_withheld`.
+    pub(crate) fn release_fd_wait(&self, key: ThreadKey) {
+        let mut state = self.state();
+        state.fd_wait_table.release_waiter(key.id());
+    }
+
+    pub(crate) fn claim_fd_wait(
+        &self,
+        key: ThreadKey,
+        interest: super::fd_wait_table::WaiterInterest,
+        live_processes: &[(u64, super::fd_wait_table::FdOwnerLock)],
+    ) -> super::fd_wait_table::ClaimOutcome {
+        self.fire_before_fd_wait_register_hook();
+        let (outcome, rearm_pids) = {
+            let mut state = self.state();
+            let claim = state
+                .fd_wait_table
+                .claim_for_waiter(key.id(), interest, live_processes);
+            (claim.outcome, claim.rearm_pids)
+        };
+        self.rearm_processes_on_select(&rearm_pids);
+        outcome
+    }
+
+    /// Test-only: notify `FdWaitTable` of readiness on `fd`, waking strictly
+    /// its single parked `waiting_thread` (or at most one eligible parked
+    /// waiter) plus any parked explicit `just-this-one` target waiters
+    /// (`N3`, `LOW-1`, `LOW-2`, `#22272` NIT-B).
+    #[cfg(test)]
+    pub(crate) fn fd_wait_notify_fd_ready(
+        &self,
+        fd: super::fd_wait_table::FdKey,
+    ) -> Option<ThreadKey> {
+        let (first_target, woke_any, withhold_seq) = {
+            let mut state = self.state();
+            let res = {
+                let state = &mut *state;
+                let waits = &state.waits;
+                let block_mode = &state.block_mode_fd_waiters;
+                state.fd_wait_table.notify_fd_ready_with(fd, |id| {
+                    Self::waiter_parked_in_select(waits, block_mode, id)
+                })
+            };
+            let first = res.waiters_to_wake.first().copied().map(ThreadKey::from_id);
+            let mut woke_any = false;
+            for w in res.waiters_to_wake {
+                if Self::wake_select_or_parallel_locked(&mut state, ThreadKey::from_id(w)) {
+                    woke_any = true;
+                }
+            }
+            (first, woke_any, res.withhold_seq)
+        };
+        if let Some(seq) = withhold_seq
+            && let super::fd_wait_table::FdKey::Process(pid) = fd
+        {
+            self.withhold_processes_on_select(&[(pid, seq)]);
+        }
+        if woke_any {
+            self.notify_select();
+        }
+        first_target
+    }
+
+    /// Wake any thread explicitly waiting on `process_id` when another thread
+    /// (`reader`) read bytes from `process_id` (`GNU p->nbytes_read`,
+    /// `src/process.c:5868-5870, 6190-6192`).
+    pub(crate) fn fd_wait_notify_target_bytes_read(&self, process_id: u64, reader: u64) {
+        let woke_any = {
+            let mut state = self.state();
+            let to_wake = state
+                .fd_wait_table
+                .notify_target_bytes_read(process_id, reader);
+            let mut woke_any = false;
+            for w in to_wake {
+                if Self::wake_select_or_parallel_locked(&mut state, ThreadKey::from_id(w)) {
+                    woke_any = true;
+                }
+            }
+            woke_any
+        };
+        if woke_any {
+            self.notify_select();
+        }
+    }
+
+    /// Incrementally sync one live process's read lock into `FdWaitTable`
+    /// without waking anyone (called on process creation and accepted clients).
+    pub(crate) fn fd_wait_sync_process_lock(
+        &self,
+        process_id: u64,
+        lock: super::fd_wait_table::FdOwnerLock,
+    ) {
+        self.state()
+            .fd_wait_table
+            .sync_process_lock(process_id, lock);
+    }
+
+    /// Seed all currently live processes into `FdWaitTable` once when Green starts.
+    pub(crate) fn sync_live_processes_to_fd_wait(
+        &self,
+        live_processes: &[(u64, super::fd_wait_table::FdOwnerLock)],
+    ) {
+        if live_processes.is_empty() {
+            return;
+        }
+        let mut state = self.state();
+        for &(pid, lock) in live_processes {
+            state.fd_wait_table.sync_process_lock(pid, lock);
+        }
+    }
+
+    /// Update a process's read lock in `FdWaitTable` (`set-process-thread`),
+    /// matching attested GNU Emacs 31.1 `set_proc_thread` (`src/process.c:
+    /// 1450-1484`): updates only `owner_lock` without evicting an existing
+    /// `waiting_thread` or waking any parked waiter.
+    pub(crate) fn fd_wait_set_process_lock(
+        &self,
+        process_id: u64,
+        lock: super::fd_wait_table::FdOwnerLock,
+    ) {
+        self.state()
+            .fd_wait_table
+            .set_process_lock(process_id, lock);
+    }
+
+    /// Release all `FdWaitTable` claims and locks held by a dying thread,
+    /// matching attested GNU Emacs 31.1 `update_processes_for_thread_death`
+    /// (`src/process.c:969-989`): clears claims and unlocks processes without
+    /// handing off to or waking any already-parked sibling.
+    pub(crate) fn fd_wait_release_dying_thread(&self, dying_id: u64, unlocked_processes: &[u64]) {
+        let mut state = self.state();
+        state.block_mode_fd_waiters.remove(&dying_id);
+        state
+            .fd_wait_table
+            .release_dying_thread(dying_id, unlocked_processes);
+    }
+
+    /// Remove a deactivated/deleted process from `FdWaitTable` (GNU
+    /// `deactivate_process`, `src/process.c:4837-4838`).
+    pub(crate) fn fd_wait_remove_process(&self, process_id: u64) {
+        self.state().fd_wait_table.remove_process(process_id);
+    }
+
+    /// Clear latched `ready_pending` on `fd` after direct drain.
+    pub(crate) fn fd_wait_clear_ready_pending(&self, fd: super::fd_wait_table::FdKey) {
+        self.state().fd_wait_table.clear_ready_pending(fd);
+    }
+
+    /// Clear latched `ready_pending` for a batch of process ids under ONE lock.
+    pub(crate) fn fd_wait_clear_ready_pending_batch(&self, pids: &[u64]) {
+        if pids.is_empty() {
+            return;
+        }
+        self.state().fd_wait_table.clear_ready_pending_batch(pids);
+    }
+
+    /// Single-lock read-admission check combining active in-flight select mask
+    /// (R1B2 + B2), `owner_lock`, `just-this-one`, and `waiting_thread` exclusion
+    /// (closes `#22524` B2 and N4).
+    pub(crate) fn fd_wait_read_admission(
+        &self,
+        reader: ThreadKey,
+        process_id: u64,
+        just_this_one_target: Option<u64>,
+        lock_excluding_owner: Option<u64>,
+    ) -> Result<(), u64> {
+        self.state().fd_wait_table.read_admission(
+            reader.id(),
+            process_id,
+            just_this_one_target,
+            lock_excluding_owner,
+        )
+    }
+
+    /// Wake the existing parked claim holder of `process_id` iff it is parked
+    /// in select AND its registered interest accepts `process_id` (used by
+    /// `sieve_admitted_readiness` so sieving never wakes a thread that did not
+    /// claim `process_id` or whose nested JTO wait excludes it).
+    pub(crate) fn fd_wait_wake_parked_claim_holder(&self, process_id: u64) {
+        let woke = {
+            let mut state = self.state();
+            let holder = {
+                let state = &*state;
+                let waits = &state.waits;
+                let block_mode = &state.block_mode_fd_waiters;
+                state
+                    .fd_wait_table
+                    .parked_claim_holder_for_process(process_id, |id| {
+                        Self::waiter_parked_in_select(waits, block_mode, id)
+                    })
+            };
+            if let Some(holder_id) = holder {
+                Self::wake_select_or_parallel_locked(&mut state, ThreadKey::from_id(holder_id))
+            } else {
+                false
+            }
+        };
+        if woke {
+            self.notify_select();
+        }
+    }
+
+    /// Mark `process_id` as withheld while another waiter's claim excludes the
+    /// current reader, and withhold its read interest on the OS poller so
+    /// `MainNative` / `pick_next` do not spin before the claimer runs.
+    pub(crate) fn fd_wait_withhold_claimed_process(&self, process_id: u64) {
+        // Bind outside `if let` so the `Control.state` guard drops before
+        // `withhold_processes_on_select` acquires `SchedulerWithholdTable`
+        // (strict lock-order hygiene in Rust 2024).
+        let seq = { self.state().fd_wait_table.mark_process_withheld(process_id) };
+        if let Some(seq) = seq {
+            self.withhold_processes_on_select(&[(process_id, seq)]);
+        }
+    }
+
+    /// Re-arm any scheduler-withheld process fds now admitted for `reader`.
+    pub(crate) fn fd_wait_rearm_for_reader(&self, reader: ThreadKey) {
+        let rearm_pids = self
+            .state()
+            .fd_wait_table
+            .take_scheduler_withheld_for_reader(reader.id());
+        self.rearm_processes_on_select(&rearm_pids);
+    }
+
+    /// Re-arm scheduler-withheld process fds ONLY within `reader`'s active
+    /// select mask (returning that mask for post-`SelectTurn::Switched`
+    /// filtering; attested GNU Emacs 31.1 R1B1 / R1C).
+    pub(crate) fn fd_wait_rearm_for_select_mask(
+        &self,
+        reader: ThreadKey,
+        jto_target: Option<u64>,
+    ) -> Vec<u64> {
+        let (mask_pids, rearm_pids) = self
+            .state()
+            .fd_wait_table
+            .take_scheduler_withheld_for_select_mask(reader.id(), jto_target);
+        self.rearm_processes_on_select(&rearm_pids);
+        mask_pids
+    }
+
+    /// Observe `SIGNAL_KEY` and child-status `pidfd` events returned from a
+    /// `MainNative` poll through the ONE canonical `GreenSelectHandle`
+    /// drain point, and fan out `os_signal` to parked targeted waiters
+    /// (`#22572` H1 + M1).
+    pub(crate) fn observe_main_native_signal_events(&self, events: &polling::Events) {
+        let saw_signal = self
+            .select
+            .get()
+            .and_then(|opt| *opt)
+            .is_some_and(|select| {
+                crate::emacs_core::eval::process_hooks::select_observe_signal_events(select, events)
+            });
+        if saw_signal {
+            self.wake_selects_for_os_signal();
+        }
+    }
+
+    /// Fan out an OS-signal / child-status wakeup (`SIGCHLD` self-pipe or
+    /// `pidfd`) through `wake_selects_for_activity` when a non-`IdleScheduler`
+    /// poll owner (`MainNative` or `SelectTurn::Block`) observes it (`#22572` M1).
+    pub(crate) fn wake_selects_for_os_signal(&self) {
+        let activity = super::super::green_select::SelectWakeActivity::Ready {
+            processes: Vec::new(),
+            keyboard_or_notify: false,
+            os_signal: true,
+        };
+        let to_withhold = {
+            let mut state = self.state();
+            Self::wake_selects_for_activity(&mut state, Instant::now(), &activity)
+        };
+        self.withhold_processes_on_select(&to_withhold);
+        self.notify_select();
+    }
+
+    /// True iff another thread currently holds `FdKey::Keyboard(terminal_id)`.
+    pub(crate) fn fd_wait_kbd_is_held_by_other(&self, key: ThreadKey, terminal_id: u64) -> bool {
+        self.state()
+            .fd_wait_table
+            .kbd_is_held_by_other(key.id(), terminal_id)
+    }
+
+    /// True iff `key` currently holds `FdKey::Keyboard(terminal_id)` (GNU `kbd_is_ours`).
+    pub(crate) fn fd_wait_kbd_is_owned_by(&self, key: ThreadKey, terminal_id: u64) -> bool {
+        self.state()
+            .fd_wait_table
+            .kbd_is_owned_by(key.id(), terminal_id)
+    }
+
+    /// The thread currently holding `FdKey::Keyboard(terminal_id)`, if any.
+    pub(crate) fn fd_wait_keyboard_waiting_thread(&self, terminal_id: u64) -> Option<ThreadKey> {
+        self.state()
+            .fd_wait_table
+            .keyboard_waiting_thread(terminal_id)
+            .map(ThreadKey::from_id)
+    }
+
+    /// Install the one-shot test hook that fires right before `FdWaitTable`
+    /// publishes `waiting_thread` (`PARALLEL-IN-HOSTED-r6` §3.3, P2 row 4(f)).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_before_fd_wait_register_hook_for_test(
+        &self,
+        hook: Option<Box<dyn FnMut() + Send>>,
+    ) {
+        *self
+            .before_fd_wait_register
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = hook;
+    }
+
+    /// Count of live process entries currently in `FdWaitTable` (Ruling 1 leak test).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn fd_wait_process_entry_count_for_test(&self) -> usize {
+        self.state().fd_wait_table.process_entry_count()
+    }
+
+    /// Count of idle-scheduler OS-poller wait iterations in `pick_next` (Ruling 2 spin test).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn select_poll_iterations_for_test(&self) -> usize {
+        self.select_poll_iterations
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Reset the `pick_next` OS-poller wait iteration counter for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn reset_select_poll_iterations_for_test(&self) {
+        self.select_poll_iterations
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Count of transitions into `Wait::ParallelSelect` (Ruling 11 park proof).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn parallel_select_parks_for_test(&self) -> usize {
+        self.parallel_select_parks
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Count of wakes delivered to `key` while parked in `Wait::ParallelSelect`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn parallel_select_wake_count_for_test(&self, key: ThreadKey) -> usize {
+        self.state()
+            .parallel_select_wake_counts
+            .get(&key)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Reset all `Wait::ParallelSelect` wake counters for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn reset_parallel_select_wake_counts_for_test(&self) {
+        self.state().parallel_select_wake_counts.clear();
+    }
+
+    /// Inspect an `FdWaitTable` entry directly in tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn fd_wait_entry_for_test(
+        &self,
+        fd: super::fd_wait_table::FdKey,
+    ) -> Option<super::fd_wait_table::FdWaitEntry> {
+        self.state().fd_wait_table.entry(fd)
+    }
+
+    /// Drive `wake_selects_for_activity` directly in deterministic unit tests.
+    #[cfg(test)]
+    pub(crate) fn wake_selects_for_activity_for_test(
+        &self,
+        now: Instant,
+        activity: &super::super::green_select::SelectWakeActivity,
+    ) {
+        let mut state = self.state();
+        let _ = Self::wake_selects_for_activity(&mut state, now, activity);
     }
 
     /// Undo `register_worker` for a worker whose carrier OS thread never
@@ -4645,7 +5344,7 @@ impl Control {
     }
 
     /// Test-only: inspect parallel-select tracking without exposing `ControlState`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn parallel_select_state_for_test(&self) -> (bool, Option<Instant>) {
         let state = self.state();
         (
@@ -4923,23 +5622,34 @@ impl Control {
     }
 
     pub(crate) fn yield_peer_ready_at(&self, me: ThreadKey, now: Instant) -> bool {
-        let mut state = self.state();
-        if state.closing
-            || Self::service_ready(&state)
-            || Self::ready_valid_excluding(&state, me) > 0
-        {
-            // The ensuing transfer handles I/O/deadline readiness. Avoid
-            // scanning sleeping owners twice on an actual handoff.
-            return true;
-        }
-        Self::expire_deadlines(&mut state, now);
-        if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(&state))
-            && let Some(Some(select)) = self.select.get()
-            && crate::emacs_core::eval::process_hooks::select_wait_until(*select, now)
-        {
-            Self::wake_selects_at(&mut state, now);
-        }
-        Self::ready_valid_excluding(&state, me) > 0 || self.era_ring_waiter(&state)
+        let (ready, to_withhold) = {
+            let mut state = self.state();
+            if state.closing
+                || Self::service_ready(&state)
+                || Self::ready_valid_excluding(&state, me) > 0
+            {
+                // The ensuing transfer handles I/O/deadline readiness. Avoid
+                // scanning sleeping owners twice on an actual handoff.
+                return true;
+            }
+            Self::expire_deadlines(&mut state, now);
+            let mut to_withhold = Vec::new();
+            if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(&state))
+                && let Some(Some(select)) = self.select.get()
+            {
+                let activity =
+                    crate::emacs_core::eval::process_hooks::select_wait_until(*select, now);
+                if activity.has_activity() {
+                    to_withhold = Self::wake_selects_for_activity(&mut state, now, &activity);
+                }
+            }
+            (
+                Self::ready_valid_excluding(&state, me) > 0 || self.era_ring_waiter(&state),
+                to_withhold,
+            )
+        };
+        self.withhold_processes_on_select(&to_withhold);
+        ready
     }
 
     /// Make KEY the next thread to run, whatever it waits for.
@@ -4988,20 +5698,21 @@ impl Control {
         self.notify_select();
     }
 
-    /// Make KEY runnable if, and only if, it waits in a Baton select.
+    /// Make KEY runnable/active if, and only if, it waits in a Baton
+    /// `Wait::Select` or parallel `Wait::ParallelSelect` (`LOCAL-ISSUES L907`).
     ///
     /// Readiness of a process locked to KEY reached another owner's wait,
     /// which leaves it unread; KEY's own wait reads it.  A join, mutex or
     /// condition wait is not ended by process output (GNU wakes only the
     /// select of the locking thread, src/process.c:585-676).
     pub(crate) fn wake_select_owner(&self, key: ThreadKey) {
-        let mut state = self.state();
-        if !matches!(state.waits.get(&key), Some(Wait::Select { .. })) {
-            return;
+        let woke = {
+            let mut state = self.state();
+            Self::wake_select_or_parallel_locked(&mut state, key)
+        };
+        if woke {
+            self.notify_select();
         }
-        Self::wake_locked(&mut state, key);
-        drop(state);
-        self.notify_select();
     }
 
     /// Test-only targeted quit cancellation for KEY (without touching the
@@ -5217,25 +5928,60 @@ impl Control {
             .min()
     }
 
+    /// Wake strictly ONE parallel owner parked in `Wait::ParallelSelect`.
+    fn wake_parallel_select_owner_locked(state: &mut ControlState, key: ThreadKey) -> bool {
+        let Some(wake) = state
+            .participants
+            .get(&key)
+            .and_then(Participant::as_parallel)
+            .map(|p| p.wake.clone())
+        else {
+            return false;
+        };
+        if !matches!(state.waits.get(&key), Some(Wait::ParallelSelect { .. })) {
+            return false;
+        }
+        Self::set_wait(state, key, Wait::ParallelActive);
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            *state.parallel_select_wake_counts.entry(key).or_insert(0) += 1;
+        }
+        wake.wake();
+        true
+    }
+
+    /// Wake KEY if it is currently parked in either Baton `Wait::Select` or
+    /// parallel `Wait::ParallelSelect`.
+    fn wake_select_or_parallel_locked(state: &mut ControlState, key: ThreadKey) -> bool {
+        match state.waits.get(&key) {
+            Some(Wait::Select { .. }) => {
+                Self::wake_locked(state, key);
+                true
+            }
+            Some(Wait::ParallelSelect { .. }) => {
+                Self::wake_parallel_select_owner_locked(state, key)
+            }
+            _ => false,
+        }
+    }
+
     /// Wake parallel owners parked in `Wait::ParallelSelect` whose deadline has
-    /// elapsed (or all of them when `all` is `true`, e.g. on OS I/O readiness).
-    fn wake_parallel_selects_locked(state: &mut ControlState, now: Instant, all: bool) {
-        let keys: Vec<(ThreadKey, OwnerWake)> = state
+    /// elapsed. (Unconditional broadcast `wake_parallel_selects_locked(..., true)`
+    /// is deleted in P2b; I/O readiness wakes strictly via `FdWaitTable`.)
+    fn wake_parallel_selects_expired_locked(state: &mut ControlState, now: Instant) {
+        let keys: Vec<ThreadKey> = state
             .participants
             .iter()
             .filter_map(|(&key, participant)| {
-                let parallel = participant.as_parallel()?;
+                participant.is_parallel().then_some(())?;
                 match state.waits.get(&key) {
-                    Some(Wait::ParallelSelect { wait_end }) if all || *wait_end <= now => {
-                        Some((key, parallel.wake.clone()))
-                    }
+                    Some(Wait::ParallelSelect { wait_end }) if *wait_end <= now => Some(key),
                     _ => None,
                 }
             })
             .collect();
-        for (key, wake) in keys {
-            Self::set_wait(state, key, Wait::ParallelActive);
-            wake.wake();
+        for key in keys {
+            Self::wake_parallel_select_owner_locked(state, key);
         }
     }
 
@@ -5251,25 +5997,174 @@ impl Control {
             }
             Self::wake_locked(state, deadline.key);
         }
-        Self::wake_parallel_selects_locked(state, now, false);
+        Self::wake_parallel_selects_expired_locked(state, now);
     }
 
-    /// Readiness wakes every selecting owner. Expired deadlines admit first
-    /// in deadline order — the next-owner scan and the post-wait path run
-    /// before `pick`'s own expiry — and the remaining selectors then wake in
-    /// `ThreadKey` order, as the independent host waits would. They inspect
-    /// their own wait policy and poll live descriptors only after
-    /// reacquiring the Baton.
+    /// Wake selecting owners for a typed OS readiness batch (`SelectWakeActivity`)
+    /// through the per-fd `FdWaitTable` sieve (`PARALLEL-IN-HOSTED-r6` §3.3).
+    ///
+    /// - Expired deadlines admit first in deadline order.
+    /// - Each ready process fd wakes strictly its single `waiting_thread` (or at
+    ///   most one eligible registered waiter).
+    /// - Keyboard/notification readiness wakes strictly the terminal's
+    ///   `FdKey::Keyboard` holder (or, when no keyboard waiter is registered and
+    ///   no process fd fired, strictly one eligible process waiter).
+    /// - Unregistered legacy Baton `Wait::Select` keys (e.g. direct scheduler
+    ///   unit fixtures) still wake in `ThreadKey` order, while `Wait::ParallelSelect`
+    ///   owners NEVER suffer unconditional broadcasts.
+    /// Returns the list of ready process ids that had NO eligible waiter (and
+    /// latched `ready_pending` + `scheduler_withheld`), so the caller can
+    /// withhold their level-triggered read interest on the OS poller outside
+    /// `Control.state` (Ruling 2: zero idle-scheduler busy-spin).
+    #[must_use = "returned (pid, seq) pairs must be applied via withhold_processes_on_select outside Control.state"]
+    pub(crate) fn wake_selects_for_activity(
+        state: &mut ControlState,
+        now: Instant,
+        activity: &super::super::green_select::SelectWakeActivity,
+    ) -> Vec<(u64, u64)> {
+        use super::super::green_select::SelectWakeActivity;
+        use super::fd_wait_table::FdKey;
+
+        Self::expire_deadlines(state, now);
+        let mut to_withhold: Vec<(u64, u64)> = Vec::new();
+        match activity {
+            SelectWakeActivity::None => {}
+            SelectWakeActivity::Ready {
+                processes,
+                keyboard_or_notify,
+                os_signal,
+            } => {
+                for &pid in processes {
+                    let res = {
+                        let waits = &state.waits;
+                        let block_mode = &state.block_mode_fd_waiters;
+                        state
+                            .fd_wait_table
+                            .notify_fd_ready_with(FdKey::Process(pid), |id| {
+                                Self::waiter_parked_in_select(waits, block_mode, id)
+                            })
+                    };
+                    for waiter in res.waiters_to_wake {
+                        Self::wake_select_or_parallel_locked(state, ThreadKey::from_id(waiter));
+                    }
+                    if let Some(seq) = res.withhold_seq {
+                        if let Some(slot) = to_withhold.iter_mut().find(|(p, _)| *p == pid) {
+                            if seq > slot.1 {
+                                slot.1 = seq;
+                            }
+                        } else {
+                            to_withhold.push((pid, seq));
+                        }
+                    }
+                }
+                if *keyboard_or_notify {
+                    let (kbd_waiters, absorbed_by_kbd) = {
+                        let waits = &state.waits;
+                        let block_mode = &state.block_mode_fd_waiters;
+                        state.fd_wait_table.notify_keyboard_ready_with(|id| {
+                            Self::waiter_parked_in_select(waits, block_mode, id)
+                        })
+                    };
+                    if !kbd_waiters.is_empty() {
+                        for waiter in kbd_waiters {
+                            Self::wake_select_or_parallel_locked(state, ThreadKey::from_id(waiter));
+                        }
+                    } else if !absorbed_by_kbd && processes.is_empty() {
+                        let waiter = {
+                            let waits = &state.waits;
+                            let block_mode = &state.block_mode_fd_waiters;
+                            state.fd_wait_table.notify_single_process_waiter_with(|id| {
+                                Self::waiter_parked_in_select(waits, block_mode, id)
+                            })
+                        };
+                        if let Some(waiter) = waiter {
+                            Self::wake_select_or_parallel_locked(state, ThreadKey::from_id(waiter));
+                        }
+                    }
+                }
+                if *os_signal {
+                    // GNU `src/process.c:5629-5636` sets `child_signal_read_fd`
+                    // in every thread's mask: wake any parked targeted process
+                    // waiter (so `(accept-process-output p timeout)` observes
+                    // stop/continue/exit immediately) plus a process waiter and
+                    // Main if parked.
+                    let (waiter, target_waiters) = {
+                        let waits = &state.waits;
+                        let block_mode = &state.block_mode_fd_waiters;
+                        let one = state.fd_wait_table.notify_single_process_waiter_with(|id| {
+                            Self::waiter_parked_in_select(waits, block_mode, id)
+                        });
+                        let targets = state.fd_wait_table.parked_target_waiter_ids(|id| {
+                            Self::waiter_parked_in_select(waits, block_mode, id)
+                        });
+                        (one, targets)
+                    };
+                    if let Some(waiter) = waiter {
+                        Self::wake_select_or_parallel_locked(state, ThreadKey::from_id(waiter));
+                    }
+                    for target_waiter in target_waiters {
+                        Self::wake_select_or_parallel_locked(
+                            state,
+                            ThreadKey::from_id(target_waiter),
+                        );
+                    }
+                    if matches!(state.waits.get(&ThreadKey::Main), Some(Wait::Select { .. })) {
+                        Self::wake_locked(state, ThreadKey::Main);
+                    }
+                }
+                let unregistered_baton: Vec<ThreadKey> = state
+                    .waits
+                    .select_keys
+                    .iter()
+                    .copied()
+                    .filter(|k| !state.fd_wait_table.is_waiter_registered(k.id()))
+                    .collect();
+                for key in unregistered_baton {
+                    Self::wake_locked(state, key);
+                }
+            }
+            SelectWakeActivity::ControlWake => {
+                // Targeted control nudges (`HostAttached`, `HostServiceReady`,
+                // `MainMailboxReady`) wake ONLY the scheduler loop to service
+                // control work — never broadcast-waking unrelated `FdWaitTable`
+                // selectors.
+            }
+            SelectWakeActivity::Fallback => {
+                // Ruling 7: wake ALL registered waiters (both Baton `Wait::Select`
+                // and parallel `Wait::ParallelSelect`) on degraded/closure/error
+                // fallback so no waiter sleeps until its ~365-day fallback deadline.
+                for waiter in state.fd_wait_table.registered_waiter_ids() {
+                    Self::wake_select_or_parallel_locked(state, ThreadKey::from_id(waiter));
+                }
+                let unregistered_baton: Vec<ThreadKey> = state
+                    .waits
+                    .select_keys
+                    .iter()
+                    .copied()
+                    .filter(|k| !state.fd_wait_table.is_waiter_registered(k.id()))
+                    .collect();
+                for key in unregistered_baton {
+                    Self::wake_locked(state, key);
+                }
+            }
+        }
+        to_withhold
+    }
+
+    /// Legacy Baton readiness helper retained for scheduler-index unit tests.
+    /// Expires deadlines and wakes Baton `Wait::Select` keys; never broadcasts
+    /// to parked `Wait::ParallelSelect` owners.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn wake_selects(state: &mut ControlState) {
         Self::wake_selects_at(state, Instant::now());
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn wake_selects_at(state: &mut ControlState, now: Instant) {
         Self::expire_deadlines(state, now);
         while let Some(key) = state.waits.select_keys.first().copied() {
             Self::wake_locked(state, key);
         }
-        Self::wake_parallel_selects_locked(state, now, true);
     }
 
     pub(crate) fn pick_acquire(state: &mut ControlState) -> Option<NativeTurn> {
@@ -6040,12 +6935,19 @@ impl Control {
     /// Non-blocking check for whether any Baton owner or native service turn is
     /// immediately eligible to run right now (after polling non-blocking select
     /// readiness and expiring elapsed deadlines).
-    pub(super) fn has_eligible_owner_now(&self, state: &mut ControlState) -> bool {
+    pub(super) fn has_eligible_owner_now(
+        &self,
+        state: &mut ControlState,
+    ) -> (bool, Vec<(u64, u64)>) {
+        let mut to_withhold = Vec::new();
         if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(state))
             && let Some(Some(select)) = self.select.get()
-            && crate::emacs_core::eval::process_hooks::select_wait_until(*select, Instant::now())
         {
-            Self::wake_selects(state);
+            let activity =
+                crate::emacs_core::eval::process_hooks::select_wait_until(*select, Instant::now());
+            if activity.has_activity() {
+                to_withhold = Self::wake_selects_for_activity(state, Instant::now(), &activity);
+            }
         }
         Self::expire_deadlines(state, Instant::now());
         let main_receiving =
@@ -6053,7 +6955,10 @@ impl Control {
         let service_eligible = main_receiving
             && (Self::queued_native_work(state) == NativeWork::Ready
                 || Self::pending_native(state) == NativeWork::Ready);
-        service_eligible || Self::eligible_runnable_count(state) > 0
+        (
+            service_eligible || Self::eligible_runnable_count(state) > 0,
+            to_withhold,
+        )
     }
 
     #[cfg(test)]
@@ -6380,11 +7285,16 @@ impl Control {
     ///
     /// A bounded `Wait::ParallelSelect` owner is a live progress source, never
     /// deadlock-parked, so this loop does not run D8 deadlock detection.
+    /// Wait in `Wait::ParallelSelect` and release `key`'s `FdWaitTable` claims
+    /// on exit according to `claim_release` (`AtSelectExit` for standalone
+    /// select waits; `AtWaitExit` when claims remain owned by the enclosing
+    /// `WaitFdClaimReleaseGuard`).
     pub(crate) fn wait_parallel_select(
         &self,
         key: ThreadKey,
         wake: &OwnerWake,
         wait_end: Instant,
+        claim_release: SelectClaimRelease,
     ) -> ParallelWaitOutcome {
         loop {
             if wake.try_take() || self.lifecycle() == Lifecycle::Closing {
@@ -6407,7 +7317,7 @@ impl Control {
                 break;
             }
         }
-        self.end_parallel_wait(key);
+        self.end_parallel_wait(key, claim_release);
         ParallelWaitOutcome::Woken
     }
 
@@ -6495,23 +7405,33 @@ impl Control {
             let select = self.select.get().and_then(Option::as_ref).copied();
             let mut registration =
                 select.map(crate::emacs_core::eval::process_hooks::SelectArmGuard::arm);
-            let deadline = {
+            let (deadline, pre_withhold) = {
                 let mut state = self.state();
+                let mut pre_withhold = Vec::new();
                 if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(&state))
                     && let Some(Some(select)) = self.select.get()
-                    && crate::emacs_core::eval::process_hooks::select_wait_until(
+                {
+                    let activity = crate::emacs_core::eval::process_hooks::select_wait_until(
                         *select,
                         Instant::now(),
-                    )
-                {
-                    Self::wake_selects(&mut state);
+                    );
+                    if activity.has_activity() {
+                        pre_withhold =
+                            Self::wake_selects_for_activity(&mut state, Instant::now(), &activity);
+                    }
                 }
                 if let Some(turn) = Self::pick_service(&mut state) {
+                    drop(state);
+                    self.withhold_processes_on_select(&pre_withhold);
                     return PickNext::Owner(NextOwner::Native(turn));
                 }
                 match Self::pick(&mut state) {
-                    Some((key, None)) => return PickNext::Owner(NextOwner::Resume(key)),
-                    Some((_, Some(deadline))) => deadline,
+                    Some((key, None)) => {
+                        drop(state);
+                        self.withhold_processes_on_select(&pre_withhold);
+                        return PickNext::Owner(NextOwner::Resume(key));
+                    }
+                    Some((_, Some(deadline))) => (deadline, pre_withhold),
                     None => {
                         if state.physical.get(&ThreadKey::Main)
                             == Some(&OwnerLocation::NativeReleased)
@@ -6525,16 +7445,24 @@ impl Control {
                             // their parked roots remain live. Keep it out of
                             // Lisp until the driver's acquire is announced.
                             drop(self.wait_metadata_changed(state));
+                            self.withhold_processes_on_select(&pre_withhold);
                             continue;
                         }
-                        return PickNext::NoRunnable(Self::verify_invariants(&state));
+                        let verdict = Self::verify_invariants(&state);
+                        drop(state);
+                        self.withhold_processes_on_select(&pre_withhold);
+                        return PickNext::NoRunnable(verdict);
                     }
                 }
             };
+            self.withhold_processes_on_select(&pre_withhold);
+            #[cfg(any(test, feature = "test-support"))]
+            self.select_poll_iterations
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let activity = if let Some(select) = select {
                 match &mut registration {
                     Some(guard) => guard.wait(select, deadline),
-                    None => false,
+                    None => super::super::green_select::SelectWakeActivity::None,
                 }
             } else {
                 let mut state = self.state();
@@ -6550,10 +7478,14 @@ impl Control {
                     state,
                     deadline.saturating_duration_since(Instant::now()),
                 ));
-                false
+                super::super::green_select::SelectWakeActivity::None
             };
-            if activity {
-                Self::wake_selects(&mut self.state());
+            if activity.has_activity() {
+                let to_withhold = {
+                    let mut state = self.state();
+                    Self::wake_selects_for_activity(&mut state, Instant::now(), &activity)
+                };
+                self.withhold_processes_on_select(&to_withhold);
             }
             // An eventless/spurious return never expires a deadline early.
             // Activity wakes may expire deadlines (`wake_selects`), but only
@@ -6757,22 +7689,31 @@ impl Control {
             };
             return Err(Handoff::NoRunnable { baton, invariant });
         }
-        let effective_wait = {
+        let (effective_wait, rearm_pids) = {
             let mut state = self.state();
             Self::note_continuation_release(&mut state, me);
-            // Lock discipline invariant for `Wait::Join(target)`: a parallel
-            // owner can call `publish_parallel_owner_exit` /
-            // `unregister_parallel` concurrently without holding `WorldTurn`,
-            // between `green_thread_join`'s `!control.exited(target)` check
-            // and `Control::transfer` locking `Control.state`. Re-check under
-            // the same `Control.state` lock so we never park `me` in
-            // `Wait::Join(target)` for an already-exited/removed target (which
-            // could never wake and would trigger a false deadlock error).
+            // Lock discipline invariants under `Control.state`:
+            // 1. `Wait::Join(target)`: a parallel owner can retire concurrently
+            //    between `green_thread_join` and `Control::transfer`; re-check
+            //    under `Control.state` so we never park for an exited target.
+            // 2. `Wait::Select { .. }` (`#22272` LOW-A): a Baton waiter claims
+            //    fds in `claim_fd_wait` before entering `Control::transfer`;
+            //    atomically consume any `ready_pending` latched in the gap
+            //    under the same `Control.state` lock that publishes `Wait::Select`
+            //    so a withheld/latched fd can never strand a no-timeout wait.
+            let mut rearm_pids = Vec::new();
             let effective_wait = match wait {
                 Wait::Join(target)
                     if matches!(state.waits.get(&target), Some(Wait::Exited) | None) =>
                 {
                     Wait::Runnable
+                }
+                Wait::Select { .. } => {
+                    let (already_ready, pids) = state
+                        .fd_wait_table
+                        .consume_latched_ready_for_waiter(me.id());
+                    rearm_pids = pids;
+                    if already_ready { Wait::Runnable } else { wait }
                 }
                 other => other,
             };
@@ -6781,8 +7722,11 @@ impl Control {
             if effective_wait == Wait::Runnable {
                 Self::enqueue_ready(&mut state, me);
             }
-            effective_wait
+            (effective_wait, rearm_pids)
         };
+        if !rearm_pids.is_empty() {
+            self.rearm_processes_on_select(&rearm_pids);
+        }
         #[cfg(any(test, feature = "test-support"))]
         if let Wait::Select { wait_end } = effective_wait {
             self.observe_select_park_for_test(me, wait_end);
@@ -6927,10 +7871,17 @@ impl Control {
                     remaining.min(floor)
                 }
                 IdleWindow::YieldHandBack { attention, .. } => {
-                    if now >= deadline
-                        || self.yield_window_ends_early(&mut state, me, attention, now)
-                    {
+                    let (ends_early, to_withhold) =
+                        self.yield_window_ends_early(&mut state, me, attention, now);
+                    if now >= deadline || ends_early {
+                        drop(state);
+                        self.withhold_processes_on_select(&to_withhold);
                         break;
+                    }
+                    if !to_withhold.is_empty() {
+                        drop(state);
+                        self.withhold_processes_on_select(&to_withhold);
+                        continue;
                     }
                     deadline
                         .saturating_duration_since(now)
@@ -6986,22 +7937,28 @@ impl Control {
         me: ThreadKey,
         attention: &YieldAttention,
         now: Instant,
-    ) -> bool {
+    ) -> (bool, Vec<(u64, u64)>) {
         Self::expire_deadlines(state, now);
+        let mut to_withhold = Vec::new();
         if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(state))
             && let Some(Some(select)) = self.select.get()
-            && crate::emacs_core::eval::process_hooks::select_wait_until(*select, now)
         {
-            Self::wake_selects_at(state, now);
+            let activity = crate::emacs_core::eval::process_hooks::select_wait_until(*select, now);
+            if activity.has_activity() {
+                to_withhold = Self::wake_selects_for_activity(state, now, &activity);
+            }
         }
         let owner_running = state
             .waits
             .iter()
             .any(|(&key, wait)| key != me && matches!(wait, Wait::ParallelActive));
-        !owner_running
-            || Self::ready_valid_excluding(state, me) > 0
-            || Self::queued_native_work(state) == NativeWork::Ready
-            || attention.arrived()
+        (
+            !owner_running
+                || Self::ready_valid_excluding(state, me) > 0
+                || Self::queued_native_work(state) == NativeWork::Ready
+                || attention.arrived(),
+            to_withhold,
+        )
     }
 
     /// Era-mode switch point for [`Self::transfer`] (L6.7b b4.3):
@@ -7035,10 +7992,10 @@ impl Control {
             // the last runnable Baton thread blocks while `ring_waiter()` is
             // raised, we enter Case (i) directly without emitting a spurious
             // empty `BatonRequest` round-trip (MEDIUM-2).
-            let step = {
+            let (step, to_withhold) = {
                 let mut state = self.state();
-                let eligible_now = self.has_eligible_owner_now(&mut state);
-                if self.era_ring_waiter(&state) {
+                let (eligible_now, to_withhold) = self.has_eligible_owner_now(&mut state);
+                let step = if self.era_ring_waiter(&state) {
                     if eligible_now {
                         let EraState::EraOpen(era) = &mut state.era else {
                             std::process::abort();
@@ -7073,8 +8030,10 @@ impl Control {
                             EraTransferStep::EndIntervalToIdle
                         }
                     }
-                }
+                };
+                (step, to_withhold)
             };
+            self.withhold_processes_on_select(&to_withhold);
             match step {
                 EraTransferStep::CaseIi {
                     baton: returning,
@@ -7158,22 +8117,26 @@ impl Control {
                 WaitNativeMain,
                 CheckDeadlock,
             }
-            let action = {
+            let (action, pre_withhold) = {
                 let mut state = self.state();
+                let mut pre_withhold = Vec::new();
                 if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(&state))
                     && let Some(Some(select)) = self.select.get()
-                    && crate::emacs_core::eval::process_hooks::select_wait_until(
+                {
+                    let activity = crate::emacs_core::eval::process_hooks::select_wait_until(
                         *select,
                         Instant::now(),
-                    )
-                {
-                    Self::wake_selects(&mut state);
+                    );
+                    if activity.has_activity() {
+                        pre_withhold =
+                            Self::wake_selects_for_activity(&mut state, Instant::now(), &activity);
+                    }
                 }
                 let turn = match &state.era {
                     EraState::EraOpen(era) => era.turn,
                     _ => std::process::abort(),
                 };
-                match turn {
+                let action = match turn {
                     GroupTurn::Holding | GroupTurn::Collecting => Action::BlockOnChannel,
                     GroupTurn::Requested => match Self::take_era_port_if_requested(&mut state) {
                         Some(port) => Action::AwaitWorld(port),
@@ -7228,8 +8191,10 @@ impl Control {
                             }
                         }
                     }
-                }
+                };
+                (action, pre_withhold)
             };
+            self.withhold_processes_on_select(&pre_withhold);
             match action {
                 Action::AwaitWorld(port) => {
                     let baton = match self.await_era_world_with_port(port) {
@@ -7242,10 +8207,13 @@ impl Control {
                     return EraIdleWait::WokenByPeer(Self::recv_wake_and_enter(receiver));
                 }
                 Action::WaitDeadline(deadline) => {
+                    #[cfg(any(test, feature = "test-support"))]
+                    self.select_poll_iterations
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let activity = if let Some(select) = select {
                         match &mut registration {
                             Some(guard) => guard.wait(select, deadline),
-                            None => false,
+                            None => super::super::green_select::SelectWakeActivity::None,
                         }
                     } else {
                         let state = self.state();
@@ -7257,10 +8225,14 @@ impl Control {
                             state,
                             deadline.saturating_duration_since(Instant::now()),
                         ));
-                        false
+                        super::super::green_select::SelectWakeActivity::None
                     };
-                    if activity {
-                        Self::wake_selects(&mut self.state());
+                    if activity.has_activity() {
+                        let to_withhold = {
+                            let mut state = self.state();
+                            Self::wake_selects_for_activity(&mut state, Instant::now(), &activity)
+                        };
+                        self.withhold_processes_on_select(&to_withhold);
                     }
                 }
                 Action::WaitNativeMain => {
@@ -7351,6 +8323,7 @@ impl Control {
         let mut state = self.state();
         state.closing = true;
         state.host_roots.begin_closing();
+        state.parallel_host_cancelled_requests.clear();
         let pending_parallel = std::mem::take(&mut state.parallel_host_requests);
         for (key, _) in pending_parallel {
             state.pending_services.retain(|k| *k != key);
@@ -7394,6 +8367,7 @@ impl Control {
         authority: &super::host_service::HostOwnerAuthority<'_>,
         owner: ThreadKey,
         request: crate::host_effect::contracts::OwnedNativeData,
+        defer_quit: bool,
     ) -> Result<
         (super::host_service::ParallelTarget, HostRequestKey),
         super::host_service::HostRootError,
@@ -7416,7 +8390,7 @@ impl Control {
                 .host_roots
                 .prepare_parallel(authority, target, Vec::new())?;
             state.next_serial_turn_id = next_id;
-            let defers_cancellation = request.defers_cancellation();
+            let defers_cancellation = request.defers_cancellation() || defer_quit;
             state.services.insert(
                 key,
                 ServiceMetadata {
@@ -7465,6 +8439,7 @@ impl Control {
             state.services.remove(&key);
             state.parallel_host_requests.remove(&key);
             state.parallel_host_settlements.remove(&key);
+            state.parallel_host_cancelled_requests.remove(&key);
             let leases = state.host_roots.abort_unstarted_and_take_leases(owner, key);
             if state
                 .participants
@@ -7616,6 +8591,7 @@ impl Control {
                 super::host_service::NativeOutcome::HostClosed,
             ),
         );
+        let _ = state.parallel_host_cancelled_requests.remove(&key);
         state
             .physical
             .insert(target.owner(), OwnerLocation::Running);
@@ -7623,6 +8599,16 @@ impl Control {
             Self::set_wait(&mut state, target.owner(), Wait::ParallelActive);
         }
         Ok((settlement, leases))
+    }
+
+    /// Take back an unexecuted request payload saved when
+    /// `notify_parallel_owners_of_quit` cancelled a pre-dispatch `Reserved`
+    /// request without consuming `C-g` (Ruling 6).
+    pub(super) fn take_cancelled_parallel_host_request(
+        &self,
+        key: HostRequestKey,
+    ) -> Option<crate::host_effect::contracts::OwnedNativeData> {
+        self.state().parallel_host_cancelled_requests.remove(&key)
     }
 
     /// F8 `thread-signal` cancellation for a parallel host request under
@@ -10619,7 +11605,7 @@ mod tests {
             );
         });
 
-        control.end_parallel_wait(parallel);
+        control.end_parallel_wait(parallel, SelectClaimRelease::AtWaitExit);
         control.unregister_parallel(parallel);
         owner.with_green_runtime(|runtime| {
             runtime.carried_holder.set(prev_holder);

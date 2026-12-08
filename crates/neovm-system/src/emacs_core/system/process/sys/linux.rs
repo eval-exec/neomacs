@@ -2,9 +2,10 @@
 //!
 //! `pidfd_open(2)` (Linux 5.3+) returns a descriptor that becomes readable when
 //! the target process terminates, so the wait poller can wake on child exit
-//! with a plain readable registration. Stop/continue transitions still come
-//! from the periodic `waitpid(WUNTRACED | WCONTINUED)` scan. `open` returns
-//! `None` on older kernels, where every transition uses that periodic scan.
+//! with a plain readable registration even if `SIGCHLD` is disarmed. Stop and
+//! continue transitions (as well as exit on older kernels without `pidfd_open`)
+//! wake the wait poller immediately via the `SIGCHLD` self-pipe installed by
+//! `os_signal::install` (GNU `child_signal_notify`).
 
 use neovm_eval::emacs_core::eval::data::process_state::Source;
 

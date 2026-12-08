@@ -81,10 +81,10 @@ impl Control {
                 },
                 EndToIdle,
             }
-            let step = {
+            let (step, to_withhold) = {
                 let mut state = self.state();
-                let eligible_now = self.has_eligible_owner_now(&mut state);
-                if self.era_ring_waiter(&state) {
+                let (eligible_now, to_withhold) = self.has_eligible_owner_now(&mut state);
+                let step = if self.era_ring_waiter(&state) {
                     if eligible_now {
                         let EraState::EraOpen(era) = &mut state.era else {
                             std::process::abort();
@@ -119,8 +119,10 @@ impl Control {
                             EraFinishStep::EndToIdle
                         }
                     }
-                }
+                };
+                (step, to_withhold)
             };
+            self.withhold_processes_on_select(&to_withhold);
             #[cfg(test)]
             self.observe_finish_era_step_for_test();
             match step {
@@ -161,9 +163,10 @@ impl Control {
                     WaitDeadline(std::time::Instant),
                     CheckDeadlock,
                 }
-                let action = {
+                let (action, to_withhold) = {
                     let mut state = self.state();
-                    if state.baton_participants_empty() {
+                    let mut to_withhold = Vec::new();
+                    let action = if state.baton_participants_empty() {
                         IdleAction::Done
                     } else {
                         let turn = match &state.era {
@@ -179,7 +182,9 @@ impl Control {
                                 }
                             }
                             GroupTurn::Idle => {
-                                let eligible_now = self.has_eligible_owner_now(&mut state);
+                                let (eligible_now, withhold) =
+                                    self.has_eligible_owner_now(&mut state);
+                                to_withhold = withhold;
                                 let now_requested = matches!(
                                     &state.era,
                                     EraState::EraOpen(era) if era.turn == GroupTurn::Requested
@@ -215,8 +220,10 @@ impl Control {
                                 }
                             }
                         }
-                    }
+                    };
+                    (action, to_withhold)
                 };
+                self.withhold_processes_on_select(&to_withhold);
                 match action {
                     IdleAction::Done => return,
                     IdleAction::AwaitWorld(port) => {

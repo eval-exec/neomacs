@@ -3528,6 +3528,34 @@ pub enum AutoSaveNativeWritePolicy {
     Active { creation_mode: u32 },
 }
 
+/// Fixed owner role of a [`Context`], determined once at construction so
+/// Main vs non-Main classification never depends on mutable World-shared
+/// `ThreadManager` state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum ContextRole {
+    /// Primary Emacs main thread (`ThreadKey::Main`).
+    Main,
+    /// Seated Green Baton worker (`new_green_owner*`).
+    Green,
+    /// Unseated hosted parallel owner (`new_unseated_serial_owner*`).
+    ParallelOwner,
+    /// Keeper / auxiliary internal context.
+    #[allow(dead_code)]
+    Keeper,
+}
+
+impl ContextRole {
+    /// True iff this `Context` is the primary Main owner.
+    #[inline(always)]
+    pub const fn is_main(self) -> bool {
+        match self {
+            Self::Main => true,
+            Self::Green | Self::ParallelOwner | Self::Keeper => false,
+        }
+    }
+}
+
 /// The evaluator state owned by the mutator thread that constructs it.
 ///
 /// Host hooks, Rc leases and active TLS registry views remain on that thread.
@@ -4257,6 +4285,18 @@ pub struct Context {
     /// (1 byte + 7 tail pad, `Send + Sync`) so central Lisp re-entry doors check
     /// memo activation with a single relaxed load and zero pointer indirection.
     pub(crate) display_var_fingerprint_memo_active: std::sync::atomic::AtomicBool,
+    /// Fixed owner role of this `Context`, determined once at construction.
+    /// Packed into the 7-byte alignment pad after `display_var_fingerprint_memo_active`
+    /// so neither `quit_suspensions` nor `size_of::<Context>()` changes by a byte.
+    pub(crate) role: ContextRole,
+    /// Current nesting depth of `wait_reading_process_output` on this thread's
+    /// `Context`, used to arm `WaitFdClaimReleaseGuard` eagerly on nested waits
+    /// (matching GNU `record_unwind_protect_int(wait_reading_process_output_unwind)`
+    /// even when a nested zero-timeout wait returns on its first pass).
+    /// Packed into the remaining 4 bytes of alignment pad before
+    /// `quit_suspensions` so neither any pinned offset nor `size_of::<Context>()`
+    /// changes by a byte.
+    pub(crate) wait_reading_process_output_depth: u32,
     /// Unified owner-local quit-suspension stack shared by BOTH outermost
     /// `let` (`specbind_owner`) and `UnwindQuitScope` (#18052 r7 R1). Boxed
     /// (8 bytes, niche-optimized) and appended last so every pinned offset in
@@ -8239,7 +8279,11 @@ pub use green::HostServiceTurnForTest;
 #[doc(hidden)]
 pub use green::switch::MainNativeHandoff;
 #[doc(hidden)]
-pub use green::{SelectTurn, green_make_thread, green_world, host_service_turn_active_here};
+pub use green::{
+    ClaimOutcome, FdKey, FdOwnerLock, FdWaitBlockGuard, ProcessSelectInterest, SelectTurn,
+    WaitFdClaimReleaseGuard, WaitReadingDepthGuard, WaiterInterest, green_make_thread, green_world,
+    host_service_turn_active_here,
+};
 mod keyboard_forwarding;
 mod owner_bindings;
 pub(crate) use owner_bindings::{Channel, UndoTarget};

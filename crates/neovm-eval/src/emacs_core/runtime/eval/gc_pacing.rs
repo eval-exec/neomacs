@@ -904,15 +904,17 @@ impl Context {
         neovm_text::emacs_core::category::restore_standard_category_table_object(
             self.standard_category_table,
         );
-        // Install this Context's quit-request flag (tagged with whether this
-        // owner is non-Main) so leaf functions and `quit-flag`'s forwarding
-        // descriptor can check pending/deferred quit without `&mut Context` or
-        // the `Control` mutex.
-        let is_non_main = self
-            .owner
-            .slab()
-            .and_then(|slab| slab.green_seat())
-            .is_some_and(|seat| seat.key != crate::emacs_core::eval::green::ThreadKey::Main);
+        // Install this Context's quit-request flag (tagged with this Context's
+        // fixed construction role or non-Main Green seat) so leaf functions and
+        // `quit-flag`'s forwarding descriptor can check pending/deferred quit
+        // without `&mut Context`, the `Control` mutex, or World-shared
+        // `ThreadManager`.
+        let is_non_main = !self.role.is_main()
+            || self
+                .owner
+                .slab()
+                .and_then(|slab| slab.green_seat())
+                .is_some_and(|seat| seat.key != crate::emacs_core::eval::green::ThreadKey::Main);
         if self.quit_requested.is_non_main_owner() != is_non_main {
             self.quit_requested = self.quit_requested.with_non_main_owner(is_non_main);
         }

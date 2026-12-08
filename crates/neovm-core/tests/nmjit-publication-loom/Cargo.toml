@@ -35,3 +35,7 @@ path = "tests/nmjit_loop_slot.rs"
 [[test]]
 name = "main_quit_poll_word"
 path = "tests/main_quit_poll_word.rs"
+
+[[test]]
+name = "fd_wait_table"
+path = "tests/fd_wait_table.rs"

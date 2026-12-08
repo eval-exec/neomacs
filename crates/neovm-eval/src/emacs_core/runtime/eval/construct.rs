@@ -2444,10 +2444,21 @@ impl Context {
     }
 
     /// A Context over the World views READY, with SEED's execution state
-    /// and every owner-private manager fresh.
+    /// and every owner-private manager fresh. Defaults to [`ContextRole::Main`];
+    /// non-Main constructors use [`Self::assemble_with_role`].
     #[doc(hidden)]
     pub fn assemble(world: world::ReadyWorld, seed: ExecutionSeed) -> Self {
-        let quit_requested = world.quit_requested().clone();
+        Self::assemble_with_role(world, seed, super::ContextRole::Main)
+    }
+
+    /// Assemble a Context with a fixed [`ContextRole`] determined at construction.
+    #[doc(hidden)]
+    pub(crate) fn assemble_with_role(
+        world: world::ReadyWorld,
+        seed: ExecutionSeed,
+        role: super::ContextRole,
+    ) -> Self {
+        let quit_requested = world.quit_requested().with_non_main_owner(!role.is_main());
         quit_requested.set_quit_char(*world.global.quit_char);
         let RegistryHandles {
             ccl: ccl_registry,
@@ -2460,6 +2471,7 @@ impl Context {
             in_flight: in_flight_registry,
         } = seed.registries;
         Self {
+            role,
             integer_width_context: Default::default(),
             owned_roots: world.owned_roots,
             tagged_heap: world.tagged_heap,
@@ -2537,6 +2549,7 @@ impl Context {
             _reserved_input_mode_interrupt: true,
             quit_char: world.global.quit_char,
             waiting_for_user_input: false,
+            wait_reading_process_output_depth: 0,
             frames: world.frames,
             modes: world.global.modes,
             threads: world.global.threads,

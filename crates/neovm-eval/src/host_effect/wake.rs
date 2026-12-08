@@ -497,6 +497,11 @@ impl ControlWake {
     }
 
     #[doc(hidden)]
+    pub(crate) fn native_event_key(&self) -> Option<usize> {
+        self.native.as_ref().map(|native| native.event_key.0)
+    }
+
+    #[doc(hidden)]
     pub fn try_native_poll(
         self: &Arc<Self>,
         owner: NativePollOwner,

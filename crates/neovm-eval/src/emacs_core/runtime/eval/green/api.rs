@@ -371,6 +371,14 @@ impl Context {
             self.with_green_runtime(|runtime| std::sync::Arc::clone(&runtime.control))
         }
     }
+
+    /// Read-only access to the runtime's scheduler if Green threads have started.
+    pub(crate) fn green_control_if_started(
+        &self,
+    ) -> Option<std::sync::Arc<super::scheduler::Control>> {
+        self.green_runtime_started()
+            .then(|| self.with_green_runtime(|runtime| std::sync::Arc::clone(&runtime.control)))
+    }
 }
 
 /// `make-thread` in a Green World.

@@ -697,9 +697,12 @@ pub(crate) fn release_dying_thread_processes(
     ctx: &mut crate::emacs_core::eval::Context,
     thread_id: u64,
 ) {
-    if let Some(thread) = ctx.threads.thread_handle(thread_id) {
-        ctx.processes_mut().release_locks_of_dying_thread(thread);
-    }
+    let unlocked = if let Some(thread) = ctx.threads.thread_handle(thread_id) {
+        ctx.processes_mut().release_locks_of_dying_thread(thread)
+    } else {
+        Vec::new()
+    };
+    ctx.green_fd_wait_release_dying_thread(thread_id, &unlocked);
 }
 
 pub(crate) fn finish_make_thread_result(

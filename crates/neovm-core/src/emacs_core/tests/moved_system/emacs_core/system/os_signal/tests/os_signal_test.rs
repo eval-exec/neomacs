@@ -1843,3 +1843,40 @@ fn poll_zero_timeout_linux_preserves_signal_key_on_notify_fallback() {
         "expected self-pipe to be drained, got leftover={leftover}"
     );
 }
+
+#[test]
+#[cfg(unix)]
+fn p2b_r12_l3_child_signal_wake_active_detects_overwritten_sigchld() {
+    let _ = os_signal::install();
+    assert!(
+        os_signal::reclaim_child_signal(),
+        "reclaim_child_signal must install note_child_signal"
+    );
+    assert!(
+        os_signal::child_signal_wake_active(),
+        "L3: child_signal_wake_active must be true when note_child_signal owns SIGCHLD"
+    );
+
+    // Simulate a linked library (e.g. Glib/GNUstep) replacing SIGCHLD before
+    // `reclaim_child_signal` runs again.
+    let mut dfl: libc::sigaction = unsafe { std::mem::zeroed() };
+    dfl.sa_sigaction = libc::SIG_DFL;
+    // SAFETY: valid local sigaction for SIGCHLD; restored immediately below.
+    assert_eq!(
+        unsafe { libc::sigaction(libc::SIGCHLD, &dfl, std::ptr::null_mut()) },
+        0
+    );
+    let active_while_overwritten = os_signal::child_signal_wake_active();
+    let reclaimed = os_signal::reclaim_child_signal();
+    let active_after_reclaim = os_signal::child_signal_wake_active();
+
+    assert!(
+        !active_while_overwritten,
+        "L3: child_signal_wake_active must return false when SIGCHLD was overwritten"
+    );
+    assert!(reclaimed, "L3: reclaim_child_signal must restore SIGCHLD");
+    assert!(
+        active_after_reclaim,
+        "L3: child_signal_wake_active must return true after reclaim_child_signal"
+    );
+}

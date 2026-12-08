@@ -174,6 +174,13 @@ impl ProcessOutputServiceRequest {
         }
     }
 
+    pub(super) fn just_this_one_target(self) -> Option<ProcessId> {
+        match self {
+            Self::TargetOnly(target) => Some(target),
+            Self::None | Self::Any { .. } => None,
+        }
+    }
+
     pub(super) fn live_processes(self, live_processes: Vec<ProcessId>) -> Vec<ProcessId> {
         match self {
             Self::None => Vec::new(),
@@ -4198,6 +4205,7 @@ pub(crate) trait ChildPipePollerExt {
     #[cfg(unix)]
     fn register_child_stdout_with_poller(
         poller: &Arc<polling::Poller>,
+        withhold: &Arc<neovm_eval::emacs_core::eval::data::process_state::SchedulerWithholdTable>,
         stdout: &neovm_eval::emacs_core::eval::data::process_state::PollRegistration<
             ChildOutputReader,
         >,
@@ -4206,6 +4214,7 @@ pub(crate) trait ChildPipePollerExt {
     #[cfg(not(unix))]
     fn register_child_stdout_with_poller(
         _poller: &Arc<polling::Poller>,
+        _withhold: &Arc<neovm_eval::emacs_core::eval::data::process_state::SchedulerWithholdTable>,
         _stdout: &neovm_eval::emacs_core::eval::data::process_state::PollRegistration<
             ChildOutputReader,
         >,
@@ -4219,12 +4228,14 @@ pub(crate) trait ChildPipePollerExt {
     #[cfg(unix)]
     fn register_child_stdin_writable_with_poller(
         poller: &Arc<polling::Poller>,
+        withhold: &Arc<neovm_eval::emacs_core::eval::data::process_state::SchedulerWithholdTable>,
         stdin: &neovm_eval::emacs_core::eval::data::process_state::PollRegistration<std::fs::File>,
         id: ProcessId,
     );
     #[cfg(not(unix))]
     fn register_child_stdin_writable_with_poller(
         _poller: &Arc<polling::Poller>,
+        _withhold: &Arc<neovm_eval::emacs_core::eval::data::process_state::SchedulerWithholdTable>,
         _stdin: &neovm_eval::emacs_core::eval::data::process_state::PollRegistration<std::fs::File>,
         _id: ProcessId,
     );
@@ -4240,6 +4251,7 @@ impl ChildPipePollerExt for ProcessManager {
     #[cfg(unix)]
     fn register_child_stdout_with_poller(
         poller: &Arc<polling::Poller>,
+        withhold: &Arc<neovm_eval::emacs_core::eval::data::process_state::SchedulerWithholdTable>,
         stdout: &neovm_eval::emacs_core::eval::data::process_state::PollRegistration<
             ChildOutputReader,
         >,
@@ -4247,8 +4259,10 @@ impl ChildPipePollerExt for ProcessManager {
     ) {
         use std::os::unix::io::AsRawFd;
         let _ = sys::set_fd_nonblocking(stdout.as_raw_fd());
-        let _ = stdout.register(
+        let _ = stdout.register_with_withhold(
             poller,
+            withhold,
+            id,
             polling::Event::readable(id as usize),
             polling::PollMode::Level,
         );
@@ -4257,6 +4271,7 @@ impl ChildPipePollerExt for ProcessManager {
     #[cfg(not(unix))]
     fn register_child_stdout_with_poller(
         _poller: &Arc<polling::Poller>,
+        _withhold: &Arc<neovm_eval::emacs_core::eval::data::process_state::SchedulerWithholdTable>,
         _stdout: &neovm_eval::emacs_core::eval::data::process_state::PollRegistration<
             ChildOutputReader,
         >,
@@ -4279,13 +4294,16 @@ impl ChildPipePollerExt for ProcessManager {
     #[cfg(unix)]
     fn register_child_stdin_writable_with_poller(
         poller: &Arc<polling::Poller>,
+        withhold: &Arc<neovm_eval::emacs_core::eval::data::process_state::SchedulerWithholdTable>,
         stdin: &neovm_eval::emacs_core::eval::data::process_state::PollRegistration<std::fs::File>,
         id: ProcessId,
     ) {
         use std::os::unix::io::AsRawFd;
         let _ = sys::set_fd_nonblocking(stdin.as_raw_fd());
-        let _ = stdin.register(
+        let _ = stdin.register_with_withhold(
             poller,
+            withhold,
+            id,
             polling::Event::writable(id as usize),
             polling::PollMode::Level,
         );
@@ -4294,6 +4312,7 @@ impl ChildPipePollerExt for ProcessManager {
     #[cfg(not(unix))]
     fn register_child_stdin_writable_with_poller(
         _poller: &Arc<polling::Poller>,
+        _withhold: &Arc<neovm_eval::emacs_core::eval::data::process_state::SchedulerWithholdTable>,
         _stdin: &neovm_eval::emacs_core::eval::data::process_state::PollRegistration<std::fs::File>,
         _id: ProcessId,
     ) {
@@ -4506,6 +4525,7 @@ pub trait SystemProcessExt {
     ) -> ProcessBytesRead;
     fn wait_for_process_events(&self, timeout: std::time::Duration) -> ProcessWaitEvents;
     fn has_wait_notification_backend(&self) -> bool;
+    fn needs_periodic_process_poll(&self) -> bool;
     fn wait_notifier(&self) -> Option<WaitNotifier>;
     fn host_control_latch(&self) -> Arc<NotificationLatch>;
     #[cfg(any(test, feature = "test-support"))]
@@ -4836,7 +4856,12 @@ impl SystemProcessExt for ProcessManager {
 
         if let Some(stdout) = proc.live_io().child_stdout() {
             if enabled {
-                Self::register_child_stdout_with_poller(&poller, stdout, id);
+                Self::register_child_stdout_with_poller(
+                    &poller,
+                    self.scheduler_withhold_table(),
+                    stdout,
+                    id,
+                );
             } else {
                 Self::unregister_child_stdout_from_poller(stdout);
             }
@@ -4853,6 +4878,7 @@ impl SystemProcessExt for ProcessManager {
             (false, true) => Some(polling::Event::writable(id as usize)),
             (false, false) => None,
         };
+        let withhold = self.scheduler_withhold_table();
 
         if let Some(tls) = proc.live_io().tls_stream() {
             match event {
@@ -4861,7 +4887,13 @@ impl SystemProcessExt for ProcessManager {
                         .modify(&poller, event, polling::PollMode::Level)
                         .is_err()
                     {
-                        let _ = tls.register(&poller, event, polling::PollMode::Level);
+                        let _ = tls.register_with_withhold(
+                            &poller,
+                            withhold,
+                            id,
+                            event,
+                            polling::PollMode::Level,
+                        );
                     }
                 }
                 None => tls.unregister(),
@@ -4880,7 +4912,13 @@ impl SystemProcessExt for ProcessManager {
                         .modify(&poller, event, polling::PollMode::Level)
                         .is_err()
                     {
-                        let _ = socket.register(&poller, event, polling::PollMode::Level);
+                        let _ = socket.register_with_withhold(
+                            &poller,
+                            withhold,
+                            id,
+                            event,
+                            polling::PollMode::Level,
+                        );
                     }
                 }
                 None => socket.unregister(),
@@ -4894,7 +4932,13 @@ impl SystemProcessExt for ProcessManager {
                         .modify(&poller, event, polling::PollMode::Level)
                         .is_err()
                     {
-                        let _ = port.register(&poller, event, polling::PollMode::Level);
+                        let _ = port.register_with_withhold(
+                            &poller,
+                            withhold,
+                            id,
+                            event,
+                            polling::PollMode::Level,
+                        );
                     }
                 }
                 None => port.unregister(),
@@ -4909,7 +4953,13 @@ impl SystemProcessExt for ProcessManager {
                         .modify(&poller, event, polling::PollMode::Level)
                         .is_err()
                     {
-                        let _ = master.register(&poller, event, polling::PollMode::Level);
+                        let _ = master.register_with_withhold(
+                            &poller,
+                            withhold,
+                            id,
+                            event,
+                            polling::PollMode::Level,
+                        );
                     }
                 }
                 None => master.unregister(),
@@ -4950,6 +5000,7 @@ impl SystemProcessExt for ProcessManager {
         if let Some(proc) = self.get_mut(id) {
             Self::deactivate_process_io(proc);
         }
+        self.deactivate_process_fd_wait(id);
     }
 
     /// GNU `deactivate_process` (src/process.c:4812), dispatched on what this
@@ -5284,15 +5335,25 @@ impl SystemProcessExt for ProcessManager {
         if let Some(poller) = stderr_transfer.wait_backend.poller_arc()
             && let Some(proc) = stderr_transfer.processes.get(id)
         {
+            let withhold = stderr_transfer.processes.scheduler_withhold_table();
             if process_filter_accepts_output(proc)
                 && let Some(stdout) = proc.live_io().child_stdout()
             {
-                Self::register_child_stdout_with_poller(&poller, stdout, id);
+                Self::register_child_stdout_with_poller(&poller, withhold, stdout, id);
             }
             if let Some(status_source) = proc.live_io().child_status_source() {
+                // Child-status pidfds report process exit/stop notifications
+                // (GNU `status_notify`, src/process.c:7873), which are NOT
+                // subject to per-process thread locks. Keep them outside
+                // `SchedulerWithholdTable` with a distinct event key so
+                // withholding a locked process's stdout never masks exit status.
                 let _ = status_source.register(
                     &poller,
-                    polling::Event::readable(id as usize),
+                    polling::Event::readable(
+                        neovm_eval::emacs_core::eval::data::process_state::child_status_event_key(
+                            id,
+                        ),
+                    ),
                     polling::PollMode::Level,
                 );
             }
@@ -5512,7 +5573,11 @@ impl SystemProcessExt for ProcessManager {
                 {
                     let _ = status_source.register(
                         &poller,
-                        polling::Event::readable(id as usize),
+                        polling::Event::readable(
+                            neovm_eval::emacs_core::eval::data::process_state::child_status_event_key(
+                                id,
+                            ),
+                        ),
                         polling::PollMode::Level,
                     );
                 }
@@ -5570,8 +5635,10 @@ impl SystemProcessExt for ProcessManager {
             && process_filter_accepts_output(proc)
             && let Some(master) = proc.live_io().pty_master()
         {
-            let _ = master.register(
+            let _ = master.register_with_withhold(
                 &poller,
+                stderr_transfer.processes.scheduler_withhold_table(),
+                id,
                 polling::Event::readable(id as usize),
                 polling::PollMode::Level,
             );
@@ -6115,6 +6182,38 @@ impl SystemProcessExt for ProcessManager {
         self.wait_backend.has_notifications()
     }
 
+    /// True iff a live process lacks event-driven wakeup on the wait poller
+    /// for all child transitions (degraded no-poller backend, or an unreaped
+    /// child without an active `SIGCHLD` self-pipe wake — e.g. Windows, or
+    /// unit tests that never installed `os_signal`).
+    ///
+    /// On every Unix with `os_signal::install()` active, `SIGCHLD` writes to
+    /// the wait poller's self-pipe (GNU `child_signal_notify`,
+    /// `src/process.c:5629-5636, 7640-7652`), waking waits immediately on child
+    /// stop, continue, and exit without a synthetic 100ms clamp.
+    fn needs_periodic_process_poll(&self) -> bool {
+        let live_ids = self.live_process_ids();
+        if live_ids.is_empty() {
+            return false;
+        }
+        if !self.has_wait_notification_backend() {
+            return true;
+        }
+        let has_unreaped_child = live_ids.into_iter().any(|id| {
+            self.get(id).is_some_and(|proc| {
+                matches!(
+                    proc.live_io().child(),
+                    neovm_eval::emacs_core::eval::data::process_state::ChildOwnership::Unreaped(_)
+                )
+            })
+        });
+        if !has_unreaped_child {
+            return false;
+        }
+        !(self.wait_backend.has_signal_wake_pipe()
+            && crate::emacs_core::os_signal::child_signal_wake_active())
+    }
+
     /// Cross-platform handle for producers to wake a blocked wait after
     /// publishing work. `None` if no poller could be created.
     fn wait_notifier(&self) -> Option<WaitNotifier> {
@@ -6190,6 +6289,7 @@ impl SystemProcessExt for ProcessManager {
                 proc.gnutls_initstage = GnutlsInitStage::Callbacks;
             }
         }
+        self.deactivate_process_fd_wait(id);
     }
 
     /// Tear down a stderr pipe-process's readable I/O once its source EOFs.
@@ -6199,6 +6299,7 @@ impl SystemProcessExt for ProcessManager {
         if let Some(proc) = self.get_mut(id) {
             proc.live_io_mut().set_child_stdout(None);
         }
+        self.deactivate_process_fd_wait(id);
     }
 
     /// Retire a pipe process whose read end reached EOF: GNU's fd-loop half of
@@ -6314,6 +6415,7 @@ impl SystemProcessExt for ProcessManager {
         if let Some(proc) = self.get_mut(id) {
             proc.set_pty_reader(None);
         }
+        self.deactivate_process_fd_wait(id);
     }
 
     /// Kill (remove) a process by id.  Returns true if found.
@@ -6388,6 +6490,7 @@ impl SystemProcessExt for ProcessManager {
         proc.status_notify_pending = false;
         proc.pending_status = Value::NIL;
         Self::deactivate_process_io(proc);
+        self.deactivate_process_fd_wait(id);
         // GNU's two `p->tick = ++process_tick;` here (:1128 for the connection
         // arm, :1148 for the subprocess arm) are each followed IMMEDIATELY by
         // `status_notify (p, NULL)` (:1129, :1149), so the tick they move is
@@ -6761,7 +6864,6 @@ impl SystemProcessExt for ProcessManager {
         id: ProcessId,
         bytes: &[u8],
     ) -> Result<ProcessWriteAttempt, Flow> {
-        let poller = self.wait_backend.poller_arc();
         let Some(proc) = self.get_mut(id) else {
             return Ok(ProcessWriteAttempt::NoSource);
         };
@@ -6950,7 +7052,13 @@ impl SystemProcessExt for ProcessManager {
             .modify(&poller, event, polling::PollMode::Level)
             .is_err()
         {
-            let _ = tls.register(&poller, event, polling::PollMode::Level);
+            let _ = tls.register_with_withhold(
+                &poller,
+                self.scheduler_withhold_table(),
+                id,
+                event,
+                polling::PollMode::Level,
+            );
         }
     }
 
@@ -6968,9 +7076,12 @@ impl SystemProcessExt for ProcessManager {
             return Ok(());
         }
         if let Some(poller) = self.wait_backend.poller_arc() {
+            let withhold = self.scheduler_withhold_table();
             if let Some(tls) = proc.live_io().tls_stream() {
-                tls.register(
+                tls.register_with_withhold(
                     &poller,
+                    withhold,
+                    id,
                     polling::Event::readable(id as usize),
                     polling::PollMode::Level,
                 )
@@ -6980,8 +7091,10 @@ impl SystemProcessExt for ProcessManager {
 
             let socket = proc.live_io().network_socket().ok_or("No socket")?;
             socket
-                .register(
+                .register_with_withhold(
                     &poller,
+                    withhold,
+                    id,
                     polling::Event::readable(id as usize),
                     polling::PollMode::Level,
                 )
@@ -7005,8 +7118,10 @@ impl SystemProcessExt for ProcessManager {
             return;
         }
         if let Some(port) = proc.live_io().serial_port() {
-            let _ = port.register(
+            let _ = port.register_with_withhold(
                 &poller,
+                self.scheduler_withhold_table(),
+                id,
                 polling::Event::readable(id as usize),
                 polling::PollMode::Level,
             );
@@ -7021,8 +7136,10 @@ impl SystemProcessExt for ProcessManager {
                 return Err("Listener sockets are not writable process sources".into());
             }
             socket
-                .register(
+                .register_with_withhold(
                     &poller,
+                    self.scheduler_withhold_table(),
+                    id,
                     polling::Event::writable(id as usize),
                     polling::PollMode::Level,
                 )
@@ -7045,7 +7162,12 @@ impl SystemProcessExt for ProcessManager {
                     Self::unregister_child_stdin_writable_from_poller(stdin);
                 }
                 ProcessWriteInterest::ReadableAndWritable => {
-                    Self::register_child_stdin_writable_with_poller(&poller, stdin, id);
+                    Self::register_child_stdin_writable_with_poller(
+                        &poller,
+                        self.scheduler_withhold_table(),
+                        stdin,
+                        id,
+                    );
                 }
             }
             return;
@@ -8241,6 +8363,7 @@ pub trait ProcessContextExt {
         &mut self,
         proc_ids: Vec<ProcessId>,
         target_process: Option<ProcessId>,
+        just_this_one_target: Option<ProcessId>,
         publish_status_before_readable_output: bool,
         pass: ProcessOutputServicePass,
     ) -> Result<ProcessOutputServiceOutcome, Flow>;
@@ -8337,38 +8460,49 @@ fn advance_nonblocking_tls_handshake(
     }
 }
 
-/// Keep the processes whose read lock admits the current thread.
-fn retain_lock_admitted(
+/// Keep the processes admitted by BOTH `read_lock` AND `FdWaitTable`
+/// `waiting_thread` claims (GNU `compute_input_wait_mask`, `src/process.c:588-608`,
+/// bypassing `waiting_thread` for `just_this_one_target`, `src/process.c:5605-5610`).
+fn retain_read_admitted(
     ctx: &neovm_eval::emacs_core::eval::Context,
     proc_ids: &mut Vec<ProcessId>,
+    just_this_one_target: Option<ProcessId>,
 ) {
-    let reader = ctx.threads().current_thread_id();
-    proc_ids.retain(|id| ctx.processes().read_lock(*id).admits(reader));
+    proc_ids.retain(|id| {
+        ctx.process_read_admission(*id, just_this_one_target)
+            .is_ok()
+    });
 }
 
-/// GNU builds each thread's select masks without the descriptors locked to
-/// another thread (`compute_input_wait_mask` and its siblings,
-/// src/process.c:585-676), so a locked process neither wakes nor is read by a
-/// thread it excludes; its output stays in the pipe.  Here one
+/// GNU builds each thread's select masks without descriptors locked to OR
+/// currently claimed (`waiting_thread`) by another thread
+/// (`compute_input_wait_mask` and its siblings, src/process.c:585-676), so a
+/// locked or claimed process neither wakes nor is read by a thread it excludes;
+/// its output stays in the pipe for the owning/claiming thread.  Here one
 /// level-triggered poller serves every waiting owner, so readiness of an
-/// excluded process can reach this wait.  Drop it, take its interest out of
-/// the poller until a wait its lock admits begins (else it would wake this
-/// wait again at once), and wake the locking owner if it is in a select so its
-/// own wait reads the output.
-fn sieve_locked_readiness(
+/// excluded process can reach this wait.  Drop it, withhold its interest from
+/// the poller until an admitted wait runs (else it would wake this wait again
+/// at once), and wake the owning/claiming thread if it is in a select so its
+/// own wait reads the output and runs the filter on GNU's thread.
+fn sieve_admitted_readiness(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
     mut events: ProcessWaitEvents,
+    just_this_one_target: Option<ProcessId>,
 ) -> ProcessWaitEvents {
     let reader = ctx.threads().current_thread_id();
-    let mut excluded: Vec<(ProcessId, u64)> = Vec::new();
+    let mut excluded: Vec<(ProcessId, u64, bool)> = Vec::new();
     {
-        let processes = ctx.processes();
         let mut sieve = |ids: &mut Vec<ProcessId>| {
             ids.retain(
-                |id| match processes.read_lock(*id).excluding_owner(reader) {
-                    None => true,
-                    Some(owner) => {
-                        excluded.push((*id, owner));
+                |id| match ctx.process_read_admission(*id, just_this_one_target) {
+                    Ok(()) => true,
+                    Err(owner) => {
+                        let is_lock_excluded = ctx
+                            .processes()
+                            .read_lock(*id)
+                            .excluding_owner(reader)
+                            .is_some();
+                        excluded.push((*id, owner, is_lock_excluded));
                         false
                     }
                 },
@@ -8380,28 +8514,51 @@ fn sieve_locked_readiness(
     if excluded.is_empty() {
         return events;
     }
-    let mut owners: Vec<u64> = Vec::new();
-    for (id, owner) in excluded {
-        if ctx.processes_mut().withhold_read_for_lock(id) {
-            let accepts_output = ctx
-                .processes()
-                .get(id)
-                .is_some_and(process_filter_accepts_output);
-            ctx.processes()
-                .set_process_output_read_interest(id, accepts_output);
+    for (id, _owner, is_lock_excluded) in excluded {
+        if is_lock_excluded {
+            if ctx.processes_mut().withhold_read_for_lock(id) {
+                let accepts_output = ctx
+                    .processes()
+                    .get(id)
+                    .is_some_and(process_filter_accepts_output);
+                ctx.processes()
+                    .set_process_output_read_interest(id, accepts_output);
+            }
+            // Also withhold writable/read-write descriptors (e.g. a `:nowait`
+            // connecting socket or queued stdin locked to another thread) via
+            // `SchedulerWithholdTable` so Main's `MainNative` wait cannot spin
+            // on `EPOLLOUT` either (GNU `compute_write_mask`, src/process.c:659-676).
+            ctx.green_fd_wait_withhold_claimed_process(id);
+        } else {
+            // Excluded by another waiter's `FdWaitTable` `waiting_thread` claim:
+            // withhold on the shared OS poller until the claimer wakes and
+            // re-arms in `green_fd_wait_rearm_for_reader`.
+            ctx.green_fd_wait_withhold_claimed_process(id);
         }
-        if !owners.contains(&owner) {
-            owners.push(owner);
-        }
-    }
-    for owner in owners {
-        ctx.green_wake_select_owner(owner);
+        // R1 (`#22418`): wake ONLY the existing parked `waiting_thread` holder
+        // whose registered interest accepts `id` (never wake an owner that did
+        // not claim `id` in its select mask, nor a holder whose nested JTO wait
+        // excludes `id`).
+        ctx.green_fd_wait_wake_parked_claim_holder(id);
     }
     events
 }
 
+/// Process descriptor mask for post-`SelectTurn::Switched` event decoding
+/// (GNU `Available` / `Writeok`, `src/process.c:5605-5625, 5964-6005`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResumedSelectProcessMask {
+    /// Wait does not service process output (e.g. `ProcessWaitPolicy::None`).
+    None,
+    /// GNU `just_this_one`: only this process fd was in the select mask.
+    TargetOnly(ProcessId),
+    /// GNU `compute_non_keyboard_wait_mask`: only process fds claimed by this
+    /// thread (`waiting_thread == Some(reader)`).
+    Claimed,
+}
+
 /// A wait of the current thread begins: put back the reads withheld for a
-/// lock that now admits it (see [`sieve_locked_readiness`]).
+/// lock or `FdWaitTable` claim that now admits it (see [`sieve_admitted_readiness`]).
 pub(crate) fn rearm_lock_admitted_reads(ctx: &mut neovm_eval::emacs_core::eval::Context) {
     let reader = ctx.threads().current_thread_id();
     for id in ctx.processes_mut().take_withheld_reads_admitting(reader) {
@@ -8412,6 +8569,35 @@ pub(crate) fn rearm_lock_admitted_reads(ctx: &mut neovm_eval::emacs_core::eval::
         ctx.processes()
             .set_process_output_read_interest(id, accepts_output);
     }
+    ctx.green_fd_wait_rearm_for_reader();
+}
+
+/// Resumed from a Green `SelectTurn::Switched` park: re-arm reads ONLY for
+/// processes in THIS wait's select mask and return that mask so zero-time
+/// post-select decoding ignores descriptors whose lock changed while this
+/// thread was parked (attested GNU Emacs 31.1 R1B1 / R1C,
+/// `src/process.c:5605-5625, 5964-6005`).
+pub(crate) fn rearm_claimed_reads_for_resumed_select(
+    ctx: &mut neovm_eval::emacs_core::eval::Context,
+    mask: ResumedSelectProcessMask,
+) -> Vec<ProcessId> {
+    let jto_target = match mask {
+        ResumedSelectProcessMask::None => return Vec::new(),
+        ResumedSelectProcessMask::TargetOnly(id) => Some(id),
+        ResumedSelectProcessMask::Claimed => None,
+    };
+    let mask_pids = ctx.green_fd_wait_rearm_for_select_mask(jto_target);
+    for &id in &mask_pids {
+        if ctx.processes_mut().release_withheld_read(id) {
+            let accepts_output = ctx
+                .processes()
+                .get(id)
+                .is_some_and(process_filter_accepts_output);
+            ctx.processes()
+                .set_process_output_read_interest(id, accepts_output);
+        }
+    }
+    mask_pids
 }
 
 impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
@@ -8969,6 +9155,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         // `inhibit-eol-conversion': the trailing-CR lookahead that made it
         // matter is `eol_dos`, and `eol_dos` is the DECODER's, as it is in GNU
         // (src/coding.c:1250-1251).
+        let reader_id = self.threads().current_thread_id();
         let (processes, coding_systems) = self.processes_and_coding_systems_mut();
         let (run, bytes_read, last_block) = match processes.read_process_output_result(
             id,
@@ -8977,7 +9164,12 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
             symbol_mode,
             global_null_inhibition,
         ) {
-            ProcessBytesRead::Data { run, bytes_read } => (run, bytes_read, false),
+            ProcessBytesRead::Data { run, bytes_read } => {
+                if bytes_read > 0 {
+                    processes.record_process_bytes_read(id, bytes_read as u64, reader_id);
+                }
+                (run, bytes_read, false)
+            }
             ProcessBytesRead::EofAfterLastBlock { run } => (run, 0, true),
             // `read_and_insert_process_output` returned at :6464 without
             // decoding, so stages two and three below have nothing to do:
@@ -8986,6 +9178,9 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
             // still travels, because GNU's caller counts the read as
             // activity whether or not anything was made of it.
             ProcessBytesRead::Discarded { bytes_read } => {
+                if bytes_read > 0 {
+                    processes.record_process_bytes_read(id, bytes_read as u64, reader_id);
+                }
                 return Ok(ProcessOutputRead::Data {
                     data: LispString::from_utf8(""),
                     bytes_read,
@@ -9369,8 +9564,10 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         request: &ProcessOutputServiceRequest,
     ) -> Result<ProcessOutputServiceOutcome, Flow> {
         let target_process = request.target_process();
+        let just_this_one_target = request.just_this_one_target();
         let mut proc_ids = request.live_processes(self.processes().live_process_ids());
-        retain_lock_admitted(self, &mut proc_ids);
+        retain_read_admitted(self, &mut proc_ids, just_this_one_target);
+        self.green_fd_wait_clear_ready_pending_batch(&proc_ids);
         let mut outcome = ProcessOutputServiceOutcome::default();
         for &pid in &proc_ids {
             match advance_nonblocking_tls_handshake(self, pid)? {
@@ -9383,6 +9580,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         outcome.absorb(self.service_process_output_for_ids(
             proc_ids,
             target_process,
+            just_this_one_target,
             true,
             ProcessOutputServicePass::Readiness,
         )?);
@@ -9394,8 +9592,10 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         request: &ProcessOutputServiceRequest,
     ) -> Result<ProcessOutputServiceOutcome, Flow> {
         let target_process = request.target_process();
+        let just_this_one_target = request.just_this_one_target();
         let mut proc_ids = request.live_processes(self.processes().live_process_ids());
-        retain_lock_admitted(self, &mut proc_ids);
+        retain_read_admitted(self, &mut proc_ids, just_this_one_target);
+        self.green_fd_wait_clear_ready_pending_batch(&proc_ids);
         let mut outcome = ProcessOutputServiceOutcome::default();
         for &pid in &proc_ids {
             // Post-select fallback when `wait_for_backend_events` could not
@@ -9471,6 +9671,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         outcome.absorb(self.service_process_output_for_ids(
             proc_ids,
             target_process,
+            just_this_one_target,
             true,
             ProcessOutputServicePass::Readiness,
         )?);
@@ -9591,10 +9792,16 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
 
     fn poll_ready_process_output_for_service_request(
         &mut self,
-        events: ProcessWaitEvents,
+        mut events: ProcessWaitEvents,
         request: &ProcessOutputServiceRequest,
     ) -> Result<ProcessOutputServiceOutcome, Flow> {
-        let events = sieve_locked_readiness(self, events);
+        let just_this_one_target = request.just_this_one_target();
+        // Child-status notifications (GNU `status_notify`, src/process.c:7873)
+        // are NOT masked by per-process thread locks: extract them before
+        // `sieve_admitted_readiness` filters I/O descriptors.
+        let child_status_processes = std::mem::take(&mut events.child_status_processes);
+        let events = sieve_admitted_readiness(self, events, just_this_one_target);
+        self.green_fd_wait_clear_ready_pending_batch(&events.ready_processes);
         let target_process = request.target_process();
         let mut outcome = ProcessOutputServiceOutcome::default();
         let mut newly_ready_tls_ids = Vec::new();
@@ -9680,9 +9887,27 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         outcome.absorb(self.service_process_output_for_ids(
             proc_ids,
             target_process,
+            just_this_one_target,
             false,
             ProcessOutputServicePass::Readiness,
         )?);
+
+        if !child_status_processes.is_empty() {
+            let mut saw_child_status = false;
+            for pid in dedupe_process_ids(child_status_processes) {
+                let defer_pty = self
+                    .processes()
+                    .get(pid)
+                    .is_some_and(process_defers_status_poll_while_readable_pty);
+                if !defer_pty && self.processes_mut().check_child_status_change(pid) {
+                    saw_child_status = true;
+                }
+            }
+            if saw_child_status {
+                outcome
+                    .absorb(self.notify_processes_with_unnotified_status_change(target_process)?);
+            }
+        }
 
         Ok(outcome)
     }
@@ -9699,6 +9924,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         self.service_process_output_for_ids(
             proc_ids,
             target_process,
+            None,
             publish_status_before_readable_output,
             ProcessOutputServicePass::StatusNotification,
         )
@@ -9716,6 +9942,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         self.service_process_output_for_ids(
             proc_ids,
             target_process,
+            None,
             publish_status_before_readable_output,
             ProcessOutputServicePass::Readiness,
         )
@@ -9725,6 +9952,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         &mut self,
         proc_ids: Vec<ProcessId>,
         target_process: Option<ProcessId>,
+        just_this_one_target: Option<ProcessId>,
         publish_status_before_readable_output: bool,
         pass: ProcessOutputServicePass,
     ) -> Result<ProcessOutputServiceOutcome, Flow> {
@@ -9735,11 +9963,12 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         }
         match pass {
             ProcessOutputServicePass::Readiness => {
-                // GNU's select masks leave out descriptors locked to another
-                // thread (src/process.c:585-676), so this wait never reads
-                // them. `status_notify` is not masked: the StatusNotification
-                // pass drains and notifies every process (:7873-7940).
-                retain_lock_admitted(self, &mut proc_ids);
+                // GNU's select masks leave out descriptors locked to or
+                // claimed by another thread (src/process.c:585-676), so this
+                // wait never reads them. `status_notify` is not masked: the
+                // StatusNotification pass drains and notifies every process
+                // (:7873-7940).
+                retain_read_admitted(self, &mut proc_ids, just_this_one_target);
                 if proc_ids.is_empty() {
                     return Ok(ProcessOutputServiceOutcome::default());
                 }
@@ -10006,6 +10235,8 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
                         client.thread = client_thread;
                         client.read_lock = client_lock;
                     }
+                    self.processes()
+                        .sync_fd_wait_process(event.client_id, client_lock);
                     self.setup_process_output_descriptor(event.client_id)?;
                 }
                 // The events' log/sentinel closures live only in this Rust Vec

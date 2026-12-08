@@ -1393,6 +1393,10 @@ fn run_parallel_opt_in_owner<'era>(
     // the initial detach records this owner's own thread id and buffer instead
     // of overwriting the previously running peer's (e.g. Main's) buffer.
     ctx.threads.enter_thread(thread_key.id());
+    debug_assert!(
+        !ctx.is_main_owner() && ctx.quit_requested.is_non_main_owner(),
+        "parallel owner Context must be constructed with ContextRole::ParallelOwner"
+    );
     if let Some(buf) = ctx.threads.thread_current_buffer(thread_key.id())
         && ctx.edit.buffers.current_buffer_id() != Some(buf)
         && ctx.edit.buffers.get(buf).is_some()
