@@ -118,28 +118,13 @@ jobs:
           --no-default-features --features neo-term
           -E 'test(tty_output::) | test(tty_init::) | test(terminal_capabilities::) | test(secondary_tty::)'
 
-      - name: Test Windows terminal output in an owned console
+      - name: Test Windows terminal output in per-test owned consoles
         if: runner.os == 'Windows'
-        shell: python
-        run: |
-          import subprocess
-          import sys
-          sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-          with subprocess.Popen(
-              ["cargo", "nextest", "run", "-p", "neomacs", "--lib", "--locked",
-               "--no-default-features", "--features", "neo-term",
-               "-E", "test(tty_output::windows::tests) | test(tty_init::)",
-               "--run-ignored", "all", "--test-threads", "1"],
-              creationflags=subprocess.CREATE_NEW_CONSOLE,
-              stdout=subprocess.PIPE,
-              stderr=subprocess.STDOUT,
-              text=True,
-              encoding="utf-8",
-              errors="replace",
-          ) as process:
-              for line in process.stdout:
-                  print(line, end="", flush=True)
-              raise SystemExit(process.wait())
+        run: >-
+          cargo nextest run -p neomacs --lib --locked
+          --no-default-features --features neo-term
+          -E 'test(tty_output::windows::tests) | test(tty_init::)'
+          --test-threads num-cpus
 
   # Cross-compilation cannot exercise inotify, kqueue, or
   # ReadDirectoryChangesW.  Keep this independent from the workspace check so
