@@ -478,6 +478,7 @@ fn fixture_key(window_start: i64, point: i64) -> RetainedWindowKey {
         cursor_role: crate::types::WindowCursorRole::Active,
         cursor_kind: neomacs_display_protocol::frame_glyphs::CursorKind::FilledBox,
         cursor_bar_width: neomacs_display_protocol::cursor::CursorBarWidth::TWO,
+        cursor_follow_glyph: false,
         show_trailing_whitespace: false,
         trailing_ws_bg: 0,
         nobreak_char_display: NobreakDisplayMode::Literal,

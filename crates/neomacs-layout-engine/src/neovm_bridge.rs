@@ -724,6 +724,7 @@ fn layout_var_info(var: LayoutVar) -> &'static LayoutVarInfo {
                             | LayoutVar::LargeHscrollThreshold
                             | LayoutVar::LinePrefix
                             | LayoutVar::NeomacsCursorEffect
+                            | LayoutVar::NeomacsCursorFollowGlyph
                             | LayoutVar::NeomacsVisualCursors
                             | LayoutVar::ShowTrailingWhitespace
                             | LayoutVar::StandardDisplayTable
@@ -2858,6 +2859,8 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
         cursor_kind: cursor_spec.cursor_kind,
         cursor_bar_width: cursor_spec.bar_width,
         x_stretch_cursor,
+        cursor_follow_glyph: is_window_system
+            && effective_buffer_bool(buffer, vars, LayoutVar::NeomacsCursorFollowGlyph),
         cursor_color,
         cursor_foreground,
         cursor_effects: cursor_effects.map(crate::types::SharedCursorEffects::from),

@@ -7623,6 +7623,188 @@ fn tty_row_geometry_only_consumer_and_query_cache_guards() {
 }
 
 #[test]
+fn gui_cursor_follows_measured_glyphs_when_enabled_and_can_return_to_row_alignment() {
+    use neovm_core::window::display::WindowDisplayContextExt;
+
+    for raise in [-0.5, 0.0, 0.5] {
+        let (mut eval, frame, window) =
+            position_query_fixture("ordinary text\nx_{-1}=exp(-rh)\nfollowing\n", 400, 240);
+        eval.eval_str(&format!(
+            "(set (make-local-variable 'cursor-type) 'box)
+             (set (make-local-variable 'cursor-in-non-selected-windows) 'box)
+             (set (make-local-variable 'neomacs-cursor-follow-glyph) t)
+             (put-text-property 18 19 'face '(:height 0.5))
+             (put-text-property 18 19 'display '(raise {raise}))"
+        ))
+        .unwrap();
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        let mut rectangles = None;
+        for point in [18, 18, 19, 18] {
+            eval.eval_str(&format!("(set-window-point nil {point})"))
+                .unwrap();
+            engine.layout_frame_rust(&mut eval, frame);
+            let state = engine.last_frame_display_state.as_ref().unwrap();
+            let cursor = state.phys_cursor.as_ref().unwrap();
+            assert_eq!(cursor.charpos, point - 1);
+            let matrix = state
+                .window_matrices
+                .iter()
+                .find(|matrix| matrix.window_id == cursor.window_id)
+                .unwrap();
+            let row = &matrix.matrix.rows[cursor.row];
+            let glyph = crate::display_cursor::CursorVisualColumnResolutionRequest::point_glyph(
+                row,
+                point - 1,
+            )
+            .unwrap();
+            let row_y = matrix.text_pixel_bounds.y + row.pixel_y;
+            let expected_y = row_y + row.ascent_px + glyph.vertical_offset_px - glyph.pixel_ascent;
+            assert!(
+                (cursor.y - expected_y).abs() < 0.02,
+                "opted-in GUI cursor at point {point} should follow the glyph at raise {raise}: {cursor:?}, expected y={expected_y}"
+            );
+            assert!((cursor.height - glyph.pixel_height).abs() < 0.02);
+            assert!(cursor.y >= row_y - 0.02);
+            assert!(cursor.y + cursor.height <= row_y + row.height_px + 0.02);
+            if point == 18 {
+                // The row cursor can be shorter than the full row when the
+                // point glyph has a smaller descent than its neighbors.
+                let (_, aligned_height, _) = crate::display_cursor::resolve_cursor_vertical_metrics(
+                    row_y,
+                    glyph.pixel_height,
+                    glyph.pixel_ascent,
+                    row.height_px,
+                    row.ascent_px,
+                    state.char_height,
+                    row.ends_at_zv,
+                );
+                rectangles = Some(((cursor.y, cursor.height), (row_y, aligned_height)));
+            }
+        }
+
+        let snapshot = |eval: &Context| {
+            let display = eval
+                .frame_manager()
+                .get(frame)
+                .unwrap()
+                .redisplay_snapshot(window)
+                .unwrap();
+            (display.logical_cursor, display.phys_cursor.clone())
+        };
+        let logical = snapshot(&eval);
+        let (following, aligned) = rectangles.unwrap();
+        let buffer = eval.buffer_manager().current_buffer().unwrap().id();
+        for setting in ["nil", "t"] {
+            let before = eval
+                .window_display_snapshot_freshness(frame, window, buffer)
+                .unwrap();
+            eval.eval_str(&format!("(setq neomacs-cursor-follow-glyph {setting})"))
+                .unwrap();
+            let after = eval
+                .window_display_snapshot_freshness(frame, window, buffer)
+                .unwrap();
+            assert_ne!(
+                before.display_vars, after.display_vars,
+                "a buffer-local cursor option change must invalidate the displayed geometry"
+            );
+            engine.layout_frame_rust(&mut eval, frame);
+            let cursor = engine
+                .last_frame_display_state
+                .as_ref()
+                .unwrap()
+                .phys_cursor
+                .as_ref()
+                .unwrap();
+            let (expected_y, expected_height) = if setting == "nil" { aligned } else { following };
+            assert!(
+                (cursor.y - expected_y).abs() < 0.02
+                    && (cursor.height - expected_height).abs() < 0.02,
+                "cursor at raise {raise} with follow-glyph {setting}: {cursor:?}, expected y={expected_y}, height={expected_height}"
+            );
+            assert_eq!(snapshot(&eval), logical);
+            assert_eq!(eval.eval_str("(point)").unwrap().as_fixnum(), Some(18));
+        }
+    }
+}
+
+#[test]
+fn gui_glyph_cursor_keeps_row_alignment_when_text_overlay_arrow_replaces_its_glyph() {
+    let (mut eval, frame, _) = position_query_fixture("ordinary\nsabcdef\nfollowing\n", 400, 240);
+    eval.eval_str(
+        "(set-window-fringes nil 0 0)
+         (set (make-local-variable 'cursor-type) 'box)
+         (set (make-local-variable 'cursor-in-non-selected-windows) 'box)
+         (put-text-property 10 11 'face '(:height 0.5))
+         (set-window-point nil 10)",
+    )
+    .unwrap();
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    let mut draw = |setup| {
+        eval.eval_str(setup).unwrap();
+        engine.layout_frame_rust(&mut eval, frame);
+        let state = engine.last_frame_display_state.as_ref().unwrap();
+        let cursor = state.phys_cursor.as_ref().unwrap();
+        let matrix = state
+            .window_matrices
+            .iter()
+            .find(|entry| entry.window_id == cursor.window_id)
+            .unwrap();
+        let text = &matrix.matrix.rows[cursor.row].glyphs
+            [neomacs_display_protocol::glyph_matrix::GlyphArea::Text.index()];
+        let first = text[0].glyph_type.clone();
+        ((cursor.y, cursor.height), first)
+    };
+
+    let (row_cursor, _) = draw("(default-value 'neomacs-cursor-follow-glyph)");
+    let (glyph_cursor, _) = draw("(set (make-local-variable 'neomacs-cursor-follow-glyph) t)");
+    assert_ne!(
+        glyph_cursor, row_cursor,
+        "the unmodified glyph can be followed"
+    );
+    let (arrow_cursor, first) = draw(
+        r#"(set (make-local-variable 'overlay-arrow-string) ">")
+            (set (make-local-variable 'overlay-arrow-position) (copy-marker 10))"#,
+    );
+    assert_eq!(
+        first,
+        neomacs_display_protocol::glyph_matrix::GlyphType::Char { ch: '>' }
+    );
+    assert_eq!(arrow_cursor, row_cursor);
+}
+
+#[test]
+fn gui_hollow_cursor_keeps_row_alignment_on_unshifted_small_text() {
+    use neomacs_display_protocol::frame_glyphs::CursorStyle;
+
+    let (mut eval, frame, _) = position_query_fixture("abcdefsghij\nfollowing\n", 400, 240);
+    eval.eval_str(
+        "(set (make-local-variable 'cursor-type) 'hollow)
+         (put-text-property 7 8 'face '(:height 0.5))
+         (set-window-point nil 7)",
+    )
+    .unwrap();
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    let mut rectangle = |follow_glyph| {
+        eval.eval_str(&format!(
+            "(set (make-local-variable 'neomacs-cursor-follow-glyph) {follow_glyph})"
+        ))
+        .unwrap();
+        engine.layout_frame_rust(&mut eval, frame);
+        let cursor = engine
+            .last_frame_display_state
+            .as_ref()
+            .unwrap()
+            .phys_cursor
+            .as_ref()
+            .unwrap();
+        assert_eq!(cursor.charpos, 6);
+        assert_eq!(cursor.style, CursorStyle::Hollow);
+        (cursor.y, cursor.height, cursor.ascent)
+    };
+    assert_eq!(rectangle("t"), rectangle("nil"));
+}
+
+#[test]
 fn gui_row_geometry_only_matches_full_presentation_on_rich_buffer() {
     use neovm_core::{
         buffer::LispCharPos1,

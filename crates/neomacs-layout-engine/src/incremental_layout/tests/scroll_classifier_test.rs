@@ -49,6 +49,7 @@ fn synthetic_key(window_start: i64, point: i64) -> RetainedWindowKey {
         cursor_role: crate::types::WindowCursorRole::Active,
         cursor_kind: neomacs_display_protocol::frame_glyphs::CursorKind::FilledBox,
         cursor_bar_width: neomacs_display_protocol::cursor::CursorBarWidth::TWO,
+        cursor_follow_glyph: false,
         show_trailing_whitespace: false,
         trailing_ws_bg: 0,
         nobreak_char_display: NobreakDisplayMode::Literal,
@@ -1154,4 +1155,19 @@ fn default_line_pixel_height_matches_gnu_precedence() {
     // Buffer-local `nil` falls back to default `line-spacing` (GNU xdisp.c:1605).
     eval.eval_str("(setq line-spacing nil)").unwrap();
     assert_eq!(default_line_pixel_height(16.0, window, buffer, &eval), 24);
+}
+
+#[test]
+fn changed_cursor_follow_glyph_rejects_unchanged_window_reuse() {
+    let previous = synthetic_key(1, 3);
+    assert!(RetainedWindowKey::gnu_no_redisplay_eligible(
+        &previous, &previous
+    ));
+    let current = RetainedWindowKey {
+        cursor_follow_glyph: true,
+        ..previous.clone()
+    };
+    assert!(!RetainedWindowKey::gnu_no_redisplay_eligible(
+        &previous, &current
+    ));
 }

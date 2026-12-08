@@ -31,7 +31,7 @@ use neomacs_display_protocol::types::FaceId;
 use neomacs_display_protocol::types::Rect;
 use neovm_core::buffer::{Buffer, position::LispCharPos1};
 use neovm_core::window::display::WindowDisplayContextExt;
-use neovm_core::window::{DisplayPointSnapshot, DisplayRowSnapshot};
+use neovm_core::window::{DisplayPointSnapshot, DisplayRowSnapshot, WindowCursorSnapshot};
 
 #[cfg(test)]
 pub(crate) static RETAINED_WINDOW_KEY_BUILDS: std::sync::atomic::AtomicUsize =
@@ -265,6 +265,7 @@ pub struct RetainedWindowKey {
     /// cursor appearance changes.
     pub cursor_kind: neomacs_display_protocol::frame_glyphs::CursorKind,
     pub cursor_bar_width: neomacs_display_protocol::cursor::CursorBarWidth,
+    pub cursor_follow_glyph: bool,
     /// `show-trailing-whitespace` + the resolved background color.
     pub show_trailing_whitespace: bool,
     pub trailing_ws_bg: u32,
@@ -553,6 +554,7 @@ impl RetainedWindowKey {
             cursor_role: p.cursor_role,
             cursor_kind: p.cursor_kind,
             cursor_bar_width: p.cursor_bar_width,
+            cursor_follow_glyph: p.cursor_follow_glyph,
             show_trailing_whitespace: p.show_trailing_whitespace,
             trailing_ws_bg: p.trailing_ws_bg,
             nobreak_char_display: p.nobreak_char_display,
@@ -640,6 +642,7 @@ impl RetainedWindowKey {
             && prev.cursor_role == curr.cursor_role
             && prev.cursor_kind == curr.cursor_kind
             && prev.cursor_bar_width == curr.cursor_bar_width
+            && prev.cursor_follow_glyph == curr.cursor_follow_glyph
             && prev.face_change_count == curr.face_change_count
             && prev.fontset_generation == curr.fontset_generation
             && prev.media_generation == curr.media_generation
@@ -756,6 +759,7 @@ impl RetainedWindowKey {
             cursor_role,
             cursor_kind,
             cursor_bar_width,
+            cursor_follow_glyph,
             show_trailing_whitespace,
             trailing_ws_bg,
             nobreak_char_display,
@@ -950,21 +954,21 @@ pub(crate) struct RetainedLogicalCursor {
 pub(crate) struct RetainedTextWindowCursor {
     presented: PhysCursor,
     coordinates: ResolvedCursorCoordinatePair,
-    output_grid_x: i64,
+    output_snapshot: WindowCursorSnapshot,
 }
 
 impl RetainedTextWindowCursor {
     fn new(
         presented: PhysCursor,
         output_slot_id: DisplaySlotId,
-        output_grid_x: i64,
+        output_snapshot: WindowCursorSnapshot,
     ) -> Option<Self> {
         let coordinates =
             ResolvedCursorCoordinatePair::from_slots(output_slot_id, presented.slot_id)?;
         Some(Self {
             presented,
             coordinates,
-            output_grid_x,
+            output_snapshot,
         })
     }
 
@@ -976,8 +980,8 @@ impl RetainedTextWindowCursor {
         self.coordinates
     }
 
-    pub(crate) const fn output_grid_x(&self) -> i64 {
-        self.output_grid_x
+    pub(crate) fn output_snapshot(&self) -> &WindowCursorSnapshot {
+        &self.output_snapshot
     }
 }
 
@@ -1860,7 +1864,7 @@ impl RetainedWindowMatrix {
                             row: u32::try_from(output.row).ok()?,
                             col: u16::try_from(output.col).ok()?,
                         };
-                        RetainedTextWindowCursor::new(presented, output_slot_id, output.x)
+                        RetainedTextWindowCursor::new(presented, output_slot_id, output)
                     })
             })
             .flatten();

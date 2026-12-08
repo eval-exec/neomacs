@@ -2011,6 +2011,7 @@ fn test_window_params() -> WindowParams {
         cursor_kind: neomacs_display_protocol::frame_glyphs::CursorKind::FilledBox,
         cursor_bar_width: CursorBarWidth::TWO,
         x_stretch_cursor: false,
+        cursor_follow_glyph: false,
         cursor_color: 0xFFFFFF,
         cursor_foreground: 0x000000,
         cursor_effects: None,

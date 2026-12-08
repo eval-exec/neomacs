@@ -9,6 +9,7 @@ use super::DisplayTextRowTransition;
 use super::TextWindowBodyOutputInstall;
 use super::TextWindowCursor;
 use super::TextWindowCursorEffects;
+use super::TextWindowCursorGeometry;
 use super::TextWindowCursorRole;
 use super::TextWindowCursorSlots;
 use super::TextWindowDecorativeCursor;
@@ -898,6 +899,7 @@ fn publish_text_window_cursor_installs_selected_phys_cursor_without_window_curso
             window_top: 8.0,
             grid_x_override: None,
         },
+        TextWindowCursorGeometry::Row,
     );
 
     builder.end_row();
@@ -986,6 +988,7 @@ fn publish_non_selected_cursor_resolves_one_gutter_aware_slot_for_every_artifact
             window_top: 8.0,
             grid_x_override: None,
         },
+        TextWindowCursorGeometry::Row,
     );
 
     builder.end_row();
@@ -1083,6 +1086,7 @@ fn publish_selected_empty_gutter_cursor_preserves_layout_x_through_materializati
             window_top: 384.0,
             grid_x_override: None,
         },
+        TextWindowCursorGeometry::Row,
     );
 
     builder.end_row();

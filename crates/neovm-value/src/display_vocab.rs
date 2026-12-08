@@ -1195,6 +1195,7 @@ pub enum WindowLayoutVariable {
     MenuBarFinalItems,
     ModeLineFormat,
     NeomacsCursorEffect,
+    NeomacsCursorFollowGlyph,
     NeomacsToolbarIconDirectory,
     NeomacsToolbarIconTheme,
     NeomacsVisualCursors,
@@ -1330,6 +1331,7 @@ impl WindowLayoutVariable {
             | Self::MenuBarFinalItems
             | Self::ModeLineFormat
             | Self::NeomacsCursorEffect
+            | Self::NeomacsCursorFollowGlyph
             | Self::NeomacsToolbarIconDirectory
             | Self::NeomacsToolbarIconTheme
             | Self::NeomacsVisualCursors
@@ -1405,11 +1407,13 @@ impl WindowLayoutVariable {
             // whether the bar is present (truthy vs nil). Their full format
             // trees often contain closures/lambdas and are tracked by
             // `chrome_dirty` + `invalidates_redisplay_on_let`.
-            // `bidi-inhibit-bpa` is a pure boolean toggle read by bidi layout.
+            // Bidi bracket pairing and glyph-following cursor placement
+            // also read boolean toggles.
             Self::HeaderLineFormat
             | Self::ModeLineFormat
             | Self::TabLineFormat
-            | Self::BidiInhibitBpa => DisplayVarBodyFingerprintMode::TruthyOnly,
+            | Self::BidiInhibitBpa
+            | Self::NeomacsCursorFollowGlyph => DisplayVarBodyFingerprintMode::TruthyOnly,
             // `composition-function-table` (~414 entries, ~3,500+ nodes) and
             // `glyphless-char-display` (22 ranges / 425 char slots across ~20
             // sub-char-tables in `-Q`) are large char-tables. Hash their object
