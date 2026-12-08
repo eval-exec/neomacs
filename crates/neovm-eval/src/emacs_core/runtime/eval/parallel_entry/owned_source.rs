@@ -15,12 +15,10 @@ use super::super::lifecycle::{
 use super::super::world::Baton;
 use super::source_entry::{SourceEntryRefusal, validate_serial_source_entry};
 use crate::emacs_core::builtins::arithmetic::DetachedIntegerWidthActivation;
-use crate::emacs_core::builtins::collections::HashTableTestRegistry;
 use crate::emacs_core::builtins::file_notify::FileNotifyState;
 use crate::emacs_core::builtins::hooks::WindowConfigurationSnapshot;
 use crate::emacs_core::builtins::{
-    collections::detach_hash_table_test_registry, file_notify::detach_file_notify_registry,
-    hooks::detach_window_configuration_registry,
+    file_notify::detach_file_notify_registry, hooks::detach_window_configuration_registry,
 };
 use crate::emacs_core::eval::data::dynamic_module_registry::{
     GlobalRefEntry, detach_dynamic_module_registry,
@@ -43,7 +41,6 @@ pub(crate) enum SourceWithdrawalStep {
     Charset,
     Font,
     Terminal,
-    HashTest,
     FileNotify,
     WindowConfiguration,
     DynamicModule,
@@ -76,7 +73,6 @@ impl SourceWithdrawalStep {
             Self::Charset => "charset",
             Self::Font => "font",
             Self::Terminal => "terminal",
-            Self::HashTest => "hash-test",
             Self::FileNotify => "file-notify",
             Self::WindowConfiguration => "window-configuration",
             Self::DynamicModule => "dynamic-module",
@@ -263,8 +259,7 @@ type Ccl = Effect<Parked, DetachedRegistry<CclRegistry>>;
 type Charset = Effect<Ccl, DetachedRegistry<CharsetRegistry>>;
 type Font = Effect<Charset, DetachedRegistry<FaceAttrState>>;
 type Terminal = Effect<Font, DetachedRegistry<TerminalLispRegistry>>;
-type HashTest = Effect<Terminal, DetachedRegistry<HashTableTestRegistry>>;
-type FileNotify = Effect<HashTest, DetachedRegistry<FileNotifyState>>;
+type FileNotify = Effect<Terminal, DetachedRegistry<FileNotifyState>>;
 type WindowConfiguration =
     Effect<FileNotify, DetachedRegistry<HashMap<i64, WindowConfigurationSnapshot>>>;
 type DynamicModule = Effect<WindowConfiguration, DetachedRegistry<Vec<Option<GlobalRefEntry>>>>;
@@ -272,7 +267,7 @@ type InFlight = Effect<DynamicModule, SourceShellInFlightReceipt>;
 type IntegerWidth = Effect<InFlight, DetachedIntegerWidthActivation>;
 type Quit = Effect<IntegerWidth, DetachedQuitActivation>;
 
-/// Owns the actual Context, World exclusion, the parked owner, and all eleven
+/// Owns the actual Context, World exclusion, the parked owner, and all ten
 /// selected receipts. In-place bindings are parked before their host
 /// activations are withdrawn. The exact chain type prevents missing,
 /// duplicate, or reordered receipt families from constructing this wrapper.
@@ -343,9 +338,6 @@ impl OwnedSourceRegistries {
         })?;
         let frame = frame.advance(SourceWithdrawalStep::Terminal, |source| {
             detach_terminal_registry_for_source_shell(&source.terminal_registry)
-        })?;
-        let frame = frame.advance(SourceWithdrawalStep::HashTest, |source| {
-            detach_hash_table_test_registry(&source.hash_table_test_registry)
         })?;
         let frame = frame.advance(SourceWithdrawalStep::FileNotify, |source| {
             detach_file_notify_registry(&source.file_notify_registry)

@@ -146,7 +146,6 @@ pub(super) struct RegistryHandles {
     pub(super) charset: neovm_text::emacs_core::charset::CharsetRegistryHandle,
     pub(super) font: crate::emacs_core::eval::data::face_registry::FontRegistryHandle,
     pub(super) terminal: crate::emacs_core::eval::data::terminal_state::TerminalRegistryHandle,
-    pub(super) hash_table_test: super::super::builtins::HashTableTestRegistryHandle,
     pub(super) file_notify: super::super::builtins::FileNotifyRegistryHandle,
     pub(super) window_configuration: super::super::builtins::WindowConfigurationRegistryHandle,
     pub(super) dynamic_module: super::data::dynamic_module_registry::DynamicModuleRegistryHandle,
@@ -162,7 +161,6 @@ impl RegistryHandles {
             charset: neovm_text::emacs_core::charset::current_charset_registry_handle(),
             font: crate::emacs_core::eval::lifecycle::current_font_registry_handle(),
             terminal: crate::emacs_core::eval::lifecycle::current_terminal_registry_handle(),
-            hash_table_test: super::super::builtins::current_hash_table_test_registry_handle(),
             file_notify: super::super::builtins::current_file_notify_registry_handle(),
             window_configuration:
                 super::super::builtins::current_window_configuration_registry_handle(),
@@ -181,7 +179,6 @@ impl RegistryHandles {
             charset: ctx.charset_registry.clone(),
             font: ctx.font_registry.clone(),
             terminal: ctx.terminal_registry.clone(),
-            hash_table_test: ctx.hash_table_test_registry.clone(),
             file_notify: ctx.file_notify_registry.clone(),
             window_configuration: ctx.window_configuration_registry.clone(),
             dynamic_module: ctx.dynamic_module_registry.clone(),
@@ -189,7 +186,7 @@ impl RegistryHandles {
         }
     }
 
-    /// Project the 7 GC-traced shared registries out of [`RegistryHandles`] via
+    /// Project the 6 GC-traced shared registries out of [`RegistryHandles`] via
     /// an exhaustive destructure so adding any new shared registry fails
     /// compilation until an explicit root-tracing decision is recorded here.
     #[inline]
@@ -199,7 +196,6 @@ impl RegistryHandles {
             charset,
             font,
             terminal,
-            hash_table_test,
             file_notify,
             // WindowConfigurationSnapshot Lisp values are rooted by slot 3 of
             // each live `WindowConfiguration` pseudovector
@@ -220,7 +216,6 @@ impl RegistryHandles {
             charset,
             terminal,
             font,
-            hash_table_test,
             file_notify,
             dynamic_module,
         }
@@ -243,7 +238,7 @@ impl RegistryHandles {
     }
 }
 
-/// Borrowed view of the 7 GC-traced shared registries, allowing serial GC and
+/// Borrowed view of the 6 GC-traced shared registries, allowing serial GC and
 /// proof-1 capture to reuse the single canonical enumerator without cloning
 /// `Arc` handles on the hot path.
 pub(super) struct SharedRegistryRefs<'a> {
@@ -251,7 +246,6 @@ pub(super) struct SharedRegistryRefs<'a> {
     charset: &'a neovm_text::emacs_core::charset::CharsetRegistryHandle,
     terminal: &'a crate::emacs_core::eval::data::terminal_state::TerminalRegistryHandle,
     font: &'a crate::emacs_core::eval::data::face_registry::FontRegistryHandle,
-    hash_table_test: &'a super::super::builtins::HashTableTestRegistryHandle,
     file_notify: &'a super::super::builtins::FileNotifyRegistryHandle,
     dynamic_module: &'a super::data::dynamic_module_registry::DynamicModuleRegistryHandle,
 }
@@ -270,7 +264,6 @@ impl SharedRegistryRefs<'_> {
             charset,
             terminal,
             font,
-            hash_table_test,
             file_notify,
             dynamic_module,
         } = *self;
@@ -296,11 +289,6 @@ impl SharedRegistryRefs<'_> {
         for root in scratch.drain(..) {
             visit(root);
         }
-        group("hash_table_test_registry");
-        super::super::builtins::collect_hash_table_test_registry_gc_roots(hash_table_test, scratch);
-        for root in scratch.drain(..) {
-            visit(root);
-        }
         group("file_notify_registry");
         super::super::builtins::collect_file_notify_registry_gc_roots(file_notify, scratch);
         for root in scratch.drain(..) {
@@ -318,7 +306,7 @@ impl SharedRegistryRefs<'_> {
 }
 
 impl Context {
-    /// Borrow this Context's 7 GC-traced shared registry handles for the single
+    /// Borrow this Context's 6 GC-traced shared registry handles for the single
     /// canonical shared-registry root enumerator.
     ///
     /// Tied at compile time to [`RegistryHandles`]: `Context::assemble`
@@ -337,7 +325,6 @@ impl Context {
             charset: &self.charset_registry,
             terminal: &self.terminal_registry,
             font: &self.font_registry,
-            hash_table_test: &self.hash_table_test_registry,
             file_notify: &self.file_notify_registry,
             dynamic_module: &self.dynamic_module_registry,
         }
@@ -2466,7 +2453,6 @@ impl Context {
             charset: charset_registry,
             font: font_registry,
             terminal: terminal_registry,
-            hash_table_test: hash_table_test_registry,
             file_notify: file_notify_registry,
             window_configuration: window_configuration_registry,
             dynamic_module: dynamic_module_registry,
@@ -2656,7 +2642,6 @@ impl Context {
             charset_registry,
             font_registry,
             terminal_registry,
-            hash_table_test_registry,
             file_notify_registry,
             window_configuration_registry,
             dynamic_module_registry,

@@ -314,9 +314,6 @@ drop_receipt!(
         crate::emacs_core::builtins::file_notify::FileNotifyState,
     >,
     neovm_value::heap_registry::detachment::DetachedRegistry<
-        crate::emacs_core::builtins::collections::HashTableTestRegistry,
-    >,
-    neovm_value::heap_registry::detachment::DetachedRegistry<
         crate::emacs_core::eval::data::terminal_state::TerminalLispRegistry,
     >,
     neovm_value::heap_registry::detachment::DetachedRegistry<

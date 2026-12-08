@@ -861,9 +861,6 @@ impl Context {
                 &self.terminal_registry,
             );
         }
-        super::super::builtins::install_hash_table_test_registry_handle(
-            &self.hash_table_test_registry,
-        );
         super::super::builtins::install_file_notify_registry_handle(&self.file_notify_registry);
         super::super::builtins::install_window_configuration_registry_handle(
             &self.window_configuration_registry,

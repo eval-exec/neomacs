@@ -149,11 +149,11 @@ fn pentry_e2b_owned_source_later_registry_refusal_preserves_prior_receipts() {
     let source = gen1_source();
     let world_alive = source.world_lifetime_probe_for_test();
     let ccl = source.ccl_registry.downgrade();
-    let handle = source.hash_table_test_registry.clone();
+    let handle = source.file_notify_registry.clone();
     let reader = handle.borrow();
     let error = capture(source).err().expect("later registry loan refuses");
     assert!(format!("{error:?}").contains("RegistryBorrowed"));
-    let failure = retained(error, SourceWithdrawalStep::HashTest);
+    let failure = retained(error, SourceWithdrawalStep::FileNotify);
     drop(reader);
     drop(failure);
     assert!(world_alive());
@@ -243,7 +243,6 @@ fn pentry_e2b_owned_source_chain_order_includes_hook_routed_slots() {
             "font-hook",
             "terminal",
             "terminal-hook",
-            "hash-test",
             "file-notify",
             "window-configuration",
             "dynamic-module",

@@ -1685,7 +1685,6 @@ fn parking_traces_private_roots_without_world_cells() {
                     | "charset_registry"
                     | "terminal_registry"
                     | "font_registry"
-                    | "hash_table_test_registry"
                     | "file_notify_registry"
                     | "dynamic_module_registry"
                     | "obarray"

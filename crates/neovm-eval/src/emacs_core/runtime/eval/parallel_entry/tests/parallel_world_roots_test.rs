@@ -1,7 +1,7 @@
 //! Regression and drift-guard tests proving that stopped parallel-era GC
 //! (`Baton::collect_parallel_world_roots`) traces every shared registry in
-//! `GreenBootstrap::registries` (ccl, charset, terminal, font, hash_table_test,
-//! file_notify, dynamic_module) and every `GlobalState` dispatch table
+//! `GreenBootstrap::registries` (ccl, charset, terminal, font, file_notify,
+//! dynamic_module) and every `GlobalState` dispatch table
 //! (`native_menu_bar_dispatch`, `native_tool_bar_dispatch`).
 
 use crate::emacs_core::builtins::file_notify::{
@@ -35,11 +35,11 @@ fn eval_printed(ctx: &mut Context, code: &str) -> String {
 }
 
 /// Focused UAF regression row:
-/// Main registers custom `define-hash-table-test` lambdas (which live ONLY in
-/// `hash_table_test_registry`), opens a live parallel era with a parallel owner,
-/// forces parallel-era GC + cons churn to sweep/clobber any unmarked conses,
-/// and then uses `make-hash-table :test` + `puthash` + `gethash` from a
-/// parallel owner.
+/// Main registers custom `define-hash-table-test` lambdas (which live on the
+/// symbol's `'hash-table-test` plist in the World obarray), opens a live
+/// parallel era with a parallel owner, forces parallel-era GC + cons churn to
+/// sweep/clobber any unmarked conses, and then uses `make-hash-table :test` +
+/// `puthash` + `gethash` from a parallel owner.
 #[test]
 fn parallel_era_gc_roots_define_hash_table_test_lambda() {
     with_parallel_admission_enabled_for_test(|| {
@@ -84,14 +84,13 @@ fn parallel_era_gc_roots_define_hash_table_test_lambda() {
 }
 
 /// Drift-guard test: register an otherwise-unreferenced heap value in EVERY
-/// ONE of the 7 shared registries (`ccl`, `charset`, `terminal`, `font`,
-/// `hash_table_test`, `file_notify`, `dynamic_module`) plus BOTH `GlobalState`
-/// native dispatch tables (`native_menu_bar_dispatch`,
-/// `native_tool_bar_dispatch`), open the live parallel era, force multiple
-/// stopped parallel-era GCs with heavy heap churn, and assert every value
-/// survives intact.
+/// ONE of the 6 shared registries (`ccl`, `charset`, `terminal`, `font`,
+/// `file_notify`, `dynamic_module`) plus BOTH `GlobalState` native dispatch
+/// tables (`native_menu_bar_dispatch`, `native_tool_bar_dispatch`), open the
+/// live parallel era, force multiple stopped parallel-era GCs with heavy heap
+/// churn, and assert every value survives intact.
 #[test]
-fn parallel_era_gc_roots_all_seven_shared_registries_and_global_dispatch_tables() {
+fn parallel_era_gc_roots_all_six_shared_registries_and_global_dispatch_tables() {
     with_parallel_admission_enabled_for_test(|| {
         let mut ctx = green_parallel_roots_context();
 
@@ -143,20 +142,12 @@ fn parallel_era_gc_roots_all_seven_shared_registries_and_global_dispatch_tables(
             .or_default()
             .insert(LFaceAttr::Foreground, font_val);
 
-        // 5. hash_table_test_registry: register custom test lambdas.
-        ctx.eval_str(
-            r#"(define-hash-table-test 'pw-all7-eq
-                 (lambda (a b) (equal a b))
-                 (lambda (x) (sxhash-equal x)))"#,
-        )
-        .expect("define-hash-table-test");
-
-        // 6. file_notify_registry: register a watch with freshly allocated cons + string.
+        // 5. file_notify_registry: register a watch with freshly allocated cons + string.
         let fn_cb = Value::cons(Value::symbol("fn-cb-ok"), Value::fixnum(606));
         let fn_name = Value::string("pw-file-notify-probe-path");
         register_watch_for_test(&ctx.file_notify_registry, 999_001, 1, fn_cb, fn_name);
 
-        // 7. dynamic_module_registry: register a global-ref entry holding a fresh cons.
+        // 6. dynamic_module_registry: register a global-ref entry holding a fresh cons.
         let dynmod_val = Value::cons(Value::symbol("dynmod-ok"), Value::fixnum(707));
         let mut dynmod_tag = Box::new(emacs_value_tag::new(dynmod_val));
         let dynmod_slot = {
@@ -170,7 +161,7 @@ fn parallel_era_gc_roots_all_seven_shared_registries_and_global_dispatch_tables(
             idx
         };
 
-        // 8 & 9. GlobalState::native_menu_bar_dispatch and
+        // 7 & 8. GlobalState::native_menu_bar_dispatch and
         // GlobalState::native_tool_bar_dispatch: uninterned command symbols
         // stored ONLY in each dispatch table, paired with entries in a
         // `:weakness key` hash table plus an unrooted negative-control symbol.
@@ -250,7 +241,7 @@ fn parallel_era_gc_roots_all_seven_shared_registries_and_global_dispatch_tables(
         let out_val = ctx
             .eval_str(
                 r#"(progn
-                     (let ((warm (neomacs-make-parallel-thread (lambda () (+ 10 20)) "pw-all7-warm")))
+                     (let ((warm (neomacs-make-parallel-thread (lambda () (+ 10 20)) "pw-all6-warm")))
                        (thread-join warm))
                      (let ((round 0))
                        (while (< round 3)
@@ -263,15 +254,7 @@ fn parallel_era_gc_roots_all_seven_shared_registries_and_global_dispatch_tables(
                              (setq i (1+ i))))
                          (garbage-collect)
                          (setq round (1+ round))))
-                     (let* ((charset-v (plist-get (charset-plist 'ascii) 'pw-charset-probe))
-                            (ht-th (neomacs-make-parallel-thread
-                                     (lambda ()
-                                       (let ((ht (make-hash-table :test 'pw-all7-eq)))
-                                         (puthash (list 'a 1) (list 505 'ht-ok) ht)
-                                         (gethash (list 'a 1) ht)))
-                                     "pw-all7-ht"))
-                            (ht-v (thread-join ht-th)))
-                       (list (neomacs-thread-parallel-p ht-th) charset-v ht-v)))"#,
+                     (plist-get (charset-plist 'ascii) 'pw-charset-probe))"#,
             )
             .expect("parallel-era GC and lookup");
         assert!(
@@ -299,7 +282,7 @@ fn parallel_era_gc_roots_all_seven_shared_registries_and_global_dispatch_tables(
             reg.terminals.clear();
             reg.creation_order.clear();
         }
-        assert_eq!(print_value(&out_val), "(t (charset-ok . 202) (505 ht-ok))");
+        assert_eq!(print_value(&out_val), "(charset-ok . 202)");
 
         // Verify 1 (ccl_registry): stored vector survived intact.
         {
@@ -334,7 +317,7 @@ fn parallel_era_gc_roots_all_seven_shared_registries_and_global_dispatch_tables(
             assert_eq!(print_value(&stored), "(font-ok . 404)");
         }
 
-        // Verify 6 (file_notify_registry): stored callback cons and path string survived intact.
+        // Verify 5 (file_notify_registry): stored callback cons and path string survived intact.
         {
             let mut roots = Vec::new();
             collect_file_notify_registry_gc_roots(&ctx.file_notify_registry, &mut roots);
@@ -350,7 +333,7 @@ fn parallel_era_gc_roots_all_seven_shared_registries_and_global_dispatch_tables(
         }
         unregister_watch_for_test(&ctx.file_notify_registry, 999_001, 1);
 
-        // Verify 7 (dynamic_module_registry): stored cons survived intact.
+        // Verify 6 (dynamic_module_registry): stored cons survived intact.
         {
             let stored = ctx.dynamic_module_registry.borrow()[dynmod_slot]
                 .as_ref()
@@ -361,7 +344,7 @@ fn parallel_era_gc_roots_all_seven_shared_registries_and_global_dispatch_tables(
         ctx.dynamic_module_registry.borrow_mut()[dynmod_slot] = None;
         drop(dynmod_tag);
 
-        // Verify 8 & 9 (GlobalState native menu-bar / tool-bar dispatch tables):
+        // Verify 7 & 8 (GlobalState native menu-bar / tool-bar dispatch tables):
         // the unrooted negative-control symbol was swept from the `:weakness key`
         // table during parallel-era GC, while both dispatch-table symbols stayed
         // marked and kept their fresh heap cons payloads alive.
