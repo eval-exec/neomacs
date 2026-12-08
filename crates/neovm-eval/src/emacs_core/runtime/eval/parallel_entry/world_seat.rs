@@ -387,6 +387,9 @@ impl ParkedWorldSeat {
         ctx.resume_reclaim_after_park(self.saved_reclaim_pin);
         ctx.unstow_serial_world_state();
         ctx.resume_world_seat_with_roots(self.roots);
+        ctx.green_seat()
+            .expect("entered Green seat is seated")
+            .enter_unbridged_world_seat();
         abort.disarm();
         Ok(ActiveWorldSeat {
             slab: self.slab,
@@ -549,10 +552,17 @@ impl ActiveWorldSeat {
     }
 
     /// Decompose a resumed [`ActiveWorldSeat`] back into `(turn, lend, retention)`
-    /// so `GreenSeat` can restore its `TurnRight::Era`.
+    /// so `GreenSeat` can restore its `TurnRight::Era`, consuming the
+    /// `SeatTurnState::UnbridgedWorldSeat` state on `ctx`'s seat.
     #[cold]
     #[inline(never)]
-    pub(crate) fn into_active_green_parts(self) -> (WorldTurn, WorldLend, FacadeEpochRetention) {
+    pub(crate) fn into_active_green_parts(
+        self,
+        ctx: &mut Context,
+    ) -> (WorldTurn, WorldLend, FacadeEpochRetention) {
+        ctx.green_seat()
+            .expect("active World seat is seated")
+            .clear_unbridged_world_seat();
         (self.turn, self.lend, self.retention)
     }
 
@@ -613,6 +623,9 @@ impl ActiveWorldSeat {
                 stowed,
                 "active World seat must stow World carriers into GreenRuntime on switch_out"
             );
+            ctx.green_seat()
+                .expect("active World seat is seated")
+                .clear_unbridged_world_seat();
             // SAFETY: active World seat parked its roots and stowed carried
             // World state under `AbortOnPanic`, no TLS heap loan is live, and
             // caller of `switch_out` upholds the dormancy and deferred

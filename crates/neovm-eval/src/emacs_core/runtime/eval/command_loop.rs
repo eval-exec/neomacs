@@ -1753,11 +1753,14 @@ impl Context {
             }
             return self.gc_collect_serial_turn();
         }
-        if self.in_active_serial_turn() {
+        if self.in_active_serial_turn() || self.in_active_unbridged_world_seat_turn() {
             // Unbridged SerialTurn (`LiveSerial::with_world` / raw
-            // `SerialTurn::with_world`): unconditionally inhibit direct
-            // TaggedHeap STW collection even under `NEOVM_HASH_TEST_PARITY=off`
-            // or direct `gc_collect_exact` calls (L6.7c (a) + F3).
+            // `SerialTurn::with_world`) or unbridged `ActiveWorldSeat`
+            // (`ParkedWorldSeat::enter` without `TurnRight::Era`): legacy entry 0
+            // is frozen in the active era with its own `YoungBlockLog`, so
+            // unconditionally inhibit direct `TaggedHeap` STW collection even
+            // under `NEOVM_HASH_TEST_PARITY=off`, `NEOVM_GC_STRESS=1`, or direct
+            // `gc_collect_exact` calls (L6.7c (a) + F3 + #22275 (c)4).
             return Ok(());
         }
         // Inline set/restore, NOT a Drop guard (see the `gc_driver_active`

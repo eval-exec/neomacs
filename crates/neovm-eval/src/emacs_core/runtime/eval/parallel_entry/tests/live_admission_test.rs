@@ -1783,3 +1783,100 @@ fn e8p4_parallel_owner_preserves_current_buffer_and_bindings_across_sibling_set_
         ctx.green_teardown();
     });
 }
+
+/// F1 regression row (review GCSTRESS-STACK-REVIEW-7e8ff9b472):
+/// Open a parallel era, run `(garbage-collect)` on a Green worker inside the
+/// era (exercising `gc_collect_era_interval` step 6 `parked.enter()` ->
+/// `into_active_green_parts()`), close the era back to Solo, then wake the
+/// same Green worker to run `(garbage-collect)` in Solo mode. The worker's
+/// Solo collection MUST advance `gcs-done` by 1 and run `post-gc-hook` once.
+#[test]
+fn worker_solo_gc_advances_gcs_done_and_hook_after_hosting_era_gc_and_era_close() {
+    with_parallel_admission_enabled_for_test(|| {
+        let mut ctx = green_context(true);
+        ctx.gc_stress = false;
+        ctx.ensure_live_parallel_era()
+            .expect("open live parallel era");
+        eval_printed(
+            &mut ctx,
+            r#"(progn
+                 (setq f1-hook-count 0
+                       f1-phase1-done nil
+                       f1-phase2-go nil
+                       f1-m (make-mutex "f1-m")
+                       f1-c (make-condition-variable f1-m "f1-c")
+                       post-gc-hook (list (lambda ()
+                                            (setq f1-hook-count (1+ f1-hook-count)))))
+                 (setq f1-worker
+                       (make-thread
+                        (lambda ()
+                          ;; Phase 1 (era open): worker hosts an era GC.
+                          (garbage-collect)
+                          (mutex-lock f1-m)
+                          (unwind-protect
+                              (progn
+                                (setq f1-phase1-done t)
+                                (while (null f1-phase2-go)
+                                  (condition-wait f1-c)))
+                            (mutex-unlock f1-m))
+                          ;; Phase 2 (after era close, Solo): worker runs Solo GC.
+                          (garbage-collect)
+                          (list gcs-done f1-hook-count))
+                        "f1-worker"))
+                 (while (null f1-phase1-done) (thread-yield))
+                 t)"#,
+        );
+        let stress_env = std::env::var("NEOVM_GC_STRESS").as_deref() == Ok("1");
+        let gcs_after_era_gc: i64 = eval_printed(&mut ctx, "gcs-done").parse().unwrap();
+        let hooks_after_era_gc: i64 = eval_printed(&mut ctx, "f1-hook-count").parse().unwrap();
+        if stress_env {
+            assert!(
+                hooks_after_era_gc >= 1,
+                "era GC hosted on Green worker must run post-gc-hook at least once (got {hooks_after_era_gc})"
+            );
+        } else {
+            assert_eq!(
+                hooks_after_era_gc, 1,
+                "era GC hosted on Green worker must run post-gc-hook once"
+            );
+        }
+
+        // Close the parallel era back to Solo while f1-worker stays parked on f1-c.
+        ctx.close_live_parallel_era_to_solo_for_test();
+
+        let worker_result = eval_printed(
+            &mut ctx,
+            r#"(progn
+                 (mutex-lock f1-m)
+                 (unwind-protect
+                     (progn
+                       (setq f1-phase2-go t)
+                       (condition-notify f1-c))
+                   (mutex-unlock f1-m))
+                 (thread-join f1-worker))"#,
+        );
+        let nums: Vec<i64> = worker_result
+            .trim_matches(|c| c == '(' || c == ')')
+            .split_whitespace()
+            .map(|s| s.parse::<i64>().expect("integer in worker_result"))
+            .collect();
+        assert_eq!(
+            nums.len(),
+            2,
+            "expected (gcs-done hook-count), got {worker_result}"
+        );
+        if stress_env {
+            assert!(
+                nums[0] > gcs_after_era_gc && nums[1] > hooks_after_era_gc,
+                "Green worker Solo (garbage-collect) after hosting era GC + era close must advance gcs-done and post-gc-hook (before=({gcs_after_era_gc} {hooks_after_era_gc}), after={worker_result})"
+            );
+        } else {
+            assert_eq!(
+                (nums[0], nums[1]),
+                (gcs_after_era_gc + 1, hooks_after_era_gc + 1),
+                "Green worker Solo (garbage-collect) after hosting era GC + era close must advance gcs-done and post-gc-hook by 1"
+            );
+        }
+        ctx.green_teardown();
+    });
+}

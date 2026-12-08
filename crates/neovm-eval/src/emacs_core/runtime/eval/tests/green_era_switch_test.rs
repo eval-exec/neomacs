@@ -1238,7 +1238,7 @@ fn l67b_b43_active_world_seat_from_active_green_seat_roundtrip_and_wrong_heap_re
     let resumed = parked
         .enter(&mut main, turn2, lend2)
         .expect("re-enter seated main after collect_era_interval");
-    let (turn2, lend2, retention2) = resumed.into_active_green_parts();
+    let (turn2, lend2, retention2) = resumed.into_active_green_parts(&mut main);
     assert_eq!(turn2.identity(), id2);
     assert_eq!(retention2.heap_identity(), real_heap);
     lend2.give_back(WorldReturned::from_end(turn2));

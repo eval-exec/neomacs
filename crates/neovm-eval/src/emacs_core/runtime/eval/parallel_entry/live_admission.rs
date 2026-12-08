@@ -1864,6 +1864,22 @@ impl Context {
     #[cold]
     #[inline(never)]
     pub(crate) fn teardown_live_parallel_era(&mut self) {
+        self.teardown_live_parallel_era_inner(true);
+    }
+
+    /// Test-only non-terminal era close: finishes the open parallel era and
+    /// restores `TurnRight::Solo` without calling `Control::close()`, so parked
+    /// Green workers can resume and continue running in Solo mode.
+    #[cfg(test)]
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn close_live_parallel_era_to_solo_for_test(&mut self) {
+        self.teardown_live_parallel_era_inner(false);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn teardown_live_parallel_era_inner(&mut self, close_control: bool) {
         let Some(mut live_era) = self
             .green_runtime_ref()
             .as_ref()
@@ -1889,7 +1905,9 @@ impl Context {
         // E6-P4-I2(a): closing `Control` wakes every blocked
         // `Participant::Parallel` owner via `OwnerWake` so parked waits return
         // `Flow::shutdown` instead of blocking forever.
-        control.close();
+        if close_control {
+            control.close();
+        }
         if let Some(inbox) = live_era.inbox.as_ref() {
             let _ = inbox.send(KeeperMsg::Wake);
         }
