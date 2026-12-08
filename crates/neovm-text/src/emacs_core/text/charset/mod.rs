@@ -2156,7 +2156,7 @@ pub fn install_charset_registry_handle(handle: &CharsetRegistryHandle) {
 /// Context-owned registries remain roots while another heap is active.
 #[doc(hidden)]
 pub fn collect_charset_registry_gc_roots(handle: &CharsetRegistryHandle, roots: &mut Vec<Value>) {
-    let registry = handle.borrow();
+    let registry = handle.borrow_for_gc("charset_registry");
     for info in registry.charsets.values() {
         if !info.unify_map.is_nil() {
             roots.push(info.unify_map);

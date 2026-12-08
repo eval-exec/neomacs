@@ -429,9 +429,6 @@ impl Context {
             text.trace_roots_with(visit);
         }
         group("misc");
-        if WORLD {
-            super::font_shape::trace_gstring_shape_cache(&self.gstring_shape_cache, visit);
-        }
         visit(self.lexenv);
         visit(self.quit_flag);
         visit(self.inhibit_quit);
@@ -506,62 +503,8 @@ impl Context {
             for root in registry_roots.drain(..) {
                 visit(root);
             }
-            group("ccl_registry");
-            neovm_text::emacs_core::ccl::collect_ccl_registry_gc_roots(
-                &self.ccl_registry,
-                &mut registry_roots,
-            );
-            for root in registry_roots.drain(..) {
-                visit(root);
-            }
-            group("charset_registry");
-            neovm_text::emacs_core::charset::collect_charset_registry_gc_roots(
-                &self.charset_registry,
-                &mut registry_roots,
-            );
-            for root in registry_roots.drain(..) {
-                visit(root);
-            }
-            group("terminal_registry");
-            crate::emacs_core::eval::data::terminal_state::collect_terminal_registry_gc_roots(
-                &self.terminal_registry,
-                &mut registry_roots,
-            );
-            for root in registry_roots.drain(..) {
-                visit(root);
-            }
-            group("font_registry");
-            crate::emacs_core::eval::data::face_registry::collect_font_registry_gc_roots(
-                &self.font_registry,
-                &mut registry_roots,
-            );
-            for root in registry_roots.drain(..) {
-                visit(root);
-            }
-            group("hash_table_test_registry");
-            super::super::builtins::collect_hash_table_test_registry_gc_roots(
-                &self.hash_table_test_registry,
-                &mut registry_roots,
-            );
-            for root in registry_roots.drain(..) {
-                visit(root);
-            }
-            group("file_notify_registry");
-            super::super::builtins::collect_file_notify_registry_gc_roots(
-                &self.file_notify_registry,
-                &mut registry_roots,
-            );
-            for root in registry_roots.drain(..) {
-                visit(root);
-            }
-            group("dynamic_module_registry");
-            super::data::dynamic_module_registry::collect_dynamic_module_registry_gc_roots(
-                &self.dynamic_module_registry,
-                &mut registry_roots,
-            );
-            for root in registry_roots.drain(..) {
-                visit(root);
-            }
+            self.shared_registry_refs()
+                .trace_roots(group, visit, registry_roots);
             // Every registry has been drained; its capacity is available to
             // the larger owner walk below without retaining any Values.
         }
@@ -576,51 +519,24 @@ impl Context {
             for root in scratch.drain(..) {
                 visit(root);
             }
-            group("proc_timer");
-            self.processes.trace_roots_with(visit);
+            // Trace all World `GlobalState` managers, caches, and native
+            // menu/tool-bar dispatch tables via the single canonical enumerator
+            // shared with `Baton::collect_parallel_world_roots`.
+            self.global_state().trace_world_manager_roots(group, visit);
+            group("watchers");
             self.watchers.trace_roots_with(visit);
-            group("registers");
-            self.registers.trace_roots_with(visit);
-            group("bookmarks");
-            self.bookmarks.trace_roots_with(visit);
-            group("minibuffers");
-            self.minibuffers.trace_roots_with(visit);
         }
         group("custom");
         self.custom.trace_roots_with(visit);
         if WORLD {
             group("autoloads");
             self.autoloads.trace_roots_with(visit);
-            group("abbrevs");
-            self.abbrevs.trace_roots_with(visit);
-            group("interactive");
-            self.interactive.trace_roots_with(visit);
             group("buffers");
             self.edit.buffers.trace_roots_with(visit);
-            group("xwidgets");
-            self.xwidgets.trace_roots_with(visit);
-            group("face_table");
-            self.face_table.trace_roots_with(visit);
-            group("threads");
-            self.threads.trace_roots_with(visit);
-            group("kmacro");
-            self.kmacro.trace_roots_with(visit);
-            group("rectangle");
-            self.rectangle.trace_roots_with(visit);
-            group("command_loop");
-            neovm_value::gc_trace::GcTrace::trace_roots_with(&*self.command_loop, visit);
-            self.global_state()
-                .native_menu_bar_dispatch
-                .trace_roots_with(visit);
-            self.global_state()
-                .native_tool_bar_dispatch
-                .trace_roots_with(visit);
             group("retained_frame_pins");
             for value in &self.retained_frame_pins {
                 visit(*value);
             }
-            group("modes");
-            self.modes.trace_roots_with(visit);
             group("frames");
             self.frames.trace_roots_with(visit);
             group("coding_systems");

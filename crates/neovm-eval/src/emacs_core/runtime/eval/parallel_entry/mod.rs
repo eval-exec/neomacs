@@ -61,3 +61,6 @@ mod p1_atomicity_tests;
 #[cfg(test)]
 #[path = "tests/parallel_select_wait_test.rs"]
 mod parallel_select_wait_tests;
+#[cfg(test)]
+#[path = "tests/parallel_world_roots_test.rs"]
+mod parallel_world_roots_tests;

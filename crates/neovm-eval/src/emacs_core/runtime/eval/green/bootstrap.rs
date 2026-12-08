@@ -239,8 +239,12 @@ impl GreenBootstrap {
         }
     }
 
-    /// Visit every value the bootstrap holds (the subr objects are leaked
-    /// static objects, outside the heap).
+    /// Visit every non-registry value the bootstrap holds (the subr objects
+    /// are leaked static objects, outside the heap).
+    ///
+    /// Shared registries (`self.registries`) are traced separately via
+    /// [`Self::trace_shared_registry_roots`] so serial GC in Green mode does
+    /// not walk all 7 registries a second time through `trace_owner_slabs`.
     #[doc(hidden)]
     pub fn trace_roots(&self, visit: &mut dyn FnMut(Value)) {
         for value in [
@@ -258,5 +262,18 @@ impl GreenBootstrap {
                 .load_read_stream_token
                 .as_lisp_value(),
         );
+    }
+
+    /// Visit every GC root held by the 7 shared registries in `self.registries`
+    /// via the single canonical [`RegistryHandles::trace_shared_roots`]
+    /// enumerator, reusing caller-supplied `scratch`.
+    #[doc(hidden)]
+    pub fn trace_shared_registry_roots(
+        &self,
+        visit: &mut dyn FnMut(Value),
+        scratch: &mut Vec<Value>,
+    ) {
+        self.registries
+            .trace_shared_roots(&mut |_| {}, visit, scratch);
     }
 }

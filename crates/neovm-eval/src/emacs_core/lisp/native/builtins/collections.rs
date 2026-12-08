@@ -708,7 +708,11 @@ pub(crate) fn collect_hash_table_test_registry_gc_roots(
     registry: &HashTableTestRegistryHandle,
     group: &mut Vec<Value>,
 ) {
-    for alias in registry.borrow().aliases.values() {
+    for alias in registry
+        .borrow_for_gc("hash_table_test_registry")
+        .aliases
+        .values()
+    {
         if let Some(f) = alias.user_cmp_function {
             group.push(f);
         }

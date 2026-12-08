@@ -214,7 +214,11 @@ pub(crate) fn collect_dynamic_module_registry_gc_roots(
     registry: &DynamicModuleRegistryHandle,
     roots: &mut Vec<Value>,
 ) {
-    for entry in registry.borrow().iter().flatten() {
+    for entry in registry
+        .borrow_for_gc("dynamic_module_registry")
+        .iter()
+        .flatten()
+    {
         if entry.heap_identity() == registry.heap_identity()
             || (entry.heap_identity() == 0 && !entry.value().is_heap_object())
         {

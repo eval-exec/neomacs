@@ -43,7 +43,7 @@ impl TerminalLispRegistry {
 pub type TerminalRegistryHandle = HeapRegistryHandle<TerminalLispRegistry>;
 
 pub fn collect_terminal_registry_gc_roots(handle: &TerminalRegistryHandle, roots: &mut Vec<Value>) {
-    for terminal in handle.borrow().terminals.values() {
+    for terminal in handle.borrow_for_gc("terminal_registry").terminals.values() {
         roots.push(terminal.handle);
         for (key, value) in &terminal.params {
             roots.push(*key);
