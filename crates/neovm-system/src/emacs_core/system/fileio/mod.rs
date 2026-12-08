@@ -6486,11 +6486,31 @@ fn auto_coding_system_name(
     }
 }
 
-fn restore_empty_buffer_after_auto_coding_probe(
+struct EvalRawUnibyteProbeHost<'a>(&'a mut neovm_eval::emacs_core::eval::Context);
+
+impl neovm_edit::buffer::RawUnibyteProbeHost for EvalRawUnibyteProbeHost<'_> {
+    fn raw_unibyte_probe_buffers(&mut self) -> &mut neovm_edit::buffer::BufferManager {
+        &mut self.0.edit.buffers
+    }
+}
+
+impl std::ops::Deref for EvalRawUnibyteProbeHost<'_> {
+    type Target = neovm_eval::emacs_core::eval::Context;
+
+    fn deref(&self) -> &Self::Target {
+        self.0
+    }
+}
+
+impl std::ops::DerefMut for EvalRawUnibyteProbeHost<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0
+    }
+}
+
+fn delete_staged_bytes_for_auto_coding_probe_unwind(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     buffer_id: neovm_edit::buffer::BufferId,
-    saved_multibyte: bool,
-    saved_undo_list: Value,
 ) {
     if eval.edit.buffers.get(buffer_id).is_none() {
         return;
@@ -6516,10 +6536,13 @@ fn restore_empty_buffer_after_auto_coding_probe(
                 buffers.delete_buffer_emacs_byte_range(buffer_id, delete_range)
             });
     }
-    let _ = eval
-        .edit
-        .buffers
-        .set_buffer_multibyte_flag(buffer_id, saved_multibyte);
+}
+
+fn finish_restore_after_auto_coding_probe(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    buffer_id: neovm_edit::buffer::BufferId,
+    saved_undo_list: Value,
+) {
     if let Some(buf) = eval.edit.buffers.get_mut(buffer_id) {
         buf.set_undo_list(saved_undo_list);
     }
@@ -6606,14 +6629,15 @@ fn decide_auto_coding_for_empty_insert_file_contents<'a>(
     };
     let function = eval.visible_variable_value_or_nil("set-auto-coding-function");
 
-    let (saved_multibyte, saved_undo_list) = {
+    let saved_undo_list = {
         let buf = eval
             .edit
             .buffers
             .get(current_id)
             .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        (buf.get_multibyte(), buf.get_undo_list())
+        buf.get_undo_list()
     };
+    eval.set_current_buffer_unrecorded(current_id)?;
 
     // GNU keeps the saved undo list in unwind_data across arbitrary Lisp and
     // GC while the buffer's own undo slot is temporarily t.
@@ -6622,102 +6646,105 @@ fn decide_auto_coding_for_empty_insert_file_contents<'a>(
     for arg in args {
         eval.push_specpdl_root(*arg);
     }
-    let probe = || -> Result<(PendingReadCodingDecision, std::borrow::Cow<'a, [u8]>), Flow> {
-        eval.set_current_buffer_unrecorded(current_id)?;
-        eval.edit
-            .buffers
-            .set_buffer_enable_multibyte_characters_raw(current_id, false)
-            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        if let Some(buf) = eval.edit.buffers.get_mut(current_id) {
-            buf.set_undo_list(Value::T);
-        }
-        // GNU temporarily exposes the complete inserted file in the otherwise
-        // empty destination (src/fileio.c:5023-5077). A head/tail probe here can
-        // omit a coding footer in a file just over 4 KiB and changes callback SIZE.
-        match source {
-            EmptyFileCodingProbeSource::Read(bytes) => {
-                eval.edit
-                    .buffers
-                    .expose_empty_unibyte_buffer_bytes(current_id, bytes)
-                    .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-                let _ = eval
-                    .edit
-                    .buffers
-                    .goto_buffer_emacs_byte_pos(current_id, EmacsBytePos::new(0));
+    let result = {
+        let mut probe_host = EvalRawUnibyteProbeHost(eval);
+        let Some(mut raw_probe) =
+            neovm_edit::buffer::RawUnibyteCodingProbeGuard::enter(&mut probe_host, current_id)
+        else {
+            probe_host.restore_specpdl_roots(roots);
+            return Err(signal("error", vec![Value::string("No current buffer")]));
+        };
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let eval: &mut neovm_eval::emacs_core::eval::Context = &mut raw_probe;
+            if let Some(buf) = eval.edit.buffers.get_mut(current_id) {
+                buf.set_undo_list(Value::T);
             }
-            EmptyFileCodingProbeSource::FailedVisitExistingText => {
-                // GNU fileio.c:5025's assertion does not reject this release
-                // path. The callback sees existing bytes at the old point;
-                // decide_coding_unwind later moves ALL text back to the gap.
+            // GNU temporarily exposes the complete inserted file in the otherwise
+            // empty destination (src/fileio.c:5023-5077). A head/tail probe here can
+            // omit a coding footer in a file just over 4 KiB and changes callback SIZE.
+            match source {
+                EmptyFileCodingProbeSource::Read(bytes) => {
+                    eval.edit
+                        .buffers
+                        .expose_empty_unibyte_buffer_bytes(current_id, bytes)
+                        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+                    let _ = eval
+                        .edit
+                        .buffers
+                        .goto_buffer_emacs_byte_pos(current_id, EmacsBytePos::new(0));
+                }
+                EmptyFileCodingProbeSource::FailedVisitExistingText => {
+                    // GNU fileio.c:5025's assertion does not reject this release
+                    // path. The callback sees existing bytes at the old point;
+                    // decide_coding_unwind later moves ALL text back to the gap.
+                }
             }
-        }
 
-        let staged_revision = eval
-            .edit
-            .buffers
-            .get(current_id)
-            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?
-            .capture_content_revision();
-        let auto = if !function.is_nil() && !bytes.is_empty() {
-            let value = eval.apply(
-                function,
-                vec![
-                    Value::heap_string(filename.clone()),
-                    Value::fixnum(bytes.len() as i64),
-                ],
-            )?;
-            auto_coding_system_name(eval, value)?
-        } else {
-            None
-        };
-        // GNU calls the filename fallback while the raw text is still staged,
-        // even when there was no auto-coding callback (fileio.c:5056-5070).
-        let decision = if let Some(name) = auto {
-            PendingReadCodingDecision::Ready(ReadCodingDecision::AutoCoding(name))
-        } else {
-            PendingReadCodingDecision::FileNameAlist(RetainedLispValue::from(
-                file_name_coding_for_insert_file_contents(
-                    eval,
-                    filename,
-                    args.get(1).copied().unwrap_or(Value::NIL),
-                    args.get(2).copied().unwrap_or(Value::NIL),
-                    args.get(3).copied().unwrap_or(Value::NIL),
-                    Value::NIL,
-                )?,
-            ))
-        };
-        let buffer = eval
-            .edit
-            .buffers
-            .get(current_id)
-            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        // decide_coding_unwind moves the callback's resulting bytes back to the
-        // gap and reports their new length. Borrow the original when text did
-        // not change; property-only fontification must not force a full copy.
-        // Lisp modification ticks can collide after buffer-swap-text, so only
-        // the actual text owner and byte-content epoch can prove this reuse.
-        let bytes = match source {
-            EmptyFileCodingProbeSource::Read(bytes)
-                if staged_revision.matches_buffer(buffer) && !buffer.get_multibyte() =>
-            {
-                std::borrow::Cow::Borrowed(bytes)
-            }
-            EmptyFileCodingProbeSource::Read(_)
-            | EmptyFileCodingProbeSource::FailedVisitExistingText => {
-                std::borrow::Cow::Owned(buffer.dump_text_bytes())
-            }
-        };
-        Ok((decision, bytes))
+            let staged_revision = eval
+                .edit
+                .buffers
+                .get(current_id)
+                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?
+                .capture_content_revision();
+            let auto = if !function.is_nil() && !bytes.is_empty() {
+                let value = eval.apply(
+                    function,
+                    vec![
+                        Value::heap_string(filename.clone()),
+                        Value::fixnum(bytes.len() as i64),
+                    ],
+                )?;
+                auto_coding_system_name(eval, value)?
+            } else {
+                None
+            };
+            // GNU calls the filename fallback while the raw text is still staged,
+            // even when there was no auto-coding callback (fileio.c:5056-5070).
+            let decision = if let Some(name) = auto {
+                PendingReadCodingDecision::Ready(ReadCodingDecision::AutoCoding(name))
+            } else {
+                PendingReadCodingDecision::FileNameAlist(RetainedLispValue::from(
+                    file_name_coding_for_insert_file_contents(
+                        eval,
+                        filename,
+                        args.get(1).copied().unwrap_or(Value::NIL),
+                        args.get(2).copied().unwrap_or(Value::NIL),
+                        args.get(3).copied().unwrap_or(Value::NIL),
+                        Value::NIL,
+                    )?,
+                ))
+            };
+            let buffer = eval
+                .edit
+                .buffers
+                .get(current_id)
+                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+            // decide_coding_unwind moves the callback's resulting bytes back to the
+            // gap and reports their new length. Borrow the original when text did
+            // not change; property-only fontification must not force a full copy.
+            // Lisp modification ticks can collide after buffer-swap-text, so only
+            // the actual text owner and byte-content epoch can prove this reuse.
+            let bytes = match source {
+                EmptyFileCodingProbeSource::Read(bytes)
+                    if staged_revision.matches_buffer(buffer) && !buffer.get_multibyte() =>
+                {
+                    std::borrow::Cow::Borrowed(bytes)
+                }
+                EmptyFileCodingProbeSource::Read(_)
+                | EmptyFileCodingProbeSource::FailedVisitExistingText => {
+                    std::borrow::Cow::Owned(buffer.dump_text_bytes())
+                }
+            };
+            Ok((decision, bytes))
+        }));
+        // GNU's decide_coding_unwind runs even after a callback's nonlocal exit.
+        // Delete staged bytes before exiting RawUnibyteCodingProbeGuard so the
+        // guard sees an empty buffer and restores both BufferText and the slot.
+        delete_staged_bytes_for_auto_coding_probe_unwind(&mut raw_probe, current_id);
+        raw_probe.restore();
+        finish_restore_after_auto_coding_probe(&mut probe_host, current_id, saved_undo_list);
+        result
     };
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(probe));
-    // GNU's decide_coding_unwind runs even after a callback's nonlocal exit.
-    // Restore the staged buffer before an outer native boundary handles a panic.
-    restore_empty_buffer_after_auto_coding_probe(
-        eval,
-        current_id,
-        saved_multibyte,
-        saved_undo_list,
-    );
     eval.restore_specpdl_roots(roots);
     match result {
         Ok(result) => {
@@ -7164,8 +7191,11 @@ pub(crate) fn builtin_insert_file_contents(
     let target = if replace_requested
         && matches!(&read_source, NativeInsertFileRead::NotFound { .. })
     {
-        // No successful REPLACE preparation ran. Keep the old text and mode;
-        // only a zero-input flushing decoder may physically insert output.
+        // No successful REPLACE preparation ran. When coding-system-for-read was
+        // explicit the old text stays untouched; on the implicit probe path
+        // decide_coding_unwind already deleted it into coding_source for
+        // re-decoding. With zero file input, only staged bytes or a flushing
+        // decoder physically insert output.
         let coding = normalize_file_read_coding(
             eval,
             multibyte,

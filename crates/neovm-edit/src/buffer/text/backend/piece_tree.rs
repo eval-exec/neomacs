@@ -412,6 +412,25 @@ impl PieceTreeTextBackend {
         bytes: &[u8],
         extent: TextExtent,
     ) {
+        self.insert_measured_emacs_bytes_with_mode(pos, bytes, extent, self.multibyte);
+    }
+
+    pub(in crate::buffer) fn insert_measured_raw_unibyte_bytes(
+        &mut self,
+        pos: EmacsBytePos,
+        bytes: &[u8],
+        extent: TextExtent,
+    ) {
+        self.insert_measured_emacs_bytes_with_mode(pos, bytes, extent, false);
+    }
+
+    fn insert_measured_emacs_bytes_with_mode(
+        &mut self,
+        pos: EmacsBytePos,
+        bytes: &[u8],
+        extent: TextExtent,
+        count_multibyte: bool,
+    ) {
         let byte_pos = pos;
         let pos = byte_pos.get();
         assert!(
@@ -429,7 +448,7 @@ impl PieceTreeTextBackend {
         );
         debug_assert_eq!(
             extent.chars(),
-            emacs_char_count_bytes(bytes, self.multibyte),
+            emacs_char_count_bytes(bytes, count_multibyte),
             "insert_emacs_bytes_both: caller-supplied nchars mismatches actual"
         );
         self.emacs_byte_pos_to_char_pos(byte_pos);
@@ -692,7 +711,10 @@ impl PieceTreeTextBackend {
         }
 
         let after_left = byte_pos - left.emacs_bytes_usize();
-        if after_left <= node.piece.len_usize() {
+        if after_left == node.piece.len_usize() {
+            return left.chars_usize() + node.piece.char_len_usize();
+        }
+        if after_left < node.piece.len_usize() {
             return left.chars_usize() + self.piece_byte_to_char(node.piece, after_left);
         }
 

@@ -259,16 +259,6 @@ impl<'a> BufferManagerMut<'a> {
     }
 
     #[inline]
-    pub fn set_buffer_enable_multibyte_characters_raw(
-        &mut self,
-        id: BufferId,
-        flag: bool,
-    ) -> Option<()> {
-        self.manager
-            .set_buffer_enable_multibyte_characters_raw(id, flag)
-    }
-
-    #[inline]
     pub fn set_buffer_modified_flag(&mut self, id: BufferId, flag: bool) -> Option<()> {
         self.manager.set_buffer_modified_flag(id, flag)
     }
