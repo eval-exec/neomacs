@@ -109,6 +109,19 @@ jobs:
             --no-tests=fail 2>&1 | tee nextest-directwrite.txt
           grep -E 'Summary \[.*\] 9 tests run:' nextest-directwrite.txt
 
+      # GitHub #942: exercise Windows DirectWrite ClearType outline rasterizer
+      # and mask conversion helpers on a real DirectWrite host.
+      - name: Test Windows DirectWrite outline rasterizer
+        if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TERM_COLOR=never
+          cargo nextest run -p neomacs-renderer-wgpu --lib \
+            -E 'test(glyph_atlas::windows::tests::) | test(glyph_atlas::windows_mask::tests::)' \
+            --no-tests=fail 2>&1 | tee nextest-dwrite-rasterizer.txt
+          grep -E 'Summary \[.*\] 8 tests run:' nextest-dwrite-rasterizer.txt
+
       - name: Test Windows w32 and readonly-delete rows
         if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
         shell: bash

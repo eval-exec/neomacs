@@ -99,6 +99,9 @@ impl GlyphVertex {
 
 /// Linear foreground/background paint required by grayscale and LCD coverage.
 /// Unlike image quads, a coverage quad cannot omit its background.
+/// Lossless blend parameters increase this vertex from 48 to 64 bytes on every
+/// platform: +96 bytes per six-vertex glyph (+33.33% coverage upload/cache size).
+/// The GUI scroll/redisplay board measures that cost before landing (#942 D4).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct CoverageGlyphVertex {
