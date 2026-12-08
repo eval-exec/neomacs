@@ -1667,7 +1667,13 @@ fn make_temp_file_internal_impl(
             },
             TempCreateKind::NoCreate => match fs::symlink_metadata(&candidate_path) {
                 Ok(_) => continue,
-                Err(err) if err.kind() == ErrorKind::NotFound => {
+                // GNU gen_tempname(GT_NOCREATE) accepts lstat ENOENT. On
+                // Windows stat_worker also reports invalid native names as
+                // ENOENT (w32.c:5384-5391, 5663-5688), so use the shared GNU
+                // errno mapping rather than Rust's platform error category.
+                Err(err)
+                    if crate::emacs_core::errno::Errno::from_io(&err).get() == libc::ENOENT =>
+                {
                     return Ok(decode_file_name_lisp(eval, candidate.as_bytes()));
                 }
                 Err(err) => {
