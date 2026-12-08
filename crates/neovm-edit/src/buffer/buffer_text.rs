@@ -1607,6 +1607,27 @@ impl BufferText {
         }
     }
 
+    pub(crate) fn insert_measured_raw_unibyte_bytes(
+        &mut self,
+        pos: EmacsBytePos,
+        bytes: &[u8],
+        extent: TextExtent,
+    ) {
+        if bytes.is_empty() {
+            return;
+        }
+        let mut storage = self.storage.borrow_mut();
+        Self::note_virtual_gap_insert(&mut storage, pos, extent);
+        backend_mut(&mut storage.backend).insert_measured_raw_unibyte_bytes(pos, bytes, extent);
+        Self::finish_backend_content_mutation_with_edit(
+            &mut storage,
+            PositionEdit::insert(pos, extent),
+        );
+        if storage.text_index.get_mut().is_some() {
+            Self::line_index_after_insert(&mut storage, pos, bytes);
+        }
+    }
+
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn delete_measured_range(&mut self, range: TextEditRange) {
         if range.is_empty() {
@@ -3320,8 +3341,11 @@ impl BufferText {
             while !curr.is_null() {
                 let data = &mut (*curr).data;
                 let marker_byte_pos = marker_data_byte_pos(data);
-                // GNU `insdel.c` `adjust_markers_for_delete` collapses the end
-                // itself to `start`; only strictly later markers shift by delta.
+                // GNU-equivalent for coherent anchors (GNU `insdel.c:262-273`
+                // compares charpos `> to`, collapsing `(from, to]` to `from`);
+                // for incoherent anchors at `end`, comparing bytepos collapses
+                // directly to `start_anchor` so checked delta arithmetic does
+                // not underflow.
                 if marker_byte_pos > range.byte_end() {
                     apply_marker_data_delta(data, delete_delta);
                 } else if marker_byte_pos > range.byte_start() {
@@ -3343,8 +3367,6 @@ impl BufferText {
         }
 
         let replace_delta = TextExtentDelta::replacement(old_range.extent(), new_extent);
-        let new_end_anchor =
-            TextExtentDelta::insertion(new_extent).apply_to_anchor(old_range.start_anchor());
         let storage = self.storage.borrow();
         let mut curr = storage.markers_head;
         // SAFETY: same invariant as adjust_markers_for_insert.
@@ -3352,14 +3374,12 @@ impl BufferText {
             while !curr.is_null() {
                 let data = &mut (*curr).data;
                 let marker_byte_pos = marker_data_byte_pos(data);
-                // GNU `insdel.c` `adjust_markers_for_replace`: markers strictly
-                // after `old_range` shift by the replacement delta, markers at
-                // `old_range.end` land at `start + new_extent`, and markers
-                // inside `(start, end)` collapse to `start`.
-                if marker_byte_pos > old_range.byte_end() {
+                // Match GNU `insdel.c:367-376` (`adjust_markers_for_replace`):
+                // markers with `bytepos >= prev_to_byte` shift by
+                // `(diff_chars, diff_bytes)`, and markers strictly inside
+                // `(from_byte, prev_to_byte)` collapse to `(from, from_byte)`.
+                if marker_byte_pos >= old_range.byte_end() {
                     apply_marker_data_delta(data, replace_delta);
-                } else if marker_byte_pos == old_range.byte_end() {
-                    set_marker_data_anchor(data, new_end_anchor);
                 } else if marker_byte_pos > old_range.byte_start() {
                     set_marker_data_anchor(data, old_range.start_anchor());
                 }
