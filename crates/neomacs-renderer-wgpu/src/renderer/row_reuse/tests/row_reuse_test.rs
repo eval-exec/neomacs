@@ -248,6 +248,7 @@ impl RowTessellator for FakeTessellator<'_> {
                         tex_coords: v.tex_coords,
                         fg_color: v.color,
                         bg_color: [0.0, 0.0, 0.0, 1.0],
+                        blend_params: [0.0, 0.0, 0.0, 1.0],
                     });
                     out.subpixel.push((entry, sub));
                 }
@@ -262,6 +263,7 @@ impl RowTessellator for FakeTessellator<'_> {
                             tex_coords: v.tex_coords,
                             fg_color: v.color,
                             bg_color: [0.0, 0.0, 0.0, 1.0],
+                            blend_params: [0.0, 0.0, 0.0, 1.0],
                         }),
                     ));
                 }

@@ -713,6 +713,7 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                             None
                         };
 
+                        let blend_params = entry.blend().to_shader_params();
                         let subpixel_vertices = super::pointer_override::clip_subpixel_quad(
                             build_coverage_vertices(
                                 glyph_x,
@@ -725,6 +726,7 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                                 tex_v_max,
                                 subpixel_fg,
                                 subpixel_bg,
+                                blend_params,
                             ),
                             effective_clip.as_ref(),
                         );
@@ -743,6 +745,7 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                                     tex_v_max,
                                     subpixel_fg,
                                     subpixel_bg,
+                                    blend_params,
                                 ),
                                 effective_clip.as_ref(),
                             )

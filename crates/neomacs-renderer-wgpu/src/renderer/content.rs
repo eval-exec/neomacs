@@ -919,6 +919,7 @@ impl WgpuRenderer {
                             None
                         };
 
+                        let blend_params = entry.blend().to_shader_params();
                         let Some(subpixel_vertices) = super::pointer_override::clip_subpixel_quad(
                             build_coverage_vertices(
                                 glyph_x,
@@ -931,6 +932,7 @@ impl WgpuRenderer {
                                 tex_v_max,
                                 subpixel_fg,
                                 subpixel_bg,
+                                blend_params,
                             ),
                             effective_clip.as_ref(),
                         ) else {
@@ -951,6 +953,7 @@ impl WgpuRenderer {
                                     tex_v_max,
                                     subpixel_fg,
                                     subpixel_bg,
+                                    blend_params,
                                 ),
                                 effective_clip.as_ref(),
                             )

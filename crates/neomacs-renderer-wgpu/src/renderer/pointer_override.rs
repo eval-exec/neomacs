@@ -649,11 +649,13 @@ pub(super) fn clip_subpixel_quad(
     let clipped = clip_glyph_quad(glyph_quad, clip)?;
     let fg_color = quad[0].fg_color;
     let bg_color = quad[0].bg_color;
+    let blend_params = quad[0].blend_params;
     Some(clipped.map(|vertex| CoverageGlyphVertex {
         position: vertex.position,
         tex_coords: vertex.tex_coords,
         fg_color,
         bg_color,
+        blend_params,
     }))
 }
 
