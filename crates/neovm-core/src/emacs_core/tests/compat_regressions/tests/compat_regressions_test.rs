@@ -421,11 +421,15 @@ fn prin1_external_debugging_output_preserves_nested_unibyte_bytes_with_print_cir
 #[test]
 fn define_hash_table_test_requires_symbol_name() {
     crate::test_utils::init_test_tracing();
-    let err = crate::emacs_core::builtins::builtin_define_hash_table_test(vec![
-        Value::fixnum(1),
-        Value::symbol("eq"),
-        Value::symbol("sxhash-eq"),
-    ])
+    let mut eval = crate::test_utils::new_context();
+    let err = crate::emacs_core::builtins::builtin_define_hash_table_test_in_state(
+        &mut eval,
+        vec![
+            Value::fixnum(1),
+            Value::symbol("eq"),
+            Value::symbol("sxhash-eq"),
+        ],
+    )
     .unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
@@ -438,9 +442,7 @@ fn custom_hash_table_test_closures_are_gc_roots() {
     // Regression (JIT/GC audit): a `define-hash-table-test` comparison/hash
     // function given as a lambda is stored on the symbol's `hash-table-test`
     // plist (matching GNU `Fdefine_hash_table_test`, `src/fns.c:5983-5986`),
-    // so GC must keep both closures alive across collections and churn, and
-    // any legacy pure-dispatch alias in `HASH_TABLE_TEST_ALIASES` must also
-    // stay rooted via `collect_hash_table_test_alias_gc_roots`.
+    // so GC must keep both closures alive across collections and churn.
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     eval.eval_str(
@@ -470,26 +472,6 @@ fn custom_hash_table_test_closures_are_gc_roots() {
         )
         .unwrap();
     assert_eq!(survived.as_fixnum(), Some(42));
-
-    let cmp = eval.eval_str("(lambda (a b) (equal a b))").unwrap();
-    let hash = eval.eval_str("(lambda (k) (sxhash-equal k))").unwrap();
-    crate::emacs_core::builtins::builtin_define_hash_table_test(vec![
-        Value::symbol("gc-rooting-pure-alias"),
-        cmp,
-        hash,
-    ])
-    .unwrap();
-    let mut roots: Vec<Value> = Vec::new();
-    crate::emacs_core::builtins::collections::collect_hash_table_test_alias_gc_roots(&mut roots);
-    assert_eq!(
-        roots.len(),
-        2,
-        "both pure-dispatch comparison and hash closures must be GC roots, got {roots:?}"
-    );
-    assert!(
-        roots.iter().all(|r| r.is_function()),
-        "the rooted values must be the registered closures: {roots:?}"
-    );
 }
 
 #[test]

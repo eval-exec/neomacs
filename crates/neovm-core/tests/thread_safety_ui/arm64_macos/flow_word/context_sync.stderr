@@ -197,8 +197,6 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `RefCell<TerminalLispRegistry>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
-           `RefCell<neovm_core::emacs_core::builtins::collections::HashTableTestRegistry>: std::marker::Sync`
-           which is required by `neovm_core::Context: std::marker::Sync`
            `RefCell<neovm_core::emacs_core::builtins::file_notify::FileNotifyState>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `RefCell<HashMap<i64, neovm_core::emacs_core::builtins::WindowConfigurationSnapshot>>: std::marker::Sync`

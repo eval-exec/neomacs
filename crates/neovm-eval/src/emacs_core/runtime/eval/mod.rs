@@ -3720,7 +3720,6 @@ pub struct Context {
     pub(crate) charset_registry: neovm_text::emacs_core::charset::CharsetRegistryHandle,
     pub(crate) font_registry: self::data::face_registry::FontRegistryHandle,
     pub(crate) terminal_registry: self::data::terminal_state::TerminalRegistryHandle,
-    pub(crate) hash_table_test_registry: super::builtins::HashTableTestRegistryHandle,
     pub(crate) file_notify_registry: super::builtins::FileNotifyRegistryHandle,
     pub(crate) window_configuration_registry: super::builtins::WindowConfigurationRegistryHandle,
     pub(crate) dynamic_module_registry: data::dynamic_module_registry::DynamicModuleRegistryHandle,

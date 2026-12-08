@@ -14,8 +14,7 @@ use crate::emacs_core::buffer_ops::{
 };
 use crate::emacs_core::builtins::collections::builtin_aset;
 use crate::emacs_core::builtins::collections::{
-    aset_string_replacement, builtin_define_hash_table_test, builtin_vconcat,
-    lookup_hash_table_test_alias,
+    aset_string_replacement, builtin_define_hash_table_test_in_state, builtin_vconcat,
 };
 use crate::emacs_core::builtins::cons_list::{builtin_delq, builtin_length, builtin_nconc};
 use crate::emacs_core::builtins::file_notify::RemoveWatchSemantics;
@@ -6341,25 +6340,32 @@ fn pure_dispatch_typed_define_hash_table_test_accepts_equal_including_properties
 fn define_hash_table_test_alias_is_thread_local() {
     crate::test_utils::init_test_tracing();
     let alias_name = "neovm--cross-thread-eq-test-alias";
-    // Register alias on a spawned thread
+    // Register custom hash-table test on a spawned thread's Context obarray.
     std::thread::spawn(move || {
-        // The worker thread needs its own heap and registry carrier before it
-        // can construct the alias values.
-        let _ctx = crate::test_utils::new_context();
-        let _ = builtin_define_hash_table_test(vec![
-            Value::from_sym_id(intern(alias_name)),
-            Value::symbol("eq"),
-            Value::symbol("sxhash-eq"),
-        ])
+        let mut ctx = crate::test_utils::new_context();
+        let _ = builtin_define_hash_table_test_in_state(
+            &mut ctx,
+            vec![
+                Value::from_sym_id(intern(alias_name)),
+                Value::symbol("eq"),
+                Value::symbol("sxhash-eq"),
+            ],
+        )
         .expect("define-hash-table-test should evaluate in worker thread");
-        // Verify it IS visible on the same thread
-        assert!(lookup_hash_table_test_alias(alias_name).is_some());
+        let prop = ctx
+            .eval_str(&format!("(get '{alias_name} 'hash-table-test)"))
+            .expect("read hash-table-test property in worker thread");
+        assert!(prop.is_cons());
     })
     .join()
     .expect("worker thread should complete");
 
-    // Alias registered on other thread should NOT be visible here
-    assert!(lookup_hash_table_test_alias(alias_name).is_none());
+    // Property registered in the worker thread's Context must NOT leak here.
+    let mut local = crate::test_utils::new_context();
+    let prop = local
+        .eval_str(&format!("(get '{alias_name} 'hash-table-test)"))
+        .expect("read hash-table-test property in main thread");
+    assert!(prop.is_nil());
 }
 
 #[test]
