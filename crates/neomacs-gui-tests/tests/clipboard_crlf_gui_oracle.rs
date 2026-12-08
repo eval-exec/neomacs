@@ -1403,3 +1403,895 @@ fn clipboard_crlf_kill_ring_and_external_round_trip_on_wayland() {
         assert_expected_foreign_eol_records(&wl_records, label, expected_decoded, expected_raw);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Native x11rb X11 selection-owner oracle helpers & attested GNU 31.1 row
+// ---------------------------------------------------------------------------
+
+fn run_x11_sel_probe(
+    root: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
+    session_env: &[(String, String)],
+    binary: PathBuf,
+    mode: &str,
+    ready: Option<&Path>,
+    done: Option<&Path>,
+) -> Vec<String> {
+    let fixture = root.join("crates/neomacs-gui-tests/fixtures/x11-selection-owner-probe.el");
+    let result_path = artifacts.join("x11-sel-result.txt");
+    let mut plan = GuiTestPlan::new(
+        GuiBackend::LinuxX11,
+        root,
+        artifacts,
+        GuiScenario::new(&format!("x11-sel-{mode}"), &fixture),
+    )
+    .without_paint_proof()
+    .with_program(binary)
+    .with_env("NEOMACS_COMMIT_RESULT_FILE", result_path.to_string_lossy())
+    .with_env("NEOMACS_X11_SEL_MODE", mode);
+
+    if let Some(path) = ready {
+        plan = plan.with_env("NEOMACS_X11_SEL_READY", path.to_string_lossy());
+    }
+    if let Some(path) = done {
+        plan = plan.with_env("NEOMACS_X11_SEL_DONE", path.to_string_lossy());
+    }
+    for (key, value) in session_env {
+        plan = plan.with_env(key.clone(), value.clone());
+    }
+
+    let result = plan
+        .run_with(
+            &mut ProcessGuiCommandRunner,
+            GuiRunOptions::with_timeout(Duration::from_secs(30)),
+        )
+        .expect("run x11-selection-owner-probe");
+    assert!(
+        !result.timed_out && result.exit_code == Some(0),
+        "x11-selection-owner-probe ({mode}) failed: {result:#?}"
+    );
+    let content = fs::read_to_string(&result_path).expect("read x11-sel-result.txt");
+    let records: Vec<String> = content.lines().map(str::to_owned).collect();
+    assert!(
+        records.iter().any(|line| line == "X11-SEL-PASS"),
+        "x11-selection-owner-probe ({mode}) did not pass:\n{content}"
+    );
+    records
+}
+
+/// Read CLIPBOARD (`UTF8_STRING`) over X11 using `x11-dl`, supporting both
+/// single-shot and `INCR` transfers and reporting `(bytes, used_incr)`.
+fn x11_read_clipboard_with_incr(display_name: &str) -> (Vec<u8>, bool) {
+    let display_c = CString::new(display_name).expect("valid DISPLAY");
+    let xlib = xlib::Xlib::open().expect("open Xlib");
+    let cap = HangCap::new(Duration::from_secs(15));
+    // SAFETY: short-lived Display opened, used, and closed on this thread.
+    unsafe {
+        let dpy = (xlib.XOpenDisplay)(display_c.as_ptr());
+        assert!(!dpy.is_null(), "XOpenDisplay failed for {display_name}");
+        let root = (xlib.XDefaultRootWindow)(dpy);
+        let win = (xlib.XCreateSimpleWindow)(dpy, root, 0, 0, 1, 1, 0, 0, 0);
+        (xlib.XSelectInput)(dpy, win, xlib::PropertyChangeMask);
+        let atom = |name: &CStr| (xlib.XInternAtom)(dpy, name.as_ptr(), 0);
+        let clipboard = atom(c"CLIPBOARD");
+        let utf8_string = atom(c"UTF8_STRING");
+        let incr = atom(c"INCR");
+        let prop = atom(c"NEOMACS_EXT_INCR_READ");
+
+        (xlib.XConvertSelection)(dpy, clipboard, utf8_string, prop, win, xlib::CurrentTime);
+        (xlib.XFlush)(dpy);
+
+        let conn_fd = (xlib.XConnectionNumber)(dpy);
+        let timeout = Timespec {
+            tv_sec: 0,
+            tv_nsec: 50_000_000,
+        };
+        let mut reading_incr = false;
+        let mut assembled = Vec::new();
+
+        loop {
+            cap.assert_not_expired("waiting for X11 CLIPBOARD (with INCR) reply");
+            while (xlib.XPending)(dpy) > 0 {
+                let mut ev: xlib::XEvent = std::mem::zeroed();
+                (xlib.XNextEvent)(dpy, &mut ev);
+                if !reading_incr && ev.get_type() == xlib::SelectionNotify {
+                    let sel = ev.selection;
+                    assert_ne!(sel.property, 0, "owner declined UTF8_STRING CLIPBOARD");
+                    let mut actual_type: xlib::Atom = 0;
+                    let mut actual_format: c_int = 0;
+                    let mut nitems: c_ulong = 0;
+                    let mut bytes_after: c_ulong = 0;
+                    let mut data: *mut c_uchar = ptr::null_mut();
+                    let status = (xlib.XGetWindowProperty)(
+                        dpy,
+                        win,
+                        sel.property,
+                        0,
+                        c_long::MAX / 4,
+                        1,
+                        xlib::AnyPropertyType as c_ulong,
+                        &mut actual_type,
+                        &mut actual_format,
+                        &mut nitems,
+                        &mut bytes_after,
+                        &mut data,
+                    );
+                    assert_eq!(status, xlib::Success as c_int);
+                    if actual_type == incr {
+                        if !data.is_null() {
+                            (xlib.XFree)(data.cast());
+                        }
+                        reading_incr = true;
+                        (xlib.XFlush)(dpy);
+                    } else {
+                        assert_eq!(actual_format, 8);
+                        let bytes = if data.is_null() {
+                            Vec::new()
+                        } else {
+                            let s = std::slice::from_raw_parts(data, nitems as usize).to_vec();
+                            (xlib.XFree)(data.cast());
+                            s
+                        };
+                        (xlib.XDestroyWindow)(dpy, win);
+                        (xlib.XCloseDisplay)(dpy);
+                        return (bytes, false);
+                    }
+                } else if reading_incr
+                    && ev.get_type() == xlib::PropertyNotify
+                    && ev.property.atom == prop
+                    && ev.property.state == xlib::PropertyNewValue
+                {
+                    let mut actual_type: xlib::Atom = 0;
+                    let mut actual_format: c_int = 0;
+                    let mut nitems: c_ulong = 0;
+                    let mut bytes_after: c_ulong = 0;
+                    let mut data: *mut c_uchar = ptr::null_mut();
+                    let status = (xlib.XGetWindowProperty)(
+                        dpy,
+                        win,
+                        prop,
+                        0,
+                        c_long::MAX / 4,
+                        1,
+                        xlib::AnyPropertyType as c_ulong,
+                        &mut actual_type,
+                        &mut actual_format,
+                        &mut nitems,
+                        &mut bytes_after,
+                        &mut data,
+                    );
+                    assert_eq!(status, xlib::Success as c_int);
+                    if nitems == 0 {
+                        if !data.is_null() {
+                            (xlib.XFree)(data.cast());
+                        }
+                        (xlib.XDestroyWindow)(dpy, win);
+                        (xlib.XCloseDisplay)(dpy);
+                        return (assembled, true);
+                    }
+                    assert_eq!(actual_format, 8);
+                    assembled.extend_from_slice(std::slice::from_raw_parts(data, nitems as usize));
+                    if !data.is_null() {
+                        (xlib.XFree)(data.cast());
+                    }
+                    (xlib.XFlush)(dpy);
+                }
+            }
+            let borrowed = BorrowedFd::borrow_raw(conn_fd);
+            let mut fds = [PollFd::new(&borrowed, PollFlags::IN)];
+            let _ = poll(&mut fds, Some(&timeout));
+        }
+    }
+}
+
+/// External X11 owner serving both CLIPBOARD (optional legacy STRING-only or
+/// explicit chunked INCR) and optionally PRIMARY.
+struct X11CustomPeer {
+    stop: Arc<AtomicBool>,
+    join: Option<thread::JoinHandle<()>>,
+}
+
+#[derive(Clone)]
+enum X11PeerMode {
+    /// Own both CLIPBOARD and PRIMARY with simple UTF8_STRING / STRING replies.
+    TakeBoth { clip: Vec<u8>, primary: Vec<u8> },
+    /// Own CLIPBOARD as legacy STRING-only (declining UTF8_STRING / TEXT) and
+    /// own PRIMARY with `primary`.
+    LegacyStringClipAndPrimary {
+        clip_string: Vec<u8>,
+        primary: Vec<u8>,
+    },
+    /// Own CLIPBOARD and serve `payload` explicitly via 32 KiB `INCR` chunks.
+    IncrClipboard {
+        payload: Vec<u8>,
+        chunk_bytes: usize,
+    },
+    /// Own CLIPBOARD; on receiving a CLIPBOARD request, first fetch the
+    /// requestor's PRIMARY via `XConvertSelection(PRIMARY, UTF8_STRING)`,
+    /// prepend `"peer-saw:"`, and then answer CLIPBOARD (no deadlock test).
+    ReentrantClipboardFromPrimary,
+}
+
+impl X11CustomPeer {
+    fn start(display_name: &str, mode: X11PeerMode) -> Self {
+        let display_c = CString::new(display_name).expect("valid DISPLAY");
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_thread = Arc::clone(&stop);
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+
+        let join = thread::spawn(move || {
+            let xlib = match xlib::Xlib::open() {
+                Ok(lib) => lib,
+                Err(err) => {
+                    let _ = ready_tx.send(Err(format!("Xlib::open: {err}")));
+                    return;
+                }
+            };
+            // SAFETY: thread-private Display opened and closed on this thread.
+            unsafe {
+                let dpy = (xlib.XOpenDisplay)(display_c.as_ptr());
+                if dpy.is_null() {
+                    let _ = ready_tx.send(Err("XOpenDisplay returned null".to_owned()));
+                    return;
+                }
+                let root = (xlib.XDefaultRootWindow)(dpy);
+                let win = (xlib.XCreateSimpleWindow)(dpy, root, 0, 0, 1, 1, 0, 0, 0);
+                (xlib.XSelectInput)(dpy, win, xlib::PropertyChangeMask);
+                let atom = |name: &CStr| (xlib.XInternAtom)(dpy, name.as_ptr(), 0);
+                let clipboard = atom(c"CLIPBOARD");
+                let primary = xlib::XA_PRIMARY;
+                let targets = atom(c"TARGETS");
+                let utf8_string = atom(c"UTF8_STRING");
+                let xa_string = xlib::XA_STRING;
+                let xa_atom = xlib::XA_ATOM;
+                let incr = atom(c"INCR");
+                let nested_prop = atom(c"NEOMACS_REENTRANT_PRIM_PROP");
+
+                match &mode {
+                    X11PeerMode::TakeBoth { .. }
+                    | X11PeerMode::LegacyStringClipAndPrimary { .. } => {
+                        (xlib.XSetSelectionOwner)(dpy, clipboard, win, xlib::CurrentTime);
+                        (xlib.XSetSelectionOwner)(dpy, primary, win, xlib::CurrentTime);
+                    }
+                    X11PeerMode::IncrClipboard { .. }
+                    | X11PeerMode::ReentrantClipboardFromPrimary => {
+                        (xlib.XSetSelectionOwner)(dpy, clipboard, win, xlib::CurrentTime);
+                    }
+                }
+                (xlib.XFlush)(dpy);
+                let _ = ready_tx.send(Ok(()));
+
+                struct PeerIncr {
+                    requestor: xlib::Window,
+                    property: xlib::Atom,
+                    reply_type: xlib::Atom,
+                    payload: Vec<u8>,
+                    offset: usize,
+                    chunk_bytes: usize,
+                }
+
+                let mut active_incr: Option<PeerIncr> = None;
+                let mut pending_reentrant: Option<xlib::XSelectionRequestEvent> = None;
+
+                let conn_fd = (xlib.XConnectionNumber)(dpy);
+                let timeout = Timespec {
+                    tv_sec: 0,
+                    tv_nsec: 25_000_000,
+                };
+                while !stop_thread.load(Ordering::Relaxed) {
+                    while (xlib.XPending)(dpy) > 0 {
+                        let mut ev: xlib::XEvent = std::mem::zeroed();
+                        (xlib.XNextEvent)(dpy, &mut ev);
+                        match ev.get_type() {
+                            xlib::SelectionRequest => {
+                                let req = ev.selection_request;
+                                let mut prop = if req.property == 0 {
+                                    req.target
+                                } else {
+                                    req.property
+                                };
+                                match &mode {
+                                    X11PeerMode::TakeBoth {
+                                        clip,
+                                        primary: prim,
+                                    } => {
+                                        let bytes = if req.selection == clipboard {
+                                            clip
+                                        } else {
+                                            prim
+                                        };
+                                        if req.target == targets {
+                                            let supported: [c_ulong; 3] =
+                                                [targets, utf8_string, xa_string];
+                                            (xlib.XChangeProperty)(
+                                                dpy,
+                                                req.requestor,
+                                                prop,
+                                                xa_atom,
+                                                32,
+                                                xlib::PropModeReplace,
+                                                supported.as_ptr().cast(),
+                                                supported.len() as c_int,
+                                            );
+                                        } else if req.target == utf8_string
+                                            || req.target == xa_string
+                                        {
+                                            (xlib.XChangeProperty)(
+                                                dpy,
+                                                req.requestor,
+                                                prop,
+                                                req.target,
+                                                8,
+                                                xlib::PropModeReplace,
+                                                bytes.as_ptr(),
+                                                bytes.len() as c_int,
+                                            );
+                                        } else {
+                                            prop = 0;
+                                        }
+                                    }
+                                    X11PeerMode::LegacyStringClipAndPrimary {
+                                        clip_string,
+                                        primary: prim,
+                                    } => {
+                                        if req.selection == clipboard {
+                                            if req.target == targets {
+                                                let supported: [c_ulong; 2] = [targets, xa_string];
+                                                (xlib.XChangeProperty)(
+                                                    dpy,
+                                                    req.requestor,
+                                                    prop,
+                                                    xa_atom,
+                                                    32,
+                                                    xlib::PropModeReplace,
+                                                    supported.as_ptr().cast(),
+                                                    supported.len() as c_int,
+                                                );
+                                            } else if req.target == xa_string {
+                                                (xlib.XChangeProperty)(
+                                                    dpy,
+                                                    req.requestor,
+                                                    prop,
+                                                    xa_string,
+                                                    8,
+                                                    xlib::PropModeReplace,
+                                                    clip_string.as_ptr(),
+                                                    clip_string.len() as c_int,
+                                                );
+                                            } else {
+                                                // Decline UTF8_STRING / TEXT to force legacy STRING.
+                                                prop = 0;
+                                            }
+                                        } else if req.selection == primary {
+                                            if req.target == targets {
+                                                let supported: [c_ulong; 3] =
+                                                    [targets, utf8_string, xa_string];
+                                                (xlib.XChangeProperty)(
+                                                    dpy,
+                                                    req.requestor,
+                                                    prop,
+                                                    xa_atom,
+                                                    32,
+                                                    xlib::PropModeReplace,
+                                                    supported.as_ptr().cast(),
+                                                    supported.len() as c_int,
+                                                );
+                                            } else if req.target == utf8_string
+                                                || req.target == xa_string
+                                            {
+                                                (xlib.XChangeProperty)(
+                                                    dpy,
+                                                    req.requestor,
+                                                    prop,
+                                                    req.target,
+                                                    8,
+                                                    xlib::PropModeReplace,
+                                                    prim.as_ptr(),
+                                                    prim.len() as c_int,
+                                                );
+                                            } else {
+                                                prop = 0;
+                                            }
+                                        } else {
+                                            prop = 0;
+                                        }
+                                    }
+                                    X11PeerMode::IncrClipboard {
+                                        payload,
+                                        chunk_bytes,
+                                    } => {
+                                        if req.target == targets {
+                                            let supported: [c_ulong; 2] = [targets, utf8_string];
+                                            (xlib.XChangeProperty)(
+                                                dpy,
+                                                req.requestor,
+                                                prop,
+                                                xa_atom,
+                                                32,
+                                                xlib::PropModeReplace,
+                                                supported.as_ptr().cast(),
+                                                supported.len() as c_int,
+                                            );
+                                        } else if req.target == utf8_string {
+                                            (xlib.XSelectInput)(
+                                                dpy,
+                                                req.requestor,
+                                                xlib::PropertyChangeMask,
+                                            );
+                                            let size_hint: c_ulong = payload.len() as c_ulong;
+                                            (xlib.XChangeProperty)(
+                                                dpy,
+                                                req.requestor,
+                                                prop,
+                                                incr,
+                                                32,
+                                                xlib::PropModeReplace,
+                                                (&size_hint as *const c_ulong).cast(),
+                                                1,
+                                            );
+                                            active_incr = Some(PeerIncr {
+                                                requestor: req.requestor,
+                                                property: prop,
+                                                reply_type: utf8_string,
+                                                payload: payload.clone(),
+                                                offset: 0,
+                                                chunk_bytes: *chunk_bytes,
+                                            });
+                                        } else {
+                                            prop = 0;
+                                        }
+                                    }
+                                    X11PeerMode::ReentrantClipboardFromPrimary => {
+                                        if req.target == targets {
+                                            let supported: [c_ulong; 2] = [targets, utf8_string];
+                                            (xlib.XChangeProperty)(
+                                                dpy,
+                                                req.requestor,
+                                                prop,
+                                                xa_atom,
+                                                32,
+                                                xlib::PropModeReplace,
+                                                supported.as_ptr().cast(),
+                                                supported.len() as c_int,
+                                            );
+                                        } else if req.target == utf8_string {
+                                            // Hold CLIPBOARD reply until we read Emacs's PRIMARY!
+                                            pending_reentrant = Some(req);
+                                            (xlib.XConvertSelection)(
+                                                dpy,
+                                                primary,
+                                                utf8_string,
+                                                nested_prop,
+                                                win,
+                                                xlib::CurrentTime,
+                                            );
+                                            (xlib.XFlush)(dpy);
+                                            continue;
+                                        } else {
+                                            prop = 0;
+                                        }
+                                    }
+                                }
+                                let mut notify = xlib::XEvent {
+                                    selection: xlib::XSelectionEvent {
+                                        type_: xlib::SelectionNotify,
+                                        serial: 0,
+                                        send_event: 1,
+                                        display: req.display,
+                                        requestor: req.requestor,
+                                        selection: req.selection,
+                                        target: req.target,
+                                        property: prop,
+                                        time: req.time,
+                                    },
+                                };
+                                (xlib.XSendEvent)(dpy, req.requestor, 0, 0, &mut notify);
+                                (xlib.XFlush)(dpy);
+                            }
+                            xlib::PropertyNotify => {
+                                let pev = ev.property;
+                                if pev.state == xlib::PropertyDelete
+                                    && let Some(xfer) = active_incr.as_mut()
+                                    && pev.window == xfer.requestor
+                                    && pev.atom == xfer.property
+                                {
+                                    if xfer.offset >= xfer.payload.len() {
+                                        (xlib.XChangeProperty)(
+                                            dpy,
+                                            xfer.requestor,
+                                            xfer.property,
+                                            xfer.reply_type,
+                                            8,
+                                            xlib::PropModeReplace,
+                                            ptr::null(),
+                                            0,
+                                        );
+                                        (xlib.XFlush)(dpy);
+                                        active_incr = None;
+                                    } else {
+                                        let end = (xfer.offset + xfer.chunk_bytes)
+                                            .min(xfer.payload.len());
+                                        let chunk = &xfer.payload[xfer.offset..end];
+                                        (xlib.XChangeProperty)(
+                                            dpy,
+                                            xfer.requestor,
+                                            xfer.property,
+                                            xfer.reply_type,
+                                            8,
+                                            xlib::PropModeReplace,
+                                            chunk.as_ptr(),
+                                            chunk.len() as c_int,
+                                        );
+                                        (xlib.XFlush)(dpy);
+                                        xfer.offset = end;
+                                    }
+                                }
+                            }
+                            xlib::SelectionNotify => {
+                                let sev = ev.selection;
+                                if sev.requestor == win
+                                    && sev.selection == primary
+                                    && let Some(req) = pending_reentrant.take()
+                                {
+                                    let mut actual_type: xlib::Atom = 0;
+                                    let mut actual_format: c_int = 0;
+                                    let mut nitems: c_ulong = 0;
+                                    let mut bytes_after: c_ulong = 0;
+                                    let mut data: *mut c_uchar = ptr::null_mut();
+                                    let mut reply_bytes = b"peer-saw:".to_vec();
+                                    if sev.property != 0 {
+                                        let status = (xlib.XGetWindowProperty)(
+                                            dpy,
+                                            win,
+                                            sev.property,
+                                            0,
+                                            c_long::MAX / 4,
+                                            1,
+                                            xlib::AnyPropertyType as c_ulong,
+                                            &mut actual_type,
+                                            &mut actual_format,
+                                            &mut nitems,
+                                            &mut bytes_after,
+                                            &mut data,
+                                        );
+                                        if status == xlib::Success as c_int && !data.is_null() {
+                                            reply_bytes.extend_from_slice(
+                                                std::slice::from_raw_parts(data, nitems as usize),
+                                            );
+                                            (xlib.XFree)(data.cast());
+                                        }
+                                    }
+                                    let dest = if req.property == 0 {
+                                        req.target
+                                    } else {
+                                        req.property
+                                    };
+                                    (xlib.XChangeProperty)(
+                                        dpy,
+                                        req.requestor,
+                                        dest,
+                                        utf8_string,
+                                        8,
+                                        xlib::PropModeReplace,
+                                        reply_bytes.as_ptr(),
+                                        reply_bytes.len() as c_int,
+                                    );
+                                    let mut notify = xlib::XEvent {
+                                        selection: xlib::XSelectionEvent {
+                                            type_: xlib::SelectionNotify,
+                                            serial: 0,
+                                            send_event: 1,
+                                            display: req.display,
+                                            requestor: req.requestor,
+                                            selection: req.selection,
+                                            target: req.target,
+                                            property: dest,
+                                            time: req.time,
+                                        },
+                                    };
+                                    (xlib.XSendEvent)(dpy, req.requestor, 0, 0, &mut notify);
+                                    (xlib.XFlush)(dpy);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    let borrowed = BorrowedFd::borrow_raw(conn_fd);
+                    let mut fds = [PollFd::new(&borrowed, PollFlags::IN)];
+                    let _ = poll(&mut fds, Some(&timeout));
+                }
+                (xlib.XDestroyWindow)(dpy, win);
+                (xlib.XCloseDisplay)(dpy);
+            }
+        });
+
+        let cap = HangCap::new(Duration::from_secs(10));
+        loop {
+            match ready_rx.try_recv() {
+                Ok(Ok(())) => {
+                    return Self {
+                        stop,
+                        join: Some(join),
+                    };
+                }
+                Ok(Err(err)) => panic!("X11CustomPeer failed: {err}"),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    panic!("X11CustomPeer exited before ready")
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    cap.assert_not_expired("waiting for X11CustomPeer startup");
+                    thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+    }
+}
+
+impl Drop for X11CustomPeer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+/// Attested GNU Emacs 31.1 X11 GUI oracle covering the native `x11rb`
+/// selection-owner contract:
+/// 1. `x-selection-owner-p` and `x-selection-exists-p` (vacant -> own ->
+///    foreign takeover -> re-own -> disown) on both `CLIPBOARD` and `PRIMARY`.
+/// 2. Foreign legacy `STRING`-only read tagged by actual type (`STRING`), plus
+///    `deactivate-mark` Bug#11772 foreign-PRIMARY guard and own-PRIMARY
+///    republishing.
+/// 3. Bidirectional `INCR` over a 320 KiB UTF-8 + CRLF payload (> 256 KiB
+///    classic X11 max request size).
+/// 4. Re-entrant `SelectionRequest(PRIMARY)` served while a foreign
+///    `CLIPBOARD` read is in flight (zero deadlock).
+#[test]
+fn x11_selection_owner_incr_reentrant_and_primary_matches_gnu() {
+    let root = neomacs_infra::workspace_root();
+    let oracle = neomacs_test_oracle::gnu::gnu_oracle();
+    assert!(
+        oracle.is_attested(),
+        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+    );
+    let neo = neo_binary(&root);
+    let gnu = oracle.executable_path();
+
+    // 1. x-selection-owner-p / x-selection-exists-p across full lifecycle.
+    let run_ownership = |tag: &str, bin: PathBuf| -> Vec<String> {
+        let scratch = neomacs_test_env::TestScratchDir::new(&format!("gui-x11-sel-own-{tag}"))
+            .expect("scratch");
+        fs::create_dir_all(&scratch).unwrap();
+        let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
+            .start_session(&scratch.join("session"))
+            .expect("start X11 display");
+        set_process_xauthority(&session.env());
+        let display_name = session
+            .env()
+            .iter()
+            .find(|(k, _)| k == "DISPLAY")
+            .expect("DISPLAY")
+            .1
+            .clone();
+        let ready = scratch.join("takeover.ready");
+        let done = scratch.join("takeover.done");
+        let ready_t = ready.clone();
+        let done_t = done.clone();
+        let disp_t = display_name.clone();
+        let takeover = thread::spawn(move || {
+            wait_for_file(&ready_t, "waiting for Emacs to own CLIPBOARD/PRIMARY");
+            let peer = X11CustomPeer::start(
+                &disp_t,
+                X11PeerMode::TakeBoth {
+                    clip: b"foreign-clip".to_vec(),
+                    primary: b"foreign-prim".to_vec(),
+                },
+            );
+            fs::write(&done_t, b"done\n").unwrap();
+            peer
+        });
+        let records = run_x11_sel_probe(
+            &root,
+            &scratch,
+            &session.env(),
+            bin,
+            "ownership",
+            Some(&ready),
+            Some(&done),
+        );
+        let _peer = takeover.join().unwrap();
+        records
+    };
+    let gnu_own = run_ownership("gnu", gnu.clone());
+    let neo_own = run_ownership("neo", neo.clone());
+    assert_eq!(
+        neo_own, gnu_own,
+        "x-selection-owner-p / x-selection-exists-p must match GNU 31.1"
+    );
+    assert_eq!(
+        find_record(&neo_own, "X11-SEL OWN "),
+        "X11-SEL OWN (t t t t)"
+    );
+    assert_eq!(
+        find_record(&neo_own, "X11-SEL FOREIGN "),
+        "X11-SEL FOREIGN (nil t nil t)"
+    );
+    assert_eq!(
+        find_record(&neo_own, "X11-SEL DISOWN "),
+        "X11-SEL DISOWN (nil nil nil nil)"
+    );
+
+    // 2. Foreign legacy STRING-only read + actual-type tag + deactivate-mark PRIMARY flow.
+    let run_legacy = |tag: &str, bin: PathBuf| -> Vec<String> {
+        let scratch = neomacs_test_env::TestScratchDir::new(&format!("gui-x11-sel-leg-{tag}"))
+            .expect("scratch");
+        fs::create_dir_all(&scratch).unwrap();
+        let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
+            .start_session(&scratch.join("session"))
+            .expect("start X11 display");
+        set_process_xauthority(&session.env());
+        let display_name = session
+            .env()
+            .iter()
+            .find(|(k, _)| k == "DISPLAY")
+            .expect("DISPLAY")
+            .1
+            .clone();
+        let _peer = X11CustomPeer::start(
+            &display_name,
+            X11PeerMode::LegacyStringClipAndPrimary {
+                clip_string: b"caf\xe9\r\nline\r\n".to_vec(),
+                primary: b"foreign-primary".to_vec(),
+            },
+        );
+        run_x11_sel_probe(
+            &root,
+            &scratch,
+            &session.env(),
+            bin,
+            "legacy-and-primary",
+            None,
+            None,
+        )
+    };
+    let gnu_leg = run_legacy("gnu", gnu.clone());
+    let neo_leg = run_legacy("neo", neo.clone());
+    assert_eq!(
+        neo_leg, gnu_leg,
+        "legacy STRING foreign read + deactivate-mark PRIMARY flow must match GNU 31.1"
+    );
+    assert_eq!(
+        find_record(&neo_leg, "X11-SEL LEGACY-TAG "),
+        "X11-SEL LEGACY-TAG STRING"
+    );
+    assert_eq!(
+        find_record(&neo_leg, "X11-SEL PRIMARY-FOREIGN-GUARD "),
+        "X11-SEL PRIMARY-FOREIGN-GUARD #(\"foreign-primary\" 0 15 (foreign-selection UTF8_STRING))"
+    );
+    assert_eq!(
+        find_record(&neo_leg, "X11-SEL PRIMARY-OWN-REPUBLISH "),
+        "X11-SEL PRIMARY-OWN-REPUBLISH \"new\""
+    );
+
+    // 3. Bidirectional INCR with 320 KiB UTF-8 + CRLF payload (> 256 KiB max request size).
+    let in_unit = "in-h\u{00e9}llo-0123456789\r\n";
+    let in_payload = in_unit
+        .repeat((320 * 1024 / in_unit.len()) + 1)
+        .into_bytes();
+    let out_unit = "out-h\u{00e9}llo-0123456789\r\n";
+    let expected_out_payload = out_unit
+        .repeat((320 * 1024 / out_unit.len()) + 1)
+        .into_bytes();
+
+    let run_incr = |tag: &str, bin: PathBuf| -> (Vec<String>, Vec<u8>, bool) {
+        let scratch = neomacs_test_env::TestScratchDir::new(&format!("gui-x11-sel-incr-{tag}"))
+            .expect("scratch");
+        fs::create_dir_all(&scratch).unwrap();
+        let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
+            .start_session(&scratch.join("session"))
+            .expect("start X11 display");
+        set_process_xauthority(&session.env());
+        let display_name = session
+            .env()
+            .iter()
+            .find(|(k, _)| k == "DISPLAY")
+            .expect("DISPLAY")
+            .1
+            .clone();
+        let ready = scratch.join("incr.ready");
+        let done = scratch.join("incr.done");
+        let _in_peer = X11CustomPeer::start(
+            &display_name,
+            X11PeerMode::IncrClipboard {
+                payload: in_payload.clone(),
+                chunk_bytes: 32 * 1024,
+            },
+        );
+        let ready_t = ready.clone();
+        let done_t = done.clone();
+        let disp_t = display_name.clone();
+        let reader = thread::spawn(move || {
+            wait_for_file(&ready_t, "waiting for Emacs to publish 320 KiB CLIPBOARD");
+            let (bytes, used_incr) = x11_read_clipboard_with_incr(&disp_t);
+            fs::write(&done_t, b"done\n").unwrap();
+            (bytes, used_incr)
+        });
+        let records = run_x11_sel_probe(
+            &root,
+            &scratch,
+            &session.env(),
+            bin,
+            "incr",
+            Some(&ready),
+            Some(&done),
+        );
+        let (out_bytes, used_incr) = reader.join().unwrap();
+        (records, out_bytes, used_incr)
+    };
+    let (gnu_incr, gnu_out_bytes, _gnu_used_incr) = run_incr("gnu", gnu.clone());
+    let (neo_incr, neo_out_bytes, neo_used_incr) = run_incr("neo", neo.clone());
+    assert_eq!(
+        neo_incr, gnu_incr,
+        "320 KiB inbound/outbound INCR records must match GNU 31.1"
+    );
+    assert_eq!(neo_out_bytes, expected_out_payload);
+    assert_eq!(gnu_out_bytes, expected_out_payload);
+    assert!(
+        neo_used_incr,
+        "Neomacs must deliver 320 KiB X11 CLIPBOARD payload via INCR"
+    );
+
+    // 4. Re-entrant SelectionRequest(PRIMARY) during in-flight foreign CLIPBOARD read.
+    let run_reentrant = |tag: &str, bin: PathBuf| -> Vec<String> {
+        let scratch = neomacs_test_env::TestScratchDir::new(&format!("gui-x11-sel-reent-{tag}"))
+            .expect("scratch");
+        fs::create_dir_all(&scratch).unwrap();
+        let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
+            .start_session(&scratch.join("session"))
+            .expect("start X11 display");
+        set_process_xauthority(&session.env());
+        let display_name = session
+            .env()
+            .iter()
+            .find(|(k, _)| k == "DISPLAY")
+            .expect("DISPLAY")
+            .1
+            .clone();
+        let ready = scratch.join("reent.ready");
+        let done = scratch.join("reent.done");
+        let ready_t = ready.clone();
+        let done_t = done.clone();
+        let disp_t = display_name.clone();
+        let peer_thread = thread::spawn(move || {
+            wait_for_file(&ready_t, "waiting for Emacs to own PRIMARY");
+            let peer = X11CustomPeer::start(&disp_t, X11PeerMode::ReentrantClipboardFromPrimary);
+            fs::write(&done_t, b"done\n").unwrap();
+            peer
+        });
+        let records = run_x11_sel_probe(
+            &root,
+            &scratch,
+            &session.env(),
+            bin,
+            "reentrant",
+            Some(&ready),
+            Some(&done),
+        );
+        let _peer = peer_thread.join().unwrap();
+        records
+    };
+    let gnu_reent = run_reentrant("gnu", gnu);
+    let neo_reent = run_reentrant("neo", neo);
+    assert_eq!(
+        neo_reent, gnu_reent,
+        "re-entrant PRIMARY servicing during foreign CLIPBOARD read must match GNU 31.1"
+    );
+    assert_eq!(
+        find_record(&neo_reent, "X11-SEL REENTRANT "),
+        format!(
+            "X11-SEL REENTRANT {}",
+            expected_elisp_char_list("peer-saw:reentrant-prim\n")
+        )
+    );
+}

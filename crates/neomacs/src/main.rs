@@ -2377,6 +2377,19 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         )
     }
 
+    fn clipboard_owner(&mut self) -> Result<SelectionOwner, String> {
+        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        self.await_clipboard_reply(
+            ClipboardCommand::GetOwnership {
+                selection: ClipboardSelection::Clipboard,
+                expires_at: Instant::now() + CLIPBOARD_REPLY_TIMEOUT,
+                reply: reply_tx,
+            },
+            reply_rx,
+            "failed to query CLIPBOARD selection ownership",
+        )
+    }
+
     fn opening_gui_frame_pending(&self) -> bool {
         self.primary_frame.is_awaiting()
     }

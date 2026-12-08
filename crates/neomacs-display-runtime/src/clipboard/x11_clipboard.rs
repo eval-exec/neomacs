@@ -24,8 +24,6 @@
 //!   and a 64 MiB payload cap, so self-requests never deadlock and stalled
 //!   foreign owners cannot wedge the worker or display shutdown.
 
-#![allow(dead_code)]
-
 use super::text_policy::TextRead;
 use crate::thread_comm::ClipboardSelection;
 
@@ -98,7 +96,7 @@ pub(super) fn compute_incr_chunk_size(max_request_bytes: usize) -> usize {
 /// Parse an `ATOM_PAIR` property payload for a `MULTIPLE` selection request.
 /// Rejects odd counts or lists exceeding [`MAX_MULTIPLE_PAIRS`].
 pub(super) fn parse_multiple_pairs(atoms: &[u32]) -> Option<Vec<(Atom, Atom)>> {
-    if atoms.len() % 2 != 0 || atoms.len() / 2 > MAX_MULTIPLE_PAIRS {
+    if !atoms.len().is_multiple_of(2) || atoms.len() / 2 > MAX_MULTIPLE_PAIRS {
         return None;
     }
     Some(

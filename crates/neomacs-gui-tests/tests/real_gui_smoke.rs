@@ -1097,52 +1097,26 @@ fn real_gui_primary_selection_follows_deactivate_mark_after_prior_ownership() {
     // like GNU NS/w32, whereas GNU `pgtk` waits for an async `GDK_SELECTION_CLEAR`
     // that Weston never emits.)
     //
-    // X11 uses native `XA_PRIMARY` with unobservable ownership (`unknown`) and
-    // conservatively preserves a possibly foreign selection (`after_deactivate="old"`).
-    let process_local_primary = matches!(
-        backend,
-        GuiBackend::Macos | GuiBackend::Windows | GuiBackend::LinuxWayland
-    );
-    let expected_owner = if process_local_primary {
-        "this-process"
-    } else {
-        "unknown"
-    };
-    let expected_after_deactivate = if process_local_primary { "new" } else { "old" };
-
-    assert_eq!(state["owner_before"], expected_owner, "{state:#}");
-    assert_eq!(state["owned_before"], process_local_primary, "{state:#}");
+    // All desktop backends (macOS, Windows, Wayland, and native x11rb X11) now
+    // report authoritative PRIMARY ownership (`this-process` / `other-process`
+    // / `none`), so `deactivate-mark` republishes the new region after our own
+    // `gui-set-selection` and explicit disown clears ownership to `none`.
+    assert_eq!(state["owner_before"], "this-process", "{state:#}");
+    assert_eq!(state["owned_before"], true, "{state:#}");
+    assert_eq!(state["after_deactivate"], "new", "{state:#}");
+    assert_eq!(state["owner_after"], "this-process", "{state:#}");
+    assert_eq!(state["owner_p"], true, "{state:#}");
+    assert_eq!(state["exists_p"], true, "{state:#}");
+    assert_eq!(state["empty_owner"], "this-process", "{state:#}");
+    assert_eq!(state["empty_exists_p"], true, "{state:#}");
+    assert_eq!(state["disown_tested"], true, "{state:#}");
     assert_eq!(
-        state["after_deactivate"], expected_after_deactivate,
+        state["after_disown_value"],
+        serde_json::Value::Null,
         "{state:#}"
     );
-    assert_eq!(state["owner_after"], expected_owner, "{state:#}");
-    assert_eq!(state["owner_p"], process_local_primary, "{state:#}");
-    assert_eq!(state["exists_p"], true, "{state:#}");
-    assert_eq!(state["empty_owner"], expected_owner, "{state:#}");
-    assert_eq!(state["empty_exists_p"], true, "{state:#}");
-    assert_eq!(state["disown_tested"], process_local_primary, "{state:#}");
-    if process_local_primary {
-        assert_eq!(
-            state["after_disown_value"],
-            serde_json::Value::Null,
-            "{state:#}"
-        );
-        assert_eq!(state["after_disown_owner"], "none", "{state:#}");
-        assert_eq!(state["after_disown_owner_p"], false, "{state:#}");
-    } else {
-        assert_eq!(
-            state["after_disown_value"],
-            serde_json::Value::Null,
-            "{state:#}"
-        );
-        assert_eq!(
-            state["after_disown_owner"],
-            serde_json::Value::Null,
-            "{state:#}"
-        );
-        assert_eq!(state["after_disown_owner_p"], false, "{state:#}");
-    }
+    assert_eq!(state["after_disown_owner"], "none", "{state:#}");
+    assert_eq!(state["after_disown_owner_p"], false, "{state:#}");
 
     let stdout = std::fs::read_to_string(&result.artifacts.stdout).expect("stdout artifact");
     let stderr = std::fs::read_to_string(&result.artifacts.stderr).expect("stderr artifact");

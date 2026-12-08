@@ -3415,7 +3415,42 @@ pub(crate) fn builtin_gui_set_selection(args: Vec<Value>) -> EvalResult {
     Ok(Value::NIL)
 }
 
-/// (x-selection-exists-p &optional SELECTION TYPE) -> nil in batch/no-X context.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum XSelectionKind {
+    Primary,
+    Clipboard,
+    Other,
+}
+
+fn decode_x_selection_arg(
+    args: &[Value],
+    symbol_mode: neovm_value::tagged::SymbolMode,
+) -> Result<XSelectionKind, Flow> {
+    let Some(selection) = args.first() else {
+        return Ok(XSelectionKind::Primary);
+    };
+    if selection.is_nil() {
+        return Ok(XSelectionKind::Primary);
+    }
+    if selection.is_t() {
+        // GNU `src/xselect.c:2732, 2768`: `t` stands for `SECONDARY`.
+        return Ok(XSelectionKind::Other);
+    }
+    expect_symbol_key(selection)?;
+    match selection.as_symbol_name(symbol_mode) {
+        Some("PRIMARY") => Ok(XSelectionKind::Primary),
+        Some("CLIPBOARD") => Ok(XSelectionKind::Clipboard),
+        _ => Ok(XSelectionKind::Other),
+    }
+}
+
+fn has_live_gui_frame(ctx: &Context) -> bool {
+    ctx.frame_manager()
+        .selected_frame()
+        .is_some_and(|frame| frame.effective_window_system().is_some())
+}
+
+/// (x-selection-exists-p &optional SELECTION TERMINAL) -> nil in batch/no-X context.
 #[doc(hidden)]
 pub fn builtin_x_selection_exists_p(args: Vec<Value>) -> EvalResult {
     expect_max_args("x-selection-exists-p", &args, 2)?;
@@ -3427,7 +3462,39 @@ pub fn builtin_x_selection_exists_p(args: Vec<Value>) -> EvalResult {
     Ok(Value::NIL)
 }
 
-/// (x-selection-owner-p &optional SELECTION TYPE) -> nil in batch/no-X context.
+/// `(x-selection-exists-p &optional SELECTION TERMINAL)` with live display host
+/// ownership queries matching GNU `Fx_selection_exists_p` (`src/xselect.c:2740-2797`).
+#[doc(hidden)]
+pub fn builtin_x_selection_exists_p_ctx(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    expect_max_args("x-selection-exists-p", &args, 2)?;
+    let kind = decode_x_selection_arg(&args, ctx.symbol_mode())?;
+    if !has_live_gui_frame(ctx) {
+        return Ok(Value::NIL);
+    }
+    use neomacs_display_protocol::SelectionOwner;
+    let exists = ctx
+        .with_local_display_host(|_ctx, host| match kind {
+            XSelectionKind::Primary => match host.primary_selection_owner() {
+                Ok(SelectionOwner::ThisProcess | SelectionOwner::OtherProcess) => true,
+                Ok(SelectionOwner::None) => false,
+                Ok(SelectionOwner::Unknown) | Err(_) => {
+                    host.primary_selection_text().ok().flatten().is_some()
+                }
+            },
+            XSelectionKind::Clipboard => match host.clipboard_owner() {
+                Ok(SelectionOwner::ThisProcess | SelectionOwner::OtherProcess) => true,
+                Ok(SelectionOwner::None) => false,
+                Ok(SelectionOwner::Unknown) | Err(_) => {
+                    host.clipboard_text().ok().flatten().is_some()
+                }
+            },
+            XSelectionKind::Other => false,
+        })
+        .unwrap_or(false);
+    Ok(if exists { Value::T } else { Value::NIL })
+}
+
+/// (x-selection-owner-p &optional SELECTION TERMINAL) -> nil in batch/no-X context.
 #[doc(hidden)]
 pub fn builtin_x_selection_owner_p(args: Vec<Value>) -> EvalResult {
     expect_max_args("x-selection-owner-p", &args, 2)?;
@@ -3437,6 +3504,33 @@ pub fn builtin_x_selection_owner_p(args: Vec<Value>) -> EvalResult {
         expect_symbol_key(selection)?;
     }
     Ok(Value::NIL)
+}
+
+/// `(x-selection-owner-p &optional SELECTION TERMINAL)` with live display host
+/// ownership queries matching GNU `Fx_selection_owner_p` (`src/xselect.c:2712-2738`).
+#[doc(hidden)]
+pub fn builtin_x_selection_owner_p_ctx(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+    expect_max_args("x-selection-owner-p", &args, 2)?;
+    let kind = decode_x_selection_arg(&args, ctx.symbol_mode())?;
+    if !has_live_gui_frame(ctx) {
+        return Ok(Value::NIL);
+    }
+    use neomacs_display_protocol::SelectionOwner;
+    let owned = ctx
+        .with_local_display_host(|_ctx, host| match kind {
+            XSelectionKind::Primary => {
+                matches!(
+                    host.primary_selection_owner(),
+                    Ok(SelectionOwner::ThisProcess)
+                )
+            }
+            XSelectionKind::Clipboard => {
+                matches!(host.clipboard_owner(), Ok(SelectionOwner::ThisProcess))
+            }
+            XSelectionKind::Other => false,
+        })
+        .unwrap_or(false);
+    Ok(if owned { Value::T } else { Value::NIL })
 }
 
 /// (x-uses-old-gtk-dialog) -> nil

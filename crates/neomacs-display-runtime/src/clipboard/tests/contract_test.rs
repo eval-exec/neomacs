@@ -192,6 +192,35 @@ fn live_backend_satisfies_the_text_contract() {
     if std::env::var_os("NEOMACS_CLIPBOARD_LIVE_TEST").is_none() {
         return;
     }
-    let mut backend = ArboardClipboard::new().expect("system clipboard should open");
-    assert_contract(&mut backend);
+    #[cfg(target_os = "linux")]
+    {
+        struct StandaloneX11(x11_clipboard::X11ClipboardClient);
+        impl ClipboardBackend for StandaloneX11 {
+            fn set_text(
+                &mut self,
+                selection: ClipboardSelection,
+                text: Option<&str>,
+            ) -> Result<(), String> {
+                self.0.store(selection, text.map(str::to_owned))
+            }
+            fn text(
+                &mut self,
+                selection: ClipboardSelection,
+            ) -> Result<text_policy::TextRead, String> {
+                self.0.load(selection)
+            }
+            fn owner(&mut self, selection: ClipboardSelection) -> Result<SelectionOwner, String> {
+                self.0.owner(selection)
+            }
+        }
+        let mut backend = StandaloneX11(
+            x11_clipboard::X11ClipboardClient::connect(None).expect("X11 clipboard should connect"),
+        );
+        assert_contract(&mut backend);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut backend = ArboardClipboard::new().expect("system clipboard should open");
+        assert_contract(&mut backend);
+    }
 }

@@ -285,7 +285,8 @@ checksum = "c3d036a3c4ab069c7b410a2ce876bd74808d2d0888a82667669f8e783a898bf1"
 [[package]]
 name = "arboard"
 version = "3.6.1"
-source = "git+https://github.com/neomacs-deps/arboard?rev=ec7cdd607fa24ee7b16a705faf7ad6d7300051f4#ec7cdd607fa24ee7b16a705faf7ad6d7300051f4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0348a1c054491f4bfe6ab86a7b6ab1e44e45d899005de92f58b3df180b36ddaf"
 dependencies = [
  "clipboard-win",
  "image",

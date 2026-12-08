@@ -55,18 +55,42 @@ impl ClipboardService {
                     .display_handle()
                     .map_err(|err| format!("failed to access the native display: {err}"))?
                     .as_raw();
-                if let RawDisplayHandle::Wayland(raw_display) = raw_display {
-                    tracing::info!(
-                        "Clipboard service using the native Wayland data-device backend"
-                    );
-                    // SAFETY: WaylandClipboard owns `display`, which keeps this
-                    // wl_display alive until after `clipboard` is dropped.
-                    let clipboard = unsafe {
-                        wayland_clipboard::WaylandClipboardClient::new(
-                            raw_display.display.as_ptr(),
-                        )?
-                    };
-                    return Self::start(WaylandClipboard::new(clipboard, display));
+                // XWayland rule: dispatch strictly on winit's `RawDisplayHandle`
+                // rather than `WAYLAND_DISPLAY` / `DISPLAY` environment
+                // variables.  An X11 or XWayland window running inside a Wayland
+                // session exposes `RawDisplayHandle::Xlib` / `Xcb` and therefore
+                // always selects the native `x11rb` backend connected to winit's
+                // X display, never opening a surface-less Wayland connection.
+                match raw_display {
+                    RawDisplayHandle::Wayland(raw_display) => {
+                        tracing::info!(
+                            "Clipboard service using the native Wayland data-device backend"
+                        );
+                        // SAFETY: WaylandClipboard owns `display`, which keeps this
+                        // wl_display alive until after `clipboard` is dropped.
+                        let clipboard = unsafe {
+                            wayland_clipboard::WaylandClipboardClient::new(
+                                raw_display.display.as_ptr(),
+                            )?
+                        };
+                        return Self::start(WaylandClipboard::new(clipboard, display));
+                    }
+                    RawDisplayHandle::Xlib(raw_display) => {
+                        let display_name = xlib_display_name(raw_display.display);
+                        tracing::info!(
+                            display = ?display_name,
+                            "Clipboard service using the native x11rb X11 backend"
+                        );
+                        let client =
+                            x11_clipboard::X11ClipboardClient::connect(display_name.as_deref())?;
+                        return Self::start(X11Clipboard::new(client, display));
+                    }
+                    RawDisplayHandle::Xcb(_) => {
+                        tracing::info!("Clipboard service using the native x11rb X11 backend");
+                        let client = x11_clipboard::X11ClipboardClient::connect(None)?;
+                        return Self::start(X11Clipboard::new(client, display));
+                    }
+                    _ => {}
                 }
             }
             _ => {
@@ -362,20 +386,9 @@ impl ClipboardBackend for ArboardClipboard {
                     ClipboardSelection::Clipboard => LinuxClipboardKind::Clipboard,
                     ClipboardSelection::Primary => LinuxClipboardKind::Primary,
                 };
-                // `text_with_ownership` checks `GetSelectionOwner == server.win_id`
-                // on the same X11 connection that issued `SetSelectionOwner` (zero
-                // cross-socket race, zero extra round trips).  Own selections stay
-                // `SelectionValue::Decoded` verbatim; foreign selections carry
-                // `SelectionValue::ForeignBytes` for Lisp coding/EOL decoding.
                 Self::text_result(
-                    self.clipboard.get().clipboard(kind).text_with_ownership(),
-                    |(text, served_locally)| {
-                        if served_locally {
-                            SelectionValue::Decoded(text)
-                        } else {
-                            SelectionValue::foreign_utf8(text.into_bytes())
-                        }
-                    },
+                    self.clipboard.get().clipboard(kind).text(),
+                    SelectionValue::Decoded,
                 )
             }
             _ => {
@@ -403,6 +416,61 @@ impl ClipboardBackend for ArboardClipboard {
                 })
             }
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn xlib_display_name(display: Option<std::ptr::NonNull<std::ffi::c_void>>) -> Option<String> {
+    let ptr = display?;
+    let xlib = x11_dl::xlib::Xlib::open().ok()?;
+    // SAFETY: `display` comes from a live `OwnedDisplayHandle` and
+    // `XDisplayString` returns a NUL-terminated string owned by Xlib.
+    let cstr = unsafe {
+        let raw = (xlib.XDisplayString)(ptr.as_ptr().cast::<x11_dl::xlib::Display>());
+        if raw.is_null() {
+            return None;
+        }
+        std::ffi::CStr::from_ptr(raw)
+    };
+    cstr.to_str()
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+#[cfg(target_os = "linux")]
+struct X11Clipboard {
+    // Field order is significant: drop the X11 client before winit's display handle.
+    client: x11_clipboard::X11ClipboardClient,
+    _display_owner: OwnedDisplayHandle,
+}
+
+#[cfg(target_os = "linux")]
+impl X11Clipboard {
+    fn new(client: x11_clipboard::X11ClipboardClient, display: OwnedDisplayHandle) -> Self {
+        Self {
+            client,
+            _display_owner: display,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl ClipboardBackend for X11Clipboard {
+    fn set_text(
+        &mut self,
+        selection: ClipboardSelection,
+        text: Option<&str>,
+    ) -> Result<(), String> {
+        self.client.store(selection, text.map(str::to_owned))
+    }
+
+    fn text(&mut self, selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
+        self.client.load(selection)
+    }
+
+    fn owner(&mut self, selection: ClipboardSelection) -> Result<SelectionOwner, String> {
+        self.client.owner(selection)
     }
 }
 

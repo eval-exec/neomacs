@@ -1679,16 +1679,16 @@ pub(crate) fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     #[cfg(not(any(windows, target_os = "macos")))]
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "x-selection-exists-p",
-        NativeFn::ContextVec(|_ctx, args| {
-            crate::emacs_core::display::builtin_x_selection_exists_p(args)
+        NativeFn::ContextVec(|ctx, args| {
+            crate::emacs_core::display::builtin_x_selection_exists_p_ctx(ctx, args)
         }),
         SubrArity::new(0, Some(2)),
     )));
     #[cfg(not(any(windows, target_os = "macos")))]
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "x-selection-owner-p",
-        NativeFn::ContextVec(|_ctx, args| {
-            crate::emacs_core::display::builtin_x_selection_owner_p(args)
+        NativeFn::ContextVec(|ctx, args| {
+            crate::emacs_core::display::builtin_x_selection_owner_p_ctx(ctx, args)
         }),
         SubrArity::new(0, Some(2)),
     )));

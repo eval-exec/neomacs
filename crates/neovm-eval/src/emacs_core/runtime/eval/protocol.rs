@@ -528,6 +528,9 @@ pub trait DisplayHost {
     fn primary_selection_owner(&mut self) -> Result<SelectionOwner, String> {
         Err("PRIMARY selection ownership is unsupported by this display host".to_owned())
     }
+    fn clipboard_owner(&mut self) -> Result<SelectionOwner, String> {
+        Ok(SelectionOwner::Unknown)
+    }
     fn set_gui_frame_geometry_hints(
         &mut self,
         _frame_id: FrameId,

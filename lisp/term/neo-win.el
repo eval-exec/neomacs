@@ -505,15 +505,18 @@ Own selections return the stored Lisp string verbatim (with text
 properties and `eq' identity preserved) when the host confirms it still
 serves our selection.  Foreign selections on Linux arrive as raw unibyte
 bytes tagged with `foreign-selection':
-- For `UTF8_STRING' and `text/plain;charset=utf-8', return the raw
-  tagged bytes so unmodified `gui-get-selection' (`lisp/select.el')
-  decodes them with GNU's coding/EOL rules.
-- For `STRING' (used by `gui--selection-value-internal' for window
-  systems outside `(x pgtk haiku)') and `TEXT', decode here with
-  `(or next-selection-coding-system selection-coding-system \\='utf-8)'
+- For `UTF8_STRING' and `text/plain;charset=utf-8', or for `STRING' when
+  the foreign payload is itself tagged `STRING' (legacy Latin-1 X11 peer),
+  return the raw tagged bytes so unmodified `gui-get-selection'
+  (`lisp/select.el') decodes them with GNU's coding/EOL rules.
+- For `STRING' with non-`STRING' foreign bytes (used by
+  `gui--selection-value-internal' for window systems outside
+  `(x pgtk haiku)') and `TEXT', decode here with
+  `(or next-selection-coding-system selection-coding-system
+       (if (eq tag \\='STRING) \\='iso-8859-1 \\='utf-8))'
   and return the untagged string — matching the untagged-return contract
-  of GNU's `ns'/`w32' backends while applying GNU `x'/`pgtk''s `utf-8'
-  undecided-EOL detection."
+  of GNU's `ns'/`w32' backends while applying GNU `x'/`pgtk''s undecided-EOL
+  detection."
   (when (memq target-type neo--text-selection-targets)
     (let ((raw (cond
                 ((eq selection-symbol 'CLIPBOARD)
@@ -529,15 +532,17 @@ bytes tagged with `foreign-selection':
         nil)
        ((and (stringp raw)
              (get-text-property 0 'foreign-selection raw))
-        (setq neo--local-selection-alist
-              (assq-delete-all selection-symbol neo--local-selection-alist))
-        (if (memq target-type '(STRING TEXT))
-            (let ((coding (or next-selection-coding-system
-                              selection-coding-system
-                              'utf-8)))
-              (prog1 (decode-coding-string raw coding)
-                (setq next-selection-coding-system nil)))
-          raw))
+        (let ((tag (get-text-property 0 'foreign-selection raw)))
+          (setq neo--local-selection-alist
+                (assq-delete-all selection-symbol neo--local-selection-alist))
+          (if (and (memq target-type '(STRING TEXT))
+                   (not (and (eq target-type 'STRING) (eq tag 'STRING))))
+              (let ((coding (or next-selection-coding-system
+                                selection-coding-system
+                                (if (eq tag 'STRING) 'iso-8859-1 'utf-8))))
+                (prog1 (decode-coding-string raw coding)
+                  (setq next-selection-coding-system nil)))
+            raw)))
        (t
         (let ((entry (cdr (assq selection-symbol neo--local-selection-alist))))
           (if (and entry
@@ -555,9 +560,12 @@ bytes tagged with `foreign-selection':
     (when (fboundp 'neomacs-clipboard-get)
       (let ((text (neomacs-clipboard-get)))
         (and text (not (string-empty-p text))))))
-   ((eq selection 'PRIMARY)
-    (when (fboundp 'neomacs-primary-selection-get)
-      (not (null (neomacs-primary-selection-get)))))))
+   ((memq selection '(nil PRIMARY))
+    (let ((owner (and (fboundp 'neomacs-primary-selection-owner)
+                      (neomacs-primary-selection-owner))))
+      (or (memq owner '(this-process other-process))
+          (and (fboundp 'neomacs-primary-selection-get)
+               (not (null (neomacs-primary-selection-get)))))))))
 
 (defcustom x-display-cursor-at-start-of-preedit-string nil
   "If non-nil, display the cursor at the start of any pre-edit text."
