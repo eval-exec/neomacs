@@ -24,6 +24,10 @@ impl WebContentOffset {
 }
 
 /// One already-clipped WebView occurrence in a sealed display presentation.
+///
+/// Content, visible bounds and their offset are logical pixels. `device_scale`
+/// describes backing resolution; native backends convert at their own API
+/// boundary rather than reinterpreting these rectangles as device pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedWebViewPlacement {
     view: WebViewId,

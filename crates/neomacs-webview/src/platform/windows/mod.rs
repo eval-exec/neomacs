@@ -37,6 +37,9 @@ use crate::{
     WebViewModifiers, WebViewScrollDelta, WebViewSystemConfig, WebViewWake,
 };
 
+mod geometry;
+use geometry::{RawPixelPlacement, RawPixelScale};
+
 struct ComApartment;
 
 impl ComApartment {
@@ -136,6 +139,7 @@ pub(crate) struct WindowsWebView {
     process_failed_token: i64,
     got_focus_token: i64,
     lost_focus_token: i64,
+    pixel_scale: RawPixelScale,
 }
 
 impl WindowsWebView {
@@ -193,6 +197,7 @@ impl WindowsWebView {
             process_failed_token: 0,
             got_focus_token: 0,
             lost_focus_token: 0,
+            pixel_scale: RawPixelScale::default(),
         };
         view.install_event_handlers()?;
         if let Some(navigation) = request.navigation() {
@@ -398,53 +403,53 @@ impl WindowsWebView {
         events
     }
 
-    fn set_model_size(&self, width: u32, height: u32) -> Result<(), String> {
+    fn set_model_size(&self, size: crate::WebContentSize) -> Result<(), String> {
+        let (width, height) = self.pixel_scale.model_size(size);
         unsafe {
             self.controller.SetBounds(RECT {
                 left: 0,
                 top: 0,
-                right: saturating_i32(width),
-                bottom: saturating_i32(height),
+                right: width,
+                bottom: height,
             })
         }
         .map_err(|error| format!("failed to resize WebView2: {error}"))
     }
 
     fn present(
-        &self,
+        &mut self,
         host: &HostComposition,
         placement: &crate::ResolvedWebViewPlacement,
     ) -> Result<(), String> {
-        let content = placement.content_rect();
-        let visible = placement.visible_rect();
-        let offset = placement.content_offset();
+        let geometry = RawPixelPlacement::new(placement);
         unsafe {
             self.controller3
                 .SetBoundsMode(COREWEBVIEW2_BOUNDS_MODE_USE_RAW_PIXELS)
-                .and_then(|()| {
-                    self.controller3
-                        .SetRasterizationScale(f64::from(placement.device_scale().get()))
-                })
+                // The sealed scene owns the scale for bounds and input too;
+                // WebView2 must not independently replace that scale on a DPI event.
+                .and_then(|()| self.controller3.SetShouldDetectMonitorScaleChanges(false))
+                .and_then(|()| self.controller3.SetRasterizationScale(geometry.scale.get()))
                 .and_then(|()| {
                     self.controller.SetBounds(RECT {
                         left: 0,
                         top: 0,
-                        right: round_i32(content.width()),
-                        bottom: round_i32(content.height()),
+                        right: geometry.width,
+                        bottom: geometry.height,
                     })
                 })
-                .and_then(|()| self.visual.SetOffsetX2(content.x()))
-                .and_then(|()| self.visual.SetOffsetY2(content.y()))
-                .and_then(|()| self.clip.SetLeft2(offset.x()))
-                .and_then(|()| self.clip.SetTop2(offset.y()))
-                .and_then(|()| self.clip.SetRight2(offset.x() + visible.width()))
-                .and_then(|()| self.clip.SetBottom2(offset.y() + visible.height()))
+                .and_then(|()| self.visual.SetOffsetX2(geometry.origin_x))
+                .and_then(|()| self.visual.SetOffsetY2(geometry.origin_y))
+                .and_then(|()| self.clip.SetLeft2(geometry.clip_left))
+                .and_then(|()| self.clip.SetTop2(geometry.clip_top))
+                .and_then(|()| self.clip.SetRight2(geometry.clip_right))
+                .and_then(|()| self.clip.SetBottom2(geometry.clip_bottom))
                 .and_then(|()| self.controller.SetIsVisible(true))
                 .and_then(|()| host.device.Commit())
                 .map_err(|error| {
                     format!("failed to present WebView2 composition visual: {error}")
                 })?;
         }
+        self.pixel_scale = geometry.scale;
         Ok(())
     }
 
@@ -469,7 +474,7 @@ impl WindowsWebView {
                 COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE,
                 mouse_modifiers(modifiers),
                 0,
-                webview_point(position),
+                webview_point(position, self.pixel_scale),
             ),
             WebViewInput::PointerButton {
                 position,
@@ -482,7 +487,7 @@ impl WindowsWebView {
                     kind,
                     mouse_modifiers(modifiers) | held,
                     data,
-                    webview_point(position),
+                    webview_point(position, self.pixel_scale),
                 )
             }
             WebViewInput::Scroll {
@@ -508,7 +513,7 @@ impl WindowsWebView {
                     kind,
                     mouse_modifiers(modifiers),
                     wheel_data(delta),
-                    webview_point(position),
+                    webview_point(position, self.pixel_scale),
                 )
             }
         };
@@ -870,7 +875,7 @@ impl Platform for WindowsPlatform {
 
     fn update(&mut self, view: &mut Self::View, update: PlatformUpdate<'_>) -> Result<(), String> {
         match update {
-            PlatformUpdate::ModelSize(size) => view.set_model_size(size.width(), size.height()),
+            PlatformUpdate::ModelSize(size) => view.set_model_size(size),
             PlatformUpdate::Navigation(target) => view.update_navigation(target),
             PlatformUpdate::History(action) => view.history(action),
             PlatformUpdate::EvaluateScript(request) => view.evaluate_script(request),
@@ -1065,11 +1070,9 @@ fn mouse_button(
     ))
 }
 
-fn webview_point(point: WebContentPoint) -> POINT {
-    POINT {
-        x: round_i32(point.x()),
-        y: round_i32(point.y()),
-    }
+fn webview_point(point: WebContentPoint, scale: RawPixelScale) -> POINT {
+    let (x, y) = scale.point(point);
+    POINT { x, y }
 }
 
 fn wheel_data(delta: f32) -> u32 {
@@ -1081,10 +1084,10 @@ fn round_i32(value: f32) -> i32 {
     value.round().clamp(i32::MIN as f32, i32::MAX as f32) as i32
 }
 
-fn saturating_i32(value: u32) -> i32 {
-    value.min(i32::MAX as u32) as i32
-}
-
 #[cfg(test)]
 #[path = "tests/windows_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/native_geometry_test.rs"]
+mod native_geometry_test;

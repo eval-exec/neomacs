@@ -828,17 +828,17 @@ impl MacWebView {
             self.web.set_emacs_view(Some(host.retain()));
         }
 
-        // Frame geometry is expressed in root-surface device pixels; AppKit
-        // consumes logical points.  The typed scale is validated at scene
-        // construction, so this is the only conversion boundary.
-        let scale = f64::from(placement.device_scale().get());
+        // RootSurfaceRect carries LogicalPixels, which are AppKit points on
+        // macOS. Keep placement, clipping and model resize in that same unit;
+        // AppKit applies the window's backing scale when it draws the view.
+        // Dividing here would halve both extent and pane origin on Retina.
         let content = placement.content_rect();
         let visible = placement.visible_rect();
         let offset = placement.content_offset();
-        let visible_width = f64::from(visible.width()) / scale;
-        let visible_height = f64::from(visible.height()) / scale;
-        let visible_x = f64::from(visible.x()) / scale;
-        let visible_y = f64::from(visible.y()) / scale;
+        let visible_width = f64::from(visible.width());
+        let visible_height = f64::from(visible.height());
+        let visible_x = f64::from(visible.x());
+        let visible_y = f64::from(visible.y());
         let host_y = if host.isFlipped() {
             visible_y
         } else {
@@ -850,14 +850,8 @@ impl MacWebView {
             NSSize::new(visible_width, visible_height),
         ));
         self.web.setFrame(NSRect::new(
-            NSPoint::new(
-                -f64::from(offset.x()) / scale,
-                -f64::from(offset.y()) / scale,
-            ),
-            NSSize::new(
-                f64::from(content.width()) / scale,
-                f64::from(content.height()) / scale,
-            ),
+            NSPoint::new(-f64::from(offset.x()), -f64::from(offset.y())),
+            NSSize::new(f64::from(content.width()), f64::from(content.height())),
         ));
         self.clip.setHidden(false);
         self.hidden = false;

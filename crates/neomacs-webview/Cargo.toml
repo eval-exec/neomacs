@@ -52,12 +52,22 @@ bindgen = { workspace = true, optional = true }
 pkg-config = { workspace = true, optional = true }
 
 [dev-dependencies]
+neomacs-test-env.workspace = true
 static_assertions.workspace = true
 
 [lints]
 workspace = true
 
-# Every file in tests/ is a module of this one binary.
+# Portable integration suites share one libtest binary. AppKit's native
+# regression below needs its own process main thread.
 [[test]]
 name = "webview"
 path = "tests/webview.rs"
+
+# AppKit and WKWebView must run on the executable's main thread. The runner
+# supports nextest's libtest discovery protocol; no graphical work occurs at list.
+[[test]]
+name = "native_macos"
+path = "tests/native_macos.rs"
+harness = false
+required-features = ["webview"]

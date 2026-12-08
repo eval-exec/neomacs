@@ -179,12 +179,38 @@ jobs:
             --no-tests=fail 2>&1 | tee nextest-w32-signal.txt
           grep -E 'Summary \[.*\] 4 tests run:' nextest-w32-signal.txt
 
+      # #950: WebView2 raw bounds, composition placement and mouse points
+      # convert the logical presentation exactly once, including at scale two.
+      - name: Test Windows WebView2 presentation geometry and input
+        if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TERM_COLOR=never
+          cargo nextest run --locked -p neomacs-webview --features webview --lib \
+            -E 'test(windows_raw_pixel_) | test(windows_webview2_presented_viewport_and_input_follow_logical_extent_at_scale_two)' \
+            --no-tests=fail --success-output final 2>&1 | tee nextest-webview2-geometry.txt
+          grep -E 'Summary \[.*\] 3 tests run:' nextest-webview2-geometry.txt
+
       - name: Test CoreText Thin-only font matching
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: >-
           cargo nextest run --locked -p neomacs-layout-engine --lib
           -E 'test(registered_coretext_thin_fixture_enumerates_and_opens_with_normal_preference)'
           --no-tests=fail
+
+      # WKWebView must run on the process main thread. Its native test runner
+      # checks actual AppKit frames and the settled DOM viewport after idle.
+      - name: Test native macOS xwidget logical presentation geometry
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TERM_COLOR=never
+          cargo nextest run --locked -p neomacs-webview --features webview \
+            --test native_macos -E 'test(retina_presented_geometry)' \
+            --no-tests=fail --success-output final 2>&1 | tee nextest-retina-geometry.txt
+          grep -E 'Summary \[.*\] 1 tests? run:' nextest-retina-geometry.txt
 
       - name: cargo check minimal capability build
         if: ${{ !cancelled() && matrix.label == 'linux-x86_64' }}
