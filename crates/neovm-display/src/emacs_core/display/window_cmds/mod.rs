@@ -7133,7 +7133,7 @@ fn scroll_down_batch_error() -> Flow {
 }
 
 fn scroll_lines_in_state(
-    vars: VariableView<'_>,
+    context_lines: i64,
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     arg: Option<&Value>,
@@ -7147,11 +7147,7 @@ fn scroll_lines_in_state(
                 .ok()
                 .and_then(|v| v.as_fixnum())
                 .unwrap_or(24);
-            let ctx = vars
-                .value_by_name("next-screen-context-lines")
-                .and_then(|v| v.as_fixnum())
-                .unwrap_or(2);
-            return -((wh - ctx).max(1) * direction);
+            return -((wh - context_lines).max(1) * direction);
         }
         // Explicit line count.
         let n = match v.kind() {
@@ -7165,11 +7161,7 @@ fn scroll_lines_in_state(
         .ok()
         .and_then(|v| v.as_fixnum())
         .unwrap_or(24);
-    let ctx = vars
-        .value_by_name("next-screen-context-lines")
-        .and_then(|v| v.as_fixnum())
-        .unwrap_or(2);
-    (wh - ctx).max(1) * direction
+    (wh - context_lines).max(1) * direction
 }
 /// Whether `buffer_id` triggers GNU `window_scroll`'s `long_lines_truncated`
 /// condition (`src/window.c:6157-6176`).
@@ -7187,62 +7179,26 @@ fn whole_scroll_long_lines_truncated(
     buffer.truncate_lines_p() || EditHost::long_line_partial_width_truncation(eval, buffer_id)
 }
 
-/// Mirror GNU `window_scroll` (`src/window.c:6178-6179`):
-/// `if (whole && (fast_but_imprecise_scrolling || long_lines_truncated))
-///   specbind (Qfontification_functions, Qnil);`
-///
-/// Binds `fontification-functions` to `nil` in `buffer_id` (covering both
-/// buffer-local and global bindings) so both `snapshot_has_pending_fontification`
-/// and any fallback display walk inside `pos-visible-in-window-p` or scrolling
-/// see `fontification-functions == nil`, then restores the binding and caller's
-/// current buffer via `unbind_to_with_result` on normal return or error.
-fn with_whole_scroll_fontification_inhibited(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    buffer_id: BufferId,
-    body: impl FnOnce(&mut neovm_eval::emacs_core::eval::Context) -> EvalResult,
-) -> EvalResult {
-    let saved_buffer = eval.edit.buffers.current_buffer().map(|b| b.id());
-    let switched = saved_buffer != Some(buffer_id);
-    if switched {
-        let _ = eval.set_current_buffer_unrecorded(buffer_id);
-    }
-    let count = eval.specpdl().len();
-    if let Err(flow) = eval.try_specbind_or_unwind_to(
-        count,
-        neovm_value::intern::WellKnown::FontificationFunctions.id(),
-        Value::NIL,
-    ) {
-        if switched && let Some(prev) = saved_buffer {
-            let _ = eval.set_current_buffer_unrecorded(prev);
-        }
-        return Err(flow);
-    }
-    let result = body(eval);
-    let result = eval.unbind_to_with_result(count, result);
-    if switched && let Some(prev) = saved_buffer {
-        let _ = eval.set_current_buffer_unrecorded(prev);
-    }
-    result
-}
-
 /// GNU `window_scroll_for_long_lines` (`src/window.c:6242-6315`), reached
 /// from `window_scroll` when `whole && long_lines_truncated`
 /// (`src/window.c:6157-6182`).  Whole-window scrolls only: nil ARG and `-`
-/// are whole, a numeric ARG is not (`src/window.c:7008-7014`).
+/// (`EQ (n, Qminus)`) are whole, a numeric ARG or uninterned `"-"` is not
+/// (`src/window.c:7007-7015`).
 ///
 /// The path is deliberately simplified exactly as GNU's: `n` is multiplied by
 /// `max (1, ht - next-screen-context-lines)`, motion goes through `vmotion`
 /// (`MotionEngine::ComputeMotion`), and scroll-margin /
-/// scroll-preserve-screen-position are not honored. Callers establish GNU's
-/// `specbind (Qfontification_functions, Qnil)` (`src/window.c:6178-6179`)
-/// before entering so the `pos-visible-in-window-p` check below never runs
-/// fontification callbacks.
+/// scroll-preserve-screen-position are not honored. `run_scroll_command`
+/// switches to the selected window's buffer (`src/window.c:6992-6997`) and
+/// binds `fontification-functions` to `nil` (`src/window.c:6178-6179`) before
+/// calling this helper so `pos-visible-in-window-p` never runs fontification
+/// callbacks.
 fn try_scroll_long_lines(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     arg: Option<&Value>,
     direction: i64,
 ) -> Result<bool, Flow> {
-    let minus = arg.is_some_and(|value| value.as_bare_symbol_name() == Some("-"));
+    let minus = arg.is_some_and(|value| neovm_value::value::eq_value(value, &Value::symbol("-")));
     let whole = match arg {
         None => true,
         Some(value) if value.is_nil() => true,
@@ -7371,6 +7327,17 @@ fn try_scroll_long_lines(
     Ok(true)
 }
 
+/// Mirror GNU `scroll_command` (`src/window.c:6992-7023`) and `window_scroll`
+/// (`src/window.c:6153-6199`):
+///
+/// 1. Unconditionally switch to the selected window's buffer under an
+///    `ExcursionScope` when it differs from the current buffer, restoring the
+///    caller's buffer and point on normal return or error.
+/// 2. Classify `whole` via GNU's `NILP (n) || EQ (n, Qminus)`
+///    (`src/window.c:7007-7015`), never by symbol name.
+/// 3. When `whole && (fast-but-imprecise-scrolling || long_lines_truncated)`,
+///    bind `fontification-functions` to `nil` on `specpdl` and unwind LIFO
+///    before leaving the excursion scope (`src/window.c:6178-6179, 6196`).
 fn run_scroll_command(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     arg: Option<Value>,
@@ -7378,7 +7345,7 @@ fn run_scroll_command(
 ) -> EvalResult {
     let whole = arg
         .as_ref()
-        .is_none_or(|v| v.is_nil() || v.as_bare_symbol_name() == Some("-"));
+        .is_none_or(|v| v.is_nil() || neovm_value::value::eq_value(v, &Value::symbol("-")));
     let selected_buffer = {
         let frame = ensure_selected_frame_id(eval);
         let selected_window = eval
@@ -7396,37 +7363,57 @@ fn run_scroll_command(
                 .and_then(|window| window.buffer_id())
         })
     };
-    let inhibit_fontification = whole
-        && selected_buffer.is_some_and(|buffer_id| {
-            eval.builtin_var_value_by_name("fast-but-imprecise-scrolling")
-                .is_some_and(|v| v.is_truthy())
-                || whole_scroll_long_lines_truncated(eval, buffer_id)
-        });
-    let body = |eval: &mut neovm_eval::emacs_core::eval::Context| -> EvalResult {
-        if try_scroll_long_lines(eval, arg.as_ref(), direction)? {
+    let run_in_window_buffer = |eval: &mut neovm_eval::emacs_core::eval::Context| -> EvalResult {
+        let inhibit_fontification = whole
+            && selected_buffer.is_some_and(|buffer_id| {
+                eval.builtin_var_value_by_name("fast-but-imprecise-scrolling")
+                    .is_some_and(|v| v.is_truthy())
+                    || whole_scroll_long_lines_truncated(eval, buffer_id)
+            });
+        let body = |eval: &mut neovm_eval::emacs_core::eval::Context| -> EvalResult {
+            if try_scroll_long_lines(eval, arg.as_ref(), direction)? {
+                eval.invalidate_redisplay();
+                return Ok(Value::NIL);
+            }
+            if crate::emacs_core::xdisp::motion::paging::try_scroll(eval, arg.clone(), direction)? {
+                eval.invalidate_redisplay();
+                return Ok(Value::NIL);
+            }
+            let context_lines = eval
+                .builtin_var_value_by_name("next-screen-context-lines")
+                .and_then(|v| v.as_fixnum())
+                .unwrap_or(2);
+            let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+            let lines =
+                scroll_lines_in_state(context_lines, frames, &mut buffers, arg.as_ref(), direction);
+            let result = scroll_by_screen_lines(eval, lines, whole);
             eval.invalidate_redisplay();
-            return Ok(Value::NIL);
+            result
+        };
+        if inhibit_fontification {
+            let count = eval.specpdl().len();
+            eval.try_specbind_or_unwind_to(
+                count,
+                neovm_value::intern::WellKnown::FontificationFunctions.id(),
+                Value::NIL,
+            )?;
+            let result = body(eval);
+            eval.unbind_to_with_result(count, result)
+        } else {
+            body(eval)
         }
-        if crate::emacs_core::xdisp::motion::paging::try_scroll(eval, arg.clone(), direction)? {
-            eval.invalidate_redisplay();
-            return Ok(Value::NIL);
-        }
-        let (obarray, owner, frames, mut buffers) = eval.variable_view_and_frames_buffer_view_mut();
-        let lines = scroll_lines_in_state(
-            VariableView::new(obarray, owner),
-            frames,
-            &mut buffers,
-            arg.as_ref(),
-            direction,
-        );
-        let result = scroll_by_screen_lines(eval, lines, whole);
-        eval.invalidate_redisplay();
-        result
     };
-    if inhibit_fontification && let Some(buffer_id) = selected_buffer {
-        with_whole_scroll_fontification_inhibited(eval, buffer_id, body)
+    if let Some(buffer_id) = selected_buffer
+        && eval.edit.buffers.current_buffer_id() != Some(buffer_id)
+    {
+        let mut excursion = neovm_eval::emacs_core::eval::ExcursionScope::enter(eval);
+        excursion
+            .context()
+            .set_current_buffer_unrecorded(buffer_id)?;
+        let result = run_in_window_buffer(excursion.context());
+        excursion.finish(result)
     } else {
-        body(eval)
+        run_in_window_buffer(eval)
     }
 }
 

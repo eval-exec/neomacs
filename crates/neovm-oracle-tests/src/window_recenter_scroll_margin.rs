@@ -150,3 +150,77 @@ fn oracle_fontified_property_with_unrelated_and_semantic_overlays_914() {
         expect,
     );
 }
+
+#[test]
+fn oracle_scroll_command_uninterned_minus_and_window_buffer_switch() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    // GNU `scroll_command` (`src/window.c:6992-7023`):
+    // - N5: `EQ (n, Qminus)` classifies whole-window backward scroll; an
+    //   uninterned `(make-symbol "-")` is non-whole (`prefix-numeric-value` = 1)
+    //   and must match `(scroll-up 1)` under `scroll-preserve-screen-position = t`.
+    // - N6: when the selected window's buffer differs from `current-buffer`,
+    //   `scroll_command` unconditionally switches to `w->contents` under
+    //   `record_unwind_protect_excursion`, restoring caller buffer & point on
+    //   both normal return and error.
+    let expect = expect_test::expect![[
+        r#""OK (((1 6 6 2) (uninterned-minus 6 6 2)) ((beginning-of-buffer t 5) 2 (t 5) 21 (t 5)))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(
+        r#"(let ((n5
+       (let ((scroll-preserve-screen-position t))
+         (mapcar (lambda (arg)
+                   (let ((buf (generate-new-buffer "*n5-psp*")))
+                     (unwind-protect
+                         (with-current-buffer buf
+                           (dotimes (i 100) (insert (format "line-%03d\n" i)))
+                           (goto-char (point-min))
+                           (set-window-buffer (selected-window) buf)
+                           (set-window-start (selected-window) 1)
+                           (forward-line 5)
+                           (let* ((pt-before (line-number-at-pos (point)))
+                                  (_ (scroll-up arg))
+                                  (pt-after (line-number-at-pos (point)))
+                                  (ws-after (line-number-at-pos (window-start))))
+                             (list (if (symbolp arg) 'uninterned-minus arg)
+                                   pt-before pt-after ws-after)))
+                       (kill-buffer buf))))
+                 (list 1 (make-symbol "-")))))
+      (n6
+       (let ((buf-a (generate-new-buffer "*n6-a*"))
+             (buf-b (generate-new-buffer "*n6-b*")))
+         (unwind-protect
+             (progn
+               (with-current-buffer buf-a
+                 (dotimes (i 100) (insert (format "line-%03d\n" i)))
+                 (goto-char (point-min))
+                 (setq-local next-screen-context-lines 0))
+               (with-current-buffer buf-b
+                 (insert "other-1\nother-2\nother-3\n")
+                 (goto-char 5)
+                 (setq-local next-screen-context-lines 15))
+               (set-window-buffer (selected-window) buf-a)
+               (set-window-start (selected-window) 1)
+               (let* ((err-down
+                       (with-current-buffer buf-b
+                         (list (condition-case e (scroll-down nil) (error (car e)))
+                               (eq (current-buffer) buf-b)
+                               (point))))
+                      (ws0 (with-current-buffer buf-a (line-number-at-pos (window-start))))
+                      (after-up-2
+                       (with-current-buffer buf-b
+                         (scroll-up 2)
+                         (list (eq (current-buffer) buf-b) (point))))
+                      (ws1 (with-current-buffer buf-a (line-number-at-pos (window-start))))
+                      (after-up-nil
+                       (with-current-buffer buf-b
+                         (scroll-up nil)
+                         (list (eq (current-buffer) buf-b) (point))))
+                      (ws2 (with-current-buffer buf-a (line-number-at-pos (window-start)))))
+                 (list err-down (- ws1 ws0) after-up-2 (- ws2 ws1) after-up-nil)))
+           (kill-buffer buf-a)
+           (kill-buffer buf-b)))))
+  (list n5 n6))"#,
+        expect,
+    );
+}

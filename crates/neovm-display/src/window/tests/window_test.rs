@@ -5523,3 +5523,159 @@ fn whole_scroll_inhibits_fontification_functions_for_long_lines_and_fast_scroll(
     );
     let _ = wid;
 }
+
+#[test]
+fn scroll_command_fast_imprecise_uninterned_minus_and_other_buffer_switch() {
+    let mut eval = crate::test_utils::unit_context();
+    let buf_a = eval
+        .edit
+        .buffers
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    {
+        let buf = eval.edit.buffers.get_mut(buf_a).expect("buffer a");
+        for i in 0..80 {
+            buf.insert(&format!("line-{i:03}\n"));
+        }
+        buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
+    }
+    let buf_b = eval.edit.buffers.create_buffer("*other-scroll-test*");
+    {
+        let buf = eval.edit.buffers.get_mut(buf_b).expect("buffer b");
+        buf.insert("short-1\nshort-2\n");
+        buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(5));
+    }
+    let fid = eval
+        .frame_manager_mut()
+        .create_frame("test", 800, 320, buf_a);
+    eval.frame_manager_mut()
+        .get_mut(fid)
+        .expect("frame")
+        .initial = false;
+    eval.eval_str(
+        "(progn
+           (setq truncate-lines nil)
+           (set (make-local-variable 'fontification-functions)
+                (list (lambda (_p) nil))))",
+    )
+    .expect("setup ordinary buffer a");
+    assert!(
+        !eval
+            .edit
+            .buffers
+            .get(buf_a)
+            .expect("buffer a")
+            .long_line_optimizations_p(),
+        "ordinary buffer must not trigger long-line optimizations"
+    );
+
+    let observed_called = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed_font_non_nil = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let observed_cur_buf_is_a = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let c1 = observed_called.clone();
+    let c2 = observed_font_non_nil.clone();
+    let c3 = observed_cur_buf_is_a.clone();
+    eval.install_window_layout_query(move |ctx, _f, _w, _scope| {
+        c1.store(true, std::sync::atomic::Ordering::SeqCst);
+        c3.store(
+            ctx.edit.buffers.current_buffer_id() == Some(buf_a),
+            std::sync::atomic::Ordering::SeqCst,
+        );
+        let is_non_nil = ctx
+            .edit
+            .buffers
+            .get(buf_a)
+            .and_then(|buf| {
+                ctx.variable_value_in_buffer_inline(
+                    Some(buf),
+                    neovm_value::intern::WellKnown::FontificationFunctions.id(),
+                )
+            })
+            .is_some_and(|v| !v.is_nil());
+        c2.store(is_non_nil, std::sync::atomic::Ordering::SeqCst);
+        crate::window::WindowLayoutQueryOutcome::Unavailable
+    })
+    .expect("install query adapter");
+
+    // Case 1 (N6, non-inhibited path): current buffer is buf_b while selected
+    // window shows buf_a; `fast-but-imprecise-scrolling` is nil and buf_a has
+    // no long lines. `scroll-up` must switch to buf_a unconditionally, leave
+    // `fontification-functions` non-nil, and restore buf_b + its point.
+    eval.set_current_buffer_unrecorded(buf_b)
+        .expect("switch to buf_b");
+    observed_called.store(false, std::sync::atomic::Ordering::SeqCst);
+    observed_font_non_nil.store(false, std::sync::atomic::Ordering::SeqCst);
+    observed_cur_buf_is_a.store(false, std::sync::atomic::Ordering::SeqCst);
+    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, vec![Value::fixnum(1)])
+        .expect("scroll-up 1 from buf_b");
+    assert!(observed_called.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(
+        observed_cur_buf_is_a.load(std::sync::atomic::Ordering::SeqCst),
+        "scroll-up must make the selected window's buffer current even on non-inhibited paths (N6)"
+    );
+    assert!(
+        observed_font_non_nil.load(std::sync::atomic::Ordering::SeqCst),
+        "non-whole scroll must keep fontification-functions non-nil"
+    );
+    assert_eq!(
+        eval.edit.buffers.current_buffer_id(),
+        Some(buf_b),
+        "caller current buffer buf_b must be restored after scroll-up"
+    );
+    assert_eq!(
+        eval.edit
+            .buffers
+            .get(buf_b)
+            .expect("buf_b")
+            .point_emacs_byte_pos(),
+        neovm_edit::buffer::EmacsBytePos::new(5),
+        "caller buffer point must be preserved after scroll-up"
+    );
+
+    // Case 2 (N7, fast-but-imprecise-scrolling = t on ordinary non-long-line
+    // buffer, invoked from buf_b): whole scroll must bind
+    // `fontification-functions` to nil in buf_a and restore it afterward.
+    eval.eval_str("(setq fast-but-imprecise-scrolling t)")
+        .expect("enable fast-but-imprecise-scrolling");
+    observed_called.store(false, std::sync::atomic::Ordering::SeqCst);
+    observed_font_non_nil.store(true, std::sync::atomic::Ordering::SeqCst);
+    observed_cur_buf_is_a.store(false, std::sync::atomic::Ordering::SeqCst);
+    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, vec![])
+        .expect("whole scroll-up with fast-but-imprecise-scrolling from buf_b");
+    assert!(observed_called.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(observed_cur_buf_is_a.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(
+        !observed_font_non_nil.load(std::sync::atomic::Ordering::SeqCst),
+        "whole scroll with fast-but-imprecise-scrolling = t must bind fontification-functions to nil"
+    );
+    assert_eq!(eval.edit.buffers.current_buffer_id(), Some(buf_b));
+
+    // Case 3 (N5): uninterned `(make-symbol "-")` is NOT `eq` to `'-`, so it
+    // takes the non-whole branch and must NOT inhibit `fontification-functions`
+    // even with `fast-but-imprecise-scrolling = t`.
+    let uninterned_minus = eval
+        .eval_str(r#"(make-symbol "-")"#)
+        .expect("uninterned minus");
+    observed_called.store(false, std::sync::atomic::Ordering::SeqCst);
+    observed_font_non_nil.store(false, std::sync::atomic::Ordering::SeqCst);
+    crate::emacs_core::window_cmds::builtin_scroll_up(&mut eval, vec![uninterned_minus])
+        .expect("scroll-up with uninterned minus");
+    assert!(observed_called.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(
+        observed_font_non_nil.load(std::sync::atomic::Ordering::SeqCst),
+        "uninterned \"-\" must not be classified as whole scroll (N5)"
+    );
+    let restored = eval
+        .edit
+        .buffers
+        .get(buf_a)
+        .and_then(|buf| {
+            eval.variable_value_in_buffer_inline(
+                Some(buf),
+                neovm_value::intern::WellKnown::FontificationFunctions.id(),
+            )
+        })
+        .is_some_and(|v| !v.is_nil());
+    assert!(restored);
+}
