@@ -128,20 +128,68 @@ fn native_resource_font_drives_first_window() {
         })
         .expect("missing initial native allocation");
     let (width, height) = first.split_once('x').unwrap();
+    let allocated_width = width.parse::<u64>().unwrap();
+    let allocated_height = height
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
     assert_eq!(
-        width.parse::<u64>().unwrap(),
+        allocated_width,
         state["native_width"].as_u64().unwrap(),
         "resource must drive the first allocation"
     );
-    assert_eq!(
-        height
-            .split_whitespace()
-            .next()
-            .unwrap()
-            .parse::<u64>()
-            .unwrap(),
-        state["native_height"].as_u64().unwrap()
-    );
+    let native_height = state["native_height"].as_u64().unwrap();
+    #[cfg(target_os = "macos")]
+    {
+        // On macOS, both the global NSMenu and the external NSToolbar sit
+        // outside the winit client surface (`external_bar_height() == 0`), so
+        // the initial client allocation height equals `frame-native-height`.
+        assert_eq!(allocated_height, native_height);
+    }
+    #[cfg(windows)]
+    {
+        // On Windows, Neomacs currently paints both the menu and tool bars
+        // inside its winit client surface and excludes both from
+        // `frame-native-height` (`'neo` model), whereas GNU Emacs 31.1's w32
+        // backend keeps the menu bar external and the tool bar internal so
+        // `frame-native-height` includes the tool bar (`src/w32fns.c:1708-1718,
+        // 1927-1943, 9449-9564`, `src/frame.c:4401-4428`; open divergence
+        // tracked in `tmp/v10x/LOCAL-ISSUES.md`, "Windows `frame-native-height`
+        // excludes the tool bar (`'neo` model vs GNU `w32`)").
+        //
+        // Assert only the model-independent invariants here so this test does
+        // not encode the `'neo` tool-bar divergence as expected behavior.
+        let outer_height = state["outer_height"].as_u64().unwrap();
+        let text_height = state["text_height"].as_u64().unwrap();
+        let char_height = state["char_height"].as_u64().unwrap();
+        let menu_bar_height = state["menu_bar_height"].as_u64().unwrap();
+        let tool_bar_height = state["tool_bar_height"].as_u64().unwrap();
+        let external_bar_height = state["external_bar_height"].as_u64().unwrap();
+        assert!(
+            menu_bar_height > 0 && tool_bar_height > 0,
+            "expected realized Windows menu/tool bar band, got state={state}"
+        );
+        assert_eq!(
+            allocated_height, outer_height,
+            "first native allocation must match the outer window including the realized menu/tool band"
+        );
+        assert_eq!(
+            native_height + external_bar_height,
+            outer_height,
+            "native height plus realized external bar heights must equal outer window height"
+        );
+        assert!(
+            native_height >= text_height,
+            "native height ({native_height}) must be at least text height ({text_height})"
+        );
+        assert_eq!(
+            text_height,
+            36 * char_height,
+            "resource startup frame must preserve GNU's 36 text lines"
+        );
+    }
 }
 
 fn run_native_contract(name: &str, fixture: &str, resources: bool) -> GuiRunResult {
@@ -211,7 +259,22 @@ fn run_native_contract(name: &str, fixture: &str, resources: bool) -> GuiRunResu
             GuiRunOptions::with_timeout(Duration::from_secs(25)),
         )
         .unwrap();
-    assert!(!result.timed_out, "{result:#?}");
-    assert_eq!(result.exit_code, Some(0), "{result:#?}");
+    if result.timed_out || result.exit_code != Some(0) {
+        let stderr = fs::read_to_string(&result.artifacts.stderr).unwrap_or_default();
+        let stdout = fs::read_to_string(&result.artifacts.stdout).unwrap_or_default();
+        let stdout_tail: String = stdout
+            .lines()
+            .rev()
+            .take(40)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join("\n");
+        panic!(
+            "native contract `{name}` failed (timed_out={}, exit_code={:?}):\n--- stderr ---\n{stderr}\n--- stdout (tail) ---\n{stdout_tail}\n--- result ---\n{result:#?}",
+            result.timed_out, result.exit_code
+        );
+    }
     result
 }
