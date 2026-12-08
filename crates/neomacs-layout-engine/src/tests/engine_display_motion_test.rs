@@ -7013,7 +7013,7 @@ fn tty_row_geometry_only_consumer_and_query_cache_guards() {
 }
 
 #[test]
-fn gui_cursor_follows_measured_glyphs_and_can_return_to_row_alignment() {
+fn gui_cursor_follows_measured_glyphs_when_enabled_and_can_return_to_row_alignment() {
     use neovm_core::window::display::WindowDisplayContextExt;
 
     for raise in [-0.5, 0.0, 0.5] {
@@ -7022,6 +7022,7 @@ fn gui_cursor_follows_measured_glyphs_and_can_return_to_row_alignment() {
         eval.eval_str(&format!(
             "(set (make-local-variable 'cursor-type) 'box)
              (set (make-local-variable 'cursor-in-non-selected-windows) 'box)
+             (set (make-local-variable 'neomacs-cursor-follow-glyph) t)
              (put-text-property 18 19 'face '(:height 0.5))
              (put-text-property 18 19 'display '(raise {raise}))"
         ))
@@ -7050,7 +7051,7 @@ fn gui_cursor_follows_measured_glyphs_and_can_return_to_row_alignment() {
             let expected_y = row_y + row.ascent_px + glyph.vertical_offset_px - glyph.pixel_ascent;
             assert!(
                 (cursor.y - expected_y).abs() < 0.02,
-                "default GUI cursor at point {point} should follow the glyph at raise {raise}: {cursor:?}, expected y={expected_y}"
+                "opted-in GUI cursor at point {point} should follow the glyph at raise {raise}: {cursor:?}, expected y={expected_y}"
             );
             assert!((cursor.height - glyph.pixel_height).abs() < 0.02);
             assert!(cursor.y >= row_y - 0.02);
@@ -7083,8 +7084,6 @@ fn gui_cursor_follows_measured_glyphs_and_can_return_to_row_alignment() {
         let logical = snapshot(&eval);
         let (following, aligned) = rectangles.unwrap();
         let buffer = eval.buffer_manager().current_buffer().unwrap().id();
-        eval.eval_str("(make-local-variable 'neomacs-cursor-follow-glyph)")
-            .unwrap();
         for setting in ["nil", "t"] {
             let before = eval
                 .window_display_snapshot_freshness(frame, window, buffer)
@@ -7116,6 +7115,51 @@ fn gui_cursor_follows_measured_glyphs_and_can_return_to_row_alignment() {
             assert_eq!(eval.eval_str("(point)").unwrap().as_fixnum(), Some(18));
         }
     }
+}
+
+#[test]
+fn gui_glyph_cursor_keeps_row_alignment_when_text_overlay_arrow_replaces_its_glyph() {
+    let (mut eval, frame, _) = position_query_fixture("ordinary\nsabcdef\nfollowing\n", 400, 240);
+    eval.eval_str(
+        "(set-window-fringes nil 0 0)
+         (set (make-local-variable 'cursor-type) 'box)
+         (set (make-local-variable 'cursor-in-non-selected-windows) 'box)
+         (put-text-property 10 11 'face '(:height 0.5))
+         (set-window-point nil 10)",
+    )
+    .unwrap();
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    let mut draw = |setup| {
+        eval.eval_str(setup).unwrap();
+        engine.layout_frame_rust(&mut eval, frame);
+        let state = engine.last_frame_display_state.as_ref().unwrap();
+        let cursor = state.phys_cursor.as_ref().unwrap();
+        let matrix = state
+            .window_matrices
+            .iter()
+            .find(|entry| entry.window_id == cursor.window_id)
+            .unwrap();
+        let text = &matrix.matrix.rows[cursor.row].glyphs
+            [neomacs_display_protocol::glyph_matrix::GlyphArea::Text.index()];
+        let first = text[0].glyph_type.clone();
+        ((cursor.y, cursor.height), first)
+    };
+
+    let (row_cursor, _) = draw("(default-value 'neomacs-cursor-follow-glyph)");
+    let (glyph_cursor, _) = draw("(set (make-local-variable 'neomacs-cursor-follow-glyph) t)");
+    assert_ne!(
+        glyph_cursor, row_cursor,
+        "the unmodified glyph can be followed"
+    );
+    let (arrow_cursor, first) = draw(
+        r#"(set (make-local-variable 'overlay-arrow-string) ">")
+            (set (make-local-variable 'overlay-arrow-position) (copy-marker 10))"#,
+    );
+    assert_eq!(
+        first,
+        neomacs_display_protocol::glyph_matrix::GlyphType::Char { ch: '>' }
+    );
+    assert_eq!(arrow_cursor, row_cursor);
 }
 
 #[test]

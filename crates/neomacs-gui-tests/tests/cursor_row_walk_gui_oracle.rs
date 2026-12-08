@@ -105,6 +105,7 @@ fn observe(
     backend: GuiBackend,
     binary: PathBuf,
     session_env: &[(String, String)],
+    focused: bool,
 ) -> (Vec<WalkRecord>, String) {
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/cursor-row-walk.el");
     let _ = fs::remove_dir_all(artifacts);
@@ -133,6 +134,9 @@ fn observe(
     )
     .with_env("RUST_LOG", "warn,neomacs::cursor_geometry=debug")
     .with_env("GSETTINGS_BACKEND", "memory");
+    if focused {
+        plan = plan.with_env("NEOMACS_CURSOR_ROW_WALK_FOCUSED", "1");
+    }
     if backend == GuiBackend::LinuxX11 {
         plan = plan.with_env("GDK_BACKEND", "x11");
     }
@@ -156,8 +160,8 @@ fn observe(
     let records = parse_records(&output);
     assert_eq!(
         records.len(),
-        CASES * 3,
-        "{CASES} cases of three steps\n{context}"
+        case_count(focused) * 3,
+        "three steps per case\n{context}"
     );
     (records, output)
 }
@@ -209,7 +213,9 @@ fn layout_y(line: &str) -> Option<f32> {
 }
 
 /// Cases in the fixture's `neo-row-walk-cases`.
-const CASES: usize = 28;
+fn case_count(focused: bool) -> usize {
+    if focused { 6 } else { 28 }
+}
 
 /// The cursor's buffer position and its row's `chars=START..END` range.
 fn cursor_charpos_and_row_chars(line: &str) -> Option<(i64, i64, i64)> {
@@ -360,7 +366,7 @@ fn presentation_defect(record: &DrawRecord<'_>, neo_output: &str) -> Option<Stri
     }
 }
 
-fn walk_matches_gnu(neo_backend: GuiBackend) {
+fn walk_matches_gnu(neo_backend: GuiBackend, focused: bool) {
     let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-cursor-row-walk-gui-oracle")
@@ -387,6 +393,7 @@ fn walk_matches_gnu(neo_backend: GuiBackend) {
         GuiBackend::LinuxX11,
         oracle.executable_path(),
         &gnu_session.env(),
+        focused,
     );
     drop(gnu_session);
     let neo_session = DisplayHarness::for_backend(neo_backend)
@@ -396,7 +403,14 @@ fn walk_matches_gnu(neo_backend: GuiBackend) {
         neomacs_test_env::TestScratchDir::new(&format!("gui-cursor_row_walk_gui_oracle-{}", "neo"))
             .expect("create owned GUI run scratch");
     run_scratch.push(run_scratch_2.clone());
-    let (actual, neo_output) = observe(&root, &run_scratch_2, neo_backend, neo, &neo_session.env());
+    let (actual, neo_output) = observe(
+        &root,
+        &run_scratch_2,
+        neo_backend,
+        neo,
+        &neo_session.env(),
+        focused,
+    );
 
     // Timer-chain parity: each phase starts in a fresh timer callback, so
     // GNU's timer-event-handler has restored the buffer that was current
@@ -407,7 +421,7 @@ fn walk_matches_gnu(neo_backend: GuiBackend) {
     let neo_buffers = parse_current_buffers(&neo_output);
     assert_eq!(
         gnu_buffers.len(),
-        CASES * 3 * 2,
+        case_count(focused) * 3 * 2,
         "two phases per step on GNU"
     );
     assert!(
@@ -423,6 +437,21 @@ fn walk_matches_gnu(neo_backend: GuiBackend) {
 
     let draws = parse_draws(&neo_output);
     assert_eq!(draws.len(), gnu.len(), "one Neomacs draw line per step");
+    if focused {
+        for draw in &draws {
+            let expected_style = if draw.case.ends_with("-box") {
+                " style=FilledBox "
+            } else {
+                assert!(draw.case.ends_with("-bar"), "unexpected case {}", draw.case);
+                " style=Bar("
+            };
+            assert!(
+                draw.line.contains(expected_style),
+                "unexpected style in {}",
+                draw.line
+            );
+        }
+    }
     let misdrawn: Vec<String> = draws
         .iter()
         .filter_map(|draw| {
@@ -453,12 +482,17 @@ fn walk_matches_gnu(neo_backend: GuiBackend) {
 
 #[test]
 fn cursor_row_walk_matches_gnu_on_x11() {
-    walk_matches_gnu(GuiBackend::LinuxX11);
+    walk_matches_gnu(GuiBackend::LinuxX11, false);
 }
 
 #[test]
 fn cursor_row_walk_matches_gnu_on_wayland() {
-    walk_matches_gnu(GuiBackend::LinuxWayland);
+    walk_matches_gnu(GuiBackend::LinuxWayland, false);
+}
+
+#[test]
+fn cursor_row_walk_focused_styles_match_gnu_on_x11() {
+    walk_matches_gnu(GuiBackend::LinuxX11, true);
 }
 
 /// The #855 reporter's draw line (bundle on e505d3d845) must count as a

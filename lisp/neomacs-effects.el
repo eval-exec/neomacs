@@ -406,16 +406,18 @@ Mirrors `blink-cursor-interval'; see `neomacs-cursor-blink-enabled'."
          (set-default symbol value)
          (neomacs-effects--set 'cursor-blink :interval value)))
 
-(defcustom neomacs-cursor-follow-glyph t
-  "Whether to align the graphical cursor with the point glyph's font box.
-The cursor follows the baseline and size of raised, lowered and mixed-size
-text independently of cursor motion effects.  Hollow cursors keep row
-alignment on text with no baseline shift.
+(defcustom neomacs-cursor-follow-glyph nil
+  "Whether to draw the graphical cursor using the point glyph's font box.
+The default uses ordinary row alignment.  When non-nil, the drawn cursor
+follows the baseline and size of raised, lowered and mixed-size text.
+This affects drawing independently of cursor motion effects.
+Hollow cursors keep row alignment on text with no baseline shift.
+A window with an overlay arrow in its text area keeps row alignment.
 
-To use row alignment in the current buffer, evaluate
-  (setq-local neomacs-cursor-follow-glyph nil)
-To use row alignment by default in buffers without a local value, evaluate
-  (setq-default neomacs-cursor-follow-glyph nil)"
+To enable glyph following in the current buffer, evaluate
+  (setq-local neomacs-cursor-follow-glyph t)
+To enable it by default in buffers without a local value, evaluate
+  (setq-default neomacs-cursor-follow-glyph t)"
   :type 'boolean
   :group 'neomacs-cursor)
 

@@ -173,6 +173,7 @@ pub(super) fn resolve_window_display_source_params_legacy(
         .and_then(|host| host.image_catalog_shared())
         .map(crate::types::SharedImageCatalog);
     params.resolve_images_sync = matches!(purpose, WindowLayoutWalkPurpose::SynchronousQuery(_));
+    keep_row_cursor_for_text_overlay_arrows(evaluator, &mut params);
     let params = &params;
 
     if matches!(
@@ -236,6 +237,20 @@ pub(super) fn resolve_window_display_source_params_legacy(
     ResolvedWindowDisplaySource {
         params: resolved,
         source: WindowDisplaySource::InactiveEchoArea,
+    }
+}
+
+fn keep_row_cursor_for_text_overlay_arrows(
+    evaluator: &neovm_core::emacs_core::Context,
+    params: &mut WindowParams,
+) {
+    if params.cursor_follow_glyph && params.left_fringe_width <= 0.0 {
+        // The text-area arrow can replace the point glyph after cursor
+        // publication. A fringe bitmap leaves the glyph intact.
+        params.cursor_follow_glyph = super::scroll_coverage::inactive_overlay_arrows(
+            evaluator,
+            Some(neovm_core::buffer::BufferId(params.buffer_id)),
+        );
     }
 }
 
@@ -355,6 +370,7 @@ pub(super) fn resolve_window_display_source_params(
         .and_then(|host| host.image_catalog_shared())
         .map(crate::types::SharedImageCatalog);
     params.resolve_images_sync = matches!(purpose, WindowLayoutWalkPurpose::SynchronousQuery(_));
+    keep_row_cursor_for_text_overlay_arrows(evaluator, params);
 
     if matches!(
         purpose,

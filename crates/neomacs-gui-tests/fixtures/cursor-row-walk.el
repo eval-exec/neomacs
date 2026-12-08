@@ -55,6 +55,8 @@
       ;; the rest of the row uses: `baseline - ascent' must still be the row.
       ('tall-glyph (concat "abcde" (propertize "T" 'face '(:height 2.0)) "fgh"))
       ('small-glyph (concat "abcde" (propertize "s" 'face '(:height 0.5)) "fgh"))
+      ('raised-glyph (concat "abcde" (propertize "r" 'display '(raise 0.25)) "fgh"))
+      ('fallback-glyph (concat "abcde" (propertize "漢" 'face '(:family "DejaVu Sans Mono")) "fgh"))
       (_ (error "Unknown line-99 shape %S" shape)))))
 
 (defconst neo-row-walk-cases
@@ -122,6 +124,41 @@
 Each MODE is called with 1 in the case's buffer.  PLACEMENT `middle' puts
 line 98 in the middle of the window; otherwise it is on the last body row,
 so the first C-n scrolls.")
+
+(defconst neo-row-walk-focused-cases
+  '((small-box small-glyph (neo-row-walk-box) middle)
+    (small-bar small-glyph (neo-row-walk-bar) middle)
+    (raised-box raised-glyph (neo-row-walk-box) middle)
+    (raised-bar raised-glyph (neo-row-walk-bar) middle)
+    (fallback-box fallback-glyph (neo-row-walk-box) middle)
+    (fallback-bar fallback-glyph (neo-row-walk-bar) middle)))
+
+(defun neo-row-walk-box (_arg)
+  (setq-local cursor-type 'box))
+
+(defun neo-row-walk-bar (_arg)
+  (setq-local cursor-type '(bar . 2)))
+
+(defun neo-row-walk-focus ()
+  "Focus this fixture's own X11 window and wait for its focus event."
+  (let* ((title (format "neo-cursor-row-walk-%d" (emacs-pid)))
+         (deadline (+ (float-time) 10))
+         window)
+    (set-frame-parameter nil 'title title)
+    (while (not (setq window
+                     (with-temp-buffer
+                       (and (zerop (call-process "xdotool" nil t nil "search" "--onlyvisible"
+                                                 "--name" (concat "^" title "$")))
+                            (car (split-string (buffer-string)))))))
+      (when (> (float-time) deadline)
+        (error "No viewable X11 window named %s" title))
+      (sit-for 0.05))
+    (unless (zerop (call-process "xdotool" nil nil nil "windowfocus" "--sync" window))
+      (error "Could not focus X11 window %s" window))
+    (while (not (eq (frame-focus-state) t))
+      (when (> (float-time) deadline)
+        (error "No focus event for %s" title))
+      (sit-for 0.05))))
 
 (defun neo-row-walk-elisp (_arg)
   "Edit the case's buffer in `emacs-lisp-mode' with font-lock on."
@@ -198,6 +235,15 @@ so the first C-n scrolls.")
 
 (defun neo-row-walk-record (name step)
   "Emit one settled observation for case NAME at STEP."
+  (when (getenv "NEOMACS_CURSOR_ROW_WALK_FOCUSED")
+    (unless (eq (frame-focus-state) t)
+      (error "Frame lost focus at %s %s" name step))
+    (when (and (eq step 'down-1) (memq name '(fallback-box fallback-bar)))
+      (let ((font (font-at (point)))
+            (neighbor (font-at (1- (point)))))
+        (unless (and font neighbor
+                     (not (equal (font-get font :family) (font-get neighbor :family))))
+          (error "The fallback case did not use a separate font at point")))))
   (neo-row-walk-emit
    (format "CURSOR-ROW-WALK %s %s %d %d %d %d %S %S"
            name step (line-number-at-pos) (current-column)
@@ -378,7 +424,11 @@ The first case must not see a frame that is still being resized."
           (setq neo-row-walk-geometry geometry
                 neo-row-walk-stable-polls 0))
         (cond
-         ((>= neo-row-walk-stable-polls 20) (neo-row-walk-cases neo-row-walk-cases))
+         ((>= neo-row-walk-stable-polls 20) (if (getenv "NEOMACS_CURSOR_ROW_WALK_FOCUSED")
+              (progn
+                (neo-row-walk-focus)
+                (neo-row-walk-cases neo-row-walk-focused-cases))
+            (neo-row-walk-cases neo-row-walk-cases)))
          ((> (float-time) neo-row-walk-deadline)
           (error "Readiness expired: frame geometry never held still: %S" geometry))
          (t (run-at-time 0.05 nil #'neo-row-walk-settle))))
