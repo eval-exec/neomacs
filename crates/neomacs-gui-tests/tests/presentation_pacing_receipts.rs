@@ -38,7 +38,7 @@ use std::{
     time::Duration,
 };
 
-use neomacs_gui_tests::{HangCap, WaylandOutput, start_weston_with_desktop, unique_nonce};
+use neomacs_gui_tests::{HangCap, WaylandOutput, start_weston_with_desktop};
 use neomacs_infra::display::{
     DisplaySession, WestonBenchConfig, WestonBenchSession, WestonDesktop,
 };

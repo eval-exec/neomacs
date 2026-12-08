@@ -9,7 +9,7 @@
 //!   2. The final selected region preserves both the drag start and the exact
 //!      final pointer endpoint before button release.
 
-use neomacs_gui_tests::{HangCap, unique_nonce};
+use neomacs_gui_tests::HangCap;
 use serde_json::Value;
 use std::{
     fs,
