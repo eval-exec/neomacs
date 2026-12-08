@@ -17,6 +17,8 @@ mod text_policy;
 mod wayland_clipboard;
 #[cfg(target_os = "linux")]
 mod wayland_data_control;
+#[cfg(target_os = "linux")]
+mod x11_clipboard;
 
 const WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(250);
 const REQUEST_QUEUE_CAPACITY: usize = 32;
