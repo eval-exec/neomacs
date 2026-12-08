@@ -4292,6 +4292,7 @@ dependencies = [
  "glib",
  "libc",
  "neomacs-display-protocol",
+ "neomacs-test-env",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
