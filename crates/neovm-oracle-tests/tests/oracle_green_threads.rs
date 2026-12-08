@@ -1214,3 +1214,244 @@ fn green_local_void_stays_local_and_the_worker_sees_global() {
         ]],
     );
 }
+
+/// Green resume (lead #21709): a thread parked across another thread's
+/// global write of a mirrored variable sees the write's EFFECT when it runs
+/// again. `max-lisp-eval-depth` is read through a host mirror (the evaluator
+/// depth limit), not through `symbol-value`, so a resume that kept a stale
+/// mirror would let A recurse past the new limit.
+#[test]
+fn green_a_parked_thread_obeys_another_threads_max_lisp_eval_depth() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defvar neovm-gr-done nil)
+  (defun neovm-gr-deep (n) (if (= n 0) 0 (1+ (neovm-gr-deep (1- n)))))
+  (setq neovm-gr-done nil)
+  (let* ((old max-lisp-eval-depth)
+         (a (make-thread
+             (lambda ()
+               (while (not neovm-gr-done) (thread-yield))
+               (condition-case err (neovm-gr-deep 600) (error (car err))))
+             "gr-a"))
+         (b (make-thread
+             (lambda () (setq max-lisp-eval-depth 300) (setq neovm-gr-done t))
+             "gr-b")))
+    (prog1 (list (thread-join b) (thread-join a))
+      (setq max-lisp-eval-depth old))))
+"##,
+        expect_test::expect![[r#""OK (t excessive-lisp-nesting)""#]],
+    );
+}
+
+/// `kill-local-variable` of a mirrored variable makes the current buffer see
+/// its default (GNU `Fkill_local_variable` swaps in the global binding,
+/// src/data.c:2349-2378): the evaluator's depth limit follows. Before the
+/// fix the limit kept the killed local 200.
+#[test]
+fn green_kill_local_variable_restores_the_default_max_lisp_eval_depth() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (with-temp-buffer
+    (setq-local max-lisp-eval-depth 200)
+    (kill-local-variable 'max-lisp-eval-depth)
+    (condition-case e (neovm-gr-d 300) (error (car e)))))
+"##,
+        expect_test::expect![[r#""OK 300""#]],
+    );
+}
+
+/// The same for `kill-all-local-variables` (GNU `reset_buffer_local_variables`,
+/// src/buffer.c:1136-1245).
+#[test]
+fn green_kill_all_local_variables_restores_the_default_max_lisp_eval_depth() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (with-temp-buffer
+    (setq-local max-lisp-eval-depth 200)
+    (kill-all-local-variables)
+    (condition-case e (neovm-gr-d 300) (error (car e)))))
+"##,
+        expect_test::expect![[r#""OK 300""#]],
+    );
+}
+
+/// Inside a thread (an owner that is not dormant), `kill-all-local-variables`
+/// under the thread's own `let` of a mirrored variable leaves that `let` in
+/// force: the buffer's local goes, and the limit is the let's 5000, not the
+/// canonical default.
+#[test]
+fn green_kill_all_local_variables_in_a_thread_keeps_its_own_let() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (thread-join
+   (make-thread
+    (lambda ()
+      (let ((max-lisp-eval-depth 5000))
+        (with-temp-buffer
+          (setq-local max-lisp-eval-depth 200)
+          (kill-all-local-variables)
+          (condition-case e (neovm-gr-d 1000) (error (car e))))))
+    "gr-kall")))
+"##,
+        expect_test::expect![[r#""OK 1000""#]],
+    );
+}
+
+/// `set-default-toplevel-value` under another thread's `let` writes the
+/// toplevel value every other thread sees (GNU eval.c:827-840 stores the
+/// specpdl old value, which the thread switch swaps in): a thread that was
+/// parked across it obeys the new limit.
+#[test]
+fn green_a_parked_thread_obeys_another_threads_toplevel_max_lisp_eval_depth() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defvar neovm-gr-st nil)
+  (defun neovm-gr-deep2 (n) (if (= n 0) 0 (1+ (neovm-gr-deep2 (1- n)))))
+  (setq neovm-gr-st nil)
+  (let* ((old (default-toplevel-value 'max-lisp-eval-depth))
+         (b (make-thread
+             (lambda ()
+               (while (not (eq neovm-gr-st 'set)) (thread-yield))
+               (condition-case err (neovm-gr-deep2 600) (error (car err))))
+             "gr-tb"))
+         (a (make-thread
+             (lambda ()
+               (let ((max-lisp-eval-depth 5000))
+                 (thread-yield)
+                 (set-default-toplevel-value 'max-lisp-eval-depth 300)
+                 (setq neovm-gr-st 'set)
+                 (thread-yield)))
+             "gr-ta")))
+    (prog1 (list (thread-join a) (thread-join b))
+      (set-default-toplevel-value 'max-lisp-eval-depth old))))
+"##,
+        expect_test::expect![[r#""OK (nil excessive-lisp-nesting)""#]],
+    );
+}
+
+/// A thread's `quit-flag`, set under its own `inhibit-quit`, is global: Main,
+/// not inhibited, claims it while the setter still sits in its `let` (GNU
+/// `Vquit_flag` is one variable, eval.c:4439, and `maybe_quit`, eval.c:1890,
+/// reads it on whichever thread runs). Every cross-thread step waits on a
+/// mutex/condition handshake, so the answer is the same in any interleaving
+/// (cired2 #21851: GNU gives the same answer through mutex/condvar sync and
+/// through busy-yield sync).
+#[test]
+fn green_main_claims_a_quit_flag_set_under_another_threads_inhibit_quit() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((m (make-mutex))
+       (cv (make-condition-variable m))
+       (stage 0)
+       (a (make-thread
+           (lambda ()
+             (let ((inhibit-quit t))
+               (with-mutex m
+                 (setq quit-flag t)
+                 (setq stage 1)
+                 (condition-notify cv)
+                 (while (< stage 2) (condition-wait cv))))
+             (if quit-flag 'quit-pending 'no-quit))))
+       (main-result
+        (condition-case nil
+            (with-mutex m
+              (while (< stage 1) (condition-wait cv))
+              (let ((i 0)) (while (< i 1000) (setq i (1+ i))))
+              'main-no-quit)
+          (quit 'main-quit))))
+  (with-mutex m (setq stage 2) (condition-notify cv))
+  (list main-result (thread-join a)))
+"##,
+        expect_test::expect![[r#""OK (main-quit no-quit)""#]],
+    );
+}
+
+/// A thread parked in `condition-wait` sees the `quit-flag` another thread
+/// stored meanwhile, and its clear is what the storer sees after (cired2's
+/// #21831 scenario: a store while a thread is parked must reach that thread
+/// when it runs again). Both sides hold `inhibit-quit`, so nobody quits.
+#[test]
+fn green_a_parked_thread_sees_a_quit_flag_stored_while_it_waited() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((m (make-mutex))
+       (cv (make-condition-variable m))
+       (stage 0)
+       (seen 'unset)
+       (a (make-thread
+           (lambda ()
+             (let ((inhibit-quit t))
+               (with-mutex m
+                 (setq stage 1)
+                 (condition-notify cv)
+                 (while (< stage 2) (condition-wait cv))
+                 (setq seen quit-flag)
+                 (setq quit-flag nil)
+                 (setq stage 3)
+                 (condition-notify cv)))))))
+  (let ((inhibit-quit t))
+    (with-mutex m
+      (while (< stage 1) (condition-wait cv))
+      (setq quit-flag t)
+      (setq stage 2)
+      (condition-notify cv)
+      (while (< stage 3) (condition-wait cv))))
+  (thread-join a)
+  (list seen quit-flag))
+"##,
+        expect_test::expect![[r#""OK (t nil)""#]],
+    );
+}
+
+/// The reverse: a thread parks holding a `quit-flag` it set, another thread
+/// clears it, and the parked thread sees the clear when it runs again.
+#[test]
+fn green_a_parked_thread_sees_its_quit_flag_cleared_while_it_waited() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((m (make-mutex))
+       (cv (make-condition-variable m))
+       (stage 0)
+       (seen 'unset)
+       (main-seen 'unset)
+       (a (make-thread
+           (lambda ()
+             (let ((inhibit-quit t))
+               (with-mutex m
+                 (setq quit-flag t)
+                 (setq stage 1)
+                 (condition-notify cv)
+                 (while (< stage 2) (condition-wait cv))
+                 (setq seen quit-flag)
+                 (setq stage 3)
+                 (condition-notify cv)))))))
+  (let ((inhibit-quit t))
+    (with-mutex m
+      (while (< stage 1) (condition-wait cv))
+      (setq main-seen quit-flag)
+      (setq quit-flag nil)
+      (setq stage 2)
+      (condition-notify cv)
+      (while (< stage 3) (condition-wait cv))))
+  (thread-join a)
+  (list main-seen seen quit-flag))
+"##,
+        expect_test::expect![[r#""OK (t nil nil)""#]],
+    );
+}

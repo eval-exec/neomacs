@@ -144,6 +144,93 @@ use subrs::{CallableHandler, EvaluatorHandler, SpecialFormHandler, evaluator_han
 #[doc(hidden)]
 pub use subrs::{FBOUNDP_SUBR, evaluator_dispatch_kind, register_public_subrs, register_subrs};
 
+/// A host-side copy a Context keeps of one variable's visible value: a field
+/// or World cell that code reads instead of looking the variable up. THE one
+/// table of them: [`Context::sync_cached_runtime_binding_by_id`] and
+/// [`Context::sync_keyboard_runtime_binding_by_id`] dispatch from it, and a
+/// Green resume republishes exactly these ([`Context::refresh_owner_mirrors`]).
+/// The rest of the runtime projection mask (display-invalidating variables,
+/// GC settings) has no mirror here: redisplay and GC pacing read those
+/// variables themselves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum HostMirror {
+    QuitFlag = 0,
+    InhibitQuit = 1,
+    ThrowOnInput = 2,
+    CompilerFunctionOverrides = 3,
+    Noninteractive = 4,
+    SymbolsWithPosEnabled = 5,
+    PrintSymbolsBare = 6,
+    FrameAlphaLowerLimit = 7,
+    NsConfirmQuit = 8,
+    MaxLispEvalDepth = 9,
+    InputDecodeMap = 10,
+    LocalFunctionKeyMap = 11,
+}
+
+impl HostMirror {
+    /// The variant with the highest discriminant. A new mirror takes the
+    /// next discriminant and becomes `LAST`; `ALL` is sized from it, and the
+    /// check below fails the build unless `ALL` lists every discriminant up
+    /// to it, in order, once.
+    const LAST: Self = Self::LocalFunctionKeyMap;
+
+    pub(crate) const ALL: [Self; Self::LAST as usize + 1] = [
+        Self::QuitFlag,
+        Self::InhibitQuit,
+        Self::ThrowOnInput,
+        Self::CompilerFunctionOverrides,
+        Self::Noninteractive,
+        Self::SymbolsWithPosEnabled,
+        Self::PrintSymbolsBare,
+        Self::FrameAlphaLowerLimit,
+        Self::NsConfirmQuit,
+        Self::MaxLispEvalDepth,
+        Self::InputDecodeMap,
+        Self::LocalFunctionKeyMap,
+    ];
+}
+
+const _: () = {
+    let mut index = 0;
+    while index < HostMirror::ALL.len() {
+        assert!(
+            HostMirror::ALL[index] as usize == index,
+            "HostMirror::ALL lists each discriminant once, in order"
+        );
+        index += 1;
+    }
+};
+
+impl Context {
+    /// The variable MIRROR copies.
+    pub(crate) fn host_mirror_symbol(&self, mirror: HostMirror) -> SymId {
+        match mirror {
+            HostMirror::QuitFlag => self.quit_flag_symbol,
+            HostMirror::InhibitQuit => self.inhibit_quit_symbol,
+            HostMirror::ThrowOnInput => self.throw_on_input_symbol,
+            HostMirror::CompilerFunctionOverrides => self.compiler_function_overrides_symbol,
+            HostMirror::Noninteractive => self.noninteractive_symbol,
+            HostMirror::SymbolsWithPosEnabled => self.symbols_with_pos_enabled_symbol,
+            HostMirror::PrintSymbolsBare => self.print_symbols_bare_symbol,
+            HostMirror::FrameAlphaLowerLimit => frame_alpha_lower_limit_symbol(),
+            HostMirror::NsConfirmQuit => ns_confirm_quit_symbol(),
+            HostMirror::MaxLispEvalDepth => max_lisp_eval_depth_symbol(),
+            HostMirror::InputDecodeMap => input_decode_map_symbol(),
+            HostMirror::LocalFunctionKeyMap => local_function_key_map_symbol(),
+        }
+    }
+
+    /// The mirror of SYM_ID, if this Context keeps one.
+    #[inline]
+    pub(crate) fn host_mirror_of(&self, sym_id: SymId) -> Option<HostMirror> {
+        HostMirror::ALL
+            .into_iter()
+            .find(|&mirror| self.host_mirror_symbol(mirror) == sym_id)
+    }
+}
+
 /// Stress-GC at every allocation-bearing safe point when `NEOVM_GC_STRESS=1`.
 /// Mirrors the per-evaluator `gc_stress` test flag, exposed as an env hook so a
 /// real binary run exercises the incremental/concurrent collectors hard (every
@@ -5335,77 +5422,89 @@ impl Context {
     #[inline]
     #[doc(hidden)]
     pub fn sync_cached_runtime_binding_by_id(&mut self, sym_id: SymId, value: Value) {
-        if sym_id == self.quit_flag_symbol {
-            self.quit_flag = value;
-            self.refresh_attention();
-            let global_non_nil = self
-                .obarray
-                .canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, sym_id)
-                .is_some_and(|v| !v.is_nil());
-            self.quit_requested.publish_global_quit_flag(global_non_nil);
-        } else if sym_id == self.inhibit_quit_symbol {
-            self.inhibit_quit = value;
-            let global_non_nil = self
-                .obarray
-                .canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, sym_id)
-                .is_some_and(|v| !v.is_nil());
-            self.quit_requested
-                .publish_global_inhibit_quit(global_non_nil);
-        } else if sym_id == self.throw_on_input_symbol {
-            self.throw_on_input = value;
-            self.refresh_attention();
-            let global_non_nil = self
-                .obarray
-                .canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, sym_id)
-                .is_some_and(|v| !v.is_nil());
-            self.quit_requested
-                .publish_global_throw_on_input(global_non_nil);
-        } else if sym_id == self.compiler_function_overrides_symbol {
-            let active = value.is_cons();
-            if active != self.compiler_function_overrides_active {
-                // The stack-call cache keys on the function epoch; a change
-                // here changes what every symbol resolves to.
-                self.obarray.invalidate_all_function_bindings(
-                    neovm_value::symbol::FunctionEpochBump::CompilerOverrides,
-                );
+        let Some(mirror) = self.host_mirror_of(sym_id) else {
+            return;
+        };
+        match mirror {
+            HostMirror::QuitFlag => {
+                self.quit_flag = value;
+                self.refresh_attention();
+                let global_non_nil = self
+                    .obarray
+                    .canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, sym_id)
+                    .is_some_and(|v| !v.is_nil());
+                self.quit_requested.publish_global_quit_flag(global_non_nil);
             }
-            self.compiler_function_overrides_active = active;
-            self.refresh_attention();
-        } else if sym_id == self.noninteractive_symbol {
-            self.noninteractive = value.is_truthy();
-        } else if sym_id == self.symbols_with_pos_enabled_symbol {
-            let enabled = value.is_truthy();
-            if enabled != self.symbols_with_pos_enabled {
-                // EQ changes with this dynamic binding. Cache hits remain
-                // branch-free; invalidate both positive and negative answers.
-                self.lexenv_assq_cache.clear();
-                self.lexenv_special_cache.clear();
-                self.coding_systems.invalidate_lookup_cache();
+            HostMirror::InhibitQuit => {
+                self.inhibit_quit = value;
+                let global_non_nil = self
+                    .obarray
+                    .canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, sym_id)
+                    .is_some_and(|v| !v.is_nil());
+                self.quit_requested
+                    .publish_global_inhibit_quit(global_non_nil);
             }
-            self.symbols_with_pos_enabled = enabled;
-        } else if sym_id == self.print_symbols_bare_symbol {
-            self.print_symbols_bare = value.is_truthy();
-        } else if sym_id == frame_alpha_lower_limit_symbol() {
-            // Any owner's store (setq, let and its unwind) publishes the
-            // limit to the World cell the display reads when it applies
-            // alpha; GNU reads the variable at that point (xterm.c:6954).
-            let limit = self::data::frame_alpha::lower_limit(value);
-            self.world_lease()
-                .frame_alpha_lower_limit()
-                .store(limit.to_bits(), std::sync::atomic::Ordering::Release);
-        } else if sym_id == ns_confirm_quit_symbol() {
-            // AppKit cannot read evaluator-owned Lisp. Publish only the
-            // completed store's scalar truth value, including let/unlet;
-            // pre-store watcher failures never reach this boundary.
-            if self.host_route_tier().is_local() {
-                let _ = self.with_local_display_host(|_ctx, host| {
-                    host.set_ns_confirm_quit(value.is_truthy());
-                });
+            HostMirror::ThrowOnInput => {
+                self.throw_on_input = value;
+                self.refresh_attention();
+                let global_non_nil = self
+                    .obarray
+                    .canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, sym_id)
+                    .is_some_and(|v| !v.is_nil());
+                self.quit_requested
+                    .publish_global_throw_on_input(global_non_nil);
             }
-        } else if sym_id == max_lisp_eval_depth_symbol()
-            && let Some(depth) = value.as_fixnum()
-        {
-            self.max_depth = depth.max(100) as usize;
+            HostMirror::CompilerFunctionOverrides => {
+                let active = value.is_cons();
+                if active != self.compiler_function_overrides_active {
+                    // The stack-call cache keys on the function epoch; a change
+                    // here changes what every symbol resolves to.
+                    self.obarray.invalidate_all_function_bindings(
+                        neovm_value::symbol::FunctionEpochBump::CompilerOverrides,
+                    );
+                }
+                self.compiler_function_overrides_active = active;
+                self.refresh_attention();
+            }
+            HostMirror::Noninteractive => self.noninteractive = value.is_truthy(),
+            HostMirror::SymbolsWithPosEnabled => {
+                let enabled = value.is_truthy();
+                if enabled != self.symbols_with_pos_enabled {
+                    // EQ changes with this dynamic binding. Cache hits remain
+                    // branch-free; invalidate both positive and negative answers.
+                    self.lexenv_assq_cache.clear();
+                    self.lexenv_special_cache.clear();
+                    self.coding_systems.invalidate_lookup_cache();
+                }
+                self.symbols_with_pos_enabled = enabled;
+            }
+            HostMirror::PrintSymbolsBare => self.print_symbols_bare = value.is_truthy(),
+            HostMirror::FrameAlphaLowerLimit => {
+                // Any owner's store (setq, let and its unwind) publishes the
+                // limit to the World cell the display reads when it applies
+                // alpha; GNU reads the variable at that point (xterm.c:6954).
+                let limit = self::data::frame_alpha::lower_limit(value);
+                self.world_lease()
+                    .frame_alpha_lower_limit()
+                    .store(limit.to_bits(), std::sync::atomic::Ordering::Release);
+            }
+            HostMirror::NsConfirmQuit => {
+                // AppKit cannot read evaluator-owned Lisp. Publish only the
+                // completed store's scalar truth value, including let/unlet;
+                // pre-store watcher failures never reach this boundary.
+                if self.host_route_tier().is_local() {
+                    let _ = self.with_local_display_host(|_ctx, host| {
+                        host.set_ns_confirm_quit(value.is_truthy());
+                    });
+                }
+            }
+            HostMirror::MaxLispEvalDepth => {
+                if let Some(depth) = value.as_fixnum() {
+                    self.max_depth = depth.max(100) as usize;
+                }
+            }
+            // Published by `sync_keyboard_runtime_binding_by_id`.
+            HostMirror::InputDecodeMap | HostMirror::LocalFunctionKeyMap => {}
         }
     }
 
@@ -5548,24 +5647,29 @@ impl Context {
 
     #[doc(hidden)]
     pub fn sync_keyboard_runtime_binding_by_id(&mut self, sym_id: SymId, value: Value) {
-        if sym_id == input_decode_map_symbol() {
-            let terminal_id = self
-                .input_decode_map_keyboard_forwarder()
-                .and_then(|forwarder| forwarder.binding_owner())
-                .map(|owner| owner.terminal())
-                .unwrap_or_else(|| self.command_loop.keyboard.active_terminal_id());
-            self.command_loop
-                .keyboard
-                .set_terminal_input_decode_map(terminal_id, value);
-        } else if sym_id == local_function_key_map_symbol() {
-            let terminal_id = self
-                .local_function_key_map_keyboard_forwarder()
-                .and_then(|forwarder| forwarder.binding_owner())
-                .map(|owner| owner.terminal())
-                .unwrap_or_else(|| self.command_loop.keyboard.active_terminal_id());
-            self.command_loop
-                .keyboard
-                .set_terminal_local_function_key_map(terminal_id, value);
+        match self.host_mirror_of(sym_id) {
+            Some(HostMirror::InputDecodeMap) => {
+                let terminal_id = self
+                    .input_decode_map_keyboard_forwarder()
+                    .and_then(|forwarder| forwarder.binding_owner())
+                    .map(|owner| owner.terminal())
+                    .unwrap_or_else(|| self.command_loop.keyboard.active_terminal_id());
+                self.command_loop
+                    .keyboard
+                    .set_terminal_input_decode_map(terminal_id, value);
+            }
+            Some(HostMirror::LocalFunctionKeyMap) => {
+                let terminal_id = self
+                    .local_function_key_map_keyboard_forwarder()
+                    .and_then(|forwarder| forwarder.binding_owner())
+                    .map(|owner| owner.terminal())
+                    .unwrap_or_else(|| self.command_loop.keyboard.active_terminal_id());
+                self.command_loop
+                    .keyboard
+                    .set_terminal_local_function_key_map(terminal_id, value);
+            }
+            // Published by `sync_cached_runtime_binding_by_id`, or no mirror.
+            _ => {}
         }
     }
 
@@ -5575,14 +5679,17 @@ impl Context {
         sym_id: SymId,
         value: Value,
     ) {
-        if sym_id == input_decode_map_symbol() {
-            self.command_loop
+        match self.host_mirror_of(sym_id) {
+            Some(HostMirror::InputDecodeMap) => self
+                .command_loop
                 .keyboard
-                .set_terminal_input_decode_map(terminal_id, value);
-        } else if sym_id == local_function_key_map_symbol() {
-            self.command_loop
+                .set_terminal_input_decode_map(terminal_id, value),
+            Some(HostMirror::LocalFunctionKeyMap) => self
+                .command_loop
                 .keyboard
-                .set_terminal_local_function_key_map(terminal_id, value);
+                .set_terminal_local_function_key_map(terminal_id, value),
+            // Only the two terminal-local keymaps have a per-terminal copy.
+            _ => {}
         }
     }
 

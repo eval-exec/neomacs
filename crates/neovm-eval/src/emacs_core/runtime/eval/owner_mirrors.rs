@@ -94,27 +94,25 @@ impl Context {
             .unwrap_or(Value::NIL)
     }
 
-    /// Republish every host mirror and the debugger header from what this
-    /// owner sees now. Allocates nothing, so admission's commit runs it too.
+    /// Republish every host mirror ([`super::HostMirror`]) and the debugger
+    /// header from what this owner sees now. Allocates nothing, so
+    /// admission's commit runs it too. Only the mirrored variables are looked
+    /// up: the rest of the runtime projection mask has no mirror to refresh,
+    /// and looking up its 83 display and GC variables on every Green resume
+    /// was most of a thread switch's cost.
     pub(crate) fn republish_owner_mirrors(&mut self) {
-        for word_index in 0..self.runtime_projection_mask().len() {
-            let mut word = self.runtime_projection_mask()[word_index];
-            while word != 0 {
-                let bit = word.trailing_zeros() as usize;
-                word &= word - 1;
-                // SAFETY: round-trip of an interned id stored in the owner mirror (peer seal N8).
-                let id = unsafe { SymId::from_raw((word_index * 64 + bit) as u32) };
-                let visible = if id == self.quit_flag_symbol {
-                    self.raw_owner_or_canonical_quit_flag()
-                } else {
-                    match self.find_symbol_value_by_id(id) {
-                        Ok(SymbolValueLookup::Bound(value)) => value,
-                        _ => Value::NIL,
-                    }
-                };
-                self.sync_cached_runtime_binding_by_id(id, visible);
-                self.sync_keyboard_runtime_binding_by_id(id, visible);
-            }
+        for mirror in super::HostMirror::ALL {
+            let id = self.host_mirror_symbol(mirror);
+            let visible = if id == self.quit_flag_symbol {
+                self.raw_owner_or_canonical_quit_flag()
+            } else {
+                match self.find_symbol_value_by_id(id) {
+                    Ok(SymbolValueLookup::Bound(value)) => value,
+                    _ => Value::NIL,
+                }
+            };
+            self.sync_cached_runtime_binding_by_id(id, visible);
+            self.sync_keyboard_runtime_binding_by_id(id, visible);
         }
         self.sync_gc_threshold_from_runtime_settings();
         self.point_owner_debugger();

@@ -341,3 +341,187 @@ fn root_owner_ns_confirm_quit_bindings_publish_and_restore_host_projection() {
     assert_eq!(&*values.borrow(), &[true, false, true, false]);
     assert_eq!(eval(&mut ev, "ns-confirm-quit"), "nil");
 }
+
+/// The host-mirror state a test can compare before and after a sync.
+/// Every output a host-mirror sync writes: the Context fields, the
+/// attention word, the published global quit bits, the function epoch, the
+/// World's frame-alpha cell, and the active terminal's two keymaps. The NS
+/// host (`ns-confirm-quit`) has no observer here: the unit runtime has no
+/// local display host, so that arm publishes nothing in this test.
+fn mirror_snapshot(ev: &Context) -> String {
+    format!(
+        "{:?} {:?} {:?} {} {} {} {} {} {} {:?} {} {} {:?} {:?}",
+        ev.quit_flag,
+        ev.inhibit_quit,
+        ev.throw_on_input,
+        ev.compiler_function_overrides_active,
+        ev.noninteractive,
+        ev.symbols_with_pos_enabled,
+        ev.print_symbols_bare,
+        ev.max_depth,
+        ev.attention,
+        ev.quit_requested.load_global_quit_flags(),
+        ev.obarray.function_epoch(),
+        ev.world_lease()
+            .frame_alpha_lower_limit()
+            .load(std::sync::atomic::Ordering::Acquire),
+        ev.command_loop.keyboard.input_decode_map(),
+        ev.command_loop.keyboard.local_function_key_map(),
+    )
+}
+
+/// The one mirror table (`HostMirror`) and the runtime projection mask agree:
+/// every mirrored variable is projected, so its writers publish it.
+#[test]
+fn every_host_mirror_is_in_the_runtime_projection_mask() {
+    use super::super::HostMirror;
+    let ev = Context::new(crate::test_utils::unit_runtime());
+    for mirror in HostMirror::ALL {
+        let id = ev.host_mirror_symbol(mirror);
+        assert!(
+            ev.runtime_binding_has_projection(id),
+            "{mirror:?} is projected"
+        );
+        assert_eq!(
+            ev.host_mirror_of(id),
+            Some(mirror),
+            "{mirror:?} maps back to itself"
+        );
+    }
+}
+
+/// The guard for "a resume republishes only the mirror table": every other
+/// projected variable is a no-op in both syncs, so not looking it up on a
+/// resume loses nothing. A new mirror added to a sync without the table
+/// fails here, because the sync dispatches from the table.
+#[test]
+fn every_other_projected_variable_has_no_mirror_to_sync() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let mask = ev.runtime_projection_mask().to_vec();
+    let mut checked = 0;
+    for (word_index, &word) in mask.iter().enumerate() {
+        let mut word = word;
+        while word != 0 {
+            let bit = word.trailing_zeros() as usize;
+            word &= word - 1;
+            // SAFETY: an interned id taken from the projection mask.
+            let id = unsafe { SymId::from_raw((word_index * 64 + bit) as u32) };
+            if ev.host_mirror_of(id).is_some() {
+                continue;
+            }
+            for value in [Value::T, Value::fixnum(150), Value::NIL] {
+                let before = mirror_snapshot(&ev);
+                let terminal = ev.command_loop.keyboard.active_terminal_id();
+                ev.sync_cached_runtime_binding_by_id(id, value);
+                ev.sync_keyboard_runtime_binding_by_id(id, value);
+                ev.sync_keyboard_runtime_binding_for_terminal(terminal, id, value);
+                assert_eq!(
+                    mirror_snapshot(&ev),
+                    before,
+                    "{} has no mirror",
+                    neovm_value::intern::resolve_sym(id)
+                );
+            }
+            checked += 1;
+        }
+    }
+    assert!(
+        checked >= 80,
+        "the display and GC variables were checked: {checked}"
+    );
+}
+
+/// The review's deterministic row: another owner's raw quit-flag store (what
+/// `set_quit_flag_raw_value` does when it consumes or raises a quit) is seen
+/// by the next resume. A resume that trusted a write clock would keep nil.
+#[test]
+fn a_raw_quit_flag_store_is_seen_by_the_next_refresh() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let id = ev.quit_flag_symbol;
+    ev.refresh_owner_mirrors();
+    ev.obarray
+        .set_canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, id, Value::T);
+    ev.refresh_owner_mirrors();
+    assert_eq!(ev.quit_flag, Value::T);
+    ev.obarray.set_canonical_value_raw(
+        neovm_value::symbol::CanonicalAccess::STORAGE,
+        id,
+        Value::NIL,
+    );
+    ev.refresh_owner_mirrors();
+    assert_eq!(ev.quit_flag, Value::NIL);
+}
+
+/// cired2's scenario (#21831): while this thread is parked another thread
+/// consumes a C-g raw (sets quit-flag through `set_quit_flag_raw_value`, not
+/// `set`), then clears it again. Each resume shows the canonical value.
+#[test]
+fn a_parked_thread_sees_another_threads_raw_quit_consumption() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let id = ev.quit_flag_symbol;
+    ev.refresh_owner_mirrors();
+    let parked = ev.park_owner();
+    ev.obarray
+        .set_canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, id, Value::T);
+    ev.resume_owner(parked);
+    assert_eq!(ev.quit_flag, Value::T, "the raised flag is seen at resume");
+    let parked = ev.park_owner();
+    ev.obarray.set_canonical_value_raw(
+        neovm_value::symbol::CanonicalAccess::STORAGE,
+        id,
+        Value::NIL,
+    );
+    ev.resume_owner(parked);
+    assert_eq!(
+        ev.quit_flag,
+        Value::NIL,
+        "the consumed flag is seen at resume"
+    );
+}
+
+/// `kill-local-variable` of a mirrored variable publishes the value the
+/// current buffer sees now, so its mirror (the depth limit) follows.
+#[test]
+fn kill_local_variable_of_a_mirrored_variable_publishes_the_default() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    assert_eq!(
+        eval(
+            &mut ev,
+            "(progn (make-local-variable 'max-lisp-eval-depth) (setq max-lisp-eval-depth 300) max-lisp-eval-depth)"
+        ),
+        "300"
+    );
+    assert_eq!(ev.max_depth, 300);
+    let default = eval(
+        &mut ev,
+        "(progn (kill-local-variable 'max-lisp-eval-depth) max-lisp-eval-depth)",
+    );
+    assert_eq!(
+        ev.max_depth.to_string(),
+        default,
+        "the limit is the default again"
+    );
+}
+
+/// `kill-all-local-variables` republishes the mirrors of the buffer it reset
+/// when that buffer is the current one.
+#[test]
+fn kill_all_local_variables_republishes_the_mirrors() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    assert_eq!(
+        eval(
+            &mut ev,
+            "(progn (make-local-variable 'max-lisp-eval-depth) (setq max-lisp-eval-depth 300) max-lisp-eval-depth)"
+        ),
+        "300"
+    );
+    let default = eval(
+        &mut ev,
+        "(progn (kill-all-local-variables) max-lisp-eval-depth)",
+    );
+    assert_eq!(
+        ev.max_depth.to_string(),
+        default,
+        "the limit is the default again"
+    );
+}

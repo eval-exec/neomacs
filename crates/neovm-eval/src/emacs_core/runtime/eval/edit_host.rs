@@ -234,6 +234,17 @@ impl EditHost for Context {
             });
             self.owner_locals_reset(buffer, before);
         }
+        // A mirrored variable (`max-lisp-eval-depth`, `quit-flag`, ...) whose
+        // local this reset dropped shows another value in `buffer` now (GNU
+        // `reset_buffer_local_variables` swaps in the global binding,
+        // src/buffer.c:1136-1245). When `buffer` is the one this Context
+        // sees, republish its mirrors, here, after the projections are
+        // concealed again and this owner's bindings are restored, so the
+        // mirrors show this owner's own `let` of a variable, not the
+        // canonical default.
+        if self.edit.buffers.current_buffer_id() == Some(buffer) {
+            self.republish_owner_mirrors();
+        }
     }
 
     fn inhibit_modification_hooks(&self) -> bool {
