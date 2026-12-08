@@ -187,6 +187,7 @@ pub(crate) struct ChromeRowRenderServices<'emit, 'face> {
     automatic_composition: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
     font_metrics: &'emit mut Option<FontMetricsService>,
     measurement_mode: DisplayRowMeasurementMode,
+    overline_margin: crate::types::OverlineMargin,
     face_resolver: &'face FaceResolver,
     face_ids: &'emit mut FrameFaceAttempt,
     face_realizer: Option<&'emit dyn Fn(&mut ResolvedFace)>,
@@ -201,11 +202,13 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
         self.automatic_composition = rules;
         self
     }
+
     pub(crate) fn new(
         font_metrics: &'emit mut Option<FontMetricsService>,
         face_resolver: &'face FaceResolver,
         face_ids: &'emit mut FrameFaceAttempt,
         root_scope: StringSourceRootScope,
+        overline_margin: crate::types::OverlineMargin,
     ) -> Self {
         Self {
             automatic_composition: None,
@@ -213,6 +216,7 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
             measurement_mode: DisplayRowMeasurementMode::from_frame_window_system(
                 face_resolver.is_window_system(),
             ),
+            overline_margin,
             face_resolver,
             face_ids,
             face_realizer: None,
@@ -233,6 +237,7 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
             automatic_composition: self.automatic_composition,
             font_metrics: self.font_metrics,
             measurement_mode: self.measurement_mode,
+            overline_margin: self.overline_margin,
             face_resolver: self.face_resolver,
             face_ids: self.face_ids,
             face_realizer: self.face_realizer,
@@ -256,7 +261,11 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
         if !self.measurement_mode.uses_concrete_font_geometry() {
             return fallback;
         }
-        DisplayRowFaceRealizer::new(&mut *self.font_metrics).row_metrics_for_face(face, fallback)
+        DisplayRowFaceRealizer::new(&mut *self.font_metrics).row_metrics_for_face(
+            face,
+            fallback,
+            self.overline_margin,
+        )
     }
 
     fn render_lisp_string_source_request(
@@ -267,6 +276,7 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
         let mut render_executor = DisplayRowRenderExecutor::new(
             &mut *self.font_metrics,
             self.measurement_mode,
+            self.overline_margin,
             self.face_resolver,
             display_host,
             &mut *self.face_ids,
@@ -287,6 +297,7 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
         let mut render_executor = DisplayRowRenderExecutor::new(
             &mut *self.font_metrics,
             self.measurement_mode,
+            self.overline_margin,
             self.face_resolver,
             None,
             &mut *self.face_ids,
@@ -2885,6 +2896,7 @@ pub(crate) fn window_chrome_row_height_for_face_at_scale(
         fallback_metrics.char_width(),
         fallback_metrics.ascent(),
         fallback_metrics.row_height(),
+        crate::types::OverlineMargin::GNU_DEFAULT,
     )
 }
 

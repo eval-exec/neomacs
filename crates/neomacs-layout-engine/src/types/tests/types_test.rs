@@ -98,6 +98,7 @@ fn window_params_construction() {
         fill_column_indicator_char: '|',
         fill_column_indicator_fg: 0x00808080,
         extra_line_spacing: 0.0,
+        overline_margin: OverlineMargin::GNU_DEFAULT,
         selective_display: 0,
         escape_glyph_fg: 0x00FF0000,
         nobreak_char_display: NobreakDisplayMode::HighlightOriginal,
@@ -216,6 +217,7 @@ fn window_params_minibuffer() {
         fill_column_indicator_char: '|',
         fill_column_indicator_fg: 0,
         extra_line_spacing: 0.0,
+        overline_margin: OverlineMargin::GNU_DEFAULT,
         selective_display: 0,
         escape_glyph_fg: 0,
         nobreak_char_display: NobreakDisplayMode::Literal,
@@ -312,6 +314,7 @@ fn window_params_clone() {
         fill_column_indicator_char: '|',
         fill_column_indicator_fg: 0,
         extra_line_spacing: 2.0,
+        overline_margin: OverlineMargin::GNU_DEFAULT,
         selective_display: 3,
         escape_glyph_fg: 0,
         nobreak_char_display: NobreakDisplayMode::Escape,
@@ -367,6 +370,7 @@ fn frame_params_construction() {
         divider_first_fg: 0x00555555,
         divider_last_fg: 0x00333333,
         face_near_same_color_threshold: 30_000,
+        overline_margin: OverlineMargin::GNU_DEFAULT,
     };
     assert_eq!(fp.width, 1920.0);
     assert_eq!(fp.height, 1080.0);
@@ -402,6 +406,7 @@ fn frame_params_no_dividers() {
         divider_first_fg: 0,
         divider_last_fg: 0,
         face_near_same_color_threshold: 30_000,
+        overline_margin: OverlineMargin::GNU_DEFAULT,
     };
     assert_eq!(fp.right_divider_width, 0);
     assert_eq!(fp.bottom_divider_width, 0);
@@ -431,6 +436,7 @@ fn frame_params_clone() {
         divider_first_fg: 0x00CCCCCC,
         divider_last_fg: 0x00DDDDDD,
         face_near_same_color_threshold: 30_000,
+        overline_margin: OverlineMargin::GNU_DEFAULT,
     };
     let cloned = fp.clone();
     assert_eq!(cloned.width, fp.width);
@@ -463,6 +469,7 @@ fn frame_params_debug() {
         divider_first_fg: 0,
         divider_last_fg: 0,
         face_near_same_color_threshold: 30_000,
+        overline_margin: OverlineMargin::GNU_DEFAULT,
     };
     let debug_str = format!("{:?}", fp);
     assert!(debug_str.contains("FrameParams"));

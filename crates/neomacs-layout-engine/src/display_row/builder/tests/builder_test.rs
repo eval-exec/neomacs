@@ -2677,6 +2677,7 @@ fn resolved_text_concrete_font_output_matches_on_an_evaluator_free_worker() {
             8.0,
             GlyphAdvanceQuantization::PreserveLogicalPixels,
             DisplayRowMeasurementMode::ConcreteFont,
+            crate::types::OverlineMargin::GNU_DEFAULT,
         );
         let row_layout = layout();
         let mut row = new_display_row(&row_layout);

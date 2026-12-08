@@ -2351,6 +2351,7 @@ impl LayoutEngine {
                 face_resolver,
                 &mut decoration_face_ids,
                 crate::string_property_snapshot::StringSourceRootScope::CallbackFree,
+                params.overline_margin,
             ),
         );
     }
@@ -4108,6 +4109,23 @@ impl LayoutEngine {
                 }
             }
 
+            // GNU calls `redisplay_tab_bar` from inside `redisplay_window`
+            // (`src/xdisp.c:21530`) after `set_buffer_internal_1` (`:20555`),
+            // so `overline-margin` reflects the frame's selected window buffer.
+            let selected_window_id = evaluator
+                .frame_manager()
+                .get(frame_id)
+                .and_then(|frame| frame.selected_window())
+                .map(|win| win.id().0 as i64);
+            let tab_bar_overline_margin = selected_window_id
+                .and_then(|win_id| {
+                    window_params_list
+                        .iter()
+                        .find(|params| params.window_id == win_id)
+                })
+                .or_else(|| window_params_list.iter().find(|params| params.selected))
+                .map(|params| params.overline_margin)
+                .unwrap_or(frame_params.overline_margin);
             let mut tab_bar_band_emitted = false;
             let tab_bar_render = built_tab_bar.and_then(|tab_bar| match tab_bar {
                 TabBarBuild::NoItems => Some(TabBarRender::Empty),
@@ -4115,6 +4133,7 @@ impl LayoutEngine {
                     evaluator,
                     &face_resolver,
                     &frame_params,
+                    tab_bar_overline_margin,
                     tab_bar_height,
                     presentation_id,
                     tab_bar,
@@ -4193,6 +4212,7 @@ impl LayoutEngine {
                     evaluator,
                     &face_resolver,
                     &frame_params,
+                    tab_bar_overline_margin,
                     tab_bar_height,
                     &face_attempt,
                 );
@@ -10975,6 +10995,7 @@ impl LayoutEngine {
         evaluator: &mut neovm_core::emacs_core::Context,
         face_resolver: &super::neovm_bridge::FaceResolver,
         frame_params: &FrameParams,
+        overline_margin: crate::types::OverlineMargin,
         tab_bar_height: f32,
         presentation_id: u64,
         tab_bar: BuiltTabBar,
@@ -10987,8 +11008,11 @@ impl LayoutEngine {
         let tab_bar_ascent = frame_params.char_height * 0.8;
         let fallback_metrics =
             DisplayRowFallbackMetrics::from_frame_defaults(frame_params, tab_bar_ascent);
-        let metrics = DisplayRowFaceRealizer::new(&mut self.font_metrics)
-            .row_metrics_for_face(&tab_bar_face, fallback_metrics);
+        let metrics = DisplayRowFaceRealizer::new(&mut self.font_metrics).row_metrics_for_face(
+            &tab_bar_face,
+            fallback_metrics,
+            overline_margin,
+        );
         let mut face_ids = face_attempt.clone();
         let automatic_composition =
             crate::neovm_bridge::current_string_composition_rules(evaluator);
@@ -11026,6 +11050,7 @@ impl LayoutEngine {
                     face_resolver,
                     &mut face_ids,
                     root_scope,
+                    overline_margin,
                 )
                 .with_face_realizer(realizer)
                 .with_automatic_composition(automatic_composition),
@@ -11116,6 +11141,7 @@ impl LayoutEngine {
         evaluator: &mut neovm_core::emacs_core::Context,
         face_resolver: &super::neovm_bridge::FaceResolver,
         frame_params: &FrameParams,
+        overline_margin: crate::types::OverlineMargin,
         tab_bar_height: f32,
         face_attempt: &FrameFaceAttempt,
     ) {
@@ -11125,8 +11151,11 @@ impl LayoutEngine {
         let tab_bar_ascent = frame_params.char_height * 0.8;
         let fallback_metrics =
             DisplayRowFallbackMetrics::from_frame_defaults(frame_params, tab_bar_ascent);
-        let metrics = DisplayRowFaceRealizer::new(&mut self.font_metrics)
-            .row_metrics_for_face(&tab_bar_face, fallback_metrics);
+        let metrics = DisplayRowFaceRealizer::new(&mut self.font_metrics).row_metrics_for_face(
+            &tab_bar_face,
+            fallback_metrics,
+            overline_margin,
+        );
         let mut face_ids = face_attempt.clone();
         let face_id = crate::display_row::face_state::stable_face_id_for_resolved(
             &mut face_ids,

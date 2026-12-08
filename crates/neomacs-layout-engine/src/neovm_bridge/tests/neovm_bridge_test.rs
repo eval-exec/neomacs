@@ -515,7 +515,12 @@ fn chrome_face_pixel_height_uses_ceil_for_fractional_metrics() {
     };
 
     assert_eq!(
-        chrome_face_pixel_height(&face, 14.1, neomacs_display_protocol::DeviceScale::ONE),
+        chrome_face_pixel_height(
+            &face,
+            14.1,
+            neomacs_display_protocol::DeviceScale::ONE,
+            crate::types::OverlineMargin::GNU_DEFAULT,
+        ),
         20.0
     );
     assert_eq!(
@@ -523,14 +528,33 @@ fn chrome_face_pixel_height_uses_ceil_for_fractional_metrics() {
             &face,
             14.1,
             neomacs_display_protocol::DeviceScale::new(2.0).unwrap(),
+            crate::types::OverlineMargin::GNU_DEFAULT,
         ),
         19.0,
         "positive box widths reserve GNU device pixels at HiDPI scale"
     );
 
+    face.overline = true;
+    assert_eq!(
+        chrome_face_pixel_height(
+            &face,
+            14.1,
+            neomacs_display_protocol::DeviceScale::new(2.0).unwrap(),
+            crate::types::OverlineMargin::GNU_DEFAULT,
+        ),
+        20.0,
+        "overline-margin reserves GNU device pixels consistently with :box at HiDPI scale"
+    );
+    face.overline = false;
+
     face.font_line_height = 0.0;
     assert_eq!(
-        chrome_face_pixel_height(&face, 14.1, neomacs_display_protocol::DeviceScale::ONE),
+        chrome_face_pixel_height(
+            &face,
+            14.1,
+            neomacs_display_protocol::DeviceScale::ONE,
+            crate::types::OverlineMargin::GNU_DEFAULT,
+        ),
         17.0
     );
 }
@@ -543,7 +567,12 @@ fn chrome_face_pixel_height_uses_smaller_realized_face_like_gnu() {
     };
 
     assert_eq!(
-        chrome_face_pixel_height(&face, 14.1, neomacs_display_protocol::DeviceScale::ONE),
+        chrome_face_pixel_height(
+            &face,
+            14.1,
+            neomacs_display_protocol::DeviceScale::ONE,
+            crate::types::OverlineMargin::GNU_DEFAULT,
+        ),
         12.0
     );
 }

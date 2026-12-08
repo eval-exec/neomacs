@@ -21,6 +21,7 @@ fn row_with_wrap(text: &str, width: f32, character_wrap: bool) -> RowProgram {
     RowProgram::capture(
         RowProgramGeometry {
             inherited_line_spacing: 0.0,
+            overline_margin: crate::types::OverlineMargin::GNU_DEFAULT,
             character_wrap,
             word_wrap: false,
             word_wrap_policy: Default::default(),

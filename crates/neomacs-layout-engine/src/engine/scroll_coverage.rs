@@ -1588,6 +1588,7 @@ impl LayoutEngine {
         }
         let geometry = RowProgramGeometry {
             inherited_line_spacing: key.extra_line_spacing,
+            overline_margin: key.overline_margin,
             character_wrap: key.wrap_mode == crate::types::LineWrapMode::Wrap,
             word_wrap: key.word_wrap,
             word_wrap_policy: key.word_wrap_policy.clone(),
@@ -1630,6 +1631,7 @@ impl LayoutEngine {
                 metrics.char_width(),
                 GlyphAdvanceQuantization::PreserveLogicalPixels,
                 DisplayRowMeasurementMode::ConcreteFont,
+                key.overline_margin,
             );
             RowProgram::capture_fragment(
                 geometry,

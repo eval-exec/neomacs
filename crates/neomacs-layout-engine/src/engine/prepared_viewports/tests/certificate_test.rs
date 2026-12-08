@@ -295,6 +295,7 @@ fn capacity_key(window_start: i64, point: i64) -> RetainedWindowKey {
         glyph_matrix_rows: None,
         font_pixel_size: 16.0,
         extra_line_spacing: 0.0,
+        overline_margin: crate::types::OverlineMargin::GNU_DEFAULT,
         default_line_pixel_height: 16,
         selective_display: 0,
         selected: true,
