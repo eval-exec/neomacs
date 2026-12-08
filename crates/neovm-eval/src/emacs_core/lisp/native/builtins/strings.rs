@@ -757,6 +757,9 @@ fn format_object_in_state(
     let mut scope = super::print::PrintEvaluationGuard::new(ctx);
     let result = (|| {
         let ctx = scope.context();
+        if value.is_heap_object() {
+            ctx.push_specpdl_root(*value);
+        }
         let escaping = match mode {
             FormatObjectPrinting::Princ => super::misc_eval::ObjectEscaping::Unescaped,
             FormatObjectPrinting::Prin1 => super::misc_eval::ObjectEscaping::Escaped,
@@ -2582,10 +2585,49 @@ enum FormatInvocationResult {
 }
 static_assertions::assert_not_impl_any!(FormatInvocationResult: Send, Sync);
 
+#[cold]
+#[inline(never)]
+fn ensure_format_args_rooted(
+    ctx: &mut super::eval::Context,
+    saved_roots: &mut Option<super::eval::EvalTempRootScopeState>,
+    args: &[Value],
+    spans: &[FormatPropSpan],
+) {
+    if saved_roots.is_some() {
+        return;
+    }
+    let saved = ctx.save_eval_temp_roots();
+    for &arg in args {
+        if arg.is_heap_object() {
+            ctx.push_eval_temp_root(arg);
+        }
+    }
+    for span in spans {
+        if span.source.is_heap_object() {
+            ctx.push_eval_temp_root(span.source);
+        }
+    }
+    *saved_roots = Some(saved);
+}
+
 fn do_format(
     ctx: &mut super::eval::Context,
     args: &[Value],
     quoting_style: FormatMessageQuotingStyle,
+) -> Result<FormatInvocationResult, neovm_value::alloc::AllocationFailure> {
+    let mut saved_roots: Option<super::eval::EvalTempRootScopeState> = None;
+    let outcome = do_format_inner(ctx, args, quoting_style, &mut saved_roots);
+    if let Some(saved) = saved_roots {
+        ctx.restore_eval_temp_roots(saved);
+    }
+    outcome
+}
+
+fn do_format_inner(
+    ctx: &mut super::eval::Context,
+    args: &[Value],
+    quoting_style: FormatMessageQuotingStyle,
+    saved_roots: &mut Option<super::eval::EvalTempRootScopeState>,
 ) -> Result<FormatInvocationResult, neovm_value::alloc::AllocationFailure> {
     // Issue #131: iterate the format string as its real Emacs characters and
     // build the result directly as canonical Emacs internal-encoding bytes —
@@ -2801,6 +2843,7 @@ fn do_format(
                         )
                     } else {
                         own_format_control_for_print(&mut fmt_bytes)?;
+                        ensure_format_args_rooted(ctx, saved_roots, args, &spans);
                         let printed = PrintedFormatFragment::from_printer_bytes(
                             format_object_in_state(ctx, &arg, FormatObjectPrinting::Princ)?,
                         );
@@ -2831,6 +2874,9 @@ fn do_format(
                         .map(|string| string.schars())
                         .unwrap_or(0);
                     spans.try_reserve(1)?;
+                    if saved_roots.is_some() && arg.is_heap_object() {
+                        ctx.push_eval_temp_root(arg);
+                    }
                     spans.push(FormatPropSpan {
                         result_char_start: result_char_pos + field_char_start_in_formatted,
                         result_char_end: result_char_pos
@@ -2844,6 +2890,7 @@ fn do_format(
             }
             'S' => {
                 own_format_control_for_print(&mut fmt_bytes)?;
+                ensure_format_args_rooted(ctx, saved_roots, args, &spans);
                 let printed = PrintedFormatFragment::from_printer_bytes(format_object_in_state(
                     ctx,
                     &args[this_arg_idx],
