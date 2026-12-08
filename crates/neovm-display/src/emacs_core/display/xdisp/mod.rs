@@ -4122,12 +4122,16 @@ pub(crate) fn format_mode_line_from_state(
     let target_buffer = resolve_mode_line_buffer_in_state(frames, args.get(2), args.get(3));
     let saved_buffer = buffers.current_buffer_id();
     if let Some(buffer_id) = target_buffer {
-        buffers.switch_current_unrecorded(buffer_id);
+        buffers
+            .switch_current_as_for_test(buffer_id, neovm_edit::buffer::BufferRecording::Unrecorded);
     }
 
     if args[0].is_nil() {
         if let Some(buffer_id) = saved_buffer {
-            buffers.switch_current_unrecorded(buffer_id);
+            buffers.switch_current_as_for_test(
+                buffer_id,
+                neovm_edit::buffer::BufferRecording::Unrecorded,
+            );
         }
         return Ok(Some(Value::string("")));
     }
@@ -4160,7 +4164,8 @@ pub(crate) fn format_mode_line_from_state(
     );
 
     if let Some(buffer_id) = saved_buffer {
-        buffers.switch_current_unrecorded(buffer_id);
+        buffers
+            .switch_current_as_for_test(buffer_id, neovm_edit::buffer::BufferRecording::Unrecorded);
     }
 
     if needs_eval {
@@ -4699,7 +4704,8 @@ pub(crate) fn finish_format_mode_line_in_state_with_eval(
     let target_buffer = resolve_mode_line_buffer_in_state(frames, args.get(2), args.get(3));
     let saved_buffer = buffers.current_buffer_id();
     if let Some(buffer_id) = target_buffer {
-        buffers.switch_current_unrecorded(buffer_id);
+        buffers
+            .switch_current_as_for_test(buffer_id, neovm_edit::buffer::BufferRecording::Unrecorded);
     }
 
     let result = if args[0].is_nil() {
@@ -4747,7 +4753,8 @@ pub(crate) fn finish_format_mode_line_in_state_with_eval(
         return result;
     }
     if let Some(buffer_id) = saved_buffer {
-        buffers.switch_current_unrecorded(buffer_id);
+        buffers
+            .switch_current_as_for_test(buffer_id, neovm_edit::buffer::BufferRecording::Unrecorded);
     }
     result
 }

@@ -525,3 +525,105 @@ fn kill_all_local_variables_republishes_the_mirrors() {
         "the limit is the default again"
     );
 }
+
+/// A buffer switch republishes the mirrors whose variable is buffer-local
+/// (GNU `set_buffer_internal_2` swaps forwarded buffer-local bindings,
+/// buffer.c:2342-2392): leaving a buffer with a local depth limit restores
+/// the default limit, and entering it again shows the local one. RED before:
+/// the limit kept whatever the last write published.
+#[test]
+fn a_buffer_switch_republishes_buffer_local_mirrors() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let default = eval(&mut ev, "max-lisp-eval-depth");
+    assert_eq!(
+        eval(
+            &mut ev,
+            "(progn (set-buffer (get-buffer-create \" tom-x\")) (make-local-variable (quote max-lisp-eval-depth)) (setq max-lisp-eval-depth 300) max-lisp-eval-depth)"
+        ),
+        "300"
+    );
+    assert_eq!(ev.max_depth, 300);
+    eval(&mut ev, "(set-buffer (get-buffer-create \" tom-y\"))");
+    assert_eq!(
+        ev.max_depth.to_string(),
+        default,
+        "leaving the buffer restores the default limit"
+    );
+    eval(&mut ev, "(set-buffer \" tom-x\")");
+    assert_eq!(ev.max_depth, 300, "entering it again shows its local limit");
+}
+
+/// The switch republishes only the mirrors of variables bound locally in the
+/// buffer left or the buffer entered (Option S r2, lead #21940 item 4). A
+/// variable made buffer-local somewhere else shows its default on both sides
+/// of a switch between two other buffers, so its mirror is not touched: a
+/// sentinel written into it survives. RED before, when every switch
+/// republished each mirror whose variable was buffer-local anywhere.
+#[test]
+fn a_switch_between_buffers_without_a_local_republishes_nothing() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    eval(
+        &mut ev,
+        "(progn (set-buffer (get-buffer-create \" gate-x\")) (make-local-variable (quote max-lisp-eval-depth)) (setq max-lisp-eval-depth 300) (set-buffer (get-buffer-create \" gate-y\")) (get-buffer-create \" gate-z\"))",
+    );
+    let sentinel = 4242;
+    ev.max_depth = sentinel;
+    eval(&mut ev, "(set-buffer \" gate-z\")");
+    assert_eq!(
+        ev.max_depth, sentinel,
+        "y -> z holds no local: no republish"
+    );
+    eval(&mut ev, "(set-buffer \" gate-x\")");
+    assert_eq!(ev.max_depth, 300, "z -> x enters the local binding");
+}
+
+/// The storage-only restore (the abandon path of a save-current-buffer or
+/// save-excursion unwind) goes through the seam too, so the mirrors follow
+/// the restored buffer as GNU's unwind `set_buffer_internal` swaps its
+/// bindings in. RED before: that restore switched raw and the limit stayed
+/// the default.
+#[test]
+fn the_storage_only_restore_republishes_buffer_local_mirrors() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let default = eval(&mut ev, "max-lisp-eval-depth");
+    eval(
+        &mut ev,
+        "(progn (set-buffer (get-buffer-create \" restore-x\")) (make-local-variable (quote max-lisp-eval-depth)) (setq max-lisp-eval-depth 300) (set-buffer (get-buffer-create \" restore-y\")))",
+    );
+    assert_eq!(ev.max_depth.to_string(), default);
+    let x = ev
+        .edit
+        .buffers
+        .find_buffer_by_name(" restore-x")
+        .expect("restore-x exists");
+    ev.restore_current_buffer_storage_if_live(x);
+    assert_eq!(ev.max_depth, 300);
+}
+
+/// The obarray's list of host-mirrored variables, which decides when a
+/// buffer switch must look at the mirrors at all, is the mirror table's own
+/// list, in the same order.
+#[test]
+fn the_obarray_watches_exactly_the_host_mirrored_variables() {
+    use super::super::HostMirror;
+    let ev = Context::new(crate::test_utils::unit_runtime());
+    for mirror in HostMirror::ALL {
+        assert_eq!(
+            neovm_value::intern::resolve_sym(ev.host_mirror_symbol(mirror)),
+            neovm_value::symbol::HOST_MIRRORED_VARIABLES[mirror as usize],
+            "{mirror:?}"
+        );
+    }
+}
+
+/// Making a mirrored variable buffer-local is what turns the switch-time
+/// refresh on; before it, a switch looks at no mirror.
+#[test]
+fn localizing_a_mirrored_variable_turns_the_switch_refresh_on() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    assert!(!ev.obarray.host_mirrored_variable_reshaped());
+    eval(&mut ev, "(make-local-variable 'case-fold-search)");
+    assert!(!ev.obarray.host_mirrored_variable_reshaped());
+    eval(&mut ev, "(make-local-variable 'inhibit-quit)");
+    assert!(ev.obarray.host_mirrored_variable_reshaped());
+}

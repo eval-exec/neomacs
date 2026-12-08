@@ -7058,7 +7058,10 @@ fn bootstrap_buffers_with_font(
         .widen_and_goto_end(scratch_id);
 
     // Set *scratch* as the current buffer
-    eval.buffer_manager_view_mut().set_current(scratch_id);
+    let _ = eval.select_current_buffer(
+        scratch_id,
+        neovm_core::emacs_core::eval::BufferRecording::Recorded,
+    );
 
     let mini_id = find_or_create_buffer(eval, " *Minibuf-0*");
     let _ = eval

@@ -576,12 +576,7 @@ fn selected_window_sync_prefers_live_current_buffer_point_before_resync() {
         &mut rw_buffers,
         frame_id,
     );
-    let (sw_frames, mut sw_buffers) = ev.frame_manager_read_and_buffer_view_mut();
-    crate::emacs_core::window_cmds::sync_selected_window_buffer_in_state(
-        sw_frames,
-        &mut sw_buffers,
-        frame_id,
-    );
+    crate::emacs_core::window_cmds::select_selected_window_buffer(&mut ev, frame_id);
 
     let selected_point = ev
         .frame_manager()

@@ -5507,12 +5507,14 @@ pub fn builtin_delete_window_internal(
             // surviving window's point without recording (`use-time` and
             // `buffer-list` stay untouched; `delete-window` records afterward
             // via `set-frame-selected-window`).
-            sync_selected_window_buffer_in_state(frames, &mut buffers, fid);
             note_selected_window_buffer_in_state(frames, &mut buffers, fid);
             frames.get(fid).map(|frame| frame.selected_window)
         } else {
             None
         };
+        if new_selected.is_some() {
+            select_selected_window_buffer(eval, fid);
+        }
         if let Some(new_selected) = new_selected {
             eval.gnu_mark_selection(Some(old_selected), new_selected, false);
         }
@@ -5729,13 +5731,16 @@ pub fn remember_selected_window_point_in_state(
     }
 }
 
+/// GNU `Fselect_window`'s `Fset_buffer (w->contents)` (window.c:536) for
+/// FID's selected window, then that window's point. The switch goes through
+/// the Context seam, so the host mirrors follow the buffer.
 #[doc(hidden)]
-pub fn sync_selected_window_buffer_in_state(
-    frames: &FrameManager,
-    buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
+pub fn select_selected_window_buffer(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     fid: FrameId,
 ) {
-    let Some((buffer_id, point)) = frames
+    let Some((buffer_id, point)) = eval
+        .frame_manager()
         .get(fid)
         .and_then(|frame| frame.find_window(frame.selected_window))
         .and_then(|window| match window {
@@ -5750,7 +5755,8 @@ pub fn sync_selected_window_buffer_in_state(
     // GNU `command_loop_1` only realigns `current_buffer` with
     // `selected_window` via `set_buffer_internal`; it does not call
     // `record_buffer`.  Selection/display primitives record explicitly.
-    buffers.switch_current_unrecorded(buffer_id);
+    let _ = eval.select_current_buffer(buffer_id, neovm_edit::buffer::BufferRecording::Unrecorded);
+    let mut buffers = eval.buffer_manager_view_mut();
     if let Some(buffer) = buffers.get(buffer_id) {
         let byte_pos = buffer.lisp_pos_to_emacs_byte_pos(point);
         let _ = buffers.goto_buffer_emacs_byte_pos(buffer_id, byte_pos);
@@ -5891,7 +5897,7 @@ pub(crate) fn select_window(
             norecord.is_nil() || norecord.is_symbol_named("mark-for-redisplay", symbol_mode),
         );
     }
-    let (record_selection, run_buffer_list_hook, frame_changed, reset_input_frame) = {
+    let (fid, record_selection, run_buffer_list_hook, frame_changed, reset_input_frame) = {
         let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
         let selected_fid = ensure_selected_frame_id_in_state(frames, &mut buffers);
         // GNU `select_window' derives WINDOW_FRAME and selects that frame when
@@ -5930,7 +5936,6 @@ pub(crate) fn select_window(
         if record_selection {
             let _ = frames.note_window_selected(wid);
         }
-        sync_selected_window_buffer_in_state(frames, &mut buffers, fid);
         note_selected_window_buffer_in_state(frames, &mut buffers, fid);
         // GNU Fselect_window calls record_buffer when NORECORD is nil.
         // record_buffer updates buffer lists and hooks; display count/time are
@@ -5948,12 +5953,17 @@ pub(crate) fn select_window(
             && selected_window_buffer_state_in_frame(frames, fid)
                 .is_some_and(|(_, buffer_id)| !buffers.buffer_hooks_inhibited(buffer_id));
         (
+            fid,
             record_selection,
             run_buffer_list_hook,
             frame_changed,
             reset_input_frame,
         )
     };
+    // The buffer switch and the window's point, through the Context seam.
+    // Neither the selected-window note nor record_buffer above reads the
+    // current buffer, and no Lisp runs between them and this switch.
+    select_selected_window_buffer(eval, fid);
     if frame_changed {
         super::frame::sync_gui_frame_focus_redirects(eval)?;
         eval.sync_keyboard_terminal_owner();
@@ -10056,7 +10066,7 @@ pub(crate) fn x_create_frame_impl_prepared(
         if let Some(selected_wid) = frames.get(fid).map(|frame| frame.selected_window) {
             let _ = frames.note_window_selected(selected_wid);
         }
-        buffers.switch_current(current_buffer_id);
+        buffers.adopt_current_buffer(current_buffer_id);
     }
     Ok(Value::make_frame(fid.0))
 }
@@ -10261,8 +10271,7 @@ pub(crate) fn delete_frame_owned(
             {
                 let _ = eval.frame_manager_mut().note_window_selected(selected_wid);
             }
-            let (frames, mut buffers) = eval.frame_manager_read_and_buffer_view_mut();
-            sync_selected_window_buffer_in_state(frames, &mut buffers, replacement);
+            select_selected_window_buffer(eval, replacement);
         }
     }
     // FRAME_VALUE is used by the hooks after these hops, and once the
@@ -10281,8 +10290,7 @@ pub(crate) fn delete_frame_owned(
             FrameDeletion::Deleted {
                 selected: SelectedFrameAfterDeletion::Replaced(replacement),
             } => {
-                let (frames, mut buffers) = eval.frame_manager_read_and_buffer_view_mut();
-                sync_selected_window_buffer_in_state(frames, &mut buffers, replacement);
+                select_selected_window_buffer(eval, replacement);
             }
             FrameDeletion::Deleted {
                 selected: SelectedFrameAfterDeletion::Cleared,

@@ -2361,12 +2361,7 @@ fn active_minibuffer_window_sync_keeps_live_buffer_point() {
         &mut buffers,
         frame_id,
     );
-    let (frames, mut buffers) = ev.frame_manager_read_and_buffer_view_mut();
-    crate::emacs_core::window_cmds::sync_selected_window_buffer_in_state(
-        frames,
-        &mut buffers,
-        frame_id,
-    );
+    crate::emacs_core::window_cmds::select_selected_window_buffer(&mut ev, frame_id);
 
     let window_point = ev
         .frame_manager()

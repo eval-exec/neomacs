@@ -8060,6 +8060,13 @@ impl BufferManager {
         true
     }
 
+    /// Switch the current buffer, recording it as GNU `record_buffer` does
+    /// when RECORDING says so. Raw: a Context's host mirrors do not follow;
+    /// production switches go through `Context::select_current_buffer`.
+    pub fn switch_current_as(&mut self, id: BufferId, recording: BufferRecording) -> bool {
+        self.switch_current_with_recording(id, recording == BufferRecording::Recorded)
+    }
+
     /// Switch the current buffer and record it as recently selected.
     ///
     /// This mirrors GNU Emacs's visible-selection path, where `record_buffer`
@@ -10083,3 +10090,12 @@ mod world_storage_tests;
 #[cfg(test)]
 #[path = "buffer/tests/slot_seeds_test.rs"]
 mod slot_seeds_tests;
+
+/// Whether a switch of the current buffer counts as a selection for
+/// `other-buffer` (GNU `record_buffer`, src/buffer.c:1658), or is internal
+/// work that leaves the buffer lists alone (`set_buffer_internal`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BufferRecording {
+    Recorded,
+    Unrecorded,
+}

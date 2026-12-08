@@ -2376,3 +2376,43 @@ fn graphical_center_recenter_honors_gnu_two_thirds_line_height_threshold() {
         );
     }
 }
+
+/// GNU `select_window` makes the window's buffer current with `Fset_buffer`
+/// (window.c:536), and the host mirrors follow that buffer. The row reads
+/// the depth-limit mirror the bytecode VM compares against; the tree-walk
+/// interpreter rereads a buffer-local limit itself, so interpreted recursion
+/// cannot see a stale mirror. Each `select-window` starts from a plain
+/// `set-buffer` to the other buffer, so only its own switch can move the
+/// mirror. Option S r2 (lead #21940): RED before, when select-window
+/// switched the buffer raw and the mirror kept the previous buffer's limit.
+#[test]
+fn select_window_makes_the_depth_limit_follow_the_window_buffer() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    let _ = ev.edit.buffers.switch_current(scratch);
+    ev.frame_manager_mut().create_frame("F1", 800, 600, scratch);
+    let run = |ev: &mut Context, form: &str| {
+        let result = ev.eval_str(form);
+        assert!(result.is_ok(), "{form}: {result:?}");
+    };
+    let default = ev.max_depth_for_test();
+    run(
+        &mut ev,
+        "(progn (set-buffer (get-buffer-create \" wct-sw\")) (make-local-variable 'max-lisp-eval-depth) (setq max-lisp-eval-depth 200) (set-window-buffer (selected-window) (current-buffer)) (set-buffer \"*scratch*\"))",
+    );
+    assert_eq!(ev.max_depth_for_test(), default, "back in *scratch*");
+    run(&mut ev, "(select-window (selected-window))");
+    assert_eq!(
+        ev.max_depth_for_test(),
+        200,
+        "select-window entered the window's buffer"
+    );
+    run(
+        &mut ev,
+        "(progn (set-window-buffer (selected-window) \"*scratch*\") (set-buffer \" wct-sw\"))",
+    );
+    assert_eq!(ev.max_depth_for_test(), 200, "in wct-sw again");
+    run(&mut ev, "(select-window (selected-window))");
+    assert_eq!(ev.max_depth_for_test(), default, "select-window left it");
+}

@@ -38,6 +38,14 @@ impl TextHost for Context {
         neovm_edit::buffer::BufferManagerMut::new(&mut self.edit.buffers)
     }
 
+    fn select_current_buffer(
+        &mut self,
+        id: neovm_edit::buffer::BufferId,
+        recording: neovm_edit::buffer::BufferRecording,
+    ) -> bool {
+        Context::select_current_buffer(self, id, recording) == super::BufferSelection::Selected
+    }
+
     fn font_glyph_text_metrics(
         &mut self,
         font: Value,

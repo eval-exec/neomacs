@@ -29,6 +29,9 @@ mod erased_callable_pair_guard_test;
 #[path = "mint_seal_guard_test.rs"]
 mod mint_seal_guard_test;
 
+#[path = "buffer_switch_seam_guard_test.rs"]
+mod buffer_switch_seam_guard_test;
+
 const STORE: &str = "plist.store_atomic(";
 const SEAM: &str = "fn store_plist_head";
 

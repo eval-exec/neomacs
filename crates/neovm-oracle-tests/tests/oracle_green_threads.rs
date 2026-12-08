@@ -1342,6 +1342,59 @@ fn green_a_parked_thread_obeys_another_threads_toplevel_max_lisp_eval_depth() {
     );
 }
 
+/// `select-window` makes its window's buffer current (GNU `select_window`,
+/// window.c:536, `Fset_buffer (w->contents)`, even for the selected window),
+/// so the depth limit follows that buffer's local value and returns to the
+/// default when the old buffer is shown again (Option S r2, lead #21940).
+#[test]
+fn green_select_window_makes_the_depth_limit_follow_the_window_buffer() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (let ((x (generate-new-buffer " gr-sw"))
+        (old (window-buffer (selected-window))))
+    (with-current-buffer x (setq-local max-lisp-eval-depth 200))
+    (set-window-buffer (selected-window) x)
+    (set-buffer old)
+    (prog1
+        (list (condition-case e (neovm-gr-d 300) (error (car e)))
+              (progn (select-window (selected-window))
+                     (condition-case e (neovm-gr-d 300) (error (car e))))
+              (progn (set-window-buffer (selected-window) old)
+                     (set-buffer x)
+                     (select-window (selected-window))
+                     (condition-case e (neovm-gr-d 300) (error (car e)))))
+      (kill-buffer x))))
+"##,
+        expect_test::expect![[r#""OK (300 excessive-lisp-nesting 300)""#]],
+    );
+}
+
+/// A buffer switch makes the mirrored variables follow the new current
+/// buffer (GNU `set_buffer_internal_2`, src/buffer.c:2342-2392, swaps the
+/// forwarded buffer-local bindings, so a C variable shows the new buffer's
+/// value). Leaving a buffer whose local depth limit is 200 restores the
+/// default limit.
+#[test]
+fn green_a_buffer_switch_makes_the_depth_limit_follow_the_buffer() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (let ((x (generate-new-buffer " gr-x")))
+    (with-current-buffer x (setq-local max-lisp-eval-depth 200))
+    (prog1
+        (list (with-current-buffer x (condition-case e (neovm-gr-d 300) (error (car e))))
+              (condition-case e (neovm-gr-d 300) (error (car e))))
+      (kill-buffer x))))
+"##,
+        expect_test::expect![[r#""OK (excessive-lisp-nesting 300)""#]],
+    );
+}
+
 /// A thread's `quit-flag`, set under its own `inhibit-quit`, is global: Main,
 /// not inhibited, claims it while the setter still sits in its `let` (GNU
 /// `Vquit_flag` is one variable, eval.c:4439, and `maybe_quit`, eval.c:1890,

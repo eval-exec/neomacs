@@ -102,21 +102,96 @@ impl Context {
     /// was most of a thread switch's cost.
     pub(crate) fn republish_owner_mirrors(&mut self) {
         for mirror in super::HostMirror::ALL {
-            let id = self.host_mirror_symbol(mirror);
-            let visible = if id == self.quit_flag_symbol {
-                self.raw_owner_or_canonical_quit_flag()
-            } else {
-                match self.find_symbol_value_by_id(id) {
-                    Ok(SymbolValueLookup::Bound(value)) => value,
-                    _ => Value::NIL,
-                }
-            };
-            self.sync_cached_runtime_binding_by_id(id, visible);
-            self.sync_keyboard_runtime_binding_by_id(id, visible);
+            self.republish_host_mirror(mirror);
         }
         self.sync_gc_threshold_from_runtime_settings();
         self.point_owner_debugger();
         self.bump_display_var_if_owner_binds_display_var();
+    }
+
+    /// Republish MIRROR from the value this owner sees now.
+    fn republish_host_mirror(&mut self, mirror: super::HostMirror) {
+        let id = self.host_mirror_symbol(mirror);
+        let visible = if id == self.quit_flag_symbol {
+            self.raw_owner_or_canonical_quit_flag()
+        } else {
+            match self.find_symbol_value_by_id(id) {
+                Ok(SymbolValueLookup::Bound(value)) => value,
+                _ => Value::NIL,
+            }
+        };
+        self.sync_cached_runtime_binding_by_id(id, visible);
+        self.sync_keyboard_runtime_binding_by_id(id, visible);
+    }
+
+    /// The current buffer changed from PREVIOUS to CURRENT: republish the
+    /// mirror of every variable bound locally in either buffer, as GNU's
+    /// `set_buffer_internal_2` swaps exactly those bindings in and out
+    /// (src/buffer.c:2342-2392). A variable that is plain, globally
+    /// forwarded, or buffer-local only in other buffers shows the same value
+    /// on both sides, so an ordinary switch costs one redirect test per
+    /// mirror and looks nothing up.
+    pub(crate) fn refresh_host_mirrors_across_switch(
+        &mut self,
+        previous: Option<neovm_edit::buffer::BufferId>,
+        current: neovm_edit::buffer::BufferId,
+    ) {
+        if !self.obarray.host_mirrored_variable_reshaped() {
+            // No mirrored variable was ever made buffer-local or aliased:
+            // every one shows the same value in every buffer.
+            return;
+        }
+        for mirror in super::HostMirror::ALL {
+            if self.host_mirror_bound_locally_in_either(mirror, previous, current) {
+                self.republish_host_mirror(mirror);
+            }
+        }
+    }
+
+    /// Whether PREVIOUS or CURRENT holds its own binding of MIRROR's
+    /// variable (through a variable alias, of its target). The symbol is
+    /// resolved once; a plain or globally forwarded variable answers without
+    /// looking at either buffer. A buffer that is gone may have held a
+    /// binding the mirror still shows, so it counts as bound.
+    fn host_mirror_bound_locally_in_either(
+        &self,
+        mirror: super::HostMirror,
+        previous: Option<neovm_edit::buffer::BufferId>,
+        current: neovm_edit::buffer::BufferId,
+    ) -> bool {
+        use neovm_value::symbol::SymbolRedirect;
+        let mut id = self.host_mirror_symbol(mirror);
+        let Some(mut symbol) = self.obarray.get_by_id(id) else {
+            return false;
+        };
+        if symbol.redirect() == SymbolRedirect::Varalias {
+            let Some(target) = self.obarray.indirect_variable_id(id) else {
+                return true;
+            };
+            id = target;
+            let Some(target_symbol) = self.obarray.get_by_id(id) else {
+                return true;
+            };
+            symbol = target_symbol;
+        }
+        let bound_in = |bound: &dyn Fn(&neovm_edit::buffer::Buffer) -> bool| {
+            let in_buffer = |buffer: neovm_edit::buffer::BufferId| {
+                self.edit.buffers.get(buffer).is_none_or(bound)
+            };
+            previous.is_some_and(in_buffer) || in_buffer(current)
+        };
+        match symbol.redirect() {
+            SymbolRedirect::Plainval => false,
+            SymbolRedirect::Varalias => true,
+            SymbolRedirect::Localized => bound_in(&|b| b.local_variable_binding_cell(id).is_some()),
+            SymbolRedirect::Forwarded => match symbol
+                .forwarded_descriptor()
+                .and_then(|fwd| fwd.as_buffer_obj_fwd())
+            {
+                Some(buf_fwd) => bound_in(&|b| super::owner_bindings::per_buffer_local(b, buf_fwd)),
+                None => false,
+            },
+        }
     }
 
     /// Bump `display_var_change_count` when this owner holds any live

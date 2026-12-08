@@ -1028,7 +1028,7 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
         other => debug_assert!(false, "minibuffer buffer unwind disappeared: {other:?}"),
     }
     if active_window_state.is_none() {
-        shared.edit.buffers.switch_current(minibuf_id);
+        let _ = shared.select_current_buffer(minibuf_id, crate::emacs_core::eval::BufferRecording::Recorded);
     }
     let session_unwind = MinibufferSessionUnwind::new(
         minibuf_id,
@@ -1142,7 +1142,7 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
 
     match command_outcome {
         MinibufferCommandOutcome::Accepted => {
-            let _ = shared.edit.buffers.switch_current_unrecorded(minibuf_id);
+            let _ = shared.select_current_buffer(minibuf_id, crate::emacs_core::eval::BufferRecording::Unrecorded);
             let preserve_text_properties = caller_allows_text_properties
                 || minibuffer_text_properties_enabled_in_buffer(
                     shared.variables(),

@@ -115,11 +115,11 @@ impl Context {
             super::display_query_hooks::ensure_selected_frame_id(&mut self.frames, &mut buffers)
         };
         let Some(frame) = self.frames.get(frame_id) else {
-            self.edit.buffers.switch_current(minibuf_id);
+            let _ = self.select_current_buffer(minibuf_id, super::BufferRecording::Recorded);
             return Ok(None);
         };
         let Some(minibuffer_window_id) = frame.minibuffer_window else {
-            self.edit.buffers.switch_current(minibuf_id);
+            let _ = self.select_current_buffer(minibuf_id, super::BufferRecording::Recorded);
             return Ok(None);
         };
         let previous_selected_window = frame.selected_window;
@@ -158,7 +158,7 @@ impl Context {
             }
             let _ = frame.select_window(minibuffer_window_id);
         }
-        self.edit.buffers.switch_current(minibuf_id);
+        let _ = self.select_current_buffer(minibuf_id, super::BufferRecording::Recorded);
         crate::emacs_core::eval::data::minibuffer::MinibufferSelectedWindowUpdate::for_entry(
             entry_level,
             previous_selected_window,

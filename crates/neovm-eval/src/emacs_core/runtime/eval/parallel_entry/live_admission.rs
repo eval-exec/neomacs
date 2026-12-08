@@ -1533,8 +1533,9 @@ fn run_opt_in_owner_lisp_body<A>(
     };
 
     if let Some(buf) = ev.threads.thread_current_buffer(thread_id) {
-        if ev.edit.buffers.current_buffer_id() != Some(buf) && ev.edit.buffers.get(buf).is_some() {
-            let _ = ev.edit.buffers.switch_current_unrecorded(buf);
+        if ev.edit.buffers.current_buffer_id() != Some(buf) {
+            let _ =
+                ev.select_current_buffer(buf, crate::emacs_core::eval::BufferRecording::Unrecorded);
         }
         let _ = ev.sync_current_buffer_runtime_state();
     }

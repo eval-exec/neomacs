@@ -32,8 +32,8 @@ use super::window_cmds::{
     note_explicit_tool_bar_omission, other_frames_in_state, parse_frame_size_param,
     remember_selected_window_point_in_state, request_live_gui_frame_resize, resize_live_gui_frame,
     resolve_any_frame_id, resolve_any_frame_id_in_state, resolve_frame_id,
-    resolve_frame_id_in_state, selected_frame_impl, set_frame_text_size, stringish_value,
-    sync_selected_window_buffer_in_state,
+    resolve_frame_id_in_state, select_selected_window_buffer, selected_frame_impl,
+    set_frame_text_size, stringish_value,
 };
 #[cfg(target_os = "linux")]
 use crate::window::ToolkitToolBar;
@@ -374,8 +374,7 @@ pub fn builtin_make_frame_invisible(
                     {
                         let _ = eval.frame_manager_mut().note_window_selected(selected_wid);
                     }
-                    let (frames, mut buffers) = eval.frame_manager_read_and_buffer_view_mut();
-                    sync_selected_window_buffer_in_state(frames, &mut buffers, fallback);
+                    select_selected_window_buffer(eval, fallback);
                     eval.sync_keyboard_terminal_owner();
                     sync_gui_frame_focus_redirects(eval)?;
                 }

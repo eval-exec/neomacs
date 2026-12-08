@@ -8160,6 +8160,8 @@ pub use frontend_seams::{
     redisplay_signature_writes_for_test, reset_redisplay_signature_writes_for_test,
 };
 mod gc_pacing;
+pub use gc_pacing::BufferSelection;
+pub use neovm_edit::buffer::BufferRecording;
 mod green_select;
 pub mod hooks_proof;
 pub mod input_hooks;

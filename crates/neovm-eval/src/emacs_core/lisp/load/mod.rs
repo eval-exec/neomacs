@@ -5968,16 +5968,16 @@ fn finish_cached_bootstrap_eval_env(
         let original_buf = eval.buffer_manager().current_buffer_id();
         for name in ["*scratch*", " *Minibuf-0*", "*Messages*"] {
             if let Some(buf_id) = eval.buffer_manager().find_buffer_by_name(name) {
-                let _ = eval
-                    .buffer_manager_view_mut()
-                    .switch_current_unrecorded(buf_id);
+                let _ = eval.select_current_buffer(
+                    buf_id,
+                    crate::emacs_core::eval::BufferRecording::Unrecorded,
+                );
                 eval.set_variable("default-directory", cwd_val);
             }
         }
         if let Some(orig) = original_buf {
             let _ = eval
-                .buffer_manager_view_mut()
-                .switch_current_unrecorded(orig);
+                .select_current_buffer(orig, crate::emacs_core::eval::BufferRecording::Unrecorded);
         }
         eval.set_variable("default-directory", cwd_val);
     }

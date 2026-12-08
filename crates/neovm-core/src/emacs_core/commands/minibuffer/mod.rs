@@ -832,10 +832,11 @@ impl RecursiveEditBuffer {
     }
 
     fn unwind(self, eval: &mut super::eval::Context) {
-        if let Self::Restore(buffer_id) = self
-            && eval.edit.buffers.get(buffer_id).is_some()
-        {
-            let _ = eval.edit.buffers.switch_current(buffer_id);
+        if let Self::Restore(buffer_id) = self {
+            let _ = eval.select_current_buffer(
+                buffer_id,
+                crate::emacs_core::eval::BufferRecording::Recorded,
+            );
         }
     }
 }

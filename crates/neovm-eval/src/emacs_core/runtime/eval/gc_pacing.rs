@@ -4,6 +4,7 @@
 //! the same view of `Context` and the parent's private items (`use super::*`).
 
 use super::*;
+use neovm_edit::buffer::BufferRecording;
 use neovm_value::tagged::gc::MarkPhase;
 
 pub(super) mod symbol_census;
@@ -966,9 +967,42 @@ impl Context {
             .set_thread_current_buffer(current_thread_id, current_buffer_id);
     }
 
+    /// The one place a Context changes its current buffer, GNU
+    /// `set_buffer_internal_2` (src/buffer.c:2326-2395): the switch itself,
+    /// this thread's buffer slot, and the host mirrors of every variable
+    /// bound locally in the buffer left or the buffer entered (GNU swaps
+    /// those bindings in at the switch, :2342-2392). Every wrapper below
+    /// routes through it; a raw `edit.buffers.switch_current*` call elsewhere
+    /// is limited to the resume seams that republish all host mirrors, and an
+    /// architecture guard pins that list.
+    #[doc(hidden)]
+    pub fn select_current_buffer(
+        &mut self,
+        id: neovm_edit::buffer::BufferId,
+        recording: BufferRecording,
+    ) -> BufferSelection {
+        let previous = self.edit.buffers.current_buffer_id();
+        if !self.edit.buffers.switch_current_as(id, recording) {
+            return BufferSelection::Deleted;
+        }
+        self.sync_current_thread_buffer_state();
+        if previous != Some(id) {
+            self.refresh_host_mirrors_across_switch(previous, id);
+        }
+        BufferSelection::Selected
+    }
+
+    /// The thread's buffer slot and the current buffer's case and syntax
+    /// tables, after a resume seam's raw switch or a realign.
     #[doc(hidden)]
     pub fn sync_current_buffer_runtime_state(&mut self) -> Result<(), Flow> {
         self.sync_current_thread_buffer_state();
+        self.sync_current_buffer_tables()
+    }
+
+    /// The current buffer's case and syntax tables; the thread's buffer slot
+    /// was already synced by [`Self::select_current_buffer`].
+    fn sync_current_buffer_tables(&mut self) -> Result<(), Flow> {
         crate::emacs_core::eval::case_tables::sync_current_buffer_case_table_state(self)?;
         neovm_text::emacs_core::syntax::sync_current_buffer_syntax_table_state(self)?;
         Ok(())
@@ -976,13 +1010,7 @@ impl Context {
 
     #[doc(hidden)]
     pub fn switch_current_buffer(&mut self, id: neovm_edit::buffer::BufferId) -> Result<(), Flow> {
-        if !self.edit.buffers.switch_current(id) {
-            return Err(signal(
-                "error",
-                vec![Value::string("Selecting deleted buffer")],
-            ));
-        }
-        self.sync_current_buffer_runtime_state()
+        self.select_current_buffer_or_signal(id, BufferRecording::Recorded)
     }
 
     #[doc(hidden)]
@@ -990,13 +1018,21 @@ impl Context {
         &mut self,
         id: neovm_edit::buffer::BufferId,
     ) -> Result<(), Flow> {
-        if !self.edit.buffers.switch_current_unrecorded(id) {
-            return Err(signal(
+        self.select_current_buffer_or_signal(id, BufferRecording::Unrecorded)
+    }
+
+    fn select_current_buffer_or_signal(
+        &mut self,
+        id: neovm_edit::buffer::BufferId,
+        recording: BufferRecording,
+    ) -> Result<(), Flow> {
+        match self.select_current_buffer(id, recording) {
+            BufferSelection::Selected => self.sync_current_buffer_tables(),
+            BufferSelection::Deleted => Err(signal(
                 "error",
                 vec![Value::string("Selecting deleted buffer")],
-            ));
+            )),
         }
-        self.sync_current_buffer_runtime_state()
     }
 
     /// GNU `set_buffer_if_live` for an unwind: re-select `id` unless it was
@@ -1015,11 +1051,10 @@ impl Context {
         if self.edit.buffers.current_buffer_id() == Some(id) {
             return;
         }
-        if self.edit.buffers.get(id).is_none() {
-            return;
+        if self.select_current_buffer(id, BufferRecording::Unrecorded) == BufferSelection::Selected
+        {
+            let _ = self.sync_current_buffer_tables();
         }
-        let _ = self.edit.buffers.switch_current_unrecorded(id);
-        let _ = self.sync_current_buffer_runtime_state();
     }
 
     /// Restore native buffer ownership while abandoning a Rust panic scope.
@@ -1028,7 +1063,9 @@ impl Context {
     /// storage; its table initialization belongs to buffer creation. Recovery
     /// must likewise leave absent or invalid lazy tables untouched. This
     /// exclusively borrowed Context owns the current mutator's buffer and
-    /// thread slots, so no ambient heap or TLS table cache is consulted.
+    /// thread slots, so no ambient heap or TLS table cache is consulted. The
+    /// host mirrors still follow the buffer, as GNU's unwind swaps the
+    /// buffer-local bindings in.
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
@@ -1036,9 +1073,7 @@ impl Context {
         if self.edit.buffers.current_buffer_id() == Some(id) {
             return;
         }
-        if self.edit.buffers.switch_current_unrecorded(id) {
-            self.sync_current_thread_buffer_state();
-        }
+        let _ = self.select_current_buffer(id, BufferRecording::Unrecorded);
     }
 
     /// Start the command loop after installing a HostInputPublisher.
@@ -1148,3 +1183,12 @@ impl Context {
 #[cfg(test)]
 #[path = "tests/root_seed_capacity_test.rs"]
 mod root_seed_capacity_tests;
+
+/// What [`Context::select_current_buffer`] did.
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BufferSelection {
+    Selected,
+    /// The buffer is dead; the current buffer is unchanged.
+    Deleted,
+}

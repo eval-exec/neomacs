@@ -155,19 +155,29 @@ impl<'a> BufferManagerMut<'a> {
         self.manager.note_buffer_display(id)
     }
 
-    #[inline]
-    pub fn switch_current(&mut self, id: BufferId) -> bool {
-        self.manager.switch_current(id)
+    // No production switch of the current buffer here: a Context's host
+    // mirrors must follow it, so every switch goes through
+    // `Context::select_current_buffer` (GNU `set_buffer_internal_2`).
+
+    /// Make ID current when no buffer is, or record it as selected when it
+    /// already is current (make-frame). Neither case changes which buffer's
+    /// local bindings are visible, so nothing that follows the current
+    /// buffer can go stale; any other switch is refused and returns false.
+    pub fn adopt_current_buffer(&mut self, id: BufferId) -> bool {
+        match self.manager.current_buffer_id() {
+            Some(current) if current != id => false,
+            _ => self.manager.switch_current(id),
+        }
     }
 
-    #[inline]
-    pub fn switch_current_unrecorded(&mut self, id: BufferId) -> bool {
-        self.manager.switch_current_unrecorded(id)
-    }
-
-    #[inline]
-    pub fn set_current(&mut self, id: BufferId) {
-        self.manager.set_current(id)
+    /// Raw switch for split-state test fixtures that have no Context.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn switch_current_as_for_test(
+        &mut self,
+        id: BufferId,
+        recording: super::buffer::BufferRecording,
+    ) -> bool {
+        self.manager.switch_current_as(id, recording)
     }
 
     #[inline]
@@ -850,8 +860,6 @@ mod tests {
         let mut view = BufferManagerMut::new(&mut manager);
 
         let id = view.create_buffer("view-test");
-        view.set_current(id);
-        assert_eq!(view.current_buffer_id(), Some(id));
         assert_eq!(view.replace_buffer_contents(id, "hello world"), Some(()));
         assert_eq!(
             view.goto_buffer_emacs_byte_pos(id, EmacsBytePos::new(5)),

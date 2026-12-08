@@ -1122,6 +1122,11 @@ pub struct Obarray {
     /// for an answer that is "no" in practice. Sticky: once set it only sends
     /// that guard down its exact slow path.
     pub(crate) max_lisp_eval_depth_localized: bool,
+    /// Whether one of [`HOST_MIRRORED_VARIABLES`] has EVER been made
+    /// buffer-local or a variable alias in this obarray. Until then its
+    /// value cannot differ between buffers, so a buffer switch has no host
+    /// copy to refresh and asks nothing else. Sticky, like the flag above.
+    pub(crate) host_mirrored_variable_reshaped: bool,
     /// Process-unique identity of this obarray's symbol storage, drawn from
     /// [`next_obarray_generation`] by every constructor (`new`, `clone`,
     /// `from_dump`). A consumer that keeps an address inside this obarray --
@@ -1861,6 +1866,7 @@ impl Clone for Obarray {
             blvs,
             value_fwds,
             max_lisp_eval_depth_localized: self.max_lisp_eval_depth_localized,
+            host_mirrored_variable_reshaped: self.host_mirrored_variable_reshaped,
             // A deep copy is new storage: every address it holds is new.
             generation: next_obarray_generation(),
         }
@@ -2204,6 +2210,7 @@ impl Obarray {
             blvs: Vec::new(),
             value_fwds: Vec::new(),
             max_lisp_eval_depth_localized: false,
+            host_mirrored_variable_reshaped: false,
             generation: next_obarray_generation(),
         };
 
@@ -3095,8 +3102,12 @@ impl Obarray {
                 unreachable!("the arm was read above with no write since")
             }
         }
-        if crate::intern::resolve_sym(target) == "max-lisp-eval-depth" {
+        let name = crate::intern::resolve_sym(target);
+        if name == "max-lisp-eval-depth" {
             self.max_lisp_eval_depth_localized = true;
+        }
+        if HOST_MIRRORED_VARIABLES.contains(&name) {
+            self.host_mirrored_variable_reshaped = true;
         }
         Some(record)
     }
@@ -4908,6 +4919,9 @@ impl Obarray {
     /// buffer-local cell is refused with GNU `Fdefvaralias`'s reason
     /// (`src/eval.c:665-679`) and left as it is.
     pub fn make_alias(&mut self, id: SymId, target: SymId) -> Result<(), MakeAliasError> {
+        if HOST_MIRRORED_VARIABLES.contains(&crate::intern::resolve_sym(id)) {
+            self.host_mirrored_variable_reshaped = true;
+        }
         if self.thread_projection_of(id).is_some() {
             return self.make_projected_alias(id, target);
         }
@@ -5425,6 +5439,7 @@ impl Obarray {
             // Set by `load_obarray`'s second pass, which re-localizes every
             // dumped Localized symbol through `make_symbol_localized`.
             max_lisp_eval_depth_localized: false,
+            host_mirrored_variable_reshaped: false,
             generation: next_obarray_generation(),
         };
         for (id, mut sym) in symbols {
@@ -5663,7 +5678,36 @@ impl Obarray {
     pub fn max_lisp_eval_depth_localized(&self) -> bool {
         self.max_lisp_eval_depth_localized
     }
+
+    /// Whether one of [`HOST_MIRRORED_VARIABLES`] has ever been made
+    /// buffer-local or aliased here (sticky).
+    #[inline]
+    #[doc(hidden)]
+    pub fn host_mirrored_variable_reshaped(&self) -> bool {
+        self.host_mirrored_variable_reshaped
+    }
 }
+
+/// The variables an evaluator keeps a host copy of, in neovm-eval
+/// `HostMirror` order; a test there keeps the two lists in step. Making one
+/// of them buffer-local or an alias is what can make its value differ
+/// between buffers, so the obarray notes it
+/// ([`Obarray::host_mirrored_variable_reshaped`]).
+#[doc(hidden)]
+pub const HOST_MIRRORED_VARIABLES: [&str; 12] = [
+    "quit-flag",
+    "inhibit-quit",
+    "throw-on-input",
+    "internal--compiler-function-overrides",
+    "noninteractive",
+    "symbols-with-pos-enabled",
+    "print-symbols-bare",
+    "frame-alpha-lower-limit",
+    "ns-confirm-quit",
+    "max-lisp-eval-depth",
+    "input-decode-map",
+    "local-function-key-map",
+];
 
 impl BlvCacheHit {
     #[inline]
