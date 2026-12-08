@@ -738,6 +738,13 @@ pub unsafe extern "C" fn neovm_jit_unobserved_collection_owner(owner_bits: i64) 
         // SAFETY: this leaf executes under the installed Context's exclusive
         // mutator scope; raw field projections avoid creating `&TaggedHeap`.
         unsafe {
+            // While ITU cons watching is engaged on this heap, every native
+            // cons store must stay refused onto the slow shim so the World
+            // ConsWriteSink observes every write; never refine or narrow the
+            // compiled barrier window away from `BarrierWindow::ALL`.
+            if TaggedHeap::itu_cons_engaged_from_raw(heap) {
+                return false;
+            }
             let ordinary = TaggedHeap::barrier_window_from_raw(heap);
             // GEN1 refines the same hull: its native gate keeps the remembered-set
             // test after the window, so an excluded gap admits no unbarriered store.
