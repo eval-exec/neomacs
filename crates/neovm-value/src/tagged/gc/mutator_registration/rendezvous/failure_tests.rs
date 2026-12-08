@@ -602,7 +602,13 @@ pub(crate) fn request_concurrent_entry_contention_never_partially_activates_body
             }
             let res = era.rendezvous().request();
             contend.store(false, Ordering::SeqCst);
-            while contender_busy.load(Ordering::Acquire) {
+            // Dekker pair with the contender's `contender_busy_bg.store(true, SeqCst)` +
+            // `contend_bg.load(SeqCst)`: this load MUST be `SeqCst` (not `Acquire`),
+            // because on ARMv8.3-RCPC (Apple Silicon) `Acquire` (`LDAPR`) may reorder
+            // before the preceding `SeqCst` store (`STLR`) and miss an active contender
+            // locking `entry.state` without `gate`, causing `AllStopped::validate` to
+            // map `entry_state` `Busy` into `RendezvousError::Publication`.
+            while contender_busy.load(Ordering::SeqCst) {
                 std::thread::yield_now();
             }
             match res {
