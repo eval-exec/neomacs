@@ -34,7 +34,7 @@ mod pending;
 mod registered_payload;
 mod selection;
 pub(super) use owner_steps::StepKey;
-use registered_payload::RegisteredPayload;
+pub(super) use registered_payload::RegisteredPayload;
 mod pump;
 mod scheduling;
 mod transport;
@@ -212,10 +212,19 @@ enum ParallelRecordState {
 }
 
 #[derive(Debug)]
+pub(super) struct ParallelRegisteredSlot {
+    pub(super) kind: RecordKind,
+    pub(super) slot: RootSlot,
+    pub(super) payload: RegisteredPayload,
+}
+
+#[derive(Debug)]
 struct ParallelHostRootRecord {
     requester: HostRequester,
     state: ParallelRecordState,
     roots: Vec<RootBatchLease>,
+    next_record: NonZeroU64,
+    registered: BTreeMap<RootRecordId, ParallelRegisteredSlot>,
 }
 
 /// Strictly `Send` host-root record store owned under `Control`'s
@@ -298,9 +307,78 @@ impl HostRootRecords {
                 requester: HostRequester::parallel(target),
                 state: ParallelRecordState::Published,
                 roots: pre_published_leases,
+                next_record: NonZeroU64::MIN,
+                registered: BTreeMap::new(),
             },
         );
         Ok(key)
+    }
+
+    pub(super) fn has_published_record(&self, key: HostRequestKey) -> bool {
+        !matches!(self.session, SessionState::Closing | SessionState::Closed)
+            && self
+                .records
+                .get(&key)
+                .is_some_and(|r| r.state == ParallelRecordState::Published)
+    }
+
+    /// Attach a pre-published `RootBatchLease` + `RegisteredPayload` (built on
+    /// Main OUTSIDE `Control::state()` lock, Step 2 -> Step 3) to an active
+    /// parallel `MainJob` record. On refusal, returns the unused `lease` so
+    /// the caller retires it AFTER unlocking `Control::state()`.
+    pub(super) fn register_parallel_main_job_result(
+        &mut self,
+        key: HostRequestKey,
+        lease: RootBatchLease,
+        payload: RegisteredPayload,
+    ) -> Result<crate::host_effect::contracts::RootedMainJobResult, (HostRootError, RootBatchLease)>
+    {
+        if matches!(self.session, SessionState::Closing | SessionState::Closed) {
+            return Err((HostRootError::Closed, lease));
+        }
+        let Some(heap) = self.heap else {
+            return Err((HostRootError::UnknownRequest, lease));
+        };
+        let actual = lease.heap_identity();
+        if actual != heap {
+            return Err((
+                HostRootError::ForeignHeap {
+                    expected: heap,
+                    actual,
+                },
+                lease,
+            ));
+        }
+        let Some(record) = self.records.get_mut(&key) else {
+            return Err((HostRootError::UnknownRequest, lease));
+        };
+        if record.state != ParallelRecordState::Published {
+            return Err((HostRootError::WrongStage, lease));
+        }
+        let id = RootRecordId::from_owner_id(record.next_record);
+        let Some(next) = record.next_record.checked_add(1) else {
+            return Err((HostRootError::IdentityExhausted, lease));
+        };
+        let slot = RootSlot(record.roots.len());
+        record.roots.push(lease);
+        // SAFETY: the just-published lease now belongs to `Control::host_roots`
+        // and stays retained until the parallel requester acknowledges, decodes
+        // outside `Control::state()`, and retires it.
+        let reference = unsafe {
+            RegisteredRootRef::<crate::host_effect::contracts::MainJobResultRecord>::from_registered(
+                key, id,
+            )
+        };
+        record.registered.insert(
+            id,
+            ParallelRegisteredSlot {
+                kind: reference.kind(),
+                slot,
+                payload,
+            },
+        );
+        record.next_record = next;
+        Ok(crate::host_effect::contracts::RootedMainJobResult::from_registered(reference))
     }
 
     pub(super) fn mark_terminal(&mut self, key: HostRequestKey) {
@@ -318,6 +396,26 @@ impl HostRootRecords {
         target: ParallelTarget,
         key: HostRequestKey,
     ) -> Result<Vec<RootBatchLease>, HostRootError> {
+        let (roots, _registered) = self.acknowledge_and_take_results(authority, target, key)?;
+        Ok(roots)
+    }
+
+    /// Acknowledge a settled parallel `MainJob` request and remove its record,
+    /// returning both its `RootBatchLease`s AND its registered result metadata
+    /// so the parallel owner can decode `RootedMainJobResult` values OUTSIDE
+    /// `Control::state()` lock before retiring the leases (Step 3 -> Step 4).
+    pub(super) fn acknowledge_and_take_results(
+        &mut self,
+        authority: &HostOwnerAuthority<'_>,
+        target: ParallelTarget,
+        key: HostRequestKey,
+    ) -> Result<
+        (
+            Vec<RootBatchLease>,
+            BTreeMap<RootRecordId, ParallelRegisteredSlot>,
+        ),
+        HostRootError,
+    > {
         let heap = self.heap.ok_or(HostRootError::UnknownRequest)?;
         authority.verify(heap)?;
         let record = self
@@ -334,7 +432,24 @@ impl HostRootRecords {
             .records
             .remove(&key)
             .ok_or(HostRootError::UnknownRequest)?;
-        Ok(record.roots)
+        Ok((record.roots, record.registered))
+    }
+
+    /// Remove a parallel host record regardless of phase when Main retires an
+    /// abandoned claimed request (`#22126` M1), returning all leases to finish
+    /// outside `Control::state()` lock.
+    pub(super) fn abandon_and_take_leases(&mut self, key: HostRequestKey) -> Vec<RootBatchLease> {
+        self.records
+            .remove(&key)
+            .map(|r| r.roots)
+            .unwrap_or_default()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn is_terminal_awaiting_owner(&self, key: HostRequestKey) -> bool {
+        self.records
+            .get(&key)
+            .is_some_and(|r| r.state == ParallelRecordState::TerminalAwaitingOwner)
     }
 
     /// Roll back a prepared parallel host record when pre-park detach fails
@@ -377,6 +492,72 @@ impl HostRootRecords {
         }
         leases
     }
+}
+
+/// Step 2 of `HostRootRecords` lock order for parallel `MainJob` result
+/// registration: build `RegisteredPayload` and publish the `RootBatchLease`
+/// into `TransportRootTable` on Main OUTSIDE `Control::state()` lock.
+///
+/// # Safety
+/// Main holds the unique World Baton; `roots` are live same-heap values on
+/// main's restored Context and stay live through publication with no GC,
+/// callback, or handoff.
+pub(super) unsafe fn prepare_parallel_main_job_result_lease(
+    baton: &TurnRight,
+    heap: &TaggedHeap,
+    roots: &[TaggedValue],
+) -> Result<(RootBatchLease, RegisteredPayload), HostRootError> {
+    if !baton.held_here() {
+        return Err(HostRootError::BatonRequired);
+    }
+    let payload = RegisteredPayload::new(roots);
+    let prepared = baton.prepare_parked_batch(heap, roots.len())?;
+    // SAFETY: main holds the unique World Baton; caller keeps same-heap
+    // roots live through publication with no GC, callback, or handoff.
+    let finalized = unsafe { prepared.finalize(roots) }.map_err(|failure| {
+        let (_prepared, error) = failure.into_parts();
+        HostRootError::Root(error)
+    })?;
+    let lease = finalized
+        .publish_finalized_root_batch()
+        .map_err(|failure| {
+            let (_finalized, error) = failure.into_parts();
+            HostRootError::Root(error)
+        })?;
+    Ok((lease, payload))
+}
+
+/// Step 4 of `HostRootRecords` lock order for parallel `MainJob` result
+/// decoding: read registered `TaggedValue`s from live `RootBatchLease`s AFTER
+/// unlocking `Control::state()` and BEFORE retiring those leases.
+pub(super) fn read_parallel_registered_roots(
+    heap: &TaggedHeap,
+    key: HostRequestKey,
+    roots: &[RootBatchLease],
+    registered: &BTreeMap<RootRecordId, ParallelRegisteredSlot>,
+    result: &crate::host_effect::contracts::RootedMainJobResult,
+) -> Result<Vec<TaggedValue>, HostRootError> {
+    let reference = result.record();
+    if !reference.matches(key) {
+        return Err(HostRootError::ForeignRecord);
+    }
+    let registration = registered
+        .get(&reference.record())
+        .ok_or(HostRootError::ForeignRecord)?;
+    if registration.kind != reference.kind() {
+        return Err(HostRootError::ForeignRecord);
+    }
+    let lease = roots
+        .get(registration.slot.0)
+        .ok_or(HostRootError::ForeignRecord)?;
+    let mut traced = Vec::with_capacity(lease.root_count());
+    let mut values = vec![TaggedValue::NIL; registration.payload.len()];
+    let reader = lease.reader(heap)?;
+    reader.append_roots(&mut traced);
+    let decoded = registration.payload.copy_into(&traced, &mut values);
+    reader.finish()?;
+    decoded?;
+    Ok(values)
 }
 
 /// `!Send` multi-step callback registry confined to `GreenRuntime::parked`
@@ -1561,12 +1742,21 @@ pub(super) enum MainJobAbortReason {
     RetirementFailed,
 }
 
+/// Completion handle returned by [`execute_restored_main_job`] so
+/// `green_park_impl` dispatches either the Green Baton requester handoff or
+/// the parallel-owner re-park path (`Step 11 P4`).
+pub(super) enum MainJobCompletion {
+    Baton(super::scheduler::ReservedServiceSlice),
+    Parallel(HostRequestKey),
+}
+
 /// Settle and release scheduler state for an already-claimed `MainJob` when
 /// `green_park_impl` must return early on `exit` or parked-root `retirement`
 /// failure, so neither the job nor its requester is stranded.
 pub(super) fn abort_claimed_main_job(
     ctx: &mut super::super::Context,
     key: HostRequestKey,
+    tier: super::scheduler::ServiceTier,
     reason: MainJobAbortReason,
 ) {
     let outcome = match reason {
@@ -1579,30 +1769,108 @@ pub(super) fn abort_claimed_main_job(
         .green_seat()
         .and_then(|seat| seat.baton_ref())
         .expect("restored main holds the Baton");
-    let slice = scheduling::settle_aborted_main_job(baton, key, outcome);
     let control = baton
         .green_runtime()
         .as_ref()
         .map(|runtime| std::sync::Arc::clone(&runtime.control))
         .expect("Green runtime present");
-    control.abort_serving_main_job(slice, baton);
+    match tier {
+        super::scheduler::ServiceTier::Parallel => {
+            let _ = control.take_parallel_main_job_request(key);
+            let abandoned_leases = control.abort_unrun_parallel_main_job(key, outcome, baton);
+            ctx.retire_parallel_host_leases(abandoned_leases);
+        }
+        super::scheduler::ServiceTier::Baton => {
+            let slice = scheduling::settle_aborted_main_job(baton, key, outcome);
+            control.abort_serving_main_job(slice, baton);
+        }
+    }
 }
 
 /// Execute one queued `MainJob` on main's ALREADY-RESTORED `&mut Context`.
 ///
 /// Called ONLY from `green_park_impl` after main has restored its owner state
 /// and retired its parked roots, never from `receive_owner_turn` or a native
-/// `ServiceTurn`. Settles the job and returns its `ReservedServiceSlice` so
-/// `green_park_impl` can re-park main and hand the Baton back to the requester.
+/// `ServiceTurn`. Settles the job (either Green Baton or hosted parallel owner,
+/// discriminated strictly by typed `ServiceTier`) and returns its
+/// [`MainJobCompletion`] so `green_park_impl` can re-park main cleanly.
 pub(super) fn execute_restored_main_job(
     ctx: &mut super::super::Context,
     key: HostRequestKey,
-) -> super::scheduler::ReservedServiceSlice {
+    tier: super::scheduler::ServiceTier,
+) -> MainJobCompletion {
     debug_assert_eq!(
         ctx.green_key(),
         Some(ThreadKey::Main),
         "MainJob must execute on main's restored owner"
     );
+    let control = ctx
+        .green_seat()
+        .and_then(|seat| seat.baton_ref())
+        .and_then(|baton| {
+            baton
+                .green_runtime()
+                .as_ref()
+                .map(|runtime| std::sync::Arc::clone(&runtime.control))
+        })
+        .expect("restored main holds the Baton and Green runtime");
+    match tier {
+        super::scheduler::ServiceTier::Parallel => {
+            let Some(request) = control.take_parallel_main_job_request(key) else {
+                // Unreachable while `Control::close()` is Main-only and
+                // `abort_unstarted_parallel_host_request` refuses non-Reserved
+                // entries; kept strictly on the Parallel tier so a missing
+                // payload can never fall through to Baton's `take_main_job_turn`.
+                let abandoned_leases = control
+                    .settle_parallel_main_job_outcome(key, transport::NativeOutcome::HostClosed);
+                ctx.retire_parallel_host_leases(abandoned_leases);
+                return MainJobCompletion::Parallel(key);
+            };
+            #[cfg(any(test, feature = "test-support"))]
+            let forced_outcome = {
+                let baton = ctx
+                    .green_seat()
+                    .and_then(|seat| seat.baton_ref())
+                    .expect("restored main holds the Baton");
+                baton.green_runtime().as_ref().and_then(|runtime| {
+                    let mut parked = runtime.parked.borrow_mut();
+                    parked.services.note_served_host_call();
+                    parked.services.take_next_interruption()
+                })
+            };
+            #[cfg(not(any(test, feature = "test-support")))]
+            let forced_outcome: Option<transport::NativeOutcome> = None;
+
+            // Note: `is_closing()` is also unreachable while `Control::close()`
+            // is Main-only; if ever reached, settle `SessionClosing` cleanly.
+            let outcome = if control.is_closing() {
+                drop(request);
+                transport::NativeOutcome::Interrupted(transport::CancelReason::SessionClosing)
+            } else if let Some(outcome) = forced_outcome {
+                drop(request);
+                outcome
+            } else {
+                let forbid_lisp = request.is_production_native();
+                match ctx.run_within_main_job_guard(key, forbid_lisp, |ctx| {
+                    crate::emacs_core::eval::main_job::perform_main_job(ctx, key, request)
+                }) {
+                    Ok(reply) => transport::NativeOutcome::Reply(
+                        crate::host_effect::native_outcome::NativeReply::Returned(
+                            crate::host_effect::contracts::OwnedNativeData::MainJobReply(reply),
+                        ),
+                    ),
+                    // D7 fail-closed: if `inhibit-quit` specbind fails, never
+                    // run the MainJob body unbound; settle HostClosed cleanly.
+                    Err(_) => transport::NativeOutcome::HostClosed,
+                }
+            };
+            let abandoned_leases = control.settle_parallel_main_job_outcome(key, outcome);
+            ctx.retire_parallel_host_leases(abandoned_leases);
+            return MainJobCompletion::Parallel(key);
+        }
+        super::scheduler::ServiceTier::Baton => {}
+    }
+
     let turn = {
         let baton = ctx
             .green_seat()
@@ -1617,7 +1885,7 @@ pub(super) fn execute_restored_main_job(
                 .and_then(|seat| seat.baton_ref())
                 .expect("restored main holds the Baton");
             scheduling::settle_main_job_unstarted(baton, &slice, unstarted);
-            slice
+            MainJobCompletion::Baton(slice)
         }
         scheduling::MainJobTurn::ForcedOutcome {
             slice,
@@ -1629,14 +1897,15 @@ pub(super) fn execute_restored_main_job(
                 .and_then(|seat| seat.baton_ref())
                 .expect("restored main holds the Baton");
             scheduling::settle_main_job_dispatch(baton, &slice, ticket, outcome);
-            slice
+            MainJobCompletion::Baton(slice)
         }
         scheduling::MainJobTurn::Run {
             slice,
             ticket,
             request,
         } => {
-            let outcome = match ctx.run_within_main_job_guard(key, |ctx| {
+            let forbid_lisp = request.is_production_native();
+            let outcome = match ctx.run_within_main_job_guard(key, forbid_lisp, |ctx| {
                 crate::emacs_core::eval::main_job::perform_main_job(ctx, key, request)
             }) {
                 Ok(reply) => transport::NativeOutcome::Reply(
@@ -1653,7 +1922,7 @@ pub(super) fn execute_restored_main_job(
                 .and_then(|seat| seat.baton_ref())
                 .expect("restored main holds the Baton");
             scheduling::settle_main_job_dispatch(baton, &slice, ticket, outcome);
-            slice
+            MainJobCompletion::Baton(slice)
         }
     }
 }

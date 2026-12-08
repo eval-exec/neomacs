@@ -363,6 +363,7 @@ pub(super) enum Wake {
     Resume(TurnRight),
     ServiceTurn {
         key: HostRequestKey,
+        tier: ServiceTier,
         baton: TurnRight,
     },
     /// Resume the exact published owner step, without a terminal or signal hop.
@@ -383,6 +384,7 @@ pub(super) enum Wake {
     /// main-Context job (S3b.3), never served as a native ServiceTurn.
     MainJob {
         key: HostRequestKey,
+        tier: ServiceTier,
         baton: TurnRight,
     },
 }
@@ -452,10 +454,36 @@ pub(super) enum ServiceKind {
     MainJob,
 }
 
+/// Requester tier stamped at submission time (`#22126` M1): main dispatches
+/// strictly by this type rather than inferring Baton vs Parallel from payload
+/// presence, so a concurrent removal or close can never fall through to Baton's
+/// `take_turn` / `fatal_service` abort path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ServiceTier {
+    Baton,
+    Parallel,
+}
+
+/// Outcome of rolling back an unstarted parallel host request before park
+/// (`#22126` M1).
+#[derive(Debug)]
+#[must_use]
+pub(crate) enum AbortUnstartedOutcome {
+    /// Entry was still `ServicePhase::Reserved` (or already absent); rolled
+    /// back cleanly and returned any unstarted root leases to retire outside
+    /// `Control::state()` lock.
+    Aborted(Vec<neovm_value::tagged::transport::RootBatchLease>),
+    /// Main has already claimed the request (`phase != ServicePhase::Reserved`).
+    /// The entry, payload, and root record were left untouched so Main can
+    /// finish and settle cleanly without aborting.
+    AlreadyClaimed,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct ServiceMetadata {
     requester: ThreadKey,
     kind: ServiceKind,
+    tier: ServiceTier,
     phase: ServicePhase,
 }
 
@@ -634,6 +662,7 @@ pub(super) enum ServiceReturn {
     },
     ResumeMainJob {
         key: HostRequestKey,
+        tier: ServiceTier,
         baton: TurnRight,
     },
     /// Main's `transfer_era` selected another native wake directly for Main
@@ -694,10 +723,16 @@ enum PickNext {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NativeTurn {
-    Service(HostRequestKey),
+    Service {
+        key: HostRequestKey,
+        tier: ServiceTier,
+    },
     Continuation(HostRequestKey),
     Pump,
-    MainJob(HostRequestKey),
+    MainJob {
+        key: HostRequestKey,
+        tier: ServiceTier,
+    },
 }
 
 enum NativePumpChoice {
@@ -1439,7 +1474,7 @@ struct ParallelHostRequestEntry {
     target: super::host_service::ParallelTarget,
     request: Option<crate::host_effect::contracts::OwnedNativeData>,
     defers_cancellation: bool,
-    target_signal_deferred: bool,
+    deferred_cancellation: Option<super::host_service::CancelReason>,
 }
 
 #[derive(Default)]
@@ -1477,6 +1512,19 @@ pub(super) struct ControlState {
     /// `inhibit-quit` binding suppresses quit (Ruling 6, zero-clone).
     parallel_host_cancelled_requests:
         BTreeMap<HostRequestKey, crate::host_effect::contracts::OwnedNativeData>,
+    /// Claimed parallel requests abandoned by a requester whose park failed
+    /// `PreDetach` after Main already moved the request out of `Reserved`
+    /// (`#22126` M1). Main still runs/settles on the `ServiceTier::Parallel`
+    /// path and retires any leases without waking the resumed requester.
+    abandoned_parallel_requests: BTreeSet<HostRequestKey>,
+    /// Test-only (`#22126` M4): hold the next settled parallel `MainJob` in
+    /// `TerminalAwaitingOwner` without waking the requester until
+    /// `release_held_parallel_settlements_for_test` runs, opening a real
+    /// settle-to-read GC/churn window.
+    #[cfg(any(test, feature = "test-support"))]
+    hold_next_parallel_settlement: bool,
+    #[cfg(any(test, feature = "test-support"))]
+    held_parallel_settlements: BTreeMap<HostRequestKey, ThreadKey>,
     /// Monotonic per-submission `SerialTurnId` sequence for parallel host hops.
     next_serial_turn_id: u64,
     main_os_thread: Option<std::thread::ThreadId>,
@@ -2137,12 +2185,108 @@ impl Control {
         self.state().hold_next_served_requester = true;
     }
 
+    /// Test-only (`#22126` M4): hold the next parallel `MainJob` settlement in
+    /// `TerminalAwaitingOwner` without waking the requester until released.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn hold_next_parallel_settlement_for_test(&self) {
+        self.state().hold_next_parallel_settlement = true;
+    }
+
+    /// Test-only (`#22126` M4): true once a parallel `MainJob` has settled and
+    /// is held in `HostRootState::TerminalAwaitingOwner` awaiting release.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn has_held_parallel_settlement_awaiting_owner_for_test(&self) -> bool {
+        let state = self.state();
+        state
+            .held_parallel_settlements
+            .keys()
+            .any(|key| state.host_roots.is_terminal_awaiting_owner(*key))
+    }
+
+    /// Test-only (`#22126` M4): wake every parallel requester held between
+    /// settle and read so it resumes and decodes its rooted settlement.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn release_held_parallel_settlements_for_test(&self) {
+        {
+            let mut state = self.state();
+            let held = std::mem::take(&mut state.held_parallel_settlements);
+            for (_, requester) in held {
+                if let Some(parallel) = state
+                    .participants
+                    .get(&requester)
+                    .and_then(Participant::as_parallel)
+                {
+                    let wake = parallel.wake.clone();
+                    Self::set_wait(&mut state, requester, Wait::ParallelActive);
+                    wake.wake();
+                }
+            }
+        }
+        self.notify_select();
+    }
+
     /// Test-only (S3b.3 R1): defer `MainJob` dispatch until at least
     /// `min_queued` `MainJob` requests are concurrently queued in `Reserved`
     /// (`0` disables).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn defer_main_job_until_queued_for_test(&self, min_queued: usize) {
         self.state().defer_main_job_until_queued = min_queued;
+    }
+
+    /// Test-only (`#22126` M3): release `defer_main_job_until_queued` and nudge
+    /// Main so deferred `MainJob`s drain immediately.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn release_deferred_main_jobs_for_test(&self) {
+        self.state().defer_main_job_until_queued = 0;
+        self.nudge_main(crate::host_effect::wake::ControlNudge::HostServiceReady);
+        self.notify_select();
+    }
+
+    /// Test-only (`#22126` M1): invoke `Control::pick_reserved_service` under
+    /// lock to deterministically force the `Reserved -> Serving` transition
+    /// before a concurrent `abort_unstarted_parallel_host_request`.
+    #[cfg(test)]
+    pub(crate) fn pick_reserved_service_for_test(
+        &self,
+    ) -> Option<(HostRequestKey, ServiceKind, ServiceTier)> {
+        let mut state = self.state();
+        match Self::pick_reserved_service(&mut state)? {
+            NativeTurn::Service { key, tier } => Some((key, ServiceKind::NativeHost, tier)),
+            NativeTurn::MainJob { key, tier } => Some((key, ServiceKind::MainJob, tier)),
+            NativeTurn::Continuation(_) | NativeTurn::Pump => None,
+        }
+    }
+
+    /// Test-only (`#22126` L1): transition a parallel `NativeHost` service
+    /// entry to `ServicePhase::PendingNative` to test real `C-g` deferral.
+    #[cfg(test)]
+    pub(crate) fn mark_service_pending_native_for_test(&self, key: HostRequestKey) {
+        let mut state = self.state();
+        if let Some(meta) = state.services.get_mut(&key) {
+            meta.phase = ServicePhase::PendingNative;
+        }
+    }
+
+    /// Test-only (`#22126` L3): insert a live `HostRootState::Published` record
+    /// into `Control::host_roots` without enqueueing it into `pending_services`,
+    /// so a concurrent parallel `MainJob` probe can verify foreign-key refusal
+    /// while the foreign record is genuinely live and `Published`.
+    #[cfg(test)]
+    pub(crate) fn prepare_live_foreign_host_root_for_test(
+        &self,
+        authority: &super::host_service::HostOwnerAuthority<'_>,
+        owner: ThreadKey,
+    ) -> HostRequestKey {
+        let mut state = self.state();
+        let next_id = state.next_serial_turn_id.checked_add(1).unwrap();
+        let turn = super::host_service::SerialTurnId::new(NonZeroU64::new(next_id).unwrap());
+        let target = super::host_service::ParallelTarget::new(owner, turn);
+        let key = state
+            .host_roots
+            .prepare_parallel(authority, target, Vec::new())
+            .expect("prepare live foreign host root record");
+        state.next_serial_turn_id = next_id;
+        key
     }
 
     #[cfg(test)]
@@ -2326,10 +2470,12 @@ impl Control {
                 .collect();
 
             for (owner, hk) in host_waiters {
-                let is_reserved_cancellable = state
-                    .parallel_host_requests
-                    .get(&hk)
-                    .is_some_and(|entry| entry.request.is_some() && !entry.defers_cancellation);
+                let meta = state.services.get(&hk).copied();
+                let is_reserved_cancellable =
+                    meta.is_some_and(|m| m.phase == ServicePhase::Reserved)
+                        && state.parallel_host_requests.get(&hk).is_some_and(|entry| {
+                            entry.request.is_some() && !entry.defers_cancellation
+                        });
                 if is_reserved_cancellable {
                     // Ruling 6: NEVER consume the `C-g` press here using only
                     // global quit flags (which ignores an owner's `let`-bound
@@ -2364,15 +2510,24 @@ impl Control {
                     }
                     need_notify_select = true;
                 } else {
-                    let is_pending_native = matches!(
-                        state.services.get(&hk).map(|m| m.phase),
-                        Some(ServicePhase::PendingNative)
-                    );
-                    if is_pending_native
-                        && let Some(entry) = state.parallel_host_requests.get_mut(&hk)
-                        && !entry.defers_cancellation
+                    let defer_native_in_flight = meta.is_some_and(|m| {
+                        m.kind == ServiceKind::NativeHost
+                            && matches!(
+                                m.phase,
+                                ServicePhase::Serving | ServicePhase::PendingNative
+                            )
+                    });
+                    let defer_main_job = meta.is_some_and(|m| {
+                        m.kind == ServiceKind::MainJob
+                            && matches!(m.phase, ServicePhase::Reserved | ServicePhase::Serving)
+                    });
+                    if let Some(entry) = state.parallel_host_requests.get_mut(&hk)
+                        && ((defer_native_in_flight && !entry.defers_cancellation)
+                            || (defer_main_job && entry.defers_cancellation))
                     {
-                        entry.target_signal_deferred = true;
+                        entry
+                            .deferred_cancellation
+                            .get_or_insert(super::host_service::CancelReason::TargetQuit);
                         need_notify_select = true;
                     }
                 }
@@ -2496,6 +2651,7 @@ impl Control {
             ServiceMetadata {
                 requester: registration.owner(),
                 kind,
+                tier: ServiceTier::Baton,
                 phase: ServicePhase::Reserved,
             },
         );
@@ -2545,6 +2701,7 @@ impl Control {
             ServiceMetadata {
                 requester: ThreadKey::Main,
                 kind: ServiceKind::NativeHost,
+                tier: ServiceTier::Baton,
                 phase: ServicePhase::Reserved,
             },
         );
@@ -2598,6 +2755,7 @@ impl Control {
         match result {
             Ok(()) => Ok(Wake::ServiceTurn {
                 key: slice.key,
+                tier: ServiceTier::Baton,
                 baton,
             }),
             Err(reason) => Err(ServiceTransferRefusal { reason, baton }),
@@ -2620,6 +2778,7 @@ impl Control {
         match result {
             Ok(()) => Ok(Wake::ServiceTurn {
                 key: plan.key,
+                tier: ServiceTier::Baton,
                 baton,
             }),
             Err(reason) => Err(ServiceTransferRefusal { reason, baton }),
@@ -3048,6 +3207,7 @@ impl Control {
                 ServiceMetadata {
                     requester,
                     kind: ServiceKind::NativeHost,
+                    tier: ServiceTier::Baton,
                     phase: ServicePhase::Continuing(ContinuationEligibility::Released),
                 },
             );
@@ -3365,8 +3525,8 @@ impl Control {
                         self.send_wake(target, Wake::Resume(baton));
                         Ok(ServiceReturn::Sent)
                     }
-                    Wake::ServiceTurn { key, baton } => {
-                        self.send_wake(target, Wake::ServiceTurn { key, baton });
+                    Wake::ServiceTurn { key, tier, baton } => {
+                        self.send_wake(target, Wake::ServiceTurn { key, tier, baton });
                         Ok(ServiceReturn::Sent)
                     }
                     Wake::NativePump { baton } => {
@@ -3377,9 +3537,9 @@ impl Control {
                         self.send_wake(target, Wake::ContinuationTurn { key, baton });
                         Ok(ServiceReturn::Sent)
                     }
-                    Wake::MainJob { key, baton } => {
+                    Wake::MainJob { key, tier, baton } => {
                         // Target is always ThreadKey::Main, and return_from_service runs on Main.
-                        Ok(ServiceReturn::ResumeMainJob { key, baton })
+                        Ok(ServiceReturn::ResumeMainJob { key, tier, baton })
                     }
                     Wake::OwnerStep { .. } => std::process::abort(),
                 }
@@ -3658,7 +3818,7 @@ impl Control {
                 self.metadata_changed.notify_all();
                 let wake = self.reacquire_era_wake(ThreadKey::Main, port, receiver);
                 match wake {
-                    Wake::ServiceTurn { key, baton } if key == slice.key => {
+                    Wake::ServiceTurn { key, baton, .. } if key == slice.key => {
                         baton.enter();
                         Ok(baton)
                     }
@@ -3694,7 +3854,7 @@ impl Control {
                     Self::recv_wake_and_enter(receiver)
                 };
                 match wake {
-                    Wake::ServiceTurn { key, baton } if key == slice.key => {
+                    Wake::ServiceTurn { key, baton, .. } if key == slice.key => {
                         baton.enter();
                         Ok(baton)
                     }
@@ -3979,8 +4139,8 @@ impl Control {
             NativePumpPurpose::Draining => !active_native_host,
         };
         if Self::main_job_dispatch_eligible(state) {
-            if let Some(key) = Self::pick_pending_main_job(state) {
-                return NativePumpChoice::Native(NativeTurn::MainJob(key));
+            if let Some((key, tier)) = Self::pick_pending_main_job(state) {
+                return NativePumpChoice::Native(NativeTurn::MainJob { key, tier });
             }
         }
         if main_eligible && !reserved && !local_native {
@@ -5626,6 +5786,7 @@ impl Control {
             let mut state = self.state();
             if state.closing
                 || Self::service_ready(&state)
+                || (me == ThreadKey::Main && Self::queued_native_work(&state) == NativeWork::Ready)
                 || Self::ready_valid_excluding(&state, me) > 0
             {
                 // The ensuing transfer handles I/O/deadline readiness. Avoid
@@ -6186,10 +6347,11 @@ impl Control {
                     match metadata.phase {
                         ServicePhase::Reacquiring => {
                             metadata.phase = ServicePhase::ServingAfterWait;
+                            let tier = metadata.tier;
                             state
                                 .physical
                                 .insert(ThreadKey::Main, OwnerLocation::Serving(key));
-                            return Some(NativeTurn::Service(key));
+                            return Some(NativeTurn::Service { key, tier });
                         }
                         ServicePhase::Reserved
                         | ServicePhase::Serving
@@ -6278,12 +6440,13 @@ impl Control {
                     }
                     metadata.phase = ServicePhase::Serving;
                     let kind = metadata.kind;
+                    let tier = metadata.tier;
                     state
                         .physical
                         .insert(ThreadKey::Main, OwnerLocation::Serving(key));
                     chosen = Some(match kind {
-                        ServiceKind::NativeHost => NativeTurn::Service(key),
-                        ServiceKind::MainJob => NativeTurn::MainJob(key),
+                        ServiceKind::NativeHost => NativeTurn::Service { key, tier },
+                        ServiceKind::MainJob => NativeTurn::MainJob { key, tier },
                     });
                     break;
                 }
@@ -6331,7 +6494,7 @@ impl Control {
         chosen
     }
 
-    fn pick_pending_main_job(state: &mut ControlState) -> Option<HostRequestKey> {
+    fn pick_pending_main_job(state: &mut ControlState) -> Option<(HostRequestKey, ServiceTier)> {
         let pos = state.pending_services.iter().position(|key| {
             state.services.get(key).is_some_and(|metadata| {
                 metadata.kind == ServiceKind::MainJob && metadata.phase == ServicePhase::Reserved
@@ -6340,10 +6503,11 @@ impl Control {
         let key = state.pending_services.remove(pos)?;
         let metadata = state.services.get_mut(&key)?;
         metadata.phase = ServicePhase::Serving;
+        let tier = metadata.tier;
         state
             .physical
             .insert(ThreadKey::Main, OwnerLocation::Serving(key));
-        Some(key)
+        Some((key, tier))
     }
 
     fn pick_queued_native_service(state: &mut ControlState) -> Option<NativeTurn> {
@@ -6477,10 +6641,10 @@ impl Control {
 
     pub(crate) fn native_wake(turn: NativeTurn, baton: TurnRight) -> Wake {
         match turn {
-            NativeTurn::Service(key) => Wake::ServiceTurn { key, baton },
+            NativeTurn::Service { key, tier } => Wake::ServiceTurn { key, tier, baton },
             NativeTurn::Continuation(key) => Wake::ContinuationTurn { key, baton },
             NativeTurn::Pump => Wake::NativePump { baton },
-            NativeTurn::MainJob(key) => Wake::MainJob { key, baton },
+            NativeTurn::MainJob { key, tier } => Wake::MainJob { key, tier, baton },
         }
     }
 
@@ -6524,16 +6688,16 @@ impl Control {
     ) -> Wake {
         loop {
             match wake {
-                Wake::ServiceTurn { key, baton } => {
-                    return Wake::ServiceTurn { key, baton };
+                Wake::ServiceTurn { key, tier, baton } => {
+                    return Wake::ServiceTurn { key, tier, baton };
                 }
                 Wake::NativePump { baton } => return Wake::NativePump { baton },
                 Wake::OwnerStep { key, baton } => return Wake::OwnerStep { key, baton },
                 Wake::ContinuationTurn { key, baton } => {
                     return Wake::ContinuationTurn { key, baton };
                 }
-                Wake::MainJob { key, baton } => {
-                    return Wake::MainJob { key, baton };
+                Wake::MainJob { key, tier, baton } => {
+                    return Wake::MainJob { key, tier, baton };
                 }
                 Wake::Resume(baton) => {
                     let key = Self::intercept_ready(&mut self.state(), me);
@@ -8324,6 +8488,12 @@ impl Control {
         state.closing = true;
         state.host_roots.begin_closing();
         state.parallel_host_cancelled_requests.clear();
+        state.abandoned_parallel_requests.clear();
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            state.hold_next_parallel_settlement = false;
+            state.held_parallel_settlements.clear();
+        }
         let pending_parallel = std::mem::take(&mut state.parallel_host_requests);
         for (key, _) in pending_parallel {
             state.pending_services.retain(|k| *k != key);
@@ -8391,21 +8561,41 @@ impl Control {
                 .prepare_parallel(authority, target, Vec::new())?;
             state.next_serial_turn_id = next_id;
             let defers_cancellation = request.defers_cancellation() || defer_quit;
+            let kind = if request.is_main_job() {
+                ServiceKind::MainJob
+            } else {
+                ServiceKind::NativeHost
+            };
             state.services.insert(
                 key,
                 ServiceMetadata {
                     requester: owner,
-                    kind: ServiceKind::NativeHost,
+                    kind,
+                    tier: ServiceTier::Parallel,
                     phase: ServicePhase::Reserved,
                 },
             );
+            #[cfg(any(test, feature = "test-support"))]
+            if kind == ServiceKind::MainJob && state.defer_main_job_until_queued > 0 {
+                let queued = state
+                    .services
+                    .values()
+                    .filter(|metadata| {
+                        metadata.kind == ServiceKind::MainJob
+                            && metadata.phase == ServicePhase::Reserved
+                    })
+                    .count();
+                if queued >= state.defer_main_job_until_queued {
+                    state.defer_main_job_until_queued = 0;
+                }
+            }
             state.parallel_host_requests.insert(
                 key,
                 ParallelHostRequestEntry {
                     target,
                     request: Some(request),
                     defers_cancellation,
-                    target_signal_deferred: false,
+                    deferred_cancellation: None,
                 },
             );
             state.pending_services.push_back(key);
@@ -8427,14 +8617,26 @@ impl Control {
     }
 
     /// Roll back an unstarted parallel host request if pre-park detach failed
-    /// before giving back `SerialTurn`.
+    /// before giving back `SerialTurn` (`#22126` M1).
+    ///
+    /// Refuses (`AbortUnstartedOutcome::AlreadyClaimed`) if Main has already
+    /// moved `services[key]` out of `ServicePhase::Reserved`, leaving
+    /// `services[key]`, `parallel_host_requests[key]`, and `host_roots[key]`
+    /// intact so Main can finish and settle cleanly without aborting.
     pub(crate) fn abort_unstarted_parallel_host_request(
         &self,
         owner: ThreadKey,
         key: HostRequestKey,
-    ) -> Vec<neovm_value::tagged::transport::RootBatchLease> {
-        let leases = {
+    ) -> AbortUnstartedOutcome {
+        let outcome = {
             let mut state = self.state();
+            if state
+                .services
+                .get(&key)
+                .is_some_and(|meta| meta.phase != ServicePhase::Reserved)
+            {
+                return AbortUnstartedOutcome::AlreadyClaimed;
+            }
             state.pending_services.retain(|k| *k != key);
             state.services.remove(&key);
             state.parallel_host_requests.remove(&key);
@@ -8449,7 +8651,55 @@ impl Control {
                 Self::set_wait(&mut state, owner, Wait::ParallelActive);
                 state.physical.insert(owner, OwnerLocation::Running);
             }
-            leases
+            AbortUnstartedOutcome::Aborted(leases)
+        };
+        self.notify_select();
+        outcome
+    }
+
+    /// Record that a parallel requester whose pre-park detach failed cannot
+    /// detach to wait for an already-claimed request (`#22126` M1, `#22269`
+    /// L-A / L-B).
+    ///
+    /// Leaves `services[key]` and `parallel_host_requests[key]` intact so Main
+    /// still executes/settles on `ServiceTier::Parallel` without aborting,
+    /// restores `owner` to `Wait::ParallelActive` / `Running`, and retires any
+    /// already-settled record immediately (or delegates lease cleanup to Main
+    /// on settlement if `services[key]` is still live).
+    ///
+    /// **Side-effect note (`#22269` L-B):** because Main already claimed `key`
+    /// before detach failed, Main still executes the job's side effect (e.g.
+    /// `OpenTty` installing a terminal on the World) while the requester
+    /// observes the `PreDetach` error and receives no reply; `PreDetach`
+    /// failures are rare fail-closed transitions and leases/settlements are
+    /// retired cleanly on Main without double-free or leaks.
+    pub(crate) fn abandon_claimed_parallel_host_request(
+        &self,
+        owner: ThreadKey,
+        key: HostRequestKey,
+    ) -> Vec<neovm_value::tagged::transport::RootBatchLease> {
+        let leases = {
+            let mut state = self.state();
+            if state
+                .participants
+                .get(&owner)
+                .is_some_and(Participant::is_parallel)
+            {
+                Self::set_wait(&mut state, owner, Wait::ParallelActive);
+                state.physical.insert(owner, OwnerLocation::Running);
+            }
+            if state.parallel_host_settlements.remove(&key).is_some() {
+                state.abandoned_parallel_requests.remove(&key);
+                state.host_roots.abandon_and_take_leases(key)
+            } else if state.services.contains_key(&key) {
+                state.abandoned_parallel_requests.insert(key);
+                Vec::new()
+            } else {
+                // Already settled and retired (or closed): never leave a stale
+                // entry in `abandoned_parallel_requests` (`#22269` L-A).
+                state.abandoned_parallel_requests.remove(&key);
+                Vec::new()
+            }
         };
         self.notify_select();
         leases
@@ -8466,7 +8716,11 @@ impl Control {
         loop {
             {
                 let mut state = self.state();
-                if state.parallel_host_settlements.contains_key(&key) {
+                #[cfg(any(test, feature = "test-support"))]
+                let held_for_test = state.held_parallel_settlements.contains_key(&key);
+                #[cfg(not(any(test, feature = "test-support")))]
+                let held_for_test = false;
+                if !held_for_test && state.parallel_host_settlements.contains_key(&key) {
                     return ParallelWaitOutcome::Woken;
                 }
                 if state.closing {
@@ -8516,7 +8770,7 @@ impl Control {
         baton: TurnRight,
         receiver: &mpsc::Receiver<Wake>,
     ) -> ServiceReturn {
-        {
+        let abandoned_leases = {
             let mut state = self.state();
             let entry = state.parallel_host_requests.remove(&key);
             let requester = state
@@ -8525,31 +8779,215 @@ impl Control {
                 .map(|m| m.requester)
                 .or_else(|| entry.as_ref().map(|e| e.target.owner()));
             state.pending_services.retain(|k| *k != key);
-            let settlement = if entry.as_ref().is_some_and(|e| e.target_signal_deferred)
-                && matches!(outcome, super::host_service::NativeOutcome::Reply(_))
-            {
-                super::host_service::NativeSettlement::CompletedAfterCancellation {
-                    outcome,
-                    cancellation: super::host_service::CancelReason::TargetSignal,
-                }
+            let leases = if state.abandoned_parallel_requests.remove(&key) {
+                state.parallel_host_settlements.remove(&key);
+                state.host_roots.abandon_and_take_leases(key)
             } else {
-                super::host_service::NativeSettlement::Completed(outcome)
+                let settlement = if let Some(cancellation) =
+                    entry.as_ref().and_then(|e| e.deferred_cancellation)
+                    && matches!(outcome, super::host_service::NativeOutcome::Reply(_))
+                {
+                    super::host_service::NativeSettlement::CompletedAfterCancellation {
+                        outcome,
+                        cancellation,
+                    }
+                } else {
+                    super::host_service::NativeSettlement::Completed(outcome)
+                };
+                state
+                    .parallel_host_settlements
+                    .entry(key)
+                    .or_insert(settlement);
+                state.host_roots.mark_terminal(key);
+                if let Some(requester) = requester
+                    && let Some(parallel) = state
+                        .participants
+                        .get(&requester)
+                        .and_then(Participant::as_parallel)
+                {
+                    let wake = parallel.wake.clone();
+                    Self::set_wait(&mut state, requester, Wait::ParallelActive);
+                    wake.wake();
+                }
+                Vec::new()
             };
             state
-                .parallel_host_settlements
-                .entry(key)
-                .or_insert(settlement);
-            state.host_roots.mark_terminal(key);
-            if let Some(requester) = requester
-                && let Some(parallel) = state
-                    .participants
-                    .get(&requester)
-                    .and_then(Participant::as_parallel)
-            {
-                let wake = parallel.wake.clone();
-                Self::set_wait(&mut state, requester, Wait::ParallelActive);
-                wake.wake();
+                .physical
+                .insert(ThreadKey::Main, OwnerLocation::Receiving);
+            leases
+        };
+        for lease in abandoned_leases {
+            if let Err(failure) = super::root_registry::finish(lease) {
+                let (lease, _) = failure.into_parts();
+                if let Some(runtime) = baton.green_runtime().as_ref() {
+                    runtime.parked.borrow_mut().push_retained(lease);
+                }
             }
+        }
+        self.notify_select();
+        if !baton.is_era() {
+            return ServiceReturn::ResumeMain(baton);
+        }
+        match self.transfer_era(ThreadKey::Main, baton, receiver) {
+            Ok(Wake::Resume(baton)) => ServiceReturn::ResumeMain(baton),
+            Ok(Wake::MainJob { key, tier, baton }) => {
+                ServiceReturn::ResumeMainJob { key, tier, baton }
+            }
+            Ok(Wake::OwnerStep { key, baton }) => ServiceReturn::ResumeOwnerStep { key, baton },
+            Ok(other) => ServiceReturn::WakeNext(other),
+            Err(Handoff::NoRunnable { baton, .. }) => ServiceReturn::ResumeMain(baton),
+        }
+    }
+
+    /// Take the owned [`MainJobRequest`] payload for Main's
+    /// `execute_restored_main_job` if `key` belongs to a parallel owner
+    /// (`None` for Green Baton `MainJob` requests; Step 11 P4).
+    pub(super) fn take_parallel_main_job_request(
+        &self,
+        key: HostRequestKey,
+    ) -> Option<crate::host_effect::contracts::MainJobRequest> {
+        let mut state = self.state();
+        if !state
+            .services
+            .get(&key)
+            .is_some_and(|m| m.kind == ServiceKind::MainJob && m.tier == ServiceTier::Parallel)
+        {
+            return None;
+        }
+        let entry = state.parallel_host_requests.get_mut(&key)?;
+        match entry.request.take() {
+            Some(crate::host_effect::contracts::OwnedNativeData::MainJobRequest(req)) => Some(req),
+            other => {
+                entry.request = other;
+                None
+            }
+        }
+    }
+
+    /// True when `Control::host_roots` holds a live `Published` record for
+    /// `key` (used by `Context::register_main_job_result` before building a
+    /// `RootBatchLease` outside `Control::state()` lock).
+    pub(super) fn has_published_parallel_host_record(&self, key: HostRequestKey) -> bool {
+        self.state().host_roots.has_published_record(key)
+    }
+
+    /// Step 3 of `HostRootRecords` lock order for parallel `MainJob` result
+    /// registration: attach a pre-published `RootBatchLease` +
+    /// `RegisteredPayload` to `key`. On refusal returns the unused lease so
+    /// the caller retires it AFTER unlocking `Control::state()`.
+    pub(super) fn register_parallel_main_job_result(
+        &self,
+        key: HostRequestKey,
+        lease: neovm_value::tagged::transport::RootBatchLease,
+        payload: super::host_service::RegisteredPayload,
+    ) -> Result<
+        crate::host_effect::contracts::RootedMainJobResult,
+        (
+            super::host_service::HostRootError,
+            neovm_value::tagged::transport::RootBatchLease,
+        ),
+    > {
+        self.state()
+            .host_roots
+            .register_parallel_main_job_result(key, lease, payload)
+    }
+
+    /// Settle a parallel `MainJob`'s outcome into `Control::parallel_host_settlements`,
+    /// mark its `host_roots` terminal, and wake the parked parallel requester,
+    /// leaving `services[key]` and `physical[Main] = Serving(key)` intact until
+    /// Main's `green_park_impl` completes `return_from_parallel_main_job` (or
+    /// `abort_serving_parallel_main_job` on re-park failure, F6/N1).
+    #[must_use]
+    pub(super) fn settle_parallel_main_job_outcome(
+        &self,
+        key: HostRequestKey,
+        outcome: super::host_service::NativeOutcome,
+    ) -> Vec<neovm_value::tagged::transport::RootBatchLease> {
+        let abandoned_leases = {
+            let mut state = self.state();
+            let entry = state.parallel_host_requests.remove(&key);
+            let requester = state
+                .services
+                .get(&key)
+                .map(|m| m.requester)
+                .or_else(|| entry.as_ref().map(|e| e.target.owner()));
+            state.pending_services.retain(|k| *k != key);
+            if state.abandoned_parallel_requests.remove(&key) {
+                state.parallel_host_settlements.remove(&key);
+                state.host_roots.abandon_and_take_leases(key)
+            } else {
+                let settlement = if let Some(cancellation) =
+                    entry.as_ref().and_then(|e| e.deferred_cancellation)
+                    && matches!(outcome, super::host_service::NativeOutcome::Reply(_))
+                {
+                    super::host_service::NativeSettlement::CompletedAfterCancellation {
+                        outcome,
+                        cancellation,
+                    }
+                } else {
+                    super::host_service::NativeSettlement::Completed(outcome)
+                };
+                state
+                    .parallel_host_settlements
+                    .entry(key)
+                    .or_insert(settlement);
+                state.host_roots.mark_terminal(key);
+                #[cfg(any(test, feature = "test-support"))]
+                let held = if state.hold_next_parallel_settlement
+                    && let Some(req) = requester
+                {
+                    state.hold_next_parallel_settlement = false;
+                    state.held_parallel_settlements.insert(key, req);
+                    true
+                } else {
+                    false
+                };
+                #[cfg(not(any(test, feature = "test-support")))]
+                let held = false;
+                if !held
+                    && let Some(requester) = requester
+                    && let Some(parallel) = state
+                        .participants
+                        .get(&requester)
+                        .and_then(Participant::as_parallel)
+                {
+                    let wake = parallel.wake.clone();
+                    Self::set_wait(&mut state, requester, Wait::ParallelActive);
+                    wake.wake();
+                }
+                Vec::new()
+            }
+        };
+        self.notify_select();
+        abandoned_leases
+    }
+
+    /// Re-park Main after settling a parallel `MainJob` in `green_park_impl`,
+    /// releasing `services[key]` and handing `baton` through `transfer_era`
+    /// (Step 11 P4).
+    pub(super) fn return_from_parallel_main_job(
+        &self,
+        key: HostRequestKey,
+        baton: TurnRight,
+        receiver: &mpsc::Receiver<Wake>,
+    ) -> ServiceReturn {
+        {
+            let mut state = self.state();
+            let valid = state.main_os_thread == Some(std::thread::current().id())
+                && state.physical.get(&ThreadKey::Main) == Some(&OwnerLocation::Serving(key))
+                && state.services.get(&key).is_some_and(|metadata| {
+                    metadata.kind == ServiceKind::MainJob
+                        && metadata.tier == ServiceTier::Parallel
+                        && matches!(
+                            metadata.phase,
+                            ServicePhase::Serving | ServicePhase::ServingAfterWait
+                        )
+                });
+            if !valid {
+                tracing::error!(?key, "return_from_parallel_main_job invariant failed");
+                std::process::abort();
+            }
+            state.services.remove(&key);
             state
                 .physical
                 .insert(ThreadKey::Main, OwnerLocation::Receiving);
@@ -8560,11 +8998,108 @@ impl Control {
         }
         match self.transfer_era(ThreadKey::Main, baton, receiver) {
             Ok(Wake::Resume(baton)) => ServiceReturn::ResumeMain(baton),
-            Ok(Wake::MainJob { key, baton }) => ServiceReturn::ResumeMainJob { key, baton },
+            Ok(Wake::MainJob { key, tier, baton }) => {
+                ServiceReturn::ResumeMainJob { key, tier, baton }
+            }
             Ok(Wake::OwnerStep { key, baton }) => ServiceReturn::ResumeOwnerStep { key, baton },
             Ok(other) => ServiceReturn::WakeNext(other),
             Err(Handoff::NoRunnable { baton, .. }) => ServiceReturn::ResumeMain(baton),
         }
+    }
+
+    /// Release Main's serving reservation when Main's re-park fails AFTER
+    /// `settle_parallel_main_job_outcome` already settled and woke the parallel
+    /// requester (F6 / N1; Step 11 P4).
+    pub(super) fn abort_serving_parallel_main_job(&self, key: HostRequestKey, baton: &TurnRight) {
+        {
+            let mut state = self.state();
+            let valid = baton.held_here()
+                && state.main_os_thread == Some(std::thread::current().id())
+                && state.physical.get(&ThreadKey::Main) == Some(&OwnerLocation::Serving(key))
+                && state.services.get(&key).is_some_and(|metadata| {
+                    metadata.kind == ServiceKind::MainJob
+                        && metadata.tier == ServiceTier::Parallel
+                        && matches!(
+                            metadata.phase,
+                            ServicePhase::Serving | ServicePhase::ServingAfterWait
+                        )
+                });
+            if !valid {
+                tracing::error!(?key, "abort_serving_parallel_main_job invariant failed");
+                std::process::abort();
+            }
+            state.services.remove(&key);
+            state
+                .physical
+                .insert(ThreadKey::Main, OwnerLocation::Running);
+        }
+        self.notify_select();
+    }
+
+    /// Abort a claimed parallel `MainJob` when Main cannot execute it after
+    /// restoring (shutdown `exit` or parked-root `retirement` failure in
+    /// `green_park_impl`): settles `outcome` into `parallel_host_settlements`,
+    /// wakes the parallel requester, removes `services[key]`, and restores
+    /// `physical[Main] = OwnerLocation::Running`.
+    #[must_use]
+    pub(super) fn abort_unrun_parallel_main_job(
+        &self,
+        key: HostRequestKey,
+        outcome: super::host_service::NativeOutcome,
+        baton: &TurnRight,
+    ) -> Vec<neovm_value::tagged::transport::RootBatchLease> {
+        let abandoned_leases = {
+            let mut state = self.state();
+            let valid = baton.held_here()
+                && state.main_os_thread == Some(std::thread::current().id())
+                && state.physical.get(&ThreadKey::Main) == Some(&OwnerLocation::Serving(key))
+                && state.services.get(&key).is_some_and(|metadata| {
+                    metadata.kind == ServiceKind::MainJob
+                        && metadata.tier == ServiceTier::Parallel
+                        && matches!(
+                            metadata.phase,
+                            ServicePhase::Serving | ServicePhase::ServingAfterWait
+                        )
+                });
+            if !valid {
+                tracing::error!(?key, "abort_unrun_parallel_main_job invariant failed");
+                std::process::abort();
+            }
+            let entry = state.parallel_host_requests.remove(&key);
+            let requester = state
+                .services
+                .remove(&key)
+                .map(|m| m.requester)
+                .or_else(|| entry.as_ref().map(|e| e.target.owner()));
+            state.pending_services.retain(|k| *k != key);
+            let leases = if state.abandoned_parallel_requests.remove(&key) {
+                state.parallel_host_settlements.remove(&key);
+                state.host_roots.abandon_and_take_leases(key)
+            } else {
+                state
+                    .parallel_host_settlements
+                    .entry(key)
+                    .or_insert(super::host_service::NativeSettlement::Completed(outcome));
+                state.host_roots.mark_terminal(key);
+                if let Some(requester) = requester
+                    && let Some(parallel) = state
+                        .participants
+                        .get(&requester)
+                        .and_then(Participant::as_parallel)
+                {
+                    let wake = parallel.wake.clone();
+                    Self::set_wait(&mut state, requester, Wait::ParallelActive);
+                    wake.wake();
+                }
+                Vec::new()
+            };
+            state
+                .physical
+                .insert(ThreadKey::Main, OwnerLocation::Running);
+            leases
+        };
+        self.notify_select();
+        abandoned_leases
     }
 
     /// Acknowledge a settled parallel host request after the parallel owner
@@ -8582,10 +9117,36 @@ impl Control {
         ),
         super::host_service::HostRootError,
     > {
+        let (settlement, leases, _registered) =
+            self.take_parallel_host_settlement_with_results(authority, target, key)?;
+        Ok((settlement, leases))
+    }
+
+    /// Acknowledge a settled parallel `MainJob` after the parallel owner
+    /// reattached under a fresh `SerialTurn`, returning the settlement,
+    /// `RootBatchLease`s, AND registered result metadata so the caller decodes
+    /// `RootedMainJobResult` values and retires leases AFTER unlocking
+    /// `Control::state()` (Step 3 -> Step 4; Step 11 P4).
+    pub(super) fn take_parallel_host_settlement_with_results(
+        &self,
+        authority: &super::host_service::HostOwnerAuthority<'_>,
+        target: super::host_service::ParallelTarget,
+        key: HostRequestKey,
+    ) -> Result<
+        (
+            super::host_service::NativeSettlement,
+            Vec<neovm_value::tagged::transport::RootBatchLease>,
+            BTreeMap<
+                crate::host_effect::contracts::RootRecordId,
+                super::host_service::ParallelRegisteredSlot,
+            >,
+        ),
+        super::host_service::HostRootError,
+    > {
         let mut state = self.state();
-        let leases = state
+        let (leases, registered) = state
             .host_roots
-            .acknowledge_and_take_leases(authority, target, key)?;
+            .acknowledge_and_take_results(authority, target, key)?;
         let settlement = state.parallel_host_settlements.remove(&key).unwrap_or(
             super::host_service::NativeSettlement::Completed(
                 super::host_service::NativeOutcome::HostClosed,
@@ -8598,7 +9159,7 @@ impl Control {
         if matches!(state.waits.get(&target.owner()), Some(Wait::HostRequest(k)) if *k == key) {
             Self::set_wait(&mut state, target.owner(), Wait::ParallelActive);
         }
-        Ok((settlement, leases))
+        Ok((settlement, leases, registered))
     }
 
     /// Take back an unexecuted request payload saved when
@@ -8612,24 +9173,36 @@ impl Control {
     }
 
     /// F8 `thread-signal` cancellation for a parallel host request under
-    /// `Control::state()`. Returns `true` if `key` belonged to a parallel
-    /// request (either suppressed pre-dispatch when `!defers_cancellation`, or
-    /// marked for deferred cancellation when uncancellable/in-flight); returns
-    /// `false` when `key` is a Green Baton request.
+    /// `Control::state()` (`#22269` L-C: discriminated by typed
+    /// `services[key].tier`, never falling through to Baton by payload absence).
+    ///
+    /// Returns `true` if `key` belongs to `ServiceTier::Parallel` (or already
+    /// settled on the parallel tier) so callers do NOT fall through to the
+    /// Baton `cancel_host_request_for_signal`; returns `false` for Baton keys.
     pub(super) fn cancel_parallel_host_request_for_signal(
         &self,
         requester: ThreadKey,
         key: HostRequestKey,
     ) -> bool {
-        let handled = {
+        let (is_parallel, notify) = {
             let mut state = self.state();
+            let is_reserved = match state.services.get(&key).copied() {
+                Some(meta) if meta.tier == ServiceTier::Baton => return false,
+                Some(meta) => meta.phase == ServicePhase::Reserved,
+                None => {
+                    // Already settled on the parallel tier (not Baton) vs unknown.
+                    return state.parallel_host_settlements.contains_key(&key);
+                }
+            };
             let Some(entry) = state.parallel_host_requests.get_mut(&key) else {
-                return false;
+                // Parallel key already settled (between settle and
+                // `return_from_parallel_main_job`): do NOT fall through to Baton.
+                return true;
             };
             if entry.target.owner() != requester {
-                return false;
+                return true;
             }
-            if entry.request.is_some() && !entry.defers_cancellation {
+            if is_reserved && entry.request.is_some() && !entry.defers_cancellation {
                 state.parallel_host_requests.remove(&key);
                 state.services.remove(&key);
                 state.pending_services.retain(|k| *k != key);
@@ -8651,14 +9224,16 @@ impl Control {
                     wake.wake();
                 }
             } else {
-                entry.target_signal_deferred = true;
+                entry
+                    .deferred_cancellation
+                    .get_or_insert(super::host_service::CancelReason::TargetSignal);
             }
-            true
+            (true, true)
         };
-        if handled {
+        if notify {
             self.notify_select();
         }
-        handled
+        is_parallel
     }
 
     /// True when no parallel host-root records remain under `Control`.
@@ -9449,6 +10024,7 @@ mod tests {
                 state.services.insert(
                     key,
                     ServiceMetadata {
+                        tier: ServiceTier::Baton,
                         requester,
                         kind: ServiceKind::NativeHost,
                         phase,
@@ -9457,6 +10033,7 @@ mod tests {
                 state.services.insert(
                     sibling,
                     ServiceMetadata {
+                        tier: ServiceTier::Baton,
                         requester,
                         kind: ServiceKind::NativeHost,
                         phase: sibling_phase,
@@ -9525,6 +10102,7 @@ mod tests {
                 state.services.insert(
                     key,
                     ServiceMetadata {
+                        tier: ServiceTier::Baton,
                         requester,
                         kind: ServiceKind::NativeHost,
                         phase,
@@ -9533,6 +10111,7 @@ mod tests {
                 state.services.insert(
                     nested,
                     ServiceMetadata {
+                        tier: ServiceTier::Baton,
                         requester,
                         kind: ServiceKind::NativeHost,
                         phase: nested_phase,
@@ -9543,6 +10122,7 @@ mod tests {
                     ServiceMetadata {
                         requester: other,
                         kind: ServiceKind::NativeHost,
+                        tier: ServiceTier::Baton,
                         phase: sibling_phase,
                     },
                 );
@@ -9595,6 +10175,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester,
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -9629,6 +10210,7 @@ mod tests {
                 state.services.insert(
                     key,
                     ServiceMetadata {
+                        tier: ServiceTier::Baton,
                         requester,
                         kind: ServiceKind::NativeHost,
                         phase,
@@ -9668,6 +10250,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester,
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -9713,6 +10296,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester,
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -9747,6 +10331,7 @@ mod tests {
         unknown.services.insert(
             key,
             ServiceMetadata {
+                tier: ServiceTier::Baton,
                 requester,
                 kind: ServiceKind::NativeHost,
                 phase: ServicePhase::Continuing(ContinuationEligibility::Released),
@@ -9777,6 +10362,7 @@ mod tests {
         state.services.insert(
             key,
             ServiceMetadata {
+                tier: ServiceTier::Baton,
                 requester: ended,
                 kind: ServiceKind::NativeHost,
                 phase,
@@ -9787,6 +10373,7 @@ mod tests {
             ServiceMetadata {
                 requester: live,
                 kind: ServiceKind::NativeHost,
+                tier: ServiceTier::Baton,
                 phase: ServicePhase::Reserved,
             },
         );
@@ -9822,7 +10409,10 @@ mod tests {
             .insert(ThreadKey::Main, OwnerLocation::Receiving);
         assert_eq!(
             Control::pick_service(&mut state),
-            Some(NativeTurn::Service(sibling))
+            Some(NativeTurn::Service {
+                key: sibling,
+                tier: ServiceTier::Baton
+            })
         );
         assert_eq!(state.waits[&ThreadKey::Main], original);
     }
@@ -9850,6 +10440,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester: ended,
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -9860,6 +10451,7 @@ mod tests {
                 ServiceMetadata {
                     requester: other,
                     kind: ServiceKind::NativeHost,
+                    tier: ServiceTier::Baton,
                     phase: ServicePhase::RealWait,
                 },
             );
@@ -9908,6 +10500,7 @@ mod tests {
                 ServiceMetadata {
                     requester: ended,
                     kind: ServiceKind::NativeHost,
+                    tier: ServiceTier::Baton,
                     phase: ServicePhase::Continuing(ContinuationEligibility::Reserved),
                 },
             );
@@ -9959,6 +10552,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester: worker,
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -10009,6 +10603,7 @@ mod tests {
         state.services.insert(
             key,
             ServiceMetadata {
+                tier: ServiceTier::Baton,
                 requester,
                 kind: ServiceKind::NativeHost,
                 phase: ServicePhase::Serving,
@@ -10045,6 +10640,7 @@ mod tests {
                 ServiceMetadata {
                     requester: owner,
                     kind: ServiceKind::NativeHost,
+                    tier: ServiceTier::Baton,
                     phase: ServicePhase::Continuing(ContinuationEligibility::Reserved),
                 },
             );
@@ -10078,6 +10674,7 @@ mod tests {
         state.services.insert(
             key,
             ServiceMetadata {
+                tier: ServiceTier::Baton,
                 requester,
                 kind: ServiceKind::NativeHost,
                 phase: ServicePhase::Continuing(ContinuationEligibility::Released),
@@ -10117,6 +10714,7 @@ mod tests {
             ServiceMetadata {
                 requester: ThreadKey::Main,
                 kind: ServiceKind::NativeHost,
+                tier: ServiceTier::Baton,
                 phase: ServicePhase::Reserved,
             },
         );
@@ -10154,6 +10752,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester: ThreadKey::Main,
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -10188,6 +10787,7 @@ mod tests {
             ServiceMetadata {
                 requester: ThreadKey::Main,
                 kind: ServiceKind::NativeHost,
+                tier: ServiceTier::Baton,
                 phase: ServicePhase::RealWait,
             },
         );
@@ -10213,6 +10813,7 @@ mod tests {
                 ServiceMetadata {
                     requester,
                     kind: ServiceKind::NativeHost,
+                    tier: ServiceTier::Baton,
                     phase: ServicePhase::Continuing(ContinuationEligibility::Released),
                 },
             );
@@ -10245,6 +10846,7 @@ mod tests {
         state.services.insert(
             key,
             ServiceMetadata {
+                tier: ServiceTier::Baton,
                 requester,
                 kind: ServiceKind::NativeHost,
                 phase: ServicePhase::Serving,
@@ -10282,6 +10884,7 @@ mod tests {
             ServiceMetadata {
                 requester: later,
                 kind: ServiceKind::NativeHost,
+                tier: ServiceTier::Baton,
                 phase: ServicePhase::Reacquiring,
             },
         );
@@ -10290,7 +10893,10 @@ mod tests {
             .push_back(NativeAcquire::Service(host_key()));
         assert_eq!(
             Control::intercept_ready(&mut state, worker),
-            Some(NativeTurn::Service(host_key()))
+            Some(NativeTurn::Service {
+                key: host_key(),
+                tier: ServiceTier::Baton
+            })
         );
         assert_eq!(state.physical.get(&worker), Some(&OwnerLocation::Receiving));
         assert_eq!(
@@ -10326,6 +10932,7 @@ mod tests {
         state.services.insert(
             host_key(),
             ServiceMetadata {
+                tier: ServiceTier::Baton,
                 requester,
                 kind: ServiceKind::NativeHost,
                 phase: ServicePhase::Reacquiring,
@@ -10337,7 +10944,10 @@ mod tests {
         assert!(Control::service_ready(&state));
         assert_eq!(
             Control::pick_service(&mut state),
-            Some(NativeTurn::Service(host_key()))
+            Some(NativeTurn::Service {
+                key: host_key(),
+                tier: ServiceTier::Baton
+            })
         );
         assert_eq!(state.waits.get(&ThreadKey::Main), Some(&original));
         assert_eq!(state.ready.front(), Some(&unrelated));
@@ -10388,6 +10998,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester: ThreadKey::Worker(NonZeroU64::MIN),
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -10400,7 +11011,10 @@ mod tests {
         state.pending_services.push_back(later);
         assert_eq!(
             Control::pick_service(&mut state),
-            Some(NativeTurn::Service(key))
+            Some(NativeTurn::Service {
+                key: key,
+                tier: ServiceTier::Baton
+            })
         );
         assert_eq!(state.pending_services.front(), Some(&later));
         assert_eq!(
@@ -10413,7 +11027,10 @@ mod tests {
             .insert(ThreadKey::Main, OwnerLocation::Receiving);
         assert_eq!(
             Control::pick_service(&mut state),
-            Some(NativeTurn::Service(later))
+            Some(NativeTurn::Service {
+                key: later,
+                tier: ServiceTier::Baton
+            })
         );
     }
 
@@ -10435,6 +11052,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester,
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -10449,7 +11067,7 @@ mod tests {
         assert_eq!(Control::pick_service(&mut state), Some(NativeTurn::Pump));
         assert_eq!(state.services[&a].phase, ServicePhase::RealWait);
         assert!(
-            matches!(Control::choose_native_metadata(&mut state, NativePumpPurpose::Serving), NativePumpChoice::Native(NativeTurn::Service(key)) if key == b)
+            matches!(Control::choose_native_metadata(&mut state, NativePumpPurpose::Serving), NativePumpChoice::Native(NativeTurn::Service { key: key, tier: ServiceTier::Baton }) if key == b)
         );
         assert_eq!(state.services[&a].phase, ServicePhase::RealWait);
         assert_eq!(state.services[&b].phase, ServicePhase::Serving);
@@ -10493,6 +11111,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester: owner,
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -10549,6 +11168,7 @@ mod tests {
             ServiceMetadata {
                 requester: owner_a,
                 kind: ServiceKind::NativeHost,
+                tier: ServiceTier::Baton,
                 phase: ServicePhase::RealWait,
             },
         );
@@ -10574,6 +11194,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester: ThreadKey::Worker(NonZeroU64::MIN),
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -10604,6 +11225,7 @@ mod tests {
                 ServiceMetadata {
                     requester: ThreadKey::Worker(NonZeroU64::MIN),
                     kind: ServiceKind::NativeHost,
+                    tier: ServiceTier::Baton,
                     phase: ServicePhase::RealWait,
                 },
             );
@@ -10642,6 +11264,7 @@ mod tests {
             ServiceMetadata {
                 requester: owner,
                 kind: ServiceKind::NativeHost,
+                tier: ServiceTier::Baton,
                 phase: ServicePhase::RealWait,
             },
         );
@@ -11960,6 +12583,7 @@ mod tests {
                 state.services.insert(
                     req_key,
                     ServiceMetadata {
+                        tier: ServiceTier::Baton,
                         requester,
                         kind: ServiceKind::NativeHost,
                         phase: ServicePhase::Serving,
@@ -12027,6 +12651,7 @@ mod tests {
                 state.services.insert(
                     req_key,
                     ServiceMetadata {
+                        tier: ServiceTier::Baton,
                         requester,
                         kind: ServiceKind::NativeHost,
                         phase: ServicePhase::PendingNative,
@@ -12539,6 +13164,7 @@ mod tests {
                     ServiceMetadata {
                         requester: worker_a,
                         kind: ServiceKind::NativeHost,
+                        tier: ServiceTier::Baton,
                         phase: native_phase,
                     },
                 );
@@ -12547,6 +13173,7 @@ mod tests {
                     ServiceMetadata {
                         requester: worker_b,
                         kind: ServiceKind::MainJob,
+                        tier: ServiceTier::Baton,
                         phase: ServicePhase::Reserved,
                     },
                 );
@@ -12576,7 +13203,7 @@ mod tests {
                 assert_eq!(Control::queued_native_pump_work(&state), NativeWork::Ready);
                 assert!(matches!(
                     Control::choose_native_metadata(&mut state, purpose),
-                    NativePumpChoice::Native(NativeTurn::MainJob(picked)) if picked == job_key
+                    NativePumpChoice::Native(NativeTurn::MainJob { key: picked, tier: ServiceTier::Baton }) if picked == job_key
                 ));
             }
         }
@@ -12620,6 +13247,7 @@ mod tests {
                 ServiceMetadata {
                     requester: worker_a,
                     kind: ServiceKind::NativeHost,
+                    tier: ServiceTier::Baton,
                     phase: native_phase,
                 },
             );
@@ -12628,6 +13256,7 @@ mod tests {
                 ServiceMetadata {
                     requester: worker_b,
                     kind: ServiceKind::MainJob,
+                    tier: ServiceTier::Baton,
                     phase: ServicePhase::Reserved,
                 },
             );
@@ -12641,7 +13270,7 @@ mod tests {
             assert!(
                 matches!(
                     Control::choose_native_metadata(&mut state, NativePumpPurpose::Serving),
-                    NativePumpChoice::Native(NativeTurn::MainJob(picked)) if picked == job_key
+                    NativePumpChoice::Native(NativeTurn::MainJob { key: picked, tier: ServiceTier::Baton }) if picked == job_key
                 ),
                 "{label}: choose_native_metadata must dispatch MainJob ahead of OriginalMain/Pump"
             );
@@ -12672,6 +13301,7 @@ mod tests {
                 ServiceMetadata {
                     requester: worker,
                     kind: ServiceKind::MainJob,
+                    tier: ServiceTier::Baton,
                     phase: ServicePhase::Reserved,
                 },
             );
@@ -12680,6 +13310,11 @@ mod tests {
         assert!(
             control.others_could_run(ThreadKey::Main),
             "others_could_run(Main) must see eligible Reserved MainJob even while Main is Running"
+        );
+        assert_eq!(
+            control.yield_target(ThreadKey::Main),
+            YieldTarget::Peer,
+            "yield_target(Main) must return Peer for eligible Reserved MainJob even while Main is Running"
         );
     }
 
@@ -12706,6 +13341,7 @@ mod tests {
                 ServiceMetadata {
                     requester: worker,
                     kind: ServiceKind::MainJob,
+                    tier: ServiceTier::Baton,
                     phase: ServicePhase::Reserved,
                 },
             );
@@ -12918,6 +13554,7 @@ mod tests {
                     ServiceMetadata {
                         requester: ThreadKey::Main,
                         kind: ServiceKind::NativeHost,
+                        tier: ServiceTier::Baton,
                         phase: ServicePhase::Serving,
                     },
                 );
@@ -12927,6 +13564,7 @@ mod tests {
                     ServiceMetadata {
                         requester: worker,
                         kind: ServiceKind::MainJob,
+                        tier: ServiceTier::Baton,
                         phase: ServicePhase::Reserved,
                     },
                 );
@@ -12984,6 +13622,7 @@ mod tests {
                     ServiceMetadata {
                         requester: worker,
                         kind: ServiceKind::MainJob,
+                        tier: ServiceTier::Baton,
                         phase: ServicePhase::Reserved,
                     },
                 );

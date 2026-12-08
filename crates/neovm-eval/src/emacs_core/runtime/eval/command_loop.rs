@@ -4176,6 +4176,26 @@ impl Context {
         self.set_quit_flag_raw_value(value);
     }
 
+    /// Consume any owned pending `C-g` press from `self.quit_requested`
+    /// (updating force-quit accounting) and promote it into `self.quit_flag = t`
+    /// ONLY if at least one press was actually consumed (`#22269` M-A).
+    ///
+    /// Unlike [`Self::overwrite_owned_quit_flag`], when 0 presses remain
+    /// (because another parallel owner or Main already claimed the single `C-g`
+    /// press), this leaves `self.quit_flag` untouched so one `C-g` delivers
+    /// strictly one `quit` across all owners (GNU `keyboard.c:12713-12719`,
+    /// `eval.c:1875-1895`).
+    pub fn promote_owned_pending_quit_flag(&mut self) -> bool {
+        let raw_was_nil = self.quit_flag.is_nil();
+        let consumed = self.quit_requested.overwrite_owned(raw_was_nil);
+        if consumed > 0 {
+            self.set_quit_flag_raw_value(Value::T);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Test-only alias for [`Self::overwrite_owned_quit_flag`]; production
     /// code must use `overwrite_owned_quit_flag` (#18052 r6).
     #[cfg(any(test, feature = "test-support"))]

@@ -198,8 +198,12 @@ impl Control {
         unreachable!("compile-only native owner wake")
     }
 
-    fn has_eligible_owner_now(&self, _: &mut SchedulerState) -> bool {
+    fn has_eligible_owner_now(&self, _: &mut SchedulerState) -> (bool, Vec<u64>) {
         unreachable!("compile-only eligible owner check")
+    }
+
+    fn withhold_processes_on_select(&self, _: &[u64]) {
+        unreachable!("compile-only select-waiter process withholding")
     }
 
     fn era_ring_waiter(&self, _: &SchedulerState) -> bool {

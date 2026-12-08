@@ -222,7 +222,7 @@ fn decode_selection_settlement_raw(
 ///   `Destroy` in `delete_frame_owned`) finish before the requester raises the
 ///   signal at its next yield/wait (`green_wait`, matching GNU
 ///   `post_acquire_global_lock`).
-enum TypedHostTerminal {
+pub(super) enum TypedHostTerminal {
     Reply(OwnedNativeData),
     /// The host half ran although a quit arrived (after dispatch, or held
     /// for a request that defers cancellation): the reply stands and the quit
@@ -239,7 +239,7 @@ fn decode_typed_host_settlement(
     decode_typed_host_settlement_raw(settlement)
 }
 
-fn decode_typed_host_settlement_raw(
+pub(super) fn decode_typed_host_settlement_raw(
     settlement: &NativeSettlement,
 ) -> Result<TypedHostTerminal, Flow> {
     let (outcome, quit_after) = match settlement {
@@ -390,29 +390,42 @@ pub(super) enum HostOwnerTurn<R> {
     NeedOwner(StepKey),
 }
 
+enum MainJobResultReaderKind<'owner> {
+    Baton(&'owner host_service::RestoredHostOwner<'owner>),
+    Parallel {
+        heap: &'owner neovm_value::tagged::gc::TaggedHeap,
+        roots: &'owner [neovm_value::tagged::transport::RootBatchLease],
+        registered: &'owner std::collections::BTreeMap<
+            crate::host_effect::contracts::RootRecordId,
+            host_service::ParallelRegisteredSlot,
+        >,
+    },
+}
+
 /// Scoped reader handed to `green_main_job_with`'s decoder while the
-/// requesting worker's host-call root slot is still live (before retirement).
-#[allow(
-    dead_code,
-    reason = "Step 1 mechanism; Steps 2-4 add production MainJobRequest callers"
-)]
+/// requesting worker's or parallel owner's host-call root slot is still live
+/// (before retirement).
 pub(crate) struct MainJobResultReader<'owner> {
-    owner: &'owner host_service::RestoredHostOwner<'owner>,
+    kind: MainJobResultReaderKind<'owner>,
     key: HostRequestKey,
 }
 
 impl MainJobResultReader<'_> {
-    #[allow(
-        dead_code,
-        reason = "Step 1 mechanism; Steps 2-4 add production MainJobRequest callers"
-    )]
     pub(crate) fn read(
         &self,
         result: &crate::host_effect::contracts::RootedMainJobResult,
     ) -> Result<Vec<Value>, Flow> {
-        self.owner
-            .read_main_job_result(self.key, result)
-            .map_err(|error| signal(LispCondition::Error, vec![Value::string(error.to_string())]))
+        let res = match &self.kind {
+            MainJobResultReaderKind::Baton(owner) => owner.read_main_job_result(self.key, result),
+            MainJobResultReaderKind::Parallel {
+                heap,
+                roots,
+                registered,
+            } => host_service::read_parallel_registered_roots(
+                heap, self.key, roots, registered, result,
+            ),
+        };
+        res.map_err(|error| signal(LispCondition::Error, vec![Value::string(error.to_string())]))
     }
 }
 
@@ -421,7 +434,10 @@ impl MainJobResultReader<'_> {
 enum OwnerRestore {
     Ordinary,
     Intermediate(StepKey),
-    MainJob(HostRequestKey),
+    MainJob {
+        key: HostRequestKey,
+        tier: super::scheduler::ServiceTier,
+    },
 }
 
 struct RestoringTurn {
@@ -438,10 +454,14 @@ impl RestoringTurn {
         }
     }
 
-    pub(crate) fn main_job(key: HostRequestKey, baton: TurnRight) -> Self {
+    pub(crate) fn main_job(
+        key: HostRequestKey,
+        tier: super::scheduler::ServiceTier,
+        baton: TurnRight,
+    ) -> Self {
         Self {
             baton,
-            disposition: OwnerRestore::MainJob(key),
+            disposition: OwnerRestore::MainJob { key, tier },
         }
     }
 
@@ -450,7 +470,7 @@ impl RestoringTurn {
     pub(crate) fn into_ordinary_baton(self) -> TurnRight {
         match self.disposition {
             OwnerRestore::Ordinary => self.baton,
-            OwnerRestore::Intermediate(_) | OwnerRestore::MainJob(_) => std::process::abort(),
+            OwnerRestore::Intermediate(_) | OwnerRestore::MainJob { .. } => std::process::abort(),
         }
     }
 }
@@ -475,7 +495,7 @@ pub struct MainNativeHandoff<'native> {
     /// A main-Context job captured when `reacquire` saw `Wake::MainJob`.
     /// Deferred until the `MainNative` wait guard exits so the job never runs
     /// nested inside the native wait (S3b.3 §2.7).
-    pending_main_job: Option<HostRequestKey>,
+    pending_main_job: Option<(HostRequestKey, super::scheduler::ServiceTier)>,
 }
 
 impl NativeWaitHandoff for MainNativeHandoff<'_> {
@@ -514,8 +534,8 @@ impl NativeWaitHandoff for MainNativeHandoff<'_> {
             OwnerRestore::Ordinary => {
                 self.authority = MainWaitAuthority::Held(restored.baton);
             }
-            OwnerRestore::MainJob(job_key) => {
-                *pending_main_job = Some(job_key);
+            OwnerRestore::MainJob { key: job_key, tier } => {
+                *pending_main_job = Some((job_key, tier));
                 self.authority = MainWaitAuthority::Held(restored.baton);
             }
             OwnerRestore::Intermediate(_) => std::process::abort(),
@@ -548,7 +568,12 @@ impl MainNativeHandoff<'_> {
         self.control.wake_selects_for_os_signal();
     }
 
-    pub(crate) fn into_baton_and_main_job(self) -> (TurnRight, Option<HostRequestKey>) {
+    pub(crate) fn into_baton_and_main_job(
+        self,
+    ) -> (
+        TurnRight,
+        Option<(HostRequestKey, super::scheduler::ServiceTier)>,
+    ) {
         match self.authority {
             MainWaitAuthority::Held(baton) => (baton, self.pending_main_job),
             MainWaitAuthority::Released(_) | MainWaitAuthority::Transition => std::process::abort(),
@@ -605,10 +630,17 @@ pub struct GreenSeat {
     pub(super) parked_root_batch: Option<neovm_value::tagged::transport::PreparedRootBatch>,
     #[cfg(feature = "jit")]
     pub(super) parked_jit_scratch: crate::emacs_core::jit::green_owner::ParkedJitScratch,
-    /// Active non-reentrant `MainJob` key while main is executing a `MainJob`
-    /// body (S3b.3, F7). Tracks the exact job key so `register_main_job_result`
-    /// can enforce that roots are only registered for the active job on main.
-    pub(super) active_main_job: Option<HostRequestKey>,
+    /// Active non-reentrant `MainJob` metadata while main is executing a
+    /// `MainJob` body (S3b.3 F7, `#22126` M2).
+    pub(super) active_main_job: Option<ActiveMainJob>,
+}
+
+/// Active `MainJob` metadata stored in `GreenSeat` while Main executes a
+/// non-reentrant `MainJob` body (S3b.3 F7, `#22126` M2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ActiveMainJob {
+    pub(super) key: HostRequestKey,
+    pub(super) forbid_lisp: bool,
 }
 
 impl GreenSeat {
@@ -764,9 +796,20 @@ impl Context {
             .is_some_and(|seat| seat.active_main_job.is_some())
     }
 
+    /// True while Main is executing a production [`NativeMainJob`] body that
+    /// forbids Lisp evaluation and function invocation (`#22126` M2).
+    #[inline(always)]
+    pub(crate) fn is_native_main_job_forbidding_lisp(&self) -> bool {
+        self.owner
+            .slab()
+            .and_then(|slab| slab.green_seat())
+            .is_some_and(|seat| seat.active_main_job.is_some_and(|job| job.forbid_lisp))
+    }
+
     pub(crate) fn run_within_main_job_guard<R>(
         &mut self,
         key: HostRequestKey,
+        forbid_lisp: bool,
         f: impl FnOnce(&mut Self) -> R,
     ) -> Result<R, Flow> {
         let seat = self.green_seat().expect("restored main is seated");
@@ -775,7 +818,14 @@ impl Context {
             seat.active_main_job.is_none(),
             "MainJob must never run nested"
         );
-        seat.active_main_job = Some(key);
+        // L-E (`#22269`): keep `forbid_lisp = false` across `specbind` and
+        // `unbind_to` of `inhibit-quit` so a GNU-legal variable watcher on
+        // `inhibit-quit` never trips the NativeMainJob no-Lisp guard in debug
+        // builds. Enable `forbid_lisp` strictly around `f(guard.ctx)`.
+        seat.active_main_job = Some(ActiveMainJob {
+            key,
+            forbid_lisp: false,
+        });
         // S3b.3 §2.4 (N2 + D7): bind `inhibit-quit` to t across the MainJob
         // body so a pending quit on main is neither consumed nor lost during
         // the job and fires at main's own next QUIT check after the job
@@ -791,11 +841,32 @@ impl Context {
                 .active_main_job = None;
             return Err(flow);
         }
-        let result = f(self);
-        self.unbind_to(specpdl_count);
-        self.green_seat()
-            .expect("restored main remains seated")
-            .active_main_job = None;
+        if let Some(seat) = self.green_seat() {
+            seat.active_main_job = Some(ActiveMainJob { key, forbid_lisp });
+        }
+        struct MainJobUnwindGuard<'a> {
+            ctx: &'a mut Context,
+            specpdl_count: usize,
+        }
+        impl Drop for MainJobUnwindGuard<'_> {
+            fn drop(&mut self) {
+                if let Some(seat) = self.ctx.green_seat()
+                    && let Some(active) = seat.active_main_job.as_mut()
+                {
+                    active.forbid_lisp = false;
+                }
+                self.ctx.unbind_to(self.specpdl_count);
+                if let Some(seat) = self.ctx.green_seat() {
+                    seat.active_main_job = None;
+                }
+            }
+        }
+        let guard = MainJobUnwindGuard {
+            ctx: self,
+            specpdl_count,
+        };
+        let result = f(guard.ctx);
+        drop(guard);
         Ok(result)
     }
 
@@ -821,11 +892,43 @@ impl Context {
         if seat.key != ThreadKey::Main {
             return Err("main-Context job result registration requires the main owner".to_owned());
         }
-        if seat.active_main_job != Some(key) {
+        if seat.active_main_job.map(|job| job.key) != Some(key) {
             return Err(
                 "main-Context job result registration requires the matching active MainJob"
                     .to_owned(),
             );
+        }
+        let control = Arc::clone(&seat.control);
+        if control.has_published_parallel_host_record(key) {
+            // Step 2 outside `Control::state()` lock: publish the `RootBatchLease`
+            // while holding the unique World Baton.
+            let (lease, payload) = {
+                let baton = seat
+                    .baton
+                    .as_ref()
+                    .ok_or_else(|| host_service::HostRootError::BatonRequired.to_string())?;
+                // SAFETY: verified above that `self` is main's restored owner
+                // running the exact active `MainJob` `key` and holding the
+                // unique World Baton; `roots` are live same-heap values and
+                // remain live through publication with no GC or handoff.
+                unsafe {
+                    host_service::prepare_parallel_main_job_result_lease(
+                        baton,
+                        &self.tagged_heap,
+                        roots,
+                    )
+                }
+                .map_err(|error| error.to_string())?
+            };
+            // Step 3 under `Control::state()` lock: attach the published lease;
+            // on refusal retire the unused lease AFTER unlocking.
+            return match control.register_parallel_main_job_result(key, lease, payload) {
+                Ok(result) => Ok(result),
+                Err((error, unused_lease)) => {
+                    self.retire_parallel_host_leases(vec![unused_lease]);
+                    Err(error.to_string())
+                }
+            };
         }
         let baton = seat
             .baton
@@ -1393,13 +1496,20 @@ impl Context {
     /// owner to the main owner and return the family's reply payload. Plain
     /// data crosses; no Lisp value, root or Context. Any terminal other than
     /// a reply is a Flow; HOST_CLOSED is the family's message for that one.
+    /// Unified predicate selecting the parallel-owner host-routing path for
+    /// both `green_host_typed` and `green_main_job_with` (`#22126` L5).
+    #[inline(always)]
+    fn uses_parallel_host_route(&self) -> bool {
+        self.in_active_serial_turn()
+    }
+
     #[cold]
     pub(crate) fn green_host_typed(
         &mut self,
         request: OwnedNativeData,
         host_closed: &'static str,
     ) -> Result<OwnedNativeData, Flow> {
-        if self.in_active_serial_turn() {
+        if self.uses_parallel_host_route() {
             return self.parallel_host_typed(request, host_closed);
         }
         // SAFETY: as `green_host_selection`: no Lisp value crosses, this
@@ -1452,7 +1562,7 @@ impl Context {
     }
 
     #[cold]
-    fn retire_parallel_host_leases(
+    pub(super) fn retire_parallel_host_leases(
         &self,
         leases: Vec<neovm_value::tagged::transport::RootBatchLease>,
     ) {
@@ -1466,19 +1576,37 @@ impl Context {
         }
     }
 
-    /// Execute one routed host call from a hosted parallel owner (`SerialTurn`)
-    /// through `Control`'s `Send` `HostRootRecords` + `ParkWait::Host(key)`
-    /// (`PARALLEL-IN-HOSTED-r6` §2.4-2.5).
+    /// Promote a deferred `CancelReason::TargetQuit` settlement into this
+    /// owner's `quit-flag = t` ONLY if an owned pending `C-g` press is still
+    /// available to consume (`#22269` M-A, GNU `keyboard.c:12713-12719`,
+    /// `eval.c:1875-1895`). If another parallel owner or Main already consumed
+    /// the single `C-g` press, this is a no-op so one press delivers strictly
+    /// one `quit` across all owners.
     #[cold]
-    fn parallel_host_call_settlement(
+    pub(super) fn promote_deferred_target_quit(&mut self) -> bool {
+        self.promote_owned_pending_quit_flag()
+    }
+
+    /// Shared submit -> park -> abort-on-fail -> take-settlement helper for
+    /// both `parallel_host_call_settlement` (`NativeHost`) and
+    /// `parallel_main_job_with` (`MainJob`) (`#22126` M1, NIT 3).
+    #[cold]
+    fn parallel_host_submit_and_settle(
         &mut self,
+        park_label: &'static str,
         request: OwnedNativeData,
         defer_quit: bool,
         host_closed: &'static str,
     ) -> Result<
         (
             ThreadKey,
+            HostRequestKey,
             super::host_service::NativeSettlement,
+            Vec<neovm_value::tagged::transport::RootBatchLease>,
+            std::collections::BTreeMap<
+                crate::host_effect::contracts::RootRecordId,
+                super::host_service::ParallelRegisteredSlot,
+            >,
             Option<OwnedNativeData>,
         ),
         Flow,
@@ -1501,7 +1629,7 @@ impl Context {
         // match, and Green lifecycle shutdown BEFORE submitting to Control so
         // Main can never execute a side-effecting host call for a turn that
         // will fail pre-park checks.
-        let owner_key = self.preflight_parallel_park_in_turn("host-service")?;
+        let owner_key = self.preflight_parallel_park_in_turn(park_label)?;
         let control = self.green_control();
         let (target, key) = {
             let authority = super::host_service::HostOwnerAuthority::from_serial_context(self);
@@ -1514,7 +1642,11 @@ impl Context {
                     ));
                 }
                 Err(error) => {
-                    tracing::error!(?error, "parallel host request submission failed");
+                    tracing::error!(
+                        ?error,
+                        park_label,
+                        "parallel host request submission failed"
+                    );
                     return Err(signal(
                         LispCondition::Error,
                         vec![Value::string(error.to_string())],
@@ -1523,29 +1655,54 @@ impl Context {
             }
         };
         if let Err(park_err) = self.parallel_park_in_turn(
-            "host-service",
+            park_label,
             super::super::parallel_entry::thread_control::ParkWait::Host(key),
             &(),
             None,
         ) {
-            let leases = control.abort_unstarted_parallel_host_request(owner_key, key);
+            let leases = match control.abort_unstarted_parallel_host_request(owner_key, key) {
+                super::scheduler::AbortUnstartedOutcome::Aborted(leases) => leases,
+                super::scheduler::AbortUnstartedOutcome::AlreadyClaimed => {
+                    // `#22126` M1: Main already claimed `key`; never remove its
+                    // live `services[key]` / payload entry behind Main.
+                    control.abandon_claimed_parallel_host_request(owner_key, key)
+                }
+            };
             self.retire_parallel_host_leases(leases);
-            tracing::debug!(?park_err, ?key, "parallel host park ended with failure");
+            tracing::debug!(
+                ?park_err,
+                ?key,
+                park_label,
+                "parallel host park ended with failure"
+            );
             return Err(park_err);
         }
         let recovered = control.take_cancelled_parallel_host_request(key);
-        // Step 3 + Step 4 of HostRootRecords lock order: acknowledge under
-        // Control's lock and retire returned RootBatchLeases AFTER unlocking.
-        let (settlement, leases) = {
+        // Step 3 of HostRootRecords lock order: acknowledge under Control's
+        // lock; caller decodes any registered roots outside the lock and then
+        // retires `leases`.
+        let (settlement, leases, registered) = {
             let authority = super::host_service::HostOwnerAuthority::from_serial_context(self);
-            match control.take_parallel_host_settlement(&authority, target, key) {
+            match control.take_parallel_host_settlement_with_results(&authority, target, key) {
                 Ok(parts) => parts,
                 Err(error) => {
-                    // `#20302` Item a: ensure no HostRootRecords entry or
-                    // RootBatchLease leaks on any settlement-take error.
-                    let leases = control.abort_unstarted_parallel_host_request(owner_key, key);
+                    // `#20302` Item a + `#22126` M1: ensure no HostRootRecords
+                    // entry or RootBatchLease leaks without tearing down a
+                    // live claimed entry behind Main.
+                    let leases = match control.abort_unstarted_parallel_host_request(owner_key, key)
+                    {
+                        super::scheduler::AbortUnstartedOutcome::Aborted(leases) => leases,
+                        super::scheduler::AbortUnstartedOutcome::AlreadyClaimed => {
+                            control.abandon_claimed_parallel_host_request(owner_key, key)
+                        }
+                    };
                     self.retire_parallel_host_leases(leases);
-                    tracing::error!(?error, ?key, "parallel host settlement take failed");
+                    tracing::error!(
+                        ?error,
+                        ?key,
+                        park_label,
+                        "parallel host settlement take failed"
+                    );
                     return Err(signal(
                         LispCondition::Error,
                         vec![Value::string(host_closed)],
@@ -1553,6 +1710,28 @@ impl Context {
                 }
             }
         };
+        Ok((owner_key, key, settlement, leases, registered, recovered))
+    }
+
+    /// Execute one routed host call from a hosted parallel owner (`SerialTurn`)
+    /// through `Control`'s `Send` `HostRootRecords` + `ParkWait::Host(key)`
+    /// (`PARALLEL-IN-HOSTED-r6` §2.4-2.5).
+    #[cold]
+    fn parallel_host_call_settlement(
+        &mut self,
+        request: OwnedNativeData,
+        defer_quit: bool,
+        host_closed: &'static str,
+    ) -> Result<
+        (
+            ThreadKey,
+            super::host_service::NativeSettlement,
+            Option<OwnedNativeData>,
+        ),
+        Flow,
+    > {
+        let (owner_key, _key, settlement, leases, _registered, recovered) =
+            self.parallel_host_submit_and_settle("host-service", request, defer_quit, host_closed)?;
         self.retire_parallel_host_leases(leases);
         Ok((owner_key, settlement, recovered))
     }
@@ -1631,7 +1810,7 @@ impl Context {
             match decode_typed_host_settlement_raw(&settlement)? {
                 TypedHostTerminal::Reply(reply) => return Ok(reply),
                 TypedHostTerminal::ReplyThenQuit(reply) => {
-                    self.set_quit_flag_raw_value(Value::T);
+                    self.promote_deferred_target_quit();
                     return Ok(reply);
                 }
                 TypedHostTerminal::HostClosed => {
@@ -1798,14 +1977,15 @@ impl Context {
         }
     }
 
-    /// Route one closed main-Context job (S3b.3) from a non-main Green worker
-    /// to main. Main executes it AFTER restoring its owner (`&mut Context`) at
-    /// its next restorable park turn, settles this worker, and re-parks for its
-    /// original wait.
+    /// Route one closed main-Context job (S3b.3 + Step 11 P4) from either a
+    /// hosted parallel owner (`HostRouteTier::RoutedParallel`) or a non-main
+    /// Green Baton worker to main. Main executes it AFTER restoring its owner
+    /// (`&mut Context`) at its next restorable park turn, settles the requester,
+    /// and re-parks for its original wait.
     ///
-    /// `decode` runs inside `finish_owner_reply` BEFORE the job's root slot is
-    /// retired, so any `RootedMainJobResult` value can be read onto the
-    /// worker's live stack without an unrooted window.
+    /// `decode` runs BEFORE the job's root slot is retired, so any
+    /// `RootedMainJobResult` value can be read onto the requester's live stack
+    /// without an unrooted window.
     #[cold]
     pub(crate) fn green_main_job_with<T>(
         &mut self,
@@ -1815,6 +1995,9 @@ impl Context {
             &crate::host_effect::contracts::MainJobReply,
         ) -> Result<T, Flow>,
     ) -> Result<T, Flow> {
+        if self.uses_parallel_host_route() {
+            return self.parallel_main_job_with(request, decode);
+        }
         enum MainJobTerminal<T> {
             Decoded {
                 result: Result<T, Flow>,
@@ -1874,7 +2057,10 @@ impl Context {
                     NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::MainJobReply(
                         reply,
                     ))) => {
-                        let reader = MainJobResultReader { owner, key };
+                        let reader = MainJobResultReader {
+                            kind: MainJobResultReaderKind::Baton(owner),
+                            key,
+                        };
                         Ok(MainJobTerminal::Decoded {
                             result: decode(&reader, reply),
                             quit_after,
@@ -1939,6 +2125,107 @@ impl Context {
         }
     }
 
+    /// Execute one closed main-Context job (`MainJobRequest`) from a hosted
+    /// parallel owner (`SerialTurn`) through `Control`'s `Send`
+    /// `HostRootRecords` + `ParkWait::Host(key)` (`Step 11 P4`,
+    /// `PVM-ARCHITECTURE` r7 §4.1(3) & §5.1).
+    ///
+    /// Releases `SerialTurn` (zero L1 hold) while parked in `NativeStopped`,
+    /// decodes any `RootedMainJobResult` OUTSIDE `Control::state()` lock before
+    /// retiring `RootBatchLease`s, and honors `TargetQuit` deferral (`quit-flag = t`)
+    /// even when `decode` returns `Err` (N3).
+    #[cold]
+    fn parallel_main_job_with<T>(
+        &mut self,
+        request: crate::host_effect::contracts::MainJobRequest,
+        decode: impl FnOnce(
+            &MainJobResultReader<'_>,
+            &crate::host_effect::contracts::MainJobReply,
+        ) -> Result<T, Flow>,
+    ) -> Result<T, Flow> {
+        let host_closed = "Main-Context job refused: host is closed";
+        let mut req = OwnedNativeData::MainJobRequest(request);
+        let mut defer_quit = false;
+        let (owner_key, key, settlement, leases, registered) = loop {
+            let (owner_key, key, settlement, leases, registered, recovered) =
+                self.parallel_host_submit_and_settle("main-job", req, defer_quit, host_closed)?;
+            if matches!(
+                settlement,
+                NativeSettlement::Completed(NativeOutcome::Interrupted(CancelReason::TargetQuit))
+            ) {
+                self.retire_parallel_host_leases(leases);
+                // Ruling 6: pre-dispatch quit cancel does NOT consume the press;
+                // decide with this owner's own live `inhibit-quit` binding.
+                self.maybe_quit()?;
+                if let Some(recovered_req) = recovered {
+                    req = recovered_req;
+                    defer_quit = self.is_inhibit_quit_live();
+                    continue;
+                }
+                return Err(signal(LispCondition::Quit, vec![]));
+            }
+            break (owner_key, key, settlement, leases, registered);
+        };
+        // Step 4: decode outside `Control::state()` lock while `leases` keep
+        // every registered `TaggedValue` rooted in `TransportRootTable`, then
+        // retire `leases` cleanly (zero GC, zero lock).
+        let (outcome, quit_after) = match &settlement {
+            NativeSettlement::Completed(outcome) => (outcome, false),
+            NativeSettlement::CompletedAfterCancellation {
+                outcome,
+                cancellation,
+            } => (outcome, matches!(cancellation, CancelReason::TargetQuit)),
+        };
+        let decoded = match outcome {
+            NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::MainJobReply(reply))) => {
+                let reader = MainJobResultReader {
+                    kind: MainJobResultReaderKind::Parallel {
+                        heap: &self.tagged_heap,
+                        roots: &leases,
+                        registered: &registered,
+                    },
+                    key,
+                };
+                decode(&reader, reply)
+            }
+            NativeOutcome::HostClosed => Err(signal(
+                LispCondition::Error,
+                vec![Value::string(host_closed)],
+            )),
+            NativeOutcome::Interrupted(reason) => match reason {
+                CancelReason::TargetSignal => {
+                    self.retire_parallel_host_leases(leases);
+                    if quit_after {
+                        self.promote_deferred_target_quit();
+                    }
+                    self.green_raise_pending_signal(owner_key)?;
+                    return Err(selection_internal_error(
+                        "target signal vanished before its delivery point",
+                    ));
+                }
+                CancelReason::TargetQuit => Err(signal(LispCondition::Quit, vec![])),
+                CancelReason::OwnerEnded => Err(signal(
+                    LispCondition::Error,
+                    vec![Value::string("Main-Context job interrupted: owner ended")],
+                )),
+                CancelReason::SessionClosing => Err(signal(
+                    LispCondition::Error,
+                    vec![Value::string(
+                        "Main-Context job interrupted: session closing",
+                    )],
+                )),
+            },
+            NativeOutcome::Reply(_) => Err(selection_internal_error(
+                "main-Context job reply does not match its request",
+            )),
+        };
+        self.retire_parallel_host_leases(leases);
+        if quit_after {
+            self.promote_deferred_target_quit();
+        }
+        decoded
+    }
+
     pub(crate) fn green_park_impl<R>(
         &mut self,
         request: ParkRequest,
@@ -1946,7 +2233,7 @@ impl Context {
     ) -> Result<R, Flow> {
         enum ParkDispatch {
             Initial(ParkRequest),
-            ReturnMainJob(super::scheduler::ReservedServiceSlice),
+            ReturnMainJob(host_service::MainJobCompletion),
         }
 
         let Some(seat) = self.green_seat() else {
@@ -1987,14 +2274,21 @@ impl Context {
             // `drain_to_quiescent` and close open bump-allocation regions so
             // stopped collections or era exit never see `OpenRegion`.
             macro_rules! abort_main_job_repark {
-                ($slice:expr) => {{
+                ($completion:expr) => {{
                     let baton = self
                         .green_seat()
                         .expect("restored main holds the Baton")
                         .baton
                         .take()
                         .expect("restored main holds the Baton");
-                    control.abort_serving_main_job($slice, &baton);
+                    match $completion {
+                        host_service::MainJobCompletion::Baton(slice) => {
+                            control.abort_serving_main_job(slice, &baton);
+                        }
+                        host_service::MainJobCompletion::Parallel(job_key) => {
+                            control.abort_serving_parallel_main_job(job_key, &baton);
+                        }
+                    }
                     if let Some(resume) = host_resume.take() {
                         host_service::abort_pending_owner_resume(self, &baton, resume);
                     }
@@ -2190,8 +2484,9 @@ impl Context {
                             let result = wait.wait_with(&mut handoff);
                             let (baton, main_job) = handoff.into_baton_and_main_job();
                             let wake = match main_job {
-                                Some(job_key) => Wake::MainJob {
+                                Some((job_key, tier)) => Wake::MainJob {
                                     key: job_key,
+                                    tier,
                                     baton,
                                 },
                                 None => Wake::Resume(baton),
@@ -2235,14 +2530,23 @@ impl Context {
                         }
                     }
                 }
-                ParkDispatch::ReturnMainJob(slice) => {
-                    match control.return_from_service(slice, baton) {
+                ParkDispatch::ReturnMainJob(completion) => {
+                    let returned = match completion {
+                        host_service::MainJobCompletion::Baton(slice) => {
+                            control.return_from_service(slice, baton)
+                        }
+                        host_service::MainJobCompletion::Parallel(job_key) => Ok(control
+                            .return_from_parallel_main_job(job_key, baton, receiver.as_channel())),
+                    };
+                    match returned {
                         Ok(ServiceReturn::ResumeMain(baton)) => Wake::Resume(baton),
                         Ok(ServiceReturn::ResumeMainJob {
                             key: job_key,
+                            tier,
                             baton,
                         }) => Wake::MainJob {
                             key: job_key,
+                            tier,
                             baton,
                         },
                         Ok(ServiceReturn::ResumeOwnerStep { key: parent, baton }) => {
@@ -2384,7 +2688,7 @@ impl Context {
             // main's owner and retiring main's parked roots, BEFORE consuming
             // the original park's completion, then settle the worker and
             // re-park main for its original wait.
-            if let OwnerRestore::MainJob(job_key) = disposition {
+            if let OwnerRestore::MainJob { key: job_key, tier } = disposition {
                 self.green_seat().expect("restored owner is seated").baton = Some(baton);
                 self.with_green_runtime(|runtime| {
                     runtime.parked.borrow_mut().clear_owner_native_jit(&key);
@@ -2399,6 +2703,7 @@ impl Context {
                     host_service::abort_claimed_main_job(
                         self,
                         job_key,
+                        tier,
                         host_service::MainJobAbortReason::SessionClosing,
                     );
                     // F5 / N1 / N2: clean up any pending local host_resume
@@ -2423,6 +2728,7 @@ impl Context {
                     host_service::abort_claimed_main_job(
                         self,
                         job_key,
+                        tier,
                         host_service::MainJobAbortReason::RetirementFailed,
                     );
                     if let Some(resume) = host_resume.take() {
@@ -2439,7 +2745,7 @@ impl Context {
                     }
                     return Err(flow);
                 }
-                let slice = host_service::execute_restored_main_job(self, job_key);
+                let slice = host_service::execute_restored_main_job(self, job_key, tier);
                 dispatch = ParkDispatch::ReturnMainJob(slice);
                 continue;
             }
@@ -2465,7 +2771,7 @@ impl Context {
                         None => consume(ParkCompletion::Ordinary),
                     },
                 },
-                OwnerRestore::MainJob(_) => unreachable!("handled above"),
+                OwnerRestore::MainJob { .. } => unreachable!("handled above"),
             };
             self.green_seat().expect("restored owner is seated").baton = Some(baton);
             self.with_green_runtime(|runtime| {
@@ -4351,6 +4657,7 @@ fn receive_owner_turn(
             }
             Wake::ServiceTurn {
                 key: request,
+                tier,
                 baton,
             } => {
                 if key != ThreadKey::Main {
@@ -4359,6 +4666,7 @@ fn receive_owner_turn(
                 }
                 receiver.serve(
                     request,
+                    tier,
                     baton,
                     control,
                     host.as_mut().map(|host| &mut **host),
@@ -4373,6 +4681,7 @@ fn receive_owner_turn(
             }
             Wake::MainJob {
                 key: job_key,
+                tier,
                 baton,
             } => {
                 if key != ThreadKey::Main {
@@ -4383,7 +4692,7 @@ fn receive_owner_turn(
                 // so main restores its owner (`&mut Context`) before running it.
                 control.debug_assert_turn_authority(&baton);
                 baton.enter();
-                return RestoringTurn::main_job(job_key, baton);
+                return RestoringTurn::main_job(job_key, tier, baton);
             }
         };
         match result {
@@ -4400,11 +4709,12 @@ fn receive_owner_turn(
             }
             ServiceReturn::ResumeMainJob {
                 key: job_key,
+                tier,
                 baton,
             } => {
                 control.debug_assert_turn_authority(&baton);
                 baton.enter();
-                return RestoringTurn::main_job(job_key, baton);
+                return RestoringTurn::main_job(job_key, tier, baton);
             }
             ServiceReturn::Sent => {
                 wake = match receiver.as_channel().recv() {

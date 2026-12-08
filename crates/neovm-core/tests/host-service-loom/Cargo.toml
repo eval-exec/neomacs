@@ -22,3 +22,7 @@ path = "tests/protocol.rs"
 [[test]]
 name = "wake"
 path = "tests/wake.rs"
+
+[[test]]
+name = "parallel_main_job"
+path = "tests/parallel_main_job.rs"

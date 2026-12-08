@@ -1281,12 +1281,12 @@ impl ServiceRuntime {
         self.session().next_interruption = Some(outcome);
     }
 
-    fn take_next_interruption(&mut self) -> Option<NativeOutcome> {
+    pub(super) fn take_next_interruption(&mut self) -> Option<NativeOutcome> {
         self.session().next_interruption.take()
     }
 
     /// Count one host request main starts to serve (test-only).
-    fn note_served_host_call(&mut self) {
+    pub(super) fn note_served_host_call(&mut self) {
         self.session().served_host_calls += 1;
     }
 
@@ -1404,6 +1404,7 @@ impl ServiceRuntime {
 
 pub(in crate::emacs_core::eval::green) fn serve_main_wake(
     key: HostRequestKey,
+    tier: super::super::scheduler::ServiceTier,
     baton: TurnRight,
     control: &Control,
     receiver: &Receiver<Wake>,
@@ -1411,6 +1412,16 @@ pub(in crate::emacs_core::eval::green) fn serve_main_wake(
     host: Option<&mut (dyn crate::emacs_core::eval::protocol::DisplayHost + 'static)>,
 ) -> ServiceReturn {
     baton.enter();
+    match tier {
+        super::super::scheduler::ServiceTier::Parallel => {
+            #[cfg(any(test, feature = "test-support"))]
+            if let Some(runtime) = baton.green_runtime().as_ref() {
+                runtime.parked.borrow_mut().services.note_served_host_call();
+            }
+            return pump.serve(key, tier, baton, control, receiver, host);
+        }
+        super::super::scheduler::ServiceTier::Baton => {}
+    }
     #[cfg(any(test, feature = "test-support"))]
     {
         let interruption = {
@@ -1463,7 +1474,7 @@ pub(in crate::emacs_core::eval::green) fn serve_main_wake(
             FixtureDriver::Unavailable => {}
         }
     }
-    pump.serve(key, baton, control, receiver, host)
+    pump.serve(key, tier, baton, control, receiver, host)
 }
 
 /// Called only after switch.rs publishes the ordinary parked census. All

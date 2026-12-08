@@ -52,8 +52,9 @@ pub(crate) use root_registry::retire_transfer_publication_on_main;
 #[doc(hidden)]
 pub use scheduler::ThreadKey;
 pub(crate) use scheduler::{
-    ConditionId, Control, EraCloseError, Lifecycle, MutexId, OwnerWake, ParallelWaitOutcome,
-    QuitClaim, SchedulerIndexInconsistency, SelectClaimRelease, SignalHint, Wait,
+    AbortUnstartedOutcome, ConditionId, Control, EraCloseError, Lifecycle, MutexId, OwnerWake,
+    ParallelWaitOutcome, QuitClaim, SchedulerIndexInconsistency, SelectClaimRelease, SignalHint,
+    Wait,
 };
 #[doc(hidden)]
 pub use switch::{

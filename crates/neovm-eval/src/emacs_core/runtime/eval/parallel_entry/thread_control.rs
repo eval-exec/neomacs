@@ -76,6 +76,13 @@ pub(crate) enum ParkWait {
     Native,
     /// Routed host request (`HostRequestKey`): not interrupted by `thread-signal`
     /// directly (Row 3).
+    ///
+    /// Forward note (`PVM-ARCHITECTURE` r7 B9 / `#22126` L6): when `L_load`
+    /// lands, `ParkWait::Host` MUST also release `L_load` across the park
+    /// (alongside `Join`, `Mutex`, `Condition`, `Select`, and `Yield`) so a
+    /// requester calling `make-terminal-frame` inside `load` cannot hold
+    /// `L_load` across a `MainJob` wait (unless `OpenTty` and its deferred
+    /// redisplay installer are proven `L_load`-free).
     Host(HostRequestKey),
 }
 
@@ -690,19 +697,12 @@ where
         let (_snapshot, park_token) = match state.ops.detach_owner_for_collect(ev, epoch) {
             Ok(parts) => parts,
             Err(refusal) => {
-                if let ParkWait::Host(hk) = wait
-                    && is_routed_host_wait
-                {
-                    let leases = control.abort_unstarted_parallel_host_request(owner_key, hk);
-                    for lease in leases {
-                        if let Err(failure) = lease.try_finish() {
-                            let (lease, _) = failure.into_parts();
-                            ev.with_green_runtime(|runtime| {
-                                runtime.parked.borrow_mut().push_retained(lease);
-                            });
-                        }
-                    }
-                } else if registered_wait {
+                // Note (`#22269` L-A): for `is_routed_host_wait` (`ParkWait::Host`
+                // with `native_body.is_none()`), `registered_wait` is `false` and
+                // `switch.rs::parallel_host_submit_and_settle` owns the single
+                // `abort_unstarted` / `abandon_claimed` rollback on `Err(park_err)`
+                // so rollback never runs twice.
+                if registered_wait {
                     // Release `FdWaitTable` claims ONLY for standalone
                     // `SelectClaimRelease::AtSelectExit` select waits; for
                     // `AtWaitExit` or non-select waits inside a filter,

@@ -1231,3 +1231,120 @@ fn p2b_r6_let_inhibit_quit_host_op_plus_cg_no_quit_and_preserves_press() {
     ctx.quit_requested.clear();
     ctx.green_teardown();
 }
+
+/// P4 `#22126` L1 regression: a REAL keyboard `C-g` (`quit_requested.request()`
+/// -> `Control::notify_parallel_owners_of_quit`) arriving while a cancellable
+/// parallel `NativeHost` request is in `ServicePhase::PendingNative` (and Main
+/// does NOT own keyboard `C-g`) records deferred `CancelReason::TargetQuit`
+/// (not `TargetSignal`), settles `CompletedAfterCancellation { Reply, TargetQuit }`
+/// (`ReplyThenQuit`), and when promoted via `promote_deferred_target_quit`
+/// delivers `quit` EXACTLY ONCE on the parallel owner with zero duplicate quit
+/// on Main.
+#[test]
+fn p4_l1_real_cg_during_pending_native_parallel_host_delivers_reply_then_single_quit() {
+    use crate::emacs_core::eval::green::switch::{
+        TypedHostTerminal, decode_typed_host_settlement_raw,
+    };
+
+    let mut ctx =
+        Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+    let baton = TurnRight::from(ctx.start_green_runtime().unwrap());
+    let control = ctx.with_green_runtime(|rt| Arc::clone(&rt.control));
+    let worker = ThreadKey::Worker(NonZeroU64::new(9601).unwrap());
+    let (_wake, _) = control.register_parallel(worker);
+    let (target, key) = {
+        let authority = HostOwnerAuthority::from_baton(&baton);
+        control
+            .submit_parallel_host_request(
+                &authority,
+                worker,
+                OwnedNativeData::DisplayEventRequest(DisplayEventRequest::DisplayReset),
+                false,
+            )
+            .expect("submit cancellable parallel NativeHost request")
+    };
+    control.mark_service_pending_native_for_test(key);
+
+    // Mark Main idle in read_char (`!main_owns_keyboard_quit`) and fire a REAL
+    // keyboard C-g through `QuitRequest` -> `Control::notify_parallel_owners_of_quit`.
+    let prev_idle = ctx.set_read_char_idle_state(true);
+    assert!(!control.main_owns_keyboard_quit());
+    ctx.quit_requested.request();
+    assert!(ctx.quit_requested.is_requested());
+
+    // Complete the parallel NativeHost service on Main with a normal Reply.
+    let (_tx, rx) = std::sync::mpsc::sync_channel(1);
+    let ret = control.complete_parallel_host_service(
+        key,
+        transport::NativeOutcome::Reply(crate::host_effect::native_outcome::NativeReply::Returned(
+            OwnedNativeData::DisplayEventReply(DisplayEventReply::Done),
+        )),
+        baton,
+        &rx,
+    );
+    let baton = match ret {
+        super::super::scheduler::ServiceReturn::ResumeMain(b) => b,
+        other => panic!("unexpected ServiceReturn: {other:?}"),
+    };
+
+    // Verify settlement carries `CompletedAfterCancellation { Reply, TargetQuit }`
+    // (decodes as `ReplyThenQuit`, NOT plain `Reply` / `TargetSignal`).
+    let (settlement, leases) = {
+        let authority = HostOwnerAuthority::from_baton(&baton);
+        control
+            .take_parallel_host_settlement(&authority, target, key)
+            .expect("settlement present")
+    };
+    for lease in leases {
+        let _ = super::super::root_registry::finish(lease);
+    }
+    assert!(
+        matches!(
+            &settlement,
+            transport::NativeSettlement::CompletedAfterCancellation {
+                cancellation: CancelReason::TargetQuit,
+                ..
+            }
+        ),
+        "L1: PendingNative C-g must settle CompletedAfterCancellation {{ TargetQuit }}, got {settlement:?}"
+    );
+    let decoded =
+        decode_typed_host_settlement_raw(&settlement).expect("decode typed host settlement");
+    assert!(
+        matches!(decoded, TypedHostTerminal::ReplyThenQuit(_)),
+        "L1: PendingNative TargetQuit settlement must decode to ReplyThenQuit"
+    );
+
+    // Exercise the real `promote_deferred_target_quit()` seam (`#22269` M-A / L1)
+    // as a non-Main owner while Main is still idle (`!main_owns_keyboard_quit`):
+    // - first call consumes the single pending press and sets raw `quit-flag = t`;
+    // - second call (e.g. a second consumer after the press was already claimed)
+    //   sees 0 remaining presses, returns `false`, and leaves `quit-flag` untouched.
+    let saved_quit_req = ctx.quit_requested.clone();
+    ctx.quit_requested = saved_quit_req.with_non_main_owner(true);
+    assert!(
+        ctx.promote_deferred_target_quit(),
+        "L1/M-A: first promote_deferred_target_quit must consume the 1 pending press"
+    );
+    assert_eq!(ctx.quit_flag_value(), Value::T);
+    ctx.overwrite_owned_quit_flag(Value::NIL);
+    assert!(
+        !ctx.promote_deferred_target_quit(),
+        "M-A: second promote_deferred_target_quit with 0 presses remaining must be a no-op"
+    );
+    assert_eq!(
+        ctx.quit_flag_value(),
+        Value::NIL,
+        "M-A: zero remaining presses must NOT set quit-flag = t"
+    );
+    ctx.quit_requested = saved_quit_req;
+    ctx.set_read_char_idle_state(prev_idle);
+    assert!(
+        !ctx.quit_requested.is_requested(),
+        "L1: Main sees zero duplicate pending C-g after worker promotes it"
+    );
+
+    drop(baton);
+    control.unregister_parallel(worker);
+    ctx.green_teardown();
+}

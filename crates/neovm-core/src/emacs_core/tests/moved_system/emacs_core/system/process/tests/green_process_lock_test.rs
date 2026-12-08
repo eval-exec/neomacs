@@ -1156,35 +1156,44 @@ fn p2b_d2_e2e_locked_process_exit_status_visible_to_main_while_owner_outside_sel
         "D2: waiter R must park in Wait::ParallelSelect while d2-p is locked to X"
     );
 
-    // Join R (after its 0.12s wait withheld `d2-p`'s stdout fd), then directly
-    // observe the OS poller (`ProcessesOnly`, no 100ms timer-slice fallback)
-    // when `d2-p` exits ~230ms later: `child_status_processes` MUST fire with
-    // `d2-p`'s pid even while `d2-p`'s stdout fd is withheld!
+    // Join R (after its 0.12s wait withheld `d2-p`'s stdout fd).
     assert_eq!(eval_lexical(&mut ev, "(progn (thread-join d2-r) t)"), "t");
-    let d2_pid = ev
-        .eval_str("d2-p")
-        .expect("d2-p bound")
-        .as_process_id()
-        .expect("d2-p is a process");
-    let wait_start = std::time::Instant::now();
-    let mut saw_child_status = false;
-    while wait_start.elapsed() < std::time::Duration::from_millis(1200) {
-        let rem = std::time::Duration::from_millis(1200).saturating_sub(wait_start.elapsed());
-        if let Some(events) = ev.processes().wait_backend.wait_for_events(
-            ev.processes().process_map(),
-            rem,
-            neovm_eval::emacs_core::eval::data::process_state::ProcessWaitBackendInterest::ProcessesOnly,
-        ) {
-            if events.child_status_processes.contains(&d2_pid) {
-                saw_child_status = true;
-                break;
+
+    // On Linux, directly observe the OS poller (`ProcessesOnly`, no 100ms
+    // timer-slice fallback) when `d2-p` exits ~230ms later: `pidfd`
+    // (`child_status_processes`) MUST fire with `d2-p`'s pid even while
+    // `d2-p`'s stdout fd is withheld. Other Unix platforms (e.g. macOS)
+    // deliberately use the SIGCHLD self-pipe rather than a per-child
+    // `ChildStatusSource` (`process/sys/mod.rs`), so they do not populate
+    // `events.child_status_processes`; they verify the GNU-visible contract
+    // directly in the Elisp E2E `accept-process-output` block below.
+    #[cfg(target_os = "linux")]
+    {
+        let d2_pid = ev
+            .eval_str("d2-p")
+            .expect("d2-p bound")
+            .as_process_id()
+            .expect("d2-p is a process");
+        let wait_start = std::time::Instant::now();
+        let mut saw_child_status = false;
+        while wait_start.elapsed() < std::time::Duration::from_millis(1200) {
+            let rem = std::time::Duration::from_millis(1200).saturating_sub(wait_start.elapsed());
+            if let Some(events) = ev.processes().wait_backend.wait_for_events(
+                ev.processes().process_map(),
+                rem,
+                neovm_eval::emacs_core::eval::data::process_state::ProcessWaitBackendInterest::ProcessesOnly,
+            ) {
+                if events.child_status_processes.contains(&d2_pid) {
+                    saw_child_status = true;
+                    break;
+                }
             }
         }
+        assert!(
+            saw_child_status,
+            "D2: locked process's child-status pidfd must remain unmasked on the OS poller while stdout is withheld"
+        );
     }
-    assert!(
-        saw_child_status,
-        "D2: locked process's child-status pidfd must remain unmasked on the OS poller while stdout is withheld"
-    );
 
     let out = eval_lexical(
         &mut ev,
