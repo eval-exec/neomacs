@@ -391,12 +391,29 @@ fn p3sym_c6_keeper_root_source_guard_test() {
         "frames",
         "coding_systems",
         "buffers",
-        "global.processes",
-        "global.modes",
+        "trace_world_roots(",
+        "trace_shared_registry_roots(",
     ] {
         assert!(
             scanner.contains(manager),
             "C6 keeper preserves manager {manager}"
+        );
+    }
+    let global_state =
+        include_str!("../../../../../../../neovm-eval/src/emacs_core/runtime/eval/global_state.rs");
+    let gs_start = global_state
+        .find("fn trace_world_roots_inner<")
+        .expect("GlobalState::trace_world_roots_inner present");
+    let gs_body = &global_state[gs_start..];
+    for manager in [
+        "processes.trace_roots_with(visit)",
+        "modes.trace_roots_with(visit)",
+        "native_menu_bar_dispatch.trace_roots_with(visit)",
+        "native_tool_bar_dispatch.trace_roots_with(visit)",
+    ] {
+        assert!(
+            gs_body.contains(manager),
+            "C6 keeper GlobalState::trace_world_roots_inner preserves {manager}"
         );
     }
     let bridge = include_str!("../../../../../../../neovm-value/src/symbol/parallel/roots.rs");

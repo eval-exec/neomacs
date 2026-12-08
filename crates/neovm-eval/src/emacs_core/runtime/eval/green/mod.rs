@@ -211,6 +211,22 @@ impl GreenRuntime {
             state.trace_roots(visit);
         }
     }
+
+    /// Visit the 7 shared registries held by `self.bootstrap.registries` for a
+    /// stopped parallel-era collection, reusing caller-supplied `scratch`.
+    /// Kept separate from [`Self::trace_roots`] so serial GC in Green mode
+    /// (which already walks the same registries in `gc_pacing.rs`) does not
+    /// walk them twice through `Context::trace_owner_slabs`.
+    #[cold]
+    #[inline(never)]
+    #[doc(hidden)]
+    pub fn trace_shared_registry_roots(
+        &self,
+        visit: &mut dyn FnMut(neovm_value::value::Value),
+        scratch: &mut Vec<neovm_value::value::Value>,
+    ) {
+        self.bootstrap.trace_shared_registry_roots(visit, scratch);
+    }
 }
 
 /// Cold scheduling selection, not a Lisp-visible error. A refused World uses

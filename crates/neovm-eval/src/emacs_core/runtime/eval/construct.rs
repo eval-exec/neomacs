@@ -188,6 +188,160 @@ impl RegistryHandles {
             in_flight: ctx.in_flight_registry.clone(),
         }
     }
+
+    /// Project the 7 GC-traced shared registries out of [`RegistryHandles`] via
+    /// an exhaustive destructure so adding any new shared registry fails
+    /// compilation until an explicit root-tracing decision is recorded here.
+    #[inline]
+    pub(super) fn shared_refs(&self) -> SharedRegistryRefs<'_> {
+        let Self {
+            ccl,
+            charset,
+            font,
+            terminal,
+            hash_table_test,
+            file_notify,
+            // WindowConfigurationSnapshot Lisp values are rooted by slot 3 of
+            // each live `WindowConfiguration` pseudovector
+            // (`builtins/hooks.rs:make_window_configuration_value`); tracing
+            // the side table as a strong root would leak dead configurations.
+            window_configuration: _,
+            dynamic_module,
+            // `in_flight` is a World-shared `Arc<Mutex<...>>` cloned into every
+            // Green owner via `ExecutionSeed`, rooted through each owner's
+            // private census (`Context::collect_in_flight_roots` in serial GC
+            // and `trace_private_roots_reusing` on park). The stopped keeper
+            // deliberately does not lock this Mutex so a stopped collection
+            // cannot deadlock against a parked holder.
+            in_flight: _,
+        } = self;
+        SharedRegistryRefs {
+            ccl,
+            charset,
+            terminal,
+            font,
+            hash_table_test,
+            file_notify,
+            dynamic_module,
+        }
+    }
+
+    /// Visit every GC root held by the shared registries in this handle set.
+    ///
+    /// Serial GC (`gc_pacing.rs`), proof-1 legacy capture (`parallel_roots.rs`),
+    /// and stopped parallel-era collection (`GreenBootstrap::trace_shared_registry_roots`
+    /// via `Baton::collect_parallel_world_roots`) all route through
+    /// [`SharedRegistryRefs::trace_roots`].
+    #[inline]
+    pub(super) fn trace_shared_roots(
+        &self,
+        group: &mut dyn FnMut(&'static str),
+        visit: &mut dyn FnMut(Value),
+        scratch: &mut Vec<Value>,
+    ) {
+        self.shared_refs().trace_roots(group, visit, scratch);
+    }
+}
+
+/// Borrowed view of the 7 GC-traced shared registries, allowing serial GC and
+/// proof-1 capture to reuse the single canonical enumerator without cloning
+/// `Arc` handles on the hot path.
+pub(super) struct SharedRegistryRefs<'a> {
+    ccl: &'a neovm_text::emacs_core::ccl::CclRegistryHandle,
+    charset: &'a neovm_text::emacs_core::charset::CharsetRegistryHandle,
+    terminal: &'a crate::emacs_core::eval::data::terminal_state::TerminalRegistryHandle,
+    font: &'a crate::emacs_core::eval::data::face_registry::FontRegistryHandle,
+    hash_table_test: &'a super::super::builtins::HashTableTestRegistryHandle,
+    file_notify: &'a super::super::builtins::FileNotifyRegistryHandle,
+    dynamic_module: &'a super::data::dynamic_module_registry::DynamicModuleRegistryHandle,
+}
+
+impl SharedRegistryRefs<'_> {
+    /// The single canonical shared-registry GC root walk.
+    #[inline]
+    pub(super) fn trace_roots(
+        &self,
+        group: &mut dyn FnMut(&'static str),
+        visit: &mut dyn FnMut(Value),
+        scratch: &mut Vec<Value>,
+    ) {
+        let Self {
+            ccl,
+            charset,
+            terminal,
+            font,
+            hash_table_test,
+            file_notify,
+            dynamic_module,
+        } = *self;
+        group("ccl_registry");
+        neovm_text::emacs_core::ccl::collect_ccl_registry_gc_roots(ccl, scratch);
+        for root in scratch.drain(..) {
+            visit(root);
+        }
+        group("charset_registry");
+        neovm_text::emacs_core::charset::collect_charset_registry_gc_roots(charset, scratch);
+        for root in scratch.drain(..) {
+            visit(root);
+        }
+        group("terminal_registry");
+        crate::emacs_core::eval::data::terminal_state::collect_terminal_registry_gc_roots(
+            terminal, scratch,
+        );
+        for root in scratch.drain(..) {
+            visit(root);
+        }
+        group("font_registry");
+        crate::emacs_core::eval::data::face_registry::collect_font_registry_gc_roots(font, scratch);
+        for root in scratch.drain(..) {
+            visit(root);
+        }
+        group("hash_table_test_registry");
+        super::super::builtins::collect_hash_table_test_registry_gc_roots(hash_table_test, scratch);
+        for root in scratch.drain(..) {
+            visit(root);
+        }
+        group("file_notify_registry");
+        super::super::builtins::collect_file_notify_registry_gc_roots(file_notify, scratch);
+        for root in scratch.drain(..) {
+            visit(root);
+        }
+        group("dynamic_module_registry");
+        super::data::dynamic_module_registry::collect_dynamic_module_registry_gc_roots(
+            dynamic_module,
+            scratch,
+        );
+        for root in scratch.drain(..) {
+            visit(root);
+        }
+    }
+}
+
+impl Context {
+    /// Borrow this Context's 7 GC-traced shared registry handles for the single
+    /// canonical shared-registry root enumerator.
+    ///
+    /// Tied at compile time to [`RegistryHandles`]: `Context::assemble`
+    /// exhaustively destructures `seed.registries: RegistryHandles`,
+    /// `RegistryHandles::of` maps every `RegistryHandles` field from `Context`
+    /// (compiled unconditionally via `_TIE_REGISTRY_HANDLES_OF`), and
+    /// `RegistryHandles::shared_refs` exhaustively destructures
+    /// `RegistryHandles` into [`SharedRegistryRefs`], forcing any new traced
+    /// registry into this literal as well.
+    #[inline(always)]
+    pub(super) fn shared_registry_refs(&self) -> SharedRegistryRefs<'_> {
+        const _TIE_REGISTRY_HANDLES_OF: fn(&Context) -> RegistryHandles = RegistryHandles::of;
+        let _ = _TIE_REGISTRY_HANDLES_OF;
+        SharedRegistryRefs {
+            ccl: &self.ccl_registry,
+            charset: &self.charset_registry,
+            terminal: &self.terminal_registry,
+            font: &self.font_registry,
+            hash_table_test: &self.hash_table_test_registry,
+            file_notify: &self.file_notify_registry,
+            dynamic_module: &self.dynamic_module_registry,
+        }
+    }
 }
 
 impl Context {
@@ -2307,6 +2461,17 @@ impl Context {
     pub fn assemble(world: world::ReadyWorld, seed: ExecutionSeed) -> Self {
         let quit_requested = world.quit_requested().clone();
         quit_requested.set_quit_char(*world.global.quit_char);
+        let RegistryHandles {
+            ccl: ccl_registry,
+            charset: charset_registry,
+            font: font_registry,
+            terminal: terminal_registry,
+            hash_table_test: hash_table_test_registry,
+            file_notify: file_notify_registry,
+            window_configuration: window_configuration_registry,
+            dynamic_module: dynamic_module_registry,
+            in_flight: in_flight_registry,
+        } = seed.registries;
         Self {
             integer_width_context: Default::default(),
             owned_roots: world.owned_roots,
@@ -2487,15 +2652,15 @@ impl Context {
             interpreted_closure_filter_fn: None,
             cconv_memo: cconv_memo::CconvMemo::from_env(),
             fringe_bitmaps: world.global.fringe_bitmaps,
-            ccl_registry: seed.registries.ccl,
-            charset_registry: seed.registries.charset,
-            font_registry: seed.registries.font,
-            terminal_registry: seed.registries.terminal,
-            hash_table_test_registry: seed.registries.hash_table_test,
-            file_notify_registry: seed.registries.file_notify,
-            window_configuration_registry: seed.registries.window_configuration,
-            dynamic_module_registry: seed.registries.dynamic_module,
-            in_flight_registry: seed.registries.in_flight,
+            ccl_registry,
+            charset_registry,
+            font_registry,
+            terminal_registry,
+            hash_table_test_registry,
+            file_notify_registry,
+            window_configuration_registry,
+            dynamic_module_registry,
+            in_flight_registry,
             cached_standard_case_table: None,
             frame_and_buffer_state: None,
             retained_frame_pins: Vec::new(),
