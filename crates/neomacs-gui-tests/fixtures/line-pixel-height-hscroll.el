@@ -81,6 +81,21 @@ Only missing geometry is a readiness retry; a wrong non-nil height is recorded."
       (second . ,(caadr rows))
       (query . ,query))))
 
+(defun lph-hscroll-wrapped-short (include-newline)
+  (remove-overlays)
+  (erase-buffer)
+  (setq-local truncate-lines nil)
+  (setq-local line-spacing nil)
+  (insert (make-string 140 ?x) "\n")
+  (put-text-property 1 (if include-newline 142 141) 'face '(:height 0.7))
+  (goto-char 1)
+  (set-window-start nil 1 t)
+  (set-window-hscroll nil 0)
+  (redisplay t)
+  (let ((rows (lph-hscroll-ready-rows '(0 1))))
+    `((first . ,(caar rows))
+      (second . ,(caadr rows)))))
+
 (defun lph-hscroll-case (name)
   (pcase name
     ("tall" (lph-hscroll-sample t))
@@ -104,12 +119,18 @@ Only missing geometry is a readiness retry; a wrong non-nil height is recorded."
                         "following-row")))
              (state `((plain . ,(lph-hscroll-sample nil)))))
         (dolist (name cases)
-          (if (equal name "following-row")
-              (setq state (append state
-                                  `((plain-first . ,(lph-hscroll-following-row nil))
-                                    (tall-first . ,(lph-hscroll-following-row t)))))
+          (cond
+           ((equal name "following-row")
             (setq state (append state
-                                (list (cons (intern name) (lph-hscroll-case name)))))))
+                                `((plain-first . ,(lph-hscroll-following-row nil))
+                                  (tall-first . ,(lph-hscroll-following-row t))))))
+           ((equal name "wrapped-short")
+            (setq state (append state
+                                `((all-short . ,(lph-hscroll-wrapped-short t))
+                                  (default-newline . ,(lph-hscroll-wrapped-short nil))))))
+           (t
+            (setq state (append state
+                                (list (cons (intern name) (lph-hscroll-case name))))))))
         (with-temp-file (getenv "NEOMACS_GUI_STATE_JSON")
           (insert (json-encode state))))
       (when (fboundp 'neomacs--write-frame-snapshot)

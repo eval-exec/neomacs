@@ -956,14 +956,22 @@ impl RowProgram {
                     )
                 });
             // Visible buffer layout installs the active face's minimum
-            // extents before emitting an item. Preserve that descent even
-            // when every glyph in the item is raised above the baseline.
+            // extents before emitting an item. On concrete fonts, mirror GNU
+            // `display_line` (`src/xdisp.c:25983-26523`): an empty row starts
+            // from its first item's face instead of clamping up to the frame
+            // default height, while `apply_to_row` combines subsequent faces
+            // via `include_in_row` (preserving separate ascent/descent maxima).
             let minimum = self.measurements.face_vertical_metrics_px(face).unwrap_or(
                 DisplayRowVerticalMetrics::new(face_height, face_metrics.ascent_px()),
             );
             let mut item_layout = layout.clone();
-            item_layout.height_px = row.height_px.max(minimum.height_px());
-            item_layout.ascent_px = row.ascent_px.max(minimum.ascent_px());
+            if measurement_mode.uses_concrete_font_geometry() {
+                item_layout.height_px = minimum.height_px();
+                item_layout.ascent_px = minimum.ascent_px();
+            } else {
+                item_layout.height_px = row.height_px.max(minimum.height_px());
+                item_layout.ascent_px = row.ascent_px.max(minimum.ascent_px());
+            }
             let render_item =
                 crate::display_row::render_item::DisplayRowRenderItem::from_source_item(item);
             let can_split =
@@ -1036,6 +1044,9 @@ impl RowProgram {
                 && (!whole_run_operations[operation_index] || progress.slots().is_empty());
             if canonical_scalar_run {
                 checkpoint.restore(&mut row);
+                row.height_px = row_height_before_item;
+                row.ascent_px = row_ascent_before_item;
+                row.line_spacing_px = row_spacing_before_item;
                 scalar_operations.insert(operation_index);
                 continue;
             }

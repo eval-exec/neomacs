@@ -369,6 +369,34 @@ fn worker_overlay_category_shorter_face_matches_fresh_viewport_fill() {
 }
 
 #[test]
+fn worker_wrapped_shorter_face_matches_fresh_row_and_newline_heights() {
+    // Wrapped continuation rows carry no newline, so GNU `display_line`
+    // (`src/xdisp.c:25983-26523`) sizes them solely from their glyphs instead
+    // of clamping up to the frame default height; when a default-face newline
+    // terminates the final visual row, GNU `gui_produce_glyphs`
+    // (`src/xdisp.c:33754-33798`) expands that final row to the newline's face.
+    let line = format!("{}\n", "short wrapped offscreen words ".repeat(7));
+    let line_chars = line.chars().count();
+    let start = 120 * line_chars;
+    // Case 1: short face covers the entire wrapped line including '\n'.
+    first_visit_with_setup(Some("(:height 0.7)"), &line, None, 0, 2, None);
+    // Case 2: short face stops before '\n' on the first wrapped line so the
+    // continuation rows are short while the final row has a default-face '\n'.
+    first_visit_with_setup(
+        None,
+        &line,
+        None,
+        0,
+        2,
+        Some(&format!(
+            "(put-text-property {} {} 'face '(:height 0.7))",
+            start + 1,
+            start + line_chars
+        )),
+    );
+}
+
+#[test]
 fn worker_capture_rejects_overlay_replacements_and_excessive_overlap() {
     use crate::row_layout::program::RowProgramError;
     for (setup, expected) in [

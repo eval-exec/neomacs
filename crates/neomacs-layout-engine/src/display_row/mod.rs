@@ -1388,6 +1388,10 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                 append_start_policy
             };
             let before_text_glyph = row.glyphs[GlyphArea::Text.index()].len();
+            let before_row_height = row.height_px;
+            let before_row_ascent = row.ascent_px;
+            let before_row_had_glyphs = row.glyphs.iter().any(|area| !area.is_empty())
+                || row.omitted_visible_extents.has_any();
             // Text continuations can grow an existing primitive without
             // appending one. Only primitive writes can establish an advance
             // with no corresponding materialized glyph at this boundary.
@@ -1450,6 +1454,18 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                     )
                 }
             };
+            if progress.status() == DisplayRowAppendStatus::Clipped
+                && progress.slots().is_empty()
+                && row.glyphs[GlyphArea::Text.index()].len() == before_text_glyph
+                && before_row_had_glyphs
+                && before_row_height > 0.0
+            {
+                // GNU `display_line` (`src/xdisp.c:26369-26374`): an element
+                // that does not fit on the current row must not enlarge that
+                // row's height or ascent.
+                row.height_px = before_row_height;
+                row.ascent_px = before_row_ascent;
+            }
             if may_advance_without_glyph
                 && row.glyphs[GlyphArea::Text.index()].len() == before_text_glyph
                 && progress.slots().is_empty()
