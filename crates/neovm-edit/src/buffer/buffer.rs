@@ -3378,6 +3378,21 @@ impl Buffer {
         );
     }
 
+    /// Write only `enable-multibyte-characters` without reinterpreting
+    /// non-empty `self.text` or recomputing `Z` (GNU
+    /// `bset_enable_multibyte_characters`, e.g. `src/fileio.c:5044`). On an
+    /// empty buffer (`Z == BEG`), also updates `self.text`'s multibyte flag
+    /// so subsequent raw-byte inserts use the requested encoding.
+    pub(crate) fn set_enable_multibyte_characters_raw(&mut self, v: bool) {
+        if self.text.is_empty() {
+            self.text.set_multibyte(v);
+        }
+        self.set_slot(
+            BUFFER_SLOT_ENABLE_MULTIBYTE_CHARACTERS,
+            if v { Value::T } else { Value::NIL },
+        );
+    }
+
     // -- Point queries -------------------------------------------------------
 
     /// Current point as an Emacs byte position.
@@ -4769,6 +4784,9 @@ impl Buffer {
     pub fn char_code_after_emacs_byte_pos(&self, pos: EmacsBytePos) -> Option<u32> {
         if pos >= self.total_emacs_byte_end_pos() {
             return None;
+        }
+        if !self.get_multibyte() {
+            return Some(u32::from(self.text.byte_at_emacs_byte_pos(pos)));
         }
         self.text.char_code_at_emacs_byte_pos(pos)
     }
@@ -8742,6 +8760,29 @@ impl BufferManager {
     pub fn set_buffer_multibyte_flag(&mut self, id: BufferId, flag: bool) -> Option<()> {
         let buf = self.storage_mut().buffers.get_mut(&id)?;
         buf.set_multibyte_value(flag);
+        buf.set_buffer_local(
+            "enable-multibyte-characters",
+            if flag {
+                neovm_value::value::Value::T
+            } else {
+                neovm_value::value::Value::NIL
+            },
+        );
+        Some(())
+    }
+
+    /// Mirror GNU `bset_enable_multibyte_characters` (`src/fileio.c:5044`):
+    /// toggle `enable-multibyte-characters` without recomputing `Z`, `BEGV`,
+    /// `ZV`, `PT`, or markers on a non-empty buffer, keeping `buffer-size`,
+    /// `point-max`, narrowing bounds, and `Z` on one position model
+    /// (`buffer-size == Z - BEG`).
+    pub fn set_buffer_enable_multibyte_characters_raw(
+        &mut self,
+        id: BufferId,
+        flag: bool,
+    ) -> Option<()> {
+        let buf = self.storage_mut().buffers.get_mut(&id)?;
+        buf.set_enable_multibyte_characters_raw(flag);
         buf.set_buffer_local(
             "enable-multibyte-characters",
             if flag {

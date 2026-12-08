@@ -1,4 +1,5 @@
 use super::*;
+use crate::buffer::InsertionType;
 
 fn state(
     pt_byte: usize,
@@ -46,6 +47,243 @@ fn measured_insert_edit() -> MeasuredInsertEdit {
 
 fn measured_delete_edit() -> MeasuredDeleteEdit {
     MeasuredDeleteEdit::new(deleted_range())
+}
+
+fn register_marker_for_test(
+    buf: &mut Buffer,
+    pos: EmacsBytePos,
+    insertion_type: InsertionType,
+) -> Value {
+    let marker_value = Value::make_marker(neovm_value::heap_types::LispMarker::new(
+        neovm_value::heap_types::MarkerBuffer::attached(buf.id),
+        CharPos0::new(0),
+        EmacsBytePos::new(0),
+        insertion_type == InsertionType::After,
+        true,
+    ));
+    let marker_ptr = marker_value
+        .as_veclike_ptr()
+        .expect("freshly allocated marker should have a veclike ptr")
+        as *mut neovm_value::tagged::header::MarkerObj;
+    // SAFETY: `marker_value` was just allocated and roots `marker_ptr`.
+    unsafe {
+        buf.register_marker_at_emacs_byte_pos(marker_ptr, pos, insertion_type);
+    }
+    marker_value
+}
+
+fn marker_anchor_for_test(marker: &Value) -> TextPositionAnchor {
+    let marker_ptr = marker
+        .as_veclike_ptr()
+        .expect("marker should have a veclike ptr")
+        as *const neovm_value::tagged::header::MarkerObj;
+    // SAFETY: `marker` roots `marker_ptr` for the duration of this read.
+    let data = unsafe { &(*marker_ptr).data };
+    TextPositionAnchor::new(data.charpos, data.bytepos)
+}
+
+#[test]
+fn measured_delete_collapses_reinterpreted_endpoint_to_start() {
+    crate::test_utils::init_test_tracing();
+    let mut buffers = BufferManager::new();
+    let id = buffers.create_buffer("coding-probe-endpoint");
+    buffers.insert_into_buffer(id, "é").unwrap();
+    buffers
+        .goto_buffer_emacs_byte_pos(id, EmacsBytePos::new(2))
+        .unwrap();
+
+    // GNU fileio.c's notfound probe changes the coding flag while keeping
+    // the old logical point and restriction until decide_coding_unwind.
+    // The raw-byte deletion is measured in the new interpretation.
+    buffers.set_buffer_multibyte_flag(id, false).unwrap();
+    let buffer = buffers.get(id).unwrap();
+    let before = buffer.edit_state();
+    let range = buffer
+        .text
+        .edit_range_for_emacs_byte_range(buffer.full_emacs_byte_range());
+    assert_eq!(before, state(2, 1, 0, 0, 2, 1));
+    assert_eq!(range.end_anchor(), TextPositionAnchor::from_usize(2, 2));
+
+    // A deleted endpoint maps to the known start anchor. Subtracting a
+    // newly measured character extent from its older coordinate is invalid.
+    assert_eq!(
+        MeasuredDeleteEdit::new(range)
+            .state_after(before, DeleteSideEffectPolicy::current_buffer()),
+        state(0, 0, 0, 0, 0, 0)
+    );
+}
+
+#[test]
+fn delete_buffer_range_collapses_reinterpreted_endpoint_marker_to_start() {
+    crate::test_utils::init_test_tracing();
+    let mut buffers = BufferManager::new();
+    let id = buffers.create_buffer("coding-probe-delete-marker");
+    buffers.insert_into_buffer(id, "é").unwrap();
+    let marker = register_marker_for_test(
+        buffers.get_mut(id).unwrap(),
+        EmacsBytePos::new(2),
+        InsertionType::Before,
+    );
+    assert_eq!(
+        marker_anchor_for_test(&marker),
+        TextPositionAnchor::from_usize(1, 2)
+    );
+
+    buffers.set_buffer_multibyte_flag(id, false).unwrap();
+    let range = {
+        let buffer = buffers.get(id).unwrap();
+        buffer
+            .text
+            .edit_range_for_emacs_byte_range(buffer.full_emacs_byte_range())
+    };
+    buffers
+        .get(id)
+        .unwrap()
+        .text
+        .adjust_markers_for_delete_range(range);
+
+    assert_eq!(
+        marker_anchor_for_test(&marker),
+        TextPositionAnchor::from_usize(0, 0)
+    );
+}
+
+#[test]
+fn measured_replace_maps_reinterpreted_zv_endpoint_from_start() {
+    crate::test_utils::init_test_tracing();
+    let mut buffers = BufferManager::new();
+    let id = buffers.create_buffer("coding-probe-replace-zv");
+    buffers.insert_into_buffer(id, "é").unwrap();
+    buffers
+        .goto_buffer_emacs_byte_pos(id, EmacsBytePos::new(2))
+        .unwrap();
+
+    buffers.set_buffer_multibyte_flag(id, false).unwrap();
+    let buffer = buffers.get(id).unwrap();
+    let before = buffer.edit_state();
+    let old_range = buffer
+        .text
+        .edit_range_for_emacs_byte_range(buffer.full_emacs_byte_range());
+    let new_extent = TextExtent::from_usize(3, 5);
+    assert_eq!(before, state(2, 1, 0, 0, 2, 1));
+    assert_eq!(old_range.end_anchor(), TextPositionAnchor::from_usize(2, 2));
+
+    assert_eq!(
+        replace_state_after_edit(before, TextReplacement::new(old_range, new_extent)),
+        state(5, 3, 0, 0, 5, 3)
+    );
+}
+
+#[test]
+fn replace_buffer_range_maps_reinterpreted_endpoint_marker_from_start() {
+    crate::test_utils::init_test_tracing();
+    let mut buffers = BufferManager::new();
+    let id = buffers.create_buffer("coding-probe-replace-marker");
+    buffers.insert_into_buffer(id, "é").unwrap();
+    let marker = register_marker_for_test(
+        buffers.get_mut(id).unwrap(),
+        EmacsBytePos::new(2),
+        InsertionType::Before,
+    );
+    assert_eq!(
+        marker_anchor_for_test(&marker),
+        TextPositionAnchor::from_usize(1, 2)
+    );
+
+    buffers.set_buffer_multibyte_flag(id, false).unwrap();
+    let old_range = {
+        let buffer = buffers.get(id).unwrap();
+        buffer
+            .text
+            .edit_range_for_emacs_byte_range(buffer.full_emacs_byte_range())
+    };
+    buffers
+        .get(id)
+        .unwrap()
+        .text
+        .adjust_markers_for_replace_range(old_range, TextExtent::from_usize(3, 5));
+
+    assert_eq!(
+        marker_anchor_for_test(&marker),
+        TextPositionAnchor::from_usize(3, 5)
+    );
+}
+
+#[test]
+fn raw_multibyte_slot_flip_preserves_unified_z_and_buffer_size() {
+    crate::test_utils::init_test_tracing();
+    let mut buffers = BufferManager::new();
+
+    // Non-empty single multibyte char ("é": 2 bytes, 1 char).
+    let id = buffers.create_buffer("raw-multibyte-flip-single");
+    buffers.insert_into_buffer(id, "é").unwrap();
+    buffers
+        .goto_buffer_emacs_byte_pos(id, EmacsBytePos::new(2))
+        .unwrap();
+    buffers
+        .set_buffer_enable_multibyte_characters_raw(id, false)
+        .unwrap();
+    {
+        let buf = buffers.get(id).unwrap();
+        assert!(!buf.get_multibyte());
+        // buffer-size == Z - BEG == point-max - 1 (unified Z).
+        assert_eq!(buf.total_char_len().get(), 1);
+        assert_eq!(buf.point_max_lisp_char_pos().as_i64(), 2);
+        assert_eq!(
+            buf.total_char_len().get() as i64,
+            buf.point_max_lisp_char_pos().as_i64() - buf.point_min_lisp_char_pos().as_i64()
+        );
+        assert_eq!(
+            buf.char_pos_to_emacs_byte_pos_clamped(buf.point_max_char_pos())
+                .to_lisp_byte_pos()
+                .as_i64(),
+            3
+        );
+        assert_eq!(
+            buf.char_code_after_emacs_byte_pos(EmacsBytePos::new(0)),
+            Some(0xC3)
+        );
+    }
+
+    // Two-char multibyte buffer ("éa": 3 bytes, 2 chars).
+    let id2 = buffers.create_buffer("raw-multibyte-flip-two");
+    buffers.insert_into_buffer(id2, "éa").unwrap();
+    buffers
+        .set_buffer_enable_multibyte_characters_raw(id2, false)
+        .unwrap();
+    {
+        let buf = buffers.get(id2).unwrap();
+        assert!(!buf.get_multibyte());
+        assert_eq!(buf.total_char_len().get(), 2);
+        assert_eq!(buf.point_max_lisp_char_pos().as_i64(), 3);
+        assert_eq!(
+            buf.char_pos_to_emacs_byte_pos_clamped(buf.point_max_char_pos())
+                .to_lisp_byte_pos()
+                .as_i64(),
+            4
+        );
+        assert_eq!(
+            buf.char_code_after_emacs_byte_pos(EmacsBytePos::new(0)),
+            Some(0xC3)
+        );
+        assert_eq!(
+            buf.char_code_after_emacs_byte_pos(EmacsBytePos::new(2)),
+            Some(u32::from(b'a'))
+        );
+    }
+
+    // Empty buffer updates both the text backend and the slot with Z == BEG.
+    let empty_id = buffers.create_buffer("raw-multibyte-flip-empty");
+    buffers
+        .set_buffer_enable_multibyte_characters_raw(empty_id, false)
+        .unwrap();
+    {
+        let buf = buffers.get(empty_id).unwrap();
+        assert!(!buf.get_multibyte());
+        assert!(!buf.text.is_multibyte());
+        assert_eq!(buf.total_char_len().get(), 0);
+        assert_eq!(buf.point_max_lisp_char_pos().as_i64(), 1);
+    }
 }
 
 fn measured_replace_edit() -> MeasuredReplaceEdit {
