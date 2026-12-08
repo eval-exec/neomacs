@@ -224,3 +224,61 @@ fn oracle_scroll_command_uninterned_minus_and_window_buffer_switch() {
         expect,
     );
 }
+
+#[test]
+fn oracle_scroll_command_list_prefix_args_match_gnu() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    // GNU `scroll_command` (`src/window.c:7007-7015`) + `Fprefix_numeric_value`
+    // (`src/callint.c:807-828`): raw list prefix args such as `'(4)` (interactive
+    // `C-u C-v`) and `'(16)` scroll by 4 / 16 lines, `'(-4)` and `-4` scroll
+    // backward 4 lines, `'-` scrolls a full page backward, and uninterned
+    // `(make-symbol "-")` evaluates to 1 in both `prefix-numeric-value` and
+    // `scroll-up`.
+    let expect = expect_test::expect![[
+        r#""OK ((-1 1 4 16 -4 1) ((scroll-up (4) 4) (scroll-up (16) 16) (scroll-up (-4) -4) (scroll-up -4 -4) (scroll-up (foo) 1) (scroll-up uninterned-minus 1) (scroll-up interned-minus -21) (scroll-down (4) -4) (scroll-down (16) -16) (scroll-down -4 4) (scroll-down interned-minus 21)))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(
+        r#"(list
+  (list (prefix-numeric-value '-)
+        (prefix-numeric-value (make-symbol "-"))
+        (prefix-numeric-value '(4))
+        (prefix-numeric-value '(16))
+        (prefix-numeric-value '(-4))
+        (prefix-numeric-value '(foo)))
+  (mapcar
+   (lambda (spec)
+     (let ((cmd (car spec))
+           (arg (cdr spec))
+           (buf (generate-new-buffer "*parg*")))
+       (unwind-protect
+           (with-current-buffer buf
+             (dotimes (i 120) (insert (format "line-%03d\n" i)))
+             (goto-char (point-min))
+             (forward-line 40)
+             (set-window-buffer (selected-window) buf)
+             (set-window-start (selected-window) (point))
+             (forward-line 11)
+             (let* ((b-ws (line-number-at-pos (window-start)))
+                    (_ (funcall cmd arg))
+                    (a-ws (line-number-at-pos (window-start))))
+               (list cmd
+                     (cond ((null arg) 'nil-arg)
+                           ((symbolp arg) (if (eq arg '-) 'interned-minus 'uninterned-minus))
+                           (t arg))
+                     (- a-ws b-ws))))
+         (kill-buffer buf))))
+   (list (cons 'scroll-up '(4))
+         (cons 'scroll-up '(16))
+         (cons 'scroll-up '(-4))
+         (cons 'scroll-up -4)
+         (cons 'scroll-up '(foo))
+         (cons 'scroll-up (make-symbol "-"))
+         (cons 'scroll-up '-)
+         (cons 'scroll-down '(4))
+         (cons 'scroll-down '(16))
+         (cons 'scroll-down -4)
+         (cons 'scroll-down '-))))"#,
+        expect,
+    );
+}

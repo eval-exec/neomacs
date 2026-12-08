@@ -7149,12 +7149,10 @@ fn scroll_lines_in_state(
                 .unwrap_or(24);
             return -((wh - context_lines).max(1) * direction);
         }
-        // Explicit line count.
-        let n = match v.kind() {
-            ValueKind::Fixnum(n) => n,
-            _ => 1,
-        };
-        return n * direction;
+        // Explicit line count / raw prefix arg (GNU `scroll_command`,
+        // `src/window.c:7011-7015`: `XFIXNUM (Fprefix_numeric_value (n)) * direction`).
+        let n = neovm_value::prefix::prefix_numeric_value(v);
+        return n.saturating_mul(direction);
     }
     // nil or absent: full window minus context lines.
     let wh = window_body_height_impl(frames, buffers, vec![])

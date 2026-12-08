@@ -57,7 +57,7 @@ impl From<WindowScrollUpdate> for ScrollPlan {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ScrollAmount {
     Rows(i64),
     Page(i64),
@@ -86,8 +86,16 @@ impl ScrollAmount {
         match arg {
             None => Self::Page(direction),
             Some(value) if value.is_nil() => Self::Page(direction),
-            Some(value) if value == Value::symbol("-") => Self::Page(-direction),
-            Some(value) => Self::Rows(value.as_fixnum().unwrap_or(1).saturating_mul(direction)),
+            Some(value) if neovm_value::value::eq_value(&value, &Value::symbol("-")) => {
+                Self::Page(-direction)
+            }
+            // Mirror GNU `scroll_command` (`src/window.c:7011-7015`):
+            // `XFIXNUM (Fprefix_numeric_value (n)) * direction` so raw list
+            // prefixes like `'(4)` (`C-u C-v`) and `'(16)` scroll by 4 / 16
+            // lines rather than 1.
+            Some(value) => Self::Rows(
+                neovm_value::prefix::prefix_numeric_value(&value).saturating_mul(direction),
+            ),
         }
     }
 
@@ -2206,5 +2214,54 @@ fn select_candidate_point(
         CandidatePointResolution::Resolved(
             entries[last_idx].row.start_buffer_pos.expect("source row"),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ScrollAmount;
+    use neovm_value::value::Value;
+
+    #[test]
+    fn scroll_amount_from_argument_matches_gnu_prefix_numeric_value() {
+        let _eval = crate::test_utils::unit_context();
+        assert_eq!(ScrollAmount::from_argument(None, 1), ScrollAmount::Page(1));
+        assert_eq!(
+            ScrollAmount::from_argument(Some(Value::NIL), 1),
+            ScrollAmount::Page(1)
+        );
+        assert_eq!(
+            ScrollAmount::from_argument(Some(Value::symbol("-")), 1),
+            ScrollAmount::Page(-1)
+        );
+        assert_eq!(
+            ScrollAmount::from_argument(Some(Value::symbol("-")), -1),
+            ScrollAmount::Page(1)
+        );
+        let uninterned_minus = Value::from_sym_id(neovm_value::intern::make_uninterned_symbol("-"));
+        assert_eq!(
+            ScrollAmount::from_argument(Some(uninterned_minus), 1),
+            ScrollAmount::Rows(1)
+        );
+        assert_eq!(
+            ScrollAmount::from_argument(Some(Value::list(vec![Value::fixnum(4)])), 1),
+            ScrollAmount::Rows(4)
+        );
+        assert_eq!(
+            ScrollAmount::from_argument(Some(Value::list(vec![Value::fixnum(16)])), -1),
+            ScrollAmount::Rows(-16)
+        );
+        assert_eq!(
+            ScrollAmount::from_argument(Some(Value::list(vec![Value::fixnum(-4)])), 1),
+            ScrollAmount::Rows(-4)
+        );
+        assert_eq!(
+            ScrollAmount::from_argument(Some(Value::fixnum(-4)), -1),
+            ScrollAmount::Rows(4)
+        );
+        assert_eq!(
+            ScrollAmount::from_argument(Some(Value::list(vec![Value::symbol("foo")])), 1),
+            ScrollAmount::Rows(1)
+        );
     }
 }
