@@ -53,13 +53,17 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
     fn set_clipboard_text(&mut self, _text: Option<&str>) -> Result<(), String> {
         Ok(())
     }
-    fn clipboard_text(&mut self) -> Result<Option<String>, String> {
+    fn clipboard_text(
+        &mut self,
+    ) -> Result<Option<neomacs_display_protocol::SelectionValue>, String> {
         Ok(None)
     }
     fn set_primary_selection_text(&mut self, _text: Option<&str>) -> Result<(), String> {
         Ok(())
     }
-    fn primary_selection_text(&mut self) -> Result<Option<String>, String> {
+    fn primary_selection_text(
+        &mut self,
+    ) -> Result<Option<neomacs_display_protocol::SelectionValue>, String> {
         Ok(None)
     }
     fn primary_selection_owner(

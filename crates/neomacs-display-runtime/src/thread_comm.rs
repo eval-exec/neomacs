@@ -888,7 +888,7 @@ pub enum ClipboardCommand {
     GetText {
         selection: ClipboardSelection,
         expires_at: Instant,
-        reply: Sender<Result<Option<String>, String>>,
+        reply: Sender<Result<Option<neomacs_display_protocol::SelectionValue>, String>>,
     },
     GetOwnership {
         selection: ClipboardSelection,

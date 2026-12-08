@@ -1,27 +1,24 @@
 //! The text policy's decision table, pinned.
 //!
-//! Every row here is behaviour the backends must agree on: the MIME preference
-//! and decode rules mirror smithay-clipboard 0.7.3 (`mime.rs::find_allowed`,
-//! `state.rs` post-processing), and the classifiers are the only place its and
-//! arboard's native errors become clipboard state.
+//! Every row here is behaviour the backends must agree on: MIME preference,
+//! raw foreign-selection tagging (preserving CR/CRLF and arbitrary bytes for
+//! Lisp `gui-get-selection` decoding, #951), the arboard absence classifier,
+//! and the Wayland native-vs-data-control routing.
 
 use super::*;
+use neomacs_display_protocol::{ForeignSelectionEncoding, SelectionValue};
 use std::cell::Cell;
-use std::io;
 
 fn offered(mimes: &[&str]) -> Vec<String> {
     mimes.iter().map(|mime| (*mime).to_owned()).collect()
 }
 
-fn no_offer() -> io::Result<String> {
-    Err(io::Error::other("selection is empty"))
+fn no_offer() -> Result<TextRead, String> {
+    Ok(TextRead::NoSelection)
 }
 
-fn no_text_mime() -> io::Result<String> {
-    Err(io::Error::new(
-        io::ErrorKind::NotFound,
-        "supported mime-type is not found",
-    ))
+fn no_text_mime() -> Result<TextRead, String> {
+    Ok(TextRead::TargetUnavailable)
 }
 
 #[test]
@@ -58,56 +55,28 @@ fn offers_without_a_text_type_have_no_text() {
 }
 
 #[test]
-fn plain_text_line_ends_are_normalized_like_smithay_clipboard() {
-    let bytes = b"a\r\nb\rc\n";
-    assert_eq!(TextMime::TextPlainUtf8.decode(bytes), "a\nb\nc\n");
-    assert_eq!(TextMime::TextPlain.decode(bytes), "a\nb\nc\n");
-    assert_eq!(TextMime::Utf8String.decode(bytes), "a\r\nb\rc\n");
-}
-
-#[test]
-fn invalid_utf8_is_decoded_lossily() {
-    assert_eq!(TextMime::Utf8String.decode(b"ok\xff"), "ok\u{fffd}");
-}
-
-#[test]
-fn smithay_absences_keep_their_two_reasons() {
-    assert_eq!(
-        classify_smithay(&no_offer().unwrap_err()),
-        Some(TextAbsence::NoSelection)
-    );
-    assert_eq!(
-        classify_smithay(&no_text_mime().unwrap_err()),
-        Some(TextAbsence::TargetUnavailable)
-    );
-}
-
-/// #889: before the first seat event, or while unfocused, the compositor has
-/// not sent this client the selection.  That is a normal startup state, not a
-/// failed read: the read is an absence (logged by nobody) and data-control may
-/// still answer.
-#[test]
-fn unseen_selection_is_an_unobservable_absence() {
-    for message in [
-        "no events received on any seat",
-        "client doesn't have focus",
+fn text_mimes_preserve_raw_foreign_bytes_for_lisp_decoding() {
+    for bytes in [
+        b"a\r\nb\rc\n".as_slice(),
+        b"#include <stdlib.h>\r\n".as_slice(),
+        b"A\rB\n\rC\r\n\r\nD".as_slice(),
+        b"a\r\nb\r\n".as_slice(),
+        b"a\rb".as_slice(),
+        b"raw\xffbytes\r\n".as_slice(),
     ] {
-        assert_eq!(
-            classify_smithay(&io::Error::other(message)),
-            Some(TextAbsence::NotObservable),
-            "{message} is an absence, not a failure"
-        );
-    }
-}
-
-#[test]
-fn smithay_failures_are_not_absences() {
-    for message in ["active seat lost", "clipboard is dead."] {
-        assert_eq!(
-            classify_smithay(&io::Error::other(message)),
-            None,
-            "{message} is a failure, not an absence"
-        );
+        for mime in TextMime::ALL {
+            let expected_encoding = match mime {
+                TextMime::TextPlainUtf8 | TextMime::Utf8String => ForeignSelectionEncoding::Utf8,
+                TextMime::TextPlain => ForeignSelectionEncoding::String,
+            };
+            assert_eq!(
+                mime.into_foreign_value(bytes.to_vec()),
+                SelectionValue::ForeignBytes {
+                    bytes: bytes.to_vec(),
+                    encoding: expected_encoding,
+                }
+            );
+        }
     }
 }
 
@@ -129,68 +98,90 @@ fn arboard_content_not_available_is_an_indeterminate_absence() {
 }
 
 #[test]
-fn smithay_text_is_returned_without_consulting_data_control() {
+fn native_text_is_returned_without_consulting_data_control() {
     let consulted = Cell::new(false);
-    let result = text_or_fallback(Ok("native".to_owned()), || {
-        consulted.set(true);
-        Ok(Some(TextRead::Text("data-control".to_owned())))
-    });
-    assert_eq!(result, Ok(TextRead::Text("native".to_owned())));
+    let result = text_or_fallback(
+        Ok(TextRead::Text(SelectionValue::decoded("native\r\n"))),
+        || {
+            consulted.set(true);
+            Ok(Some(TextRead::Text(SelectionValue::foreign_utf8(
+                b"data-control",
+            ))))
+        },
+    );
+    assert_eq!(
+        result,
+        Ok(TextRead::Text(SelectionValue::decoded("native\r\n")))
+    );
     assert!(!consulted.get());
 }
 
 #[test]
 fn missing_selection_offer_reads_through_data_control() {
-    // Hyprland delivers the selection only to winit's data device, so
-    // smithay-clipboard's device never holds an offer.
+    // Hyprland delivers the selection only to winit's data device, so our
+    // secondary data device never holds an offer.
     let result = text_or_fallback(no_offer(), || {
-        Ok(Some(TextRead::Text("foreign".to_owned())))
+        Ok(Some(TextRead::Text(SelectionValue::foreign_utf8(
+            b"foreign",
+        ))))
     });
-    assert_eq!(result, Ok(TextRead::Text("foreign".to_owned())));
+    assert_eq!(
+        result,
+        Ok(TextRead::Text(SelectionValue::foreign_utf8(b"foreign")))
+    );
 }
 
 #[test]
 fn missing_text_mime_reads_through_data_control() {
     let result = text_or_fallback(no_text_mime(), || {
-        Ok(Some(TextRead::Text("text from data-control".to_owned())))
+        Ok(Some(TextRead::Text(SelectionValue::foreign_utf8(
+            b"text from data-control",
+        ))))
     });
     assert_eq!(
         result,
-        Ok(TextRead::Text("text from data-control".to_owned()))
+        Ok(TextRead::Text(SelectionValue::foreign_utf8(
+            b"text from data-control"
+        )))
     );
 }
 
 #[test]
 fn empty_transfer_is_text_not_a_missing_selection() {
-    let result = text_or_fallback(Ok(String::new()), || {
+    let result = text_or_fallback(Ok(TextRead::Text(SelectionValue::decoded(""))), || {
         panic!("an empty transfer must not consult data-control")
     });
-    assert_eq!(result, Ok(TextRead::Text(String::new())));
+    assert_eq!(result, Ok(TextRead::Text(SelectionValue::decoded(""))));
 }
 
 /// An unseen selection asks data-control, which needs no seat focus, and is
 /// still an absence when data-control cannot answer (#889).
 #[test]
 fn an_unseen_selection_reads_through_data_control() {
-    for message in [
-        "client doesn't have focus",
-        "no events received on any seat",
-    ] {
-        let read = text_or_fallback(Err(io::Error::other(message)), || {
-            Ok(Some(TextRead::Text("from data-control".to_owned())))
-        });
-        assert_eq!(read, Ok(TextRead::Text("from data-control".to_owned())));
-        let absent = text_or_fallback(Err(io::Error::other(message)), || Ok(None));
-        assert_eq!(absent, Ok(TextRead::NotObservable));
-    }
+    let read = text_or_fallback(Ok(TextRead::NotObservable), || {
+        Ok(Some(TextRead::Text(SelectionValue::foreign_utf8(
+            b"from data-control",
+        ))))
+    });
+    assert_eq!(
+        read,
+        Ok(TextRead::Text(SelectionValue::foreign_utf8(
+            b"from data-control"
+        )))
+    );
+    let absent = text_or_fallback(Ok(TextRead::NotObservable), || Ok(None));
+    assert_eq!(absent, Ok(TextRead::NotObservable));
 }
 
 /// A real transport failure is not masked by data-control and stays an error,
 /// which `execute_command` logs at WARN.
 #[test]
 fn transport_failures_are_not_masked_by_data_control() {
-    for message in ["active seat lost", "clipboard is dead."] {
-        let result = text_or_fallback(Err(io::Error::other(message)), || {
+    for message in [
+        "Wayland clipboard transfer timed out",
+        "Wayland clipboard worker stopped",
+    ] {
+        let result = text_or_fallback(Err(message.to_owned()), || {
             panic!("{message} must not consult data-control")
         });
         assert_eq!(result, Err(message.to_owned()));
@@ -198,7 +189,7 @@ fn transport_failures_are_not_masked_by_data_control() {
 }
 
 #[test]
-fn a_failed_fallback_keeps_smithays_absence() {
+fn a_failed_fallback_keeps_native_absence() {
     let result = text_or_fallback(no_offer(), || {
         Err("data-control transfer timed out".to_owned())
     });
@@ -206,7 +197,7 @@ fn a_failed_fallback_keeps_smithays_absence() {
 }
 
 #[test]
-fn a_compositor_without_data_control_keeps_smithays_absence() {
+fn a_compositor_without_data_control_keeps_native_absence() {
     let result = text_or_fallback(no_text_mime(), || Ok(None));
     assert_eq!(result, Ok(TextRead::TargetUnavailable));
 }
@@ -216,10 +207,15 @@ fn a_clipboard_absence_may_be_answered_by_data_control() {
     let consulted = Cell::new(false);
     let result = wayland_read(ClipboardSelection::Clipboard, no_offer(), || {
         consulted.set(true);
-        Ok(Some(TextRead::Text("foreign".to_owned())))
+        Ok(Some(TextRead::Text(SelectionValue::foreign_utf8(
+            b"foreign",
+        ))))
     });
     assert!(consulted.get(), "CLIPBOARD must consult the fallback");
-    assert_eq!(result, Ok(TextRead::Text("foreign".to_owned())));
+    assert_eq!(
+        result,
+        Ok(TextRead::Text(SelectionValue::foreign_utf8(b"foreign")))
+    );
 }
 
 #[test]
@@ -234,24 +230,28 @@ fn a_primary_absence_never_consults_data_control() {
 fn primary_text_is_returned_without_consulting_data_control() {
     let result = wayland_read(
         ClipboardSelection::Primary,
-        Ok("selected".to_owned()),
+        Ok(TextRead::Text(SelectionValue::decoded("selected"))),
         || panic!("PRIMARY text must not consult the data-control fallback"),
     );
-    assert_eq!(result, Ok(TextRead::Text("selected".to_owned())));
+    assert_eq!(
+        result,
+        Ok(TextRead::Text(SelectionValue::decoded("selected")))
+    );
 }
 
 #[test]
 fn only_text_reaches_the_evaluator_facing_wire() {
     assert_eq!(
-        TextRead::Text("x".to_owned()).into_option(),
-        Some("x".to_owned())
+        TextRead::Text(SelectionValue::decoded("x")).into_option(),
+        Some(SelectionValue::decoded("x"))
     );
     assert_eq!(
-        TextRead::Text(String::new()).into_option(),
-        Some(String::new())
+        TextRead::Text(SelectionValue::decoded("")).into_option(),
+        Some(SelectionValue::decoded(""))
     );
     assert_eq!(TextRead::NoSelection.into_option(), None);
     assert_eq!(TextRead::TargetUnavailable.into_option(), None);
+    assert_eq!(TextRead::NotObservable.into_option(), None);
     assert_eq!(TextRead::Indeterminate.into_option(), None);
 }
 

@@ -12,8 +12,11 @@
 use crate::emacs_core::eval::protocol::DisplayHost;
 use crate::host_effect::contracts::OwnedNativeData;
 use crate::host_effect::native_outcome::{NativeOutcome, NativeReply};
-use crate::host_effect::selection::{SelectionOwnerReply, SelectionReply, SelectionRequest};
-use neomacs_display_protocol::SelectionOwner;
+use crate::host_effect::selection::{
+    ForeignSelectionEncodingReply, SelectionOwnerReply, SelectionReply, SelectionRequest,
+    SelectionValueReply,
+};
+use neomacs_display_protocol::{ForeignSelectionEncoding, SelectionOwner, SelectionValue};
 
 pub(super) fn perform_selection(
     host: &mut dyn DisplayHost,
@@ -23,11 +26,15 @@ pub(super) fn perform_selection(
         SelectionRequest::ClipboardSet(text) => host
             .set_clipboard_text(text.as_deref())
             .map(|()| SelectionReply::Set),
-        SelectionRequest::ClipboardGet => host.clipboard_text().map(SelectionReply::Clipboard),
+        SelectionRequest::ClipboardGet => host
+            .clipboard_text()
+            .map(|value| SelectionReply::Clipboard(value.map(value_reply))),
         SelectionRequest::PrimarySet(text) => host
             .set_primary_selection_text(text.as_deref())
             .map(|()| SelectionReply::Set),
-        SelectionRequest::PrimaryGet => host.primary_selection_text().map(SelectionReply::Primary),
+        SelectionRequest::PrimaryGet => host
+            .primary_selection_text()
+            .map(|value| SelectionReply::Primary(value.map(value_reply))),
         SelectionRequest::PrimaryOwner => host
             .primary_selection_owner()
             .map(|owner| SelectionReply::Owner(owner_reply(owner))),
@@ -39,6 +46,19 @@ pub(super) fn perform_selection(
         Err(message) => NativeOutcome::Reply(NativeReply::LispError(
             OwnedNativeData::SelectionReply(SelectionReply::HostError(message)),
         )),
+    }
+}
+
+fn value_reply(value: SelectionValue) -> SelectionValueReply {
+    match value {
+        SelectionValue::Decoded(text) => SelectionValueReply::Decoded(text),
+        SelectionValue::ForeignBytes { bytes, encoding } => SelectionValueReply::ForeignBytes {
+            bytes,
+            encoding: match encoding {
+                ForeignSelectionEncoding::Utf8 => ForeignSelectionEncodingReply::Utf8,
+                ForeignSelectionEncoding::String => ForeignSelectionEncodingReply::String,
+            },
+        },
     }
 }
 

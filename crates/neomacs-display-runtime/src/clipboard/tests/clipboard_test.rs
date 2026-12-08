@@ -39,7 +39,7 @@ impl ClipboardBackend for MemoryClipboard {
 
     fn text(&mut self, selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
         Ok(match self.selections.get(&selection) {
-            Some(text) => text_policy::TextRead::Text(text.clone()),
+            Some(text) => text_policy::TextRead::Text(SelectionValue::Decoded(text.clone())),
             None => text_policy::TextRead::NoSelection,
         })
     }
@@ -65,7 +65,9 @@ impl ClipboardBackend for BlockingClipboard {
     fn text(&mut self, _selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
         self.started.send(()).unwrap();
         self.release.recv().unwrap();
-        Ok(text_policy::TextRead::Text("released".to_owned()))
+        Ok(text_policy::TextRead::Text(SelectionValue::decoded(
+            "released",
+        )))
     }
 
     fn owner(&mut self, _selection: ClipboardSelection) -> Result<SelectionOwner, String> {
@@ -137,7 +139,7 @@ fn set_text(
 fn text(
     service: &ClipboardService,
     selection: ClipboardSelection,
-) -> Result<Option<String>, String> {
+) -> Result<Option<SelectionValue>, String> {
     let (reply, result) = crossbeam_channel::bounded(1);
     service.submit(ClipboardCommand::GetText {
         selection,
@@ -168,18 +170,18 @@ fn service_keeps_clipboard_and_primary_distinct_and_can_clear_them() {
     set_text(&service, ClipboardSelection::Primary, Some("selected")).unwrap();
     assert_eq!(
         text(&service, ClipboardSelection::Clipboard).unwrap(),
-        Some("copied".to_owned())
+        Some(SelectionValue::decoded("copied"))
     );
     assert_eq!(
         text(&service, ClipboardSelection::Primary).unwrap(),
-        Some("selected".to_owned())
+        Some(SelectionValue::decoded("selected"))
     );
 
     set_text(&service, ClipboardSelection::Clipboard, None).unwrap();
     assert_eq!(text(&service, ClipboardSelection::Clipboard).unwrap(), None);
     assert_eq!(
         text(&service, ClipboardSelection::Primary).unwrap(),
-        Some("selected".to_owned())
+        Some(SelectionValue::decoded("selected"))
     );
 }
 
@@ -195,7 +197,7 @@ fn service_reports_empty_primary_as_owned_until_it_is_disowned() {
     set_text(&service, ClipboardSelection::Primary, Some("")).unwrap();
     assert_eq!(
         text(&service, ClipboardSelection::Primary).unwrap(),
-        Some(String::new())
+        Some(SelectionValue::decoded(""))
     );
     assert_eq!(
         owner(&service, ClipboardSelection::Primary).unwrap(),
@@ -231,7 +233,10 @@ fn submitting_a_slow_native_read_never_blocks_the_caller() {
         Err(crossbeam_channel::TryRecvError::Empty)
     );
     release.send(()).unwrap();
-    assert_eq!(result.recv().unwrap(), Ok(Some("released".to_owned())));
+    assert_eq!(
+        result.recv().unwrap(),
+        Ok(Some(SelectionValue::decoded("released")))
+    );
 }
 
 #[test]
@@ -301,18 +306,21 @@ fn private_selection_round_trips_owned_and_vacant_states() {
     selection.store(Some("selected"));
     assert_eq!(
         selection.load(),
-        text_policy::TextRead::Text("selected".to_owned())
+        text_policy::TextRead::Text(SelectionValue::decoded("selected"))
     );
     assert_eq!(selection.owner(), SelectionOwner::ThisProcess);
 
     selection.store(Some(""));
-    assert_eq!(selection.load(), text_policy::TextRead::Text(String::new()));
+    assert_eq!(
+        selection.load(),
+        text_policy::TextRead::Text(SelectionValue::decoded(""))
+    );
     assert_eq!(selection.owner(), SelectionOwner::ThisProcess);
 
     selection.store(Some("reselected"));
     assert_eq!(
         selection.load(),
-        text_policy::TextRead::Text("reselected".to_owned())
+        text_policy::TextRead::Text(SelectionValue::decoded("reselected"))
     );
     assert_eq!(selection.owner(), SelectionOwner::ThisProcess);
 
@@ -360,7 +368,7 @@ fn wayland_primary_selection_falls_back_to_process_local_only_when_protocol_abse
     selection.store(Some("old"));
     assert_eq!(
         selection.load(),
-        text_policy::TextRead::Text("old".to_owned())
+        text_policy::TextRead::Text(SelectionValue::decoded("old"))
     );
     assert_eq!(selection.owner(), SelectionOwner::ThisProcess);
     selection.store(None);
@@ -382,7 +390,9 @@ fn arboard_backend_keeps_primary_in_process_local_state() {
         .expect("PRIMARY store must not fail on this platform");
     assert_eq!(
         backend.text(ClipboardSelection::Primary),
-        Ok(text_policy::TextRead::Text("selected".to_owned()))
+        Ok(text_policy::TextRead::Text(SelectionValue::decoded(
+            "selected"
+        )))
     );
 
     backend

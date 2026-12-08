@@ -1,7 +1,7 @@
 use crate::thread_comm::{ClipboardCommand, ClipboardSelection};
 use arboard::Clipboard;
 use crossbeam_channel::{Receiver, Sender};
-use neomacs_display_protocol::SelectionOwner;
+use neomacs_display_protocol::{SelectionOwner, SelectionValue};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use winit::event_loop::OwnedDisplayHandle;
@@ -13,6 +13,8 @@ use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 
 mod text_policy;
 
+#[cfg(target_os = "linux")]
+mod wayland_clipboard;
 #[cfg(target_os = "linux")]
 mod wayland_data_control;
 
@@ -58,7 +60,9 @@ impl ClipboardService {
                     // SAFETY: WaylandClipboard owns `display`, which keeps this
                     // wl_display alive until after `clipboard` is dropped.
                     let clipboard = unsafe {
-                        smithay_clipboard::Clipboard::new(raw_display.display.as_ptr())
+                        wayland_clipboard::WaylandClipboardClient::new(
+                            raw_display.display.as_ptr(),
+                        )?
                     };
                     return Self::start(WaylandClipboard::new(clipboard, display));
                 }
@@ -157,8 +161,8 @@ fn run_worker(mut backend: Box<dyn ClipboardBackend>, commands: Receiver<Service
             }
             ServiceCommand::Request(command) => execute_command(backend.as_mut(), command),
             ServiceCommand::Shutdown { acknowledged } => {
-                // Acknowledgement means the native backend (including
-                // smithay-clipboard's internal worker) has fully stopped.
+                // Acknowledgement means the native backend (including the
+                // Wayland clipboard worker) has fully stopped.
                 // If that drop stalls, ClipboardService's bounded wait will
                 // detach this thread while its OwnedDisplayHandle stays live.
                 drop(backend);
@@ -264,8 +268,8 @@ impl PrivateSelection {
     /// through the policy keeps every "no owner" answer one vocabulary.
     fn load(&self) -> text_policy::TextRead {
         match self {
-            Self::Owned(text) => text_policy::TextRead::Text(text.clone()),
-            Self::Vacant => text_policy::TextAbsence::NoSelection.into(),
+            Self::Owned(text) => text_policy::TextRead::Text(SelectionValue::Decoded(text.clone())),
+            Self::Vacant => text_policy::TextRead::NoSelection,
         }
     }
 
@@ -297,11 +301,12 @@ impl ArboardClipboard {
 
     /// Classify an arboard read into the clipboard's text vocabulary; this is
     /// the adapter between arboard's error type and `text_policy`.
-    fn text_result(
-        result: Result<String, arboard::Error>,
+    fn text_result<T>(
+        result: Result<T, arboard::Error>,
+        wrap: impl FnOnce(T) -> SelectionValue,
     ) -> Result<text_policy::TextRead, String> {
         match result {
-            Ok(text) => Ok(text_policy::TextRead::Text(text)),
+            Ok(value) => Ok(text_policy::TextRead::Text(wrap(value))),
             Err(err) => match text_policy::classify_arboard(&err) {
                 Some(failure) => Ok(text_policy::TextRead::from(failure)),
                 None => Err(err.to_string()),
@@ -318,7 +323,7 @@ impl ClipboardBackend for ArboardClipboard {
     ) -> Result<(), String> {
         std::cfg_select! {
             target_os = "linux" => {
-                let selection = match selection {
+                let kind = match selection {
                     ClipboardSelection::Clipboard => LinuxClipboardKind::Clipboard,
                     ClipboardSelection::Primary => LinuxClipboardKind::Primary,
                 };
@@ -326,9 +331,9 @@ impl ClipboardBackend for ArboardClipboard {
                     Some(text) => self
                         .clipboard
                         .set()
-                        .clipboard(selection)
+                        .clipboard(kind)
                         .text(text.to_owned()),
-                    None => self.clipboard.clear_with().clipboard(selection),
+                    None => self.clipboard.clear_with().clipboard(kind),
                 }
                 .map_err(|err| err.to_string())
             }
@@ -351,15 +356,32 @@ impl ClipboardBackend for ArboardClipboard {
     fn text(&mut self, selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
         std::cfg_select! {
             target_os = "linux" => {
-                let selection = match selection {
+                let kind = match selection {
                     ClipboardSelection::Clipboard => LinuxClipboardKind::Clipboard,
                     ClipboardSelection::Primary => LinuxClipboardKind::Primary,
                 };
-                Self::text_result(self.clipboard.get().clipboard(selection).text())
+                // `text_with_ownership` checks `GetSelectionOwner == server.win_id`
+                // on the same X11 connection that issued `SetSelectionOwner` (zero
+                // cross-socket race, zero extra round trips).  Own selections stay
+                // `SelectionValue::Decoded` verbatim; foreign selections carry
+                // `SelectionValue::ForeignBytes` for Lisp coding/EOL decoding.
+                Self::text_result(
+                    self.clipboard.get().clipboard(kind).text_with_ownership(),
+                    |(text, served_locally)| {
+                        if served_locally {
+                            SelectionValue::Decoded(text)
+                        } else {
+                            SelectionValue::foreign_utf8(text.into_bytes())
+                        }
+                    },
+                )
             }
             _ => {
                 match selection {
-                    ClipboardSelection::Clipboard => Self::text_result(self.clipboard.get_text()),
+                    ClipboardSelection::Clipboard => Self::text_result(
+                        self.clipboard.get_text(),
+                        SelectionValue::Decoded,
+                    ),
                     ClipboardSelection::Primary => Ok(self.primary.load()),
                 }
             }
@@ -385,7 +407,7 @@ impl ClipboardBackend for ArboardClipboard {
 #[cfg(target_os = "linux")]
 enum WaylandPrimarySelection {
     /// The compositor advertises `zwp_primary_selection_device_manager_v1`;
-    /// delegate PRIMARY to `smithay-clipboard`.
+    /// delegate PRIMARY to the native Wayland primary-selection protocol.
     Protocol,
     /// The compositor does not advertise a Wayland primary-selection protocol
     /// (for example Weston); keep PRIMARY in process-local state, matching
@@ -407,7 +429,7 @@ impl WaylandPrimarySelection {
 #[cfg(target_os = "linux")]
 struct WaylandClipboard {
     // Field order is significant: drop the protocol objects before their display.
-    clipboard: smithay_clipboard::Clipboard,
+    clipboard: wayland_clipboard::WaylandClipboardClient,
     primary: WaylandPrimarySelection,
     data_control: DataControl,
     _display_owner: OwnedDisplayHandle,
@@ -423,7 +445,10 @@ enum DataControl {
 
 #[cfg(target_os = "linux")]
 impl WaylandClipboard {
-    fn new(clipboard: smithay_clipboard::Clipboard, display: OwnedDisplayHandle) -> Self {
+    fn new(
+        clipboard: wayland_clipboard::WaylandClipboardClient,
+        display: OwnedDisplayHandle,
+    ) -> Self {
         let primary = match Self::probe_primary_selection_support(&display) {
             Ok(true) => WaylandPrimarySelection::from_protocol_support(true),
             Ok(false) => {
@@ -509,19 +534,7 @@ impl ClipboardBackend for WaylandClipboard {
             primary.store(text);
             return Ok(());
         }
-        let Some(text) = text else {
-            return Err(
-                "disowning a selection is not supported by the native Wayland clipboard backend"
-                    .to_owned(),
-            );
-        };
-        match selection {
-            ClipboardSelection::Clipboard => self.clipboard.store(text.to_owned()),
-            ClipboardSelection::Primary => self.clipboard.store_primary(text.to_owned()),
-        }
-        // smithay-clipboard queues ownership requests to its protocol worker;
-        // success here means accepted by that API, not compositor confirmation.
-        Ok(())
+        self.clipboard.set_text(selection, text)
     }
 
     fn text(&mut self, selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
@@ -530,14 +543,11 @@ impl ClipboardBackend for WaylandClipboard {
         {
             return Ok(primary.load());
         }
-        // Hyprland delivers the selection only to winit's data device, so
-        // smithay's device can report an absence while the compositor holds a
-        // selection.  Which selections may then consult the data-control
-        // fallback is `text_policy::wayland_read`'s business.
-        let native = match selection {
-            ClipboardSelection::Clipboard => self.clipboard.load(),
-            ClipboardSelection::Primary => self.clipboard.load_primary(),
-        };
+        // Hyprland delivers the selection only to winit's data device, so our
+        // secondary data device can report an absence while the compositor
+        // holds a selection.  Which selections may then consult the
+        // data-control fallback is `text_policy::wayland_read`'s business.
+        let native = self.clipboard.text(selection);
         text_policy::wayland_read(selection, native, || self.data_control_text())
     }
 
@@ -547,7 +557,7 @@ impl ClipboardBackend for WaylandClipboard {
         {
             return Ok(primary.owner());
         }
-        Ok(SelectionOwner::Unknown)
+        self.clipboard.owner(selection)
     }
 }
 

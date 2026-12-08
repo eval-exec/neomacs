@@ -221,7 +221,9 @@ impl NativeBackend {
                     let _ = completion.complete(NativeOutcome::Reply(NativeReply::Returned(
                         OwnedNativeData::SelectionReply(
                             crate::host_effect::contracts::SelectionHostReply::Clipboard(Some(
-                                "m2-pump-ok".to_owned(),
+                                crate::host_effect::contracts::SelectionValueReply::Decoded(
+                                    "m2-pump-ok".to_owned(),
+                                ),
                             )),
                         ),
                     )));

@@ -12,5 +12,6 @@
 //! production import path.
 
 pub use super::contracts::{
-    SelectionHostReply as SelectionReply, SelectionOwnerReply, SelectionRequest,
+    ForeignSelectionEncodingReply, SelectionHostReply as SelectionReply, SelectionOwnerReply,
+    SelectionRequest, SelectionValueReply,
 };

@@ -25,7 +25,7 @@ use super::{
 use neomacs_display_protocol::font::ResolvedFontIdentity;
 use neomacs_display_protocol::{
     GraphicalDisplayIdentity, GraphicalFaceAttribute, ImageSizeLimit, ImageStateEvent,
-    SelectionOwner,
+    SelectionOwner, SelectionValue,
 };
 use neomacs_display_protocol::{VideoId, WebViewId};
 use neomacs_video_model::{PlaybackAction, VideoDiagnostics, VideoOpenRequest};
@@ -516,13 +516,13 @@ pub trait DisplayHost {
     fn set_clipboard_text(&mut self, _text: Option<&str>) -> Result<(), String> {
         Err("clipboard is unsupported by this display host".to_owned())
     }
-    fn clipboard_text(&mut self) -> Result<Option<String>, String> {
+    fn clipboard_text(&mut self) -> Result<Option<SelectionValue>, String> {
         Err("clipboard is unsupported by this display host".to_owned())
     }
     fn set_primary_selection_text(&mut self, _text: Option<&str>) -> Result<(), String> {
         Err("PRIMARY selection is unsupported by this display host".to_owned())
     }
-    fn primary_selection_text(&mut self) -> Result<Option<String>, String> {
+    fn primary_selection_text(&mut self) -> Result<Option<SelectionValue>, String> {
         Err("PRIMARY selection is unsupported by this display host".to_owned())
     }
     fn primary_selection_owner(&mut self) -> Result<SelectionOwner, String> {

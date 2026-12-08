@@ -145,7 +145,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use neomacs_display_protocol::{SelectionOwner, VideoId, VisualConfig, WebViewId};
+use neomacs_display_protocol::{SelectionOwner, SelectionValue, VideoId, VisualConfig, WebViewId};
 #[cfg(not(feature = "neo-term"))]
 use neomacs_display_runtime::render_thread::run_render_loop_current_thread;
 #[cfg(feature = "neo-term")]
@@ -2324,7 +2324,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         )
     }
 
-    fn clipboard_text(&mut self) -> Result<Option<String>, String> {
+    fn clipboard_text(&mut self) -> Result<Option<SelectionValue>, String> {
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         self.await_clipboard_reply(
             ClipboardCommand::GetText {
@@ -2351,7 +2351,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         )
     }
 
-    fn primary_selection_text(&mut self) -> Result<Option<String>, String> {
+    fn primary_selection_text(&mut self) -> Result<Option<SelectionValue>, String> {
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         self.await_clipboard_reply(
             ClipboardCommand::GetText {
