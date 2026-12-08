@@ -5162,6 +5162,25 @@ fn bitmap_spec_p_accepts_file_names_and_large_enough_bitmaps() {
     );
 }
 
+#[test]
+fn bitmap_spec_p_pins_the_int_max_bound_on_width() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+
+    // GNU `RANGED_FIXNUMP (1, width, INT_MAX)` (src/xfaces.c:812-859).  A
+    // 2^28-byte DATA holds one row of exactly INT_MAX columns
+    // ((2^31 - 1 + 7) / 8 bytes) and of 2^31 columns (2^28 bytes), so only
+    // the range check separates them; the bignum `(expt 2 70)` never reaches
+    // it because it is not a fixnum.
+    let rendered = format_eval_result(&eval.eval_str(
+        r#"(let ((data (make-string (ash 1 28) ?a)))
+             (list (bitmap-spec-p (list #x7fffffff 1 data))
+                   (bitmap-spec-p (list #x80000000 1 data))
+                   (bitmap-spec-p (list #xffffffff 1 data))))"#,
+    ));
+    assert_eq!(rendered, "OK (t nil nil)");
+}
+
 /// `buffer-enable-undo' only.  Its partner `buffer-disable-undo' used to be
 /// asserted here too, on the same bare `Context', but GNU has no C version of
 /// it -- `buffer-enable-undo' is `DEFUN ("buffer-enable-undo", ...)' at
