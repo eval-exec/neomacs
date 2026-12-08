@@ -106,6 +106,91 @@ impl FontVerticalMetrics {
     }
 }
 
+/// Compute portable OpenType table pixel metrics from raw outline bytes.
+///
+/// Shared by `FontMetricsService::font_px_metrics_from_selected_face` and
+/// `FontResolver::open_matched_entity_metrics` when neither native design
+/// metrics nor a FreeType file probe are available (for example, portable
+/// fixture catalogs or memory-backed fonts on macOS and Windows).
+pub(crate) fn font_px_metrics_from_outline_bytes(
+    font_data: &[u8],
+    face_index: u32,
+    font_size: f32,
+    variations: &[neomacs_display_protocol::font::FontVariationCoord],
+) -> Option<crate::font::probe::FontPxMetrics> {
+    let mut face = TtfFace::parse(font_data, face_index).ok()?;
+    for variation in variations {
+        let tag = variation.tag().to_be_bytes();
+        let _ = face.set_variation(ttf_parser::Tag::from_bytes(&tag), variation.value());
+    }
+
+    let pixel_size = font_size.round().max(1.0) as u32;
+    let units_per_em = face.units_per_em().max(1) as f32;
+    let scale = pixel_size as f32 / units_per_em;
+    let ascent = (face.ascender() as f32 * scale).ceil().max(0.0) as i32;
+    let descent = (-(face.descender() as f32) * scale).ceil().max(0.0) as i32;
+    let height = ascent + descent;
+
+    let mut max_width = 0i32;
+    let mut space_width = 0i32;
+    let mut average_width = 0i64;
+    let mut count = 0i64;
+    for byte in 32u8..127 {
+        let glyph = face
+            .glyph_index(char::from(byte))
+            .unwrap_or(ttf_parser::GlyphId(0));
+        let width = face
+            .glyph_hor_advance(glyph)
+            .map(|advance| (advance as f32 * scale).round().max(0.0) as i32)
+            .unwrap_or(0);
+        if width <= 0 {
+            continue;
+        }
+        max_width = max_width.max(width);
+        if byte == b' ' {
+            space_width = width;
+        }
+        average_width += i64::from(width);
+        count += 1;
+    }
+    if count == 0 || height <= 0 {
+        return None;
+    }
+
+    Some(crate::font::probe::FontPxMetrics {
+        pixel_size,
+        height,
+        ascent,
+        descent,
+        max_width,
+        space_width,
+        average_width: (average_width / count) as i32,
+    })
+}
+
+/// Compute portable OpenType table pixel metrics from a materialized outline
+/// asset (`File` or `Memory`).
+pub(crate) fn font_px_metrics_from_outline_asset(
+    asset: &neomacs_display_protocol::font::FontOutlineAsset,
+    font_size: f32,
+    variations: &[neomacs_display_protocol::font::FontVariationCoord],
+) -> Option<crate::font::probe::FontPxMetrics> {
+    match asset {
+        neomacs_display_protocol::font::FontOutlineAsset::Memory(memory) => {
+            font_px_metrics_from_outline_bytes(
+                memory.bytes(),
+                memory.face_index(),
+                font_size,
+                variations,
+            )
+        }
+        neomacs_display_protocol::font::FontOutlineAsset::File(file) => {
+            let bytes = std::fs::read(file.path()).ok()?;
+            font_px_metrics_from_outline_bytes(&bytes, file.face_index(), font_size, variations)
+        }
+    }
+}
+
 /// Provenance of one metric observation.
 ///
 /// Keeping fallback provenance beside the values prevents frame publication
@@ -3500,55 +3585,7 @@ impl FontMetricsService {
         self.font_system
             .db()
             .with_face_data(font_id, |font_data, face_index| {
-                let mut face = TtfFace::parse(font_data, face_index).ok()?;
-                for variation in variations {
-                    let tag = variation.tag().to_be_bytes();
-                    let _ =
-                        face.set_variation(ttf_parser::Tag::from_bytes(&tag), variation.value());
-                }
-
-                let pixel_size = font_size.round().max(1.0) as u32;
-                let units_per_em = face.units_per_em().max(1) as f32;
-                let scale = pixel_size as f32 / units_per_em;
-                let ascent = (face.ascender() as f32 * scale).ceil().max(0.0) as i32;
-                let descent = (-(face.descender() as f32) * scale).ceil().max(0.0) as i32;
-                let height = ascent + descent;
-
-                let mut max_width = 0i32;
-                let mut space_width = 0i32;
-                let mut average_width = 0i64;
-                let mut count = 0i64;
-                for byte in 32u8..127 {
-                    let glyph = face
-                        .glyph_index(char::from(byte))
-                        .unwrap_or(ttf_parser::GlyphId(0));
-                    let width = face
-                        .glyph_hor_advance(glyph)
-                        .map(|advance| (advance as f32 * scale).round().max(0.0) as i32)
-                        .unwrap_or(0);
-                    if width <= 0 {
-                        continue;
-                    }
-                    max_width = max_width.max(width);
-                    if byte == b' ' {
-                        space_width = width;
-                    }
-                    average_width += i64::from(width);
-                    count += 1;
-                }
-                if count == 0 || height <= 0 {
-                    return None;
-                }
-
-                Some(crate::font::probe::FontPxMetrics {
-                    pixel_size,
-                    height,
-                    ascent,
-                    descent,
-                    max_width,
-                    space_width,
-                    average_width: (average_width / count) as i32,
-                })
+                font_px_metrics_from_outline_bytes(font_data, face_index, font_size, variations)
             })
             .flatten()
     }

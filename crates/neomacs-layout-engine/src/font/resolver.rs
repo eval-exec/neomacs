@@ -947,27 +947,43 @@ impl FontResolver {
             return *cached;
         }
         let enriched = self.with_native_metrics(matched.clone());
-        let metrics = enriched.pixel_metrics(pixel_size as f32).or_else(|| {
-            let identity = &enriched.identity;
-            let file = identity.file_path.as_deref()?;
-            let explicit_weight = identity
-                .variation_coords
-                .iter()
-                .find(|coord| coord.tag() == u32::from_be_bytes(*b"wght"))
-                .map(|coord| coord.value())
-                .or_else(|| fallback_weight.map(f32::from));
-            let selector = identity.freetype_selector()?;
-            #[cfg(target_os = "linux")]
-            return crate::font::probe::probe_font_px_metrics_with_policy(
-                file,
-                selector,
-                pixel_size,
-                explicit_weight,
-                |size| self.effective_render_options(file, selector, size as f32, explicit_weight),
-            );
-            #[cfg(not(target_os = "linux"))]
-            crate::font::probe::probe_font_px_metrics(file, selector, pixel_size, explicit_weight)
-        });
+        let metrics = enriched
+            .pixel_metrics(pixel_size as f32)
+            .or_else(|| {
+                let identity = &enriched.identity;
+                let file = identity.file_path.as_deref()?;
+                let explicit_weight = identity
+                    .variation_coords
+                    .iter()
+                    .find(|coord| coord.tag() == u32::from_be_bytes(*b"wght"))
+                    .map(|coord| coord.value())
+                    .or_else(|| fallback_weight.map(f32::from));
+                let selector = identity.freetype_selector()?;
+                #[cfg(target_os = "linux")]
+                return crate::font::probe::probe_font_px_metrics_with_policy(
+                    file,
+                    selector,
+                    pixel_size,
+                    explicit_weight,
+                    |size| {
+                        self.effective_render_options(file, selector, size as f32, explicit_weight)
+                    },
+                );
+                #[cfg(not(target_os = "linux"))]
+                crate::font::probe::probe_font_px_metrics(
+                    file,
+                    selector,
+                    pixel_size,
+                    explicit_weight,
+                )
+            })
+            .or_else(|| {
+                crate::font::metrics::font_px_metrics_from_outline_asset(
+                    &enriched.asset,
+                    pixel_size as f32,
+                    &enriched.identity.variation_coords,
+                )
+            });
         if let Ok(mut cache) = self.opened_identity_cache.lock() {
             cache.insert(cache_key, metrics);
         }
