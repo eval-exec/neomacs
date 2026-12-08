@@ -6901,7 +6901,15 @@ pub struct BufferStorage {
     /// when a buffer became current with no buffer left behind outside the
     /// Context seam ([`BufferManagerMut::adopt_current_buffer`] from none),
     /// whose previous bindings a mirror may still show. The next
-    /// `switch_current_with_recording` hands them out and clears them.
+    /// `switch_current_with_recording` hands them out and clears them; an
+    /// adoption onto the buffer already current owes them again.
+    ///
+    /// The debt belongs to a selection, but it lives here on the storage
+    /// every owner shares, because the selection sits in the pinned
+    /// `BufferManager` layout (lead #22357 N2). Another owner's switch may
+    /// therefore take it. That is safe: an owner resuming republishes every
+    /// host mirror (`resume_owner`), so the adopting owner owes nothing once
+    /// another owner has run.
     host_mirrors_owed: HostMirrorMask,
     /// Install-time value of every slot, materialized once per storage,
     /// apart from `buffer_defaults`. A new buffer starts from a copy, so
@@ -8126,17 +8134,15 @@ impl BufferManager {
         let Some(entered) = self.buffers.get(&id) else {
             return BufferSwitch::Deleted;
         };
-        let entered_mirrors = entered.host_mirror_mask();
-        let owed = std::mem::take(&mut self.storage_mut().host_mirrors_owed);
         if self.current_id_opt() == Some(id) {
             if record_order {
                 self.note_buffer_order_head(id);
             }
-            if !owed.is_empty() {
-                return BufferSwitch::Switched { host_mirrors: owed };
-            }
-            return BufferSwitch::Current;
+            return BufferSwitch::Selected {
+                host_mirrors: self.take_owed_host_mirrors(),
+            };
         }
+        let entered_mirrors = entered.host_mirror_mask();
 
         let old_id = self.current_id_opt();
         self.set_current_id(Some(id));
@@ -8155,9 +8161,21 @@ impl BufferManager {
             None => HostMirrorMask::ALL,
         };
         let _ = self.fetch_buffer_state_markers(id);
-        BufferSwitch::Switched {
-            host_mirrors: left_mirrors | entered_mirrors | owed,
+        BufferSwitch::Selected {
+            host_mirrors: left_mirrors | entered_mirrors | self.take_owed_host_mirrors(),
         }
+    }
+
+    /// The mirrors an adoption from no current buffer owed
+    /// ([`Self::owe_all_host_mirrors`]), cleared as they are handed out.
+    /// Almost always empty: a load and a test, no store.
+    #[inline(always)]
+    fn take_owed_host_mirrors(&mut self) -> HostMirrorMask {
+        let owed = self.host_mirrors_owed;
+        if !owed.is_empty() {
+            self.storage_mut().host_mirrors_owed = HostMirrorMask::EMPTY;
+        }
+        owed
     }
 
     /// Switch the current buffer, recording it as GNU `record_buffer` does
@@ -10207,20 +10225,25 @@ pub enum BufferRecording {
 pub enum BufferSwitch {
     /// The buffer is dead; the current buffer is unchanged.
     Deleted,
-    /// The buffer was already current.
-    Current,
-    /// The buffer became current. HOST_MIRRORS holds the host-mirrored
-    /// variables the buffer left or the buffer entered may hold a local of
-    /// (every one, when no live buffer was left): the host copies a switch
-    /// owes a republish, as GNU's `set_buffer_internal_2` swaps only those
-    /// two buffers' bindings (src/buffer.c:2374-2391).
-    Switched { host_mirrors: HostMirrorMask },
+    /// The buffer is current. HOST_MIRRORS holds the host-mirrored variables
+    /// the buffer left or the buffer entered may hold a local of (every one,
+    /// when no live buffer was left), plus any an adoption owed: the host
+    /// copies a switch owes a republish, as GNU's `set_buffer_internal_2`
+    /// swaps only those two buffers' bindings (src/buffer.c:2374-2391). It
+    /// is empty when the buffer was already current and nothing was owed.
+    /// One variant for both, so the seam decodes a switch with one test.
+    Selected { host_mirrors: HostMirrorMask },
 }
 
 impl BufferManager {
-    /// Owe every host mirror to the next switch: a buffer became current
-    /// outside the Context seam with no buffer left behind.
-    pub(crate) fn owe_all_host_mirrors(&mut self) {
-        self.storage_mut().host_mirrors_owed = HostMirrorMask::ALL;
+    /// Owe OWED to the next switch: a buffer became current outside the
+    /// Context seam, which no one republished for.
+    pub(crate) fn owe_host_mirrors(&mut self, owed: HostMirrorMask) {
+        self.storage_mut().host_mirrors_owed |= owed;
+    }
+
+    /// The host mirrors the next switch owes beyond its two buffers.
+    pub(crate) fn host_mirrors_owed(&self) -> HostMirrorMask {
+        self.host_mirrors_owed
     }
 }

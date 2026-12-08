@@ -124,24 +124,13 @@ impl Context {
         self.sync_keyboard_runtime_binding_by_id(id, visible);
     }
 
-    /// The current buffer changed: republish the mirrors of the variables
-    /// the buffer left or the buffer entered may hold a local of
-    /// (HOST_MIRRORS, from their masks), as GNU's `set_buffer_internal_2`
-    /// swaps exactly the bindings found in the old and the new buffer's
-    /// `local_var_alist` (src/buffer.c:2374-2391). A switch between two
-    /// buffers that hold no mirrored local republishes nothing, whatever
-    /// other buffers hold. A mirrored variable that was ever made an alias
-    /// has its locals under its target's name, which those masks cannot
-    /// attribute, so its bit is added on every switch.
-    #[inline]
-    pub(crate) fn refresh_host_mirrors_across_switch(
-        &mut self,
-        host_mirrors: neovm_value::symbol::HostMirrorMask,
-    ) {
-        let owed = host_mirrors | self.obarray.host_mirror_alias_mask();
-        if owed.is_empty() {
-            return;
-        }
+    /// The current buffer changed: republish the mirrors in OWED, those of
+    /// the variables the buffer left or the buffer entered may hold a local
+    /// of (from their masks) plus any ever-aliased mirrored variable, as
+    /// GNU's `set_buffer_internal_2` swaps exactly the bindings found in the
+    /// old and the new buffer's `local_var_alist` (src/buffer.c:2374-2391).
+    /// Off the common path: a switch that owes nothing never calls this.
+    pub(crate) fn republish_host_mirrors(&mut self, owed: neovm_value::symbol::HostMirrorMask) {
         for index in owed.indices() {
             self.republish_host_mirror(super::HostMirror::ALL[index]);
         }

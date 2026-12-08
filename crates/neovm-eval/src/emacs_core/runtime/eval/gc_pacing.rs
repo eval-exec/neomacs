@@ -981,19 +981,59 @@ impl Context {
         id: neovm_edit::buffer::BufferId,
         recording: BufferRecording,
     ) -> BufferSelection {
+        self.select_current_buffer_inline(id, recording)
+    }
+
+    /// The body of [`Self::select_current_buffer`], inlined into the hot
+    /// wrappers below as well: a call layer here cost about 30 instructions
+    /// a switch on the shipping build (Option S r4, lead #22278). A switch
+    /// between two buffers that hold no mirrored local, with no mirrored
+    /// variable ever aliased, is one test of a u16; the republish is out of
+    /// line.
+    #[inline(always)]
+    fn select_current_buffer_inline(
+        &mut self,
+        id: neovm_edit::buffer::BufferId,
+        recording: BufferRecording,
+    ) -> BufferSelection {
         #[cfg(debug_assertions)]
         let previous = self.edit.buffers.current_buffer_id();
-        match self.edit.buffers.switch_current_as(id, recording) {
+        let host_mirrors = match self.edit.buffers.switch_current_as(id, recording) {
             neovm_edit::buffer::BufferSwitch::Deleted => return BufferSelection::Deleted,
-            neovm_edit::buffer::BufferSwitch::Current => self.sync_current_thread_buffer_state(),
-            neovm_edit::buffer::BufferSwitch::Switched { host_mirrors } => {
-                self.sync_current_thread_buffer_state();
-                #[cfg(debug_assertions)]
-                self.debug_assert_host_mirror_masks(previous, id);
-                self.refresh_host_mirrors_across_switch(host_mirrors);
-            }
+            neovm_edit::buffer::BufferSwitch::Selected { host_mirrors } => host_mirrors,
+        };
+        #[cfg(debug_assertions)]
+        self.debug_assert_host_mirror_masks(previous, id);
+        // A mirrored variable that was ever made an alias has its locals
+        // under its target's name, which the buffer masks cannot attribute,
+        // so its bit is owed on every switch, a same-buffer select included
+        // (lead #22357 N4: correct and rare; only
+        // internal--compiler-function-overrides and ns-confirm-quit can be
+        // aliased at all).
+        let owed = host_mirrors | self.obarray.host_mirror_alias_mask();
+        // Tested before the thread-slot write, so the mask is dead across
+        // that call; ID is current now, so it is not read back.
+        if owed.is_empty() {
+            let thread = self.threads.current_thread_id();
+            self.threads.set_thread_current_buffer(thread, Some(id));
+        } else {
+            self.select_current_buffer_owing_mirrors(id, owed);
         }
         BufferSelection::Selected
+    }
+
+    /// The rest of a switch that owes host mirrors: the thread's buffer slot,
+    /// then the republish.
+    #[cold]
+    #[inline(never)]
+    fn select_current_buffer_owing_mirrors(
+        &mut self,
+        id: neovm_edit::buffer::BufferId,
+        owed: neovm_value::symbol::HostMirrorMask,
+    ) {
+        let thread = self.threads.current_thread_id();
+        self.threads.set_thread_current_buffer(thread, Some(id));
+        self.republish_host_mirrors(owed);
     }
 
     /// The thread's buffer slot and the current buffer's case and syntax
@@ -1025,12 +1065,13 @@ impl Context {
         self.select_current_buffer_or_signal(id, BufferRecording::Unrecorded)
     }
 
+    #[inline(always)]
     fn select_current_buffer_or_signal(
         &mut self,
         id: neovm_edit::buffer::BufferId,
         recording: BufferRecording,
     ) -> Result<(), Flow> {
-        match self.select_current_buffer(id, recording) {
+        match self.select_current_buffer_inline(id, recording) {
             BufferSelection::Selected => self.sync_current_buffer_tables(),
             BufferSelection::Deleted => Err(signal(
                 "error",
@@ -1055,7 +1096,8 @@ impl Context {
         if self.edit.buffers.current_buffer_id() == Some(id) {
             return;
         }
-        if self.select_current_buffer(id, BufferRecording::Unrecorded) == BufferSelection::Selected
+        if self.select_current_buffer_inline(id, BufferRecording::Unrecorded)
+            == BufferSelection::Selected
         {
             let _ = self.sync_current_buffer_tables();
         }
