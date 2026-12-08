@@ -2,6 +2,25 @@ use super::freshness_tests::eval_with_json_parser;
 use super::*;
 use neovm_value::error::FlowKind;
 
+/// Shared rooted JSON parser/root fixture for GC-stress-safe treesit tests.
+/// Roots `parser` and `root` in `eval`'s `eval_temp_roots` (leaving `specpdl`
+/// depth untouched) so they stay live across `eval.eval_str(...)` calls under
+/// `NEOVM_GC_STRESS=1`.
+fn rooted_json_parser_and_root(text: &str) -> (super::super::eval::Context, Value, Value) {
+    let (mut eval, parser) = eval_with_json_parser(text);
+    let parser = root_val(&mut eval, parser);
+    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let root = root_val(&mut eval, root);
+    (eval, parser, root)
+}
+
+fn root_val(eval: &mut super::super::eval::Context, value: Value) -> Value {
+    if value.is_heap_object() {
+        eval.push_eval_temp_root(value);
+    }
+    value
+}
+
 fn json_opening_bracket_node(eval: &mut super::super::eval::Context, parser: Value) -> Value {
     let root =
         builtin_treesit_parser_root_node(eval, vec![parser]).expect("root node for json parser");
@@ -310,8 +329,7 @@ fn reparse_predicate(eval: &mut super::super::eval::Context) -> Value {
 /// `treesit-induce-sparse-tree`.
 #[test]
 fn treesit_search_subtree_predicate_that_reparses_signals_buffer_changed() {
-    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
     let pred = reparse_predicate(&mut eval);
     let sig = expect_signal(
         builtin_treesit_search_subtree(&mut eval, vec![root, pred]),
@@ -322,9 +340,9 @@ fn treesit_search_subtree_predicate_that_reparses_signals_buffer_changed() {
 
 #[test]
 fn treesit_search_forward_predicate_that_reparses_signals_buffer_changed() {
-    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
     let child = builtin_treesit_node_child(&mut eval, vec![root, Value::fixnum(0)]).expect("child");
+    let child = root_val(&mut eval, child);
     let pred = reparse_predicate(&mut eval);
     let sig = expect_signal(
         builtin_treesit_search_forward(&mut eval, vec![child, pred]),
@@ -335,8 +353,7 @@ fn treesit_search_forward_predicate_that_reparses_signals_buffer_changed() {
 
 #[test]
 fn treesit_induce_sparse_tree_predicate_that_reparses_signals_buffer_changed() {
-    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
     let pred = reparse_predicate(&mut eval);
     let sig = expect_signal(
         builtin_treesit_induce_sparse_tree(&mut eval, vec![root, pred]),
@@ -364,8 +381,7 @@ fn dotted_reparse_predicate(eval: &mut super::super::eval::Context) -> Value {
 /// when that function inserts and reparses.
 #[test]
 fn treesit_search_subtree_dotted_predicate_that_reparses_does_not_signal() {
-    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
     let pred = dotted_reparse_predicate(&mut eval);
     let found = builtin_treesit_search_subtree(&mut eval, vec![root, pred]).expect("no signal");
     assert!(found.is_nil());
@@ -398,8 +414,7 @@ fn edit_only_nil_predicate(eval: &mut super::super::eval::Context) -> Value {
 /// `(treesit-search-subtree root (lambda (_n) (insert "x") nil))` => nil.
 #[test]
 fn treesit_search_subtree_edit_only_predicate_returns_nil() {
-    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
     let pred = edit_only_nil_predicate(&mut eval);
     let found = builtin_treesit_search_subtree(&mut eval, vec![root, pred]).expect("no signal");
     assert!(found.is_nil());
@@ -412,9 +427,9 @@ fn treesit_search_subtree_edit_only_predicate_returns_nil() {
 /// Attested: `(treesit-search-forward child (lambda (_n) (insert "x") nil))` => nil.
 #[test]
 fn treesit_search_forward_edit_only_predicate_returns_nil() {
-    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
     let child = builtin_treesit_node_child(&mut eval, vec![root, Value::fixnum(0)]).expect("child");
+    let child = root_val(&mut eval, child);
     let pred = edit_only_nil_predicate(&mut eval);
     let found = builtin_treesit_search_forward(&mut eval, vec![child, pred]).expect("no signal");
     assert!(found.is_nil());
@@ -423,8 +438,7 @@ fn treesit_search_forward_edit_only_predicate_returns_nil() {
 /// Attested: `(treesit-induce-sparse-tree root (lambda (_n) (insert "x") nil))` => nil.
 #[test]
 fn treesit_induce_sparse_tree_edit_only_predicate_returns_nil() {
-    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
     let pred = edit_only_nil_predicate(&mut eval);
     let tree = builtin_treesit_induce_sparse_tree(&mut eval, vec![root, pred]).expect("no signal");
     assert!(tree.is_nil());
@@ -434,8 +448,7 @@ fn treesit_induce_sparse_tree_edit_only_predicate_returns_nil() {
 /// => `(nil ("pair"))`.
 #[test]
 fn treesit_induce_sparse_tree_edit_only_process_fn_returns_pair() {
-    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
     eval.eval_str(
         "(defalias 'neomacs--treesit-edit-type \
            (lambda (n) (insert \"x\") (treesit-node-type n)))",
@@ -460,8 +473,7 @@ fn treesit_induce_sparse_tree_edit_only_process_fn_returns_pair() {
 /// Attested: `(treesit-node-match-p root (lambda (_n) (insert "x") t))` => t.
 #[test]
 fn treesit_node_match_p_edit_only_predicate_returns_t() {
-    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
     eval.eval_str("(defalias 'neomacs--treesit-edit-true-p (lambda (_n) (insert \"x\") t))")
         .expect("edit-only true predicate");
     let matched = builtin_treesit_node_match_p(
@@ -476,8 +488,7 @@ fn treesit_node_match_p_edit_only_predicate_returns_t() {
 /// must stay sound: the second arm runs on a clone and matches `"document"`.
 #[test]
 fn treesit_node_match_p_dotted_reparse_inside_or_stays_sound() {
-    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
     let pred = eval
         .eval_str(
             "(progn \
@@ -498,8 +509,7 @@ fn treesit_node_match_p_dotted_reparse_inside_or_stays_sound() {
 /// clone node onto the live tree. The returned node is the document root.
 #[test]
 fn treesit_search_subtree_dotted_reparse_returning_t_remaps_onto_live_tree() {
-    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
     let pred = eval
         .eval_str(
             "(progn \
@@ -533,10 +543,10 @@ fn order_log_entries(mut log: Value) -> Vec<(Value, Value)> {
 /// `(2 8 nil 2 8 "pair")` after inserting three spaces at point-min.
 #[test]
 fn treesit_node_keeps_stale_positions_after_edit_outside_a_walk() {
-    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1, "b": 2}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1, "b": 2}"#);
     let pair =
         builtin_treesit_search_subtree(&mut eval, vec![root, Value::string("pair")]).expect("pair");
+    let pair = root_val(&mut eval, pair);
     assert_eq!(
         builtin_treesit_node_start(&mut eval, vec![pair]).expect("start"),
         Value::fixnum(2)
@@ -570,8 +580,7 @@ fn treesit_node_keeps_stale_positions_after_edit_outside_a_walk() {
 /// edited is the pair at its pre-edit positions. Row 11 of the e150 bounce.
 #[test]
 fn treesit_search_subtree_edit_inside_walk_keeps_stale_pair_positions() {
-    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1, "b": 2}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1, "b": 2}"#);
     eval.eval_str(
         "(defalias 'neomacs--treesit-insert-pair-p \
            (lambda (n) (insert \"x\") (equal (treesit-node-type n) \"pair\")))",
@@ -600,8 +609,7 @@ fn treesit_search_subtree_edit_inside_walk_keeps_stale_pair_positions() {
 /// `process_fn` before visiting children (`src/treesit.c:4941-4950`). Row 12.
 #[test]
 fn treesit_induce_sparse_tree_calls_process_fn_before_children() {
-    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1, "b": 2}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1, "b": 2}"#);
     eval.eval_str(
         "(progn \
            (setq neomacs--treesit-order nil) \
@@ -665,8 +673,7 @@ fn treesit_induce_sparse_tree_negative_depth_returns_nil() {
 /// Row 13 of the e150 bounce. `("pair" nil)`.
 #[test]
 fn treesit_search_subtree_set_included_ranges_inside_predicate_stays_current() {
-    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1, "b": 2}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1, "b": 2}"#);
     eval.eval_str(
         "(defalias 'neomacs--treesit-ranges-p \
            (lambda (n) \
@@ -680,6 +687,7 @@ fn treesit_search_subtree_set_included_ranges_inside_predicate_stays_current() {
         vec![root, Value::symbol("neomacs--treesit-ranges-p")],
     )
     .expect("no signal");
+    let found = root_val(&mut eval, found);
     eval.eval_str("(widen)").expect("widen");
     assert_eq!(
         builtin_treesit_node_type(&mut eval, vec![found]).expect("type"),
@@ -699,8 +707,7 @@ fn treesit_search_subtree_set_included_ranges_inside_predicate_stays_current() {
 /// the closure is the single `edit_tree` and the plan-only sync.
 #[test]
 fn treesit_search_subtree_changed_included_ranges_inside_predicate_stays_current() {
-    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1, "b": 2}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let (mut eval, parser, root) = rooted_json_parser_and_root(r#"{"a": 1, "b": 2}"#);
     let ranges = eval
         .eval_str("(list (cons (point-min) (point-max)))")
         .expect("full-buffer ranges");
@@ -719,6 +726,7 @@ fn treesit_search_subtree_changed_included_ranges_inside_predicate_stays_current
         vec![root, Value::symbol("neomacs--treesit-clear-ranges-p")],
     )
     .expect("no signal");
+    let found = root_val(&mut eval, found);
     eval.eval_str("(widen)").expect("widen");
     assert_eq!(
         builtin_treesit_node_type(&mut eval, vec![found]).expect("type"),
@@ -739,8 +747,7 @@ fn treesit_search_subtree_changed_included_ranges_inside_predicate_stays_current
 /// drops the clone. The unit runtime has no `when`, so the body is `if`.
 #[test]
 fn treesit_search_subtree_saved_pair_keeps_stale_positions_after_point_min_insert() {
-    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1, "b": 2}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+    let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": 1, "b": 2}"#);
     eval.eval_str(
         "(progn \
            (setq neomacs--treesit-saved nil) \
@@ -1253,9 +1260,8 @@ fn treesit_induce_sparse_tree_roots_payload_and_children_across_gc() {
     // Direct Rust call: unrooted `pred`/`process_fn` plus `build_sparse_tree`'s
     // `payload` and accumulated `children` must survive forced GC + heap churn.
     {
-        let (mut eval, parser) = eval_with_json_parser(r#"{"a": [1, 2, 3], "b": [4, 5, 6]}"#);
-        let root =
-            builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root node for json");
+        let (mut eval, _parser, root) =
+            rooted_json_parser_and_root(r#"{"a": [1, 2, 3], "b": [4, 5, 6]}"#);
         let pred = eval
             .eval_str(
                 r#"(lambda (n)
@@ -1268,6 +1274,7 @@ fn treesit_induce_sparse_tree_roots_payload_and_children_across_gc() {
                          (equal (treesit-node-type n) "number")))"#,
             )
             .expect("sparse tree predicate");
+        let pred = root_val(&mut eval, pred);
         let process_fn = eval
             .eval_str(
                 r#"(lambda (n)
@@ -1285,6 +1292,7 @@ fn treesit_induce_sparse_tree_roots_payload_and_children_across_gc() {
         let tree = builtin_treesit_induce_sparse_tree(&mut eval, vec![root, pred, process_fn])
             .expect("induce sparse tree across GC");
         assert_eq!(eval.specpdl_len_for_test(), before);
+        let tree = root_val(&mut eval, tree);
         let expected = eval
             .eval_str(
                 r#"(quote (nil
@@ -1327,6 +1335,7 @@ fn treesit_induce_sparse_tree_roots_payload_and_children_across_gc() {
                              (treesit-node-start n))))"#,
             )
             .expect("pure-Lisp sparse tree across GC");
+        let lisp_sparse = root_val(&mut eval, lisp_sparse);
         let expected_lisp_sparse = eval
             .eval_str(r#"(quote (nil (("p-array" . 7) (("p-number" . 8)) (("p-number" . 12)))))"#)
             .expect("expected pure-Lisp sparse tree");
@@ -1341,9 +1350,7 @@ fn treesit_induce_sparse_tree_roots_payload_and_children_across_gc() {
 fn treesit_predicate_or_and_not_roots_thing_settings_across_gc() {
     // `or` via `treesit-thing-settings` cleared + GC in branch 1.
     {
-        let (mut eval, parser) = eval_with_json_parser(r#"[1, 2]"#);
-        let root =
-            builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root node for json");
+        let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"[1, 2]"#);
         eval.eval_str(
             r#"(set (make-local-variable 'treesit-thing-settings)
                  (list
@@ -1410,6 +1417,7 @@ fn treesit_predicate_or_and_not_roots_thing_settings_across_gc() {
                        (and next (list (treesit-node-type next) (treesit-node-start next)))))"#,
             )
             .expect("pure-Lisp search-forward with and/not across GC");
+        let lisp_fwd = root_val(&mut eval, lisp_fwd);
         let expected_fwd = eval
             .eval_str(r#"(quote ("number" 12))"#)
             .expect("expected search-forward result");
@@ -1521,8 +1529,7 @@ fn treesit_induce_sparse_tree_wide_callback_keeps_specpdl_depth_bounded() {
     // (<= 5 entry + 2 * D_m = 7 slots on D_m = 1, well below O(M) = 80+), and
     // `specpdl` is restored cleanly.
     {
-        let (mut eval, parser) = eval_with_json_parser(&source);
-        let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+        let (mut eval, _parser, root) = rooted_json_parser_and_root(&source);
         let pred = eval
             .eval_str(
                 r#"(lambda (n)
@@ -1530,6 +1537,7 @@ fn treesit_induce_sparse_tree_wide_callback_keeps_specpdl_depth_bounded() {
                          (equal (treesit-node-type n) "number")))"#,
             )
             .expect("wide callback pred");
+        let pred = root_val(&mut eval, pred);
         let process_fn = eval
             .eval_str(
                 r#"(progn
@@ -1824,8 +1832,7 @@ fn treesit_search_dotted_reparse_error_restores_specpdl_roots() {
     // entries when a dotted `(string . fn)` predicate reparses to a smaller
     // tree and `project_node_to_parser` returns `None`).
     {
-        let (mut eval, parser) = eval_with_json_parser(r#"{"a": [1, 2, 3]}"#);
-        let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+        let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": [1, 2, 3]}"#);
         let pred = eval
             .eval_str(
                 r#"(progn
@@ -1851,11 +1858,11 @@ fn treesit_search_dotted_reparse_error_restores_specpdl_roots() {
     }
 
     {
-        let (mut eval, parser) = eval_with_json_parser(r#"{"a": [1, 2, 3]}"#);
-        let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("root");
+        let (mut eval, _parser, root) = rooted_json_parser_and_root(r#"{"a": [1, 2, 3]}"#);
         let first_num =
             builtin_treesit_search_subtree(&mut eval, vec![root, Value::string("number")])
                 .expect("first number");
+        let first_num = root_val(&mut eval, first_num);
         let pred = eval
             .eval_str(
                 r#"(progn
@@ -2280,8 +2287,7 @@ fn treesit_pure_predicate_parser_rejects_lisp_and_cyclic_shapes() {
 /// after reparsing; the internal invalidation case tests the epoch invariant.
 #[test]
 fn treesit_outdated_predicate_survives_reparse_raw_retirement() {
-    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("initial root");
+    let (mut eval, parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
     let parser_id = runtime::parser_id(parser).expect("parser id");
     let node_id = runtime::node_id(root).expect("intrinsic node id");
     let (generation0, epoch0) = {
@@ -2556,8 +2562,7 @@ fn treesit_unchanged_edit_clean_keeps_nodes_current() {
 
 #[test]
 fn treesit_unchanged_edit_keeps_prior_reparse_pending() {
-    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
-    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("initial root");
+    let (mut eval, parser, root) = rooted_json_parser_and_root(r#"{"a": 1}"#);
     let parser_id = runtime::parser_id(parser).expect("parser id");
     let epoch = eval
         .treesit
