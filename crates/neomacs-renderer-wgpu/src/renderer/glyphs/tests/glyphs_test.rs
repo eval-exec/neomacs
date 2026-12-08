@@ -1269,6 +1269,29 @@ fn coverage_shader_validates_grayscale_and_subpixel_entry_points() {
             "missing coverage entry point {name}"
         );
     }
+    let output = module
+        .types
+        .iter()
+        .find_map(|(_, ty)| (ty.name.as_deref() == Some("VertexOutput")).then_some(ty))
+        .expect("coverage vertex output");
+    let naga::TypeInner::Struct { members, .. } = &output.inner else {
+        panic!("coverage vertex output must be a struct");
+    };
+    let blend = members
+        .iter()
+        .find(|member| member.name.as_deref() == Some("blend_params"))
+        .expect("coverage blend parameters");
+    assert!(
+        matches!(
+            &blend.binding,
+            Some(naga::Binding::Location {
+                location: 3,
+                interpolation: Some(naga::Interpolation::Flat),
+                ..
+            })
+        ),
+        "per-glyph blend parameters must remain constant across each quad"
+    );
 }
 
 #[test]

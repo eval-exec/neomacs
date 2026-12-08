@@ -8,7 +8,9 @@
 //!
 //! DirectWrite's native blend formulas follow Microsoft Terminal's MIT-licensed
 //! `src/renderer/atlas/dwrite_helpers.hlsl` and `dwrite_helpers.cpp`, using
-//! GNU Emacs's `gamma = 1.4` (`src/w32dwrite.c:1072-1084`).
+//! GNU Emacs's `gamma = 1.4` (`src/w32dwrite.c:1072-1084`). Partial ClearType
+//! level chroma scaling is a Neomacs approximation, unverified against native
+//! DirectWrite and absent from Terminal's blend helpers.
 
 use super::types::GlyphCoverageBlend;
 use super::{GlyphRenderMode, RasterContent, RasterGlyphImage};
@@ -75,6 +77,8 @@ pub(super) fn checked_dwrite_bounds_size(
 /// correction, foreground-dependent enhanced contrast, thin-font contrast
 /// boost, and partial `clear_type_level` chroma scaling are carried in
 /// [`GlyphCoverageBlend::DirectWrite`] and evaluated in `glyph_coverage.wgsl`.
+/// The partial-level chroma mix is a Neomacs approximation, unverified against
+/// native DirectWrite; Terminal's blend helpers do not include that step.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn pack_dwrite_alpha_texture(
     bounds_left: i32,
@@ -332,6 +336,47 @@ mod tests {
             bg_srgb[1] + (fg_srgb[1] - bg_srgb[1]) * (effective * fg_alpha),
             bg_srgb[2] + (fg_srgb[2] - bg_srgb[2]) * (effective * fg_alpha),
         ]
+    }
+
+    #[test]
+    fn empty_native_coverage_tries_swash_before_accepting_blank() {
+        use crate::glyph_atlas::native_or_swash;
+
+        let blank = || RasterGlyphImage {
+            left: 0,
+            top: 0,
+            width: 0,
+            height: 0,
+            data: Vec::new(),
+            content: RasterContent::Mask,
+            blend: GlyphCoverageBlend::Standard,
+        };
+        let ink = || RasterGlyphImage {
+            left: 0,
+            top: 1,
+            width: 1,
+            height: 1,
+            data: vec![255],
+            content: RasterContent::Mask,
+            blend: GlyphCoverageBlend::Standard,
+        };
+
+        // Before D3, Some(blank) returned immediately and swallowed this ink.
+        let recovered = native_or_swash(Some(blank()), || Some(ink())).unwrap();
+        assert_eq!(recovered.has_ink(), Ok(true));
+        assert_eq!(recovered.data, vec![255]);
+
+        let native_ink = native_or_swash(Some(ink()), || {
+            panic!("native ink must bypass the fallback")
+        })
+        .unwrap();
+        assert_eq!(native_ink.has_ink(), Ok(true));
+
+        let preserved = native_or_swash(Some(blank()), || None).unwrap();
+        assert_eq!(preserved.has_ink(), Ok(false));
+        let fallback_only = native_or_swash(None, || Some(ink())).unwrap();
+        assert_eq!(fallback_only.has_ink(), Ok(true));
+        assert!(native_or_swash(None, || None).is_none());
     }
 
     #[test]
