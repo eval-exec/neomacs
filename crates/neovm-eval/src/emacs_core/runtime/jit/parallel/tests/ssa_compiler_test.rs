@@ -4213,6 +4213,9 @@ fn nmjit_ssa_sqrt_per_callee_guard_unrelated_fset_owner_first_and_yield_deopt() 
     // native `on_poll` calls `green_yield()`, lets the peer run `(fset 'sqrt ...)`,
     // and then immediately returns `NmjitPollStatus::Deopt` so the VERY SAME
     // loop invocation resumes in the VM and returns `100.0`!
+    // Suppress stress GC during the 2M-iteration post-deopt VM tail (otherwise
+    // 2M synchronous collections turn this 0.1s test into a 340s stall).
+    ctx.gc_stress = false;
     let polls_before = ctx
         .parallel_turn_stats_snapshot()
         .expect("open era")

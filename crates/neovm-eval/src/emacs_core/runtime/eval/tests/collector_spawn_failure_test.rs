@@ -77,6 +77,9 @@ fn a_collector_thread_that_cannot_start_does_not_abort() {
         .args(["--exact", COLLECTOR_TEST, "--nocapture"])
         .env(PROBE_ENV, "child")
         .env("RUST_MIN_STACK", "134217728")
+        // Do not let inherited NEOVM_GC_STRESS trigger a GC and spawn the
+        // collector thread during startup before bound_collector_address_space.
+        .env_remove("NEOVM_GC_STRESS")
         .output()
         .expect("spawn collector probe child");
     let stdout = String::from_utf8_lossy(&child.stdout);

@@ -1268,6 +1268,9 @@ fn p2a_delta1_nmjit_decline_rewind_picks_up_fset_after_gc_stop() {
     // and runs repeated full GC cycles (raising `POLL_STOP_REQUESTED` on the
     // owner, releasing the fence into the rewind -> `poll_quit!` GC stop, and
     // collecting unreferenced `v1` under allocation churn).
+    // Suppress stress GC before `fset` so no GC releases the park fence while
+    // `p2a-i1-target` is still bound to `v1`; the body drives 3 explicit GCs.
+    ctx.gc_stress = false;
     let res = eval_printed(
         &mut ctx,
         "(progn
@@ -2562,11 +2565,27 @@ fn nmjit_s4_stackmap_cursor_only_root_survives_list_cut_gc_and_slot_reuse() {
         "t"
     );
 
+    let listlen_fn = ctx
+        .eval_str("(symbol-function 's31-listlen)")
+        .expect("s31-listlen function");
+    let head_val = ctx.eval_str("s31-s4-head").expect("s31-s4-head value");
+    // Drain any pre-call allocation debt before arming `RING_WAITER_BIT` so
+    // that under `NEOVM_GC_STRESS=1` no pre-entry stress GC clears the armed
+    // waiter bit before native `s31-listlen` runs. Era GC re-lends Main at
+    // ring HEAD, so `s31-s4-driver` stays queued until `s31-listlen` enters
+    // `on_poll` at hop 256, and `ctx.gc_stress` stays active throughout.
+    if ctx.gc_stress {
+        ctx.gc_collect_exact_flow()
+            .expect("drain pre-call stress debt before arming ring waiter");
+    }
     let before = ctx.parallel_turn_stats_snapshot().unwrap();
     // Arm `RING_WAITER_BIT` so Main deterministically enters `on_poll ->
     // green_yield()` at the VERY FIRST 256-hop safepoint inside `s31-listlen`.
     waiter.set_for_test(true);
-    let main_res = eval_printed(&mut ctx, "(s31-listlen s31-s4-head)");
+    let main_val = ctx
+        .funcall_general_untraced(listlen_fn, vec![head_val])
+        .expect("s31-listlen call");
+    let main_res = crate::emacs_core::print::print_value(&main_val);
     waiter.set_for_test(false);
     let after = ctx.parallel_turn_stats_snapshot().unwrap();
     let driver_res = eval_printed(
