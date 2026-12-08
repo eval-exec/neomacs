@@ -978,12 +978,16 @@ fn c3_2_lisp_reachable_cons_mutations_under_itu_never_hit_foreign_heap_and_match
 #[test]
 #[cfg(feature = "jit")]
 fn m3_p10_jit_cons_stores_under_engaged_itu_all_reach_shim_and_notify_sink() {
+    use crate::emacs_core::bytecode::ByteCodeFunctionExt;
+    use crate::emacs_core::bytecode::opcode::Op;
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
+    use crate::emacs_core::jit::compile::opt_census::SelectedTier;
     use neovm_value::intern::intern;
     use neovm_value::tagged::gc::{BarrierWindow, neovm_jit_unobserved_collection_owner};
     use neovm_value::tagged::value::TAG_MASK;
 
-    // 1. Start with ITU Off so Cranelift JIT compiles all 6 bytecode mutators
-    //    with their ordinary inline native cons-store fast paths.
+    // 1. Start with ITU Off and warm seven ordinary hot-JIT controls.
+    //    Compile a separate straightline fixture with an exact Opt witness below.
     let mut ctx = new_itu_ctx(ItuMode::Off, ItuTrigger::Call1);
     eval_str(
         &mut ctx,
@@ -1002,15 +1006,24 @@ fn m3_p10_jit_cons_stores_under_engaged_itu_all_reach_shim_and_notify_sink() {
              ;; 1-arg (v): BLV varset and BLV varbind + unbind
              (fset 'p10-bc-blv-set (make-byte-code 257 (unibyte-string 137 16 8 135) [itu-p10-blv] 6))
              (fset 'p10-bc-blv-let (make-byte-code 257 (unibyte-string 137 24 8 41 135) [itu-p10-blv] 6))
-             ;; 1-arg (xs): guarded-cons + proven-fixnum loop exercising opt-tier
-             ;; `emit_explicit_cons_store_with_proof` (GuardedCons + Fixnum):
+             ;; 1-arg (xs): looping hot-JIT control. Its generic warm-up is not
+             ;; an exact Opt witness; the separate straightline fixture is.
              ;;   0:137 dup; 1:58 consp; 2..4:131 13 0 goto-if-nil 13;
              ;;   5:137 dup; 6:192 const 77; 7:160 setcar; 8:136 discard;
              ;;   9:65 cdr; 10..12:130 0 0 goto 0; 13:135 return
              (fset 'p10-bc-opt-guarded-setcar
                    (make-byte-code 257
                      (unibyte-string 137 58 131 13 0 137 192 160 136 65 130 0 0 135)
-                     [77] 6)))"#,
+                     [77] 6))
+             ;; Separate straightline unknown-cons + 77 fixture. Initial stack [c].
+             ;; Raw GNU byte / executable op PC:
+             ;;   0 / 0: 192 Constant(0), [c] -> [c, 77]
+             ;;   1 / 1: 160 Setcar,      [c, 77] -> [77]
+             ;;   2 / 2: 135 Return,      result 77
+             ;; The owner has no prior consp branch/refinement that could erase
+             ;; the explicit adjacent CheckType(CONS) emitted for Setcar.
+             (fset 'p10-bc-opt-unknown-cons-setcar-fixnum
+                   (make-byte-code 257 (unibyte-string 192 160 135) [77] 2)))"#,
     );
     let jit_names = [
         "p10-bc-setcar",
@@ -1021,7 +1034,7 @@ fn m3_p10_jit_cons_stores_under_engaged_itu_all_reach_shim_and_notify_sink() {
         "p10-bc-blv-let",
         "p10-bc-opt-guarded-setcar",
     ];
-    // Mark all 6 bytecode mutators hot so Cranelift JIT compiles them while ITU is Off.
+    // Warm all seven generic controls while ITU is Off.
     {
         use crate::emacs_core::bytecode::ByteCodeFunctionExt;
         use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
@@ -1060,6 +1073,98 @@ fn m3_p10_jit_cons_stores_under_engaged_itu_all_reach_shim_and_notify_sink() {
         );
     }
     assert!(!ctx.tagged_heap.is_itu_cons_engaged());
+
+    // Exact Opt is a compile-producer fact, not a name or generic heat witness.
+    // Own-crate tests call only the private origin, never the signed authority.
+    let proof_function = ctx
+        .obarray
+        .symbol_function("p10-bc-opt-unknown-cons-setcar-fixnum")
+        .expect("registered straightline proof fixture");
+    let proof_store_pc = {
+        let bc = proof_function
+            .get_bytecode_data()
+            .expect("straightline proof bytecode");
+        let mapping = bc
+            .executable_gnu_byte_offset_map()
+            .expect("straightline proof GNU byte map");
+        assert_eq!(
+            mapping
+                .iter()
+                .map(|entry| (entry.byte_offset, entry.instruction_index))
+                .collect::<Vec<_>>(),
+            vec![(0, 0), (1, 1), (2, 2)],
+            "raw GNU byte offsets must map to the intended executable PCs"
+        );
+        let ops = bc.executable_ops();
+        assert_eq!(ops.len(), 3);
+        assert!(matches!(ops[0], Op::Constant(0)));
+        assert!(matches!(ops[1], Op::Setcar));
+        assert!(matches!(ops[2], Op::Return));
+        mapping
+            .iter()
+            .find(|entry| entry.byte_offset == 1)
+            .expect("raw GNU byte1 is Setcar")
+            .instruction_index
+    };
+    let proof_leaf = crate::test_support::install_exact_tier_leaf_for_test(
+        &mut ctx,
+        proof_function,
+        SelectedTier::Opt,
+    );
+    assert_eq!(
+        proof_leaf.selected_tier(),
+        SelectedTier::Opt,
+        "M3 proof fixture requires the actual optimizing producer"
+    );
+    {
+        let receipts = proof_leaf
+            .obs
+            .store_receipts
+            .as_ref()
+            .expect("actual Opt compilation must collect emission receipts")
+            .borrow();
+        eprintln!("M3 straightline actual-emission receipts: {receipts:?}");
+        assert_eq!(receipts.len(), 1, "one explicit store in this native leaf");
+        let receipt = &receipts[0];
+        assert_eq!(receipt.source_op_pc as usize, proof_store_pc);
+        assert!(!receipt.is_cdr, "raw byte1 must emit Setcar");
+        assert!(
+            receipt.guarded_owner_exact_word,
+            "actual emitted owner proof must be exact-word GuardedCons"
+        );
+        assert!(
+            receipt.stored_fixnum_exact_word,
+            "actual consumed value proof must be exact-word Fixnum"
+        );
+    }
+    // These are cells of the retained native leaf, not a Context-wide total.
+    let proof_entries = proof_leaf
+        .obs
+        .entry_counter()
+        .expect("exact-tier compilation must emit native entry counting");
+    let proof_exits = || {
+        (
+            proof_leaf.obs.deopt_at.get(),
+            proof_leaf.obs.deopt_rerun.get(),
+            proof_leaf.obs.chain_deopts.get(),
+            proof_leaf.obs.signals.get(),
+        )
+    };
+    let warm_entries = proof_entries.get();
+    let warm_exits = proof_exits();
+    assert_eq!(
+        eval_str(
+            &mut ctx,
+            "(p10-bc-opt-unknown-cons-setcar-fixnum itu-p10-dummy)",
+        ),
+        "77"
+    );
+    assert!(proof_entries.get() > warm_entries);
+    assert_eq!(
+        proof_exits(),
+        warm_exits,
+        "Off warm call must remain native"
+    );
 
     // 2. Engage ITU and verify HEAP_JIT_BARRIER widens to BarrierWindow::ALL.
     ctx.set_itu_mode_for_test(Some(ItuMode::Verify));
@@ -1132,8 +1237,35 @@ fn m3_p10_jit_cons_stores_under_engaged_itu_all_reach_shim_and_notify_sink() {
     assert_eq!(ctx.itu_sink_stats_for_test().published, before + 7);
     assert_eq!(eval_str(&mut ctx, "itu-p10-blv"), "123");
 
-    // Guarded-cons + proven-fixnum loop (`emit_explicit_cons_store_with_proof`):
-    // reset `itu-p10-cell`'s cdr to nil so the loop visits exactly `itu-p10-cell`.
+    // The already-compiled exact Opt fixture must enter this same native leaf
+    // under ALL routing. Success obtained by deopt/interpreter fallback does
+    // not qualify, even if it happens to notify the sink and return 77.
+    let proof_published = ctx.itu_sink_stats_for_test().published;
+    let proof_entries_before = proof_entries.get();
+    let proof_exits_before = proof_exits();
+    assert_eq!(
+        eval_str(
+            &mut ctx,
+            "(p10-bc-opt-unknown-cons-setcar-fixnum itu-p10-cell)",
+        ),
+        "77"
+    );
+    // No other Lisp evaluation may intervene before these native counters.
+    assert!(
+        proof_entries.get() > proof_entries_before,
+        "the retained exact Opt leaf must actually enter native code"
+    );
+    assert_eq!(
+        proof_exits(),
+        proof_exits_before,
+        "native entry followed by deopt/rerun/chain/signal is not M3 evidence"
+    );
+    assert_eq!(ctx.itu_sink_stats_for_test().published, proof_published + 1);
+    assert_eq!(ctx.itu_sink_stats_for_test().active_reservations, 0);
+    assert_eq!(eval_str(&mut ctx, "(car itu-p10-cell)"), "77");
+
+    // Retain the looping hot-JIT publication control under engagement.
+    // Reset the cdr to nil so it visits exactly `itu-p10-cell`.
     eval_str(&mut ctx, "(setcdr itu-p10-cell nil)");
     let before_opt = ctx.itu_sink_stats_for_test().published;
     assert_eq!(

@@ -3863,6 +3863,10 @@ fn lower_leaf_body_with_plan(
     let mut obs = LeafObs::new(super::stats::entry_counting_enabled());
     if let Some(func) = opt.as_ref() {
         opt_census::attach(&obs, &func.census);
+        #[cfg(test)]
+        {
+            obs.store_receipts = Some(Default::default());
+        }
     }
     if osr_pc.is_none() {
         obs.t2 = super::tier2::cells_for_build();

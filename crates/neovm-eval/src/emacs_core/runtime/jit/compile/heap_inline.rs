@@ -540,11 +540,53 @@ impl StoredValueProof {
     }
 }
 
+/// Immutable compile-time receipt from the actual store-emitter branch.
+/// Threading: test compilation owns these scalars; no generated code accesses them.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TestStoreReceipt {
+    pub(crate) source_op_pc: u32,
+    pub(crate) is_cdr: bool,
+    pub(crate) guarded_owner_exact_word: bool,
+    pub(crate) stored_fixnum_exact_word: bool,
+}
+
+#[cfg(test)]
+pub(crate) type TestStoreReceipts = std::rc::Rc<std::cell::RefCell<Vec<TestStoreReceipt>>>;
+
+/// The invocation-owned observer travels with the very proof consumed below.
+#[cfg(test)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TestStoreObservation {
+    pub(crate) source_op_pc: u32,
+    pub(crate) receipts: TestStoreReceipts,
+}
+
 /// Every compile-owned fact about one explicit store's operands.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(not(test), derive(Copy))]
 pub(crate) struct StoreProof {
     pub(crate) owner: ConsStoreProof,
     pub(crate) value: StoredValueProof,
+    #[cfg(test)]
+    pub(crate) test_observation: Option<TestStoreObservation>,
+}
+
+#[cfg(test)]
+impl StoreProof {
+    fn record_test_emission(&self, value: ClifValue, is_cdr: bool, guarded_owner_exact_word: bool) {
+        if let Some(observation) = &self.test_observation {
+            observation.receipts.borrow_mut().push(TestStoreReceipt {
+                source_op_pc: observation.source_op_pc,
+                is_cdr,
+                guarded_owner_exact_word,
+                stored_fixnum_exact_word: matches!(
+                    self.value,
+                    StoredValueProof::Proven(word, StoredValueClass::Fixnum) if word == value
+                ),
+            });
+        }
+    }
 }
 
 /// `setcar` (`is_cdr == false`) or `setcdr` of `cell` to `value`, inline —
@@ -621,6 +663,8 @@ pub(crate) fn emit_inline_cons_store_with_proof(
     proof: StoreProof,
 ) {
     if matches!(proof.owner, ConsStoreProof::GuardedCons(checked) if checked == cell) {
+        #[cfg(test)]
+        proof.record_test_emission(value, is_cdr, true);
         emit_inline_cons_store_known_cons(
             fb,
             rt,
@@ -633,6 +677,8 @@ pub(crate) fn emit_inline_cons_store_with_proof(
             merge,
         );
     } else {
+        #[cfg(test)]
+        proof.record_test_emission(value, is_cdr, false);
         emit_inline_cons_store(fb, rt, cell, value, proof.value, is_cdr, slow, res, merge);
     }
 }
