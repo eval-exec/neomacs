@@ -342,6 +342,79 @@ fn oracle_user_compare_function_cannot_mutate_same_table() {
     crate::common::assert_oracle_parity_expect(form, expect);
 }
 
+#[test]
+fn oracle_define_hash_table_test_symbol_plist_source_of_truth() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    // GNU fns.c:5983-5986 defines `define-hash-table-test` as
+    // `Fput (name, Qhash_table_test, list2 (test, hash))`, and
+    // `get_hash_table_user_test` (fns.c:5686-5693) reads `Fget (test, Qhash_table_test)`
+    // requiring `CONSP (prop) && CONSP (XCDR (prop))`.
+    let form = r##"
+(list
+ ;; 1. define-hash-table-test sets `hash-table-test` property and returns that exact list
+ (let* ((f (lambda (a b) (equal a b)))
+        (h (lambda (a) (sxhash-equal a)))
+        (ret (define-hash-table-test 'neomacs-plist-t1 f h))
+        (prop (get 'neomacs-plist-t1 'hash-table-test)))
+   (list (eq ret prop) (eq (car prop) f) (eq (cadr prop) h)))
+ ;; 2. manual (put NAME 'hash-table-test (list TEST HASH)) works with make-hash-table
+ (progn
+   (put 'neomacs-plist-manual 'hash-table-test
+        (list (lambda (a b) (= (mod a 10) (mod b 10)))
+              (lambda (a) (mod a 10))))
+   (let ((ht (make-hash-table :test 'neomacs-plist-manual)))
+     (puthash 14 'ok ht)
+     (list (hash-table-test ht) (gethash 24 ht))))
+ ;; 3. clearing the plist invalidates future make-hash-table while existing tables stay intact
+ (let ((ht (make-hash-table :test 'neomacs-plist-manual)))
+   (puthash 17 'kept ht)
+   (put 'neomacs-plist-manual 'hash-table-test nil)
+   (list (gethash 27 ht)
+         (condition-case e (make-hash-table :test 'neomacs-plist-manual) (error e))))
+ ;; 4. malformed vs accepted plist shapes: 1-elem and dotted fail, 3-elem and improper-2 succeed
+ (list
+  (progn (put 'neomacs-plist-m1 'hash-table-test '(eq))
+         (condition-case e (make-hash-table :test 'neomacs-plist-m1) (error e)))
+  (progn (put 'neomacs-plist-m2 'hash-table-test '(eq . sxhash-eq))
+         (condition-case e (make-hash-table :test 'neomacs-plist-m2) (error e)))
+  (progn (put 'neomacs-plist-m3 'hash-table-test '(eq sxhash-eq extra))
+         (hash-table-test (make-hash-table :test 'neomacs-plist-m3)))
+  (progn (put 'neomacs-plist-m4 'hash-table-test '(eq sxhash-eq . extra))
+         (hash-table-test (make-hash-table :test 'neomacs-plist-m4))))
+ ;; 5. uninterned symbols do not collide with same-name uninterned or interned symbols
+ (let ((u1 (make-symbol "neomacs-plist-same"))
+       (u2 (make-symbol "neomacs-plist-same")))
+   (define-hash-table-test u1 'eq 'sxhash-eq)
+   (list (eq (hash-table-test (make-hash-table :test u1)) u1)
+         (condition-case e (make-hash-table :test u2) (error (car e)))
+         (condition-case e (make-hash-table :test 'neomacs-plist-same) (error (car e)))))
+ ;; 6. define-hash-table-test on built-in `eq` sets plist, but :test 'eq still uses built-in eq
+ (progn
+   (define-hash-table-test 'eq (lambda (_ _) nil) (lambda (_) 0))
+   (let ((ht (make-hash-table :test 'eq)))
+     (puthash 'k 42 ht)
+     (list (consp (get 'eq 'hash-table-test))
+           (gethash 'k ht))))
+ ;; 7. #s(hash-table test ...) reads from the symbol's `hash-table-test` plist
+ (progn
+   (put 'neomacs-plist-read 'hash-table-test
+        (list (lambda (a b) (= (mod a 10) (mod b 10)))
+              (lambda (a) (mod a 10))))
+   (let ((ht (read "#s(hash-table test neomacs-plist-read data (13 yes))")))
+     (list (hash-table-test ht) (gethash 23 ht))))
+ ;; 8. non-symbol name errors
+ (list
+  (condition-case e (define-hash-table-test 123 'eq 'sxhash-eq) (error e))
+  (condition-case e (make-hash-table :test 123) (error e))))
+"##;
+
+    let expect = expect_test::expect![[
+        r#""OK ((t t t) (neomacs-plist-manual ok) (kept (error \"Invalid hash table test\" neomacs-plist-manual)) ((error \"Invalid hash table test\" neomacs-plist-m1) (error \"Invalid hash table test\" neomacs-plist-m2) neomacs-plist-m3 neomacs-plist-m4) (t error error) (t 42) (neomacs-plist-read yes) ((wrong-type-argument symbolp 123) (wrong-type-argument symbolp 123)))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
 // ---------------------------------------------------------------------------
 // Nested hash tables (hash of hashes)
 // ---------------------------------------------------------------------------

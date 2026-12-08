@@ -8,8 +8,16 @@ fn roots_for(ctx: &Context) -> Vec<Value> {
 }
 
 fn register_alias(ctx: &mut Context) -> Value {
+    let cmp = ctx
+        .eval_str("(lambda (a b) (eq a b))")
+        .expect("create comparison closure");
+    ctx.push_eval_temp_root(cmp);
+    let hash = ctx.eval_str("(lambda (a) 1)").expect("create hash closure");
+    ctx.push_eval_temp_root(hash);
+    builtin_define_hash_table_test(vec![Value::symbol("gc-tls-custom"), cmp, hash])
+        .expect("register pure-dispatch hash table test alias");
     ctx.eval_str("(define-hash-table-test 'gc-tls-custom (lambda (a b) (eq a b)) (lambda (a) 1))")
-        .expect("define a custom hash table test");
+        .expect("define Lisp plist hash table test");
     lookup_hash_table_test_alias("gc-tls-custom")
         .unwrap()
         .user_cmp_function
