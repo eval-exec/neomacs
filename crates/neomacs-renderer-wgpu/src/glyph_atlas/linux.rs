@@ -195,6 +195,7 @@ impl NativeRasterizer {
             height: u32::try_from(height).ok()?,
             data,
             content,
+            blend: super::types::GlyphCoverageBlend::Standard,
         })
     }
 }

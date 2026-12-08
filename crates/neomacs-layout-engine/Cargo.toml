@@ -59,7 +59,7 @@ objc2-core-text.workspace = true
 [target.'cfg(windows)'.dependencies]
 dwrote.workspace = true
 sys-locale.workspace = true
-winapi = { workspace = true, features = ["dwrite_3"] }
+winapi = { workspace = true, features = ["dwrite_1", "dwrite_3", "winerror"] }
 wio.workspace = true
 
 [dev-dependencies]

@@ -209,6 +209,7 @@ fn rasterize(font: &CTFont, key: CacheKey, polarity: MaskPolarity) -> Option<Ras
             height: 0,
             data: Vec::new(),
             content: RasterContent::Mask,
+            blend: super::types::GlyphCoverageBlend::Standard,
         });
     }
     // Leave room for native smoothing beyond the mathematical outline bounds.
@@ -322,6 +323,7 @@ fn rasterize(font: &CTFont, key: CacheKey, polarity: MaskPolarity) -> Option<Ras
             height: 0,
             data: Vec::new(),
             content: RasterContent::Mask,
+            blend: super::types::GlyphCoverageBlend::Standard,
         });
     }
     let ink_width = max_x - min_x + 1;
@@ -337,6 +339,7 @@ fn rasterize(font: &CTFont, key: CacheKey, polarity: MaskPolarity) -> Option<Ras
         height: ink_height as u32,
         data: ink,
         content: RasterContent::Mask,
+        blend: super::types::GlyphCoverageBlend::Standard,
     })
 }
 

@@ -106,6 +106,10 @@ pub struct CoverageGlyphVertex {
     pub tex_coords: [f32; 2],
     pub fg_color: [f32; 4],
     pub bg_color: [f32; 4],
+    /// Per-glyph coverage blend parameters packed by
+    /// `GlyphCoverageBlend::to_shader_params`:
+    /// `[mode (0 = Standard, 1 = DirectWrite), enhanced_contrast, contrast_boost, clear_type_level]`.
+    pub blend_params: [f32; 4],
 }
 
 impl CoverageGlyphVertex {
@@ -136,6 +140,15 @@ impl CoverageGlyphVertex {
                         + std::mem::size_of::<[f32; 4]>())
                         as wgpu::BufferAddress,
                     shader_location: 3,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+                wgpu::VertexAttribute {
+                    offset: (std::mem::size_of::<[f32; 2]>()
+                        + std::mem::size_of::<[f32; 2]>()
+                        + std::mem::size_of::<[f32; 4]>()
+                        + std::mem::size_of::<[f32; 4]>())
+                        as wgpu::BufferAddress,
+                    shader_location: 4,
                     format: wgpu::VertexFormat::Float32x4,
                 },
             ],

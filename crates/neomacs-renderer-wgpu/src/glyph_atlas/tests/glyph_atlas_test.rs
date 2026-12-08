@@ -1,9 +1,9 @@
 use super::{
-    AnyAtlasEntry, ComposedGlyphKey, FontconfigSubpixelOrder, GlyphAtlasError, GlyphKey,
-    GlyphPixelKind, RasterizeResult, SampledSubGlyph, SingleCharGlyph, SubGlyph, SubpixelBin,
-    SubpixelRequest, WgpuGlyphAtlas, effective_font_size, frame_font_bindings_identity,
-    glyph_font_identity, key_uses_default_font_metrics, normalize_subpixel_mask,
-    rasterize_missing_glyph_box, resolved_glyph_stream_identity,
+    AnyAtlasEntry, ComposedGlyphKey, FontconfigSubpixelOrder, GlyphAtlasError, GlyphCoverageBlend,
+    GlyphKey, GlyphPixelKind, RasterizeResult, SampledSubGlyph, SingleCharGlyph, SubGlyph,
+    SubpixelBin, SubpixelRequest, WgpuGlyphAtlas, effective_font_size,
+    frame_font_bindings_identity, glyph_font_identity, key_uses_default_font_metrics,
+    normalize_subpixel_mask, rasterize_missing_glyph_box, resolved_glyph_stream_identity,
 };
 use neomacs_display_protocol::face::Face;
 use neomacs_display_protocol::font::{
@@ -85,6 +85,7 @@ fn mixed_composition_keeps_sampling_homogeneous_atlas_parts() {
             pixel_data: vec![255],
             pixel_kind: GlyphPixelKind::AlphaMask,
             advance_width: 1.0,
+            blend: GlyphCoverageBlend::Standard,
         },
         sampling,
     };
@@ -113,6 +114,7 @@ fn composed_subpixel_run_keeps_per_channel_coverage() {
             pixel_data: vec![r, g, b, 0],
             pixel_kind: GlyphPixelKind::SubpixelRgba,
             advance_width: 1.0,
+            blend: GlyphCoverageBlend::Standard,
         },
         sampling: GlyphSampling::Linear,
     };
@@ -379,6 +381,7 @@ fn rasterize_result_to_pixels_rejects_mismatched_alpha_length() {
         pixel_kind: GlyphPixelKind::AlphaMask,
         advance_width: 0.0,
         sampling: neomacs_display_protocol::font::GlyphSampling::Linear,
+        blend: GlyphCoverageBlend::Standard,
     };
 
     let err = WgpuGlyphAtlas::rasterize_result_to_pixels(&result).unwrap_err();
@@ -403,6 +406,7 @@ fn rasterize_result_to_pixels_rejects_zero_size() {
         pixel_kind: GlyphPixelKind::AlphaMask,
         advance_width: 0.0,
         sampling: neomacs_display_protocol::font::GlyphSampling::Linear,
+        blend: GlyphCoverageBlend::Standard,
     };
 
     let err = WgpuGlyphAtlas::rasterize_result_to_pixels(&result).unwrap_err();
@@ -898,6 +902,7 @@ fn atlas_sampling_policy_selects_distinct_wgpu_bind_groups() {
         pixel_kind: GlyphPixelKind::AlphaMask,
         advance_width: 2.0,
         sampling,
+        blend: GlyphCoverageBlend::Standard,
     };
     let linear = atlas
         .rasterize_result_to_atlas_entry(&device, &queue, &result(GlyphSampling::Linear))
