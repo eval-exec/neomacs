@@ -10,8 +10,11 @@
 //! reaches a filesystem creation; generic user/build output remains valid.
 //! There is no inventory of grandfathered creation sites.
 
+use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use syn::parse::Parser;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
@@ -327,38 +330,34 @@ impl FunctionId {
     }
 }
 
-#[derive(Clone)]
-struct Function {
+struct Function<'ast> {
     id: FunctionId,
     arguments: Vec<Option<String>>,
-    block: syn::Block,
+    block: &'ast syn::Block,
     future_owned: BTreeSet<(usize, usize)>,
     returns_owner: bool,
-    static_names: BTreeSet<String>,
-    imports: BTreeMap<String, Vec<String>>,
+    static_names: Rc<FxHashSet<String>>,
+    imports: Rc<FxHashMap<String, Vec<String>>>,
     relative_constructor_calls: BTreeSet<(usize, usize)>,
     async_function: bool,
 }
 
-type Registry = BTreeMap<FunctionId, Effects>;
+type CallScopeBuckets<'a> = FxHashMap<&'a [String], FxHashMap<&'a str, SmallVec<[usize; 2]>>>;
 
-type RegistryCandidates<'a> = Vec<(&'a FunctionId, &'a Effects)>;
-type RegistryScopeCandidates<'a> =
-    BTreeMap<&'a [String], BTreeMap<&'a str, RegistryCandidates<'a>>>;
-
-/// Narrow an immutable summary pass without changing candidate order or policy.
-/// Every bucket is populated in the original Registry's BTreeMap iteration order.
+/// Immutable index built once per fixed-point solve; every bucket preserves
+/// ascending `FunctionId` order to match the original `BTreeMap` policy.
 #[derive(Default)]
-struct RegistryIndex<'a> {
-    lexical: BTreeMap<&'a str, RegistryScopeCandidates<'a>>,
-    items: BTreeMap<&'a str, BTreeMap<Vec<String>, RegistryCandidates<'a>>>,
-    crates: BTreeSet<&'a str>,
+struct CallIndex<'a> {
+    lexical: FxHashMap<&'a str, CallScopeBuckets<'a>>,
+    items: FxHashMap<&'a str, FxHashMap<Vec<String>, SmallVec<[usize; 2]>>>,
+    crates: FxHashSet<&'a str>,
 }
 
-impl<'a> RegistryIndex<'a> {
-    fn new(registry: &'a Registry) -> Self {
+impl<'a> CallIndex<'a> {
+    fn new(functions: &'a [Function<'a>]) -> Self {
         let mut index = Self::default();
-        for (id, effects) in registry {
+        for (idx, function) in functions.iter().enumerate() {
+            let id = &function.id;
             index
                 .lexical
                 .entry(id.file.as_str())
@@ -367,38 +366,51 @@ impl<'a> RegistryIndex<'a> {
                 .or_default()
                 .entry(id.name.as_str())
                 .or_default()
-                .push((id, effects));
-            index
-                .items
-                .entry(id.crate_name.as_str())
-                .or_default()
-                .entry(id.item_path())
-                .or_default()
-                .push((id, effects));
+                .push(idx);
+            if id.module_item() {
+                index
+                    .items
+                    .entry(id.crate_name.as_str())
+                    .or_default()
+                    .entry(id.item_path())
+                    .or_default()
+                    .push(idx);
+            }
             index.crates.insert(id.crate_name.as_str());
+        }
+        for scopes in index.lexical.values_mut() {
+            for names in scopes.values_mut() {
+                for bucket in names.values_mut() {
+                    if bucket.len() > 1 {
+                        bucket.sort_by(|&a, &b| functions[a].id.cmp(&functions[b].id));
+                    }
+                }
+            }
+        }
+        for paths in index.items.values_mut() {
+            for bucket in paths.values_mut() {
+                if bucket.len() > 1 {
+                    bucket.sort_by(|&a, &b| functions[a].id.cmp(&functions[b].id));
+                }
+            }
         }
         index
     }
 
-    fn lexical(
-        &self,
-        file: &str,
-        scope: &[String],
-        name: &str,
-    ) -> &[(&'a FunctionId, &'a Effects)] {
+    fn lexical(&self, file: &str, scope: &[String], name: &str) -> &[usize] {
         self.lexical
             .get(file)
             .and_then(|scopes| scopes.get(scope))
             .and_then(|names| names.get(name))
-            .map(Vec::as_slice)
+            .map(SmallVec::as_slice)
             .unwrap_or(&[])
     }
 
-    fn items(&self, crate_name: &str, path: &[String]) -> &[(&'a FunctionId, &'a Effects)] {
+    fn items(&self, crate_name: &str, path: &[String]) -> &[usize] {
         self.items
             .get(crate_name)
-            .and_then(|items| items.get(path))
-            .map(Vec::as_slice)
+            .and_then(|paths| paths.get(path))
+            .map(SmallVec::as_slice)
             .unwrap_or(&[])
     }
 }
@@ -440,7 +452,7 @@ fn path_segments(path: &syn::Path) -> Vec<String> {
 fn use_names(
     tree: &syn::UseTree,
     prefix: Vec<String>,
-    imports: &mut BTreeMap<String, Vec<String>>,
+    imports: &mut FxHashMap<String, Vec<String>>,
 ) {
     match tree {
         syn::UseTree::Path(path) => {
@@ -472,21 +484,35 @@ fn use_names(
         syn::UseTree::Glob(_) => {} // No speculative ownership through a glob import.
     }
 }
-fn item_imports(items: &[syn::Item]) -> BTreeMap<String, Vec<String>> {
-    let mut imports = BTreeMap::new();
+fn item_imports(items: &[syn::Item]) -> Rc<FxHashMap<String, Vec<String>>> {
+    let mut imports = FxHashMap::default();
     for item in items {
         if let syn::Item::Use(item) = item {
             use_names(&item.tree, Vec::new(), &mut imports);
         }
     }
-    imports
+    Rc::new(imports)
 }
-fn block_imports(block: &syn::Block, imports: &mut BTreeMap<String, Vec<String>>) {
+fn block_has_use(block: &syn::Block) -> bool {
+    block
+        .stmts
+        .iter()
+        .any(|statement| matches!(statement, syn::Stmt::Item(syn::Item::Use(_))))
+}
+fn block_imports(
+    block: &syn::Block,
+    base: &Rc<FxHashMap<String, Vec<String>>>,
+) -> Rc<FxHashMap<String, Vec<String>>> {
+    if !block_has_use(block) {
+        return Rc::clone(base);
+    }
+    let mut imports = (**base).clone();
     for statement in &block.stmts {
         if let syn::Stmt::Item(syn::Item::Use(item)) = statement {
-            use_names(&item.tree, Vec::new(), imports);
+            use_names(&item.tree, Vec::new(), &mut imports);
         }
     }
+    Rc::new(imports)
 }
 
 #[derive(Clone)]
@@ -583,7 +609,7 @@ impl CleanupIndex {
     fn item(&mut self, item: &syn::Item) {
         match item {
             syn::Item::Use(item) => {
-                let mut imports = BTreeMap::new();
+                let mut imports = FxHashMap::default();
                 use_names(&item.tree, Vec::new(), &mut imports);
                 // A glob may introduce a shadow not present in this syntax.
                 if cleanup_glob(&item.tree) {
@@ -1053,22 +1079,24 @@ impl<'ast> Visit<'ast> for ScopeFacts {
     }
 }
 
-struct Collector {
+struct Collector<'ast> {
     file: String,
     crate_name: String,
     enabled: bool,
     conditional: bool,
+    has_relative_test_path: bool,
     scope: Vec<String>,
     module: Vec<String>,
     owner: Option<String>,
     trait_name: Option<String>,
     owner_fields: BTreeSet<String>,
     facts: ScopeFacts,
-    imports: BTreeMap<String, Vec<String>>,
-    functions: Vec<Function>,
+    empty_statics: Rc<FxHashSet<String>>,
+    imports: Rc<FxHashMap<String, Vec<String>>>,
+    functions: Vec<Function<'ast>>,
 }
-impl Collector {
-    fn add(&mut self, signature: &syn::Signature, block: &syn::Block) {
+impl<'ast> Collector<'ast> {
+    fn add(&mut self, signature: &syn::Signature, block: &'ast syn::Block) {
         let line = signature.span().start().line;
         let mut body_scope = self.scope.clone();
         body_scope.push(function_marker(
@@ -1076,42 +1104,62 @@ impl Collector {
             line,
             signature.span().start().column,
         ));
-        let mut static_names = BTreeSet::new();
-        for depth in self.module.len()..=body_scope.len() {
-            if let Some(names) = self.facts.statics.get(&body_scope[..depth]) {
-                static_names.extend(names.iter().cloned());
+        let static_names = if self.facts.statics.is_empty() {
+            Rc::clone(&self.empty_statics)
+        } else {
+            let mut names_set = FxHashSet::default();
+            for depth in self.module.len()..=body_scope.len() {
+                if let Some(names) = self.facts.statics.get(&body_scope[..depth]) {
+                    names_set.extend(names.iter().cloned());
+                }
             }
-        }
-        let returned_owners = block
-            .stmts
-            .last()
-            .and_then(|statement| match statement {
-                syn::Stmt::Expr(expr, _) => Some(returned_bindings(expr, &self.owner_fields)),
-                _ => None,
-            })
-            .unwrap_or_default();
+            if names_set.is_empty() {
+                Rc::clone(&self.empty_statics)
+            } else {
+                Rc::new(names_set)
+            }
+        };
+        let returned_owners = if self.owner_fields.is_empty() {
+            BTreeSet::new()
+        } else {
+            block
+                .stmts
+                .last()
+                .and_then(|statement| match statement {
+                    syn::Stmt::Expr(expr, _) => Some(returned_bindings(expr, &self.owner_fields)),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        };
         // A tail Self expression resolves to the last declaration in this
         // function block, never a same-named binding in an inner block.
-        let mut owner_declarations = BTreeMap::new();
-        for statement in &block.stmts {
-            if let syn::Stmt::Local(local) = statement {
-                if let Some(name) = binding(&local.pat) {
-                    if returned_owners.contains(&name) {
-                        let start = local.pat.span().start();
-                        owner_declarations.insert(name, (start.line, start.column));
+        let future_owned = if returned_owners.is_empty() {
+            BTreeSet::new()
+        } else {
+            let mut owner_declarations = BTreeMap::new();
+            for statement in &block.stmts {
+                if let syn::Stmt::Local(local) = statement {
+                    if let Some(name) = binding(&local.pat) {
+                        if returned_owners.contains(&name) {
+                            let start = local.pat.span().start();
+                            owner_declarations.insert(name, (start.line, start.column));
+                        }
                     }
                 }
             }
-        }
-        let future_owned = owner_declarations.into_values().collect();
-        let mut imports = self.imports.clone();
-        block_imports(block, &mut imports);
-        let relative_constructor_calls = relative_constructor_calls(
-            &self.facts.cleanup,
-            &body_scope,
-            block,
-            self.owner.is_none() && signature.generics.params.is_empty(),
-        );
+            owner_declarations.into_values().collect()
+        };
+        let imports = block_imports(block, &self.imports);
+        let relative_constructor_calls = if self.has_relative_test_path {
+            relative_constructor_calls(
+                &self.facts.cleanup,
+                &body_scope,
+                block,
+                self.owner.is_none() && signature.generics.params.is_empty(),
+            )
+        } else {
+            BTreeSet::new()
+        };
         self.functions.push(Function {
             id: FunctionId {
                 file: self.file.clone(),
@@ -1133,7 +1181,7 @@ impl Collector {
                     syn::FnArg::Receiver(_) => Some("self".into()),
                 })
                 .collect(),
-            block: block.clone(),
+            block,
             returns_owner: !returned_owners.is_empty(),
             future_owned,
             static_names,
@@ -1143,16 +1191,18 @@ impl Collector {
         });
     }
 }
-impl<'ast> Visit<'ast> for Collector {
+impl<'ast> Visit<'ast> for Collector<'ast> {
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         let enabled = self.enabled;
         let conditional = self.conditional;
         self.conditional |= conditional_cfg(&item.attrs);
         self.enabled |= test_attributes(&item.attrs);
-        let imports = std::mem::take(&mut self.imports);
-        if let Some((_, items)) = &item.content {
-            self.imports = item_imports(items);
-        }
+        let imports = Rc::clone(&self.imports);
+        self.imports = if let Some((_, items)) = &item.content {
+            item_imports(items)
+        } else {
+            Rc::new(FxHashMap::default())
+        };
         let owner = self.owner.take();
         let trait_name = self.trait_name.take();
         let fields = std::mem::take(&mut self.owner_fields);
@@ -1180,8 +1230,8 @@ impl<'ast> Visit<'ast> for Collector {
         if self.enabled {
             self.add(&item.sig, &item.block);
         }
-        let imports = self.imports.clone();
-        block_imports(&item.block, &mut self.imports);
+        let imports = Rc::clone(&self.imports);
+        self.imports = block_imports(&item.block, &self.imports);
         self.scope.push(function_marker(
             &item.sig.ident.to_string(),
             item.sig.span().start().line,
@@ -1229,8 +1279,8 @@ impl<'ast> Visit<'ast> for Collector {
         if self.enabled {
             self.add(&item.sig, &item.block);
         }
-        let imports = self.imports.clone();
-        block_imports(&item.block, &mut self.imports);
+        let imports = Rc::clone(&self.imports);
+        self.imports = block_imports(&item.block, &self.imports);
         self.scope.push(function_marker(
             &item.sig.ident.to_string(),
             item.sig.span().start().line,
@@ -1270,25 +1320,32 @@ fn source_crate_name(file: &str) -> String {
         .replace('-', "_")
 }
 
-fn collect_source(file: &str, source: &str) -> Result<Vec<Function>, String> {
-    collect_source_with_extern_shadow(file, source, false)
-}
-
-fn collect_source_with_extern_shadow(
+fn collect_parsed_file<'ast>(
     file: &str,
     source: &str,
+    syntax: &'ast syn::File,
     crate_extern_shadow: bool,
-) -> Result<Vec<Function>, String> {
-    let syntax = syn::parse_file(source).map_err(|error| format!("{file}: {error}"))?;
+) -> Vec<Function<'ast>> {
     let crate_name = source_crate_name(file);
     let module = file_module(file);
+    let has_relative_test_path = source.contains("RelativeTestPath");
+    let has_drop_cleanup = source.contains("Drop") && source.contains("remove_dir_all");
+    let needs_cleanup = has_relative_test_path || has_drop_cleanup;
+    let cleanup = if needs_cleanup {
+        let mut idx = CleanupIndex::new(module.clone(), syntax);
+        idx.relative_extern_shadowed |= crate_extern_shadow;
+        idx
+    } else {
+        CleanupIndex::default()
+    };
     let mut facts = ScopeFacts {
         scope: module.clone(),
-        cleanup: CleanupIndex::new(module.clone(), &syntax),
+        cleanup,
         ..ScopeFacts::default()
     };
-    facts.cleanup.relative_extern_shadowed |= crate_extern_shadow;
-    facts.visit_file(&syntax);
+    if has_drop_cleanup || source.contains("static") {
+        facts.visit_file(syntax);
+    }
     let mut collector = Collector {
         file: file.into(),
         enabled: crate_name.ends_with("_tests")
@@ -1296,6 +1353,7 @@ fn collect_source_with_extern_shadow(
             || test_path(file)
             || test_attributes(&syntax.attrs),
         crate_name,
+        has_relative_test_path,
         scope: module.clone(),
         module,
         owner: None,
@@ -1303,11 +1361,12 @@ fn collect_source_with_extern_shadow(
         conditional: conditional_cfg(&syntax.attrs),
         owner_fields: BTreeSet::new(),
         facts,
+        empty_statics: Rc::new(FxHashSet::default()),
         imports: item_imports(&syntax.items),
         functions: Vec::new(),
     };
-    collector.visit_file(&syntax);
-    Ok(collector.functions)
+    collector.visit_file(syntax);
+    collector.functions
 }
 
 fn temp_literal(text: &str) -> Option<bool> {
@@ -1492,7 +1551,7 @@ fn renamed_origin(receiver: Origin, argument: &Origin) -> Origin {
 fn formatted_literal(
     template: &str,
     arguments: &[Origin],
-    locals: &BTreeMap<String, Origin>,
+    locals: &FxHashMap<String, Origin>,
 ) -> Option<String> {
     let mut result = String::new();
     let mut positional = 0;
@@ -1534,7 +1593,7 @@ fn formatted_literal(
     Some(result)
 }
 
-fn formatted_origin(values: &[Origin], locals: &BTreeMap<String, Origin>) -> Origin {
+fn formatted_origin(values: &[Origin], locals: &FxHashMap<String, Origin>) -> Origin {
     if let Some(template) = values.first().and_then(|value| value.literal.as_deref()) {
         if template == "{}" && values.len() == 2 {
             return constructed_path(values[1].clone());
@@ -1573,10 +1632,21 @@ fn formatted_origin(values: &[Origin], locals: &BTreeMap<String, Origin>) -> Ori
     unowned(result)
 }
 
+fn macro_tokens_only_literals(tokens: &proc_macro2::TokenStream) -> bool {
+    tokens.clone().into_iter().all(|tree| match tree {
+        proc_macro2::TokenTree::Literal(_) => true,
+        proc_macro2::TokenTree::Group(group) => macro_tokens_only_literals(&group.stream()),
+        _ => false,
+    })
+}
+
 struct Analyzer<'a> {
-    function: &'a Function,
-    registry: &'a RegistryIndex<'a>,
-    locals: BTreeMap<String, Origin>,
+    function: &'a Function<'a>,
+    functions: &'a [Function<'a>],
+    registry: &'a CallIndex<'a>,
+    effects_table: &'a [Effects],
+    deps: Option<&'a mut Vec<usize>>,
+    locals: FxHashMap<String, Origin>,
     effects: Effects,
     findings: Vec<Finding>,
     static_initializer: bool,
@@ -1584,35 +1654,45 @@ struct Analyzer<'a> {
 }
 
 impl<'a> Analyzer<'a> {
-    fn new(function: &'a Function, registry: &'a RegistryIndex<'a>) -> Self {
-        let locals = function
-            .arguments
-            .iter()
-            .enumerate()
-            .filter_map(|(n, name)| {
-                name.as_ref().map(|name| {
-                    (
-                        name.clone(),
-                        Origin {
-                            place: Place::Unknown,
-                            parameters: BTreeMap::from([(n, Some(PathSteps::default()))]),
-                            value_kind: ValueKind::Unknown,
-                            owned_depth: 0,
-                            literal: None,
-                            scratch: false,
-                        },
-                    )
-                })
-            })
-            .collect();
+    fn new(
+        function: &'a Function<'a>,
+        functions: &'a [Function<'a>],
+        registry: &'a CallIndex<'a>,
+        effects_table: &'a [Effects],
+        deps: Option<&'a mut Vec<usize>>,
+    ) -> Self {
+        let mut locals = FxHashMap::default();
+        for (n, name) in function.arguments.iter().enumerate() {
+            if let Some(name) = name {
+                locals.insert(
+                    name.clone(),
+                    Origin {
+                        place: Place::Unknown,
+                        parameters: BTreeMap::from([(n, Some(PathSteps::default()))]),
+                        value_kind: ValueKind::Unknown,
+                        owned_depth: 0,
+                        literal: None,
+                        scratch: false,
+                    },
+                );
+            }
+        }
         Self {
             function,
+            functions,
             registry,
+            effects_table,
+            deps,
             locals,
             effects: Effects::default(),
             findings: Vec::new(),
             static_initializer: false,
             explicit_returns: Vec::new(),
+        }
+    }
+    fn record_dep(&mut self, idx: usize) {
+        if let Some(deps) = self.deps.as_deref_mut() {
+            deps.push(idx);
         }
     }
     fn finding(&mut self, expr: &syn::Expr, reason: &str) {
@@ -1640,24 +1720,20 @@ impl<'a> Analyzer<'a> {
         }
         segments
     }
-    fn local_effects(&self, name: &str) -> Option<Effects> {
+    fn local_effects(&mut self, name: &str) -> Option<Effects> {
         let mut scope = self.function.id.body_scope();
         loop {
             // Associated functions require Self/Type qualification; a bare call
             // may still resolve a nested helper or module-level free function.
             if !scope.last().is_some_and(|part| part.starts_with("<impl:")) {
-                let matches: Vec<_> = self
-                    .registry
-                    .lexical(&self.function.id.file, &scope, name)
-                    .iter()
-                    .copied()
-                    .filter(|(id, _)| {
-                        id.file == self.function.id.file && id.scope == scope && id.name == name
-                    })
-                    .map(|(_, effect)| effect)
-                    .collect();
+                let matches = self.registry.lexical(&self.function.id.file, &scope, name);
                 if !matches.is_empty() {
-                    return Some(merge_effects(matches));
+                    for &idx in matches {
+                        self.record_dep(idx);
+                    }
+                    return Some(merge_effects(
+                        matches.iter().map(|&idx| &self.effects_table[idx]),
+                    ));
                 }
             }
             if scope.len() <= self.function.id.module.len() {
@@ -1666,7 +1742,7 @@ impl<'a> Analyzer<'a> {
             scope.pop();
         }
     }
-    fn effect(&self, path: &syn::Path) -> Option<Effects> {
+    fn effect(&mut self, path: &syn::Path) -> Option<Effects> {
         let original = path_segments(path);
         if original.len() == 1 {
             if let Some(effect) = self.local_effects(&original[0]) {
@@ -1684,17 +1760,16 @@ impl<'a> Analyzer<'a> {
                 scope.pop();
             }
             let name = target.last()?;
-            let matches: Vec<_> = self
-                .registry
-                .lexical(&self.function.id.file, &scope, name)
-                .iter()
-                .copied()
-                .filter(|(id, _)| {
-                    id.file == self.function.id.file && id.scope == scope && &id.name == name
-                })
-                .map(|(_, effect)| effect)
-                .collect();
-            return (!matches.is_empty()).then(|| merge_effects(matches));
+            let matches = self.registry.lexical(&self.function.id.file, &scope, name);
+            if matches.is_empty() {
+                return None;
+            }
+            for &idx in matches {
+                self.record_dep(idx);
+            }
+            return Some(merge_effects(
+                matches.iter().map(|&idx| &self.effects_table[idx]),
+            ));
         }
         let mut crate_name = self.function.id.crate_name.clone();
         let mut module = self.function.id.module.clone();
@@ -1717,32 +1792,32 @@ impl<'a> Analyzer<'a> {
             module.clear();
         }
         module.extend(target);
-        let matches: Vec<_> = self
-            .registry
-            .items(&crate_name, &module)
-            .iter()
-            .copied()
-            .filter(|(id, _)| {
-                id.crate_name == crate_name && id.module_item() && id.item_path() == module
-            })
-            .collect();
+        let matches = self.registry.items(&crate_name, &module);
+        if matches.is_empty() {
+            return None;
+        }
         // Prefer an inherent impl if present; otherwise trait ambiguity is
         // deliberately conservative, never "last return wins".
-        let has_inherent = matches
-            .iter()
-            .any(|(id, _)| id.trait_name.is_none() && !id.conditional);
-        let effects: Vec<_> = matches
-            .into_iter()
-            .filter(|(id, _)| !has_inherent || id.trait_name.is_none())
-            .map(|(_, effect)| effect)
-            .collect();
-        (!effects.is_empty()).then(|| merge_effects(effects))
+        let has_inherent = matches.iter().any(|&idx| {
+            let id = &self.functions[idx].id;
+            id.trait_name.is_none() && !id.conditional
+        });
+        let mut selected: SmallVec<[usize; 2]> = SmallVec::new();
+        for &idx in matches {
+            let id = &self.functions[idx].id;
+            if !has_inherent || id.trait_name.is_none() {
+                selected.push(idx);
+                self.record_dep(idx);
+            }
+        }
+        (!selected.is_empty())
+            .then(|| merge_effects(selected.iter().map(|&idx| &self.effects_table[idx])))
     }
     fn block(&mut self, block: &syn::Block) -> Origin {
         let mut result = Origin::default();
         // Capture each outer binding when its first shadow is introduced,
         // after initializer effects. Earlier assignments must survive exit.
-        let mut declared = BTreeMap::new();
+        let mut declared: FxHashMap<String, Option<Origin>> = FxHashMap::default();
         for statement in &block.stmts {
             match statement {
                 syn::Stmt::Local(local) => {
@@ -1788,18 +1863,25 @@ impl<'a> Analyzer<'a> {
         }
         result
     }
-    fn merge_locals(&mut self, left: BTreeMap<String, Origin>, right: BTreeMap<String, Origin>) {
-        let names: BTreeSet<_> = left.keys().chain(right.keys()).cloned().collect();
-        self.locals = names
-            .into_iter()
-            .map(|name| {
-                let value = alternatives(
-                    left.get(&name).cloned().unwrap_or_default(),
-                    right.get(&name).cloned().unwrap_or_default(),
-                );
-                (name, value)
-            })
-            .collect();
+    fn merge_locals(
+        &mut self,
+        mut left: FxHashMap<String, Origin>,
+        mut right: FxHashMap<String, Origin>,
+    ) {
+        if left.is_empty() && right.is_empty() {
+            self.locals.clear();
+            return;
+        }
+        let mut merged =
+            FxHashMap::with_capacity_and_hasher(left.len().max(right.len()), Default::default());
+        for (name, left_val) in left.drain() {
+            let right_val = right.remove(&name).unwrap_or_default();
+            merged.insert(name, alternatives(left_val, right_val));
+        }
+        for (name, right_val) in right.drain() {
+            merged.insert(name, alternatives(Origin::default(), right_val));
+        }
+        self.locals = merged;
     }
     fn discard_relative_wrapper_returns(&mut self, start: usize) {
         let nested = self.explicit_returns.split_off(start);
@@ -2143,12 +2225,14 @@ impl<'a> Analyzer<'a> {
             syn::Expr::Macro(e) => {
                 // Common assertion/log macros accept expression arguments. Strings
                 // remain literals; never parse embedded fixture text as Rust.
-                if let Ok(arguments) =
-                    syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated
-                        .parse2(e.mac.tokens.clone())
-                {
-                    for arg in arguments {
-                        self.expr(&arg);
+                if !e.mac.tokens.is_empty() && !macro_tokens_only_literals(&e.mac.tokens) {
+                    if let Ok(arguments) =
+                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated
+                            .parse2(e.mac.tokens.clone())
+                    {
+                        for arg in arguments {
+                            self.expr(&arg);
+                        }
                     }
                 }
                 Origin::default()
@@ -2296,35 +2380,489 @@ fn merge_effects<'a>(effects: impl IntoIterator<Item = &'a Effects>) -> Effects 
     merged
 }
 
-fn analyze(functions: &[Function]) -> Vec<Finding> {
-    let mut registry = Registry::new();
-    let mut converged = functions.is_empty();
-    // Source identities are file + lexical module/function/impl scope + line.
-    // There is no crate-wide short-name fallback and no overwritten return.
-    for _ in 0..32 {
-        let next = {
-            let index = RegistryIndex::new(&registry);
-            let mut next = Registry::new();
-            for function in functions {
-                next.insert(function.id.clone(), Analyzer::new(function, &index).run().0);
-            }
-            next
-        };
-        if next == registry {
-            converged = true;
-            break;
-        }
-        registry = next;
+fn analyze_with_effects(functions: &[Function<'_>]) -> (Vec<Effects>, Vec<Finding>) {
+    let n = functions.len();
+    if n == 0 {
+        return (Vec::new(), Vec::new());
     }
+    let index = CallIndex::new(functions);
+    let mut effects = vec![Effects::default(); n];
+    let mut findings_by_fn: Vec<Vec<Finding>> = vec![Vec::new(); n];
+    let mut dependents: Vec<SmallVec<[usize; 4]>> = vec![SmallVec::new(); n];
+    let mut deps_scratch: Vec<usize> = Vec::new();
+    let mut changed: Vec<usize> = Vec::new();
+    let mut updates: Vec<(usize, Effects, Vec<Finding>)> = Vec::new();
+
+    // Pass 0: evaluate every function once against empty effects, recording
+    // exact caller -> callee dependency edges for incremental worklist updates.
+    for idx in 0..n {
+        deps_scratch.clear();
+        let (eff, fnds) = Analyzer::new(
+            &functions[idx],
+            functions,
+            &index,
+            &effects,
+            Some(&mut deps_scratch),
+        )
+        .run();
+        if !deps_scratch.is_empty() {
+            deps_scratch.sort_unstable();
+            deps_scratch.dedup();
+            for &callee in &deps_scratch {
+                dependents[callee].push(idx);
+            }
+        }
+        if eff != effects[idx] || !fnds.is_empty() {
+            updates.push((idx, eff, fnds));
+        }
+    }
+    for (idx, eff, fnds) in updates.drain(..) {
+        findings_by_fn[idx] = fnds;
+        if eff != effects[idx] {
+            effects[idx] = eff;
+            changed.push(idx);
+        }
+    }
+
+    let mut converged = changed.is_empty();
+    let mut seen_stamp = vec![0u32; n];
+    let mut stamp = 0u32;
+    let mut worklist: Vec<usize> = Vec::new();
+
+    // Source identities are file + lexical module/function/impl scope + line.
+    // Incremental synchronous passes only re-evaluate callers of changed callees.
+    if !converged {
+        for _ in 1..32 {
+            stamp += 1;
+            worklist.clear();
+            for &callee in &changed {
+                for &caller in &dependents[callee] {
+                    if seen_stamp[caller] != stamp {
+                        seen_stamp[caller] = stamp;
+                        worklist.push(caller);
+                    }
+                }
+            }
+            if worklist.is_empty() {
+                converged = true;
+                break;
+            }
+            for &idx in &worklist {
+                let (eff, fnds) =
+                    Analyzer::new(&functions[idx], functions, &index, &effects, None).run();
+                updates.push((idx, eff, fnds));
+            }
+            changed.clear();
+            for (idx, eff, fnds) in updates.drain(..) {
+                findings_by_fn[idx] = fnds;
+                if eff != effects[idx] {
+                    effects[idx] = eff;
+                    changed.push(idx);
+                }
+            }
+            if changed.is_empty() {
+                converged = true;
+                break;
+            }
+        }
+    }
+
     let mut findings = BTreeSet::new();
-    let index = RegistryIndex::new(&registry);
-    for function in functions {
-        findings.extend(Analyzer::new(function, &index).run().1);
+    for list in findings_by_fn {
+        findings.extend(list);
     }
     if !converged {
-        findings.insert(Finding { file: "<helper-resolution>".into(), line: 0, function: "<bounded fixed point>".into(), reason: "scratch creator summaries did not converge within 32 passes; review unresolved helper graph".into() });
+        findings.insert(Finding {
+            file: "<helper-resolution>".into(),
+            line: 0,
+            function: "<bounded fixed point>".into(),
+            reason: "scratch creator summaries did not converge within 32 passes; review unresolved helper graph".into(),
+        });
     }
-    findings.into_iter().collect()
+    (effects, findings.into_iter().collect())
+}
+
+fn analyze(functions: &[Function<'_>]) -> Vec<Finding> {
+    analyze_with_effects(functions).1
+}
+
+#[inline]
+fn is_ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_'
+}
+
+#[inline]
+fn is_ident_continue(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// Advance past ASCII whitespace and Rust line/block comments using SIMD `find`.
+fn skip_ws_and_comments(source: &str, bytes: &[u8], mut i: usize) -> usize {
+    let len = bytes.len();
+    loop {
+        while i < len && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            i = match source[i + 2..].find('\n') {
+                Some(off) => i + 2 + off + 1,
+                None => len,
+            };
+        } else if i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            let mut depth = 1usize;
+            while i + 1 < len && depth > 0 {
+                if bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+        } else {
+            break;
+        }
+    }
+    i
+}
+
+/// Advance past a Rust string literal (`"..."`) or character literal containing
+/// a quote (`'"'`, `'\"'`). Returns `Some(next_idx)` if a literal was consumed.
+fn skip_string_or_quote_char(bytes: &[u8], i: usize) -> Option<usize> {
+    let len = bytes.len();
+    if i >= len {
+        return None;
+    }
+    if bytes[i] == b'\'' {
+        if i + 2 < len && bytes[i + 1] == b'"' && bytes[i + 2] == b'\'' {
+            return Some(i + 3);
+        }
+        if i + 3 < len && bytes[i + 1] == b'\\' && bytes[i + 3] == b'\'' {
+            return Some(i + 4);
+        }
+        return None;
+    }
+    if bytes[i] == b'"' {
+        let mut j = i + 1;
+        while j < len {
+            let b = bytes[j];
+            if b == b'\\' {
+                j += 2;
+            } else if b == b'"' {
+                return Some(j + 1);
+            } else {
+                j += 1;
+            }
+        }
+        return Some(len);
+    }
+    None
+}
+
+/// Check if an identifier ending at `end` is a raw-string prefix (`r`, `br`, `cr`)
+/// followed by `###"..."###`, returning the index past the closing quotes/hashes.
+/// Uses `str::find` (SIMD-accelerated) for common `r"..."`, `r#"..."#`, `r##"..."##`.
+fn skip_raw_string_after_ident(
+    source: &str,
+    bytes: &[u8],
+    ident: &str,
+    end: usize,
+) -> Option<usize> {
+    if !matches!(ident, "r" | "br" | "cr") {
+        return None;
+    }
+    let len = bytes.len();
+    let mut j = end;
+    let mut hashes = 0usize;
+    while j < len && bytes[j] == b'#' {
+        hashes += 1;
+        j += 1;
+    }
+    if j >= len || bytes[j] != b'"' {
+        return None;
+    }
+    let body_start = j + 1;
+    let needle: Option<&str> = match hashes {
+        0 => Some("\""),
+        1 => Some("\"#"),
+        2 => Some("\"##"),
+        3 => Some("\"###"),
+        _ => None,
+    };
+    if let Some(closing) = needle {
+        return Some(match source[body_start..].find(closing) {
+            Some(off) => body_start + off + closing.len(),
+            None => len,
+        });
+    }
+    let mut pos = body_start;
+    while let Some(off) = source[pos..].find('"') {
+        let q = pos + off;
+        let mut k = q + 1;
+        let mut matched = 0usize;
+        while matched < hashes && k < len && bytes[k] == b'#' {
+            matched += 1;
+            k += 1;
+        }
+        if matched == hashes {
+            return Some(k);
+        }
+        pos = q + 1;
+    }
+    Some(len)
+}
+
+/// Single-pass zero-allocation token scan over a Rust source file (outside
+/// comments and string literals):
+/// 1. Records every `fn <ident>` definition name (as a borrowed `&str`) into `fn_names`.
+/// 2. Returns `true` iff any direct scratch-guard sink identifier (`create_dir`,
+///    `create_dir_all`, `write`, `create`, `forget`, `keep`, `into_path`,
+///    `get_or_init`) is followed by whitespace/comments and `(` or `::<`.
+fn scan_file_tokens<'a>(source: &'a str, fn_names: &mut FxHashSet<&'a str>) -> bool {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut has_sink = false;
+    let mut i = 0;
+    while i < len {
+        let after_ws = skip_ws_and_comments(source, bytes, i);
+        if after_ws != i {
+            i = after_ws;
+            continue;
+        }
+        if let Some(next) = skip_string_or_quote_char(bytes, i) {
+            i = next;
+            continue;
+        }
+        if is_ident_start(bytes[i]) {
+            let start = i;
+            i += 1;
+            while i < len && is_ident_continue(bytes[i]) {
+                i += 1;
+            }
+            let ident = &source[start..i];
+            if let Some(after_raw) = skip_raw_string_after_ident(source, bytes, ident, i) {
+                i = after_raw;
+                continue;
+            }
+            if ident == "fn" {
+                let mut j = skip_ws_and_comments(source, bytes, i);
+                if j + 1 < len && bytes[j] == b'r' && bytes[j + 1] == b'#' {
+                    j += 2;
+                }
+                if j < len && is_ident_start(bytes[j]) {
+                    let name_start = j;
+                    j += 1;
+                    while j < len && is_ident_continue(bytes[j]) {
+                        j += 1;
+                    }
+                    fn_names.insert(&source[name_start..j]);
+                    i = j;
+                }
+            } else if !has_sink
+                && matches!(
+                    ident,
+                    "create_dir"
+                        | "create_dir_all"
+                        | "write"
+                        | "create"
+                        | "forget"
+                        | "keep"
+                        | "into_path"
+                        | "get_or_init"
+                )
+            {
+                let next = skip_ws_and_comments(source, bytes, i);
+                if next < len
+                    && (bytes[next] == b'(' || (next + 2 < len && &bytes[next..next + 3] == b"::<"))
+                {
+                    has_sink = true;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    has_sink
+}
+
+/// Word-bounded identifier substring test (handles `r#<ident>` because `#` is
+/// not an identifier character).
+fn contains_ident(source: &str, needle: &str) -> bool {
+    let bytes = source.as_bytes();
+    for (idx, _) in source.match_indices(needle) {
+        let before_ok = idx == 0 || !is_ident_continue(bytes[idx - 1]);
+        let after = idx + needle.len();
+        let after_ok = after == bytes.len() || !is_ident_continue(bytes[after]);
+        if before_ok && after_ok {
+            return true;
+        }
+    }
+    false
+}
+
+/// Lightweight AST pass used during downward closure to collect cross-file
+/// call targets from a newly parsed `syn::File` without building `CleanupIndex`
+/// or `ScopeFacts` twice.
+fn collect_file_call_targets(
+    file: &str,
+    crate_name: &str,
+    module: &[String],
+    syntax: &syn::File,
+    all_test_crates: &FxHashSet<String>,
+    out: &mut Vec<(String, Vec<String>)>,
+) {
+    struct FileCallCollector<'a> {
+        crate_name: &'a str,
+        enabled: bool,
+        module: Vec<String>,
+        imports: Rc<FxHashMap<String, Vec<String>>>,
+        all_test_crates: &'a FxHashSet<String>,
+        out: &'a mut Vec<(String, Vec<String>)>,
+    }
+    impl FileCallCollector<'_> {
+        fn record_path(&mut self, path: &syn::Path) {
+            let original = path_segments(path);
+            let Some(first_orig) = original.first() else {
+                return;
+            };
+            let from_import = self.imports.contains_key(first_orig);
+            let mut target = if let Some(import) = self.imports.get(first_orig) {
+                let mut expanded = import.clone();
+                expanded.extend(original.into_iter().skip(1));
+                expanded
+            } else {
+                original
+            };
+            let Some(first) = target.first().cloned() else {
+                return;
+            };
+            if first == "Self" {
+                return;
+            }
+            let mut module = self.module.clone();
+            if first == "crate" {
+                module.clear();
+                target.remove(0);
+                module.extend(target);
+                self.out.push((self.crate_name.to_owned(), module));
+            } else if first == "self" {
+                target.remove(0);
+                module.extend(target);
+                self.out.push((self.crate_name.to_owned(), module));
+            } else if first == "super" {
+                while target.first().is_some_and(|part| part == "super") {
+                    module.pop();
+                    target.remove(0);
+                }
+                module.extend(target);
+                self.out.push((self.crate_name.to_owned(), module));
+            } else {
+                if self.all_test_crates.contains(first.as_str()) && target.len() >= 2 {
+                    self.out.push((first.clone(), target[1..].to_vec()));
+                }
+                if from_import {
+                    self.out.push((self.crate_name.to_owned(), target));
+                } else {
+                    module.extend(target);
+                    self.out.push((self.crate_name.to_owned(), module));
+                }
+            }
+        }
+    }
+    impl<'ast> Visit<'ast> for FileCallCollector<'_> {
+        fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+            let enabled = self.enabled;
+            self.enabled |= test_attributes(&item.attrs);
+            let imports = Rc::clone(&self.imports);
+            self.imports = if let Some((_, items)) = &item.content {
+                item_imports(items)
+            } else {
+                Rc::new(FxHashMap::default())
+            };
+            self.module.push(item.ident.to_string());
+            visit::visit_item_mod(self, item);
+            self.module.pop();
+            self.imports = imports;
+            self.enabled = enabled;
+        }
+        fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+            let enabled = self.enabled;
+            self.enabled |= test_attributes(&item.attrs);
+            visit::visit_item_impl(self, item);
+            self.enabled = enabled;
+        }
+        fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+            let enabled = self.enabled;
+            self.enabled |= test_attributes(&item.attrs);
+            let imports = Rc::clone(&self.imports);
+            self.imports = block_imports(&item.block, &self.imports);
+            visit::visit_item_fn(self, item);
+            self.imports = imports;
+            self.enabled = enabled;
+        }
+        fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+            let enabled = self.enabled;
+            self.enabled |= test_attributes(&item.attrs);
+            let imports = Rc::clone(&self.imports);
+            self.imports = block_imports(&item.block, &self.imports);
+            visit::visit_impl_item_fn(self, item);
+            self.imports = imports;
+            self.enabled = enabled;
+        }
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if self.enabled
+                && let syn::Expr::Path(path) = &*call.func
+            {
+                self.record_path(&path.path);
+            }
+            visit::visit_expr_call(self, call);
+        }
+        fn visit_expr_macro(&mut self, mac: &'ast syn::ExprMacro) {
+            if self.enabled
+                && !mac.mac.tokens.is_empty()
+                && !macro_tokens_only_literals(&mac.mac.tokens)
+            {
+                if let Ok(arguments) =
+                    syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated
+                        .parse2(mac.mac.tokens.clone())
+                {
+                    for arg in &arguments {
+                        self.visit_expr(arg);
+                    }
+                }
+            }
+        }
+        fn visit_stmt_macro(&mut self, stmt: &'ast syn::StmtMacro) {
+            if self.enabled
+                && !stmt.mac.tokens.is_empty()
+                && !macro_tokens_only_literals(&stmt.mac.tokens)
+            {
+                if let Ok(arguments) =
+                    syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated
+                        .parse2(stmt.mac.tokens.clone())
+                {
+                    for arg in &arguments {
+                        self.visit_expr(arg);
+                    }
+                }
+            }
+        }
+    }
+    let mut visitor = FileCallCollector {
+        crate_name,
+        enabled: crate_name.ends_with("_tests")
+            || crate_name.ends_with("_test_support")
+            || test_path(file)
+            || test_attributes(&syntax.attrs),
+        module: module.to_vec(),
+        imports: item_imports(&syntax.items),
+        all_test_crates,
+        out,
+    };
+    visitor.visit_file(syntax);
 }
 
 fn source_files(directory: &Path, output: &mut Vec<PathBuf>) -> std::io::Result<()> {
@@ -2347,6 +2885,13 @@ fn source_files(directory: &Path, output: &mut Vec<PathBuf>) -> std::io::Result<
 }
 
 pub(super) fn scan_workspace(root: &Path) -> Result<ScanReport, String> {
+    scan_workspace_with_seeded_sources(root, &[])
+}
+
+pub(super) fn scan_workspace_with_seeded_sources(
+    root: &Path,
+    seeded: &[(&str, &str)],
+) -> Result<ScanReport, String> {
     let mut files = Vec::new();
     for child in ["crates", "tools", "tests"] {
         let path = root.join(child);
@@ -2355,7 +2900,7 @@ pub(super) fn scan_workspace(root: &Path) -> Result<ScanReport, String> {
         }
     }
     files.sort();
-    let mut sources = Vec::new();
+    let mut sources = Vec::with_capacity(files.len() + seeded.len());
     for path in files {
         let relative = path
             .strip_prefix(root)
@@ -2365,6 +2910,9 @@ pub(super) fn scan_workspace(root: &Path) -> Result<ScanReport, String> {
         let source = std::fs::read_to_string(&path).map_err(|e| format!("{relative}: {e}"))?;
         sources.push((relative, source));
     }
+    for &(relative, source) in seeded {
+        sources.push((relative.to_owned(), source.to_owned()));
+    }
     scan_sources(sources)
 }
 
@@ -2372,7 +2920,7 @@ fn scan_sources(sources: Vec<(String, String)>) -> Result<ScanReport, String> {
     // An explicit crate-root extern alias affects paths in sibling module
     // files too. Gather these negative identity facts before filtering the
     // functions under test. Conservatively include aliases in other scopes.
-    let mut extern_shadowed_crates = BTreeSet::new();
+    let mut extern_shadowed_crates = FxHashSet::default();
     for (file, source) in &sources {
         if source.contains("extern") && source.contains("neomacs_test_env") {
             let syntax = syn::parse_file(source).map_err(|error| format!("{file}: {error}"))?;
@@ -2381,8 +2929,17 @@ fn scan_sources(sources: Vec<(String, String)>) -> Result<ScanReport, String> {
             }
         }
     }
-    let mut functions = Vec::new();
-    let mut report = ScanReport::default();
+
+    struct CandidateFile {
+        relative: String,
+        source: String,
+        crate_name: String,
+        module: Vec<String>,
+        extern_shadow: bool,
+    }
+
+    let mut candidates = Vec::new();
+    let mut all_test_crates = FxHashSet::default();
     for (relative, source) in sources {
         if relative == OWNER_MODULE {
             continue;
@@ -2398,20 +2955,187 @@ fn scan_sources(sources: Vec<(String, String)>) -> Result<ScanReport, String> {
         {
             continue;
         }
-        report.files += 1;
-        functions.extend(collect_source_with_extern_shadow(
-            &relative,
-            &source,
-            extern_shadowed_crates.contains(&source_crate_name(&relative)),
-        )?);
+        let crate_name = source_crate_name(&relative);
+        let module = file_module(&relative);
+        let extern_shadow = extern_shadowed_crates.contains(&crate_name);
+        all_test_crates.insert(crate_name.clone());
+        candidates.push(CandidateFile {
+            relative,
+            source,
+            crate_name,
+            module,
+            extern_shadow,
+        });
     }
-    report.functions = functions.len();
-    report.findings = analyze(&functions);
-    Ok(report)
+
+    let total_files = candidates.len();
+    if total_files == 0 {
+        return Ok(ScanReport::default());
+    }
+
+    // Build a fast borrowed byte-level `fn <name>` definition index for sound
+    // downward closure, group files by crate for fast upward closure, and seed
+    // every file containing a direct sink call identifier — in one linear pass.
+    let mut fn_defs: FxHashMap<&str, FxHashMap<&str, SmallVec<[usize; 2]>>> = FxHashMap::default();
+    let mut files_by_crate: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+    let mut fn_name_scratch: FxHashSet<&str> = FxHashSet::default();
+    let mut parsed_mask = vec![false; total_files];
+    let mut queue: Vec<usize> = Vec::new();
+    for (idx, cand) in candidates.iter().enumerate() {
+        let crate_str = cand.crate_name.as_str();
+        files_by_crate.entry(crate_str).or_default().push(idx);
+        fn_name_scratch.clear();
+        let has_sink = scan_file_tokens(&cand.source, &mut fn_name_scratch);
+        let crate_defs = fn_defs.entry(crate_str).or_default();
+        for name in fn_name_scratch.drain() {
+            crate_defs.entry(name).or_default().push(idx);
+        }
+        if has_sink {
+            parsed_mask[idx] = true;
+            queue.push(idx);
+        }
+    }
+
+    // Parsed ASTs retained across demand-driven closure rounds so `Function`
+    // borrows `&syn::Block` directly with zero AST cloning.
+    let mut parsed_files: Vec<(usize, syn::File)> = Vec::new();
+    let mut expanded_creators: FxHashSet<(String, Vec<String>)> = FxHashSet::default();
+    let mut cross_crate_mentions: FxHashMap<String, Vec<usize>> = FxHashMap::default();
+    let mut call_targets_scratch: Vec<(String, Vec<String>)> = Vec::new();
+
+    loop {
+        // 1. Downward closure: parse queued files and pull in any unparsed
+        //    file defining a candidate callee for any cross-file call.
+        let mut cursor = 0;
+        while cursor < queue.len() {
+            let cand_idx = queue[cursor];
+            cursor += 1;
+            let cand = &candidates[cand_idx];
+            let syntax = syn::parse_file(&cand.source)
+                .map_err(|error| format!("{}: {error}", cand.relative))?;
+            call_targets_scratch.clear();
+            collect_file_call_targets(
+                &cand.relative,
+                &cand.crate_name,
+                &cand.module,
+                &syntax,
+                &all_test_crates,
+                &mut call_targets_scratch,
+            );
+            for (target_crate, target_path) in call_targets_scratch.drain(..) {
+                let Some(callee_name) = target_path.last() else {
+                    continue;
+                };
+                if let Some(def_files) = fn_defs
+                    .get(target_crate.as_str())
+                    .and_then(|defs| defs.get(callee_name.as_str()))
+                {
+                    for &def_idx in def_files {
+                        let def_cand = &candidates[def_idx];
+                        if !parsed_mask[def_idx]
+                            && target_path.starts_with(&def_cand.module)
+                            && target_path[def_cand.module.len()..target_path.len() - 1]
+                                .iter()
+                                .all(|seg| {
+                                    seg.split("::")
+                                        .all(|part| contains_ident(&def_cand.source, part))
+                                })
+                        {
+                            parsed_mask[def_idx] = true;
+                            queue.push(def_idx);
+                        }
+                    }
+                }
+            }
+            parsed_files.push((cand_idx, syntax));
+        }
+        queue.clear();
+
+        // 2. Analyze all currently parsed files.
+        let mut functions = Vec::new();
+        for (cand_idx, syntax) in &parsed_files {
+            let cand = &candidates[*cand_idx];
+            functions.extend(collect_parsed_file(
+                &cand.relative,
+                &cand.source,
+                syntax,
+                cand.extern_shadow,
+            ));
+        }
+        let (effects, findings) = analyze_with_effects(&functions);
+
+        // 3. Upward closure: any helper with non-empty `creates` can turn an
+        //    unparsed caller into a finding site even without a direct sink.
+        //    Only files in the helper's crate (or mentioning that crate) that
+        //    can legally name the helper's owner/parent module + ident can call it.
+        for (func, eff) in functions.iter().zip(effects.iter()) {
+            if eff.creates.is_empty() || !func.id.module_item() {
+                continue;
+            }
+            let item_path = func.id.item_path();
+            if !expanded_creators.insert((func.id.crate_name.clone(), item_path)) {
+                continue;
+            }
+            let owner_ident = func
+                .id
+                .owner
+                .as_deref()
+                .map(|o| o.rsplit("::").next().unwrap_or(o));
+            let parent_mod = if owner_ident.is_none() {
+                func.id.module.last().map(String::as_str)
+            } else {
+                None
+            };
+            let target_crate = func.id.crate_name.as_str();
+            let same_crate = files_by_crate
+                .get(target_crate)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let other_crate = cross_crate_mentions
+                .entry(func.id.crate_name.clone())
+                .or_insert_with(|| {
+                    candidates
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| {
+                            c.crate_name != target_crate && contains_ident(&c.source, target_crate)
+                        })
+                        .map(|(i, _)| i)
+                        .collect()
+                });
+            for &cand_idx in same_crate.iter().chain(other_crate.iter()) {
+                if parsed_mask[cand_idx] {
+                    continue;
+                }
+                let cand = &candidates[cand_idx];
+                let qualifier_ok = if let Some(owner) = owner_ident {
+                    contains_ident(&cand.source, owner)
+                } else if let Some(parent) = parent_mod {
+                    cand.module.starts_with(&func.id.module) || contains_ident(&cand.source, parent)
+                } else {
+                    true
+                };
+                if qualifier_ok && contains_ident(&cand.source, &func.id.name) {
+                    parsed_mask[cand_idx] = true;
+                    queue.push(cand_idx);
+                }
+            }
+        }
+
+        if queue.is_empty() {
+            return Ok(ScanReport {
+                files: total_files,
+                functions: functions.len(),
+                findings,
+            });
+        }
+    }
 }
 
 fn fixture(source: &str) -> Vec<Finding> {
-    analyze(&collect_source("crates/fixture-tests/src/lib.rs", source).unwrap())
+    let syntax = syn::parse_file(source).unwrap();
+    let functions = collect_parsed_file("crates/fixture-tests/src/lib.rs", source, &syntax, false);
+    analyze(&functions)
 }
 
 #[test]
@@ -2538,24 +3262,25 @@ fn scratch_guard_keeps_distinct_module_return_ownership() {
 
 #[test]
 fn scratch_guard_keeps_distinct_files_return_ownership() {
-    let mut functions = collect_source(
-        "crates/fixture-tests/src/raw.rs",
-        r#"
+    let hits = scan_sources(vec![
+        (
+            "crates/fixture-tests/src/raw.rs".into(),
+            r#"
         fn scratch() -> PathBuf { workspace_root().join("tmp/raw") }
         fn check() { fs::create_dir_all(scratch()).unwrap(); }
-    "#,
-    )
-    .unwrap();
-    functions.extend(
-        collect_source(
-            "crates/fixture-tests/src/owned.rs",
+    "#
+            .into(),
+        ),
+        (
+            "crates/fixture-tests/src/owned.rs".into(),
             r#"
         fn scratch() -> TestScratchDir { TestScratchDir::new("owned").unwrap() }
-    "#,
-        )
-        .unwrap(),
-    );
-    let hits = analyze(&functions);
+    "#
+            .into(),
+        ),
+    ])
+    .unwrap()
+    .findings;
     assert_eq!(
         hits.len(),
         1,
@@ -3704,17 +4429,18 @@ fn scratch_guard_relative_success_is_distinct_from_its_result() {
 
 #[test]
 fn scratch_guard_accepts_its_shared_crate_relative_constructor() {
-    let functions = collect_source(
-        "crates/neomacs-test-env/src/test.rs",
+    let hits = scan_sources(vec![(
+        "crates/neomacs-test-env/src/test.rs".into(),
         r#"#[test] fn test() -> std::io::Result<()> {
             let dir = tempfile::tempdir().unwrap();
             let child = crate::RelativeTestPath::new("child")?;
             fs::write(dir.path().join(child), b"x")?;
             Ok(())
-        }"#,
-    )
-    .unwrap();
-    let hits = analyze(&functions);
+        }"#
+        .into(),
+    )])
+    .unwrap()
+    .findings;
     assert!(
         hits.is_empty(),
         "the actual shared crate export is trusted: {hits:?}"
@@ -3795,8 +4521,8 @@ fn scratch_guard_rejects_relative_constructor_type_alias_and_reexport_shadows() 
 
 #[test]
 fn scratch_guard_package_tests_cannot_claim_the_library_crate_root() {
-    let functions = collect_source(
-        "crates/neomacs-test-env/tests/spoof.rs",
+    let hits = scan_sources(vec![(
+        "crates/neomacs-test-env/tests/spoof.rs".into(),
         r#"pub struct Fake;
         impl Fake {
             pub fn new(_: &str) -> std::io::Result<std::path::PathBuf> {
@@ -3808,10 +4534,11 @@ fn scratch_guard_package_tests_cannot_claim_the_library_crate_root() {
             let dir = tempfile::tempdir().unwrap();
             let child = crate::RelativeTestPath::new("child").unwrap();
             fs::write(dir.path().join(child), b"x").unwrap();
-        }"#,
-    )
-    .unwrap();
-    let hits = analyze(&functions);
+        }"#
+        .into(),
+    )])
+    .unwrap()
+    .findings;
     assert_eq!(
         hits.len(),
         1,
@@ -4071,4 +4798,74 @@ fn scratch_guard_path_constructors_preserve_shared_bases_but_not_leaves() {
         2,
         "copying a shared base cannot own its children: {hits:?}"
     );
+}
+
+#[test]
+fn scratch_guard_demand_closure_catches_seeded_direct_indirect_and_split_literal_writes() {
+    let report = scan_sources(vec![
+        (
+            "crates/fixture-tests/src/decoy.rs".into(),
+            r##"#[test]
+            fn unrelated_oracle_case() {
+                let form = "(+ 1 2)";
+                let expect = expect_test::expect![[r#""OK 3""#]];
+                assert_eq!(form.len(), 7);
+                let _ = expect;
+            }"##
+            .into(),
+        ),
+        (
+            "crates/fixture-tests/src/split_source.rs".into(),
+            r#"pub fn sneaky_path() -> String {
+                format!("{}{}", "/tm", "p/split-unowned")
+            }"#
+            .into(),
+        ),
+        (
+            "crates/fixture-tests/src/low_sink.rs".into(),
+            r#"pub fn emit_artifact(path: &std::path::Path) {
+                std::fs::write /* comment */ ::<_, _>(path, b"x").unwrap();
+            }"#
+            .into(),
+        ),
+        (
+            "crates/fixture-tests/src/mid_sink.rs".into(),
+            r#"pub fn persist_case(path: &std::path::Path) {
+                crate::low_sink::emit_artifact(path);
+            }"#
+            .into(),
+        ),
+        (
+            "crates/fixture-tests/src/indirect_caller_test.rs".into(),
+            r#"#[test]
+            fn two_hop_creator_without_direct_sink_token() {
+                let path = std::path::PathBuf::from(crate::split_source::sneaky_path());
+                crate::mid_sink::persist_case(&path);
+            }"#
+            .into(),
+        ),
+        (
+            "crates/fixture-tests/src/direct_seeded_test.rs".into(),
+            r#"#[test]
+            fn direct_unowned_temp_write() {
+                let path = std::env::temp_dir().join("seeded-unowned-leaf");
+                std::fs::write(&path, b"leak").unwrap();
+            }"#
+            .into(),
+        ),
+    ])
+    .expect("demand-driven scan succeeds");
+    assert_eq!(
+        report.findings.len(),
+        2,
+        "both indirect 2-hop split-literal write and direct unowned temp write must be caught: {:?}",
+        report.findings
+    );
+    let files: BTreeSet<&str> = report
+        .findings
+        .iter()
+        .map(|hit| hit.file.as_str())
+        .collect();
+    assert!(files.contains("crates/fixture-tests/src/indirect_caller_test.rs"));
+    assert!(files.contains("crates/fixture-tests/src/direct_seeded_test.rs"));
 }
