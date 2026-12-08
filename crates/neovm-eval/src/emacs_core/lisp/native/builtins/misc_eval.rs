@@ -2105,6 +2105,14 @@ fn prin1_to_lisp_string_value_in_state_with_overrides(
     let mut scope = super::print::PrintEvaluationGuard::new(ctx);
     let result = (|| {
         let ctx = scope.context();
+        if value.is_heap_object() {
+            ctx.push_specpdl_root(*value);
+        }
+        if let Some(&ov) = overrides
+            && ov.is_heap_object()
+        {
+            ctx.push_specpdl_root(ov);
+        }
 
         // GNU's `Fprin1_to_string` prints into `Vprin1_to_string_buffer`, so
         // `PRINTPREPARE` makes THAT buffer current and the caller's buffer-local
@@ -2150,6 +2158,9 @@ pub fn builtin_princ(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalR
     let mut scope = super::print::PrintEvaluationGuard::new(eval);
     let result = (|| {
         let eval = scope.context();
+        if args[0].is_heap_object() {
+            eval.push_specpdl_root(args[0]);
+        }
         eval.push_specpdl_root(target);
         if let Some(buffer_id) = eval.edit.buffers.current_buffer_id() {
             eval.specpdl
@@ -2187,6 +2198,9 @@ pub(crate) fn builtin_princ_impl(
         // carried as its disjoint extended encoding — neither is ever mistaken for
         // the other, retiring the storage-string sink princ used to fall back to.
         let target = resolve_print_target_in_state(ctx, args.get(1));
+        if args[0].is_heap_object() {
+            ctx.push_specpdl_root(args[0]);
+        }
         ctx.push_specpdl_root(target);
         let output_target = if target.is_nil() { Value::T } else { target };
         let settings_source = print_settings_source(ctx, target);
@@ -2240,6 +2254,14 @@ pub fn builtin_prin1(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalR
 
         expect_min_args("prin1", &args, 1)?;
         let target = resolve_print_target(eval, args.get(1));
+        if args[0].is_heap_object() {
+            eval.push_specpdl_root(args[0]);
+        }
+        if let Some(&ov) = args.get(2)
+            && ov.is_heap_object()
+        {
+            eval.push_specpdl_root(ov);
+        }
         eval.push_specpdl_root(target);
         bind_print_overrides(eval, args.get(2).copied().unwrap_or(Value::NIL))?;
         if let Some(buffer_id) = eval.edit.buffers.current_buffer_id() {
@@ -2279,6 +2301,14 @@ pub(crate) fn builtin_prin1_impl(
 
         expect_min_args("prin1", &args, 1)?;
         let target = resolve_print_target_in_state(ctx, args.get(1));
+        if args[0].is_heap_object() {
+            ctx.push_specpdl_root(args[0]);
+        }
+        if let Some(&ov) = args.get(2)
+            && ov.is_heap_object()
+        {
+            ctx.push_specpdl_root(ov);
+        }
         ctx.push_specpdl_root(target);
         let output_target = if target.is_nil() { Value::T } else { target };
         bind_print_overrides(ctx, args.get(2).copied().unwrap_or(Value::NIL))?;
@@ -2350,6 +2380,9 @@ pub fn builtin_print(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalR
     let mut scope = super::print::PrintEvaluationGuard::new(eval);
     let result = (|| {
         let eval = scope.context();
+        if args[0].is_heap_object() {
+            eval.push_specpdl_root(args[0]);
+        }
         eval.push_specpdl_root(target);
         if let Some(buffer_id) = eval.edit.buffers.current_buffer_id() {
             eval.specpdl
@@ -2393,6 +2426,9 @@ pub(crate) fn builtin_print_impl(
         // GNU `print_prepare' binds the `print-escape-*' flags from the destination
         // buffer's multibyteness (see `builtin_prin1_impl`).
         let target = resolve_print_target_in_state(ctx, args.get(1));
+        if args[0].is_heap_object() {
+            ctx.push_specpdl_root(args[0]);
+        }
         ctx.push_specpdl_root(target);
         let output_target = if target.is_nil() { Value::T } else { target };
         let settings_source = print_settings_source(ctx, target);
