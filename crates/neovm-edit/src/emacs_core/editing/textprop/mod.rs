@@ -2423,24 +2423,32 @@ pub fn buffer_char_property_at_full_lisp_pos<'a, Vars: EditVariableRead<'a>>(
     )
 }
 
-#[doc(hidden)]
-pub fn builtin_get_char_property_with_window_lookup<
+/// Shared implementation of GNU `get_char_property_and_overlay`
+/// (`src/textprop.c:619-715`) used by both `get-char-property` and
+/// `get-char-property-and-overlay`.
+///
+/// Resolves a window `OBJECT` once to `(buf_id, Some(window_id))` so both the
+/// window-filtered overlay scan and the text-property fallback read from
+/// `(window-buffer object)` rather than re-resolving the raw window argument.
+fn get_char_property_and_overlay_with_window_lookup<
     'a,
     Vars: EditVariableRead<'a>,
     F: Fn(WindowId) -> WindowBufferLookup,
 >(
+    fn_name: &'static str,
     vars: Vars,
     buffers: &BufferManager,
     window_lookup: F,
     args: &[Value],
-) -> EvalResult {
-    expect_min_args("get-char-property", args, 2)?;
-    expect_max_args("get-char-property", args, 3)?;
+) -> Result<(Value, Value), Flow> {
+    expect_min_args(fn_name, args, 2)?;
+    expect_max_args(fn_name, args, 3)?;
     let pos = expect_integer_or_marker_in_buffers(buffers, &args[0])?;
     let prop = expect_property_key(&args[1])?;
 
     if is_string_object(args.get(2)).is_some() {
-        return builtin_get_text_property_in_state(vars, buffers, args);
+        let value = builtin_get_text_property_in_state(vars, buffers, args)?;
+        return Ok((value, Value::NIL));
     }
 
     let (buf_id, window_id) =
@@ -2453,31 +2461,58 @@ pub fn builtin_get_char_property_with_window_lookup<
     // `validate_buffer_property_point_char_pos_raw`).
     if buf.overlays.is_empty() {
         let char_pos = validate_buffer_point_char_pos_raw(buf, pos, args[0])?;
-        return Ok(lookup_buffer_text_property_at_char_pos(
-            vars,
-            buffers,
-            buf,
-            char_pos,
-            prop,
-            BufferPropertyLookupDomain::Accessible,
+        return Ok((
+            lookup_buffer_text_property_at_char_pos(
+                vars,
+                buffers,
+                buf,
+                char_pos,
+                prop,
+                BufferPropertyLookupDomain::Accessible,
+            ),
+            Value::NIL,
         ));
     }
     let byte_pos = validate_buffer_point_emacs_byte_pos_raw(buf, pos, args[0])?;
 
-    if let Some((value, _overlay_id)) =
+    if let Some((value, overlay_val)) =
         buffer_overlay_property_at_byte_pos(vars, buffers, buf, byte_pos.get(), prop, window_id)
     {
-        return Ok(value);
+        return Ok((value, overlay_val));
     }
 
-    Ok(lookup_buffer_text_property_at_char_pos(
+    Ok((
+        lookup_buffer_text_property_at_char_pos(
+            vars,
+            buffers,
+            buf,
+            validated_lisp_char_pos(pos).to_char_pos(),
+            prop,
+            BufferPropertyLookupDomain::Accessible,
+        ),
+        Value::NIL,
+    ))
+}
+
+#[doc(hidden)]
+pub fn builtin_get_char_property_with_window_lookup<
+    'a,
+    Vars: EditVariableRead<'a>,
+    F: Fn(WindowId) -> WindowBufferLookup,
+>(
+    vars: Vars,
+    buffers: &BufferManager,
+    window_lookup: F,
+    args: &[Value],
+) -> EvalResult {
+    get_char_property_and_overlay_with_window_lookup(
+        "get-char-property",
         vars,
         buffers,
-        buf,
-        validated_lisp_char_pos(pos).to_char_pos(),
-        prop,
-        BufferPropertyLookupDomain::Accessible,
-    ))
+        window_lookup,
+        args,
+    )
+    .map(|(value, _overlay)| value)
 }
 
 /// (add-text-properties BEG END PROPS &optional OBJECT)
@@ -4202,31 +4237,14 @@ pub fn builtin_get_char_property_and_overlay_with_window_lookup<
     window_lookup: F,
     args: Vec<Value>,
 ) -> EvalResult {
-    expect_min_args("get-char-property-and-overlay", &args, 2)?;
-    expect_max_args("get-char-property-and-overlay", &args, 3)?;
-    let pos = expect_integer_or_marker_in_buffers(buffers, &args[0])?;
-    let prop = expect_property_key(&args[1])?;
-
-    // For strings, no overlays — just return (text-prop-value . nil)
-    if is_string_object(args.get(2)).is_some() {
-        let value = builtin_get_text_property_in_state(vars, buffers, &args)?;
-        return Ok(Value::cons(value, Value::NIL));
-    }
-
-    let (buf_id, window_id) =
-        resolve_char_property_target_in_state(window_lookup, buffers, args.get(2))?;
-
-    if let Some(buf) = buffers.get(buf_id) {
-        let byte_pos = validate_buffer_point_emacs_byte_pos_raw(buf, pos, args[0])?;
-        if let Some((value, ov_val)) =
-            buffer_overlay_property_at_byte_pos(vars, buffers, buf, byte_pos.get(), prop, window_id)
-        {
-            return Ok(Value::cons(value, ov_val));
-        }
-    }
-
-    let value = builtin_get_char_property_in_state(vars, buffers, args)?;
-    Ok(Value::cons(value, Value::NIL))
+    let (value, overlay) = get_char_property_and_overlay_with_window_lookup(
+        "get-char-property-and-overlay",
+        vars,
+        buffers,
+        window_lookup,
+        &args,
+    )?;
+    Ok(Value::cons(value, overlay))
 }
 
 /// (get-display-property POSITION SPEC &optional OBJECT PROPERTIES)

@@ -3386,6 +3386,35 @@ fn get_pos_property_resolves_window_object_to_buffer() {
 }
 
 #[test]
+fn get_char_property_and_overlay_resolves_window_object_text_fallback() {
+    // GH #948: `get-char-property-and-overlay` with a live window OBJECT must
+    // fall back to `(window-buffer object)`'s text properties when no overlay
+    // matches (matching GNU `get_char_property_and_overlay`, src/textprop.c).
+    crate::test_utils::init_test_tracing();
+    let mut eval = eval_with_frame_window();
+    let results = eval
+        .eval_str_each(
+            r#"(progn
+                 (insert "hello world")
+                 (let* ((w (selected-window))
+                        (plain (get-char-property-and-overlay 1 'face w))
+                        (_ (put-text-property 1 6 'face 'bold))
+                        (tp (get-char-property-and-overlay 1 'face w))
+                        (other-buf (get-buffer-create "*other-948*"))
+                        (from-other (save-current-buffer
+                                      (set-buffer other-buf)
+                                      (insert "other")
+                                      (put-text-property 1 6 'face 'italic)
+                                      (get-char-property-and-overlay 1 'face w))))
+                   (list plain tp from-other)))"#,
+        )
+        .into_iter()
+        .map(|r| neovm_eval::emacs_core::print::format_eval_result(&r))
+        .collect::<Vec<_>>();
+    assert_eq!(results, vec!["OK ((nil) (bold) (bold))".to_string()]);
+}
+
+#[test]
 fn next_single_char_property_change_resolves_window_object_to_buffer() {
     crate::test_utils::init_test_tracing();
     let mut eval = eval_with_frame_window();
