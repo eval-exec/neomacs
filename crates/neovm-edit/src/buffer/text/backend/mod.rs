@@ -289,6 +289,15 @@ impl TextBackend {
         dispatch_backend_mut!(self, storage => PhysicalTextBackend::insert_measured_emacs_bytes(storage, pos, bytes, extent));
     }
 
+    pub(in crate::buffer) fn insert_measured_raw_unibyte_bytes(
+        &mut self,
+        pos: EmacsBytePos,
+        bytes: &[u8],
+        extent: TextExtent,
+    ) {
+        dispatch_backend_mut!(self, storage => PhysicalTextBackend::insert_measured_raw_unibyte_bytes(storage, pos, bytes, extent));
+    }
+
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(in crate::buffer) fn delete_measured_range(&mut self, range: TextEditRange) {
         dispatch_backend_mut!(self, storage => PhysicalTextBackend::delete_measured_range(storage, range));

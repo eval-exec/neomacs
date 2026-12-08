@@ -558,6 +558,25 @@ impl GapBuffer {
         bytes: &[u8],
         extent: TextExtent,
     ) {
+        self.insert_measured_emacs_bytes_with_mode(pos, bytes, extent, self.multibyte);
+    }
+
+    pub(crate) fn insert_measured_raw_unibyte_bytes(
+        &mut self,
+        pos: EmacsBytePos,
+        bytes: &[u8],
+        extent: TextExtent,
+    ) {
+        self.insert_measured_emacs_bytes_with_mode(pos, bytes, extent, false);
+    }
+
+    fn insert_measured_emacs_bytes_with_mode(
+        &mut self,
+        pos: EmacsBytePos,
+        bytes: &[u8],
+        extent: TextExtent,
+        count_multibyte: bool,
+    ) {
         let pos = pos.get();
         let nchars = extent.chars().get();
         assert!(
@@ -579,7 +598,7 @@ impl GapBuffer {
         );
         debug_assert_eq!(
             CharLen::new(nchars),
-            emacs_char_count_bytes(bytes, self.multibyte),
+            emacs_char_count_bytes(bytes, count_multibyte),
             "insert_emacs_bytes_both: caller-supplied nchars mismatches actual"
         );
 

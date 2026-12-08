@@ -2,7 +2,11 @@
 //! GNU31.1/a360712c9d: fileio.c decide_coding_unwind, notfound and format pipeline.
 //! Both forms were run on the attested linux-gtk3 oracle. EACCES requires an
 //! unprivileged Unix filesystem runner; it signals permission-denied/modtime0.
-//! Each row covers plain, auto-coding-enabled, change-hooks-enabled and both.
+//! Each row covers plain, auto-coding-enabled, change-hooks-enabled, both,
+//! and a unibyte buffer (`raw_text_coding_system`), pinning start/end/after
+//! markers and mark across `decide_coding_unwind`. A third row covers a
+//! mutating `file-coding-system-alist` callback inserting raw bytes during
+//! the probe.
 //!
 //! Note on the intermediate `find-operation-coding-system` probe:
 //! GNU `fileio.c:5025` asserts `eassert (Z == BEG)` before `fileio.c:5044`
@@ -34,6 +38,14 @@ const PROBE_TEMPLATE: &str = r########"(progn
 (defvar sr21337-throw nil)
 (defvar sr21337-force-positive nil)
 (defvar sr21337-permission nil)
+(defvar sr21337-m-start nil)
+(defvar sr21337-m-end nil)
+(defvar sr21337-m-end-after nil)
+(defun sr21337-markers ()
+ (list (marker-position sr21337-m-start)
+       (marker-position sr21337-m-end)
+       (marker-position sr21337-m-end-after)
+       (mark t)))
 (defun sr21337-undo-shape ()
  (cond ((eq buffer-undo-list t) 'disabled)
        ((null buffer-undo-list) 'empty)
@@ -44,13 +56,15 @@ const PROBE_TEMPLATE: &str = r########"(progn
  (list (buffer-string) (point) (point-min) (point-max)
        enable-multibyte-characters (eq buffer-undo-list t)
        (buffer-modified-p) buffer-saved-size
-       (equal buffer-file-name sr21337-file)))
+       (equal buffer-file-name sr21337-file)
+       (sr21337-markers)))
 (defun sr21337-find-snapshot ()
  (list (char-after 1) (get-byte 1) (point) (point-min) (point-max)
        (position-bytes (point-max)) (buffer-size)
        enable-multibyte-characters (eq buffer-undo-list t)
        (buffer-modified-p) buffer-saved-size
-       (equal buffer-file-name sr21337-file)))
+       (equal buffer-file-name sr21337-file)
+       (sr21337-markers)))
 (defun sr21337-find (args)
  (push (list 'find (car args) (equal (nth 1 args) sr21337-file)
              (nth 2 args) (nth 5 args) (length args) (sr21337-find-snapshot))
@@ -140,10 +154,15 @@ const PROBE_TEMPLATE: &str = r########"(progn
             (sr21337-auto-answer (nth 9 case))
             (sr21337-throw (nth 7 case))
             (sr21337-force-positive (nth 8 case))
-            (sr21337-permission @@PERMISSION@@))
+            (sr21337-permission @@PERMISSION@@)
+            sr21337-m-start sr21337-m-end sr21337-m-end-after)
        (when (nth 2 case) (set-buffer-multibyte nil))
        (insert (nth 1 case))
-       (goto-char (if (string-empty-p (buffer-string)) 1 2))
+       (goto-char (point-max))
+       (setq sr21337-m-start (copy-marker 1)
+             sr21337-m-end (copy-marker (point-max))
+             sr21337-m-end-after (copy-marker (point-max) t))
+       (set-mark (point-max))
        (buffer-enable-undo)
        (setq buffer-undo-list nil buffer-saved-size -77)
        (set-buffer-modified-p t)
@@ -176,7 +195,7 @@ const PROBE_TEMPLATE: &str = r########"(progn
   (delete-directory directory t))))
 "########;
 
-const CASES: &str = r########"(list (list 'plain (string 233) nil nil 'iso-latin-1-unix nil nil nil nil 'utf-8-unix) (list 'auto (string 233) nil nil 'iso-latin-1-unix t nil nil nil 'utf-8-unix) (list 'hooks (string 233) nil nil 'iso-latin-1-unix nil t nil nil 'utf-8-unix) (list 'both (string 233) nil nil 'iso-latin-1-unix t t nil nil 'utf-8-unix))"########;
+const CASES: &str = r########"(list (list 'plain (string 233) nil nil 'iso-latin-1-unix nil nil nil nil 'utf-8-unix) (list 'auto (string 233) nil nil 'iso-latin-1-unix t nil nil nil 'utf-8-unix) (list 'hooks (string 233) nil nil 'iso-latin-1-unix nil t nil nil 'utf-8-unix) (list 'both (string 233) nil nil 'iso-latin-1-unix t t nil nil 'utf-8-unix) (list 'unibyte (unibyte-string 195 169) t nil 'iso-latin-1-unix nil nil nil nil 'utf-8-unix))"########;
 
 enum OpenFailure {
     Missing,
@@ -212,7 +231,7 @@ fn missing_replace_multibyte_positive_pipeline() {
     assert_oracle_parity_expect(
         &failed_replace_form(OpenFailure::Missing),
         expect![[
-            r########""OK ((plain (file-error-data file-missing \"Opening input file\" \"No such file or directory\" t 4 t) (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t) iso-latin-1-unix nil iso-latin-1-unix -1 nil ((1 . 3)) ((find insert-file-contents t t nil 6 (195 195 2 1 2 3 1 nil t t -77 nil)) (coding-enter 2 t utf-8-unix nil iso-latin-1-unix (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t)) (coding-exit iso-latin-1-unix nil (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t)) (format nil 2 t t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t)) (after-insert 2 t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t)))) (auto (file-error-data file-missing \"Opening input file\" \"No such file or directory\" t 4 t) (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t) iso-latin-1-unix nil iso-latin-1-unix -1 nil ((1 . 3)) ((find insert-file-contents t t nil 6 (195 195 2 1 2 3 1 nil t t -77 nil)) (coding-enter 2 t utf-8-unix nil iso-latin-1-unix (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t)) (coding-exit iso-latin-1-unix nil (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t)) (format nil 2 t t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t)) (after-insert 2 t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t)))) (hooks (file-error-data file-missing \"Opening input file\" \"No such file or directory\" t 4 t) (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t) iso-latin-1-unix nil iso-latin-1-unix -1 nil ((1 . 3)) ((find insert-file-contents t t nil 6 (195 195 2 1 2 3 1 nil t t -77 nil)) (coding-enter 2 t utf-8-unix nil iso-latin-1-unix (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t)) (coding-exit iso-latin-1-unix nil (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t)) (format nil 2 t t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t)) (after-insert 2 t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t)))) (both (file-error-data file-missing \"Opening input file\" \"No such file or directory\" t 4 t) (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t) iso-latin-1-unix nil iso-latin-1-unix -1 nil ((1 . 3)) ((find insert-file-contents t t nil 6 (195 195 2 1 2 3 1 nil t t -77 nil)) (coding-enter 2 t utf-8-unix nil iso-latin-1-unix (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t)) (coding-exit iso-latin-1-unix nil (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t)) (format nil 2 t t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t)) (after-insert 2 t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t)))))""########
+            r########""OK ((plain (file-error-data file-missing \"Opening input file\" \"No such file or directory\" t 4 t) (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1)) iso-latin-1-unix nil iso-latin-1-unix -1 nil ((1 . 3)) ((find insert-file-contents t t nil 6 (195 195 2 1 2 3 1 nil t t -77 nil (1 2 2 2))) (coding-enter 2 t utf-8-unix nil iso-latin-1-unix (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1))) (coding-exit iso-latin-1-unix nil (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1))) (format nil 2 t t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t (1 1 3 1))) (after-insert 2 t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t (1 1 3 1))))) (auto (file-error-data file-missing \"Opening input file\" \"No such file or directory\" t 4 t) (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1)) iso-latin-1-unix nil iso-latin-1-unix -1 nil ((1 . 3)) ((find insert-file-contents t t nil 6 (195 195 2 1 2 3 1 nil t t -77 nil (1 2 2 2))) (coding-enter 2 t utf-8-unix nil iso-latin-1-unix (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1))) (coding-exit iso-latin-1-unix nil (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1))) (format nil 2 t t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t (1 1 3 1))) (after-insert 2 t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t (1 1 3 1))))) (hooks (file-error-data file-missing \"Opening input file\" \"No such file or directory\" t 4 t) (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1)) iso-latin-1-unix nil iso-latin-1-unix -1 nil ((1 . 3)) ((find insert-file-contents t t nil 6 (195 195 2 1 2 3 1 nil t t -77 nil (1 2 2 2))) (coding-enter 2 t utf-8-unix nil iso-latin-1-unix (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1))) (coding-exit iso-latin-1-unix nil (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1))) (format nil 2 t t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t (1 1 3 1))) (after-insert 2 t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t (1 1 3 1))))) (both (file-error-data file-missing \"Opening input file\" \"No such file or directory\" t 4 t) (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1)) iso-latin-1-unix nil iso-latin-1-unix -1 nil ((1 . 3)) ((find insert-file-contents t t nil 6 (195 195 2 1 2 3 1 nil t t -77 nil (1 2 2 2))) (coding-enter 2 t utf-8-unix nil iso-latin-1-unix (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1))) (coding-exit iso-latin-1-unix nil (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1))) (format nil 2 t t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t (1 1 3 1))) (after-insert 2 t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t (1 1 3 1))))) (unibyte (file-error-data file-missing \"Opening input file\" \"No such file or directory\" t 4 t) (\"\\303\\251\" 1 1 3 nil nil nil 2 t (1 1 3 1)) raw-text-unix nil raw-text-unix -1 nil ((1 . 3)) ((find insert-file-contents t t nil 6 (195 195 3 1 3 3 2 nil t t -77 nil (1 3 3 3))) (coding-enter 2 t utf-8-unix nil raw-text-unix (\"\\303\\251\" 1 1 3 nil nil nil 2 t (1 1 3 1))) (coding-exit raw-text-unix nil (\"\\303\\251\" 1 1 3 nil nil nil 2 t (1 1 3 1))) (format nil 2 t t (\"\\303\\251\" 1 1 3 nil t nil 2 t (1 1 3 1))) (after-insert 2 t (\"\\303\\251\" 1 1 3 nil t nil 2 t (1 1 3 1))))))""########
         ]],
     );
 }
@@ -223,7 +242,57 @@ fn permission_denied_replace_implicit_pipeline() {
     assert_oracle_parity_expect(
         &failed_replace_form(OpenFailure::PermissionDenied),
         expect![[
-            r########""OK ((plain (file-error-data permission-denied \"Opening input file\" \"Permission denied\" t 4 t) (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t) iso-latin-1-unix nil iso-latin-1-unix 0 nil ((1 . 3)) ((find insert-file-contents t t nil 6 (195 195 2 1 2 3 1 nil t t -77 nil)) (coding-enter 2 t utf-8-unix nil iso-latin-1-unix (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t)) (coding-exit iso-latin-1-unix nil (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t)) (format nil 2 t t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t)) (after-insert 2 t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t)))) (auto (file-error-data permission-denied \"Opening input file\" \"Permission denied\" t 4 t) (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t) iso-latin-1-unix nil iso-latin-1-unix 0 nil ((1 . 3)) ((find insert-file-contents t t nil 6 (195 195 2 1 2 3 1 nil t t -77 nil)) (coding-enter 2 t utf-8-unix nil iso-latin-1-unix (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t)) (coding-exit iso-latin-1-unix nil (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t)) (format nil 2 t t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t)) (after-insert 2 t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t)))) (hooks (file-error-data permission-denied \"Opening input file\" \"Permission denied\" t 4 t) (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t) iso-latin-1-unix nil iso-latin-1-unix 0 nil ((1 . 3)) ((find insert-file-contents t t nil 6 (195 195 2 1 2 3 1 nil t t -77 nil)) (coding-enter 2 t utf-8-unix nil iso-latin-1-unix (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t)) (coding-exit iso-latin-1-unix nil (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t)) (format nil 2 t t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t)) (after-insert 2 t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t)))) (both (file-error-data permission-denied \"Opening input file\" \"Permission denied\" t 4 t) (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t) iso-latin-1-unix nil iso-latin-1-unix 0 nil ((1 . 3)) ((find insert-file-contents t t nil 6 (195 195 2 1 2 3 1 nil t t -77 nil)) (coding-enter 2 t utf-8-unix nil iso-latin-1-unix (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t)) (coding-exit iso-latin-1-unix nil (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t)) (format nil 2 t t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t)) (after-insert 2 t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t)))))""########
+            r########""OK ((plain (file-error-data permission-denied \"Opening input file\" \"Permission denied\" t 4 t) (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1)) iso-latin-1-unix nil iso-latin-1-unix 0 nil ((1 . 3)) ((find insert-file-contents t t nil 6 (195 195 2 1 2 3 1 nil t t -77 nil (1 2 2 2))) (coding-enter 2 t utf-8-unix nil iso-latin-1-unix (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1))) (coding-exit iso-latin-1-unix nil (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1))) (format nil 2 t t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t (1 1 3 1))) (after-insert 2 t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t (1 1 3 1))))) (auto (file-error-data permission-denied \"Opening input file\" \"Permission denied\" t 4 t) (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1)) iso-latin-1-unix nil iso-latin-1-unix 0 nil ((1 . 3)) ((find insert-file-contents t t nil 6 (195 195 2 1 2 3 1 nil t t -77 nil (1 2 2 2))) (coding-enter 2 t utf-8-unix nil iso-latin-1-unix (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1))) (coding-exit iso-latin-1-unix nil (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1))) (format nil 2 t t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t (1 1 3 1))) (after-insert 2 t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t (1 1 3 1))))) (hooks (file-error-data permission-denied \"Opening input file\" \"Permission denied\" t 4 t) (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1)) iso-latin-1-unix nil iso-latin-1-unix 0 nil ((1 . 3)) ((find insert-file-contents t t nil 6 (195 195 2 1 2 3 1 nil t t -77 nil (1 2 2 2))) (coding-enter 2 t utf-8-unix nil iso-latin-1-unix (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1))) (coding-exit iso-latin-1-unix nil (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1))) (format nil 2 t t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t (1 1 3 1))) (after-insert 2 t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t (1 1 3 1))))) (both (file-error-data permission-denied \"Opening input file\" \"Permission denied\" t 4 t) (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1)) iso-latin-1-unix nil iso-latin-1-unix 0 nil ((1 . 3)) ((find insert-file-contents t t nil 6 (195 195 2 1 2 3 1 nil t t -77 nil (1 2 2 2))) (coding-enter 2 t utf-8-unix nil iso-latin-1-unix (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1))) (coding-exit iso-latin-1-unix nil (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t nil nil 2 t (1 1 3 1))) (format nil 2 t t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t (1 1 3 1))) (after-insert 2 t (#(\"Ã©\" 0 2 (charset iso-8859-1)) 1 1 3 t t nil 2 t (1 1 3 1))))) (unibyte (file-error-data permission-denied \"Opening input file\" \"Permission denied\" t 4 t) (\"\\303\\251\" 1 1 3 nil nil nil 2 t (1 1 3 1)) raw-text-unix nil raw-text-unix 0 nil ((1 . 3)) ((find insert-file-contents t t nil 6 (195 195 3 1 3 3 2 nil t t -77 nil (1 3 3 3))) (coding-enter 2 t utf-8-unix nil raw-text-unix (\"\\303\\251\" 1 1 3 nil nil nil 2 t (1 1 3 1))) (coding-exit raw-text-unix nil (\"\\303\\251\" 1 1 3 nil nil nil 2 t (1 1 3 1))) (format nil 2 t t (\"\\303\\251\" 1 1 3 nil t nil 2 t (1 1 3 1))) (after-insert 2 t (\"\\303\\251\" 1 1 3 nil t nil 2 t (1 1 3 1))))))""########
+        ]],
+    );
+}
+
+#[test]
+fn missing_replace_multibyte_probe_insertion() {
+    // M1: a mutating `file-coding-system-alist` callback running `(insert "\303\251")`
+    // during the raw unibyte probe must use GNU's unibyte byte/char accounting
+    // (`insert_1_both` adds 2 chars / 2 bytes) in both dev and release builds,
+    // then `decide_coding_unwind` re-decodes all 4 bytes to `"éé"`.
+    assert_oracle_parity_expect(
+        r########"(progn
+(setq print-escape-nonascii t)
+(defvar m1-ev nil)
+(defvar m1-mstart nil)
+(defvar m1-mend nil)
+(defvar m1-menda nil)
+(defun m1-markers ()
+  (list (marker-position m1-mstart)
+        (marker-position m1-mend)
+        (marker-position m1-menda)
+        (mark t)))
+(defun m1-find (_args)
+  (insert "\303\251")
+  (push (list (point) (point-max) (buffer-size)
+              (position-bytes (point-max))
+              enable-multibyte-characters (m1-markers))
+        m1-ev)
+  nil)
+(let* ((d (make-temp-file "m1-oracle-" t))
+       (f (expand-file-name "missing" d)))
+  (unwind-protect
+      (with-temp-buffer
+        (let ((m1-ev nil) m1-mstart m1-mend m1-menda)
+          (insert (string 233))
+          (goto-char 2)
+          (setq m1-mstart (copy-marker 1)
+                m1-mend (copy-marker 2)
+                m1-menda (copy-marker 2 t))
+          (set-mark 2)
+          (let* ((coding-system-for-read nil)
+                 (file-coding-system-alist '((".*" . m1-find)))
+                 (err (condition-case e
+                          (insert-file-contents f t nil nil t)
+                        (error (car e)))))
+            (list err (buffer-string) (buffer-size)
+                  (point) (point-max) (m1-markers) (nreverse m1-ev)))))
+    (delete-directory d t))))"########,
+        expect![[
+            r########""OK (file-missing \"éé\" 2 1 3 (1 1 3 1) ((4 4 3 5 nil (1 2 4 2))))""########
         ]],
     );
 }

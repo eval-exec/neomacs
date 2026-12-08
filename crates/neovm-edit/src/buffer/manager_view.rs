@@ -258,14 +258,20 @@ impl<'a> BufferManagerMut<'a> {
         self.manager.set_buffer_multibyte_flag(id, flag)
     }
 
+    // Used by RawUnibyteCodingProbeGuard through its host's exclusive view.
     #[inline]
-    pub fn set_buffer_enable_multibyte_characters_raw(
+    pub(super) fn enter_raw_unibyte_coding_probe_internal(&mut self, id: BufferId) -> Option<bool> {
+        self.manager.enter_raw_unibyte_coding_probe_internal(id)
+    }
+
+    #[inline]
+    pub(super) fn exit_raw_unibyte_coding_probe_internal(
         &mut self,
         id: BufferId,
-        flag: bool,
-    ) -> Option<()> {
+        saved_multibyte: bool,
+    ) {
         self.manager
-            .set_buffer_enable_multibyte_characters_raw(id, flag)
+            .exit_raw_unibyte_coding_probe_internal(id, saved_multibyte);
     }
 
     #[inline]

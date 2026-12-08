@@ -221,6 +221,16 @@ impl GapTextBackend {
         self.gap.insert_measured_emacs_bytes(pos, bytes, extent);
     }
 
+    pub(in crate::buffer) fn insert_measured_raw_unibyte_bytes(
+        &mut self,
+        pos: EmacsBytePos,
+        bytes: &[u8],
+        extent: TextExtent,
+    ) {
+        self.gap
+            .insert_measured_raw_unibyte_bytes(pos, bytes, extent);
+    }
+
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(in crate::buffer) fn delete_measured_range(&mut self, range: TextEditRange) {
         self.gap.delete_measured_range(range);
