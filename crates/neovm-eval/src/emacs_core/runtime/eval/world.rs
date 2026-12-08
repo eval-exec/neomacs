@@ -100,6 +100,11 @@ struct World {
     /// [`neovm_value::tagged::gc::AliasableBox`]): the owning accessors, the
     /// `Context`'s heap view and the TLS slot all derive from this pointer.
     tagged_heap: neovm_value::tagged::gc::AliasableBox<neovm_value::tagged::gc::TaggedHeap>,
+    /// World-owned ITU cons-write watch tables, per-prototype `Pending` words,
+    /// and sink state (AM2 §8 / H2 / C4). Declared strictly AFTER `tagged_heap`
+    /// so `World::drop` drops `tagged_heap` before `itu_write_state` and every
+    /// bound sink callback pointer stays valid for the full heap lifetime.
+    itu_write_state: Box<super::itu::WorldItuWriteState>,
     obarray: Box<UnsafeCell<Obarray>>,
     features: Box<UnsafeCell<Vec<SymId>>>,
     watchers: Box<UnsafeCell<VariableWatcherList>>,
@@ -248,6 +253,13 @@ pub enum DisplayAuthorityError {
 }
 
 impl WorldLease {
+    /// World-owned ITU cons-write invalidation state (watch tables, `Pending`
+    /// words, and sink counters). Shared provenance only.
+    #[inline(always)]
+    pub(in crate::emacs_core::eval) fn itu_write_state(&self) -> &super::itu::WorldItuWriteState {
+        &self.0.itu_write_state
+    }
+
     /// Take the session's one activation authority. The first call returns
     /// `Some`; every later call returns `None`. Visibility stops at
     /// `emacs_core::eval`, so a builtin module cannot name this accessor.
@@ -741,6 +753,13 @@ const _: () = {
     assert!(std::mem::offset_of!(ObarrayView, admission) == 2 * std::mem::size_of::<usize>());
 };
 impl ObarrayView {
+    /// Disjoint read-only access to this World's ITU cons-write invalidation
+    /// state without borrowing `Context.itu` or `Context.tagged_heap`.
+    #[inline(always)]
+    pub(in crate::emacs_core::eval) fn itu_write_state(&self) -> &super::itu::WorldItuWriteState {
+        self.lease.itu_write_state()
+    }
+
     /// Read-only raw pointer to the canonical atomic `function_epoch` word for
     /// non-TLS `WorldBases`, derived directly from `World`'s pinned
     /// `Box<UnsafeCell<Obarray>>` projection (`self.dispatch`) without forming
@@ -1685,11 +1704,22 @@ impl WorldStorageBuilder {
         // moving it into the World is a plain move: the address and the root
         // tag survive it. The TLS installation below re-derives from that
         // root, never from a `&mut` borrow of the heap.
-        let heap = self.tagged_heap;
+        let mut heap = self.tagged_heap;
+        let itu_write_state = Box::new(super::itu::WorldItuWriteState::new());
+        let world_generation = self.obarray.generation();
+        let cons_sink = itu_write_state.make_sink(heap.get_mut().heap_identity(), world_generation);
+        // SAFETY: `itu_write_state` is a stable heap-allocated `Sync`
+        // `WorldItuWriteState` placed after `tagged_heap` in `struct World`, so
+        // `tagged_heap` drops before `itu_write_state` and every vtable hook
+        // uses shared provenance only.
+        let install_status = unsafe { heap.get_mut().install_cons_write_sink(cons_sink) }
+            .expect("fresh World TaggedHeap must accept its WorldItuWriteState cons write sink");
+        debug_assert_eq!(install_status, neovm_value::HookInstallStatus::Installed);
         let lease = WorldLease(Arc::new(World {
             sole_context: sole_owner::SoleContextConstruction::new(),
             owned_roots: Box::new(UnsafeCell::new(self.owned_roots)),
             tagged_heap: heap,
+            itu_write_state,
             obarray: Box::new(UnsafeCell::new(self.obarray)),
             features: Box::new(UnsafeCell::new(self.features)),
             watchers: Box::new(UnsafeCell::new(self.watchers)),

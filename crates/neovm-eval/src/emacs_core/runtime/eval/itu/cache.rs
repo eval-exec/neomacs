@@ -1,4 +1,4 @@
-//! `Context`-owned side-table cache and Option A live cons-mutation guard for ITU.
+//! `Context`-owned ITU side-table cache backed by World-owned cons watches.
 //!
 //! Stores compiled hidden `ByteCodeFunction`s and their [`ItuFrameMap`]s keyed by
 //! `(body_bits, arglist_bits, binding_mode)` without modifying `LambdaObj` or
@@ -9,15 +9,15 @@
 //!   validated against GC cycle + function/special-var epochs to prevent ABA.
 //! - Compiled table: GC-rooted (`hidden_bc_value`, `body_root`, `arglist_root`),
 //!   capped at [`MAX_COMPILED_ENTRIES`] (4,096) with LRU eviction.
-//! - Live mutation guard (Option A, R3): 64-bit bloom filter + exact
-//!   `code_cons_map` so `setcar`/`setcdr` on any source cons cell immediately
-//!   invalidates owning entries with zero false negatives and negligible cost.
+//! - Live cons-mutation guard: World-owned watch tables and per-prototype
+//!   `Pending` words in [`WorldItuWriteState`], triggered via the per-heap
+//!   sealed `ConsWriteSink` on every live cons store.
 
 use super::eligibility::{ItuBindingMode, ItuRefusalReason};
 use super::frame_map::ItuFrameMap;
+use super::write_state::{ProtoHandle, WorldItuWriteState};
 use neovm_value::value::Value;
 use rustc_hash::FxHashMap;
-use smallvec::SmallVec;
 use std::sync::Arc;
 
 pub(crate) const MAX_COMPILED_ENTRIES: usize = 4_096;
@@ -63,8 +63,8 @@ pub(crate) struct CompiledEntry {
     pub(crate) special_var_epoch: u64,
     /// Immutable frame reconstruction side table.
     pub(crate) frame_map: Arc<ItuFrameMap>,
-    /// Source cons cell addresses registered in `code_cons_map` for O(1) cleanup.
-    pub(crate) source_conses: Vec<usize>,
+    /// World-owned prototype watch handle (`Pending` word + overflow gen + watched addrs).
+    pub(crate) proto: ProtoHandle,
     /// Set to true if any callee ever inspected a backtrace while this entry was
     /// active, pinning future calls to Tier-0 VM so exact PC/locals stay available.
     pub(crate) pin_vm: bool,
@@ -72,27 +72,19 @@ pub(crate) struct CompiledEntry {
     pub(crate) last_used: u64,
 }
 
-#[inline]
-fn bloom_mask(cons_bits: usize) -> u64 {
-    // Mix address bits (cons cells are 16-byte aligned, so low 4 bits are tag/zero)
-    // into 2 bit positions in a 64-bit bloom word.
-    let h = (cons_bits as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    let b1 = (h >> 58) & 63;
-    let b2 = (h >> 52) & 63;
-    (1u64 << b1) | (1u64 << b2)
+/// Reason a previously compiled cache entry was evicted on lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CompiledInvalidation {
+    Epoch,
+    Cons,
 }
 
-/// `Context`-owned ITU side-table cache.
+/// `Context`-owned ITU side-table cache (watch tables live in `WorldItuWriteState`).
 #[derive(Default)]
 pub(crate) struct ItuCache {
     heat: FxHashMap<ItuKey, u32>,
     refused: FxHashMap<ItuKey, RefusedEntry>,
     compiled: FxHashMap<ItuKey, CompiledEntry>,
-    /// 64-bit bloom filter over all `source_conses` currently in `compiled`.
-    /// Zero when `compiled.is_empty()`.
-    cons_bloom: u64,
-    /// Exact reverse map from cons cell tagged bits -> owning compiled `ItuKey`s.
-    code_cons_map: FxHashMap<usize, SmallVec<[ItuKey; 2]>>,
     /// Monotonic LRU clock.
     lru_clock: u64,
 }
@@ -105,6 +97,14 @@ impl ItuCache {
     #[inline]
     pub(crate) fn compiled_count(&self) -> usize {
         self.compiled.len()
+    }
+
+    #[inline]
+    pub(crate) fn live_compiled_count(&self, world: &WorldItuWriteState) -> usize {
+        self.compiled
+            .values()
+            .filter(|entry| !world.is_proto_invalidated(&entry.proto))
+            .count()
     }
 
     #[inline]
@@ -164,24 +164,32 @@ impl ItuCache {
         );
     }
 
-    /// Look up a compiled entry; returns `Some` if present and epochs match.
-    /// Returns `Err(true)` if an entry existed but was invalidated by an epoch move.
+    /// Look up a compiled entry; returns `Ok(Some(_))` if present, epochs match,
+    /// and its World-owned `Pending`/overflow state is clean.
     pub(crate) fn get_compiled_mut(
         &mut self,
+        world: &WorldItuWriteState,
         key: &ItuKey,
         function_epoch: u64,
         special_var_epoch: u64,
-    ) -> Result<Option<&mut CompiledEntry>, ()> {
-        let stale = match self.compiled.get(key) {
+    ) -> Result<Option<&mut CompiledEntry>, CompiledInvalidation> {
+        let invalidation = match self.compiled.get(key) {
             None => return Ok(None),
             Some(entry) => {
-                entry.special_var_epoch != special_var_epoch
+                if world.is_proto_invalidated(&entry.proto) {
+                    Some(CompiledInvalidation::Cons)
+                } else if entry.special_var_epoch != special_var_epoch
                     || entry.function_epoch != function_epoch
+                {
+                    Some(CompiledInvalidation::Epoch)
+                } else {
+                    None
+                }
             }
         };
-        if stale {
-            self.remove_compiled(key);
-            return Err(());
+        if let Some(kind) = invalidation {
+            self.remove_compiled(world, key);
+            return Err(kind);
         }
         self.lru_clock = self.lru_clock.wrapping_add(1);
         let tick = self.lru_clock;
@@ -200,10 +208,15 @@ impl ItuCache {
 
     /// Insert a compiled entry, evicting the LRU entry if at capacity.
     /// Returns `true` if an eviction occurred.
-    pub(crate) fn insert_compiled(&mut self, key: ItuKey, mut entry: CompiledEntry) -> bool {
+    pub(crate) fn insert_compiled(
+        &mut self,
+        world: &WorldItuWriteState,
+        key: ItuKey,
+        mut entry: CompiledEntry,
+    ) -> bool {
         let mut evicted = false;
         if self.compiled.contains_key(&key) {
-            self.remove_compiled(&key);
+            self.remove_compiled(world, &key);
         } else if self.compiled.len() >= MAX_COMPILED_ENTRIES {
             if let Some(lru_key) = self
                 .compiled
@@ -211,7 +224,7 @@ impl ItuCache {
                 .min_by_key(|(_, e)| e.last_used)
                 .map(|(&k, _)| k)
             {
-                self.remove_compiled(&lru_key);
+                self.remove_compiled(world, &lru_key);
                 evicted = true;
             }
         }
@@ -219,80 +232,24 @@ impl ItuCache {
         self.refused.remove(&key);
         self.lru_clock = self.lru_clock.wrapping_add(1);
         entry.last_used = self.lru_clock;
-        for &cons_bits in &entry.source_conses {
-            self.cons_bloom |= bloom_mask(cons_bits);
-            let owners = self.code_cons_map.entry(cons_bits).or_default();
-            if !owners.contains(&key) {
-                owners.push(key);
-            }
-        }
         self.compiled.insert(key, entry);
         evicted
     }
 
-    pub(crate) fn remove_compiled(&mut self, key: &ItuKey) -> bool {
+    pub(crate) fn remove_compiled(&mut self, world: &WorldItuWriteState, key: &ItuKey) -> bool {
         let Some(entry) = self.compiled.remove(key) else {
             return false;
         };
-        for cons_bits in entry.source_conses {
-            if let Some(owners) = self.code_cons_map.get_mut(&cons_bits) {
-                owners.retain(|k| k != key);
-                if owners.is_empty() {
-                    self.code_cons_map.remove(&cons_bits);
-                }
-            }
-        }
-        if self.compiled.is_empty() {
-            self.cons_bloom = 0;
-        }
+        world.unregister_proto(entry.proto.id);
         true
     }
 
-    /// Option A live mutation guard hook called by `setcar`/`setcdr`.
-    /// Fast path: one bloom-filter bitmask test (zero false negatives).
-    /// Returns the number of compiled entries invalidated.
-    #[inline]
-    pub(crate) fn on_cons_mutated(&mut self, cons_bits: usize) -> usize {
-        if self.cons_bloom == 0 {
-            return 0;
-        }
-        let mask = bloom_mask(cons_bits);
-        if (self.cons_bloom & mask) != mask {
-            return 0;
-        }
-        self.on_cons_mutated_slow(cons_bits)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn on_cons_mutated_slow(&mut self, cons_bits: usize) -> usize {
-        let Some(keys) = self.code_cons_map.remove(&cons_bits) else {
-            return 0;
-        };
-        let mut removed = 0usize;
-        for key in keys {
-            if self.remove_compiled(&key) {
-                removed += 1;
-            }
-        }
-        // Rebuild bloom filter if needed when the map shrinks to keep FP rate low.
-        if removed > 0 && !self.compiled.is_empty() {
-            let mut bloom = 0u64;
-            for &bits in self.code_cons_map.keys() {
-                bloom |= bloom_mask(bits);
-            }
-            self.cons_bloom = bloom;
-        }
-        removed
-    }
-
-    /// Clear all cached entries (used by tests and reset paths).
-    pub(crate) fn clear(&mut self) {
+    /// Clear all cached entries and unregister their World-owned watches.
+    pub(crate) fn clear(&mut self, world: &WorldItuWriteState) {
         self.heat.clear();
         self.refused.clear();
         self.compiled.clear();
-        self.code_cons_map.clear();
-        self.cons_bloom = 0;
+        world.clear_all_watches();
     }
 
     /// Trace all GC roots owned by compiled entries in the cache.

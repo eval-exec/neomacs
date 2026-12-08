@@ -174,6 +174,75 @@ fn zero_observable_leaks_and_error_data_identity() {
 }
 
 #[test]
+fn quoted_payload_mutation_preserves_compiled_entry_and_literal_identity() {
+    let mut ctx = new_itu_ctx(ItuMode::Verify, ItuTrigger::Call1);
+    let definition = r#"(fset 'itu-quoted-payload
+                 (eval '(function (lambda () '(old tail))) t))"#;
+    let first_call = "(setq itu-quoted-payload-object (itu-quoted-payload))";
+    let repeated_call = "(eq itu-quoted-payload-object (itu-quoted-payload))";
+    let mutation_probe = r#"(progn
+                 (setcar itu-quoted-payload-object 'new)
+                 (list (car itu-quoted-payload-object)
+                       (eq itu-quoted-payload-object (itu-quoted-payload))
+                       (car (itu-quoted-payload))))"#;
+    eval_str(&mut ctx, definition);
+    ctx.clear_itu_cache_for_test();
+
+    assert_eq!(eval_str(&mut ctx, first_call), "(old tail)");
+    assert!(ctx.itu_stats_for_test().compiled >= 1);
+    assert_eq!(ctx.itu_compiled_count_for_test(), 1);
+    assert_eq!(eval_str(&mut ctx, repeated_call), "t");
+    let before = ctx.itu_stats_for_test();
+    assert!(before.cache_hits >= 1);
+
+    let neo = eval_str(&mut ctx, mutation_probe);
+    assert_eq!(neo, "(new t new)");
+    let after = ctx.itu_stats_for_test();
+    let mode = neomacs_test_oracle::gnu::OracleMode::from_env()
+        .expect("valid explicit oracle mode for quoted-payload comparison");
+    eprintln!("ITU quoted payload: mode={mode:?}, Neo={neo:?}, before={before:?}, after={after:?}");
+    match mode {
+        neomacs_test_oracle::gnu::OracleMode::Snapshot => {
+            eprintln!("ITU quoted payload: UNATTESTED snapshot; all Context assertions still run");
+        }
+        neomacs_test_oracle::gnu::OracleMode::Verify
+        | neomacs_test_oracle::gnu::OracleMode::Live => {
+            let oracle = crate::test_utils::gnu_oracle();
+            let owner = crate::test_utils::CanonicalTestSpawn::new("itu-quoted-payload");
+            let form =
+                format!("(progn {definition} {first_call} {repeated_call} {mutation_probe})");
+            let printed_form = format!("(prin1 {form})");
+            let output = owner
+                .gnu_probe_command()
+                .args(["--batch", "--quick", "--eval", &printed_form])
+                .output()
+                .expect("run checked GNU quoted-payload comparison");
+            assert!(
+                output.status.success(),
+                "GNU quoted-payload comparison failed: {output:?}"
+            );
+            let gnu = String::from_utf8(output.stdout).expect("GNU printed UTF-8 result");
+            eprintln!(
+                "ITU quoted payload GNU: {}\n{}\nform={form}\nGNU={:?}, Neo={neo:?}, compiled_before={}, compiled_after={}",
+                oracle.stamp(),
+                oracle.recipe_check_output(),
+                gnu.trim(),
+                before.compiled,
+                after.compiled,
+            );
+            assert_eq!(gnu.trim(), neo);
+        }
+        neomacs_test_oracle::gnu::OracleMode::Refresh => {
+            panic!("quoted-payload comparison requires snapshot, verify or live, never refresh");
+        }
+    }
+    assert_eq!(after.cons_invalidations - before.cons_invalidations, 0);
+    assert_eq!(after.compiled, before.compiled);
+    assert_eq!(after.cache_hits - before.cache_hits, 2);
+    assert_eq!(ctx.itu_compiled_count_for_test(), 1);
+}
+
+#[test]
 fn live_invalidation_on_defvar_fset_and_setcar() {
     let mut ctx = new_itu_ctx(ItuMode::Verify, ItuTrigger::Call1);
     let out = eval_str(
@@ -447,4 +516,207 @@ fn bytecode_driver_keeps_live_itu_tracking_after_mode_override_off() {
     assert_eq!(ctx.itu.mode(), ItuMode::Off);
     assert!(ctx.itu_stats_for_test().compiled >= 1);
     assert!(ctx.itu.active_frames_is_empty());
+}
+
+#[test]
+fn quoted_spine_mutation_invalidates_via_world_sink() {
+    let mut ctx = new_itu_ctx(ItuMode::Verify, ItuTrigger::Call1);
+    eval_str(
+        &mut ctx,
+        r#"(fset 'itu-quote-spine (eval '(function (lambda () (quote (old tail)))) t))"#,
+    );
+    ctx.clear_itu_cache_for_test();
+
+    assert_eq!(eval_str(&mut ctx, "(itu-quote-spine)"), "(old tail)");
+    assert_eq!(ctx.itu_compiled_count_for_test(), 1);
+    let before_stats = ctx.itu_stats_for_test();
+    let before_sink = ctx.itu_sink_stats_for_test();
+    assert_eq!(before_sink.cons_invalidations, 0);
+    assert_eq!(before_sink.active_reservations, 0);
+
+    // Mutate the `(quote ...)` spine cell `(cdr qform)` itself: this changes
+    // what literal object the compiled code returns and MUST invalidate via the
+    // World-owned ConsWriteSink.
+    eval_str(
+        &mut ctx,
+        r#"(let* ((body (aref (symbol-function 'itu-quote-spine) 1))
+                  (qform (car body)))
+             (setcar (cdr qform) '(replaced)))"#,
+    );
+    let after_mut_sink = ctx.itu_sink_stats_for_test();
+    assert!(after_mut_sink.prepared_reserved >= 1);
+    assert!(after_mut_sink.premarked >= 1);
+    assert!(after_mut_sink.published >= 1);
+    assert!(after_mut_sink.cons_invalidations >= 1);
+    assert_eq!(after_mut_sink.active_reservations, 0);
+
+    assert_eq!(eval_str(&mut ctx, "(itu-quote-spine)"), "(replaced)");
+    assert!(ctx.itu_stats_for_test().compiled > before_stats.compiled);
+}
+
+#[test]
+fn two_world_isolation_unengaged_peer_and_separate_sinks() {
+    use std::sync::{Arc, Barrier};
+
+    // Each OS thread owns its own independent World and TaggedHeap. Synchronize
+    // both Worlds across three phases to verify per-World sink isolation while
+    // both heaps are simultaneously live.
+    let phase1_a_engaged = Arc::new(Barrier::new(2));
+    let phase2_b_unengaged_done = Arc::new(Barrier::new(2));
+    let phase3_b_engaged = Arc::new(Barrier::new(2));
+    let phase4_a_mutated = Arc::new(Barrier::new(2));
+
+    let b1 = Arc::clone(&phase1_a_engaged);
+    let b2 = Arc::clone(&phase2_b_unengaged_done);
+    let b3 = Arc::clone(&phase3_b_engaged);
+    let b4 = Arc::clone(&phase4_a_mutated);
+
+    let thread_b = std::thread::spawn(move || {
+        let mut ctx_b = new_itu_ctx(ItuMode::Off, ItuTrigger::Call1);
+        b1.wait();
+        assert!(!ctx_b.tagged_heap.is_itu_cons_engaged());
+
+        // Phase 2: mutate cons cells in unengaged World B while World A is engaged.
+        let b_out = eval_str(
+            &mut ctx_b,
+            r#"(let ((p (cons 'a 'b)))
+                 (setcar p 'x)
+                 (setcdr p 'y)
+                 p)"#,
+        );
+        assert_eq!(b_out, "(x . y)");
+        b2.wait();
+
+        // Phase 3: engage World B as well and compile a function in World B.
+        ctx_b.set_itu_mode_for_test(Some(ItuMode::Verify));
+        eval_str(
+            &mut ctx_b,
+            r#"(fset 'itu-iso-b (eval '(function (lambda () (let ((x 2)) (+ x 20)))) t))"#,
+        );
+        ctx_b.clear_itu_cache_for_test();
+        assert_eq!(eval_str(&mut ctx_b, "(itu-iso-b)"), "22");
+        assert!(ctx_b.tagged_heap.is_itu_cons_engaged());
+        let b_hits_before = ctx_b.itu_stats_for_test().cache_hits;
+        b3.wait();
+
+        // Phase 4: after World A mutates its own watched cell, World B's sink
+        // and cache must remain completely untouched.
+        b4.wait();
+        assert_eq!(ctx_b.itu_sink_stats_for_test().cons_invalidations, 0);
+        assert_eq!(ctx_b.itu_sink_stats_for_test().prepared_reserved, 0);
+        assert_eq!(eval_str(&mut ctx_b, "(itu-iso-b)"), "22");
+        assert_eq!(ctx_b.itu_stats_for_test().cache_hits, b_hits_before + 1);
+    });
+
+    let mut ctx_a = new_itu_ctx(ItuMode::Verify, ItuTrigger::Call1);
+    eval_str(
+        &mut ctx_a,
+        r#"(fset 'itu-iso-a (eval '(function (lambda () (let ((x 1)) (+ x 10)))) t))"#,
+    );
+    ctx_a.clear_itu_cache_for_test();
+    assert_eq!(eval_str(&mut ctx_a, "(itu-iso-a)"), "11");
+    assert!(ctx_a.tagged_heap.is_itu_cons_engaged());
+    phase1_a_engaged.wait();
+
+    // Wait for World B's unengaged mutations; World A's sink must stay quiet.
+    phase2_b_unengaged_done.wait();
+    assert_eq!(ctx_a.itu_sink_stats_for_test().prepared_reserved, 0);
+    assert_eq!(ctx_a.itu_sink_stats_for_test().cons_invalidations, 0);
+    assert_eq!(ctx_a.itu_sink_stats_for_test().active_reservations, 0);
+    let a_hits_before = ctx_a.itu_stats_for_test().cache_hits;
+    assert_eq!(eval_str(&mut ctx_a, "(itu-iso-a)"), "11");
+    assert_eq!(ctx_a.itu_stats_for_test().cache_hits, a_hits_before + 1);
+
+    // Wait for World B to engage, then mutate World A's watched body cons.
+    phase3_b_engaged.wait();
+    eval_str(
+        &mut ctx_a,
+        r#"(let ((body (aref (symbol-function 'itu-iso-a) 1)))
+             (setcar (cdr (cdr (nth 2 (car body)))) 100))"#,
+    );
+    assert!(ctx_a.itu_sink_stats_for_test().cons_invalidations >= 1);
+    assert_eq!(eval_str(&mut ctx_a, "(itu-iso-a)"), "101");
+    phase4_a_mutated.wait();
+
+    thread_b.join().expect("World B thread succeeded");
+}
+
+#[test]
+fn world_itu_write_state_reservation_overflow_and_u64_max_saturation() {
+    use super::write_state::{RESERVATION_RING_CAP, WorldItuWriteState};
+    use neovm_value::tagged::mutate::{ConsPrepareDecision, ConsSlot, ConsWriteRoute};
+
+    let state = WorldItuWriteState::new();
+    let watched_addr = 0x1000usize;
+    let unwatched_addr = 0x2000usize;
+    let proto = state.register_proto(vec![watched_addr]);
+    assert!(!state.is_proto_invalidated(&proto));
+    assert_eq!(
+        state.hook_prepare(unwatched_addr, ConsSlot::Car),
+        ConsPrepareDecision::Unwatched
+    );
+
+    // Exhaust all RESERVATION_RING_CAP slots.
+    let mut tickets = Vec::with_capacity(RESERVATION_RING_CAP);
+    for _ in 0..RESERVATION_RING_CAP {
+        match state.hook_prepare(watched_addr, ConsSlot::Car) {
+            ConsPrepareDecision::Watched(ConsWriteRoute::Reserved(ticket)) => {
+                tickets.push(ticket);
+            }
+            other => panic!("expected Reserved ticket, got {other:?}"),
+        }
+    }
+    assert_eq!(
+        state.stats_snapshot().active_reservations,
+        RESERVATION_RING_CAP
+    );
+
+    // 65th concurrent reservation must take the Overflow route.
+    assert_eq!(
+        state.hook_prepare(watched_addr, ConsSlot::Cdr),
+        ConsPrepareDecision::Watched(ConsWriteRoute::Overflow)
+    );
+    assert_eq!(state.stats_snapshot().prepared_overflow, 1);
+
+    // Overflow bump increments overflow_gen, premarks subscribers, and tracks
+    // active_overflow_writers until complete_overflow closes the interval.
+    state.hook_bump_overflow(watched_addr, ConsSlot::Cdr);
+    assert_eq!(state.overflow_gen(), 1);
+    assert_eq!(state.stats_snapshot().active_overflow_writers, 1);
+    assert!(state.is_proto_invalidated(&proto));
+    state.hook_complete_overflow(watched_addr, ConsSlot::Cdr);
+    assert_eq!(state.stats_snapshot().active_overflow_writers, 0);
+    assert_eq!(state.stats_snapshot().overflow_bumps, 1);
+    assert_eq!(state.stats_snapshot().overflow_completions, 1);
+
+    // Drain held tickets (half cancel, half premark+publish) and verify ring recycles.
+    for (i, ticket) in tickets.into_iter().enumerate() {
+        if i % 2 == 0 {
+            state.hook_cancel(ticket);
+        } else {
+            state.hook_premark(watched_addr, ConsSlot::Car, ticket);
+            state.hook_publish(watched_addr, ConsSlot::Car, ticket);
+        }
+    }
+    assert_eq!(state.stats_snapshot().active_reservations, 0);
+    let recycled = state.hook_prepare(watched_addr, ConsSlot::Car);
+    let ConsPrepareDecision::Watched(ConsWriteRoute::Reserved(ticket)) = recycled else {
+        panic!("expected recycled Reserved ticket, got {recycled:?}");
+    };
+    state.hook_cancel(ticket);
+    assert_eq!(state.stats_snapshot().active_reservations, 0);
+
+    // AM2 r6 N6: overflow_gen saturates at u64::MAX and never wraps to 0.
+    state.set_overflow_gen_for_test(u64::MAX - 1);
+    state.hook_bump_overflow(watched_addr, ConsSlot::Car);
+    assert_eq!(state.overflow_gen(), u64::MAX);
+    state.hook_bump_overflow(watched_addr, ConsSlot::Car);
+    assert_eq!(state.overflow_gen(), u64::MAX);
+    state.hook_complete_overflow(watched_addr, ConsSlot::Car);
+    state.hook_complete_overflow(watched_addr, ConsSlot::Car);
+    assert_eq!(state.stats_snapshot().active_overflow_writers, 0);
+
+    // After saturating at u64::MAX, even a newly registered proto is fail-closed.
+    let post_sat = state.register_proto(vec![watched_addr]);
+    assert!(state.is_proto_invalidated(&post_sat));
 }

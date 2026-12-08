@@ -817,10 +817,6 @@ pub unsafe extern "C" fn neovm_jit_setcar_collection(ctx: *mut u8, cell: i64, ne
         Value::from_bits(new_car as usize)
     };
     if compiled_cons_store(cell, new_car, false) {
-        if !ctx.is_null() {
-            // SAFETY: `ctx` is the live owner `Context` per function contract.
-            unsafe { (*(ctx as *mut Context)).itu_on_cons_mutated(cell) };
-        }
         return new_car.bits() as i64;
     }
     // SAFETY: `ctx` satisfies `neovm_jit_setcar_collection`'s live dormant `Context` contract.
@@ -847,10 +843,6 @@ pub unsafe extern "C" fn neovm_jit_setcar(ctx: *mut u8, cell: i64, new_car: i64)
         Value::from_bits(new_car as usize)
     };
     if neovm_value::tagged::mutate::set_cons_car(cell, new_car) {
-        if !ctx.is_null() {
-            // SAFETY: `ctx` is the live owner `Context` per function contract.
-            unsafe { (*(ctx as *mut Context)).itu_on_cons_mutated(cell) };
-        }
         return new_car.bits() as i64;
     }
     // SAFETY: `ctx` satisfies `neovm_jit_setcar`'s live owner `Context` contract.
@@ -873,10 +865,6 @@ pub unsafe extern "C" fn neovm_jit_setcdr_collection(ctx: *mut u8, cell: i64, ne
         Value::from_bits(new_cdr as usize)
     };
     if compiled_cons_store(cell, new_cdr, true) {
-        if !ctx.is_null() {
-            // SAFETY: `ctx` is the live owner `Context` per function contract.
-            unsafe { (*(ctx as *mut Context)).itu_on_cons_mutated(cell) };
-        }
         return new_cdr.bits() as i64;
     }
     // SAFETY: `ctx` satisfies `neovm_jit_setcdr_collection`'s live dormant `Context` contract.
@@ -903,10 +891,6 @@ pub unsafe extern "C" fn neovm_jit_setcdr(ctx: *mut u8, cell: i64, new_cdr: i64)
         Value::from_bits(new_cdr as usize)
     };
     if neovm_value::tagged::mutate::set_cons_cdr(cell, new_cdr) {
-        if !ctx.is_null() {
-            // SAFETY: `ctx` is the live owner `Context` per function contract.
-            unsafe { (*(ctx as *mut Context)).itu_on_cons_mutated(cell) };
-        }
         return new_cdr.bits() as i64;
     }
     // SAFETY: `ctx` satisfies `neovm_jit_setcdr`'s live owner `Context` contract.
