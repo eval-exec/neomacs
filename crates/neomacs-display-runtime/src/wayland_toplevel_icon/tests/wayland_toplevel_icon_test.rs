@@ -4,6 +4,9 @@ use winit::platform::wayland::EventLoopBuilderExtWayland;
 
 #[test]
 fn private_wayland_compositor_accepts_native_toplevel_icon() {
+    let _compositor = crate::wayland_live_test_compositor::PrivateWaylandCompositor::start_labwc(
+        "wayland-toplevel-icon",
+    );
     let mut builder = EventLoop::builder();
     EventLoopBuilderExtWayland::with_any_thread(&mut builder, true);
     let event_loop = builder
