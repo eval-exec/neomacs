@@ -251,7 +251,7 @@ impl DataControlReader {
             Err(err) => return Err(format!("data-control flush: {err}")),
         }
         let bytes = read_to_end_before(&mut reader, Instant::now() + TRANSFER_TIMEOUT)?;
-        Ok(TextRead::Text(mime.decode(&bytes)))
+        Ok(TextRead::Text(mime.into_foreign_value(bytes)))
     }
 }
 

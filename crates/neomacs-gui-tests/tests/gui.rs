@@ -492,3 +492,7 @@ mod window_skip_needs_no_redisplay_gui_oracle;
 #[cfg(target_os = "linux")]
 #[path = "motion_display_when_point_dependency.rs"]
 mod motion_display_when_point_dependency;
+
+#[cfg(target_os = "linux")]
+#[path = "clipboard_crlf_gui_oracle.rs"]
+mod clipboard_crlf_gui_oracle;

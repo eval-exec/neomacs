@@ -29,7 +29,9 @@ impl crate::emacs_core::eval::protocol::DisplayHost for NullDisplayHost {
         Ok(())
     }
 
-    fn clipboard_text(&mut self) -> Result<Option<String>, String> {
+    fn clipboard_text(
+        &mut self,
+    ) -> Result<Option<neomacs_display_protocol::SelectionValue>, String> {
         Ok(None)
     }
 
@@ -37,7 +39,9 @@ impl crate::emacs_core::eval::protocol::DisplayHost for NullDisplayHost {
         Ok(())
     }
 
-    fn primary_selection_text(&mut self) -> Result<Option<String>, String> {
+    fn primary_selection_text(
+        &mut self,
+    ) -> Result<Option<neomacs_display_protocol::SelectionValue>, String> {
         Ok(None)
     }
 

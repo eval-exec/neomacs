@@ -1,0 +1,144 @@
+;;; clipboard-crlf-probe.el --- #951 CRLF kill-ring and foreign EOL parity probe -*- lexical-binding: t -*-
+
+;; Supports two modes selected by `NEOMACS_CLIPBOARD_PROBE_MODE':
+;;
+;; 1. `kill-ring' (default):
+;;    - Optionally reads an externally seeded CLIPBOARD selection before any kill.
+;;    - Opens a mixed-EOL file (CRLF line 1, LF line 2, CRLF line 3).
+;;    - Kills line 1 with `kill-ring-save' (M-w), marks `(car kill-ring)' with
+;;      `yank-handler' = `(insert)', moves to char 12, and runs `yank' (C-y).
+;;    - Records buffer codepoints, `(car kill-ring)' codepoints, whether
+;;      `yank-handler' survived, and `(gui-selection-value)' AFTER the yank.
+;;    - Optionally holds the published CLIPBOARD selection alive while an
+;;      external X11/Wayland reader fetches it.
+;;    - Round-trips own `"A\rB\n\rC\r\n\r\nD"` and own `"a\r\nb\r\n"` via
+;;      `gui-set-selection' + `gui-get-selection' (both verbatim).
+;;
+;; 2. `foreign-eol':
+;;    - Reads an externally seeded CLIPBOARD selection with:
+;;      * `(gui-get-selection 'CLIPBOARD 'UTF8_STRING)'
+;;      * `(gui-selection-value)'
+;;      * `inhibit-eol-conversion' = t
+;;      * `selection-coding-system' = 'utf-8-unix
+;;    - Then sets our OWN `"a\r\nb\r\n"` and verifies `(gui-get-selection
+;;      'CLIPBOARD 'UTF8_STRING)' stays verbatim `(97 13 10 98 13 10)'.
+
+(defun neomacs-clipboard-crlf-probe--wait-for-file (path timeout-secs)
+  (let ((deadline (+ (float-time) timeout-secs)))
+    (while (and (not (file-exists-p path))
+                (< (float-time) deadline))
+      (sit-for 0.05))))
+
+(defun neomacs-clipboard-crlf-probe--run-foreign-eol (lines)
+  (let* ((u8 (gui-get-selection 'CLIPBOARD 'UTF8_STRING))
+         (sv (gui-selection-value))
+         (inhibit (let ((inhibit-eol-conversion t))
+                    (gui-get-selection 'CLIPBOARD 'UTF8_STRING)))
+         (unixcs (let ((selection-coding-system 'utf-8-unix))
+                   (gui-get-selection 'CLIPBOARD 'UTF8_STRING))))
+    (push (format "CLIPBOARD-951 FOREIGN-UTF8 %S"
+                  (if (stringp u8) (append u8 nil) u8))
+          lines)
+    (push (format "CLIPBOARD-951 FOREIGN-SELVAL %S"
+                  (if (stringp sv) (append sv nil) sv))
+          lines)
+    (push (format "CLIPBOARD-951 FOREIGN-INHIBIT-EOL %S"
+                  (if (stringp inhibit) (append inhibit nil) inhibit))
+          lines)
+    (push (format "CLIPBOARD-951 FOREIGN-UNIX-CS %S"
+                  (if (stringp unixcs) (append unixcs nil) unixcs))
+          lines))
+  (gui-set-selection 'CLIPBOARD "a\r\nb\r\n")
+  (let ((own (gui-get-selection 'CLIPBOARD 'UTF8_STRING)))
+    (push (format "CLIPBOARD-951 OWN-CRLF %S"
+                  (if (stringp own) (append own nil) own))
+          lines))
+  lines)
+
+(defun neomacs-clipboard-crlf-probe--run-kill-ring (lines)
+  (let* ((probe-file (or (getenv "NEOMACS_CLIPBOARD_PROBE_FILE")
+                         (error "NEOMACS_CLIPBOARD_PROBE_FILE is unset")))
+         (expect-external (getenv "NEOMACS_CLIPBOARD_EXPECT_EXTERNAL_READ"))
+         (publish-ready (getenv "NEOMACS_CLIPBOARD_PUBLISH_READY"))
+         (publish-done (getenv "NEOMACS_CLIPBOARD_PUBLISH_DONE")))
+    (when (and expect-external (not (string-empty-p expect-external)))
+      (let ((ext (gui-get-selection 'CLIPBOARD 'UTF8_STRING)))
+        (push (format "CLIPBOARD-951 EXTERNAL-READ %S"
+                      (if (stringp ext) (append ext nil) ext))
+              lines)))
+    (with-current-buffer (find-file-noselect probe-file)
+      (push (format "CLIPBOARD-951 BEFORE-CODING %S"
+                    buffer-file-coding-system)
+            lines)
+      (push (format "CLIPBOARD-951 BEFORE-BYTES %S"
+                    (append (buffer-substring-no-properties
+                             (point-min) (point-max))
+                            nil))
+            lines)
+      (goto-char 1)
+      (kill-ring-save (line-beginning-position)
+                      (progn (forward-line 1) (point)))
+      (when (stringp (car kill-ring))
+        (put-text-property 0 (length (car kill-ring))
+                           'yank-handler '(insert)
+                           (car kill-ring)))
+      (goto-char 12)
+      (yank)
+      (push (format "CLIPBOARD-951 AFTER-YANK %S"
+                    (append (buffer-substring-no-properties
+                             (point-min) (point-max))
+                            nil))
+            lines)
+      (push (format "CLIPBOARD-951 KILL-RING-ENTRY %S"
+                    (append (or (car kill-ring) "") nil))
+            lines)
+      (push (format "CLIPBOARD-951 YANK-HANDLER-SURVIVED %S"
+                    (and (stringp (car kill-ring))
+                         (equal (get-text-property 0 'yank-handler
+                                                   (car kill-ring))
+                                '(insert))))
+            lines)
+      (push (format "CLIPBOARD-951 GUI-SELECTION-VALUE %S"
+                    (let ((v (ignore-errors (gui-selection-value))))
+                      (if (stringp v) (append v nil) v)))
+            lines))
+    (when (and publish-ready publish-done
+               (not (string-empty-p publish-ready))
+               (not (string-empty-p publish-done)))
+      (with-temp-file publish-ready
+        (insert "ready\n"))
+      (neomacs-clipboard-crlf-probe--wait-for-file publish-done 15.0))
+    (gui-set-selection 'CLIPBOARD "A\rB\n\rC\r\n\r\nD")
+    (let ((mix (gui-get-selection 'CLIPBOARD 'UTF8_STRING)))
+      (push (format "CLIPBOARD-951 MIXED-ROUNDTRIP %S"
+                    (if (stringp mix) (append mix nil) mix))
+            lines))
+    (gui-set-selection 'CLIPBOARD "a\r\nb\r\n")
+    (let ((own-crlf (gui-get-selection 'CLIPBOARD 'UTF8_STRING)))
+      (push (format "CLIPBOARD-951 OWN-CRLF %S"
+                    (if (stringp own-crlf) (append own-crlf nil) own-crlf))
+            lines)))
+  lines)
+
+(defun neomacs-clipboard-crlf-probe--run ()
+  (let* ((out-file (or (getenv "NEOMACS_COMMIT_RESULT_FILE")
+                       (error "NEOMACS_COMMIT_RESULT_FILE is unset")))
+         (mode (or (getenv "NEOMACS_CLIPBOARD_PROBE_MODE") "kill-ring"))
+         (lines nil))
+    (condition-case err
+        (progn
+          (setq lines
+                (if (equal mode "foreign-eol")
+                    (neomacs-clipboard-crlf-probe--run-foreign-eol lines)
+                  (neomacs-clipboard-crlf-probe--run-kill-ring lines)))
+          (push "CLIPBOARD-CRLF-PASS" lines))
+      (error
+       (push (format "CLIPBOARD-951 ERROR %S" err) lines)))
+    (make-directory (file-name-directory out-file) t)
+    (with-temp-file out-file
+      (insert (mapconcat #'identity (nreverse lines) "\n") "\n"))
+    (kill-emacs 0)))
+
+(run-at-time 1.0 nil #'neomacs-clipboard-crlf-probe--run)
+
+;;; clipboard-crlf-probe.el ends here
