@@ -3741,33 +3741,6 @@ pub(crate) fn builtin_process_file_shell_command(
     super::super::callproc::builtin_process_file_shell_command(eval, args)
 }
 
-/// (process-lines PROGRAM &rest ARGS) -> list of lines
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_process_lines(
-    _eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    super::super::callproc::builtin_process_lines(_eval, args)
-}
-
-/// (process-lines-ignore-status PROGRAM &rest ARGS) -> list of lines
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_process_lines_ignore_status(
-    _eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    super::super::callproc::builtin_process_lines_ignore_status(_eval, args)
-}
-
-/// (process-lines-handling-status PROGRAM STATUS-HANDLER &rest ARGS) -> list of lines
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_process_lines_handling_status(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    super::super::callproc::builtin_process_lines_handling_status(eval, args)
-}
-
 /// (call-process-region START END PROGRAM &optional DELETE DESTINATION DISPLAY &rest ARGS)
 ///
 /// Pipes buffer region from START to END through PROGRAM.

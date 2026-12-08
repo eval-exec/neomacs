@@ -1011,30 +1011,6 @@ fn wait_for_process_output(
     result.map_err(|e| super::process::signal_process_io(error_context, None, e))
 }
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-fn run_process_capture_output(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    program: &LispString,
-    cmd_args: &[LispString],
-) -> Result<(i32, Vec<u8>), Flow> {
-    let mut command = new_child_command(resolve_call_process_program(eval, program)?);
-    command
-        .args(cmd_args.iter().map(lisp_string_to_os_string))
-        .stdin(ChildStdio::Null)
-        .stdout(ChildStdio::Piped)
-        .stderr(ChildStdio::Null);
-    let subprocess_dir = subprocess_default_directory(eval);
-    if let Some(dir) = &subprocess_dir {
-        command.current_dir(dir);
-    }
-    configure_subprocess_environment(eval, &mut command, subprocess_dir.as_deref());
-    let child = command
-        .spawn()
-        .map_err(|e| super::process::signal_process_io("Searching for program", None, e))?;
-    let output = wait_for_process_output(eval, child, "Searching for program")?;
-    Ok((output.status.code().unwrap_or(-1), output.stdout))
-}
-
 fn parse_optional_infile(args: &[Value], index: usize) -> Result<Option<LispString>, Flow> {
     if args.len() > index && !args[index].is_nil() {
         Ok(Some(
@@ -1057,17 +1033,6 @@ fn obarray_lisp_string_variable(
     } else {
         Ok(neovm_eval::emacs_core::builtins::expect_lisp_string(&value)?.clone())
     }
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-fn signal_process_lines_status_error(program: &LispString, status: i32) -> Flow {
-    signal(
-        "error",
-        vec![Value::string(format!(
-            "{} exited with status {status}",
-            neovm_value::emacs_char::to_utf8_lossy(program.as_bytes())
-        ))],
-    )
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -1712,54 +1677,6 @@ pub(crate) fn builtin_process_file_shell_command(
     Ok(result)
 }
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_process_lines(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_min_args("process-lines", &args, 1)?;
-    let program = neovm_eval::emacs_core::builtins::expect_lisp_string(&args[0])?.clone();
-    let cmd_args = super::process::parse_lisp_string_args_strict(&args[1..])?;
-    let (status, stdout) = run_process_capture_output(eval, &program, &cmd_args)?;
-    if status != 0 {
-        return Err(signal_process_lines_status_error(&program, status));
-    }
-    Ok(parse_output_lines(&stdout))
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_process_lines_ignore_status(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_min_args("process-lines-ignore-status", &args, 1)?;
-    let program = neovm_eval::emacs_core::builtins::expect_lisp_string(&args[0])?.clone();
-    let cmd_args = super::process::parse_lisp_string_args_strict(&args[1..])?;
-    let (_, stdout) = run_process_capture_output(eval, &program, &cmd_args)?;
-    Ok(parse_output_lines(&stdout))
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_process_lines_handling_status(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_min_args("process-lines-handling-status", &args, 2)?;
-    let program = neovm_eval::emacs_core::builtins::expect_lisp_string(&args[0])?.clone();
-    let status_handler = args[1];
-    let cmd_args = super::process::parse_lisp_string_args_strict(&args[2..])?;
-    let (status, stdout) = run_process_capture_output(eval, &program, &cmd_args)?;
-    let lines = parse_output_lines(&stdout);
-
-    if !status_handler.is_nil() {
-        let _ = eval.apply(status_handler, vec![Value::fixnum(status as i64)])?;
-    } else if status != 0 {
-        return Err(signal_process_lines_status_error(&program, status));
-    }
-
-    Ok(lines)
-}
-
 #[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_call_process_region(
@@ -1772,17 +1689,4 @@ pub(crate) fn builtin_call_process_region(
     let result = builtin_call_process_region_impl(eval, args)?;
     maybe_redisplay_sync_output(eval, &destination, display)?;
     Ok(result)
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-fn parse_output_lines(stdout: &[u8]) -> Value {
-    let mut text = String::from_utf8_lossy(stdout).into_owned();
-    if text.ends_with('\n') {
-        text.pop();
-    }
-    if text.is_empty() {
-        Value::NIL
-    } else {
-        Value::list(text.split('\n').map(Value::string).collect())
-    }
 }
