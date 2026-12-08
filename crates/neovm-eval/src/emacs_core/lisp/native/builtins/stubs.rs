@@ -112,11 +112,8 @@ struct NeomacsGuiFrameGeometry {
     left: i64,
     top: i64,
     native_insets: neovm_value::display_vocab::NativeFrameInsets,
-    /// Menu, tool and compact band excluding the tab bar: the external bars.
-    external_bar_height: i64,
-    menu_bar_global: bool,
+    chrome_model: crate::emacs_core::eval::data::window_state::GuiChromeModel,
     menu_bar_height: i64,
-    tool_bar_native_macos: bool,
     tool_bar_external: bool,
     tool_bar_height: i64,
     tab_bar_height: i64,
@@ -159,26 +156,35 @@ fn neomacs_gui_frame_geometry(
     if frame.effective_window_system().is_none() {
         return Ok(None);
     }
-    let external_bar_height = i64::from(frame.external_bar_height());
-    let tool_bar_position = frame
+    use crate::emacs_core::eval::data::window_state::GuiChromeModel;
+    let chrome_model = frame.gui_chrome_model();
+    let raw_tool_bar_position = frame
         .parameters
         .get(&Value::symbol("tool-bar-position"))
         .copied()
         .filter(|value| !value.is_nil())
         .unwrap_or_else(|| Value::symbol("top"));
-    let tool_bar_native_macos = frame.uses_native_macos_tool_bar();
-    // GNU `src/nsfns.m:3606-3607`: on macOS NS, `tool-bar-external` reflects
-    // `FRAME_EXTERNAL_TOOL_BAR(f)` for every GUI frame (including child frames,
-    // which have `tool-bar-lines = 0` -> `nil`).
-    let tool_bar_external = if cfg!(target_os = "macos") {
-        frame.has_external_macos_tool_bar()
-    } else {
-        true
+    let (tool_bar_external, tool_bar_height) = match chrome_model {
+        GuiChromeModel::GtkExternalBars => (true, i64::from(frame.reserved_tool_bar_height())),
+        // GNU `src/nsfns.m:3606-3607`: on macOS NS, `tool-bar-external` reflects
+        // `FRAME_EXTERNAL_TOOL_BAR(f)` for every GUI frame (including child frames,
+        // which have `tool-bar-lines = 0` -> `nil`).
+        GuiChromeModel::MacosNsGlobalMenuNativeToolBar => (
+            frame.has_external_macos_tool_bar(),
+            i64::from(frame.native_frame_insets.tool_bar_height()),
+        ),
+        // GNU `src/w32fns.c:9380, 9461`: on Windows w32, the tool bar is
+        // internal to the native client area, so `tool-bar-external` is nil
+        // and `tool-bar-size` reports the internal `FRAME_TOOL_BAR_HEIGHT`.
+        GuiChromeModel::W32InternalToolBar => (false, i64::from(frame.reserved_tool_bar_height())),
     };
-    let tool_bar_height = if tool_bar_native_macos {
-        i64::from(frame.native_frame_insets.tool_bar_height())
-    } else {
-        i64::from(frame.reserved_tool_bar_height())
+    let tool_bar_position = match chrome_model {
+        // GNU `src/w32fns.c:9462-9464`: `tool-bar-position` is nil when the
+        // internal tool bar has zero height.
+        GuiChromeModel::W32InternalToolBar if tool_bar_height == 0 => Value::NIL,
+        GuiChromeModel::GtkExternalBars
+        | GuiChromeModel::MacosNsGlobalMenuNativeToolBar
+        | GuiChromeModel::W32InternalToolBar => raw_tool_bar_position,
     };
     Ok(Some(NeomacsGuiFrameGeometry {
         width: i64::from(frame.width),
@@ -186,10 +192,8 @@ fn neomacs_gui_frame_geometry(
         left: frame.left_pos,
         top: frame.top_pos,
         native_insets: frame.native_frame_insets,
-        external_bar_height,
-        menu_bar_global: frame.uses_global_macos_menu_bar(),
+        chrome_model,
         menu_bar_height: i64::from(frame.menu_bar_height),
-        tool_bar_native_macos,
         tool_bar_external,
         tool_bar_height,
         tab_bar_height: i64::from(frame.tab_bar_height),
@@ -240,14 +244,24 @@ pub fn neomacs_frame_geometry_value(
     } else {
         0
     };
-    // GNU `src/nsfns.m:3573-3575`: on macOS NS, `tool_bar_width` is
-    // `outer_width - 2 * internal_border_width` when `tool_bar_height > 0`,
-    // and `0` otherwise.
+    use crate::emacs_core::eval::data::window_state::GuiChromeModel;
+    let menu_bar_external = match geometry.chrome_model {
+        GuiChromeModel::MacosNsGlobalMenuNativeToolBar => false,
+        GuiChromeModel::GtkExternalBars | GuiChromeModel::W32InternalToolBar => true,
+    };
     let tool_width = if geometry.tool_bar_height > 0 {
-        if geometry.tool_bar_native_macos {
-            (outer_width - 2 * geometry.internal_border_width).max(0)
-        } else {
-            geometry.width
+        match geometry.chrome_model {
+            // GNU `src/nsfns.m:3573-3575`: on macOS NS, `tool_bar_width` is
+            // `outer_width - 2 * internal_border_width` when `tool_bar_height > 0`.
+            GuiChromeModel::MacosNsGlobalMenuNativeToolBar => {
+                (outer_width - 2 * geometry.internal_border_width).max(0)
+            }
+            // GNU `src/w32fns.c:9465-9470`: on w32, the internal tool bar spans
+            // the native client width minus both internal borders.
+            GuiChromeModel::W32InternalToolBar => {
+                (geometry.width - 2 * geometry.internal_border_width).max(0)
+            }
+            GuiChromeModel::GtkExternalBars => geometry.width,
         }
     } else {
         0
@@ -273,12 +287,14 @@ pub fn neomacs_frame_geometry_value(
         // On macOS NS (`src/nsfns.m:3604-3605`), the menu bar lives in the
         // system global screen bar outside every window, so GNU reports
         // `(menu-bar-external . nil)` and `(menu-bar-size 0 . 0)`.
+        // On GTK and w32 (`src/xfns.c:6943`, `src/w32fns.c:9449`), the menu
+        // bar is external (`(menu-bar-external . t)`).
         entry(
             "menu-bar-external",
-            if geometry.menu_bar_global {
-                Value::NIL
-            } else {
+            if menu_bar_external {
                 Value::T
+            } else {
+                Value::NIL
             },
         ),
         entry("menu-bar-size", pair(menu_width, geometry.menu_bar_height)),

@@ -470,13 +470,14 @@ pub fn builtin_visible_frame_list(
 /// GNU Emacs returns the default character height in pixels for FRAME.
 fn live_frame_native_height(frame: &crate::window::Frame) -> i64 {
     if frame_uses_window_system_pixels(frame) {
-        // GNU's Gtk+ and NS builds report the native frame without the menu
-        // and tool bars (src/frame.c:4401-4418), the same bars `frame-edges`
-        // and `frame-outer-height` include.  Neomacs paints those bars inside
-        // its own window, so its stored pixel height counts them; subtract
-        // the bar band here to expose GNU's native-frame value.  The tab bar
-        // stays included, matching `frame-inner-height`'s own subtraction of
-        // `tab-bar-height` (lisp/frame.el:1913).
+        // GNU's `Fframe_native_height` (`src/frame.c:4401-4428`) excludes only
+        // the bars external to the native frame: both menu and tool bars on
+        // GTK/NS (`GuiChromeModel::GtkExternalBars` /
+        // `MacosNsGlobalMenuNativeToolBar`), and only the external menu bar on
+        // Windows w32 (`GuiChromeModel::W32InternalToolBar`, where the internal
+        // tool bar stays inside `GetClientRect` / `frame-native-height`,
+        // `src/w32fns.c:1700-1718, 1927-1960, 9449-9564`).  The tab bar always
+        // stays included (`lisp/frame.el:1913`).
         let external_bar_height = if frame.displays_chrome {
             frame.external_bar_height()
         } else {

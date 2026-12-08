@@ -15,8 +15,9 @@ use neovm_value::value::Value;
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 /// Canonical NS frames reserve two internal pixels on every edge
-/// (GNU nsfns.m:1348); the GTK3 profile defaults to zero.
-pub const GUI_DEFAULT_INTERNAL_BORDER_WIDTH: u32 = if cfg!(target_os = "macos") { 2 } else { 0 };
+/// (GNU nsfns.m:1348); the GTK3 and Windows profiles default to zero.
+pub const GUI_DEFAULT_INTERNAL_BORDER_WIDTH: u32 =
+    GuiChromeModel::host_default().default_internal_border_width();
 
 pub(crate) mod body;
 mod chrome;
@@ -759,7 +760,9 @@ impl FrameDivider {
     }
 }
 
-pub use neovm_eval::emacs_core::eval::data::window_state::{Frame, FrameManager, ToolkitToolBar};
+pub use neovm_eval::emacs_core::eval::data::window_state::{
+    Frame, FrameManager, GuiChromeModel, ToolkitToolBar,
+};
 
 pub use neovm_eval::emacs_core::eval::data::window_state::FrameCoordinateHit;
 

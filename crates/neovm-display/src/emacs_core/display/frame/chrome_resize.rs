@@ -60,14 +60,24 @@ impl ChromeChange {
         value: Value,
         previous: Option<&ChromeResizeTarget>,
     ) -> Result<Option<Self>, Flow> {
-        // The canonical GTK profile compensates tool/menu bar changes in core.
-        // NS instead follows AppKit's external NSToolbar allocation callbacks;
-        // applying GTK preservation to tool/menu bars there would introduce
+        let frames = eval.frame_manager();
+        let Some(frame) = frames.get(fid) else {
+            return Ok(None);
+        };
+        // GTK (`GtkExternalBars`) and Windows (`W32InternalToolBar`, GNU
+        // `w32_change_tool_bar_height`, `src/w32fns.c:1953-1959`) compensate
+        // tool/menu bar changes in core. NS (`MacosNsGlobalMenuNativeToolBar`)
+        // instead follows AppKit's external NSToolbar allocation callbacks;
+        // applying core preservation to tool/menu bars there would introduce
         // another divergence (N-607-ns-toolbar). Scroll bars, fringes, tab
         // bars, and internal borders participate on every GUI platform.
         let reason = match name {
-            "tool-bar-lines" if cfg!(target_os = "linux") => ImpliedResizeReason::ToolBarLines,
-            "menu-bar-lines" if cfg!(target_os = "linux") => ImpliedResizeReason::MenuBarLines,
+            "tool-bar-lines" if !frame.uses_native_macos_tool_bar() => {
+                ImpliedResizeReason::ToolBarLines
+            }
+            "menu-bar-lines" if !frame.uses_global_macos_menu_bar() => {
+                ImpliedResizeReason::MenuBarLines
+            }
             "tab-bar-lines" => ImpliedResizeReason::TabBarLines,
             "internal-border-width" => ImpliedResizeReason::InternalBorderWidth,
             "vertical-scroll-bars" => ImpliedResizeReason::VerticalScrollBars,
@@ -77,10 +87,6 @@ impl ChromeChange {
             "left-fringe" => ImpliedResizeReason::LeftFringe,
             "right-fringe" => ImpliedResizeReason::RightFringe,
             _ => return Ok(None),
-        };
-        let frames = eval.frame_manager();
-        let Some(frame) = frames.get(fid) else {
-            return Ok(None);
         };
         if !super::frame_uses_window_system_pixels(frame) || frame.parameter(name) == Some(value) {
             return Ok(None);

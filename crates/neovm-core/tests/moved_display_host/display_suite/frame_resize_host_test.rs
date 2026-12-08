@@ -1064,7 +1064,10 @@ impl ChromeResizeFixture {
         // pixels for both; GTK/Win32 reserve in-window bands.
         let menu_height = frame.menu_bar_height;
         let tool_bar_height = frame.tool_bar_height;
-        let initial_height = 560 + frame.external_bar_height();
+        // Total physical height for 560 px (35 rows) of text plus the realized
+        // in-window chrome bars (`menu + tool`: external on GTK, external menu
+        // + internal tool on w32, 0 + 0 on macOS NS).
+        let initial_height = 560 + menu_height + tool_bar_height;
         frame.resize_pixelwise(800, initial_height);
         let host = RecordingDisplayHost::with_resolved_frame_font(resolved_frame_font(
             "Chrome Mono",
@@ -2312,16 +2315,88 @@ fn set_frame_size_text_cells_add_chrome_once() {
                        (frame-text-lines) (frame-char-height))",
             )
             .unwrap();
+        let internal_tool_bar_height = fixture
+            .eval
+            .frame_manager()
+            .get(fixture.frame_id)
+            .unwrap()
+            .internal_tool_bar_height();
         assert_eq!(
             list_to_vec(&geometry).unwrap(),
             vec![
                 Value::fixnum(40),
-                Value::fixnum(i64::from(640 + tab_height + border_height)),
+                Value::fixnum(i64::from(
+                    640 + internal_tool_bar_height + tab_height + border_height
+                )),
                 Value::fixnum(40),
                 Value::fixnum(16),
             ]
         );
     }
+}
+
+#[test]
+fn w32_internal_tool_bar_toggle_and_resize_match_gnu_w32_chrome_model() {
+    use crate::window::GuiChromeModel;
+
+    // 1. Implied resize enabled (GNU `w32_change_tool_bar_height`, `src/w32fns.c:1953-1959`):
+    //    toggling `tool-bar-lines` off/on resizes the host window and native
+    //    height by the internal tool bar's pixel height while preserving 35 text rows.
+    let mut fixture = ChromeResizeFixture::new();
+    let (menu_height, tool_bar_height) = {
+        let frame = fixture
+            .eval
+            .frame_manager_mut()
+            .get_mut(fixture.frame_id)
+            .unwrap();
+        frame.gui_chrome_model = GuiChromeModel::W32InternalToolBar;
+        frame.set_parameter(Value::symbol("menu-bar-lines"), Value::fixnum(1));
+        frame.set_parameter(Value::symbol("tool-bar-lines"), Value::fixnum(1));
+        frame.sync_bar_heights_from_parameters();
+        let initial_height = 560 + frame.menu_bar_height + frame.tool_bar_height;
+        frame.resize_pixelwise(800, initial_height);
+        (frame.menu_bar_height, frame.tool_bar_height)
+    };
+    assert!(menu_height > 0 && tool_bar_height > 0);
+    // Initial: 560 text + internal tool_bar_height inside native height.
+    fixture.assert_geometry(100, 35, 560 + i64::from(tool_bar_height));
+
+    fixture
+        .eval
+        .eval_str("(modify-frame-parameters nil '((tool-bar-lines . 0)))")
+        .unwrap();
+    let off = fixture.requests.borrow().last().unwrap().clone();
+    assert_eq!((off.width, off.height), (800, 560 + menu_height));
+    fixture.acknowledge(&off);
+    fixture.assert_geometry(100, 35, 560);
+
+    fixture
+        .eval
+        .eval_str("(modify-frame-parameters nil '((tool-bar-lines . 1)))")
+        .unwrap();
+    let on = fixture.requests.borrow().last().unwrap().clone();
+    assert_eq!(
+        (on.width, on.height),
+        (800, 560 + menu_height + tool_bar_height)
+    );
+    fixture.acknowledge(&on);
+    fixture.assert_geometry(100, 35, 560 + i64::from(tool_bar_height));
+
+    // 2. Implied resize inhibited: disabling the internal tool bar keeps both
+    //    host window height and `frame-native-height` constant while giving the
+    //    freed internal tool-bar pixels to text rows (35 -> 37).
+    fixture
+        .eval
+        .eval_str("(setq frame-inhibit-implied-resize t)")
+        .unwrap();
+    fixture.requests.borrow_mut().clear();
+    fixture
+        .eval
+        .eval_str("(modify-frame-parameters nil '((tool-bar-lines . 0)))")
+        .unwrap();
+    assert!(fixture.requests.borrow().is_empty());
+    let expected_native = 560 + i64::from(tool_bar_height);
+    fixture.assert_geometry(100, expected_native / 16, expected_native);
 }
 
 /// Regression for #17883: `set-frame-size` on a live GUI frame must

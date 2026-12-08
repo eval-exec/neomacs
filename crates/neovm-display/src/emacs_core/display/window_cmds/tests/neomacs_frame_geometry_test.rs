@@ -54,23 +54,28 @@ fn frame_edges_nest_outer_native_and_inner_like_gnu() {
         (17, 34, 20),
         "setup keeps the realized bars"
     );
-    // 692 = 51 external + 20 tab + 2*2 border + 617 text area.
+    // 692 = 17 menu + 34 tool + 20 tab + 2*2 border + 617 text area.
     assert_eq!(
         answer(&mut ctx, "(neomacs-frame-edges nil 'outer-edges)"),
         "(0 0 832 692)"
     );
-    // Native edges start below the external menu/tool band but keep the tab
-    // bar and the internal border.
+    // Native edges start below the external bar band: 51 on GTK/NS (menu + tool)
+    // and 17 on Windows w32 (menu only; internal tool bar stays inside native).
+    let expected_native_edges = if cfg!(target_os = "windows") {
+        "(0 17 832 692)"
+    } else {
+        "(0 51 832 692)"
+    };
     assert_eq!(
         answer(&mut ctx, "(neomacs-frame-edges nil 'native-edges)"),
-        "(0 51 832 692)"
+        expected_native_edges
     );
     assert_eq!(
         answer(&mut ctx, "(neomacs-frame-edges)"),
-        "(0 51 832 692)",
+        expected_native_edges,
         "an absent TYPE means native edges, like Fx_frame_edges"
     );
-    // Inner edges skip the band, the internal border and the tab bar.
+    // Inner edges skip menu, tool (external or internal), border, and tab bar.
     assert_eq!(
         answer(&mut ctx, "(neomacs-frame-edges nil 'inner-edges)"),
         "(2 73 830 690)"
@@ -94,6 +99,10 @@ fn frame_geometry_counts_the_external_bar_band_without_moving_it() {
         // Top-level macOS frames source `tool-bar-size` from `native_frame_insets.tool_bar_height()`,
         // which is 0 here because no native AppKit NSToolbar inset was attached.
         "(tool-bar-size 0 . 0)"
+    } else if cfg!(target_os = "windows") {
+        // GNU `src/w32fns.c:9465-9470`: internal tool bar width excludes both
+        // internal borders (832 - 2*2 = 828).
+        "(tool-bar-size 828 . 34)"
     } else {
         "(tool-bar-size 832 . 34)"
     };
@@ -116,6 +125,9 @@ fn frame_geometry_counts_the_external_bar_band_without_moving_it() {
         // `tool-bar-lines` was not set on this synthetic frame, so GNU NS
         // `FRAME_EXTERNAL_TOOL_BAR(f)` is nil (`(tool-bar-external)`).
         "((menu-bar-external) (tool-bar-external) (tool-bar-position . top))"
+    } else if cfg!(target_os = "windows") {
+        // GNU `src/w32fns.c:9449, 9461-9464`: external menu bar, internal tool bar.
+        "((menu-bar-external . t) (tool-bar-external) (tool-bar-position . top))"
     } else {
         "((menu-bar-external . t) (tool-bar-external . t) (tool-bar-position . top))"
     };
@@ -128,12 +140,16 @@ fn frame_geometry_counts_the_external_bar_band_without_moving_it() {
         ),
         expected_bars
     );
-    // The native frame is the physical frame without the external band, so it
-    // keeps counting exactly that band as a difference.
+    // The native frame is the physical frame without the external band.
+    let expected_native_height = if cfg!(target_os = "windows") {
+        "675"
+    } else {
+        "641"
+    };
     assert_eq!(
         answer(&mut ctx, "(frame-native-height)"),
-        "641",
-        "692 physical - 51 external bars; the tab bar and border stay inside"
+        expected_native_height,
+        "692 physical minus external bars (51 on GTK/NS, 17 menu-only on w32)"
     );
     // GNU's `frame-geometry` dispatches to `x-frame-geometry` on an X frame
     // (lisp/frame.el:2164-2214), so the two names answer one alist.  Drive
@@ -200,9 +216,14 @@ fn x_frame_edges_share_the_gui_edges_builder() {
     let edges = |ctx: &mut Context, args: Vec<Value>| {
         print_value(&builtin_x_frame_edges(ctx, args).expect("x-frame-edges"))
     };
+    let expected_native_edges = if cfg!(target_os = "windows") {
+        "(0 17 832 692)"
+    } else {
+        "(0 51 832 692)"
+    };
     assert_eq!(
         edges(&mut ctx, vec![]),
-        "(0 51 832 692)",
+        expected_native_edges,
         "nil FRAME selects the live GUI frame; nil TYPE means native edges"
     );
     assert_eq!(
@@ -211,7 +232,7 @@ fn x_frame_edges_share_the_gui_edges_builder() {
     );
     assert_eq!(
         edges(&mut ctx, vec![Value::NIL, Value::symbol("native-edges")]),
-        "(0 51 832 692)"
+        expected_native_edges
     );
     assert_eq!(
         edges(&mut ctx, vec![Value::NIL, Value::symbol("inner-edges")]),
@@ -222,7 +243,7 @@ fn x_frame_edges_share_the_gui_edges_builder() {
             &mut ctx,
             vec![Value::NIL, Value::symbol("not-an-edge-type")]
         ),
-        "(0 51 832 692)",
+        expected_native_edges,
         "GNU maps every TYPE other than outer-edges/inner-edges to native"
     );
 }
@@ -283,20 +304,30 @@ fn frame_geometry_and_edges_include_native_titlebar_insets() {
         answer(&mut ctx, "(neomacs-frame-edges nil 'outer-edges)"),
         "(180 140 1012 864)"
     );
+    let expected_native_edges = if cfg!(target_os = "windows") {
+        "(180 189 1012 864)"
+    } else {
+        "(180 223 1012 864)"
+    };
+    let expected_native_height = if cfg!(target_os = "windows") {
+        "675"
+    } else {
+        "641"
+    };
     assert_eq!(
         answer(&mut ctx, "(neomacs-frame-edges nil 'native-edges)"),
-        "(180 223 1012 864)",
-        "140 outer top + 32 titlebar + 51 external bars = 223"
+        expected_native_edges,
+        "140 outer top + 32 titlebar + external bars (51 on GTK/NS, 17 on w32)"
     );
     assert_eq!(
         answer(&mut ctx, "(neomacs-frame-edges nil 'inner-edges)"),
         "(182 245 1010 862)",
-        "223 native top + 20 tab bar + 2 internal border = 245"
+        "140 outer top + 32 titlebar + 17 menu + 34 tool + 20 tab + 2 border = 245"
     );
     assert_eq!(
         answer(&mut ctx, "(frame-native-height)"),
-        "641",
-        "native height stays 692 - 51 = 641"
+        expected_native_height,
+        "native height stays 692 minus external bars (51 on GTK/NS, 17 on w32)"
     );
 
     // Child frame placed at (20, 30) inside the decorated parent.
@@ -722,4 +753,142 @@ fn macos_minibuffer_only_frame_never_enables_external_tool_bar() {
         "GNU ns_set_tool_bar_lines (nsfns.m:734) returns early on minibuffer-only frames"
     );
     assert_eq!(frame.tool_bar_height, 0);
+}
+
+/// Cross-platform verification of `GuiChromeModel::W32InternalToolBar` against
+/// GNU Emacs 31.1's `w32` source contract (`src/w32fns.c:1700-1718, 1927-1960,
+/// 9370-9565`, `src/frame.c:4401-4428`, `src/frame.h:1106-1143`,
+/// `src/window.c:5064-5095`):
+/// - Menu bar is external (`menu-bar-external = t`, excluded from native).
+/// - Tool bar is internal (`tool-bar-external = nil`, included in
+///   `frame-native-height` and `native-edges`, excluded from `inner-edges`,
+///   and included in `window-pixel-top` via `FRAME_TOP_MARGIN_HEIGHT`).
+/// - `tool-bar-size` spans `native_width - 2 * internal_border_width`, and
+///   `tool-bar-position` becomes `nil` when `tool_bar_height == 0`.
+#[test]
+fn w32_chrome_model_includes_internal_tool_bar_in_native_height_edges_and_geometry() {
+    use crate::window::GuiChromeModel;
+    use neovm_eval::emacs_core::eval::data::window_state::InternalBorderPart;
+
+    let expected_host_default = if cfg!(target_os = "macos") {
+        GuiChromeModel::MacosNsGlobalMenuNativeToolBar
+    } else if cfg!(target_os = "windows") {
+        GuiChromeModel::W32InternalToolBar
+    } else {
+        GuiChromeModel::GtkExternalBars
+    };
+    assert_eq!(GuiChromeModel::host_default(), expected_host_default);
+
+    let (mut ctx, frame_id) = gui_frame_context();
+    {
+        let frame = ctx.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.gui_chrome_model = GuiChromeModel::W32InternalToolBar;
+        frame.sync_window_area_bounds();
+    }
+
+    // 692 physical = 17 external menu + 34 internal tool + 20 tab + 2*2 border + 617 text.
+    assert_eq!(answer(&mut ctx, "(frame-native-height)"), "675");
+    assert_eq!(
+        answer(&mut ctx, "(neomacs-frame-edges nil 'outer-edges)"),
+        "(0 0 832 692)"
+    );
+    assert_eq!(
+        answer(&mut ctx, "(neomacs-frame-edges nil 'native-edges)"),
+        "(0 17 832 692)",
+        "native-edges starts below external menu bar (17) and includes internal tool bar (34)"
+    );
+    assert_eq!(
+        answer(&mut ctx, "(neomacs-frame-edges nil 'inner-edges)"),
+        "(2 73 830 690)",
+        "inner-edges excludes external menu (17), internal tool (34), tab (20), and border (2)"
+    );
+    assert_eq!(
+        answer(
+            &mut ctx,
+            "(list (assq 'menu-bar-external (neomacs-frame-geometry))
+                   (assq 'menu-bar-size (neomacs-frame-geometry))
+                   (assq 'tool-bar-external (neomacs-frame-geometry))
+                   (assq 'tool-bar-position (neomacs-frame-geometry))
+                   (assq 'tool-bar-size (neomacs-frame-geometry))
+                   (assq 'tab-bar-size (neomacs-frame-geometry)))"
+        ),
+        "((menu-bar-external . t) (menu-bar-size 832 . 17) (tool-bar-external) (tool-bar-position . top) (tool-bar-size 828 . 34) (tab-bar-size 828 . 20))"
+    );
+    // GNU `src/window.c:5077, 5093` + `src/frame.h:1139-1142`:
+    // root `pixel_top` = `FRAME_TOP_MARGIN_HEIGHT` = tool_bar (34) + tab_bar (20) = 54.
+    assert_eq!(
+        answer(&mut ctx, "(window-pixel-top (frame-root-window))"),
+        "54",
+        "w32 root window-pixel-top includes internal tool bar (34) + tab bar (20)"
+    );
+    // Internal border starts immediately below the external menu bar (y = 17..19).
+    {
+        let frame = ctx.frame_manager().get(frame_id).expect("frame");
+        assert_eq!(
+            frame.internal_border_part(400, 18),
+            InternalBorderPart::TopEdge
+        );
+        assert_eq!(
+            frame.internal_border_part(400, 691),
+            InternalBorderPart::BottomEdge
+        );
+    }
+
+    // Contrast with GTK external-bars model on the exact same frame state.
+    {
+        let frame = ctx.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.gui_chrome_model = GuiChromeModel::GtkExternalBars;
+    }
+    assert_eq!(answer(&mut ctx, "(frame-native-height)"), "641");
+    assert_eq!(
+        answer(&mut ctx, "(window-pixel-top (frame-root-window))"),
+        "20",
+        "GTK root window-pixel-top includes only tab bar (20)"
+    );
+
+    // Switch back to W32InternalToolBar and verify native Win32 frame insets
+    // (8 px external borders + 32 px title bar) and zero-height tool bar.
+    {
+        let frame = ctx.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.gui_chrome_model = GuiChromeModel::W32InternalToolBar;
+        frame.left_pos = 100;
+        frame.top_pos = 50;
+        frame.native_frame_insets = crate::window::NativeFrameInsets::new(8, 40, 8, 8);
+    }
+    assert_eq!(
+        answer(&mut ctx, "(neomacs-frame-edges nil 'outer-edges)"),
+        "(100 50 948 790)"
+    );
+    assert_eq!(
+        answer(&mut ctx, "(neomacs-frame-edges nil 'native-edges)"),
+        "(108 107 940 782)",
+        "50 outer top + 40 top inset + 17 external menu = 107"
+    );
+    assert_eq!(
+        answer(&mut ctx, "(neomacs-frame-edges nil 'inner-edges)"),
+        "(110 163 938 780)",
+        "107 native top + 34 internal tool + 20 tab + 2 border = 163"
+    );
+    assert_eq!(answer(&mut ctx, "(frame-native-height)"), "675");
+    assert_eq!(
+        answer(&mut ctx, "(assq 'tool-bar-size (neomacs-frame-geometry))"),
+        "(tool-bar-size 828 . 34)",
+        "tool-bar width matches native width minus 2*border (832 - 4 = 828), not outer width"
+    );
+
+    // Zero-height internal tool bar reports nil `tool-bar-position` and (0 . 0) size
+    // (`src/w32fns.c:9462-9471`).
+    {
+        let frame = ctx.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.tool_bar_height = 0;
+    }
+    assert_eq!(
+        answer(
+            &mut ctx,
+            "(list (assq 'tool-bar-external (neomacs-frame-geometry))
+                   (assq 'tool-bar-position (neomacs-frame-geometry))
+                   (assq 'tool-bar-size (neomacs-frame-geometry)))"
+        ),
+        "((tool-bar-external) (tool-bar-position) (tool-bar-size 0 . 0))"
+    );
 }

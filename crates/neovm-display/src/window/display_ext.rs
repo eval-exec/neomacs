@@ -525,7 +525,9 @@ impl DisplayFrameExt for Frame {
         self.set_known_parameter(FrameParam::RightFringe, Value::fixnum(8));
         self.set_known_parameter(
             FrameParam::InternalBorderWidth,
-            Value::fixnum(i64::from(super::GUI_DEFAULT_INTERNAL_BORDER_WIDTH)),
+            Value::fixnum(i64::from(
+                self.gui_chrome_model.default_internal_border_width(),
+            )),
         );
         self.set_known_parameter(FrameParam::BorderWidth, Value::fixnum(0));
         // GNU's `allocate_frame` initializes `tool-bar-position` to `top`

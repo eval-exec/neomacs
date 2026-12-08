@@ -190,6 +190,7 @@ fn width_only_gui_resize_keeps_exact_native_height_with_chrome_and_partial_row()
         .create_frame("F1", 745, 688, buffer);
     let frame = eval.frame_manager_mut().get_mut(frame_id).unwrap();
     frame.set_window_system(Some(Value::symbol("x")));
+    frame.gui_chrome_model = crate::window::GuiChromeModel::GtkExternalBars;
     frame.install_gnu_gui_default_parameters();
     frame.char_width = 9.0;
     frame.char_height = 18.0;
@@ -213,13 +214,58 @@ fn width_only_gui_resize_keeps_exact_native_height_with_chrome_and_partial_row()
         eval.eval_str("(frame-text-cols)").unwrap().as_int(),
         Some(91)
     );
-    // GNU's Gtk+ build reports the native frame without the external menu bar
-    // and tool bar (src/frame.c:4401-4418).  This fixture stores 688 px
-    // including the 18 px menu bar and 41 px tool bar, so the Lisp value is
-    // 688 - 59 = 629, the same interior the resize preserves.
+    // GNU's `Fframe_native_height` (`src/frame.c:4401-4428`) excludes only the
+    // external bars for the active chrome model: 688 - 59 = 629 under GTK/NS
+    // (`menu 18 + tool 41`) and 688 - 18 = 670 under Windows w32 (`menu 18`,
+    // internal tool bar kept inside native).
+    let expected_native_height = 688
+        - i64::from(
+            eval.frame_manager()
+                .get(frame_id)
+                .unwrap()
+                .external_bar_height(),
+        );
     assert_eq!(
         eval.eval_str("(frame-native-height)").unwrap().as_int(),
-        Some(629)
+        Some(expected_native_height)
+    );
+}
+
+#[test]
+fn width_only_gui_resize_preserves_w32_internal_tool_bar_native_height() {
+    use crate::window::GuiChromeModel;
+
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let buffer = eval.edit.buffers.create_buffer("*resize-w32*");
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("F1", 745, 688, buffer);
+    let frame = eval.frame_manager_mut().get_mut(frame_id).unwrap();
+    frame.set_window_system(Some(Value::symbol("neo")));
+    frame.gui_chrome_model = GuiChromeModel::W32InternalToolBar;
+    frame.install_gnu_gui_default_parameters();
+    frame.char_width = 9.0;
+    frame.char_height = 18.0;
+    frame.menu_bar_height = 18;
+    frame.tool_bar_height = 41;
+    frame.displays_chrome = true;
+    frame.resize_pixelwise(745, 688);
+    let host = RecordingDisplayHost::new();
+    let requests = host.resized.clone();
+    eval.set_display_host(Box::new(host));
+    eval.eval_str("(set-frame-width nil 91)").unwrap();
+    let request = requests.borrow().last().unwrap().clone();
+    assert_eq!((request.width, request.height), (851, 688));
+    eval.apply_resize_input_event(request.width, request.height, 1.0, frame_id.0, false)
+        .expect("resize redisplay");
+    assert_eq!(
+        eval.eval_str("(frame-text-cols)").unwrap().as_int(),
+        Some(91)
+    );
+    // 688 physical - 18 external menu bar = 670 native (41 px internal tool bar kept inside).
+    assert_eq!(
+        eval.eval_str("(frame-native-height)").unwrap().as_int(),
+        Some(670)
     );
 }
 
@@ -232,6 +278,7 @@ fn rejected_and_duplicate_native_resize_completions_preserve_actual_geometry() {
         .create_frame("F1", 745, 688, buffer);
     let frame = eval.frame_manager_mut().get_mut(frame_id).unwrap();
     frame.set_window_system(Some(Value::symbol("x")));
+    frame.gui_chrome_model = crate::window::GuiChromeModel::GtkExternalBars;
     frame.install_gnu_gui_default_parameters();
     frame.char_width = 9.0;
     frame.char_height = 18.0;

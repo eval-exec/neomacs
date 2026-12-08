@@ -3876,6 +3876,63 @@ pub enum ToolkitToolBar {
     Allocated,
 }
 
+/// Platform GUI chrome model governing how menu bars and tool bars partition
+/// outer, native, and inner frame rectangles.
+///
+/// Mirrors GNU Emacs 31.1 (`a360712c9d272d950d8d8255ef74570f7e90b7d9`):
+/// - [`Self::GtkExternalBars`] (Linux / GTK3, `src/xfns.c:6778-6958`,
+///   `src/frame.c:4401-4428`): both menu bar and tool bar live outside the
+///   native frame (`menu-bar-external = t`, `tool-bar-external = t`).
+/// - [`Self::MacosNsGlobalMenuNativeToolBar`] (macOS / NS,
+///   `src/nsfns.m:599-623, 723-771, 3554-3614`): menu bar is the global screen
+///   bar (`menu-bar-external = nil`, 0 in-window rows/pixels); tool bar is an
+///   external `NSToolbar` whose inset lives in
+///   `native_frame_insets.tool_bar_height()` (0 in-window rows/pixels).
+/// - [`Self::W32InternalToolBar`] (Windows / w32,
+///   `src/w32fns.c:1700-1718, 1927-1960, 9370-9565`, `src/frame.c:4401-4428`,
+///   `src/frame.h:1106-1143`, `src/window.c:5064-5095`): menu bar is external
+///   (`menu-bar-external = t`, outside `GetClientRect` / native frame), while
+///   the tool bar is internal (`tool-bar-external = nil`, inside the native
+///   frame and `FRAME_TOP_MARGIN_HEIGHT`, excluded from `inner-edges`).
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum GuiChromeModel {
+    /// Linux / GTK3: both menu bar and tool bar are external to the native frame.
+    GtkExternalBars,
+    /// macOS / NS: global system screen menu bar + external `NSToolbar`.
+    MacosNsGlobalMenuNativeToolBar,
+    /// Windows / w32: external menu bar + internal tool bar inside the native frame.
+    W32InternalToolBar,
+}
+
+impl GuiChromeModel {
+    /// Default GUI chrome model for the current host platform.
+    pub const fn host_default() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::MacosNsGlobalMenuNativeToolBar
+        } else if cfg!(target_os = "windows") {
+            Self::W32InternalToolBar
+        } else {
+            Self::GtkExternalBars
+        }
+    }
+
+    /// Canonical default `internal-border-width` in pixels for this chrome model.
+    /// GNU NS frames reserve 2 px on every edge (`src/nsfns.m:1348`); GTK3
+    /// (`src/xfns.c`) and Windows (`src/w32fns.c`) default to 0.
+    pub const fn default_internal_border_width(self) -> u32 {
+        match self {
+            Self::MacosNsGlobalMenuNativeToolBar => 2,
+            Self::GtkExternalBars | Self::W32InternalToolBar => 0,
+        }
+    }
+}
+
+impl Default for GuiChromeModel {
+    fn default() -> Self {
+        Self::host_default()
+    }
+}
+
 /// GNU `f->pointer_invisible` (`src/frame.h:437`, `src/frame.c:6973-7008`):
 /// whether the mouse pointer on a graphical frame is currently hidden while
 /// typing (`make-pointer-invisible`).
@@ -4020,6 +4077,8 @@ pub struct Frame {
     pub tool_bar_height: u32,
     /// Linux toolkit allocation for this frame. See [`ToolkitToolBar`].
     pub toolkit_tool_bar: ToolkitToolBar,
+    /// Platform chrome model governing outer/native/inner bar geometry.
+    pub gui_chrome_model: GuiChromeModel,
     /// Native input focus for a window-system frame. See [`FrameDisplayFocus`].
     pub display_focus: FrameDisplayFocus,
     /// The glyph rectangle the last `mouse-movement` reported on this frame
@@ -8282,6 +8341,7 @@ impl Frame {
             toolkit_tool_bar: ToolkitToolBar::Unallocated {
                 explicit_size_omitted: false,
             },
+            gui_chrome_model: GuiChromeModel::host_default(),
             display_focus: FrameDisplayFocus::Unfocused,
             last_mouse_glyph: None,
             tool_bar_items_packed: false,
@@ -9187,19 +9247,20 @@ impl Frame {
         self.tool_bar_height
     }
 
-    /// Whether this frame uses macOS's global screen menu bar (`[NSApp setMainMenu:]`)
-    /// rather than an in-window GPU menu bar.
-    ///
-    /// Mirrors GNU Emacs 31.1 `macos-ns` (`src/nsfns.m:3604-3605`, `src/nsmenu.m:140`):
-    /// top-level macOS GUI frames reserve zero in-window rows/pixels for the menu bar
-    /// and report `(menu-bar-external . nil)` and `(menu-bar-size 0 . 0)` even while
-    /// `(frame-parameter f 'menu-bar-lines)` is `1`.
+    /// Active GUI chrome model for this frame.
+    pub fn gui_chrome_model(&self) -> GuiChromeModel {
+        self.gui_chrome_model
+    }
+
     /// True when this frame uses macOS's global screen menu bar (`[NSApp setMainMenu:]`)
     /// rather than an in-window menu bar band. Matches GNU Emacs 31.1 `src/nsfns.m:599-623,
     /// 3604-3605`, where every macOS GUI frame (including child frames) reports
     /// `FRAME_MENU_BAR_LINES = 0`, `(menu-bar-external . nil)`, and `(menu-bar-size 0 . 0)`.
     pub fn uses_global_macos_menu_bar(&self) -> bool {
-        cfg!(target_os = "macos") && self.effective_window_system().is_some()
+        matches!(
+            self.gui_chrome_model,
+            GuiChromeModel::MacosNsGlobalMenuNativeToolBar
+        ) && self.effective_window_system().is_some()
     }
 
     /// True when this frame uses macOS's external `NSToolbar` model rather than
@@ -9214,7 +9275,25 @@ impl Frame {
     /// without a separate `NSWindow`) report `tool-bar-external = t` and
     /// `tool-bar-size = (0 . 0)` (matching `title-bar-size = (0 . 0)`).
     pub fn uses_native_macos_tool_bar(&self) -> bool {
-        cfg!(target_os = "macos") && self.effective_window_system().is_some()
+        matches!(
+            self.gui_chrome_model,
+            GuiChromeModel::MacosNsGlobalMenuNativeToolBar
+        ) && self.effective_window_system().is_some()
+    }
+
+    /// Tool-bar pixels included inside the native frame (`FRAME_TOOL_BAR_HEIGHT`
+    /// on internal-toolbar platforms such as GNU `w32`, `src/w32fns.c:1927-1960,
+    /// 9548-9564`). Zero on external-toolbar models (`GtkExternalBars`,
+    /// `MacosNsGlobalMenuNativeToolBar`).
+    pub fn internal_tool_bar_height(&self) -> u32 {
+        match self.gui_chrome_model {
+            GuiChromeModel::W32InternalToolBar if self.effective_window_system().is_some() => {
+                self.reserved_tool_bar_height()
+            }
+            GuiChromeModel::GtkExternalBars
+            | GuiChromeModel::MacosNsGlobalMenuNativeToolBar
+            | GuiChromeModel::W32InternalToolBar => 0,
+        }
     }
 
     /// Mirrors GNU `FRAME_MINIBUF_ONLY_P (f)` (`src/frame.h:839`): true when
@@ -9248,20 +9327,32 @@ impl Frame {
             .saturating_add(self.tab_bar_height) as f32
     }
 
-    /// Height of the menu and tool bar band Neomacs paints at the top of its
+    /// Height of the external bar band Neomacs paints at the top of its
     /// window, in pixels.
     ///
-    /// GNU's Gtk+ and NS builds keep the menu bar and tool bar outside the
-    /// native frame (`Fframe_native_height`'s doc in src/frame.c:4401-4418:
-    /// the native height "does not include the tool bar or menu bar"), so
-    /// `frame-pixel-height` must not count them.  The tab bar stays inside
-    /// the native frame: `frame-inner-height` subtracts it separately
-    /// (lisp/frame.el:1913).  `compact_bar_height` is Neomacs' exclusive
-    /// replacement for the menu/tool band, so it belongs to the same group.
+    /// - Under [`GuiChromeModel::GtkExternalBars`] and
+    ///   [`GuiChromeModel::MacosNsGlobalMenuNativeToolBar`], both the menu bar
+    ///   and the tool bar live outside the native frame (`Fframe_native_height`
+    ///   in `src/frame.c:4401-4428`), so `frame-pixel-height` excludes them.
+    /// - Under [`GuiChromeModel::W32InternalToolBar`] (GNU `w32`,
+    ///   `src/w32fns.c:1700-1718, 1927-1960, 9449-9564`), only the menu bar is
+    ///   external (`menu-bar-external = t`), while the tool bar is internal
+    ///   (`tool-bar-external = nil`) and stays included in `frame-native-height`
+    ///   and `native-edges`.
+    /// - The tab bar always stays inside the native frame (`lisp/frame.el:1913`),
+    ///   and `compact_bar_height` is Neomacs' exclusive replacement for the
+    ///   menu/tool band, so it stays in the external group.
     pub fn external_bar_height(&self) -> u32 {
-        self.menu_bar_height
-            .saturating_add(self.reserved_tool_bar_height())
-            .saturating_add(self.compact_bar_height)
+        match self.gui_chrome_model {
+            GuiChromeModel::GtkExternalBars | GuiChromeModel::MacosNsGlobalMenuNativeToolBar => {
+                self.menu_bar_height
+                    .saturating_add(self.reserved_tool_bar_height())
+                    .saturating_add(self.compact_bar_height)
+            }
+            GuiChromeModel::W32InternalToolBar => {
+                self.menu_bar_height.saturating_add(self.compact_bar_height)
+            }
+        }
     }
 
     pub(crate) fn default_vertical_scroll_bar_side(&self) -> Option<&'static str> {

@@ -2351,6 +2351,10 @@ pub(crate) fn gui_frame_edges_value(
     } else {
         0
     };
+    // GNU `src/w32fns.c:9548-9564`: under `GuiChromeModel::W32InternalToolBar`,
+    // the internal tool bar stays inside `native-edges` (`GetClientRect`) and
+    // is excluded from `inner-edges` alongside `tab_bar_height` and `border`.
+    let internal_tool_bar_h = i64::from(frame.internal_tool_bar_height());
     let native_top = outer_top
         .saturating_add(i64::from(insets.top).saturating_sub(native_tool_bar_h))
         .saturating_add(external_bar_height);
@@ -2371,6 +2375,7 @@ pub(crate) fn gui_frame_edges_value(
             Value::fixnum(
                 native_top
                     .saturating_add(native_tool_bar_h)
+                    .saturating_add(internal_tool_bar_h)
                     .saturating_add(border)
                     .saturating_add(i64::from(frame.tab_bar_height)),
             ),
