@@ -419,7 +419,11 @@ Also suppresses the Emacs-side blink timer since the render thread handles it."
     (advice-add 'blink-cursor-mode :after
                 #'neomacs--sync-cursor-blink-after-mode
                 '((name . neomacs-sync-blink))))
-  (neomacs--sync-cursor-blink t))
+  ;; Non-forced sync at setup: `neomacs--last-cursor-blink-sync' starts nil, so
+  ;; normal startup still publishes the initial `blink-cursor-mode' state while
+  ;; preserving a direct `(setopt neomacs-cursor-blink-enabled ...)' override
+  ;; set earlier in `init.el' before `window-setup-hook' runs (#840 W3 F1).
+  (neomacs--sync-cursor-blink))
 
 (defun x-clipboard-yank ()
   "Insert the clipboard contents, or the last stretch of killed text."

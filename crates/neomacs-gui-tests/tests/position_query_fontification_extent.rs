@@ -29,16 +29,18 @@ fn neomacs_binary(root: &Path) -> PathBuf {
 fn position_query_fontification_extent_matches_gnu() {
     let root = neomacs_infra::crate_root!().join("../..");
     let backend = GuiBackend::LinuxX11;
-    let artifact_root = root.join("target/neomacs-gui-tests");
+    let artifact_root =
+        neomacs_test_env::TestScratchDir::new(SCENARIO).expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifact_root)
         .expect("display session should start");
 
     let scenario = GuiScenario::new(SCENARIO, root.join(FIXTURE));
     let artifacts = GuiArtifactSet::new(&artifact_root, backend, SCENARIO);
-    let gnu_result_path = artifact_root.join(format!("{SCENARIO}.gnu-result.el"));
-    let neo_result_path = artifact_root.join(format!("{SCENARIO}.neomacs-result.el"));
-    let diff_path = artifact_root.join(format!("{SCENARIO}.diff"));
+    let gnu_result_path = artifact_root.join("position-query-fontification-extent.gnu-result.el");
+    let neo_result_path =
+        artifact_root.join("position-query-fontification-extent.neomacs-result.el");
+    let diff_path = artifact_root.join("position-query-fontification-extent.diff");
     let _ = std::fs::remove_file(&gnu_result_path);
     let _ = std::fs::remove_file(&neo_result_path);
 

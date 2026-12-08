@@ -415,7 +415,7 @@ mirrors `blink-cursor-mode' (including a pre-setup `(blink-cursor-mode -1)')."
 
 Normally you want `blink-cursor-mode' instead: Neomacs mirrors that variable
 into the renderer, so this follows it.  Setting this directly overrides the
-mirror until `blink-cursor-mode' next changes."
+mirror until `blink-cursor-mode' or `blink-cursor-interval' next changes."
   :type 'boolean
   :group 'neomacs-cursor
   :initialize #'neomacs--initialize-cursor-blink-custom

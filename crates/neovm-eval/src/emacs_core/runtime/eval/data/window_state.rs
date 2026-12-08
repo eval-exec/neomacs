@@ -4781,19 +4781,6 @@ impl WindowDisplaySnapshotFreshness {
         expected.redisplay_generation = self.redisplay_generation;
         self == &expected
     }
-
-    /// Like [`Self::same_viewport_rows`], but also ignores `window.point`.
-    ///
-    /// Valid ONLY for row/column geometry queries (such as `vertical-motion`)
-    /// after verifying that bare point movement cannot alter body row geometry
-    /// in this buffer (no `display-line-numbers` and no static `composition`
-    /// text properties that uncompose when point enters their interior).
-    pub fn same_viewport_rows_ignoring_point(&self, current: &Self) -> bool {
-        let mut expected = current.clone();
-        expected.redisplay_generation = self.redisplay_generation;
-        expected.window.point = self.window.point;
-        self == &expected
-    }
 }
 
 impl WindowDisplaySnapshot {

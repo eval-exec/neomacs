@@ -1272,7 +1272,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
                     &mut not_walked_lacks_display_when,
                 );
             if allow_ignore_point {
-                recorded.same_viewport_rows_ignoring_point(current)
+                same_viewport_rows_ignoring_point(recorded, current)
             } else {
                 recorded.same_viewport_rows(current)
             }
@@ -1357,6 +1357,20 @@ fn effective_window_layout_inputs(
     Some(window)
 }
 
+/// Private to the display-freshness gate (`#840` W3 F7): compares viewport row
+/// inputs while ignoring `redisplay_generation` and `window.point`. Only called
+/// after `point_move_affects_body_geometry` and
+/// `snapshot_display_when_allows_point_ignore` have certified safety.
+fn same_viewport_rows_ignoring_point(
+    recorded: &WindowDisplaySnapshotFreshness,
+    current: &WindowDisplaySnapshotFreshness,
+) -> bool {
+    let mut expected = current.clone();
+    expected.redisplay_generation = recorded.redisplay_generation;
+    expected.window.point = recorded.window.point;
+    recorded == &expected
+}
+
 /// Shared body-geometry point-dependency check used by both motion queries
 /// (`vertical-motion`, `line-pixel-height`, scroll motion) and position queries
 /// (`pos-visible-in-window-p`, `posn-at-point`).
@@ -1374,12 +1388,14 @@ fn point_move_affects_body_geometry(
         && eval
             .variable_value_in_buffer_inline(Some(buffer), WellKnown::DisplayLineNumbers.id())
             .is_some_and(|value| !value.is_nil());
-    // GNU `src/xdisp.c:20562-20563`: `composition-break-at-point` and
-    // `hscrolling_current_line_p` (`auto-hscroll-mode` = `current-line`) make
-    // row geometry depend on point.
-    let composition_break_at_point = eval
-        .visible_variable_value_or_nil("composition-break-at-point")
-        .is_truthy();
+    // GNU `src/xdisp.c:20554,20562-20563`: `composition-break-at-point` and
+    // `hscrolling_current_line_p` (`auto-hscroll-mode` = `current-line`) are
+    // read in the window's buffer (`w->contents`, NOT the current buffer) and
+    // make row geometry depend on point (`#840` W3 F5).
+    let composition_break_at_point =
+        neovm_value::intern::lookup_interned("composition-break-at-point")
+            .and_then(|sym| eval.variable_value_in_buffer_inline(Some(buffer), sym))
+            .is_some_and(|value| !value.is_nil());
     let current_line_hscroll = eval
         .variable_value_in_buffer_inline(Some(buffer), WellKnown::AutoHscrollMode.id())
         .is_some_and(|value| value.is_symbol_named("current-line", eval.symbol_mode()));

@@ -4955,6 +4955,57 @@ fn motion_and_position_gate_honors_three_state_display_when_and_point_sensitive_
     eval.eval_str("(setq composition-break-at-point nil)")
         .expect("clear composition-break-at-point");
 
+    // Wave 3 F5: `composition-break-at-point` MUST be read from the window's
+    // buffer (`w->contents`, GNU `xdisp.c:20554`), NOT the current buffer.
+    // Set buffer-local `composition-break-at-point = t` in the window's buffer
+    // while switching current buffer to an unrelated scratch buffer (where it
+    // is nil): reuse MUST still be denied. Conversely, setting it buffer-local
+    // only in the other current buffer MUST NOT deny reuse for the window's
+    // buffer.
+    let other_buf_id = eval
+        .edit
+        .buffers
+        .create_buffer(" *w3-f5-other-current-buf*");
+    eval.eval_str("(set (make-local-variable 'composition-break-at-point) t)")
+        .expect("set buffer-local composition-break-at-point in window buffer");
+    eval.set_current_buffer_unrecorded(other_buf_id)
+        .expect("switch to other current buffer");
+    let live = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("live freshness");
+    assert!(
+        eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &live)
+            .is_none(),
+        "F5: window buffer's local composition-break-at-point=t must deny motion reuse even when current buffer differs"
+    );
+    assert!(
+        !eval.retained_position_rows_fresh_ignoring_point(fid, wid, buf_id, &live),
+        "F5: window buffer's local composition-break-at-point=t must deny position reuse even when current buffer differs"
+    );
+    // Flip: clear in window's buffer, set buffer-local t in other current buffer -> reuse allowed.
+    eval.set_current_buffer_unrecorded(buf_id)
+        .expect("switch back to window buffer");
+    eval.eval_str("(kill-local-variable 'composition-break-at-point)")
+        .expect("clear window buffer local");
+    eval.set_current_buffer_unrecorded(other_buf_id)
+        .expect("switch to other current buffer");
+    eval.eval_str("(set (make-local-variable 'composition-break-at-point) t)")
+        .expect("set local in other buffer");
+    let live = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("live freshness");
+    assert!(
+        eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &live)
+            .is_some(),
+        "F5: other current buffer's local composition-break-at-point=t must not deny reuse for window buffer"
+    );
+    assert!(
+        eval.retained_position_rows_fresh_ignoring_point(fid, wid, buf_id, &live),
+        "F5: other current buffer's local composition-break-at-point=t must not deny position reuse for window buffer"
+    );
+    eval.set_current_buffer_unrecorded(buf_id)
+        .expect("restore window buffer as current");
+
     // Item 8: `auto-hscroll-mode = 'current-line` denies BOTH motion and
     // position point-ignoring reuse.
     eval.eval_str("(setq auto-hscroll-mode 'current-line)")

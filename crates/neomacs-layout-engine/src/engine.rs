@@ -647,6 +647,51 @@ fn position_query_span_may_have_invisible(
     {
         return true;
     }
+    // GNU `lookup_char_property` (`src/intervals.c:1733-1743`, `#840` W3 F4):
+    // also honor `char-property-alias-alist` entries for `invisible` and
+    // `default-text-properties` supplying `invisible`.
+    if let Some(mut alist) = crate::neovm_bridge::visible_display_value(
+        evaluator,
+        buf_id,
+        crate::neovm_bridge::LayoutVar::CharPropertyAliasAlist.sym_id(),
+    ) {
+        while alist.is_cons() {
+            let entry = alist.cons_car();
+            alist = alist.cons_cdr();
+            if entry.is_cons() && entry.cons_car().bits() == invisible_key.bits() {
+                let mut aliases = entry.cons_cdr();
+                while aliases.is_cons() {
+                    let alias = aliases.cons_car();
+                    aliases = aliases.cons_cdr();
+                    if buffer.text_props_property_name_presence(alias)
+                        != neovm_core::buffer::text_props::PropertyNamePresence::DefinitelyAbsent
+                        || buffer.overlays().may_contain_property(alias)
+                    {
+                        return true;
+                    }
+                }
+                break;
+            }
+        }
+    }
+    if let Some(mut defaults) = crate::neovm_bridge::visible_display_value(
+        evaluator,
+        buf_id,
+        crate::neovm_bridge::LayoutVar::DefaultTextProperties.sym_id(),
+    ) {
+        while defaults.is_cons() {
+            let prop = defaults.cons_car();
+            let rest = defaults.cons_cdr();
+            if !rest.is_cons() {
+                break;
+            }
+            let val = rest.cons_car();
+            defaults = rest.cons_cdr();
+            if prop.bits() == invisible_key.bits() && !val.is_nil() {
+                return true;
+            }
+        }
+    }
     // Narrow `category`: ordinary button/link categories (such as
     // `make-text-button`'s `default-button`) do not supply `invisible` on their
     // symbol plist and should not disable speculative prepass.
