@@ -600,6 +600,23 @@ fn the_storage_only_restore_republishes_buffer_local_mirrors() {
     assert_eq!(ev.max_depth, 300);
 }
 
+/// `set-buffer-local-toplevel-value` in the current buffer, with no `let`
+/// of the variable active, makes a local and sets it (GNU eval.c:875-876,
+/// `Fset (Fmake_local_variable (var), value)`), so the mirror shows the new
+/// local at once. RED before (Option S r2, lead #21940 item 5): that
+/// fallback stored the value without publishing it, and the limit stayed the
+/// default until the next switch.
+#[test]
+fn set_buffer_local_toplevel_value_in_the_current_buffer_publishes_the_mirror() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    eval(
+        &mut ev,
+        "(progn (set-buffer (get-buffer-create \" toplevel-x\")) (set-buffer-local-toplevel-value 'max-lisp-eval-depth 300))",
+    );
+    assert_eq!(eval(&mut ev, "max-lisp-eval-depth"), "300");
+    assert_eq!(ev.max_depth, 300);
+}
+
 /// The obarray's list of host-mirrored variables, which decides when a
 /// buffer switch must look at the mirrors at all, is the mirror table's own
 /// list, in the same order.

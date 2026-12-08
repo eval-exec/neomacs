@@ -581,6 +581,15 @@ pub fn builtin_set_buffer_local_toplevel_value(
     let result = (|| {
         builtin_make_local_variable(ctx, &[args[0]])?;
         super::eval::set_runtime_binding_in_state(ctx, resolved, args[1])?;
+        // GNU's `Fset (Fmake_local_variable (var), value)` (eval.c:875-876)
+        // updates the C variable the current buffer sees, so a host mirror of
+        // the variable publishes the new local, as every other write of it
+        // does. A buffer only visited here is re-left through the switch
+        // seam below, which refreshes the mirror for the restored buffer.
+        if ctx.runtime_binding_has_projection(resolved) {
+            let visible = ctx.visible_variable_value_or_nil_by_id(resolved);
+            ctx.publish_buffer_local_binding_write_by_resolved_id(buffer_id, resolved, visible);
+        }
         Ok(Value::NIL)
     })();
 

@@ -1508,3 +1508,24 @@ fn green_a_parked_thread_sees_its_quit_flag_cleared_while_it_waited() {
         expect_test::expect![[r#""OK (t nil nil)""#]],
     );
 }
+
+/// `set-buffer-local-toplevel-value` in the current buffer, outside any
+/// `let` of the variable, gives the buffer a local value at once (GNU
+/// eval.c:875-876, `Fset (Fmake_local_variable (var), value)`), so the depth
+/// limit is the new local right away (Option S r2, lead #21940 item 5).
+#[test]
+fn green_set_buffer_local_toplevel_value_sets_the_current_buffers_depth_limit() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (list (with-temp-buffer
+          (set-buffer-local-toplevel-value 'max-lisp-eval-depth 200)
+          (list max-lisp-eval-depth (local-variable-p 'max-lisp-eval-depth)
+                (condition-case e (neovm-gr-d 300) (error (car e)))))
+        (condition-case e (neovm-gr-d 300) (error (car e)))))
+"##,
+        expect_test::expect![[r#""OK ((200 t excessive-lisp-nesting) 300)""#]],
+    );
+}
