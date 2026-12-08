@@ -686,7 +686,8 @@ pub fn builtin_defalias(eval: &mut super::eval::Context, args: Vec<Value>) -> Ev
     eval.record_defalias_function_history(result);
     match action {
         DefaliasAction::SetFunction { symbol, definition } => {
-            if let Some(prev_fn) = eval.obarray().symbol_function_id(symbol)
+            let prev_fn = eval.obarray().symbol_function_id(symbol);
+            if let Some(prev_fn) = prev_fn
                 && prev_fn != definition
             {
                 eval.retire_nmjit_for_fn(prev_fn);
@@ -695,6 +696,12 @@ pub fn builtin_defalias(eval: &mut super::eval::Context, args: Vec<Value>) -> Ev
                 symbol,
                 definition,
                 neovm_value::symbol::FunctionEpochBump::Defalias,
+            );
+            crate::emacs_core::eval::keymap_lookup::note_keymap_autoload_function_mutation(
+                eval.obarray(),
+                prev_fn,
+                Some(definition),
+                eval.symbol_mode(),
             );
         }
         DefaliasAction::CallHook {
@@ -705,11 +712,18 @@ pub fn builtin_defalias(eval: &mut super::eval::Context, args: Vec<Value>) -> Ev
             let sym_id = symbol_value.as_symbol_id(eval.symbol_mode());
             let prev_fn = sym_id.and_then(|s| eval.obarray().symbol_function_id(s));
             eval.apply(hook, vec![symbol_value, definition])?;
-            if let (Some(s), Some(old)) = (sym_id, prev_fn)
-                && eval.obarray().symbol_function_id(s) != Some(old)
+            let new_fn = sym_id.and_then(|s| eval.obarray().symbol_function_id(s));
+            if let (Some(_s), Some(old)) = (sym_id, prev_fn)
+                && new_fn != Some(old)
             {
                 eval.retire_nmjit_for_fn(old);
             }
+            crate::emacs_core::eval::keymap_lookup::note_keymap_autoload_function_mutation(
+                eval.obarray(),
+                prev_fn,
+                new_fn,
+                eval.symbol_mode(),
+            );
         }
     }
     if let Some(symbol) = result.as_symbol_id(eval.symbol_mode()) {

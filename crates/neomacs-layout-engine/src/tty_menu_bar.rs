@@ -37,9 +37,9 @@ use neovm_core::emacs_core::Context;
 use neovm_core::emacs_core::MenuBarRebuildGeneration;
 use neovm_core::emacs_core::Value;
 use neovm_core::emacs_core::keymap::{
-    KeymapMarker, list_keymap_for_each_binding_recursive, list_keymap_lookup_one_unresolved,
-    list_keymap_parent, menu_bar_active_keymaps_for_frame_read_only,
-    menu_bar_active_keymaps_read_only,
+    KeymapMarker, list_keymap_for_each_binding_recursive,
+    list_keymap_lookup_one_unresolved_in_obarray, list_keymap_parent_in_obarray,
+    menu_bar_active_keymaps_for_frame_read_only, menu_bar_active_keymaps_read_only,
 };
 use neovm_core::window::FrameId;
 
@@ -204,7 +204,12 @@ pub(crate) fn collect_tty_menu_bar_items_for_frame_cached(
 /// append any new items into `items` (deduping by key).
 fn collect_from_keymap(eval: &Context, keymap: &Value, items: &mut Vec<TtyMenuBarItem>) {
     let menu_bar_sym = Value::symbol("menu-bar");
-    let raw_binding = list_keymap_lookup_one_unresolved(keymap, &menu_bar_sym, eval.symbol_mode());
+    let raw_binding = list_keymap_lookup_one_unresolved_in_obarray(
+        keymap,
+        &menu_bar_sym,
+        eval.obarray(),
+        eval.symbol_mode(),
+    );
     if raw_binding.is_nil() {
         return;
     }
@@ -216,9 +221,17 @@ fn collect_from_keymap(eval: &Context, keymap: &Value, items: &mut Vec<TtyMenuBa
 
     let mut current = menu_bar_keymap;
     let mut seen_keys = HashSet::new();
-    for _ in 0..64 {
-        collect_menu_bar_keymap_bindings(&current, items, &mut seen_keys, eval.symbol_mode());
-        let parent = list_keymap_parent(&current, eval.symbol_mode());
+    let mut seen_maps = HashSet::new();
+    while seen_maps.insert(current.bits()) {
+        collect_menu_bar_keymap_bindings(
+            &current,
+            eval.obarray(),
+            items,
+            &mut seen_keys,
+            eval.symbol_mode(),
+        );
+        let parent =
+            list_keymap_parent_in_obarray(Some(eval.obarray()), &current, eval.symbol_mode());
         if !is_keymap(&parent, eval.symbol_mode()) {
             break;
         }
@@ -228,16 +241,14 @@ fn collect_from_keymap(eval: &Context, keymap: &Value, items: &mut Vec<TtyMenuBa
 
 fn collect_menu_bar_keymap_bindings(
     menu_bar_keymap: &Value,
+    obarray: &neovm_core::emacs_core::symbol::Obarray,
     items: &mut Vec<TtyMenuBarItem>,
     seen_keys: &mut HashSet<String>,
     symbol_mode: neovm_core::tagged::SymbolMode,
 ) {
-    // No obarray in the layout engine: a spine tail that merely NAMES a keymap
-    // stays unresolved here (GNU would follow it). Menu-bar keymaps are built by
-    // `define-key` and do not use that shape.
     list_keymap_for_each_binding_recursive(
         menu_bar_keymap,
-        None,
+        Some(obarray),
         |key, def| {
             let key_str = key_symbol_name(&symbol_mode.unwrap(key));
             if !seen_keys.insert(key_str.clone()) {

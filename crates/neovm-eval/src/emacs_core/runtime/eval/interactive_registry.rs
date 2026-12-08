@@ -122,27 +122,59 @@ impl BuiltinInteractiveSpec {
     }
 }
 
+/// Packs the 63-bit keymap mutation epoch and the cached
+/// `has_unloaded_autoload_member` flag into one `u64` word so
+/// `WhereIsReverseIndex` preserves `Context`'s pinned release layout.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct WhereIsIndexEpoch(u64);
+
+impl WhereIsIndexEpoch {
+    const AUTOLOAD_FLAG_BIT: u64 = 1u64 << 63;
+    const EPOCH_MASK: u64 = !Self::AUTOLOAD_FLAG_BIT;
+
+    fn new(epoch: KeymapMutationEpoch, has_unloaded_autoload_member: bool) -> Self {
+        let bits = epoch.raw() & Self::EPOCH_MASK;
+        Self(if has_unloaded_autoload_member {
+            bits | Self::AUTOLOAD_FLAG_BIT
+        } else {
+            bits
+        })
+    }
+
+    fn matches_epoch(self, epoch: KeymapMutationEpoch) -> bool {
+        (self.0 & Self::EPOCH_MASK) == (epoch.raw() & Self::EPOCH_MASK)
+    }
+
+    fn has_unloaded_autoload_member(self) -> bool {
+        (self.0 & Self::AUTOLOAD_FLAG_BIT) != 0
+    }
+}
+
 /// The keymap state from which a reverse index was derived.
 ///
 /// GNU compares the active keymap list with `equal` and separately flushes its
 /// cache at keymap mutation chokepoints. Storing both inputs makes stale reuse
 /// unrepresentable through this interface.
 pub struct WhereIsKeymapState {
-    mutation_epoch: KeymapMutationEpoch,
+    epoch_and_flags: WhereIsIndexEpoch,
     keymaps: Vec<Value>,
 }
 
 impl WhereIsKeymapState {
-    pub fn new(keymaps: &[Value]) -> Self {
+    pub fn new(
+        keymaps: &[Value],
+        epoch: KeymapMutationEpoch,
+        has_unloaded_autoload_member: bool,
+    ) -> Self {
         Self {
-            mutation_epoch: keymap_mutation_epoch(),
+            epoch_and_flags: WhereIsIndexEpoch::new(epoch, has_unloaded_autoload_member),
             keymaps: keymaps.to_vec(),
         }
     }
 
     #[doc(hidden)]
     pub fn matches(&self, keymaps: &[Value]) -> bool {
-        self.mutation_epoch == keymap_mutation_epoch() && self.keymaps == keymaps
+        self.epoch_and_flags.matches_epoch(keymap_mutation_epoch()) && self.keymaps == keymaps
     }
 }
 
@@ -217,6 +249,10 @@ impl WhereIsReverseIndex {
         }
     }
 
+    pub fn has_unloaded_autoload_member(&self) -> bool {
+        self.state.epoch_and_flags.has_unloaded_autoload_member()
+    }
+
     #[doc(hidden)]
     pub fn sequences_for(&self, definition: Value) -> Vec<Vec<Value>> {
         WhereIsDefinitionKey::from_value(definition)
@@ -288,6 +324,10 @@ pub struct InteractiveRegistry {
     /// Number of command-remapping queries answered by the reverse index.
     #[cfg(any(test, feature = "test-support"))]
     where_is_reverse_index_remapping_lookup_count: usize,
+    /// Number of spine-walking command-remapping probes performed by
+    /// `where-is-internal` (cold miss or cached `has_unloaded_autoload_member`).
+    #[cfg(any(test, feature = "test-support"))]
+    where_is_remap_probe_count: usize,
 }
 
 impl InteractiveRegistry {
@@ -301,6 +341,8 @@ impl InteractiveRegistry {
             where_is_reverse_index_build_count: 0,
             #[cfg(any(test, feature = "test-support"))]
             where_is_reverse_index_remapping_lookup_count: 0,
+            #[cfg(any(test, feature = "test-support"))]
+            where_is_remap_probe_count: 0,
         }
     }
 
@@ -380,6 +422,8 @@ impl InteractiveRegistry {
             where_is_reverse_index_build_count: 0,
             #[cfg(any(test, feature = "test-support"))]
             where_is_reverse_index_remapping_lookup_count: 0,
+            #[cfg(any(test, feature = "test-support"))]
+            where_is_remap_probe_count: 0,
         }
     }
 
@@ -399,6 +443,12 @@ impl InteractiveRegistry {
     #[doc(hidden)]
     pub fn where_is_reverse_index_remapping_lookup_count(&self) -> usize {
         self.where_is_reverse_index_remapping_lookup_count
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn where_is_remap_probe_count(&self) -> usize {
+        self.where_is_remap_probe_count
     }
 
     pub fn cached_where_is_sequences(
@@ -429,6 +479,11 @@ impl InteractiveRegistry {
     #[cfg(any(test, feature = "test-support"))]
     pub fn note_where_is_reverse_index_remapping_lookup(&mut self) {
         self.where_is_reverse_index_remapping_lookup_count += 1;
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn note_where_is_remap_probe(&mut self) {
+        self.where_is_remap_probe_count += 1;
     }
 
     #[doc(hidden)]

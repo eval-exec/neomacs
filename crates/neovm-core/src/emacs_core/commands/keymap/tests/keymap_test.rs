@@ -922,8 +922,10 @@ fn for_each_keymap_element_classifies_every_gnu_element_kind() {
                     bindings.push((key, value));
                 }
             }
-            KeymapElement::Submap(_) => submaps += 1,
-            KeymapElement::IndirectTail(_) => {}
+            KeymapElement::Submap(_) | KeymapElement::TailSubmap(_) => submaps += 1,
+            KeymapElement::UnloadedAutoloadSubmap(_)
+            | KeymapElement::UnloadedAutoloadTail(_)
+            | KeymapElement::IndirectTail(_) => {}
         },
         crate::tagged::SymbolMode::Bare,
     );
@@ -966,7 +968,8 @@ fn list_keymap_accessible_descends_into_direct_sparse_parent() {
     list_keymap_set_parent(child, parent, crate::tagged::SymbolMode::Bare);
 
     let mut out = Vec::new();
-    list_keymap_accessible(child, &[], None, &mut out, crate::tagged::SymbolMode::Bare);
+    list_keymap_accessible(child, &[], None, &mut out, crate::tagged::SymbolMode::Bare)
+        .expect("accessible keymaps walk");
 
     // GNU `accessible-keymaps` follows the parent (via map_keymap), so the
     // parent's `a` prefix map is listed under [?a]. GNU prints ([] [97]).
@@ -1799,5 +1802,283 @@ fn filter_resolved_prefix_binding_merges_with_parent_keymap() {
         result,
         Value::list(vec![Value::symbol("xterm-paste"), Value::symbol("f9")]),
         "the filter-resolved prefix must merge with the parent branch"
+    );
+}
+
+/// Issue #947 termination guard (Neomacs-specific safety, NOT GNU parity:
+/// GNU Emacs 31.1 has no cycle check in `access_keymap_1` and segfaults with
+/// C stack overflow on `(fset 'c (list 'keymap 'c 'c))`).
+///
+/// Verifies that both linear and branching cyclic composed keymap symbols
+/// terminate in O(V+E) instead of overflowing the stack or taking exponential
+/// time, and that `list_keymap_for_each_binding` treats a dotted symbol tail
+/// as a parent boundary (L6).
+#[test]
+fn composed_keymap_branching_cycle_guard_and_dotted_tail_boundary_947() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+
+    let result = eval
+        .eval_str(
+            r#"
+(let ((cyc (list 'keymap))
+      (branch (list 'keymap)))
+  (setcdr cyc (list 'unit-947-cyc))
+  (fset 'unit-947-cyc cyc)
+  ;; Branching cycle `(keymap branch branch)` would take ~2^64 steps under a
+  ;; naive depth cap; active-path cycle detection returns immediately.
+  (setcdr branch (list 'unit-947-branch 'unit-947-branch))
+  (fset 'unit-947-branch branch)
+  (list (lookup-key cyc "z")
+        (lookup-key branch "z")
+        (keymap-prompt branch)
+        (command-remapping 'forward-char nil branch)))
+"#,
+        )
+        .expect("evaluate cyclic composed keymap termination guard");
+
+    assert_eq!(
+        result,
+        Value::list(vec![Value::NIL, Value::NIL, Value::NIL, Value::NIL]),
+    );
+
+    // L6: single-level `list_keymap_for_each_binding` stops before a dotted
+    // symbol parent, whereas `list_keymap_for_each_binding_recursive` visits it.
+    let parent = make_sparse_list_keymap();
+    list_keymap_define(
+        parent,
+        Value::fixnum('p' as i64),
+        Value::symbol("parent-cmd"),
+        crate::tagged::SymbolMode::Bare,
+    );
+    eval.obarray_mut()
+        .set_symbol_function("unit-947-dotted-parent", parent);
+    let child = Value::cons(
+        Value::symbol("keymap"),
+        Value::cons(
+            Value::cons(Value::fixnum('c' as i64), Value::symbol("child-cmd")),
+            Value::symbol("unit-947-dotted-parent"),
+        ),
+    );
+    let mut single_level = Vec::new();
+    list_keymap_for_each_binding(
+        &child,
+        Some(eval.obarray()),
+        |k, v| single_level.push((k, v)),
+        crate::tagged::SymbolMode::Bare,
+    );
+    assert_eq!(single_level.len(), 1);
+    assert_eq!(single_level[0].0, Value::fixnum('c' as i64));
+
+    let mut recursive = Vec::new();
+    list_keymap_for_each_binding_recursive(
+        &child,
+        Some(eval.obarray()),
+        |k, v| recursive.push((k, v)),
+        crate::tagged::SymbolMode::Bare,
+    );
+    assert_eq!(recursive.len(), 2);
+    assert_eq!(recursive[0].0, Value::fixnum('c' as i64));
+    assert_eq!(recursive[1].0, Value::fixnum('p' as i64));
+}
+
+#[test]
+fn r3_spine_gate_and_indirect_chains_947() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+
+    // N2 + N10: spine-only `keymaps_have_unloaded_autoload_member` skips
+    // char-tables/vectors and detects unloaded autoloads in `(remap . SYM)`.
+    let full = make_list_keymap();
+    assert!(!keymaps_have_unloaded_autoload_member(
+        eval.obarray(),
+        &[full],
+        eval.symbol_mode(),
+    ));
+    let remap_autoload = eval
+        .eval_str(
+            r#"(progn
+                 (autoload 'n10-unit-auto "nonexistent-n10" nil nil 'keymap)
+                 (let ((m (make-sparse-keymap)))
+                   (define-key m [remap] 'n10-unit-auto)
+                   m))"#,
+        )
+        .expect("eval n10");
+    assert!(keymaps_have_unloaded_autoload_member(
+        eval.obarray(),
+        &[remap_autoload],
+        eval.symbol_mode(),
+    ));
+
+    // N4: `resolve_indirect_function_by_id_in_obarray` handles direct, deep
+    // (> 8 inline) alias chains, and cyclic alias chains.
+    eval.eval_str(
+        r#"(progn
+             (let ((target (make-sparse-keymap)))
+               (fset 'n4-a0 target)
+               (fset 'n4-a1 'n4-a0)
+               (fset 'n4-a2 'n4-a1)
+               (fset 'n4-a3 'n4-a2)
+               (fset 'n4-a4 'n4-a3)
+               (fset 'n4-a5 'n4-a4)
+               (fset 'n4-a6 'n4-a5)
+               (fset 'n4-a7 'n4-a6)
+               (fset 'n4-a8 'n4-a7)
+               (fset 'n4-a9 'n4-a8)
+               (fset 'n4-a10 'n4-a9)))"#,
+    )
+    .expect("eval n4");
+    eval.obarray_mut()
+        .set_symbol_function("n4-cyc1", Value::symbol("n4-cyc2"));
+    eval.obarray_mut()
+        .set_symbol_function("n4-cyc2", Value::symbol("n4-cyc1"));
+    let sym_a10 = crate::intern::intern("n4-a10");
+    let (resolved_sym, resolved_val) =
+        resolve_indirect_function_by_id_in_obarray(eval.obarray(), sym_a10, eval.symbol_mode())
+            .expect("10-hop chain resolves");
+    assert_eq!(resolved_sym, crate::intern::intern("n4-a0"));
+    assert!(is_list_keymap(&resolved_val, eval.symbol_mode()));
+    let sym_cyc = crate::intern::intern("n4-cyc1");
+    assert!(
+        resolve_indirect_function_by_id_in_obarray(eval.obarray(), sym_cyc, eval.symbol_mode())
+            .is_none()
+    );
+}
+
+#[test]
+fn r5_where_is_caches_autoload_member_flag_with_reverse_index_947() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let map = eval
+        .eval_str(
+            r#"(let ((m (make-sparse-keymap)))
+                 (define-key m "x" 'r5-unit-cmd)
+                 m)"#,
+        )
+        .expect("build map");
+    let before_builds = eval.interactive().where_is_reverse_index_build_count();
+    let before_remaps = eval
+        .interactive()
+        .where_is_reverse_index_remapping_lookup_count();
+    let before_probes = eval.interactive().where_is_remap_probe_count();
+    let r1 = eval
+        .eval_str(
+            r#"(let ((m (make-sparse-keymap)))
+                 (define-key m "x" 'r5-unit-cmd)
+                 (setq r5-unit-map m)
+                 (list (where-is-internal 'r5-unit-cmd r5-unit-map t)
+                       (where-is-internal 'r5-unit-cmd r5-unit-map t)
+                       (where-is-internal 'r5-unit-missing r5-unit-map t)))"#,
+        )
+        .expect("eval r5 cached where-is");
+    let _ = map;
+    assert_eq!(
+        r1,
+        Value::list(vec![
+            Value::vector(vec![Value::fixnum('x' as i64)]),
+            Value::vector(vec![Value::fixnum('x' as i64)]),
+            Value::NIL,
+        ])
+    );
+    let after_builds = eval.interactive().where_is_reverse_index_build_count();
+    let after_remaps = eval
+        .interactive()
+        .where_is_reverse_index_remapping_lookup_count();
+    let after_probes = eval.interactive().where_is_remap_probe_count();
+    assert_eq!(
+        after_builds - before_builds,
+        1,
+        "repeated indexed where-is-internal calls must build the reverse index once"
+    );
+    assert_eq!(
+        after_remaps - before_remaps,
+        3,
+        "all three indexed where-is-internal calls must use the cached reverse index"
+    );
+    assert_eq!(
+        after_probes - before_probes,
+        1,
+        "only the cold first call may run a spine-walking remap probe; cached calls must do zero"
+    );
+    let stored_map = eval.eval_str("r5-unit-map").expect("r5-unit-map");
+    let cached = eval
+        .interactive()
+        .cached_where_is_reverse_index(&[stored_map])
+        .expect("reverse index remains cached");
+    assert!(!cached.has_unloaded_autoload_member());
+}
+
+#[test]
+fn r6_where_is_stuck_autoload_parent_behind_nil_remap_does_not_rebuild_index_947() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let before_builds = eval.interactive().where_is_reverse_index_build_count();
+    let result = eval
+        .eval_str(
+            r#"(progn
+                 (autoload 'r6-l1-stuck "/nonexistent-r6-l1-947" nil nil 'keymap)
+                 (let ((m (make-sparse-keymap)))
+                   (define-key m "x" 'r6-l1-cmd)
+                   (define-key m [remap] nil)
+                   (set-keymap-parent m (cons 'keymap (list 'r6-l1-stuck)))
+                   (setq r6-l1-map m)
+                   (list (where-is-internal 'r6-l1-cmd r6-l1-map t)
+                         (where-is-internal 'r6-l1-cmd r6-l1-map t)
+                         (where-is-internal 'r6-l1-missing r6-l1-map t))))"#,
+        )
+        .expect("eval r6 stuck-true where-is");
+    assert_eq!(
+        result,
+        Value::list(vec![
+            Value::vector(vec![Value::fixnum('x' as i64)]),
+            Value::vector(vec![Value::fixnum('x' as i64)]),
+            Value::NIL,
+        ])
+    );
+    let after_builds = eval.interactive().where_is_reverse_index_build_count();
+    assert_eq!(
+        after_builds - before_builds,
+        1,
+        "an unreachable autoload parent behind (remap . nil) must not clear/rebuild the reverse index on every call (r5-L1)"
+    );
+    let stored_map = eval.eval_str("r6-l1-map").expect("r6-l1-map");
+    let cached = eval
+        .interactive()
+        .cached_where_is_reverse_index(&[stored_map])
+        .expect("reverse index remains cached");
+    assert!(cached.has_unloaded_autoload_member());
+}
+
+#[test]
+fn r7_f1_fset_loaded_keymap_with_autoload_invalidates_where_is_index_947() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    eval.eval_str(
+        r#"(progn
+             (autoload 'r7-u-auto "/nonexistent-r7-u-auto" nil nil 'keymap)
+             (let ((b (make-sparse-keymap)))
+               (define-key b "x" 'r7-u-cmd1)
+               (fset 'r7-u-m (make-sparse-keymap))
+               (setq r7-u-comp (cons 'keymap (list b 'r7-u-m)))
+               (where-is-internal 'r7-u-cmd1 r7-u-comp t)))"#,
+    )
+    .expect("warm where-is index");
+    let comp = eval.eval_str("r7-u-comp").expect("r7-u-comp");
+    assert!(
+        eval.interactive()
+            .cached_where_is_reverse_index(&[comp])
+            .is_some_and(|idx| !idx.has_unloaded_autoload_member()),
+        "initial cached index must have has_unloaded_autoload_member == false"
+    );
+    // Installing a loaded keymap that transitively references an unloaded
+    // autoload member via `fset` must bump `KEYMAP_MUTATION_EPOCH` so the
+    // cached index is invalidated (r6-F1).
+    eval.eval_str(r#"(fset 'r7-u-m (cons 'keymap (list 'r7-u-auto)))"#)
+        .expect("fset loaded keymap containing autoload");
+    assert!(
+        eval.interactive()
+            .cached_where_is_reverse_index(&[comp])
+            .is_none(),
+        "fset of a loaded keymap containing an unloaded autoload must invalidate cached where-is index (r6-F1)"
     );
 }

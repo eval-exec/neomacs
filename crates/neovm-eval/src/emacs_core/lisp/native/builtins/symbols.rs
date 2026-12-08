@@ -812,7 +812,8 @@ pub(crate) fn builtin_fset_2(
         ));
     }
     eval.note_macro_expansion_mutation();
-    if let Some(prev_fn) = eval.obarray().symbol_function_id(symbol)
+    let prev_fn = eval.obarray().symbol_function_id(symbol);
+    if let Some(prev_fn) = prev_fn
         && prev_fn != def
     {
         eval.retire_nmjit_for_fn(prev_fn);
@@ -821,6 +822,12 @@ pub(crate) fn builtin_fset_2(
         symbol,
         def,
         neovm_value::symbol::FunctionEpochBump::Fset,
+    );
+    crate::emacs_core::eval::keymap_lookup::note_keymap_autoload_function_mutation(
+        eval.obarray(),
+        prev_fn,
+        Some(def),
+        mode,
     );
     crate::emacs_core::eval::interactive_registry::sync_interactive_registry_for_symbol_definition(
         &mut eval.interactive,
@@ -966,10 +973,17 @@ pub fn builtin_fmakunbound(eval: &mut super::eval::Context, args: Vec<Value>) ->
         return Err(signal(LispCondition::SettingConstant, vec![args[0]]));
     }
     eval.note_macro_expansion_mutation();
-    if let Some(prev_fn) = eval.obarray().symbol_function_id(symbol) {
+    let prev_fn = eval.obarray().symbol_function_id(symbol);
+    if let Some(prev_fn) = prev_fn {
         eval.retire_nmjit_for_fn(prev_fn);
     }
     eval.obarray_mut().fmakunbound_id(symbol);
+    crate::emacs_core::eval::keymap_lookup::note_keymap_autoload_function_mutation(
+        eval.obarray(),
+        prev_fn,
+        None,
+        eval.symbol_mode(),
+    );
     Ok(args[0])
 }
 
@@ -5870,43 +5884,49 @@ pub fn builtin_keymap_prompt(eval: &mut super::eval::Context, args: Vec<Value>) 
     Ok(keymap_prompt_scan(eval.obarray(), map, eval.symbol_mode()))
 }
 
-fn keymap_prompt_scan(obarray: &Obarray, map: Value, symbol_mode: SymbolMode) -> Value {
-    keymap_prompt_scan_at_depth(obarray, map, 0, symbol_mode)
-}
-
 /// The first prompt string found in MAP's spine, descending into composed
-/// submaps and the parent. Built on the shared keymap-spine taxonomy so this
-/// scan cannot drift from the other spine walkers (see
-/// `keymap::for_each_keymap_element`).
-fn keymap_prompt_scan_at_depth(
-    obarray: &Obarray,
-    map: Value,
-    depth: usize,
-    symbol_mode: SymbolMode,
-) -> Value {
+/// submaps and inline cons parents while stopping at non-cons dotted symbol
+/// tails, matching GNU `Fkeymap_prompt` (`src/keymap.c:148-168`).
+fn keymap_prompt_scan(obarray: &Obarray, map: Value, symbol_mode: SymbolMode) -> Value {
     use crate::emacs_core::eval::keymap_lookup::KeymapElement;
-    if depth > 64 {
-        return Value::NIL;
-    }
-    let mut found = Value::NIL;
-    crate::emacs_core::eval::keymap_lookup::for_each_keymap_element(
-        &map,
-        Some(obarray),
-        |element| {
-            if !found.is_nil() {
-                return; // the first prompt in spine order wins
-            }
-            match element {
-                KeymapElement::Prompt(prompt) => found = prompt,
-                KeymapElement::Submap(submap) => {
-                    found = keymap_prompt_scan_at_depth(obarray, submap, depth + 1, symbol_mode);
+    fn scan(
+        obarray: &Obarray,
+        map: Value,
+        visited: &mut Vec<usize>,
+        symbol_mode: SymbolMode,
+    ) -> Value {
+        let bits = map.bits();
+        if visited.contains(&bits) {
+            return Value::NIL;
+        }
+        visited.push(bits);
+        let mut found = Value::NIL;
+        crate::emacs_core::eval::keymap_lookup::for_each_keymap_element(
+            &map,
+            Some(obarray),
+            |element| {
+                if !found.is_nil() {
+                    return; // the first prompt in spine order wins
                 }
-                KeymapElement::Binding { .. } | KeymapElement::IndirectTail(_) => {}
-            }
-        },
-        symbol_mode,
-    );
-    found
+                match element {
+                    KeymapElement::Prompt(prompt) => found = prompt,
+                    KeymapElement::Submap(submap) => {
+                        found = scan(obarray, submap, visited, symbol_mode);
+                    }
+                    KeymapElement::Binding { .. }
+                    | KeymapElement::TailSubmap(_)
+                    | KeymapElement::UnloadedAutoloadSubmap(_)
+                    | KeymapElement::UnloadedAutoloadTail(_)
+                    | KeymapElement::IndirectTail(_) => {}
+                }
+            },
+            symbol_mode,
+        );
+        visited.pop();
+        found
+    }
+    let mut visited = Vec::new();
+    scan(obarray, map, &mut visited, symbol_mode)
 }
 
 pub(crate) fn plan_kill_emacs_request(

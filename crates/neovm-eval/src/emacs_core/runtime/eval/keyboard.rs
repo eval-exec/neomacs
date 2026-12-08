@@ -3158,8 +3158,11 @@ impl crate::emacs_core::eval::Context {
                         event,
                         true,
                     )?;
-                if is_list_keymap(&binding, self.symbol_mode()) {
-                    current_map = binding;
+                let prefix_map = crate::emacs_core::eval::keymap_lookup::maybe_keymap_in_runtime(
+                    self, &binding, true,
+                )?;
+                if !prefix_map.is_nil() {
+                    current_map = prefix_map;
                     continue;
                 }
                 // GNU errors when a *called* translation returns something
@@ -3204,18 +3207,24 @@ impl crate::emacs_core::eval::Context {
 
     #[doc(hidden)]
     pub fn translation_map_has_pending_suffix_prefix(&self, map: Value, events: &[Value]) -> bool {
-        use crate::emacs_core::eval::keymap_lookup::is_list_keymap;
-        use crate::emacs_core::eval::keymap_lookup::list_keymap_lookup_seq;
+        use crate::emacs_core::eval::keymap_lookup::{
+            lookup_key_in_obarray, resolve_keymap, resolve_keymap_or_autoload,
+        };
 
-        if map.is_nil() || !is_list_keymap(&map, self.symbol_mode()) {
+        let symbol_mode = self.symbol_mode();
+        let Some(resolved_map) = resolve_keymap(map, Some(self.obarray()), symbol_mode) else {
             return false;
-        }
+        };
 
         (0..events.len()).any(|start| {
-            is_list_keymap(
-                &list_keymap_lookup_seq(&map, &events[start..], self.symbol_mode()),
-                self.symbol_mode(),
-            )
+            let binding = lookup_key_in_obarray(
+                self.obarray(),
+                &resolved_map,
+                &events[start..],
+                false,
+                symbol_mode,
+            );
+            resolve_keymap_or_autoload(binding, Some(self.obarray()), symbol_mode).is_some()
         })
     }
 

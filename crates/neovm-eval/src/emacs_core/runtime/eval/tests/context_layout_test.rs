@@ -46,7 +46,7 @@ fn every_context_offset_is_mains() {
     // accept future production or instrumentation growth. The release table
     // predates these test adjustments (1808505616) and records production
     // InteractiveRegistry=272, MinibufferManager=80, ProcessManager=200.
-    const INTERACTIVE_EXTRA: usize = 16; // two reverse-index usize counters
+    const INTERACTIVE_EXTRA: usize = 24; // three where-is usize counters (reverse-index builds, remapping lookups, remap probes)
     // cfg(test) max_depth: usize. field_borrows_live: Cell<bool> sits in that
     // tail, so the cfg(test) manager stays 88 bytes and later Context offsets
     // do not move. The flag is also present in test-support builds so

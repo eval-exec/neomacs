@@ -19,7 +19,13 @@ use neovm_value::keyboard_pure::{
     KEY_CHAR_MOD_MASK, KEY_CHAR_SHIFT, KEY_CHAR_SUPER, reorder_event_symbol_modifiers,
 };
 use neovm_value::tagged::value::SymbolMode;
+use smallvec::SmallVec;
 use strum::{EnumString, IntoStaticStr};
+
+/// Inline stack-backed recursion-path set for keymap walkers (N4): avoids heap
+/// allocation for every normal keymap lookup while remaining unbounded on deep
+/// chains.
+type KeymapVisited = SmallVec<[usize; 16]>;
 
 /// Lisp variables whose values are native inputs to GNU's active-keymap
 /// collector.
@@ -145,13 +151,37 @@ pub fn resolve_indirect_function_by_id_in_obarray(
     symbol: SymId,
     symbol_mode: SymbolMode,
 ) -> Option<(SymId, Value)> {
-    let mut current = symbol;
-    let mut seen = HashSet::new();
+    // Fast path (N4): almost every command/keymap symbol resolves on its first
+    // hop without an alias chain — avoid allocating a HashSet per `is_keymap`.
+    let sym = obarray.get_by_id(symbol)?;
+    let function = sym.function();
+    if function.is_nil() {
+        return None;
+    }
+    let Some(mut current) = keymap_symbol_id(&function, symbol_mode) else {
+        return Some((symbol, function));
+    };
+
+    let mut inline_seen = [symbol; 8];
+    let mut inline_len = 1usize;
+    let mut overflow_seen: Option<rustc_hash::FxHashSet<SymId>> = None;
 
     loop {
-        if !seen.insert(current) {
+        if let Some(set) = overflow_seen.as_mut() {
+            if !set.insert(current) {
+                return None;
+            }
+        } else if inline_seen[..inline_len].contains(&current) {
             return None;
+        } else if inline_len < inline_seen.len() {
+            inline_seen[inline_len] = current;
+            inline_len += 1;
+        } else {
+            let mut set: rustc_hash::FxHashSet<SymId> = inline_seen.into_iter().collect();
+            set.insert(current);
+            overflow_seen = Some(set);
         }
+
         let sym = obarray.get_by_id(current)?;
         let function = sym.function();
         if function.is_nil() {
@@ -169,9 +199,7 @@ pub fn is_keymap_autoload_form(value: &Value, symbol_mode: SymbolMode) -> bool {
     if !crate::emacs_core::autoload::is_autoload_value(value, symbol_mode) {
         return false;
     }
-    list_to_vec(value)
-        .and_then(|items| items.get(4).copied())
-        .is_some_and(|kind| KeymapMarker::Keymap.is_value(kind, symbol_mode))
+    nth_list_element(*value, 4).is_some_and(|kind| KeymapMarker::Keymap.is_value(kind, symbol_mode))
 }
 
 pub fn get_keymap_in_obarray(
@@ -391,6 +419,25 @@ pub trait KeyeltResolution {
     /// Keep a walk value alive across callbacks until the runtime caller's
     /// root scope ends. Structural walks cannot collect and need no roots.
     fn retain_value(&mut self, _value: Value) {}
+    /// Poll for `quit-flag` during runtime spine walks (GNU `maybe_quit ()`
+    /// at `src/keymap.c:483`). Structural walks cannot quit.
+    fn poll_quit(&mut self) -> Result<(), Flow> {
+        Ok(())
+    }
+    /// GNU `get_keymap (binding, 0, autoload)` returning a scannable
+    /// `(keymap ...)` list keymap when `binding` is one or names one
+    /// (loading an autoloaded keymap symbol when the resolver has an evaluator).
+    fn resolve_keymap(
+        &mut self,
+        value: Value,
+        symbol_mode: SymbolMode,
+    ) -> Result<Option<Value>, Flow>;
+    /// GNU `KEYMAPP (value)` = `!NILP (get_keymap (value, 0, 0))`: whether
+    /// `value` is a keymap or names one (including an unloaded autoload keymap)
+    /// without triggering autoload side effects.
+    fn is_keymap(&self, value: Value, symbol_mode: SymbolMode) -> bool {
+        resolve_keymap_or_autoload(value, self.lookup_obarray(), symbol_mode).is_some()
+    }
     /// GNU `get_keyelt (binding, autoload)`.  `resolve_keyelt` is Neo's
     /// existing "strip indirections at all" flag; runtime resolvers evaluate
     /// menu-item filters regardless of it.
@@ -406,6 +453,14 @@ pub trait KeyeltResolution {
 impl KeyeltResolution for Option<&Obarray> {
     fn lookup_obarray(&self) -> Option<&Obarray> {
         *self
+    }
+
+    fn resolve_keymap(
+        &mut self,
+        value: Value,
+        symbol_mode: SymbolMode,
+    ) -> Result<Option<Value>, Flow> {
+        Ok(resolve_keymap(value, *self, symbol_mode))
     }
 
     fn resolve(
@@ -428,6 +483,33 @@ impl KeyeltResolution for &mut Context {
     fn retain_value(&mut self, value: Value) {
         if value.is_heap_object() {
             self.push_specpdl_root(value);
+        }
+    }
+
+    fn poll_quit(&mut self) -> Result<(), Flow> {
+        (**self).maybe_quit()
+    }
+
+    /// GNU `get_keymap (value, 0, true)`: resolve cons keymaps, symbol
+    /// function chains, and autoloaded keymap symbols, retaining the result.
+    fn resolve_keymap(
+        &mut self,
+        value: Value,
+        symbol_mode: SymbolMode,
+    ) -> Result<Option<Value>, Flow> {
+        if is_list_keymap(&value, symbol_mode) {
+            return Ok(Some(value));
+        }
+        if !value.is_symbol(symbol_mode) {
+            return Ok(None);
+        }
+        let resolved = get_keymap_in_runtime(*self, &value, false, true)?;
+        let current_mode = (**self).symbol_mode();
+        if is_list_keymap(&resolved, current_mode) {
+            self.retain_value(resolved);
+            Ok(Some(resolved))
+        } else {
+            Ok(None)
         }
     }
 
@@ -496,57 +578,122 @@ pub(crate) fn lookup_in_keymap_level_impl(
     resolution: &mut dyn KeyeltResolution,
     symbol_mode: SymbolMode,
 ) -> Result<Option<Value>, Flow> {
+    let mut visited = KeymapVisited::new();
+    lookup_in_keymap_level_visited(
+        keymap,
+        event,
+        noinherit,
+        t_ok,
+        resolve_keyelt,
+        resolution,
+        &mut visited,
+        symbol_mode,
+    )
+}
+
+fn lookup_in_keymap_level_visited(
+    keymap: &Value,
+    event: KeymapLookupEvent,
+    noinherit: bool,
+    t_ok: bool,
+    resolve_keyelt: bool,
+    resolution: &mut dyn KeyeltResolution,
+    visited: &mut KeymapVisited,
+    symbol_mode: SymbolMode,
+) -> Result<Option<Value>, Flow> {
+    let keymap_bits = keymap.bits();
+    if visited.contains(&keymap_bits) {
+        // Neomacs termination guard: GNU Emacs has no cycle check in
+        // `access_keymap_1` and overflows the C stack on cyclic composed
+        // keymaps such as `(fset 'c (list 'keymap 'c 'c))`. Skipping a map
+        // already on the active recursion path prevents exponential blowup
+        // and stack overflow while still allowing DAG-shared members.
+        return Ok(None);
+    }
     let Some(mut cursor) = keymap_binding_spine(keymap, symbol_mode) else {
         return Ok(None);
     };
-    resolution.retain_value(*keymap);
-    let mut entries = 0;
-    let mut t_binding: Option<Value> = None;
-    let mut prefix_binding: Option<Value> = None;
-    let mut nil_binding_found = false;
-    while cursor.is_cons() {
-        if is_list_keymap(&cursor, symbol_mode) {
-            break; // parent boundary
-        }
-        entries += 1;
-        if entries > 100_000 {
-            break;
-        }
-        let entry_car = cursor.cons_car();
-        let entry_cdr = cursor.cons_cdr();
+    visited.push(keymap_bits);
+    let result = (|| {
+        resolution.retain_value(*keymap);
+        let mut entries = 0;
+        let mut t_binding: Option<Value> = None;
+        let mut prefix_binding: Option<Value> = None;
+        let mut nil_binding_found = false;
+        while cursor.is_cons() {
+            if is_list_keymap(&cursor, symbol_mode) {
+                break; // parent boundary
+            }
+            entries += 1;
+            if entries > MAX_KEYMAP_SPINE_STEPS {
+                break;
+            }
+            resolution.poll_quit()?;
+            let entry_car = cursor.cons_car();
+            let entry_cdr = cursor.cons_cdr();
 
-        // Char-table: only look up characters WITHOUT modifier bits.
-        // GNU keymap.c:441-450: nil in char-table means unbound;
-        // Qt means explicitly nil binding.
-        if is_char_table(&entry_car) {
-            if let Some(code) = event.value().as_fixnum()
-                && (code & KEY_CHAR_MOD_MASK) == 0
-            {
-                let base = code & KEY_CHAR_CODE_MASK;
-                if (0..=0x3FFFFF).contains(&base) {
-                    let result = builtin_char_table_range_with_style(
-                        vec![entry_car, event.value()],
-                        None,
-                        symbol_mode,
-                    )
-                    .unwrap_or(Value::NIL);
-                    if !result.is_nil() {
-                        // Qt in char-table means explicitly nil binding
-                        // (shadows parent), matching GNU keymap.c:455-459
-                        let val = if eq_value_swp(
-                            &result,
-                            &Value::T,
-                            symbol_mode == SymbolMode::Positioned,
-                        ) {
-                            Value::NIL
-                        } else {
-                            result
-                        };
+            // Char-table: only look up characters WITHOUT modifier bits.
+            // GNU keymap.c:441-450: nil in char-table means unbound;
+            // Qt means explicitly nil binding.
+            if is_char_table(&entry_car) {
+                if let Some(code) = event.value().as_fixnum()
+                    && (code & KEY_CHAR_MOD_MASK) == 0
+                {
+                    let base = code & KEY_CHAR_CODE_MASK;
+                    if (0..=0x3FFFFF).contains(&base) {
+                        let result = builtin_char_table_range_with_style(
+                            vec![entry_car, event.value()],
+                            None,
+                            symbol_mode,
+                        )
+                        .unwrap_or(Value::NIL);
+                        if !result.is_nil() {
+                            // Qt in char-table means explicitly nil binding
+                            // (shadows parent), matching GNU keymap.c:455-459
+                            let val = if eq_value_swp(
+                                &result,
+                                &Value::T,
+                                symbol_mode == SymbolMode::Positioned,
+                            ) {
+                                Value::NIL
+                            } else {
+                                result
+                            };
+                            resolution.retain_value(entry_cdr);
+                            let val = resolution.resolve(val, resolve_keyelt, symbol_mode)?;
+                            if val.is_nil() {
+                                nil_binding_found = true;
+                            } else if resolution.is_keymap(val, symbol_mode) {
+                                prefix_binding =
+                                    Some(accumulate_prefix_keymap(prefix_binding, val, resolution));
+                            } else if prefix_binding.is_some() {
+                                break;
+                            } else {
+                                return Ok(Some(val));
+                            }
+                        }
+                        // nil in char-table means unbound — fall through
+                    }
+                }
+                cursor = entry_cdr;
+                continue;
+            }
+
+            // Vector element in keymap spine: maps char codes 0..len to
+            // bindings by index. Matches GNU keymap.c:431-434.
+            if entry_car.is_vector() {
+                if let Some(code) = event.value().as_fixnum()
+                    && code >= 0
+                {
+                    let idx = code as usize;
+                    let items = entry_car.as_vector_data().unwrap();
+                    if idx < items.len() {
+                        let val = items.at(idx);
                         resolution.retain_value(entry_cdr);
                         let val = resolution.resolve(val, resolve_keyelt, symbol_mode)?;
                         if val.is_nil() {
                             nil_binding_found = true;
-                        } else if is_list_keymap(&val, symbol_mode) {
+                        } else if resolution.is_keymap(val, symbol_mode) {
                             prefix_binding =
                                 Some(accumulate_prefix_keymap(prefix_binding, val, resolution));
                         } else if prefix_binding.is_some() {
@@ -555,28 +702,67 @@ pub(crate) fn lookup_in_keymap_level_impl(
                             return Ok(Some(val));
                         }
                     }
-                    // nil in char-table means unbound — fall through
                 }
+                cursor = entry_cdr;
+                continue;
             }
-            cursor = entry_cdr;
-            continue;
-        }
 
-        // Vector element in keymap spine: maps char codes 0..len to
-        // bindings by index. Matches GNU keymap.c:431-434.
-        if entry_car.is_vector() {
-            if let Some(code) = event.value().as_fixnum()
-                && code >= 0
-            {
-                let idx = code as usize;
-                let items = entry_car.as_vector_data().unwrap();
-                if idx < items.len() {
-                    let val = items.at(idx);
+            // Sub-keymap embedded in spine: composed keymaps created by
+            // `make-composed-keymap` / `internal-push-keymap` / `set-transient-map`
+            // look like (keymap <sub-keymap> ...), where each member may be either
+            // a `(keymap ...)` list OR a symbol whose indirect function is a keymap
+            // (including an autoloaded keymap symbol).
+            //
+            // GNU `access_keymap_1` (`src/keymap.c:387, 415-418`) resolves every
+            // spine element with `get_keymap (binding, 0, autoload)` and recurses
+            // into `access_keymap_1 (submap, idx, t_ok, noinherit, autoload)` so
+            // the member is searched WITH its own parent chain and a prefix it
+            // shares with that parent is merged before the composed map's own
+            // parent is considered.
+            let is_symbol_car = entry_car.is_symbol(symbol_mode);
+            if is_symbol_car {
+                resolution.retain_value(entry_cdr);
+            }
+            if let Some(submap) = resolution.resolve_keymap(entry_car, symbol_mode)? {
+                if !is_symbol_car {
                     resolution.retain_value(entry_cdr);
-                    let val = resolution.resolve(val, resolve_keyelt, symbol_mode)?;
+                }
+                if let Some(found) = access_keymap_in_member_visited(
+                    &submap,
+                    event,
+                    noinherit,
+                    t_ok,
+                    resolve_keyelt,
+                    resolution,
+                    visited,
+                    symbol_mode,
+                )? {
+                    if found.is_nil() {
+                        nil_binding_found = true;
+                    } else if resolution.is_keymap(found, symbol_mode) {
+                        prefix_binding =
+                            Some(accumulate_prefix_keymap(prefix_binding, found, resolution));
+                    } else if prefix_binding.is_some() {
+                        break;
+                    } else {
+                        return Ok(Some(found));
+                    }
+                }
+                cursor = entry_cdr;
+                continue;
+            }
+
+            // Alist entry: (EVENT . DEF)
+            if entry_car.is_cons() {
+                let binding_car = entry_car.cons_car();
+                let binding_cdr = entry_car.cons_cdr();
+                if event.matches_stored_key(binding_car, symbol_mode) {
+                    resolution.retain_value(entry_car);
+                    resolution.retain_value(entry_cdr);
+                    let val = resolution.resolve(binding_cdr, resolve_keyelt, symbol_mode)?;
                     if val.is_nil() {
                         nil_binding_found = true;
-                    } else if is_list_keymap(&val, symbol_mode) {
+                    } else if resolution.is_keymap(val, symbol_mode) {
                         prefix_binding =
                             Some(accumulate_prefix_keymap(prefix_binding, val, resolution));
                     } else if prefix_binding.is_some() {
@@ -585,108 +771,49 @@ pub(crate) fn lookup_in_keymap_level_impl(
                         return Ok(Some(val));
                     }
                 }
-            }
-            cursor = entry_cdr;
-            continue;
-        }
-
-        // Sub-keymap embedded in spine: composed keymaps created by
-        // `make-composed-keymap` / `internal-push-keymap` / `set-transient-map`
-        // look like (keymap <sub-keymap> ...).
-        //
-        // GNU `access_keymap_1` recurses into ITSELF here -- `access_keymap_1
-        // (submap, idx, t_ok, noinherit, autoload)` -- so the member is searched
-        // WITH its own parent chain, and a prefix it shares with that parent is
-        // merged before the composed map's own parent is considered. Searching
-        // the member one level deep instead loses everything it inherits, which
-        // is why `M-q` in a swiper minibuffer -- bound in `swiper-map`, the
-        // parent of the composed member `swiper-isearch-map` -- fell through to
-        // the global `fill-paragraph`.
-        if entry_car.is_cons() && is_list_keymap(&entry_car, symbol_mode) {
-            resolution.retain_value(entry_cdr);
-            if let Some(found) = access_keymap_in_member(
-                &entry_car,
-                event,
-                noinherit,
-                t_ok,
-                resolve_keyelt,
-                resolution,
-                symbol_mode,
-            )? {
-                if found.is_nil() {
-                    nil_binding_found = true;
-                } else if is_list_keymap(&found, symbol_mode) {
-                    prefix_binding =
-                        Some(accumulate_prefix_keymap(prefix_binding, found, resolution));
-                } else if prefix_binding.is_some() {
-                    break;
-                } else {
-                    return Ok(Some(found));
+                // Check for (t . COMMAND) default binding.
+                // GNU keymap.c:425-429: when t_ok, record the first t binding
+                // but keep scanning for a specific match.
+                if t_ok
+                    && t_binding.is_none()
+                    && eq_value_swp(
+                        &binding_car,
+                        &Value::T,
+                        symbol_mode == SymbolMode::Positioned,
+                    )
+                {
+                    resolution.retain_value(entry_cdr);
+                    t_binding =
+                        Some(resolution.resolve(binding_cdr, resolve_keyelt, symbol_mode)?);
                 }
             }
+
             cursor = entry_cdr;
-            continue;
         }
 
-        // Alist entry: (EVENT . DEF)
-        if entry_car.is_cons() {
-            let binding_car = entry_car.cons_car();
-            let binding_cdr = entry_car.cons_cdr();
-            if event.matches_stored_key(binding_car, symbol_mode) {
-                resolution.retain_value(entry_car);
-                resolution.retain_value(entry_cdr);
-                let val = resolution.resolve(binding_cdr, resolve_keyelt, symbol_mode)?;
-                if val.is_nil() {
-                    nil_binding_found = true;
-                } else if is_list_keymap(&val, symbol_mode) {
-                    prefix_binding =
-                        Some(accumulate_prefix_keymap(prefix_binding, val, resolution));
-                } else if prefix_binding.is_some() {
-                    break;
-                } else {
-                    return Ok(Some(val));
-                }
-            }
-            // Check for (t . COMMAND) default binding.
-            // GNU keymap.c:425-429: when t_ok, record the first t binding
-            // but keep scanning for a specific match.
-            if t_ok
-                && t_binding.is_none()
-                && eq_value_swp(
-                    &binding_car,
-                    &Value::T,
-                    symbol_mode == SymbolMode::Positioned,
-                )
-            {
-                resolution.retain_value(entry_cdr);
-                t_binding = Some(resolution.resolve(binding_cdr, resolve_keyelt, symbol_mode)?);
-            }
+        // GNU `access_keymap_1` (`src/keymap.c:380-393`): when the spine loop
+        // reaches a non-cons dotted tail (without having broken early on a
+        // plain command), the `for` condition runs `tail = get_keymap (tail, 0,
+        // autoload)` BEFORE seeing `EQ (binding, Qkeymap)` and stopping for
+        // `noinherit || NILP (retval)`. Match that autoload side effect here
+        // (N9) when `noinherit || nil_binding_found` prevents the caller from
+        // resolving the tail itself.
+        if !cursor.is_nil() && !cursor.is_cons() && (noinherit || nil_binding_found) {
+            let _ = resolution.resolve_keymap(cursor, symbol_mode)?;
         }
 
-        cursor = entry_cdr;
-
-        // GNU `access_keymap_1`'s loop condition retries `get_keymap` as soon as
-        // the tail stops being a cons, so a tail that NAMES a keymap continues
-        // this same scan -- its bindings belong to this keymap, not to a parent.
-        if !cursor.is_cons()
-            && !cursor.is_nil()
-            && let Some(resolved) = resolve_keymap(cursor, resolution.lookup_obarray(), symbol_mode)
-            && let Some(spine) = keymap_binding_spine(&resolved, symbol_mode)
-        {
-            resolution.retain_value(resolved);
-            cursor = spine;
+        // If no specific binding found but we have a t default binding, use it.
+        // Matches GNU keymap.c:486-487.
+        if let Some(binding) = prefix_binding {
+            Ok(Some(binding))
+        } else if nil_binding_found {
+            Ok(Some(Value::NIL))
+        } else {
+            Ok(t_binding)
         }
-    }
-
-    // If no specific binding found but we have a t default binding, use it.
-    // Matches GNU keymap.c:486-487.
-    if let Some(binding) = prefix_binding {
-        Ok(Some(binding))
-    } else if nil_binding_found {
-        Ok(Some(Value::NIL))
-    } else {
-        Ok(t_binding)
-    }
+    })();
+    visited.pop();
+    result
 }
 
 /// One member of a composed keymap, searched the way GNU searches it: with its
@@ -705,55 +832,139 @@ pub(crate) fn access_keymap_in_member(
     resolution: &mut dyn KeyeltResolution,
     symbol_mode: SymbolMode,
 ) -> Result<Option<Value>, Flow> {
-    let found = lookup_in_keymap_level_impl(
+    let mut visited = KeymapVisited::new();
+    access_keymap_in_member_visited(
         member,
         event,
         noinherit,
         t_ok,
         resolve_keyelt,
         resolution,
+        &mut visited,
+        symbol_mode,
+    )
+}
+
+fn access_keymap_in_member_visited(
+    member: &Value,
+    event: KeymapLookupEvent,
+    noinherit: bool,
+    t_ok: bool,
+    resolve_keyelt: bool,
+    resolution: &mut dyn KeyeltResolution,
+    visited: &mut KeymapVisited,
+    symbol_mode: SymbolMode,
+) -> Result<Option<Value>, Flow> {
+    let found = lookup_in_keymap_level_visited(
+        member,
+        event,
+        noinherit,
+        t_ok,
+        resolve_keyelt,
+        resolution,
+        visited,
         symbol_mode,
     )?;
     if noinherit {
         return Ok(found);
     }
-    let parent = get_keymap_tail_parent(member, symbol_mode);
     match found {
         // A prefix keymap merges with whatever the member's parent binds for the
         // same event, exactly as it would if the member were looked up directly.
-        Some(binding) if is_list_keymap(&binding, symbol_mode) && !parent.is_nil() => {
+        // Only resolve (and potentially autoload) a dotted symbol parent when
+        // we actually need to consult it (GNU `keymap.c:467-468` breaks on a
+        // plain command before touching the tail).
+        Some(binding) if resolution.is_keymap(binding, symbol_mode) => {
             resolution.retain_value(binding);
-            let parent_binding = list_keymap_access_with_event(
-                &parent,
-                event,
-                false,
-                t_ok,
-                resolve_keyelt,
-                resolution,
-                symbol_mode,
-            )?;
-            if is_list_keymap(&parent_binding, symbol_mode) {
-                let composed =
-                    compose_prefix_with_parent_keymap(&binding, &parent_binding, symbol_mode);
-                resolution.retain_value(composed);
-                Ok(Some(composed))
-            } else {
-                Ok(Some(binding))
+            let parent = get_keymap_tail_parent_resolved(member, resolution, symbol_mode)?;
+            if !parent.is_nil() {
+                let parent_binding = list_keymap_access_with_event_visited(
+                    &parent,
+                    event,
+                    false,
+                    t_ok,
+                    resolve_keyelt,
+                    resolution,
+                    visited,
+                    symbol_mode,
+                )?;
+                if let Some(parent_entry) =
+                    resolve_parent_prefix_entry(parent_binding, resolution, symbol_mode)?
+                {
+                    let composed =
+                        compose_prefix_with_parent_keymap(&binding, &parent_entry, symbol_mode);
+                    resolution.retain_value(composed);
+                    return Ok(Some(composed));
+                }
             }
+            Ok(Some(binding))
         }
         Some(binding) => Ok(Some(binding)),
         // Nothing at the member's own level: its parent chain still applies.
-        None if !parent.is_nil() => access_keymap_in_member(
-            &parent,
-            event,
-            noinherit,
-            t_ok,
-            resolve_keyelt,
-            resolution,
-            symbol_mode,
-        ),
-        None => Ok(None),
+        None => {
+            let parent = get_keymap_tail_parent_resolved(member, resolution, symbol_mode)?;
+            if parent.is_nil() {
+                Ok(None)
+            } else {
+                access_keymap_in_member_visited(
+                    &parent,
+                    event,
+                    noinherit,
+                    t_ok,
+                    resolve_keyelt,
+                    resolution,
+                    visited,
+                    symbol_mode,
+                )
+            }
+        }
     }
+}
+
+/// Resolve a parent's binding into a mergeable prefix keymap entry, matching
+/// GNU `access_keymap_1` (`parent_entry = get_keymap(..., 0, autoload); if (KEYMAPP(parent_entry))`).
+fn resolve_parent_prefix_entry(
+    parent_binding: Value,
+    resolution: &mut dyn KeyeltResolution,
+    symbol_mode: SymbolMode,
+) -> Result<Option<Value>, Flow> {
+    if let Some(resolved) = resolution.resolve_keymap(parent_binding, symbol_mode)? {
+        return Ok(Some(resolved));
+    }
+    if resolution.is_keymap(parent_binding, symbol_mode) {
+        return Ok(Some(parent_binding));
+    }
+    Ok(None)
+}
+
+/// Get the parent keymap from a keymap (the tail after all alist entries),
+/// resolving a dotted symbol tail through `resolution.resolve_keymap` just as
+/// GNU `access_keymap_1` (`src/keymap.c:380-414`) does.
+pub(crate) fn get_keymap_tail_parent_resolved(
+    keymap: &Value,
+    resolution: &mut dyn KeyeltResolution,
+    symbol_mode: SymbolMode,
+) -> Result<Value, Flow> {
+    let Some(mut cursor) = keymap_binding_spine(keymap, symbol_mode) else {
+        return Ok(Value::NIL);
+    };
+    let mut steps = 0usize;
+    while cursor.is_cons() {
+        if is_list_keymap(&cursor, symbol_mode) {
+            return Ok(cursor);
+        }
+        steps += 1;
+        if steps > MAX_KEYMAP_SPINE_STEPS {
+            return Ok(Value::NIL);
+        }
+        cursor = cursor.cons_cdr();
+    }
+    if !cursor.is_nil() {
+        return Ok(resolution
+            .resolve_keymap(cursor, symbol_mode)?
+            .unwrap_or(Value::NIL));
+    }
+    Ok(Value::NIL)
 }
 
 /// Get the parent keymap from a keymap (the tail after all alist entries).
@@ -844,6 +1055,23 @@ pub fn list_keymap_lookup_one_t_ok_in_obarray(
     list_keymap_access_in_obarray(keymap, event, false, true, obarray, symbol_mode)
 }
 
+pub fn list_keymap_lookup_one_unresolved_in_obarray(
+    keymap: &Value,
+    event: &Value,
+    obarray: &Obarray,
+    symbol_mode: SymbolMode,
+) -> Value {
+    list_keymap_access_impl(
+        keymap,
+        event,
+        false,
+        false,
+        false,
+        Some(obarray),
+        symbol_mode,
+    )
+}
+
 /// Resolve a canonical event through member and parent chains, retaining
 /// prefix compositions while recursive lookups may execute Lisp callbacks.
 pub fn list_keymap_access_with_event(
@@ -855,73 +1083,108 @@ pub fn list_keymap_access_with_event(
     resolution: &mut dyn KeyeltResolution,
     symbol_mode: SymbolMode,
 ) -> Result<Value, Flow> {
+    let mut visited = KeymapVisited::new();
+    list_keymap_access_with_event_visited(
+        keymap,
+        event,
+        noinherit,
+        t_ok,
+        resolve_keyelt,
+        resolution,
+        &mut visited,
+        symbol_mode,
+    )
+}
+
+fn list_keymap_access_with_event_visited(
+    keymap: &Value,
+    event: KeymapLookupEvent,
+    noinherit: bool,
+    t_ok: bool,
+    resolve_keyelt: bool,
+    resolution: &mut dyn KeyeltResolution,
+    visited: &mut KeymapVisited,
+    symbol_mode: SymbolMode,
+) -> Result<Value, Flow> {
     let mut current = *keymap;
-    let mut depth = 0;
-    const MAX_KEYMAP_DEPTH: usize = 50;
+    let initial_visited_len = visited.len();
+    let result = (|| {
+        loop {
+            resolution.poll_quit()?;
+            let current_bits = current.bits();
+            if visited.contains(&current_bits) {
+                return Ok(Value::NIL);
+            }
 
-    loop {
-        depth += 1;
-        if depth > MAX_KEYMAP_DEPTH {
-            tracing::warn!("list_keymap_access: depth limit reached, possible cycle");
-            return Ok(Value::NIL);
-        }
-
-        // Look up the event in the current keymap level only.
-        // Some(val) means "found" (val may be nil for explicit nil binding).
-        // None means "not found at this level".
-        match lookup_in_keymap_level_impl(
-            &current,
-            event,
-            noinherit,
-            t_ok,
-            resolve_keyelt,
-            resolution,
-            symbol_mode,
-        )? {
-            Some(binding) => {
-                if !noinherit && is_list_keymap(&binding, symbol_mode) {
-                    // Found a prefix keymap at this level. Check if parent
-                    // also has a prefix keymap for the same event. If so,
-                    // create a composed keymap: (keymap child-sub . parent-sub)
-                    let parent = get_keymap_tail_parent(&current, symbol_mode);
-                    if !parent.is_nil() {
-                        resolution.retain_value(binding);
-                        let parent_binding = list_keymap_access_with_event(
-                            &parent,
-                            event,
-                            false,
-                            t_ok,
-                            resolve_keyelt,
-                            resolution,
-                            symbol_mode,
-                        )?;
-                        if is_list_keymap(&parent_binding, symbol_mode) {
-                            let composed = compose_prefix_with_parent_keymap(
-                                &binding,
-                                &parent_binding,
+            // Look up the event in the current keymap level only.
+            // Some(val) means "found" (val may be nil for explicit nil binding).
+            // None means "not found at this level".
+            match lookup_in_keymap_level_visited(
+                &current,
+                event,
+                noinherit,
+                t_ok,
+                resolve_keyelt,
+                resolution,
+                visited,
+                symbol_mode,
+            )? {
+                Some(binding) => {
+                    if !noinherit && resolution.is_keymap(binding, symbol_mode) {
+                        // Found a prefix keymap at this level. Check if parent
+                        // also has a prefix keymap for the same event. If so,
+                        // create a composed keymap: (keymap child-sub . parent-sub)
+                        visited.push(current_bits);
+                        let parent =
+                            get_keymap_tail_parent_resolved(&current, resolution, symbol_mode)?;
+                        if !parent.is_nil() {
+                            resolution.retain_value(binding);
+                            let parent_binding = list_keymap_access_with_event_visited(
+                                &parent,
+                                event,
+                                false,
+                                t_ok,
+                                resolve_keyelt,
+                                resolution,
+                                visited,
                                 symbol_mode,
-                            );
-                            resolution.retain_value(composed);
-                            return Ok(composed);
+                            )?;
+                            if let Some(parent_entry) = resolve_parent_prefix_entry(
+                                parent_binding,
+                                resolution,
+                                symbol_mode,
+                            )? {
+                                let composed = compose_prefix_with_parent_keymap(
+                                    &binding,
+                                    &parent_entry,
+                                    symbol_mode,
+                                );
+                                resolution.retain_value(composed);
+                                return Ok(composed);
+                            }
                         }
                     }
+                    // Return the found binding (even if nil — nil shadows parents)
+                    return Ok(binding);
                 }
-                // Return the found binding (even if nil — nil shadows parents)
-                return Ok(binding);
-            }
-            None => {
-                // No binding at this level. Follow parent chain if allowed.
-                if noinherit {
-                    return Ok(Value::NIL);
+                None => {
+                    // No binding at this level. Follow parent chain if allowed.
+                    if noinherit {
+                        return Ok(Value::NIL);
+                    }
+                    visited.push(current_bits);
+                    let parent =
+                        get_keymap_tail_parent_resolved(&current, resolution, symbol_mode)?;
+                    if parent.is_nil() {
+                        return Ok(Value::NIL);
+                    }
+                    current = parent;
                 }
-                let parent = get_keymap_tail_parent(&current, symbol_mode);
-                if parent.is_nil() {
-                    return Ok(Value::NIL);
-                }
-                current = parent;
             }
         }
-    }
+    })();
+    visited.truncate(initial_visited_len);
+    result
 }
 
 pub(crate) fn list_keymap_access_impl(
@@ -1051,6 +1314,23 @@ pub enum KeymapElement {
     /// identically -- recurse into it, then continue with the rest of the spine
     /// -- and both share the enclosing keymap's prefix.
     Submap(Value),
+    /// A non-cons dotted spine tail that resolved to a loaded `(keymap ...)`
+    /// via `obarray` (GNU `get_keymap (tail, 0, 0)`). Kept distinct from
+    /// [`Self::Submap`] because GNU `Fkeymap_prompt` (`src/keymap.c:155-167`)
+    /// stops at non-cons tails (`while (CONSP (map))`), whereas `map_keymap` /
+    /// `accessible-keymaps` descend into them.
+    TailSubmap(Value),
+    /// An embedded spine symbol whose function cell is an unloaded
+    /// `(autoload ... keymap)` form. GNU `map_keymap(..., autoload=0)` signals
+    /// `(wrong-type-argument keymapp SYM)` when descending into a spine member
+    /// (`src/keymap.c:590-592`, `get_keymap (XCAR (map), 1, 0)`).
+    UnloadedAutoloadSubmap(Value),
+    /// A non-cons dotted spine tail whose function cell is an unloaded
+    /// `(autoload ... keymap)` form. GNU `map_keymap` (`src/keymap.c:597-598`)
+    /// retries tails with `get_keymap (map, 0, autoload)` (`error = 0`), so
+    /// non-autoloading walkers like `accessible-keymaps` stop silently without
+    /// signaling.
+    UnloadedAutoloadTail(Value),
     /// A spine tail that is not a cons and does NOT name a keymap.
     ///
     /// GNU's spine loops retry `get_keymap` on a non-cons tail
@@ -1138,8 +1418,8 @@ pub fn resolve_keymap_or_autoload(
     if is_list_keymap(&value, symbol_mode) {
         return Some(KeymapResolution::Loaded(value));
     }
-    let name = value.as_symbol_name(symbol_mode)?;
-    let function = obarray?.indirect_function(name)?;
+    let symbol = keymap_symbol_id(&value, symbol_mode)?;
+    let (_, function) = resolve_indirect_function_by_id_in_obarray(obarray?, symbol, symbol_mode)?;
     if is_list_keymap(&function, symbol_mode) {
         return Some(KeymapResolution::Loaded(function));
     }
@@ -1192,58 +1472,71 @@ pub fn for_each_keymap_element<F>(
         let element = cursor.cons_car();
         let rest = cursor.cons_cdr();
 
-        if is_list_keymap(&element, symbol_mode) {
-            // A composed submap. GNU `map_keymap` recurses into it and then
-            // continues with the rest of the spine, so do not stop here.
-            f(KeymapElement::Submap(element));
-        } else if neovm_text::emacs_core::chartable::is_char_table(&element) {
-            neovm_text::emacs_core::chartable::for_each_non_nil_char_table_run_with_symbols(
-                &element,
-                |key, value| {
-                    f(KeymapElement::Binding {
-                        key,
-                        value: normalized_binding_value(value, symbol_mode),
-                    });
-                },
-                symbol_mode,
-            );
-        } else if element.is_vector() {
-            // An inline vector indexes bindings by character code. GNU reports
-            // every slot, empty ones included.
-            if let Some(items) = element.as_vector_data() {
-                for (index, binding) in items.iter().enumerate() {
-                    f(KeymapElement::Binding {
-                        key: Value::fixnum(index as i64),
-                        value: normalized_binding_value(binding, symbol_mode),
-                    });
+        match resolve_keymap_or_autoload(element, obarray, symbol_mode) {
+            Some(KeymapResolution::Loaded(submap)) => {
+                // A composed submap (either inline `(keymap ...)` or a symbol
+                // naming a keymap). GNU `map_keymap` recurses into it and then
+                // continues with the rest of the spine, so do not stop here.
+                f(KeymapElement::Submap(submap));
+            }
+            Some(KeymapResolution::UnloadedAutoload(sym)) => {
+                f(KeymapElement::UnloadedAutoloadSubmap(sym));
+            }
+            None if neovm_text::emacs_core::chartable::is_char_table(&element) => {
+                neovm_text::emacs_core::chartable::for_each_non_nil_char_table_run_with_symbols(
+                    &element,
+                    |key, value| {
+                        f(KeymapElement::Binding {
+                            key,
+                            value: normalized_binding_value(value, symbol_mode),
+                        });
+                    },
+                    symbol_mode,
+                );
+            }
+            None if element.is_vector() => {
+                // An inline vector indexes bindings by character code. GNU reports
+                // every slot, empty ones included.
+                if let Some(items) = element.as_vector_data() {
+                    for (index, binding) in items.iter().enumerate() {
+                        f(KeymapElement::Binding {
+                            key: Value::fixnum(index as i64),
+                            value: normalized_binding_value(binding, symbol_mode),
+                        });
+                    }
                 }
             }
-        } else if element.is_cons() {
-            f(KeymapElement::Binding {
-                key: element.cons_car(),
-                value: normalized_binding_value(element.cons_cdr(), symbol_mode),
-            });
-        } else if element.is_string() {
-            f(KeymapElement::Prompt(element));
+            None if element.is_cons() => {
+                f(KeymapElement::Binding {
+                    key: element.cons_car(),
+                    value: normalized_binding_value(element.cons_cdr(), symbol_mode),
+                });
+            }
+            None if element.is_string() => {
+                f(KeymapElement::Prompt(element));
+            }
+            None => {}
         }
 
         cursor = rest;
-
-        // GNU's spine loops retry `get_keymap` whenever the tail stops being a
-        // cons, so a tail that NAMES a keymap continues this same walk -- its
-        // bindings belong to this keymap, at this prefix.
-        if !cursor.is_cons()
-            && !cursor.is_nil()
-            && let Some(resolved) = resolve_keymap(cursor, obarray, symbol_mode)
-            && let Some(spine) = keymap_binding_spine(&resolved, symbol_mode)
-        {
-            cursor = spine;
-        }
     }
 
-    // A non-nil, non-cons tail that names no keymap.
+    // A non-nil, non-cons spine tail is a dotted parent boundary. Emit
+    // `TailSubmap` / `UnloadedAutoloadTail` so consumers can apply GNU's
+    // tail-specific policies (`accessible-keymaps` does not error on an
+    // unloaded autoload tail, `keymap-prompt` stops at non-cons tails).
     if !cursor.is_nil() {
-        f(KeymapElement::IndirectTail(cursor));
+        match resolve_keymap_or_autoload(cursor, obarray, symbol_mode) {
+            Some(KeymapResolution::Loaded(resolved)) => {
+                f(KeymapElement::TailSubmap(resolved));
+            }
+            Some(KeymapResolution::UnloadedAutoload(sym)) => {
+                f(KeymapElement::UnloadedAutoloadTail(sym));
+            }
+            None => {
+                f(KeymapElement::IndirectTail(cursor));
+            }
+        }
     }
 }
 
@@ -1268,6 +1561,9 @@ pub fn list_keymap_for_each_binding<F>(
             // Single-level by contract: descent, and the prefix bookkeeping it
             // needs, belong to the caller.
             KeymapElement::Submap(_)
+            | KeymapElement::TailSubmap(_)
+            | KeymapElement::UnloadedAutoloadSubmap(_)
+            | KeymapElement::UnloadedAutoloadTail(_)
             | KeymapElement::IndirectTail(_)
             | KeymapElement::Prompt(_) => {}
         },
@@ -1294,27 +1590,105 @@ pub fn list_keymap_for_each_binding_recursive<F>(
         keymap: &Value,
         obarray: Option<&Obarray>,
         f: &mut F,
-        depth: usize,
+        visited: &mut KeymapVisited,
         symbol_mode: SymbolMode,
     ) where
         F: FnMut(Value, Value),
     {
-        if depth > MAX_KEYMAP_WALK_DEPTH {
+        let bits = keymap.bits();
+        if visited.contains(&bits) {
             return;
         }
+        visited.push(bits);
         for_each_keymap_element(
             keymap,
             obarray,
             |element| match element {
                 KeymapElement::Binding { key, value } => f(key, value),
-                KeymapElement::Submap(submap) => walk(&submap, obarray, f, depth + 1, symbol_mode),
-                KeymapElement::IndirectTail(_) | KeymapElement::Prompt(_) => {}
+                KeymapElement::Submap(submap) | KeymapElement::TailSubmap(submap) => {
+                    walk(&submap, obarray, f, visited, symbol_mode)
+                }
+                KeymapElement::UnloadedAutoloadSubmap(_)
+                | KeymapElement::UnloadedAutoloadTail(_)
+                | KeymapElement::IndirectTail(_)
+                | KeymapElement::Prompt(_) => {}
             },
             symbol_mode,
         );
+        visited.pop();
     }
 
-    walk(keymap, obarray, &mut f, 0, symbol_mode);
+    let mut visited = KeymapVisited::new();
+    walk(keymap, obarray, &mut f, &mut visited, symbol_mode);
+}
+
+/// Like [`list_keymap_for_each_binding_recursive`], but signals
+/// `(wrong-type-argument keymapp SYM)` when descending into an unloaded
+/// autoloaded spine member symbol, matching GNU `map_keymap(..., autoload=0)`
+/// (`src/keymap.c:592`, `get_keymap (XCAR (map), 1, 0)`), while silently
+/// stopping at an unloaded autoload dotted tail (`src/keymap.c:598`,
+/// `get_keymap (map, 0, 0)`).
+pub fn try_list_keymap_for_each_binding_recursive<F>(
+    keymap: &Value,
+    obarray: Option<&Obarray>,
+    mut f: F,
+    symbol_mode: SymbolMode,
+) -> Result<(), Flow>
+where
+    F: FnMut(Value, Value),
+{
+    fn walk<F>(
+        keymap: &Value,
+        obarray: Option<&Obarray>,
+        f: &mut F,
+        visited: &mut KeymapVisited,
+        symbol_mode: SymbolMode,
+    ) -> Result<(), Flow>
+    where
+        F: FnMut(Value, Value),
+    {
+        let bits = keymap.bits();
+        if visited.contains(&bits) {
+            return Ok(());
+        }
+        visited.push(bits);
+        let mut error: Option<Flow> = None;
+        for_each_keymap_element(
+            keymap,
+            obarray,
+            |element| {
+                if error.is_some() {
+                    return;
+                }
+                match element {
+                    KeymapElement::Binding { key, value } => f(key, value),
+                    KeymapElement::Submap(submap) | KeymapElement::TailSubmap(submap) => {
+                        if let Err(err) = walk(&submap, obarray, f, visited, symbol_mode) {
+                            error = Some(err);
+                        }
+                    }
+                    KeymapElement::UnloadedAutoloadSubmap(sym) => {
+                        error = Some(signal(
+                            LispCondition::WrongTypeArgument,
+                            vec![Value::symbol("keymapp"), sym],
+                        ));
+                    }
+                    KeymapElement::UnloadedAutoloadTail(_)
+                    | KeymapElement::IndirectTail(_)
+                    | KeymapElement::Prompt(_) => {}
+                }
+            },
+            symbol_mode,
+        );
+        visited.pop();
+        match error {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
+    }
+
+    let mut visited = KeymapVisited::new();
+    walk(keymap, obarray, &mut f, &mut visited, symbol_mode)
 }
 
 /// Guard against a circular keymap spine (a `setcdr`-built cycle).
@@ -1325,9 +1699,11 @@ pub(crate) const MAX_KEYMAP_WALK_DEPTH: usize = 64;
 
 /// Global keymap content-mutation epoch.
 ///
-/// Bumped at the `define-key` and `set-keymap-parent` chokepoints so caches
-/// whose contract requires immediate keymap-content freshness (for example
-/// the interactive-spec command cache) can reject an old projection.
+/// Bumped at the `define-key`, `set-keymap-parent`, and keymap-autoload
+/// function-cell mutation (`note_keymap_autoload_function_mutation`)
+/// chokepoints so caches whose contract requires immediate keymap-content
+/// freshness (for example the interactive-spec command cache and the
+/// `where-is-internal` reverse index) can reject an old projection.
 ///
 /// Same caveat as `SYNTAX_TABLE_MUTATION_EPOCH`: keymaps are ordinary
 /// conses, so raw `setcdr` surgery bypasses this. Consumers must opt into
@@ -1342,6 +1718,12 @@ static KEYMAP_MUTATION_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::
 /// both happen to be represented by `u64`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct KeymapMutationEpoch(u64);
+
+impl KeymapMutationEpoch {
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+}
 
 /// Current keymap mutation epoch (see [`KEYMAP_MUTATION_EPOCH`]).
 pub fn keymap_mutation_epoch() -> KeymapMutationEpoch {
@@ -2067,28 +2449,43 @@ pub fn lookup_key_in_keymaps_in_obarray_runtime(
         return Ok(keymaps.first().copied().unwrap_or(Value::NIL));
     }
 
-    let mut best = Value::NIL;
-    for keymap in keymaps {
-        let direct = lookup_key_in_obarray_runtime(ctx, *keymap, events, t_ok)?;
-        if !direct.is_nil() && !direct.is_fixnum() {
-            return Ok(direct);
+    // Root the entire `keymaps` slice and any heap events without allocating a
+    // holder cons list (N1 / r3-L1): an autoload or menu-item `:filter` on an
+    // earlier keymap may replace a buffer's local map or mutate
+    // `minor-mode-map-alist` and trigger GC while later entries remain live
+    // only in the caller's Rust slice.
+    let root_scope = ctx.save_specpdl_roots();
+    for value in keymaps.iter().chain(events.iter()) {
+        if value.is_heap_object() {
+            ctx.push_specpdl_root(*value);
         }
+    }
+    let result = (|| -> EvalResult {
+        let mut best = Value::NIL;
+        for keymap in keymaps {
+            let direct = lookup_key_in_obarray_runtime(ctx, *keymap, events, t_ok)?;
+            if !direct.is_nil() && !direct.is_fixnum() {
+                return Ok(direct);
+            }
 
-        if let Some(expanded) =
-            expand_meta_prefix_char_events_in_obarray(ctx.variables(), events, symbol_mode)
-        {
-            let expanded_result = lookup_key_in_obarray_runtime(ctx, *keymap, &expanded, t_ok)?;
-            if !expanded_result.is_nil() && !expanded_result.is_fixnum() {
-                return Ok(expanded_result);
+            if let Some(expanded) =
+                expand_meta_prefix_char_events_in_obarray(ctx.variables(), events, symbol_mode)
+            {
+                let expanded_result = lookup_key_in_obarray_runtime(ctx, *keymap, &expanded, t_ok)?;
+                if !expanded_result.is_nil() && !expanded_result.is_fixnum() {
+                    return Ok(expanded_result);
+                }
+            }
+
+            if best.is_nil() {
+                best = direct;
             }
         }
 
-        if best.is_nil() {
-            best = direct;
-        }
-    }
-
-    Ok(best)
+        Ok(best)
+    })();
+    ctx.restore_specpdl_roots(root_scope);
+    result
 }
 
 /// Define a binding in a keymap.
@@ -2507,59 +2904,32 @@ pub fn list_keymap_set_parent(keymap: Value, parent: Value, symbol_mode: SymbolM
     }
 }
 
-fn collect_maps_from_alist_in_state(
-    vars: VariableView<'_>,
-    dynamic: &[OrderedRuntimeBindingMap],
-    buffers: &neovm_edit::buffer::BufferManager,
-    buffer_id: Option<neovm_edit::buffer::BufferId>,
-    alist: &Value,
-    skip_if_in: Option<&Value>,
-    maps: &mut Vec<Value>,
+/// Resolve a minor-mode alist entry's cdr the way GNU `current_minor_maps`
+/// does (`src/keymap.c:1622`): `Findirect_function (XCDR (assoc), Qt)`.
+///
+/// A symbol cdr follows its *function* cell chain (never its variable value)
+/// and returns nil if unbound or cyclic. An autoload function cell returns
+/// the `(autoload ...)` cons unchanged without loading it. Non-symbol non-nil
+/// values are returned as-is so callers like `minor-mode-key-binding` signal
+/// `wrong-type-argument keymapp` through `lookup_key_1` (`keymap.c:1250`).
+fn resolve_minor_mode_alist_value(
+    obarray: &Obarray,
+    keymap_val: Value,
     symbol_mode: SymbolMode,
-) {
-    let obarray = vars.obarray();
-    let Some(entries) = list_to_vec(alist) else {
-        return;
-    };
-    for entry in entries {
-        if !entry.is_cons() {
-            continue;
-        };
-        let (mode_var, keymap_val) = {
-            let pair_car = entry.cons_car();
-            let pair_cdr = entry.cons_cdr();
-            (pair_car, pair_cdr)
-        };
-        let Some(mode_id) = mode_var.as_symbol_id(symbol_mode) else {
-            continue;
-        };
-
-        if let Some(skip_alist) = skip_if_in
-            && assq_in_alist(skip_alist, &mode_var, symbol_mode)
-        {
-            continue;
-        }
-
-        // GNU `current_minor_maps` resolves the exact symbol stored in the
-        // alist.  Do not round-trip through its printed name: minor modes may
-        // deliberately use an uninterned symbol (for example a `cl-gensym`)
-        // whose value cell is distinct from an interned namesake.
-        let mode_active = dynamic_buffer_or_global_symbol_value_by_sym_id_in_state(
-            vars, dynamic, buffers, buffer_id, mode_id,
-        )
-        .map(|value| value.is_truthy())
-        .unwrap_or(false);
-        if !mode_active {
-            continue;
-        }
-
-        if let Some(resolved) = maybe_keymap_in_obarray(obarray, &keymap_val, symbol_mode) {
-            maps.push(resolved);
-        }
+) -> Option<Value> {
+    if keymap_val.is_nil() {
+        return None;
+    }
+    if let Some(sym_id) = keymap_symbol_id(&keymap_val, symbol_mode) {
+        resolve_indirect_function_by_id_in_obarray(obarray, sym_id, symbol_mode)
+            .map(|(_, function)| function)
+            .filter(|v| !v.is_nil())
+    } else {
+        Some(keymap_val)
     }
 }
 
-pub fn collect_map_entries_from_alist_in_state(
+fn collect_minor_mode_entries_from_alist_in_state(
     vars: VariableView<'_>,
     dynamic: &[OrderedRuntimeBindingMap],
     buffers: &neovm_edit::buffer::BufferManager,
@@ -2577,23 +2947,24 @@ pub fn collect_map_entries_from_alist_in_state(
         if !entry.is_cons() {
             continue;
         };
-        let (mode_var, keymap_val) = {
-            let pair_car = entry.cons_car();
-            let pair_cdr = entry.cons_cdr();
-            (pair_car, pair_cdr)
-        };
-        let Some(mode_name) = mode_var.as_symbol_id(symbol_mode) else {
+        let pair_car = entry.cons_car();
+        let pair_cdr = entry.cons_cdr();
+        let Some(mode_id) = pair_car.as_symbol_id(symbol_mode) else {
             continue;
         };
 
         if let Some(skip_alist) = skip_if_in
-            && assq_in_alist(skip_alist, &mode_var, symbol_mode)
+            && assq_in_alist(skip_alist, &pair_car, symbol_mode)
         {
             continue;
         }
 
+        // GNU `current_minor_maps` resolves the exact symbol stored in the
+        // alist.  Do not round-trip through its printed name: minor modes may
+        // deliberately use an uninterned symbol (for example a `cl-gensym`)
+        // whose value cell is distinct from an interned namesake.
         let mode_active = dynamic_buffer_or_global_symbol_value_by_sym_id_in_state(
-            vars, dynamic, buffers, buffer_id, mode_name,
+            vars, dynamic, buffers, buffer_id, mode_id,
         )
         .map(|value| value.is_truthy())
         .unwrap_or(false);
@@ -2601,8 +2972,37 @@ pub fn collect_map_entries_from_alist_in_state(
             continue;
         }
 
-        if let Some(resolved) = maybe_keymap_in_obarray(obarray, &keymap_val, symbol_mode) {
-            maps.push((mode_name, resolved));
+        if let Some(resolved) = resolve_minor_mode_alist_value(obarray, pair_cdr, symbol_mode) {
+            maps.push((mode_id, resolved));
+        }
+    }
+}
+
+pub fn collect_map_entries_from_alist_in_state(
+    vars: VariableView<'_>,
+    dynamic: &[OrderedRuntimeBindingMap],
+    buffers: &neovm_edit::buffer::BufferManager,
+    buffer_id: Option<neovm_edit::buffer::BufferId>,
+    alist: &Value,
+    skip_if_in: Option<&Value>,
+    maps: &mut Vec<(SymId, Value)>,
+    symbol_mode: SymbolMode,
+) {
+    let obarray = vars.obarray();
+    let mut raw = Vec::new();
+    collect_minor_mode_entries_from_alist_in_state(
+        vars,
+        dynamic,
+        buffers,
+        buffer_id,
+        alist,
+        skip_if_in,
+        &mut raw,
+        symbol_mode,
+    );
+    for (mode_id, val) in raw {
+        if let Some(resolved) = maybe_keymap_in_obarray(obarray, &val, symbol_mode) {
+            maps.push((mode_id, resolved));
         }
     }
 }
@@ -2627,14 +3027,19 @@ fn assq_in_alist(alist: &Value, key: &Value, symbol_mode: SymbolMode) -> bool {
     false
 }
 
-pub fn collect_minor_mode_maps_in_state(
+/// Shared GNU `current_minor_maps` collector (`src/keymap.c:1532-1630`):
+/// walks `emulation-mode-map-alists`, `minor-mode-overriding-map-alist`, and
+/// `minor-mode-map-alist` (omitting modes present in
+/// `minor-mode-overriding-map-alist`), returning `(mode_sym, indirect_fn)`
+/// pairs in precedence order.
+pub fn collect_minor_mode_map_entries_in_state(
     vars: VariableView<'_>,
     dynamic: &[OrderedRuntimeBindingMap],
     buffers: &neovm_edit::buffer::BufferManager,
     buffer_id: Option<neovm_edit::buffer::BufferId>,
     symbol_mode: SymbolMode,
-) -> Vec<Value> {
-    let mut maps = Vec::new();
+) -> Vec<(SymId, Value)> {
+    let mut entries = Vec::new();
 
     if let Some(emulation_raw) =
         KeymapStateVariable::EmulationModeMapAlists.buffer_or_global_value(vars, buffers, buffer_id)
@@ -2648,14 +3053,14 @@ pub fn collect_minor_mode_maps_in_state(
                 .unwrap_or(Value::NIL),
                 None => entry,
             };
-            collect_maps_from_alist_in_state(
+            collect_minor_mode_entries_from_alist_in_state(
                 vars,
                 dynamic,
                 buffers,
                 buffer_id,
                 &alist_value,
                 None,
-                &mut maps,
+                &mut entries,
                 symbol_mode,
             );
         }
@@ -2664,14 +3069,14 @@ pub fn collect_minor_mode_maps_in_state(
     let overriding = KeymapStateVariable::MinorModeOverridingMapAlist
         .buffer_or_global_value(vars, buffers, buffer_id);
     if let Some(ref overriding_maps) = overriding {
-        collect_maps_from_alist_in_state(
+        collect_minor_mode_entries_from_alist_in_state(
             vars,
             dynamic,
             buffers,
             buffer_id,
             overriding_maps,
             None,
-            &mut maps,
+            &mut entries,
             symbol_mode,
         );
     }
@@ -2679,19 +3084,33 @@ pub fn collect_minor_mode_maps_in_state(
     if let Some(regular) =
         KeymapStateVariable::MinorModeMapAlist.buffer_or_global_value(vars, buffers, buffer_id)
     {
-        collect_maps_from_alist_in_state(
+        collect_minor_mode_entries_from_alist_in_state(
             vars,
             dynamic,
             buffers,
             buffer_id,
             &regular,
             overriding.as_ref(),
-            &mut maps,
+            &mut entries,
             symbol_mode,
         );
     }
 
-    maps
+    entries
+}
+
+pub fn collect_minor_mode_maps_in_state(
+    vars: VariableView<'_>,
+    dynamic: &[OrderedRuntimeBindingMap],
+    buffers: &neovm_edit::buffer::BufferManager,
+    buffer_id: Option<neovm_edit::buffer::BufferId>,
+    symbol_mode: SymbolMode,
+) -> Vec<Value> {
+    let obarray = vars.obarray();
+    collect_minor_mode_map_entries_in_state(vars, dynamic, buffers, buffer_id, symbol_mode)
+        .into_iter()
+        .filter_map(|(_, val)| maybe_keymap_in_obarray(obarray, &val, symbol_mode))
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -3288,132 +3707,73 @@ pub fn resolve_active_key_binding(
     result
 }
 
-fn lookup_minor_mode_binding_in_alist_in_obarray(
-    vars: VariableView<'_>,
-    dynamic: &[OrderedRuntimeBindingMap],
-    buffers: &neovm_edit::buffer::BufferManager,
-    buffer_id: Option<neovm_edit::buffer::BufferId>,
+/// Runtime GNU `Fminor_mode_key_binding` (`src/keymap.c:1858-1889`): uses the
+/// shared `current_minor_maps` collector (`collect_minor_mode_map_entries_in_state`)
+/// and resolves composed symbol members and autoloads via
+/// `lookup_key_in_obarray_runtime`, keeping collected maps rooted across
+/// autoload/filter calls.
+pub fn minor_mode_key_binding_in_context_runtime(
+    ctx: &mut Context,
     events: &[Value],
-    alist_value: &Value,
-    symbol_mode: SymbolMode,
-) -> Result<Option<(SymId, Value)>, Flow> {
-    let obarray = vars.obarray();
-    let Some(entries) = list_to_vec(alist_value) else {
-        return Ok(None);
-    };
-
-    for entry in entries {
-        let Some((mode_name, map_value)) = minor_mode_map_entry(&entry, symbol_mode) else {
-            continue;
-        };
-        if !dynamic_buffer_or_global_symbol_value_by_sym_id_in_state(
-            vars, dynamic, buffers, buffer_id, mode_name,
-        )
-        .is_some_and(|v| v.is_truthy())
-        {
-            continue;
-        }
-
-        let keymap = if is_list_keymap(&map_value, symbol_mode) {
-            map_value
-        } else if map_value.as_symbol_name(symbol_mode).is_some() {
-            match map_value
-                .as_symbol_name(symbol_mode)
-                .and_then(|name| vars.value_by_name(name))
-            {
-                Some(value) if is_list_keymap(&value, symbol_mode) => value,
-                _ => match obarray.symbol_function_of_value(&map_value) {
-                    Some(value) if is_list_keymap(&value, symbol_mode) => value,
-                    _ => {
-                        return Err(signal(
-                            LispCondition::WrongTypeArgument,
-                            vec![Value::symbol("keymapp"), map_value],
-                        ));
-                    }
-                },
-            }
-        } else {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("keymapp"), map_value],
-            ));
-        };
-
-        let binding = lookup_keymap_with_partial(&keymap, events, symbol_mode);
-        if binding.is_nil() {
-            continue;
-        }
-
-        return Ok(Some((mode_name, binding)));
-    }
-
-    Ok(None)
-}
-
-pub fn minor_mode_key_binding_in_context(ctx: &Context, events: &[Value]) -> Result<Value, Flow> {
+    accept_default: bool,
+) -> Result<Value, Flow> {
     let symbol_mode = ctx.symbol_mode();
     let current_buffer_id = ctx.edit.buffers.current_buffer_id();
-    if let Some(emulation_raw) = KeymapStateVariable::EmulationModeMapAlists.buffer_or_global_value(
+    let minor_maps = collect_minor_mode_map_entries_in_state(
         ctx.variables(),
+        &[],
         &ctx.edit.buffers,
         current_buffer_id,
-    ) && let Some(emulation_entries) = list_to_vec(&emulation_raw)
-    {
-        for emulation_entry in emulation_entries {
-            let alist_value = match emulation_entry.as_symbol_id(symbol_mode) {
-                Some(sym_id) => dynamic_buffer_or_global_symbol_value_by_sym_id_in_state(
-                    ctx.variables(),
-                    &[],
-                    &ctx.edit.buffers,
-                    current_buffer_id,
-                    sym_id,
-                )
-                .unwrap_or(Value::NIL),
-                None => emulation_entry,
+        symbol_mode,
+    );
+    if minor_maps.is_empty() {
+        return Ok(Value::NIL);
+    }
+
+    let root_scope = ctx.save_specpdl_roots();
+    for (_, map) in &minor_maps {
+        if map.is_heap_object() {
+            ctx.push_specpdl_root(*map);
+        }
+    }
+    for event in events {
+        if event.is_heap_object() {
+            ctx.push_specpdl_root(*event);
+        }
+    }
+    let result = (|| -> Result<Value, Flow> {
+        let mut prefixes = Vec::new();
+        for &(mode_name, map) in &minor_maps {
+            // GNU `lookup_key_1` (`src/keymap.c:1250-1251`): calls `get_keymap`
+            // (signaling `wrong-type-argument keymapp`) ONLY when `keymap` is
+            // neither a cons nor nil. A cons such as an `(autoload ...)` list
+            // returned by `Findirect_function` in `current_minor_maps` is not
+            // passed to `get_keymap` and therefore neither loads nor signals.
+            let lookup_map = if !map.is_cons() && !map.is_nil() {
+                get_keymap_in_runtime(ctx, &map, true, true)?
+            } else {
+                map
             };
-            if let Some((mode_name, binding)) = lookup_minor_mode_binding_in_alist_in_obarray(
-                ctx.variables(),
-                &[],
-                &ctx.edit.buffers,
-                current_buffer_id,
-                events,
-                &alist_value,
-                symbol_mode,
-            )? {
+            let binding = lookup_key_in_obarray_runtime(ctx, lookup_map, events, accept_default)?;
+            if binding.is_nil() || binding.is_fixnum() {
+                continue;
+            }
+            if resolve_keymap_or_autoload(binding, Some(ctx.obarray()), ctx.symbol_mode()).is_some()
+            {
+                let entry = Value::cons(Value::from_sym_id(mode_name), binding);
+                ctx.push_specpdl_root(entry);
+                prefixes.push(entry);
+            } else if prefixes.is_empty() {
                 return Ok(Value::list(vec![Value::cons(
                     Value::from_sym_id(mode_name),
                     binding,
                 )]));
             }
         }
-    }
-
-    for variable in [
-        KeymapStateVariable::MinorModeOverridingMapAlist,
-        KeymapStateVariable::MinorModeMapAlist,
-    ] {
-        let Some(alist_value) =
-            variable.buffer_or_global_value(ctx.variables(), &ctx.edit.buffers, current_buffer_id)
-        else {
-            continue;
-        };
-        if let Some((mode_name, binding)) = lookup_minor_mode_binding_in_alist_in_obarray(
-            ctx.variables(),
-            &[],
-            &ctx.edit.buffers,
-            current_buffer_id,
-            events,
-            &alist_value,
-            symbol_mode,
-        )? {
-            return Ok(Value::list(vec![Value::cons(
-                Value::from_sym_id(mode_name),
-                binding,
-            )]));
-        }
-    }
-
-    Ok(Value::NIL)
+        Ok(Value::list(prefixes))
+    })();
+    ctx.restore_specpdl_roots(root_scope);
+    result
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -3458,38 +3818,429 @@ fn command_remapping_nth_list_element(value: &Value, index: usize) -> Option<Val
     }
 }
 
-fn command_remapping_lookup_in_lisp_remap_entry(
-    entry: &Value,
-    command: SymId,
+#[inline]
+fn value_reaches_keymap_autoload(
+    obarray: &Obarray,
+    value: &Value,
     symbol_mode: SymbolMode,
-) -> Option<Value> {
-    if !KeymapMarker::Remap.is_value(command_remapping_nth_list_element(entry, 0)?, symbol_mode) {
-        return None;
+) -> bool {
+    if value.is_cons() {
+        return is_keymap_autoload_form(value, symbol_mode)
+            || (is_list_keymap(value, symbol_mode)
+                && keymaps_have_unloaded_autoload_member(obarray, &[*value], symbol_mode));
     }
-    if !KeymapMarker::Keymap.is_value(command_remapping_nth_list_element(entry, 1)?, symbol_mode) {
-        return None;
+    if let Some(sym) = value.as_symbol_id(symbol_mode) {
+        return resolve_indirect_function_by_id_in_obarray(obarray, sym, symbol_mode).is_some_and(
+            |(_, resolved)| {
+                resolved.is_cons()
+                    && (is_keymap_autoload_form(&resolved, symbol_mode)
+                        || (is_list_keymap(&resolved, symbol_mode)
+                            && keymaps_have_unloaded_autoload_member(
+                                obarray,
+                                &[resolved],
+                                symbol_mode,
+                            )))
+            },
+        );
     }
+    false
+}
 
-    let mut bindings = command_remapping_list_tail(entry, 2)?;
-    while bindings.is_cons() {
-        let (binding_entry, rest) = {
-            let pair_car = bindings.cons_car();
-            let pair_cdr = bindings.cons_cdr();
-            (pair_car, pair_cdr)
-        };
-        if binding_entry.is_cons() {
-            let (binding_key, binding_target) = {
-                let pair_car = binding_entry.cons_car();
-                let pair_cdr = binding_entry.cons_cdr();
-                (pair_car, pair_cdr)
-            };
-            if binding_key.as_symbol_id(symbol_mode) == Some(command) {
-                return Some(binding_target);
+/// Bump `KEYMAP_MUTATION_EPOCH` when a symbol's function cell transitions to
+/// or from an `(autoload ... keymap)` form, a symbol alias chain resolving to
+/// one, or a loaded keymap whose spine transitively contains an unloaded
+/// keymap autoload member (r6-F1), so cached
+/// `WhereIsReverseIndex::has_unloaded_autoload_member` flags cannot go stale
+/// across `fset`, `defalias`, `autoload`, `fmakunbound`, or `unload-feature`
+/// (GNU `Fwhere_is_internal` runs `Fcommand_remapping` before consulting
+/// `where_is_cache`, `src/keymap.c:2652`).
+///
+/// Note: direct `setcdr`/`setcar` surgery on a keymap list remains a known
+/// `KEYMAP_MUTATION_EPOCH` caveat, matching `KEYMAP_MUTATION_EPOCH` above.
+#[inline]
+pub fn note_keymap_autoload_function_mutation(
+    obarray: &Obarray,
+    prev_fn: Option<Value>,
+    new_fn: Option<Value>,
+    symbol_mode: SymbolMode,
+) {
+    if new_fn.is_some_and(|v| value_reaches_keymap_autoload(obarray, &v, symbol_mode))
+        || prev_fn.is_some_and(|v| value_reaches_keymap_autoload(obarray, &v, symbol_mode))
+    {
+        note_keymap_mutation();
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandRemappingProbe {
+    Found(Value),
+    NotFound,
+    NeedsAutoload,
+}
+
+fn probe_command_remapping_in_remap_submap(
+    remap_val: Value,
+    command: SymId,
+    obarray: Option<&Obarray>,
+    visited: &mut KeymapVisited,
+    symbol_mode: SymbolMode,
+    detect_only: bool,
+) -> CommandRemappingProbe {
+    let remap_map = match resolve_keymap_or_autoload(remap_val, obarray, symbol_mode) {
+        Some(KeymapResolution::Loaded(map)) => map,
+        Some(KeymapResolution::UnloadedAutoload(_)) => return CommandRemappingProbe::NeedsAutoload,
+        None => return CommandRemappingProbe::NotFound,
+    };
+    let bits = remap_map.bits();
+    if visited.contains(&bits) {
+        return CommandRemappingProbe::NotFound;
+    }
+    visited.push(bits);
+    let result = (|| {
+        let mut found: Option<Value> = None;
+        let mut cursor = remap_map.cons_cdr();
+        let mut steps = 0usize;
+        while cursor.is_cons() {
+            steps += 1;
+            if steps > MAX_KEYMAP_SPINE_STEPS {
+                break;
+            }
+            let car = cursor.cons_car();
+            if KeymapMarker::Keymap.is_value(car, symbol_mode) {
+                match probe_command_remapping_in_remap_submap(
+                    cursor,
+                    command,
+                    obarray,
+                    visited,
+                    symbol_mode,
+                    detect_only || found.is_some(),
+                ) {
+                    CommandRemappingProbe::NeedsAutoload => {
+                        return CommandRemappingProbe::NeedsAutoload;
+                    }
+                    CommandRemappingProbe::Found(v) => {
+                        if found.is_none() {
+                            found = Some(v);
+                        }
+                    }
+                    CommandRemappingProbe::NotFound => {}
+                }
+                return found.map_or(
+                    CommandRemappingProbe::NotFound,
+                    CommandRemappingProbe::Found,
+                );
+            }
+            let cdr = cursor.cons_cdr();
+            if car.is_cons() {
+                let entry_car = car.cons_car();
+                if KeymapMarker::Keymap.is_value(entry_car, symbol_mode) {
+                    match probe_command_remapping_in_remap_submap(
+                        car,
+                        command,
+                        obarray,
+                        visited,
+                        symbol_mode,
+                        detect_only || found.is_some(),
+                    ) {
+                        CommandRemappingProbe::NeedsAutoload => {
+                            return CommandRemappingProbe::NeedsAutoload;
+                        }
+                        CommandRemappingProbe::Found(v) => {
+                            if found.is_none() {
+                                found = Some(v);
+                            }
+                        }
+                        CommandRemappingProbe::NotFound => {}
+                    }
+                } else if !detect_only
+                    && found.is_none()
+                    && entry_car.as_symbol_id(symbol_mode) == Some(command)
+                {
+                    found = Some(car.cons_cdr());
+                }
+            } else if car.is_symbol(symbol_mode) {
+                match resolve_keymap_or_autoload(car, obarray, symbol_mode) {
+                    Some(KeymapResolution::UnloadedAutoload(_)) => {
+                        return CommandRemappingProbe::NeedsAutoload;
+                    }
+                    Some(KeymapResolution::Loaded(submap)) => {
+                        match probe_command_remapping_in_remap_submap(
+                            submap,
+                            command,
+                            obarray,
+                            visited,
+                            symbol_mode,
+                            detect_only || found.is_some(),
+                        ) {
+                            CommandRemappingProbe::NeedsAutoload => {
+                                return CommandRemappingProbe::NeedsAutoload;
+                            }
+                            CommandRemappingProbe::Found(v) => {
+                                if found.is_none() {
+                                    found = Some(v);
+                                }
+                            }
+                            CommandRemappingProbe::NotFound => {}
+                        }
+                    }
+                    None => {}
+                }
+            }
+            cursor = cdr;
+        }
+        if !cursor.is_cons() && !cursor.is_nil() {
+            match resolve_keymap_or_autoload(cursor, obarray, symbol_mode) {
+                Some(KeymapResolution::UnloadedAutoload(_)) => {
+                    return CommandRemappingProbe::NeedsAutoload;
+                }
+                Some(KeymapResolution::Loaded(parent)) => {
+                    match probe_command_remapping_in_remap_submap(
+                        parent,
+                        command,
+                        obarray,
+                        visited,
+                        symbol_mode,
+                        detect_only || found.is_some(),
+                    ) {
+                        CommandRemappingProbe::NeedsAutoload => {
+                            return CommandRemappingProbe::NeedsAutoload;
+                        }
+                        CommandRemappingProbe::Found(v) => {
+                            if found.is_none() {
+                                found = Some(v);
+                            }
+                        }
+                        CommandRemappingProbe::NotFound => {}
+                    }
+                }
+                None => {}
             }
         }
-        bindings = rest;
+        found.map_or(
+            CommandRemappingProbe::NotFound,
+            CommandRemappingProbe::Found,
+        )
+    })();
+    visited.pop();
+    result
+}
+
+pub fn probe_command_remapping_in_lisp_keymap_in_obarray(
+    keymap: &Value,
+    command: SymId,
+    obarray: Option<&Obarray>,
+    symbol_mode: SymbolMode,
+) -> CommandRemappingProbe {
+    // Mirror GNU `access_keymap_1` (`src/keymap.c:383-386, 465-481`): a remap
+    // entry's value is a submap, so GNU keeps walking every later spine member
+    // and dotted tail of the same keymap (loading any unloaded autoloads) even
+    // after finding a matching `[remap CMD]` entry. Once `found.is_some()`,
+    // switch to `detect_only = true` so we preserve the first match while still
+    // detecting any later unloaded autoload member or dotted tail.
+    fn walk(
+        keymap: &Value,
+        command: SymId,
+        obarray: Option<&Obarray>,
+        visited: &mut KeymapVisited,
+        symbol_mode: SymbolMode,
+        detect_only: bool,
+    ) -> CommandRemappingProbe {
+        let resolved_map = match resolve_keymap_or_autoload(*keymap, obarray, symbol_mode) {
+            Some(KeymapResolution::Loaded(map)) => map,
+            Some(KeymapResolution::UnloadedAutoload(_)) => {
+                return CommandRemappingProbe::NeedsAutoload;
+            }
+            None => return CommandRemappingProbe::NotFound,
+        };
+        let bits = resolved_map.bits();
+        if visited.contains(&bits) {
+            return CommandRemappingProbe::NotFound;
+        }
+        visited.push(bits);
+        let result = (|| {
+            let mut found: Option<Value> = None;
+            let mut cursor = if resolved_map.is_cons() {
+                resolved_map.cons_cdr()
+            } else {
+                Value::NIL
+            };
+
+            let mut steps = 0usize;
+            while cursor.is_cons() {
+                steps += 1;
+                if steps > MAX_KEYMAP_SPINE_STEPS {
+                    break;
+                }
+                let car = cursor.cons_car();
+                if KeymapMarker::Keymap.is_value(car, symbol_mode) {
+                    match walk(
+                        &cursor,
+                        command,
+                        obarray,
+                        visited,
+                        symbol_mode,
+                        detect_only || found.is_some(),
+                    ) {
+                        CommandRemappingProbe::NeedsAutoload => {
+                            return CommandRemappingProbe::NeedsAutoload;
+                        }
+                        CommandRemappingProbe::Found(v) => {
+                            if found.is_none() {
+                                found = Some(v);
+                            }
+                        }
+                        CommandRemappingProbe::NotFound => {}
+                    }
+                    return found.map_or(
+                        CommandRemappingProbe::NotFound,
+                        CommandRemappingProbe::Found,
+                    );
+                }
+                let cdr = cursor.cons_cdr();
+                if car.is_cons() {
+                    let entry_car = car.cons_car();
+                    if KeymapMarker::Keymap.is_value(entry_car, symbol_mode) {
+                        match walk(
+                            &car,
+                            command,
+                            obarray,
+                            visited,
+                            symbol_mode,
+                            detect_only || found.is_some(),
+                        ) {
+                            CommandRemappingProbe::NeedsAutoload => {
+                                return CommandRemappingProbe::NeedsAutoload;
+                            }
+                            CommandRemappingProbe::Found(v) => {
+                                if found.is_none() {
+                                    found = Some(v);
+                                }
+                            }
+                            CommandRemappingProbe::NotFound => {}
+                        }
+                    } else if KeymapMarker::Remap.is_value(entry_car, symbol_mode) {
+                        match probe_command_remapping_in_remap_submap(
+                            car.cons_cdr(),
+                            command,
+                            obarray,
+                            visited,
+                            symbol_mode,
+                            detect_only || found.is_some(),
+                        ) {
+                            CommandRemappingProbe::NeedsAutoload => {
+                                return CommandRemappingProbe::NeedsAutoload;
+                            }
+                            CommandRemappingProbe::Found(v) => {
+                                if found.is_none() {
+                                    found = Some(v);
+                                }
+                            }
+                            CommandRemappingProbe::NotFound => {}
+                        }
+                    }
+                } else if car.is_symbol(symbol_mode) {
+                    match resolve_keymap_or_autoload(car, obarray, symbol_mode) {
+                        Some(KeymapResolution::UnloadedAutoload(_)) => {
+                            return CommandRemappingProbe::NeedsAutoload;
+                        }
+                        Some(KeymapResolution::Loaded(submap)) => {
+                            match walk(
+                                &submap,
+                                command,
+                                obarray,
+                                visited,
+                                symbol_mode,
+                                detect_only || found.is_some(),
+                            ) {
+                                CommandRemappingProbe::NeedsAutoload => {
+                                    return CommandRemappingProbe::NeedsAutoload;
+                                }
+                                CommandRemappingProbe::Found(v) => {
+                                    if found.is_none() {
+                                        found = Some(v);
+                                    }
+                                }
+                                CommandRemappingProbe::NotFound => {}
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                cursor = cdr;
+            }
+
+            if !cursor.is_cons() && !cursor.is_nil() {
+                match resolve_keymap_or_autoload(cursor, obarray, symbol_mode) {
+                    Some(KeymapResolution::UnloadedAutoload(_)) => {
+                        return CommandRemappingProbe::NeedsAutoload;
+                    }
+                    Some(KeymapResolution::Loaded(parent)) => {
+                        match walk(
+                            &parent,
+                            command,
+                            obarray,
+                            visited,
+                            symbol_mode,
+                            detect_only || found.is_some(),
+                        ) {
+                            CommandRemappingProbe::NeedsAutoload => {
+                                return CommandRemappingProbe::NeedsAutoload;
+                            }
+                            CommandRemappingProbe::Found(v) => {
+                                if found.is_none() {
+                                    found = Some(v);
+                                }
+                            }
+                            CommandRemappingProbe::NotFound => {}
+                        }
+                    }
+                    None => {}
+                }
+            }
+
+            found.map_or(
+                CommandRemappingProbe::NotFound,
+                CommandRemappingProbe::Found,
+            )
+        })();
+        visited.pop();
+        result
     }
-    None
+
+    let mut visited = KeymapVisited::new();
+    walk(keymap, command, obarray, &mut visited, symbol_mode, false)
+}
+
+pub fn probe_command_remapping_in_keymaps_in_obarray(
+    keymaps: &[Value],
+    command: SymId,
+    obarray: Option<&Obarray>,
+    symbol_mode: SymbolMode,
+) -> CommandRemappingProbe {
+    for (idx, keymap) in keymaps.iter().enumerate() {
+        match probe_command_remapping_in_lisp_keymap_in_obarray(
+            keymap,
+            command,
+            obarray,
+            symbol_mode,
+        ) {
+            CommandRemappingProbe::NotFound => {}
+            CommandRemappingProbe::NeedsAutoload => return CommandRemappingProbe::NeedsAutoload,
+            CommandRemappingProbe::Found(raw) => {
+                if let Some(obarray) = obarray
+                    && keymaps_have_unloaded_autoload_member(
+                        obarray,
+                        &keymaps[idx + 1..],
+                        symbol_mode,
+                    )
+                {
+                    return CommandRemappingProbe::NeedsAutoload;
+                }
+                return CommandRemappingProbe::Found(raw);
+            }
+        }
+    }
+    CommandRemappingProbe::NotFound
 }
 
 pub fn command_remapping_lookup_in_lisp_keymap(
@@ -3497,45 +4248,19 @@ pub fn command_remapping_lookup_in_lisp_keymap(
     command: SymId,
     symbol_mode: SymbolMode,
 ) -> Option<Value> {
-    if !is_list_keymap(keymap, symbol_mode) {
-        return None;
+    command_remapping_lookup_in_lisp_keymap_in_obarray(keymap, command, None, symbol_mode)
+}
+
+pub fn command_remapping_lookup_in_lisp_keymap_in_obarray(
+    keymap: &Value,
+    command: SymId,
+    obarray: Option<&Obarray>,
+    symbol_mode: SymbolMode,
+) -> Option<Value> {
+    match probe_command_remapping_in_lisp_keymap_in_obarray(keymap, command, obarray, symbol_mode) {
+        CommandRemappingProbe::Found(raw) => Some(raw),
+        CommandRemappingProbe::NotFound | CommandRemappingProbe::NeedsAutoload => None,
     }
-
-    let mut cursor = if keymap.is_cons() {
-        keymap.cons_cdr()
-    } else {
-        Value::NIL
-    };
-
-    while cursor.is_cons() {
-        if is_list_keymap(&cursor, symbol_mode) {
-            if let Some(parent) =
-                command_remapping_lookup_in_lisp_keymap(&cursor, command, symbol_mode)
-            {
-                return Some(parent);
-            }
-            break;
-        }
-
-        let car = cursor.cons_car();
-        let cdr = cursor.cons_cdr();
-        if is_list_keymap(&car, symbol_mode) {
-            if let Some(child) = command_remapping_lookup_in_lisp_keymap(&car, command, symbol_mode)
-            {
-                return Some(child);
-            }
-            cursor = cdr;
-            continue;
-        }
-        if let Some(remap) =
-            command_remapping_lookup_in_lisp_remap_entry(&car, command, symbol_mode)
-        {
-            return Some(remap);
-        }
-        cursor = cdr;
-    }
-
-    None
 }
 
 fn command_remapping_menu_item_target(value: &Value, symbol_mode: SymbolMode) -> Option<Value> {
@@ -3573,9 +4298,10 @@ pub fn command_remapping_normalize_target(raw: Value, symbol_mode: SymbolMode) -
 fn command_remapping_lookup_in_keymap_value(
     keymap: &Value,
     command: SymId,
+    obarray: Option<&Obarray>,
     symbol_mode: SymbolMode,
 ) -> Option<Value> {
-    command_remapping_lookup_in_lisp_keymap(keymap, command, symbol_mode)
+    command_remapping_lookup_in_lisp_keymap_in_obarray(keymap, command, obarray, symbol_mode)
         .map(|value| command_remapping_normalize_target(value, symbol_mode))
 }
 
@@ -3584,11 +4310,18 @@ pub fn command_remapping_lookup_in_keymaps(
     command: SymId,
     symbol_mode: SymbolMode,
 ) -> Option<Value> {
+    command_remapping_lookup_in_keymaps_in_obarray(keymaps, command, None, symbol_mode)
+}
+
+pub fn command_remapping_lookup_in_keymaps_in_obarray(
+    keymaps: &[Value],
+    command: SymId,
+    obarray: Option<&Obarray>,
+    symbol_mode: SymbolMode,
+) -> Option<Value> {
     for keymap in keymaps {
-        if !is_list_keymap(keymap, symbol_mode) {
-            continue;
-        }
-        if let Some(value) = command_remapping_lookup_in_keymap_value(keymap, command, symbol_mode)
+        if let Some(value) =
+            command_remapping_lookup_in_keymap_value(keymap, command, obarray, symbol_mode)
         {
             return Some(value);
         }
@@ -3596,25 +4329,174 @@ pub fn command_remapping_lookup_in_keymaps(
     None
 }
 
+/// Whether any keymap in `keymaps` contains an unloaded `(autoload ... keymap)`
+/// symbol member, dotted tail, or `remap` submap value along its spine.
+///
+/// Walks ONLY spine cons cells (N2): never enumerates char-tables or vectors,
+/// and uses an inline stack-backed `KeymapVisited` so the per-keystroke remap
+/// gate performs zero heap allocations in the common case. Also inspects
+/// `(remap . VAL)` entries (N10) so autoloaded remap submaps are not missed.
+pub fn keymaps_have_unloaded_autoload_member(
+    obarray: &Obarray,
+    keymaps: &[Value],
+    symbol_mode: SymbolMode,
+) -> bool {
+    fn check(
+        obarray: &Obarray,
+        keymap: &Value,
+        visited: &mut KeymapVisited,
+        symbol_mode: SymbolMode,
+    ) -> bool {
+        let resolved = match resolve_keymap_or_autoload(*keymap, Some(obarray), symbol_mode) {
+            Some(KeymapResolution::Loaded(map)) => map,
+            Some(KeymapResolution::UnloadedAutoload(_)) => return true,
+            None => return false,
+        };
+        let bits = resolved.bits();
+        if visited.contains(&bits) {
+            return false;
+        }
+        visited.push(bits);
+        let found = (|| {
+            let Some(mut cursor) = keymap_binding_spine(&resolved, symbol_mode) else {
+                return false;
+            };
+            let mut steps = 0usize;
+            while cursor.is_cons() {
+                steps += 1;
+                if steps > MAX_KEYMAP_SPINE_STEPS {
+                    return false;
+                }
+                let element = cursor.cons_car();
+                if KeymapMarker::Keymap.is_value(element, symbol_mode) {
+                    return check(obarray, &cursor, visited, symbol_mode);
+                }
+                let rest = cursor.cons_cdr();
+                if element.is_cons() {
+                    let entry_car = element.cons_car();
+                    if KeymapMarker::Keymap.is_value(entry_car, symbol_mode) {
+                        if check(obarray, &element, visited, symbol_mode) {
+                            return true;
+                        }
+                    } else if KeymapMarker::Remap.is_value(entry_car, symbol_mode) {
+                        let remap_val = element.cons_cdr();
+                        if check(obarray, &remap_val, visited, symbol_mode) {
+                            return true;
+                        }
+                    }
+                } else if element.is_symbol(symbol_mode) {
+                    match resolve_keymap_or_autoload(element, Some(obarray), symbol_mode) {
+                        Some(KeymapResolution::UnloadedAutoload(_)) => return true,
+                        Some(KeymapResolution::Loaded(submap)) => {
+                            if check(obarray, &submap, visited, symbol_mode) {
+                                return true;
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                cursor = rest;
+            }
+            if !cursor.is_nil() {
+                match resolve_keymap_or_autoload(cursor, Some(obarray), symbol_mode) {
+                    Some(KeymapResolution::UnloadedAutoload(_)) => return true,
+                    Some(KeymapResolution::Loaded(parent)) => {
+                        return check(obarray, &parent, visited, symbol_mode);
+                    }
+                    None => {}
+                }
+            }
+            false
+        })();
+        visited.pop();
+        found
+    }
+
+    let mut visited = KeymapVisited::new();
+    keymaps
+        .iter()
+        .any(|keymap| check(obarray, keymap, &mut visited, symbol_mode))
+}
+
+/// GNU `Fcommand_remapping` (`src/keymap.c:1217-1243`) goes through
+/// `Flookup_key` / `Fkey_binding` -> `access_keymap(..., autoload=1)`, which
+/// autoloads any `(autoload ... keymap)` composed members or dotted symbol
+/// tails while looking up `[remap COMMAND]` and evaluates menu-item `:filter`s.
+pub fn command_remapping_lookup_in_keymaps_autoload(
+    ctx: &mut Context,
+    keymaps: &[Value],
+    command: SymId,
+) -> Result<Option<Value>, Flow> {
+    if keymaps.is_empty() {
+        return Ok(None);
+    }
+    let events = [
+        KeymapMarker::Remap.symbol_value(),
+        Value::from_sym_id(command),
+    ];
+    // Mirror GNU `Fcommand_remapping` / `Fkey_binding` (`src/keymap.c:1229-1243,
+    // 1810`): wrap multi-map slices in `(keymap . keymaps)` so `lookup_key`
+    // merges `remap` submaps and loads unloaded autoload members across all
+    // active keymaps rather than stopping after the first map.
+    let raw = if keymaps.len() == 1 {
+        lookup_key_in_obarray_runtime(ctx, keymaps[0], &events, false)?
+    } else {
+        let root_scope = ctx.save_specpdl_roots();
+        for map in keymaps {
+            if map.is_heap_object() {
+                ctx.push_specpdl_root(*map);
+            }
+        }
+        let mut items = Vec::with_capacity(keymaps.len() + 1);
+        items.push(KeymapMarker::Keymap.symbol_value());
+        items.extend_from_slice(keymaps);
+        let composed = Value::list(items);
+        ctx.push_specpdl_root(composed);
+        let res = lookup_key_in_obarray_runtime(ctx, composed, &events, false);
+        ctx.restore_specpdl_roots(root_scope);
+        res?
+    };
+    if raw.is_nil() || raw.is_fixnum() {
+        return Ok(None);
+    }
+    let normalized = command_remapping_normalize_target(raw, ctx.symbol_mode());
+    if normalized.is_nil() {
+        Ok(None)
+    } else {
+        Ok(Some(normalized))
+    }
+}
+
 /// Runtime twin of [`command_remapping_lookup_in_keymaps`] that resolves a
 /// menu-item `:filter` on the remap target via [`get_keyelt_runtime`] (GNU
-/// `get_keyelt` with autoload=true). Without this a `(menu-item "" nil :filter
-/// FN)` remap -- e.g. Doom's `cmds!` -- normalizes to its (nil) DEFN and the
-/// remap is dropped (so `[remap evil-record-macro]` -> `q` never reaches the
-/// real command).
+/// `get_keyelt` with autoload=true) and autoloads composed keymap symbols.
 pub(crate) fn command_remapping_lookup_in_keymaps_runtime(
     ctx: &mut Context,
     keymaps: &[Value],
     command: SymId,
 ) -> Result<Option<Value>, Flow> {
     let symbol_mode = ctx.symbol_mode();
-    for keymap in keymaps {
-        if !is_list_keymap(keymap, symbol_mode) {
-            continue;
-        }
-        let Some(raw) = command_remapping_lookup_in_lisp_keymap(keymap, command, symbol_mode)
-        else {
-            continue;
+    for (idx, keymap) in keymaps.iter().enumerate() {
+        let raw = match probe_command_remapping_in_lisp_keymap_in_obarray(
+            keymap,
+            command,
+            Some(ctx.obarray()),
+            symbol_mode,
+        ) {
+            CommandRemappingProbe::NeedsAutoload => {
+                return command_remapping_lookup_in_keymaps_autoload(ctx, keymaps, command);
+            }
+            CommandRemappingProbe::NotFound => continue,
+            CommandRemappingProbe::Found(raw) => {
+                if keymaps_have_unloaded_autoload_member(
+                    ctx.obarray(),
+                    &keymaps[idx + 1..],
+                    symbol_mode,
+                ) {
+                    return command_remapping_lookup_in_keymaps_autoload(ctx, keymaps, command);
+                }
+                raw
+            }
         };
         let resolved = get_keyelt_runtime(ctx, raw, true)?;
         let normalized = command_remapping_normalize_target(resolved, symbol_mode);
@@ -3643,10 +4525,13 @@ pub fn command_remapping_in_active_maps(ctx: &Context, command: Value) -> Result
         return Ok(Value::NIL);
     };
     let active_maps = current_active_maps_for_position_read_only(ctx, true, None)?;
-    Ok(
-        command_remapping_lookup_in_keymaps(&active_maps, command_name, symbol_mode)
-            .unwrap_or(Value::NIL),
+    Ok(command_remapping_lookup_in_keymaps_in_obarray(
+        &active_maps,
+        command_name,
+        Some(ctx.obarray()),
+        symbol_mode,
     )
+    .unwrap_or(Value::NIL))
 }
 
 pub fn key_binding_apply_remap_in_active_maps(
@@ -3796,13 +4681,28 @@ pub fn maybe_keymap_in_runtime(eval: &mut Context, value: &Value, autoload: bool
 /// descends.
 /// Get the parent keymap (last CDR that is itself a keymap).
 pub fn list_keymap_parent(keymap: &Value, symbol_mode: SymbolMode) -> Value {
+    list_keymap_parent_in_obarray(None, keymap, symbol_mode)
+}
+
+/// Get the parent keymap, resolving a non-cons dotted symbol tail through
+/// `obarray` when provided (GNU `keymap_parent`, `src/keymap.c:236-251`).
+pub fn list_keymap_parent_in_obarray(
+    obarray: Option<&Obarray>,
+    keymap: &Value,
+    symbol_mode: SymbolMode,
+) -> Value {
     let Some(mut cursor) = keymap_binding_spine(keymap, symbol_mode) else {
         return Value::NIL;
     };
+    let mut steps = 0usize;
     while cursor.is_cons() {
         // Check if cursor itself is a parent keymap before treating as alist entry
         if is_list_keymap(&cursor, symbol_mode) {
             return cursor;
+        }
+        steps += 1;
+        if steps > MAX_KEYMAP_SPINE_STEPS {
+            return Value::NIL;
         }
         let entry_cdr = cursor.cons_cdr();
         if entry_cdr.is_nil() {
@@ -3810,7 +4710,44 @@ pub fn list_keymap_parent(keymap: &Value, symbol_mode: SymbolMode) -> Value {
         }
         cursor = entry_cdr;
     }
+    if !cursor.is_nil() {
+        return resolve_keymap_or_autoload(cursor, obarray, symbol_mode)
+            .map(|resolved| resolved.as_value())
+            .unwrap_or(Value::NIL);
+    }
     Value::NIL
+}
+
+/// Runtime twin of [`list_keymap_parent_in_obarray`] that autoloads a dotted
+/// symbol parent when `autoload` is true (GNU `keymap_parent`, `keymap.c:250`).
+pub fn list_keymap_parent_in_runtime(
+    eval: &mut Context,
+    keymap: &Value,
+    autoload: bool,
+) -> EvalResult {
+    let symbol_mode = eval.symbol_mode();
+    let Some(mut cursor) = keymap_binding_spine(keymap, symbol_mode) else {
+        return Ok(Value::NIL);
+    };
+    let mut steps = 0usize;
+    while cursor.is_cons() {
+        if is_list_keymap(&cursor, symbol_mode) {
+            return Ok(cursor);
+        }
+        steps += 1;
+        if steps > MAX_KEYMAP_SPINE_STEPS {
+            return Ok(Value::NIL);
+        }
+        let entry_cdr = cursor.cons_cdr();
+        if entry_cdr.is_nil() {
+            return Ok(Value::NIL);
+        }
+        cursor = entry_cdr;
+    }
+    if !cursor.is_nil() {
+        return get_keymap_in_runtime(eval, &cursor, false, autoload);
+    }
+    Ok(Value::NIL)
 }
 
 /// Enumerate the keymaps embedded at a keymap's own level: the inline
@@ -3821,31 +4758,68 @@ pub fn list_keymap_parent(keymap: &Value, symbol_mode: SymbolMode) -> Value {
 /// composed submaps and parents alike. Bindings and `(key . binding)` conses at
 /// this level are NOT returned (those are the containing map's own bindings).
 pub fn list_keymap_sibling_keymaps(keymap: &Value, symbol_mode: SymbolMode) -> Vec<Value> {
+    list_keymap_sibling_keymaps_in_obarray(None, keymap, symbol_mode)
+}
+
+/// [`list_keymap_sibling_keymaps`] with `obarray` so composed submap symbols
+/// and dotted symbol parents resolve through function indirection just like
+/// GNU `get_keymap`.
+pub fn list_keymap_sibling_keymaps_in_obarray(
+    obarray: Option<&Obarray>,
+    keymap: &Value,
+    symbol_mode: SymbolMode,
+) -> Vec<Value> {
     let mut siblings = Vec::new();
     let Some(mut cursor) = keymap_binding_spine(keymap, symbol_mode) else {
         return siblings;
     };
+    let mut steps = 0usize;
     while cursor.is_cons() {
         // The spine tail is a parent keymap `(keymap ...)`.
         if is_list_keymap(&cursor, symbol_mode) {
             siblings.push(cursor);
-            break;
+            return siblings;
+        }
+        steps += 1;
+        if steps > MAX_KEYMAP_SPINE_STEPS {
+            return siblings;
         }
         let entry_car = cursor.cons_car();
-        // An inline element that is itself a keymap is a composed submap; a
-        // `(KEY . BINDING)` cons is an ordinary binding (its car is the key, not
-        // the `keymap` marker) and is left to the containing map's own scan.
-        if is_list_keymap(&entry_car, symbol_mode) {
-            siblings.push(entry_car);
+        // An inline element that is itself a keymap (or symbol naming one) is
+        // a composed submap; a `(KEY . BINDING)` cons is an ordinary binding
+        // and is left to the containing map's own scan.
+        if let Some(submap) = resolve_keymap(entry_car, obarray, symbol_mode) {
+            siblings.push(submap);
         }
         cursor = cursor.cons_cdr();
+    }
+    if !cursor.is_nil()
+        && let Some(parent) = resolve_keymap(cursor, obarray, symbol_mode)
+    {
+        siblings.push(parent);
     }
     siblings
 }
 
 /// Check whether `target` appears in `keymap`'s parent chain.
 pub fn list_keymap_inherits_from(keymap: &Value, target: &Value, symbol_mode: SymbolMode) -> bool {
+    list_keymap_inherits_from_in_obarray(None, keymap, target, symbol_mode)
+}
+
+/// Check whether `target` appears in `keymap`'s parent chain, resolving dotted
+/// symbol parents through `obarray` when provided.
+///
+/// Uses a visited set rather than a fixed depth cap so arbitrarily deep parent
+/// chains (e.g. > 64 levels, GNU `keymap_memberp`, `src/keymap.c:263-269`)
+/// still detect cycles while pre-existing symbol-tail cycles terminate cleanly.
+pub fn list_keymap_inherits_from_in_obarray(
+    obarray: Option<&Obarray>,
+    keymap: &Value,
+    target: &Value,
+    symbol_mode: SymbolMode,
+) -> bool {
     let mut current = *keymap;
+    let mut visited = rustc_hash::FxHashSet::default();
     while is_list_keymap(&current, symbol_mode) {
         // Use pointer identity (eq), not structural equality (equal),
         // to detect cycles. Two keymaps with the same content are NOT
@@ -3853,7 +4827,10 @@ pub fn list_keymap_inherits_from(keymap: &Value, target: &Value, symbol_mode: Sy
         if eq_value_swp(&current, target, symbol_mode == SymbolMode::Positioned) {
             return true;
         }
-        current = list_keymap_parent(&current, symbol_mode);
+        if !visited.insert(current.bits()) {
+            return false;
+        }
+        current = list_keymap_parent_in_obarray(obarray, &current, symbol_mode);
     }
     false
 }
@@ -4006,7 +4983,8 @@ pub fn list_keymap_define_seq_in_obarray_ex(
         }
         // Use noinherit: only look in current keymap level for prefix,
         // matching GNU Emacs define-key which uses access_keymap(noinherit=1)
-        let binding = list_keymap_lookup_one_noinherit(&current_map, event, symbol_mode);
+        let binding =
+            list_keymap_access_in_obarray(&current_map, event, true, false, obarray, symbol_mode);
         if let Some(prefix_map) =
             resolve_prefix_keymap_binding_in_obarray(obarray, &binding, symbol_mode)
         {
@@ -4297,7 +5275,7 @@ pub fn list_keymap_accessible(
     obarray: Option<VariableView<'_>>,
     out: &mut Vec<Value>,
     symbol_mode: SymbolMode,
-) {
+) -> Result<(), Flow> {
     let meta_prefix_char = obarray
         .and_then(|o| KeymapStateVariable::MetaPrefixChar.global_value(o))
         .and_then(|v| v.as_fixnum())
@@ -4314,7 +5292,7 @@ pub fn list_keymap_accessible(
         // autoloaded `tem' is not a cons-cell, but we still want to return it."
         match resolve_keymap_or_autoload(reached, obarray.map(|vars| vars.obarray()), symbol_mode) {
             Some(resolution) => resolution,
-            None => return,
+            None => return Ok(()),
         }
     };
 
@@ -4341,7 +5319,7 @@ pub fn list_keymap_accessible(
             && thisseq.last().and_then(|event| event.as_fixnum()) == Some(meta_prefix_char);
 
         let mut found: Vec<(Vec<Value>, KeymapResolution, bool)> = Vec::new();
-        list_keymap_for_each_binding_recursive(
+        try_list_keymap_for_each_binding_recursive(
             &thismap,
             obarray.map(|vars| vars.obarray()),
             |key, def| {
@@ -4369,7 +5347,7 @@ pub fn list_keymap_accessible(
                 found.push((newseq, submap, metized));
             },
             symbol_mode,
-        );
+        )?;
 
         for (newseq, submap, metized) in found {
             let is_cycle = maps.iter().any(|(seen_seq, seen_map)| {
@@ -4399,6 +5377,7 @@ pub fn list_keymap_accessible(
     for (sequence, map) in &maps {
         out.push(Value::cons(Value::vector(sequence.clone()), map.as_value()));
     }
+    Ok(())
 }
 
 /// Extension trait over the eval-owned [`MenuButtonKind`], kept next to the

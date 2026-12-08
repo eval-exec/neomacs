@@ -1605,7 +1605,8 @@ impl Context {
         match action {
             builtins::DefaliasAction::SetFunction { symbol, definition } => {
                 self.note_macro_expansion_mutation();
-                if let Some(prev_fn) = self.obarray.symbol_function_id(symbol)
+                let prev_fn = self.obarray.symbol_function_id(symbol);
+                if let Some(prev_fn) = prev_fn
                     && prev_fn != definition
                 {
                     self.retire_nmjit_for_fn(prev_fn);
@@ -1614,6 +1615,12 @@ impl Context {
                     symbol,
                     definition,
                     neovm_value::symbol::FunctionEpochBump::Defalias,
+                );
+                crate::emacs_core::eval::keymap_lookup::note_keymap_autoload_function_mutation(
+                    &self.obarray,
+                    prev_fn,
+                    Some(definition),
+                    self.symbol_mode(),
                 );
             }
             builtins::DefaliasAction::CallHook {
@@ -1624,11 +1631,18 @@ impl Context {
                 let sym_id = symbol_value.as_symbol_id(self.symbol_mode());
                 let prev_fn = sym_id.and_then(|s| self.obarray.symbol_function_id(s));
                 self.apply(hook, vec![symbol_value, definition])?;
-                if let (Some(s), Some(old)) = (sym_id, prev_fn)
-                    && self.obarray.symbol_function_id(s) != Some(old)
+                let new_fn = sym_id.and_then(|s| self.obarray.symbol_function_id(s));
+                if let (Some(_s), Some(old)) = (sym_id, prev_fn)
+                    && new_fn != Some(old)
                 {
                     self.retire_nmjit_for_fn(old);
                 }
+                crate::emacs_core::eval::keymap_lookup::note_keymap_autoload_function_mutation(
+                    &self.obarray,
+                    prev_fn,
+                    new_fn,
+                    self.symbol_mode(),
+                );
             }
         }
         let symbol_mode = self.symbol_mode();

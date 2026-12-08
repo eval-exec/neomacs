@@ -291,7 +291,12 @@ fn resolve_pane_items(
     let mut direct_command = None;
 
     for &active_map in active_maps {
-        let raw_menu = keymap::list_keymap_lookup_one(&active_map, &menu_bar_sym, symbol_mode);
+        let raw_menu = keymap::list_keymap_lookup_one_in_obarray(
+            &active_map,
+            &menu_bar_sym,
+            ctx.obarray(),
+            symbol_mode,
+        );
         let Ok(menu_map) = keymap::get_keymap_in_runtime(ctx, &raw_menu, false, false) else {
             continue;
         };
@@ -299,8 +304,12 @@ fn resolve_pane_items(
             continue;
         }
         roots.keep(menu_map);
-        let raw_def =
-            keymap::list_keymap_lookup_one_unresolved(&menu_map, &pane_key_val, symbol_mode);
+        let raw_def = keymap::list_keymap_lookup_one_unresolved_in_obarray(
+            &menu_map,
+            &pane_key_val,
+            ctx.obarray(),
+            symbol_mode,
+        );
         if raw_def.is_nil() {
             continue;
         }
