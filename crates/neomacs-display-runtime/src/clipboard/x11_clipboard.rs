@@ -42,12 +42,12 @@ use std::time::{Duration, Instant};
 
 use x11rb::CURRENT_TIME;
 use x11rb::NONE;
-use x11rb::connection::Connection;
+use x11rb::connection::{Connection, RequestConnection as _};
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, PropMode, PropertyNotifyEvent,
-    SELECTION_NOTIFY_EVENT, SelectionClearEvent, SelectionNotifyEvent, SelectionRequestEvent,
-    Window, WindowClass,
+    Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, CreateWindowAux, EventMask,
+    PropMode, Property, PropertyNotifyEvent, SELECTION_NOTIFY_EVENT, SelectionClearEvent,
+    SelectionNotifyEvent, SelectionRequestEvent, Window, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -67,8 +67,47 @@ const MAX_SELECTION_BYTES: usize = 64 * 1024 * 1024;
 /// Maximum 32-bit words requested per `GetProperty` call (1 MiB chunks).
 const GET_PROPERTY_LONG_LENGTH: u32 = 256 * 1024;
 
+/// Minimum and maximum chunk sizes for outbound `INCR` selection transfers.
+/// Keeping the upper bound at 256 KiB ensures payloads above X11's classic
+/// 256 KiB max request length always use incremental `INCR` transfer safely
+/// across all X servers and proxies.
+const MIN_INCR_CHUNK_BYTES: usize = 16 * 1024;
+const MAX_INCR_CHUNK_BYTES: usize = 256 * 1024;
+
+/// Cap on concurrently active outbound `INCR` transfers so stalled requestors
+/// cannot accumulate unboundedly in memory.
+const MAX_CONCURRENT_OUTBOUND_INCR: usize = 16;
+
+/// Cap on `(target, property)` pairs honored in a single `MULTIPLE` request.
+const MAX_MULTIPLE_PAIRS: usize = 64;
+
+/// Cap on initial `Vec::with_capacity` hint from an untrusted foreign `INCR`
+/// lower-bound integer so a peer cannot trigger an OOM allocation up front.
+const MAX_INCR_PREALLOC_BYTES: usize = 1024 * 1024;
+
 /// Wakeup byte written to the worker's self-pipe when a command is queued.
 const WAKE_BYTE: [u8; 1] = [1];
+
+/// Compute the outbound `INCR` chunk threshold from the X server's advertised
+/// `maximum_request_bytes()` (ICCCM §2.7.2, GNU `selection_quantum` in
+/// `src/xselect.c:108-121`).
+pub(super) fn compute_incr_chunk_size(max_request_bytes: usize) -> usize {
+    (max_request_bytes / 4).clamp(MIN_INCR_CHUNK_BYTES, MAX_INCR_CHUNK_BYTES)
+}
+
+/// Parse an `ATOM_PAIR` property payload for a `MULTIPLE` selection request.
+/// Rejects odd counts or lists exceeding [`MAX_MULTIPLE_PAIRS`].
+pub(super) fn parse_multiple_pairs(atoms: &[u32]) -> Option<Vec<(Atom, Atom)>> {
+    if atoms.len() % 2 != 0 || atoms.len() / 2 > MAX_MULTIPLE_PAIRS {
+        return None;
+    }
+    Some(
+        atoms
+            .chunks_exact(2)
+            .map(|pair| (pair[0], pair[1]))
+            .collect(),
+    )
+}
 
 /// X11 32-bit modular timestamp ordering (`a` strictly precedes `b`).
 ///
@@ -187,6 +226,13 @@ pub(super) fn tag_foreign_bytes(
 struct X11Atoms {
     clipboard: Atom,
     primary: Atom,
+    targets: Atom,
+    timestamp: Atom,
+    multiple: Atom,
+    atom_pair: Atom,
+    incr: Atom,
+    atom: Atom,
+    integer: Atom,
     utf8_string: Atom,
     text_plain_utf8: Atom,
     text_plain: Atom,
@@ -201,6 +247,21 @@ impl X11Atoms {
         let c_clipboard = conn
             .intern_atom(false, b"CLIPBOARD")
             .map_err(|err| format!("X11 intern CLIPBOARD: {err}"))?;
+        let c_targets = conn
+            .intern_atom(false, b"TARGETS")
+            .map_err(|err| format!("X11 intern TARGETS: {err}"))?;
+        let c_timestamp = conn
+            .intern_atom(false, b"TIMESTAMP")
+            .map_err(|err| format!("X11 intern TIMESTAMP: {err}"))?;
+        let c_multiple = conn
+            .intern_atom(false, b"MULTIPLE")
+            .map_err(|err| format!("X11 intern MULTIPLE: {err}"))?;
+        let c_atom_pair = conn
+            .intern_atom(false, b"ATOM_PAIR")
+            .map_err(|err| format!("X11 intern ATOM_PAIR: {err}"))?;
+        let c_incr = conn
+            .intern_atom(false, b"INCR")
+            .map_err(|err| format!("X11 intern INCR: {err}"))?;
         let c_utf8_string = conn
             .intern_atom(false, b"UTF8_STRING")
             .map_err(|err| format!("X11 intern UTF8_STRING: {err}"))?;
@@ -226,6 +287,28 @@ impl X11Atoms {
                 .map_err(|err| format!("X11 intern CLIPBOARD reply: {err}"))?
                 .atom,
             primary: AtomEnum::PRIMARY.into(),
+            targets: c_targets
+                .reply()
+                .map_err(|err| format!("X11 intern TARGETS reply: {err}"))?
+                .atom,
+            timestamp: c_timestamp
+                .reply()
+                .map_err(|err| format!("X11 intern TIMESTAMP reply: {err}"))?
+                .atom,
+            multiple: c_multiple
+                .reply()
+                .map_err(|err| format!("X11 intern MULTIPLE reply: {err}"))?
+                .atom,
+            atom_pair: c_atom_pair
+                .reply()
+                .map_err(|err| format!("X11 intern ATOM_PAIR reply: {err}"))?
+                .atom,
+            incr: c_incr
+                .reply()
+                .map_err(|err| format!("X11 intern INCR reply: {err}"))?
+                .atom,
+            atom: AtomEnum::ATOM.into(),
+            integer: AtomEnum::INTEGER.into(),
             utf8_string: c_utf8_string
                 .reply()
                 .map_err(|err| format!("X11 intern UTF8_STRING reply: {err}"))?
@@ -252,6 +335,19 @@ impl X11Atoms {
                 .map_err(|err| format!("X11 intern NEOMACS_SELECTION_TIMESTAMP reply: {err}"))?
                 .atom,
         })
+    }
+
+    const fn supported_targets(&self) -> [Atom; 8] {
+        [
+            self.targets,
+            self.timestamp,
+            self.multiple,
+            self.utf8_string,
+            self.text_plain_utf8,
+            self.text_plain,
+            self.text,
+            self.string,
+        ]
     }
 
     const fn selection_atom(&self, selection: ClipboardSelection) -> Atom {
@@ -305,10 +401,20 @@ struct PendingLoad {
     reply: Sender<Result<TextRead, String>>,
 }
 
+enum ReadPhase {
+    WaitingNotify,
+    ReadingIncr {
+        property: Atom,
+        actual_type: Option<Atom>,
+        bytes: Vec<u8>,
+    },
+}
+
 struct ActiveRead {
     selection_atom: Atom,
     targets: [Atom; 5],
     target_idx: usize,
+    phase: ReadPhase,
     idle_deadline: Instant,
     hard_deadline: Instant,
     reply: Option<Sender<Result<TextRead, String>>>,
@@ -330,13 +436,39 @@ impl ActiveRead {
     }
 }
 
+/// Converted selection payload ready to write to a requestor window property.
+enum ConvertedPayload {
+    Bytes { reply_type: Atom, bytes: Vec<u8> },
+    Words32 { reply_type: Atom, words: Vec<u32> },
+}
+
+/// In-flight outbound `INCR` selection transfer (ICCCM §2.7.2,
+/// GNU `x_continue_selection_transfer` in `src/xselect.c:971-1019`).
+struct OutboundIncrTransfer {
+    requestor: Window,
+    property: Atom,
+    reply_type: Atom,
+    bytes: Vec<u8>,
+    offset: usize,
+    idle_deadline: Instant,
+    hard_deadline: Instant,
+}
+
+impl OutboundIncrTransfer {
+    fn effective_deadline(&self) -> Instant {
+        self.idle_deadline.min(self.hard_deadline)
+    }
+}
+
 struct WorkerState {
     conn: RustConnection,
     owner_win: Window,
     atoms: X11Atoms,
+    incr_chunk_size: usize,
     owned: OwnedSelectionTable,
     active_read: Option<ActiveRead>,
     pending_loads: VecDeque<PendingLoad>,
+    outbound_incr: Vec<OutboundIncrTransfer>,
 }
 
 impl WorkerState {
@@ -350,6 +482,7 @@ impl WorkerState {
             .ok_or_else(|| format!("X11 screen {screen_num} is unavailable"))?;
         let root = screen.root;
         let atoms = X11Atoms::intern(&conn)?;
+        let incr_chunk_size = compute_incr_chunk_size(conn.maximum_request_bytes());
 
         let owner_win = conn
             .generate_id()
@@ -377,9 +510,11 @@ impl WorkerState {
             conn,
             owner_win,
             atoms,
+            incr_chunk_size,
             owned: OwnedSelectionTable::default(),
             active_read: None,
             pending_loads: VecDeque::new(),
+            outbound_incr: Vec::new(),
         })
     }
 
@@ -593,6 +728,7 @@ impl WorkerState {
             selection_atom: sel_atom,
             targets,
             target_idx: 0,
+            phase: ReadPhase::WaitingNotify,
             idle_deadline: now + TRANSFER_IDLE_TIMEOUT,
             hard_deadline: now + MAX_TRANSFER_DURATION,
             reply: Some(reply),
@@ -613,6 +749,7 @@ impl WorkerState {
             Event::SelectionClear(ev) => self.on_selection_clear(ev),
             Event::SelectionRequest(ev) => self.on_selection_request(ev),
             Event::SelectionNotify(ev) => self.on_selection_notify(ev),
+            Event::PropertyNotify(ev) => self.on_property_notify(ev),
             _ => {}
         }
     }
@@ -623,6 +760,156 @@ impl WorkerState {
         }
         if let Some(selection) = self.atoms.selection_from_atom(ev.selection) {
             self.owned.on_selection_clear(selection, ev.time);
+        }
+    }
+
+    fn convert_single_target(&self, entry: &OwnedEntry, target: Atom) -> Option<ConvertedPayload> {
+        if target == self.atoms.targets {
+            Some(ConvertedPayload::Words32 {
+                reply_type: self.atoms.atom,
+                words: self.atoms.supported_targets().to_vec(),
+            })
+        } else if target == self.atoms.timestamp {
+            Some(ConvertedPayload::Words32 {
+                reply_type: self.atoms.integer,
+                words: vec![entry.acquired_time],
+            })
+        } else if target == self.atoms.utf8_string
+            || target == self.atoms.text_plain_utf8
+            || target == self.atoms.text_plain
+        {
+            Some(ConvertedPayload::Bytes {
+                reply_type: target,
+                bytes: entry.text.as_bytes().to_vec(),
+            })
+        } else if target == self.atoms.text {
+            Some(ConvertedPayload::Bytes {
+                reply_type: self.atoms.utf8_string,
+                bytes: entry.text.as_bytes().to_vec(),
+            })
+        } else if target == self.atoms.string {
+            Some(ConvertedPayload::Bytes {
+                reply_type: self.atoms.string,
+                bytes: encode_latin1_bytes(&entry.text),
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Write a converted payload to `(requestor, property)`, switching to
+    /// incremental `INCR` delivery whenever an 8-bit payload exceeds
+    /// `self.incr_chunk_size`.
+    fn write_converted_payload(
+        &mut self,
+        requestor: Window,
+        property: Atom,
+        payload: ConvertedPayload,
+    ) -> bool {
+        match payload {
+            ConvertedPayload::Words32 { reply_type, words } => self
+                .conn
+                .change_property32(PropMode::REPLACE, requestor, property, reply_type, &words)
+                .ok()
+                .and_then(|cookie| cookie.check().ok())
+                .is_some(),
+            ConvertedPayload::Bytes { reply_type, bytes } => {
+                if bytes.len() <= self.incr_chunk_size {
+                    return self
+                        .conn
+                        .change_property8(
+                            PropMode::REPLACE,
+                            requestor,
+                            property,
+                            reply_type,
+                            &bytes,
+                        )
+                        .ok()
+                        .and_then(|cookie| cookie.check().ok())
+                        .is_some();
+                }
+                self.start_outbound_incr(requestor, property, reply_type, bytes)
+            }
+        }
+    }
+
+    fn start_outbound_incr(
+        &mut self,
+        requestor: Window,
+        property: Atom,
+        reply_type: Atom,
+        bytes: Vec<u8>,
+    ) -> bool {
+        let now = Instant::now();
+        self.expire_timed_out_transfers(now);
+        // Replace any stale outbound transfer targeting the exact same slot.
+        self.outbound_incr
+            .retain(|t| !(t.requestor == requestor && t.property == property));
+        if self.outbound_incr.len() >= MAX_CONCURRENT_OUTBOUND_INCR {
+            return false;
+        }
+
+        // Subscribe to `PropertyNotify(DELETE)` on the requestor window before
+        // publishing the `INCR` marker (ICCCM §2.7.2). Because X11 event masks
+        // are per-connection, this does not disturb the requestor's own mask.
+        if requestor != self.owner_win {
+            let mask_ok = self
+                .conn
+                .change_window_attributes(
+                    requestor,
+                    &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+                )
+                .ok()
+                .and_then(|cookie| cookie.check().ok())
+                .is_some();
+            if !mask_ok {
+                return false;
+            }
+        }
+
+        let size_hint = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+        let init_ok = self
+            .conn
+            .change_property32(
+                PropMode::REPLACE,
+                requestor,
+                property,
+                self.atoms.incr,
+                &[size_hint],
+            )
+            .ok()
+            .and_then(|cookie| cookie.check().ok())
+            .is_some();
+        if !init_ok {
+            self.release_requestor_property_mask(requestor);
+            return false;
+        }
+
+        self.outbound_incr.push(OutboundIncrTransfer {
+            requestor,
+            property,
+            reply_type,
+            bytes,
+            offset: 0,
+            idle_deadline: now + TRANSFER_IDLE_TIMEOUT,
+            hard_deadline: now + MAX_TRANSFER_DURATION,
+        });
+        true
+    }
+
+    fn release_requestor_property_mask(&self, requestor: Window) {
+        if requestor == self.owner_win {
+            return;
+        }
+        let still_watched = self
+            .outbound_incr
+            .iter()
+            .any(|transfer| transfer.requestor == requestor);
+        if !still_watched {
+            let _ = self.conn.change_window_attributes(
+                requestor,
+                &ChangeWindowAttributesAux::new().event_mask(EventMask::NO_EVENT),
+            );
         }
     }
 
@@ -639,6 +926,11 @@ impl WorkerState {
             return;
         };
 
+        if ev.target == self.atoms.multiple {
+            self.handle_multiple_request(&ev, &entry);
+            return;
+        }
+
         // ICCCM §2.2: obsolete clients may pass `property == None`; use `target`.
         let dest_prop = if ev.property == NONE {
             ev.target
@@ -646,38 +938,81 @@ impl WorkerState {
             ev.property
         };
 
-        let converted: Option<(Atom, Vec<u8>)> = if ev.target == self.atoms.utf8_string
-            || ev.target == self.atoms.text_plain_utf8
-            || ev.target == self.atoms.text_plain
-        {
-            Some((ev.target, entry.text.as_bytes().to_vec()))
-        } else if ev.target == self.atoms.text {
-            Some((self.atoms.utf8_string, entry.text.as_bytes().to_vec()))
-        } else if ev.target == self.atoms.string {
-            Some((self.atoms.string, encode_latin1_bytes(&entry.text)))
-        } else {
-            None
-        };
-
-        let Some((reply_type, bytes)) = converted else {
+        let Some(payload) = self.convert_single_target(&entry, ev.target) else {
             self.send_selection_notify(&ev, NONE);
             return;
         };
+        let write_ok = self.write_converted_payload(ev.requestor, dest_prop, payload);
+        let notify_prop = if write_ok { dest_prop } else { NONE };
+        self.send_selection_notify(&ev, notify_prop);
+    }
 
-        let write_ok = self
+    /// Serve an ICCCM §2.6.2 `MULTIPLE` request (GNU `src/xselect.c:1188-1240`).
+    fn handle_multiple_request(&mut self, ev: &SelectionRequestEvent, entry: &OwnedEntry) {
+        if ev.property == NONE {
+            self.send_selection_notify(ev, NONE);
+            return;
+        }
+        let Ok(cookie) = self.conn.get_property(
+            false,
+            ev.requestor,
+            ev.property,
+            AtomEnum::ANY,
+            0,
+            (MAX_MULTIPLE_PAIRS * 2) as u32,
+        ) else {
+            self.send_selection_notify(ev, NONE);
+            return;
+        };
+        let Ok(reply) = cookie.reply() else {
+            self.send_selection_notify(ev, NONE);
+            return;
+        };
+        if reply.format != 32 || reply.bytes_after != 0 {
+            self.send_selection_notify(ev, NONE);
+            return;
+        }
+        let Some(atoms_iter) = reply.value32() else {
+            self.send_selection_notify(ev, NONE);
+            return;
+        };
+        let raw_atoms: Vec<u32> = atoms_iter.collect();
+        let Some(pairs) = parse_multiple_pairs(&raw_atoms) else {
+            self.send_selection_notify(ev, NONE);
+            return;
+        };
+
+        let mut updated_pairs: Vec<u32> = Vec::with_capacity(pairs.len() * 2);
+        for (subtarget, subprop) in pairs {
+            let result_prop = if subprop == NONE || subtarget == self.atoms.multiple {
+                NONE
+            } else if let Some(payload) = self.convert_single_target(entry, subtarget) {
+                if self.write_converted_payload(ev.requestor, subprop, payload) {
+                    subprop
+                } else {
+                    NONE
+                }
+            } else {
+                NONE
+            };
+            updated_pairs.push(subtarget);
+            updated_pairs.push(result_prop);
+        }
+
+        let rewrite_ok = self
             .conn
-            .change_property8(
+            .change_property32(
                 PropMode::REPLACE,
                 ev.requestor,
-                dest_prop,
-                reply_type,
-                &bytes,
+                ev.property,
+                self.atoms.atom_pair,
+                &updated_pairs,
             )
             .ok()
             .and_then(|cookie| cookie.check().ok())
             .is_some();
-        let notify_prop = if write_ok { dest_prop } else { NONE };
-        self.send_selection_notify(&ev, notify_prop);
+        let notify_prop = if rewrite_ok { ev.property } else { NONE };
+        self.send_selection_notify(ev, notify_prop);
     }
 
     fn send_selection_notify(&self, req: &SelectionRequestEvent, property: Atom) {
@@ -696,6 +1031,127 @@ impl WorkerState {
         let _ = self.conn.flush();
     }
 
+    fn on_property_notify(&mut self, ev: PropertyNotifyEvent) {
+        if ev.state == Property::DELETE {
+            self.continue_outbound_incr(ev.window, ev.atom);
+        } else if ev.state == Property::NEW_VALUE && ev.window == self.owner_win {
+            self.continue_inbound_incr(ev.atom);
+        }
+    }
+
+    fn continue_outbound_incr(&mut self, requestor: Window, property: Atom) {
+        let Some(idx) = self
+            .outbound_incr
+            .iter()
+            .position(|t| t.requestor == requestor && t.property == property)
+        else {
+            return;
+        };
+
+        let now = Instant::now();
+        let (finished, reply_type, chunk_range) = {
+            let transfer = &self.outbound_incr[idx];
+            if transfer.offset >= transfer.bytes.len() {
+                (true, transfer.reply_type, None)
+            } else {
+                let end = (transfer.offset + self.incr_chunk_size).min(transfer.bytes.len());
+                (false, transfer.reply_type, Some((transfer.offset, end)))
+            }
+        };
+
+        if finished {
+            let _ =
+                self.conn
+                    .change_property8(PropMode::REPLACE, requestor, property, reply_type, &[]);
+            let _ = self.conn.flush();
+            self.outbound_incr.swap_remove(idx);
+            self.release_requestor_property_mask(requestor);
+            return;
+        }
+
+        let Some((start, end)) = chunk_range else {
+            return;
+        };
+        let write_ok = self
+            .conn
+            .change_property8(
+                PropMode::REPLACE,
+                requestor,
+                property,
+                reply_type,
+                &self.outbound_incr[idx].bytes[start..end],
+            )
+            .ok()
+            .and_then(|cookie| cookie.check().ok())
+            .is_some();
+        let _ = self.conn.flush();
+        if write_ok {
+            let transfer = &mut self.outbound_incr[idx];
+            transfer.offset = end;
+            transfer.idle_deadline = now + TRANSFER_IDLE_TIMEOUT;
+        } else {
+            // Requestor window vanished (`BadWindow`) or rejected the property write.
+            self.outbound_incr.swap_remove(idx);
+            self.release_requestor_property_mask(requestor);
+        }
+    }
+
+    fn continue_inbound_incr(&mut self, property: Atom) {
+        let matches = self.active_read.as_ref().is_some_and(|active| {
+            matches!(active.phase, ReadPhase::ReadingIncr { property: p, .. } if p == property)
+        });
+        if !matches {
+            return;
+        }
+        let Some(mut active) = self.active_read.take() else {
+            return;
+        };
+        let chunk_result = self.read_full_property(property);
+        let ReadPhase::ReadingIncr {
+            property,
+            mut actual_type,
+            mut bytes,
+        } = std::mem::replace(&mut active.phase, ReadPhase::WaitingNotify)
+        else {
+            self.active_read = Some(active);
+            return;
+        };
+
+        match chunk_result {
+            Ok((chunk_type, chunk)) => {
+                if actual_type.is_none() && chunk_type != NONE {
+                    actual_type = Some(chunk_type);
+                }
+                if chunk.is_empty() {
+                    let value = tag_foreign_bytes(
+                        actual_type.unwrap_or(self.atoms.string),
+                        self.atoms.utf8_string,
+                        self.atoms.text_plain_utf8,
+                        bytes,
+                    );
+                    active.finish(Ok(TextRead::Text(value)));
+                    self.pump_next_pending_load();
+                } else if bytes.len().saturating_add(chunk.len()) > MAX_SELECTION_BYTES {
+                    active.finish(Err("X11 clipboard transfer exceeded size limit".to_owned()));
+                    self.pump_next_pending_load();
+                } else {
+                    bytes.extend_from_slice(&chunk);
+                    active.idle_deadline = Instant::now() + TRANSFER_IDLE_TIMEOUT;
+                    active.phase = ReadPhase::ReadingIncr {
+                        property,
+                        actual_type,
+                        bytes,
+                    };
+                    self.active_read = Some(active);
+                }
+            }
+            Err(err) => {
+                active.finish(Err(err));
+                self.pump_next_pending_load();
+            }
+        }
+    }
+
     fn on_selection_notify(&mut self, ev: SelectionNotifyEvent) {
         if ev.requestor != self.owner_win {
             return;
@@ -703,7 +1159,10 @@ impl WorkerState {
         let Some(mut active) = self.active_read.take() else {
             return;
         };
-        if ev.selection != active.selection_atom || ev.target != active.current_target() {
+        if !matches!(active.phase, ReadPhase::WaitingNotify)
+            || ev.selection != active.selection_atom
+            || ev.target != active.current_target()
+        {
             // Stale notification from an earlier timed-out or unrelated request.
             self.active_read = Some(active);
             return;
@@ -749,6 +1208,23 @@ impl WorkerState {
 
         let read_result = self.read_full_property(ev.property);
         match read_result {
+            Ok((actual_type, bytes)) if actual_type == self.atoms.incr => {
+                // Incremental transfer started: `read_full_property` already
+                // deleted `ev.property`, notifying the owner to write chunk 1.
+                let hint = bytes
+                    .get(..4)
+                    .and_then(|slice| slice.try_into().ok())
+                    .map(u32::from_ne_bytes)
+                    .unwrap_or(0) as usize;
+                let prealloc = hint.min(MAX_INCR_PREALLOC_BYTES);
+                active.idle_deadline = Instant::now() + TRANSFER_IDLE_TIMEOUT;
+                active.phase = ReadPhase::ReadingIncr {
+                    property: ev.property,
+                    actual_type: None,
+                    bytes: Vec::with_capacity(prealloc),
+                };
+                self.active_read = Some(active);
+            }
             Ok((actual_type, bytes)) => {
                 let value = tag_foreign_bytes(
                     actual_type,
@@ -757,10 +1233,13 @@ impl WorkerState {
                     bytes,
                 );
                 active.finish(Ok(TextRead::Text(value)));
+                self.pump_next_pending_load();
             }
-            Err(err) => active.finish(Err(err)),
+            Err(err) => {
+                active.finish(Err(err));
+                self.pump_next_pending_load();
+            }
         }
-        self.pump_next_pending_load();
     }
 
     fn read_full_property(&self, property: Atom) -> Result<(Atom, Vec<u8>), String> {
@@ -811,7 +1290,7 @@ impl WorkerState {
         Ok((actual_type, bytes))
     }
 
-    fn expire_timed_out_reads(&mut self, now: Instant) {
+    fn expire_timed_out_transfers(&mut self, now: Instant) {
         let timed_out = self
             .active_read
             .as_ref()
@@ -822,12 +1301,32 @@ impl WorkerState {
             }
             self.pump_next_pending_load();
         }
+
+        let mut expired_windows = Vec::new();
+        self.outbound_incr.retain(|transfer| {
+            if now >= transfer.effective_deadline() {
+                expired_windows.push(transfer.requestor);
+                false
+            } else {
+                true
+            }
+        });
+        for win in expired_windows {
+            self.release_requestor_property_mask(win);
+        }
     }
 
     fn earliest_deadline(&self) -> Option<Instant> {
         self.active_read
             .as_ref()
             .map(ActiveRead::effective_deadline)
+            .into_iter()
+            .chain(
+                self.outbound_incr
+                    .iter()
+                    .map(OutboundIncrTransfer::effective_deadline),
+            )
+            .min()
     }
 
     fn fail_all_pending(&mut self, reason: &str) {
@@ -836,6 +1335,10 @@ impl WorkerState {
         }
         while let Some(pending) = self.pending_loads.pop_front() {
             let _ = pending.reply.send(Err(reason.to_owned()));
+        }
+        let windows: Vec<Window> = self.outbound_incr.drain(..).map(|t| t.requestor).collect();
+        for win in windows {
+            self.release_requestor_property_mask(win);
         }
     }
 }
@@ -917,8 +1420,8 @@ fn run_worker(mut state: WorkerState, commands: Receiver<WorkerCommand>, mut wak
             break;
         }
 
-        // 3. Enforce timeouts on any in-flight foreign read.
-        state.expire_timed_out_reads(Instant::now());
+        // 3. Enforce timeouts on any in-flight inbound or outbound transfers.
+        state.expire_timed_out_transfers(Instant::now());
 
         if let Err(err) = state.conn.flush() {
             tracing::debug!("X11 clipboard flush failed: {err}");
