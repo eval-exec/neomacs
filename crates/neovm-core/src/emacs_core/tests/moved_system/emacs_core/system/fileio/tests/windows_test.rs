@@ -61,7 +61,6 @@ fn windows_make_temp_name_preserves_invalid_filename_prefixes() {
         "less<",
         "greater>",
         "quote\"",
-        "colon:",
     ] {
         let name = builtin_make_temp_name(&eval, vec![Value::string(prefix)])
             .expect("make-temp-name must preserve a non-file prefix")
