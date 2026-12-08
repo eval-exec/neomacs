@@ -7757,9 +7757,13 @@ fn startup_dimensions_gui_matches_gnu_default_text_grid() {
     let border = 2.0 * neovm_core::window::GUI_DEFAULT_INTERNAL_BORDER_WIDTH as f32;
     let side_chrome =
         neovm_core::window::GUI_SCROLL_BAR_DEFAULT_WIDTH_PX as f32 + 2.0 * 8.0 + border;
-    let top_chrome = metrics.char_height
-        + neovm_core::window::default_gui_tool_bar_line_height(metrics.font_pixel_size) as f32
-        + border;
+    let top_chrome = if cfg!(target_os = "macos") {
+        border
+    } else {
+        metrics.char_height
+            + neovm_core::window::default_gui_tool_bar_line_height(metrics.font_pixel_size) as f32
+            + border
+    };
     assert_eq!(
         width,
         (80.0 * metrics.char_width + side_chrome).round() as u32

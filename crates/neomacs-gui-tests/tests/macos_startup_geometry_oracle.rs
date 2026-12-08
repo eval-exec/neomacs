@@ -88,15 +88,18 @@ fn parse(output: &str) -> StartupSnap {
     }
 }
 
-fn observe(root: &Path, artifacts: &Path, binary: &Path) -> (StartupSnap, String) {
-    let dir = neomacs_gui_tests::fresh_artifact_dir(artifacts);
+fn observe(
+    root: &Path,
+    dir: &neomacs_gui_tests::TestScratchDir,
+    binary: &Path,
+) -> (StartupSnap, String) {
     let script = dir.join("probe.el");
     let result_path = dir.join("result.txt");
     fs::write(&script, PROBE_EL).expect("write macOS startup-geometry probe");
     let plan = GuiTestPlan::new(
         GuiBackend::Macos,
         root,
-        &dir,
+        dir,
         GuiScenario::new("macos-startup-geometry", &script),
     )
     .without_paint_proof()
@@ -134,10 +137,10 @@ fn neo_binary(root: &Path) -> PathBuf {
 #[test]
 fn macos_startup_frame_native_width_and_scroll_bar_match_gnu() {
     let root = neomacs_infra::workspace_root();
-    let base = root.join(format!(
-        "target/neomacs-gui-tests/macos-startup-geometry-{}",
-        std::process::id()
-    ));
+    let gnu_artifacts = neomacs_gui_tests::TestScratchDir::new("macos-startup-geometry-gnu")
+        .expect("create owned GNU scratch");
+    let neo_artifacts = neomacs_gui_tests::TestScratchDir::new("macos-startup-geometry-neo")
+        .expect("create owned Neo scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -145,8 +148,8 @@ fn macos_startup_frame_native_width_and_scroll_bar_match_gnu() {
     );
     let neomacs_bin = neo_binary(&root);
 
-    let (gnu, gnu_out) = observe(&root, &base.join("gnu"), &oracle.executable_path());
-    let (neo, neo_out) = observe(&root, &base.join("neo"), &neomacs_bin);
+    let (gnu, gnu_out) = observe(&root, &gnu_artifacts, &oracle.executable_path());
+    let (neo, neo_out) = observe(&root, &neo_artifacts, &neomacs_bin);
     let diag = format!("GNU:\n{gnu_out}\nNeomacs:\n{neo_out}");
 
     assert_eq!(
@@ -172,10 +175,6 @@ fn macos_startup_frame_native_width_and_scroll_bar_match_gnu() {
 #[test]
 fn macos_native_display_contract_matches_gnu_system_font_fboundp_and_resizes() {
     let root = neomacs_infra::workspace_root();
-    let base = root.join(format!(
-        "target/neomacs-gui-tests/macos-native-display-contract-{}",
-        std::process::id()
-    ));
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -186,7 +185,8 @@ fn macos_native_display_contract_matches_gnu_system_font_fboundp_and_resizes() {
     // 1. Live GNU 31.1 macos-ns oracle: font-get-system-font and
     //    font-get-system-normal-font are xsettings.c (X11/Linux) / haikufont.c
     //    only and must be unbound (nil) on macOS.
-    let fbound_dir = neomacs_gui_tests::fresh_artifact_dir(&base.join("gnu-fboundp"));
+    let fbound_dir = neomacs_gui_tests::TestScratchDir::new("macos-native-display-gnu-fboundp")
+        .expect("create owned GNU fboundp scratch");
     let fbound_script = fbound_dir.join("fboundp.el");
     let fbound_out = fbound_dir.join("out.txt");
     fs::write(
@@ -233,7 +233,8 @@ fn macos_native_display_contract_matches_gnu_system_font_fboundp_and_resizes() {
     //    requiring locked-console PNG readback) to verify initial 80-col
     //    geometry, unbound system-font predicates, 91-col resize, and font
     //    height resize end to end.
-    let neo_dir = neomacs_gui_tests::fresh_artifact_dir(&base.join("neo-contract"));
+    let neo_dir = neomacs_gui_tests::TestScratchDir::new("macos-native-display-neo-contract")
+        .expect("create owned Neo contract scratch");
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/native-display-contract.el");
     let result = GuiTestPlan::new(
         GuiBackend::Macos,

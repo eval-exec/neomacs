@@ -1109,17 +1109,27 @@ fn startup_dimensions_for_gui(
     const DEFAULT_FRINGE_PX: f32 = 8.0;
     let border = 2.0 * neovm_core::window::GUI_DEFAULT_INTERNAL_BORDER_WIDTH as f32;
     let side_chrome = scroll_bar_width_px as f32 + 2.0 * DEFAULT_FRINGE_PX + border;
-    // Top chrome reserved above the text lines for a default GUI frame: a
-    // one-line menu bar (char_height) plus the icon-height tool bar plus
-    // the top/bottom internal borders. Both bars default on under -Q; if a
-    // user disables either this slightly over-reserves — the same
-    // default-configuration assumption the side chrome makes for the scroll
-    // bar. The tool-bar height mirrors GNU's image + margin + relief model
-    // (window::default_gui_tool_bar_line_height).
-    let menu_bar = frame_metrics.char_height;
-    let tool_bar =
-        neovm_core::window::default_gui_tool_bar_line_height(frame_metrics.font_pixel_size) as f32;
-    let top_chrome = menu_bar + tool_bar + border;
+    // Top chrome reserved above the text lines for a default GUI frame.
+    // On macOS, the menu bar lives in the global screen menu bar
+    // (`[NSApp setMainMenu:]`) and the tool bar lives in the window's external
+    // `NSToolbar` (GNU Emacs 31.1 `src/nsfns.m:599-623, 723-771, 3604-3607`),
+    // so neither reserves client-view height inside the initial frame; only
+    // the top/bottom internal borders do. Elsewhere, reserve a one-line menu
+    // bar (`char_height`) plus the icon-height tool bar plus the top/bottom
+    // internal borders. Both bars default on under `-Q`; if a user disables
+    // either this slightly over-reserves — the same default-configuration
+    // assumption the side chrome makes for the scroll bar. The tool-bar height
+    // mirrors GNU's image + margin + relief model
+    // (`window::default_gui_tool_bar_line_height`).
+    let top_chrome = if cfg!(target_os = "macos") {
+        border
+    } else {
+        let menu_bar = frame_metrics.char_height;
+        let tool_bar =
+            neovm_core::window::default_gui_tool_bar_line_height(frame_metrics.font_pixel_size)
+                as f32;
+        menu_bar + tool_bar + border
+    };
     let width = (cols as f32 * frame_metrics.char_width + side_chrome).round() as u32;
     let height = (text_rows as f32 * frame_metrics.char_height + top_chrome).round() as u32;
     (width.max(200), height.max(100))
