@@ -631,6 +631,7 @@ impl BufferSourceOutputSetup {
         setup.begin_request = setup
             .begin_request
             .with_source_extent(params.source_extent)
+            .with_growing_row_capacity(params.measurement_pixels.is_some())
             .with_content_kind(params.snapshot_content_kind)
             .with_bidi_paragraph_directions(params.bidi_paragraph_directions)
             .with_text_geometry_units(if params.window_system {

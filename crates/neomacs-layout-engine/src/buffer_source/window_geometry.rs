@@ -320,6 +320,22 @@ impl BufferWindowGeometryRequest {
                 // Allocate one row initially; the typed growing grid owns rows as
                 // the canonical producer emits them. Never preallocate MAX rows.
                 1
+            } else if let Some(height) = self.measurement_pixels {
+                // `measurement_pixels` is in frame geometry units (the same
+                // coordinate space as `char_height` and `visibility_bottom_y`;
+                // production TTY frames have `char_height = 1.0`, so the
+                // division is a no-op there). Pixel-budget queries keep
+                // `max_rows = height` as a 1-unit logical ceiling, but must not
+                // preallocate one matrix row per pixel (e.g. 1,581 rows per
+                // backward scroll). Reserve the expected row count from the
+                // smallest opened font / line height and let the growing row
+                // grid extend on demand if shorter rows exceed the estimate.
+                let min_row_h = self
+                    .smallest_opened_font_height
+                    .map(|h| (h as f32).min(self.char_height.max(1.0)))
+                    .unwrap_or_else(|| self.char_height.max(1.0))
+                    .max(1.0);
+                ((height.get() as f32 / min_row_h).ceil() as usize).clamp(1, max_rows.max(1))
             } else {
                 max_rows.max(1)
             };

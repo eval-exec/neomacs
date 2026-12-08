@@ -1164,6 +1164,14 @@ impl LayoutBufferView for LayoutBufferSnapshot {
             .next_text_prop_change_after_emacs_byte_pos(pos)
     }
 
+    fn layout_next_text_prop_boundary_after_emacs_byte_pos(
+        &self,
+        pos: EmacsBytePos,
+    ) -> Option<EmacsBytePos> {
+        self.text_snapshot
+            .next_text_prop_boundary_after_emacs_byte_pos(pos)
+    }
+
     fn layout_next_single_text_prop_change_after_emacs_byte_pos(
         &self,
         pos: EmacsBytePos,

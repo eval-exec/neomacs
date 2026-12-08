@@ -42950,3 +42950,72 @@ fn issue_941_n4_rtl_split_ellipsis_cursor_matches_gnu() {
         );
     }
 }
+
+#[test]
+fn display_string_spanning_eq_equal_uncoalesced_intervals_renders_once_914() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    {
+        let buf = eval
+            .buffer_manager_mut()
+            .get_mut(buf_id)
+            .expect("current buffer");
+        buf.insert("abcdtail\n");
+        buf.goto_emacs_byte_pos(EmacsBytePos::new(0));
+    }
+    // Put the SAME `eq` display string across two uncoalesced raw intervals
+    // whose plists are `eq`-equal in opposite key order so `next-property-change`
+    // sees no semantic boundary at pos 3 while the raw interval tree still has
+    // a boundary there. Production layout's raw-interval property horizon must
+    // still coalesce the `display` replacement via `eq` and emit `"REPL"` once.
+    eval.eval_str(
+        "(let ((s (copy-sequence \"REPL\")))
+           (set-text-properties 1 3 (list 'display s 'foo 1))
+           (set-text-properties 3 5 (list 'foo 1 'display s)))",
+    )
+    .expect("install eq-equal opposite-order plists across two raw intervals");
+    assert_eq!(
+        eval.eval_str("(next-property-change 1)")
+            .expect("next-property-change 1"),
+        Value::fixnum(5),
+        "semantic next-property-change must treat opposite-order equal plists as one run"
+    );
+    assert_eq!(
+        eval.buffer_manager()
+            .get(buf_id)
+            .expect("buf")
+            .text_props_next_interval_boundary_after_emacs_byte_pos(EmacsBytePos::new(0)),
+        Some(EmacsBytePos::new(2)),
+        "raw interval boundary must exist at byte 2 (char pos 3)"
+    );
+
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("display-eq-914", 640, 240, buf_id);
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let row0 = &engine
+        .last_frame_display_state
+        .as_ref()
+        .expect("display state")
+        .window_matrices[0]
+        .matrix
+        .rows[0];
+    let rendered: String = row0.glyphs[1]
+        .iter()
+        .filter_map(|glyph| match glyph.glyph_type {
+            neomacs_display_protocol::glyph_matrix::GlyphType::Char { ch } => Some(ch),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        rendered.trim_end(),
+        "REPLtail",
+        "eq-equal display string across two uncoalesced intervals must render once"
+    );
+}

@@ -2133,6 +2133,14 @@ impl BufferTextSnapshot {
         self.text.text_props_next_change_after_emacs_byte_pos(pos)
     }
 
+    pub fn next_text_prop_boundary_after_emacs_byte_pos(
+        &self,
+        pos: EmacsBytePos,
+    ) -> Option<EmacsBytePos> {
+        self.text
+            .text_props_next_interval_boundary_after_emacs_byte_pos(pos)
+    }
+
     pub fn text_props_has_property_anywhere(&self, name: Value) -> bool {
         self.text.text_props_has_property_anywhere(name)
     }
@@ -4503,7 +4511,7 @@ impl Buffer {
             .text_props_for_each_interval_from_char_pos(pos.min(self.total_char_end_pos()), f)
     }
 
-    pub(crate) fn text_props_next_interval_boundary_after_emacs_byte_pos(
+    pub fn text_props_next_interval_boundary_after_emacs_byte_pos(
         &self,
         pos: EmacsBytePos,
     ) -> Option<EmacsBytePos> {

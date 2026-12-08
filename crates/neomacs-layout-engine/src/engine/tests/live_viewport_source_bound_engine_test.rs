@@ -753,10 +753,14 @@ fn short_truncated_lines_at_large_hscroll_stay_newline_bounded() {
     let short_line = format!("{}\n", "x".repeat(39)); // 40 bytes/line
     let text = short_line.repeat(2_000); // 80,000 bytes
     let (mut eval, frame_id, _buf_id, window_id) = incr_editing_frame(&text, 1600, 800);
-    eval.frame_manager_mut()
-        .get_mut(frame_id)
-        .expect("frame")
-        .set_window_system(None);
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.set_window_system(None);
+        // Model a production TTY frame (`char_width = 1.0`, `char_height = 1.0`),
+        // matching the `height = 48` rows calculation below.
+        frame.char_width = 1.0;
+        frame.char_height = 1.0;
+    }
     eval.eval_str(
         "(progn \
            (set (make-local-variable 'truncate-lines) t) \
@@ -786,5 +790,73 @@ fn short_truncated_lines_at_large_hscroll_stay_newline_bounded() {
         engine.text_buf.len(),
         2_000,
         "40-byte truncated lines at hscroll=100k must stop at the 50th preserved newline (2,000 B), not copy 40 KB or scale with hscroll"
+    );
+}
+
+#[test]
+fn gui_pixels_until_caps_read_via_production_viewport_char_horizon_and_retries_cleanly_914() {
+    use neovm_core::buffer::LispCharPos1;
+    use neovm_core::window::WindowLayoutQueryScope;
+    use std::num::NonZeroUsize;
+
+    let short_line = format!("{}\n", "x".repeat(39)); // 40 bytes/line
+    let text = short_line.repeat(500); // 20,000 bytes
+    let (mut eval, frame_id, _buf_id, window_id) = incr_editing_frame(&text, 1600, 800);
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+
+    // Case 1: production GUI `PixelsUntil` with `stop_after` at 1-based char
+    // 400 (byte 399, line 10's `\n`) and a large pixel budget (`1600px` = 100
+    // rows). `ViewportCharHorizon -> WindowCharsWithinStop` must cap the read
+    // at 2 preserved newlines starting at byte 399 (line 10's `\n` + line 11's
+    // `\n` = 11 * 40 B = 440 B) with 0 retries (uncapped would read ~10 KB+).
+    reset_viewport_read_retries_for_test();
+    let capped = engine
+        .query_window_layout(
+            &mut eval,
+            frame_id,
+            window_id,
+            WindowLayoutQueryScope::PixelsUntil {
+                start: LispCharPos1::new(1),
+                height: NonZeroUsize::new(1600).unwrap(),
+                stop_after: LispCharPos1::new(400),
+            },
+        )
+        .expect("gui pixels_until capped");
+    assert_eq!(viewport_read_retries_for_test(), 0);
+    assert_eq!(
+        engine.text_buf.len(),
+        440,
+        "production GUI PixelsUntil must cap text_buf via WindowCharsWithinStop (11 * 40 B = 440 B)"
+    );
+    assert!(capped.end() >= LispCharPos1::new(401));
+
+    // Case 2: force `QueryHorizonExhausted -> WindowTextReadBudget::grow() ->
+    // CharHorizon` on the same GUI `PixelsUntil` query using `AllowanceGuard`
+    // (80 chars < stop at char 400). Must retry through `grow()` and produce
+    // the exact same `end()` as the single-attempt capped query.
+    reset_viewport_read_retries_for_test();
+    let retried = {
+        let _guard = AllowanceGuard::set(80);
+        engine
+            .query_window_layout(
+                &mut eval,
+                frame_id,
+                window_id,
+                WindowLayoutQueryScope::PixelsUntil {
+                    start: LispCharPos1::new(1),
+                    height: NonZeroUsize::new(1600).unwrap(),
+                    stop_after: LispCharPos1::new(400),
+                },
+            )
+            .expect("gui pixels_until retry after stop cap")
+    };
+    assert!(
+        viewport_read_retries_for_test() >= 1,
+        "forced 80-char allowance must exhaust WindowCharsWithinStop and retry via grow() -> CharHorizon"
+    );
+    assert_eq!(
+        retried.end(),
+        capped.end(),
+        "retried GUI PixelsUntil must match single-attempt PixelsUntil end exactly"
     );
 }

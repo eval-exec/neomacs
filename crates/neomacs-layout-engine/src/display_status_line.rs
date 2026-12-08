@@ -832,6 +832,16 @@ impl<'face, 'params> WindowChromeRowsRenderRequest<'face, 'params> {
             }
 
             if kind == WindowChromeKind::ModeLine && params.mode_line_height > 0.0 {
+                // `measurement_pixels` walks use a growing body row grid whose
+                // count may exceed `display_text_rows`; they must stay
+                // synchronous-only (`PreserveReservedMetrics`) and never emit
+                // a mode-line row against `mode_line_display_row`. Assert before
+                // evaluating mode-line Lisp so any invariant violation fires
+                // without side effects.
+                debug_assert!(
+                    params.measurement_pixels.is_none(),
+                    "measurement_pixels walks must stay synchronous-only and emit no mode-line row"
+                );
                 let (chrome_tab_policy, status_line_symbol_values) = inputs_for_row(kind);
                 let window_bottom = regions
                     .bottom_divider

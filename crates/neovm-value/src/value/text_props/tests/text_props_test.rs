@@ -2897,3 +2897,61 @@ fn forward_adjacent_puts_keep_the_tree_shallow_with_local_balancing() {
         "{intervals} intervals at depth {depth} (log2 {log2}) after the backward pass"
     );
 }
+
+#[test]
+fn next_and_previous_property_change_cursor_eq_different_key_orders_914() {
+    crate::test_utils::init_test_tracing();
+    let mut table = TextPropertyTable::new();
+    let k1 = Value::symbol("magit-section");
+    let k2 = Value::symbol("keymap");
+    let k3 = Value::symbol("face");
+    let v1 = Value::symbol("sec-a");
+    let v2 = Value::symbol("km-a");
+    let v3 = Value::symbol("bold");
+
+    // 40 adjacent uncoalesced intervals with eq-equal plists inserted in
+    // alternating key orders, followed by a distinct value and trailing nil.
+    for i in 0..40 {
+        let start = i * 5;
+        let end = start + 5;
+        if i % 2 == 0 {
+            put_chars(&mut table, start, end, k1, v1);
+            put_chars(&mut table, start, end, k2, v2);
+            put_chars(&mut table, start, end, k3, v3);
+        } else {
+            put_chars(&mut table, start, end, k3, v3);
+            put_chars(&mut table, start, end, k2, v2);
+            put_chars(&mut table, start, end, k1, v1);
+        }
+    }
+    put_chars(&mut table, 200, 210, k1, v1);
+    put_chars(&mut table, 200, 210, k2, v2);
+    put_chars(&mut table, 200, 210, k3, Value::symbol("italic"));
+
+    // Raw boundary stops at the very first uncoalesced interval (5).
+    assert_eq!(
+        table.next_interval_boundary_after_char_pos(CharPos0::new(0)),
+        Some(CharPos0::new(5))
+    );
+    // Semantic next_property_change skips all 40 equal-plist runs to 200.
+    assert_eq!(next_change_after_char(&table, 0), Some(200));
+    assert_eq!(next_change_after_char(&table, 17), Some(200));
+    // Bounded query before 200 returns None.
+    assert_eq!(
+        table.next_property_change_after_char_pos_before(CharPos0::new(0), CharPos0::new(100)),
+        None
+    );
+    assert_eq!(
+        table.next_property_change_after_char_pos_before(CharPos0::new(0), CharPos0::new(201)),
+        Some(CharPos0::new(200))
+    );
+    // Trailing implicit-nil change at 210, then None past end.
+    assert_eq!(next_change_after_char(&table, 200), Some(210));
+    assert_eq!(next_change_after_char(&table, 210), None);
+    // Backward walk skips all 40 equal-plist runs back to 0 (-> None) and
+    // stops at 200 from 205 and at 210 from 220 (past tree end).
+    assert_eq!(previous_change_before_char(&table, 200), None);
+    assert_eq!(previous_change_before_char(&table, 205), Some(200));
+    assert_eq!(previous_change_before_char(&table, 210), Some(200));
+    assert_eq!(previous_change_before_char(&table, 220), Some(210));
+}

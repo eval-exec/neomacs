@@ -7285,6 +7285,17 @@ impl LayoutEngine {
                 }
             })
         });
+        // Single-use backward-scroll probes (`PixelsUntil` /
+        // `PixelsGeometryUntil`) carry a fresh `(start, stop_after)` on every
+        // page and are no longer remembered in `query_cache`, and `TextExtent`
+        // is never cached either. Skip `collection_reads::capture_normalized`
+        // so these walks do not record every property cons read.
+        let skip_collection_capture = text_extent
+            || matches!(
+                scope,
+                neovm_core::window::WindowLayoutQueryScope::PixelsUntil { .. }
+                    | neovm_core::window::WindowLayoutQueryScope::PixelsGeometryUntil { .. }
+            );
         let (query, mut collections) =
             if let neovm_core::window::WindowLayoutQueryScope::Position { target } = scope {
                 let request = position_chrome::Request::new(frame_id, window_id, target);
@@ -7325,6 +7336,17 @@ impl LayoutEngine {
                     producer.note_diagnostic_effects(face_services.diagnostic_effects());
                 }
                 captured
+            } else if skip_collection_capture {
+                evaluator.sync_runtime_faces_for_frame(frame_id);
+                let query = self.layout_frame_rust_for_purpose_inner(
+                    evaluator,
+                    frame_id,
+                    LayoutPurpose::SynchronousQuery { window_id, scope },
+                    lifetime.as_mut().and_then(|pending| pending.as_mut().ok()),
+                    #[cfg(test)]
+                    None,
+                );
+                (query, None)
             } else {
                 neovm_core::tagged::collection_reads::capture_normalized(
                     evaluator,

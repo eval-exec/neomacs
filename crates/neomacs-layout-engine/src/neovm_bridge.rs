@@ -473,6 +473,14 @@ pub(crate) trait LayoutBufferView {
         &self,
         pos: EmacsBytePos,
     ) -> Option<EmacsBytePos>;
+    /// Next raw text-property interval boundary after `pos`, without comparing
+    /// adjacent plists (single `find_id`, zero plist/cons reads). Layout
+    /// run/face horizon queries only need a safe upper bound where properties
+    /// might change and must not scan uncoalesced equal-plist runs.
+    fn layout_next_text_prop_boundary_after_emacs_byte_pos(
+        &self,
+        pos: EmacsBytePos,
+    ) -> Option<EmacsBytePos>;
     /// Next position after `pos` where the single text property `name` changes
     /// (compared by `eq`), ignoring changes to any other property.  Mirrors the
     /// text-property half of GNU `next_single_char_property_change`.
@@ -826,6 +834,13 @@ impl LayoutBufferView for Buffer {
         pos: EmacsBytePos,
     ) -> Option<EmacsBytePos> {
         self.text_props_next_change_after_emacs_byte_pos(pos)
+    }
+
+    fn layout_next_text_prop_boundary_after_emacs_byte_pos(
+        &self,
+        pos: EmacsBytePos,
+    ) -> Option<EmacsBytePos> {
+        self.text_props_next_interval_boundary_after_emacs_byte_pos(pos)
     }
 
     fn layout_next_single_text_prop_change_after_emacs_byte_pos(
@@ -8223,8 +8238,9 @@ impl FaceResolver {
             LayoutCharPropertyLookup::new(buffer, Value::symbol(&OVERLAY_FACE_PROPERTY))
                 .text_value_at(buffer, bytepos);
 
-        // Update next_check from text property boundaries
-        if let Some(nc) = buffer.layout_next_text_prop_change_after_emacs_byte_pos(bytepos) {
+        // Update next_check from the next raw text-property interval boundary
+        // (single `find_id`, zero plist/cons reads).
+        if let Some(nc) = buffer.layout_next_text_prop_boundary_after_emacs_byte_pos(bytepos) {
             min_next = min_next.min(buffer_emacs_byte_pos_to_charpos(buffer, nc));
         }
 
@@ -8284,7 +8300,7 @@ impl FaceResolver {
             resolved.require_generic_tty_lookup();
         }
 
-        if let Some(nc) = buffer.layout_next_text_prop_change_after_emacs_byte_pos(bytepos) {
+        if let Some(nc) = buffer.layout_next_text_prop_boundary_after_emacs_byte_pos(bytepos) {
             min_next = min_next.min(buffer_emacs_byte_pos_to_charpos(buffer, nc));
         }
 

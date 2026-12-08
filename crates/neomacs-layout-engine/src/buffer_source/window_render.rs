@@ -132,8 +132,9 @@ impl WindowTextReadBudget {
 
     fn apply(self, request: BufferWindowSourceRequest) -> BufferWindowSourceRequest {
         match self.mode {
-            ViewportSourceReadMode::CharHorizon | ViewportSourceReadMode::ViewportCharHorizon => {
-                request.with_window_chars(self.chars)
+            ViewportSourceReadMode::CharHorizon => request.with_window_chars(self.chars),
+            ViewportSourceReadMode::ViewportCharHorizon => {
+                request.with_window_chars_within_stop(self.chars)
             }
             ViewportSourceReadMode::RowsWithinChars => request.with_window_rows_within(self.chars),
         }
@@ -715,7 +716,12 @@ where
                 request
             }
         } else {
-            BufferWindowSourceRequest::from_window_params(params, geometry.max_rows)
+            let source_rows = if params.measurement_pixels.is_some() {
+                geometry.display_text_rows
+            } else {
+                geometry.max_rows
+            };
+            BufferWindowSourceRequest::from_window_params(params, source_rows)
                 .with_body_read_rows(geometry.matrix_body_rows)
         };
 
@@ -1053,5 +1059,17 @@ mod face_keyword_identity_tests {
         let unique = Value::from_sym_id(make_uninterned_symbol(":foo-probe-unique"));
         assert!(!is_face_keyword(unique));
         assert!(neovm_core::emacs_core::intern::lookup_interned(":foo-probe-unique").is_none());
+    }
+
+    #[test]
+    fn viewport_char_horizon_grow_promotes_to_char_horizon_914() {
+        use super::{CharLen, ViewportSourceReadMode, WindowTextReadBudget};
+        let initial = WindowTextReadBudget {
+            chars: CharLen::new(512),
+            mode: ViewportSourceReadMode::ViewportCharHorizon,
+        };
+        let grown = initial.grow();
+        assert_eq!(grown.mode, ViewportSourceReadMode::CharHorizon);
+        assert_eq!(grown.chars.get(), 1024);
     }
 }

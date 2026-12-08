@@ -2482,6 +2482,60 @@ fn watched_keys_state_equal_eq_plist(left: Value, right: Value, keys: &[Value]) 
     )
 }
 
+/// Return whether `plist` contains any `(key, val)` pair matching by `eq`
+/// (allocation-free mirror of `plist_pairs(plist).iter().any(...)`).
+fn plist_contains_pair_eq(plist: Value, key: Value, val: Value) -> bool {
+    let mut tail = plist;
+    while tail.is_cons() {
+        let name = tail.cons_car();
+        let rest = tail.cons_cdr();
+        if !rest.is_cons() {
+            break;
+        }
+        if eq_value(&name, &key) && eq_value(&rest.cons_car(), &val) {
+            return true;
+        }
+        tail = rest.cons_cdr();
+    }
+    false
+}
+
+/// Allocation-free `eq` plist comparison matching the existing `plists_equal_eq`
+/// semantics (including key-order independence and duplicate-key handling) with
+/// an O(1) pointer-equality fast path when two intervals share the same plist.
+fn plist_values_equal_eq(left: Value, right: Value) -> bool {
+    if eq_value(&left, &right) {
+        return true;
+    }
+    let mut left_cur = left;
+    let mut right_len_cur = right;
+    while left_cur.is_cons() {
+        let key = left_cur.cons_car();
+        let left_rest = left_cur.cons_cdr();
+        if !left_rest.is_cons() {
+            break;
+        }
+        let val = left_rest.cons_car();
+        left_cur = left_rest.cons_cdr();
+
+        // Advance right_len_cur by one complete pair to verify equal pair counts.
+        if !right_len_cur.is_cons() {
+            return false;
+        }
+        let right_rest = right_len_cur.cons_cdr();
+        if !right_rest.is_cons() {
+            return false;
+        }
+        right_len_cur = right_rest.cons_cdr();
+
+        if !plist_contains_pair_eq(right, key, val) {
+            return false;
+        }
+    }
+    // `right` must have no remaining complete pairs.
+    !(right_len_cur.is_cons() && right_len_cur.cons_cdr().is_cons())
+}
+
 fn plists_equal_eq(left: &[(Value, Value)], right: &[(Value, Value)]) -> bool {
     if left.len() != right.len() {
         return false;
@@ -4840,22 +4894,28 @@ impl TextPropertyTable {
     }
 
     fn next_property_change_raw(&self, pos: CharPos0, bound: Option<CharPos0>) -> Option<CharPos0> {
-        let current = self.plist_at(pos).unwrap_or_default();
-        let mut cursor = pos;
-        while let Some(next) = self.next_interval_boundary_raw(cursor) {
-            if bound.is_some_and(|bound| next >= bound) {
+        let mut cursor = self.intervals.cursor_at(pos);
+        let Some((_, mut boundary, first_node)) = cursor.next() else {
+            return None;
+        };
+        let current = first_node.plist;
+        loop {
+            if bound.is_some_and(|bound| boundary >= bound) {
                 return None;
             }
-            let next_plist = self.plist_at(next).unwrap_or_default();
-            if !plists_equal_eq(&current, &next_plist) {
-                return Some(next);
+            match cursor.next() {
+                Some((_, end, node)) => {
+                    if !plist_values_equal_eq(current, node.plist) {
+                        return Some(boundary);
+                    }
+                    boundary = end;
+                }
+                None => {
+                    // Past the last interval the buffer is implicitly nil.
+                    return (!plist_values_equal_eq(current, Value::NIL)).then_some(boundary);
+                }
             }
-            if next.get() <= cursor.get() {
-                return None;
-            }
-            cursor = next;
         }
-        None
     }
 
     pub fn previous_property_change_before_char_pos(&self, pos: CharPos0) -> Option<CharPos0> {
@@ -4966,26 +5026,32 @@ impl TextPropertyTable {
             return None;
         }
 
-        let current = self
-            .plist_at(pos.saturating_sub_len(CharLen::new(1)))
-            .unwrap_or_default();
-        let mut cursor = pos;
-        while let Some(prev) = self.previous_interval_boundary_raw(cursor) {
-            if prev == CharPos0::ZERO {
-                return None;
+        let scan_pos = pos.saturating_sub_len(CharLen::new(1));
+        let (current, mut boundary, seat) = match self.intervals.find_id(scan_pos) {
+            Some((start, id)) => {
+                let current = self.intervals.nodes[id.0].plist;
+                let seat = self.intervals.prev_id(id).map(|prev| {
+                    let prev_start = start.saturating_sub_len(self.intervals.node_len(prev));
+                    (prev_start, prev)
+                });
+                (current, start, seat)
             }
-            let previous_plist = self
-                .plist_at(prev.saturating_sub_len(CharLen::new(1)))
-                .unwrap_or_default();
-            if !plists_equal_eq(&current, &previous_plist) {
-                return Some(prev);
+            None => {
+                let last = self.intervals.last_interval()?;
+                let end = CharPos0::ZERO.add_len(self.intervals.len());
+                (Value::NIL, end, Some(last))
             }
-            if prev.get() >= cursor.get() {
-                return None;
-            }
-            cursor = prev;
-        }
+        };
 
+        for (start, _, node) in self.intervals.reverse_cursor_from(seat) {
+            if boundary == CharPos0::ZERO {
+                return None;
+            }
+            if !plist_values_equal_eq(current, node.plist) {
+                return Some(boundary);
+            }
+            boundary = start;
+        }
         None
     }
 
