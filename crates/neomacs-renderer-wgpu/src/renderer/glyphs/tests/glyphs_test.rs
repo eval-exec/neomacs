@@ -1263,7 +1263,7 @@ fn coverage_shader_validates_grayscale_and_subpixel_entry_points() {
     )
     .validate(&module)
     .expect("coverage WGSL validation");
-    for name in ["vs_main", "fs_grayscale", "fs_subpixel"] {
+    for name in ["vs_main", "fs_grayscale", "fs_subpixel", "fs_transparent"] {
         assert!(
             module.entry_points.iter().any(|entry| entry.name == name),
             "missing coverage entry point {name}"

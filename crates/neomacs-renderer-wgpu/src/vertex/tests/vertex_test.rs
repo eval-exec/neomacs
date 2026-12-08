@@ -22,6 +22,21 @@ fn glyph_vertex_size() {
 }
 
 #[test]
+fn coverage_glyph_vertex_size_and_layout() {
+    // position: 8, tex_coords: 8, fg_color: 16, bg_color: 16, blend_params: 16 => 64 bytes
+    assert_eq!(size_of::<CoverageGlyphVertex>(), 64);
+    assert_eq!(align_of::<CoverageGlyphVertex>(), 4);
+    let desc = CoverageGlyphVertex::desc();
+    assert_eq!(desc.array_stride, 64);
+    assert_eq!(desc.step_mode, wgpu::VertexStepMode::Vertex);
+    assert_eq!(desc.attributes.len(), 5);
+    let blend_attr = &desc.attributes[4];
+    assert_eq!(blend_attr.offset, 48);
+    assert_eq!(blend_attr.shader_location, 4);
+    assert_eq!(blend_attr.format, wgpu::VertexFormat::Float32x4);
+}
+
+#[test]
 fn rounded_rect_vertex_size() {
     // position: [f32; 2] = 8, color: [f32; 4] = 16, rect_min: [f32; 2] = 8,
     // rect_max: [f32; 2] = 8, params: [f32; 2] = 8,

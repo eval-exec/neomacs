@@ -130,6 +130,7 @@ impl BitmapFontReplayCache {
             pixel_kind,
             advance_width: glyph.advance_px,
             sampling,
+            blend: super::types::GlyphCoverageBlend::Standard,
         })
     }
 }

@@ -4137,6 +4137,7 @@ dependencies = [
  "ash",
  "bytemuck",
  "cosmic-text",
+ "dwrote",
  "enum_dispatch",
  "flate2",
  "fontdb",
@@ -4171,6 +4172,7 @@ dependencies = [
  "tracing-test",
  "wgpu",
  "wgpu-hal",
+ "winapi",
  "zune-jpeg",
 ]
 
