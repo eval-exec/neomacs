@@ -699,6 +699,19 @@ impl RasterGlyphImage {
     }
 }
 
+/// Native texture absence is provisional: a requested texture type can have
+/// no coverage even when another rasterization path can paint the glyph.
+/// Keep a legitimate native blank when Swash has no image to contribute.
+fn native_or_swash(
+    native: Option<RasterGlyphImage>,
+    swash: impl FnOnce() -> Option<RasterGlyphImage>,
+) -> Option<RasterGlyphImage> {
+    match native {
+        Some(image) if image.has_ink() == Ok(true) => Some(image),
+        native => swash().or(native),
+    }
+}
+
 /// Wgpu-based glyph atlas for text rendering
 pub struct WgpuGlyphAtlas {
     // FxHashMap, not std SipHash: these are looked up once per glyph every
@@ -1745,68 +1758,73 @@ impl WgpuGlyphAtlas {
             return Some(image);
         }
 
-        // DirectWrite reproduces Windows TrueType bytecode hinting and
-        // ClearType subpixel filtering (#942), matching GNU w32dwrite.c.
+        // A missing ClearType texture does not prove the glyph is blank:
+        // DirectWrite can choose a bi-level embedded bitmap for CJK fonts.
         #[cfg(target_os = "windows")]
-        if let Some(info) = self.font_system.db().face(cache_key.font_id)
-            && let Some(image) =
+        let native_image = self
+            .font_system
+            .db()
+            .face(cache_key.font_id)
+            .and_then(|info| {
                 self.native_rasterizer
                     .rasterize(&font, info, cache_key, render_mode)
-        {
-            return Some(image);
-        }
+            });
+        #[cfg(not(target_os = "windows"))]
+        let native_image = None;
 
-        let variable_width = font
-            .as_swash()
-            .variations()
-            .find_by_tag(swash::Tag::from_be_bytes(*b"wght"));
+        native_or_swash(native_image, || {
+            let variable_width = font
+                .as_swash()
+                .variations()
+                .find_by_tag(swash::Tag::from_be_bytes(*b"wght"));
 
-        let mut scaler = self
-            .scale_context
-            .builder(font.as_swash())
-            .size(f32::from_bits(cache_key.font_size_bits))
-            .hint(!cache_key.flags.contains(CacheKeyFlags::DISABLE_HINTING));
-        if let Some(variation) = variable_width {
-            scaler = scaler.variations(std::iter::once(swash::Setting {
-                tag: swash::Tag::from_be_bytes(*b"wght"),
-                value: f32::from(cache_key.font_weight.0)
-                    .clamp(variation.min_value(), variation.max_value()),
-            }));
-        }
-        let mut scaler = scaler.build();
+            let mut scaler = self
+                .scale_context
+                .builder(font.as_swash())
+                .size(f32::from_bits(cache_key.font_size_bits))
+                .hint(!cache_key.flags.contains(CacheKeyFlags::DISABLE_HINTING));
+            if let Some(variation) = variable_width {
+                scaler = scaler.variations(std::iter::once(swash::Setting {
+                    tag: swash::Tag::from_be_bytes(*b"wght"),
+                    value: f32::from(cache_key.font_weight.0)
+                        .clamp(variation.min_value(), variation.max_value()),
+                }));
+            }
+            let mut scaler = scaler.build();
 
-        let offset = if cache_key.flags.contains(CacheKeyFlags::PIXEL_FONT) {
-            Vector::new(
-                cache_key.x_bin.as_float().round() + 1.0,
-                cache_key.y_bin.as_float().round(),
-            )
-        } else {
-            Vector::new(cache_key.x_bin.as_float(), cache_key.y_bin.as_float())
-        };
-
-        let format = if render_mode == GlyphRenderMode::Subpixel {
-            Format::Subpixel
-        } else {
-            Format::Alpha
-        };
-
-        // Layered color outlines are NOT in this chain: Swash implements only
-        // COLR version 0, so every COLR face is painted by
-        // `color_glyph_image` before this function is reached. Keeping one
-        // implementation for both versions is the only way they cannot drift.
-        Render::new(&[Source::ColorBitmap(StrikeWith::BestFit), Source::Outline])
-            .format(format)
-            .offset(offset)
-            .transform(if cache_key.flags.contains(CacheKeyFlags::FAKE_ITALIC) {
-                Some(Transform::skew(
-                    Angle::from_degrees(14.0),
-                    Angle::from_degrees(0.0),
-                ))
+            let offset = if cache_key.flags.contains(CacheKeyFlags::PIXEL_FONT) {
+                Vector::new(
+                    cache_key.x_bin.as_float().round() + 1.0,
+                    cache_key.y_bin.as_float().round(),
+                )
             } else {
-                None
-            })
-            .render(&mut scaler, cache_key.glyph_id)
-            .map(RasterGlyphImage::from_swash)
+                Vector::new(cache_key.x_bin.as_float(), cache_key.y_bin.as_float())
+            };
+
+            let format = if render_mode == GlyphRenderMode::Subpixel {
+                Format::Subpixel
+            } else {
+                Format::Alpha
+            };
+
+            // Layered color outlines are NOT in this chain: Swash implements only
+            // COLR version 0, so every COLR face is painted by
+            // `color_glyph_image` before this function is reached. Keeping one
+            // implementation for both versions is the only way they cannot drift.
+            Render::new(&[Source::ColorBitmap(StrikeWith::BestFit), Source::Outline])
+                .format(format)
+                .offset(offset)
+                .transform(if cache_key.flags.contains(CacheKeyFlags::FAKE_ITALIC) {
+                    Some(Transform::skew(
+                        Angle::from_degrees(14.0),
+                        Angle::from_degrees(0.0),
+                    ))
+                } else {
+                    None
+                })
+                .render(&mut scaler, cache_key.glyph_id)
+                .map(RasterGlyphImage::from_swash)
+        })
     }
 
     /// Rasterize one glyph from its exact face: color sources first, then the

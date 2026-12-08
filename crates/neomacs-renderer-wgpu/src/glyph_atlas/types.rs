@@ -291,7 +291,8 @@ pub enum GlyphCoverageBlend {
     /// DirectWrite `IDWriteGlyphRunAnalysis::CreateAlphaTexture` raw coverage
     /// blended with GNU's `gamma = 1.4` alpha-correction curve, foreground-
     /// dependent enhanced contrast, optional thin-font `+0.5` contrast boost,
-    /// and ClearType chroma level.
+    /// and a partial ClearType chroma approximation (unverified against native
+    /// DirectWrite; this chroma mix is absent from Terminal's blend helpers).
     DirectWrite {
         /// `IDWriteRenderingParams::GetEnhancedContrast()` for ClearType masks,
         /// or `IDWriteRenderingParams1::GetGrayscaleEnhancedContrast()` for
@@ -301,6 +302,8 @@ pub enum GlyphCoverageBlend {
         /// New), `0.0` otherwise.
         contrast_boost: f32,
         /// `IDWriteRenderingParams::GetClearTypeLevel()` in `[0.0, 1.0]`.
+        /// Partial levels use Neomacs's unverified grayscale/RGB chroma mix;
+        /// Terminal's `DWrite_ClearTypeBlend` has no equivalent shader step.
         clear_type_level: f32,
     },
 }

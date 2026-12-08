@@ -174,3 +174,75 @@ fn windows_native_subpixel_y_direction_matches_swash() {
         );
     }
 }
+
+#[test]
+fn windows_ms_gothic_cjk_preserves_ink_with_native_or_swash() {
+    use crate::glyph_atlas::native_or_swash;
+    use swash::scale::{Render, ScaleContext, Source, StrikeWith};
+    use swash::zeno::{Format, Vector};
+
+    let mut system = FontSystem::new();
+    let id = system
+        .db()
+        .query(&fontdb::Query {
+            families: &[fontdb::Family::Name("MS Gothic")],
+            ..Default::default()
+        })
+        .expect("D3 requires MS Gothic: install Windows Japanese Supplemental Fonts");
+    let info = system.db().face(id).unwrap().clone();
+    assert!(
+        info.families.iter().any(|(name, _)| name == "MS Gothic"),
+        "test must use the requested CJK face, not fontdb fallback"
+    );
+    let font = system.get_font(id, fontdb::Weight::NORMAL).unwrap();
+    assert!(
+        font.as_swash()
+            .table_by_tag(u32::from_be_bytes(*b"EBDT"))
+            .is_some(),
+        "test requires the legacy embedded-bitmap MS Gothic font"
+    );
+    let mut native = NativeRasterizer::default();
+    let mut scale_context = ScaleContext::new();
+    let mut recovered_empty = 0;
+    for size in [11.0, 12.0, 13.0, 14.0, 16.0, 18.0, 20.0, 24.0, 26.0] {
+        for ch in ['中', '漢', '日', '語'] {
+            for mode in [GlyphRenderMode::Alpha, GlyphRenderMode::Subpixel] {
+                let request = key(&font, ch, size);
+                assert_ne!(request.glyph_id, 0, "MS Gothic must contain {ch:?}");
+                let image = native
+                    .rasterize_checked(&font, &info, request, mode)
+                    .unwrap_or_else(|err| panic!("MS Gothic {ch:?}@{size}: {err:?}"));
+                let native_was_empty = image.has_ink() == Ok(false);
+                let actual = native_or_swash(Some(image), || {
+                    let mut scaler = scale_context
+                        .builder(font.as_swash())
+                        .size(size)
+                        .hint(true)
+                        .build();
+                    Render::new(&[Source::ColorBitmap(StrikeWith::BestFit), Source::Outline])
+                        .format(if mode == GlyphRenderMode::Subpixel {
+                            Format::Subpixel
+                        } else {
+                            Format::Alpha
+                        })
+                        .offset(Vector::new(0.0, 0.0))
+                        .render(&mut scaler, request.glyph_id)
+                        .map(RasterGlyphImage::from_swash)
+                })
+                .expect("native-or-Swash must produce a CJK image");
+                assert_eq!(
+                    actual.has_ink(),
+                    Ok(true),
+                    "MS Gothic {ch:?}@{size} {mode:?} must not disappear"
+                );
+                if native_was_empty {
+                    recovered_empty += 1;
+                    assert_eq!(actual.blend, GlyphCoverageBlend::Standard);
+                }
+            }
+        }
+    }
+    // A modern font/DirectWrite pair may render all samples natively. The
+    // deterministic empty-native unit test still covers the fallback rule.
+    eprintln!("D3 MS Gothic samples recovered from empty native coverage: {recovered_empty}");
+}

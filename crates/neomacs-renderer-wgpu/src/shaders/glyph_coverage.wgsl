@@ -18,7 +18,8 @@ struct VertexOutput {
     @location(0) tex_coords: vec2<f32>,
     @location(1) fg_color: vec4<f32>,
     @location(2) bg_color: vec4<f32>,
-    @location(3) blend_params: vec4<f32>,
+    // Constant per coverage quad; preserve exact f32 parameters without interpolation.
+    @location(3) @interpolate(flat) blend_params: vec4<f32>,
 }
 
 struct Uniforms {
@@ -132,6 +133,9 @@ fn composite_subpixel_coverage(in: VertexOutput, coverage: vec3<f32>) -> vec4<f3
     let bg_srgb = linear_to_srgb(in.bg_color.rgb);
     var effective = coverage;
     if in.blend_params.x > 0.5 {
+        // Neomacs approximation for partial ClearType levels, unverified against
+        // native DirectWrite. This chroma mix is absent from Terminal's
+        // DWrite_ClearTypeBlend; level 1.0 leaves raw RGB coverage unchanged.
         let level = clamp(in.blend_params.w, 0.0, 1.0);
         if level < 1.0 {
             let gray = vec3<f32>((coverage.r + coverage.g + coverage.b) / 3.0);
