@@ -277,9 +277,9 @@ fn mapcar_symbol_callee_wrapper_installed_mid_map_is_called_next_element() {
 
     // An advice object is itself byte-code: the advised symbol stays on the
     // byte-code path and calls through the advice.
-    let advice = bytecode(Some(Value::symbol("symcallee-around")));
     ctx.eval_str("(fset 'symcallee-around (lambda (x) (list 'around x)))")
         .unwrap();
+    let advice = bytecode(Some(Value::symbol("symcallee-around")));
     ctx.obarray_mut()
         .set_symbol_function("symcallee-advised", advice);
     let input = Value::list(vec![Value::fixnum(1), Value::fixnum(2)]);

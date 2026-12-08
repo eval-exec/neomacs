@@ -516,7 +516,9 @@ fn short_list_lookups_stay_on_the_fast_path() {
     let memq = compile_bytecode_function(&list_fn(Op::Memq)).expect("memq compiles");
     let assq = compile_bytecode_function(&list_fn(Op::Assq)).expect("assq compiles");
     let short = eval.eval_str("'(x y z)").expect("list");
+    eval.push_eval_temp_root(short);
     let alist = eval.eval_str("'((x . 1) (y . 2))").expect("alist");
+    eval.push_eval_temp_root(alist);
     ARRAY_SHIM_SLOW_CALLS.with(|c| c.set(0));
     assert_eq!(
         native(ctx_ptr, &memq, &[Value::symbol("y"), short], "memq"),
@@ -538,6 +540,7 @@ fn short_list_lookups_stay_on_the_fast_path() {
     let long = eval
         .eval_str("(let ((l nil) (i 200)) (while (> i 0) (setq i (1- i) l (cons i l))) l)")
         .expect("long");
+    eval.push_eval_temp_root(long);
     assert_eq!(
         native(ctx_ptr, &memq, &[Value::make_int(198), long], "long memq"),
         "(198 199)"
@@ -546,6 +549,7 @@ fn short_list_lookups_stay_on_the_fast_path() {
     let positioned = eval
         .eval_str("(position-symbol 'y 3)")
         .expect("symbol with pos");
+    eval.push_eval_temp_root(positioned);
     assert_eq!(
         native(ctx_ptr, &memq, &[positioned, short], "memq, positions off"),
         "nil"
@@ -672,6 +676,7 @@ fn a_warmed_aset_ignores_a_later_redefinition_and_its_undoing() {
     let ctx_ptr = &mut eval as *mut Context as *mut u8;
     let aset_leaf = compile_bytecode_function(&aset_fn()).expect("aset compiles");
     let v = eval.eval_str("(vector 0 0)").expect("v");
+    eval.push_eval_temp_root(v);
     let run = |v: Value, value: i64| {
         native(
             ctx_ptr,
