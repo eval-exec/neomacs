@@ -164,6 +164,19 @@ jobs:
             --no-tests=fail 2>&1 | tee nextest-w32-missing-parent.txt
           grep -E 'Summary \[.*\] 3 tests run:' nextest-w32-missing-parent.txt
 
+      # GitHub #949: name-only generation must preserve prefixes such as
+      # *dirvish-batch* despite Win32 ERROR_INVALID_NAME from the existence lookup.
+      - name: Test Windows make-temp-name invalid filename prefixes
+        if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TERM_COLOR=never
+          cargo nextest run -p neovm-core --lib \
+            -E 'test(windows_make_temp_name_preserves_invalid_filename_prefixes)' \
+            --no-tests=fail 2>&1 | tee nextest-windows-temp-name.txt
+          grep -E 'Summary \[.*\] 1 tests run:' nextest-windows-temp-name.txt
+
       # GitHub #926: Windows signal-process must resolve the GNU Windows
       # signal-name set (including SIGTERM, returning -1 without error via
       # w32proc.c sys_kill), probe liveness on signal 0, terminate on
