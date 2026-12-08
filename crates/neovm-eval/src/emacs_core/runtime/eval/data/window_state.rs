@@ -9398,8 +9398,14 @@ pub fn char_property_window_buffer(
     frames: &FrameManager,
     window: WindowId,
 ) -> neovm_edit::emacs_core::textprop::WindowBufferLookup {
-    match frames.lookup_window(window).and_then(Window::buffer_id) {
-        Some(buffer) => neovm_edit::emacs_core::textprop::WindowBufferLookup::Buffer(buffer),
+    match frames.lookup_window(window) {
+        Some(Window::Leaf { buffer_id, .. }) => {
+            neovm_edit::emacs_core::textprop::WindowBufferLookup::Buffer(*buffer_id)
+        }
+        Some(Window::Internal { children, .. }) => match children.first().copied() {
+            Some(child) => neovm_edit::emacs_core::textprop::WindowBufferLookup::Internal(child),
+            None => neovm_edit::emacs_core::textprop::WindowBufferLookup::Missing,
+        },
         None => neovm_edit::emacs_core::textprop::WindowBufferLookup::Missing,
     }
 }

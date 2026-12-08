@@ -3415,44 +3415,6 @@ fn get_char_property_and_overlay_resolves_window_object_text_fallback() {
 }
 
 #[test]
-fn next_single_char_property_change_resolves_window_object_to_buffer() {
-    crate::test_utils::init_test_tracing();
-    let mut eval = eval_with_frame_window();
-    eval.eval_str_each(
-        r#"(progn
-             (insert "hello world")
-             (put-text-property 1 6 'face 'bold))"#,
-    );
-
-    // With a WINDOW object, next-single-char-property-change must resolve to
-    // the window's buffer and find the boundary at position 6, NOT signal.
-    let results = eval
-        .eval_str_each("(next-single-char-property-change 1 'face (selected-window))")
-        .into_iter()
-        .map(|r| neovm_eval::emacs_core::print::format_eval_result(&r))
-        .collect::<Vec<_>>();
-    assert_eq!(results, vec!["OK 6".to_string()]);
-}
-
-#[test]
-fn previous_single_char_property_change_resolves_window_object_to_buffer() {
-    crate::test_utils::init_test_tracing();
-    let mut eval = eval_with_frame_window();
-    eval.eval_str_each(
-        r#"(progn
-             (insert "hello world")
-             (put-text-property 1 6 'face 'bold))"#,
-    );
-
-    let results = eval
-        .eval_str_each("(previous-single-char-property-change 11 'face (selected-window))")
-        .into_iter()
-        .map(|r| neovm_eval::emacs_core::print::format_eval_result(&r))
-        .collect::<Vec<_>>();
-    assert_eq!(results, vec!["OK 6".to_string()]);
-}
-
-#[test]
 fn previous_property_change_out_of_range_signal_uses_gnu_point_range_payload() {
     // GNU `Fprevious_property_change' validates through
     // `validate_interval_range (object, &position, &position, soft)'

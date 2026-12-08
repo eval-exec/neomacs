@@ -1089,9 +1089,13 @@ fn resolve_text_property_buffer_id_in_buffers(
 pub enum WindowBufferLookup {
     /// The caller has no display state: every WINDOW object is wrong-type.
     NotAvailable,
-    /// The caller has display state but the id names no live window.
+    /// The caller has display state but the id names no live window
+    /// (deleted/unknown window; GNU `XWINDOW(w)->contents` is `Qnil`).
     Missing,
-    /// The live window's buffer.
+    /// The live window is an internal (non-leaf) split container whose
+    /// GNU `XWINDOW(w)->contents` is its first child window.
+    Internal(WindowId),
+    /// The live leaf window's buffer.
     Buffer(BufferId),
 }
 
@@ -1120,7 +1124,7 @@ fn resolve_char_property_target_in_state<F: Fn(WindowId) -> WindowBufferLookup>(
                     LispCondition::WrongTypeArgument,
                     vec![Value::symbol("buffer-or-string-p"), *v],
                 )),
-                WindowBufferLookup::Missing => Err(signal(
+                WindowBufferLookup::Missing | WindowBufferLookup::Internal(_) => Err(signal(
                     LispCondition::WrongTypeArgument,
                     vec![Value::symbol("window-live-p"), *v],
                 )),
@@ -1132,21 +1136,6 @@ fn resolve_char_property_target_in_state<F: Fn(WindowId) -> WindowBufferLookup>(
             vec![Value::symbol("buffer-or-string-p"), *other],
         )),
     }
-}
-
-/// Resolve a char-property OBJECT argument (None/nil/buffer/window) to a
-/// `BufferId`, matching GNU `get_char_property_and_overlay`'s window handling:
-/// a WINDOW object resolves through the caller's lookup. The window-specific
-/// overlay matching is dropped here; callers that need the `WindowId` for
-/// overlay matching use `resolve_char_property_target_in_state` directly.
-pub(crate) fn resolve_char_property_buffer_id_with_window_lookup<
-    F: Fn(WindowId) -> WindowBufferLookup,
->(
-    window_lookup: F,
-    buffers: &BufferManager,
-    object: Option<&Value>,
-) -> Result<BufferId, Flow> {
-    resolve_char_property_target_in_state(window_lookup, buffers, object).map(|(id, _wid)| id)
 }
 
 /// Property names the text-property builtins look up on every call, interned
@@ -4432,24 +4421,67 @@ pub fn builtin_get_pos_property_impl<
     let pos = expect_integer_or_marker_in_buffers(buffers, &args[0])?;
     let prop = expect_property_key(&args[1])?;
 
-    if let Some(str_val) = args.get(2).filter(|v| v.is_string()) {
-        // Existence only -- `get-text-property` re-reads the table itself.
-        // Cloning the whole interval tree to answer a bool put a copy of it
-        // on the redisplay path.
-        if neovm_value::value::string_has_text_properties_for_value(*str_val) {
+    // GNU editfns.c:285-296 `Fget_pos_property`:
+    //   if (NILP (object)) XSETBUFFER (object, current_buffer);
+    //   else if (WINDOWP (object)) object = XWINDOW (object)->contents;
+    //   if (!BUFFERP (object)) return Fget_text_property (position, prop, object);
+    //
+    // In particular:
+    // - A live leaf window resolves to its buffer (overlays + stickiness).
+    // - A dead window has `contents = Qnil`, which is `!BUFFERP` and falls
+    //   through to `Fget_text_property (pos, prop, nil)` on `current_buffer`
+    //   (text properties only, ignoring overlays and stickiness).
+    // - An internal container window has `contents = first_child`, which falls
+    //   through to `Fget_text_property` (`buffer-or-string-p`).
+    // - Strings and other non-buffers delegate directly to `Fget_text_property`
+    //   (preserving string bounds checks and `default-text-properties`).
+    let buf_id = match args.get(2) {
+        None => buffers
+            .current_buffer()
+            .map(|b| b.id)
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?,
+        Some(v) if v.is_nil() => buffers
+            .current_buffer()
+            .map(|b| b.id)
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?,
+        Some(v) if v.is_buffer() => v
+            .as_buffer_id()
+            .ok_or_else(|| signal("error", vec![Value::string("Invalid buffer")]))?,
+        Some(v) if v.is_window() => {
+            let wid = WindowId(v.as_window_id().expect("window value has an id"));
+            match window_lookup(wid) {
+                WindowBufferLookup::Buffer(buffer_id) => buffer_id,
+                WindowBufferLookup::Missing => {
+                    return builtin_get_text_property_in_state(
+                        vars,
+                        buffers,
+                        &[Value::fixnum(pos), prop, Value::NIL],
+                    );
+                }
+                WindowBufferLookup::Internal(child) => {
+                    return builtin_get_text_property_in_state(
+                        vars,
+                        buffers,
+                        &[Value::fixnum(pos), prop, Value::make_window(child.0)],
+                    );
+                }
+                WindowBufferLookup::NotAvailable => {
+                    return builtin_get_text_property_in_state(
+                        vars,
+                        buffers,
+                        &[Value::fixnum(pos), prop, *v],
+                    );
+                }
+            }
+        }
+        Some(other) => {
             return builtin_get_text_property_in_state(
                 vars,
                 buffers,
-                &[Value::fixnum(pos), prop, *str_val],
+                &[Value::fixnum(pos), prop, *other],
             );
         }
-        return Ok(Value::NIL);
-    }
-
-    // GNU editfns.c `get-pos-property`: a WINDOW object resolves to its buffer
-    // (XWINDOW(object)->contents), a buffer/nil resolves as usual.
-    let buf_id =
-        resolve_char_property_buffer_id_with_window_lookup(window_lookup, buffers, args.get(2))?;
+    };
 
     let buf = buffers
         .get(buf_id)
@@ -4765,15 +4797,31 @@ fn expect_int_strict(value: &Value) -> Result<i64, Flow> {
     }
 }
 
-fn char_property_buffer_id_for_object<F: Fn(WindowId) -> WindowBufferLookup>(
-    window_lookup: F,
+/// Resolve the non-string OBJECT argument of
+/// `next-single-char-property-change` and
+/// `previous-single-char-property-change`, matching GNU `src/textprop.c:809-810`
+/// and `896-897`: `if (! NILP (object)) CHECK_BUFFER (object);`.
+fn single_char_property_change_buffer_id(
     buffers: &crate::buffer::BufferManager,
     object: Option<&Value>,
 ) -> Result<crate::buffer::BufferId, Flow> {
-    // GNU textprop.c `next/previous-single-char-property-change` defer object
-    // resolution to `Fget_char_property`, which resolves a WINDOW object to its
-    // buffer. Mirror that here so a window OBJECT works.
-    resolve_char_property_buffer_id_with_window_lookup(window_lookup, buffers, object)
+    match object {
+        None => buffers
+            .current_buffer()
+            .map(|b| b.id)
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")])),
+        Some(v) if v.is_nil() => buffers
+            .current_buffer()
+            .map(|b| b.id)
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")])),
+        Some(v) if v.is_buffer() => v
+            .as_buffer_id()
+            .ok_or_else(|| signal("error", vec![Value::string("Invalid buffer")])),
+        Some(other) => Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("bufferp"), *other],
+        )),
+    }
 }
 
 fn next_char_property_change_for_buffer(
@@ -4879,10 +4927,12 @@ pub fn builtin_next_single_char_property_change_in_buffers_with_symbols<
         return Ok(Value::fixnum(s.schars() as i64));
     }
 
+    let object = args.get(2);
+    // GNU textprop.c:809-818 / 896-905 check `CHECK_BUFFER (object)` before
+    // `CHECK_FIXNUM_COERCE_MARKER (position)`.
+    let buf_id = single_char_property_change_buffer_id(buffers, object)?;
     let position = expect_integer_or_marker_in_buffers(buffers, &args[0])?;
     let prop = expect_property_key(&args[1])?;
-    let object = args.get(2);
-    let buf_id = char_property_buffer_id_for_object(&window_lookup, buffers, object)?;
     let buf = buffers
         .get(buf_id)
         .ok_or_else(|| signal("error", vec![Value::string("Buffer does not exist")]))?;
@@ -4979,10 +5029,12 @@ pub fn builtin_previous_single_char_property_change_in_buffers_with_symbols<
         return Ok(Value::fixnum(0));
     }
 
+    let object = args.get(2);
+    // GNU textprop.c:809-818 / 896-905 check `CHECK_BUFFER (object)` before
+    // `CHECK_FIXNUM_COERCE_MARKER (position)`.
+    let buf_id = single_char_property_change_buffer_id(buffers, object)?;
     let position = expect_integer_or_marker_in_buffers(buffers, &args[0])?;
     let prop = expect_property_key(&args[1])?;
-    let object = args.get(2);
-    let buf_id = char_property_buffer_id_for_object(&window_lookup, buffers, object)?;
     let buf = buffers
         .get(buf_id)
         .ok_or_else(|| signal("error", vec![Value::string("Buffer does not exist")]))?;
