@@ -3592,8 +3592,20 @@ fn bounded_gui_rows_preserve_lisp_vertical_motion() {
     use std::{cell::RefCell, rc::Rc};
 
     let (mut eval, frame, _) = position_query_fixture(&"ordinary row\n".repeat(80), 400, 240);
-    eval.eval_str("(set (make-local-variable 'display-line-numbers) nil) (goto-char 2)")
-        .unwrap();
+    // A static composition far below the viewport (row 70; GNU's answer is
+    // unchanged by it) makes the redisplay-snapshot motion layer refuse to
+    // reuse the viewport across a bare point move
+    // (`point_move_affects_body_geometry`, neovm-display
+    // `window/display.rs`), so both motions below fall through to the
+    // layout query. The published-slice path still serves the forward
+    // `Rows` query: it declines only when the point move enters or leaves
+    // that composition (`point_breaks_static_composition`).
+    eval.eval_str(
+        "(set (make-local-variable 'display-line-numbers) nil)
+         (compose-region-internal 900 904 [?X])
+         (goto-char 2)",
+    )
+    .unwrap();
     let mut engine = LayoutEngine::new_without_font_metrics();
     engine.layout_frame_rust(&mut eval, frame);
     engine.layout_frame_rust(&mut eval, frame);
