@@ -578,3 +578,57 @@ fn provenance_marks_generation_without_relabeling_profile_or_epoch() {
         );
     }
 }
+
+#[test]
+fn windows_manifest_declares_per_monitor_v2_dpi_awareness() {
+    let manifest = include_str!("../../../neomacs.manifest");
+    assert!(manifest.contains(r#"processorArchitecture="*""#));
+    assert!(manifest.contains(r#"level="asInvoker""#));
+    assert!(manifest.contains("{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"));
+    assert!(manifest.contains(">true/pm</dpiAware>"));
+    assert!(manifest.contains(">PerMonitorV2, PerMonitor</dpiAwareness>"));
+}
+
+#[test]
+fn windows_manifest_link_args_embed_only_for_windows_msvc() {
+    use std::path::Path;
+    let path = Path::new(r"C:\repo\crates\neomacs\neomacs.manifest");
+    assert_eq!(
+        build_support::windows_manifest_link_args("windows", "msvc", path).unwrap(),
+        vec![
+            "cargo:rustc-link-arg-bin=neomacs=/MANIFEST:EMBED",
+            r"cargo:rustc-link-arg-bin=neomacs=/MANIFESTINPUT:C:\repo\crates\neomacs\neomacs.manifest",
+        ]
+    );
+    assert!(
+        build_support::windows_manifest_link_args("windows", "gnu", path)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        build_support::windows_manifest_link_args("linux", "gnu", path)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        build_support::windows_manifest_link_args("macos", "", path)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        build_support::windows_manifest_link_args(
+            "windows",
+            "msvc",
+            Path::new(r"\\?\C:\repo\crates\neomacs\neomacs.manifest")
+        )
+        .is_err()
+    );
+    assert!(
+        build_support::windows_manifest_link_args(
+            "windows",
+            "msvc",
+            Path::new("C:\\repo\\a\nb.manifest")
+        )
+        .is_err()
+    );
+}

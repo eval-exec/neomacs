@@ -10,6 +10,7 @@ mod build_support;
 use build_support::{
     CargoProfileName, HeadTarget, OwnedGitWorktree, PgoInstrumentation, git_output_line,
     git_provenance_watches, rerun_if_changed_directive, tracked_file_paths,
+    windows_manifest_link_args,
 };
 
 // The full `neovm_jit_*` runtime-shim set an AOT preload `.so` imports
@@ -270,6 +271,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "msvc" => println!("cargo:rustc-link-arg-bin=neomacs=/STACK:134217728"),
             "gnu" => println!("cargo:rustc-link-arg-bin=neomacs=-Wl,--stack,134217728"),
             _ => {}
+        }
+        let manifest_path = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "Cargo did not provide CARGO_MANIFEST_DIR",
+            )
+        })?)
+        .join("neomacs.manifest");
+        println!("cargo:rerun-if-changed=neomacs.manifest");
+        for directive in windows_manifest_link_args(&target_os, &target_env, &manifest_path)? {
+            println!("{directive}");
         }
         return Ok(());
     }

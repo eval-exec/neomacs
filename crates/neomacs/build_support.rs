@@ -257,3 +257,49 @@ pub(crate) fn tracked_file_paths(
         .map(|path| str::from_utf8(path).map(|path| root.join(path)))
         .collect()
 }
+
+/// Linker directives that embed the Per-Monitor v2 DPI awareness manifest into
+/// the `neomacs` Windows executable on MSVC toolchains.
+///
+/// Build-time manifest hygiene: `winit` already enables Per-Monitor v2 at
+/// runtime when creating the event loop, so embedding the manifest declares
+/// the same mode from process launch (before any Win32 call runs) using
+/// Microsoft's recommended mechanism. GNU Emacs 31.1 embeds
+/// `nt/emacs-x64.manifest` with system-DPI `<dpiAware>true</dpiAware>`;
+/// Neomacs intentionally declares `PerMonitorV2` to match `winit` and avoid
+/// DWM bitmap scaling on mixed-DPI setups. Uses `CARGO_MANIFEST_DIR`-relative
+/// paths rather than `canonicalize()`, because MSVC `link.exe`/`mt.exe` reject
+/// `\\?\` extended-length prefixes in `/MANIFESTINPUT:`.
+pub(crate) fn windows_manifest_link_args(
+    target_os: &str,
+    target_env: &str,
+    manifest_path: &Path,
+) -> io::Result<Vec<String>> {
+    if target_os != "windows" || target_env != "msvc" {
+        return Ok(Vec::new());
+    }
+    let path = manifest_path.to_str().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Windows manifest path is not UTF-8",
+        )
+    })?;
+    if path.contains(['\n', '\r']) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Windows manifest path {path:?} contains a line break"),
+        ));
+    }
+    if path.starts_with(r"\\?\") {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "Windows manifest path {path:?} must not use an extended-length \\\\?\\ prefix"
+            ),
+        ));
+    }
+    Ok(vec![
+        "cargo:rustc-link-arg-bin=neomacs=/MANIFEST:EMBED".to_owned(),
+        format!("cargo:rustc-link-arg-bin=neomacs=/MANIFESTINPUT:{path}"),
+    ])
+}
