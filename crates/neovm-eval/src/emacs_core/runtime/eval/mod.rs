@@ -152,52 +152,69 @@ pub use subrs::{FBOUNDP_SUBR, evaluator_dispatch_kind, register_public_subrs, re
 /// The rest of the runtime projection mask (display-invalidating variables,
 /// GC settings) has no mirror here: redisplay and GC pacing read those
 /// variables themselves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub(crate) enum HostMirror {
-    QuitFlag = 0,
-    InhibitQuit = 1,
-    ThrowOnInput = 2,
-    CompilerFunctionOverrides = 3,
-    Noninteractive = 4,
-    SymbolsWithPosEnabled = 5,
-    PrintSymbolsBare = 6,
-    FrameAlphaLowerLimit = 7,
-    NsConfirmQuit = 8,
-    MaxLispEvalDepth = 9,
-    InputDecodeMap = 10,
-    LocalFunctionKeyMap = 11,
+/// Generates [`HostMirror`] and its table from one list of variants and
+/// variable names, so a mirror cannot be added to the enum without joining
+/// `ALL`, and the names are checked against the obarray's list at compile
+/// time.
+macro_rules! host_mirrors {
+    ($($variant:ident => $name:literal),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[repr(u8)]
+        pub(crate) enum HostMirror {
+            $($variant),+
+        }
+
+        impl HostMirror {
+            const NAMES: [&'static str; [$($name),+].len()] = [$($name),+];
+            pub(crate) const ALL: [Self; Self::NAMES.len()] = [$(Self::$variant),+];
+        }
+    };
 }
 
-impl HostMirror {
-    /// The variant with the highest discriminant. A new mirror takes the
-    /// next discriminant and becomes `LAST`; `ALL` is sized from it, and the
-    /// check below fails the build unless `ALL` lists every discriminant up
-    /// to it, in order, once.
-    const LAST: Self = Self::LocalFunctionKeyMap;
-
-    pub(crate) const ALL: [Self; Self::LAST as usize + 1] = [
-        Self::QuitFlag,
-        Self::InhibitQuit,
-        Self::ThrowOnInput,
-        Self::CompilerFunctionOverrides,
-        Self::Noninteractive,
-        Self::SymbolsWithPosEnabled,
-        Self::PrintSymbolsBare,
-        Self::FrameAlphaLowerLimit,
-        Self::NsConfirmQuit,
-        Self::MaxLispEvalDepth,
-        Self::InputDecodeMap,
-        Self::LocalFunctionKeyMap,
-    ];
+host_mirrors! {
+    QuitFlag => "quit-flag",
+    InhibitQuit => "inhibit-quit",
+    ThrowOnInput => "throw-on-input",
+    CompilerFunctionOverrides => "internal--compiler-function-overrides",
+    Noninteractive => "noninteractive",
+    SymbolsWithPosEnabled => "symbols-with-pos-enabled",
+    PrintSymbolsBare => "print-symbols-bare",
+    FrameAlphaLowerLimit => "frame-alpha-lower-limit",
+    NsConfirmQuit => "ns-confirm-quit",
+    MaxLispEvalDepth => "max-lisp-eval-depth",
+    InputDecodeMap => "input-decode-map",
+    LocalFunctionKeyMap => "local-function-key-map",
 }
 
 const _: () = {
+    const fn same(a: &str, b: &str) -> bool {
+        let (a, b) = (a.as_bytes(), b.as_bytes());
+        if a.len() != b.len() {
+            return false;
+        }
+        let mut i = 0;
+        while i < a.len() {
+            if a[i] != b[i] {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+    let obarray_list = neovm_value::symbol::HOST_MIRRORED_VARIABLES;
+    assert!(
+        HostMirror::NAMES.len() == obarray_list.len(),
+        "HostMirror and HOST_MIRRORED_VARIABLES list the same variables"
+    );
     let mut index = 0;
     while index < HostMirror::ALL.len() {
         assert!(
             HostMirror::ALL[index] as usize == index,
-            "HostMirror::ALL lists each discriminant once, in order"
+            "HostMirror::ALL lists each variant at its discriminant"
+        );
+        assert!(
+            same(HostMirror::NAMES[index], obarray_list[index]),
+            "HostMirror and HOST_MIRRORED_VARIABLES agree in order"
         );
         index += 1;
     }
@@ -205,29 +222,19 @@ const _: () = {
 
 impl Context {
     /// The variable MIRROR copies.
+    #[inline]
     pub(crate) fn host_mirror_symbol(&self, mirror: HostMirror) -> SymId {
-        match mirror {
-            HostMirror::QuitFlag => self.quit_flag_symbol,
-            HostMirror::InhibitQuit => self.inhibit_quit_symbol,
-            HostMirror::ThrowOnInput => self.throw_on_input_symbol,
-            HostMirror::CompilerFunctionOverrides => self.compiler_function_overrides_symbol,
-            HostMirror::Noninteractive => self.noninteractive_symbol,
-            HostMirror::SymbolsWithPosEnabled => self.symbols_with_pos_enabled_symbol,
-            HostMirror::PrintSymbolsBare => self.print_symbols_bare_symbol,
-            HostMirror::FrameAlphaLowerLimit => frame_alpha_lower_limit_symbol(),
-            HostMirror::NsConfirmQuit => ns_confirm_quit_symbol(),
-            HostMirror::MaxLispEvalDepth => max_lisp_eval_depth_symbol(),
-            HostMirror::InputDecodeMap => input_decode_map_symbol(),
-            HostMirror::LocalFunctionKeyMap => local_function_key_map_symbol(),
-        }
+        self.obarray.host_mirror_ids().id(mirror as usize)
     }
 
-    /// The mirror of SYM_ID, if this Context keeps one.
+    /// The mirror of SYM_ID, if this Context keeps one: one AND rejects
+    /// every other symbol.
     #[inline]
     pub(crate) fn host_mirror_of(&self, sym_id: SymId) -> Option<HostMirror> {
-        HostMirror::ALL
-            .into_iter()
-            .find(|&mirror| self.host_mirror_symbol(mirror) == sym_id)
+        self.obarray
+            .host_mirror_ids()
+            .index_of(sym_id)
+            .map(|index| HostMirror::ALL[index])
     }
 }
 

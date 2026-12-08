@@ -1353,6 +1353,7 @@ fn green_select_window_makes_the_depth_limit_follow_the_window_buffer() {
         r##"
 (progn
   (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (byte-compile 'neovm-gr-d)
   (let ((x (generate-new-buffer " gr-sw"))
         (old (window-buffer (selected-window))))
     (with-current-buffer x (setq-local max-lisp-eval-depth 200))
@@ -1368,7 +1369,7 @@ fn green_select_window_makes_the_depth_limit_follow_the_window_buffer() {
                      (condition-case e (neovm-gr-d 300) (error (car e)))))
       (kill-buffer x))))
 "##,
-        expect_test::expect![[r#""OK (300 excessive-lisp-nesting 300)""#]],
+        expect_test::expect![[r#""OK (300 error 300)""#]],
     );
 }
 
@@ -1384,6 +1385,7 @@ fn green_a_buffer_switch_makes_the_depth_limit_follow_the_buffer() {
         r##"
 (progn
   (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (byte-compile 'neovm-gr-d)
   (let ((x (generate-new-buffer " gr-x")))
     (with-current-buffer x (setq-local max-lisp-eval-depth 200))
     (prog1
@@ -1391,7 +1393,7 @@ fn green_a_buffer_switch_makes_the_depth_limit_follow_the_buffer() {
               (condition-case e (neovm-gr-d 300) (error (car e))))
       (kill-buffer x))))
 "##,
-        expect_test::expect![[r#""OK (excessive-lisp-nesting 300)""#]],
+        expect_test::expect![[r#""OK (error 300)""#]],
     );
 }
 
@@ -1520,12 +1522,77 @@ fn green_set_buffer_local_toplevel_value_sets_the_current_buffers_depth_limit() 
         r##"
 (progn
   (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (byte-compile 'neovm-gr-d)
   (list (with-temp-buffer
           (set-buffer-local-toplevel-value 'max-lisp-eval-depth 200)
           (list max-lisp-eval-depth (local-variable-p 'max-lisp-eval-depth)
                 (condition-case e (neovm-gr-d 300) (error (car e)))))
         (condition-case e (neovm-gr-d 300) (error (car e)))))
 "##,
-        expect_test::expect![[r#""OK ((200 t excessive-lisp-nesting) 300)""#]],
+        expect_test::expect![[r#""OK ((200 t error) 300)""#]],
+    );
+}
+
+/// A buffer-local max-lisp-eval-depth in a third buffer changes nothing for
+/// switches between two other buffers: each sees the global limit, and the
+/// third buffer sees its own (GNU `set_buffer_internal_2` swaps only the
+/// bindings of the buffer left and the buffer entered, buffer.c:2374-2391).
+/// The recursion is byte-compiled so the limit the bytecode VM reads, the
+/// host mirror, decides; GNU's bytecode-to-bytecode call signals `error`
+/// past the limit (bytecode.c:788). Option S r3 (lead #22094).
+#[test]
+fn green_a_local_in_a_third_buffer_leaves_other_switches_at_the_global_limit() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (byte-compile 'neovm-gr-d)
+  (let ((a (generate-new-buffer " gr-a"))
+        (b (generate-new-buffer " gr-b"))
+        (c (generate-new-buffer " gr-c"))
+        (out nil))
+    (with-current-buffer c (setq-local max-lisp-eval-depth 200))
+    (dotimes (_ 2)
+      (set-buffer a)
+      (push (list max-lisp-eval-depth (condition-case e (neovm-gr-d 300) (error (car e)))) out)
+      (set-buffer b)
+      (push (list max-lisp-eval-depth (condition-case e (neovm-gr-d 300) (error (car e)))) out))
+    (set-buffer c)
+    (push (list max-lisp-eval-depth (condition-case e (neovm-gr-d 300) (error (car e)))) out)
+    (set-buffer a)
+    (push (list max-lisp-eval-depth (condition-case e (neovm-gr-d 300) (error (car e)))) out)
+    (prog1 (nreverse out) (mapc #'kill-buffer (list a b c)))))
+"##,
+        expect_test::expect![[
+            r#""OK ((1600 300) (1600 300) (1600 300) (1600 300) (200 error) (1600 300))""#
+        ]],
+    );
+}
+
+/// A buffer-local `inhibit-quit` follows the current buffer: inside the
+/// buffer a set `quit-flag` waits; leaving the buffer, the next quit check
+/// quits (GNU: `Vinhibit_quit` is swapped in with the buffer's bindings, and
+/// `maybe_quit` reads it, eval.c:1890). Option S r3 (lead #22079 item 4).
+#[test]
+fn green_a_buffer_local_inhibit_quit_follows_the_current_buffer() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let ((x (generate-new-buffer " gr-q")))
+  (with-current-buffer x (setq-local inhibit-quit t))
+  (prog1
+      (list (with-current-buffer x
+              (setq quit-flag t)
+              (let ((i 0)) (while (< i 1000) (setq i (1+ i))))
+              (prog1 quit-flag (setq quit-flag nil)))
+            (condition-case nil
+                (progn (with-current-buffer x (setq quit-flag t))
+                       (let ((i 0)) (while (< i 1000) (setq i (1+ i))))
+                       'no-quit)
+              (quit 'quit)))
+    (kill-buffer x)))
+"##,
+        expect_test::expect![[r#""OK (t quit)""#]],
     );
 }

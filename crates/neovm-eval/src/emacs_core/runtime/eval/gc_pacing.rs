@@ -981,13 +981,17 @@ impl Context {
         id: neovm_edit::buffer::BufferId,
         recording: BufferRecording,
     ) -> BufferSelection {
+        #[cfg(debug_assertions)]
         let previous = self.edit.buffers.current_buffer_id();
-        if !self.edit.buffers.switch_current_as(id, recording) {
-            return BufferSelection::Deleted;
-        }
-        self.sync_current_thread_buffer_state();
-        if previous != Some(id) {
-            self.refresh_host_mirrors_across_switch(previous, id);
+        match self.edit.buffers.switch_current_as(id, recording) {
+            neovm_edit::buffer::BufferSwitch::Deleted => return BufferSelection::Deleted,
+            neovm_edit::buffer::BufferSwitch::Current => self.sync_current_thread_buffer_state(),
+            neovm_edit::buffer::BufferSwitch::Switched { host_mirrors } => {
+                self.sync_current_thread_buffer_state();
+                #[cfg(debug_assertions)]
+                self.debug_assert_host_mirror_masks(previous, id);
+                self.refresh_host_mirrors_across_switch(host_mirrors);
+            }
         }
         BufferSelection::Selected
     }

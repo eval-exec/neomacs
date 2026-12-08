@@ -124,73 +124,46 @@ impl Context {
         self.sync_keyboard_runtime_binding_by_id(id, visible);
     }
 
-    /// The current buffer changed from PREVIOUS to CURRENT: republish the
-    /// mirror of every variable bound locally in either buffer, as GNU's
-    /// `set_buffer_internal_2` swaps exactly those bindings in and out
-    /// (src/buffer.c:2342-2392). A variable that is plain, globally
-    /// forwarded, or buffer-local only in other buffers shows the same value
-    /// on both sides, so an ordinary switch costs one redirect test per
-    /// mirror and looks nothing up.
+    /// The current buffer changed: republish the mirrors of the variables
+    /// the buffer left or the buffer entered may hold a local of
+    /// (HOST_MIRRORS, from their masks), as GNU's `set_buffer_internal_2`
+    /// swaps exactly the bindings found in the old and the new buffer's
+    /// `local_var_alist` (src/buffer.c:2374-2391). A switch between two
+    /// buffers that hold no mirrored local republishes nothing, whatever
+    /// other buffers hold. A mirrored variable that was ever made an alias
+    /// has its locals under its target's name, which those masks cannot
+    /// attribute, so its bit is added on every switch.
+    #[inline]
     pub(crate) fn refresh_host_mirrors_across_switch(
         &mut self,
-        previous: Option<neovm_edit::buffer::BufferId>,
-        current: neovm_edit::buffer::BufferId,
+        host_mirrors: neovm_value::symbol::HostMirrorMask,
     ) {
-        if !self.obarray.host_mirrored_variable_reshaped() {
-            // No mirrored variable was ever made buffer-local or aliased:
-            // every one shows the same value in every buffer.
+        let owed = host_mirrors | self.obarray.host_mirror_alias_mask();
+        if owed.is_empty() {
             return;
         }
-        for mirror in super::HostMirror::ALL {
-            if self.host_mirror_bound_locally_in_either(mirror, previous, current) {
-                self.republish_host_mirror(mirror);
-            }
+        for index in owed.indices() {
+            self.republish_host_mirror(super::HostMirror::ALL[index]);
         }
     }
 
-    /// Whether PREVIOUS or CURRENT holds its own binding of MIRROR's
-    /// variable (through a variable alias, of its target). The symbol is
-    /// resolved once; a plain or globally forwarded variable answers without
-    /// looking at either buffer. A buffer that is gone may have held a
-    /// binding the mirror still shows, so it counts as bound.
-    fn host_mirror_bound_locally_in_either(
+    /// Each buffer's mask is a superset of the mirrored locals it holds: a
+    /// stale-clear bit would leave a mirror showing another buffer's value.
+    #[cfg(debug_assertions)]
+    pub(crate) fn debug_assert_host_mirror_masks(
         &self,
-        mirror: super::HostMirror,
         previous: Option<neovm_edit::buffer::BufferId>,
         current: neovm_edit::buffer::BufferId,
-    ) -> bool {
-        use neovm_value::symbol::SymbolRedirect;
-        let mut id = self.host_mirror_symbol(mirror);
-        let Some(mut symbol) = self.obarray.get_by_id(id) else {
-            return false;
-        };
-        if symbol.redirect() == SymbolRedirect::Varalias {
-            let Some(target) = self.obarray.indirect_variable_id(id) else {
-                return true;
-            };
-            id = target;
-            let Some(target_symbol) = self.obarray.get_by_id(id) else {
-                return true;
-            };
-            symbol = target_symbol;
-        }
-        let bound_in = |bound: &dyn Fn(&neovm_edit::buffer::Buffer) -> bool| {
-            let in_buffer = |buffer: neovm_edit::buffer::BufferId| {
-                self.edit.buffers.get(buffer).is_none_or(bound)
-            };
-            previous.is_some_and(in_buffer) || in_buffer(current)
-        };
-        match symbol.redirect() {
-            SymbolRedirect::Plainval => false,
-            SymbolRedirect::Varalias => true,
-            SymbolRedirect::Localized => bound_in(&|b| b.local_variable_binding_cell(id).is_some()),
-            SymbolRedirect::Forwarded => match symbol
-                .forwarded_descriptor()
-                .and_then(|fwd| fwd.as_buffer_obj_fwd())
-            {
-                Some(buf_fwd) => bound_in(&|b| super::owner_bindings::per_buffer_local(b, buf_fwd)),
-                None => false,
-            },
+    ) {
+        for id in previous.into_iter().chain(std::iter::once(current)) {
+            if let Some(buffer) = self.edit.buffers.get(id) {
+                debug_assert!(
+                    buffer
+                        .host_mirror_mask_counted()
+                        .is_subset_of(buffer.host_mirror_mask()),
+                    "a buffer's host-mirror mask lost the bit of a local it holds"
+                );
+            }
         }
     }
 

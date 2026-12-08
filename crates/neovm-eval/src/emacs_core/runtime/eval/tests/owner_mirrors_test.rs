@@ -633,14 +633,68 @@ fn the_obarray_watches_exactly_the_host_mirrored_variables() {
     }
 }
 
-/// Making a mirrored variable buffer-local is what turns the switch-time
-/// refresh on; before it, a switch looks at no mirror.
+/// A buffer's host-mirror mask records the mirrored variables it holds a
+/// local of: making one local sets its bit in that buffer only, an automatic
+/// local set by `set` does too, and killing the local (one, or all) clears
+/// it. A buffer switch republishes only the two buffers' bits (Option S r3,
+/// lead #22094 R1).
 #[test]
-fn localizing_a_mirrored_variable_turns_the_switch_refresh_on() {
+fn a_buffer_records_the_mirrored_locals_it_holds() {
+    use super::super::HostMirror;
     let mut ev = Context::new(crate::test_utils::unit_runtime());
-    assert!(!ev.obarray.host_mirrored_variable_reshaped());
-    eval(&mut ev, "(make-local-variable 'case-fold-search)");
-    assert!(!ev.obarray.host_mirrored_variable_reshaped());
-    eval(&mut ev, "(make-local-variable 'inhibit-quit)");
-    assert!(ev.obarray.host_mirrored_variable_reshaped());
+    let mask_of = |ev: &Context, name: &str| {
+        let id = ev
+            .edit
+            .buffers
+            .find_buffer_by_name(name)
+            .expect("buffer exists");
+        ev.edit
+            .buffers
+            .get(id)
+            .expect("live buffer")
+            .host_mirror_mask()
+            .indices()
+            .collect::<Vec<_>>()
+    };
+    eval(
+        &mut ev,
+        "(progn (get-buffer-create \" mask-y\") (set-buffer (get-buffer-create \" mask-x\")) (make-local-variable 'case-fold-search) (make-local-variable 'inhibit-quit))",
+    );
+    assert_eq!(
+        mask_of(&ev, " mask-x"),
+        vec![HostMirror::InhibitQuit as usize]
+    );
+    assert_eq!(
+        mask_of(&ev, " mask-y"),
+        Vec::<usize>::new(),
+        "other buffers"
+    );
+    eval(&mut ev, "(kill-local-variable 'inhibit-quit)");
+    assert_eq!(mask_of(&ev, " mask-x"), Vec::<usize>::new(), "kill-local");
+    eval(
+        &mut ev,
+        "(progn (make-variable-buffer-local 'neovm-mask-auto) (make-local-variable 'max-lisp-eval-depth) (setq max-lisp-eval-depth 900))",
+    );
+    assert_eq!(
+        mask_of(&ev, " mask-x"),
+        vec![HostMirror::MaxLispEvalDepth as usize]
+    );
+    eval(&mut ev, "(kill-all-local-variables)");
+    assert_eq!(mask_of(&ev, " mask-x"), Vec::<usize>::new(), "kill-all");
+}
+
+/// The unit twin of the buffer-local `inhibit-quit` VERIFY row: the mirror
+/// the quit check reads follows the current buffer.
+#[test]
+fn a_buffer_local_inhibit_quit_mirror_follows_the_current_buffer() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    eval(
+        &mut ev,
+        "(progn (get-buffer-create \" iq-y\") (set-buffer (get-buffer-create \" iq-x\")) (make-local-variable 'inhibit-quit) (setq inhibit-quit t))",
+    );
+    assert!(ev.inhibit_quit.is_truthy(), "in the buffer with the local");
+    eval(&mut ev, "(set-buffer \" iq-y\")");
+    assert!(ev.inhibit_quit.is_nil(), "left it");
+    eval(&mut ev, "(set-buffer \" iq-x\")");
+    assert!(ev.inhibit_quit.is_truthy(), "back in it");
 }

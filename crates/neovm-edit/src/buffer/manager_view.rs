@@ -177,7 +177,7 @@ impl<'a> BufferManagerMut<'a> {
         id: BufferId,
         recording: super::buffer::BufferRecording,
     ) -> bool {
-        self.manager.switch_current_as(id, recording)
+        self.manager.switch_current_as(id, recording) != super::buffer::BufferSwitch::Deleted
     }
 
     #[inline]
