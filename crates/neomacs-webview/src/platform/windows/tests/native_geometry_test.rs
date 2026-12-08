@@ -1,7 +1,7 @@
 //! Real WebView2 presentation, resize, and input at the physical-pixel boundary.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -67,6 +67,21 @@ const CASES: [(&str, f32, [f32; 4], [f32; 4], [i32; 2]); 6] = [
     ),
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SamplingState {
+    Sampling { index: usize },
+    Finished,
+}
+
+impl SamplingState {
+    fn index(self) -> usize {
+        match self {
+            Self::Sampling { index } => index,
+            Self::Finished => panic!("native WebView2 sampling has finished"),
+        }
+    }
+}
+
 struct Probe {
     // The native view and its COM resources must drop before the apartment/HWND.
     view: Option<WindowsWebView>,
@@ -76,12 +91,13 @@ struct Probe {
     pending: Option<PendingWindowsView>,
     creation_started: bool,
     loaded: bool,
-    index: usize,
+    sampling: SamplingState,
     began: Instant,
     placed: Instant,
     clicked: Option<Instant>,
     script_sent: bool,
     results: Rc<RefCell<Vec<Value>>>,
+    completion: Rc<Cell<Option<usize>>>,
 }
 
 fn placement(index: usize) -> crate::ResolvedWebViewPlacement {
@@ -99,10 +115,11 @@ fn placement(index: usize) -> crate::ResolvedWebViewPlacement {
 
 impl Probe {
     fn place(&mut self) {
-        let (_, _, c, _, _) = CASES[self.index];
+        let index = self.sampling.index();
+        let (_, _, c, _, _) = CASES[index];
         let platform = self.platform.as_mut().unwrap();
         let view = self.view.as_mut().unwrap();
-        let p = placement(self.index);
+        let p = placement(index);
         let size = WebContentSize::new(c[2] as u32, c[3] as u32).unwrap();
         platform
             .update(view, PlatformUpdate::ModelSize(size))
@@ -127,7 +144,8 @@ impl Probe {
     }
 
     fn sample(&mut self, dom: Value) {
-        let (label, scale, c, _, raw) = CASES[self.index];
+        let index = self.sampling.index();
+        let (label, scale, c, _, raw) = CASES[index];
         let view = self.view.as_ref().unwrap();
         let mut bounds = RECT::default();
         let mut native_scale = 0.;
@@ -139,7 +157,7 @@ impl Probe {
                 .RasterizationScale(&mut native_scale)
                 .unwrap();
         }
-        let click = 30. + self.index as f64;
+        let click = 30. + index as f64;
         let passed = bounds.left == 0
             && bounds.top == 0
             && bounds.right == raw[0]
@@ -188,6 +206,14 @@ impl ApplicationHandler for Probe {
     }
 
     fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
+        // winit-win32's HandlingMainEvents -> Destroyed transition delivers
+        // another about_to_wait after exit. Do not service native objects or
+        // read a case index once all samples have been collected.
+        if self.sampling == SamplingState::Finished {
+            event_loop.exit();
+            return;
+        }
+        let index = self.sampling.index();
         assert!(
             self.began.elapsed() < Duration::from_secs(60),
             "WebView2 geometry probe timed out"
@@ -257,7 +283,7 @@ impl ApplicationHandler for Probe {
             let platform = self.platform.as_mut().unwrap();
             // Reapply after returning to the event loop, not merely immediately
             // after resize: this is where #950 used to undo the logical size.
-            let p = placement(self.index);
+            let p = placement(index);
             platform
                 .present(
                     WebViewGeneration::new(1),
@@ -272,7 +298,7 @@ impl ApplicationHandler for Probe {
                 && self.placed.elapsed() > Duration::from_millis(500)
                 && self.clicked.is_none()
             {
-                let point = WebContentPoint::new(30. + self.index as f32, 30. + self.index as f32);
+                let point = WebContentPoint::new(30. + index as f32, 30. + index as f32);
                 for input in [
                     WebViewInput::PointerMove {
                         position: point,
@@ -302,24 +328,29 @@ impl ApplicationHandler for Probe {
                 .is_some_and(|clicked| clicked.elapsed() > Duration::from_millis(200))
                 && !self.script_sent
             {
-                view.evaluate_script(&ScriptRequest{request:ScriptRequestId::new(self.index as u64+1),view:WebViewId::new(950),source:"JSON.stringify({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,click:window.lastClick})".into(),world:ScriptWorld::Page}).unwrap();
+                view.evaluate_script(&ScriptRequest{request:ScriptRequestId::new(index as u64+1),view:WebViewId::new(950),source:"JSON.stringify({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,click:window.lastClick})".into(),world:ScriptWorld::Page}).unwrap();
                 self.script_sent = true;
             }
             for event in events {
                 if let WebViewEvent::ScriptFinished {
                     request, result, ..
                 } = event
-                    && request.get() == self.index as u64 + 1
+                    && request.get() == index as u64 + 1
                 {
                     let Ok(WebValue::String(json)) = result else {
                         panic!("WebView2 DOM script failed: {result:?}")
                     };
                     self.sample(serde_json::from_str(&json).unwrap());
-                    self.index += 1;
-                    if self.index == CASES.len() {
+                    if index + 1 == CASES.len() {
+                        self.sampling = SamplingState::Finished;
                         event_loop.exit();
+                        // Exercise the terminal callback deterministically,
+                        // even if a future event loop omits its shutdown call.
+                        self.about_to_wait(event_loop);
+                        self.completion.set(Some(self.results.borrow().len()));
                         return;
                     }
+                    self.sampling = SamplingState::Sampling { index: index + 1 };
                     self.place();
                 }
             }
@@ -333,6 +364,7 @@ impl ApplicationHandler for Probe {
 #[test]
 fn windows_webview2_presented_viewport_and_input_follow_logical_extent_at_scale_two() {
     let results = Rc::new(RefCell::new(Vec::new()));
+    let completion = Rc::new(Cell::new(None));
     let began = Instant::now();
     let probe = Probe {
         view: None,
@@ -342,16 +374,30 @@ fn windows_webview2_presented_viewport_and_input_follow_logical_extent_at_scale_
         pending: None,
         creation_started: false,
         loaded: false,
-        index: 0,
+        sampling: SamplingState::Sampling { index: 0 },
         began,
         placed: began,
         clicked: None,
         script_sent: false,
         results: results.clone(),
+        completion: completion.clone(),
     };
     let mut builder = EventLoop::builder();
     builder.with_any_thread(true);
     builder.build().unwrap().run_app(probe).unwrap();
+    // A callback panic can be caught by winit while run_app still returns Ok.
+    // Assert completion outside its catch_unwind boundary, before accepting
+    // the six observations as a passing native regression.
+    let completion = completion.get();
+    println!(
+        "WEBVIEW950_WINDOWS_COMPLETION {}",
+        json!({"records":completion})
+    );
+    assert_eq!(
+        completion,
+        Some(CASES.len()),
+        "native WebView2 probe did not finish its terminal callback: {completion:?}"
+    );
     let records = results.borrow();
     assert_eq!(
         records.len(),

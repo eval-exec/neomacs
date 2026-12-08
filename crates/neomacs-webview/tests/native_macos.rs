@@ -100,14 +100,23 @@ mod probe {
         Finished,
     }
 
+    #[derive(Debug)]
+    enum ScriptState {
+        WaitingToIssue,
+        Pending,
+        Ready(Value),
+    }
+
+    const PRESENTATION_IDLE: Duration = Duration::from_secs(2);
+    const READINESS_TIMEOUT: Duration = Duration::from_secs(15);
+
     struct App {
         window: Option<Arc<dyn Window>>,
         host: Option<Retained<NSView>>,
         system: Option<WebViewSystem>,
         state: ProbeState,
         changed: Instant,
-        script_sent: bool,
-        dom: Value,
+        script: ScriptState,
         results: Rc<RefCell<Vec<Value>>>,
     }
     impl App {
@@ -142,10 +151,9 @@ mod probe {
                 )
                 .unwrap();
             self.changed = Instant::now();
-            self.script_sent = false;
-            self.dom = Value::Null;
+            self.script = ScriptState::WaitingToIssue;
         }
-        fn sample(&mut self, index: usize) {
+        fn sample(&mut self, index: usize, dom: Value) {
             let (label, scale, c, v) = CASES[index];
             let host = self.host.as_ref().unwrap();
             let clip = host
@@ -193,12 +201,12 @@ mod probe {
                 .iter()
                 .zip(expected)
                 .all(|(a, e)| (a - e).abs() < 0.01);
-            let dom_matches = self.dom["width"].as_f64() == Some(f64::from(c[2]))
-                && self.dom["height"].as_f64() == Some(f64::from(c[3]))
-                && self.dom["dpr"].as_f64() == Some(self.window.as_ref().unwrap().scale_factor())
-                && self.dom["visualScale"].as_f64() == Some(1.0);
+            let dom_matches = dom["width"].as_f64() == Some(f64::from(c[2]))
+                && dom["height"].as_f64() == Some(f64::from(c[3]))
+                && dom["dpr"].as_f64() == Some(self.window.as_ref().unwrap().scale_factor())
+                && dom["visualScale"].as_f64() == Some(1.0);
             let pass = native_geometry_matches && dom_matches;
-            let record = json!({"case":label,"placement_scale":scale,"window_backing_scale":self.window.as_ref().unwrap().scale_factor(),"host_flipped":host.isFlipped(),"host_height":host.bounds().size.height,"actual_clip_and_web":actual,"expected_point_rects":expected,"dom":self.dom,"pass":pass});
+            let record = json!({"case":label,"placement_scale":scale,"window_backing_scale":self.window.as_ref().unwrap().scale_factor(),"host_flipped":host.isFlipped(),"host_height":host.bounds().size.height,"actual_clip_and_web":actual,"expected_point_rects":expected,"dom":dom,"pass":pass});
             println!("RETINA950 {}", record);
             self.results.borrow_mut().push(record);
         }
@@ -247,27 +255,63 @@ mod probe {
             };
             if let Some(system) = self.system.as_mut() {
                 system.service();
-                if self.changed.elapsed() > Duration::from_secs(1) && !self.script_sent {
+                if self.changed.elapsed() >= READINESS_TIMEOUT {
+                    eprintln!(
+                        "RETINA950_SCRIPT_TIMEOUT case={index} elapsed_ms={} state={:?}",
+                        self.changed.elapsed().as_millis(),
+                        self.script,
+                    );
+                    self.state = ProbeState::Finished;
+                    e.exit();
+                    return;
+                }
+                // Deliberately issue the first request after the old sampling
+                // deadline, so elapsed time alone cannot stand in for readiness.
+                let issue_delay = Duration::from_secs(if index == 0 { 3 } else { 1 });
+                if self.changed.elapsed() >= issue_delay
+                    && matches!(self.script, ScriptState::WaitingToIssue)
+                {
                     system.command(WebViewCommand::EvaluateScript(ScriptRequest{request:ScriptRequestId::new(index as u64+1),view:WebViewId::new(1),source:"JSON.stringify({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,visualScale:visualViewport.scale})".into(),world:ScriptWorld::Page})).unwrap();
-                    self.script_sent = true;
+                    self.script = ScriptState::Pending;
+                    println!(
+                        "RETINA950_SCRIPT_ISSUED case={index} elapsed_ms={}",
+                        self.changed.elapsed().as_millis()
+                    );
                 }
                 for ev in system.drain_events() {
                     if let WebViewEvent::ScriptFinished {
-                        request, result, ..
+                        view,
+                        request,
+                        result,
+                        ..
                     } = ev
                     {
-                        if request.get() == index as u64 + 1 {
-                            self.dom = match result {
+                        if view == WebViewId::new(1)
+                            && request.get() == index as u64 + 1
+                            && matches!(self.script, ScriptState::Pending)
+                        {
+                            self.script = ScriptState::Ready(match result {
                                 Ok(WebValue::String(s)) => {
                                     serde_json::from_str(&s).unwrap_or(json!(s))
                                 }
                                 other => json!(format!("{other:?}")),
-                            };
+                            });
+                            println!(
+                                "RETINA950_SCRIPT_FINISHED case={index} elapsed_ms={}",
+                                self.changed.elapsed().as_millis()
+                            );
                         }
                     }
                 }
-                if self.changed.elapsed() > Duration::from_secs(2) {
-                    self.sample(index);
+                if self.changed.elapsed() >= PRESENTATION_IDLE
+                    && matches!(self.script, ScriptState::Ready(_))
+                {
+                    let ScriptState::Ready(dom) =
+                        std::mem::replace(&mut self.script, ScriptState::WaitingToIssue)
+                    else {
+                        unreachable!("sampling requires a completed script");
+                    };
+                    self.sample(index, dom);
                     let next = index + 1;
                     if next == CASES.len() {
                         self.state = ProbeState::Finished;
@@ -290,6 +334,7 @@ mod probe {
             ));
         }
     }
+
     pub fn run() {
         let results = Rc::new(RefCell::new(Vec::new()));
         let app = App {
@@ -298,8 +343,7 @@ mod probe {
             system: None,
             state: ProbeState::Sampling { index: 0 },
             changed: Instant::now(),
-            script_sent: false,
-            dom: Value::Null,
+            script: ScriptState::WaitingToIssue,
             results: results.clone(),
         };
         EventLoop::new().unwrap().run_app(app).unwrap();
