@@ -217,9 +217,9 @@ fn capture_stipple(value: Value, tokens: &mut Vec<Token>) {
         // reading only its first three cars (GNU `load_pixmap`), so elements
         // after DATA, or a dotted tail after it, never matter. Walk the same
         // three cells, and capture even invalid operands (and a non-cons tail
-        // cut short before DATA) so a mutation that makes the spec valid is
-        // observable. Bitmap bytes are owned, not the string's text-property
-        // graph.
+        // cut short before DATA, marked so it never matches a car) so a
+        // mutation that makes the spec valid is observable. Bitmap bytes are
+        // owned, not the string's text-property graph.
         tokens.push(Token::InlineBitmap);
         let mut cell = value;
         for _ in 0..3 {
@@ -227,6 +227,7 @@ fn capture_stipple(value: Value, tokens: &mut Vec<Token>) {
                 tokens.push(atom(cell.cons_car()));
                 cell = cell.cons_cdr();
             } else {
+                tokens.push(Token::DottedTail);
                 tokens.push(atom(cell));
                 break;
             }
@@ -321,6 +322,25 @@ mod tests {
         let after = capture_after(
             &mut eval,
             &["(setcdr (car (cdr face)) (list 2 \"ab\"))", "face"],
+        );
+        assert_ne!(before, after);
+    }
+
+    /// `(WIDTH HEIGHT . DATA)` is rejected and `(WIDTH HEIGHT DATA)` is
+    /// accepted, so turning the dotted tail into a list must invalidate.
+    #[test]
+    fn stipple_capture_sees_a_dotted_data_tail_become_a_list() {
+        let mut eval = eval();
+        let before = capture_after(
+            &mut eval,
+            &[
+                "(setq data \"ab\")",
+                "(setq face (list :stipple (cons 8 (cons 2 data))))",
+            ],
+        );
+        let after = capture_after(
+            &mut eval,
+            &["(setcdr (cdr (car (cdr face))) (list data))", "face"],
         );
         assert_ne!(before, after);
     }
