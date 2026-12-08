@@ -4178,18 +4178,27 @@ fn a3_cons_bodies_stay_on_the_serial_vm_under_nmjit() {
     ctx.green_teardown();
 }
 
-/// Stop-free non-collecting owner cons refill: 8 concurrent owners each build
-/// a 200,000-cons list (`p4-a1-cons 200000`) when GC threshold covers the run
-/// (allocation-only regime), proving ZERO non-collecting stopped refill grants
-/// (`non_collecting_grants == 0`, `refill_reclaims == 0`), single-digit keeper
-/// stops, and exact Lisp results.
+/// Stop-free non-collecting owner cons refill in the allocation-only regime
+/// (64 MiB `gc-cons-threshold`, covering 9 x 200k conses = ~28.8 MiB):
+///
+/// 1. Solo owner (no concurrent peer startup/retirement stops that can freeze
+///    `EraConsBlockPool`): all 49 blocks (~9 batches) are served stop-free with
+///    strictly zero stopped non-collecting grants and zero `refill_reclaims`.
+/// 2. Eight concurrent owners each building a 200,000-cons list: refills are
+///    served overwhelmingly stop-free (`stop_free_grants >= 60`) with zero GC
+///    collections (`collecting_grants == 0`). Under heavy scheduling slowdown
+///    (e.g. TSan), an owner's block miss can legitimately coincide with a peer's
+///    unrelated startup/retirement stop (`POLL_STOP_REQUESTED` / pool `Frozen`),
+///    piggybacking a bounded number of stopped non-collecting grants/refill
+///    reclaims onto those unrelated stops without breaking pool accounting or
+///    observable Lisp semantics.
 #[test]
 fn stop_free_eight_owners_cons_200k_scales_with_zero_non_collecting_refill_stops() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     a1_define(&mut ctx);
-    // Raise gc-cons-threshold above 8 x 200k conses (~25.6 MB) BEFORE opening
-    // the parallel era to measure the allocation-only regime cleanly.
+    // Raise gc-cons-threshold well above 9 x 200k conses (~28.8 MiB) BEFORE
+    // opening the parallel era to measure the allocation-only regime cleanly.
     assert_eq!(
         eval_printed(
             &mut ctx,
@@ -4197,6 +4206,41 @@ fn stop_free_eight_owners_cons_200k_scales_with_zero_non_collecting_refill_stops
         ),
         "t"
     );
+    let stress = ctx.gc_stress || std::env::var("NEOVM_GC_STRESS").as_deref() == Ok("1");
+
+    // Phase 1: solo owner with zero concurrent peer stops -> pool never freezes
+    // while it has capacity, so stopped non-collecting grants and refill
+    // reclaims MUST be strictly zero.
+    let solo_out = eval_printed(
+        &mut ctx,
+        "(let* ((th (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 200000) \"sf-solo\"))
+                (xs (thread-join th)))
+           (list (length xs) (car xs)))",
+    );
+    assert_eq!(solo_out, "(200000 199999)");
+    let solo_stats = ctx
+        .live_era_owner_reserve_stats()
+        .expect("open era has owner reserve stats after solo run");
+    if !stress {
+        assert!(
+            solo_stats.stop_free_grants >= 8,
+            "solo owner 200k conses (~49 blocks) must serve all refills stop-free: {solo_stats:?}"
+        );
+        assert_eq!(
+            solo_stats.non_collecting_grants, 0,
+            "with no concurrent peer stop freezing the pool, solo owner must take 0 stopped non-collecting grants: {solo_stats:?}"
+        );
+        assert_eq!(
+            solo_stats.refill_reclaims, 0,
+            "with no concurrent peer stop freezing the pool, solo owner must take 0 stopped refill reclaims: {solo_stats:?}"
+        );
+        assert_eq!(
+            solo_stats.collecting_grants, 0,
+            "allocation-only 64 MiB budget must not trigger GC collections: {solo_stats:?}"
+        );
+    }
+
+    // Phase 2: 8 concurrent owners x 200k conses.
     let out = eval_printed(
         &mut ctx,
         "(let* ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 200000) \"sf-200k\"))
@@ -4211,18 +4255,22 @@ fn stop_free_eight_owners_cons_200k_scales_with_zero_non_collecting_refill_stops
     let reserve_stats = ctx
         .live_era_owner_reserve_stats()
         .expect("open era has owner reserve stats");
-    if !ctx.gc_stress && std::env::var("NEOVM_GC_STRESS").as_deref() != Ok("1") {
+    if !stress {
+        let stop_free_delta = reserve_stats.stop_free_grants - solo_stats.stop_free_grants;
+        let non_collecting_delta =
+            reserve_stats.non_collecting_grants - solo_stats.non_collecting_grants;
+        let refill_reclaims_delta = reserve_stats.refill_reclaims - solo_stats.refill_reclaims;
         assert!(
-            reserve_stats.stop_free_grants >= 60,
-            "8 owners x 200k conses must serve refills stop-free: {reserve_stats:?}"
-        );
-        assert_eq!(
-            reserve_stats.refill_reclaims, 0,
-            "stop-free pool must eliminate non-collecting stopped refill reclaims: {reserve_stats:?}"
+            stop_free_delta >= 60,
+            "8 owners x 200k conses must serve refills stop-free: delta={stop_free_delta} stats={reserve_stats:?}"
         );
         assert!(
-            reserve_stats.non_collecting_grants <= 8,
-            "at most initial startup-race grants may use stopped non-collecting path (0 refill stops): {reserve_stats:?}"
+            non_collecting_delta <= 8,
+            "at most bounded peer startup/retirement stop overlaps may fall back to stopped non-collecting grants: delta={non_collecting_delta} stats={reserve_stats:?}"
+        );
+        assert!(
+            refill_reclaims_delta <= non_collecting_delta,
+            "every stopped refill reclaim must correspond to a stopped non-collecting grant (peer-stop Frozen overlap only): reclaims={refill_reclaims_delta} non_collecting={non_collecting_delta} stats={reserve_stats:?}"
         );
         assert_eq!(
             reserve_stats.collecting_grants, 0,
@@ -4233,6 +4281,98 @@ fn stop_free_eight_owners_cons_200k_scales_with_zero_non_collecting_refill_stops
     assert_eq!(reserve_stats.ticket_only_escalations, 0);
     let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
+}
+
+/// Deterministic regression (#22467 / G6 review N2): `try_refill_owner_cons_stop_free`
+/// must only treat stop/shutdown poll bits (`POLL_STOP_REQUESTED | POLL_CLOSING`)
+/// as `Frozen`. Transient non-stop poll bits (`POLL_QUIT_PENDING`,
+/// `POLL_SIGNAL_PENDING`) do not freeze the pool and must still serve stop-free
+/// grants.
+#[test]
+fn stop_free_refill_ignores_non_stop_poll_bits_and_freezes_on_stop_or_closing() {
+    use crate::emacs_core::eval::world::{ParallelHeapEraWorldExt, WorldEra};
+    use neovm_value::tagged::gc::{
+        Gen1Admission, OwnerEraReserve, PlainSymbolBacking, StopFreeRefillOutcome,
+    };
+    use neovm_value::test_support::authority::take_legacy_roots_for_test;
+
+    if std::env::var("NEOVM_GC_STRESS").as_deref() == Ok("1") {
+        return;
+    }
+    let _harness = crate::test_utils::unit_harness();
+
+    Context::try_with_test_symbol_backing_init_era(
+        PlainSymbolBacking::Unprojected,
+        |_, _| {},
+        |mut proof, _| {
+            let frozen = take_legacy_roots_for_test(&mut proof).unwrap();
+            let (collector, keeper) = proof.finish().unwrap();
+            let admitted = Gen1Admission::check(collector);
+            let era = WorldEra::admit_rooted(admitted, keeper, frozen).unwrap();
+            let mut owner = era
+                .register(1, 1)
+                .unwrap()
+                .activate(era.heap_identity(), 1)
+                .unwrap();
+            let entry = owner.entry();
+            let mut book = OwnerEraReserve::for_registration(owner.key());
+
+            // 1. Non-stop bit `POLL_QUIT_PENDING` must NOT report `Frozen`.
+            entry.set_quit_pending();
+            assert_eq!(
+                owner.try_refill_owner_cons_stop_free(&mut book, 1),
+                Ok(StopFreeRefillOutcome::Granted { blocks: 1 }),
+                "POLL_QUIT_PENDING must not freeze stop-free refill"
+            );
+            entry.clear_quit_pending();
+
+            // 2. Non-stop bit `POLL_SIGNAL_PENDING` must NOT report `Frozen`.
+            entry.set_signal_pending();
+            assert_eq!(
+                owner.try_refill_owner_cons_stop_free(&mut book, 1),
+                Ok(StopFreeRefillOutcome::Granted { blocks: 1 }),
+                "POLL_SIGNAL_PENDING must not freeze stop-free refill"
+            );
+            entry.clear_signal_pending();
+
+            // 3. `POLL_STOP_REQUESTED` MUST report `Frozen`.
+            owner.enter_native(&[]).unwrap();
+            let _req = era.rendezvous().request().unwrap();
+            assert_eq!(
+                owner.try_refill_owner_cons_stop_free(&mut book, 1),
+                Ok(StopFreeRefillOutcome::Frozen),
+                "POLL_STOP_REQUESTED must freeze stop-free refill"
+            );
+            let mut stopped = era.stop().unwrap();
+            stopped.trace(|_, _| Ok(())).unwrap();
+            stopped.complete().unwrap();
+            let _ = owner.leave_native().unwrap();
+
+            // 4. `POLL_CLOSING` MUST report `Frozen`.
+            entry.set_closing();
+            assert_eq!(
+                owner.try_refill_owner_cons_stop_free(&mut book, 1),
+                Ok(StopFreeRefillOutcome::Frozen),
+                "POLL_CLOSING must freeze stop-free refill"
+            );
+
+            // Reclaim the book's lease cleanly before era teardown.
+            let reg = owner.key().registration();
+            owner.enter_native(&[]).unwrap();
+            let mut stopped = era.stop().unwrap();
+            era.reclaim_owner_cons_registrations_stopped(&stopped, &[reg])
+                .unwrap();
+            stopped.trace(|_, _| Ok(())).unwrap();
+            stopped.complete().unwrap();
+            let _ = owner.leave_native().unwrap();
+            drop(book);
+            owner.retire_rooted(&[]).unwrap();
+            let (collector, keeper) = era.finish().unwrap();
+            drop(collector);
+            drop(keeper);
+        },
+    )
+    .unwrap();
 }
 
 /// Stop-free pacing budget exhaustion: with a tight `gc-cons-threshold`

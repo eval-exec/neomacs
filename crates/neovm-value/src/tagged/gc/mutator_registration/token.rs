@@ -350,7 +350,9 @@ impl<'era> Mutator<'era> {
             return Err(ReserveError::ForeignOwner);
         }
         book.check_heap_identity(self.registry.heap)?;
-        if self.poll_word_load() != 0 {
+        const STOP_FREE_FREEZE_POLL_BITS: u64 =
+            MutatorEntry::POLL_STOP_REQUESTED | MutatorEntry::POLL_CLOSING;
+        if self.poll_word_load() & STOP_FREE_FREEZE_POLL_BITS != 0 {
             return Ok(StopFreeRefillOutcome::Frozen);
         }
         let existing_lease = book.prepare_stop_free_refill()?;
