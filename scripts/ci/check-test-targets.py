@@ -35,6 +35,10 @@ DEFAULT_STDIN_TIMEOUT_SECONDS = 30.0
 # - a process-wide global allocator must not leak into other tests
 ALLOWED_EXTRA_TARGETS = {
     ("neovm-core", "main_thread_stack"),
+    # harness = false executable: AppKit and WKWebView must run on the process
+    # main thread, so the #950 native regression cannot share libtest's
+    # worker-thread harness with tests/webview.rs (crates/neomacs-webview/Cargo.toml).
+    ("neomacs-webview", "native_macos"),
     # cfg(miri)-only era fixture entry avoids enumerating the full core harness.
     ("neovm-core", "numeric_storage_miri"),
     # Compile-fail contract runners: the Linux compile-contracts job selects
