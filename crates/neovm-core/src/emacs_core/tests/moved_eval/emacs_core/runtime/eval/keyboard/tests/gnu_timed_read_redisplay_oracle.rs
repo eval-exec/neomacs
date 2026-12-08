@@ -71,6 +71,9 @@ const TIMED_READ_REDISPLAY_FORM: &str = r#"(progn
 
 #[test]
 fn gnu_timed_read_zero_timeout_preliminary_redisplay_matches_oracle() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_timed_read_zero_timeout_preliminary_redisplay_matches_oracle",
+    );
     crate::test_utils::init_test_tracing();
     let gnu_form = format!(
         r#"(progn
@@ -79,7 +82,7 @@ fn gnu_timed_read_zero_timeout_preliminary_redisplay_matches_oracle() {
           (prin1 {TIMED_READ_REDISPLAY_FORM})
           (terpri))"#
     );
-    let mut command = crate::test_utils::gnu_probe_command();
+    let mut command = test_spawn.gnu_probe_command();
     let output = command
         .args(["-Q", "--batch", "--eval", &gnu_form])
         .output()

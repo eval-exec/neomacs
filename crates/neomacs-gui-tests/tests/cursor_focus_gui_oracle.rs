@@ -59,7 +59,7 @@ fn red_pixels(png: &Path, editor: &str) -> (usize, (u32, u32)) {
 
 fn observe(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     binary: &Path,
     editor: &str,
     scenario: &str,
@@ -75,7 +75,7 @@ fn observe(
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new("cursor-focus", &fixture),
     )
     .with_program(binary.to_path_buf())
@@ -122,12 +122,14 @@ fn observe(
     }
 }
 
-fn matches_gnu(scenario: &str) -> (Observation, Observation) {
+fn matches_gnu(
+    scenario: &str,
+    run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
+) -> (Observation, Observation) {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root
-        .join("target/neomacs-gui-tests")
-        .join("cursor-focus")
-        .join(scenario);
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-cursor-focus-gui-oracle")
+        .expect("create owned GUI scratch");
+    run_scratch.push(artifacts.clone());
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -136,14 +138,22 @@ fn matches_gnu(scenario: &str) -> (Observation, Observation) {
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let run_scratch_1 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-cursor_focus_gui_oracle-{}", "gnu"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_1.clone());
     let gnu = observe(
         &root,
-        &artifacts.join("gnu"),
+        &run_scratch_1,
         &oracle.executable_path(),
         "gnu",
         scenario,
     );
-    let actual = observe(&root, &artifacts.join("neo"), &neo, "neo", scenario);
+    let run_scratch_2 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-cursor_focus_gui_oracle-{}", "neo"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_2.clone());
+    let actual = observe(&root, &run_scratch_2, &neo, "neo", scenario);
     (gnu, actual)
 }
 
@@ -152,7 +162,8 @@ fn matches_gnu(scenario: &str) -> (Observation, Observation) {
 /// focus change alone, so it also checks the redraw on focus change.
 #[test]
 fn cursor_info_follows_frame_focus_like_gnu_on_x11() {
-    let (gnu, neo) = matches_gnu("focus-change");
+    let mut run_scratch = Vec::new();
+    let (gnu, neo) = matches_gnu("focus-change", &mut run_scratch);
     assert_eq!(gnu.records.len(), 2, "{gnu:?}");
     assert_eq!(
         neo.records, gnu.records,
@@ -163,7 +174,8 @@ fn cursor_info_follows_frame_focus_like_gnu_on_x11() {
 /// The unfocused arm: the selected window's box cursor is hollow.
 #[test]
 fn cursor_on_an_unfocused_frame_matches_gnu_on_x11() {
-    let (gnu, neo) = matches_gnu("unfocused");
+    let mut run_scratch = Vec::new();
+    let (gnu, neo) = matches_gnu("unfocused", &mut run_scratch);
     assert_eq!(
         gnu.records,
         ["unfocused nil"],
@@ -180,7 +192,8 @@ fn cursor_on_an_unfocused_frame_matches_gnu_on_x11() {
 /// other window of the split draws a hollow box.
 #[test]
 fn cursors_of_a_focused_split_frame_match_gnu_on_x11() {
-    let (gnu, neo) = matches_gnu("split");
+    let mut run_scratch = Vec::new();
+    let (gnu, neo) = matches_gnu("split", &mut run_scratch);
     assert_eq!(gnu.records, ["split t"], "precondition: GNU is focused");
     assert_eq!(neo.records, gnu.records);
     assert_eq!(

@@ -18,12 +18,18 @@ use std::path::PathBuf;
 
 /// Frozen GNU output keeps the ordinary gate independent of an installed
 /// GNU binary. Refresh is deliberately explicit and never records NeoVM.
-fn gnu_expect(name: &str, program: &str, observe: &str, fixture: &str) -> String {
+fn gnu_expect(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    program: &str,
+    observe: &str,
+    fixture: &str,
+) -> String {
     if std::env::var("UPDATE_EXPECT").as_deref() != Ok("1") {
         return fixture.trim_end().to_owned();
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let tmp = root.join("../../tmp");
+    let tmp = test_spawn.tmpdir();
     std::fs::create_dir_all(&tmp).expect("oracle temporary directory");
     let script = tmp.join(format!("direct-shape-{name}-{}.el", std::process::id()));
     std::fs::write(
@@ -33,7 +39,8 @@ fn gnu_expect(name: &str, program: &str, observe: &str, fixture: &str) -> String
         ),
     )
     .expect("write GNU oracle input");
-    let result = crate::test_utils::gnu_probe_command()
+    let result = test_spawn
+        .gnu_probe_command()
         .args(["--batch", "-Q", "-l"])
         .arg(&script)
         .output()
@@ -63,6 +70,7 @@ fn gnu_expect(name: &str, program: &str, observe: &str, fixture: &str) -> String
 /// The harness also checks that evaluator depth and specpdl are restored
 /// after observation.
 fn assert_gnu_shape(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
     name: &str,
     shape: &str,
     program: &'static str,
@@ -71,7 +79,7 @@ fn assert_gnu_shape(
     named_hit: bool,
 ) -> [Run; 4] {
     let knob = direct_shapes_parse_for_test(Some(shape));
-    let expected = gnu_expect(name, program, observe, fixture);
+    let expected = gnu_expect(test_spawn, name, program, observe, fixture);
     let modes = [
         (Mode::Shim, TestDirectShapes::OFF),
         (Mode::Direct, TestDirectShapes::OFF),
@@ -138,7 +146,11 @@ const FRAME_PROGRAM: &str = r#"(progn
 
 #[test]
 fn gnu_optional_frames_keep_the_called_symbol_and_short_args() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_optional_frames_keep_the_called_symbol_and_short_args",
+    );
     assert_gnu_shape(
+        &test_spawn,
         "optional-frames",
         "optional",
         FRAME_PROGRAM,
@@ -151,7 +163,11 @@ fn gnu_optional_frames_keep_the_called_symbol_and_short_args() {
 
 #[test]
 fn gnu_rest_frames_keep_the_call_args_before_marshalling() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_rest_frames_keep_the_call_args_before_marshalling",
+    );
     assert_gnu_shape(
+        &test_spawn,
         "rest-frames",
         "rest",
         FRAME_PROGRAM,
@@ -164,7 +180,11 @@ fn gnu_rest_frames_keep_the_call_args_before_marshalling() {
 
 #[test]
 fn gnu_constant_frames_keep_the_actual_called_bytecode_object() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_constant_frames_keep_the_actual_called_bytecode_object",
+    );
     assert_gnu_shape(
+        &test_spawn,
         "constant-frames",
         "constant",
         FRAME_PROGRAM,
@@ -189,7 +209,11 @@ const ARITY_PROGRAM: &str = r#"(progn
 
 #[test]
 fn gnu_optional_redefinition_keeps_complete_wrong_arity_data() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_optional_redefinition_keeps_complete_wrong_arity_data",
+    );
     assert_gnu_shape(
+        &test_spawn,
         "optional-arity",
         "optional",
         ARITY_PROGRAM,
@@ -205,7 +229,11 @@ fn gnu_optional_redefinition_keeps_complete_wrong_arity_data() {
 
 #[test]
 fn gnu_rest_redefinition_keeps_complete_wrong_arity_data() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_rest_redefinition_keeps_complete_wrong_arity_data",
+    );
     assert_gnu_shape(
+        &test_spawn,
         "rest-arity",
         "rest",
         ARITY_PROGRAM,
@@ -222,6 +250,9 @@ fn gnu_rest_redefinition_keeps_complete_wrong_arity_data() {
 
 #[test]
 fn gnu_constant_calls_keep_complete_wrong_arity_data() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_constant_calls_keep_complete_wrong_arity_data",
+    );
     const PROGRAM: &str = r#"(progn
       (require 'cl-lib)
       (defun neovm--sa-constant-caller (n)
@@ -230,6 +261,7 @@ fn gnu_constant_calls_keep_complete_wrong_arity_data() {
       (byte-compile 'neovm--sa-constant-caller)
       (dotimes (i neovm--dc-warm) (neovm--sa-constant-caller (1+ i))))"#;
     assert_gnu_shape(
+        &test_spawn,
         "constant-arity",
         "constant",
         PROGRAM,
@@ -277,7 +309,11 @@ macro_rules! debugger_observation {
 
 #[test]
 fn gnu_optional_short_call_obeys_debug_on_next_call() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_optional_short_call_obeys_debug_on_next_call",
+    );
     assert_gnu_shape(
+        &test_spawn,
         "optional-debug",
         "optional",
         DEBUG_PROGRAM,
@@ -289,7 +325,10 @@ fn gnu_optional_short_call_obeys_debug_on_next_call() {
 
 #[test]
 fn gnu_rest_call_obeys_debug_on_next_call() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("gnu_rest_call_obeys_debug_on_next_call");
     assert_gnu_shape(
+        &test_spawn,
         "rest-debug",
         "rest",
         DEBUG_PROGRAM,
@@ -301,7 +340,10 @@ fn gnu_rest_call_obeys_debug_on_next_call() {
 
 #[test]
 fn gnu_constant_call_obeys_debug_on_next_call() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("gnu_constant_call_obeys_debug_on_next_call");
     assert_gnu_shape(
+        &test_spawn,
         "constant-debug",
         "constant",
         DEBUG_PROGRAM,
@@ -346,7 +388,11 @@ macro_rules! depth_observation {
 
 #[test]
 fn gnu_optional_direct_recursion_obeys_depth_and_recovers() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_optional_direct_recursion_obeys_depth_and_recovers",
+    );
     assert_gnu_shape(
+        &test_spawn,
         "optional-depth",
         "optional",
         DEPTH_PROGRAM,
@@ -358,7 +404,11 @@ fn gnu_optional_direct_recursion_obeys_depth_and_recovers() {
 
 #[test]
 fn gnu_rest_direct_recursion_obeys_depth_and_recovers() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_rest_direct_recursion_obeys_depth_and_recovers",
+    );
     assert_gnu_shape(
+        &test_spawn,
         "rest-depth",
         "rest",
         DEPTH_PROGRAM,
@@ -370,7 +420,11 @@ fn gnu_rest_direct_recursion_obeys_depth_and_recovers() {
 
 #[test]
 fn gnu_constant_direct_recursion_obeys_depth_and_recovers() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_constant_direct_recursion_obeys_depth_and_recovers",
+    );
     assert_gnu_shape(
+        &test_spawn,
         "constant-depth",
         "constant",
         DEPTH_PROGRAM,
@@ -419,7 +473,11 @@ const REDEFINE_PROGRAM: &str = r#"(progn
 
 #[test]
 fn gnu_optional_redefinition_and_gc_resume_the_entered_old_object() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_optional_redefinition_and_gc_resume_the_entered_old_object",
+    );
     let runs = assert_gnu_shape(
+        &test_spawn,
         "optional-redefine",
         "optional",
         REDEFINE_PROGRAM,
@@ -434,7 +492,11 @@ fn gnu_optional_redefinition_and_gc_resume_the_entered_old_object() {
 
 #[test]
 fn gnu_rest_redefinition_and_gc_resume_the_entered_old_object() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_rest_redefinition_and_gc_resume_the_entered_old_object",
+    );
     let runs = assert_gnu_shape(
+        &test_spawn,
         "rest-redefine",
         "rest",
         REDEFINE_PROGRAM,
@@ -449,7 +511,11 @@ fn gnu_rest_redefinition_and_gc_resume_the_entered_old_object() {
 
 #[test]
 fn gnu_constant_redefinition_and_gc_resume_the_entered_old_object() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_constant_redefinition_and_gc_resume_the_entered_old_object",
+    );
     let runs = assert_gnu_shape(
+        &test_spawn,
         "constant-redefine",
         "constant",
         REDEFINE_PROGRAM,

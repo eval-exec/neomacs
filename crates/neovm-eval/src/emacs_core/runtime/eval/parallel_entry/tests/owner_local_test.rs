@@ -2533,7 +2533,6 @@ fn scopeguard_vmexec_off() -> impl Drop {
     Off
 }
 
-#[cfg(feature = "jit")]
 fn s3b_sum_caller(ctx: &mut Context, name: &str, callee: &str) {
     let form = format!(
         "(progn (fset '{name} (p4-bc 514 '(192 137 137 4 87 131 19 0 193 3 33 2 92 178 2 84 130 2 0 1 135) [0 {callee}] 6)) t)"
@@ -2934,25 +2933,6 @@ fn s3b_compile_extent_keeps_the_resolved_callee_alive_across_a_rebind_and_collec
     ctx.green_teardown();
 }
 
-/// ALLOCATION A1 rows admit `Cons`/`List` owner-locally (A3 does that for
-/// production) for as long as this guard lives.
-struct AdmitConsListForTest;
-
-impl AdmitConsListForTest {
-    fn arm() -> Self {
-        super::super::parallel_exec::owner_ports::ADMIT_CONS_LIST_FOR_TEST
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        Self
-    }
-}
-
-impl Drop for AdmitConsListForTest {
-    fn drop(&mut self) {
-        super::super::parallel_exec::owner_ports::ADMIT_CONS_LIST_FOR_TEST
-            .store(false, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
 /// The A1 bodies, byte-compiled by GNU Emacs 31.1:
 /// - p4-a1-cons: (lambda (n) (let ((acc nil) (i 0)) (while (< i n) (setq acc
 ///   (cons i acc)) (setq i (1+ i))) acc))
@@ -3060,7 +3040,6 @@ fn a1_grant_in_window(ctx: &mut Context, grants: &super::owner_book::test_grants
 #[test]
 fn a1_the_era_finishes_cleanly_after_owners_retire_their_books() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let mut ctx = with_prelude();
     a1_define(&mut ctx);
     let out = eval_printed(
@@ -3084,7 +3063,6 @@ fn a1_the_era_finishes_cleanly_after_owners_retire_their_books() {
 #[test]
 fn a1_with_no_grants_every_owner_cons_takes_the_ticket() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let _no_grants = super::owner_book::ForceNoGrantsForTest::arm();
     let mut ctx = with_prelude();
     a1_define(&mut ctx);
@@ -3113,7 +3091,6 @@ fn a1_with_no_grants_every_owner_cons_takes_the_ticket() {
 #[test]
 fn a1_granted_owner_conses_bump_from_the_book() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let grants = super::owner_book::test_grants::Arm::arm();
     grants.grant_only_at(super::owner_book::test_grants::Spot::GiveBackWindow);
     let _hold = GiveBackHold::arm(120_000);
@@ -3165,7 +3142,6 @@ fn a1_granted_owner_conses_bump_from_the_book() {
 #[test]
 fn a1_a_grant_bound_in_the_give_back_window_reaches_the_book() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let grants = super::owner_book::test_grants::Arm::arm();
     grants.grant_only_at(super::owner_book::test_grants::Spot::GiveBackWindow);
     let _hold = GiveBackHold::arm(120_000);
@@ -3203,7 +3179,6 @@ fn a1_a_grant_bound_in_the_give_back_window_reaches_the_book() {
 #[test]
 fn a1_an_owner_that_never_held_a_reserve_unregisters_its_mailbox() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let grants = super::owner_book::test_grants::Arm::arm();
     grants.stop_granting();
     let mut ctx = with_prelude();
@@ -3236,7 +3211,6 @@ fn a1_an_owner_that_never_held_a_reserve_unregisters_its_mailbox() {
 fn a1_a_grant_bound_on_the_exit_path_leaves_with_the_book() {
     use super::owner_book::test_grants::Spot;
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let grants = super::owner_book::test_grants::Arm::arm();
     grants.grant_only_at(Spot::Exiting);
     let mut ctx = with_prelude();
@@ -3319,7 +3293,6 @@ fn a1_kept_cell_row(
 #[test]
 fn a1_owner_born_cons_survives_main_collections() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let grants = super::owner_book::test_grants::Arm::arm();
     grants.grant_only_at(super::owner_book::test_grants::Spot::GiveBackWindow);
     grants.record_bumps();
@@ -3356,7 +3329,6 @@ fn a1_owner_born_cons_survives_main_collections() {
 #[test]
 fn a1_owner_cons_survives_collections_during_a_native_call() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let grants = super::owner_book::test_grants::Arm::arm();
     grants.grant_only_at(super::owner_book::test_grants::Spot::GiveBackWindow);
     grants.record_bumps();
@@ -3399,7 +3371,6 @@ fn a1_owner_cons_survives_collections_during_a_native_call() {
 #[test]
 fn a1_eight_owners_cons_while_main_collects() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let grants = super::owner_book::test_grants::Arm::arm();
     grants.grant_only_at(super::owner_book::test_grants::Spot::GiveBackWindow);
     let _hold = GiveBackHold::arm(120_000);
@@ -3447,7 +3418,6 @@ fn a1_eight_owners_cons_while_main_collects() {
 #[test]
 fn a2b_production_owner_conses_bump_from_book_without_test_grants() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let mut ctx = with_prelude();
     a1_define(&mut ctx);
     for (body, n) in [("p4-a1-cons", 1500), ("p4-a1-list", 150)] {
@@ -3494,7 +3464,6 @@ fn a2b_production_owner_conses_bump_from_book_without_test_grants() {
 #[test]
 fn a2b_non_collecting_refill_across_multiple_blocks_without_gc() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let mut ctx = with_prelude();
     a1_define(&mut ctx);
     let gcs_before: usize = eval_printed(&mut ctx, "gcs-done")
@@ -3547,7 +3516,6 @@ fn a2b_non_collecting_refill_across_multiple_blocks_without_gc() {
 #[test]
 fn a2b_owner_local_gc_binds_grant_and_bumps_from_book() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let mut ctx = with_prelude();
     a1_define(&mut ctx);
     let out = eval_printed(
@@ -3582,7 +3550,6 @@ fn a2b_owner_local_gc_binds_grant_and_bumps_from_book() {
 #[test]
 fn a2b_repeated_refusals_escalate_owner_to_ticket_only() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let _refuse = super::owner_reserve_hub::ForceReserveRefusalForTest::arm();
     let mut ctx = with_prelude();
     a1_define(&mut ctx);
@@ -3953,7 +3920,6 @@ fn a2b_real_grant_path_refusal_escalates_and_collection_clears_ticket_only() {
 #[test]
 fn a2b_eight_owners_cons_production_hub_concurrent_with_main_gc() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let _defer = super::owner_reserve_hub::DeferNonCollectingRefillsUntilCollectionForTest::arm();
     let mut ctx = with_prelude();
     a1_define(&mut ctx);
@@ -3995,30 +3961,216 @@ fn a2b_eight_owners_cons_production_hub_concurrent_with_main_gc() {
     ctx.green_teardown();
 }
 
-/// Main's `thread-yield` lets a parallel owner make progress: GNU's
-/// `thread-yield` releases the global lock so another thread runs
-/// (thread.c `thread_yield_callback`, `sys_thread_yield`); on the attested
-/// GNU 31.1 oracle a `make-thread` body that sets a flag after its
-/// `(garbage-collect)` is seen by a Main `thread-yield` loop within a few
-/// thousand yields. Here the owner runs owner-locally, so its polls can park
-/// it on a batch stop the keeper holds while it lends Main the World; that
-/// parked owner is a waiter Main's yield must hand the interval back to
-/// (`keeper_driver::ParkSignal`). The flag must appear well within the
-/// bound (GNU needed 12 to 3139 yields; the bound is 300000).
-///
-/// Returns the printed `(FLAG WITHIN-BOUND JOIN PARALLEL-P)` for an owner
-/// running `(p4-thunk FN ARG)`; FN sets `p4-yw` and returns `(7 . 8)` or a
-/// cons whose cdr is that.
-fn main_yields_until_the_owner_flag(ctx: &mut Context, thunk: &str) -> String {
-    eval_printed(
-        ctx,
-        &format!(
-            "(progn (defvar p4-yw nil) (setq p4-yw nil)
-               (let ((th (neomacs-make-parallel-thread {thunk} \"yw\")) (k 0))
-                 (while (and (null p4-yw) (< k 300000)) (thread-yield) (setq k (1+ k)))
-                 (list p4-yw (< k 300000) (thread-join th) (neomacs-thread-parallel-p th))))"
+/// The compiled function behind SYMBOL, with its shared `LazyGnuCode`
+/// materialized (a call on Main decodes it).
+fn a3_bytecode_of(ctx: &mut Context, symbol: &str) -> neovm_value::value::Value {
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
+    let function = ctx
+        .eval_str(&format!("(symbol-function '{symbol})"))
+        .expect("symbol-function");
+    assert!(
+        function.bytecode_data_if_materialized().is_some(),
+        "{symbol} is compiled"
+    );
+    function
+}
+
+/// ALLOCATION A3: on the production admission policy (no test flag), an
+/// owner's `Cons` and `List` opcodes run owner-locally, bumping from the
+/// production `OwnerReserveHub`: the reserve issues grants, and the owner
+/// takes far fewer tickets than it conses. RED before A3: the cons body is
+/// refused, so it runs whole under one ticket and no grant is ever issued.
+#[test]
+fn a3_cons_list_bodies_run_owner_locally_on_the_production_policy() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    // `p4-a1-list` nests N deep (`(list i i acc)`), so `equal` keeps N small.
+    for (body, n) in [("p4-a1-cons", 6000), ("p4-a1-list", 200)] {
+        let tickets_before = ctx
+            .parallel_turn_stats_snapshot()
+            .map_or(0, |stats| stats.tickets_granted);
+        let grants_before = ctx
+            .live_era_owner_reserve_stats()
+            .map_or(0, |stats| stats.grants_issued);
+        let out = eval_printed(
+            &mut ctx,
+            &format!(
+                "(let ((r (p4-run '{body} {n})))
+                   (list (equal (car r) ({body} {n})) (car (cdr r))))"
+            ),
+        );
+        assert_eq!(out, "(t t)", "{body}: the owner's list is Main's");
+        let tickets = ctx
+            .parallel_turn_stats_snapshot()
+            .expect("an open era has counters")
+            .tickets_granted
+            - tickets_before;
+        let grants = ctx
+            .live_era_owner_reserve_stats()
+            .expect("an open era has owner reserve stats")
+            .grants_issued
+            - grants_before;
+        assert!(
+            grants > 0,
+            "{body}: the owner bumped from production grants"
+        );
+        assert!(
+            tickets < n / 10,
+            "{body}: {tickets} tickets for {n} conses: the conses ran owner-locally"
+        );
+    }
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A3, the generation rule (owner_ports.rs: bump the policy in
+/// the commit that widens the owner-local set): a cons body whose memo says
+/// "refused" under generation 2 (A3's predecessor, where `Cons`/`List` were
+/// refused) reads as cold under the current policy, and the owner's first
+/// call re-scans it and admits it. A widening without the bump would keep
+/// the stale refusal, and the body would stay on the ticket path.
+#[test]
+fn a3_a_cons_body_refused_under_generation_two_is_rescanned_and_admitted() {
+    use super::super::parallel_exec::owner_ports::{
+        CalleeAdmission, OWNER_ADMISSION_POLICY, peek_callee_admission,
+    };
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
+    use neovm_value::tagged::bytecode::chunk::OwnerAdmissionGeneration;
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    assert_eq!(eval_printed(&mut ctx, "(length (p4-a1-cons 3))"), "3");
+    let function = a3_bytecode_of(&mut ctx, "p4-a1-cons");
+    let bc = function
+        .bytecode_data_if_materialized()
+        .expect("p4-a1-cons is compiled");
+    let lazy = bc.lazy_gnu_code().as_ref().expect("a decoded LazyGnuCode");
+    // SAFETY: a refusal (`false`) is always a sound answer, and it is
+    // generation 2's real answer for a body with `Cons`.
+    unsafe { lazy.publish_owner_admission(OwnerAdmissionGeneration::new(2), false) };
+    assert!(
+        matches!(peek_callee_admission(bc), CalleeAdmission::Cold),
+        "a generation-2 refusal reads as unknown under {OWNER_ADMISSION_POLICY:?}"
+    );
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((r (p4-run 'p4-a1-cons 300)))
+           (list (equal (car r) (p4-a1-cons 300)) (car (cdr r))))",
+    );
+    assert_eq!(out, "(t t)");
+    assert_eq!(
+        lazy.peek_owner_admission(OWNER_ADMISSION_POLICY),
+        Some(true),
+        "the owner's first call re-scanned the body and admitted it"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A3 on `VmExec` (the interim engine, forced): it has no
+/// owner-book arm, so an admitted `Cons`/`List` escapes and allocates under
+/// a serial ticket (GNU `Bcons`/`Blist*` call `Fcons`/`list`,
+/// bytecode.c). The lists are Main's. RED with the widened policy alone:
+/// the sealed port reports no core, and the owner dies with "no serial side".
+#[test]
+fn a3_vmexec_cons_and_list_escape_under_a_ticket() {
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    super::owner_local::force_vmexec_for_test(true);
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    let out = eval_printed(
+        &mut ctx,
+        "(list (let ((r (p4-run 'p4-a1-cons 300))) (list (equal (car r) (p4-a1-cons 300)) (car (cdr r))))
+               (let ((r (p4-run 'p4-a1-list 100))) (list (equal (car r) (p4-a1-list 100)) (car (cdr r)))))",
+    );
+    super::owner_local::force_vmexec_for_test(false);
+    assert_eq!(out, "((t t) (t t))", "VmExec owners return Main's lists");
+    assert_eq!(
+        super::owner_local::serial_owner_runs_for_test(),
+        runs_before,
+        "VmExec ran the owners"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A3 widens allocation only: a body that stores into an
+/// existing cons (`setcar`, `ConsFieldWrite`) is still refused, as is the
+/// `cons` primitive reached through a call (`AdmissionContext::Primitive`,
+/// A3b). The cons bodies are admitted.
+#[test]
+fn a3_cons_field_writes_and_the_cons_primitive_stay_refused() {
+    use super::super::parallel_exec::dispatch::{
+        AdmissionContext, admits_owner_slot, primitive_slot_by_name,
+    };
+    use super::super::parallel_exec::owner_ports::admits_owner_local;
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    // (lambda (c) (setcar c 1) c)
+    // Main's calls decode each body, so the predicate sees its instructions.
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (fset 'p4-a3-setcar (p4-bc 257 '(137 192 160 136 135) [1] 3))
+               (list (p4-a3-setcar (list 0)) (length (p4-a1-cons 3)) (length (p4-a1-list 3))))"
         ),
-    )
+        "((1) 3 3)"
+    );
+    for (symbol, admitted) in [
+        ("p4-a1-cons", true),
+        ("p4-a1-list", true),
+        ("p4-a3-setcar", false),
+    ] {
+        let function = a3_bytecode_of(&mut ctx, symbol);
+        let bc = function.bytecode_data_if_materialized().expect("compiled");
+        assert_eq!(admits_owner_local(bc), admitted, "{symbol}");
+    }
+    for name in ["cons", "list"] {
+        let slot =
+            primitive_slot_by_name(name).unwrap_or_else(|| panic!("{name} has a primitive slot"));
+        assert!(
+            !admits_owner_slot(slot, AdmissionContext::Primitive),
+            "the {name} primitive stays ticketed until A3b"
+        );
+    }
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A3 under `nmjit`: the parallel SSA compiler has no `Cons`
+/// lowering (`classify_opaque_op`), so a cons body is ineligible for owner
+/// native code and runs on the serial VM, bumping from the owner's book.
+/// Main's own JIT lowers `Cons` (`MirOp::Cons`), but owners never run it.
+#[cfg(feature = "jit")]
+#[test]
+fn a3_cons_bodies_stay_on_the_serial_vm_under_nmjit() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    // Warm the body on Main first, so a Main-side compile has happened.
+    assert_eq!(eval_printed(&mut ctx, "(length (p4-a1-cons 3000))"), "3000");
+    let before = ctx
+        .parallel_turn_stats_snapshot()
+        .map_or(0, |stats| stats.nmjit_dispatches);
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((r (p4-run 'p4-a1-cons 3000)))
+           (list (equal (car r) (p4-a1-cons 3000)) (car (cdr r))))",
+    );
+    assert_eq!(out, "(t t)");
+    let after = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has counters")
+        .nmjit_dispatches;
+    assert_eq!(after, before, "no owner native dispatch for a cons body");
+    assert!(
+        super::owner_local::serial_owner_runs_for_test() > runs_before,
+        "the serial VM ran the owner"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
 }
 
 /// A `garbage-collect` call, `(setq p4-yw t)`, then an N-step loop summing
@@ -4026,142 +4178,148 @@ fn main_yields_until_the_owner_flag(ctx: &mut Context, thunk: &str) -> String {
 /// the sum is 2997.
 const P4_YW_BODY: &str = "(fset 'p4-yw-body (p4-bc 257 '(193 32 136 194 195 66 196 137 197 16 137 4 87 131 27 0 1 1 194 166 92 178 2 84 130 10 0 1 3 66 135) [p4-yw garbage-collect 7 8 0 t] 7))";
 
-/// The serial VM's owner mode (`SerialOwnerPort::stop_or_interrupt`, its
-/// back-edge poll). The owner first spins owner-locally (`p4-loop-rem`,
-/// 300000 steps) so it is running when Main starts yielding and parks at
-/// the serial VM's poll, then runs `p4-yw-body`:
-/// `(lambda (n) (p4-loop-rem n) (p4-yw-body 1000))`. RED before the park
-/// signal: `(nil nil ...)`, Main yielded 300000 times while the owner sat
-/// parked on the held stop (main 4/4 with the bare `p4-yw-body`; M1 with
-/// this body).
-#[test]
-fn main_thread_yield_ends_its_interval_for_an_owner_parked_on_a_held_stop() {
-    use super::super::parallel_exec::owner_ports::{ParkSiteForTest, parks_for_test};
-    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let mut ctx = with_prelude();
+/// Start a parallel owner running `p4-cell-spin` (chunks of `p4-loop-rem`
+/// over 2000 steps until Main sets the car of `p4-cell`). Then Main yields
+/// 2000 times inside one evaluation, with 50 us windows, until a batch shows
+/// the owner parked at SITE (it has started); then, in one of up to ten more
+/// full batches, the owner must park at SITE at least three times. Then Main
+/// stops the owner and joins it.
+///
+/// Each park after the first needs the owner to have run again since the
+/// previous one. Inside one Lisp loop that only yields, nothing but a yield
+/// that ends Main's interval for the parked owner gives it that run (step
+/// (b)'s window). So the row fails on a yield that keeps the interval. Both
+/// conditions matter: one evaluation, because an evaluation boundary can
+/// itself release the owner (a mutation run with yields that kept the
+/// interval passed when each yield was its own evaluation), and an owner that
+/// runs until stopped, so no fixed amount of work can finish inside one window
+/// before the asserted park (seen on macmini arm64 with the earlier rows).
+fn main_yields_release_an_owner_parked_at(
+    ctx: &mut Context,
+    site: super::super::parallel_exec::owner_ports::ParkSiteForTest,
+    label: &str,
+) {
+    use super::super::parallel_exec::owner_ports::parks_for_test;
+    define_stoppable_spin(ctx);
+    ctx.set_yield_window_quantum_for_test(std::time::Duration::from_micros(50));
     assert_eq!(
         eval_printed(
-            &mut ctx,
+            ctx,
             &format!(
-                "(progn (defvar p4-yw nil) {P4_YW_BODY}
-                   (fset 'p4-yw-spin (p4-bc 257 '(192 1 33 136 193 194 33 135) [p4-loop-rem p4-yw-body 1000] 3))
-                   (p4-yw-spin 1))"
+                "(progn (defvar p4-site-th nil) (setq p4-cell (list nil))
+                   (setq p4-site-th (neomacs-make-parallel-thread (p4-thunk 'p4-cell-spin p4-cell 2000) \"{label}\"))
+                   (neomacs-thread-parallel-p p4-site-th))"
             )
         ),
-        "(2997 7 . 8)"
+        "t",
+        "the owner was admitted"
     );
-    let runs_before = super::owner_local::serial_owner_runs_for_test();
-    let out = main_yields_until_the_owner_flag(&mut ctx, "(p4-thunk 'p4-yw-spin 300000)");
+    // Batches of 2000 yields in which the owner never parks mean the owner
+    // thread had not started yet (seen on a loaded x86 host: the batch took
+    // 67 ms). The first batch with a park only shows that it has started:
+    // when the owner starts late in a batch, few yields are left after its
+    // first park (seen at load 40: one park). The next full batch must show
+    // three or more parks: one park per batch is what a yield that keeps the
+    // interval gives (the stop at the batch's start).
+    let batch = |ctx: &mut Context| {
+        let before = parks_for_test(site);
+        assert_eq!(
+            eval_printed(
+                ctx,
+                "(let ((k 0)) (while (< k 2000) (thread-yield) (setq k (1+ k))) k)"
+            ),
+            "2000"
+        );
+        parks_for_test(site) - before
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while batch(ctx) == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the owner never parked at {site:?}"
+        );
+    }
+    // A loaded host can starve the owner for a whole batch (seen at load 40:
+    // zero parks at VmExec in the batch after the warm-up). Up to ten full
+    // batches are measured, and the first with three or more parks passes;
+    // under the mutation no batch can show more than one.
+    let mut parks = 0;
+    for _ in 0..10 {
+        parks = batch(ctx);
+        if parks >= 3 {
+            break;
+        }
+    }
     assert_eq!(
-        out, "(t t (2997 7 . 8) t)",
-        "the owner's flag appeared within the yield bound"
+        eval_printed(ctx, "(progn (setcar p4-cell t) (thread-join p4-site-th))"),
+        "2000",
+        "the owner stopped on its flag"
     );
+    assert!(
+        parks >= 3,
+        "in ten batches of 2000 Main yields the owner parked at most {parks} times at {site:?} per batch, wanted 3 or more"
+    );
+}
+
+/// The serial VM's owner mode (`SerialOwnerPort::stop_or_interrupt`, its
+/// back-edge poll): Main's yields keep releasing an owner parked there.
+#[test]
+fn main_thread_yield_ends_its_interval_for_an_owner_parked_on_a_held_stop() {
+    use super::super::parallel_exec::owner_ports::ParkSiteForTest;
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    main_yields_release_an_owner_parked_at(&mut ctx, ParkSiteForTest::SerialVm, "yw-serial");
     assert!(
         super::owner_local::serial_owner_runs_for_test() > runs_before,
         "the serial VM ran the owner"
-    );
-    assert!(
-        parks_for_test(ParkSiteForTest::SerialVm) >= 1,
-        "the owner parked at the serial VM's poll"
     );
     let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
 }
 
 /// The same contract on VmExec: its `OwnerPoll` back-edge, call and
-/// serial-request polls (one `poll_with` through `poll_running`). The owner
-/// first spins owner-locally (`p4-loop-rem`, 300000 steps) so it is running
-/// when Main starts yielding and parks at a VmExec poll, then runs
-/// `p4-yw-body`: `(lambda (n) (p4-loop-rem n) (p4-yw-body 1000))`. Without the
-/// spin the owner could set the flag before Main's first stop, and the row
-/// would not reach a park (seen once on treeroot under nojit).
+/// serial-request polls (one `poll_with` through `poll_running`).
 #[test]
 fn main_thread_yield_ends_its_interval_for_a_vmexec_owner_parked_on_a_held_stop() {
-    use super::super::parallel_exec::owner_ports::{ParkSiteForTest, parks_for_test};
+    use super::super::parallel_exec::owner_ports::ParkSiteForTest;
     let mut ctx = with_prelude();
-    assert_eq!(
-        eval_printed(
-            &mut ctx,
-            &format!(
-                "(progn (defvar p4-yw nil) {P4_YW_BODY}
-                   (fset 'p4-yw-spin (p4-bc 257 '(192 1 33 136 193 194 33 135) [p4-loop-rem p4-yw-body 1000] 3))
-                   (p4-yw-spin 1))"
-            )
-        ),
-        "(2997 7 . 8)"
-    );
     super::owner_local::force_vmexec_for_test(true);
     let runs_before = super::owner_local::serial_owner_runs_for_test();
-    let out = main_yields_until_the_owner_flag(&mut ctx, "(p4-thunk 'p4-yw-spin 300000)");
+    main_yields_release_an_owner_parked_at(&mut ctx, ParkSiteForTest::VmExec, "yw-vmexec");
     super::owner_local::force_vmexec_for_test(false);
-    assert_eq!(
-        out, "(t t (2997 7 . 8) t)",
-        "the owner's flag appeared within the yield bound"
-    );
     assert_eq!(
         super::owner_local::serial_owner_runs_for_test(),
         runs_before,
         "VmExec ran the owner"
     );
-    assert!(
-        parks_for_test(ParkSiteForTest::VmExec) >= 1,
-        "the owner parked at a VmExec poll"
-    );
     let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
 }
 
-/// The `nmjit` safepoint: the owner runs `p4-yw-sum`, 3000 calls of
-/// `p4-loop-rem` over 2000 steps, natively, polling at the compiled loop's
-/// safepoints. Main yields until the owner is done (`thread-live-p`).
-///
-/// Main runs the same work first, so the era's compiled `p4-loop-rem` (no
-/// cons reads, so the owner may enter Main's `MainPlain` leaf) exists before
-/// the owner starts and the owner's calls are native from the first one.
-/// Each Main yield hands a parked owner only the gap until Main's next
-/// interval stop (K3), so the owner's work has to fit in the yield bound.
-/// Native work fits by orders of magnitude. The owner's own warm-up did not:
-/// about 1000 interpreted calls of 2000 steps under ThreadSanitizer ran out
-/// of the bound at 78q as well (solo FAIL at 1dee2b3bec, 218 s). That a Main
-/// yield loop gives a parallel owner only a gap per yield is a mechanism
-/// gap, tracked separately (a yield hand-back should give the owner the
-/// turn until it next parks, GNU `thread-yield`); this row only pins that a
-/// parked owner runs at all.
+/// The `nmjit` safepoint: Main compiles `p4-loop-rem` first (`p4-yw-sum`
+/// 3000 x 2000), so the owner's calls run natively and it parks at the
+/// compiled loop's safepoints.
 #[cfg(feature = "jit")]
 #[test]
 fn main_thread_yield_ends_its_interval_for_an_owner_parked_at_an_nmjit_safepoint() {
-    use super::super::parallel_exec::owner_ports::{ParkSiteForTest, parks_for_test};
+    use super::super::parallel_exec::owner_ports::ParkSiteForTest;
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     s3b_sum_caller(&mut ctx, "p4-yw-sum", "p4-loop-rem");
-    // Open the era (an owner admission) and warm the compiled loop on Main.
+    // Open the era (an owner admission) and compile the loop on Main.
     assert_eq!(eval_printed(&mut ctx, "(p4-run 'p4-loop-rem 1)"), "(0 t)");
-    let main = eval_printed(&mut ctx, "(p4-yw-sum 3000 2000)");
-    let parks_before = parks_for_test(ParkSiteForTest::Nmjit);
+    let _ = eval_printed(&mut ctx, "(p4-yw-sum 3000 2000)");
     let before = ctx
         .parallel_turn_stats_snapshot()
         .expect("an open era has counters");
-    let out = eval_printed(
-        &mut ctx,
-        "(let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-yw-sum 3000 2000) \"yw-nm\")) (k 0))
-           (while (and (thread-live-p th) (< k 300000)) (thread-yield) (setq k (1+ k)))
-           (list (null (thread-live-p th)) (< k 300000) (thread-join th) (neomacs-thread-parallel-p th)))",
-    );
+    main_yields_release_an_owner_parked_at(&mut ctx, ParkSiteForTest::Nmjit, "yw-nmjit");
     let after = ctx
         .parallel_turn_stats_snapshot()
         .expect("an open era has counters");
-    assert_eq!(
-        out,
-        format!("(t t {main} t)"),
-        "the owner finished within the yield bound"
-    );
     assert!(
         after.nmjit_dispatches > before.nmjit_dispatches,
         "the owner ran the compiled loop: {after:?}"
-    );
-    assert!(
-        parks_for_test(ParkSiteForTest::Nmjit) > parks_before,
-        "the owner parked at an nmjit safepoint"
     );
     let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
@@ -5707,13 +5865,18 @@ fn escape_attribution_classifies_per_op_and_unadmitted_callees_and_exposes_plist
         true,
         true,
     );
+    // ALLOCATION A3: a cons body is admitted, so `ConsAlloc` is a per-op
+    // class now. On `VmExec` (no owner-book arm) the body's one `Cons`
+    // allocates under a ticket: exact 1 escape, not an unadmitted callee.
+    super::owner_local::force_vmexec_for_test(true);
     run_checked(
         &mut ctx,
         "(attr-call0 'attr-bc-cons)",
         TicketEscapeClass::ConsAlloc,
-        true,
+        false,
         true,
     );
+    super::owner_local::force_vmexec_for_test(false);
     run_checked(
         &mut ctx,
         "(attr-call0 'attr-bc-vector)",
@@ -5983,4 +6146,1040 @@ fn erroring_escaping_op_is_subtracted_from_dispatch_denominator_once() {
     }
     let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
+}
+
+/// Ring waiter N2: a Baton-to-Baton `thread-yield` ping-pong still hands each
+/// yield's turn to a parallel owner parked on the held stop. Main and a Green
+/// worker both loop on `thread-yield` until the owner sets `p4-yw`. Before
+/// N2 a ready Green peer short-circuited the parked-owner check, so the two
+/// Baton threads handed the interval to each other and the owner stayed
+/// parked: GNU's `thread-yield` lets every other thread run, the owner
+/// included.
+#[test]
+fn a_baton_yield_ping_pong_still_hands_turns_to_a_parked_owner() {
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            &format!(
+                "(progn (defvar p4-yw nil) {P4_YW_BODY}
+                   (fset 'p4-yw-spin (p4-bc 257 '(192 1 33 136 193 194 33 135) [p4-loop-rem p4-yw-body 1000] 3))
+                   (p4-yw-spin 1))"
+            )
+        ),
+        "(2997 7 . 8)"
+    );
+    let out = eval_printed(
+        &mut ctx,
+        "(progn (setq p4-yw nil)
+           (let* ((owner (neomacs-make-parallel-thread (p4-thunk 'p4-yw-spin 300000) \"pp-owner\"))
+                  (peer (make-thread (lambda ()
+                                       (let ((k 0))
+                                         (while (and (null p4-yw) (< k 300000))
+                                           (thread-yield) (setq k (1+ k)))))
+                                     \"pp-peer\"))
+                  (k 0))
+             (while (and (null p4-yw) (< k 300000)) (thread-yield) (setq k (1+ k)))
+             (thread-join peer)
+             (list p4-yw (< k 300000) (thread-join owner) (neomacs-thread-parallel-p owner))))",
+    );
+    assert_eq!(
+        out, "(t t (2997 7 . 8) t)",
+        "the parked owner progressed while two Baton threads yielded to each other"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// Define `p4-yw-spin` (the parked-owner body the yield rows share):
+/// `(lambda (n) (p4-loop-rem n) (p4-yw-body 1000))`.
+fn define_yield_spin(ctx: &mut Context) {
+    assert_eq!(
+        eval_printed(
+            ctx,
+            &format!(
+                "(progn (defvar p4-yw nil) {P4_YW_BODY}
+                   (fset 'p4-yw-spin (p4-bc 257 '(192 1 33 136 193 194 33 135) [p4-loop-rem p4-yw-body 1000] 3))
+                   (p4-yw-spin 1))"
+            )
+        ),
+        "(2997 7 . 8)"
+    );
+}
+
+/// Step (b), the GNU contract: once another thread wins the lock at a
+/// `thread-yield`, it keeps it until its own switch point (thread.c
+/// `yield_callback`; on the attested oracle a worker's 3M-step loop went
+/// from 0 to done inside one yield). With a 30 s window, Main's yields while
+/// the owner runs open a window that lasts until the owner finishes: the loop
+/// ends with the owner dead. The row asserts at least one window and a
+/// finished owner, not exactly one window: an owner that blocks for a moment
+/// (a ticket) ends a window early. RED before the window: each yield gave the
+/// owner only the gap until Main's next interval (no window counter moved).
+#[test]
+fn a_yield_window_runs_a_parked_owner_until_it_finishes() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    define_yield_spin(&mut ctx);
+    ctx.set_yield_window_quantum_for_test(std::time::Duration::from_secs(30));
+    let windows_before = ctx.yield_windows_opened_for_test();
+    let out = eval_printed(
+        &mut ctx,
+        "(progn (setq p4-yw nil)
+           (let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-yw-spin 300000) \"yw-win\")) (k 0))
+             (while (and (thread-live-p th) (< k 300000)) (thread-yield) (setq k (1+ k)))
+             (list (thread-live-p th) (< k 300000) (thread-join th) (neomacs-thread-parallel-p th))))",
+    );
+    let windows = ctx.yield_windows_opened_for_test() - windows_before;
+    assert_eq!(
+        out, "(nil t (2997 7 . 8) t)",
+        "the owner finished while Main yielded"
+    );
+    assert!(windows >= 1, "a yield window opened for the parked owner");
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// Step (b): a yield window ends as soon as the owner blocks, not at its
+/// deadline (GNU: the winner keeps the lock only until its own switch
+/// point; `condition-wait` is one, thread.c :446-471). The owner spins,
+/// then calls the interpreted `p4-cv-block`, which waits on a condition
+/// variable under a ticket. With a 30 s window, Main sees the owner waiting
+/// well inside the bound. Mutation (the window ignores a blocked owner):
+/// Main's first yield returns only at the 30 s deadline.
+#[test]
+fn a_yield_window_ends_when_the_owner_blocks() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    eval_printed(
+        &mut ctx,
+        "(progn (defvar p4-stage nil) (defvar p4-m (make-mutex)) (defvar p4-cv (make-condition-variable p4-m))
+           (fset 'p4-cv-block (lambda (n) (mutex-lock p4-m) (unwind-protect (progn (setq p4-stage 'waiting) (condition-wait p4-cv)) (mutex-unlock p4-m)) (setq p4-stage 'woken) n))
+           (fset 'p4-cv-spin (p4-bc 257 '(192 1 33 136 193 194 33 135) [p4-loop-rem p4-cv-block 1000] 3)))",
+    );
+    ctx.set_yield_window_quantum_for_test(std::time::Duration::from_secs(30));
+    let windows_before = ctx.yield_windows_opened_for_test();
+    let started = std::time::Instant::now();
+    let out = eval_printed(
+        &mut ctx,
+        "(progn (setq p4-stage nil)
+           (let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-cv-spin 300000) \"yw-cv\")) (k 0))
+             (while (and (null (eq p4-stage 'waiting)) (< k 300000)) (thread-yield) (setq k (1+ k)))
+             (mutex-lock p4-m) (condition-notify p4-cv t) (mutex-unlock p4-m)
+             (let ((result (thread-join th))) (list p4-stage result (neomacs-thread-parallel-p th)))))",
+    );
+    let elapsed = started.elapsed();
+    assert!(
+        ctx.yield_windows_opened_for_test() > windows_before,
+        "a yield opened a window for the parked owner"
+    );
+    assert_eq!(out, "(woken 1000 t)", "the owner blocked, then woke");
+    assert!(
+        elapsed < std::time::Duration::from_secs(20),
+        "the window ended when the owner blocked, not at its 30 s deadline: {elapsed:?}"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// Define `p4-cell-spin`, an owner body that runs until Main sets the car
+/// of its CELL argument: `(lambda (cell n) (while (null (car cell))
+/// (p4-loop-rem n)) n)`. The flag is a cons field, read owner-locally
+/// (`Sealed(ConsFieldRead)`); a special-variable flag would make the body an
+/// unadmitted callee that runs whole under one ticket and never sees Main's
+/// store. `p4-cell` holds the cell.
+fn define_stoppable_spin(ctx: &mut Context) {
+    eval_printed(
+        ctx,
+        "(progn (defvar p4-cell nil)
+           (fset 'p4-cell-spin (p4-bc 514 '(1 64 132 12 0 192 1 33 136 130 0 0 135) [p4-loop-rem] 4)))",
+    );
+}
+
+/// Step (b): a ready Baton peer ends a yield window at once, so a
+/// Baton-to-Baton yield ping-pong stays fast beside an owner that never
+/// finishes on its own. The window's give-back still ends the keeper's stop,
+/// so the parked owner runs in each gap (N2's row covers its progress). The
+/// row uses a 1 s window and 20 peer yields: with the window, the ping-pong
+/// takes milliseconds; under the mutation (the window ignores a ready Baton
+/// peer) every Main yield waits out its 1 s, so the row fails on its 10 s
+/// bound after about 20 s instead of hanging.
+#[test]
+fn a_ready_baton_peer_ends_a_yield_window_at_once() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    define_stoppable_spin(&mut ctx);
+    ctx.set_yield_window_quantum_for_test(std::time::Duration::from_secs(1));
+    let windows_before = ctx.yield_windows_opened_for_test();
+    let started = std::time::Instant::now();
+    let out = eval_printed(
+        &mut ctx,
+        "(progn (setq p4-cell (list nil))
+           (let* ((owner (neomacs-make-parallel-thread (p4-thunk 'p4-cell-spin p4-cell 100000) \"pp-owner\"))
+                  (peer (make-thread (lambda () (let ((k 0)) (while (< k 20) (thread-yield) (setq k (1+ k)))) 'peer-done) \"pp-peer\")))
+             ;; Main yields only while the peer lives: with the peer gone,
+             ;; each yield would rightly wait out its window.
+             (while (thread-live-p peer) (thread-yield))
+             (let ((peer-result (thread-join peer)))
+               (setcar p4-cell t)
+               (list peer-result (thread-join owner)))))",
+    );
+    let elapsed = started.elapsed();
+    assert_eq!(out, "(peer-done 100000)", "both threads finished");
+    assert!(
+        ctx.yield_windows_opened_for_test() > windows_before,
+        "Main's yields opened windows for the parked owner"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(10),
+        "a ready Baton peer ended each window at once: {elapsed:?}"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// Step (b): a Baton peer whose `sleep-for` ends inside a yield window ends
+/// the window (GNU's `thread-yield` lets every other thread run, so a
+/// sleeper whose time is up competes for the lock). Main yields while the
+/// peer sleeps 300 ms beside a parked owner, with 30 s windows; the window
+/// expires the peer's deadline at its next step and ends, so the loop ends
+/// in about 300 ms. Mutation (the window does not expire deadlines or poll
+/// the selectors): the yield returns only at the 30 s deadline, and the row
+/// fails on its 10 s bound.
+#[test]
+fn a_sleeping_baton_peer_whose_time_is_up_ends_a_yield_window() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    define_stoppable_spin(&mut ctx);
+    ctx.set_yield_window_quantum_for_test(std::time::Duration::from_secs(30));
+    let windows_before = ctx.yield_windows_opened_for_test();
+    let started = std::time::Instant::now();
+    let out = eval_printed(
+        &mut ctx,
+        "(progn (setq p4-cell (list nil))
+           (let* ((owner (neomacs-make-parallel-thread (p4-thunk 'p4-cell-spin p4-cell 100000) \"sl-owner\"))
+                  (peer (make-thread (lambda () (sleep-for 0.3) 'slept) \"sl-peer\")))
+             (while (thread-live-p peer) (thread-yield))
+             (let ((peer-result (thread-join peer)))
+               (setcar p4-cell t)
+               (list peer-result (thread-join owner)))))",
+    );
+    let elapsed = started.elapsed();
+    assert_eq!(out, "(slept 100000)", "both threads finished");
+    assert!(
+        ctx.yield_windows_opened_for_test() > windows_before,
+        "Main's yields opened windows for the parked owner"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(10),
+        "the peer's expired sleep ended the window: {elapsed:?}"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// Step (b) at the production quantum: the owner computes `p4-yw-sum`
+/// (3000 calls over 2000 steps) while Main yields until it is done. Every
+/// yield that finds the owner parked opens a window of up to
+/// `YIELD_WINDOW_QUANTUM`, so the owner's work takes few windows, each a real
+/// slice of owner progress. Main's yield count is not the measure: a yield
+/// that finds the owner waiting for a serial ticket rather than parked serves
+/// the ticket and opens no window (macmini arm64 counted 9666 such yields in
+/// one run). The upper bound scales with the run's wall time, so it holds in
+/// TSan and debug builds. Mutation (the yield takes the ordinary transfer): no
+/// window opens.
+#[test]
+fn a_main_yield_loop_needs_few_windows_at_the_production_quantum() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    s3b_sum_caller(&mut ctx, "p4-yw-sum", "p4-loop-rem");
+    let windows_before = ctx.yield_windows_opened_for_test();
+    let started = std::time::Instant::now();
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-yw-sum 3000 2000) \"yw-q\")) (k 0))
+           (while (and (thread-live-p th) (< k 300000)) (thread-yield) (setq k (1+ k)))
+           (list (null (thread-live-p th)) (thread-join th)))",
+    );
+    let elapsed = started.elapsed();
+    let windows = ctx.yield_windows_opened_for_test() - windows_before;
+    let main = eval_printed(&mut ctx, "(p4-yw-sum 3000 2000)");
+    assert_eq!(
+        out,
+        format!("(t {main})"),
+        "the owner finished with Main's result"
+    );
+    assert!(windows >= 1, "Main's yields opened windows for the owner");
+    // Each window runs to its 4 ms deadline unless the owner finishes or
+    // blocks, so the count is bounded by the run's own length: at most one
+    // window per 2 ms of wall time (twice the quantum's rate) plus slack.
+    // This scales with the build (TSan, debug) instead of a fixed count.
+    let bound = elapsed.as_millis() as u64 / 2 + 10;
+    assert!(
+        windows <= bound,
+        "{windows} windows in {elapsed:?}: each window should give the owner a real slice"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn fast_reattach_hits_on_same_world_escapes_without_gc() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    // Open the era and warm `p4-loop-expt` once.
+    assert_eq!(eval_printed(&mut ctx, "(p4-run 'p4-loop-expt 5)"), "(5 t)");
+
+    let (hits_before, fallbacks_before) = super::serial_detach::fast_reattach_counts_for_test();
+    assert_eq!(
+        eval_printed(&mut ctx, "(p4-run 'p4-loop-expt 100)"),
+        "(100 t)"
+    );
+    let (hits_after, fallbacks_after) = super::serial_detach::fast_reattach_counts_for_test();
+
+    let hits_delta = hits_after - hits_before;
+    let fallbacks_delta = fallbacks_after - fallbacks_before;
+    assert!(
+        hits_delta >= 100,
+        "100 escaping iterations on same World/carrier without GC must use fast reattach: hits={hits_delta}, fallbacks={fallbacks_delta}"
+    );
+    // Only the initial thread-entry attach (from `OwnerSerialState::begin`)
+    // takes the full path; every mid-turn escape reattach takes the fast path.
+    assert!(
+        fallbacks_delta <= 1,
+        "no mid-turn escape should fall back to full reset when no GC ran: hits={hits_delta}, fallbacks={fallbacks_delta}"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn fast_reattach_fails_closed_on_gc_between_escapes_and_invalidates_caches() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    // Open the era and define a two-phase escaping owner:
+    // 1. Escape to run regex/symbol-name/multibyte-string ops (populating
+    //    GC-sensitive carrier caches), set `fr-ready`, then spin owner-locally
+    //    waiting for Main to run `(garbage-collect)` and flip `fr-go`.
+    // 2. Escape again after GC and verify regex, symbol-name, and multibyte
+    //    indexing still produce exact GNU results.
+    eval_printed(
+        &mut ctx,
+        "(progn
+           (defvar fr-ready nil)
+           (defvar fr-go nil)
+           (defvar fr-str (copy-sequence \"a\\u00e9b\\u00e9c\"))
+           (fset 'fr-phase1 (lambda ()
+                              (let ((m (string-match \"b\\\\(é\\\\)c\" fr-str))
+                                    (n (symbol-name 'fr-phase1))
+                                    (c (aref fr-str 3)))
+                                (setq fr-ready t)
+                                (list m n c))))
+           (fset 'fr-check-go (lambda () fr-go))
+           (fset 'fr-phase2 (lambda ()
+                              (list (string-match \"b\\\\(é\\\\)c\" fr-str)
+                                    (symbol-name 'fr-phase2)
+                                    (aref fr-str 3))))
+           ;; Admitted owner-local loop: call fr-phase1, spin until fr-check-go, call fr-phase2.
+           ;; Bytes: Const0(fr-phase1) Call0 Dup
+           ;; loop: Const1(fr-check-go) Call0 GotoIfNil(loop)
+           ;; Const2(fr-phase2) Call0 Cons Return -> use Call2(list) instead of Cons so body stays admitted!
+           (fset 'fr-body
+                 (p4-bc 0 '(192 193 32 194 32 131 3 0 195 32 34 135)
+                        [list fr-phase1 fr-check-go fr-phase2] 5)))",
+    );
+    // Warm the era once.
+    assert_eq!(eval_printed(&mut ctx, "(p4-run 'p4-loop-rem 1)"), "(0 t)");
+    let (_, fallbacks_before) = super::serial_detach::fast_reattach_counts_for_test();
+
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (symbol-function 'fr-body) \"fr-gc\"))
+               (k 0))
+           (while (and (null fr-ready) (< k 200000))
+             (thread-yield)
+             (setq k (1+ k)))
+           ;; Force a real GC while the owner is detached/escaping, then let it finish.
+           (garbage-collect)
+           (setq fr-go t)
+           (list fr-ready (thread-join th) (neomacs-thread-parallel-p th)))",
+    );
+    let (hits_after, fallbacks_after) = super::serial_detach::fast_reattach_counts_for_test();
+    assert_eq!(
+        out, "(t ((2 \"fr-phase1\" 233) (2 \"fr-phase2\" 233)) t)",
+        "post-GC regex, symbol-name, and multibyte indexing must match GNU"
+    );
+    assert!(
+        hits_after >= 1,
+        "pre-GC escapes must still exercise fast reattach: hits={hits_after}"
+    );
+    assert!(
+        fallbacks_after - fallbacks_before >= 2,
+        "forcing GC between escapes must fail closed to full reset (entry + post-GC fallback >= 2, got {})",
+        fallbacks_after - fallbacks_before
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn fast_reattach_invalidates_string_pos_cache_on_width_changing_main_mutation() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    // Multibyte string "éa" (2 chars, 3 bytes: [0xc3, 0xa9, 0x61]):
+    // char 0 = ?é (2 bytes), char 1 = ?a (97, byte offset 2).
+    // Owner reads `(aref sp-str 1)` -> 97, caching (char_pos=1 -> byte_pos=2)
+    // in its thread-local `string_pos_cache`.
+    // Main mutates `sp-str` IN PLACE (exact same Value, `data` pointer, and
+    // `sbytes == 3`) to "aé" ([0x61, 0xc3, 0xa9]): char 1 is now ?é (233) at
+    // byte offset 1. Main's mutation bumps only Main's thread-local `EPOCH`.
+    // Owner fast-reattaches without GC and reads `(aref sp-str 1)` -> MUST get
+    // 233 (removing `reset_string_pos_cache()` in `carrier_tls.rs` fails this
+    // test RED because the owner reads the stale byte offset 2 = 0xa9).
+    let sp_str = ctx
+        .eval_str(
+            "(progn
+               (defvar sp-ready nil)
+               (defvar sp-go nil)
+               (defvar sp-str (copy-sequence \"\\u00e9a\"))
+               (fset 'sp-read (lambda () (aref sp-str 1)))
+               (fset 'sp-phase1 (lambda () (prog1 (sp-read) (setq sp-ready t))))
+               (fset 'sp-check-go (lambda () sp-go))
+               (fset 'sp-body
+                     (p4-bc 0 '(192 193 32 194 32 131 3 0 195 32 34 135)
+                            [list sp-phase1 sp-check-go sp-read] 5))
+               sp-str)",
+        )
+        .expect("setup sp-str");
+    assert_eq!(eval_printed(&mut ctx, "(p4-run 'p4-loop-rem 1)"), "(0 t)");
+    let gc_before = ctx.tagged_heap.gc_collections();
+    let (hits_before, _) = super::serial_detach::fast_reattach_counts_for_test();
+
+    let th = ctx
+        .eval_str("(neomacs-make-parallel-thread (symbol-function 'sp-body) \"sp-width\")")
+        .expect("spawn owner");
+    ctx.eval_str(
+        "(let ((k 0))
+           (while (and (null sp-ready) (< k 200000))
+             (thread-yield)
+             (setq k (1+ k))))",
+    )
+    .expect("wait for owner phase 1");
+
+    // Mutate `sp-str` in place on Main: same data pointer, same sbytes (3),
+    // shifted multibyte char boundaries ("éa" -> "aé"), zero GC.
+    let ptr_before = sp_str.as_lisp_string().expect("string").as_bytes().as_ptr();
+    let sbytes_before = sp_str.as_lisp_string().expect("string").sbytes();
+    assert_eq!(sbytes_before, 3);
+    sp_str.with_lisp_string_mut(|s| {
+        s.mutate_bytes(|bytes| {
+            bytes.clear();
+            bytes.extend_from_slice("aé".as_bytes());
+        });
+    });
+    assert_eq!(
+        sp_str.as_lisp_string().expect("string").as_bytes().as_ptr(),
+        ptr_before,
+        "in-place mutation must preserve data pointer so only string_pos_cache invalidation can save the owner"
+    );
+    assert_eq!(sp_str.as_lisp_string().expect("string").sbytes(), 3);
+
+    ctx.eval_str("(setq sp-go t)").expect("release owner");
+    let joined = ctx
+        .apply(neovm_value::value::Value::symbol("thread-join"), vec![th])
+        .expect("join owner");
+    let is_par = ctx
+        .apply(
+            neovm_value::value::Value::symbol("neomacs-thread-parallel-p"),
+            vec![th],
+        )
+        .expect("parallel-p");
+    let gc_after = ctx.tagged_heap.gc_collections();
+    let (hits_after, _) = super::serial_detach::fast_reattach_counts_for_test();
+
+    assert_eq!(
+        print_value(&joined),
+        "(97 233)",
+        "fast reattach must invalidate string_pos_cache so owner reads ?é (233), not stale byte offset 2"
+    );
+    assert_eq!(print_value(&is_par), "t");
+    assert_eq!(
+        gc_before, gc_after,
+        "test intends to cover non-GC mutation under fast reattach"
+    );
+    assert!(
+        hits_after > hits_before,
+        "fast reattach must have been taken during the non-GC width-changing mutation"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn fast_reattach_kept_caches_revalidate_across_main_mutations() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    // Covers all three kept carrier-TLS caches across same-World fast reattach
+    // with Main mutating between detach and reattach (zero GC):
+    // 1. Regex compiled pattern cache (`\\sw`) across Main's `modify-syntax-entry`;
+    // 2. `SUBR_BY_SYM` across Main's `unintern` (bumps `symbol_registry_epoch`);
+    // 3. JIT-inlined / cached callee across Main's `defalias`.
+    eval_printed(
+        &mut ctx,
+        "(progn
+           (defvar kc-ready nil)
+           (defvar kc-go nil)
+           (defvar kc-st (copy-syntax-table))
+           ;; Callee mutated by Main via `defalias` between owner's fast-reattach phases:
+           (fset 'kc-callee (p4-bc 257 '(137 192 92 135) [1] 3))
+           (fset 'kc-callee-v2 (p4-bc 257 '(137 192 92 135) [100] 3))
+           ;; Loop calling `kc-callee` (admitted; compiles under JIT):
+           (fset 'kc-call-loop
+                 (p4-bc 257 '(192 137 137 3 87 131 19 0 1 193 2 33 92 178 2 84 130 2 0 1 135)
+                        [0 kc-callee] 6))
+           (fset 'kc-unintern-probe-fn (lambda () (unintern 'kc-ephemeral-sym)))
+           (fset 'kc-phase1
+                 (lambda ()
+                   (set-syntax-table kc-st)
+                   (let ((r1 (string-match \"\\\\sw\" \"a\"))
+                         (s1 (car '(11 22)))
+                         (j1 (kc-call-loop 10)))
+                     (setq kc-ready t)
+                     (list r1 s1 j1))))
+           (fset 'kc-check-go (lambda () kc-go))
+           (fset 'kc-phase2
+                 (lambda ()
+                   (set-syntax-table kc-st)
+                   (let ((r2 (string-match \"\\\\sw\" \"a\"))
+                         (s2 (car '(33 44)))
+                         (j2 (kc-call-loop 10)))
+                     (list r2 s2 j2))))
+           (fset 'kc-body
+                 (p4-bc 0 '(192 193 32 194 32 131 3 0 195 32 34 135)
+                        [list kc-phase1 kc-check-go kc-phase2] 5)))",
+    );
+    // Warm `kc-call-loop` and open era before measuring.
+    assert_eq!(
+        eval_printed(&mut ctx, "(p4-run 'kc-call-loop 10)"),
+        "(55 t)"
+    );
+    let gc_before = ctx.tagged_heap.gc_collections();
+    let (hits_before, _) = super::serial_detach::fast_reattach_counts_for_test();
+
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (symbol-function 'kc-body) \"kc-mut\"))
+               (k 0))
+           (while (and (null kc-ready) (< k 200000))
+             (thread-yield)
+             (setq k (1+ k)))
+           ;; 1. Mutate syntax table (invalidates regex cache via SYNTAX_TABLE_MUTATION_EPOCH)
+           (modify-syntax-entry ?a \".\" kc-st)
+           ;; 2. Unintern a symbol (bumps symbol_registry_epoch, invalidating SUBR_BY_SYM)
+           (intern \"kc-temp-subr-epoch-bump\")
+           (unintern \"kc-temp-subr-epoch-bump\" obarray)
+           ;; 3. Redefine JIT/cached callee via defalias (bumps function_epoch)
+           (defalias 'kc-callee (symbol-function 'kc-callee-v2))
+           (setq kc-go t)
+           (list (thread-join th) (neomacs-thread-parallel-p th)))",
+    );
+    let gc_after = ctx.tagged_heap.gc_collections();
+    let (hits_after, _) = super::serial_detach::fast_reattach_counts_for_test();
+
+    // sum_{i=0..9} (i + 1) = 55; sum_{i=0..9} (i + 100) = 1045.
+    assert_eq!(
+        out, "(((0 11 55) (nil 33 1045)) t)",
+        "kept regex, SUBR_BY_SYM, and JIT/function-cell caches must all revalidate across Main mutations under fast reattach"
+    );
+    assert_eq!(
+        gc_before, gc_after,
+        "test intends to cover non-GC mutations under fast reattach"
+    );
+    assert!(
+        hits_after > hits_before,
+        "fast reattach must have been taken across Main's mutations"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn owner_local_uncontended_mutex_lock_unlock_takes_zero_escapes() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    eval_printed(
+        &mut ctx,
+        "(progn
+           (defvar b22-mx (make-mutex \"b22-mx\"))
+           ;; (lambda (m n) (let ((i 0)) (while (< i n) (mutex-lock m) (mutex-lock m) (mutex-unlock m) (mutex-unlock m) (setq i (1+ i))) i))
+           (fset 'b22-loop
+                 (p4-bc 514 '(192 137 2 87 131 27 0 193 3 33 136 193 3 33 136 194 3 33 136 194 3 33 136 84 130 1 0 135)
+                        [0 mutex-lock mutex-unlock] 6))
+           ;; 0-arg wrapper thunk calling (b22-loop b22-mx n)
+           (fset 'b22-thunk (lambda (m n) (p4-bc 0 '(192 193 194 34 135) (vector 'b22-loop m n) 4))))",
+    );
+    // Warm `b22-loop` admission memo once on an owner.
+    let warm = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (b22-thunk b22-mx 5) \"b22-warm\")))
+           (list (thread-join th) (neomacs-thread-parallel-p th)))",
+    );
+    assert_eq!(warm, "(5 t)");
+
+    let before = ctx.parallel_turn_stats_snapshot().unwrap();
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (b22-thunk b22-mx 5000) \"b22-run\")))
+           (list (thread-join th) (neomacs-thread-parallel-p th)))",
+    );
+    assert_eq!(out, "(5000 t)");
+    let after = ctx.parallel_turn_stats_snapshot().unwrap();
+
+    assert_eq!(
+        after.escapes - before.escapes,
+        0,
+        "20,000 uncontended mutex-lock/mutex-unlock calls (including recursive depth 2) must take 0 escapes"
+    );
+    assert!(
+        after.owner_local_dispatches - before.owner_local_dispatches >= 5000 * 16,
+        "loop must run turn-free on the serial owner VM"
+    );
+    // Verify mutex is cleanly unlocked afterwards by locking/unlocking on Main.
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (mutex-lock b22-mx) (mutex-unlock b22-mx) 'ok)"
+        ),
+        "ok"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn owner_local_mutex_wrong_type_and_not_owner_escape_with_gnu_errors() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    eval_printed(
+        &mut ctx,
+        "(progn
+           (defvar b22-err-free (make-mutex \"b22-err-free\"))
+           (defvar b22-err-main (make-mutex \"b22-err-main\"))
+           (fset 'b22-lock1 (lambda (x) (p4-bc 0 '(192 193 33 135) (vector 'mutex-lock x) 3)))
+           (fset 'b22-unlock1 (lambda (x) (p4-bc 0 '(192 193 33 135) (vector 'mutex-unlock x) 3))))",
+    );
+    let wta_lock = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (b22-lock1 42) \"wta-l\")))
+           (list (thread-join th) (thread-last-error) (neomacs-thread-parallel-p th)))",
+    );
+    assert_eq!(wta_lock, "(nil (wrong-type-argument mutexp 42) t)");
+
+    let wta_unlock = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (b22-unlock1 nil) \"wta-u\")))
+           (list (thread-join th) (thread-last-error) (neomacs-thread-parallel-p th)))",
+    );
+    assert_eq!(wta_unlock, "(nil (wrong-type-argument mutexp nil) t)");
+
+    let unowned_free = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (b22-unlock1 b22-err-free) \"unowned-free\")))
+           (list (thread-join th) (thread-last-error) (neomacs-thread-parallel-p th)))",
+    );
+    assert_eq!(
+        unowned_free,
+        "(nil (error \"Cannot unlock mutex owned by another thread\") t)"
+    );
+
+    eval_printed(&mut ctx, "(mutex-lock b22-err-main)");
+    let unowned_main = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (b22-unlock1 b22-err-main) \"unowned-main\")))
+           (list (thread-join th) (thread-last-error) (neomacs-thread-parallel-p th)))",
+    );
+    assert_eq!(
+        unowned_main,
+        "(nil (error \"Cannot unlock mutex owned by another thread\") t)"
+    );
+    eval_printed(&mut ctx, "(mutex-unlock b22-err-main)");
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn owner_local_mutex_recursive_depth_overflow_escapes_without_wrapping() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    let mx_val = ctx
+        .eval_str("(defvar b22-ovf-mx (make-mutex \"b22-ovf-mx\")) b22-ovf-mx")
+        .expect("create mutex");
+    let mx_handle = ctx
+        .threads
+        .mutex_id_from_handle(&mx_val)
+        .expect("mutex handle");
+
+    // 1. Direct atomic payload unit check: depth == u32::MAX refuses turn-free
+    //    re-entrant lock without wrapping, and serial lock returns DepthExhausted.
+    {
+        let payload = ctx.threads.mutex_payload(mx_handle).expect("payload");
+        assert!(payload.try_lock_uncontended(77));
+        payload.set_depth_for_test(u32::MAX);
+        assert!(
+            !payload.try_lock_uncontended(77),
+            "depth == u32::MAX must fail turn-free lock so caller escapes"
+        );
+        assert_eq!(
+            payload.lock_serial_or_mark_waiter(77),
+            neovm_value::heap_types::threading::MutexSerialLock::DepthExhausted,
+            "serial lock at u32::MAX must report DepthExhausted without wrapping"
+        );
+        // Verify depth stayed u32::MAX (did not wrap to 0) and still owned by 77:
+        match payload.ownership() {
+            neovm_value::heap_types::threading::MutexOwnership::Locked { owner, depth } => {
+                assert_eq!(owner.native_key(), 77);
+                assert_eq!(depth.get(), u32::MAX);
+            }
+            other => panic!("expected Locked at u32::MAX, got {other:?}"),
+        }
+        // Reset back to depth 1 and unlock cleanly.
+        payload.set_depth_for_test(1);
+        assert!(payload.try_unlock_uncontended(77, || false));
+    }
+
+    // 2. End-to-end parallel owner: lock `b22-ovf-mx`, escape via `b22-max-depth`
+    //    hook (on Main/ticket) to set depth to `u32::MAX`, then return to
+    //    turn-free owner bytecode and execute `(mutex-lock b22-ovf-mx)` -> must
+    //    escape cleanly and signal "Mutex recursion depth limit exceeded" while
+    //    leaving `b22-ovf-mx` locked at depth `u32::MAX`.
+    eval_printed(
+        &mut ctx,
+        "(progn
+           (defvar b22-ovf-gate (make-mutex \"b22-ovf-gate\"))
+           (defvar b22-ovf-ready nil)
+           (mutex-lock b22-ovf-gate)
+           ;; (lambda () (mutex-lock b22-ovf-mx) (setq b22-ovf-ready t) (mutex-lock b22-ovf-gate) (mutex-unlock b22-ovf-gate) (mutex-lock b22-ovf-mx))
+           ;; Use an admitted owner-local body calling a helper that sets ready+waits on gate,
+           ;; then performs a turn-free (mutex-lock b22-ovf-mx) right after!
+           (fset 'b22-ovf-wait (lambda ()
+                                 (setq b22-ovf-ready t)
+                                 (mutex-lock b22-ovf-gate)
+                                 (mutex-unlock b22-ovf-gate)))
+           (fset 'b22-ovf-body
+                 (p4-bc 0 '(192 193 33 136 194 32 136 192 193 33 135)
+                        (vector 'mutex-lock b22-ovf-mx 'b22-ovf-wait) 4)))",
+    );
+    let th_val = ctx
+        .eval_str("(neomacs-make-parallel-thread (symbol-function 'b22-ovf-body) \"b22-ovf\")")
+        .expect("spawn owner");
+    ctx.eval_str("(while (null b22-ovf-ready) (thread-yield))")
+        .expect("wait for owner to acquire b22-ovf-mx");
+    // Owner now holds `b22-ovf-mx` at depth 1 and is parked on `b22-ovf-gate`.
+    {
+        let payload = ctx.threads.mutex_payload(mx_handle).expect("payload");
+        match payload.ownership() {
+            neovm_value::heap_types::threading::MutexOwnership::Locked { owner, depth } => {
+                assert_ne!(owner.native_key(), 0, "owner must hold b22-ovf-mx");
+                assert_eq!(depth.get(), 1);
+            }
+            other => panic!("expected owner to hold b22-ovf-mx, got {other:?}"),
+        }
+        payload.set_depth_for_test(u32::MAX);
+    }
+    ctx.eval_str("(mutex-unlock b22-ovf-gate)")
+        .expect("release gate");
+    ctx.eval_str("(setq b22-ovf-th nil)").unwrap();
+    let joined = ctx
+        .apply(
+            neovm_value::value::Value::symbol("thread-join"),
+            vec![th_val],
+        )
+        .expect("join");
+    assert!(joined.is_nil());
+    let last_err = eval_printed(&mut ctx, "(thread-last-error)");
+    assert_eq!(
+        last_err, "(error \"Mutex recursion depth limit exceeded\")",
+        "owner-local recursive lock at u32::MAX must signal exact overflow error"
+    );
+    // Verify depth stayed u32::MAX (never wrapped to 0)
+    {
+        let payload = ctx.threads.mutex_payload(mx_handle).expect("payload");
+        match payload.ownership() {
+            neovm_value::heap_types::threading::MutexOwnership::Locked { depth, .. } => {
+                assert_eq!(depth.get(), u32::MAX);
+            }
+            other => panic!("mutex must remain locked at u32::MAX after overflow, got {other:?}"),
+        }
+    }
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn owner_local_mutex_final_unlock_delivers_pending_thread_signal_not_nested() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    let mx_val = ctx
+        .eval_str("(defvar b22-sig-mx (make-mutex \"b22-sig-mx\")) b22-sig-mx")
+        .expect("create mutex");
+    let mx_handle = ctx
+        .threads
+        .mutex_id_from_handle(&mx_val)
+        .expect("mutex handle");
+
+    // 1. Direct atomic payload unit check (matches GNU `lisp_mutex_unlock` +
+    //    `mutex_unlock_callback`, src/thread.c:259-271, 372-379):
+    //    - nested unlock (depth 2 -> 1) does NOT consult `signal_pending` and succeeds;
+    //    - final unlock (depth 1 -> 0) consults `signal_pending`: when true, returns
+    //      `false` WITHOUT releasing so the caller escapes to release + raise signal.
+    {
+        let payload = ctx.threads.mutex_payload(mx_handle).expect("payload");
+        assert!(payload.try_lock_uncontended(99));
+        assert!(payload.try_lock_uncontended(99));
+        let mut probed = false;
+        assert!(
+            payload.try_unlock_uncontended(99, || {
+                probed = true;
+                true
+            }),
+            "nested unlock (depth 2 -> 1) must succeed without probing signal_pending"
+        );
+        assert!(
+            !probed,
+            "nested unlock must not probe signal_pending (GNU thread.c:264-265)"
+        );
+        assert!(
+            !payload.try_unlock_uncontended(99, || {
+                probed = true;
+                true
+            }),
+            "final unlock with pending signal must fail fast path so serial path unlocks & raises"
+        );
+        assert!(probed, "final unlock must check signal_pending");
+        assert!(
+            payload.is_owned_by(99),
+            "failed fast unlock must leave mutex owned at depth 1 for serial unlock"
+        );
+        assert!(payload.try_unlock_uncontended(99, || false));
+    }
+
+    // 2. End-to-end GNU 31.1 oracle parity form on a thread:
+    //    uncontended lock, recursive lock, and nested unlock do NOT raise;
+    //    final unlock releases the mutex AND raises the pending thread-signal.
+    let gnu_form_out = eval_printed(
+        &mut ctx,
+        "(progn
+           (defvar b22-gnu-mx (make-mutex \"b22-gnu-sig\"))
+           (defvar b22-gnu-log nil)
+           (let ((th (make-thread
+                      (lambda ()
+                        (mutex-lock b22-gnu-mx)
+                        (mutex-lock b22-gnu-mx)
+                        (setq b22-gnu-log (cons 'locked-2 b22-gnu-log))
+                        (mutex-unlock b22-gnu-mx)
+                        (setq b22-gnu-log (cons 'nested-unlock-ok b22-gnu-log))
+                        (condition-case e
+                            (progn
+                              (mutex-unlock b22-gnu-mx)
+                              (setq b22-gnu-log (cons 'final-unlock-no-sig b22-gnu-log)))
+                          (error
+                           (setq b22-gnu-log (cons (list 'caught e) b22-gnu-log))
+                           (mutex-lock b22-gnu-mx)
+                           (mutex-unlock b22-gnu-mx)
+                           (setq b22-gnu-log (cons 'relocked-after-caught b22-gnu-log))))))))
+             (thread-signal th 'error (list \"sig-on-unlock\"))
+             (condition-case nil (thread-join th) (error nil))
+             (nreverse b22-gnu-log)))",
+    );
+    assert_eq!(
+        gnu_form_out,
+        "(locked-2 nested-unlock-ok (caught (error \"sig-on-unlock\")) relocked-after-caught)"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn owner_local_mutex_contended_wakeup_between_main_and_owners_no_lost_wake() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    // 3 parallel owners + Main all hammer one shared mutex (mixing turn-free
+    // uncontended fast-path locks/unlocks, recursive depth-2 locks, and
+    // contended WAITERS_BIT handoffs). Verifies 0 deadlocks, 0 lost wakeups,
+    // and exact mutual exclusion under heavy contention.
+    eval_printed(
+        &mut ctx,
+        "(progn
+           (defvar b22-race-mx (make-mutex \"b22-race-mx\"))
+           (defvar b22-race-counter 0)
+           (fset 'b22-bump (lambda () (setq b22-race-counter (1+ b22-race-counter))))
+           ;; Admitted owner-local loop:
+           ;; (lambda (m n) (let ((i 0)) (while (< i n) (mutex-lock m) (mutex-lock m) (b22-bump) (mutex-unlock m) (mutex-unlock m) (setq i (1+ i))) i))
+           (fset 'b22-race-loop
+                 (p4-bc 514
+                        '(192 137 2 87 131 30 0
+                          193 3 33 136
+                          193 3 33 136
+                          195 32 136
+                          194 3 33 136
+                          194 3 33 136
+                          84 130 1 0 135)
+                        [0 mutex-lock mutex-unlock b22-bump] 6))
+           (fset 'b22-race-thunk (lambda (m n) (p4-bc 0 '(192 193 194 34 135) (vector 'b22-race-loop m n) 4))))",
+    );
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((t1 (neomacs-make-parallel-thread (b22-race-thunk b22-race-mx 150) \"b22-r1\"))
+               (t2 (neomacs-make-parallel-thread (b22-race-thunk b22-race-mx 150) \"b22-r2\"))
+               (t3 (neomacs-make-parallel-thread (b22-race-thunk b22-race-mx 150) \"b22-r3\"))
+               (i 0))
+           (while (< i 150)
+             (mutex-lock b22-race-mx)
+             (setq b22-race-counter (1+ b22-race-counter))
+             (mutex-unlock b22-race-mx)
+             (setq i (1+ i)))
+           (list (thread-join t1) (thread-join t2) (thread-join t3)
+                 b22-race-counter
+                 (neomacs-thread-parallel-p t1)
+                 (neomacs-thread-parallel-p t2)
+                 (neomacs-thread-parallel-p t3)))",
+    );
+    assert_eq!(out, "(150 150 150 600 t t t)");
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn owner_local_mutex_kernel_rejects_foreign_world_heap_identity() {
+    use crate::emacs_core::eval::parallel_exec::fixnum_kernel::MutexKernel;
+    use neovm_value::tagged::gc::TaggedHeap;
+    use neovm_value::value::Value;
+
+    let mut ctx = with_prelude();
+    let mutex_val = ctx
+        .eval_str("(make-mutex \"world-a\")")
+        .expect("make-mutex");
+    let own_heap = ctx.tagged_heap.heap_identity();
+    let foreign_heap = TaggedHeap::new().heap_identity();
+    assert_ne!(own_heap, foreign_heap);
+
+    assert_eq!(
+        MutexKernel::Lock.run(&[mutex_val], foreign_heap, 1, || false),
+        None,
+        "foreign World HeapIdentity must fail closed to serial rejection"
+    );
+    assert_eq!(
+        MutexKernel::Lock.run(&[mutex_val], own_heap, 1, || false),
+        Some(Value::NIL),
+        "same World HeapIdentity must take the turn-free uncontended lock fast path"
+    );
+    assert_eq!(
+        MutexKernel::Unlock.run(&[mutex_val], foreign_heap, 1, || false),
+        None,
+        "foreign World HeapIdentity must not unlock another World's mutex"
+    );
+    assert_eq!(
+        MutexKernel::Unlock.run(&[mutex_val], own_heap, 1, || false),
+        Some(Value::NIL),
+        "same World HeapIdentity must release the lock turn-free"
+    );
+    ctx.green_teardown();
+}
+
+#[test]
+fn escape_class_sym_table_matches_name_map_and_inventory() {
+    use super::driver_core::TicketEscapeClass;
+    use super::escape_class::{classify_subr_name, classify_subr_sym};
+    use crate::emacs_core::subr::effect_catalog::inventory;
+    use crate::emacs_core::subr::effect_schema::CatalogKind;
+    use neovm_value::intern::intern;
+
+    for entry in inventory() {
+        if entry.kind != CatalogKind::Primitive {
+            continue;
+        }
+        let by_name = classify_subr_name(entry.name);
+        let by_sym = classify_subr_sym(intern(entry.name));
+        assert_eq!(
+            by_sym, by_name,
+            "classify_subr_sym diverged from classify_subr_name for primitive {}",
+            entry.name
+        );
+    }
+
+    for (name, expected) in [
+        ("number-to-string", TicketEscapeClass::OtherWorld),
+        ("string-to-number", TicketEscapeClass::OtherWorld),
+        ("puthash", TicketEscapeClass::Hash),
+        ("gethash", TicketEscapeClass::Hash),
+        ("symbol-value", TicketEscapeClass::Specials),
+        ("cons", TicketEscapeClass::ConsAlloc),
+        ("setcar", TicketEscapeClass::SetcarWrite),
+        ("aset", TicketEscapeClass::Vector),
+        ("insert", TicketEscapeClass::Buffer),
+    ] {
+        assert_eq!(classify_subr_name(name), expected, "name={name}");
+        assert_eq!(classify_subr_sym(intern(name)), expected, "sym={name}");
+    }
+}
+
+#[test]
+fn local_escape_stats_flushes_idempotently_into_turn_stats() {
+    use super::driver_core::{
+        EscapeAttribution, EscapePhase, LocalEscapeStats, TicketEscapeClass, TurnStats,
+    };
+    use std::time::Duration;
+
+    let stats = TurnStats::default();
+    let mut local = LocalEscapeStats::default();
+
+    local.record_phase(EscapePhase::RequestToGrant, Duration::from_nanos(120));
+    local.record_phase(EscapePhase::RequestToGrant, Duration::from_nanos(300));
+    local.record_phase(EscapePhase::Reattach, Duration::from_nanos(50));
+    local.record_class(
+        EscapeAttribution::per_op(TicketEscapeClass::Hash),
+        Duration::from_nanos(100),
+        Duration::from_nanos(400),
+    );
+    local.record_class(
+        EscapeAttribution::unadmitted_callee(TicketEscapeClass::Buffer),
+        Duration::from_nanos(20),
+        Duration::from_nanos(80),
+    );
+
+    local.flush_into(&stats);
+    // Second flush with no new records must be a complete no-op.
+    local.flush_into(&stats);
+
+    let snap = stats.snapshot();
+    assert_eq!(
+        snap.escape_phase_ns_total[EscapePhase::RequestToGrant as usize],
+        420
+    );
+    assert_eq!(
+        snap.escape_phase_ns_max[EscapePhase::RequestToGrant as usize],
+        300
+    );
+    assert_eq!(
+        snap.escape_phase_ns_total[EscapePhase::Reattach as usize],
+        50
+    );
+    assert_eq!(snap.escape_class_count[TicketEscapeClass::Hash as usize], 1);
+    assert_eq!(
+        snap.escape_class_wait_ns_total[TicketEscapeClass::Hash as usize],
+        100
+    );
+    assert_eq!(
+        snap.escape_class_hold_ns_total[TicketEscapeClass::Hash as usize],
+        400
+    );
+    assert_eq!(
+        snap.escape_class_ns_total[TicketEscapeClass::Hash as usize],
+        500
+    );
+    assert_eq!(
+        snap.escape_class_count[TicketEscapeClass::Buffer as usize],
+        1
+    );
+    assert_eq!(snap.unadmitted_callee_escapes, 1);
 }

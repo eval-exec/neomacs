@@ -1482,9 +1482,12 @@ fn frame_snapshot_forwards_request_to_installed_hook() {
 
 #[test]
 fn write_frame_snapshot_writes_file_and_returns_t() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("write_frame_snapshot_writes_file_and_returns_t")
+            .expect("create owned test scratch");
     let mut eval = crate::test_utils::new_context();
     eval.frame_snapshot_fn = Some(Box::new(|_, _| Ok("SNAPSHOT-CONTENT".to_string())));
-    let path = std::env::temp_dir().join(format!(
+    let path = scratch.path().to_path_buf().join(format!(
         "neomacs-frame-snapshot-test-{}.txt",
         std::process::id()
     ));

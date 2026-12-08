@@ -101,7 +101,11 @@ fn weak_key_matrix_matches_gnu_gen1() {
 /// with no root.
 #[test]
 fn pdump_reconstructed_rows_become_permanent_at_the_first_partition_cycle() {
-    let path = std::env::temp_dir().join(format!(
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "pdump_reconstructed_rows_become_permanent_at_the_first_parti",
+    )
+    .expect("create owned test scratch");
+    let path = scratch.path().to_path_buf().join(format!(
         "neovm-weakkey-image-permanence-{}.pdump",
         std::process::id()
     ));

@@ -1,15 +1,15 @@
 use std::fs::{self, File};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
 use neomacs_gui_tests::{DisplayHarness, DisplaySession, GuiBackend};
-use neomacs_test_env::CanonicalPin;
+use neomacs_test_env::{CanonicalPin, TestScratchDir};
 
 use crate::{
     DirectEditorChild, EmacsRuntime, EvalOutcome, MelpaSandbox, PreparedPackageSet,
     direct_probe_process_error, direct_probe_script, read_direct_probe_file,
-    read_direct_probe_outcome, sanitize_label, wrap_direct_probe_logs,
+    read_direct_probe_outcome, wrap_direct_probe_logs,
 };
 
 const GUI_TIMEOUT: Duration = Duration::from_secs(180);
@@ -24,6 +24,8 @@ pub(super) struct GuiPairOutcome {
     /// The private `fonts.conf` both editors resolved fonts through, for
     /// fontconfig-level evidence about exactly that world.
     pub fonts_config: PathBuf,
+    // Callers inspect fonts_config after both editor processes have exited.
+    _fonts: TestScratchDir,
 }
 
 struct GuiEditorOutcome {
@@ -44,6 +46,7 @@ struct GuiEditorOutcome {
 /// work has failed, not the host.
 struct PinnedPairFonts {
     config: PathBuf,
+    _scratch: TestScratchDir,
 }
 
 impl PinnedPairFonts {
@@ -53,17 +56,24 @@ impl PinnedPairFonts {
     /// system fonts and caches are invisible. Each pair owns its directory,
     /// so parallel pairs never share a fontconfig cache being written.
     fn prepare(label: &str) -> Result<Self, String> {
-        let root = neomacs_infra::melpa_cache_root()
-            .join("gui-fontconfig")
-            .join(format!(
-                "{}-{}-{}",
-                sanitize_label(label),
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_err(|error| format!("clock before the epoch: {error}"))?
-                    .as_nanos()
-            ));
+        let root = TestScratchDir::new_in(
+            neomacs_infra::melpa_cache_root(),
+            &format!("gui-fontconfig-{label}"),
+        )
+        .map_err(|error| format!("failed to create pinned GUI font scratch: {error}"))?;
+        match Self::prepare_config(root.path()) {
+            Ok(config) => Ok(Self {
+                config,
+                _scratch: root,
+            }),
+            Err(error) => {
+                root.mark_failed();
+                Err(error)
+            }
+        }
+    }
+
+    fn prepare_config(root: &Path) -> Result<PathBuf, String> {
         let fonts = root.join("fonts");
         fs::create_dir_all(&fonts).map_err(|error| {
             format!(
@@ -146,7 +156,7 @@ impl PinnedPairFonts {
                 config.display()
             )
         })?;
-        Ok(Self { config })
+        Ok(config)
     }
 }
 
@@ -228,8 +238,12 @@ impl PackageGuiPair {
                 gnu_behavior: gnu_emacs.behavior,
                 neomacs_behavior: neomacs.behavior,
                 fonts_config: fonts.config,
+                _fonts: fonts._scratch,
             }),
-            (gnu_emacs, neomacs) => Err(paired_gui_failure(label, gnu_emacs, neomacs)),
+            (gnu_emacs, neomacs) => {
+                fonts._scratch.mark_failed();
+                Err(paired_gui_failure(label, gnu_emacs, neomacs))
+            }
         }
     }
 }

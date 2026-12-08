@@ -7777,6 +7777,27 @@ impl<'a> Vm<'a> {
                                                 escape = CallEscape::PrimitiveSignaled;
                                             }
                                         }
+                                        PrimitiveArm::Mutex(kernel) => {
+                                            // Turn-free uncontended mutex-lock /
+                                            // mutex-unlock (B22); contention,
+                                            // WAITERS_BIT, depth overflow, wrong
+                                            // type, not-owner, or pending signal
+                                            // on final unlock returns `None` and
+                                            // runs the serial builtin under a
+                                            // ticket with exact GNU semantics.
+                                            if let Some(words) = owner_words {
+                                                let quit_or_signal = || {
+                                                    !self.ctx.maybe_quit_hot_ok()
+                                                        || words.signal_hint_pending()
+                                                };
+                                                owner_value = kernel.run(
+                                                    &stk!()[args_start..],
+                                                    words.heap_identity(),
+                                                    words.thread_id(),
+                                                    quit_or_signal,
+                                                );
+                                            }
+                                        }
                                         PrimitiveArm::Direct => {
                                             // The UNDISPATCHED builtin call, as
                                             // VmExec's `call_builtin_subr_on_context`:

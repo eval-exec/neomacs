@@ -3555,3 +3555,52 @@ fn mouse_movement_on_child_frame_internal_border_returns_gnu_frame_posn() {
     assert_eq!(tty_top_posn[0], Value::make_frame(tty_child.0));
     assert!(tty_top_posn[1].is_nil());
 }
+
+#[test]
+fn stale_native_menu_bar_selection_does_not_route_or_emit_switch_frame() {
+    use crate::keyboard::NativeMenuBarEventKey;
+    use std::collections::BTreeMap;
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let buf = eval.buffer_manager_mut().create_buffer("*scratch*");
+    eval.buffer_manager_mut().set_current(buf);
+    let f1 = eval.frame_manager_mut().create_frame("F1", 800, 600, buf);
+    let f2 = eval.frame_manager_mut().create_frame("F2", 800, 600, buf);
+    eval.frame_manager_mut().select_frame(f1);
+
+    let sym = crate::emacs_core::intern::intern("file");
+    let mut entries = BTreeMap::new();
+    entries.insert(1u32, vec![NativeMenuBarEventKey::Symbol(sym)]);
+    eval.update_native_menu_bar_dispatch(7, f1.0, Some("file".to_string()), entries);
+
+    // Stale generation (6 != 7) targeting non-selected frame f2 must be dropped
+    // BEFORE frame routing so it cannot synthesize `switch-frame` or change selection.
+    let outcome = eval
+        .handle_read_char_input_event(
+            InputEvent::NativeMenuBarSelection {
+                generation: 6,
+                frame_id: f2.0,
+                pane_key: "file".to_string(),
+                item_id: 1,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("stale native menu selection must not error");
+    assert!(
+        outcome.is_none(),
+        "stale native menu selection must be dropped"
+    );
+    assert!(
+        !eval.command_loop().keyboard.has_unread_selection_event(),
+        "stale native menu selection must not synthesize switch-frame"
+    );
+    assert_eq!(
+        eval.frame_manager().selected_frame().map(|f| f.id),
+        Some(f1)
+    );
+    assert!(
+        eval.command_loop().keyboard.pending_input_events.is_empty(),
+        "stale native menu selection must not defer a frame switch"
+    );
+}

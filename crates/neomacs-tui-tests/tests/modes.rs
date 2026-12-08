@@ -851,15 +851,24 @@ fn fido_vertical_mode_mx_find_f_abort_then_repeat_matches_gnu() {
 #[test]
 fn fido_vertical_mode_completions() {
     // Create init file
-    let init = "/tmp/tui-cmp-fido-test.el";
+    let scratch = neomacs_test_env::TestScratchDir::bounded("tui-fido-completions")
+        .expect("create owned fido fixture directory");
+    let init = scratch.join("init.el");
     std::fs::write(
-        init,
+        &init,
         ";;; -*- lexical-binding: t; -*-\n(fido-vertical-mode 1)\n",
     )
     .expect("write init file");
 
-    let init_arg = format!("-l {init}");
-    let (mut gnu, mut neo) = boot_pair(&init_arg);
+    // boot_pair's option string is split at whitespace. Pass the native path
+    // through the environment, retaining the same quiet `load` used by -l
+    // (GNU startup.el's command-line-1 calls `load` with NOMESSAGE set).
+    let init_env = [("NEOMACS_FIDO_INIT", init.as_os_str())];
+    let (mut gnu, mut neo) = boot_pair_with_envs(
+        "--eval=(load(getenv\"NEOMACS_FIDO_INIT\")nil't)",
+        &init_env,
+        &init_env,
+    );
 
     // M-x then type to trigger completions
     send_both(&mut gnu, &mut neo, "M-x");

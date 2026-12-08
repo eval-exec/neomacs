@@ -643,6 +643,41 @@ pub trait FontBackend: Send {
             .collect()
     }
 
+    /// Check whether an already-opened font covers `ch`, matching GNU
+    /// `font_has_char` (`src/font.c:3043-3072`, `src/ftfont.c:1555-1582`,
+    /// `src/macfont.m:2849-2875`).
+    ///
+    /// Native backends override this with an O(1) single-font coverage check
+    /// (cached per backend instance and cleared on catalog generation bumps) so
+    /// unseen characters never re-enumerate the entire system font catalog.
+    fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
+        let query = FontCandidateQuery {
+            scope: FontCandidateScope::All,
+            required: RequiredFontCoverage::Character(ch),
+            charset_ranges: Vec::new(),
+            languages: Vec::new(),
+            requested_weight: matched.weight().unwrap_or(400),
+            requested_slant: matched.slant(),
+            requested_width: FontWidth::Normal,
+            direction: TextDirection::for_char(ch),
+        };
+        self.list_candidates_for_identity(&query, &matched.identity)
+            .iter()
+            .any(|candidate| candidate.matched.identity == matched.identity)
+    }
+
+    /// Return `true` only when the backend has already built a catalog-wide
+    /// coverage snapshot for the current generation and proven that NO font in
+    /// the catalog covers `ch`.
+    ///
+    /// Used by `FontResolver::resolve_character` to skip walking every fontset
+    /// entry for guaranteed-uncovered characters without altering fallback
+    /// order or side effects (when no font covers `ch`, no fallback entry can
+    /// win or be promoted).
+    fn catalog_known_uncovered_char(&self, _ch: char) -> bool {
+        false
+    }
+
     /// Enrich the selected candidate into an exact renderer identity.
     ///
     /// Discovery deliberately asks only for policy-relevant metadata because
@@ -711,3 +746,135 @@ pub fn default_font_backend() -> Box<dyn FontBackend> {
 #[cfg(test)]
 #[path = "font_backend/tests/font_backend_test.rs"]
 mod tests;
+
+/// Pure-Rust snapshot of Fontconfig's 256-codepoint `FcCharSet` bitmap pages
+/// (`FcCharSetFirstPage` / `FcCharSetNextPage`), owned per backend instance
+/// without retaining native Fontconfig pointers.
+#[cfg_attr(not(unix), allow(dead_code))]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FontCoveragePages {
+    pages: rustc_hash::FxHashMap<u32, [u32; 8]>,
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+impl FontCoveragePages {
+    pub(crate) fn merge_page(&mut self, base: u32, map: [u32; 8]) {
+        let entry = self.pages.entry(base).or_insert([0; 8]);
+        for (dst, src) in entry.iter_mut().zip(map) {
+            *dst |= src;
+        }
+    }
+
+    pub(crate) fn insert_codepoint(&mut self, cp: u32) {
+        let base = cp & !0xff;
+        let offset = (cp & 0xff) as usize;
+        let entry = self.pages.entry(base).or_insert([0; 8]);
+        entry[offset >> 5] |= 1u32 << (offset & 31);
+    }
+
+    /// Mark an inclusive Unicode codepoint range `[first, last]` as covered.
+    /// Used by backends whose native APIs return Unicode ranges (e.g.
+    /// DirectWrite `IDWriteFontFace1::GetUnicodeRanges`).
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    pub(crate) fn insert_range(&mut self, first: u32, last: u32) {
+        let end = last.min(0x10_FFFF);
+        if first > end {
+            return;
+        }
+        let mut cp = first;
+        while cp <= end {
+            let base = cp & !0xff;
+            let page_end = (base | 0xff).min(end);
+            let words = self.pages.entry(base).or_insert([0; 8]);
+            let start_bit = (cp & 0xff) as usize;
+            let end_bit = (page_end & 0xff) as usize;
+            let start_word = start_bit >> 5;
+            let end_word = end_bit >> 5;
+            if start_word == end_word {
+                let width = (end_bit - start_bit + 1) as u32;
+                let mask = if width == 32 {
+                    u32::MAX
+                } else {
+                    ((1u32 << width) - 1) << (start_bit & 31)
+                };
+                words[start_word] |= mask;
+            } else {
+                words[start_word] |= u32::MAX << (start_bit & 31);
+                for word in &mut words[(start_word + 1)..end_word] {
+                    *word = u32::MAX;
+                }
+                let tail_bits = (end_bit & 31) as u32 + 1;
+                let tail_mask = if tail_bits == 32 {
+                    u32::MAX
+                } else {
+                    (1u32 << tail_bits) - 1
+                };
+                words[end_word] |= tail_mask;
+            }
+            cp = page_end + 1;
+        }
+    }
+
+    pub(crate) fn has_char(&self, ch: char) -> bool {
+        let cp = u32::from(ch);
+        let base = cp & !0xff;
+        let Some(map) = self.pages.get(&base) else {
+            return false;
+        };
+        let offset = (cp & 0xff) as usize;
+        (map[offset >> 5] & (1u32 << (offset & 31))) != 0
+    }
+}
+
+/// Pure-Rust snapshot of CoreFoundation's `CFCharacterSetCreateBitmapRepresentation`
+/// layout (Apple CFCharacterSet reference):
+/// - Bytes `0..8192` encode BMP Plane 0 (`U+0000..=U+FFFF`), truncated if
+///   trailing bytes are zero (empty slice = empty set).
+/// - Any bytes past `8192` are repeated `[plane: u8, bitmap: up to 8192 bytes]`
+///   records for supplementary planes `1..=16`.
+/// - Within each plane, codepoint offset `c = cp & 0xFFFF` lives at byte
+///   `c >> 3`, bit `c & 7`.
+///
+/// Compiled on all platforms so the decoder's unit tests run everywhere without
+/// retaining Objective-C/CoreFoundation objects on `CoreTextBackend`.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CoreTextCoverageBitmap {
+    planes: rustc_hash::FxHashMap<u8, Box<[u8]>>,
+}
+
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+impl CoreTextCoverageBitmap {
+    const PLANE_BYTES: usize = 8192;
+
+    pub(crate) fn from_cf_bitmap(bytes: &[u8]) -> Self {
+        let mut planes = rustc_hash::FxHashMap::default();
+        if bytes.is_empty() {
+            return Self { planes };
+        }
+        let plane0_len = bytes.len().min(Self::PLANE_BYTES);
+        planes.insert(0, bytes[..plane0_len].to_vec().into_boxed_slice());
+        let mut rest = &bytes[plane0_len..];
+        while let Some((&plane, after_header)) = rest.split_first() {
+            let chunk_len = after_header.len().min(Self::PLANE_BYTES);
+            if plane <= 16 && chunk_len > 0 {
+                planes.insert(plane, after_header[..chunk_len].to_vec().into_boxed_slice());
+            }
+            rest = &after_header[chunk_len..];
+        }
+        Self { planes }
+    }
+
+    pub(crate) fn has_char(&self, ch: char) -> bool {
+        let cp = u32::from(ch);
+        let plane = (cp >> 16) as u8;
+        let Some(bitmap) = self.planes.get(&plane) else {
+            return false;
+        };
+        let offset = (cp & 0xffff) as usize;
+        let byte_index = offset >> 3;
+        bitmap
+            .get(byte_index)
+            .is_some_and(|byte| (byte & (1u8 << (offset & 7))) != 0)
+    }
+}

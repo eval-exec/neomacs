@@ -148,7 +148,7 @@ jobs:
           NEOMACS_TUI_RECORD: ${{ inputs.suite == 'tui' && 'on' || 'off' }}
           NEOMACS_TUI_RECORD_DELAY_MS: "0"
         run: |
-          cargo nextest run \
+          python3 scripts/with-oracle-zygotes.py cargo nextest run \
             --archive-file neomacs-workspace-tests.tar.zst \
             --extract-to "$TMPDIR/nextest" \
             -E "$NEXTEST_FILTER" \

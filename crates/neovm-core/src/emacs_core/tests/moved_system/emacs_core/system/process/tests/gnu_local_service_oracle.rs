@@ -22,8 +22,10 @@ const LOCAL_SERVICE_TOO_LONG_EXPECT: &str = include_str!("gnu_local_service_too_
 
 #[test]
 fn local_service_too_long_matches_gnu_oracle() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("local_service_too_long_matches_gnu_oracle");
     crate::test_utils::init_test_tracing();
-    let mut command = crate::test_utils::gnu_probe_command();
+    let mut command = test_spawn.gnu_probe_command();
     let gnu_form = format!(
         r#"(progn
           (unless (string= emacs-version "31.1")

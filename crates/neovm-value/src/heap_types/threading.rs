@@ -13,6 +13,43 @@ use crate::value::buffer_vocab::BufferId;
 use std::num::{NonZeroU32, NonZeroU64};
 use std::time::Instant;
 
+mod mutex_atomic {
+    pub(crate) use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+}
+
+#[path = "threading/mutex_protocol.rs"]
+mod mutex_protocol;
+
+pub use mutex_protocol::{MutexSerialLock, MutexSerialUnlock};
+
+/// A locked mutex always has a positive recursive depth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct RecursionDepth(NonZeroU32);
+
+impl RecursionDepth {
+    #[doc(hidden)]
+    pub const ONE: Self = Self(NonZeroU32::MIN);
+
+    #[doc(hidden)]
+    pub const fn new(count: u32) -> Option<Self> {
+        match NonZeroU32::new(count) {
+            Some(depth) => Some(Self(depth)),
+            None => None,
+        }
+    }
+
+    #[doc(hidden)]
+    pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+
+    #[doc(hidden)]
+    pub fn checked_increment(self) -> Option<Self> {
+        self.get().checked_add(1).and_then(Self::new)
+    }
+}
+
 macro_rules! native_id {
     ($name:ident) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -526,34 +563,6 @@ impl ThreadChildren {
     }
 }
 
-/// A locked mutex always has a positive recursive depth.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[doc(hidden)]
-pub struct RecursionDepth(NonZeroU32);
-
-impl RecursionDepth {
-    #[doc(hidden)]
-    pub const ONE: Self = Self(NonZeroU32::MIN);
-
-    #[doc(hidden)]
-    pub const fn new(count: u32) -> Option<Self> {
-        match NonZeroU32::new(count) {
-            Some(depth) => Some(Self(depth)),
-            None => None,
-        }
-    }
-
-    #[doc(hidden)]
-    pub const fn get(self) -> u32 {
-        self.0.get()
-    }
-
-    #[doc(hidden)]
-    pub fn checked_increment(self) -> Option<Self> {
-        self.get().checked_add(1).and_then(Self::new)
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[doc(hidden)]
 pub enum MutexOwnership {
@@ -569,7 +578,9 @@ pub enum MutexOwnership {
 pub struct MutexPayload {
     pub(crate) id: MutexId,
     pub(crate) name: Option<LispString>,
-    pub(crate) ownership: MutexOwnership,
+    /// Atomic ownership word + recursive depth (`mutex_protocol.rs`,
+    /// PVM-ARCHITECTURE r7 §3.1 item 2, §2 mutex edge).
+    lock: mutex_protocol::MutexLockState,
 }
 
 impl MutexPayload {
@@ -577,7 +588,7 @@ impl MutexPayload {
         let Self {
             id: _,
             name,
-            ownership: _,
+            lock: _,
         } = self;
         visit_name_children(name, visit);
     }
@@ -594,7 +605,7 @@ impl MutexPayload {
         let Self {
             id: _,
             name,
-            ownership: _,
+            lock: _,
         } = self;
         name_backing_layout(name)
     }
@@ -739,15 +750,83 @@ impl MutexPayload {
     pub fn name(&self) -> &Option<LispString> {
         &self.name
     }
+
     #[inline]
     #[doc(hidden)]
     pub fn ownership(&self) -> MutexOwnership {
-        self.ownership
+        match self.lock.load_owner_and_depth() {
+            None => MutexOwnership::Unlocked,
+            Some((ordinal, depth)) => MutexOwnership::Locked {
+                owner: ThreadId {
+                    heap: self.id.heap_identity(),
+                    ordinal,
+                },
+                depth,
+            },
+        }
     }
+
     #[inline]
     #[doc(hidden)]
-    pub fn ownership_mut(&mut self) -> &mut MutexOwnership {
-        &mut self.ownership
+    pub fn is_owned_by(&self, owner_ordinal: u64) -> bool {
+        self.lock.is_owned_by(owner_ordinal)
+    }
+
+    /// Turn-free uncontended lock fast path (`PVM-ARCHITECTURE.md` r7 §3.1
+    /// item 2, B22). Delegates to [`mutex_protocol::MutexLockState`].
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn try_lock_uncontended(&self, owner_ordinal: u64) -> bool {
+        self.lock.try_lock_uncontended(owner_ordinal)
+    }
+
+    /// Turn-free uncontended unlock fast path (`PVM-ARCHITECTURE.md` r7 §3.1
+    /// item 2, B22). Delegates to [`mutex_protocol::MutexLockState`].
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn try_unlock_uncontended(
+        &self,
+        owner_ordinal: u64,
+        signal_pending: impl FnOnce() -> bool,
+    ) -> bool {
+        self.lock
+            .try_unlock_uncontended(owner_ordinal, signal_pending)
+    }
+
+    /// Serial/contended lock path (`ThreadManager::mutex_lock`).
+    #[doc(hidden)]
+    pub fn lock_serial_or_mark_waiter(&self, owner_ordinal: u64) -> MutexSerialLock {
+        self.lock.lock_serial_or_mark_waiter(owner_ordinal)
+    }
+
+    /// Serial relock after `condition-wait` (`ThreadManager::mutex_relock_after_wait`).
+    #[doc(hidden)]
+    pub fn relock_serial_or_mark_waiter(
+        &self,
+        owner_ordinal: u64,
+        depth: RecursionDepth,
+    ) -> MutexSerialLock {
+        self.lock.relock_serial_or_mark_waiter(owner_ordinal, depth)
+    }
+
+    /// Serial unlock (`ThreadManager::mutex_unlock`).
+    #[doc(hidden)]
+    pub fn unlock_serial(&self, owner_ordinal: u64) -> MutexSerialUnlock {
+        self.lock.unlock_serial(owner_ordinal)
+    }
+
+    /// Serial release for `condition-wait` (`ThreadManager::mutex_unlock_for_wait`).
+    #[doc(hidden)]
+    pub fn unlock_for_wait_serial(&self, owner_ordinal: u64) -> Option<RecursionDepth> {
+        self.lock.unlock_for_wait_serial(owner_ordinal)
+    }
+
+    /// Test-only helper to pre-seed recursive lock depth (e.g. `u32::MAX`) for
+    /// deterministic recursion-depth-overflow tests.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn set_depth_for_test(&self, depth: u32) {
+        self.lock.set_depth_for_test(depth);
     }
 }
 
@@ -1002,7 +1081,7 @@ impl MutexPayload {
         Self {
             id,
             name,
-            ownership: MutexOwnership::Unlocked,
+            lock: mutex_protocol::MutexLockState::new(),
         }
     }
 }

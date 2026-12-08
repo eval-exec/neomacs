@@ -1,7 +1,5 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 struct FeatureCase {
     name: &'static str,
     form: &'static str,
@@ -9,6 +7,8 @@ struct FeatureCase {
 
 #[test]
 fn compat_provide_require_semantics_matches_gnu_emacs() {
+    let harness =
+        common::CanonicalHarness::new("compat_provide_require_semantics_matches_gnu_emacs");
     let cases = [
         FeatureCase {
             name: "basic_feature_lifecycle",
@@ -184,9 +184,11 @@ fn compat_provide_require_semantics_matches_gnu_emacs() {
     ];
 
     for case in cases {
-        let gnu = run_oracle_eval(case.form)
+        let gnu = harness
+            .run_oracle_eval(case.form)
             .unwrap_or_else(|err| panic!("GNU Emacs evaluation failed for {}: {err}", case.name));
-        let neovm = run_neovm_eval(case.form)
+        let neovm = harness
+            .run_neovm_eval(case.form)
             .unwrap_or_else(|err| panic!("NeoVM evaluation failed for {}: {err}", case.name));
         assert_eq!(
             neovm, gnu,

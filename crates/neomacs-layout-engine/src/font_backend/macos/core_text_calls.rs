@@ -7,7 +7,8 @@
 //! those contracts are checked here once rather than at every resolver call.
 
 use super::super::{
-    FontCandidateQuery, FontCandidateScope, FontSlant, FontWidth, PlatformFontDesignMetrics,
+    CoreTextCoverageBitmap, FontCandidateQuery, FontCandidateScope, FontSlant, FontWidth,
+    PlatformFontDesignMetrics,
 };
 use neomacs_display_protocol::font::{FontBackendKind, FontVariationCoord, ResolvedFontIdentity};
 use objc2_core_foundation::{
@@ -50,9 +51,12 @@ pub(super) fn available_family_names() -> Vec<String> {
 }
 
 pub(super) fn resolve_generic_family(family: &str) -> Option<String> {
+    // GNU Emacs 31.1 macos-ns uses `mac-ct` (`src/macfont.m:1119-1160`), which
+    // does not alias "Sans Serif" / "sans-serif" / "sans" to Helvetica
+    // (`CTFontUIFontType::User`), allowing `face-font-family-alternatives`
+    // (`lisp/faces.el:136`) to select Tahoma for `variable-pitch` / `tab-line`.
     let kind = match family.trim().to_ascii_lowercase().as_str() {
         "fixed" | "mono" | "monospace" => CTFontUIFontType::UserFixedPitch,
-        "sans" | "sans-serif" | "sans serif" => CTFontUIFontType::User,
         _ => return None,
     };
     // SAFETY: `None` is explicitly accepted for the optional language and the
@@ -125,6 +129,83 @@ pub(super) fn candidates(query: &FontCandidateQuery) -> Vec<Candidate> {
         .filter(|font| font_supports_query_languages(font, query))
         .filter_map(candidate_from_font)
         .collect()
+}
+
+/// Like [`candidates`], but also snapshots each listed `CTFont`'s own
+/// `CFCharacterSet` bitmap before releasing the CoreText handle.
+///
+/// Used when caching base named-family candidates so that every listed face —
+/// including variable-font named instances whose PostScript names are not
+/// returned by `CTFontManagerCreateFontDescriptorsFromURL(url)` — keeps the
+/// exact character-set coverage CoreText attached to the listed `CTFont`.
+pub(super) fn candidates_with_coverage(
+    query: &FontCandidateQuery,
+) -> Vec<(Candidate, Option<CoreTextCoverageBitmap>)> {
+    let Some(coverage) = CoverageFilter::new(query) else {
+        return Vec::new();
+    };
+    let fonts = match &query.scope {
+        FontCandidateScope::Family(family) => family_fonts(family.as_str()),
+        FontCandidateScope::All => all_fonts(),
+        FontCandidateScope::NativeFallback { base_family } => {
+            fallback_fonts(base_family.as_str(), query)
+        }
+    };
+    fonts
+        .into_iter()
+        .filter(|font| coverage.accepts(font))
+        .filter(|font| font_supports_query_languages(font, query))
+        .filter_map(|font| {
+            let bitmap = font_character_set_bitmap(&font);
+            let candidate = candidate_from_font(font)?;
+            Some((candidate, bitmap))
+        })
+        .collect()
+}
+
+fn font_character_set_bitmap(font: &CTFont) -> Option<CoreTextCoverageBitmap> {
+    // SAFETY: `font` is a live retained CTFont; `character_set()` returns a
+    // retained immutable CFCharacterSet.
+    let charset = unsafe { font.character_set() };
+    // SAFETY: `None` selects CoreFoundation's default allocator; `charset` is live.
+    let data = unsafe { CFCharacterSet::new_bitmap_representation(None, Some(&charset)) }?;
+    Some(CoreTextCoverageBitmap::from_cf_bitmap(&data.to_vec()))
+}
+
+/// Snapshot the `CFCharacterSet` bitmap of one already-opened CoreText font
+/// (GNU `macfont_has_char`, `src/macfont.m:2849-2875`) without retaining any
+/// CoreFoundation object across calls.
+///
+/// Opens via [`open_exact_coretext_font`] first so that when
+/// `identity.file_path` is present, CoreText resolves the descriptor from that
+/// exact file URL. If `CTFontManagerCreateFontDescriptorsFromURL` does not list
+/// a variable-font named instance's PostScript name, falls back to
+/// `CTFont::with_name(postscript_name)` verified against BOTH exact PostScript
+/// name AND matching file URL (when `identity.file_path` is present).
+/// Variation coordinates do not affect `CFCharacterSet` coverage and are
+/// omitted by the caller.
+pub(super) fn font_coverage_bitmap(
+    identity: &ResolvedFontIdentity,
+) -> Option<CoreTextCoverageBitmap> {
+    if let Ok(font) = open_exact_coretext_font(identity, 0.0) {
+        return font_character_set_bitmap(&font);
+    }
+    let ps = identity.postscript_name.as_deref()?;
+    let name = CFString::from_str(ps);
+    // SAFETY: null selects the identity CTM. CoreText silently substitutes a
+    // fallback font when `ps` does not exist, so verify exact PostScript name
+    // and (when present) matching file URL before accepting the handle.
+    let font = unsafe { CTFont::with_name(&name, 0.0, ptr::null()) };
+    if font_postscript_name(&font).as_deref() != Some(ps) {
+        return None;
+    }
+    if let Some(expected_path) = identity.file_path.as_deref() {
+        let descriptor = unsafe { font.font_descriptor() };
+        if descriptor_path(&descriptor).as_deref() != Some(Path::new(expected_path)) {
+            return None;
+        }
+    }
+    font_character_set_bitmap(&font)
 }
 
 pub(super) fn design_metrics(

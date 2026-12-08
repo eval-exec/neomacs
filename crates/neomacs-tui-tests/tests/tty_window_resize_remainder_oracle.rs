@@ -120,8 +120,7 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
 (run-with-timer 0.05 nil #'wrr-main)
 "##;
 
-fn run_probe(name: &str, binary: PathBuf, gnu: bool) -> String {
-    let dir = TuiTempDirectory::new("tty-window-resize-remainder-");
+fn run_probe(dir: &TuiTempDirectory, name: &str, binary: PathBuf, gnu: bool) -> String {
     let script = dir.path().join("probe.el");
     let out = dir.path().join("out.el");
     std::fs::write(&script, PROBE_EL).expect("write resize remainder probe");
@@ -151,8 +150,20 @@ fn run_probe(name: &str, binary: PathBuf, gnu: bool) -> String {
 
 #[test]
 fn tty_vertical_split_odd_remainder_matches_gnu_for_2_and_3_windows() {
-    let gnu = run_probe("GNU", neomacs_tui_tests::oracle::gnu_oracle_program(), true);
-    let neo = run_probe("Neomacs", neomacs_tui_tests::neomacs_binary(), false);
+    let gnu_dir = TuiTempDirectory::new("tty-window-resize-remainder-");
+    let neo_dir = TuiTempDirectory::new("tty-window-resize-remainder-");
+    let gnu = run_probe(
+        &gnu_dir,
+        "GNU",
+        neomacs_tui_tests::oracle::gnu_oracle_program(),
+        true,
+    );
+    let neo = run_probe(
+        &neo_dir,
+        "Neomacs",
+        neomacs_tui_tests::neomacs_binary(),
+        false,
+    );
     assert_eq!(
         neo, gnu,
         "TTY vertical split odd-remainder distribution mismatch\nGNU:\n{gnu}\nNEO:\n{neo}"

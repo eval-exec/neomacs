@@ -98,7 +98,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo nextest run --cargo-profile release-fast -p neovm-oracle-tests \
+          python3 scripts/with-oracle-zygotes.py cargo nextest run --cargo-profile release-fast -p neovm-oracle-tests \
             -E 'test(oracle_prop_window_tree_survives_random_operation_sequences)' \
             --no-capture 2>&1 | tee window-oracle-nightly.log
 

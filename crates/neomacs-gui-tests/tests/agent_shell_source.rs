@@ -55,6 +55,7 @@ with tarfile.open(sys.argv[1], 'r:gz') as archive:
 
 #[test]
 fn melpa_agent_shell_resume_paints_without_false_source_mutation_like_gnu() {
+    let mut case_scratch = Vec::new();
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
     let gnu = fs::canonicalize(neomacs_test_oracle::gnu::gnu_oracle().executable_path()).unwrap();
     let neo = PathBuf::from(std::env::var_os("NEOMACS_GUI_TEST_BINARY").unwrap());
@@ -65,11 +66,8 @@ fn melpa_agent_shell_resume_paints_without_false_source_mutation_like_gnu() {
     let runtime = std::env::var_os("NEOMACS_RUNTIME_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.clone());
-    let nonce = neomacs_gui_tests::unique_nonce();
-    let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/agent-shell-832-{}-{nonce}",
-        std::process::id()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-agent-shell-source")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     let prefix = gnu.parent().unwrap().parent().unwrap();
     let attestation = Command::new("bash")
@@ -119,7 +117,15 @@ fn melpa_agent_shell_resume_paints_without_false_source_mutation_like_gnu() {
     let observations = [("gnu", &gnu, GuiBackend::LinuxX11), ("neo", &neo, backend)].map(
         |(editor, binary, backend)| {
             run_editor(
-                &root, &artifacts, &packages, &fonts, &runtime, editor, binary, backend,
+                &root,
+                &artifacts,
+                &packages,
+                &fonts,
+                &runtime,
+                editor,
+                binary,
+                backend,
+                &mut case_scratch,
             )
         },
     );
@@ -138,8 +144,10 @@ fn run_editor(
     editor: &str,
     binary: &Path,
     backend: GuiBackend,
+    case_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
 ) -> [Value; 4] {
-    let owned = artifacts.join(editor);
+    let owned = neomacs_test_env::TestScratchDir::new("gui-owned-run").unwrap();
+    case_scratch.push(owned.clone());
     fs::create_dir_all(&owned).unwrap();
     let session = DisplayHarness::for_backend(backend)
         .start_session(&owned.join("display"))
@@ -171,7 +179,10 @@ fn run_editor(
         "XDG_STATE_HOME",
         "TMPDIR",
     ] {
-        let directory = owned.join(key.to_ascii_lowercase());
+        let directory = owned.join(
+            ::neomacs_test_env::RelativeTestPath::new(key.to_ascii_lowercase())
+                .expect("relative test fixture path"),
+        );
         fs::create_dir_all(&directory).unwrap();
         plan = plan.with_env(key, directory.to_string_lossy());
     }

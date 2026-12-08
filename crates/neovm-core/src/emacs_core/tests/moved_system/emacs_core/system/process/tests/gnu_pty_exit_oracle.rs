@@ -38,7 +38,11 @@ const PTY_EXIT_FORM: &str = r#"(let ((payloads '("process-output\n" "café世界
 
 #[test]
 fn accept_process_output_pty_immediate_exit_matches_gnu_oracle() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "accept_process_output_pty_immediate_exit_matches_gnu_oracle",
+    );
     assert_exit_oracle(
+        &test_spawn,
         PTY_EXIT_FORM,
         "gnu_pty_exit.expected",
         include_str!("gnu_pty_exit.expected"),
@@ -80,19 +84,28 @@ const PIPE_EXIT_FORM: &str = r#"(let ((shapes '((t utf-8-dos) (t utf-8-unix) (ni
 
 #[test]
 fn accept_process_output_pipe_immediate_exit_matches_gnu_oracle() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "accept_process_output_pipe_immediate_exit_matches_gnu_oracle",
+    );
     assert_exit_oracle(
+        &test_spawn,
         PIPE_EXIT_FORM,
         "gnu_pipe_exit.expected",
         include_str!("gnu_pipe_exit.expected"),
     );
 }
 
-fn assert_exit_oracle(form: &str, fixture_name: &str, compiled_expectation: &str) {
+fn assert_exit_oracle(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    form: &str,
+    fixture_name: &str,
+    compiled_expectation: &str,
+) {
     crate::test_utils::init_test_tracing();
     // Campaign runs wrap nextest itself in sandbox-run.sh and unset this
     // variable inside it; a standalone refresh can supply the wrapper here.
     // `gnu_probe_command` applies the canonical environment on every path.
-    let mut command = crate::test_utils::gnu_probe_command();
+    let mut command = test_spawn.gnu_probe_command();
     let gnu_form = format!(
         r#"(progn
           (unless (string= emacs-version "31.1")

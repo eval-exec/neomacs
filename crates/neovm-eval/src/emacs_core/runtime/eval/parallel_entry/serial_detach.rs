@@ -236,6 +236,10 @@ pub(crate) struct DetachedOwner {
     /// Worlds, which restore directly from `GreenRuntime::bootstrap`.
     sim_native_tables: Option<SavedNativeTables>,
     drop_guard: SharedOwnerDropGuard,
+    /// `TaggedHeap::gc_collections()` captured at detach time so
+    /// `reattach_serial_owner` can fail closed to a full carrier-TLS reset
+    /// whenever a collection occurred while detached.
+    detached_gc_epoch: usize,
     /// What the owner may read of World variables while detached, minted
     /// here while still attached (lead #18524: every detach mints it).
     snapshot: DetachedSnapshot,
@@ -396,6 +400,7 @@ impl Context {
         self.threads
             .set_thread_current_buffer(saved_thread_id, current_buffer);
         let shared_world = self.green_runtime_ref().is_some();
+        let detached_gc_epoch = self.tagged_heap.gc_collections();
         let sim_native_tables = (!shared_world).then(SavedNativeTables::capture);
         let parked = self.park_owner();
         let world = if self.stow_serial_world_state() {
@@ -422,6 +427,7 @@ impl Context {
             saved_thread_id,
             sim_native_tables,
             drop_guard: SharedOwnerDropGuard::new(shared_world),
+            detached_gc_epoch,
             snapshot,
         })
     }
@@ -524,6 +530,9 @@ impl Context {
         // SAFETY: owner bindings are parked and World state stowed under
         // `AbortOnPanic`; `reattach_serial_owner` resets carrier TLS before reuse.
         unsafe { park_carrier_tls() };
+        if shared_world {
+            self.arm_fast_reattach_marker();
+        }
         Ok(DetachedOwner {
             host: DetachedHostBindings { parked },
             tls: DetachedTls {
@@ -538,6 +547,7 @@ impl Context {
             saved_thread_id,
             sim_native_tables,
             drop_guard: SharedOwnerDropGuard::new(shared_world),
+            detached_gc_epoch: gc_epoch,
             snapshot,
         })
     }
@@ -602,6 +612,20 @@ impl Context {
         }
     }
 
+    /// Mid-turn reattach (`TurnHostOps::reattach_with` inside `with_world_rebind`
+    /// where `SerialTurn` is already entered and `enter_turn` will NOT run again).
+    /// Claims the parked fast-reattach marker (or restores the live
+    /// `ActiveSerialTurn` on fallback) so `in_active_serial_turn()` stays true.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn reattach_mid_turn(
+        &mut self,
+        detached: DetachedOwner,
+        _: HostTransition,
+    ) -> Result<(), (DetachedOwner, HostRefusal)> {
+        self.reattach_serial_owner(detached, ReattachKind::MidTurn)
+    }
+
     /// Put this owner back on the OS thread for the next serial turn: refuse
     /// while another Context's heap is installed here or while this Green
     /// World's carried state is still held by another owner, else clear the
@@ -612,6 +636,7 @@ impl Context {
     fn reattach_serial_owner(
         &mut self,
         detached: DetachedOwner,
+        kind: ReattachKind,
     ) -> Result<(), (DetachedOwner, HostRefusal)> {
         if !neovm_value::tagged::gc::carrier_heap_is_acceptable_for_job_start() {
             return Err((detached, HostRefusal::HeapInstalled));
@@ -628,6 +653,7 @@ impl Context {
             saved_thread_id,
             sim_native_tables,
             drop_guard,
+            detached_gc_epoch,
             snapshot: _,
         } = detached;
         drop_guard.disarm();
@@ -640,21 +666,54 @@ impl Context {
             }
             DetachedWorldCarriers::NotStowed => {}
         }
-        match self.reset_carrier_tls_for_resume() {
-            super::super::green::CarrierTlsResume::GreenReinstalled => {}
-            super::super::green::CarrierTlsResume::SimNeedsInstall(cleared) => {
-                match sim_native_tables {
-                    // The proof is what makes the Sim install legal: there is
-                    // no bool to forget and no way to install without it.
-                    Some(native) => native.install(cleared),
-                    None => {
-                        debug_assert!(
-                            false,
-                            "reattach without a GreenRuntime must have captured SavedNativeTables at detach; otherwise the 4 subr tables would stay empty"
-                        );
-                        drop(cleared);
+        let carrier_intact = match kind {
+            ReattachKind::MidTurn => self.try_claim_fast_reattach_marker(),
+            ReattachKind::FreshTurn => false,
+        };
+        // Comparing completed `gc_collections()` against `detached_gc_epoch` is
+        // exact here: the keeper grants a `SerialTurn` ticket only outside any
+        // active STW collection (so no STW collection is in progress while
+        // `reattach_serial_owner` runs), and during concurrent marking the
+        // owner's published roots / `RootBatchLease` keep cached objects live
+        // until the cycle finishes and increments `gc_collections()`.
+        let fast_reattach = carrier_intact
+            && self.green_runtime_ref().is_some()
+            && self.tagged_heap.gc_collections() == detached_gc_epoch
+            && self.native_subr_tables_present();
+        if fast_reattach {
+            #[cfg(test)]
+            FAST_REATTACH_HITS_FOR_TEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.reset_carrier_tls_for_fast_reattach();
+        } else {
+            #[cfg(test)]
+            FULL_REATTACH_FALLBACKS_FOR_TEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            match self.reset_carrier_tls_for_resume() {
+                super::super::green::CarrierTlsResume::GreenReinstalled => {}
+                super::super::green::CarrierTlsResume::SimNeedsInstall(cleared) => {
+                    match sim_native_tables {
+                        // The proof is what makes the Sim install legal: there is
+                        // no bool to forget and no way to install without it.
+                        Some(native) => native.install(cleared),
+                        None => {
+                            debug_assert!(
+                                false,
+                                "reattach without a GreenRuntime must have captured SavedNativeTables at detach; otherwise the 4 subr tables would stay empty"
+                            );
+                            drop(cleared);
+                        }
                     }
                 }
+            }
+            // Fail closed in both debug and release builds: resuming a mid-turn
+            // park/collect/escape (where `enter_turn` will NOT run again) must
+            // leave `in_active_serial_turn() == true` even if a stale foreign
+            // parked marker occupied the slot before fallback cleared it.
+            // Fresh-turn `SerialHost::reattach` (`OwnerSerialState::begin` /
+            // `ParkedTurn::resume`) runs BEFORE `enter_turn`, so it MUST NOT
+            // populate `ACTIVE_SERIAL_TURN` (even when `detached.parked_roots`
+            // is `Some` from an earlier fail-closed post-detach unwind).
+            if kind == ReattachKind::MidTurn {
+                self.restore_active_serial_turn_after_fallback();
             }
         }
         self.unstow_serial_world_state();
@@ -720,6 +779,16 @@ impl Context {
     }
 }
 
+/// Distinguishes fresh-turn reattach (`SerialHost::reattach`, followed
+/// immediately by `SerialHost::enter_turn`) from mid-turn reattach
+/// (`TurnHostOps::reattach_with`, inside an already-entered `SerialTurn` where
+/// `enter_turn` will not run again).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReattachKind {
+    FreshTurn,
+    MidTurn,
+}
+
 /// Thread-local marker for the currently active `SerialTurn` on this OS thread
 /// (L6.7c (c) F3 / Q2 + NIT-1): stores zero bytes on `#[repr(C)] Context`,
 /// zero heap `Value`s, and zero `TaggedHeap` pointers, so `Context` layout
@@ -727,8 +796,17 @@ impl Context {
 /// monotonic `context_id` (`Context::context_instance_id()`) so two `Context`s
 /// sharing the same World `HeapIdentity` at a reused or swapped address cannot
 /// falsely match.
+const _: () = assert!(std::mem::align_of::<Context>() >= 2);
+const FAST_REATTACH_TAG: usize = 1;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ActiveSerialTurn {
+    /// Low bit (bit 0) encodes the same-World fast-reattach state in this
+    /// existing 24-byte TLS slot (zero new TLS bytes):
+    /// - `0`: live attached `SerialTurn` (`in_active_serial_turn() == true`).
+    /// - `1`: detached via `detach_serial_owner_for_collect` with immutable
+    ///   carrier subr tables intact; cleared by any `park_carrier_tls`,
+    ///   `reset_carrier_tls`, or foreign `setup_thread_locals_inner`.
     ctx_addr: usize,
     heap: neovm_value::tagged::gc::HeapIdentity,
     context_id: u64,
@@ -744,11 +822,30 @@ impl ActiveSerialTurn {
         }
     }
 
-    /// Closed exact-identity match: true ONLY when address, `HeapIdentity`,
-    /// and monotonic `context_instance_id` all match `ctx`.
+    #[inline]
+    fn parked_for_fast_reattach(ctx: &Context) -> Self {
+        Self {
+            ctx_addr: (std::ptr::from_ref(ctx) as usize) | FAST_REATTACH_TAG,
+            heap: ctx.tagged_heap.heap_identity(),
+            context_id: ctx.context_instance_id(),
+        }
+    }
+
+    #[inline]
+    fn is_parked_fast_reattach(self) -> bool {
+        (self.ctx_addr & FAST_REATTACH_TAG) != 0
+    }
+
+    /// Closed exact-identity match: true ONLY when address (with tag bit 0),
+    /// `HeapIdentity`, and monotonic `context_instance_id` all match `ctx`.
     #[inline]
     pub(super) fn matches(self, ctx: &Context) -> bool {
         self == Self::for_context(ctx)
+    }
+
+    #[inline]
+    fn matches_ignoring_park_tag(self, ctx: &Context) -> bool {
+        self == Self::for_context(ctx) || self == Self::parked_for_fast_reattach(ctx)
     }
 }
 
@@ -757,7 +854,81 @@ std::thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+/// Clear any parked same-World fast-reattach marker on this OS thread so the
+/// detached owner fails closed to a full `reset_carrier_tls_for_resume`.
+/// Leaves a live attached `SerialTurn` marker (bit 0 == 0) untouched.
+#[inline]
+pub(in crate::emacs_core::eval) fn clear_fast_reattach_marker() {
+    ACTIVE_SERIAL_TURN.with(|slot| {
+        if slot
+            .get()
+            .is_some_and(ActiveSerialTurn::is_parked_fast_reattach)
+        {
+            slot.set(None);
+        }
+    });
+}
+
+#[cfg(test)]
+static FAST_REATTACH_HITS_FOR_TEST: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+#[cfg(test)]
+static FULL_REATTACH_FALLBACKS_FOR_TEST: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+pub(crate) fn fast_reattach_counts_for_test() -> (u64, u64) {
+    (
+        FAST_REATTACH_HITS_FOR_TEST.load(std::sync::atomic::Ordering::Relaxed),
+        FULL_REATTACH_FALLBACKS_FOR_TEST.load(std::sync::atomic::Ordering::Relaxed),
+    )
+}
+
 impl Context {
+    fn arm_fast_reattach_marker(&self) {
+        let active = ActiveSerialTurn::for_context(self);
+        let parked = ActiveSerialTurn::parked_for_fast_reattach(self);
+        ACTIVE_SERIAL_TURN.with(|slot| {
+            if slot.get() == Some(active) {
+                slot.set(Some(parked));
+            }
+        });
+    }
+
+    fn try_claim_fast_reattach_marker(&self) -> bool {
+        let active = ActiveSerialTurn::for_context(self);
+        let parked = ActiveSerialTurn::parked_for_fast_reattach(self);
+        ACTIVE_SERIAL_TURN.with(|slot| {
+            if slot.get() == Some(parked) {
+                slot.set(Some(active));
+                true
+            } else {
+                false
+            }
+        })
+    }
+
+    fn restore_active_serial_turn_after_fallback(&self) {
+        let active = ActiveSerialTurn::for_context(self);
+        ACTIVE_SERIAL_TURN.with(|slot| match slot.get() {
+            None => slot.set(Some(active)),
+            Some(existing) if existing == active || existing.is_parked_fast_reattach() => {
+                slot.set(Some(active));
+            }
+            Some(foreign_live) => {
+                panic!(
+                    "cannot resume serial turn on carrier holding a live foreign ActiveSerialTurn: {foreign_live:?}"
+                );
+            }
+        });
+    }
+
+    fn native_subr_tables_present(&self) -> bool {
+        super::super::GLOBAL_SUBR_TABLE.with(|t| !t.borrow().is_empty())
+            && super::super::INLINE_SUBR_TABLE.with(|t| !t.borrow().is_empty())
+            && crate::emacs_core::subr::leaf::has_leaf_table()
+            && neovm_value::tagged::value::has_static_subr_objects()
+    }
     /// True while this `Context` is inside a live `SerialTurn` on this OS
     /// thread (`SerialHost::enter_turn` .. `leave_turn`). Deny-by-default:
     /// returns `false` when no turn is active or any field of
@@ -769,6 +940,11 @@ impl Context {
     pub(crate) fn in_active_serial_turn(&self) -> bool {
         ACTIVE_SERIAL_TURN.with(|slot| slot.get().is_some_and(|active| active.matches(self)))
     }
+}
+
+#[cfg(test)]
+pub(crate) fn has_any_active_serial_turn_marker_for_test() -> bool {
+    ACTIVE_SERIAL_TURN.with(|slot| slot.get().is_some())
 }
 
 /// The only non-test `SerialHost`: a [`HostTransition`] arrives by value, and
@@ -787,7 +963,7 @@ impl SerialHost for Context {
         detached: DetachedOwner,
         _: HostTransition,
     ) -> Result<(), (DetachedOwner, HostRefusal)> {
-        self.reattach_serial_owner(detached)
+        self.reattach_serial_owner(detached, ReattachKind::FreshTurn)
     }
 
     /// L6.7c (a) + F3 + Q4-(b): mark this OS thread inside a live `SerialTurn`
@@ -806,13 +982,20 @@ impl SerialHost for Context {
         });
     }
 
+    #[cfg(test)]
+    fn has_active_turn_marker_for_test(&self) -> bool {
+        has_any_active_serial_turn_marker_for_test()
+    }
+
     /// L6.7c (a) + F3 + Q4-(b): paired 1:1 with `enter_turn` by `SerialTurn`'s
     /// RAII lifecycle (`end`, `park`, or unwind `Drop`), so the TLS marker
     /// cannot leak.
     fn leave_turn(&mut self, _: HostTransition) {
-        let expected = ActiveSerialTurn::for_context(self);
         ACTIVE_SERIAL_TURN.with(|slot| {
-            if slot.get() == Some(expected) {
+            if slot
+                .get()
+                .is_some_and(|active| active.matches_ignoring_park_tag(self))
+            {
                 slot.set(None);
             }
         });

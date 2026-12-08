@@ -524,6 +524,34 @@ fn fallback_stamps_hold(stamps: &mut [crate::font::fallback_order::FallbackAnswe
 /// retains Emacs's richer selector result (including reverse slants) for
 /// `font-at`, while `fontdb_id` keeps measurement on the exact local face
 /// without looking it up again.
+/// Cache key for native pixel-metric probes (`probe_font_px_metrics`).
+/// Includes every input that can change metrics: file, face selector
+/// (encoding collection index, style/slant, and named-instance bits),
+/// pixel size, variation weight, desktop hinting/render options, and DPI scale.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ProbedPxMetricsKey {
+    file: String,
+    selector: u32,
+    pixel_size: u32,
+    weight_bits: Option<u32>,
+    desktop_render_options: Option<neomacs_display_protocol::DesktopFontRenderOptions>,
+    device_scale_bits: u32,
+}
+
+/// Cache key for already-materialized fallback `LayoutFontHandle` instances.
+/// Prevents re-running `cosmic_text` single-char shaping and FreeType probes
+/// for every unseen character that maps to the same already-opened font.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct InternedCharFontKey {
+    identity: ResolvedFontIdentity,
+    pixel_size_bits: u32,
+    weight: u16,
+    slant: FontSlant,
+    spacing: neomacs_display_protocol::font::FixedFontSpacing,
+    desktop_render_options: Option<neomacs_display_protocol::DesktopFontRenderOptions>,
+    device_scale_bits: u32,
+}
+
 #[derive(Debug, Clone)]
 struct LayoutFontHandle {
     font: ResolvedFont,
@@ -1095,6 +1123,23 @@ pub struct FontMetricsService {
     /// `clear_caches`.
     resolved_char_font_cache:
         HashMap<(RealizedFaceFontCacheKey, char), OrderStamped<Option<LayoutFontHandle>>>,
+    /// Cache: exact opened fallback font identity + size/render policy → its
+    /// materialized `LayoutFontHandle`. Owned by this service and cleared by
+    /// `clear_measurement_caches` on every catalog/render-option invalidation.
+    interned_char_font_cache: HashMap<InternedCharFontKey, LayoutFontHandle>,
+    /// Cache: exact native pixel-metric probe inputs → `FontPxMetrics`. Owned
+    /// by this service and cleared by `clear_measurement_caches`.
+    probed_px_metrics_cache:
+        std::cell::RefCell<HashMap<ProbedPxMetricsKey, Option<crate::font::probe::FontPxMetrics>>>,
+    /// Lazy union of codepoints covered by any face loaded in `self.font_system`,
+    /// tagged with `font_system.db().len()` so any newly loaded face invalidates
+    /// it automatically. Populated only after a platform-uncovered character
+    /// shapes to `.notdef` so subsequent uncovered characters skip walking
+    /// every fontdb face.
+    fontdb_coverage: Option<(usize, crate::font_backend::FontCoveragePages)>,
+    /// Cached `.notdef` materialization + advance width per realized face style
+    /// for characters proven absent from both the native backend and `fontdb`.
+    notdef_fallback_cache: HashMap<RealizedFaceFontCacheKey, (Option<LayoutFontHandle>, f32)>,
     /// Cache: (face attrs, char) → GNU `text_extents` (unshaped ink box,
     /// advance, ascent, descent).  Automatic composition fills its gstring
     /// with these before any rule runs; only combining marks and other rare
@@ -1238,6 +1283,30 @@ fn process_render_options_changed(
         *guard = options;
         true
     }
+}
+
+/// Characters guaranteed to have neither Unicode space synthesis nor canonical
+/// decomposition in HarfBuzz / rustybuzz when absent from every font's cmap.
+///
+/// By Unicode normalization stability, CJK Unified Ideographs (BMP and
+/// Extensions A-I; excluding CJK Compatibility Ideographs `U+F900..=U+FAFF` and
+/// `U+2F800..=U+2FA1F`, which decompose) and Private Use Area codepoints never
+/// have canonical decompositions and are never space or default-ignorable
+/// characters.
+pub(crate) fn notdef_shortcut_eligible_char(ch: char) -> bool {
+    matches!(
+        u32::from(ch),
+        0x3400..=0x4DBF     // CJK Unified Ideographs Extension A
+        | 0x4E00..=0x9FFF   // CJK Unified Ideographs
+        | 0xE000..=0xF8FF   // Private Use Area
+        | 0x20000..=0x2A6DF // CJK Unified Ideographs Extension B
+        | 0x2A700..=0x2B73F // CJK Unified Ideographs Extension C
+        | 0x2B740..=0x2B81F // CJK Unified Ideographs Extension D
+        | 0x2B820..=0x2CEAF // CJK Unified Ideographs Extension E
+        | 0x2CEB0..=0x2EBEF // CJK Unified Ideographs Extension F
+        | 0x2EBF0..=0x2EE5F // CJK Unified Ideographs Extension I
+        | 0x30000..=0x323AF // CJK Unified Ideographs Extensions G & H
+    )
 }
 
 impl FontMetricsService {
@@ -1422,6 +1491,10 @@ impl FontMetricsService {
             font_instances: FontInstanceInterner::default(),
             coverage_bitmap_fonts: HashMap::default(),
             resolved_char_font_cache: HashMap::default(),
+            interned_char_font_cache: HashMap::default(),
+            probed_px_metrics_cache: std::cell::RefCell::new(HashMap::default()),
+            fontdb_coverage: None,
+            notdef_fallback_cache: HashMap::default(),
             text_extents_cache: HashMap::default(),
             resolved_cluster_cache: HashMap::default(),
             primary_pin_cache: HashMap::default(),
@@ -2453,8 +2526,19 @@ impl FontMetricsService {
         size: u32,
         weight: Option<f32>,
     ) -> Option<crate::font::probe::FontPxMetrics> {
+        let key = ProbedPxMetricsKey {
+            file: file.to_owned(),
+            selector,
+            pixel_size: size,
+            weight_bits: weight.map(f32::to_bits),
+            desktop_render_options: self.desktop_font_render_options,
+            device_scale_bits: self.device_scale.get().to_bits(),
+        };
+        if let Some(&cached) = self.probed_px_metrics_cache.borrow().get(&key) {
+            return cached;
+        }
         #[cfg(target_os = "linux")]
-        return crate::font::probe::probe_font_px_metrics_with_policy(
+        let metrics = crate::font::probe::probe_font_px_metrics_with_policy(
             file,
             selector,
             size,
@@ -2466,7 +2550,11 @@ impl FontMetricsService {
             },
         );
         #[cfg(not(target_os = "linux"))]
-        crate::font::probe::probe_font_px_metrics(file, selector, size, weight)
+        let metrics = crate::font::probe::probe_font_px_metrics(file, selector, size, weight);
+        self.probed_px_metrics_cache
+            .borrow_mut()
+            .insert(key, metrics);
+        metrics
     }
 
     #[cfg(target_os = "linux")]
@@ -4099,6 +4187,44 @@ impl FontMetricsService {
         )
     }
 
+    fn fontdb_known_uncovered(&self, ch: char) -> bool {
+        if !notdef_shortcut_eligible_char(ch) {
+            return false;
+        }
+        let db_len = self.font_system.db().len();
+        self.fontdb_coverage
+            .as_ref()
+            .is_some_and(|(cached_len, coverage)| *cached_len == db_len && !coverage.has_char(ch))
+    }
+
+    fn populate_fontdb_coverage(&mut self) {
+        let db_len = self.font_system.db().len();
+        if self
+            .fontdb_coverage
+            .as_ref()
+            .is_some_and(|(cached_len, _)| *cached_len == db_len)
+        {
+            return;
+        }
+        let mut pages = crate::font_backend::FontCoveragePages::default();
+        let faces: Vec<(fontdb::ID, fontdb::Weight)> = self
+            .font_system
+            .db()
+            .faces()
+            .map(|face| (face.id, face.weight))
+            .collect();
+        for (id, weight) in faces {
+            if let Some(font) = self.font_system.get_font(id, weight) {
+                font.as_swash().charmap().enumerate(|cp, glyph| {
+                    if glyph != 0 {
+                        pages.insert_codepoint(cp);
+                    }
+                });
+            }
+        }
+        self.fontdb_coverage = Some((db_len, pages));
+    }
+
     fn materialize_requested_char_font(
         &mut self,
         ch: char,
@@ -4130,6 +4256,53 @@ impl FontMetricsService {
                 FontResolutionSource::FontsetFallback,
             );
         }
+        let fast_cache_key = resolved
+            .platform
+            .as_ref()
+            .map(|platform| InternedCharFontKey {
+                identity: platform.identity.clone(),
+                pixel_size_bits: selection.font_size.to_bits(),
+                weight: resolved.weight,
+                slant: platform.slant(),
+                spacing,
+                desktop_render_options: self.desktop_font_render_options,
+                device_scale_bits: self.device_scale.get().to_bits(),
+            });
+        if let Some(cache_key) = fast_cache_key.as_ref()
+            && let Some(platform) = resolved.platform.as_ref()
+            && let Some(cached) = self.interned_char_font_cache.get(cache_key).cloned()
+            && let Some(pinned) = self.font_file_cache.pinned_exact_asset(&platform.asset)
+            && matches!(cached.source, LayoutFontSource::Swash(font_id) if font_id == pinned.fontdb_id())
+            && self.materialized_font_has_char(&cached, ch)
+        {
+            let vertical = cached
+                .px_metrics
+                .map(|observed| {
+                    let metrics = observed.metrics();
+                    FontVerticalMetrics {
+                        ascent: metrics.ascent.max(0) as f32,
+                        descent: metrics.descent.max(0) as f32,
+                        line_height: metrics.height.max(1) as f32,
+                    }
+                })
+                .or_else(|| {
+                    (cached.font.ascent_px > 0.0 || cached.font.descent_px > 0.0).then_some(
+                        FontVerticalMetrics {
+                            ascent: cached.font.ascent_px,
+                            descent: cached.font.descent_px,
+                            line_height: (cached.font.ascent_px + cached.font.descent_px).max(1.0),
+                        },
+                    )
+                });
+            self.observe_opened_font_vertical_metrics(vertical);
+            return Some(cached);
+        }
+        if resolved.platform.is_none() && self.fontdb_known_uncovered(ch) {
+            let face_key = self.realized_face_font_cache_key(selection);
+            if let Some((cached_handle, _)) = self.notdef_fallback_cache.get(&face_key) {
+                return cached_handle.clone();
+            }
+        }
         let attrs = self.build_attrs_for_resolved_char(&resolved, selection.font_size)?;
         if self.font_system.db().is_empty() {
             return None;
@@ -4150,12 +4323,12 @@ impl FontMetricsService {
             None,
         );
         buffer.shape_until_scroll(&mut self.font_system, false);
-        let font_id = buffer
+        let first_glyph = buffer
             .layout_runs()
-            .find_map(|run| run.glyphs.iter().next())?
-            .physical((0.0, 0.0), 1.0)
-            .cache_key
-            .font_id;
+            .find_map(|run| run.glyphs.iter().next())?;
+        let first_glyph_id = first_glyph.glyph_id;
+        let first_glyph_w = first_glyph.w;
+        let font_id = first_glyph.physical((0.0, 0.0), 1.0).cache_key.font_id;
         if let Some(platform) = resolved.platform.as_ref() {
             let expected_font_id = self
                 .font_file_cache
@@ -4262,14 +4435,24 @@ impl FontMetricsService {
                         .and_then(|matched| matched.metadata.spacing),
                 }
             });
-        Some(LayoutFontHandle {
+        let handle = LayoutFontHandle {
             font,
             resolution: FontResolutionSource::FontsetFallback,
             selector_slant,
             source: LayoutFontSource::Swash(font_id),
             px_metrics: observed_px_metrics,
             opened_ascii_advances: None,
-        })
+        };
+        if let Some(cache_key) = fast_cache_key {
+            self.interned_char_font_cache
+                .insert(cache_key, handle.clone());
+        } else if first_glyph_id == 0 && notdef_shortcut_eligible_char(ch) {
+            self.populate_fontdb_coverage();
+            let face_key = self.realized_face_font_cache_key(selection);
+            self.notdef_fallback_cache
+                .insert(face_key, (Some(handle.clone()), first_glyph_w));
+        }
+        Some(handle)
     }
 
     /// Shape a composed cluster and return its glyphs with exact interned
@@ -4825,6 +5008,11 @@ impl FontMetricsService {
                     .map(|(_, advance_px)| advance_px)
             })
             .unwrap_or_else(|| {
+                if self.fontdb_known_uncovered(ch)
+                    && let Some(&(_, notdef_w)) = self.notdef_fallback_cache.get(&char_key.0)
+                {
+                    return notdef_w;
+                }
                 let resolved = self.font_request_for_char(ch, selection);
                 self.measure_resolved_char(ch, &resolved, selection.font_size)
             });
@@ -5420,6 +5608,10 @@ impl FontMetricsService {
         self.resolved_face_font_cache.clear();
         self.opened_face_font_cache.clear();
         self.resolved_char_font_cache.clear();
+        self.interned_char_font_cache.clear();
+        self.probed_px_metrics_cache.borrow_mut().clear();
+        self.fontdb_coverage = None;
+        self.notdef_fallback_cache.clear();
         self.text_extents_cache.clear();
         self.resolved_cluster_cache.clear();
         self.primary_pin_cache.clear();

@@ -146,19 +146,11 @@ fn check_case(backend: GuiBackend, editor: Editor, case: StartupCase) {
         std::process::id(),
         u64::from_ne_bytes(nonce)
     );
-    let temporary = root.join("tmp");
-    let init = temporary.join(&identity);
-    let artifacts = if matches!(
-        case,
-        StartupCase::InitiallyInvisible
-            | StartupCase::RetireRawInvisibleBeforeInitial
-            | StartupCase::FloodInitialCommands
-            | StartupCase::InvalidInitialFrame
-    ) {
-        temporary.join("neomacs-gui-tests").join(&identity)
-    } else {
-        root.join("target/neomacs-gui-tests").join(&identity)
-    };
+    let temporary = neomacs_test_env::TestScratchDir::new("gui-init-directory").unwrap();
+    let init = temporary.join(
+        ::neomacs_test_env::RelativeTestPath::new(&identity).expect("relative test fixture path"),
+    );
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-startup-state").unwrap();
     fs::create_dir_all(&init).unwrap();
     fs::create_dir_all(&artifacts).unwrap();
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/issue-417-startup");
@@ -169,10 +161,16 @@ fn check_case(backend: GuiBackend, editor: Editor, case: StartupCase) {
     let ready = artifacts.join("early-init-ready.json");
     let invalid_frame_ready = artifacts.join("invalid-frame-ready.json");
     let flood_progress = artifacts.join("initial-command-progress.json");
-    let release = temporary.join(format!("{identity}.release"));
+    let release = temporary.join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("{identity}.release"))
+            .expect("relative test fixture path"),
+    );
     let invisible_ready = artifacts.join("invisible-initial-ready.json");
     let visible_ready = artifacts.join("visible-initial-ready.json");
-    let visible_ack = temporary.join(format!("{identity}.visible-ack"));
+    let visible_ack = temporary.join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("{identity}.visible-ack"))
+            .expect("relative test fixture path"),
+    );
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();
@@ -417,6 +415,7 @@ fn run_at_early_init_barrier(
     ready: &Path,
     release: &Path,
 ) -> GuiRunResult {
+    let tool_scratch = neomacs_test_env::TestScratchDir::bounded("gui-startup-tool").unwrap();
     thread::scope(|scope| {
         let runner = scope.spawn(move || run(plan));
         let _release_on_exit = ReleaseEarlyInit(release.to_owned());
@@ -438,7 +437,7 @@ fn run_at_early_init_barrier(
             Command::new("xdotool")
                 .args(arguments)
                 .envs(display_env.iter().cloned())
-                .env("TMPDIR", neomacs_infra::workspace_root().join("tmp"))
+                .env("TMPDIR", tool_scratch.path())
                 .output()
                 .expect("xdotool is required for the X11 native-window barrier")
         };
@@ -470,6 +469,7 @@ fn run_at_invisible_initial_frame_barrier(
     visible_ready: &Path,
     visible_ack: &Path,
 ) -> GuiRunResult {
+    let tool_scratch = neomacs_test_env::TestScratchDir::bounded("gui-startup-tool").unwrap();
     const BUDGET: Duration = Duration::from_secs(45);
     thread::scope(|scope| {
         // The first observation includes cold editor initialization. Share
@@ -506,7 +506,7 @@ fn run_at_invisible_initial_frame_barrier(
             Command::new("xdotool")
                 .args(arguments)
                 .envs(display_env.iter().cloned())
-                .env("TMPDIR", neomacs_infra::workspace_root().join("tmp"))
+                .env("TMPDIR", tool_scratch.path())
                 .output()
                 .expect("xdotool is required for the initial-frame mapping probe")
         };

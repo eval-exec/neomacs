@@ -65,7 +65,8 @@ fn failed_image_queries_match_gnu() {
 
 fn compare(case: &str) {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!("tmp/image-api-{case}-{}", std::process::id()));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-image-api-parity")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts)

@@ -3483,14 +3483,13 @@ pub(super) fn signal_network_option_io_error(
     value: Value,
     err: std::io::Error,
 ) -> Flow {
-    signal(
-        LispCondition::FileError,
-        vec![
-            Value::string("Cannot set network option"),
-            keyword.value(),
-            value,
-            Value::string(err.to_string()),
-        ],
+    // GNU set_socket_option calls report_file_errno with (option value).
+    // Reuse its shared error builder for condition category and DATA order.
+    crate::emacs_core::fileio::signal_file_action_error_pair_values(
+        err,
+        "Cannot set network option",
+        keyword.value(),
+        value,
     )
 }
 
@@ -3501,7 +3500,7 @@ pub(super) fn network_option_i32_value(keyword: ProcessKeyword, value: Value) ->
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(super) fn apply_network_socket_option_to_socket(
     socket: &Socket,
     spec: NetworkSocketOptionSpec,
@@ -3519,9 +3518,7 @@ pub(super) fn apply_network_socket_option_to_socket(
             }
         }
         NetworkSocketOption::Broadcast => socket.set_broadcast(value.is_truthy()),
-        NetworkSocketOption::Dontroute => {
-            sys::set_socket_dontroute(socket.as_raw_fd(), value.is_truthy())
-        }
+        NetworkSocketOption::Dontroute => sys::set_socket_dontroute(socket, value.is_truthy()),
         NetworkSocketOption::Keepalive => socket.set_keepalive(value.is_truthy()),
         NetworkSocketOption::Linger => {
             let onoff = !value.is_nil();
@@ -3529,7 +3526,7 @@ pub(super) fn apply_network_socket_option_to_socket(
                 .as_fixnum()
                 .and_then(|n| i32::try_from(n).ok())
                 .unwrap_or(0);
-            sys::set_socket_linger(socket.as_raw_fd(), onoff, linger)
+            sys::set_socket_linger(socket, onoff, linger)
         }
         NetworkSocketOption::Oobinline => socket.set_out_of_band_inline(value.is_truthy()),
         #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -3546,7 +3543,7 @@ pub(super) fn apply_network_socket_option_to_socket(
         .map_err(|err| signal_network_option_io_error(spec.keyword, value, err))
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(super) fn apply_network_socket_option_to_socket(
     _socket: &Socket,
     spec: NetworkSocketOptionSpec,
@@ -3566,6 +3563,21 @@ pub(super) fn apply_network_socket_options(
 ) -> Result<(), Flow> {
     for spec in options.iter().copied() {
         apply_network_socket_option_to_socket(socket, spec)?;
+    }
+    Ok(())
+}
+
+fn apply_server_socket_options(
+    socket: &Socket,
+    options: &[NetworkSocketOptionSpec],
+) -> Result<(), Flow> {
+    apply_network_socket_options(socket, options)?;
+    // GNU process.c applies the implicit server default after caller options,
+    // with a separate report_file_error action and an empty NAME tail.
+    if !network_socket_options_include(options, NetworkSocketOption::Reuseaddr) {
+        socket.set_reuse_address(true).map_err(|err| {
+            network_socket_io_error("Cannot set reuse option on server socket", err)
+        })?;
     }
     Ok(())
 }
@@ -3650,7 +3662,7 @@ pub(super) fn bind_tcp_listener_socket(
 ) -> Result<TcpListener, Flow> {
     let socket = Socket::new(tcp_socket_domain(addr), Type::STREAM, Some(Protocol::TCP))
         .map_err(|err| network_socket_io_error("Cannot create server socket", err))?;
-    apply_network_socket_options(&socket, options)?;
+    apply_server_socket_options(&socket, options)?;
     let sock_addr = SockAddr::from(addr);
     socket
         .bind(&sock_addr)
@@ -3729,13 +3741,17 @@ pub(super) fn start_pending_tcp_stream_connect(
     Ok(PendingNetworkConnectStart::Failed(last_error_code))
 }
 
-pub(super) fn bind_udp_socket(
+pub(super) fn bind_udp_server_socket(
     addr: SocketAddr,
     options: &[NetworkSocketOptionSpec],
 ) -> Result<UdpSocket, Flow> {
     let socket = Socket::new(tcp_socket_domain(addr), Type::DGRAM, Some(Protocol::UDP))
         .map_err(|err| network_socket_io_error("Cannot create datagram socket", err))?;
-    apply_network_socket_options(&socket, options)?;
+    apply_server_socket_options(&socket, options)?;
+    bind_udp_socket(socket, addr)
+}
+
+fn bind_udp_socket(socket: Socket, addr: SocketAddr) -> Result<UdpSocket, Flow> {
     let sock_addr = SockAddr::from(addr);
     socket
         .bind(&sock_addr)
@@ -3771,7 +3787,11 @@ pub(super) fn bind_udp_client_socket(
     remote: SocketAddr,
     options: &[NetworkSocketOptionSpec],
 ) -> Result<UdpSocket, Flow> {
-    bind_udp_socket(udp_unspecified_addr_for(remote), options)
+    let addr = udp_unspecified_addr_for(remote);
+    let socket = Socket::new(tcp_socket_domain(addr), Type::DGRAM, Some(Protocol::UDP))
+        .map_err(|err| network_socket_io_error("Cannot create datagram socket", err))?;
+    apply_network_socket_options(&socket, options)?;
+    bind_udp_socket(socket, addr)
 }
 
 pub(super) fn network_socket_type_addrinfo_socktype(socket_type: NetworkSocketType) -> i32 {
@@ -3922,7 +3942,7 @@ pub(super) fn nowait_tcp_immediate_addrs(
     family_matches.then_some(vec![SocketAddr::new(ip, port)])
 }
 
-pub(super) fn bind_udp_socket_host(
+pub(super) fn bind_udp_server_socket_host(
     host: &str,
     service: &str,
     family: NetworkProcessFamily,
@@ -3930,7 +3950,7 @@ pub(super) fn bind_udp_socket_host(
 ) -> Result<UdpSocket, Flow> {
     let mut last_error = None;
     for addr in resolve_network_socket_addrs(host, service, family, NetworkSocketType::Datagram)? {
-        match bind_udp_socket(addr, options) {
+        match bind_udp_server_socket(addr, options) {
             Ok(socket) => return Ok(socket),
             Err(err) => last_error = Some(err),
         }
@@ -4006,20 +4026,6 @@ pub(super) fn connect_tcp_stream_host(
             vec![Value::string("make client process failed")],
         )
     }))
-}
-
-pub(super) fn tcp_server_socket_options(
-    options: &[NetworkSocketOptionSpec],
-) -> Vec<NetworkSocketOptionSpec> {
-    let mut effective = options.to_vec();
-    if !network_socket_options_include(&effective, NetworkSocketOption::Reuseaddr) {
-        effective.push(NetworkSocketOptionSpec {
-            keyword: ProcessKeyword::Reuseaddr,
-            option: NetworkSocketOption::Reuseaddr,
-            value: Value::T,
-        });
-    }
-    effective
 }
 
 #[cfg(unix)]

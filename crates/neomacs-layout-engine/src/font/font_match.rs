@@ -56,7 +56,7 @@ pub fn resolve_weight_in_family(
     let family_lc = family.to_lowercase();
     if matches!(
         family_lc.as_str(),
-        "" | "mono" | "monospace" | "serif" | "sans" | "sansserif" | "sans-serif"
+        "" | "mono" | "monospace" | "serif" | "sans" | "sans serif" | "sansserif" | "sans-serif"
     ) {
         return requested_weight;
     }
@@ -122,13 +122,13 @@ pub fn select_cosmic_family<'a>(
     let family_lower = resolved.to_ascii_lowercase();
     let is_generic = matches!(
         family_lower.as_str(),
-        "monospace" | "mono" | "" | "serif" | "sans-serif" | "sans" | "sansserif"
+        "monospace" | "mono" | "" | "serif" | "sans-serif" | "sans serif" | "sans" | "sansserif"
     );
 
     if is_generic {
         match family_lower.as_str() {
             "serif" => CosmicFamilySelection::Serif,
-            "sans-serif" | "sans" | "sansserif" => CosmicFamilySelection::SansSerif,
+            "sans-serif" | "sans serif" | "sans" | "sansserif" => CosmicFamilySelection::SansSerif,
             _ => CosmicFamilySelection::Monospace,
         }
     } else if should_use_monospace_fallback(font_system, resolved) {

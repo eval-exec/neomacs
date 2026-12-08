@@ -1,7 +1,5 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 struct KeymapCase {
     name: &'static str,
     form: &'static str,
@@ -9,6 +7,7 @@ struct KeymapCase {
 
 #[test]
 fn compat_keymap_semantics_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new("compat_keymap_semantics_matches_gnu_emacs");
     let cases = [
         KeymapCase {
             name: "keymap_text_property_precedes_minor_local_and_global_maps",
@@ -222,8 +221,10 @@ fn compat_keymap_semantics_matches_gnu_emacs() {
     ];
 
     for case in cases {
-        let gnu = run_oracle_eval(case.form).expect("GNU Emacs evaluation");
-        let neovm = run_neovm_eval(case.form).expect("NeoVM evaluation");
+        let gnu = harness
+            .run_oracle_eval(case.form)
+            .expect("GNU Emacs evaluation");
+        let neovm = harness.run_neovm_eval(case.form).expect("NeoVM evaluation");
         assert_eq!(
             neovm, gnu,
             "keymap semantics mismatch for {}:\nGNU: {}\nNeoVM: {}",
@@ -234,6 +235,9 @@ fn compat_keymap_semantics_matches_gnu_emacs() {
 
 #[test]
 fn command_dispatch_accepts_default_keymap_bindings_like_gnu_emacs() {
+    let harness = common::CanonicalHarness::new(
+        "command_dispatch_accepts_default_keymap_bindings_like_gnu_emacs",
+    );
     let form = r#"(progn
   (defvar neovm-default-binding-events nil)
   (defun neovm-default-binding-local-fallback ()
@@ -270,8 +274,8 @@ fn command_dispatch_accepts_default_keymap_bindings_like_gnu_emacs() {
                (key-binding (kbd "x") t)))))
       (kill-buffer buffer))))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "command dispatch default keymap binding semantics differ from GNU Emacs"

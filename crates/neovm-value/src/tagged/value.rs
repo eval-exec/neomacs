@@ -1736,6 +1736,13 @@ pub fn reset_carrier_tls() {
     SUBR_BY_SYM.with(|table| *table.borrow_mut() = (u64::MAX, Vec::new()));
 }
 
+/// Defense-in-depth check used by same-World fast reattach: true only when the
+/// carrier's immutable startup subr-object table is still populated.
+#[doc(hidden)]
+pub fn has_static_subr_objects() -> bool {
+    STATIC_SUBR_OBJECTS.with(|table| !table.borrow().is_empty())
+}
+
 /// Debug-only carrier TLS fingerprint for this module's classified records.
 #[cfg(debug_assertions)]
 #[doc(hidden)]

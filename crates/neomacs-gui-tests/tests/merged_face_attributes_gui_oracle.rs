@@ -116,7 +116,9 @@ fn merged_face_attributes_and_rendered_colors_match_gnu() {
     eprintln!("{}", oracle.stamp());
 
     let backend = GuiBackend::LinuxX11;
-    let artifact_root = root.join(format!("tmp/{SCENARIO}-{}", std::process::id()));
+    let artifact_root =
+        neomacs_test_env::TestScratchDir::new("gui-merged-face-attributes-gui-oracle")
+            .expect("create owned GUI scratch");
     fs::create_dir_all(&artifact_root).expect("artifact dir");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifact_root)
@@ -338,6 +340,4 @@ fn merged_face_attributes_and_rendered_colors_match_gnu() {
         fmt_rgb(cursor_fg),
         fmt_rgb(expected_cursor_fg)
     );
-
-    let _ = fs::remove_dir_all(&artifact_root);
 }

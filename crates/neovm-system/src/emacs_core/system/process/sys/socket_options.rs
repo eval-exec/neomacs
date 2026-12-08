@@ -1,4 +1,7 @@
-//! Raw `setsockopt` socket options (per-facility platform module, Unix only).
+//! Unix socket-option backend for the shared process PAL.
+//!
+//! The PAL selects `socket_options_windows.rs` on Windows; this sibling keeps
+//! the Unix raw option layouts and signed linger semantics.
 //!
 //! neomacs applies most `make-network-process` `:options` through socket2's
 //! typed, portable setters (`set_broadcast`, `set_keepalive`,
@@ -20,7 +23,8 @@
 //! socket2 leaves unwrapped live here as raw syscalls; the parent keeps the
 //! keyword->option mapping and the typed dispatch.
 
-use std::os::unix::io::RawFd;
+use socket2::Socket;
+use std::os::unix::io::{AsRawFd, RawFd};
 
 fn setsockopt_raw<T>(
     fd: RawFd,
@@ -46,20 +50,25 @@ fn setsockopt_raw<T>(
 
 /// `SO_DONTROUTE`: bypass the routing table (send only to directly reachable
 /// hosts). socket2 does not wrap this option.
-pub(crate) fn set_socket_dontroute(fd: RawFd, enabled: bool) -> std::io::Result<()> {
+pub(crate) fn set_socket_dontroute(socket: &Socket, enabled: bool) -> std::io::Result<()> {
     let raw: libc::c_int = if enabled { 1 } else { 0 };
-    setsockopt_raw(fd, libc::SOL_SOCKET, libc::SO_DONTROUTE, &raw)
+    setsockopt_raw(
+        socket.as_raw_fd(),
+        libc::SOL_SOCKET,
+        libc::SO_DONTROUTE,
+        &raw,
+    )
 }
 
 /// `SO_LINGER`: when `onoff` is set, block `close` until queued data is flushed
 /// or `linger` seconds elapse; when clear, `close` returns immediately and
 /// `linger` is ignored.
-pub(crate) fn set_socket_linger(fd: RawFd, onoff: bool, linger: i32) -> std::io::Result<()> {
+pub(crate) fn set_socket_linger(socket: &Socket, onoff: bool, linger: i32) -> std::io::Result<()> {
     let raw = libc::linger {
         l_onoff: if onoff { 1 } else { 0 },
         l_linger: linger as libc::c_int,
     };
-    setsockopt_raw(fd, libc::SOL_SOCKET, libc::SO_LINGER, &raw)
+    setsockopt_raw(socket.as_raw_fd(), libc::SOL_SOCKET, libc::SO_LINGER, &raw)
 }
 
 /// `SO_PRIORITY`: set the protocol-defined queueing priority of packets sent on

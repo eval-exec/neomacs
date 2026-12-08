@@ -2244,7 +2244,7 @@ impl RedisplayTransaction<'_> {
                 && !current_matrices_cleared
                 && (!force || display_query_hooks::redisplay_idle_skip_enabled()?)
                 && !self.eval.echo_area_resize_exact_pending
-                && !(force && self.eval.displayed_buffer_changes_unacknowledged())
+                && !self.eval.displayed_buffer_changes_unacknowledged()
                 && !self.eval.has_pending_visible_window_redisplay_marks()
                 && !self
                     .eval

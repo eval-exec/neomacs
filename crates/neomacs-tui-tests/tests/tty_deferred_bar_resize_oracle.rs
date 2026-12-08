@@ -149,8 +149,7 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
 (run-with-timer 0.05 nil #'dbr-main)
 "##;
 
-fn run_probe(name: &str, binary: PathBuf, gnu: bool) -> String {
-    let dir = TuiTempDirectory::new("tty-deferred-bar-resize-");
+fn run_probe(dir: &TuiTempDirectory, name: &str, binary: PathBuf, gnu: bool) -> String {
     let script = dir.path().join("probe.el");
     let out = dir.path().join("out.el");
     std::fs::write(&script, PROBE_EL).expect("write deferred bar resize probe");
@@ -180,8 +179,20 @@ fn run_probe(name: &str, binary: PathBuf, gnu: bool) -> String {
 
 #[test]
 fn tty_menu_bar_and_tab_bar_resizes_defer_until_redisplay_like_gnu() {
-    let gnu = run_probe("GNU", neomacs_tui_tests::oracle::gnu_oracle_program(), true);
-    let neo = run_probe("Neomacs", neomacs_tui_tests::neomacs_binary(), false);
+    let gnu_dir = TuiTempDirectory::new("tty-deferred-bar-resize-");
+    let neo_dir = TuiTempDirectory::new("tty-deferred-bar-resize-");
+    let gnu = run_probe(
+        &gnu_dir,
+        "GNU",
+        neomacs_tui_tests::oracle::gnu_oracle_program(),
+        true,
+    );
+    let neo = run_probe(
+        &neo_dir,
+        "Neomacs",
+        neomacs_tui_tests::neomacs_binary(),
+        false,
+    );
     assert_eq!(
         neo, gnu,
         "TTY deferred bar-line resize mismatch\nGNU:\n{gnu}\nNEO:\n{neo}"

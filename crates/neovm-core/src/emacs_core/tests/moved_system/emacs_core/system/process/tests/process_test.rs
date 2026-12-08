@@ -162,6 +162,10 @@ fn process_finite_domains_match_gnu_symbols() {
         Some(NetworkProcessFamilySymbol::Ipv6)
     );
     assert_eq!(NetworkProcessFamilySymbol::Local.name(), "local");
+    assert_eq!(
+        validate_network_process_family(&Value::symbol("local")).is_ok(),
+        cfg!(unix)
+    );
     assert!(validate_network_process_family(&Value::fixnum(42)).is_ok());
     assert!(validate_network_process_family(&Value::symbol("bogus")).is_err());
     assert_eq!(
@@ -187,8 +191,16 @@ fn process_finite_domains_match_gnu_symbols() {
         None
     );
     assert!(validate_network_socket_type(&Value::NIL).is_ok());
-    assert!(validate_network_socket_type(&Value::symbol("datagram")).is_ok());
-    assert!(validate_network_socket_type(&Value::symbol("seqpacket")).is_ok());
+    // Native GNU Windows disables DATAGRAM_SOCKETS via
+    // BROKEN_DATAGRAM_SOCKETS; HAVE_SEQPACKET also requires local sockets.
+    assert_eq!(
+        validate_network_socket_type(&Value::symbol("datagram")).is_ok(),
+        cfg!(unix)
+    );
+    assert_eq!(
+        validate_network_socket_type(&Value::symbol("seqpacket")).is_ok(),
+        cfg!(unix)
+    );
     assert!(validate_network_socket_type(&Value::symbol("bogus")).is_err());
 
     assert_eq!(
@@ -349,27 +361,39 @@ fn command_writing_stderr(payload: &str) -> Value {
     }
 }
 
-fn tmp_file(label: &str) -> String {
+fn tmp_file(scratch: &neomacs_test_env::TestScratchDir, label: &str) -> String {
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("time should be monotonic")
         .as_nanos();
-    let root = crate::test_utils::workspace_root().as_path().join("tmp");
+    let root = scratch.path().to_path_buf();
     std::fs::create_dir_all(&root).expect("create workspace temp root");
-    root.join(format!("neovm-{label}-{}-{nonce}.txt", std::process::id()))
-        .to_string_lossy()
-        .into_owned()
+    root.join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-{label}-{}-{nonce}.txt",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    )
+    .to_string_lossy()
+    .into_owned()
 }
 
-fn tmp_dir(label: &str) -> String {
+fn tmp_dir(scratch: &neomacs_test_env::TestScratchDir, label: &str) -> String {
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("time should be monotonic")
         .as_nanos();
-    let dir = crate::test_utils::workspace_root()
-        .as_path()
-        .join("tmp")
-        .join(format!("neovm-{label}-{}-{nonce}", std::process::id()))
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(
+            ::neomacs_test_env::RelativeTestPath::new(format!(
+                "neovm-{label}-{}-{nonce}",
+                std::process::id()
+            ))
+            .expect("relative test fixture path"),
+        )
         .to_string_lossy()
         .into_owned();
     std::fs::create_dir_all(&dir).expect("create temp dir");
@@ -422,9 +446,12 @@ fn gnu_timer_after(delay: Duration, callback: &str) -> Value {
 
 #[test]
 fn process_file_runs_in_default_directory_like_gnu() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("process_file_runs_in_default_directory_like_gnu")
+            .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let sh = find_bin("sh");
-    let dir = tmp_dir("process-file-default-directory");
+    let dir = tmp_dir(&scratch, "process-file-default-directory");
     let dir_with_slash = format!("{dir}/");
     let rendered = eval_one(&format!(
         r#"(let ((default-directory "{dir_with_slash}"))
@@ -474,10 +501,14 @@ fn process_file_expands_tilde_in_default_directory_like_gnu() {
 #[cfg(unix)]
 #[test]
 fn async_process_lookup_uses_dynamic_default_directory_like_gnu() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "async_process_lookup_uses_dynamic_default_directory_like_gnu",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     use std::os::unix::fs::PermissionsExt;
 
-    let dir = tmp_dir("async-default-directory");
+    let dir = tmp_dir(&scratch, "async-default-directory");
     let script = format!("{dir}/neo-rel-script");
     std::fs::write(&script, "#!/bin/sh\necho rel-ok\n").expect("write test script");
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
@@ -536,10 +567,14 @@ fn async_process_lookup_uses_dynamic_default_directory_like_gnu() {
 #[cfg(unix)]
 #[test]
 fn async_process_lookup_expands_home_relative_program_like_gnu() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "async_process_lookup_expands_home_relative_program_like_gnu",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     use std::os::unix::fs::PermissionsExt;
 
-    let home = tmp_dir("async-home-relative-program");
+    let home = tmp_dir(&scratch, "async-home-relative-program");
     let bin = format!("{home}/bin");
     std::fs::create_dir_all(&bin).expect("create fake home bin directory");
     let script = format!("{bin}/consult-fd-probe");
@@ -604,10 +639,14 @@ fn async_process_lookup_expands_home_relative_program_like_gnu() {
 #[cfg(unix)]
 #[test]
 fn async_shell_command_wrappers_use_dynamic_shell_variables_like_gnu() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "async_shell_command_wrappers_use_dynamic_shell_variables_lik",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     use std::os::unix::fs::PermissionsExt;
 
-    let dir = tmp_dir("async-shell-wrapper");
+    let dir = tmp_dir(&scratch, "async-shell-wrapper");
     let script = format!("{dir}/neo-shell");
     std::fs::write(&script, "#!/bin/sh\necho $1:$2\n").expect("write shell script");
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
@@ -1372,10 +1411,14 @@ fn make_process_missing_program_reports_gnu_errno_data() {
 #[cfg(unix)]
 #[test]
 fn make_process_non_executable_program_reports_gnu_errno_data() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "make_process_non_executable_program_reports_gnu_errno_data",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     use std::os::unix::fs::PermissionsExt;
 
-    let directory = tmp_dir("make-process-noexec");
+    let directory = tmp_dir(&scratch, "make-process-noexec");
     let program = std::path::Path::new(&directory).join("noexecprog");
     std::fs::write(&program, b"#!/bin/sh\n").expect("write non-executable program");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o644))
@@ -3297,12 +3340,16 @@ fn call_process_and_start_file_process_string_contracts_match_oracle() {
 /// string). Verified against `/usr/bin/emacs --batch`.
 #[test]
 fn call_process_program_resolution_errors_match_gnu_report_file_error() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "call_process_program_resolution_errors_match_gnu_report_file",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
 
     // EISDIR: an absolute directory. Create our own so the test is hermetic.
-    let dir = tmp_dir("call-process-isdir");
+    let dir = tmp_dir(&scratch, "call-process-isdir");
     // EACCES: a non-executable regular file looked up via exec-path.
-    let noexec_dir = tmp_dir("call-process-noexec");
+    let noexec_dir = tmp_dir(&scratch, "call-process-noexec");
     let noexec = format!("{noexec_dir}/noexecprog");
     std::fs::write(&noexec, b"#!/bin/sh\n").expect("write noexec file");
     #[cfg(unix)]
@@ -3359,10 +3406,14 @@ fn call_process_program_resolution_errors_match_gnu_report_file_error() {
 #[cfg(unix)]
 #[test]
 fn call_process_lookup_expands_home_relative_program_like_gnu() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "call_process_lookup_expands_home_relative_program_like_gnu",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     use std::os::unix::fs::PermissionsExt;
 
-    let home = tmp_dir("call-process-home-relative-program");
+    let home = tmp_dir(&scratch, "call-process-home-relative-program");
     let bin = format!("{home}/bin");
     std::fs::create_dir_all(&bin).expect("create fake home bin directory");
     let script = format!("{bin}/consult-fd-probe");
@@ -4196,9 +4247,11 @@ fn call_process_display_requests_redisplay_after_buffer_insert() {
 
 #[test]
 fn call_process_infile_feeds_stdin() {
+    let scratch = neomacs_test_env::TestScratchDir::new("call_process_infile_feeds_stdin")
+        .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let cat = find_bin("cat");
-    let infile = tmp_file("cp-infile");
+    let infile = tmp_file(&scratch, "cp-infile");
     std::fs::write(&infile, "infile-data").expect("write infile");
     let results = eval_all(&format!(
         r#"(with-temp-buffer
@@ -4233,9 +4286,13 @@ fn call_process_destination_buffer_name_inserts_there() {
 
 #[test]
 fn call_process_file_destination_collects_stdout_and_stderr() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "call_process_file_destination_collects_stdout_and_stderr",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let sh = find_bin("sh");
-    let out = tmp_file("cp-file");
+    let out = tmp_file(&scratch, "cp-file");
     let _ = std::fs::remove_file(&out);
     let results = eval_all(&format!(
         r#"(call-process "{sh}" nil '(:file "{out}") nil "-c" "echo out; echo err >&2")
@@ -4249,10 +4306,14 @@ fn call_process_file_destination_collects_stdout_and_stderr() {
 
 #[test]
 fn call_process_pair_destination_splits_stderr_to_file() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "call_process_pair_destination_splits_stderr_to_file",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let sh = find_bin("sh");
-    let out = tmp_file("cp-pair-out");
-    let err = tmp_file("cp-pair-err");
+    let out = tmp_file(&scratch, "cp-pair-out");
+    let err = tmp_file(&scratch, "cp-pair-err");
     let _ = std::fs::remove_file(&out);
     let _ = std::fs::remove_file(&err);
     let results = eval_all(&format!(
@@ -4458,8 +4519,11 @@ fn call_process_region_destination_buffer_name_inserts_there() {
 
 #[test]
 fn call_process_region_respects_default_directory() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("call_process_region_respects_default_directory")
+            .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let dir = tmp_dir("cpr-cwd");
+    let dir = tmp_dir(&scratch, "cpr-cwd");
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     let buf_id = eval.edit.buffers.create_buffer("cpr-cwd");
     assert!(eval.edit.buffers.switch_current(buf_id));
@@ -4499,9 +4563,12 @@ fn call_process_region_respects_default_directory() {
 
 #[test]
 fn call_process_region_file_destination_writes_file() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("call_process_region_file_destination_writes_file")
+            .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let cat = find_bin("cat");
-    let out = tmp_file("cpr-file");
+    let out = tmp_file(&scratch, "cpr-file");
     let _ = std::fs::remove_file(&out);
     let results = eval_all(&format!(
         r#"(with-temp-buffer
@@ -9231,16 +9298,22 @@ fn make_network_process_feature_advertisement_is_conservative() {
         any(target_os = "linux", target_os = "android") => {
             "OK (t t t t t t t t t t t t t t t t t t)"
         }
-        _ => {
+        unix => {
             "OK (t t t t t t t t t t t nil t nil t t t t)"
+        }
+        _ => {
+            "OK (t nil t t t t t nil nil t t nil t nil t t t t)"
         }
     };
     let expected_subfeatures = cfg_select! {
         any(target_os = "linux", target_os = "android") => {
             "OK (:nodelay :reuseaddr :priority :oobinline :linger :keepalive :dontroute :broadcast :bindtodevice (:server t) (:service t) (:family ipv6) (:family ipv4) (:family local) (:type seqpacket) (:type datagram) (:nowait t))"
         }
-        _ => {
+        unix => {
             "OK (:nodelay :reuseaddr :oobinline :linger :keepalive :dontroute :broadcast (:server t) (:service t) (:family ipv6) (:family ipv4) (:family local) (:type seqpacket) (:type datagram) (:nowait t))"
+        }
+        _ => {
+            "OK (:nodelay :reuseaddr :oobinline :linger :keepalive :dontroute :broadcast (:server t) (:service t) (:family ipv6) (:family ipv4) (:nowait t))"
         }
     };
     assert_eq!(results[0], expected_featurep);
@@ -17100,10 +17173,14 @@ fn a_reaped_child_leaves_no_pid_for_the_kill_path_like_gnu() {
 #[cfg(unix)]
 #[test]
 fn deleting_a_reaped_child_does_not_kill_its_process_group_like_gnu() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "deleting_a_reaped_child_does_not_kill_its_process_group_like",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let _ctx = crate::test_utils::new_context();
     let sh = find_bin("sh");
-    let marker = tmp_file("pw187-orphan");
+    let marker = tmp_file(&scratch, "pw187-orphan");
     let _ = std::fs::remove_file(&marker);
 
     let mut processes = ProcessManager::new();

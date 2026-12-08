@@ -87,11 +87,12 @@ pub(crate) trait OwnerSerial {
     /// proof. `poll` is the `world/poll.rs` wrapper for the site; the batch
     /// closure it is handed runs `roots` only once a stop targets this owner,
     /// just before the owner parks. From then until the poll returns (or
-    /// unwinds) the owner counts as publishing and has woken the keeper
-    /// (`keeper_driver::ParkSignal`), so a stop held for a Baton group's
-    /// interval ends at the group's next switch point instead of waiting
-    /// on an owner that cannot request. The fast path (no stop requested)
-    /// is the wrapper's single poll-word load. `Err` when the owner is not
+    /// unwinds) the owner is counted as parked on the era's ring waiter
+    /// (`keeper_driver::ParkSignal`, `RingWaiter::owner_parked`): Main's next
+    /// explicit `thread-yield` gives its interval back once for it, so a stop
+    /// held for the Baton group does not keep the owner parked through a
+    /// Main yield loop. The fast path (no stop requested) is the wrapper's
+    /// single poll-word load and counts nothing. `Err` when the owner is not
     /// between tickets (a contract fault: the ports only run in that state).
     fn poll_running(
         &mut self,
@@ -107,7 +108,9 @@ pub(crate) trait OwnerSerial {
     /// (`Mutator::with_native_extent`), under the closed-book proof. The
     /// return to `Mode::Running` waits out a stop that is open, so it raises
     /// the same park signal as [`Self::poll_running`] for the span of that
-    /// return.
+    /// return. Unlike the poll it counts every extent's return, open stop or
+    /// not (two SeqCst read-modify-writes per extent): gating on an open
+    /// stop would race the leave, and an extent wraps a compile.
     fn native_extent_running(
         &mut self,
         closed: &RegionClosed,
@@ -193,22 +196,9 @@ pub(crate) fn admits_owner_local(bc: &ByteCodeFunction) -> bool {
 /// The instruction half of [`admits_owner_local`]: what the memo records.
 fn ops_admit_owner_local(ops: &[Op]) -> bool {
     ops.iter().all(|op| {
-        #[cfg(test)]
-        if ADMIT_CONS_LIST_FOR_TEST.load(std::sync::atomic::Ordering::Relaxed)
-            && matches!(op, Op::Cons | Op::List(_))
-        {
-            return true;
-        }
         matches!(op, Op::Call(_)) || admits_owner_slot(opcode_slot(op), AdmissionContext::Opcode)
     })
 }
-
-/// Test-only (ALLOCATION A1): admit `Cons` and `List` owner-locally so rows
-/// reach the serial owner's bump arms before A3 widens the policy. Rows that
-/// set it pin the serial engine; set it before the body is first admitted.
-#[cfg(test)]
-pub(crate) static ADMIT_CONS_LIST_FOR_TEST: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
 
 /// The generation of [`admits_owner_local`]'s accepted set. Bump it in the
 /// same commit that widens or narrows that set (an opcode arm, the
@@ -216,8 +206,10 @@ pub(crate) static ADMIT_CONS_LIST_FOR_TEST: std::sync::atomic::AtomicBool =
 /// function's `LazyGnuCode` under an older generation then reads as unknown,
 /// and the callee takes the cold-admission ticket again instead of running
 /// under the old rule.
+///
+/// Generation 3: ALLOCATION A3 admits the `Cons`/`List` opcodes.
 pub(crate) const OWNER_ADMISSION_POLICY: OwnerAdmissionGeneration =
-    OwnerAdmissionGeneration::new(2);
+    OwnerAdmissionGeneration::new(3);
 
 /// Test-only override of [`OWNER_ADMISSION_POLICY`]: `0` means the const.
 /// A process-wide static, not TLS: nextest runs each test in its own process.
@@ -604,6 +596,37 @@ impl<S: OwnerSerial> VmEscape for OwnerEscape<S> {
                     Ok(Err(flow)) | Err(flow) => EscapeCompletion::Flow(flow),
                 }
             }
+            // ALLOCATION A3: GNU `Bcons` is `Fcons (v1, v2)` and `BlistN` is
+            // `Flist (N, &TOP)` (bytecode.c); neither signals. `VmExec` has no
+            // owner-book arm, so the cells come from the World heap under
+            // the ticket.
+            (
+                EscapeWhy::UnimplementedSealed(SealedAuthority::ConsAllocation),
+                op @ (Op::Cons | Op::List(_)),
+            ) => {
+                let consumed = static_stack_effect(op).consumed;
+                let Some(start) = segment.len().checked_sub(usize::from(consumed)) else {
+                    // Detached: no allocation before `self.serial` takes
+                    // the ticket (lead #18676).
+                    return EscapeCompletion::InvalidBytecode;
+                };
+                let args: Vec<Value> = segment[start..].to_vec();
+                let is_cons = matches!(op, Op::Cons);
+                match self.serial(ctx, arena, |_| {
+                    let value = if is_cons {
+                        Value::cons(args[0], args[1])
+                    } else {
+                        Value::list(args)
+                    };
+                    (
+                        EscapeAttribution::per_op(TicketEscapeClass::ConsAlloc),
+                        Ok::<Value, Flow>(value),
+                    )
+                }) {
+                    Ok(Ok(value)) => Self::completed(consumed, value),
+                    Ok(Err(flow)) | Err(flow) => EscapeCompletion::Flow(flow),
+                }
+            }
             _ => EscapeCompletion::Flow(Self::unsupported("escape", &request)),
         }
     }
@@ -823,7 +846,8 @@ impl VmPlain for OwnerPlain {
 
 /// Sealed cons-field reads (`Car`, `Cdr`, `CarSafe`, `CdrSafe`) run
 /// owner-locally via atomic `Acquire` loads (PARALLEL-IN-HOSTED-r6 §7 A1/A3).
-/// Cons writes and cons allocation remain refused by [`admits_owner_slot`].
+/// Cons writes remain refused by [`admits_owner_slot`]; cons allocation is
+/// admitted (ALLOCATION A3) and escapes to a serial ticket here.
 pub(crate) struct OwnerSealed;
 
 impl VmSealed for OwnerSealed {
@@ -851,8 +875,11 @@ impl VmSealed for OwnerSealed {
     fn write_cons_field(&mut self, _: &mut Context, _: &'static str, _: &[Value]) -> CoreOutcome {
         CoreOutcome::MissingCore
     }
+    /// ALLOCATION A3: `VmExec` has no owner-book arm (the serial VM owns
+    /// the bump path), so an admitted `Cons`/`List` allocates under a
+    /// serial ticket through [`OwnerEscape`].
     fn allocate_cons(&mut self, _: &mut Context, _: &'static str, _: &[Value]) -> CoreOutcome {
-        CoreOutcome::MissingCore
+        CoreOutcome::Serial
     }
 }
 
@@ -958,6 +985,9 @@ impl<F: FunctionCellRead> OwnerCode<F> {
             .or_insert_with(|| {
                 let name =
                     neovm_value::intern::resolve_name(neovm_value::intern::symbol_name_id(sym));
+                if let Some(kernel) = super::fixnum_kernel::MutexKernel::for_name(name) {
+                    return Some(PrimitiveArm::Mutex(kernel));
+                }
                 let slot = primitive_slot_by_name(name)?;
                 if admits_owner_slot(slot, AdmissionContext::Primitive) {
                     return match slot.arm {
@@ -1086,6 +1116,7 @@ impl<F: FunctionCellRead> VmCode for OwnerCode<F> {
             // bignum or GNU's error data. Nothing ran, so nothing re-runs.
             PrimitiveArm::Fixnum(kernel) => kernel.run(args).map(Ok),
             PrimitiveArm::ConsField(kernel) => kernel.run(args).map(Ok),
+            PrimitiveArm::Mutex(_) => None,
             PrimitiveArm::Direct => {
                 let callee = ResolvedBuiltinCallee::from_subr_value(subr).or_else(|| {
                     subr.as_bare_symbol_id()

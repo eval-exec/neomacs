@@ -386,8 +386,8 @@ impl ConfigBorrow<'_> {
         }
     }
 
-    fn match_one(self, family: &str) -> Option<ListedFont> {
-        fc_query_candidates_uncached(self, Some(family), &[], None, &[], FcQueryKind::Match)
+    fn match_one(self, family: &str, langs: &[String]) -> Option<ListedFont> {
+        fc_query_candidates_uncached(self, Some(family), &[], None, langs, FcQueryKind::Match)
             .into_iter()
             .next()
     }
@@ -396,7 +396,7 @@ impl ConfigBorrow<'_> {
         match self {
             Self::System => fc_match_family(family),
             Self::Fixture(_) => self
-                .match_one(family)
+                .match_one(family, &["en".to_string()])
                 .map(|candidate| candidate.matched.family),
         }
     }
@@ -407,7 +407,7 @@ impl ConfigBorrow<'_> {
                 with_matched_family_pattern(fc, family, |p| p.get_int(fontconfig::FC_SPACING).ok())
             }),
             Self::Fixture(_) => self
-                .match_one(family)
+                .match_one(family, &[])
                 .and_then(|candidate| candidate.spacing),
         }
     }

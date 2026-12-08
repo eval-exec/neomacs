@@ -44,7 +44,8 @@ fn assert_detected_files(state: &serde_json::Value, directory: &std::path::Path)
 #[test]
 fn preferred_gbk_and_windows_1252_files_match_gnu_in_gui() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!("tmp/coding-detection-{}", std::process::id()));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-coding-detection")
+        .expect("create owned GUI scratch");
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/coding-detection/init.el");
     let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
         Ok("wayland") => GuiBackend::LinuxWayland,

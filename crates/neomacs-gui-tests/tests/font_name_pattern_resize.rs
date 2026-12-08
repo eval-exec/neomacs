@@ -29,8 +29,9 @@ fn gnu_hack_font_patterns_resolve_and_resize_frame() {
 
 #[test]
 fn face_font_fallback_xlfd_resize_matches_gnu_on_x11() {
-    let gnu = run_fallback_resize(Engine::Gnu);
-    let neo = run_fallback_resize(Engine::Neomacs);
+    let mut run_scratch = Vec::new();
+    let gnu = run_fallback_resize(Engine::Gnu, &mut run_scratch);
+    let neo = run_fallback_resize(Engine::Neomacs, &mut run_scratch);
     assert_eq!(
         neo["startup-dumped-faces-present"], true,
         "dumped non-bootstrap faces must survive startup rehydration: {neo}"
@@ -129,7 +130,10 @@ fn face_font_fallback_xlfd_resize_matches_gnu_on_x11() {
     );
 }
 
-fn run_fallback_resize(engine: Engine) -> Value {
+fn run_fallback_resize(
+    engine: Engine,
+    run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
+) -> Value {
     let root = neomacs_infra::workspace_root();
     let (name, binary) = match engine {
         Engine::Neomacs => {
@@ -169,11 +173,9 @@ fn run_fallback_resize(engine: Engine) -> Value {
             ("gnu", binary)
         }
     };
-    let artifacts = root.join(format!(
-        "target/neomacs-gui-tests/face-font-fallback-resize-{name}-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-font-name-pattern-resize")
+        .expect("create owned GUI scratch");
+    run_scratch.push(artifacts.clone());
     let fonts = artifacts.join("fonts");
     fs::create_dir_all(&fonts).unwrap();
     fs::copy(
@@ -298,11 +300,8 @@ fn run(engine: Engine) {
             ("gnu", binary)
         }
     };
-    let artifacts = root.join(format!(
-        "target/neomacs-gui-tests/font-pattern-resize-{name}-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-font-name-pattern-resize")
+        .expect("create owned GUI scratch");
     let fonts = artifacts.join("fonts");
     fs::create_dir_all(&fonts).unwrap();
     fs::copy(

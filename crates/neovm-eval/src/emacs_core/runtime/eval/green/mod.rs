@@ -408,6 +408,18 @@ impl Context {
         }
     }
 
+    /// Same-OS-thread, same-Context, same-World fast reattach: keep the
+    /// immutable startup native subr tables and GC-epoch-valid caches intact,
+    /// invalidating only cross-thread-mutable caches. Caller must have already
+    /// verified the fail-closed fast-reattach guard (exact carrier identity,
+    /// shared Green World, unchanged `gc_collections()`, and populated native
+    /// subr tables).
+    #[cold]
+    #[inline(never)]
+    pub(in crate::emacs_core::eval) fn reset_carrier_tls_for_fast_reattach(&self) {
+        carrier_tls::reset_same_world_mutable_caches();
+    }
+
     /// Acquire the World's stowed carried TLS and warm `OwnerCarried` onto this
     /// Context and OS thread during a serial reattach, before `resume_owner`
     /// (matching Green's resume order in `switch.rs`).

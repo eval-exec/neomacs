@@ -11,8 +11,8 @@ pub(crate) use glyph_metrics::exact_directwrite_face_opens;
 
 use super::native_asset_cache::NativeFontAssetCache;
 use super::{
-    FontBackend, FontCandidate, FontCandidateQuery, FontCandidateScope, FontFamilyName,
-    PlatformFontCandidate, PlatformFontCandidateLocator, PlatformFontDesignMetrics,
+    FontBackend, FontCandidate, FontCandidateQuery, FontCandidateScope, FontCoveragePages,
+    FontFamilyName, PlatformFontCandidate, PlatformFontCandidateLocator, PlatformFontDesignMetrics,
     PlatformFontMatch, PlatformFontMetadata, RequiredFontCoverage, TextDirection,
 };
 use dwrote::{
@@ -22,17 +22,29 @@ use dwrote::{
 use neomacs_display_protocol::font::{FontBackendKind, FontVariationCoord, ResolvedFontIdentity};
 use neovm_core::face::{FontSlant, FontWidth};
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::ptr;
-use winapi::shared::winerror::S_OK;
+use std::sync::{Arc, Mutex};
+use winapi::Interface;
+use winapi::shared::winerror::{ERROR_INSUFFICIENT_BUFFER, HRESULT_FROM_WIN32, S_OK};
 use winapi::um::dwrite::IDWriteLocalizedStrings;
+use winapi::um::dwrite_1::{DWRITE_UNICODE_RANGE, IDWriteFontFace1};
 use wio::com::ComPtr;
+
+/// Bounded per-font coverage key (character coverage does not depend on
+/// variation coordinates).
+type DirectWriteCoverageKey = (Option<String>, u32, Option<String>);
 
 /// DirectWrite adapter for native Windows matching and system fallback.
 #[derive(Debug, Default)]
 pub struct DirectWriteBackend {
     catalog: catalog::DirectWriteCatalogMonitor,
     native_assets: NativeFontAssetCache,
+    /// Per-backend bounded coverage bitmaps (`FontCoveragePages`) populated
+    /// once per opened font via `IDWriteFontFace1::GetUnicodeRanges`, cleared
+    /// on every catalog generation bump.
+    opened_charsets: Mutex<HashMap<DirectWriteCoverageKey, Option<Arc<FontCoveragePages>>>>,
 }
 
 impl FontBackend for DirectWriteBackend {
@@ -98,6 +110,41 @@ impl FontBackend for DirectWriteBackend {
         }
     }
 
+    fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
+        let key: DirectWriteCoverageKey = (
+            matched.identity.file_path.clone(),
+            matched.identity.file_face_index(),
+            matched.identity.postscript_name.clone(),
+        );
+        if let Some(cached) = self
+            .opened_charsets
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&key)
+            .cloned()
+        {
+            if let Some(pages) = cached {
+                return pages.has_char(ch);
+            }
+            return find_font(matched.family(), &matched.identity).is_some_and(|font| {
+                font_supports_required(&font, &RequiredFontCoverage::Character(ch))
+            });
+        }
+        let Some(font) = find_font(matched.family(), &matched.identity) else {
+            return false;
+        };
+        let pages = font_coverage_pages(&font).map(Arc::new);
+        let covered = match pages.as_ref() {
+            Some(pages) => pages.has_char(ch),
+            None => font_supports_required(&font, &RequiredFontCoverage::Character(ch)),
+        };
+        self.opened_charsets
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key, pages);
+        covered
+    }
+
     fn finalize_match(&self, matched: PlatformFontCandidate) -> Option<PlatformFontMatch> {
         if matches!(&matched.locator, PlatformFontCandidateLocator::File(_)) {
             return matched.into_file_match();
@@ -125,6 +172,10 @@ impl FontBackend for DirectWriteBackend {
 
     fn advance_catalog_generation(&mut self) {
         self.native_assets.clear();
+        self.opened_charsets
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
     }
 
     fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
@@ -140,6 +191,42 @@ impl FontBackend for DirectWriteBackend {
     fn published_catalog_generation(&self) -> u64 {
         self.catalog.published_generation()
     }
+}
+
+fn font_coverage_pages(font: &Font) -> Option<FontCoveragePages> {
+    let face = font.create_font_face();
+    let mut face1_ptr = ptr::null_mut();
+    // SAFETY: `face.as_ptr()` is a live COM `IDWriteFontFace`; successful
+    // `QueryInterface` transfers one owned reference into `ComPtr`.
+    let qi_hr =
+        unsafe { (*face.as_ptr()).QueryInterface(&IDWriteFontFace1::uuidof(), &mut face1_ptr) };
+    if qi_hr != S_OK || face1_ptr.is_null() {
+        return None;
+    }
+    let face1 = unsafe { ComPtr::from_raw(face1_ptr as *mut IDWriteFontFace1) };
+    let mut actual_count: u32 = 0;
+    // SAFETY: querying with count=0 and null buffer reports the required count.
+    let size_hr = unsafe { face1.GetUnicodeRanges(0, ptr::null_mut(), &mut actual_count) };
+    if size_hr != S_OK && size_hr != HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) {
+        return None;
+    }
+    let mut pages = FontCoveragePages::default();
+    if actual_count == 0 {
+        return Some(pages);
+    }
+    let mut ranges = vec![DWRITE_UNICODE_RANGE { first: 0, last: 0 }; actual_count as usize];
+    let mut filled_count: u32 = 0;
+    // SAFETY: `ranges` has length `actual_count` and lives for the call.
+    let read_hr =
+        unsafe { face1.GetUnicodeRanges(actual_count, ranges.as_mut_ptr(), &mut filled_count) };
+    if read_hr != S_OK {
+        return None;
+    }
+    let filled = (filled_count as usize).min(ranges.len());
+    for range in &ranges[..filled] {
+        pages.insert_range(range.first, range.last);
+    }
+    Some(pages)
 }
 
 fn font_supports_required(font: &Font, required: &RequiredFontCoverage) -> bool {

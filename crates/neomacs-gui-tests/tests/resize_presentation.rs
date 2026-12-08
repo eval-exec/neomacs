@@ -69,9 +69,8 @@ fn run_resize_test(scenario: ResizeScenario) {
     );
 
     let backend = GuiBackend::LinuxX11;
-    let artifact_root = workspace_root
-        .join("target/neomacs-gui-tests")
-        .join(format!("resize-{}", std::process::id()));
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-resize-presentation")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifact_root)
         .expect("display session should start");

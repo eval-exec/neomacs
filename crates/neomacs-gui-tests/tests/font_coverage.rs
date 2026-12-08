@@ -20,7 +20,8 @@ fn assert_font_coverage(state: &serde_json::Value) {
 #[test]
 fn font_entities_and_displayed_objects_report_glyph_coverage() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!("tmp/font-coverage-{}", std::process::id()));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-font-coverage")
+        .expect("create owned GUI scratch");
     let fonts = artifacts.join("fonts");
     fs::create_dir_all(&fonts).unwrap();
     fs::copy(

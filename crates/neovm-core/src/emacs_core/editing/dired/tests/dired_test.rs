@@ -42,8 +42,14 @@ fn call_file_attributes(args: Vec<Value>) -> EvalResult {
     call_with_fresh_context(|ctx| builtin_file_attributes(ctx, args))
 }
 
-fn make_test_dir(name: &str) -> (std::path::PathBuf, String) {
-    let dir = std::env::temp_dir().join(format!("neovm_dired_test_{}", name));
+fn make_test_dir(
+    scratch: &neomacs_test_env::TestScratchDir,
+    name: &str,
+) -> (std::path::PathBuf, String) {
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm_dired_test_{}", name))
+            .expect("relative test fixture path"),
+    );
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let dir_str = dir.to_string_lossy().to_string();
@@ -51,7 +57,8 @@ fn make_test_dir(name: &str) -> (std::path::PathBuf, String) {
 }
 
 fn create_file(dir: &std::path::Path, name: &str, content: &str) {
-    let path = dir.join(name);
+    let path = dir
+        .join(::neomacs_test_env::RelativeTestPath::new(name).expect("relative test fixture path"));
     let mut f = fs::File::create(&path).unwrap();
     f.write_all(content.as_bytes()).unwrap();
 }
@@ -62,8 +69,11 @@ fn create_file(dir: &std::path::Path, name: &str, content: &str) {
 
 #[test]
 fn test_directory_files_and_attributes_basic() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("test_directory_files_and_attributes_basic")
+            .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, dir_str) = make_test_dir("dfa_basic");
+    let (dir, dir_str) = make_test_dir(&scratch, "dfa_basic");
     create_file(&dir, "test.txt", "hello");
 
     let result = call_directory_files_and_attributes(vec![Value::string(&dir_str)]).unwrap();
@@ -89,8 +99,18 @@ fn test_directory_files_and_attributes_basic() {
 
 #[test]
 fn directory_files_and_attributes_decodes_names_before_matching_and_returning_them() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "directory_files_and_attributes_decodes_names_before_matching",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let dir = std::env::temp_dir().join(format!("neovm_dfa_unicode_{}", std::process::id()));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm_dfa_unicode_{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("Übung – Lösung.zip"), "").unwrap();
@@ -122,8 +142,12 @@ fn directory_files_and_attributes_decodes_names_before_matching_and_returning_th
 
 #[test]
 fn test_directory_files_and_attributes_order_and_count() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "test_directory_files_and_attributes_order_and_count",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, dir_str) = make_test_dir("dfa_count");
+    let (dir, dir_str) = make_test_dir(&scratch, "dfa_count");
     create_file(&dir, "alpha.txt", "");
     create_file(&dir, "beta.txt", "");
     create_file(&dir, "z.txt", "");
@@ -201,8 +225,12 @@ fn test_directory_files_and_attributes_order_and_count() {
 
 #[test]
 fn test_directory_files_and_attributes_count_and_id_format() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "test_directory_files_and_attributes_count_and_id_format",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, dir_str) = make_test_dir("dfa_types");
+    let (dir, dir_str) = make_test_dir(&scratch, "dfa_types");
     create_file(&dir, "alpha.txt", "");
 
     let result = call_directory_files_and_attributes(vec![
@@ -284,8 +312,12 @@ fn file_id_format_domain_matches_gnu_dired() {
 
 #[test]
 fn test_directory_files_and_attributes_eval_respects_default_directory() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "test_directory_files_and_attributes_eval_respects_default_di",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let base = std::env::temp_dir().join("neovm_dfa_eval_builtin");
+    let base = scratch.path().to_path_buf().join("neovm_dfa_eval_builtin");
     let fixture = base.join("fixtures");
     let _ = fs::remove_dir_all(&base);
     fs::create_dir_all(&fixture).unwrap();
@@ -328,9 +360,11 @@ fn test_directory_files_and_attributes_eval_respects_default_directory() {
 
 #[test]
 fn test_file_name_completion_basic() {
+    let scratch = neomacs_test_env::TestScratchDir::new("test_file_name_completion_basic")
+        .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let mut ctx = test_eval_ctx();
-    let (dir, dir_str) = make_test_dir("fnc_basic");
+    let (dir, dir_str) = make_test_dir(&scratch, "fnc_basic");
     create_file(&dir, "foobar.txt", "");
     create_file(&dir, "foobaz.txt", "");
 
@@ -347,8 +381,12 @@ fn test_file_name_completion_basic() {
 
 #[test]
 fn file_name_completion_decodes_the_common_prefix_before_returning_it() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "file_name_completion_decodes_the_common_prefix_before_return",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, dir_str) = make_test_dir("fnc_unicode");
+    let (dir, dir_str) = make_test_dir(&scratch, "fnc_unicode");
     create_file(&dir, "Übung – Lösung.pdf", "");
     create_file(&dir, "Übung – Lösung.tex", "");
 
@@ -372,8 +410,12 @@ fn file_name_completion_decodes_the_common_prefix_before_returning_it() {
 
 #[test]
 fn file_name_all_completions_decodes_names_before_returning_them() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "file_name_all_completions_decodes_names_before_returning_the",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, dir_str) = make_test_dir("fnac_unicode");
+    let (dir, dir_str) = make_test_dir(&scratch, "fnac_unicode");
     create_file(&dir, "Übung – Lösung.zip", "");
 
     let mut eval = crate::test_utils::new_context();
@@ -398,9 +440,11 @@ fn file_name_all_completions_decodes_names_before_returning_them() {
 
 #[test]
 fn test_file_name_completion_exact() {
+    let scratch = neomacs_test_env::TestScratchDir::new("test_file_name_completion_exact")
+        .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let mut ctx = test_eval_ctx();
-    let (dir, dir_str) = make_test_dir("fnc_exact");
+    let (dir, dir_str) = make_test_dir(&scratch, "fnc_exact");
     create_file(&dir, "unique.txt", "");
 
     let result = builtin_file_name_completion(
@@ -421,9 +465,11 @@ fn test_file_name_completion_exact() {
 
 #[test]
 fn test_file_name_completion_no_match() {
+    let scratch = neomacs_test_env::TestScratchDir::new("test_file_name_completion_no_match")
+        .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let mut ctx = test_eval_ctx();
-    let (dir, dir_str) = make_test_dir("fnc_none");
+    let (dir, dir_str) = make_test_dir(&scratch, "fnc_none");
     create_file(&dir, "hello.txt", "");
 
     let result = builtin_file_name_completion(
@@ -438,9 +484,12 @@ fn test_file_name_completion_no_match() {
 
 #[test]
 fn test_file_name_completion_dot_and_slash_behavior() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("test_file_name_completion_dot_and_slash_behavior")
+            .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let mut ctx = test_eval_ctx();
-    let (dir, dir_str) = make_test_dir("fnc_dot_slash");
+    let (dir, dir_str) = make_test_dir(&scratch, "fnc_dot_slash");
     create_file(&dir, ".hidden", "");
     fs::create_dir(dir.join("subdir")).unwrap();
 
@@ -478,8 +527,11 @@ fn test_file_name_completion_dot_and_slash_behavior() {
 
 #[test]
 fn test_file_name_completion_predicate_with_eval() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("test_file_name_completion_predicate_with_eval")
+            .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, dir_str) = make_test_dir("fnc_predicate");
+    let (dir, dir_str) = make_test_dir(&scratch, "fnc_predicate");
     create_file(&dir, "alpha.txt", "");
     fs::create_dir(dir.join("subdir")).unwrap();
 
@@ -523,8 +575,11 @@ fn test_file_name_completion_predicate_with_eval() {
 
 #[test]
 fn test_file_name_completion_eval_relative_directory() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("test_file_name_completion_eval_relative_directory")
+            .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (base, base_str) = make_test_dir("fnc_eval_relative");
+    let (base, base_str) = make_test_dir(&scratch, "fnc_eval_relative");
     let fixture_dir = base.join("fixtures");
     fs::create_dir(&fixture_dir).unwrap();
     create_file(&fixture_dir, "alpha.txt", "");
@@ -552,8 +607,10 @@ fn test_file_name_completion_eval_relative_directory() {
 
 #[test]
 fn test_file_name_all_completions() {
+    let scratch = neomacs_test_env::TestScratchDir::new("test_file_name_all_completions")
+        .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, dir_str) = make_test_dir("fnac");
+    let (dir, dir_str) = make_test_dir(&scratch, "fnac");
     create_file(&dir, "abc.txt", "");
     create_file(&dir, "abd.txt", "");
     create_file(&dir, "xyz.txt", "");
@@ -571,8 +628,12 @@ fn test_file_name_all_completions() {
 
 #[test]
 fn test_file_name_all_completions_honors_completion_regexp_list() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "test_file_name_all_completions_honors_completion_regexp_list",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, dir_str) = make_test_dir("fnac_completion_regexp_list");
+    let (dir, dir_str) = make_test_dir(&scratch, "fnac_completion_regexp_list");
     create_file(&dir, "config.el", "");
     create_file(&dir, "config.neoc", "");
     create_file(&dir, "custom.el", "");
@@ -601,8 +662,12 @@ fn test_file_name_all_completions_honors_completion_regexp_list() {
 
 #[test]
 fn test_file_name_all_completions_regexps_fold_when_completion_ignore_case() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "test_file_name_all_completions_regexps_fold_when_completion_",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, dir_str) = make_test_dir("fnac_completion_regexp_case_fold");
+    let (dir, dir_str) = make_test_dir(&scratch, "fnac_completion_regexp_case_fold");
     create_file(&dir, "CONCAP.el", "");
     create_file(&dir, "config.el", "");
     create_file(&dir, "custom.el", "");
@@ -631,8 +696,12 @@ fn test_file_name_all_completions_regexps_fold_when_completion_ignore_case() {
 
 #[test]
 fn test_file_name_all_completions_matches_directory_regex_before_slash() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "test_file_name_all_completions_matches_directory_regex_befor",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, dir_str) = make_test_dir("fnac_completion_regexp_dir");
+    let (dir, dir_str) = make_test_dir(&scratch, "fnac_completion_regexp_dir");
     fs::create_dir(dir.join("subdir")).unwrap();
 
     let mut eval = crate::test_utils::new_context();
@@ -666,8 +735,12 @@ fn test_file_name_all_completions_matches_directory_regex_before_slash() {
 
 #[test]
 fn test_file_name_completion_honors_completion_regexp_list() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "test_file_name_completion_honors_completion_regexp_list",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, dir_str) = make_test_dir("fnc_completion_regexp_list");
+    let (dir, dir_str) = make_test_dir(&scratch, "fnc_completion_regexp_list");
     create_file(&dir, "config.el", "");
     create_file(&dir, "custom.el", "");
     create_file(&dir, "init.el", "");
@@ -690,8 +763,12 @@ fn test_file_name_completion_honors_completion_regexp_list() {
 
 #[test]
 fn test_file_name_completion_regexps_fold_when_completion_ignore_case() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "test_file_name_completion_regexps_fold_when_completion_ignor",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, dir_str) = make_test_dir("fnc_completion_regexp_case_fold");
+    let (dir, dir_str) = make_test_dir(&scratch, "fnc_completion_regexp_case_fold");
     create_file(&dir, "CONCAP.el", "");
     create_file(&dir, "config.el", "");
     create_file(&dir, "custom.el", "");
@@ -726,8 +803,10 @@ fn test_file_name_completion_regexps_fold_when_completion_ignore_case() {
 
 #[test]
 fn test_file_name_all_completions_empty() {
+    let scratch = neomacs_test_env::TestScratchDir::new("test_file_name_all_completions_empty")
+        .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, dir_str) = make_test_dir("fnac_empty");
+    let (dir, dir_str) = make_test_dir(&scratch, "fnac_empty");
     create_file(&dir, "hello.txt", "");
 
     let result =
@@ -740,8 +819,11 @@ fn test_file_name_all_completions_empty() {
 
 #[test]
 fn test_file_name_all_completions_special_entries() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("test_file_name_all_completions_special_entries")
+            .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, dir_str) = make_test_dir("fnac_special");
+    let (dir, dir_str) = make_test_dir(&scratch, "fnac_special");
     create_file(&dir, ".hidden", "");
     fs::create_dir(dir.join("subdir")).unwrap();
 
@@ -768,8 +850,12 @@ fn test_file_name_all_completions_special_entries() {
 
 #[test]
 fn test_file_name_all_completions_eval_relative_directory() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "test_file_name_all_completions_eval_relative_directory",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (base, base_str) = make_test_dir("fnac_eval_relative");
+    let (base, base_str) = make_test_dir(&scratch, "fnac_eval_relative");
     let fixture_dir = base.join("fixtures");
     fs::create_dir(&fixture_dir).unwrap();
     create_file(&fixture_dir, "alpha.txt", "");
@@ -799,8 +885,10 @@ fn test_file_name_all_completions_eval_relative_directory() {
 
 #[test]
 fn test_file_attributes_regular_file() {
+    let scratch = neomacs_test_env::TestScratchDir::new("test_file_attributes_regular_file")
+        .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, _dir_str) = make_test_dir("fa_reg");
+    let (dir, _dir_str) = make_test_dir(&scratch, "fa_reg");
     let path = dir.join("test.txt");
     let path_str = path.to_string_lossy().to_string();
     create_file(&dir, "test.txt", "hello");
@@ -819,8 +907,10 @@ fn test_file_attributes_regular_file() {
 
 #[test]
 fn test_file_attributes_directory() {
+    let scratch = neomacs_test_env::TestScratchDir::new("test_file_attributes_directory")
+        .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, _dir_str) = make_test_dir("fa_dir");
+    let (dir, _dir_str) = make_test_dir(&scratch, "fa_dir");
     let sub = dir.join("subdir");
     fs::create_dir_all(&sub).unwrap();
     let sub_str = sub.to_string_lossy().to_string();
@@ -863,8 +953,12 @@ fn test_file_attributes_accepts_raw_unibyte_filename_value() {
 
 #[test]
 fn test_file_attributes_time_tuple_shape_and_gid_changep() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "test_file_attributes_time_tuple_shape_and_gid_changep",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, _) = make_test_dir("fa_time");
+    let (dir, _) = make_test_dir(&scratch, "fa_time");
     let path = dir.join("time.txt");
     let path_str = path.to_string_lossy().to_string();
     create_file(&dir, "time.txt", "hello");
@@ -888,8 +982,10 @@ fn test_file_attributes_time_tuple_shape_and_gid_changep() {
 
 #[test]
 fn test_file_attributes_id_format_string() {
+    let scratch = neomacs_test_env::TestScratchDir::new("test_file_attributes_id_format_string")
+        .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, _) = make_test_dir("fa_idfmt");
+    let (dir, _) = make_test_dir(&scratch, "fa_idfmt");
     let path = dir.join("idtest.txt");
     let path_str = path.to_string_lossy().to_string();
     create_file(&dir, "idtest.txt", "x");
@@ -919,8 +1015,12 @@ fn test_file_attributes_id_format_string() {
 
 #[test]
 fn test_file_attributes_eval_respects_default_directory() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "test_file_attributes_eval_respects_default_directory",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, dir_str) = make_test_dir("fa_eval");
+    let (dir, dir_str) = make_test_dir(&scratch, "fa_eval");
     create_file(&dir, "alpha.txt", "x");
 
     let mut eval = crate::test_utils::new_context();
@@ -946,8 +1046,12 @@ fn test_file_attributes_eval_respects_default_directory() {
 #[cfg(unix)]
 #[test]
 fn test_file_attributes_symlink_size_is_link_string_length_like_gnu() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "test_file_attributes_symlink_size_is_link_string_length_like",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, _dir_str) = make_test_dir("fa_symlink_size");
+    let (dir, _dir_str) = make_test_dir(&scratch, "fa_symlink_size");
 
     // 12-byte regular file; a symlink whose target string "alpha.txt" is 9 bytes.
     create_file(&dir, "alpha.txt", "123456789012");
@@ -1090,11 +1194,13 @@ fn test_system_users() {
 
 #[test]
 fn test_system_groups_ignores_override_path() {
+    let scratch = neomacs_test_env::TestScratchDir::new("test_system_groups_ignores_override_path")
+        .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let baseline = builtin_system_groups(vec![]).unwrap();
     let baseline_names = list_to_vec(&baseline).unwrap();
 
-    let dir = std::env::temp_dir().join("neovm_group_override");
+    let dir = scratch.path().to_path_buf().join("neovm_group_override");
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join("group");
@@ -1118,11 +1224,13 @@ fn test_system_groups() {
 
 #[test]
 fn test_system_users_ignores_override_path() {
+    let scratch = neomacs_test_env::TestScratchDir::new("test_system_users_ignores_override_path")
+        .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let baseline = builtin_system_users(vec![]).unwrap();
     let baseline_names = list_to_vec(&baseline).unwrap();
 
-    let dir = std::env::temp_dir().join("neovm_passwd_override");
+    let dir = scratch.path().to_path_buf().join("neovm_passwd_override");
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join("passwd");
@@ -1174,8 +1282,10 @@ fn test_parse_colon_file_names_handles_crlf_lines() {
 
 #[test]
 fn test_read_colon_file_names_reads_file() {
+    let scratch = neomacs_test_env::TestScratchDir::new("test_read_colon_file_names_reads_file")
+        .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let dir = std::env::temp_dir();
+    let dir = scratch.path().to_path_buf();
     let path = dir.join("neovm_dired_users.txt");
     let _ = fs::remove_file(&path);
     fs::write(
@@ -1246,9 +1356,11 @@ fn test_system_groups_wrong_args() {
 #[cfg(unix)]
 #[test]
 fn test_format_mode_string() {
+    let scratch = neomacs_test_env::TestScratchDir::new("test_format_mode_string")
+        .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     // Regular file with 0o644.
-    let dir = std::env::temp_dir().join("neovm_mode_test");
+    let dir = scratch.path().to_path_buf().join("neovm_mode_test");
     let _ = fs::create_dir_all(&dir);
     let path = dir.join("modefile.txt");
     {
@@ -1273,8 +1385,12 @@ fn test_format_mode_string() {
 /// file-name-all-completions → ("abc").
 #[test]
 fn file_name_completion_reads_current_buffer_syntax_table() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "file_name_completion_reads_current_buffer_syntax_table",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, dir_str) = make_test_dir("fnc_syntax_table");
+    let (dir, dir_str) = make_test_dir(&scratch, "fnc_syntax_table");
     create_file(&dir, "abc", "");
     create_file(&dir, "zzz", "");
 
@@ -1323,8 +1439,12 @@ fn file_name_completion_reads_current_buffer_syntax_table() {
 /// `\`\sw+\'`.
 #[test]
 fn directory_files_and_attributes_match_reads_current_buffer_syntax_table() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "directory_files_and_attributes_match_reads_current_buffer_sy",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let (dir, dir_str) = make_test_dir("dfaa_syntax_table");
+    let (dir, dir_str) = make_test_dir(&scratch, "dfaa_syntax_table");
     create_file(&dir, "abc", "");
     create_file(&dir, "zzz", "");
 

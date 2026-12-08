@@ -1,9 +1,8 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 #[test]
 fn compat_bootstrap_runtime_state_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new("compat_bootstrap_runtime_state_matches_gnu_emacs");
     let form = r#"(let ((features '(cl-lib cl-macs cl-seq cl-extra gv icons pcase))
       (vars '(gensym-counter
               macroexp--pending-eager-loads
@@ -26,8 +25,8 @@ fn compat_bootstrap_runtime_state_matches_gnu_emacs() {
                           t))))
            vars)))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "bootstrap runtime state mismatch:\nGNU: {}\nNeoVM: {}",

@@ -37,17 +37,8 @@ fn find_lavapipe_manifest(explicit: Option<PathBuf>, roots: &[PathBuf]) -> Optio
 #[cfg(target_os = "linux")]
 #[test]
 fn lavapipe_manifest_discovery_uses_available_files_and_preserves_override() {
-    struct Fixture(PathBuf);
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-    let parent = neomacs_infra::workspace_root().join("tmp");
-    fs::create_dir_all(&parent).unwrap();
-    let fixture = Fixture(parent.join(format!("vulkan-manifest-discovery-{}", std::process::id())));
-    fs::create_dir(&fixture.0).unwrap();
-    let roots = [fixture.0.join("first"), fixture.0.join("second")];
+    let fixture = neomacs_test_env::TestScratchDir::new("gui-vulkan-manifest").unwrap();
+    let roots = [fixture.join("first"), fixture.join("second")];
     for root in &roots {
         fs::create_dir(root).unwrap();
     }
@@ -65,7 +56,7 @@ fn lavapipe_manifest_discovery_uses_available_files_and_preserves_override() {
     fs::remove_dir(&legacy).unwrap();
     fs::write(&legacy, "{}").unwrap();
     assert_eq!(find_lavapipe_manifest(None, &roots), Some(legacy));
-    let explicit = fixture.0.join("operator-selected.json");
+    let explicit = fixture.join("operator-selected.json");
     assert_eq!(
         find_lavapipe_manifest(Some(explicit.clone()), &roots),
         Some(explicit)
@@ -126,19 +117,15 @@ fn check_pending_gpu(action: GpuStartupAction) {
     };
 
     let root = neomacs_infra::workspace_root();
-    let artifact_root = if matches!(
-        action,
-        GpuStartupAction::KeyboardAndComplete | GpuStartupAction::ImageSizeWhilePending
-    ) {
-        root.join("tmp/neomacs-gui-tests")
-    } else {
-        root.join("target/neomacs-gui-tests")
-    };
-    let artifacts = artifact_root.join(format!(
-        "startup-pending-gpu-{}-{}",
-        action.as_ref(),
-        std::process::id()
-    ));
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-startup-state").unwrap();
+    let artifacts = artifact_root.join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "startup-pending-gpu-{}-{}",
+            action.as_ref(),
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&artifacts).unwrap();
     // The Vulkan loader classifies paths without .json as directories. Its
     // manifest reader blocks in fopen before checking the file's size.
@@ -221,7 +208,7 @@ fn check_pending_gpu(action: GpuStartupAction) {
     };
     if matches!(action, GpuStartupAction::KeyboardAndComplete) {
         command
-            .env("TMPDIR", root.join("tmp"))
+            .env("TMPDIR", artifact_root.path())
             .env("NEOMACS_GUI_GPU_KEY_FILE", artifacts.join("key-observed"))
             .env(
                 "NEOMACS_GUI_GPU_RELEASE_FILE",
@@ -230,7 +217,7 @@ fn check_pending_gpu(action: GpuStartupAction) {
     }
     if matches!(action, GpuStartupAction::ImageSizeWhilePending) {
         command
-            .env("TMPDIR", root.join("tmp"))
+            .env("TMPDIR", artifact_root.path())
             .env("NEOMACS_GUI_GPU_IMAGE_GO", artifacts.join("image-query-go"))
             .env(
                 "NEOMACS_GUI_GPU_IMAGE_RESULT",
@@ -530,13 +517,20 @@ fn run_with_pending_font(action: PendingFontAction) -> neomacs_gui_tests::GuiRun
     use std::{io::Write, os::unix::fs::OpenOptionsExt, process::Command};
 
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-startup-failure")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     let scenario = match action {
         PendingFontAction::LoseDisplay => "startup-display-loss-pending-font",
         PendingFontAction::Complete => "startup-complete-pending-font",
     };
-    let fifo = artifacts.join(format!("{scenario}-{}.fifo", std::process::id()));
+    let fifo = artifacts.join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "{scenario}-{}.fifo",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     assert!(
         Command::new("mkfifo")
             .arg(&fifo)
@@ -649,7 +643,8 @@ fn startup_backend() -> GuiBackend {
 
 fn check_lisp_startup_exit_status(status: i32) {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-startup-failure")
+        .expect("create owned GUI scratch");
     let backend = startup_backend();
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
@@ -689,7 +684,8 @@ fn check_lisp_startup_exit_status(status: i32) {
 // Prerequisites: requires a release binary and a native graphical session.
 fn evaluator_image_failure_exits_instead_of_waiting_for_initial_window() {
     let root = neomacs_infra::crate_root!().join("../..");
-    let artifacts = root.join("target/neomacs-gui-tests");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-startup-failure")
+        .expect("create owned GUI scratch");
     let missing_image = artifacts.join("startup-failure-intentionally-missing.pdump");
     assert!(!missing_image.exists(), "test requires an absent image");
     let backend = startup_backend();
@@ -743,7 +739,8 @@ fn evaluator_image_failure_exits_instead_of_waiting_for_initial_window() {
 // Prerequisites: requires release binary/pdump, Fontconfig, and Weston.
 fn empty_native_font_catalog_reports_startup_failure_without_a_window() {
     let root = neomacs_infra::crate_root!().join("../..");
-    let artifacts = root.join("target/neomacs-gui-tests");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-startup-failure")
+        .expect("create owned GUI scratch");
     let backend = GuiBackend::LinuxWayland;
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)

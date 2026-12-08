@@ -14,11 +14,8 @@ const VERTICO_PIN: (&str, &str) = ("vertico", "20260805.1129");
 #[test]
 fn thin_only_family_metrics_and_vertico_completion_match_gnu() {
     let root = neomacs_infra::workspace_root();
-    let run_id = neomacs_gui_tests::unique_nonce();
-    let control = root.join(format!(
-        "tmp/thin-only-font-gui-{}-{run_id}",
-        std::process::id()
-    ));
+    let control = neomacs_test_env::TestScratchDir::new("gui-thin-only-font")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&control).unwrap();
     let gnu = EmacsRuntime::gnu_emacs();
     let packages = PreparedPackageSet::from_locked_melpa(&gnu, VERTICO_PIN, "vertico.el").unwrap();

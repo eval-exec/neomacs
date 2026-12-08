@@ -399,7 +399,15 @@ impl RenderApp {
         // winit has installed the AppKit application menu by the time
         // surfaces are requested; route its Quit command through Emacs.
         #[cfg(target_os = "macos")]
-        super::macos_quit_redirect::install(&self.comms.input_tx);
+        {
+            super::macos_quit_redirect::install(&self.comms.input_tx);
+            self.macos_menu_bar
+                .install(&self.comms.input_tx, event_loop.create_proxy());
+            self.frame_windows
+                .install_macos_tool_bar(&self.comms.input_tx, event_loop.create_proxy());
+            self.frame_windows
+                .set_macos_tool_bar_modifier_policy(self.modifier_policy);
+        }
 
         if !self.lifecycle_flags.resumed_seen {
             tracing::info!(
@@ -681,6 +689,11 @@ impl RenderApp {
             self.handle_exiting();
             event_loop.exit();
             return;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.macos_menu_bar.service_test_control();
+            super::macos_tool_bar::service_test_control(&mut self.frame_windows);
         }
 
         let popup_commit = PopupCommit { event_loop };

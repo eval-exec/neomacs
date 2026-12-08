@@ -45,10 +45,15 @@ the scenario starts. The private X11 display uses authenticated local TCP.
   published path and asserts it is the owned directory.
 * Private Xvfb display from `neomacs_infra::display::start_xvfb`; the tests
   assert `DISPLAY`/runtime from `/proc/<pid>/environ`.  `WAYLAND_SOCKET` is
-  removed (absent, not empty), `DBUS_SESSION_BUS_ADDRESS`,
-  `EMACSLOADPATH` and related loading overrides are removed.
-  Xvfb uses a fixture-owned Xauthority cookie rather than the user's display
-  credentials.
+  removed (absent, not empty), and `EMACSLOADPATH` and related loading
+  overrides are removed. `DBUS_SESSION_BUS_ADDRESS` is the exact nonempty
+  address published in this fixture's `session-bus.address`, not an inherited
+  user address. Both the Rust `/proc` check and Lisp scenario verify it; the
+  scenario records actual `dbus` and expected `private-dbus` values in
+  `isolation.json`, and Rust checks both against its owned bus.
+  The foreground private bus has a short separately scoped socket directory
+  and no host service activation. Xvfb uses a fixture-owned Xauthority cookie
+  rather than the user's display credentials.
 * Package mounting is explicit: the harness passes the provisioned package
   directories and the pinned `telega.el` path; the scenario adds exactly those
   to `load-path` and loads that file.  `package-user-dir` points at a
@@ -60,8 +65,12 @@ the scenario starts. The private X11 display uses authenticated local TCP.
   still affect a run. The scenario asserts the paths it configured.
 * Cleanup: the editor is spawned with `process_group(0)`.  Teardown writes a
   graceful quit request, waits, then signals exactly `kill(-pgid, ...)` for
-  the recorded group (editor + mock it spawned) and never any process by
-  name.  The private Xvfb is owned and killed by `DisplaySession`.
+  the recorded editor group and never any process by name. The mock has
+  its own session and observes the editor's shutdown signal or pipe closure.
+  After the editor stops, the owned private bus is killed and waited before
+  its socket scratch is dropped. `CleanupProbe` checks both bus group/socket
+  release and the original editor/display release. The private Xvfb is owned
+  and killed by `DisplaySession`.
 
 ## Commands
 

@@ -18,7 +18,12 @@ use std::{
     time::Duration,
 };
 
-fn observe(root: &Path, artifacts: &Path, binary: &Path, editor: &str) -> Vec<String> {
+fn observe(
+    root: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
+    binary: &Path,
+    editor: &str,
+) -> Vec<String> {
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/frame-native-title.el");
     let _ = fs::remove_dir_all(artifacts);
     fs::create_dir_all(artifacts).unwrap();
@@ -29,7 +34,7 @@ fn observe(root: &Path, artifacts: &Path, binary: &Path, editor: &str) -> Vec<St
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new("frame-native-title", &fixture),
     )
     .without_paint_proof()
@@ -70,8 +75,10 @@ fn observe(root: &Path, artifacts: &Path, binary: &Path, editor: &str) -> Vec<St
 
 #[test]
 fn native_title_follows_title_and_name_like_gnu_on_x11() {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests/frame-native-title");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-frame-native-title-gui-oracle")
+        .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -80,14 +87,21 @@ fn native_title_follows_title_and_name_like_gnu_on_x11() {
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
-    let gnu = observe(
-        &root,
-        &artifacts.join("gnu"),
-        &oracle.executable_path(),
-        "gnu",
-    );
+    let run_scratch_1 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-frame_native_title_gui_oracle-{}",
+        "gnu"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_1.clone());
+    let gnu = observe(&root, &run_scratch_1, &oracle.executable_path(), "gnu");
     assert_eq!(gnu.len(), 5, "the oracle recorded every step: {gnu:#?}");
-    let actual = observe(&root, &artifacts.join("neo"), &neo, "neo");
+    let run_scratch_2 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-frame_native_title_gui_oracle-{}",
+        "neo"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_2.clone());
+    let actual = observe(&root, &run_scratch_2, &neo, "neo");
     assert_eq!(
         actual, gnu,
         "[step explicit-name title native-title] differs from GNU 31.1"

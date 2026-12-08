@@ -63,7 +63,8 @@ fn rgb16_to_rgb8(value: &serde_json::Value) -> Option<[u8; 3]> {
 #[test]
 fn xpm_named_colors_resolve_like_gnu_and_paint_that_way() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!("tmp/xpm-named-colors-{}", std::process::id()));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-xpm-named-colors")
+        .expect("create owned GUI scratch");
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/xpm-named-colors/init.el");
 
     // GNU first: its `color-values' on a graphic frame is the oracle for what

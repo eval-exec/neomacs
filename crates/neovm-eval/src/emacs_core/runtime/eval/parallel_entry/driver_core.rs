@@ -281,6 +281,15 @@ pub(crate) enum KeeperMsg<Receipt, Returned, Ticket, Reason, WorldReturned, Repo
 pub(crate) enum IntervalEnd<Report> {
     /// The turn is over: the client asks again when it next needs one.
     Done,
+    /// The turn is over, and the client gave it back for a parallel owner
+    /// parked on this stop: an explicit `thread-yield` opened an idle window
+    /// for it (Green `Control::yield_target`, `IdleWindow::YieldHandBack`).
+    /// The keeper ends the stop, so the parked owner runs before anything
+    /// else is lent, even when the window ends at once, as GNU's
+    /// `thread-yield` lets another thread run (thread.c `yield_callback`). Any other return keeps serving the stop's
+    /// bound even while an owner is parked: ending it there would turn every
+    /// head queued behind the group into a stop of its own.
+    YieldedToParked,
     /// The client collects (`garbage-collect`, or allocation debt at the
     /// threshold). The keeper ends this stop and collects first in its next
     /// one, which lends the caller its next turn at the ring HEAD, so no
@@ -447,8 +456,7 @@ struct RingWaiterInner {
     /// Parallel owners parked on a stop (`RingWaiter::park_owner`). Kept out
     /// of `bits`, so the attention hook never mirrors it and Main's ordinary
     /// quit polls never yield for it: only an explicit `thread-yield` reads
-    /// it (Green `Control::yield_peer_ready_or_parked`, one hand-back per
-    /// yield), and so does the end of a group interval.
+    /// it (Green `Control::yield_target`, one idle window per yield).
     parked_owners: sync::atomic::AtomicUsize,
     hook_installed: sync::atomic::AtomicBool,
     hook: sync::Mutex<Option<RingWaiterHook>>,
@@ -863,13 +871,107 @@ pub(crate) enum EscapePhase {
 }
 
 impl EscapePhase {
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const COUNT: usize = 5;
+
+    pub(crate) const ALL: [Self; Self::COUNT] = [
         Self::RequestToGrant,
         Self::Receive,
         Self::Reattach,
         Self::DetachGiveBack,
         Self::EnterRunning,
     ];
+}
+
+/// Per-owner non-atomic escape accumulator flushed once into [`TurnStats`]
+/// when the owner section leaves or drops. Eliminates per-escape shared atomic
+/// RMWs and cross-core cache-line bouncing on high-escape parallel workloads.
+#[derive(Default)]
+pub(crate) struct LocalEscapeStats {
+    escape_phase_ns_total: [u64; EscapePhase::COUNT],
+    escape_phase_ns_max: [u64; EscapePhase::COUNT],
+    escape_class_count: [u64; TicketEscapeClass::COUNT],
+    escape_class_wait_ns_total: [u64; TicketEscapeClass::COUNT],
+    escape_class_hold_ns_total: [u64; TicketEscapeClass::COUNT],
+    unadmitted_callee_escapes: u64,
+    dirty: bool,
+}
+
+impl LocalEscapeStats {
+    #[inline]
+    pub(crate) fn record_phase(&mut self, phase: EscapePhase, took: Duration) {
+        let ns = u64::try_from(took.as_nanos()).unwrap_or(u64::MAX);
+        let index = phase as usize;
+        self.escape_phase_ns_total[index] = self.escape_phase_ns_total[index].saturating_add(ns);
+        if ns > self.escape_phase_ns_max[index] {
+            self.escape_phase_ns_max[index] = ns;
+        }
+        self.dirty = true;
+    }
+
+    #[inline]
+    pub(crate) fn record_class(
+        &mut self,
+        attribution: EscapeAttribution,
+        wait: Duration,
+        hold: Duration,
+    ) {
+        let wait_ns = u64::try_from(wait.as_nanos()).unwrap_or(u64::MAX);
+        let hold_ns = u64::try_from(hold.as_nanos()).unwrap_or(u64::MAX);
+        let index = attribution.class as usize;
+        self.escape_class_count[index] = self.escape_class_count[index].saturating_add(1);
+        self.escape_class_wait_ns_total[index] =
+            self.escape_class_wait_ns_total[index].saturating_add(wait_ns);
+        self.escape_class_hold_ns_total[index] =
+            self.escape_class_hold_ns_total[index].saturating_add(hold_ns);
+        if attribution.unadmitted_callee {
+            self.unadmitted_callee_escapes = self.unadmitted_callee_escapes.saturating_add(1);
+        }
+        self.dirty = true;
+    }
+
+    /// Merge accumulated counters into `stats` and reset `self`.
+    pub(crate) fn flush_into(&mut self, stats: &TurnStats) {
+        if !self.dirty {
+            return;
+        }
+        use sync::atomic::Ordering::Relaxed;
+        for index in 0..EscapePhase::COUNT {
+            let total = self.escape_phase_ns_total[index];
+            if total != 0 {
+                stats.escape_phase_ns_total[index].fetch_add(total, Relaxed);
+                self.escape_phase_ns_total[index] = 0;
+            }
+            let max = self.escape_phase_ns_max[index];
+            if max != 0 {
+                stats.escape_phase_ns_max[index].fetch_max(max, Relaxed);
+                self.escape_phase_ns_max[index] = 0;
+            }
+        }
+        for index in 0..TicketEscapeClass::COUNT {
+            let count = self.escape_class_count[index];
+            if count != 0 {
+                stats.escape_class_count[index].fetch_add(count, Relaxed);
+                self.escape_class_count[index] = 0;
+            }
+            let wait_ns = self.escape_class_wait_ns_total[index];
+            if wait_ns != 0 {
+                stats.escape_class_wait_ns_total[index].fetch_add(wait_ns, Relaxed);
+                self.escape_class_wait_ns_total[index] = 0;
+            }
+            let hold_ns = self.escape_class_hold_ns_total[index];
+            if hold_ns != 0 {
+                stats.escape_class_hold_ns_total[index].fetch_add(hold_ns, Relaxed);
+                self.escape_class_hold_ns_total[index] = 0;
+            }
+        }
+        if self.unadmitted_callee_escapes != 0 {
+            stats
+                .unadmitted_callee_escapes
+                .fetch_add(self.unadmitted_callee_escapes, Relaxed);
+            self.unadmitted_callee_escapes = 0;
+        }
+        self.dirty = false;
+    }
 }
 
 /// One read of [`TurnStats`].
@@ -927,15 +1029,6 @@ impl TurnStats {
     pub(crate) fn record_world_turn(&self) {
         self.world_turns_lent
             .fetch_add(1, sync::atomic::Ordering::Relaxed);
-    }
-
-    /// Record one occurrence of an owner's ticket phase.
-    pub(crate) fn record_escape_phase(&self, phase: EscapePhase, took: Duration) {
-        use sync::atomic::Ordering::Relaxed;
-        let ns = u64::try_from(took.as_nanos()).unwrap_or(u64::MAX);
-        let index = phase as usize;
-        self.escape_phase_ns_total[index].fetch_add(ns, Relaxed);
-        self.escape_phase_ns_max[index].fetch_max(ns, Relaxed);
     }
 
     /// Record one attributed escape event with separate ticket wait-to-grant
@@ -1157,14 +1250,6 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
         if let Some(group) = &self.group {
             group.waiter.set(raised);
         }
-    }
-
-    /// Whether a parallel owner is parked on the stop this group interval
-    /// holds ([`RingWaiter::owner_parked`]).
-    fn group_owner_parked(&self) -> bool {
-        self.group
-            .as_ref()
-            .is_some_and(|group| group.waiter.owner_parked())
     }
 
     /// Requests in the ring: queued owners, and the group's if it has one.
@@ -1610,6 +1695,9 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
                 Ok(Step::End(batch))
             }
             IntervalEnd::Done => Ok(Step::Next(batch)),
+            // Owners do not send it (only the group's era transfer yields for
+            // a parked owner); ending the stop is its meaning either way.
+            IntervalEnd::YieldedToParked => Ok(Step::End(batch)),
             // L6.7c (c): the owner's ticket is retired, so this stop lends
             // nothing more, and the HEAD waits for the owner's next request.
             IntervalEnd::Collect { reply } => {
@@ -1671,17 +1759,14 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
             Settle::Retire(error) => Breach::Rendezvous(error),
         })?;
         match end {
-            // An owner parked on this stop runs again only once the stop
-            // ends: a group that gave its turn back for it (an explicit
-            // `thread-yield`) must not be granted again inside the same stop.
-            IntervalEnd::Done
-                if self.wake_pending
-                    || self.has_publishing_owners()
-                    || self.group_owner_parked() =>
-            {
+            IntervalEnd::Done if self.wake_pending || self.has_publishing_owners() => {
                 Ok(Step::End(batch))
             }
             IntervalEnd::Done => Ok(Step::Next(batch)),
+            // An owner parked on this stop runs again only once the stop
+            // ends: a group that gave its turn back for it (an explicit
+            // `thread-yield`) must not be granted again inside the same stop.
+            IntervalEnd::YieldedToParked => Ok(Step::End(batch)),
             // b5 (QB3): the group's turn is retired, so it goes back at the
             // HEAD; this stop lends nothing more, and the next one collects
             // before it grants anyone.

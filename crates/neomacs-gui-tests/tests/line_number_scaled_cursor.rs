@@ -38,11 +38,8 @@ fn check_scaled_cursor(native: GuiBackend) {
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(oracle.is_attested(), "requires the pinned GNU oracle");
     eprintln!("{}", oracle.stamp());
-    let artifacts = root.join(format!(
-        "tmp/cursor265-{}-{}",
-        native.slug(),
-        std::process::id()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-line-number-scaled-cursor")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     let session = DisplayHarness::Xvfb.start_session(&artifacts).unwrap();
     let fontconfig = crate::desktop_font_pins::desktop_font_fontconfig(&artifacts);
@@ -84,7 +81,7 @@ fn check_scaled_cursor(native: GuiBackend) {
                 ),
                 ("neo", binary.as_path(), native, native_env),
             ] {
-                let dir = artifacts.join(format!("{engine}-{scale}-{edge}"));
+                let dir = neomacs_test_env::TestScratchDir::new("gui-cursor-case").unwrap();
                 fs::create_dir_all(&dir).unwrap();
                 let case = CursorCase {
                     engine,
@@ -105,7 +102,7 @@ struct CursorCase<'a> {
     scale: i32,
     edge: &'a str,
     backend: GuiBackend,
-    dir: PathBuf,
+    dir: neomacs_test_env::TestScratchDir,
     env: &'a [(String, String)],
 }
 
@@ -129,7 +126,7 @@ fn run_case(
     let mut plan = GuiTestPlan::new(
         *backend,
         root,
-        dir,
+        &dir,
         GuiScenario::new("scaled-cursor", &script),
     )
     .with_program(program)
@@ -151,7 +148,7 @@ fn run_case(
         plan = plan.with_env(key, value);
     }
     let options = GuiRunOptions::with_timeout(Duration::from_secs(20));
-    let readback = GuiArtifactSet::new(dir, *backend, "scaled-cursor").png;
+    let readback = GuiArtifactSet::new(&dir, *backend, "scaled-cursor").png;
     thread::scope(|scope| {
         let driver = scope.spawn(|| drive(case, &state_file, &readback));
         if *engine == "gnu" {

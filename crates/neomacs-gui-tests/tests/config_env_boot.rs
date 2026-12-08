@@ -59,12 +59,8 @@ fn run_config_boot(
     // The host-backend check and the GNU differential both run a Neomacs boot
     // on the same backend, so the artifacts are keyed by the calling test's
     // role as well; otherwise the two tests overwrite each other's snapshots.
-    let artifacts = root.join("target/neomacs-gui-tests").join(format!(
-        "config-boot-{}-{}-{}",
-        env.name(),
-        backend.slug(),
-        run_role
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-config-env-boot")
+        .expect("create owned GUI scratch");
     std::fs::create_dir_all(&artifacts).unwrap();
     // Xvfb, not weston, on Linux: the GTK3 GNU oracle is an X11 build (no
     // PGTK), so it cannot mount a Wayland-only session at all. Neomacs
@@ -118,12 +114,10 @@ fn run_config_boot(
 #[cfg(target_os = "linux")]
 fn compare_config_boot(env: &dyn neomacs_infra::config_env::ConfigEnvironment, needle: &str) {
     let root = workspace_root();
-    let gnu_state = root
-        .join("target/neomacs-gui-tests")
-        .join(format!("config-boot-{}-gnu-state", env.name()));
-    let neo_state = root
-        .join("target/neomacs-gui-tests")
-        .join(format!("config-boot-{}-neo-state", env.name()));
+    let gnu_state = neomacs_test_env::TestScratchDir::new("gui-config-env-boot")
+        .expect("create owned GUI scratch");
+    let neo_state = neomacs_test_env::TestScratchDir::new("gui-config-env-boot")
+        .expect("create owned GUI scratch");
     for state in [&gnu_state, &neo_state] {
         let _ = std::fs::remove_dir_all(state);
         std::fs::create_dir_all(state).unwrap();
@@ -194,8 +188,10 @@ fn compare_config_boot(env: &dyn neomacs_infra::config_env::ConfigEnvironment, n
     assert_eq!(
         gnu_state,
         neo_state,
-        "{} GUI boot state diverged (see target/neomacs-gui-tests/config-boot-*)",
-        env.name()
+        "{} GUI boot state diverged (GNU {}, Neomacs {})",
+        env.name(),
+        gnu.artifacts.gui_state.display(),
+        neo.artifacts.gui_state.display()
     );
 }
 
@@ -214,12 +210,8 @@ fn assert_config_boot_renders(
         return;
     };
     let root = workspace_root();
-    let state = root.join("target/neomacs-gui-tests").join(format!(
-        "config-boot-{}-{}-neo-state",
-        env.name(),
-        backend.slug()
-    ));
-    let _ = std::fs::remove_dir_all(&state);
+    let state = neomacs_test_env::TestScratchDir::new("gui-config-env-boot")
+        .expect("create owned GUI scratch");
     std::fs::create_dir_all(&state).unwrap();
     env.prepare_session_state(&state)
         .expect("seed session state");

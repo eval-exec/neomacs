@@ -13,10 +13,8 @@ fn run_geometry_probe(probe: &str, gnu: bool) {
     } else {
         GuiBackend::LinuxX11
     };
-    let artifacts = root.join("target/neomacs-gui-tests").join(format!(
-        "geometry-{probe}-{}",
-        if gnu { "gnu" } else { "neomacs" }
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-display-window-geometry")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();
@@ -39,7 +37,6 @@ fn run_geometry_probe(probe: &str, gnu: bool) {
     .without_paint_proof()
     .with_program(program)
     .with_env("NEOMACS_GEOMETRY_PROBE", probe)
-    .with_env("TMPDIR", root.join("tmp").to_string_lossy())
     .with_env("RUST_LOG", "warn");
     for (key, value) in session.env() {
         plan = plan.with_env(key, value);

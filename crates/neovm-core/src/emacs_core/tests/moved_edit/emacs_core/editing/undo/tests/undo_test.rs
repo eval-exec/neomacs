@@ -166,9 +166,16 @@ fn primitive_undo_entry_arms_match_gnu() {
 /// the measured before/after rows.
 #[test]
 fn primitive_undo_modtime_arm_compares_against_the_visited_file_like_gnu() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "primitive_undo_modtime_arm_compares_against_the_visited_file",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
 
-    let dir = std::env::temp_dir().join(format!("neo-pu-modtime-{}", std::process::id()));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neo-pu-modtime-{}", std::process::id()))
+            .expect("relative test fixture path"),
+    );
     let _ = std::fs::create_dir_all(&dir);
     let dir = dir.to_string_lossy().to_string();
 
@@ -574,13 +581,20 @@ fn a_minibuffer_read_adds_no_undo_boundary_to_previously_changed_buffers() {
 /// Emacs 31.0.90.
 #[test]
 fn first_change_marker_records_the_visited_file_modtime_like_gnu() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "first_change_marker_records_the_visited_file_modtime_like_gn",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-undo-first-change-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-undo-first-change-{unique}"))
+            .expect("relative test fixture path"),
+    );
     std::fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.txt");
     std::fs::write(&file, "").expect("write empty fixture");
@@ -709,13 +723,20 @@ fn a_visited_file_that_does_not_exist_records_minus_one() {
 /// ```
 #[test]
 fn record_point_runs_before_the_first_change_sentinel_like_gnu() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "record_point_runs_before_the_first_change_sentinel_like_gnu",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-undo-record-point-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-undo-record-point-{unique}"))
+            .expect("relative test fixture path"),
+    );
     std::fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.txt");
     std::fs::write(&file, "").expect("write empty fixture");

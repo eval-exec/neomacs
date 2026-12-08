@@ -79,9 +79,18 @@ fn a_tty_mouse_drag_leaves_the_region_active_like_gnu() {
             "issue-621-neomacs.ready",
         ),
     ] {
-        let out = dir.path().join(out_name);
-        let ready = dir.path().join(ready_name);
-        let script = dir.path().join(script_name);
+        let out = dir.path().join(
+            ::neomacs_test_env::RelativeTestPath::new(out_name)
+                .expect("relative test fixture path"),
+        );
+        let ready = dir.path().join(
+            ::neomacs_test_env::RelativeTestPath::new(ready_name)
+                .expect("relative test fixture path"),
+        );
+        let script = dir.path().join(
+            ::neomacs_test_env::RelativeTestPath::new(script_name)
+                .expect("relative test fixture path"),
+        );
         std::fs::write(&script, fixture(&ready, &out)).expect("write drag fixture");
         let session = if label == "gnu" {
             TuiSession::gnu_emacs_on_terminal(&format!("-l {}", script.display()), terminal.clone())

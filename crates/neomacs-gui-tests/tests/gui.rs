@@ -179,6 +179,9 @@ mod indent_bars_stipple;
 #[path = "font_coverage.rs"]
 mod font_coverage;
 
+#[path = "cjk_scroll_font_has_char_gui_oracle.rs"]
+mod cjk_scroll_font_has_char_gui_oracle;
+
 #[path = "font_fallback_composite_ink.rs"]
 mod font_fallback_composite_ink;
 
@@ -276,6 +279,11 @@ mod ligature_compose;
 
 #[path = "macos_native_menus.rs"]
 mod macos_native_menus;
+
+#[path = "macos_menu_bar_oracle.rs"]
+mod macos_menu_bar_oracle;
+#[path = "macos_tool_bar_oracle.rs"]
+mod macos_tool_bar_oracle;
 
 #[path = "minibuffer_line_gui.rs"]
 mod minibuffer_line_gui;

@@ -18,7 +18,8 @@ fn fitting_chromeless_child_before_redisplay_keeps_one_text_line() {
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
-    let artifacts = root.join("target/neomacs-gui-tests");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-child-frame-sizing")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();

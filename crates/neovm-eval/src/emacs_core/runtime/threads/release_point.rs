@@ -118,10 +118,7 @@ impl Context {
                     }
                 }
                 MutexAcquisition::DepthExhausted => {
-                    return Err(signal(
-                        LispCondition::Error,
-                        vec![Value::string("Mutex recursion depth limit exceeded")],
-                    ));
+                    return Err(super::mutex_depth_limit_error());
                 }
             }
         }

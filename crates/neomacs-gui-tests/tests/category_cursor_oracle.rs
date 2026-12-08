@@ -22,12 +22,11 @@ struct CategoryRow {
 
 #[test]
 fn n832_category_face_put_then_cursor_move_keeps_the_row() {
+    let mut run_scratch = Vec::new();
     let backend = GuiBackend::LinuxX11;
     let root = neomacs_infra::workspace_root();
-    let artifacts = root
-        .join("target/neomacs-gui-tests")
-        .join("n832-category-cursor");
-    let _ = fs::remove_dir_all(&artifacts);
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-category-cursor-oracle")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
@@ -40,14 +39,22 @@ fn n832_category_face_put_then_cursor_move_keeps_the_row() {
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();
+    let run_scratch_3 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-category_cursor_oracle-{}", "gnu"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_3.clone());
     let gnu = observe(
         "gnu",
         &root,
-        &artifacts.join("gnu"),
+        &run_scratch_3,
         oracle.executable_path(),
         &session.env(),
     );
-    let actual = observe("neo", &root, &artifacts.join("neo"), neo, &session.env());
+    let run_scratch_4 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-category_cursor_oracle-{}", "neo"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_4.clone());
+    let actual = observe("neo", &root, &run_scratch_4, neo, &session.env());
     assert_eq!(
         gnu.after_move, gnu.attach,
         "GNU rebuilt the category row on a cursor move: {gnu:?}"
@@ -73,12 +80,11 @@ struct Pr923GuardRow {
 /// a fresh buffer with the category from the start, agreeing with GNU on X11.
 #[test]
 fn pr923_absent_to_present_category_updates_row_height_and_position_like_gnu() {
+    let mut run_scratch = Vec::new();
     let backend = GuiBackend::LinuxX11;
     let root = neomacs_infra::workspace_root();
-    let artifacts = root
-        .join("target/neomacs-gui-tests")
-        .join("pr923-category-guard");
-    let _ = fs::remove_dir_all(&artifacts);
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-category-cursor-oracle")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
@@ -91,14 +97,22 @@ fn pr923_absent_to_present_category_updates_row_height_and_position_like_gnu() {
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();
+    let run_scratch_1 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-category_cursor_oracle-{}", "gnu"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_1.clone());
     let gnu = observe_pr923(
         "gnu",
         &root,
-        &artifacts.join("gnu"),
+        &run_scratch_1,
         oracle.executable_path(),
         &session.env(),
     );
-    let actual = observe_pr923("neo", &root, &artifacts.join("neo"), neo, &session.env());
+    let run_scratch_2 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-category_cursor_oracle-{}", "neo"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_2.clone());
+    let actual = observe_pr923("neo", &root, &run_scratch_2, neo, &session.env());
     assert!(
         gnu.after_h > gnu.before_h,
         "GNU did not grow row 0 for (:height 200) category: {gnu:?}"
@@ -132,7 +146,7 @@ fn pr923_absent_to_present_category_updates_row_height_and_position_like_gnu() {
 fn observe_pr923(
     label: &str,
     root: &std::path::Path,
-    artifacts: &std::path::Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     binary: PathBuf,
     session_env: &[(String, String)],
 ) -> Pr923GuardRow {
@@ -141,7 +155,7 @@ fn observe_pr923(
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new("pr923-category-guard", &fixture),
     )
     .without_paint_proof()
@@ -195,7 +209,7 @@ fn observe_pr923(
 fn observe(
     label: &str,
     root: &std::path::Path,
-    artifacts: &std::path::Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     binary: PathBuf,
     session_env: &[(String, String)],
 ) -> CategoryRow {
@@ -203,7 +217,7 @@ fn observe(
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new("n832-category-cursor", &fixture),
     )
     .without_paint_proof()

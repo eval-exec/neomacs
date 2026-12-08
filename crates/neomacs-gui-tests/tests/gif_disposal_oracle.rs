@@ -223,7 +223,8 @@ fn framed_interior_counts(pixels: &image::RgbaImage, label: &str) -> (usize, usi
 #[test]
 fn gif_disposal_and_transparency_match_gnu_gif_load() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!("tmp/gif-disposal-oracle-{}", std::process::id()));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-gif-disposal-oracle")
+        .expect("create owned GUI scratch");
     let gif_dir = artifacts.join("gifs");
     fs::create_dir_all(&gif_dir).unwrap();
     fs::write(gif_dir.join("disposal.gif"), build_disposal_gif()).unwrap();

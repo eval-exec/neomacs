@@ -141,9 +141,8 @@ fn wait_for_frame(
 
 #[test]
 fn a_live_shm_buffer_survives_its_pool_growing() {
-    let artifacts = neomacs_infra::workspace_root()
-        .join("target/neomacs-gui-tests")
-        .join(format!("wayland-shm-pool-growth-{}", std::process::id()));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-wayland-shm-pool-growth")
+        .expect("create owned GUI scratch");
     std::fs::create_dir_all(&artifacts).expect("create shm-growth artifact directory");
     let session = DisplayHarness::WestonHeadless(WaylandOutput::Standard)
         .start_session(&artifacts)

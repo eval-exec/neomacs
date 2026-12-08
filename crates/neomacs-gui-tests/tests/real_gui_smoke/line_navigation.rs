@@ -7,7 +7,8 @@ fn timer_line_navigation_reuses_scene_during_cursor_motion() {
         return;
     };
     let root = workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-line-navigation")
+        .expect("create owned GUI scratch");
     if backend == GuiBackend::LinuxWayland {
         // Pixman exposes only software surface capabilities. Use the existing
         // GPU-capable benchmark display for this animation regression.
@@ -34,14 +35,14 @@ fn timer_line_navigation_reuses_scene_during_cursor_motion() {
 fn run_navigation(
     backend: GuiBackend,
     root: &std::path::Path,
-    artifacts: &std::path::Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     env: &[(String, String)],
 ) {
     let scenario = GuiScenario::new(
         "line-navigation",
         root.join("crates/neomacs-gui-tests/fixtures/line-navigation.el"),
     );
-    let mut plan = GuiTestPlan::new(backend, root, artifacts, scenario)
+    let mut plan = GuiTestPlan::new(backend, root, &artifacts, scenario)
         .with_program(neomacs_binary(root))
         .with_env(
             "RUST_LOG",

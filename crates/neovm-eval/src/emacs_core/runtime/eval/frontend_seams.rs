@@ -421,6 +421,18 @@ impl Context {
                 .is_some()
     }
 
+    /// Whether any redisplay transaction, frontend redisplay callback, or lent
+    /// display seam is active in this World. Used by `swallow_events` to defer
+    /// draining internal frontend events (`PresentationRetired`,
+    /// `LayoutInvalidated`, `ImageStateChanged`) while a redisplay pass holds
+    /// presentation state or `display_host`.
+    #[inline]
+    pub(crate) fn is_redisplay_transaction_active(&self) -> bool {
+        self.is_redisplaying_for_debugger()
+            || self.redisplay_callback_in_progress()
+            || self.frontend_display_lent_elsewhere()
+    }
+
     /// True while a frontend `redisplay_fn` callback is actively executing.
     #[inline]
     pub(crate) fn redisplay_callback_in_progress(&self) -> bool {

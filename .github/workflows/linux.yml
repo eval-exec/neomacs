@@ -99,7 +99,7 @@ jobs:
         run: cargo nextest run -p neovm-core --no-fail-fast
 
       - name: Run oracle tests for neovm-core
-        run: cargo nextest run -p neovm-oracle-tests --no-fail-fast
+        run: python3 scripts/with-oracle-zygotes.py cargo nextest run -p neovm-oracle-tests --no-fail-fast
 
       - name: Run tui tests for neomacs
         run: cargo nextest run -p neomacs-tui-tests --cargo-profile release-fast --no-fail-fast

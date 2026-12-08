@@ -11,7 +11,7 @@ use freetype::face::LoadFlag;
 use neomacs_display_protocol::geometry::DeviceScale;
 use neomacs_font_materializer::fontconfig::{FontconfigContext, PolicyLookup};
 use neomacs_font_materializer::{GlyphTextExtents, GlyphTextMetrics};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -23,20 +23,14 @@ const CHARACTERS: &[u32] = &['x' as u32, ' ' as u32, 'α' as u32, '中' as u32, 
 
 /// Only Command's child environment changes. The parent owns these files until
 /// the child exits, and the child initializes Fontconfig after process startup.
-struct SystemPolicyFixture(PathBuf);
+struct SystemPolicyFixture(neomacs_test_env::TestScratchDir);
 
 impl SystemPolicyFixture {
     fn new() -> Self {
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "neomacs-opened-policy-{}-{nonce}",
-            std::process::id()
-        ));
-        std::fs::create_dir(&root).unwrap();
-        let fixture = Self(root);
+        let fixture = Self(
+            neomacs_test_env::TestScratchDir::new("opened-policy-fallback")
+                .expect("create owned policy fixture directory"),
+        );
         let fonts = fixture.0.join("fonts");
         let cache = fixture.0.join("cache");
         std::fs::create_dir(&fonts).unwrap();
@@ -56,12 +50,6 @@ impl SystemPolicyFixture {
         );
         std::fs::write(fixture.0.join("fonts.conf"), xml).unwrap();
         fixture
-    }
-}
-
-impl Drop for SystemPolicyFixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

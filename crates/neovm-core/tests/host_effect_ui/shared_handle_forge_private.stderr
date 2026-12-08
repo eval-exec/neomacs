@@ -1,0 +1,10 @@
+error[E0624]: associated function `from_typed` is private
+ --> tests/host_effect_ui/shared_handle_forge_private.rs:4:68
+  |
+4 |     let _forged = SharedHandle::<GraphicalDisplayIdentityPayload>::from_typed(42_u64);
+  |                                                                    ^^^^^^^^^^ private associated function
+  |
+ ::: $WORKSPACE/crates/neovm-eval/src/host_effect/contracts.rs
+  |
+  |     pub(super) fn from_typed<T: std::any::Any + Eq + Send + Sync + 'static>(value: T) -> Self {
+  |     ----------------------------------------------------------------------------------------- private associated function defined here

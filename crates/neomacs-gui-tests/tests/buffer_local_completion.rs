@@ -12,10 +12,8 @@ fn local_case_completion_selects_and_renders_the_candidate() {
     // This result-scene fence requires compositor wp_presentation feedback.
     // Xvfb's optional Vulkan swapchain timing cannot provide that witness.
     let backend = GuiBackend::LinuxWayland;
-    let artifacts = root.join(format!(
-        "target/neomacs-gui-tests/completion-{}",
-        std::process::id()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-buffer-local-completion")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();

@@ -23,10 +23,8 @@ fn fallback_composition_draws_arabic_ink() {
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
-    let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/font-fallback-composite-ink-{}",
-        std::process::id()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-font-fallback-composite-ink")
+        .expect("create owned GUI scratch");
     std::fs::create_dir_all(&artifacts).unwrap();
 
     // Exactly two faces: a Latin-only default and the Arabic fallback.

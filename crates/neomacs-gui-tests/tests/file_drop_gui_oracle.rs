@@ -94,7 +94,7 @@ impl Drop for WriteDoneOnDrop {
 fn observe(
     editor_label: &str,
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     binary: PathBuf,
     drop_file: &Path,
     drop_dir: &Path,
@@ -115,7 +115,7 @@ fn observe(
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new("file-drop-oracle", &fixture),
     )
     .without_paint_proof()
@@ -205,9 +205,10 @@ fn observe(
 
 #[test]
 fn x11_xdnd_file_and_directory_drop_matches_gnu() {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts =
-        neomacs_gui_tests::fresh_artifact_dir(root.join("target/neomacs-gui-tests/file-drop-875"));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-file-drop-gui-oracle")
+        .expect("create owned GUI scratch");
     let payload_dir = artifacts.join("drop-payload");
     fs::create_dir_all(&payload_dir).unwrap();
     let drop_file = payload_dir.join("hello world %25#.txt");
@@ -222,18 +223,26 @@ fn x11_xdnd_file_and_directory_drop_matches_gnu() {
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
 
+    let run_scratch_1 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-file_drop_gui_oracle-{}", "gnu"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_1.clone());
     let gnu = observe(
         "gnu",
         &root,
-        &artifacts.join("gnu"),
+        &run_scratch_1,
         oracle.executable_path(),
         &drop_file,
         &payload_dir,
     );
+    let run_scratch_2 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-file_drop_gui_oracle-{}", "neo"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_2.clone());
     let actual = observe(
         "neomacs",
         &root,
-        &artifacts.join("neo"),
+        &run_scratch_2,
         neo,
         &drop_file,
         &payload_dir,

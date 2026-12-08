@@ -16,10 +16,8 @@ use std::{fs, path::PathBuf, time::Duration};
 
 fn startup_logs_no_clipboard_warn(backend: GuiBackend) {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root
-        .join("target/neomacs-gui-tests/startup-clipboard-quiet")
-        .join(backend.slug());
-    let _ = fs::remove_dir_all(&artifacts);
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-startup-clipboard-quiet")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/startup-clipboard-quiet.el");
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")

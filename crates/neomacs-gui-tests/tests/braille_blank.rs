@@ -31,11 +31,8 @@ fn blank_braille_keeps_advance_without_ink_or_rasterize_retries_like_gnu() {
     assert!(oracle.is_attested(), "attested GNU oracle required");
     assert_eq!(fs::canonicalize(&gnu).unwrap(), oracle.executable_path());
     let root = neomacs_infra::workspace_root();
-    let nonce = neomacs_gui_tests::unique_nonce();
-    let dir = root.join(format!(
-        "tmp/neomacs-gui-tests/braille-blank-{}-{nonce}",
-        std::process::id()
-    ));
+    let dir = neomacs_test_env::TestScratchDir::new("gui-braille-blank")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&dir).unwrap();
     let prefix = gnu.parent().unwrap().parent().unwrap();
     let check = Command::new("bash")
@@ -183,7 +180,7 @@ fn advances(positions: &Value) -> Vec<i64> {
 
 fn run_editor(
     root: &Path,
-    dir: &Path,
+    dir: &neomacs_test_env::TestScratchDir,
     editor: &str,
     binary: &Path,
     config: &Path,
@@ -192,7 +189,7 @@ fn run_editor(
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         root,
-        dir,
+        &dir,
         GuiScenario::new(
             editor,
             root.join("crates/neomacs-gui-tests/fixtures/braille-blank.el"),
@@ -208,13 +205,16 @@ fn run_editor(
     for (key, value) in display_env {
         plan = plan.with_env(key, value);
     }
-    let files = GuiArtifactSet::new(dir, GuiBackend::LinuxX11, editor);
+    let files = GuiArtifactSet::new(&dir, GuiBackend::LinuxX11, editor);
     plan.write_manifest().unwrap();
     let mut spec = plan.command_spec();
     spec.env
         .retain(|(key, _)| !READBACK_ENV.contains(&key.as_str()));
     fs::write(
-        dir.join(format!("{editor}-capture-command.json")),
+        dir.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("{editor}-capture-command.json"))
+                .expect("relative test fixture path"),
+        ),
         serde_json::to_vec_pretty(&json!({"program":spec.program,"args":spec.args,"env":spec.env}))
             .unwrap(),
     )
@@ -319,7 +319,14 @@ fn run_editor(
         fs::read_to_string(&files.stderr).unwrap()
     );
     let log = strip_ansi(&log);
-    fs::write(dir.join(format!("{editor}-combined.log")), &log).unwrap();
+    fs::write(
+        dir.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("{editor}-combined.log"))
+                .expect("relative test fixture path"),
+        ),
+        &log,
+    )
+    .unwrap();
     // Single-glyph failures carry charcode; composed failures carry text.
     // Both must stay failures in this test, even when the renderer memoizes
     // the first failure and suppresses subsequent identical diagnostics.

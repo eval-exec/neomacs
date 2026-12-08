@@ -21,7 +21,7 @@ use std::{
 
 fn observe(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     backend: GuiBackend,
     binary: PathBuf,
     session_env: &[(String, String)],
@@ -34,7 +34,7 @@ fn observe(
     let mut plan = GuiTestPlan::new(
         backend,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new("display-var-fingerprint-oracle", &fixture),
     )
     .without_paint_proof()
@@ -79,8 +79,10 @@ fn observe(
 
 #[test]
 fn display_var_fingerprint_multi_window_and_destructive_edits_match_gnu_gui_x11() {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests/display-var-fingerprint-oracle/x11");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-display-var-fingerprint-gui-oracle")
+        .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -93,9 +95,15 @@ fn display_var_fingerprint_multi_window_and_destructive_edits_match_gnu_gui_x11(
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu-session"))
         .unwrap();
+    let run_scratch_1 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-display_var_fingerprint_gui_oracle-{}",
+        "gnu"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_1.clone());
     let gnu = observe(
         &root,
-        &artifacts.join("gnu"),
+        &run_scratch_1,
         GuiBackend::LinuxX11,
         oracle.executable_path(),
         &gnu_session.env(),
@@ -106,9 +114,15 @@ fn display_var_fingerprint_multi_window_and_destructive_edits_match_gnu_gui_x11(
     let neo_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("neo-session"))
         .unwrap();
+    let run_scratch_2 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-display_var_fingerprint_gui_oracle-{}",
+        "neo"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_2.clone());
     let actual = observe(
         &root,
-        &artifacts.join("neo"),
+        &run_scratch_2,
         GuiBackend::LinuxX11,
         neo.clone(),
         &neo_session.env(),
@@ -124,9 +138,15 @@ fn display_var_fingerprint_multi_window_and_destructive_edits_match_gnu_gui_x11(
     let jit_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("neo-jit-session"))
         .unwrap();
+    let run_scratch_3 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-display_var_fingerprint_gui_oracle-{}",
+        "neo-jit"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_3.clone());
     let actual_jit = observe(
         &root,
-        &artifacts.join("neo-jit"),
+        &run_scratch_3,
         GuiBackend::LinuxX11,
         neo,
         &jit_session.env(),

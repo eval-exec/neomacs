@@ -4,6 +4,7 @@ use super::*;
 // GNU's client arms a read timeout for every reply (`emacsclient.c:2211`:
 // `-w` or `DEFAULT_TIMEOUT`) but only fails on it before the first server
 // byte (`:2225-2247`); these tests pin that distinction.
+// Printed unterminated payloads gain GNU's EOF newline (:2353-2354).
 
 #[test]
 fn a_quiet_stream_after_the_first_response_keeps_waiting() {
@@ -16,7 +17,7 @@ fn a_quiet_stream_after_the_first_response_keeps_waiting() {
         &["-w", "1"],
     );
     assert!(result.is_ok(), "{result:?} (stderr: {err})");
-    assert_eq!(out, "hello");
+    assert_eq!(out, "hello\n");
 }
 
 #[test]
@@ -37,7 +38,7 @@ fn an_explicit_reply_timeout_gives_up_before_the_first_response() {
 fn without_an_explicit_timeout_a_late_first_response_still_arrives() {
     let (result, out, err) = read_script([Step::WouldBlock, Step::Data(b"-print late\n")], &[]);
     assert!(result.is_ok(), "{result:?} (stderr: {err})");
-    assert_eq!(out, "late");
+    assert_eq!(out, "late\n");
 }
 
 #[test]
@@ -51,7 +52,7 @@ fn a_partial_line_survives_a_read_timeout() {
         &["-w", "5"],
     );
     assert!(result.is_ok(), "{result:?}");
-    assert_eq!(out, "partial");
+    assert_eq!(out, "partial\n");
 }
 
 #[test]

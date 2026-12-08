@@ -107,11 +107,20 @@ jobs:
         if: runner.os == 'Windows'
         run: reg add 'HKCU\SOFTWARE\GNU\Emacs' /v Emacs.Font /t REG_SZ /d 'Consolas-16' /f
       - name: Native GUI startup, font, resize and rich scrolling
+        if: runner.os != 'Windows'
         # Preferences are changed only on this ephemeral hosted runner. The
         # ordinary -Q smoke test remains a control for native-resource inhibition.
         env:
-          NEOMACS_GUI_RESOURCE_FAMILY: ${{ runner.os == 'macOS' && 'Menlo' || 'Consolas' }}
-          NEOMACS_GUI_RESOURCE_FONT: ${{ runner.os == 'macOS' && 'Menlo-13' || 'Consolas-16' }}
+          NEOMACS_GUI_RESOURCE_FAMILY: Menlo
+          NEOMACS_GUI_RESOURCE_FONT: Menlo-13
+        run: cargo nextest run --locked -p neomacs-gui-tests --test native_display --test-threads num-cpus --no-fail-fast
+      - name: Native GUI startup, font, resize, rich scrolling and Windows focus
+        if: runner.os == 'Windows'
+        # Keep --test-threads 1 on Windows: frame_focus_windows.rs drives real
+        # desktop foreground focus via SetForegroundWindow/SendInput.
+        env:
+          NEOMACS_GUI_RESOURCE_FAMILY: Consolas
+          NEOMACS_GUI_RESOURCE_FONT: Consolas-16
         run: cargo nextest run --locked -p neomacs-gui-tests --test native_display --test-threads 1 --no-fail-fast
       - name: Upload native evidence
         if: always()

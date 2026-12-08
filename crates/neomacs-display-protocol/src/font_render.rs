@@ -1,7 +1,9 @@
 //! Owned desktop font-opening preferences. DEFAULT retains the font pattern's
 //! policy; no native settings or font handles cross this boundary.
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 pub enum DesktopFontAntialias {
     #[default]
     Default,
@@ -10,7 +12,9 @@ pub enum DesktopFontAntialias {
     Subpixel,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 pub enum DesktopFontHinting {
     #[default]
     Default,
@@ -20,7 +24,9 @@ pub enum DesktopFontHinting {
     Full,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 pub enum DesktopFontSubpixelOrder {
     #[default]
     Default,
@@ -30,7 +36,9 @@ pub enum DesktopFontSubpixelOrder {
     VBgr,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 pub struct DesktopFontRenderOptions {
     pub antialias: DesktopFontAntialias,
     pub hinting: DesktopFontHinting,

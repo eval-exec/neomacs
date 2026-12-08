@@ -17,11 +17,8 @@ fn compiled_file_decoding_survives_native_input_and_presents_success() {
         return;
     }
     let root = super::workspace_root();
-    let run_id = neomacs_gui_tests::unique_nonce();
-    let control = root.join(format!(
-        "tmp/neomacs-gui-tests/encoded-file-{}-{run_id}",
-        std::process::id()
-    ));
+    let control = neomacs_test_env::TestScratchDir::new("gui-encoded-file")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&control).unwrap();
     let session = DisplayHarness::for_backend(backend)
         .start_session(&control)

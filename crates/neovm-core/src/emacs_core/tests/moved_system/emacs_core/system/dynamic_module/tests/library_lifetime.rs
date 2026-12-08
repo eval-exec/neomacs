@@ -32,7 +32,7 @@ int emacs_module_init (struct emacs_runtime *rt)
 }
 "#;
 
-fn checked_output(mut command: Command) -> Output {
+fn checked_output(mut command: neomacs_test_env::PinnedCommand) -> Output {
     let output = command.output().expect("start module lifetime child");
     assert!(
         output.status.success(),
@@ -158,6 +158,11 @@ fn lifetime_case(case: &str, result_code: i32, init_status: i32, pending_exit: &
         return;
     }
 
+    // Keep canonical roots in the parent through child teardown and assertions.
+    // The re-executed child may be in a user namespace where host-root-owned
+    // ancestors have unmapped owners, so it must use these inherited roots.
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(&format!("module-lifetime-{case}"));
+
     let isolation = if std::env::var("CARFRAME_TEST_IN_SANDBOX").as_deref() == Ok("1") {
         ChildIsolation::Inherited
     } else {
@@ -231,7 +236,7 @@ fn lifetime_case(case: &str, result_code: i32, init_status: i32, pending_exit: &
             "(progn (condition-case e (module-load {:?}) (error (prin1 (car e)))) (princ \":\") (princ ({function})))",
             library.to_str().unwrap(),
         );
-        let mut oracle = crate::test_utils::gnu_refresh_command();
+        let mut oracle = test_spawn.gnu_refresh_command();
         oracle.args(["-Q", "--batch", "--eval"]).arg(form);
         let output = oracle.output().expect("start sandboxed GNU oracle");
         assert!(
@@ -255,7 +260,7 @@ fn lifetime_case(case: &str, result_code: i32, init_status: i32, pending_exit: &
         ChildIsolation::Inherited => (executable, Vec::new()),
         ChildIsolation::Launch(sandbox) => (sandbox, vec![executable]),
     };
-    let mut child = Command::new(program);
+    let mut child = test_spawn.canonical_test_command(program);
     child
         .args(prefix)
         .args([

@@ -66,7 +66,23 @@ fn names_no_heap() -> bool {
 }
 
 fn reattach(ev: &mut Context, detached: super::DetachedOwner) {
-    if ev.reattach_serial_owner(detached).is_err() {
+    if ev
+        .reattach_serial_owner(detached, super::ReattachKind::FreshTurn)
+        .is_err()
+    {
+        panic!("no other heap is installed on this thread");
+    }
+    assert!(
+        neovm_value::tagged::gc::tagged_heap_is_current(&ev.tagged_heap),
+        "reattach installs the owner's own heap"
+    );
+}
+
+fn reattach_mid_turn(ev: &mut Context, detached: super::DetachedOwner) {
+    if ev
+        .reattach_serial_owner(detached, super::ReattachKind::MidTurn)
+        .is_err()
+    {
         panic!("no other heap is installed on this thread");
     }
     assert!(
@@ -1037,4 +1053,112 @@ fn l64_detach_records_current_buffer_and_reattach_restores_moved_buffer() {
         "(\" sd-moved-b2\" 122 46)",
         "reattach_serial_owner must sync the moved buffer's case and syntax tables"
     );
+}
+
+#[test]
+fn fast_reattach_fails_closed_when_foreign_context_touches_carrier_tls() {
+    let mut main =
+        Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+    let baton = main.start_green_runtime().expect("start the Green runtime");
+    let main_detached = detach(&mut main);
+    let (to_main, from_worker) = std::sync::mpsc::channel();
+
+    let worker = std::thread::spawn(move || {
+        baton.enter();
+        let mut ev = Context::new_green_owner(&baton);
+
+        // Simulate a mid-turn collect detach on this carrier thread (active
+        // SerialTurn armed -> detach -> ParkedFastReattach marker armed).
+        super::ACTIVE_SERIAL_TURN.with(|slot| {
+            slot.set(Some(super::ActiveSerialTurn::for_context(&ev)));
+        });
+        assert!(ev.in_active_serial_turn());
+        let detached = detach(&mut ev);
+        ev.arm_fast_reattach_marker();
+        assert!(
+            !ev.in_active_serial_turn(),
+            "detached owner must not report in_active_serial_turn while parked"
+        );
+
+        // Case 1: clean same-OS-thread, same-Context, same-World reattach
+        // with no GC and no foreign Context hits the fast path.
+        let (hits0, fallbacks0) = super::fast_reattach_counts_for_test();
+        reattach_mid_turn(&mut ev, detached);
+        let (hits1, fallbacks1) = super::fast_reattach_counts_for_test();
+        assert_eq!(
+            hits1,
+            hits0 + 1,
+            "clean same-World reattach must take fast path"
+        );
+        assert_eq!(
+            fallbacks1, fallbacks0,
+            "clean same-World reattach must not fall back"
+        );
+        assert!(ev.in_active_serial_turn());
+        assert_eq!(eval(&mut ev, "(+ 20 22)"), "42");
+
+        // Case 2: detach again (arming fast-reattach marker), then attach a
+        // distinct Context (`foreign`) on the SAME OS thread. Its
+        // `setup_thread_locals` must clear the parked marker and force a
+        // fail-closed full reset when `ev` reattaches.
+        let detached2 = detach(&mut ev);
+        ev.arm_fast_reattach_marker();
+        {
+            let mut foreign = Context::new_green_owner(&baton);
+            foreign.setup_thread_locals();
+            assert_eq!(eval(&mut foreign, "(+ 1 2)"), "3");
+            let foreign_detached = detach(&mut foreign);
+            super::super::serial_park::drop_shared_owner_state_without_ticket_for_test((
+                foreign,
+                foreign_detached,
+            ));
+        }
+        let (hits2, fallbacks2) = super::fast_reattach_counts_for_test();
+        reattach_mid_turn(&mut ev, detached2);
+        let (hits3, fallbacks3) = super::fast_reattach_counts_for_test();
+        assert_eq!(
+            hits3, hits2,
+            "foreign Context on the same OS thread must prevent fast reattach"
+        );
+        assert_eq!(
+            fallbacks3,
+            fallbacks2 + 1,
+            "foreign Context on the same OS thread must fail closed to full reset"
+        );
+        assert_eq!(eval(&mut ev, "(+ 40 2)"), "42");
+
+        // Case 3 (F3): if a stale foreign PARKED fast-reattach marker occupies
+        // `ACTIVE_SERIAL_TURN` during a mid-turn fallback reattach,
+        // `restore_active_serial_turn_after_fallback` must overwrite it so
+        // `in_active_serial_turn()` stays `true` in both debug and release.
+        let detached3 = detach(&mut ev);
+        let foreign_parked = super::ActiveSerialTurn {
+            ctx_addr: (std::ptr::from_ref(&ev) as usize + 64) | super::FAST_REATTACH_TAG,
+            heap: ev.tagged_heap.heap_identity(),
+            context_id: ev.context_instance_id().wrapping_add(999),
+        };
+        super::ACTIVE_SERIAL_TURN.with(|slot| slot.set(Some(foreign_parked)));
+        assert!(!ev.in_active_serial_turn());
+        reattach_mid_turn(&mut ev, detached3);
+        assert!(
+            ev.in_active_serial_turn(),
+            "stale foreign parked marker must never leave in_active_serial_turn() == false"
+        );
+        assert_eq!(eval(&mut ev, "(+ 21 21)"), "42");
+
+        super::ACTIVE_SERIAL_TURN.with(|slot| slot.set(None));
+        let final_detached = detach(&mut ev);
+        super::super::serial_park::drop_shared_owner_state_without_ticket_for_test((
+            ev,
+            final_detached,
+        ));
+        crate::emacs_core::eval::green::clear_current_thread_observations_without_ticket();
+        to_main.send(baton).expect("return baton to main");
+    });
+
+    let baton = from_worker.recv().expect("baton returns from worker");
+    worker.join().expect("worker thread finishes cleanly");
+    baton.enter();
+    reattach(&mut main, main_detached);
+    main.seat_green_main_for_test(baton);
 }

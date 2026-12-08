@@ -190,6 +190,7 @@ pub(crate) unsafe fn park_carrier_tls() {
             neovm_value::tagged::gc::clear_carrier_heap_tls()
         );
     }
+    super::super::parallel_entry::serial_detach::clear_fast_reattach_marker();
 }
 
 /// Proof that the four native subr TLS tables were cleared and must be
@@ -372,7 +373,69 @@ pub(super) fn reset_carrier_tls() -> ClearedNativeTables {
     for (name, reset) in registered {
         reset_step!(name, reset());
     }
+    super::super::parallel_entry::serial_detach::clear_fast_reattach_marker();
     ClearedNativeTables::mint()
+}
+
+/// Fast-path cache invalidation for a same-OS-thread, same-Context, same-World
+/// reattach where no GC occurred while detached (`gc_collections()` unchanged)
+/// and no other job or Context touched this carrier's TLS.
+///
+/// Kept intact (cannot go stale while `gc_epoch` is unchanged and nothing else
+/// ran on this carrier):
+/// - The four immutable startup native subr tables (`GLOBAL_SUBR_TABLE`,
+///   `INLINE_SUBR_TABLE`, `SUBR_LEAVES`, `STATIC_SUBR_OBJECTS`) and `SUBR_BY_SYM`,
+///   populated once per World from `GreenBootstrap`;
+/// - Thread-local intern capacity (`prepare_thread_symbol_caches`) and
+///   `VISIBLE_SYMBOL_NAME_CACHE` (immutable symbol names, same `HeapIdentity`,
+///   no GC cycle ran);
+/// - Regex compiled pattern cache (`REGEX_CACHE_COLLECTION_EPOCH` unchanged)
+///   and reusable scratch boxes (`MATCH_SCRATCH`, `PIKE_SCRATCH`);
+/// - Workspace display/terminfo scratch (`CARRIER_TLS_RESETS`, holds no Lisp
+///   `Value`s);
+/// - Legacy JIT / pdump / print / load / arithmetic carrier scratch untouched
+///   by other threads.
+///
+/// Invalidated here (~20 ns, zero mutexes, zero allocations):
+/// - **Required (`string_pos_cache`):** its byte-mutation `EPOCH` is
+///   thread-local (`neovm_value::string_pos_cache::EPOCH`), so an in-place
+///   width-changing multibyte string mutation on Main (same `data` pointer and
+///   `sbytes`, shifted character boundaries) bumps only Main's `EPOCH` and
+///   would serve stale byte offsets on this carrier without an explicit reset.
+/// - **Defense-in-depth:** the remaining six small per-carrier caches
+///   (`collection_reads`, `syntax`, `regex_emacs::reset_ascii_fold_cache`,
+///   `charset`, `indent`, `cconv_memo`) already validate against global epochs
+///   or hold tiny scratch state, and are cleared cheaply here as defense in
+///   depth.
+pub(super) fn reset_same_world_mutable_caches() {
+    reset_step!(
+        "collection_reads_fast",
+        neovm_value::tagged::collection_reads::reset_carrier_tls()
+    );
+    reset_step!(
+        "string_pos_cache_fast",
+        neovm_value::string_pos_cache::reset_string_pos_cache()
+    );
+    reset_step!(
+        "syntax_fast",
+        neovm_text::emacs_core::syntax::reset_carrier_tls()
+    );
+    reset_step!(
+        "regex_ascii_fold_fast",
+        neovm_text::emacs_core::regex_emacs::reset_ascii_fold_cache()
+    );
+    reset_step!(
+        "charset_memo_fast",
+        neovm_text::emacs_core::charset::reset_carrier_tls()
+    );
+    reset_step!(
+        "indent_fast",
+        neovm_edit::emacs_core::indent::reset_carrier_tls()
+    );
+    reset_step!(
+        "cconv_memo_fast",
+        crate::emacs_core::eval::cconv_memo::reset_carrier_tls()
+    );
 }
 
 /// Debug-only fingerprint over every MustReset record (per-module probes).

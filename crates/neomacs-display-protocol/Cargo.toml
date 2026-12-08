@@ -10,6 +10,7 @@ description = "Shared display protocol types for Neomacs layout/render/runtime"
 [features]
 default = []
 neo-term = []
+gui-test-control = []
 
 [dependencies]
 neovm-display-identity.workspace = true

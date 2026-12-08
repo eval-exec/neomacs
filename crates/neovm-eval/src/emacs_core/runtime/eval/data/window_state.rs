@@ -9076,6 +9076,60 @@ impl Frame {
         self.tool_bar_height
     }
 
+    /// Whether this frame uses macOS's global screen menu bar (`[NSApp setMainMenu:]`)
+    /// rather than an in-window GPU menu bar.
+    ///
+    /// Mirrors GNU Emacs 31.1 `macos-ns` (`src/nsfns.m:3604-3605`, `src/nsmenu.m:140`):
+    /// top-level macOS GUI frames reserve zero in-window rows/pixels for the menu bar
+    /// and report `(menu-bar-external . nil)` and `(menu-bar-size 0 . 0)` even while
+    /// `(frame-parameter f 'menu-bar-lines)` is `1`.
+    /// True when this frame uses macOS's global screen menu bar (`[NSApp setMainMenu:]`)
+    /// rather than an in-window menu bar band. Matches GNU Emacs 31.1 `src/nsfns.m:599-623,
+    /// 3604-3605`, where every macOS GUI frame (including child frames) reports
+    /// `FRAME_MENU_BAR_LINES = 0`, `(menu-bar-external . nil)`, and `(menu-bar-size 0 . 0)`.
+    pub fn uses_global_macos_menu_bar(&self) -> bool {
+        cfg!(target_os = "macos") && self.effective_window_system().is_some()
+    }
+
+    /// True when this frame uses macOS's external `NSToolbar` model rather than
+    /// an in-window GPU tool bar band.
+    ///
+    /// Mirrors GNU Emacs 31.1 `macos-ns` (`src/nsfns.m:723-771, 1451, 3554-3614`,
+    /// `src/nsmenu.m:1095-1411`, `src/nsterm.m:9838-9870`): every macOS GUI frame
+    /// (including child frames) reserves zero in-window rows/pixels for the tool
+    /// bar and sets `FRAME_EXTERNAL_TOOL_BAR` whenever `tool-bar-lines > 0`
+    /// without checking `parent-frame`. Top-level decorated frames attach an
+    /// `NSToolbar` to their `NSWindow`; child frames (rendered as GPU overlays
+    /// without a separate `NSWindow`) report `tool-bar-external = t` and
+    /// `tool-bar-size = (0 . 0)` (matching `title-bar-size = (0 . 0)`).
+    pub fn uses_native_macos_tool_bar(&self) -> bool {
+        cfg!(target_os = "macos") && self.effective_window_system().is_some()
+    }
+
+    /// Mirrors GNU `FRAME_MINIBUF_ONLY_P (f)` (`src/frame.h:839`): true when
+    /// the frame's root window is itself the minibuffer window.
+    pub fn is_minibuffer_only(&self) -> bool {
+        self.minibuffer_window == Some(self.root_window().id())
+    }
+
+    /// Mirrors GNU `FRAME_EXTERNAL_TOOL_BAR (f)` on macOS NS (`src/nsfns.m:734-752, 3606-3607`):
+    /// true when a macOS GUI frame is not minibuffer-only, has positive
+    /// `tool-bar-lines`, and is not in Neomacs compact-bar mode (with no
+    /// `parent-frame` check). Note that an undecorated or child macOS frame
+    /// with `tool-bar-lines = 1` still reports `tool-bar-external = t` and
+    /// `tool-bar-size = (0 . 0)` in Neomacs.
+    pub fn has_external_macos_tool_bar(&self) -> bool {
+        if !self.uses_native_macos_tool_bar()
+            || self.compact_bar_height > 0
+            || self.is_minibuffer_only()
+        {
+            return false;
+        }
+        self.known_parameter(FrameParam::ToolBarLines)
+            .and_then(|value| value.as_fixnum())
+            .is_some_and(|lines| lines > 0)
+    }
+
     pub fn chrome_top_height(&self) -> f32 {
         self.menu_bar_height
             .saturating_add(self.reserved_tool_bar_height())

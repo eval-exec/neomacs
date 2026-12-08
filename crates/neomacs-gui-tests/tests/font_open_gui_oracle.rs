@@ -22,8 +22,9 @@ enum Engine {
 
 #[test]
 fn gnu_and_native_agree_on_open_font() {
-    let native = run(Engine::Neomacs);
-    let gnu = run(Engine::Gnu);
+    let mut run_scratch = Vec::new();
+    let native = run(Engine::Neomacs, &mut run_scratch);
+    let gnu = run(Engine::Gnu, &mut run_scratch);
     assert_eq!(gnu["passed"], true, "GNU contract failed: {gnu}");
     assert_eq!(native["passed"], true, "Neomacs contract failed: {native}");
     let keys = [
@@ -75,7 +76,7 @@ fn gnu_and_native_agree_on_open_font() {
     }
 }
 
-fn run(engine: Engine) -> Value {
+fn run(engine: Engine, run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>) -> Value {
     let root = neomacs_infra::workspace_root();
     let (name, binary) = match engine {
         Engine::Neomacs => {
@@ -115,11 +116,9 @@ fn run(engine: Engine) -> Value {
             ("gnu", binary)
         }
     };
-    let artifacts = root.join(format!(
-        "target/neomacs-gui-tests/font-open-{name}-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-font-open-gui-oracle")
+        .expect("create owned GUI scratch");
+    run_scratch.push(artifacts.clone());
     let fonts = artifacts.join("fonts");
     fs::create_dir_all(&fonts).unwrap();
     let desktop = neomacs_test_fonts::desktop_fonts_cached().directory();

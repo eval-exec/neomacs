@@ -269,10 +269,9 @@ fn fcitx5_fullwidth_punctuation_is_text_and_f13_stays_a_key() {
         return;
     }
     let root = neomacs_infra::workspace_root();
-    let artifacts = neomacs_gui_tests::fresh_artifact_dir(root.join(format!(
-        "target/neomacs-gui-tests/issue-458-{}",
-        std::process::id()
-    )));
+    let artifacts =
+        neomacs_test_env::TestScratchDir::new("gui-ime").expect("create owned GUI scratch");
+    fs::create_dir_all(&artifacts).unwrap();
     let session = DisplayHarness::Xvfb.start_session(&artifacts).unwrap();
     wait_for_x11(session.env()).unwrap();
     let config = artifacts.join("config");
@@ -306,8 +305,10 @@ fn fcitx5_fullwidth_punctuation_is_text_and_f13_stays_a_key() {
         ("XMODIFIERS".into(), "@im=fcitx".into()),
         ("GTK_IM_MODULE".into(), "fcitx".into()),
     ]);
+    let bus_socket_root = neomacs_test_env::TestScratchDir::bounded("gui-ime-bus")
+        .expect("create owned IME bus socket scratch");
     let dbus_conf = artifacts.join("dbus.conf");
-    fs::write(&dbus_conf, hermetic_dbus_config(&std::env::temp_dir())).unwrap();
+    fs::write(&dbus_conf, hermetic_dbus_config(bus_socket_root.path())).unwrap();
     let dbus_log_path = artifacts.join("dbus.log");
     let dbus_log = fs::File::create(&dbus_log_path).unwrap();
     let mut bus = ChildGuard(
@@ -735,11 +736,7 @@ KeyEvent handling time: 0ms result:1
 
 #[test]
 fn external_fcitx5_no_keys_after_trigger_is_nonfatal_only_on_the_signature() {
-    let root = neomacs_infra::workspace_root();
-    let dir = root.join(format!(
-        "target/neomacs-gui-tests/ximdrop-unit-{}",
-        std::process::id()
-    ));
+    let dir = neomacs_test_env::TestScratchDir::new("gui-ime").expect("create owned GUI scratch");
     fs::create_dir_all(&dir).unwrap();
     let before = primary_before_ime_stage("ime-4e2d").unwrap();
     let state = serde_json::json!({ "primary": before, "secondary": "" });
@@ -772,7 +769,6 @@ fn external_fcitx5_no_keys_after_trigger_is_nonfatal_only_on_the_signature() {
     .unwrap();
     let neo = classify_gnu_ime_failure(true, &dir, Err(error)).unwrap_err();
     assert!(neo.starts_with("ime-4e2d:"));
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// Regression for #18171: `issue-458-ime.el` previously checked `stop` in a
@@ -793,19 +789,8 @@ fn issue_458_ime_writes_both_snapshots_when_stop_arrives_during_observe() {
         "editor binary missing at {}; run `cargo xtask fresh-build --profile release-fast` first",
         binary.display()
     );
-    struct DirGuard(PathBuf);
-    impl Drop for DirGuard {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-    let dir = root.join(format!(
-        "target/neomacs-gui-tests/issue-458-stop-race-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = neomacs_test_env::TestScratchDir::new("gui-ime").expect("create owned GUI scratch");
     fs::create_dir_all(&dir).unwrap();
-    let _dir_guard = DirGuard(dir.clone());
     let json_path = dir.join("issue-458.frame-snapshot.json");
     let txt_path = dir.join("issue-458.frame-snapshot.txt");
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/issue-458-ime.el");

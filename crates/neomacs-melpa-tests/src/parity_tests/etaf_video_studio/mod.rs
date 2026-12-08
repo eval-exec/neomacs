@@ -73,8 +73,8 @@ const PRELUDE: &str = r####"
     (error (list (car err) (cadr err)))))
 "####;
 
-fn cli_path() -> PathBuf {
-    let path = std::env::temp_dir().join("neomacs-video-studio-cli.sh");
+fn cli_path(scratch: &neomacs_test_env::TestScratchDir) -> PathBuf {
+    let path = scratch.join("neomacs-video-studio-cli.sh");
     fs::write(&path, CLI_SCRIPT).expect("write the video-studio CLI fixture");
     let mut permissions = fs::metadata(&path)
         .expect("stat the CLI fixture")
@@ -84,17 +84,28 @@ fn cli_path() -> PathBuf {
     path
 }
 
-fn oracle() -> CachedMelpaOracle {
-    let script = cli_path();
+struct VideoStudioOracle {
+    cached: CachedMelpaOracle,
+    _cli_owner: neomacs_test_env::TestScratchDir,
+}
+
+fn oracle() -> VideoStudioOracle {
+    let scratch = neomacs_test_env::TestScratchDir::bounded("etaf-video-studio-cli")
+        .expect("create owned CLI fixture directory");
+    let script = cli_path(&scratch);
     let prelude = format!(
-        "{}\n(defconst neomacs-vs-cli \"{}\")\n",
+        "{}\n(defconst neomacs-vs-cli {})\n",
         PRELUDE,
-        script.display()
+        crate::direct_log_elisp_string(&script.to_string_lossy())
     );
-    CachedMelpaOracle::new(("etaf-video-studio", "0.1.1"), "etaf-video-studio.el")
+    let cached = CachedMelpaOracle::new(("etaf-video-studio", "0.1.1"), "etaf-video-studio.el")
         .expect("prepare pinned etaf-video-studio source below ./tmp")
         .with_timeout(Duration::from_secs(240))
-        .with_prelude(prelude)
+        .with_prelude(prelude);
+    VideoStudioOracle {
+        cached,
+        _cli_owner: scratch,
+    }
 }
 
 #[test]
@@ -245,8 +256,9 @@ fn etaf_video_studio_behavior_batch() {
             ]],
         ),
     ];
+    let oracle = oracle();
     assert_oracle_batch_cases(
-        oracle(),
+        oracle.cached.clone(),
         "etaf-video-studio-behavior",
         "etaf-video-studio",
         &cases,

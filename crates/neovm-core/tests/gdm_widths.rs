@@ -1,17 +1,19 @@
 //! GNU-backed width policy regressions for the GDM lane.
 use crate::common;
 
-fn parity(form: &str, expected: expect_test::Expect) {
+fn parity(harness: &common::CanonicalHarness, form: &str, expected: expect_test::Expect) {
     if std::env::var("UPDATE_EXPECT").as_deref() == Ok("1") {
-        expected.assert_eq(&common::run_oracle_eval(form).expect("GNU 31.1 oracle"));
+        expected.assert_eq(&harness.run_oracle_eval(form).expect("GNU 31.1 oracle"));
     } else {
-        expected.assert_eq(&common::run_neovm_eval(form).expect("neomacs runtime"));
+        expected.assert_eq(&harness.run_neovm_eval(form).expect("neomacs runtime"));
     }
 }
 
 #[test]
 fn gdm_widths_unibyte_c1_width_and_format() {
+    let harness = common::CanonicalHarness::new("gdm_widths_unibyte_c1_width_and_format");
     parity(
+        &harness,
         r#"(let ((snapshot (lambda (s)
                     (list (string-to-list s) (multibyte-string-p s)
                           (let ((i 0) properties)
@@ -30,7 +32,9 @@ fn gdm_widths_unibyte_c1_width_and_format() {
 
 #[test]
 fn gdm_widths_ctl_arrow_controls() {
+    let harness = common::CanonicalHarness::new("gdm_widths_ctl_arrow_controls");
     parity(
+        &harness,
         r#"(let ((ctl-arrow nil))
                (list (string-width "\1") (char-width 1)
                      (string-width "\177") (format "%5s|" "\1")
@@ -41,7 +45,9 @@ fn gdm_widths_ctl_arrow_controls() {
 
 #[test]
 fn gdm_widths_format_dynamic_tab_width() {
+    let harness = common::CanonicalHarness::new("gdm_widths_format_dynamic_tab_width");
     parity(
+        &harness,
         r#"(mapcar (lambda (width)
                       (let ((tab-width width)) (list (char-width 9) (string-width "\t")
                             (format "%10s|" "\t") (format "%.4s|" "\t"))))
@@ -54,7 +60,9 @@ fn gdm_widths_format_dynamic_tab_width() {
 
 #[test]
 fn gdm_widths_dynamic_character_table() {
+    let harness = common::CanonicalHarness::new("gdm_widths_dynamic_character_table");
     parity(
+        &harness,
         r#"(let ((char-width-table (copy-sequence char-width-table)))
                (set-char-table-range char-width-table ?é 2)
                (set-char-table-range char-width-table ?中 3)
@@ -72,7 +80,9 @@ fn gdm_widths_dynamic_character_table() {
 
 #[test]
 fn gdm_widths_display_glyphs_use_character_policy() {
+    let harness = common::CanonicalHarness::new("gdm_widths_display_glyphs_use_character_policy");
     parity(
+        &harness,
         r#"(with-temp-buffer
                (setq buffer-display-table (make-display-table))
                (aset buffer-display-table ?a [?中 ?中])
@@ -86,7 +96,9 @@ fn gdm_widths_display_glyphs_use_character_policy() {
 
 #[test]
 fn gdm_widths_representation_and_property_matrix() {
+    let harness = common::CanonicalHarness::new("gdm_widths_representation_and_property_matrix");
     parity(
+        &harness,
         r#"(let ((ctl-arrow nil) (tab-width 4)
                    (snapshot (lambda (s)
                     (list (string-to-list s) (multibyte-string-p s)
@@ -113,7 +125,9 @@ fn gdm_widths_representation_and_property_matrix() {
 
 #[test]
 fn gdm_widths_packed_and_cons_display_glyphs() {
+    let harness = common::CanonicalHarness::new("gdm_widths_packed_and_cons_display_glyphs");
     parity(
+        &harness,
         r#"(with-temp-buffer
                (setq buffer-display-table (make-display-table))
                (aset buffer-display-table ?a (vector (+ ?中 (ash 1 22)) (cons ?é 2)))
@@ -125,7 +139,9 @@ fn gdm_widths_packed_and_cons_display_glyphs() {
 
 #[test]
 fn gdm_widths_bytecompiled_context_policy() {
+    let harness = common::CanonicalHarness::new("gdm_widths_bytecompiled_context_policy");
     parity(
+        &harness,
         r#"(let ((f (byte-compile '(lambda (s) (list (char-width 1) (string-width s) (format "%5s|" s)))))
                   (ctl-arrow nil) (tab-width 4))
                (let ((i 0) result)
@@ -137,7 +153,9 @@ fn gdm_widths_bytecompiled_context_policy() {
 
 #[test]
 fn gdm_widths_format_message_shared_context_policy() {
+    let harness = common::CanonicalHarness::new("gdm_widths_format_message_shared_context_policy");
     parity(
+        &harness,
         r#"(let ((ctl-arrow nil) (tab-width 4)
                   (char-width-table (copy-sequence char-width-table))
                   (snapshot (lambda (s)

@@ -30,16 +30,26 @@ fn neomacs_binary(root: &Path) -> PathBuf {
 fn clear_face_cache_font_survival_and_face_rebuild_matches_gnu() {
     let root = neomacs_infra::crate_root!().join("../..");
     let backend = GuiBackend::LinuxX11;
-    let artifact_root = root.join("target/neomacs-gui-tests");
+    let artifact_root = ::neomacs_test_env::TestScratchDir::new(SCENARIO)
+        .expect("create owned GUI oracle artifacts");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifact_root)
         .expect("display session should start");
 
     let scenario = GuiScenario::new(SCENARIO, root.join(FIXTURE));
     let artifacts = GuiArtifactSet::new(&artifact_root, backend, SCENARIO);
-    let gnu_result_path = artifact_root.join(format!("{SCENARIO}.gnu-result.el"));
-    let neo_result_path = artifact_root.join(format!("{SCENARIO}.neomacs-result.el"));
-    let diff_path = artifact_root.join(format!("{SCENARIO}.diff"));
+    let gnu_result_path = artifact_root.join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("{SCENARIO}.gnu-result.el"))
+            .expect("validate GNU result filename"),
+    );
+    let neo_result_path = artifact_root.join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("{SCENARIO}.neomacs-result.el"))
+            .expect("validate Neomacs result filename"),
+    );
+    let diff_path = artifact_root.join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("{SCENARIO}.diff"))
+            .expect("validate oracle diff filename"),
+    );
     let _ = std::fs::remove_file(&gnu_result_path);
     let _ = std::fs::remove_file(&neo_result_path);
 

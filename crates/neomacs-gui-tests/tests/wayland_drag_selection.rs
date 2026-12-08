@@ -141,10 +141,8 @@ fn wait_for_json(path: &Path, timeout: Duration) -> Value {
 #[test]
 fn wayland_drag_selection_coalesces_motion_burst_and_preserves_final_endpoint() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/issue852-wayland-drag-{}",
-        unique_nonce()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-wayland-drag-selection")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
 
     let session = neomacs_infra::display::start_sway(

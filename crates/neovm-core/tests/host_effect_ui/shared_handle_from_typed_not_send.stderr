@@ -1,0 +1,87 @@
+error[E0277]: `Rc<()>` cannot be sent between threads safely
+  --> tests/host_effect_ui/shared_handle_from_typed_not_send.rs:10:9
+   |
+ 9 |     let _rc = contracts::SharedHandle::<contracts::GraphicalDisplayIdentityPayload>::from_typed(
+   |               --------------------------------------------------------------------------------- required by a bound introduced by this call
+10 |         Rc::new(()),
+   |         ^^^^^^^^^^^ `Rc<()>` cannot be sent between threads safely
+   |
+   = help: the trait `Send` is not implemented for `Rc<()>`
+note: required by a bound in `contracts::SharedHandle::<P>::from_typed`
+  --> tests/host_effect_ui/../../../neovm-eval/src/host_effect/contracts.rs
+   |
+   |     pub(super) fn from_typed<T: std::any::Any + Eq + Send + Sync + 'static>(value: T) -> Self {
+   |                                                      ^^^^ required by this bound in `SharedHandle::<P>::from_typed`
+help: consider dereferencing here
+   |
+10 |         *Rc::new(()),
+   |         +
+
+error[E0277]: `Rc<()>` cannot be shared between threads safely
+  --> tests/host_effect_ui/shared_handle_from_typed_not_send.rs:10:9
+   |
+ 9 |     let _rc = contracts::SharedHandle::<contracts::GraphicalDisplayIdentityPayload>::from_typed(
+   |               --------------------------------------------------------------------------------- required by a bound introduced by this call
+10 |         Rc::new(()),
+   |         ^^^^^^^^^^^ `Rc<()>` cannot be shared between threads safely
+   |
+   = help: the trait `std::marker::Sync` is not implemented for `Rc<()>`
+note: required by a bound in `contracts::SharedHandle::<P>::from_typed`
+  --> tests/host_effect_ui/../../../neovm-eval/src/host_effect/contracts.rs
+   |
+   |     pub(super) fn from_typed<T: std::any::Any + Eq + Send + Sync + 'static>(value: T) -> Self {
+   |                                                             ^^^^ required by this bound in `SharedHandle::<P>::from_typed`
+help: consider dereferencing here
+   |
+10 |         *Rc::new(()),
+   |         +
+
+error[E0277]: `*const ()` cannot be sent between threads safely
+  --> tests/host_effect_ui/shared_handle_from_typed_not_send.rs:13:9
+   |
+12 |     let _val = contracts::SharedHandle::<contracts::GraphicalDisplayIdentityPayload>::from_typed(
+   |                --------------------------------------------------------------------------------- required by a bound introduced by this call
+13 |         neovm_core::Value::NIL,
+   |         ^^^^^^^^^^^^^^^^^^^^^^ `*const ()` cannot be sent between threads safely
+   |
+   = help: within `TaggedValue`, the trait `Send` is not implemented for `*const ()`
+note: required because it appears within the type `std::marker::PhantomData<*const ()>`
+  --> $RUST/core/src/marker.rs
+   |
+   | pub struct PhantomData<T: PointeeSized>;
+   |            ^^^^^^^^^^^
+note: required because it appears within the type `TaggedValue`
+  --> $WORKSPACE/crates/neovm-value/src/tagged/value.rs
+   |
+   | pub struct TaggedValue(pub(crate) usize, ThreadConfined);
+   |            ^^^^^^^^^^^
+note: required by a bound in `contracts::SharedHandle::<P>::from_typed`
+  --> tests/host_effect_ui/../../../neovm-eval/src/host_effect/contracts.rs
+   |
+   |     pub(super) fn from_typed<T: std::any::Any + Eq + Send + Sync + 'static>(value: T) -> Self {
+   |                                                      ^^^^ required by this bound in `SharedHandle::<P>::from_typed`
+
+error[E0277]: `*const ()` cannot be shared between threads safely
+  --> tests/host_effect_ui/shared_handle_from_typed_not_send.rs:13:9
+   |
+12 |     let _val = contracts::SharedHandle::<contracts::GraphicalDisplayIdentityPayload>::from_typed(
+   |                --------------------------------------------------------------------------------- required by a bound introduced by this call
+13 |         neovm_core::Value::NIL,
+   |         ^^^^^^^^^^^^^^^^^^^^^^ `*const ()` cannot be shared between threads safely
+   |
+   = help: within `TaggedValue`, the trait `std::marker::Sync` is not implemented for `*const ()`
+note: required because it appears within the type `std::marker::PhantomData<*const ()>`
+  --> $RUST/core/src/marker.rs
+   |
+   | pub struct PhantomData<T: PointeeSized>;
+   |            ^^^^^^^^^^^
+note: required because it appears within the type `TaggedValue`
+  --> $WORKSPACE/crates/neovm-value/src/tagged/value.rs
+   |
+   | pub struct TaggedValue(pub(crate) usize, ThreadConfined);
+   |            ^^^^^^^^^^^
+note: required by a bound in `contracts::SharedHandle::<P>::from_typed`
+  --> tests/host_effect_ui/../../../neovm-eval/src/host_effect/contracts.rs
+   |
+   |     pub(super) fn from_typed<T: std::any::Any + Eq + Send + Sync + 'static>(value: T) -> Self {
+   |                                                             ^^^^ required by this bound in `SharedHandle::<P>::from_typed`

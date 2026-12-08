@@ -31,11 +31,8 @@ fn shared_desktop_menu_and_bottom_edge_contracts() {
 }
 fn run(fixture: &str, edges: bool) {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/macos-menu-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-macos-native-menus")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     eprintln!("macOS menu artifacts: {}", artifacts.display());
     let socket = std::env::var_os("NEOMACS_GUI_DRIVER_SOCKET")

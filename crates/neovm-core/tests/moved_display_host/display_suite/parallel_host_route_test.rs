@@ -139,6 +139,14 @@ struct SuiteState {
     #[cfg(feature = "xwidgets")]
     xwidget_ops: RefCell<Vec<&'static str>>,
     opening_pending: Cell<bool>,
+    opening_claim_token: Cell<Option<u64>>,
+    opening_adopted: RefCell<Vec<FrameId>>,
+    next_opening_token: Cell<u64>,
+    primary_size: Cell<Option<GuiFrameHostSize>>,
+    connection: RefCell<Option<neomacs_display_protocol::GraphicalDisplayIdentity>>,
+    initial_gui_defaults: RefCell<Option<crate::emacs_core::display_host::InitialGuiFrameDefaults>>,
+    prepare_initial_calls: Cell<usize>,
+    window_identities: RefCell<Vec<(String, String)>>,
     catalog: MiniImageCatalog,
     mono: SystemFontName,
 }
@@ -164,6 +172,17 @@ impl SuiteState {
             #[cfg(feature = "xwidgets")]
             xwidget_ops: RefCell::new(Vec::new()),
             opening_pending: Cell::new(false),
+            opening_claim_token: Cell::new(None),
+            opening_adopted: RefCell::new(Vec::new()),
+            next_opening_token: Cell::new(1),
+            primary_size: Cell::new(Some(GuiFrameHostSize {
+                width: 800,
+                height: 600,
+            })),
+            connection: RefCell::new(None),
+            initial_gui_defaults: RefCell::new(None),
+            prepare_initial_calls: Cell::new(0),
+            window_identities: RefCell::new(Vec::new()),
             catalog: MiniImageCatalog {
                 width: 48,
                 height: 24,
@@ -189,22 +208,121 @@ impl DisplayHost for ParallelHostSuite {
         self.0.note("opening_gui_frame_pending");
         self.0.opening_pending.get()
     }
+    fn graphical_connection_identity(
+        &self,
+        display: Option<&str>,
+    ) -> Result<Option<neomacs_display_protocol::GraphicalDisplayIdentity>, String> {
+        self.0.note("graphical_connection_identity");
+        let conn = self.0.connection.borrow();
+        match (display, conn.as_ref()) {
+            (Some(name), Some(identity)) if name != identity.terminal_name() => {
+                Err(format!("no connection named {name}"))
+            }
+            (_, identity) => Ok(identity.cloned()),
+        }
+    }
+    fn set_gui_window_identity(&mut self, name: &str, class: &str) {
+        self.0.note("set_gui_window_identity");
+        self.0
+            .window_identities
+            .borrow_mut()
+            .push((name.to_owned(), class.to_owned()));
+    }
+    fn prepare_initial_gui_frame(
+        &mut self,
+    ) -> Result<Option<crate::emacs_core::display_host::InitialGuiFrameDefaults>, String> {
+        self.0.note("prepare_initial_gui_frame");
+        self.0
+            .prepare_initial_calls
+            .set(self.0.prepare_initial_calls.get() + 1);
+        Ok(self.0.initial_gui_defaults.borrow().clone())
+    }
+    fn prepare_or_claim_initial_gui_frame(
+        &mut self,
+        claim_opening: bool,
+        need_defaults_if_not_claimed: bool,
+    ) -> Result<neovm_eval::emacs_core::eval::OpeningGuiFrameClaim, String> {
+        self.0.note("prepare_or_claim_initial_gui_frame");
+        if claim_opening
+            && self.0.opening_pending.get()
+            && self.0.opening_claim_token.get().is_none()
+        {
+            let defaults = self.prepare_initial_gui_frame()?;
+            let primary_size = self.0.primary_size.get();
+            let raw = self.0.next_opening_token.get();
+            self.0.next_opening_token.set(raw + 1);
+            self.0.opening_claim_token.set(Some(raw));
+            self.0.opening_pending.set(false);
+            return Ok(
+                neovm_eval::emacs_core::eval::OpeningGuiFrameClaim::Claimed {
+                    token: neovm_eval::emacs_core::eval::OpeningGuiFrameToken::new(raw),
+                    defaults,
+                    primary_size,
+                },
+            );
+        }
+        let defaults = if need_defaults_if_not_claimed {
+            self.prepare_initial_gui_frame()?
+        } else {
+            None
+        };
+        let primary_size = self.0.primary_size.get();
+        Ok(
+            neovm_eval::emacs_core::eval::OpeningGuiFrameClaim::NotClaimed {
+                defaults,
+                primary_size,
+            },
+        )
+    }
+    fn release_opening_gui_frame_claim(
+        &mut self,
+        token: neovm_eval::emacs_core::eval::OpeningGuiFrameToken,
+    ) {
+        self.0.note("release_opening_gui_frame_claim");
+        if self.0.opening_claim_token.get() == Some(token.raw()) {
+            self.0.opening_claim_token.set(None);
+            self.0.opening_pending.set(true);
+        }
+    }
     fn current_primary_window_size(&self) -> Option<GuiFrameHostSize> {
         self.0.note("current_primary_window_size");
-        Some(GuiFrameHostSize {
-            width: 800,
-            height: 600,
-        })
+        self.0.primary_size.get()
     }
     fn realize_gui_frame(&mut self, request: GuiFrameHostRequest) -> Result<(), String> {
+        self.realize_gui_frame_with_claim(request, None)
+    }
+    fn realize_gui_frame_with_claim(
+        &mut self,
+        request: GuiFrameHostRequest,
+        opening_claim: Option<neovm_eval::emacs_core::eval::OpeningGuiFrameToken>,
+    ) -> Result<(), String> {
         self.0.note("realize_gui_frame");
+        if let Some(token) = opening_claim
+            && self.0.opening_claim_token.get() == Some(token.raw())
+        {
+            self.0.opening_claim_token.set(None);
+            self.0.opening_adopted.borrow_mut().push(request.frame_id);
+        }
         self.0.realized.borrow_mut().push(request.frame_id);
         Ok(())
     }
     fn finish_gui_frame_creation(&mut self, request: GuiFrameHostRequest) -> Result<(), String> {
         self.0.note("finish_gui_frame_creation");
+        self.0.opening_pending.set(false);
         self.0.finished.borrow_mut().push(request.frame_id);
         Ok(())
+    }
+    fn finish_gui_frame_creation_with_claim(
+        &mut self,
+        request: GuiFrameHostRequest,
+        opening_claim: Option<neovm_eval::emacs_core::eval::OpeningGuiFrameToken>,
+    ) -> Result<(), String> {
+        if opening_claim.is_some()
+            && self.0.opening_adopted.borrow().as_slice() != [request.frame_id]
+        {
+            return Ok(());
+        }
+        self.finish_gui_frame_creation(request)
     }
     fn resize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
         self.0.note("resize_gui_frame");
@@ -565,8 +683,11 @@ fn p1_row1_all_s3b1_classes_routed_from_parallel_owner_in_join_and_main_native()
         }
 
         // Also verify `frame-after-make-frame` routes `finish_gui_frame_creation`
-        // (M3) to Main's DisplayHost on Main's OS thread, AND verify that an
-        // opening first-frame `x-create-frame` preserves S3b.1 class-3b refusal.
+        // (M3) to Main's DisplayHost on Main's OS thread, AND verify S3b.3 class
+        // 3b: an opening first-frame `x-create-frame` on a parallel owner
+        // validates invalid `alpha` before querying `prepare_initial_gui_frame`,
+        // then succeeds and adopts exact `InitialGuiFrameDefaults` (including
+        // the shared `Arc<GraphicalConnection>`) strictly on Main's OS thread.
         let fmf_out = run_on_parallel_owner(
             &mut ev,
             "(frame-after-make-frame (selected-frame) t)",
@@ -578,20 +699,388 @@ fn p1_row1_all_s3b1_classes_routed_from_parallel_owner_in_join_and_main_native()
             1,
             "main_native={main_native}: frame-after-make-frame from parallel owner must route finish_gui_frame_creation"
         );
+        let par_identity = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+            neomacs_display_protocol::GraphicalBackend::Wayland,
+            "wayland-par-open",
+        )
+        .expect("valid display name");
+        *state.initial_gui_defaults.borrow_mut() =
+            Some(crate::emacs_core::display_host::InitialGuiFrameDefaults {
+                display: par_identity.clone(),
+                font: parallel_sample_frame_font(),
+                size: GuiFrameHostSize {
+                    width: 912,
+                    height: 540,
+                },
+            });
+        state.primary_size.set(None);
         state.opening_pending.set(true);
-        let open_out = run_on_parallel_owner(
+        let bad_alpha_out = run_on_parallel_owner(
             &mut ev,
-            "(framep (x-create-frame '((name . \"OpeningPar\") (visibility . t))))",
+            "(x-create-frame '((alpha . \"bad\") (visibility . t)))",
             main_native,
         );
         assert_eq!(
-            open_out,
-            "(t (err \"A first graphical frame must be created by the main thread\"))"
+            bad_alpha_out, "(t (err numberp))",
+            "main_native={main_native}: invalid alpha must fail with wrong-type-argument before host query"
+        );
+        assert_eq!(
+            state.prepare_initial_calls.get(),
+            0,
+            "main_native={main_native}: invalid alpha must not call prepare_initial_gui_frame"
+        );
+        let open_out = run_on_parallel_owner(
+            &mut ev,
+            "(progn (setq par-opening (x-create-frame '((name . \"OpeningPar\") (visibility . t)))) \
+               (list (framep par-opening) (frame-char-height par-opening)))",
+            main_native,
+        );
+        assert_eq!(
+            open_out, "(t (ok (neo 22)))",
+            "main_native={main_native}: parallel owner must create the opening first GUI frame via PrepareInitialGuiFrame"
+        );
+        assert_eq!(state.prepare_initial_calls.get(), 1);
+        assert_eq!(state.finished.borrow().len(), 2);
+        let par_fid = FrameId(
+            ev.eval_symbol("par-opening")
+                .expect("par-opening")
+                .as_frame_id()
+                .expect("frame id"),
+        );
+        let par_frame = ev.frame_manager().get(par_fid).expect("par-opening exists");
+        assert_eq!(
+            (par_frame.width, par_frame.height),
+            (912, 540),
+            "main_native={main_native}: par_fid={par_fid:?} root={root:?} name={:?} char={}x{} params={:?}",
+            par_frame.name,
+            par_frame.char_width,
+            par_frame.char_height,
+            par_frame.effective_window_system(),
+        );
+        let crate::window::FrameDisplayIdentity::Graphical(frame_identity) =
+            par_frame.display_identity().clone()
+        else {
+            panic!("par-opening must carry GraphicalDisplayIdentity");
+        };
+        assert!(frame_identity.observe_opened_font_metrics(10, 4));
+        assert_eq!(
+            par_identity.smallest_opened_font_height(),
+            14,
+            "main_native={main_native}: parallel owner's opening frame must share exact Arc<GraphicalConnection>"
         );
         for (name, tid) in state.calls.borrow().iter() {
             assert_eq!(
                 *tid, main_tid,
                 "main_native={main_native}: DisplayHost::{name} ran off Main OS thread!"
+            );
+        }
+    }
+}
+
+fn parallel_sample_frame_font() -> neovm_eval::emacs_core::eval::ResolvedFrameFont {
+    use neovm_value::display_vocab::{FontSlant, FontWeight, FontWidth};
+    neovm_eval::emacs_core::eval::ResolvedFrameFont {
+        font: neovm_eval::emacs_core::eval::test_resolved_opened_font(
+            "Initial Mono",
+            None,
+            None,
+            FontWeight::NORMAL,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            Some("InitialMono"),
+            neovm_eval::emacs_core::eval::FontPxProbeResult {
+                pixel_size: 18,
+                height: 22,
+                ascent: 17,
+                descent: 5,
+                max_width: 11,
+                space_width: 10,
+                average_width: 10,
+            },
+            None,
+        ),
+        height_tenths: 140,
+    }
+}
+
+/// S3b.3 3a + 3b parallel twin: a REAL parallel owner (`neomacs-thread-parallel-p => t`)
+/// opens a fresh daemon's first graphical connection (`x-open-connection`), persists
+/// the `WindowSystem` terminal state back to Main across `SerialTurn` give-back
+/// (`CARRIERS[Terminal]`), respects caller dynamic `x-resource-name`/`text-quoting-style`,
+/// and in a second fresh daemon opens BOTH the connection and the opening GUI frame in
+/// one `(x-create-frame ...)` call under forced exact GC churn.
+#[test]
+fn p1_s3b3_3a_and_3b_parallel_owner_opens_daemon_connection_and_first_gui_frame() {
+    let _watchdog = Watchdog::arm("p1_s3b3_3a_and_3b_parallel_owner");
+    let main_tid = std::thread::current().id();
+
+    for main_native in [false, true] {
+        // Part A: parallel owner opens a fresh daemon's first graphical connection (3a).
+        {
+            let mut ev = crate::test_utils::new_context();
+            neovm_core::emacs_core::terminal::pure::reset_terminal_thread_locals();
+            let buf = ev.edit.buffers.create_buffer("*scratch*");
+            ev.edit.buffers.set_current(buf);
+            let _tty = ev.frame_manager_mut().create_frame("F1", 80, 24, buf);
+            ev.configure_daemon(None, None);
+            neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev)
+                .expect("green runtime starts");
+            let state = Rc::new(SuiteState::new());
+            let daemon_identity = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+                neomacs_display_protocol::GraphicalBackend::Wayland,
+                "wayland-par-daemon",
+            )
+            .expect("valid display name");
+            *state.connection.borrow_mut() = Some(daemon_identity.clone());
+            ev.set_display_host(Box::new(ParallelHostSuite(Rc::clone(&state))));
+            ev.set_allow_hosted_parallel_era(true);
+
+            // Foreign display refusal under curve and straight quoting styles leaves
+            // initial terminal untouched.
+            let foreign_out = run_on_parallel_owner(
+                &mut ev,
+                "(list (let ((text-quoting-style 'curve)) \
+                         (condition-case e (x-open-connection \":9999\") (error (car (cdr e))))) \
+                       (let ((text-quoting-style 'straight)) \
+                         (condition-case e (x-open-connection \":9999\") (error (car (cdr e))))))",
+                main_native,
+            );
+            assert_eq!(
+                foreign_out,
+                "(t (ok (\"Display :9999 can’t be opened\" \"Display :9999 can't be opened\")))"
+            );
+            assert_eq!(
+                print_value(&ev.eval_str("(terminal-live-p nil)").expect("live")),
+                "t",
+                "initial terminal must remain non-graphical after foreign display refusal"
+            );
+
+            // Parallel owner opens the daemon's first graphical connection with its
+            // own dynamic `x-resource-name`/`x-resource-class` while Main holds its own.
+            let open_out = run_on_parallel_owner(
+                &mut ev,
+                "(let ((x-resource-name \"par-app\") (x-resource-class \"ParClass\")) \
+                   (list (x-open-connection \"wayland-par-daemon\") baud-rate))",
+                main_native,
+            );
+            assert_eq!(
+                open_out, "(t (ok (nil 19200)))",
+                "main_native={main_native}: parallel owner must open daemon's first graphical connection"
+            );
+            assert_eq!(
+                print_value(
+                    &ev.eval_str("(list (terminal-name) (terminal-live-p nil) baud-rate)")
+                        .expect("terminal state back on Main")
+                ),
+                "(\"wayland-par-daemon\" neo 19200)",
+                "main_native={main_native}: WindowSystem terminal state must survive SerialTurn give-back to Main"
+            );
+            assert_eq!(
+                state.window_identities.borrow().as_slice(),
+                &[("par-app".to_owned(), "ParClass".to_owned())]
+            );
+            for (name, tid) in state.calls.borrow().iter() {
+                assert_eq!(
+                    *tid, main_tid,
+                    "main_native={main_native}: 3a DisplayHost::{name} ran off Main OS thread!"
+                );
+            }
+        }
+
+        // Part B: fresh daemon, single parallel `(x-create-frame ...)` opens
+        // BOTH the daemon's first graphical connection (3a) AND its opening
+        // first GUI frame (3b) under forced exact GC churn on Main.
+        let mut ev2 = crate::test_utils::new_context();
+        neovm_core::emacs_core::terminal::pure::reset_terminal_thread_locals();
+        let buf2 = ev2.edit.buffers.create_buffer("*scratch*");
+        ev2.edit.buffers.set_current(buf2);
+        let _tty2 = ev2.frame_manager_mut().create_frame("F1", 80, 24, buf2);
+        ev2.configure_daemon(None, None);
+        neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev2)
+            .expect("green runtime starts");
+        let state2 = Rc::new(SuiteState::new());
+        let combo_identity = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+            neomacs_display_protocol::GraphicalBackend::Wayland,
+            "wayland-par-combo",
+        )
+        .expect("valid display name");
+        *state2.connection.borrow_mut() = Some(combo_identity.clone());
+        *state2.initial_gui_defaults.borrow_mut() =
+            Some(crate::emacs_core::display_host::InitialGuiFrameDefaults {
+                display: combo_identity.clone(),
+                font: parallel_sample_frame_font(),
+                size: GuiFrameHostSize {
+                    width: 912,
+                    height: 540,
+                },
+            });
+        state2.primary_size.set(None);
+        state2.opening_pending.set(true);
+        ev2.set_display_host(Box::new(ParallelHostSuite(Rc::clone(&state2))));
+        ev2.set_allow_hosted_parallel_era(true);
+
+        let combo_form = r#"(let* ((w (neomacs-make-parallel-thread
+                                        (lambda ()
+                                          (setq par-combo
+                                                (x-create-frame
+                                                  (list (cons 'name (copy-sequence "ParDaemonFirst"))
+                                                        '(visibility . t))))
+                                          (list (framep par-combo)
+                                                (frame-parameter par-combo 'name)
+                                                (frame-char-height par-combo)
+                                                baud-rate))
+                                        "p1-s3b3-combo"))
+                                   (is-par (neomacs-thread-parallel-p w)))
+                              (let ((round 0) (junk nil))
+                                (while (and (< round 16) (thread-live-p w))
+                                  (sleep-for 0.004)
+                                  (garbage-collect)
+                                  (setq junk (cons (cons round (copy-sequence "gc-churn")) junk))
+                                  (setq round (1+ round))))
+                              (list is-par (thread-join w)))"#;
+        let combo_out = print_value(&ev2.eval_str(combo_form).expect("combo 3a+3b"));
+        assert_eq!(
+            combo_out, "(t (neo \"ParDaemonFirst\" 22 19200))",
+            "main_native={main_native}: parallel 3a+3b combo must succeed under GC churn"
+        );
+        assert_eq!(
+            print_value(
+                &ev2.eval_str("(list (terminal-name) (terminal-live-p nil))")
+                    .unwrap()
+            ),
+            "(\"wayland-par-combo\" neo)"
+        );
+        assert_eq!(state2.prepare_initial_calls.get(), 1);
+        assert_eq!(state2.realized.borrow().len(), 1);
+        assert_eq!(state2.finished.borrow().len(), 1);
+        let combo_fid = FrameId(
+            ev2.eval_symbol("par-combo")
+                .expect("par-combo")
+                .as_frame_id()
+                .expect("frame id"),
+        );
+        let combo_frame = ev2
+            .frame_manager()
+            .get(combo_fid)
+            .expect("par-combo exists");
+        assert_eq!((combo_frame.width, combo_frame.height), (912, 540));
+        let crate::window::FrameDisplayIdentity::Graphical(combo_frame_id) =
+            combo_frame.display_identity().clone()
+        else {
+            panic!("par-combo must carry GraphicalDisplayIdentity");
+        };
+        assert!(combo_frame_id.observe_opened_font_metrics(7, 4));
+        assert_eq!(combo_identity.smallest_opened_font_height(), 11);
+        for (name, tid) in state2.calls.borrow().iter() {
+            assert_eq!(
+                *tid, main_tid,
+                "main_native={main_native}: 3a+3b DisplayHost::{name} ran off Main OS thread!"
+            );
+        }
+    }
+}
+
+/// S3b.3 3b parallel opening-frame race: a REAL parallel owner
+/// (`neomacs-thread-parallel-p => t`) and Main concurrently race `x-create-frame`
+/// on a fresh display-connected daemon. The host's single-arbiter claim must
+/// award the opening frame to exactly ONE creator, leave `selected-frame` on
+/// that winner, realize both frames, and publish `window_identities` once.
+#[test]
+fn p1_s3b3_main_and_parallel_owner_racing_for_opening_frame_adopt_exactly_once() {
+    let _watchdog = Watchdog::arm("p1_s3b3_opening_race_parallel");
+    let main_tid = std::thread::current().id();
+
+    for delay_main in [false, true] {
+        let mut ev = crate::test_utils::new_context();
+        neovm_core::emacs_core::terminal::pure::reset_terminal_thread_locals();
+        let buf = ev.edit.buffers.create_buffer("*scratch*");
+        ev.edit.buffers.set_current(buf);
+        let _tty = ev.frame_manager_mut().create_frame("F1", 80, 24, buf);
+        ev.configure_daemon(None, None);
+        neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev)
+            .expect("green runtime starts");
+        let state = Rc::new(SuiteState::new());
+        let race_identity = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+            neomacs_display_protocol::GraphicalBackend::Wayland,
+            "wayland-par-race",
+        )
+        .expect("valid display name");
+        *state.connection.borrow_mut() = Some(race_identity.clone());
+        *state.initial_gui_defaults.borrow_mut() =
+            Some(crate::emacs_core::display_host::InitialGuiFrameDefaults {
+                display: race_identity,
+                font: parallel_sample_frame_font(),
+                size: GuiFrameHostSize {
+                    width: 912,
+                    height: 540,
+                },
+            });
+        state.primary_size.set(None);
+        state.opening_pending.set(true);
+        ev.set_display_host(Box::new(ParallelHostSuite(Rc::clone(&state))));
+        ev.set_allow_hosted_parallel_era(true);
+
+        let main_wait = if delay_main { "(sleep-for 0.005)" } else { "" };
+        let race_form = format!(
+            "(let* ((w (neomacs-make-parallel-thread \
+                         (lambda () \
+                           (let ((x-resource-name \"par-racer\") (x-resource-class \"ParRacer\")) \
+                             (setq par-racer-frame \
+                                   (x-create-frame '((name . \"ParRacer\") (visibility . t)))) \
+                             (framep par-racer-frame))) \
+                         \"p1-s3b3-opening-racer\")) \
+                    (is-par (neomacs-thread-parallel-p w))) \
+               {main_wait} \
+               (let ((x-resource-name \"main-racer\") (x-resource-class \"MainRacer\")) \
+                 (setq main-racer-frame \
+                       (x-create-frame '((name . \"MainRacer\") (visibility . t))))) \
+               (list is-par (thread-join w) (framep main-racer-frame)))"
+        );
+        let out = print_value(&ev.eval_str(&race_form).expect("parallel opening race"));
+        assert_eq!(out, "(t neo neo)", "delay_main={delay_main}");
+
+        assert_eq!(
+            state.realized.borrow().len(),
+            2,
+            "delay_main={delay_main}: both creators must realize their frames"
+        );
+        assert_eq!(
+            state.opening_adopted.borrow().len(),
+            1,
+            "delay_main={delay_main}: exactly ONE creator may adopt the opening primary window"
+        );
+        assert_eq!(
+            state.finished.borrow().len(),
+            1,
+            "delay_main={delay_main}: exactly ONE creator may finish the opening frame"
+        );
+        let opening_fid = state.finished.borrow()[0];
+        assert_eq!(state.opening_adopted.borrow()[0], opening_fid);
+        assert_eq!(
+            ev.frame_manager()
+                .selected_frame()
+                .expect("selected frame")
+                .id,
+            opening_fid,
+            "delay_main={delay_main}: selected-frame must remain on the single opening-frame winner"
+        );
+        let identities = state.window_identities.borrow();
+        assert_eq!(
+            identities.len(),
+            1,
+            "delay_main={delay_main}: window_identities must be published exactly once, got {:?}",
+            *identities
+        );
+        assert!(
+            identities[0] == ("par-racer".to_owned(), "ParRacer".to_owned())
+                || identities[0] == ("main-racer".to_owned(), "MainRacer".to_owned()),
+            "unexpected identity: {:?}",
+            identities[0]
+        );
+        for (name, tid) in state.calls.borrow().iter() {
+            assert_eq!(
+                *tid, main_tid,
+                "delay_main={delay_main}: DisplayHost::{name} ran off Main OS thread!"
             );
         }
     }

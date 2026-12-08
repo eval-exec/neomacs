@@ -5,12 +5,19 @@ fn pentry_lifetime_compile_contracts() {
     use std::fs;
     use std::path::PathBuf;
 
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    // TestCases::drop compiles queued inputs; keep their owner alive longer.
+    let mutation_scratch = neomacs_test_env::TestScratchDir::new_in(
+        manifest.join("../../tmp"),
+        "contract-e2a-lifetime",
+    )
+    .expect("create contract mutation scratch");
+
     let cases = trybuild::TestCases::new();
     cases.compile_fail("tests/ui/view_outlives_guard.rs");
     cases.pass("tests/ui/pass/normal_guard.rs");
     cases.pass("tests/ui/pass/nested_guard.rs");
 
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let source = fs::read_to_string(manifest.join("tests/support/lifetime_contract.rs"))
         .expect("source-only World-loan lifetime model");
     let before = "body: impl for<'g> FnOnce(&mut SerialContext<'g>, &BatonWitness<'g>) -> R,";
@@ -21,7 +28,7 @@ fn pentry_lifetime_compile_contracts() {
     // This mutation removes only the generative guard-lifetime bound. The
     // World borrow still backs the actual reference in View. The unchanged
     // escaping fixture must now compile, proving which bound rejects it.
-    let output = manifest.join("../../tmp/pentry/e2a-lifetime-mutation");
+    let output = mutation_scratch.path();
     fs::create_dir_all(&output).expect("isolated lifetime mutation directory");
     fs::write(
         output.join("lifetime_contract.rs"),

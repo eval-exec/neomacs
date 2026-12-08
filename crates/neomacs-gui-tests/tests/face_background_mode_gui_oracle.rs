@@ -75,7 +75,9 @@ fn write_diff(path: &Path, gnu: &str, neo: &str) {
 fn default_face_colors_and_background_mode_match_gnu() {
     let root = neomacs_infra::crate_root!().join("../..");
     let backend = GuiBackend::LinuxX11;
-    let artifact_root = root.join("target/neomacs-gui-tests");
+    let artifact_root =
+        neomacs_test_env::TestScratchDir::new("gui-face-background-mode-gui-oracle")
+            .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifact_root)
         .expect("display session should start");
@@ -84,7 +86,10 @@ fn default_face_colors_and_background_mode_match_gnu() {
     let artifacts = GuiArtifactSet::new(&artifact_root, backend, SCENARIO);
     let gnu_result_path = artifact_root.join(format!("{SCENARIO}.gnu-result.el"));
     let neo_result_path = artifact_root.join(format!("{SCENARIO}.neomacs-result.el"));
-    let diff_path = artifact_root.join(format!("{SCENARIO}.diff"));
+    let diff_path = artifact_root.join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("{SCENARIO}.diff"))
+            .expect("relative test fixture path"),
+    );
     let _ = std::fs::remove_file(&gnu_result_path);
     let _ = std::fs::remove_file(&neo_result_path);
 

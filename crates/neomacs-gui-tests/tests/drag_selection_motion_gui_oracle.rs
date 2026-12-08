@@ -73,7 +73,11 @@ fn xdotool(env: &[(String, String)], args: &[&str]) -> String {
 /// `mousemove` steps in one `xdotool` invocation (avoiding 300 sequential
 /// process spawns that starve the 30 s fixture cap under CPU saturation), and
 /// release.
-fn drive_drag(env: Vec<(String, String)>, artifacts: PathBuf, exited: Arc<AtomicBool>) {
+fn drive_drag(
+    env: Vec<(String, String)>,
+    artifacts: neomacs_test_env::TestScratchDir,
+    exited: Arc<AtomicBool>,
+) {
     let ready = artifacts.join("ready.json");
     let pointer = artifacts.join("pointer.json");
     let pressed = artifacts.join("pressed.json");
@@ -216,7 +220,12 @@ fn drive_drag(env: Vec<(String, String)>, artifacts: PathBuf, exited: Arc<Atomic
     panic!("final state never painted: boxes {boxes}, last color counts {last_counts:?}");
 }
 
-fn observe(root: &Path, artifacts: &Path, binary: &Path, editor: &str) -> Value {
+fn observe(
+    root: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
+    binary: &Path,
+    editor: &str,
+) -> Value {
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/wayland-drag-selection.el");
     let _ = fs::remove_dir_all(artifacts);
     fs::create_dir_all(artifacts).unwrap();
@@ -230,7 +239,7 @@ fn observe(root: &Path, artifacts: &Path, binary: &Path, editor: &str) -> Value 
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new("drag-selection-motion", &fixture),
     )
     .without_paint_proof()
@@ -260,7 +269,7 @@ fn observe(root: &Path, artifacts: &Path, binary: &Path, editor: &str) -> Value 
     let exited = Arc::new(AtomicBool::new(false));
     let driver = thread::spawn({
         let env = session.env().to_vec();
-        let artifacts = artifacts.to_path_buf();
+        let artifacts = artifacts.clone();
         let exited = Arc::clone(&exited);
         move || drive_drag(env, artifacts, exited)
     });
@@ -283,8 +292,10 @@ fn observe(root: &Path, artifacts: &Path, binary: &Path, editor: &str) -> Value 
 
 #[test]
 fn drag_motion_reaches_lisp_once_per_glyph_like_gnu_on_x11() {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests/drag-selection-motion");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-drag-selection-motion-gui-oracle")
+        .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -293,13 +304,20 @@ fn drag_motion_reaches_lisp_once_per_glyph_like_gnu_on_x11() {
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
-    let gnu = observe(
-        &root,
-        &artifacts.join("gnu"),
-        &oracle.executable_path(),
-        "gnu",
-    );
-    let actual = observe(&root, &artifacts.join("neo"), &neo, "neo");
+    let run_scratch_1 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-drag_selection_motion_gui_oracle-{}",
+        "gnu"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_1.clone());
+    let gnu = observe(&root, &run_scratch_1, &oracle.executable_path(), "gnu");
+    let run_scratch_2 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-drag_selection_motion_gui_oracle-{}",
+        "neo"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_2.clone());
+    let actual = observe(&root, &run_scratch_2, &neo, "neo");
 
     let bound = |result: &Value| {
         (
@@ -334,8 +352,10 @@ fn drag_motion_reaches_lisp_once_per_glyph_like_gnu_on_x11() {
 /// naturally redisplay and paint the final selection after the last motion.
 #[test]
 fn drag_redisplays_only_for_delivered_steps_like_gnu_on_x11() {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests/drag-selection-redisplay");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-drag-selection-motion-gui-oracle")
+        .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -344,13 +364,20 @@ fn drag_redisplays_only_for_delivered_steps_like_gnu_on_x11() {
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
-    let gnu = observe(
-        &root,
-        &artifacts.join("gnu"),
-        &oracle.executable_path(),
-        "gnu",
-    );
-    let actual = observe(&root, &artifacts.join("neo"), &neo, "neo");
+    let run_scratch_3 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-drag_selection_motion_gui_oracle-{}",
+        "gnu"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_3.clone());
+    let gnu = observe(&root, &run_scratch_3, &oracle.executable_path(), "gnu");
+    let run_scratch_4 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-drag_selection_motion_gui_oracle-{}",
+        "neo"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_4.clone());
+    let actual = observe(&root, &run_scratch_4, &neo, "neo");
 
     let counts = |result: &Value| {
         (

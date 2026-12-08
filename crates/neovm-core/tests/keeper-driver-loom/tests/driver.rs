@@ -193,6 +193,23 @@ mod silent_wake {
     include!("model.rs");
 }
 
+/// Ring-waiter N1: the old `group_owner_parked()` arm, ending the stop on
+/// any group `Done` while an owner is parked.
+#[allow(dead_code, unused)]
+mod group_owner_parked {
+    use crate::sync;
+    mod control {
+        include!(concat!(env!("OUT_DIR"), "/control.rs"));
+    }
+    mod driver_core {
+        include!(concat!(
+            env!("OUT_DIR"),
+            "/driver_core_group_owner_parked.rs"
+        ));
+    }
+    include!("model.rs");
+}
+
 /// L1 + L3/L4/L5 + L7.
 #[test]
 fn two_owners_one_turn_each_in_commit_order() {
@@ -392,4 +409,16 @@ fn wake_during_world_raises_waiter_and_runs_between_stops_hook() {
 #[should_panic(expected = "the waiter word was never raised")]
 fn negative_silent_wake_in_await_world_leaves_waiter_lowered() {
     silent_wake::wake_during_world_raises_waiter_and_runs_between_stops_hook();
+}
+
+/// Ring-waiter N1 (lead #21564 item 1).
+#[test]
+fn a_plain_done_serves_the_queue_while_an_owner_is_parked() {
+    real::a_plain_done_serves_the_queue_while_an_owner_is_parked();
+}
+
+#[test]
+#[should_panic(expected = "a plain Done serves the owner queued behind the group within the stop")]
+fn negative_a_parked_owner_ends_every_group_stop() {
+    group_owner_parked::a_plain_done_serves_the_queue_while_an_owner_is_parked();
 }

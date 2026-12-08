@@ -133,15 +133,19 @@ fn parse(output: &str) -> Vec<GeomSnap> {
         .collect()
 }
 
-fn observe(root: &Path, artifacts: &Path, binary: &Path) -> (Vec<GeomSnap>, String) {
-    let dir = neomacs_gui_tests::fresh_artifact_dir(artifacts);
+fn observe(
+    root: &Path,
+    artifacts: &neomacs_gui_tests::TestScratchDir,
+    binary: &Path,
+) -> (Vec<GeomSnap>, String) {
+    let dir = artifacts;
     let script = dir.join("probe.el");
     let result_path = dir.join("result.txt");
     fs::write(&script, PROBE_EL).expect("write macOS frame-geometry probe");
     let plan = GuiTestPlan::new(
         GuiBackend::Macos,
         root,
-        &dir,
+        dir,
         GuiScenario::new("macos-frame-geometry", &script),
     )
     .without_paint_proof()
@@ -179,10 +183,10 @@ fn neo_binary(root: &Path) -> PathBuf {
 #[test]
 fn macos_frame_geometry_and_edges_include_native_titlebar_like_gnu() {
     let root = neomacs_infra::workspace_root();
-    let base = root.join(format!(
-        "target/neomacs-gui-tests/macos-frame-geometry-{}",
-        std::process::id()
-    ));
+    let gnu_artifacts = neomacs_gui_tests::TestScratchDir::new("macos-frame-geometry-gnu")
+        .expect("create owned GNU scratch");
+    let neo_artifacts = neomacs_gui_tests::TestScratchDir::new("macos-frame-geometry-neo")
+        .expect("create owned Neo scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -190,8 +194,8 @@ fn macos_frame_geometry_and_edges_include_native_titlebar_like_gnu() {
     );
     let neomacs_bin = neo_binary(&root);
 
-    let (gnu, gnu_out) = observe(&root, &base.join("gnu"), &oracle.executable_path());
-    let (neo, neo_out) = observe(&root, &base.join("neo"), &neomacs_bin);
+    let (gnu, gnu_out) = observe(&root, &gnu_artifacts, &oracle.executable_path());
+    let (neo, neo_out) = observe(&root, &neo_artifacts, &neomacs_bin);
 
     assert_eq!(gnu.len(), 4, "GNU output:\n{gnu_out}");
     assert_eq!(neo.len(), 4, "Neomacs output:\n{neo_out}");
@@ -212,6 +216,11 @@ fn macos_frame_geometry_and_edges_include_native_titlebar_like_gnu() {
         assert_eq!(
             a.title_h, g.title_h,
             "title-bar-size height diverged at {}:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}",
+            a.tag
+        );
+        assert_eq!(
+            a.tool_h, g.tool_h,
+            "tool-bar-size height diverged at {}:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}",
             a.tag
         );
         assert_eq!(
@@ -237,28 +246,34 @@ fn macos_frame_geometry_and_edges_include_native_titlebar_like_gnu() {
             "frame-native-height must equal inner + tab + 2*ibw at {}:\n{neo_out}",
             a.tag
         );
-        assert_eq!(
-            a.native[1],
-            a.outer[1] + a.title_h + a.menu_h + a.tool_h,
-            "native-edges top must sit below title + menu + tool bars at {}:\n{neo_out}",
-            a.tag
-        );
-        assert_eq!(
-            a.native[3] - a.native[1],
-            a.frame_native.1,
-            "native-edges height must equal frame-native-height at {}:\n{neo_out}",
-            a.tag
-        );
-        assert_eq!(
-            a.inner[3] - a.inner[1],
-            a.frame_inner.1,
-            "inner-edges height must equal frame-inner-height at {}:\n{neo_out}",
-            a.tag
-        );
+        // GNU `src/nsfns.m:3568-3589`: on macOS NS, `native-edges` starts right
+        // below the title bar (containing the external NSToolbar band), while
+        // `inner-edges` skips the toolbar + internal border.
+        for (label, s) in [("GNU", g), ("Neomacs", a)] {
+            assert_eq!(
+                s.native[1],
+                s.outer[1] + s.title_h + s.menu_h,
+                "{label} native-edges top must sit below title bar at {}:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}",
+                s.tag
+            );
+            assert_eq!(
+                s.native[3] - s.native[1],
+                s.frame_native.1 + s.tool_h,
+                "{label} native-edges height must equal frame-native-height + tool_h at {}:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}",
+                s.tag
+            );
+            assert_eq!(
+                s.inner[3] - s.inner[1],
+                s.frame_inner.1,
+                "{label} inner-edges height must equal frame-inner-height at {}:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}",
+                s.tag
+            );
+        }
     }
 
     // Child frame: no own title bar, and its display-relative outer-edges sit
-    // at `(parent_native_left + 20, parent_native_top + 30)`.
+    // below the parent's title bar + external toolbar at
+    // `(parent_native_left + 20, parent_native_top + parent_tool_h + 30)`.
     let neo_parent = &neo[2];
     let neo_child = &neo[3];
     assert_eq!(
@@ -267,8 +282,11 @@ fn macos_frame_geometry_and_edges_include_native_titlebar_like_gnu() {
     );
     assert_eq!(
         (neo_child.outer[0], neo_child.outer[1]),
-        (neo_parent.native[0] + 20, neo_parent.native[1] + 30),
-        "child frame outer-edges origin must nest inside parent native-edges:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}"
+        (
+            neo_parent.native[0] + 20,
+            neo_parent.native[1] + neo_parent.tool_h + 30,
+        ),
+        "child frame outer-edges origin must nest below parent titlebar + toolbar:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}"
     );
 }
 
@@ -358,15 +376,20 @@ fn parse_undec(output: &str) -> Vec<UndecSnap> {
         .collect()
 }
 
-fn observe_undec(root: &Path, artifacts: &Path, binary: &Path) -> (Vec<UndecSnap>, String) {
-    let dir = neomacs_gui_tests::fresh_artifact_dir(artifacts);
+fn observe_undec(
+    root: &Path,
+    artifacts: &neomacs_gui_tests::TestScratchDir,
+    binary: &Path,
+    run_results: &mut Vec<neomacs_gui_tests::GuiRunResult>,
+) -> (Vec<UndecSnap>, String) {
+    let dir = artifacts;
     let script = dir.join("undec-probe.el");
     let result_path = dir.join("result.txt");
     fs::write(&script, UNDECORATED_PROBE_EL).expect("write macOS undecorated probe");
     let plan = GuiTestPlan::new(
         GuiBackend::Macos,
         root,
-        &dir,
+        dir,
         GuiScenario::new("macos-undecorated-geometry", &script),
     )
     .without_paint_proof()
@@ -392,16 +415,19 @@ fn observe_undec(root: &Path, artifacts: &Path, binary: &Path) -> (Vec<UndecSnap
     assert!(!result.timed_out, "{context}");
     assert_eq!(result.exit_code, Some(0), "{context}");
     assert!(raw.contains("MAC-UNDEC-PASS"), "{context}");
-    (parse_undec(&raw), raw)
+    let observed = (parse_undec(&raw), raw);
+    run_results.push(result);
+    observed
 }
 
 #[test]
 fn macos_undecorated_toggle_and_maximize_match_gnu_without_resize_storm() {
     let root = neomacs_infra::workspace_root();
-    let base = root.join(format!(
-        "target/neomacs-gui-tests/macos-undecorated-geometry-{}",
-        std::process::id()
-    ));
+    let mut run_results = Vec::new();
+    let gnu_artifacts = neomacs_gui_tests::TestScratchDir::new("macos-undecorated-gnu")
+        .expect("create owned GNU scratch");
+    let neo_artifacts = neomacs_gui_tests::TestScratchDir::new("macos-undecorated-neo")
+        .expect("create owned Neo scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -409,8 +435,13 @@ fn macos_undecorated_toggle_and_maximize_match_gnu_without_resize_storm() {
     );
     let neomacs_bin = neo_binary(&root);
 
-    let (gnu, gnu_out) = observe_undec(&root, &base.join("gnu"), &oracle.executable_path());
-    let (neo, neo_out) = observe_undec(&root, &base.join("neo"), &neomacs_bin);
+    let (gnu, gnu_out) = observe_undec(
+        &root,
+        &gnu_artifacts,
+        &oracle.executable_path(),
+        &mut run_results,
+    );
+    let (neo, neo_out) = observe_undec(&root, &neo_artifacts, &neomacs_bin, &mut run_results);
 
     assert_eq!(gnu.len(), 5, "GNU output:\n{gnu_out}");
     assert_eq!(neo.len(), 5, "Neomacs output:\n{neo_out}");

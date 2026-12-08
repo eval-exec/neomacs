@@ -182,6 +182,10 @@ fn eval_str_each_door(ctx: &mut Context) {
 
 #[test]
 fn pdump_restore_snapshot_and_load_refuse_over_live_foreign_heap() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "pdump_restore_snapshot_and_load_refuse_over_live_foreign_hea",
+    )
+    .expect("create owned test scratch");
     let mut active = Context::new(crate::test_utils::unit_runtime());
     active
         .eval_str("(setq pdump-refusal-token 99)")
@@ -204,7 +208,7 @@ fn pdump_restore_snapshot_and_load_refuse_over_live_foreign_heap() {
         "refused restore_snapshot must leave the active heap installed"
     );
 
-    let dump_path = std::env::temp_dir().join(format!(
+    let dump_path = scratch.path().to_path_buf().join(format!(
         "neomacs-pdump-refusal-{}-{}.pdmp",
         std::process::id(),
         active_id

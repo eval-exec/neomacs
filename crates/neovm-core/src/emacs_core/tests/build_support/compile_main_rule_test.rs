@@ -161,17 +161,25 @@ fn every_uncompiled_lisp_source_exempts_itself_in_its_own_text() {
 /// binary.
 #[test]
 fn the_scan_separates_compiled_exempt_and_missing_bytecode() {
-    let root = project_root()
-        .join("tmp")
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "the_scan_separates_compiled_exempt_and_missing_bytecode",
+    )
+    .expect("create owned test scratch");
+    let root = scratch
+        .path()
+        .to_path_buf()
         .join("compile-main-rule-tests")
-        .join(format!(
-            "{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock before epoch")
-                .as_nanos()
-        ));
+        .join(
+            ::neomacs_test_env::RelativeTestPath::new(format!(
+                "{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .expect("clock before epoch")
+                    .as_nanos()
+            ))
+            .expect("relative test fixture path"),
+        );
     std::fs::create_dir_all(root.join("sub")).expect("create fixture");
 
     std::fs::write(root.join("compiled.el"), ";;; compiled.el\n").expect("write");

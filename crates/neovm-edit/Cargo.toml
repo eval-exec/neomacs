@@ -36,6 +36,7 @@ tracing.workspace = true
 visibility = { version = "0.1.1", optional = true }
 
 [dev-dependencies]
+neomacs-test-env.workspace = true
 neovm-value = { path = "../neovm-value", default-features = false, features = ["test-support", "test-thread-fallback-heap"] }
 proptest.workspace = true
 

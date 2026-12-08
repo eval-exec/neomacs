@@ -51,14 +51,12 @@ fn parse_records(output: &str) -> Vec<N4BidiCursorRecord> {
 
 fn observe(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     backend: GuiBackend,
     binary: PathBuf,
     session_env: &[(String, String)],
 ) -> Vec<N4BidiCursorRecord> {
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/issue-941-n4-bidi-cursor.el");
-    let _ = fs::remove_dir_all(artifacts);
-    fs::create_dir_all(artifacts).unwrap();
     let result_path = artifacts.join("probe-result.txt");
     let mut plan = GuiTestPlan::new(
         backend,
@@ -104,7 +102,13 @@ fn observe(
 #[test]
 fn issue_941_n4_rtl_split_ellipsis_cursor_matches_gnu_gui_x11() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests/issue-941-n4-bidi-cursor/x11");
+    let scratch = neomacs_test_env::TestScratchDir::new("gui-issue-941-n4-bidi-cursor")
+        .expect("create owned bidi cursor oracle directory");
+    let artifacts = scratch.join("x11");
+    let gnu_artifacts = neomacs_test_env::TestScratchDir::new_in(&artifacts, "gnu")
+        .expect("create owned GNU bidi cursor run directory");
+    let neo_artifacts = neomacs_test_env::TestScratchDir::new_in(&artifacts, "neo")
+        .expect("create owned Neomacs bidi cursor run directory");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -119,7 +123,7 @@ fn issue_941_n4_rtl_split_ellipsis_cursor_matches_gnu_gui_x11() {
         .unwrap();
     let gnu = observe(
         &root,
-        &artifacts.join("gnu"),
+        &gnu_artifacts,
         GuiBackend::LinuxX11,
         oracle.executable_path(),
         &gnu_session.env(),
@@ -131,7 +135,7 @@ fn issue_941_n4_rtl_split_ellipsis_cursor_matches_gnu_gui_x11() {
         .unwrap();
     let actual = observe(
         &root,
-        &artifacts.join("neo"),
+        &neo_artifacts,
         GuiBackend::LinuxX11,
         neo,
         &neo_session.env(),

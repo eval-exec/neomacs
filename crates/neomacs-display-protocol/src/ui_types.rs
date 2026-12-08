@@ -69,14 +69,38 @@ impl ToolBarItemType {
     }
 }
 
+/// Key event kind stored in a `tool-bar-map` entry (GNU `TOOL_BAR_ITEM_KEY`,
+/// `src/keyboard.c:7247, 9940`).
+///
+/// Symbol keys receive `A-C-H-M-S-s-` modifier prefixes on click and serve as
+/// fallback label text when caption is absent; non-symbol keys (such as
+/// character/integer events) pass through unmodified and do not generate a
+/// key-derived label.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ToolBarKeyKind {
+    #[default]
+    Symbol,
+    Fixnum(i64),
+}
+
 /// A single toolbar item.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ToolBarItem {
     pub index: u32,
     pub key: String,
+    #[serde(default)]
+    pub key_kind: ToolBarKeyKind,
     pub image: Option<ToolBarImageSource>,
+    /// Original menu-item caption string (GNU `TOOL_BAR_ITEM_CAPTION`), used as
+    /// tooltip fallback when `:help` is nil (`src/nsmenu.m:1183-1185`).
+    #[serde(default)]
+    pub caption: String,
     pub label: String,
     pub help: String,
+    /// True when `TOOL_BAR_ITEM_HELP` is non-nil (including an explicit `:help ""`
+    /// string, which must NOT fall back to `caption` per `src/nsmenu.m:1184`).
+    #[serde(default)]
+    pub has_help: bool,
     pub enabled: bool,
     pub selected: bool,
     pub item_type: ToolBarItemType,

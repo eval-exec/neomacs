@@ -16,7 +16,8 @@ fn frame_bar_parameters_survive_startup_and_gui_redisplay() {
     };
     let root = neomacs_infra::crate_root!().join("../..");
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/frame-bar-parameters");
-    let artifacts = root.join("target/neomacs-gui-tests");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-frame-bar-parameters")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();

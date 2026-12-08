@@ -16,23 +16,23 @@ pub use neovm_value::test_utils::{
 /// than each carrying its own environment/default-path discovery.
 pub use neomacs_test_oracle::gnu::{GnuOracle, gnu_oracle};
 
-/// The canonical environment for GNU oracles spawned by in-crate unit tests.
+/// A test-owned canonical environment for GNU and hermetic probe children.
 ///
-/// The two `TempDir`s live for the whole process so the pinned HOME/TMPDIR
-/// stay valid.  `bounded_temp_dir` keeps the temp root short enough for any
-/// unix socket a probe binds.
-struct CanonicalTestSpawn {
-    _home: tempfile::TempDir,
-    _tmp: tempfile::TempDir,
+/// Keep a named owner through command execution, child/worker teardown, and
+/// assertions that consume the results. Wrappers borrow this owner instead of
+/// returning a command whose HOME/TMPDIR owner has already left scope.
+#[must_use = "retain the canonical probe owner through child teardown and assertions"]
+pub struct CanonicalTestSpawn {
+    _home: neomacs_test_env::TestScratchDir,
+    _tmp: neomacs_test_env::TestScratchDir,
     environment: neomacs_test_env::CanonicalEnvironment,
 }
 
-fn canonical_test_spawn() -> &'static CanonicalTestSpawn {
-    static SPAWN: std::sync::OnceLock<CanonicalTestSpawn> = std::sync::OnceLock::new();
-    SPAWN.get_or_init(|| {
-        let home = neomacs_test_env::bounded_temp_dir("nv-kbd-home-")
+impl CanonicalTestSpawn {
+    pub fn new(label: &str) -> Self {
+        let home = neomacs_test_env::TestScratchDir::bounded(&format!("nv-home-{label}"))
             .expect("create canonical unit-test HOME");
-        let tmp = neomacs_test_env::bounded_temp_dir("nv-kbd-tmp-")
+        let tmp = neomacs_test_env::TestScratchDir::bounded(&format!("nv-tmp-{label}"))
             .expect("create canonical unit-test TMPDIR");
         let environment = neomacs_test_env::CanonicalEnvironment::new(
             neomacs_test_env::CanonicalProfile::Oracle,
@@ -41,86 +41,93 @@ fn canonical_test_spawn() -> &'static CanonicalTestSpawn {
             workspace_root(),
         )
         .expect("canonical unit-test environment");
-        CanonicalTestSpawn {
+        Self {
             _home: home,
             _tmp: tmp,
             environment,
         }
-    })
-}
-
-/// A canonically pinned command for a GNU oracle spawned inside a unit test.
-///
-/// Recorded GNU fixtures were captured under the oracle profile (locale, time
-/// zone, login/full name, host, HOME, TMPDIR, umask); a test that spawns GNU
-/// itself must give it the same answers or the fixture becomes host-keyed.
-pub fn canonical_oracle_command(
-    program: impl AsRef<std::ffi::OsStr>,
-) -> neomacs_test_env::PinnedCommand {
-    canonical_test_spawn().environment.command(program)
-}
-
-/// A canonically pinned command for a hermetic child a unit test spawns that
-/// is not GNU -- a re-executed test binary, for example.
-///
-/// The child gets the same Oracle-profile environment as every other
-/// harness-spawned process: a test that re-executes itself must not inherit
-/// the parent's ambient HOME, TMPDIR, locale or identity, or its result
-/// becomes host-keyed.
-pub fn canonical_test_command(
-    program: impl AsRef<std::ffi::OsStr>,
-) -> neomacs_test_env::PinnedCommand {
-    canonical_oracle_command(program)
-}
-
-/// A canonically pinned command for a GNU probe.
-///
-/// The campaign's optional process-sandbox wrappers are honored --
-/// `NEOVM_LISP_SANDBOX`, then `NEOMACS_PROBE_SANDBOX` -- and the GNU oracle
-/// is always the attested reference, run under the canonical oracle
-/// environment.  The environment pins do not depend on the wrapper, so a
-/// standalone probe, a refresh and a campaign run compare the same values.
-pub fn gnu_probe_command() -> neomacs_test_env::PinnedCommand {
-    let emacs = gnu_oracle().executable_path();
-    // A test already inside a PID sandbox must not nest systemd scopes (the
-    // carframe probe's documented constraint); the environment pins still
-    // apply to the direct child.
-    if std::env::var("CARFRAME_TEST_IN_SANDBOX").as_deref() == Ok("1") {
-        return canonical_oracle_command(emacs);
     }
-    match probe_sandbox() {
-        Some(wrapper) => {
-            let mut command = canonical_oracle_command(wrapper);
-            command.arg(emacs);
-            command
+
+    /// Native temporary inputs retained by this test's explicit owner.
+    pub fn tmpdir(&self) -> &std::path::Path {
+        self.environment.tmpdir()
+    }
+
+    /// A canonically pinned command for a GNU oracle spawned inside a unit test.
+    ///
+    /// Recorded GNU fixtures were captured under the oracle profile (locale, time
+    /// zone, login/full name, host, HOME, TMPDIR, umask); a test that spawns GNU
+    /// itself must give it the same answers or the fixture becomes host-keyed.
+    pub fn canonical_oracle_command(
+        &self,
+        program: impl AsRef<std::ffi::OsStr>,
+    ) -> neomacs_test_env::PinnedCommand {
+        self.environment.command(program)
+    }
+
+    /// A canonically pinned command for a hermetic child a unit test spawns that
+    /// is not GNU -- a re-executed test binary, for example.
+    ///
+    /// The child gets the same Oracle-profile environment as every other
+    /// harness-spawned process: a test that re-executes itself must not inherit
+    /// the parent's ambient HOME, TMPDIR, locale or identity, or its result
+    /// becomes host-keyed.
+    pub fn canonical_test_command(
+        &self,
+        program: impl AsRef<std::ffi::OsStr>,
+    ) -> neomacs_test_env::PinnedCommand {
+        self.canonical_oracle_command(program)
+    }
+
+    /// A canonically pinned command for a GNU probe.
+    ///
+    /// The campaign's optional process-sandbox wrappers are honored --
+    /// `NEOVM_LISP_SANDBOX`, then `NEOMACS_PROBE_SANDBOX` -- and the GNU oracle
+    /// is always the attested reference, run under the canonical oracle
+    /// environment.  The environment pins do not depend on the wrapper, so a
+    /// standalone probe, a refresh and a campaign run compare the same values.
+    pub fn gnu_probe_command(&self) -> neomacs_test_env::PinnedCommand {
+        let emacs = gnu_oracle().executable_path();
+        // A test already inside a PID sandbox must not nest systemd scopes (the
+        // carframe probe's documented constraint); the environment pins still
+        // apply to the direct child.
+        if std::env::var("CARFRAME_TEST_IN_SANDBOX").as_deref() == Ok("1") {
+            return self.canonical_oracle_command(emacs);
         }
-        None => canonical_oracle_command(emacs),
+        match probe_sandbox() {
+            Some(wrapper) => {
+                let mut command = self.canonical_oracle_command(wrapper);
+                command.arg(emacs);
+                command
+            }
+            None => self.canonical_oracle_command(emacs),
+        }
     }
-}
 
-/// A canonically pinned GNU command for recording an expectation.
-///
-/// Recording evaluates Lisp in GNU, so on Linux it must run in a sandbox: an
-/// explicit override (`NEOVM_LISP_SANDBOX`, `NEOMACS_PROBE_SANDBOX`,
-/// `NEOVM_SANDBOX_RUN`), the tracked `crates/neovm-core/tests/soak/sandbox-run.sh`,
-/// or a scratch fallback. A host without a launcher cannot refresh Linux GNU
-/// expectations, and saying so beats silently recording them unsandboxed.
-pub fn gnu_refresh_command() -> neomacs_test_env::PinnedCommand {
-    let emacs = gnu_oracle().executable_path();
-    if std::env::var("CARFRAME_TEST_IN_SANDBOX").as_deref() == Ok("1") {
-        return canonical_oracle_command(emacs);
-    }
-    let wrapper = probe_sandbox().unwrap_or_else(|| {
-        panic!(
-            "refreshing GNU expectations requires a sandbox launcher: \
+    /// A canonically pinned GNU command for recording an expectation.
+    ///
+    /// Recording evaluates Lisp in GNU, so on Linux it must run in a sandbox: an
+    /// explicit override (`NEOVM_LISP_SANDBOX`, `NEOMACS_PROBE_SANDBOX`,
+    /// `NEOVM_SANDBOX_RUN`), the tracked `crates/neovm-core/tests/soak/sandbox-run.sh`,
+    /// or a scratch fallback. A host without a launcher cannot refresh Linux GNU
+    /// expectations, and saying so beats silently recording them unsandboxed.
+    pub fn gnu_refresh_command(&self) -> neomacs_test_env::PinnedCommand {
+        let emacs = gnu_oracle().executable_path();
+        if std::env::var("CARFRAME_TEST_IN_SANDBOX").as_deref() == Ok("1") {
+            return self.canonical_oracle_command(emacs);
+        }
+        let wrapper = probe_sandbox().unwrap_or_else(|| {
+            panic!(
+                "refreshing GNU expectations requires a sandbox launcher: \
              expected tracked crates/neovm-core/tests/soak/sandbox-run.sh under {} \
              (or set NEOVM_LISP_SANDBOX / NEOMACS_PROBE_SANDBOX / NEOVM_SANDBOX_RUN)",
-            workspace_root().display(),
-        )
-    });
-    let mut command = canonical_oracle_command(wrapper);
-    command.arg(emacs);
-    command
+                workspace_root().display(),
+            )
+        });
+        let mut command = self.canonical_oracle_command(wrapper);
+        command.arg(emacs);
+        command
+    }
 }
 
 /// The process sandbox wrapper, when one is configured or installed.
@@ -1113,6 +1120,7 @@ mod unit_runtime {
         service_input_pending_with_timers: s::wait_service_input_pending_with_timers,
         service_read_char_preliminary_redisplay: s::wait_service_read_char_preliminary_redisplay,
         service_timers_without_redisplay: s::wait_service_timers_without_redisplay,
+        swallow_events: s::wait_swallow_events,
         wait_for_command_input_with_idle_policy: s::wait_for_command_input_with_idle_policy,
         wait_for_resize_ack_until: s::wait_for_resize_ack_until,
         wait_for_duration_until_timer_deadline: unit_wait_for_duration_until_timer_deadline,

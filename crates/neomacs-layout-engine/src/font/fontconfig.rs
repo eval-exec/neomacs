@@ -280,18 +280,35 @@ enum SpacingClass {
     Charcell,
 }
 
+/// Map generic family aliases to their canonical Fontconfig family name,
+/// matching GNU `ftfont_resolve_generic_family` (`src/ftfont.c:316-365`,
+/// `:3199-3222`), plus `"serif"` for Fontconfig alias rules.
+fn canonical_generic_family(family: &str) -> Option<&'static str> {
+    match family.trim().to_ascii_lowercase().as_str() {
+        "mono" | "monospace" => Some("monospace"),
+        "sans" | "sans serif" | "sans-serif" => Some("sans-serif"),
+        "serif" => Some("serif"),
+        _ => None,
+    }
+}
+
 /// Resolve a generic font family name through fontconfig.
 ///
-/// For generic names ("Monospace", "Serif", "Sans Serif"), queries fontconfig
-/// to find the concrete family name. Returns the original name unchanged for
-/// non-generic families or if fontconfig is unavailable.
+/// For generic names and their GNU Emacs aliases (`"Mono"`, `"Monospace"`,
+/// `"Serif"`, `"Sans"`, `"Sans Serif"`, `"Sans-Serif"`), queries fontconfig
+/// using the canonical Fontconfig family name (`"monospace"`, `"serif"`,
+/// `"sans-serif"`) and `FC_LANG = "en"` (`src/ftfont.c:323-357`). Returns the
+/// original name unchanged for non-generic families or if fontconfig is
+/// unavailable.
 pub fn resolve_family(
     #[cfg(all(test, unix))] owner: test_config::QueryOwner<'_>,
     generic_name: &str,
 ) -> String {
+    let Some(canonical) = canonical_generic_family(generic_name) else {
+        return generic_name.to_owned();
+    };
     #[cfg(all(test, unix))]
     let access = owner.acquire();
-    let lower = generic_name.to_lowercase();
     let cached = ({
         #[cfg(all(test, unix))]
         {
@@ -306,14 +323,14 @@ pub fn resolve_family(
     .unwrap_or_else(|poisoned| poisoned.into_inner())
     .aliases
     .as_ref()
-    .map(|aliases| aliases.get(&lower).cloned());
+    .map(|aliases| aliases.get(canonical).cloned());
     if let Some(resolved) = cached {
         return resolved.unwrap_or_else(|| generic_name.to_owned());
     }
 
     let aliases = {
         let mut map = HashMap::new();
-        for generic in &["monospace", "serif", "sans-serif", "sans serif"] {
+        for generic in &["monospace", "serif", "sans-serif"] {
             let matched = {
                 #[cfg(all(test, unix))]
                 {
@@ -327,13 +344,13 @@ pub fn resolve_family(
             if let Some(concrete) = matched {
                 // Resolver detail, not an event a user acts on (#883).
                 tracing::debug!("fontconfig: {} -> {}", generic, concrete);
-                map.insert(generic.to_string(), concrete);
+                map.insert((*generic).to_string(), concrete);
             }
         }
         map
     };
     let resolved = aliases
-        .get(&lower)
+        .get(canonical)
         .cloned()
         .unwrap_or_else(|| generic_name.to_owned());
     let mut caches = ({
@@ -827,12 +844,6 @@ impl Drop for FcCharSetGuard {
 }
 
 #[cfg(unix)]
-fn pattern_family(pattern: &Pattern<'_>) -> Option<String> {
-    let family = pattern.get_string(fontconfig::FC_FAMILY).ok()?.trim();
-    (!family.is_empty()).then(|| family.to_owned())
-}
-
-#[cfg(unix)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum GnuEntityProjection {
     Metadata,
@@ -1152,6 +1163,203 @@ fn foundry_for_file_uncached(_file: &str) -> Option<String> {
     None
 }
 
+/// Snapshot Fontconfig's `FC_CHARSET` pages for one exact `(file, face_index)`
+/// face without enumerating the full system catalog.
+///
+/// Mirrors the `listed_font_from_raw_pattern` filter (`FC_VARIABLE &&
+/// FC_WEIGHT.is_none()` excluded) so coverage matches `fc_list_candidates`
+/// bit-for-bit across outline, variable, and bitmap fonts. Callers cache the
+/// returned pages on their own backend instance (no global cache here).
+#[cfg(unix)]
+pub(crate) fn fc_charset_for_file_index(
+    #[cfg(test)] owner: test_config::QueryOwner<'_>,
+    file: &str,
+    face_index: u32,
+) -> Option<crate::font_backend::FontCoveragePages> {
+    #[cfg(test)]
+    let access = owner.acquire();
+    #[cfg(test)]
+    let native_config = match access.borrow().native_ptr() {
+        Ok(pointer) => pointer,
+        Err(test_config::ConfigAccessError::SystemUnavailable) => return None,
+    };
+    #[cfg(not(test))]
+    let native_config = ptr::null_mut();
+    #[cfg(not(test))]
+    fontconfig_handle()?;
+
+    let face_index_i32 = i32::try_from(face_index).ok()?;
+    let file_cstr = CString::new(file).ok()?;
+    let pattern = FcPatternGuard(unsafe { fontconfig_sys::FcPatternCreate() });
+    if pattern.0.is_null() {
+        return None;
+    }
+    // SAFETY: `pattern.0` is an exclusively owned live `FcPattern`.
+    if unsafe {
+        fontconfig_sys::FcPatternAddString(
+            pattern.0,
+            fontconfig::FC_FILE.as_ptr(),
+            file_cstr.as_ptr().cast(),
+        )
+    } == 0
+        || unsafe {
+            fontconfig_sys::FcPatternAddInteger(
+                pattern.0,
+                fontconfig::FC_INDEX.as_ptr(),
+                face_index_i32,
+            )
+        } == 0
+    {
+        return None;
+    }
+
+    let object_set = FcObjectSetGuard(unsafe { fontconfig_sys::FcObjectSetCreate() });
+    if object_set.0.is_null() {
+        return None;
+    }
+    for prop in [
+        fontconfig::FC_FILE,
+        fontconfig::FC_INDEX,
+        fontconfig::FC_VARIABLE,
+        fontconfig::FC_WEIGHT,
+        fontconfig::FC_CHARSET,
+    ] {
+        // SAFETY: `object_set.0` is a live owned `FcObjectSet` and `prop` is a NUL-terminated static CStr.
+        if unsafe { fontconfig_sys::FcObjectSetAdd(object_set.0, prop.as_ptr()) } == 0 {
+            return None;
+        }
+    }
+
+    // SAFETY: `native_config` is either the initialized process config or an
+    // immutable test fixture held under its mutex; guards own `pattern` and
+    // `object_set` until `FcFontList` finishes.
+    #[cfg(test)]
+    NATIVE_CANDIDATE_QUERIES.with(|count| count.set(count.get() + 1));
+    let fontset = FcFontSetGuard(unsafe {
+        fontconfig_sys::FcFontList(native_config, pattern.0, object_set.0)
+    });
+
+    let mut pages = crate::font_backend::FontCoveragePages::default();
+    let mut matched_any = false;
+    for candidate in fontset.patterns() {
+        if raw_pattern_bool(candidate, fontconfig::FC_VARIABLE).unwrap_or(false)
+            && raw_pattern_int(candidate, fontconfig::FC_WEIGHT).is_none()
+        {
+            continue;
+        }
+        let mut charset: *mut fontconfig_sys::FcCharSet = ptr::null_mut();
+        // SAFETY: `candidate` borrows a live `FcPattern` in `fontset`.
+        let status = unsafe {
+            fontconfig_sys::FcPatternGetCharSet(
+                candidate.as_ptr(),
+                fontconfig::FC_CHARSET.as_ptr(),
+                0,
+                &mut charset,
+            )
+        };
+        if status != fontconfig_sys::FcResultMatch || charset.is_null() {
+            continue;
+        }
+        matched_any = true;
+        let mut map = [0u32; 8];
+        let mut next: fontconfig_sys::FcChar32 = 0;
+        // SAFETY: `charset` is live while `fontset` is alive; `map` holds FC_CHARSET_MAP_SIZE (8) u32s.
+        let mut base =
+            unsafe { fontconfig_sys::FcCharSetFirstPage(charset, map.as_mut_ptr(), &mut next) };
+        while base != fontconfig_sys::constants::FC_CHARSET_DONE {
+            pages.merge_page(base, map);
+            base =
+                unsafe { fontconfig_sys::FcCharSetNextPage(charset, map.as_mut_ptr(), &mut next) };
+        }
+    }
+    matched_any.then_some(pages)
+}
+
+/// Snapshot the bitwise union of `FC_CHARSET` pages across every valid pattern
+/// in the Fontconfig catalog (excluding variable master patterns without
+/// `FC_WEIGHT`, matching `listed_font_from_raw_pattern`).
+///
+/// Built lazily on the first unconstrained character lookup that finds no
+/// covering font, so subsequent uncovered characters (e.g. missing CJK glyphs
+/// in minimal font setups or PUA/unassigned codepoints) return empty in O(1)
+/// instead of repeating full-catalog `FcFontList` scans. Callers own and clear
+/// this snapshot on their backend instance.
+#[cfg(unix)]
+pub(crate) fn fc_catalog_coverage_union(
+    #[cfg(test)] owner: test_config::QueryOwner<'_>,
+) -> Option<crate::font_backend::FontCoveragePages> {
+    #[cfg(test)]
+    let access = owner.acquire();
+    #[cfg(test)]
+    let native_config = match access.borrow().native_ptr() {
+        Ok(pointer) => pointer,
+        Err(test_config::ConfigAccessError::SystemUnavailable) => return None,
+    };
+    #[cfg(not(test))]
+    let native_config = ptr::null_mut();
+    #[cfg(not(test))]
+    fontconfig_handle()?;
+
+    let pattern = FcPatternGuard(unsafe { fontconfig_sys::FcPatternCreate() });
+    if pattern.0.is_null() {
+        return None;
+    }
+    let object_set = FcObjectSetGuard(unsafe { fontconfig_sys::FcObjectSetCreate() });
+    if object_set.0.is_null() {
+        return None;
+    }
+    for prop in [
+        fontconfig::FC_VARIABLE,
+        fontconfig::FC_WEIGHT,
+        fontconfig::FC_CHARSET,
+    ] {
+        if unsafe { fontconfig_sys::FcObjectSetAdd(object_set.0, prop.as_ptr()) } == 0 {
+            return None;
+        }
+    }
+
+    // SAFETY: `native_config` is either the initialized process config or an
+    // immutable test fixture held under its mutex; guards own `pattern` and
+    // `object_set` until `FcFontList` finishes.
+    #[cfg(test)]
+    NATIVE_CANDIDATE_QUERIES.with(|count| count.set(count.get() + 1));
+    let fontset = FcFontSetGuard(unsafe {
+        fontconfig_sys::FcFontList(native_config, pattern.0, object_set.0)
+    });
+    let mut pages = crate::font_backend::FontCoveragePages::default();
+    for candidate in fontset.patterns() {
+        if raw_pattern_bool(candidate, fontconfig::FC_VARIABLE).unwrap_or(false)
+            && raw_pattern_int(candidate, fontconfig::FC_WEIGHT).is_none()
+        {
+            continue;
+        }
+        let mut charset: *mut fontconfig_sys::FcCharSet = ptr::null_mut();
+        // SAFETY: `candidate` borrows a live `FcPattern` in `fontset`.
+        let status = unsafe {
+            fontconfig_sys::FcPatternGetCharSet(
+                candidate.as_ptr(),
+                fontconfig::FC_CHARSET.as_ptr(),
+                0,
+                &mut charset,
+            )
+        };
+        if status != fontconfig_sys::FcResultMatch || charset.is_null() {
+            continue;
+        }
+        let mut map = [0u32; 8];
+        let mut next: fontconfig_sys::FcChar32 = 0;
+        // SAFETY: `charset` is live while `fontset` is alive; `map` holds 8 u32s.
+        let mut base =
+            unsafe { fontconfig_sys::FcCharSetFirstPage(charset, map.as_mut_ptr(), &mut next) };
+        while base != fontconfig_sys::constants::FC_CHARSET_DONE {
+            pages.merge_page(base, map);
+            base =
+                unsafe { fontconfig_sys::FcCharSetNextPage(charset, map.as_mut_ptr(), &mut next) };
+        }
+    }
+    Some(pages)
+}
+
 #[cfg(unix)]
 pub(crate) fn fc_list_candidates(
     #[cfg(test)] owner: test_config::QueryOwner<'_>,
@@ -1168,6 +1376,29 @@ pub(crate) fn fc_list_candidates(
         required_char,
         langs,
         FcQueryKind::List,
+    )
+}
+
+/// Enumerate candidates using GNU's `MetadataAndCharset` `FcObjectSet`
+/// projection (including `FC_CHARSET`, matching `src/ftfont.c:937-938` when a
+/// character is requested) without filtering on a specific codepoint, so
+/// callers that filter cached family candidates by `FC_CHARSET` preserve the
+/// exact Fontconfig list order of a `Family + Character` query.
+#[cfg(unix)]
+pub(crate) fn fc_list_candidates_with_charset_projection(
+    #[cfg(test)] owner: test_config::QueryOwner<'_>,
+    family: Option<&str>,
+    query_charset_ranges: &[(u32, u32)],
+    langs: &[String],
+) -> Vec<ListedFont> {
+    fc_query_candidates(
+        #[cfg(test)]
+        owner,
+        family,
+        query_charset_ranges,
+        None,
+        langs,
+        FcQueryKind::ListWithCharset,
     )
 }
 
@@ -1198,6 +1429,7 @@ pub(crate) fn fc_match_candidate(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FcQueryKind {
     List,
+    ListWithCharset,
     Match,
 }
 
@@ -1445,7 +1677,8 @@ fn fc_query_candidates_uncached(
         // already constrained native discovery. Omitting FC_CHARSET makes
         // every returned pattern appear unsupported and forces fallback.
         // Registry-only enumeration keeps GNU's metadata-only projection.
-        let projection = if required_char.is_some() {
+        let projection = if required_char.is_some() || matches!(kind, FcQueryKind::ListWithCharset)
+        {
             GnuEntityProjection::MetadataAndCharset
         } else {
             GnuEntityProjection::Metadata
@@ -1787,10 +2020,64 @@ fn parse_fontconfig_weight(raw: &str) -> Option<u16> {
 }
 
 #[cfg(unix)]
-/// Query Fontconfig for the concrete family name matching a generic family.
+/// Query Fontconfig for the concrete family name matching a canonical generic
+/// family, mirroring GNU `ftfont_resolve_generic_family` (`src/ftfont.c:333-364`):
+/// sets `FC_FAMILY` and `FC_LANG = "en"` (to avoid locale-dependent generic
+/// family drift), then runs `FcConfigSubstitute`, `FcDefaultSubstitute`, and
+/// `FcFontMatch`.
 fn fc_match_family(generic: &str) -> Option<String> {
-    let fc = fontconfig_handle()?;
-    with_matched_family_pattern(fc, generic, pattern_family)
+    let _fc = fontconfig_handle()?;
+    let family = CString::new(generic).ok()?;
+    // SAFETY: FcPatternCreate returns an owned pattern released by FcPatternGuard.
+    let pattern = FcPatternGuard(unsafe { fontconfig_sys::FcPatternCreate() });
+    if pattern.0.is_null() {
+        return None;
+    }
+    // SAFETY: pattern.0 is an exclusively owned live FcPattern and family is NUL-terminated.
+    if unsafe {
+        fontconfig_sys::FcPatternAddString(
+            pattern.0,
+            fontconfig::FC_FAMILY.as_ptr(),
+            family.as_ptr().cast(),
+        )
+    } == 0
+    {
+        return None;
+    }
+    // SAFETY: FcLangSetCreate returns an owned langset released by FcLangSetGuard.
+    let langset = FcLangSetGuard(unsafe { fontconfig_sys::FcLangSetCreate() });
+    if langset.0.is_null() {
+        return None;
+    }
+    // SAFETY: langset.0 and pattern.0 are live exclusively owned Fontconfig objects.
+    if unsafe { fontconfig_sys::FcLangSetAdd(langset.0, c"en".as_ptr().cast()) } == 0
+        || unsafe {
+            fontconfig_sys::FcPatternAddLangSet(pattern.0, fontconfig::FC_LANG.as_ptr(), langset.0)
+        } == 0
+    {
+        return None;
+    }
+    // SAFETY: Fontconfig is initialized via `fontconfig_handle()` and pattern.0 is live.
+    if unsafe {
+        fontconfig_sys::FcConfigSubstitute(
+            ptr::null_mut(),
+            pattern.0,
+            fontconfig_sys::FcMatchPattern,
+        )
+    } == 0
+    {
+        return None;
+    }
+    unsafe { fontconfig_sys::FcDefaultSubstitute(pattern.0) };
+    let mut result = fontconfig_sys::FcResultNoMatch;
+    // SAFETY: Fontconfig is initialized, pattern.0 is live, and the returned pattern is guarded.
+    let matched = FcPatternGuard(unsafe {
+        fontconfig_sys::FcFontMatch(ptr::null_mut(), pattern.0, &mut result)
+    });
+    let matched = matched.as_ref()?;
+    let concrete = raw_pattern_string(matched, fontconfig::FC_FAMILY)?;
+    let concrete = concrete.trim();
+    (!concrete.is_empty()).then(|| concrete.to_owned())
 }
 
 #[cfg(not(unix))]

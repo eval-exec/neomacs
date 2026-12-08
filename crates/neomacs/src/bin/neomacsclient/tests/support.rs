@@ -49,7 +49,16 @@ pub fn read_script(
     let options = parse_options("client", args.iter().copied().map(OsString::from)).unwrap();
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let result = read_responses(&mut reader, &options, None, &mut out, &mut err);
+    // GNU main starts each connection with skiplf=true (emacsclient.c:1998).
+    let mut skip_line_feed = true;
+    let result = read_responses(
+        &mut reader,
+        &options,
+        None,
+        &mut out,
+        &mut err,
+        &mut skip_line_feed,
+    );
     (
         result,
         String::from_utf8(out).unwrap(),

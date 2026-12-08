@@ -6,11 +6,14 @@
 mod catalog;
 
 use super::{
-    FontBackend, FontCandidate, FontCandidateQuery, FontCandidateScope, FontFamilyName,
-    PlatformFontCandidate, PlatformFontCandidateLocator, PlatformFontMatch, PlatformFontMetadata,
+    FontBackend, FontCandidate, FontCandidateQuery, FontCandidateScope, FontCoveragePages,
+    FontFamilyName, PlatformFontCandidate, PlatformFontCandidateLocator, PlatformFontMatch,
+    PlatformFontMetadata,
 };
-use neomacs_display_protocol::font::{FontBackendKind, FontFileAsset};
+use neomacs_display_protocol::font::{FontBackendKind, FontFileAsset, ResolvedFontIdentity};
 use neovm_core::face::FontWidth;
+use rustc_hash::FxHashMap;
+use std::sync::{Arc, Mutex};
 
 impl PlatformFontCandidate {
     fn from_fontconfig(
@@ -90,6 +93,17 @@ impl PlatformFontCandidate {
 #[derive(Debug, Default)]
 pub struct FontconfigBackend {
     catalog: catalog::FontconfigCatalogMonitor,
+    /// Per-backend `FcCharSet` page snapshots for opened/inspected fonts, keyed
+    /// by `(file_path, freetype_selector)` (coverage does not depend on
+    /// variation coordinates) and cleared on every catalog generation bump.
+    opened_charsets: Mutex<FxHashMap<(String, u32), Option<Arc<FontCoveragePages>>>>,
+    /// Per-backend base candidate lists for named-family queries (independent
+    /// of the requested character), cleared on every catalog generation bump.
+    family_candidates: Mutex<FxHashMap<(String, Vec<String>), Vec<FontCandidate>>>,
+    /// Lazy per-backend union of `FC_CHARSET` pages across the catalog, built
+    /// only after an unconstrained single-character lookup returns empty so
+    /// subsequent uncovered characters skip full-catalog `FcFontList` scans.
+    catalog_coverage: Mutex<Option<Arc<FontCoveragePages>>>,
     #[cfg(test)]
     source: TestFontconfigSource,
 }
@@ -109,8 +123,140 @@ impl FontconfigBackend {
     ) -> Self {
         Self {
             catalog: Default::default(),
+            opened_charsets: Mutex::new(FxHashMap::default()),
+            family_candidates: Mutex::new(FxHashMap::default()),
+            catalog_coverage: Mutex::new(None),
             source: TestFontconfigSource::Fixture(authority),
         }
+    }
+}
+
+impl FontconfigBackend {
+    fn identity_has_char(&self, identity: &ResolvedFontIdentity, ch: char) -> bool {
+        let Some((file, selector)) = identity
+            .file_path
+            .as_deref()
+            .zip(identity.freetype_selector())
+        else {
+            return false;
+        };
+        let key = (file.to_owned(), selector);
+        if let Some(cached) = self
+            .opened_charsets
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&key)
+            .cloned()
+        {
+            return cached.is_some_and(|pages| pages.has_char(ch));
+        }
+
+        let pages = crate::font::fontconfig::fc_charset_for_file_index(
+            #[cfg(test)]
+            match &self.source {
+                TestFontconfigSource::System => {
+                    crate::font::fontconfig::test_config::QueryOwner::System
+                }
+                TestFontconfigSource::Fixture(authority) => {
+                    crate::font::fontconfig::test_config::QueryOwner::Fixture(authority.config())
+                }
+            },
+            file,
+            selector,
+        )
+        .map(Arc::new);
+        let covered = pages.as_ref().is_some_and(|pages| pages.has_char(ch));
+        self.opened_charsets
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key, pages);
+        covered
+    }
+
+    fn catalog_covers_char_if_cached(&self, ch: char) -> Option<bool> {
+        self.catalog_coverage
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .map(|pages| pages.has_char(ch))
+    }
+
+    fn populate_catalog_coverage_union(&self) {
+        if self
+            .catalog_coverage
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some()
+        {
+            return;
+        }
+        if let Some(pages) = crate::font::fontconfig::fc_catalog_coverage_union(
+            #[cfg(test)]
+            match &self.source {
+                TestFontconfigSource::System => {
+                    crate::font::fontconfig::test_config::QueryOwner::System
+                }
+                TestFontconfigSource::Fixture(authority) => {
+                    crate::font::fontconfig::test_config::QueryOwner::Fixture(authority.config())
+                }
+            },
+        ) {
+            *self
+                .catalog_coverage
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::new(pages));
+        }
+    }
+
+    fn list_family_base_candidates(
+        &self,
+        family: &str,
+        languages: &[String],
+    ) -> Vec<FontCandidate> {
+        let key = (family.to_owned(), languages.to_vec());
+        if let Some(cached) = self
+            .family_candidates
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&key)
+            .cloned()
+        {
+            return cached;
+        }
+        let candidates: Vec<FontCandidate> =
+            crate::font::fontconfig::fc_list_candidates_with_charset_projection(
+                #[cfg(test)]
+                match &self.source {
+                    TestFontconfigSource::System => {
+                        crate::font::fontconfig::test_config::QueryOwner::System
+                    }
+                    TestFontconfigSource::Fixture(authority) => {
+                        crate::font::fontconfig::test_config::QueryOwner::Fixture(
+                            authority.config(),
+                        )
+                    }
+                },
+                Some(family),
+                &[],
+                languages,
+            )
+            .into_iter()
+            .filter_map(|candidate| {
+                Some(FontCandidate {
+                    matched: PlatformFontCandidate::from_fontconfig(
+                        candidate.matched,
+                        candidate.foundry,
+                        candidate.width,
+                        candidate.spacing,
+                    )?,
+                })
+            })
+            .collect();
+        self.family_candidates
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key, candidates.clone());
+        candidates
     }
 }
 
@@ -202,6 +348,28 @@ impl FontBackend for FontconfigBackend {
     }
 
     fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+        // If we already snapshotted the catalog-wide coverage union and proved
+        // no font anywhere in the catalog covers `ch`, neither a named family
+        // nor an unconstrained fallback query can return any candidate for it.
+        if let Some(ch) = query.required.single_char()
+            && self.catalog_covers_char_if_cached(ch) == Some(false)
+        {
+            return Vec::new();
+        }
+        if let FontCandidateScope::Family(family) = &query.scope
+            && query.charset_ranges.is_empty()
+            && let Some(ch) = query.required.single_char()
+        {
+            return self
+                .list_family_base_candidates(family.as_str(), &query.languages)
+                .into_iter()
+                .filter(|candidate| self.identity_has_char(&candidate.matched.identity, ch))
+                .collect();
+        }
+        let unconstrained_single_char = matches!(
+            query.scope,
+            FontCandidateScope::All | FontCandidateScope::NativeFallback { .. }
+        ) && query.required.single_char().is_some();
         let family = match &query.scope {
             FontCandidateScope::Family(family) => Some(family.as_str()),
             FontCandidateScope::All | FontCandidateScope::NativeFallback { .. } => None,
@@ -215,7 +383,7 @@ impl FontBackend for FontconfigBackend {
                     .map(|ch| (u32::from(ch), u32::from(ch))),
             );
         }
-        crate::font::fontconfig::fc_list_candidates(
+        let results: Vec<FontCandidate> = crate::font::fontconfig::fc_list_candidates(
             #[cfg(test)]
             match &self.source {
                 TestFontconfigSource::System => {
@@ -241,7 +409,11 @@ impl FontBackend for FontconfigBackend {
                 )?,
             })
         })
-        .collect()
+        .collect();
+        if unconstrained_single_char && results.is_empty() {
+            self.populate_catalog_coverage_union();
+        }
+        results
     }
 
     fn equal_score_sort_ranks(
@@ -274,11 +446,31 @@ impl FontBackend for FontconfigBackend {
             .collect()
     }
 
+    fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
+        self.identity_has_char(&matched.identity, ch)
+    }
+
+    fn catalog_known_uncovered_char(&self, ch: char) -> bool {
+        self.catalog_covers_char_if_cached(ch) == Some(false)
+    }
+
     fn finalize_match(&self, matched: PlatformFontCandidate) -> Option<PlatformFontMatch> {
         matched.finalize_fontconfig().into_file_match()
     }
 
     fn advance_catalog_generation(&mut self) {
+        self.opened_charsets
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        self.family_candidates
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        *self
+            .catalog_coverage
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         crate::font::fontconfig::invalidate_catalog_caches(
             #[cfg(test)]
             match &self.source {

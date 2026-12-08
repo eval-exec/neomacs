@@ -47,7 +47,8 @@ fn glyph_box_average(result: &neomacs_gui_tests::GuiRunResult, ch: char) -> Opti
 #[test]
 fn colrv1_emoji_cells_are_painted_in_color() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!("tmp/colrv1-emoji-{}", std::process::id()));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-colrv1-emoji")
+        .expect("create owned GUI scratch");
     let fonts = artifacts.join("fonts");
     fs::create_dir_all(&fonts).unwrap();
     fs::copy(

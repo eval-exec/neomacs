@@ -27,15 +27,21 @@ const RAW_SOURCES: [&str; 5] = [
     "(string #x200000)",
 ];
 
-fn gnu_output(name: &str, program: &str) -> Vec<u8> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let script = root.join(format!("../../tmp/{name}-{}.el", std::process::id()));
+fn gnu_output(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    program: &str,
+) -> Vec<u8> {
+    let script = test_spawn.tmpdir().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("{name}-{}.el", std::process::id()))
+            .expect("relative test fixture path"),
+    );
     std::fs::write(
         &script,
         format!(";; -*- lexical-binding: t; -*-\n{program}\n"),
     )
     .expect("GNU script");
-    let mut command = crate::test_utils::gnu_probe_command();
+    let mut command = test_spawn.gnu_probe_command();
     let output = command
         .args(["-Q", "--batch", "-l"])
         .arg(script)
@@ -60,17 +66,22 @@ fn write_fixture(name: &str, expected: &str) {
     .expect("refresh GNU fixture");
 }
 
-fn gnu_fixture(name: &str, form: &str, saved: &str) -> String {
+fn gnu_fixture(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    form: &str,
+    saved: &str,
+) -> String {
     if std::env::var("UPDATE_EXPECT").as_deref() != Ok("1") {
         return saved.to_owned();
     }
-    let expected = String::from_utf8(gnu_output(name, &format!("(prin1 {form})")))
+    let expected = String::from_utf8(gnu_output(test_spawn, name, &format!("(prin1 {form})")))
         .expect("ASCII/Unicode fixture");
     write_fixture(name, &expected);
     expected
 }
 
-fn gnu_stdout_fixture() -> String {
+fn gnu_stdout_fixture(test_spawn: &crate::test_utils::CanonicalTestSpawn) -> String {
     if std::env::var("UPDATE_EXPECT").as_deref() != Ok("1") {
         return include_str!("graph_closure_stdout_slots.expect").to_owned();
     }
@@ -86,7 +97,11 @@ fn gnu_stdout_fixture() -> String {
             (standard-display-table nil))
           (prin1 (make-interpreted-closure nil (list {source}) nil) t))"#
             );
-            let bytes = gnu_output(&format!("graph-closure-stdout-{index}"), &program);
+            let bytes = gnu_output(
+                test_spawn,
+                &format!("graph-closure-stdout-{index}"),
+                &program,
+            );
             let numbers: Vec<String> = bytes.into_iter().map(|byte| byte.to_string()).collect();
             format!("({})", numbers.join(" "))
         })
@@ -98,8 +113,12 @@ fn gnu_stdout_fixture() -> String {
 
 #[test]
 fn recursive_closure_slots_keep_enclosing_string_and_byte_traversal_prefixes() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "recursive_closure_slots_keep_enclosing_string_and_byte_traversal_prefixes",
+    );
     crate::test_utils::init_test_tracing();
     let saved = gnu_fixture(
+        &test_spawn,
         "graph_recursive_closure",
         CYCLE_FORM,
         include_str!("graph_recursive_closure.expect"),
@@ -159,8 +178,11 @@ fn recursive_closure_slots_keep_enclosing_string_and_byte_traversal_prefixes() {
 
 #[test]
 fn closure_byte_slots_preserve_unicode_unibyte_byte8_and_extended_characters() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "closure_byte_slots_preserve_unicode_unibyte_byte8_and_extended_characters",
+    );
     crate::test_utils::init_test_tracing();
-    let saved = gnu_stdout_fixture();
+    let saved = gnu_stdout_fixture(&test_spawn);
     let mut context = crate::test_utils::runtime_startup_context();
     let fixture = context
         .eval_str(&format!("(quote {saved})"))

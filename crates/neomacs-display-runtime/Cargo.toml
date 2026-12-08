@@ -71,6 +71,7 @@ portable-pty = { workspace = true, optional = true }
 
 [dev-dependencies]
 neomacs-infra.workspace = true
+neomacs-test-env.workspace = true
 # Downward eval test-support edge (TEST-SUPPORT-VIS-EVAL): the unit tests here
 # read eval items that are pub(crate) in production and pub only under
 # neovm-eval's test-support feature, so a per-crate test build enables it here.
@@ -83,6 +84,10 @@ neovm-eval = { path = "../neovm-eval", default-features = false, features = ["te
 # tests, a compositor with xdg-toplevel-icon-v1 for the icon test).  Off by
 # default so ordinary unit builds and nextest archives stay hermetic.
 wayland-live-tests = []
+# Opt-in in-process native GUI test driver (macOS NSMenu / NSToolbar control
+# without Accessibility/TCC permissions). Off by default so production builds
+# ship zero test-control endpoints or polling threads.
+gui-test-control = ["neomacs-display-protocol/gui-test-control"]
 
 # Native video remains opt-in at this crate boundary. Linux production builds
 # enable it through neomacs's `cargo xtask fresh-build` pipeline.
@@ -125,6 +130,7 @@ objc2.workspace = true
 objc2-core-foundation = { workspace = true, features = ["CFCGTypes"] }
 objc2-foundation = { workspace = true, features = [
     "NSArray",
+    "NSData",
     "NSDictionary",
     "NSNotification",
     "NSObjCRuntime",
@@ -137,11 +143,14 @@ objc2-foundation = { workspace = true, features = [
 objc2-app-kit = { workspace = true, features = [
     "NSApplication",
     "NSAlert",
+    "NSBitmapImageRep",
     "NSButton",
     "NSControl",
     "NSColor",
     "NSFont",
     "NSEvent",
+    "NSImage",
+    "NSImageRep",
     "NSMenu",
     "NSMenuItem",
     "NSOpenPanel",
@@ -150,6 +159,8 @@ objc2-app-kit = { workspace = true, features = [
     "NSRunningApplication",
     "NSSavePanel",
     "NSScreen",
+    "NSToolbar",
+    "NSToolbarItem",
     "NSView",
     "NSWindow",
     "objc2-core-foundation",

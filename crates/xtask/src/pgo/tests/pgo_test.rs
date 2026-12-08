@@ -419,7 +419,14 @@ fn product_publication_keeps_native_outputs_and_includes_the_shipped_client() {
     let public = directory.path().join("target/release-pgo");
     fs::create_dir_all(&native).unwrap();
     for name in ["neomacs", "neomacsclient"] {
-        fs::write(native.join(crate::executable_name(name)), name).unwrap();
+        fs::write(
+            native.join(
+                ::neomacs_test_env::RelativeTestPath::new(crate::executable_name(name))
+                    .expect("relative test fixture path"),
+            ),
+            name,
+        )
+        .unwrap();
     }
     copy_products(&native, &public, Products::EditorAndClient).unwrap();
     for name in ["neomacs", "neomacsclient"] {
@@ -1011,7 +1018,10 @@ fn unrelated_batch_receipt_cannot_select_a_training_fixture_for_deletion() {
     let directory = tempfile::tempdir().unwrap();
     let (_owner, paths, mut passes, command) = cleanup_fixture(directory.path());
     let outside = tempfile::tempdir().unwrap();
-    let receipt = outside.path().join(TrainingMode::Default.result_name());
+    let receipt = outside.path().join(
+        ::neomacs_test_env::RelativeTestPath::new(TrainingMode::Default.result_name())
+            .expect("relative test fixture path"),
+    );
     fs::write(&receipt, b"unrelated receipt").unwrap();
     passes[0]["receipts"][0] = identity(&receipt).unwrap();
     assert!(VerifiedMerge::seal(&paths, &passes, &command).is_err());

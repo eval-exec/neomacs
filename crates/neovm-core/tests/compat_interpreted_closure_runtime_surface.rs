@@ -1,9 +1,10 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 #[test]
 fn compat_interpreted_closure_runtime_surface_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new(
+        "compat_interpreted_closure_runtime_surface_matches_gnu_emacs",
+    );
     let form = r#"(progn
   (setq neovm--hook-count 0)
   (fset 'neovm--counting-make-interpreted-closure
@@ -22,8 +23,8 @@ fn compat_interpreted_closure_runtime_surface_matches_gnu_emacs() {
     (fmakunbound 'neovm--counting-make-interpreted-closure)
     (makunbound 'neovm--hook-count)))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "interpreted closure runtime surface mismatch:\nGNU: {}\nNeoVM: {}",

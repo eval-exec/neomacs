@@ -28,7 +28,8 @@ fn compare(origin: &str) {
         },
     };
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("tmp/issue602/gui-motion").join(origin);
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-eob-overlay-motion")
+        .expect("create owned GUI scratch");
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/eob-overlay-motion.el");
     let oracle_backend = cfg_select! {
         target_os = "macos" => { GuiBackend::Macos }

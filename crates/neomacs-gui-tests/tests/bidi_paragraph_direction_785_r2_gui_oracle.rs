@@ -333,7 +333,9 @@ fn painted_alignment(png: &Path) -> String {
 fn bidi_paragraph_direction_controls_rtl_alignment_like_gnu() {
     let root = neomacs_infra::crate_root!().join("../..");
     let backend = GuiBackend::LinuxX11;
-    let artifact_root = root.join("target/neomacs-gui-tests");
+    let artifact_root =
+        neomacs_test_env::TestScratchDir::new("gui-bidi-paragraph-direction-785-r2-gui-oracle")
+            .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifact_root)
         .expect("display session should start");

@@ -18,7 +18,8 @@ fn space_fill_column_indicator_paints_one_stipple_column() {
         },
     };
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("tmp/issue600/gui-stipple");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-fill-column-stipple")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();

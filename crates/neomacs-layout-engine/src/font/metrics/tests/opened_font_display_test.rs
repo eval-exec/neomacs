@@ -64,10 +64,20 @@ fn rebinding_equal_display_labels_replaces_the_connection_owner() {
 #[test]
 fn entity_opening_records_its_exact_integer_metrics_without_a_layout_walk() {
     let display = connection();
-    let mut metrics = service();
+    // `TestFontCatalog` carries `design_metrics: None` and relies on the
+    // Linux-only FreeType file probe in `open_matched_entity_metrics`; on
+    // macOS/Windows native entity metrics come from CoreText/DirectWrite
+    // (`FontBackend::design_metrics`), so open a real system monospace entity
+    // through the host backend there.
+    #[cfg(target_os = "linux")]
+    let (mut metrics, family) = (service(), "Noto Sans Mono");
+    #[cfg(target_os = "macos")]
+    let (mut metrics, family) = (FontMetricsService::new(), "Menlo");
+    #[cfg(windows)]
+    let (mut metrics, family) = (FontMetricsService::new(), "Consolas");
     metrics.set_display_identity(display.clone());
     let query = crate::font::resolver::FontEntityQuery::new(
-        crate::font_backend::FontFamilyName::new("Noto Sans Mono"),
+        crate::font_backend::FontFamilyName::new(family),
     );
     let large = metrics.open_font_entity(&query, 32).unwrap();
     let large_height = u32::try_from(large.metrics.ascent + large.metrics.descent).unwrap();

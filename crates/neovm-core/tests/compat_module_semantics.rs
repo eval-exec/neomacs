@@ -33,11 +33,11 @@ use neovm_core::emacs_core::load_boot::create_bootstrap_evaluator_cached;
 /// partial image ("void-function" on whichever module functions it lacks).
 /// The module crate has no dependencies, so a private release build costs
 /// about a second.
-fn build_test_module() -> PathBuf {
+fn build_test_module(scratch: &neomacs_test_env::TestScratchDir) -> PathBuf {
     static BUILD_SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let sequence = BUILD_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let module_dir = neomacs_infra::crate_root!().join("tests/test-module");
-    let target_dir = std::env::temp_dir().join(format!(
+    let target_dir = scratch.path().to_path_buf().join(format!(
         "neovm-test-module-target-{}-{sequence}",
         std::process::id()
     ));
@@ -60,10 +60,10 @@ fn build_test_module() -> PathBuf {
         .expect("the cdylib has a file name")
         .to_string_lossy()
         .into_owned();
-    // Keep only the module file: move it out, then drop the private target
-    // tree.  One small file per build request outlives the build; the OS
-    // reclaims the temp directory.
-    let module_path = std::env::temp_dir().join(format!(
+    // The caller owns the module filename through all evaluator calls and
+    // assertions. Remove the private build tree after moving out the cdylib;
+    // the shared library mapping remains process-owned after the file is unlinked.
+    let module_path = scratch.path().to_path_buf().join(format!(
         "neovm-test-module-{}-{sequence}-{name}",
         std::process::id()
     ));
@@ -103,7 +103,9 @@ fn eval_str(eval: &mut Context, form: &str) -> String {
 
 #[test]
 fn test_module_load_and_sum() {
-    let so_path = build_test_module();
+    let scratch = neomacs_test_env::TestScratchDir::new("module-test_module_load_and_sum")
+        .expect("create owned module fixture");
+    let so_path = build_test_module(&scratch);
     let so_path_str = so_path.to_str().unwrap();
 
     let mut eval = setup_eval();
@@ -119,7 +121,9 @@ fn test_module_load_and_sum() {
 
 #[test]
 fn test_module_return_t() {
-    let so_path = build_test_module();
+    let scratch = neomacs_test_env::TestScratchDir::new("module-test_module_return_t")
+        .expect("create owned module fixture");
+    let so_path = build_test_module(&scratch);
     let so_path_str = so_path.to_str().unwrap();
     let mut eval = setup_eval();
     eval_str(&mut eval, &format!("(module-load \"{}\")", so_path_str));
@@ -129,7 +133,9 @@ fn test_module_return_t() {
 
 #[test]
 fn test_module_make_string() {
-    let so_path = build_test_module();
+    let scratch = neomacs_test_env::TestScratchDir::new("module-test_module_make_string")
+        .expect("create owned module fixture");
+    let so_path = build_test_module(&scratch);
     let so_path_str = so_path.to_str().unwrap();
     let mut eval = setup_eval();
     eval_str(&mut eval, &format!("(module-load \"{}\")", so_path_str));
@@ -139,7 +145,9 @@ fn test_module_make_string() {
 
 #[test]
 fn test_module_string_a_to_b() {
-    let so_path = build_test_module();
+    let scratch = neomacs_test_env::TestScratchDir::new("module-test_module_string_a_to_b")
+        .expect("create owned module fixture");
+    let so_path = build_test_module(&scratch);
     let so_path_str = so_path.to_str().unwrap();
     let mut eval = setup_eval();
     eval_str(&mut eval, &format!("(module-load \"{}\")", so_path_str));
@@ -149,7 +157,9 @@ fn test_module_string_a_to_b() {
 
 #[test]
 fn test_module_userptr_make_and_get() {
-    let so_path = build_test_module();
+    let scratch = neomacs_test_env::TestScratchDir::new("module-test_module_userptr_make_and_get")
+        .expect("create owned module fixture");
+    let so_path = build_test_module(&scratch);
     let so_path_str = so_path.to_str().unwrap();
     let mut eval = setup_eval();
     eval_str(&mut eval, &format!("(module-load \"{}\")", so_path_str));
@@ -159,7 +169,9 @@ fn test_module_userptr_make_and_get() {
 
 #[test]
 fn test_module_vector_fill() {
-    let so_path = build_test_module();
+    let scratch = neomacs_test_env::TestScratchDir::new("module-test_module_vector_fill")
+        .expect("create owned module fixture");
+    let so_path = build_test_module(&scratch);
     let so_path_str = so_path.to_str().unwrap();
     let mut eval = setup_eval();
     eval_str(&mut eval, &format!("(module-load \"{}\")", so_path_str));
@@ -169,7 +181,9 @@ fn test_module_vector_fill() {
 
 #[test]
 fn test_module_vector_eq() {
-    let so_path = build_test_module();
+    let scratch = neomacs_test_env::TestScratchDir::new("module-test_module_vector_eq")
+        .expect("create owned module fixture");
+    let so_path = build_test_module(&scratch);
     let so_path_str = so_path.to_str().unwrap();
     let mut eval = setup_eval();
     eval_str(&mut eval, &format!("(module-load \"{}\")", so_path_str));
@@ -181,7 +195,9 @@ fn test_module_vector_eq() {
 
 #[test]
 fn test_module_global_ref() {
-    let so_path = build_test_module();
+    let scratch = neomacs_test_env::TestScratchDir::new("module-test_module_global_ref")
+        .expect("create owned module fixture");
+    let so_path = build_test_module(&scratch);
     let so_path_str = so_path.to_str().unwrap();
     let mut eval = setup_eval();
     eval_str(&mut eval, &format!("(module-load \"{}\")", so_path_str));
@@ -192,7 +208,9 @@ fn test_module_global_ref() {
 
 #[test]
 fn test_module_function_p() {
-    let so_path = build_test_module();
+    let scratch = neomacs_test_env::TestScratchDir::new("module-test_module_function_p")
+        .expect("create owned module fixture");
+    let so_path = build_test_module(&scratch);
     let so_path_str = so_path.to_str().unwrap();
     let mut eval = setup_eval();
     eval_str(&mut eval, &format!("(module-load \"{}\")", so_path_str));
@@ -207,7 +225,9 @@ fn test_module_function_p() {
 
 #[test]
 fn test_module_user_ptrp() {
-    let so_path = build_test_module();
+    let scratch = neomacs_test_env::TestScratchDir::new("module-test_module_user_ptrp")
+        .expect("create owned module fixture");
+    let so_path = build_test_module(&scratch);
     let so_path_str = so_path.to_str().unwrap();
     let mut eval = setup_eval();
     eval_str(&mut eval, &format!("(module-load \"{}\")", so_path_str));
@@ -226,7 +246,10 @@ fn test_module_user_ptrp() {
 /// context available for module funcall".
 #[test]
 fn test_module_nested_module_elisp_module_funcall() {
-    let so_path = build_test_module();
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("module-test_module_nested_module_elisp_module_f")
+            .expect("create owned module fixture");
+    let so_path = build_test_module(&scratch);
     let so_path_str = so_path.to_str().unwrap();
     let mut eval = setup_eval();
     eval_str(&mut eval, &format!("(module-load \"{}\")", so_path_str));
@@ -248,7 +271,10 @@ fn test_module_nested_module_elisp_module_funcall() {
 /// round proves the first contained panic left no poisoned-lock cascade.
 #[test]
 fn test_module_panic_in_module_invoked_elisp_is_contained() {
-    let so_path = build_test_module();
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("module-test_module_panic_in_module_invoked_elis")
+            .expect("create owned module fixture");
+    let so_path = build_test_module(&scratch);
     let so_path_str = so_path.to_str().unwrap();
     let mut eval = setup_eval();
     eval_str(&mut eval, &format!("(module-load \"{}\")", so_path_str));
@@ -275,7 +301,9 @@ fn test_module_panic_in_module_invoked_elisp_is_contained() {
 
 #[test]
 fn test_module_double_load_is_noop() {
-    let so_path = build_test_module();
+    let scratch = neomacs_test_env::TestScratchDir::new("module-test_module_double_load_is_noop")
+        .expect("create owned module fixture");
+    let so_path = build_test_module(&scratch);
     let so_path_str = so_path.to_str().unwrap();
     let mut eval = setup_eval();
     let result = eval_str(&mut eval, &format!("(module-load \"{}\")", so_path_str));
@@ -294,7 +322,11 @@ fn test_module_file_suffix() {
 
 #[test]
 fn test_module_copy_string_contents_unibyte_and_multibyte() {
-    let so_path = build_test_module();
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "module-test_module_copy_string_contents_unibyte_and_multibyte",
+    )
+    .expect("create owned module fixture");
+    let so_path = build_test_module(&scratch);
     let so_path_str = so_path.to_str().unwrap();
     let mut eval = setup_eval();
     assert_eq!(
@@ -363,7 +395,11 @@ fn test_module_copy_string_contents_unibyte_and_multibyte() {
 
 #[test]
 fn test_module_string_siblings_intern_make_doc_funcall() {
-    let so_path = build_test_module();
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "module-test_module_string_siblings_intern_make_doc_funcall",
+    )
+    .expect("create owned module fixture");
+    let so_path = build_test_module(&scratch);
     let so_path_str = so_path.to_str().unwrap();
     let mut eval = setup_eval();
     assert_eq!(

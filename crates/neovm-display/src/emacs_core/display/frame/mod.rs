@@ -1013,7 +1013,7 @@ pub fn note_linux_toolkit_tool_bar_allocation(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn tool_bar_lines_policy(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     fid: FrameId,
@@ -1031,6 +1031,19 @@ fn tool_bar_lines_policy(
         implied_resize::ImpliedResizeReason::ToolBarLines,
         implied_resize::ResizeAxis::Vertical,
         symbols,
+    )
+}
+
+/// True when `frame-inhibit-implied-resize` inhibits an outer-window resize for
+/// `tool-bar-lines` on `fid` (`src/nsfns.m:770`, `src/frame.c:200-217`).
+#[cfg(target_os = "macos")]
+pub fn tool_bar_lines_implied_resize_inhibited(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    fid: FrameId,
+) -> bool {
+    matches!(
+        tool_bar_lines_policy(eval, fid),
+        Ok(implied_resize::ResizePolicy::PreserveAllocation)
     )
 }
 
@@ -2776,6 +2789,29 @@ fn modify_frame_parameters_rooted(
             let pair_cdr = item.cons_cdr();
             if let Some(key) = pair_car.as_symbol_id(symbol_mode) {
                 let key_name = resolve_sym(key);
+                // GNU `src/nsfns.m:774-779` (`ns_set_tool_bar_position`): on
+                // macOS NS GUI frames, `tool-bar-position` must be `top`; any
+                // other value signals an error before mutating the parameter
+                // or frame geometry, respecting `text-quoting-style`.
+                #[cfg(target_os = "macos")]
+                if key_name == "tool-bar-position"
+                    && eval
+                        .frame_manager()
+                        .get(fid)
+                        .is_some_and(|frame| frame.effective_window_system().is_some())
+                    && !pair_cdr.is_symbol_named("top", symbol_mode)
+                {
+                    let quoting_style =
+                        neovm_text::emacs_core::coding::effective_text_quoting_style(
+                            eval.variables(),
+                            symbol_mode,
+                        );
+                    let message = neovm_text::emacs_core::coding::requote_c_error_message(
+                        "Tool bar position must be `top'",
+                        quoting_style,
+                    );
+                    return Err(signal("error", vec![Value::string(message)]));
+                }
                 let chrome_change = chrome_resize::ChromeChange::capture(
                     eval,
                     fid,

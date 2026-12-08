@@ -114,11 +114,14 @@ fn direct_help_echo_rows() -> String {
 
 #[test]
 fn gnu_help_echo_substitution_direct_helper_matches_actual_event_path() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_help_echo_substitution_direct_helper_matches_actual_event_path",
+    );
     // The fixture was recorded under the canonical oracle environment; the
     // builder pins the locale (which also fixes GNU's `text-quoting-style'
     // nil default and stdout coding, src/emacs.c:415,1656), TZ, identity,
     // HOME, TMPDIR and umask.
-    let mut command = crate::test_utils::gnu_probe_command();
+    let mut command = test_spawn.gnu_probe_command();
     let output = command
         .args(["-Q", "--batch", "--eval", GNU_HELP_ECHO_FORM])
         .output()

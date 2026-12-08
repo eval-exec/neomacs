@@ -2307,7 +2307,10 @@ mod provider_tests {
                 "#[doc(hidden)] pub mod misc_pure;",
             ),
         ] {
-            let path = root.path().join(relative);
+            let path = root.path().join(
+                ::neomacs_test_env::RelativeTestPath::new(relative)
+                    .expect("relative test fixture path"),
+            );
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         }
@@ -2473,7 +2476,10 @@ mod provider_tests {
                     "use crate::emacs_core::subr::leaf::LeafSpec; pub static SAMPLE_LEAF: LeafSpec = LeafSpec::new(opaque_effects());",
                 ),
             ] {
-                let path = root.path().join(relative);
+                let path = root.path().join(
+                    ::neomacs_test_env::RelativeTestPath::new(relative)
+                        .expect("relative test fixture path"),
+                );
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                 std::fs::write(path, source).unwrap();
             }
@@ -2485,7 +2491,14 @@ mod provider_tests {
             assert!(spec.static_home.unwrap().initializer_factory.is_none());
             let private =
                 PRIVATE_FACTORY.replace("            ))", &format!("            )){chain}"));
-            std::fs::write(root.path().join(STATIC_FILE), format!("{private}{form}")).unwrap();
+            std::fs::write(
+                root.path().join(
+                    ::neomacs_test_env::RelativeTestPath::new(STATIC_FILE)
+                        .expect("relative test fixture path"),
+                ),
+                format!("{private}{form}"),
+            )
+            .unwrap();
             let spec = registration_spec(root.path(), STATIC_REFERENCE).unwrap();
             assert_eq!(
                 spec.static_home.unwrap().initializer_factory.as_deref(),
@@ -2512,7 +2525,14 @@ mod provider_tests {
             );
             let private =
                 PRIVATE_FACTORY.replace("            ))", &format!("            )){chain}"));
-            std::fs::write(root.path().join(STATIC_FILE), private).unwrap();
+            std::fs::write(
+                root.path().join(
+                    ::neomacs_test_env::RelativeTestPath::new(STATIC_FILE)
+                        .expect("relative test fixture path"),
+                ),
+                private,
+            )
+            .unwrap();
             assert!(
                 registration_spec(root.path(), STATIC_REFERENCE).is_err(),
                 "accepted private {chain}"
@@ -2583,7 +2603,14 @@ mod provider_tests {
                 .to_owned(),
             format!("{PRIVATE_FACTORY}\nconst fn identity_spec() -> SubrSpec {{ IDENTITY_SUBR }}"),
         ] {
-            std::fs::write(root.path().join(STATIC_FILE), &invalid).unwrap();
+            std::fs::write(
+                root.path().join(
+                    ::neomacs_test_env::RelativeTestPath::new(STATIC_FILE)
+                        .expect("relative test fixture path"),
+                ),
+                &invalid,
+            )
+            .unwrap();
             assert!(
                 registration_spec(root.path(), STATIC_REFERENCE).is_err(),
                 "accepted {invalid}"
@@ -2622,13 +2649,27 @@ mod provider_tests {
                 "            let side_effect = 0;\n            crate::",
             ),
         ] {
-            std::fs::write(root.path().join(PROVIDER_FILE), &provider).unwrap();
+            std::fs::write(
+                root.path().join(
+                    ::neomacs_test_env::RelativeTestPath::new(PROVIDER_FILE)
+                        .expect("relative test fixture path"),
+                ),
+                &provider,
+            )
+            .unwrap();
             assert!(
                 registration_spec(root.path(), PROVIDER_CALL).is_err(),
                 "accepted {provider}"
             );
         }
-        std::fs::write(root.path().join(PROVIDER_FILE), PROVIDER).unwrap();
+        std::fs::write(
+            root.path().join(
+                ::neomacs_test_env::RelativeTestPath::new(PROVIDER_FILE)
+                    .expect("relative test fixture path"),
+            ),
+            PROVIDER,
+        )
+        .unwrap();
         for module in [
             "#[cfg(unix)] pub mod misc_pure;",
             "pub use elsewhere as misc_pure;",
@@ -2689,13 +2730,27 @@ mod provider_tests {
             "pub static IDENTITY_SUBR: SubrSpec = { ALIAS };".to_owned(),
             format!("#![cfg(unix)]\n{STATIC_DEFINITION}"),
         ] {
-            std::fs::write(root.path().join(STATIC_FILE), &definition).unwrap();
+            std::fs::write(
+                root.path().join(
+                    ::neomacs_test_env::RelativeTestPath::new(STATIC_FILE)
+                        .expect("relative test fixture path"),
+                ),
+                &definition,
+            )
+            .unwrap();
             assert!(
                 registration_spec(root.path(), STATIC_REFERENCE).is_err(),
                 "accepted {definition}"
             );
         }
-        std::fs::write(root.path().join(STATIC_FILE), STATIC_DEFINITION).unwrap();
+        std::fs::write(
+            root.path().join(
+                ::neomacs_test_env::RelativeTestPath::new(STATIC_FILE)
+                    .expect("relative test fixture path"),
+            ),
+            STATIC_DEFINITION,
+        )
+        .unwrap();
         for module in [
             "#[cfg(unix)] pub mod misc_pure;",
             "pub use elsewhere as misc_pure;",

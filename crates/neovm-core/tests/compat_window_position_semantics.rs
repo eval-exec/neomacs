@@ -1,7 +1,5 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 struct PositionCase {
     name: &'static str,
     form: &'static str,
@@ -9,6 +7,8 @@ struct PositionCase {
 
 #[test]
 fn compat_window_position_semantics_matches_gnu_emacs() {
+    let harness =
+        common::CanonicalHarness::new("compat_window_position_semantics_matches_gnu_emacs");
     let cases = [
         PositionCase {
             name: "set_window_buffer_uses_buffer_point_not_old_window_point",
@@ -76,9 +76,11 @@ fn compat_window_position_semantics_matches_gnu_emacs() {
     ];
 
     for case in cases {
-        let expected = run_oracle_eval(case.form)
+        let expected = harness
+            .run_oracle_eval(case.form)
             .unwrap_or_else(|err| panic!("oracle failed for {}: {err}", case.name));
-        let actual = run_neovm_eval(case.form)
+        let actual = harness
+            .run_neovm_eval(case.form)
             .unwrap_or_else(|err| panic!("neovm failed for {}: {err}", case.name));
         assert_eq!(
             actual, expected,

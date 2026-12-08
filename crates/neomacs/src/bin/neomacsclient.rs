@@ -1,9 +1,11 @@
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{CStr, OsStr, OsString};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
-use std::path::{Path, PathBuf};
+use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 use std::process::{self, Command};
 use std::time::Duration;
 
@@ -419,7 +421,14 @@ fn run_client(prog: &str, options: Options) -> Result<(), ClientError> {
         run_unix_client(prog, options)
     }
 
-    #[cfg(not(unix))]
+    // Native GNU Windows has no local-socket branch and tries the implicit
+    // server file (emacsclient.c:1710-1718).
+    #[cfg(windows)]
+    {
+        run_tcp_client(prog, options, "server")
+    }
+
+    #[cfg(not(any(unix, windows)))]
     {
         Err(ClientError::Message(format!(
             "{prog}: local socket mode is unsupported on this platform; use --server-file"
@@ -460,6 +469,7 @@ fn run_unix_client(prog: &str, options: Options) -> Result<(), ClientError> {
     // client's tty too (GNU `init_signals` at emacsclient.c:2110-2112).
     let mut lifecycle: Option<TtyLifecycle> = None;
     let mut retry: Option<FrameTransport> = None;
+    let mut skip_line_feed = true;
     loop {
         let display = effective_display(&options);
         let attempt = resolve_attempt(&options, display.is_some(), retry);
@@ -488,6 +498,7 @@ fn run_unix_client(prog: &str, options: Options) -> Result<(), ClientError> {
             lifecycle.as_ref(),
             &mut io::stdout().lock(),
             &mut io::stderr().lock(),
+            &mut skip_line_feed,
         )? {
             ReplyOutcome::Done => return Ok(()),
             // Retry on this terminal, on the same connection the server kept
@@ -500,9 +511,19 @@ fn run_unix_client(prog: &str, options: Options) -> Result<(), ClientError> {
 fn run_tcp_client(prog: &str, options: Options, server_file: &str) -> Result<(), ClientError> {
     let config = match read_tcp_server_config(server_file) {
         Ok(config) => config,
-        Err(err) => return fail_or_alternate(prog, &options, &err).map_err(ClientError::Message),
+        Err(TcpConfigError::Unavailable(message)) => {
+            return fail_or_alternate(prog, &options, &message).map_err(ClientError::Message);
+        }
+        Err(TcpConfigError::InvalidConfiguration) => {
+            return Err(ClientError::GnuFatal("invalid configuration info".into()));
+        }
+        Err(TcpConfigError::AuthenticationRead) => {
+            return Err(ClientError::GnuFatal(
+                "cannot read authentication info".into(),
+            ));
+        }
     };
-    let mut stream = match TcpStream::connect((&*config.host, config.port)) {
+    let mut stream = match TcpStream::connect(SocketAddrV4::new(config.host, config.port)) {
         Ok(stream) => stream,
         Err(err) => {
             return fail_or_alternate(
@@ -518,6 +539,7 @@ fn run_tcp_client(prog: &str, options: Options, server_file: &str) -> Result<(),
         .map_err(|err| format!("failed to set socket timeout: {err}"))?;
 
     let mut retry: Option<FrameTransport> = None;
+    let mut skip_line_feed = true;
     loop {
         let display = effective_display(&options);
         let attempt = resolve_attempt(&options, display.is_some(), retry);
@@ -528,7 +550,11 @@ fn run_tcp_client(prog: &str, options: Options, server_file: &str) -> Result<(),
             TtyIdentity::from_stdout(),
         )?;
         let mut request: Vec<u8> = Vec::new();
-        push_arg_command(&mut request, "-auth", &config.auth_key);
+        // GNU emacsclient.c:1115-1118 sends the authentication prefix raw;
+        // server.el compares it before decoding quoted command arguments.
+        push_command(&mut request, "-auth");
+        request.extend_from_slice(&config.auth_key);
+        request.push(b' ');
         request.extend_from_slice(&plan.request);
         #[cfg(unix)]
         let lifecycle = plan
@@ -561,6 +587,7 @@ fn run_tcp_client(prog: &str, options: Options, server_file: &str) -> Result<(),
             lifecycle.as_ref(),
             &mut io::stdout().lock(),
             &mut io::stderr().lock(),
+            &mut skip_line_feed,
         )? {
             ReplyOutcome::Done => return Ok(()),
             ReplyOutcome::WindowSystemUnsupported => retry = Some(FrameTransport::Tty),
@@ -568,83 +595,130 @@ fn run_tcp_client(prog: &str, options: Options, server_file: &str) -> Result<(),
     }
 }
 
+const AUTH_KEY_LENGTH: usize = 64;
+
 struct TcpServerConfig {
-    host: String,
+    host: Ipv4Addr,
     port: u16,
-    auth_key: String,
+    auth_key: [u8; AUTH_KEY_LENGTH],
 }
 
-fn read_tcp_server_config(server_file: &str) -> Result<TcpServerConfig, String> {
-    let path = resolve_tcp_server_file(server_file)
-        .ok_or_else(|| format!("can't find server file: {server_file}"))?;
-    let contents = fs::read_to_string(&path)
-        .map_err(|err| format!("cannot read server file {}: {err}", path.display()))?;
-    let mut lines = contents.lines();
-    let endpoint = lines
-        .next()
-        .and_then(|line| line.split_whitespace().next())
-        .ok_or_else(|| format!("invalid server file: {}", path.display()))?;
-    let (host, port) = endpoint
-        .rsplit_once(':')
-        .ok_or_else(|| format!("invalid server address in {}", path.display()))?;
-    let port = port
-        .parse::<u16>()
-        .map_err(|_| format!("invalid server port in {}", path.display()))?;
-    let auth_key = lines
-        .next()
-        .ok_or_else(|| format!("cannot read authentication info from {}", path.display()))?
-        .trim_end_matches(['\r', '\n'])
-        .to_string();
-    if auth_key.is_empty() {
-        return Err(format!(
-            "empty authentication info in server file {}",
-            path.display()
-        ));
-    }
+/// Only an unavailable configuration can fall through to the alternate editor.
+/// GNU exits directly for malformed headers and short keys (emacsclient.c:
+/// 1022-1045), before set_tcp_socket returns to the fallback policy.
+enum TcpConfigError {
+    Unavailable(String),
+    InvalidConfiguration,
+    AuthenticationRead,
+}
 
+fn read_tcp_server_config(server_file: &str) -> Result<TcpServerConfig, TcpConfigError> {
+    let file = open_tcp_server_file(server_file).ok_or_else(|| {
+        TcpConfigError::Unavailable(format!("can't find server file: {server_file}"))
+    })?;
+    let mut reader = BufReader::new(file);
+    let mut header = Vec::new();
+    reader
+        .read_until(b'\n', &mut header)
+        .map_err(|_| TcpConfigError::InvalidConfiguration)?;
+    // getline consumes the entire byte line, but strchr sees only the prefix
+    // before its first NUL. Neither operation requires UTF-8.
+    let visible = header
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(header.len());
+    let colon = header[..visible]
+        .iter()
+        .position(|byte| *byte == b':')
+        .ok_or(TcpConfigError::InvalidConfiguration)?;
+    header[colon] = 0;
+    header.push(0);
+    // SAFETY: the port suffix ends in the NUL appended above. GNU uses atoi,
+    // including its leading whitespace/sign, suffix and u16 conversion rules.
+    let port = unsafe { libc::atoi(header[colon + 1..].as_ptr().cast()) } as u16;
+    let mut auth_key = [0; AUTH_KEY_LENGTH];
+    reader
+        .read_exact(&mut auth_key)
+        .map_err(|_| TcpConfigError::AuthenticationRead)?;
+    let host = CStr::from_bytes_with_nul(&header[..=colon])
+        .map_err(|_| TcpConfigError::InvalidConfiguration)?;
+    let host = tcp_config_ipv4_address(host)
+        .map_err(|err| TcpConfigError::Unavailable(format!("cannot initialize socket: {err}")))?;
     Ok(TcpServerConfig {
-        host: host.to_string(),
+        host,
         port,
         auth_key,
     })
 }
 
-fn resolve_tcp_server_file(server_file: &str) -> Option<PathBuf> {
+#[cfg(not(windows))]
+fn tcp_config_ipv4_address(host: &CStr) -> io::Result<Ipv4Addr> {
+    unsafe extern "C" {
+        fn inet_addr(address: *const libc::c_char) -> u32;
+    }
+    // SAFETY: the byte header was split by replacing its first visible colon
+    // with NUL. inet_addr reads that terminated host without retaining it.
+    let address = unsafe { inet_addr(host.as_ptr().cast()) };
+    Ok(Ipv4Addr::from(address.to_ne_bytes()))
+}
+
+#[cfg(windows)]
+fn tcp_config_ipv4_address(host: &CStr) -> io::Result<Ipv4Addr> {
+    use windows_sys::Win32::Networking::WinSock::{WSACleanup, WSADATA, WSAStartup, inet_addr};
+    let mut data = std::mem::MaybeUninit::<WSADATA>::uninit();
+    // SAFETY: WSAStartup writes this correctly sized WSADATA. Its return value
+    // is the error code; no WSAGetLastError call is needed.
+    let status = unsafe { WSAStartup(0x0202, data.as_mut_ptr()) };
+    if status != 0 {
+        return Err(io::Error::from_raw_os_error(status));
+    }
+    // SAFETY: the host is NUL-terminated, Winsock is initialized, and these
+    // synchronous calls retain no pointer or socket. Release exactly the
+    // startup reference acquired here; std's later TcpStream owns its own.
+    let address = unsafe {
+        let address = inet_addr(host.as_ptr().cast());
+        WSACleanup();
+        address
+    };
+    Ok(Ipv4Addr::from(address.to_ne_bytes()))
+}
+
+fn open_tcp_server_file(server_file: &str) -> Option<fs::File> {
     let path = Path::new(server_file);
     if path.is_absolute() {
-        return path.exists().then(|| path.to_path_buf());
+        return fs::File::open(path).ok();
     }
+    let home = env::var_os("HOME");
+    let xdg = env::var_os("XDG_CONFIG_HOME");
+    let config = open_tcp_server_file_in(home.as_deref(), xdg.as_deref(), server_file);
+    #[cfg(windows)]
+    let config = config.or_else(|| {
+        let appdata = env::var_os("APPDATA");
+        open_tcp_server_file_in(appdata.as_deref(), xdg.as_deref(), server_file)
+    });
+    config
+}
 
-    if let Some(home) = env::var_os("HOME") {
-        let emacs_d = PathBuf::from(&home)
-            .join(".emacs.d")
-            .join("server")
-            .join(server_file);
-        if emacs_d.exists() {
-            return Some(emacs_d);
-        }
+/// GNU open_config (emacsclient.c:969-998), called first for HOME, then on
+/// Windows for APPDATA if neither HOME/XDG candidate could be opened.
+fn open_tcp_server_file_in(
+    home: Option<&OsStr>,
+    xdg: Option<&OsStr>,
+    name: &str,
+) -> Option<fs::File> {
+    let open = |root: &OsStr, suffix: &str| {
+        let mut path = root.to_os_string();
+        path.push(suffix);
+        path.push(name);
+        fs::File::open(path).ok()
+    };
+    if let Some(file) = home.and_then(|home| open(home, "/.emacs.d/server/")) {
+        return Some(file);
     }
-
-    if let Some(xdg) = env::var_os("XDG_CONFIG_HOME") {
-        let xdg_path = PathBuf::from(xdg)
-            .join("emacs")
-            .join("server")
-            .join(server_file);
-        if xdg_path.exists() {
-            return Some(xdg_path);
-        }
-    } else if let Some(home) = env::var_os("HOME") {
-        let config_path = PathBuf::from(home)
-            .join(".config")
-            .join("emacs")
-            .join("server")
-            .join(server_file);
-        if config_path.exists() {
-            return Some(config_path);
-        }
+    match xdg {
+        Some(xdg) => open(xdg, "/emacs/server/"),
+        None => home.and_then(|home| open(home, "/.config/emacs/server/")),
     }
-
-    None
 }
 
 #[cfg(unix)]
@@ -999,12 +1073,31 @@ enum ReplyOutcome {
     WindowSystemUnsupported,
 }
 
+/// GNU process_grouping (emacsclient.c:1183-1195): a background tty client
+/// leaves the cursor alone at EOF; foreground clients and redirected stdout
+/// finish an unterminated printed line.
+fn stdout_allows_final_line_feed() -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: these read-only calls accept the stdout descriptor and
+        // require no memory or process-ownership invariants. A non-tty/closed
+        // descriptor returns an error, which GNU treats as grouping zero.
+        let foreground = unsafe { libc::tcgetpgrp(libc::STDOUT_FILENO) };
+        foreground < 0 || foreground == unsafe { libc::getpgrp() }
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 fn read_responses(
     stream: &mut impl Read,
     options: &Options,
     lifecycle: Option<&TtyLifecycle>,
     out: &mut impl Write,
     err: &mut impl Write,
+    skip_line_feed: &mut bool,
 ) -> Result<ReplyOutcome, String> {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
@@ -1038,14 +1131,34 @@ fn read_responses(
         let completed = line.trim_end_matches(['\r', '\n']);
         if let Some(value) = completed.strip_prefix("-print ") {
             if !options.suppress_output {
-                let _ = write!(out, "{}", unquote_argument(value));
+                let value = unquote_argument(value);
+                // GNU inserts a separator BEFORE -print, not after each
+                // message. Its skiplf state survives terminal retries.
+                if !*skip_line_feed {
+                    let _ = writeln!(out);
+                }
+                let _ = write!(out, "{value}");
+                if !value.is_empty() {
+                    *skip_line_feed = value.ends_with('\n');
+                }
             }
         } else if let Some(value) = completed.strip_prefix("-print-nonl ") {
             if !options.suppress_output {
-                let _ = write!(out, "{}", unquote_argument(value));
+                let value = unquote_argument(value);
+                let _ = write!(out, "{value}");
+                if !value.is_empty() {
+                    *skip_line_feed = value.ends_with('\n');
+                }
             }
         } else if let Some(value) = completed.strip_prefix("-error ") {
-            let _ = writeln!(err, "*ERROR*: {}", unquote_argument(value));
+            let value = unquote_argument(value);
+            if !*skip_line_feed {
+                let _ = writeln!(out);
+            }
+            let _ = writeln!(err, "*ERROR*: {value}");
+            if !value.is_empty() {
+                *skip_line_feed = value.ends_with('\n');
+            }
             ok = false;
         } else if let Some(value) = completed.strip_prefix("-emacs-pid ") {
             if let (Some(lifecycle), Ok(pid)) = (lifecycle, value.trim().parse::<i32>()) {
@@ -1054,6 +1167,10 @@ fn read_responses(
         } else if completed.starts_with("-suspend ")
             && let Some(lifecycle) = lifecycle
         {
+            if !*skip_line_feed {
+                let _ = writeln!(out);
+            }
+            *skip_line_feed = true;
             lifecycle.stop_from_server();
         } else if completed.starts_with("-window-system-unsupported") {
             // The server keeps the connection open for the retry: GNU answers
@@ -1062,6 +1179,12 @@ fn read_responses(
             return Ok(ReplyOutcome::WindowSystemUnsupported);
         }
         line.clear();
+    }
+
+    // GNU emacsclient.c:2353-2354 finishes the last unquoted line for both
+    // -print and -print-nonl. Quiet does not suppress values; -u does above.
+    if !*skip_line_feed && stdout_allows_final_line_feed() {
+        let _ = writeln!(out);
     }
 
     if ok {

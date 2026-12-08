@@ -9,7 +9,10 @@
 //!
 //! Enabled on Linux and macOS (`#[cfg(any(target_os = "linux", target_os = "macos"))]`),
 //! where peer UID verification (`SO_PEERCRED` / `getpeereid`) is supported.
-//! Falls back transparently to normal `Command::output()` when disabled
+//! Start a shared pool with `python3 scripts/with-oracle-zygotes.py cargo nextest run ...`.
+//! The run owner spawns, terminates and waits for every shared daemon. Plain
+//! nextest uses direct, per-test owned children, leaving no detached service.
+//! Falls back transparently to normal `Command::output()` without a run owner, when disabled
 //! (`NEOVM_ORACLE_ZYGOTE=0`), on other platforms, when the binary has no final
 //! pdump image (e.g. debug builds), or for tests with custom pre-boot
 //! environment overrides.
@@ -435,7 +438,7 @@ mod unix_impl {
     use std::io::{Read, Write};
     use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt};
+    use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
     use std::os::unix::net::UnixStream;
     use std::os::unix::process::ExitStatusExt;
     use std::path::{Path, PathBuf};
@@ -488,53 +491,40 @@ mod unix_impl {
         )
     }
 
+    const OWNER_ENV: &str = "NEOVM_ORACLE_ZYGOTE_OWNER";
+
     fn zygote_enabled() -> bool {
-        match std::env::var("NEOVM_ORACLE_ZYGOTE").ok().as_deref() {
-            Some("0" | "off" | "false" | "no") => return false,
-            Some("1" | "on" | "true" | "yes") => return true,
-            _ => {}
-        }
-        // Enable automatically under `cargo nextest`, where thousands of test
-        // processes share one `NEXTEST_RUN_ID`. Outside nextest (single ad-hoc
-        // test invocation), opt in via `NEOVM_ORACLE_ZYGOTE=1`.
-        std::env::var_os("NEXTEST_RUN_ID").is_some_and(|v| !v.is_empty())
+        shared_pool_enabled(
+            std::env::var(OWNER_ENV).ok().as_deref(),
+            std::env::var("NEOVM_ORACLE_ZYGOTE").ok().as_deref(),
+        )
     }
 
-    /// Create or verify a user-private (`0700`, non-symlink, owned by `geteuid()`)
-    /// directory under `bounded_temp_base()` for zygote sockets and lockfiles.
-    ///
-    /// Keeping endpoints inside a `0700` user-owned directory prevents another
-    /// local user on a shared `/tmp` from pre-binding a predictable socket path
-    /// and capturing environment variables sent in requests.
-    fn ensure_private_socket_dir() -> Result<PathBuf, String> {
+    fn shared_pool_enabled(owner: Option<&str>, setting: Option<&str>) -> bool {
+        owner.is_some_and(|path| !path.is_empty())
+            && !matches!(setting, Some("0" | "off" | "false" | "no"))
+    }
+
+    /// The run wrapper owns this private directory and all endpoint/lock/marker
+    /// entries below it. It removes them only after waiting for its daemons.
+    fn private_owner_dir(owner: &Path) -> Result<PathBuf, String> {
+        let dir = owner.parent().ok_or("zygote owner socket has no parent")?;
+        let meta = fs::symlink_metadata(dir)
+            .map_err(|err| format!("failed to stat zygote owner directory: {err}"))?;
         // SAFETY: `geteuid()` has no preconditions.
         let euid = unsafe { libc::geteuid() };
-        let dir = bounded_temp_base().join(format!("nvz-{euid}"));
-        if let Err(err) = fs::DirBuilder::new().mode(0o700).create(&dir)
-            && err.kind() != std::io::ErrorKind::AlreadyExists
+        if !dir.is_absolute()
+            || !meta.is_dir()
+            || meta.file_type().is_symlink()
+            || meta.uid() != euid
+            || (meta.mode() & 0o077) != 0
         {
             return Err(format!(
-                "failed to create private zygote dir {}: {err}",
+                "refusing insecure zygote owner directory {}",
                 dir.display()
             ));
         }
-        let meta = fs::symlink_metadata(&dir)
-            .map_err(|err| format!("failed to stat private zygote dir {}: {err}", dir.display()))?;
-        if meta.file_type().is_symlink() || !meta.is_dir() {
-            return Err(format!(
-                "refusing non-directory zygote path {}",
-                dir.display()
-            ));
-        }
-        if meta.uid() != euid || (meta.mode() & 0o077) != 0 {
-            return Err(format!(
-                "refusing insecure zygote dir {} (uid={}, mode={:o})",
-                dir.display(),
-                meta.uid(),
-                meta.mode() & 0o777
-            ));
-        }
-        Ok(dir)
+        Ok(dir.to_path_buf())
     }
 
     fn verify_owned_socket(sock_path: &Path) -> Result<(), String> {
@@ -559,7 +549,7 @@ mod unix_impl {
     struct ZygoteEndpoint {
         path: PathBuf,
         /// True when `path` lives inside our user-private `0700` directory
-        /// created by `ensure_private_socket_dir()`, where reclaiming stale
+        /// owned by the run wrapper, where reclaiming stale
         /// sockets is safe; false for explicit `NEOVM_ORACLE_ZYGOTE_SOCK`
         /// paths in caller-chosen directories.
         managed_dir: bool,
@@ -577,7 +567,16 @@ mod unix_impl {
                 managed_dir: false,
             });
         }
-        let dir = ensure_private_socket_dir()?;
+        let owner = std::env::var_os(OWNER_ENV).ok_or("no zygote run owner")?;
+        let dir = private_owner_dir(Path::new(&owner))?;
+        managed_socket_endpoint_in(program, profile, &dir)
+    }
+
+    fn managed_socket_endpoint_in(
+        program: &OsStr,
+        profile: ZygoteProfile,
+        dir: &Path,
+    ) -> Result<ZygoteEndpoint, String> {
         let run_id = std::env::var("NEXTEST_RUN_ID").unwrap_or_else(|_| "manual".to_string());
         let tag = profile.socket_tag();
         let mut hasher = DefaultHasher::new();
@@ -636,27 +635,6 @@ mod unix_impl {
         if endpoint.managed_dir && has_nextest_run_id() {
             let _ = fs::write(failure_marker_path_for(&endpoint.path), b"");
         }
-    }
-
-    /// Identify the owning `cargo-nextest` PID when running under nextest so
-    /// the zygote exits promptly (~250ms) once the test run finishes.
-    fn detect_nextest_watch_pid() -> Option<libc::pid_t> {
-        if std::env::var_os("NEXTEST_RUN_ID").is_none_or(|v| v.is_empty()) {
-            return None;
-        }
-        // SAFETY: `getppid()` has no preconditions.
-        let ppid = unsafe { libc::getppid() };
-        if ppid <= 1 {
-            return None;
-        }
-        #[cfg(target_os = "linux")]
-        {
-            let comm = fs::read_to_string(format!("/proc/{ppid}/comm")).ok()?;
-            if !comm.trim().contains("nextest") {
-                return None;
-            }
-        }
-        Some(ppid)
     }
 
     fn acquire_flock(lock_path: &Path) -> Result<fs::File, String> {
@@ -761,6 +739,9 @@ mod unix_impl {
         if let Ok(stream) = connect_verified(sock_path) {
             return Ok(stream);
         }
+        if !endpoint.managed_dir {
+            return Err("explicit zygote sockets must already have a caller-owned server".into());
+        }
         if has_persisted_failure_marker(endpoint) {
             mark_profile_unavailable(profile);
             return Err(format!(
@@ -818,9 +799,6 @@ mod unix_impl {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        // Detach into a fresh session/process group so nextest's per-test
-        // process-group teardown does not kill the shared zygote.
-        cmd.detach_session();
         // Clear any inherited `NEOMACS_LOG_FILE` so the zygote parent never
         // starts a background tracing file-appender thread before `fork()`.
         cmd.env_remove("NEOMACS_LOG_FILE");
@@ -829,52 +807,319 @@ mod unix_impl {
         } else {
             cmd.env_remove("NEOMACS_ZYGOTE_PRELOAD_EVAL");
         }
-        if std::env::var_os("NEOMACS_ZYGOTE_WATCH_PID").is_none()
-            && let Some(watch_pid) = detect_nextest_watch_pid()
-        {
-            cmd.env("NEOMACS_ZYGOTE_WATCH_PID", watch_pid.to_string());
-        }
         if std::env::var_os("NEOMACS_ZYGOTE_IDLE_SECS").is_none() {
             cmd.env("NEOMACS_ZYGOTE_IDLE_SECS", "15");
         }
 
-        let mut child = cmd.spawn().map_err(|e| {
-            format!(
-                "failed to spawn neomacs zygote {}: {e}",
-                Path::new(program).display()
-            )
-        })?;
+        let owner = std::env::var_os(OWNER_ENV).ok_or("no zygote run owner")?;
+        connect_owned_zygote_until(
+            &cmd,
+            sock_path,
+            Path::new(&owner),
+            Instant::now() + STARTUP_WAIT_TIMEOUT,
+            |failure| match failure {
+                OwnedFailureKind::Startup => record_profile_startup_failure(endpoint, profile),
+                OwnedFailureKind::Timeout => mark_profile_unavailable(profile),
+            },
+        )
+    }
 
-        let deadline = Instant::now() + STARTUP_WAIT_TIMEOUT;
-        while Instant::now() < deadline {
-            if let Ok(stream) = connect_verified(sock_path) {
-                return Ok(stream);
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum OwnedFailureKind {
+        Startup,
+        Timeout,
+    }
+
+    /// The owner endpoint and deadline are explicit so protocol tests do not
+    /// mutate process environment or the global profile-failure mask.
+    fn connect_owned_zygote_until(
+        cmd: &PinnedCommand,
+        endpoint: &Path,
+        owner: &Path,
+        deadline: Instant,
+        mut fail_profile: impl FnMut(OwnedFailureKind),
+    ) -> Result<UnixStream, String> {
+        let mut retirement_retries = 0;
+        loop {
+            if let Err(reason) = remaining_owned_budget(deadline) {
+                if retirement_retries == 0 {
+                    fail_profile(OwnedFailureKind::Timeout);
+                }
+                return Err(reason);
             }
-            if let Ok(Some(status)) = child.try_wait() {
-                // Binary could not start this zygote profile (e.g. a debug
-                // build without `neomacs.pdump`). Latch unavailability both in
-                // this process and via a managed failure marker so other
-                // nextest test processes do not repeat the failed spawn.
-                record_profile_startup_failure(endpoint, profile);
-                return Err(format!(
-                    "neomacs zygote ({}) exited early with {status} before publishing {}",
-                    profile.socket_tag(),
-                    sock_path.display()
+            let response = match request_owned_spawn(cmd, endpoint, owner, deadline) {
+                Ok(response) => response,
+                Err(reason) => {
+                    if retirement_retries == 0 && remaining_owned_budget(deadline).is_err() {
+                        fail_profile(OwnedFailureKind::Timeout);
+                    }
+                    return Err(reason);
+                }
+            };
+            match response {
+                OwnedSpawnResponse::Ready => {}
+                OwnedSpawnResponse::TimedOut(reason) => {
+                    if retirement_retries == 0 {
+                        fail_profile(OwnedFailureKind::Timeout);
+                    }
+                    return Err(reason);
+                }
+                OwnedSpawnResponse::Retired(reason) => {
+                    // The broker already exhausted its pending readiness wait
+                    // on published old work. Neither latch nor renew the budget.
+                    return Err(reason);
+                }
+                OwnedSpawnResponse::StartupFailed(reason) => {
+                    fail_profile(OwnedFailureKind::Startup);
+                    return Err(reason);
+                }
+            }
+            loop {
+                if remaining_owned_budget(deadline).is_err() {
+                    if retirement_retries == 0 {
+                        fail_profile(OwnedFailureKind::Timeout);
+                    }
+                    return Err("timed out waiting for an owned zygote socket".into());
+                }
+                if let Ok(stream) = connect_verified(endpoint) {
+                    if let Err(reason) = remaining_owned_budget(deadline) {
+                        if retirement_retries == 0 {
+                            fail_profile(OwnedFailureKind::Timeout);
+                        }
+                        return Err(reason);
+                    }
+                    return Ok(stream);
+                }
+                match query_owned_spawn(endpoint, owner, deadline) {
+                    Ok(OwnedSpawnStatus::Alive) => {}
+                    Ok(OwnedSpawnStatus::TimedOut(reason)) => {
+                        if retirement_retries == 0 {
+                            fail_profile(OwnedFailureKind::Timeout);
+                        }
+                        return Err(reason);
+                    }
+                    Ok(OwnedSpawnStatus::Retired(reason)) => {
+                        if retirement_retries != 0 {
+                            return Err(format!("zygote retired again while connecting: {reason}"));
+                        }
+                        retirement_retries += 1;
+                        break; // same deadline; NVZO waits for natural old reap
+                    }
+                    Err(reason) => {
+                        // Keep transport/deadline errors from poisoning a profile
+                        // after a known retirement. Genuine replacement startup
+                        // failure has its separate typed NVZO response above.
+                        if retirement_retries == 0 {
+                            let failure = if remaining_owned_budget(deadline).is_err() {
+                                OwnedFailureKind::Timeout
+                            } else {
+                                OwnedFailureKind::Startup
+                            };
+                            fail_profile(failure);
+                        }
+                        return Err(reason);
+                    }
+                }
+                let sleep_budget = match remaining_owned_budget(deadline) {
+                    Ok(budget) => budget,
+                    Err(reason) => {
+                        if retirement_retries == 0 {
+                            fail_profile(OwnedFailureKind::Timeout);
+                        }
+                        return Err(reason);
+                    }
+                };
+                std::thread::sleep(Duration::from_millis(20).min(sleep_budget));
+            }
+        }
+    }
+
+    fn remaining_owned_budget(deadline: Instant) -> Result<Duration, String> {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            Err("zygote owner startup deadline expired".into())
+        } else {
+            Ok(remaining)
+        }
+    }
+
+    fn write_owner_frame_until(
+        stream: &mut UnixStream,
+        frame: &[u8],
+        deadline: Instant,
+    ) -> Result<(), String> {
+        let mut remaining = frame;
+        while !remaining.is_empty() {
+            stream
+                .set_write_timeout(Some(remaining_owned_budget(deadline)?))
+                .map_err(|error| error.to_string())?;
+            match stream.write(remaining) {
+                Ok(0) => return Err("zygote owner request made no progress".into()),
+                Ok(written) => remaining = &remaining[written..],
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(format!("zygote owner request: {error}")),
+            }
+        }
+        remaining_owned_budget(deadline)?;
+        Ok(())
+    }
+
+    fn read_owner_status_until(
+        stream: &mut UnixStream,
+        deadline: Instant,
+    ) -> Result<(u8, String), String> {
+        stream
+            .set_read_timeout(Some(remaining_owned_budget(deadline)?))
+            .map_err(|error| error.to_string())?;
+        let mut status = [0];
+        if let Err(error) = stream.read_exact(&mut status) {
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ) {
+                return Ok((
+                    4,
+                    format!("zygote owner readiness response timed out: {error}"),
                 ));
             }
-            std::thread::sleep(Duration::from_millis(5));
+            return Err(format!("zygote owner response: {error}"));
         }
-
-        let _ = child.kill();
-        let _ = child.wait();
-        // A startup timeout can be transient under heavy host load; latch only
-        // in this process instead of writing a cross-process failure marker.
-        mark_profile_unavailable(profile);
-        Err(format!(
-            "timed out waiting for neomacs zygote ({}) socket {}",
-            profile.socket_tag(),
-            sock_path.display()
+        if status[0] == 0 {
+            remaining_owned_budget(deadline)?;
+            return Ok((0, String::new()));
+        }
+        let mut reason = Vec::new();
+        while reason.len() < 4096 {
+            let budget = match remaining_owned_budget(deadline) {
+                Ok(budget) => budget,
+                Err(_) => break, // preserve an already received typed status
+            };
+            stream
+                .set_read_timeout(Some(budget))
+                .map_err(|error| error.to_string())?;
+            let mut block = [0; 512];
+            let limit = block.len().min(4096 - reason.len());
+            match stream.read(&mut block[..limit]) {
+                Ok(0) => break,
+                Ok(read) => reason.extend_from_slice(&block[..read]),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                    ) =>
+                {
+                    break;
+                }
+                Err(error) => return Err(format!("zygote owner reason: {error}")),
+            }
+        }
+        Ok((
+            status[0],
+            String::from_utf8(reason).map_err(|error| error.to_string())?,
         ))
+    }
+
+    enum OwnedSpawnResponse {
+        Ready,
+        StartupFailed(String),
+        TimedOut(String),
+        Retired(String),
+    }
+
+    enum OwnedSpawnStatus {
+        Alive,
+        Retired(String),
+        TimedOut(String),
+    }
+
+    /// Ask the run owner to spawn this daemon as its direct child. Only startup
+    /// is brokered; evaluation requests still use independent server connections.
+    fn request_owned_spawn(
+        cmd: &PinnedCommand,
+        endpoint: &Path,
+        owner: &Path,
+        deadline: Instant,
+    ) -> Result<OwnedSpawnResponse, String> {
+        remaining_owned_budget(deadline)?;
+        private_owner_dir(owner)?;
+        let mut stream = connect_verified(owner)?;
+        remaining_owned_budget(deadline)?;
+        let mut payload = Vec::new();
+        push_bytes(&mut payload, endpoint.as_os_str().as_bytes());
+        push_bytes(&mut payload, cmd.get_program().as_bytes());
+        let cwd = match cmd.get_current_dir() {
+            Some(path) => path.to_path_buf(),
+            None => std::env::current_dir().map_err(|e| e.to_string())?,
+        };
+        push_bytes(&mut payload, cwd.as_os_str().as_bytes());
+        let args: Vec<_> = cmd.get_args().collect();
+        payload.extend_from_slice(&(args.len() as u32).to_le_bytes());
+        for arg in args {
+            push_bytes(&mut payload, arg.as_bytes());
+        }
+        let env = effective_environment(cmd);
+        payload.extend_from_slice(&(env.len() as u32).to_le_bytes());
+        for (key, value) in env {
+            push_bytes(&mut payload, key.as_bytes());
+            push_bytes(&mut payload, value.as_bytes());
+        }
+        let mut frame = Vec::with_capacity(8 + payload.len());
+        frame.extend_from_slice(b"NVZO");
+        frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        frame.extend_from_slice(&payload);
+        write_owner_frame_until(&mut stream, &frame, deadline)?;
+        let (status, reason) = read_owner_status_until(&mut stream, deadline)?;
+        match status {
+            0 => Ok(OwnedSpawnResponse::Ready),
+            2 => Ok(OwnedSpawnResponse::Retired(reason)),
+            4 => Ok(OwnedSpawnResponse::TimedOut(reason)),
+            3 => Ok(OwnedSpawnResponse::StartupFailed(format!(
+                "zygote owner startup failure: {reason}"
+            ))),
+            _ => Err(format!("zygote owner refused spawn: {reason}")),
+        }
+    }
+
+    fn query_owned_spawn(
+        endpoint: &Path,
+        owner: &Path,
+        deadline: Instant,
+    ) -> Result<OwnedSpawnStatus, String> {
+        remaining_owned_budget(deadline)?;
+        let mut stream = connect_verified(owner)?;
+        remaining_owned_budget(deadline)?;
+        let mut payload = Vec::new();
+        push_bytes(&mut payload, endpoint.as_os_str().as_bytes());
+        let mut frame = Vec::with_capacity(8 + payload.len());
+        frame.extend_from_slice(b"NVZQ");
+        frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        frame.extend_from_slice(&payload);
+        write_owner_frame_until(&mut stream, &frame, deadline)?;
+        let (status, reason) = read_owner_status_until(&mut stream, deadline)?;
+        match status {
+            0 => Ok(OwnedSpawnStatus::Alive),
+            2 => Ok(OwnedSpawnStatus::Retired(reason)),
+            4 => Ok(OwnedSpawnStatus::TimedOut(reason)),
+            _ => Err(format!(
+                "zygote exited before publishing its socket: {reason}"
+            )),
+        }
+    }
+
+    fn effective_environment(cmd: &PinnedCommand) -> BTreeMap<OsString, OsString> {
+        let mut env: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
+        for (key, value) in cmd.get_envs() {
+            match value {
+                Some(value) => {
+                    env.insert(key.to_os_string(), value.to_os_string());
+                }
+                None => {
+                    env.remove(key);
+                }
+            }
+        }
+        env
     }
 
     fn push_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
@@ -901,17 +1146,7 @@ mod unix_impl {
 
         // Build the exact effective environment `Command::spawn` would pass:
         // inherited process env overlaid with explicit `env()` / `env_remove()`.
-        let mut env_map: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
-        for (key, value) in cmd.get_envs() {
-            match value {
-                Some(v) => {
-                    env_map.insert(key.to_os_string(), v.to_os_string());
-                }
-                None => {
-                    env_map.remove(key);
-                }
-            }
-        }
+        let env_map = effective_environment(cmd);
         payload.extend_from_slice(&(env_map.len() as u32).to_le_bytes());
         for (key, value) in &env_map {
             push_bytes(&mut payload, key.as_bytes());
@@ -1221,6 +1456,278 @@ mod unix_impl {
         }
 
         #[test]
+        fn owned_retirement_retry_is_bounded_deadlined_and_does_not_poison_profiles() {
+            use std::os::unix::fs::PermissionsExt;
+            use std::os::unix::net::UnixListener;
+
+            #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+            enum Case {
+                ReadyAfterRetirement,
+                RetiresAgain,
+                RetryDoesNotReply,
+                InitialDoesNotReply,
+                InitialStartupTimeout4,
+                InitialRetirementTimeout2,
+                RetryStartupTimeout4,
+                StartupFailure17,
+            }
+
+            fn accept_until(listener: &UnixListener, deadline: Instant) -> UnixStream {
+                loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => {
+                            stream
+                                .set_nonblocking(false)
+                                .expect("blocking accepted stream");
+                            stream
+                                .set_read_timeout(Some(Duration::from_secs(3)))
+                                .expect("read timeout");
+                            return stream;
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(Instant::now() < deadline, "fake owner accept deadline");
+                            thread::sleep(Duration::from_millis(1));
+                        }
+                        Err(error) => panic!("fake owner accept: {error}"),
+                    }
+                }
+            }
+
+            fn frame_until(
+                listener: &UnixListener,
+                deadline: Instant,
+                expected: &[u8; 4],
+            ) -> UnixStream {
+                let mut stream = accept_until(listener, deadline);
+                let mut header = [0; 8];
+                stream
+                    .read_exact(&mut header)
+                    .expect("owner request header");
+                assert_eq!(&header[..4], expected);
+                let len = u32::from_le_bytes(header[4..8].try_into().expect("frame size")) as usize;
+                assert!(len < 1024 * 1024, "bounded test frame");
+                let mut payload = vec![0; len];
+                stream
+                    .read_exact(&mut payload)
+                    .expect("owner request payload");
+                stream
+            }
+
+            for case in [
+                Case::ReadyAfterRetirement,
+                Case::RetiresAgain,
+                Case::RetryDoesNotReply,
+                Case::InitialDoesNotReply,
+                Case::InitialStartupTimeout4,
+                Case::InitialRetirementTimeout2,
+                Case::RetryStartupTimeout4,
+                Case::StartupFailure17,
+            ] {
+                let dir = bounded_temp_dir("nvz-owned-race-").expect("owned protocol fixture");
+                fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700))
+                    .expect("private owner fixture directory");
+                let owner_path = dir.path().join("owner.sock");
+                let endpoint = dir.path().join("base.sock");
+                let failed_marker = dir.path().join("profile.failed");
+                let listener = UnixListener::bind(&owner_path).expect("fake owner socket");
+                listener
+                    .set_nonblocking(true)
+                    .expect("nonblocking fake owner");
+                let server_endpoint = endpoint.clone();
+                let server = thread::spawn(move || {
+                    let deadline = Instant::now() + Duration::from_secs(6);
+                    let mut initial = frame_until(&listener, deadline, b"NVZO");
+                    if case == Case::InitialDoesNotReply {
+                        // Model a live never-publishing child: the owner keeps
+                        // the initial NVZO open until the client budget expires.
+                        // No service socket exists and no readiness ACK is sent.
+                        let mut byte = [0];
+                        assert_eq!(
+                            initial
+                                .read(&mut byte)
+                                .expect("initial deadline closes client"),
+                            0
+                        );
+                        return 1;
+                    }
+                    if case == Case::InitialStartupTimeout4 {
+                        initial
+                            .write_all(b"\x04startup readiness budget exhausted")
+                            .expect("explicit startup timeout");
+                        return 1;
+                    }
+                    if case == Case::InitialRetirementTimeout2 {
+                        initial
+                            .write_all(b"\x02published old generation still retiring")
+                            .expect("explicit retirement timeout");
+                        return 1;
+                    }
+                    if case == Case::StartupFailure17 {
+                        initial
+                            .write_all(b"\x03owned zygote exited with status 17")
+                            .expect("startup failure");
+                        return 1;
+                    }
+                    // Publication happened, then withdrawal raced delivery of
+                    // the ACK. The kernel listener is real, but its path is gone.
+                    let old_listener = UnixListener::bind(&server_endpoint).expect("old service");
+                    fs::remove_file(&server_endpoint).expect("withdraw old socket");
+                    initial.write_all(b"\0").expect("initial ready ACK");
+                    drop(initial);
+                    let mut query = frame_until(&listener, deadline, b"NVZQ");
+                    query
+                        .write_all(b"\x02published zygote retired normally")
+                        .expect("retired response");
+                    drop(query);
+                    let mut retry = frame_until(&listener, deadline, b"NVZO");
+                    if case == Case::RetryStartupTimeout4 {
+                        retry
+                            .write_all(b"\x04replacement readiness budget exhausted")
+                            .expect("timeout after known retirement");
+                        return 3;
+                    }
+                    if case == Case::RetryDoesNotReply {
+                        // The consumer must close on its remaining original
+                        // budget, not wait another full STARTUP_WAIT_TIMEOUT.
+                        let mut byte = [0];
+                        assert_eq!(
+                            retry.read(&mut byte).expect("retry deadline closes client"),
+                            0
+                        );
+                        return 3;
+                    }
+                    let replacement =
+                        UnixListener::bind(&server_endpoint).expect("replacement socket");
+                    replacement
+                        .set_nonblocking(true)
+                        .expect("replacement listener");
+                    if case == Case::RetiresAgain {
+                        fs::remove_file(&server_endpoint).expect("second retirement");
+                    }
+                    retry.write_all(b"\0").expect("replacement ready ACK");
+                    drop(retry);
+                    if case == Case::RetiresAgain {
+                        let mut again = frame_until(&listener, deadline, b"NVZQ");
+                        again
+                            .write_all(b"\x02published zygote retired again")
+                            .expect("second retirement response");
+                        return 4; // no second restart request is accepted
+                    }
+                    drop(accept_until(&replacement, deadline));
+                    drop(old_listener);
+                    3
+                });
+
+                let environment = neomacs_test_env::CanonicalEnvironment::new(
+                    neomacs_test_env::CanonicalProfile::Oracle,
+                    dir.path(),
+                    dir.path(),
+                    dir.path(),
+                )
+                .expect("pinned test command environment");
+                let command =
+                    environment.command(std::env::current_exe().expect("test executable"));
+                let mut profile_latched = false;
+                let mut failures = Vec::new();
+                let started = Instant::now();
+                let outcome = connect_owned_zygote_until(
+                    &command,
+                    &endpoint,
+                    &owner_path,
+                    started + Duration::from_secs(1),
+                    |failure| {
+                        profile_latched = true;
+                        failures.push(failure);
+                        // Production Timeout only latches this process; only
+                        // Startup persists a managed run/profile .failed file.
+                        if failure == OwnedFailureKind::Startup {
+                            fs::write(&failed_marker, b"failed")
+                                .expect("local failure-action witness");
+                        }
+                    },
+                );
+                let elapsed = started.elapsed();
+                let requests = server.join().expect("fake owner thread retired");
+                match case {
+                    Case::ReadyAfterRetirement => {
+                        assert!(outcome.is_ok());
+                        assert_eq!(requests, 3);
+                    }
+                    Case::RetiresAgain => {
+                        assert!(
+                            outcome
+                                .err()
+                                .expect("bounded retry error")
+                                .contains("retired again")
+                        );
+                        assert_eq!(requests, 4);
+                    }
+                    Case::RetryDoesNotReply => {
+                        assert!(outcome.is_err());
+                        assert!(
+                            elapsed < Duration::from_millis(2500),
+                            "retry reset the deadline: {elapsed:?}"
+                        );
+                        assert_eq!(requests, 3);
+                    }
+                    Case::InitialRetirementTimeout2 => {
+                        assert!(outcome.is_err());
+                        assert_eq!(requests, 1);
+                    }
+                    Case::RetryStartupTimeout4 => {
+                        assert!(outcome.is_err());
+                        assert_eq!(requests, 3);
+                    }
+                    Case::InitialDoesNotReply | Case::InitialStartupTimeout4 => {
+                        assert!(outcome.is_err());
+                        assert!(
+                            elapsed < Duration::from_millis(2500),
+                            "initial readiness wait ignored its budget: {elapsed:?}"
+                        );
+                        assert_eq!(failures, vec![OwnedFailureKind::Timeout]);
+                        assert!(profile_latched, "initial timeout lost its process latch");
+                        assert!(!failed_marker.exists(), "initial timeout persisted .failed");
+                        assert_eq!(requests, 1);
+                        continue;
+                    }
+                    Case::StartupFailure17 => {
+                        assert!(outcome.err().expect("startup error").contains("status 17"));
+                        assert_eq!(failures, vec![OwnedFailureKind::Startup]);
+                        assert!(profile_latched);
+                        assert!(failed_marker.exists());
+                        assert_eq!(requests, 1);
+                        continue;
+                    }
+                }
+                assert!(
+                    !profile_latched,
+                    "retirement invoked the profile-failure action"
+                );
+                assert!(failures.is_empty());
+                assert!(!failed_marker.exists(), "retirement wrote .failed");
+                // Fixture sockets, marker and command environment remain scoped
+                // to this owned TempDir. No process environment/global mask is changed.
+            }
+        }
+
+        #[test]
+        fn shared_zygote_requires_a_run_owner_even_when_explicitly_enabled() {
+            for setting in [None, Some("1"), Some("on"), Some("0")] {
+                assert!(!shared_pool_enabled(None, setting));
+                assert!(!shared_pool_enabled(Some(""), setting));
+            }
+            assert!(shared_pool_enabled(Some("/tmp/owned/owner.sock"), None));
+            assert!(shared_pool_enabled(
+                Some("/tmp/owned/owner.sock"),
+                Some("1")
+            ));
+            assert!(!shared_pool_enabled(
+                Some("/tmp/owned/owner.sock"),
+                Some("0")
+            ));
+        }
+
+        #[test]
         fn decode_exit_status_handles_exit_signal_and_errors() {
             let mut exited = [0u8; 9];
             exited[0..4].copy_from_slice(WIRE_MAGIC);
@@ -1242,6 +1749,178 @@ mod unix_impl {
             let mut bad_magic = [0u8; 9];
             bad_magic[0..4].copy_from_slice(b"XXXX");
             assert!(decode_exit_status(&bad_magic).is_err());
+        }
+
+        #[test]
+        fn signal_shutdown_cancels_and_reaps_an_inflight_request() {
+            let program = PathBuf::from(crate::common::neomacs_binary_path());
+            let dir = bounded_temp_dir("nvz-stop-").expect("tempdir");
+            let sock = dir.path().join("z.sock");
+            let marker = dir.path().join("worker.pid");
+            let mut server = spawn_private_zygote(&program, &sock, dir.path());
+            let observed_worker = (|| -> Result<(libc::pid_t, UnixStream), String> {
+                let form = format!(
+                    r#"(progn
+ (write-region (number-to-string (emacs-pid)) nil {:?} nil 'silent)
+ (while t (sleep-for 1)))"#,
+                    marker.to_str().expect("UTF-8 test path")
+                );
+                let environment = neomacs_test_env::CanonicalEnvironment::new(
+                    neomacs_test_env::CanonicalProfile::Oracle,
+                    dir.path(),
+                    dir.path(),
+                    dir.path(),
+                )
+                .map_err(|e| e.to_string())?;
+                let mut command = environment.command(&program);
+                command.args(["--batch", "-Q", "--eval", &form]);
+                let frame = encode_request(
+                    &command,
+                    dir.path(),
+                    &dir.path().join("out"),
+                    &dir.path().join("err"),
+                    None,
+                );
+                let mut client = connect_verified(&sock)?;
+                client.write_all(&frame).map_err(|e| e.to_string())?;
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while Instant::now() < deadline {
+                    if let Ok(pid) = fs::read_to_string(&marker)
+                        && let Ok(pid) = pid.parse::<libc::pid_t>()
+                    {
+                        // Keep the client connected until after SIGTERM so
+                        // the disconnected-client path cannot satisfy this test.
+                        unsafe { libc::kill(server.id() as libc::pid_t, libc::SIGTERM) };
+                        return Ok((pid, client));
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err("worker did not publish its PID".into())
+            })();
+            // Also stop the server when request setup failed.
+            unsafe { libc::kill(server.id() as libc::pid_t, libc::SIGTERM) };
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut stopped = false;
+            while Instant::now() < deadline {
+                if server.try_wait().expect("poll server").is_some() {
+                    stopped = true;
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            if !stopped {
+                // Preserve the failed assertion while allowing an old server
+                // to reap the deliberately infinite worker during cleanup.
+                if let Ok((worker, _)) = &observed_worker {
+                    unsafe { libc::kill(*worker, libc::SIGKILL) };
+                }
+                let cleanup_deadline = Instant::now() + Duration::from_secs(1);
+                while Instant::now() < cleanup_deadline {
+                    if server.try_wait().expect("poll failed server").is_some() {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+                let _ = server.kill();
+                let _ = server.wait();
+            }
+            assert!(stopped, "signal shutdown did not cancel the live request");
+            let (worker, client) = observed_worker.expect("in-flight worker observed");
+            drop(client);
+            assert_eq!(
+                unsafe { libc::kill(worker, 0) },
+                -1,
+                "worker survived its server's completed wait"
+            );
+            assert_eq!(
+                std::io::Error::last_os_error().raw_os_error(),
+                Some(libc::ESRCH)
+            );
+            assert!(
+                !sock.exists(),
+                "server left its socket after signal shutdown"
+            );
+        }
+
+        #[test]
+        fn run_owner_configuration_selects_reuse_or_waited_direct_children() {
+            let program = PathBuf::from(crate::common::neomacs_binary_path());
+            let dir = bounded_temp_dir("nvz-reuse-").expect("tempdir");
+            let sandbox = OracleSandbox::new("(princ \"DONE\")", &[], dir.path()).expect("sandbox");
+            if !zygote_enabled() {
+                let mut command = sandbox.pinned_command(&program);
+                command.args(["--batch", "-Q", "--eval", "(princ \"DONE\")"]);
+                assert!(try_run_neomacs_via_zygote(&command, &sandbox, None, None).is_none());
+                let output = command.output().expect("owned direct child");
+                assert!(output.status.success(), "{output:?}");
+                assert_eq!(output.stdout, b"DONE");
+                return;
+            }
+            let owner = std::env::var_os(OWNER_ENV)
+                .expect("profile reuse requires an explicit zygote run owner");
+            assert!(
+                !owner.is_empty(),
+                "profile reuse requires a nonempty run owner"
+            );
+            let mut base_socket = None;
+            for profile in [ZygoteProfile::Base, ZygoteProfile::OrgMode] {
+                let endpoint = socket_endpoint_for(program.as_os_str(), profile).expect("endpoint");
+                let first =
+                    connect_or_spawn_zygote(program.as_os_str(), &endpoint, &sandbox, profile)
+                        .expect("owner starts profile");
+                let identity = fs::metadata(&endpoint.path).expect("first socket");
+                drop(first);
+                let second =
+                    connect_or_spawn_zygote(program.as_os_str(), &endpoint, &sandbox, profile)
+                        .expect("reuse owned profile");
+                let reused = fs::metadata(&endpoint.path).expect("reused socket");
+                assert_eq!(
+                    (identity.dev(), identity.ino()),
+                    (reused.dev(), reused.ino())
+                );
+                drop(second);
+                if profile == ZygoteProfile::Base {
+                    base_socket = Some(endpoint.path);
+                }
+            }
+            let sock = base_socket.expect("base socket");
+            // A filesystem rendezvous proves simultaneous execution: if the
+            // owner or server serializes evaluations, the first request times out.
+            let handles: Vec<_> = (0..4)
+                .map(|index| {
+                    let sock = sock.clone();
+                    let program = program.clone();
+                    let work = dir.path().to_path_buf();
+                    thread::spawn(move || {
+                        let marker = work.join(format!("ready-{index}"));
+                        let form = format!(
+                            r#"(progn
+ (write-region "" nil {:?} nil 'silent)
+ (let ((deadline (+ (float-time) 20)))
+   (while (< (length (directory-files {:?} nil "^ready-")) 4)
+     (when (> (float-time) deadline) (error "pool serialized requests"))
+     (sleep-for 0.01)))
+ (princ "DONE"))"#,
+                            marker.to_str().expect("UTF-8 test path"),
+                            work.to_str().expect("UTF-8 test path"),
+                        );
+                        run_direct_on_socket(
+                            &sock,
+                            &program,
+                            &work,
+                            &work,
+                            &format!("overlap-{index}"),
+                            &[],
+                            &form,
+                        )
+                    })
+                })
+                .collect();
+            for handle in handles {
+                let output = handle.join().expect("concurrent request thread");
+                assert!(output.status.success(), "{output:?}");
+                assert_eq!(output.stdout, b"DONE");
+            }
         }
 
         #[test]
@@ -1412,7 +2091,14 @@ mod unix_impl {
 
         #[test]
         fn private_socket_dir_is_owner_only_0700() {
-            let dir = ensure_private_socket_dir().expect("create private socket dir");
+            let owned = bounded_temp_dir("nvz-owner-").expect("owned directory");
+            // The wrapper creates its run directory with mode 0700. This
+            // TempDir fixture otherwise uses the ambient creation mode.
+            fs::set_permissions(owned.path(), fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(private_owner_dir(&owned.path().join("owner.sock")).is_err());
+            fs::set_permissions(owned.path(), fs::Permissions::from_mode(0o700)).unwrap();
+            let dir =
+                private_owner_dir(&owned.path().join("owner.sock")).expect("private directory");
             let meta = fs::symlink_metadata(&dir).expect("stat dir");
             assert!(meta.is_dir());
             assert!(!meta.file_type().is_symlink());
@@ -1915,8 +2601,11 @@ mod unix_impl {
                 return;
             }
             let prog = OsStr::new("/usr/local/bin/neomacs");
-            let base = socket_endpoint_for(prog, ZygoteProfile::Base).expect("base endpoint");
-            let org = socket_endpoint_for(prog, ZygoteProfile::OrgMode).expect("org endpoint");
+            let dir = bounded_temp_dir("nvz-keys-").expect("tempdir");
+            let base = managed_socket_endpoint_in(prog, ZygoteProfile::Base, dir.path())
+                .expect("base endpoint");
+            let org = managed_socket_endpoint_in(prog, ZygoteProfile::OrgMode, dir.path())
+                .expect("org endpoint");
             assert_ne!(base.path, org.path);
             assert!(
                 base.path

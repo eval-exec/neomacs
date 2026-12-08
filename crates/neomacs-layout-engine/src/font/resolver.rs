@@ -1363,6 +1363,10 @@ impl FontResolver {
         if let Some(cached) = self.cached_character(&key) {
             return cached;
         }
+        if self.backend.catalog_known_uncovered_char(ch) {
+            self.store_character(key, None, None);
+            return CharacterResolution::none();
+        }
 
         let generation = key.fontset_generation;
         let prefer_monospace = self.family_prefers_monospace(family);
@@ -1574,20 +1578,7 @@ impl FontResolver {
     /// GNU `font_has_char` on an already opened font object. This asks the
     /// backend about that identity only; it does not score a new entity list.
     fn opened_font_covers(&self, matched: &PlatformFontMatch, ch: char) -> bool {
-        let query = FontCandidateQuery {
-            scope: FontCandidateScope::All,
-            required: RequiredFontCoverage::Character(ch),
-            charset_ranges: Vec::new(),
-            languages: Vec::new(),
-            requested_weight: matched.weight().unwrap_or(400),
-            requested_slant: matched.slant(),
-            requested_width: FontWidth::Normal,
-            direction: TextDirection::for_char(ch),
-        };
-        self.backend
-            .list_candidates_for_identity(&query, &matched.identity)
-            .iter()
-            .any(|candidate| candidate.matched.identity == matched.identity)
+        self.backend.opened_font_has_char(matched, ch)
     }
 
     fn remember_opened(&self, key: OpenedFallbackKey, matched: PlatformFontMatch) {

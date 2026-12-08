@@ -12,10 +12,7 @@ use neovm_value::error::{EvalResult, expect_args, signal};
 use neovm_value::value::Value;
 
 pub(crate) fn mutex_depth_exhausted() -> neovm_value::error::Flow {
-    signal(
-        "error",
-        vec![Value::string("Mutex recursion depth exhausted")],
-    )
+    crate::emacs_core::threads::mutex_depth_limit_error()
 }
 
 impl Context {
@@ -197,16 +194,18 @@ impl Context {
     /// `(mutex-unlock MUTEX)` once its owner is checked: a release wakes
     /// every thread waiting for the mutex. This thread keeps running.
     pub(crate) fn green_mutex_unlock(&mut self, mutex: MutexHandle) -> EvalResult {
-        match self.threads.mutex_unlock(mutex) {
-            MutexRelease::StillLocked => {}
-            MutexRelease::Released => {
-                self.green_control()
-                    .wake_waiting_for(Wait::Mutex(MutexId::new(mutex.native_key())));
+        match self.threads.mutex_unlock_with_waiters(mutex) {
+            (MutexRelease::StillLocked, _) => {}
+            (MutexRelease::Released, had_waiters) => {
+                if had_waiters {
+                    self.green_control()
+                        .wake_waiting_for(Wait::Mutex(MutexId::new(mutex.native_key())));
+                }
                 // GNU `mutex_unlock_callback` (src/thread.c:372-378) runs
                 // `post_acquire_global_lock` after a release.
                 self.deliver_current_turn_signal()?;
             }
-            MutexRelease::NotOwner => {
+            (MutexRelease::NotOwner, _) => {
                 return Err(signal(
                     "error",
                     vec![Value::string("Cannot unlock mutex owned by another thread")],

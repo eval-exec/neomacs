@@ -46,11 +46,9 @@ mod linux {
     pub(super) fn run() {
         assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
         let root = neomacs_infra::workspace_root();
-        let nonce = neomacs_gui_tests::unique_nonce();
-        let artifacts = directory(root.join(format!(
-            "tmp/neomacs-gui-tests/font-xwayland-{}-{nonce}",
-            std::process::id()
-        )));
+        let artifacts =
+            neomacs_test_env::DiagnosticScratchDir::new("gui-neomacs-font-xwayland-parity")
+                .expect("create owned GUI scratch");
         eprintln!("XWAYLAND evidence artifacts: {}", artifacts.display());
         let oracle = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
         let checked = neomacs_test_oracle::gnu::gnu_oracle();
@@ -586,7 +584,9 @@ mod linux {
         env: &[(String, String)],
         config: &Path,
     ) -> Editor {
-        let dir = directory(artifacts.join(name));
+        let dir = directory(artifacts.join(
+            ::neomacs_test_env::RelativeTestPath::new(name).expect("relative test fixture path"),
+        ));
         fs::write(dir.join("phase"), "startup").unwrap();
         let mut command = Command::new(binary);
         command

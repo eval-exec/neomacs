@@ -40,7 +40,8 @@ fn line_pixel_height_keeps_metrics_when_hscroll_enters_replacement_string_like_g
 
 #[test]
 fn hscrolled_row_does_not_inherit_previous_tall_row_metrics_like_gnu() {
-    let results = paired_case("following-row");
+    let mut case_scratch = Vec::new();
+    let results = paired_case("following-row", &mut case_scratch);
     let reference = &results[0];
     assert!(
         reference["tall-first"]["first"].as_i64().unwrap()
@@ -57,7 +58,8 @@ fn hscrolled_row_does_not_inherit_previous_tall_row_metrics_like_gnu() {
 }
 
 fn assert_hidden_metric_case(case: &str) {
-    let results = paired_case(case);
+    let mut case_scratch = Vec::new();
+    let results = paired_case(case, &mut case_scratch);
     let reference = &results[0];
     assert!(
         reference[case]["visible"].as_i64().unwrap()
@@ -79,13 +81,15 @@ fn assert_hidden_metric_case(case: &str) {
     );
 }
 
-fn paired_case(case: &str) -> Vec<serde_json::Value> {
+fn paired_case(
+    case: &str,
+    case_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
+) -> Vec<serde_json::Value> {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!(
-        "tmp/line-height-hscroll-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts =
+        neomacs_test_env::TestScratchDir::new("gui-line-pixel-height-hscroll-gui-oracle")
+            .expect("create owned GUI scratch");
+    case_scratch.push(artifacts.clone());
     let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts)
         .expect("owned X11 display");
@@ -96,10 +100,12 @@ fn paired_case(case: &str) -> Vec<serde_json::Value> {
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/line-pixel-height-hscroll.el");
     let mut results = Vec::new();
     for (editor, program) in [("gnu", gnu), ("neomacs", neo)] {
+        let plan_scratch = neomacs_test_env::TestScratchDir::new("gui-editor-run").unwrap();
+        case_scratch.push(plan_scratch.clone());
         let mut plan = GuiTestPlan::new(
             GuiBackend::LinuxX11,
             &root,
-            artifacts.join(editor),
+            &plan_scratch,
             GuiScenario::new("line-height-hscroll", &fixture),
         )
         .without_paint_proof()

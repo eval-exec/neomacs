@@ -62,15 +62,14 @@ fn parse_records(output: &str) -> Vec<FoldCursorRecord> {
 
 fn observe(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_gui_tests::TestScratchDir,
     backend: GuiBackend,
     binary: PathBuf,
     session_env: &[(String, String)],
+    run_results: &mut Vec<neomacs_gui_tests::GuiRunResult>,
 ) -> Vec<FoldCursorRecord> {
     let fixture =
         root.join("crates/neomacs-gui-tests/fixtures/issue-941-folded-display-string-cursor.el");
-    let _ = fs::remove_dir_all(artifacts);
-    fs::create_dir_all(artifacts).unwrap();
     let result_path = artifacts.join("probe-result.txt");
     let mut plan = GuiTestPlan::new(
         backend,
@@ -110,13 +109,20 @@ fn observe(
     assert!(output.contains("FOLD-DISP-CURSOR-PASS"), "{context}");
     let records = parse_records(&output);
     assert_eq!(records.len(), 38, "expected 38 cursor steps\n{context}");
+    run_results.push(result);
     records
 }
 
 #[test]
 fn issue_941_folded_display_string_cursor_matches_gnu_gui_x11() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests/issue-941-folded-display-string/x11");
+    let mut run_results = Vec::new();
+    let artifacts = neomacs_gui_tests::TestScratchDir::new("gui-issue-941-sessions")
+        .expect("create owned display-session scratch");
+    let gnu_artifacts = neomacs_gui_tests::TestScratchDir::new("gui-issue-941-gnu")
+        .expect("create owned GNU scratch");
+    let neo_artifacts = neomacs_gui_tests::TestScratchDir::new("gui-issue-941-neo")
+        .expect("create owned Neo scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -131,10 +137,11 @@ fn issue_941_folded_display_string_cursor_matches_gnu_gui_x11() {
         .unwrap();
     let gnu = observe(
         &root,
-        &artifacts.join("gnu"),
+        &gnu_artifacts,
         GuiBackend::LinuxX11,
         oracle.executable_path(),
         &gnu_session.env(),
+        &mut run_results,
     );
     drop(gnu_session);
 
@@ -143,10 +150,11 @@ fn issue_941_folded_display_string_cursor_matches_gnu_gui_x11() {
         .unwrap();
     let actual = observe(
         &root,
-        &artifacts.join("neo"),
+        &neo_artifacts,
         GuiBackend::LinuxX11,
         neo,
         &neo_session.env(),
+        &mut run_results,
     );
     drop(neo_session);
 

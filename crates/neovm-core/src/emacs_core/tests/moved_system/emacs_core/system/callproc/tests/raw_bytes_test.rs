@@ -21,8 +21,8 @@ fn find_bin(name: &str) -> String {
 }
 
 #[cfg(unix)]
-fn raw_temp_path(label: &[u8]) -> std::path::PathBuf {
-    let mut bytes = std::env::temp_dir().as_os_str().as_bytes().to_vec();
+fn raw_temp_path(scratch: &neomacs_test_env::TestScratchDir, label: &[u8]) -> std::path::PathBuf {
+    let mut bytes = scratch.path().as_os_str().as_bytes().to_vec();
     if bytes.last() != Some(&b'/') {
         bytes.push(b'/');
     }
@@ -103,10 +103,14 @@ fn raw_names_rejected() -> bool {
 #[cfg(unix)]
 #[test]
 fn builtin_call_process_preserves_raw_unibyte_argument_and_output_path_bytes() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "builtin_call_process_preserves_raw_unibyte_argument_and_outp",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     let printf = find_bin("printf");
-    let out = raw_temp_path(b"neomacs-callproc-out-\xFF");
+    let out = raw_temp_path(&scratch, b"neomacs-callproc-out-\xFF");
     let _ = std::fs::remove_file(&out);
 
     if raw_names_rejected() {
@@ -191,11 +195,15 @@ fn builtin_call_process_buffer_output_signals_one_semantic_change() {
 #[cfg(unix)]
 #[test]
 fn builtin_call_process_preserves_raw_unibyte_infile_path_bytes() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "builtin_call_process_preserves_raw_unibyte_infile_path_bytes",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     let cat = find_bin("cat");
-    let infile = raw_temp_path(b"neomacs-callproc-in-\xFF");
-    let out = raw_temp_path(b"neomacs-callproc-copy-\xFE");
+    let infile = raw_temp_path(&scratch, b"neomacs-callproc-in-\xFF");
+    let out = raw_temp_path(&scratch, b"neomacs-callproc-copy-\xFE");
     let _ = std::fs::remove_file(&infile);
     let _ = std::fs::remove_file(&out);
 
@@ -241,10 +249,14 @@ fn builtin_call_process_preserves_raw_unibyte_infile_path_bytes() {
 #[cfg(unix)]
 #[test]
 fn builtin_call_process_region_preserves_raw_unibyte_string_input_bytes() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "builtin_call_process_region_preserves_raw_unibyte_string_inp",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     let cat = find_bin("cat");
-    let out = raw_temp_path(b"neomacs-callproc-region-\xFD");
+    let out = raw_temp_path(&scratch, b"neomacs-callproc-region-\xFD");
     let _ = std::fs::remove_file(&out);
 
     if raw_names_rejected() {
@@ -288,10 +300,14 @@ fn builtin_call_process_region_preserves_raw_unibyte_string_input_bytes() {
 #[cfg(unix)]
 #[test]
 fn builtin_call_process_region_extracts_byte8_buffer_input_bytes() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "builtin_call_process_region_extracts_byte8_buffer_input_byte",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
     let cat = find_bin("cat");
-    let out = raw_temp_path(b"neomacs-callproc-region-byte8-\xFD");
+    let out = raw_temp_path(&scratch, b"neomacs-callproc-region-byte8-\xFD");
     let _ = std::fs::remove_file(&out);
 
     let buffer_id = eval.edit.buffers.create_buffer("byte8-region-source");

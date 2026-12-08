@@ -166,13 +166,19 @@ struct CellAssertionPin {
 /// After adding `continuation_window_start_oracle.rs::compute_window_start_on_continuation_line_matches_gnu`
 /// (`LispOracleOrProperty`):
 /// `min_total = 1196, min_text_and_cells = 1004, text_and_face = 2, text_only = 190, blocked_chrome_divergence = 0`.
+/// After adding the 13 `redisplay_swallow_events_oracle.rs` timer/redisplay
+/// semantics oracles (`LispOracleOrProperty`):
+/// `min_total = 1209, min_text_and_cells = 1004, text_and_face = 2, text_only = 203, blocked_chrome_divergence = 0`.
+/// After adding `gnu_redisplay_mutation_oracle.rs::zero_chrome_and_one_row_window_skip_matches_gnu`
+/// (`LispOracleOrProperty`):
+/// `min_total = 1210, min_text_and_cells = 1004, text_and_face = 2, text_only = 204, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1196,
+        min_total: 1210,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 190,
+        text_only: 204,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -423,6 +429,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
     NonCellAllowance {
         file: "tests/gnu_redisplay_mutation_oracle.rs",
         test: "write_region_visiting_and_siblings_mode_line_updates_match_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp redisplay mutation/hook-count trace oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/gnu_redisplay_mutation_oracle.rs",
+        test: "zero_chrome_and_one_row_window_skip_matches_gnu",
         kind: NonCellAssertionKind::LispOracleOrProperty,
         reason: "Lisp redisplay mutation/hook-count trace oracle against GNU",
     },
@@ -929,6 +941,84 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "tty_redisplay_retry_matches_gnu",
         kind: NonCellAssertionKind::LispOracleOrProperty,
         reason: "Lisp TTY redisplay_internal retry oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/redisplay_swallow_events_oracle.rs",
+        test: "delete_frame_noelisp_runs_delete_frame_functions_on_redisplay_like_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp TTY Fredisplay swallow_events timer/redisplay semantics oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/redisplay_swallow_events_oracle.rs",
+        test: "executing_kbd_macro_still_runs_swallow_events_before_returning_nil_like_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp TTY Fredisplay swallow_events timer/redisplay semantics oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/redisplay_swallow_events_oracle.rs",
+        test: "green_worker_thread_redisplay_runs_ripe_timer_like_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp TTY Fredisplay swallow_events timer/redisplay semantics oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/redisplay_swallow_events_oracle.rs",
+        test: "idle_timer_does_not_fire_from_non_idle_command_like_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp TTY Fredisplay swallow_events timer/redisplay semantics oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/redisplay_swallow_events_oracle.rs",
+        test: "idle_timer_while_idle_matches_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp TTY Fredisplay swallow_events timer/redisplay semantics oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/redisplay_swallow_events_oracle.rs",
+        test: "non_idle_timer_force_nil_matches_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp TTY Fredisplay swallow_events timer/redisplay semantics oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/redisplay_swallow_events_oracle.rs",
+        test: "non_idle_timer_force_t_matches_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp TTY Fredisplay swallow_events timer/redisplay semantics oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/redisplay_swallow_events_oracle.rs",
+        test: "non_idle_timer_no_dirty_force_nil_matches_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp TTY Fredisplay swallow_events timer/redisplay semantics oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/redisplay_swallow_events_oracle.rs",
+        test: "pty_input_pending_runs_timer_but_skips_extra_pass_like_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp TTY Fredisplay swallow_events timer/redisplay semantics oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/redisplay_swallow_events_oracle.rs",
+        test: "quit_flag_short_circuits_timers_and_extra_pass_like_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp TTY Fredisplay swallow_events timer/redisplay semantics oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/redisplay_swallow_events_oracle.rs",
+        test: "self_rearming_zero_delay_timer_hits_lisp_depth_not_rust_stack_like_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp TTY Fredisplay swallow_events timer/redisplay semantics oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/redisplay_swallow_events_oracle.rs",
+        test: "timer_callback_throw_propagates_out_of_redisplay_like_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp TTY Fredisplay swallow_events timer/redisplay semantics oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/redisplay_swallow_events_oracle.rs",
+        test: "unread_command_events_still_runs_extra_pass_like_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp TTY Fredisplay swallow_events timer/redisplay semantics oracle against GNU",
     },
     NonCellAllowance {
         file: "tests/process_plist_isolation.rs",

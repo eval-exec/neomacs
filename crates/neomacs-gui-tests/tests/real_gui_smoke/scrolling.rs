@@ -25,10 +25,8 @@ fn assert_banner_round_trip(scenario: &str, image_height: u32) {
     };
     let root = super::workspace_root();
     // Never accept a screenshot or acknowledgement left by an earlier run.
-    let artifacts = neomacs_gui_tests::fresh_artifact_dir(root.join(format!(
-        "target/neomacs-gui-tests/{scenario}-{}",
-        std::process::id()
-    )));
+    let artifacts =
+        neomacs_test_env::TestScratchDir::new("gui-scrolling").expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .expect("start GUI display");
@@ -172,8 +170,14 @@ fn observe_presentations(
                         // The editor cannot advance until the GPU has painted
                         // this stage. In particular, an old initial screenshot
                         // cannot satisfy the final banner assertion after away.
-                        fs::write(control.join(format!("{stage}.ack")), "painted")
-                            .map_err(|error| error.to_string())?;
+                        fs::write(
+                            control.join(
+                                ::neomacs_test_env::RelativeTestPath::new(format!("{stage}.ack"))
+                                    .expect("relative test fixture path"),
+                            ),
+                            "painted",
+                        )
+                        .map_err(|error| error.to_string())?;
                         break;
                     }
                 }

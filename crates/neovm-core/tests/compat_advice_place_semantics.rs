@@ -1,10 +1,8 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
-fn run_case(name: &str, form: &str) {
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+fn run_case(harness: &common::CanonicalHarness, name: &str, form: &str) {
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "advice place semantics mismatch for {}:\nGNU: {}\nNeoVM: {}",
@@ -14,7 +12,11 @@ fn run_case(name: &str, form: &str) {
 
 #[test]
 fn compat_add_function_and_advice_mapc_on_symbol_function_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new(
+        "compat_add_function_and_advice_mapc_on_symbol_function_matches_gnu_emacs",
+    );
     run_case(
+        &harness,
         "add_function_and_advice_mapc_on_symbol_function",
         r#"
 (progn
@@ -53,7 +55,10 @@ fn compat_add_function_and_advice_mapc_on_symbol_function_matches_gnu_emacs() {
 
 #[test]
 fn compat_add_function_on_local_place_matches_gnu_emacs() {
+    let harness =
+        common::CanonicalHarness::new("compat_add_function_on_local_place_matches_gnu_emacs");
     run_case(
+        &harness,
         "add_function_on_local_place",
         r#"
 (progn
@@ -87,7 +92,11 @@ fn compat_add_function_on_local_place_matches_gnu_emacs() {
 
 #[test]
 fn compat_add_function_on_process_filter_place_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new(
+        "compat_add_function_on_process_filter_place_matches_gnu_emacs",
+    );
     run_case(
+        &harness,
         "add_function_on_process_filter_place",
         r#"
 (progn
@@ -112,7 +121,11 @@ fn compat_add_function_on_process_filter_place_matches_gnu_emacs() {
 
 #[test]
 fn compat_add_function_on_process_sentinel_place_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new(
+        "compat_add_function_on_process_sentinel_place_matches_gnu_emacs",
+    );
     run_case(
+        &harness,
         "add_function_on_process_sentinel_place",
         r#"
 (progn

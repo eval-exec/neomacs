@@ -19,6 +19,7 @@ use std::{
 
 #[test]
 fn early_init_image_cache_queries_complete_through_gui_startup_against_gnu() {
+    let mut case_scratch = Vec::new();
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
     let forced = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
@@ -42,11 +43,8 @@ fn early_init_image_cache_queries_complete_through_gui_startup_against_gnu() {
     )
     .expect("Neomacs runtime root");
     assert!(neo.is_file() && runtime.is_dir());
-    let nonce = neomacs_gui_tests::unique_nonce();
-    let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/startup-image-cache-{}-{nonce}",
-        std::process::id()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-startup-image-cache")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     let prefix = gnu.parent().unwrap().parent().unwrap();
     let check = Command::new("bash")
@@ -68,7 +66,8 @@ fn early_init_image_cache_queries_complete_through_gui_startup_against_gnu() {
         .unwrap();
     let mut states = Vec::new();
     for (editor, binary) in [("gnu", &gnu), ("neo", &neo)] {
-        let owned = artifacts.join(editor);
+        let owned = neomacs_test_env::TestScratchDir::new("gui-owned-run").unwrap();
+        case_scratch.push(owned.clone());
         let init = owned.join("init");
         fs::create_dir_all(&init).unwrap();
         for file in ["early-init.el", "init.el"] {
@@ -113,7 +112,10 @@ fn early_init_image_cache_queries_complete_through_gui_startup_against_gnu() {
             "XDG_DATA_HOME",
             "XDG_STATE_HOME",
         ] {
-            let directory = owned.join(key.to_ascii_lowercase());
+            let directory = owned.join(
+                ::neomacs_test_env::RelativeTestPath::new(key.to_ascii_lowercase())
+                    .expect("relative test fixture path"),
+            );
             fs::create_dir_all(&directory).unwrap();
             plan = plan.with_env(key, directory.to_string_lossy());
         }

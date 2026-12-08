@@ -62,6 +62,9 @@ impl WindowChromeController {
     }
 
     pub fn insets(window: &dyn Window, decorated: bool) -> ContentInsets {
+        if window.fullscreen().is_some() {
+            return ContentInsets::default();
+        }
         match Self::policy(decorated) {
             WindowChromePolicy::Native(NativeTitlebarStyle::Overlay) => {
                 let insets = window.safe_area();

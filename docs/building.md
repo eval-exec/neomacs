@@ -93,6 +93,23 @@ cargo nextest run -p neovm-oracle-tests --no-fail-fast
 cargo nextest run -p neomacs-tui-tests --no-fail-fast
 ```
 
+Plain nextest owns and waits for each editor subprocess. To share preloaded
+Base and Org-mode batch zygotes across an oracle run, use the run owner:
+
+```bash
+python3 scripts/with-oracle-zygotes.py cargo nextest run -p neovm-oracle-tests --no-fail-fast
+```
+
+The owner starts zygotes lazily, preserves concurrent test scheduling, and
+terminates and waits for its services before returning the test status. Its
+private temporary directory owns the sockets, lockfiles and startup-failure
+markers and is removed after shutdown. It creates no `/tmp/nvz-<uid>` cache.
+Without this owner, including when `NEOVM_ORACLE_ZYGOTE=1` is set, the harness
+uses direct per-test children. An externally supplied socket is used only
+within an owned run and is never reclaimed by the harness. SIGINT and SIGTERM
+shut down the command and services; forcibly killing the owner with SIGKILL
+cannot run its cleanup path.
+
 The TUI harness uses `target/release-fast/neomacs` by default, regardless of the
 Cargo test profile. Set `NEOMACS_TUI_NEOMACS_BIN` to use a different binary.
 

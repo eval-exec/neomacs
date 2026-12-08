@@ -9,7 +9,8 @@ use std::{fs, path::PathBuf, time::Duration};
 #[test]
 fn fixed_pitch_cjk_layout_and_measurement_match_gnu() {
     let root = neomacs_infra::workspace_root();
-    let control = root.join(format!("tmp/dual-width-font-{}", std::process::id()));
+    let control = neomacs_test_env::TestScratchDir::new("gui-dual-width-fixed-pitch")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(control.join("fonts")).unwrap();
     fs::copy(
         neomacs_test_fonts::plemol_jp_console_nf_regular(),

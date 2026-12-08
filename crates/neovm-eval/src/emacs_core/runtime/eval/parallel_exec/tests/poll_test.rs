@@ -652,14 +652,16 @@ fn poll_fast_path_continue_ns() {
                 assert_eq!(outcome, PollOutcome::Continue);
             }
             let ns = start.elapsed().as_nanos() / u128::from(iterations);
-            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../tmp/pentry-r2/e2b/poll-fast-ns.txt");
-            // The macmini lane does not receive this repo's tmp/ directory.
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).expect("create ns receipt directory");
+            // Ordinary tests report the measurement without retaining files.
+            // Manual runs can request a discoverable diagnostic receipt tree.
+            if let Some(base) = std::env::var_os("NEOVM_POLL_NS_RECEIPT_DIR") {
+                let receipt = neomacs_test_env::DiagnosticScratchDir::new_in(base, "poll-fast-ns")
+                    .expect("create manual poll receipt directory");
+                let path = receipt.path().join("poll-fast-ns.txt");
+                std::fs::write(&path, format!("POLL_FAST_NS_PER_ITER={ns}\n"))
+                    .expect("write ns receipt");
+                eprintln!("POLL_FAST_NS_RECEIPT={}", path.display());
             }
-            std::fs::write(&path, format!("POLL_FAST_NS_PER_ITER={ns}\n"))
-                .expect("write ns receipt");
             eprintln!("POLL_FAST_NS_PER_ITER={ns}");
             assert!(admissible(&owner));
             retire(owner);

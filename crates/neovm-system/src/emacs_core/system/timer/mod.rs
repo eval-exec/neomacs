@@ -97,6 +97,24 @@ fn pending_gnu_idle_timer(timer: Value) -> Option<PendingGnuTimer> {
     })
 }
 
+fn list_has_due_timer(
+    mut list: Value,
+    now: GnuTimerTimestamp,
+    parse: fn(Value) -> Option<PendingGnuTimer>,
+) -> bool {
+    for _ in 0..64 {
+        if !list.is_cons() {
+            return false;
+        }
+        if let Some(timer) = parse(list.cons_car()) {
+            return timer.when <= now;
+        }
+        list = list.cons_cdr();
+    }
+    // Long or cyclic list: fall back to the full batch capture path.
+    true
+}
+
 /// Stable copy of the GNU timer lists for one `timer_check`-shaped pass.
 ///
 /// GNU copies `timer-list` and `timer-idle-list` before invoking callbacks so
@@ -222,14 +240,15 @@ impl TimerContextExt for neovm_eval::emacs_core::eval::Context {
         &self,
         deadline: Option<GnuTimerTimestamp>,
     ) -> Option<Duration> {
+        // Walk the list in place and stop at the first pending timer: this
+        // runs on every windowed Main `thread-yield`, so it must not copy
+        // the whole `timer-list` (GNU `timer_check` also walks it).
         let timers = self
             .builtin_var_value(TIMER_LIST.id())
-            .and_then(|value| neovm_value::value::list_to_vec(&value))
-            .unwrap_or_default();
+            .unwrap_or(Value::NIL);
         let now = GnuTimerTimestamp::now();
 
-        timers
-            .into_iter()
+        neovm_value::value::list_iter(timers)
             .filter_map(pending_gnu_timer)
             .next()
             .filter(|timer| deadline.is_none_or(|deadline| timer.when < deadline))
@@ -271,7 +290,31 @@ impl TimerContextExt for neovm_eval::emacs_core::eval::Context {
     }
 
     fn service_pending_timers_with_wait_policy(&mut self, redisplay: bool) -> Result<bool, Flow> {
-        self.flush_pending_safe_funcalls();
+        if self.has_pending_safe_funcalls() {
+            self.flush_pending_safe_funcalls();
+        }
+        let ordinary_val = self
+            .builtin_var_value(TIMER_LIST.id())
+            .unwrap_or(Value::NIL);
+        let idle_now = self.current_idle_timer_timestamp();
+        let idle_val = if idle_now.is_some() {
+            self.builtin_var_value(TIMER_IDLE_LIST.id())
+                .unwrap_or(Value::NIL)
+        } else {
+            Value::NIL
+        };
+        if ordinary_val.is_nil() && idle_val.is_nil() {
+            return Ok(false);
+        }
+        let ordinary_due = !ordinary_val.is_nil()
+            && list_has_due_timer(ordinary_val, GnuTimerTimestamp::now(), pending_gnu_timer);
+        let idle_due = !idle_val.is_nil()
+            && idle_now
+                .is_some_and(|now| list_has_due_timer(idle_val, now, pending_gnu_idle_timer));
+        if !ordinary_due && !idle_due {
+            return Ok(false);
+        }
+
         let mut fired_any = false;
         let mut batch = self.capture_gnu_timer_batch();
         let batch_roots = self.save_specpdl_roots();
@@ -295,6 +338,9 @@ impl TimerContextExt for neovm_eval::emacs_core::eval::Context {
                     Value::symbol("timer-event-handler"),
                     vec![timer],
                 )?;
+                // GNU `timer_check_2` (`src/keyboard.c:4876`): increment
+                // `timers_run` after `timer-event-handler` returns normally.
+                self.increment_timers_run();
             }
             Ok(())
         })();

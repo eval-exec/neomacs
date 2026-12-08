@@ -27,7 +27,14 @@ fn file_completion_case_table_collects_decoded_custom_prefix() {
     let mut ctx = context_with_mapping(b'X' as u32, true);
     let dir = tempfile::tempdir().unwrap();
     for name in ["a-long", "X-long", "b-long"] {
-        std::fs::write(dir.path().join(name), b"x").unwrap();
+        std::fs::write(
+            dir.path().join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            ),
+            b"x",
+        )
+        .unwrap();
     }
     let directory = LispString::from_utf8(dir.path().to_str().unwrap());
     let file = LispString::from_utf8("X");

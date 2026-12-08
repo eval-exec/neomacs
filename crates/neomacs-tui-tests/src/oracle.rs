@@ -7,36 +7,36 @@
 
 use std::path::{Path, PathBuf};
 
-/// Canonical environment for the Neomacs runtime identity probe.
-/// Its temporary directories live as long as the process.
-fn tui_probe_environment() -> &'static neomacs_test_env::CanonicalEnvironment {
-    static ENVIRONMENT: std::sync::OnceLock<neomacs_test_env::CanonicalEnvironment> =
-        std::sync::OnceLock::new();
-    ENVIRONMENT.get_or_init(|| {
-        let home = neomacs_test_env::bounded_temp_base()
-            .join(format!("tui-oracle-home-{}", std::process::id()));
-        let tmp = neomacs_test_env::bounded_temp_base()
-            .join(format!("tui-oracle-tmp-{}", std::process::id()));
-        std::fs::create_dir_all(&home).unwrap_or_else(|error| {
-            panic!(
-                "create canonical TUI probe HOME {}: {error}",
-                home.display()
-            )
-        });
-        std::fs::create_dir_all(&tmp).unwrap_or_else(|error| {
-            panic!(
-                "create canonical TUI probe TMPDIR {}: {error}",
-                tmp.display()
-            )
-        });
-        neomacs_test_env::CanonicalEnvironment::new(
-            neomacs_test_env::CanonicalProfile::Tui,
-            home,
-            tmp,
-            super::workspace_root(),
+/// A local owner keeps the runtime identity probe's environment alive until
+/// its command and assertions finish. Only attestation verdicts are cached.
+fn tui_probe_environment() -> (
+    neomacs_test_env::TestScratchDir,
+    neomacs_test_env::CanonicalEnvironment,
+) {
+    let scratch = neomacs_test_env::TestScratchDir::bounded("tui-probe")
+        .expect("create canonical TUI probe scratch");
+    let home = scratch.join("home");
+    let tmp = scratch.join("tmp");
+    std::fs::create_dir_all(&home).unwrap_or_else(|error| {
+        panic!(
+            "create canonical TUI probe HOME {}: {error}",
+            home.display()
         )
-        .unwrap_or_else(|error| panic!("canonical TUI probe environment: {error}"))
-    })
+    });
+    std::fs::create_dir_all(&tmp).unwrap_or_else(|error| {
+        panic!(
+            "create canonical TUI probe TMPDIR {}: {error}",
+            tmp.display()
+        )
+    });
+    let environment = neomacs_test_env::CanonicalEnvironment::new(
+        neomacs_test_env::CanonicalProfile::Tui,
+        home,
+        tmp,
+        super::workspace_root(),
+    )
+    .unwrap_or_else(|error| panic!("canonical TUI probe environment: {error}"));
+    (scratch, environment)
 }
 
 /// The shared checked GNU executable for an always-live TUI comparison.
@@ -60,7 +60,8 @@ pub fn gnu_oracle_stamp() -> String {
 ///
 /// When the binary cannot run or does not report a loaded pdump.
 pub fn assert_neomacs_dumped_runtime(program: &Path) {
-    let output = tui_probe_environment()
+    let (_scratch, environment) = tui_probe_environment();
+    let output = environment
         .command(program)
         .args([
             "--batch",

@@ -127,6 +127,13 @@ pub(crate) enum CoreOutcome {
     Value(Value),
     Signal(Flow),
     MissingCore,
+    /// The port has no owner-local arm for this admitted sealed operation
+    /// and runs it only under a serial ticket: the bytecode stepper escapes
+    /// it as [`EscapeWhy::UnimplementedSealed`](super::vm::EscapeWhy) (ALLOCATION
+    /// A3: `VmExec` has no owner-book arm, so its `Cons`/`List` allocate
+    /// under the ticket). Unlike [`Self::MissingCore`], this is not a
+    /// contract hole.
+    Serial,
 }
 
 /// Sealed operations the harness may run.
@@ -860,7 +867,12 @@ fn core_step(name: &'static str, outcome: CoreOutcome) -> FormStep {
     match outcome {
         CoreOutcome::Value(value) => FormStep::Value(value),
         CoreOutcome::Signal(flow) => FormStep::Stop(StepOutcome::Signaled(flow)),
-        CoreOutcome::MissingCore => FormStep::Stop(StepOutcome::MissingCore { name }),
+        // The form stepper escapes every sealed authority it has no arm for
+        // before it calls a port, so no port answers it `Serial`; one that
+        // did would be the same contract hole as a missing core.
+        CoreOutcome::MissingCore | CoreOutcome::Serial => {
+            FormStep::Stop(StepOutcome::MissingCore { name })
+        }
     }
 }
 

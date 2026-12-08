@@ -23,18 +23,25 @@ use neovm_value::intern::intern;
 use neovm_value::value::Value;
 use std::path::PathBuf;
 
-fn gnu_expect(name: &str, program: &str, observe: &str, fixture: &str) -> String {
+fn gnu_expect(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    program: &str,
+    observe: &str,
+    fixture: &str,
+) -> String {
     if std::env::var("UPDATE_EXPECT").as_deref() != Ok("1") {
         return fixture.trim_end().to_owned();
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let tmp = root.join("../../tmp");
+    let tmp = test_spawn.tmpdir();
     std::fs::create_dir_all(&tmp).expect("oracle temporary directory");
     let script = tmp.join(format!("direct-framed-{name}-{}.el", std::process::id()));
     std::fs::write(&script, format!(
         ";;; -*- lexical-binding: t; -*-\n(require 'bytecomp)\n{WARM}\n{program}\n(let ((print-length nil) (print-level nil)) (prin1 {observe}))\n"
     )).expect("write GNU oracle input");
-    let result = crate::test_utils::gnu_probe_command()
+    let result = test_spawn
+        .gnu_probe_command()
         .args(["--batch", "-Q", "-l"])
         .arg(&script)
         .output()
@@ -60,6 +67,7 @@ fn gnu_expect(name: &str, program: &str, observe: &str, fixture: &str) -> String
 /// Remove only `framed` from the comparison's shape set. In particular the
 /// constant-object comparison still enables `constant` in its control run.
 fn assert_gnu_framed(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
     name: &str,
     shapes: &str,
     program: &'static str,
@@ -72,7 +80,7 @@ fn assert_gnu_framed(
         .filter(|part| *part != "framed")
         .collect::<Vec<_>>()
         .join(",");
-    let expected = gnu_expect(name, program, observe, fixture);
+    let expected = gnu_expect(test_spawn, name, program, observe, fixture);
     let modes = [
         (Mode::Shim, TestDirectShapes::OFF),
         (Mode::Direct, direct_shapes_parse_for_test(Some(&without))),
@@ -149,7 +157,11 @@ const OBJECT_FRAMES: &str = r#"(progn
 
 #[test]
 fn gnu_framed_symbol_backtraces_keep_original_three_args() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_framed_symbol_backtraces_keep_original_three_args",
+    );
     assert_gnu_framed(
+        &test_spawn,
         "named-frames",
         "framed",
         FRAME_PROGRAM,
@@ -160,7 +172,11 @@ fn gnu_framed_symbol_backtraces_keep_original_three_args() {
 }
 #[test]
 fn gnu_framed_constant_backtraces_keep_original_object_and_args() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_framed_constant_backtraces_keep_original_object_and_args",
+    );
     assert_gnu_framed(
+        &test_spawn,
         "object-frames",
         "constant,framed",
         FRAME_PROGRAM,
@@ -197,7 +213,11 @@ const OBJECT_ARITY: &str = r#"(list (neovm--fa-object 4)
 
 #[test]
 fn gnu_framed_wrong_arity_errors_keep_complete_data_and_recover() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_framed_wrong_arity_errors_keep_complete_data_and_recover",
+    );
     assert_gnu_framed(
+        &test_spawn,
         "named-arity",
         "framed",
         ARITY_PROGRAM,
@@ -206,6 +226,7 @@ fn gnu_framed_wrong_arity_errors_keep_complete_data_and_recover() {
         true,
     );
     assert_gnu_framed(
+        &test_spawn,
         "object-arity",
         "constant,framed",
         ARITY_PROGRAM,
@@ -247,7 +268,11 @@ const OBJECT_DEBUG: &str = r#"(list (neovm--fd-object 3 1 2)
   neovm--fd-special (neovm--fd-object 4 1 2))"#;
 #[test]
 fn gnu_framed_debug_on_next_call_and_exit_restore_bindings() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_framed_debug_on_next_call_and_exit_restore_bindings",
+    );
     assert_gnu_framed(
+        &test_spawn,
         "named-debug",
         "framed",
         DEBUG_PROGRAM,
@@ -256,6 +281,7 @@ fn gnu_framed_debug_on_next_call_and_exit_restore_bindings() {
         true,
     );
     assert_gnu_framed(
+        &test_spawn,
         "object-debug",
         "constant,framed",
         DEBUG_PROGRAM,
@@ -282,7 +308,10 @@ const DEPTH_OBSERVE: &str = r#"(list (neovm--fl-rec 20)
   neovm--fl-special (neovm--fl-rec 20))"#;
 #[test]
 fn gnu_framed_recursion_obeys_depth_and_recovers() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("gnu_framed_recursion_obeys_depth_and_recovers");
     assert_gnu_framed(
+        &test_spawn,
         "depth",
         "framed",
         DEPTH_PROGRAM,
@@ -333,7 +362,11 @@ const OBJECT_REDEFINE: &str = r#"(progn
         neovm--fx-live neovm--fx-special (neovm--fx-object '(1) '(2) 3)))"#;
 #[test]
 fn gnu_framed_redefinition_gc_and_deopt_resume_the_entered_old_object() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_framed_redefinition_gc_and_deopt_resume_the_entered_old_object",
+    );
     assert_gnu_framed(
+        &test_spawn,
         "named-redefine",
         "framed",
         REDEFINE_PROGRAM,
@@ -342,6 +375,7 @@ fn gnu_framed_redefinition_gc_and_deopt_resume_the_entered_old_object() {
         true,
     );
     assert_gnu_framed(
+        &test_spawn,
         "object-redefine",
         "constant,framed",
         REDEFINE_PROGRAM,
@@ -371,7 +405,11 @@ const DEOPT_OBSERVE: &str = r#"(progn (setq neovm--fo-visits 0 neovm--fo-clean n
         neovm--fo-visits (reverse neovm--fo-clean) neovm--fo-special))"#;
 #[test]
 fn gnu_framed_precise_deopt_keeps_live_bindings_and_does_not_restart() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_framed_precise_deopt_keeps_live_bindings_and_does_not_restart",
+    );
     assert_gnu_framed(
+        &test_spawn,
         "live-deopt",
         "framed",
         DEOPT_PROGRAM,
@@ -406,7 +444,11 @@ const HANDLER_OBSERVE: &str = r#"(progn (setq neovm--fh-clean nil)
         (reverse neovm--fh-clean) neovm--fh-special))"#;
 #[test]
 fn gnu_framed_handlers_signals_throws_and_unwind_cleanups_restore_state() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_framed_handlers_signals_throws_and_unwind_cleanups_restore_state",
+    );
     assert_gnu_framed(
+        &test_spawn,
         "handlers",
         "framed",
         HANDLER_PROGRAM,
@@ -445,7 +487,11 @@ const NINE_OBSERVE: &str = r#"(list (neovm--fb-nine-caller 1) neovm--fb-special)
 
 #[test]
 fn gnu_framed_zero_and_eight_argument_memory_calls_hit_but_nine_falls_back() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_framed_zero_and_eight_argument_memory_calls_hit_but_nine_falls_back",
+    );
     assert_gnu_framed(
+        &test_spawn,
         "zero",
         "framed",
         BOUNDARY_PROGRAM,
@@ -454,6 +500,7 @@ fn gnu_framed_zero_and_eight_argument_memory_calls_hit_but_nine_falls_back() {
         true,
     );
     assert_gnu_framed(
+        &test_spawn,
         "eight",
         "framed",
         BOUNDARY_PROGRAM,
@@ -462,6 +509,7 @@ fn gnu_framed_zero_and_eight_argument_memory_calls_hit_but_nine_falls_back() {
         true,
     );
     let expected = gnu_expect(
+        &test_spawn,
         "nine",
         BOUNDARY_PROGRAM,
         NINE_OBSERVE,

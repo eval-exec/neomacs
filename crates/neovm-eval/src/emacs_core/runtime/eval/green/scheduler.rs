@@ -10,7 +10,7 @@
 
 use super::super::parallel_entry::driver_core::{IdleStatus, RingWaiter};
 use super::super::parallel_entry::keeper_driver::{
-    CollectRefusal, GroupPort, GroupRequestSender, WorldLend,
+    CollectRefusal, GroupGiveBack, GroupPort, GroupRequestSender, WorldLend,
 };
 use super::super::parallel_entry::serial_park::{KeeperPort, PortRefusal};
 mod sync {
@@ -140,6 +140,84 @@ pub(crate) enum Wait {
     HostRequest(HostRequestKey),
     /// It ended.
     Exited,
+}
+
+/// How long a `thread-yield` keeps the Baton group out of the World for a
+/// parallel owner parked on its stop ([`IdleWindow::YieldHandBack`]):
+/// symmetric with how long Main may hold the World against owners
+/// (`BATON_BURST_QUANTUM`). It also bounds the latency of input and timers
+/// that arrive while Main yields, since the window watches neither.
+pub(crate) const YIELD_WINDOW_QUANTUM: Duration =
+    super::super::parallel_entry::between_commands::BATON_BURST_QUANTUM;
+
+/// The longest single wait inside a yield window: the attention word
+/// (`C-g`, OS signals) is a plain atomic that wakes no condvar.
+const YIELD_WINDOW_ATTENTION_STEP: Duration = Duration::from_millis(5);
+
+/// What an explicit `thread-yield` hands its turn to
+/// ([`Control::yield_target`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum YieldTarget {
+    /// Nothing else can run: the yield keeps its turn.
+    Stay,
+    /// A Baton peer, a host service or a ready select waiter: an ordinary
+    /// transfer.
+    Peer,
+    /// A parallel owner is parked on the stop the open era's interval holds:
+    /// the yield opens an [`IdleWindow::YieldHandBack`] of at most QUANTUM.
+    ParkedOwner { quantum: Duration },
+}
+
+/// A span during which the Baton group leaves `GroupTurn::Idle` open so
+/// parallel owners run outside `AllStopped`
+/// ([`Control::transfer_era_idle_window`]).
+#[derive(Clone)]
+pub(crate) enum IdleWindow {
+    /// The cooperative `BetweenCommands` fairness slice (E7-P.2 §1.7 Q-B).
+    BetweenCommands { slice: Duration },
+    /// An explicit `thread-yield` for a parallel owner parked on the stop,
+    /// open until UNTIL unless it ends early. ATTENTION ends it on a quit or
+    /// OS signal that arrives while it is open.
+    YieldHandBack {
+        until: Instant,
+        attention: YieldAttention,
+    },
+}
+
+/// What ends a yield window from Main's side: a new C-g press, seen as a move
+/// of the World quit request's raise epoch (a per-press counter, so a second
+/// press while the first is still pending is seen, and a `thread-signal` of
+/// `quit` aimed at an owner is not), or an OS signal raised during the window.
+/// Read-only: the press itself is consumed after the window by Main's
+/// `maybe_quit`, through the one quit-claim path (`QuitRequest`).
+#[derive(Clone)]
+pub(crate) struct YieldAttention {
+    quit: neovm_value::quit::QuitRequest,
+    quit_epoch: u32,
+    signals_at_entry: bool,
+}
+
+impl YieldAttention {
+    /// Observe QUIT's raise epoch and the OS-signal bits as the window opens.
+    pub(crate) fn capture(quit: &neovm_value::quit::QuitRequest) -> Self {
+        Self {
+            quit_epoch: quit.observe().epoch,
+            quit: quit.clone(),
+            signals_at_entry: Self::os_signal_raised(),
+        }
+    }
+
+    fn os_signal_raised() -> bool {
+        use neovm_value::quit::{ASYNC_ATTENTION, AsyncSource};
+        ASYNC_ATTENTION.is_raised(AsyncSource::OsSignal)
+            || ASYNC_ATTENTION.is_raised(AsyncSource::TerminationSignal)
+    }
+
+    /// A C-g press or an OS signal arrived since [`Self::capture`].
+    fn arrived(&self) -> bool {
+        self.quit.observe().epoch != self.quit_epoch
+            || (!self.signals_at_entry && Self::os_signal_raised())
+    }
 }
 
 /// One Select wait in the deadline index. Field order is the observable
@@ -1317,13 +1395,6 @@ pub(crate) struct EraLink {
     /// in `GroupPort::await_world()`.
     port: Option<GroupPort>,
     turn: GroupTurn,
-    /// Set by a `thread-yield` that found a parallel owner parked on the
-    /// stop this interval holds ([`Control::yield_peer_ready_or_parked`]);
-    /// the next era transfer consumes it and gives the interval back once
-    /// (Case (ii)). One-shot on purpose: a busy owner parks on every stop the
-    /// keeper takes for Main, so a standing "owner parked" condition would
-    /// hand every switch point back and Main would never keep a turn.
-    yield_to_parked_owner: bool,
 }
 
 impl std::fmt::Debug for EraLink {
@@ -1424,6 +1495,13 @@ pub(super) struct ControlState {
     /// pending-signal slot under the Baton in `green_raise_pending_signal`.
     #[cfg(any(test, feature = "test-support"))]
     pending_test_owner_quit: BTreeSet<ThreadKey>,
+    /// Test-only override of [`YIELD_WINDOW_QUANTUM`], so a row can open a
+    /// window long enough that only an early end can close it.
+    #[cfg(any(test, feature = "test-support"))]
+    yield_window_quantum_override: Option<Duration>,
+    /// Test-only: yield windows that released the group turn.
+    #[cfg(any(test, feature = "test-support"))]
+    yield_windows_opened: u64,
 }
 
 impl ControlState {
@@ -4700,25 +4778,55 @@ impl Control {
         self.yield_peer_ready_at(me, Instant::now())
     }
 
-    /// [`Self::yield_peer_ready`] for an explicit `thread-yield`: also true
-    /// when a parallel owner is parked on the stop the open era's interval
-    /// holds (`RingWaiter::owner_parked`). GNU's `thread-yield` lets another
-    /// thread run (thread.c `thread_yield_callback`); such an owner runs again
-    /// only once the interval ends, so this marks the era for one hand-back
-    /// that the next era transfer consumes (`EraLink::yield_to_parked_owner`).
-    /// Main's quit polls and its blocking waits do not come here.
-    pub(crate) fn yield_peer_ready_or_parked(&self, me: ThreadKey) -> bool {
-        if self.yield_peer_ready(me) {
-            return true;
-        }
-        let mut state = self.state();
-        match &mut state.era {
-            EraState::EraOpen(era) if era.waiter.owner_parked() => {
-                era.yield_to_parked_owner = true;
-                true
+    /// What an explicit `thread-yield` by ME hands its turn to.
+    ///
+    /// GNU's `thread-yield` releases the global lock, yields the CPU and
+    /// takes the lock again (thread.c `yield_callback`, :724-731); a thread
+    /// that wins the lock keeps it until its own next switch point. A parallel
+    /// owner parked on the stop the open era's interval holds
+    /// (`RingWaiter::owner_parked`) can run only once that interval ends, so
+    /// the yield opens an idle window for it ([`IdleWindow::YieldHandBack`]),
+    /// also when a Baton peer is ready: a yield between two Baton threads
+    /// would otherwise hand the interval from one to the other inside the
+    /// same stop and the parked owner would never run. Main's quit polls and
+    /// its blocking waits do not come here.
+    pub(crate) fn yield_target(&self, me: ThreadKey) -> YieldTarget {
+        let peer_ready = self.yield_peer_ready(me);
+        let state = self.state();
+        match &state.era {
+            EraState::EraOpen(era) if era.waiter.owner_parked() => YieldTarget::ParkedOwner {
+                quantum: Self::yield_window_quantum(&state),
+            },
+            EraState::EraOpen(_) | EraState::SoloActive | EraState::SoloSurrendered => {
+                if peer_ready {
+                    YieldTarget::Peer
+                } else {
+                    YieldTarget::Stay
+                }
             }
-            EraState::EraOpen(_) | EraState::SoloActive | EraState::SoloSurrendered => false,
         }
+    }
+
+    fn yield_window_quantum(state: &ControlState) -> Duration {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(quantum) = state.yield_window_quantum_override {
+            return quantum;
+        }
+        let _ = state;
+        YIELD_WINDOW_QUANTUM
+    }
+
+    /// Open every later yield window for QUANTUM instead of
+    /// [`YIELD_WINDOW_QUANTUM`] (test-only).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_yield_window_quantum_for_test(&self, quantum: Duration) {
+        self.state().yield_window_quantum_override = Some(quantum);
+    }
+
+    /// Yield windows that released the group turn so far (test-only).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn yield_windows_opened_for_test(&self) -> u64 {
+        self.state().yield_windows_opened
     }
 
     pub(crate) fn yield_peer_ready_at(&self, me: ThreadKey, now: Instant) -> bool {
@@ -5529,7 +5637,6 @@ impl Control {
             requester: Some(requester),
             port: Some(port),
             turn: GroupTurn::Idle,
-            yield_to_parked_owner: false,
         });
         Ok(())
     }
@@ -5622,8 +5729,18 @@ impl Control {
     ///   (which would otherwise poison `Driver::await_world` with
     ///   `Breach::GroupUnexpected`).
     ///
-    /// This helper is the sole `Holding -> Idle` transition site on `Control`.
+    /// This helper and [`Self::release_group_turn_to_idle_as`] are the sole
+    /// `Holding -> Idle` transition sites on `Control`.
     fn release_group_turn_to_idle(state: &mut ControlState, right: TurnRight) {
+        Self::release_group_turn_to_idle_as(state, right, GroupGiveBack::Done);
+    }
+
+    /// [`Self::release_group_turn_to_idle`], saying why the interval ended.
+    fn release_group_turn_to_idle_as(
+        state: &mut ControlState,
+        right: TurnRight,
+        how: GroupGiveBack,
+    ) {
         debug_assert!(
             matches!(&state.era, EraState::EraOpen(era) if era.turn == GroupTurn::Holding),
             "release_group_turn_to_idle requires EraOpen(GroupTurn::Holding), got {:?}",
@@ -5632,7 +5749,7 @@ impl Control {
                 EraState::EraOpen(era) => Some(era.turn),
             }
         );
-        Self::give_back_era_turn(right);
+        Self::give_back_era_turn_as(right, how);
         state.set_era_turn(GroupTurn::Idle);
     }
 
@@ -5732,6 +5849,11 @@ impl Control {
     /// Alloc regions must be closed, parked roots published, World carriers
     /// `CarriedHolder::Stowed`, and carrier TLS parked before calling (Nit 6).
     fn give_back_era_turn(right: TurnRight) {
+        Self::give_back_era_turn_as(right, GroupGiveBack::Done);
+    }
+
+    /// [`Self::give_back_era_turn`], saying why the interval ended.
+    fn give_back_era_turn_as(right: TurnRight, how: GroupGiveBack) {
         let era = match right.into_era() {
             Ok(era) => era,
             Err(_) => {
@@ -5746,7 +5868,7 @@ impl Control {
         let proof = stowed.expect(
             "Nit 6 violation: EraTurnRight must carry StowedForReturn before returning to keeper",
         );
-        lend.give_back(WorldReturned::from_stowed_seat(turn, proof));
+        lend.give_back_as(WorldReturned::from_stowed_seat(turn, proof), how);
     }
 
     /// Synchronous collection inside an open parallel era (L6.7b b4.4 / b5 QB3):
@@ -6606,31 +6728,44 @@ impl Control {
         }
     }
 
-    /// Cooperative fairness slice for `BetweenCommands` (E7-P.2 §1.7 Q-B /
-    /// HIGH #4):
+    /// Release `WorldTurn` to `GroupTurn::Idle` for one [`IdleWindow`] and
+    /// keep ME (Main, or the Baton thread that holds the turn) out of the
+    /// group until the window ends, so the keeper finishes its stop and
+    /// parallel owners run in `Phase::Idle`, outside `AllStopped`. ME waits
+    /// in `Wait::Select { wait_end }` (not eligible), then re-acquires
+    /// `WorldTurn` through the single `wait_while_era_idle` + `transfer_era`
+    /// substrate and resumes in normal round-robin order.
     ///
-    /// Releases `WorldTurn` to `GroupTurn::Idle` (letting the keeper finish
-    /// `AllStopped` -> `Phase::Idle` so pure-compute parallel owners make
-    /// forward progress) and pauses the Baton group for up to `slice` — even
-    /// when a sibling Baton `make-thread` is runnable — waking early only if
-    /// parallel owners finish, raise `RingWaiter`, or shutdown begins. Never
-    /// consults `select_wait_until`, so a saturated queued input stream cannot
-    /// collapse the fairness window. After the slice expires, re-acquires
-    /// `WorldTurn` via `wait_while_era_idle` + `transfer_era` and resumes Main
-    /// (or any runnable sibling Baton thread in normal round-robin order).
-    pub(crate) fn transfer_era_fairness_slice(
+    /// - [`IdleWindow::BetweenCommands`] (E7-P.2 §1.7 Q-B / HIGH #4): pauses
+    ///   the Baton group for the slice even when a sibling Baton thread is
+    ///   runnable; ends early only if parallel owners finish, a ring waiter is
+    ///   raised, or shutdown begins. Never consults `select_wait_until`, so a
+    ///   saturated queued input stream cannot collapse the fairness window.
+    /// - [`IdleWindow::YieldHandBack`]: an explicit `thread-yield` with a
+    ///   parallel owner parked on the stop. The give-back ends the keeper's
+    ///   stop (`GroupGiveBack::ForParkedOwner`), so the owner runs even when
+    ///   the window ends at once. The window lasts until `until` and ends
+    ///   early when no other parallel owner is running
+    ///   ([`Self::yield_window_ends_early`]). It watches no input: GNU's
+    ///   `thread-yield` services neither input nor timers, and readiness that
+    ///   Main's loop never consumes would end every window. Owner tickets,
+    ///   reserve grants and collections do not end it: with the group Idle
+    ///   the keeper serves them without Main.
+    pub(crate) fn transfer_era_idle_window(
         &self,
         me: ThreadKey,
         baton: TurnRight,
         receiver: &mpsc::Receiver<Wake>,
-        slice: Duration,
+        window: IdleWindow,
     ) -> Result<Wake, Handoff> {
         if !baton.is_era() {
             return self.transfer(me, Wait::Runnable, baton, receiver);
         }
         let floor = super::super::parallel_entry::between_commands::MIN_FAIRNESS_SLICE_FLOOR;
-        let effective_slice = slice.max(floor);
-        let deadline = Instant::now() + effective_slice;
+        let deadline = match &window {
+            IdleWindow::BetweenCommands { slice } => Instant::now() + (*slice).max(floor),
+            IdleWindow::YieldHandBack { until, .. } => *until,
+        };
 
         let mut baton = Some(baton);
         let released_to_idle = {
@@ -6638,21 +6773,38 @@ impl Control {
             Self::note_continuation_release(&mut state, me);
             Self::set_wait(&mut state, me, Wait::Select { wait_end: deadline });
             state.physical.insert(me, OwnerLocation::Receiving);
-            if state.closing
+            let keep_turn = state.closing
                 || state.parallel_participant_count() == 0
-                || self.era_ring_waiter(&state)
-            {
-                // Shutdown, no live parallel owners, or a parallel serial turn
-                // is already queued on the ring (`transfer_era` Case (ii)
-                // yields `WorldTurn` directly to the keeper).
+                || match &window {
+                    // A parallel serial turn already queued on the ring:
+                    // `transfer_era` Case (ii) yields `WorldTurn` directly to
+                    // the keeper.
+                    IdleWindow::BetweenCommands { .. } => self.era_ring_waiter(&state),
+                    IdleWindow::YieldHandBack { .. } => false,
+                };
+            if keep_turn {
                 Self::set_wait(&mut state, me, Wait::Runnable);
                 Self::enqueue_ready(&mut state, me);
                 false
             } else {
                 // Release the Baton group to `GroupTurn::Idle` even if a
                 // sibling Baton thread is runnable so `AllStopped::complete()`
-                // opens `Phase::Idle` for pure-compute parallel owners.
-                Self::release_group_turn_to_idle(&mut state, baton.take().expect("era baton held"));
+                // opens `Phase::Idle` for parallel owners.
+                let how = match &window {
+                    IdleWindow::BetweenCommands { .. } => GroupGiveBack::Done,
+                    IdleWindow::YieldHandBack { .. } => {
+                        #[cfg(any(test, feature = "test-support"))]
+                        {
+                            state.yield_windows_opened += 1;
+                        }
+                        GroupGiveBack::ForParkedOwner
+                    }
+                };
+                Self::release_group_turn_to_idle_as(
+                    &mut state,
+                    baton.take().expect("era baton held"),
+                    how,
+                );
                 true
             }
         };
@@ -6661,31 +6813,37 @@ impl Control {
             return self.transfer_era(me, baton.expect("era baton held"), receiver);
         }
 
-        // Wait up to `deadline` while `GroupTurn::Idle` without consulting
-        // `select_wait_until` or waking on sibling Baton threads, ensuring a
-        // real non-zero `Phase::Idle` window while parallel owners are active
-        // and quiet.
         let mut waited_once = false;
         loop {
-            let state = self.state();
+            let mut state = self.state();
             let idle = matches!(&state.era, EraState::EraOpen(era) if era.turn == GroupTurn::Idle);
-            if !idle
-                || state.closing
-                || state.parallel_participant_count() == 0
-                || self.era_ring_waiter(&state)
-            {
+            if !idle || state.closing || state.parallel_participant_count() == 0 {
                 break;
             }
             let now = Instant::now();
-            if now >= deadline && waited_once {
-                break;
-            }
-            let remaining = if now < deadline {
-                deadline.saturating_duration_since(now)
-            } else {
-                floor
+            let wait_step = match &window {
+                IdleWindow::BetweenCommands { .. } => {
+                    if self.era_ring_waiter(&state) || (now >= deadline && waited_once) {
+                        break;
+                    }
+                    let remaining = if now < deadline {
+                        deadline.saturating_duration_since(now)
+                    } else {
+                        floor
+                    };
+                    remaining.min(floor)
+                }
+                IdleWindow::YieldHandBack { attention, .. } => {
+                    if now >= deadline
+                        || self.yield_window_ends_early(&mut state, me, attention, now)
+                    {
+                        break;
+                    }
+                    deadline
+                        .saturating_duration_since(now)
+                        .min(YIELD_WINDOW_ATTENTION_STEP)
+                }
             };
-            let wait_step = remaining.min(floor);
             let _ = self.wait_metadata_changed_timeout(state, wait_step);
             waited_once = true;
         }
@@ -6714,6 +6872,43 @@ impl Control {
                 Err(Handoff::NoRunnable { baton, invariant })
             }
         }
+    }
+
+    /// Whether a yield window ([`IdleWindow::YieldHandBack`]) ends before its
+    /// deadline:
+    /// - no parallel owner other than ME is running: every one has finished,
+    ///   blocked or exited (GNU's winner runs until its own switch point);
+    /// - a Baton peer or native work for Main is ready (GNU's `thread-yield`
+    ///   lets every other thread run). Like [`Self::yield_peer_ready_at`],
+    ///   this first expires elapsed `sleep-for` deadlines and polls the
+    ///   selectors, so a peer whose wait ends inside the window is seen;
+    /// - a C-g press or an OS signal arrived during the window (ATTENTION).
+    /// The owner transitions that end it (`begin_parallel_wait`,
+    /// `unregister_parallel`) notify `metadata_changed`; deadlines and the
+    /// attention word do not, so the window waits in steps of
+    /// [`YIELD_WINDOW_ATTENTION_STEP`].
+    fn yield_window_ends_early(
+        &self,
+        state: &mut ControlState,
+        me: ThreadKey,
+        attention: &YieldAttention,
+        now: Instant,
+    ) -> bool {
+        Self::expire_deadlines(state, now);
+        if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(state))
+            && let Some(Some(select)) = self.select.get()
+            && crate::emacs_core::eval::process_hooks::select_wait_until(*select, now)
+        {
+            Self::wake_selects_at(state, now);
+        }
+        let owner_running = state
+            .waits
+            .iter()
+            .any(|(&key, wait)| key != me && matches!(wait, Wait::ParallelActive));
+        !owner_running
+            || Self::ready_valid_excluding(state, me) > 0
+            || Self::queued_native_work(state) == NativeWork::Ready
+            || attention.arrived()
     }
 
     /// Era-mode switch point for [`Self::transfer`] (L6.7b b4.3):
@@ -6750,11 +6945,7 @@ impl Control {
             let step = {
                 let mut state = self.state();
                 let eligible_now = self.has_eligible_owner_now(&mut state);
-                let yield_to_parked = match &mut state.era {
-                    EraState::EraOpen(era) => std::mem::take(&mut era.yield_to_parked_owner),
-                    EraState::SoloActive | EraState::SoloSurrendered => false,
-                };
-                if self.era_ring_waiter(&state) || yield_to_parked {
+                if self.era_ring_waiter(&state) {
                     if eligible_now {
                         let EraState::EraOpen(era) = &mut state.era else {
                             std::process::abort();
@@ -10175,6 +10366,303 @@ mod tests {
                     Err(err) => panic!("inbox error waiting for WorldReturn: {err:?}"),
                 }
             }
+            main_thread.join().expect("main thread");
+        });
+
+        owner.with_green_runtime(|runtime| {
+            runtime.carried_holder.set(prev_holder);
+        });
+        let (_solo, _wh, _port) = control.close_era(escrowed).expect("close era");
+    }
+
+    /// A yield window (`IdleWindow::YieldHandBack`): Main's give-back ends the
+    /// keeper's stop (`IntervalEnd::YieldedToParked`), Main stays out of the
+    /// group while a parallel owner runs, and the window ends as soon as no
+    /// owner runs, not at its 30 s deadline. A Case (ii) taken for a raised
+    /// ring waiter alone returns `Done` even while an owner is parked, so the
+    /// keeper keeps serving the heads queued behind the group within the stop
+    /// (ring-waiter N1).
+    #[test]
+    fn a_yield_window_ends_the_stop_and_lasts_until_no_owner_runs() {
+        use crate::emacs_core::eval::parallel_entry::driver_core::{GroupMsg, IntervalEnd};
+        use crate::emacs_core::eval::parallel_entry::keeper_driver::KeeperMsg;
+        use crate::emacs_core::eval::parallel_entry::world_turn::{WorldTurn, WorldTurnIdentity};
+        use crate::emacs_core::eval::{Context, ThreadingMode};
+
+        let mut owner =
+            Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+        let baton = owner.start_green_runtime().unwrap();
+        let heap = baton.parallel_heap_identity();
+        let world_handle = baton.era_world_handle().unwrap();
+        let control = owner.with_green_runtime(|runtime| std::sync::Arc::clone(&runtime.control));
+        let main_rx = control.register_main();
+        let escrowed = control
+            .surrender_solo_for_era(TurnRight::Solo(baton))
+            .expect("surrender Solo");
+
+        let (inbox_tx, inbox_rx) = mpsc::channel();
+        let (world_tx, world_rx) = mpsc::sync_channel(1);
+        let waiter = Arc::new(RingWaiter::new_for_test());
+        let port = GroupPort::from_raw_parts_for_test(inbox_tx, world_rx, Arc::clone(&waiter));
+        control.open_era(world_handle, port).expect("open era");
+        let parallel = ThreadKey::Worker(NonZeroU64::new(9).unwrap());
+        let (_wake, _hint) = control.register_parallel(parallel);
+        control.set_yield_window_quantum_for_test(Duration::from_secs(30));
+
+        let prev_holder = owner.with_green_runtime(|runtime| {
+            runtime
+                .carried_holder
+                .replace(crate::emacs_core::eval::green::CarriedHolder::Stowed)
+        });
+        let lend = move |epoch: u64| {
+            let epoch = NonZeroU64::new(epoch).unwrap();
+            world_tx
+                .send(GroupMsg::World {
+                    turn: WorldTurn::cut_for_test(WorldTurnIdentity { heap, epoch }),
+                    epoch,
+                })
+                .expect("lend World");
+        };
+        // The next keeper message other than a deadlock query (answered
+        // Busy), or None after TIMEOUT.
+        let next_within = |timeout: Duration| loop {
+            match inbox_rx.recv_timeout(timeout) {
+                Ok(KeeperMsg::IdleQuery { reply }) => {
+                    let _ = reply.try_send(IdleStatus::Busy);
+                }
+                Ok(message) => return Some(message),
+                Err(mpsc::RecvTimeoutError::Timeout) => return None,
+                Err(err) => panic!("keeper inbox: {err:?}"),
+            }
+        };
+        let next = || next_within(Duration::from_secs(5)).expect("keeper message");
+        let (step_tx, step_rx) = mpsc::sync_channel::<()>(0);
+
+        std::thread::scope(|scope| {
+            // The scope owns the World sender: a failed assertion drops it
+            // while unwinding, so Main's wait for a lend ends instead of
+            // hanging the row until the nextest timeout.
+            let lend = lend;
+            let ctrl = Arc::clone(&control);
+            let waiter_t = Arc::clone(&waiter);
+            let main_thread = scope.spawn(move || {
+                let right = ctrl.acquire_initial_era_turn().expect("initial turn");
+                // 1. The owner is parked on the stop; Main's explicit yield
+                // opens a window for it.
+                let parked = waiter_t.park_owner();
+                let YieldTarget::ParkedOwner { quantum } = ctrl.yield_target(ThreadKey::Main)
+                else {
+                    panic!("a parked owner is the yield's target");
+                };
+                let opened = Instant::now();
+                let Wake::Resume(right) = ctrl
+                    .transfer_era_idle_window(
+                        ThreadKey::Main,
+                        right,
+                        &main_rx,
+                        IdleWindow::YieldHandBack {
+                            until: opened + quantum,
+                            attention: YieldAttention::capture(
+                                &neovm_value::quit::QuitRequest::new(),
+                            ),
+                        },
+                    )
+                    .expect("yield window")
+                else {
+                    panic!("expected Wake::Resume after the window");
+                };
+                drop(parked);
+                // 2. Parked again, no yield: a raised ring waiter alone.
+                let parked = waiter_t.park_owner();
+                step_rx.recv().expect("step");
+                waiter_t.set_for_test(true);
+                let Wake::Resume(right) = ctrl
+                    .transfer(ThreadKey::Main, Wait::Runnable, right, &main_rx)
+                    .expect("ring-waiter transfer")
+                else {
+                    panic!("expected Wake::Resume after the ring-waiter return");
+                };
+                drop(parked);
+                ctrl.release_era_turn_to_idle(right);
+            });
+
+            // The ends are checked after the protocol completes, so a wrong
+            // end fails the row instead of leaving Main waiting for a World.
+            let end_of = |message: KeeperMsg| match message {
+                KeeperMsg::WorldReturn { end, .. } => match end {
+                    IntervalEnd::Done => "Done",
+                    IntervalEnd::YieldedToParked => "YieldedToParked",
+                    IntervalEnd::Collect { .. } => "Collect",
+                },
+                _ => "not a WorldReturn",
+            };
+            assert!(matches!(next(), KeeperMsg::BatonRequest));
+            lend(1);
+            let after_yield = end_of(next());
+            // The owner still runs: Main asks for nothing.
+            let during_window = next_within(Duration::from_millis(300)).is_none();
+            // The owner blocks: the window ends long before its deadline.
+            let blocked = Instant::now();
+            control.begin_parallel_wait(parallel, Wait::Condition(ConditionId::new(1)));
+            assert!(matches!(next(), KeeperMsg::BatonRequest));
+            let window_end_latency = blocked.elapsed();
+            lend(2);
+            step_tx.send(()).expect("step");
+            let after_ring_waiter = end_of(next());
+            waiter.set_for_test(false);
+            assert!(matches!(next(), KeeperMsg::BatonRequest));
+            lend(3);
+            let after_release = end_of(next());
+            main_thread.join().expect("main thread");
+            assert!(during_window, "Main re-requested while the owner ran");
+            assert!(
+                window_end_latency < Duration::from_secs(5),
+                "the window outlived the running owner: {window_end_latency:?}"
+            );
+            assert_eq!(
+                (after_yield, after_ring_waiter, after_release),
+                ("YieldedToParked", "Done", "Done"),
+                "only the yield window ends the stop"
+            );
+        });
+
+        control.end_parallel_wait(parallel);
+        control.unregister_parallel(parallel);
+        owner.with_green_runtime(|runtime| {
+            runtime.carried_holder.set(prev_holder);
+        });
+        let (_solo, _wh, _port) = control.close_era(escrowed).expect("close era");
+    }
+
+    /// A yield window ends on a C-g press made while it is open, even when an
+    /// earlier press is still pending (lead #21564 item 3): the window
+    /// compares the quit request's raise counter with its value at the yield,
+    /// not the attention word, which stays raised while any press is pending.
+    /// The first press here is never consumed; the second, 300 ms into a
+    /// 30 s window, must end it. Mutations (no attention end, or comparing
+    /// the raised word): Main asks for its turn only at the deadline, and the
+    /// row fails on its 5 s wait for the keeper message.
+    #[test]
+    fn a_quit_press_ends_a_yield_window_while_an_earlier_one_is_pending() {
+        use crate::emacs_core::eval::parallel_entry::driver_core::{GroupMsg, IntervalEnd};
+        use crate::emacs_core::eval::parallel_entry::keeper_driver::KeeperMsg;
+        use crate::emacs_core::eval::parallel_entry::world_turn::{WorldTurn, WorldTurnIdentity};
+        use crate::emacs_core::eval::{Context, ThreadingMode};
+
+        let mut owner =
+            Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+        let baton = owner.start_green_runtime().unwrap();
+        let heap = baton.parallel_heap_identity();
+        let world_handle = baton.era_world_handle().unwrap();
+        let control = owner.with_green_runtime(|runtime| std::sync::Arc::clone(&runtime.control));
+        let main_rx = control.register_main();
+        let escrowed = control
+            .surrender_solo_for_era(TurnRight::Solo(baton))
+            .expect("surrender Solo");
+
+        let (inbox_tx, inbox_rx) = mpsc::channel();
+        let (world_tx, world_rx) = mpsc::sync_channel(1);
+        let waiter = Arc::new(RingWaiter::new_for_test());
+        let port = GroupPort::from_raw_parts_for_test(inbox_tx, world_rx, Arc::clone(&waiter));
+        control.open_era(world_handle, port).expect("open era");
+        let parallel = ThreadKey::Worker(NonZeroU64::new(9).unwrap());
+        let (_wake, _hint) = control.register_parallel(parallel);
+        control.set_yield_window_quantum_for_test(Duration::from_secs(30));
+
+        let prev_holder = owner.with_green_runtime(|runtime| {
+            runtime
+                .carried_holder
+                .replace(crate::emacs_core::eval::green::CarriedHolder::Stowed)
+        });
+        let lend = move |epoch: u64| {
+            let epoch = NonZeroU64::new(epoch).unwrap();
+            world_tx
+                .send(GroupMsg::World {
+                    turn: WorldTurn::cut_for_test(WorldTurnIdentity { heap, epoch }),
+                    epoch,
+                })
+                .expect("lend World");
+        };
+        let next_within = |timeout: Duration| loop {
+            match inbox_rx.recv_timeout(timeout) {
+                Ok(KeeperMsg::IdleQuery { reply }) => {
+                    let _ = reply.try_send(IdleStatus::Busy);
+                }
+                Ok(message) => return Some(message),
+                Err(mpsc::RecvTimeoutError::Timeout) => return None,
+                Err(err) => panic!("keeper inbox: {err:?}"),
+            }
+        };
+        let quit = neovm_value::quit::QuitRequest::new();
+        // The first press stays pending for the whole row.
+        quit.request();
+
+        std::thread::scope(|scope| {
+            // The scope owns the World sender: a failed assertion drops it
+            // while unwinding, so Main's wait for a lend ends instead of
+            // hanging the row until the nextest timeout.
+            let lend = lend;
+            let ctrl = Arc::clone(&control);
+            let waiter_t = Arc::clone(&waiter);
+            let quit_t = quit.clone();
+            let main_thread = scope.spawn(move || {
+                let right = ctrl.acquire_initial_era_turn().expect("initial turn");
+                let parked = waiter_t.park_owner();
+                let YieldTarget::ParkedOwner { quantum } = ctrl.yield_target(ThreadKey::Main)
+                else {
+                    panic!("a parked owner is the yield's target");
+                };
+                let Wake::Resume(right) = ctrl
+                    .transfer_era_idle_window(
+                        ThreadKey::Main,
+                        right,
+                        &main_rx,
+                        IdleWindow::YieldHandBack {
+                            until: Instant::now() + quantum,
+                            attention: YieldAttention::capture(&quit_t),
+                        },
+                    )
+                    .expect("yield window")
+                else {
+                    panic!("expected Wake::Resume after the window");
+                };
+                drop(parked);
+                ctrl.release_era_turn_to_idle(right);
+            });
+
+            assert!(matches!(
+                next_within(Duration::from_secs(5)),
+                Some(KeeperMsg::BatonRequest)
+            ));
+            lend(1);
+            let yielded = matches!(
+                next_within(Duration::from_secs(5)),
+                Some(KeeperMsg::WorldReturn {
+                    end: IntervalEnd::YieldedToParked,
+                    ..
+                })
+            );
+            // The owner runs and the earlier press is pending: Main asks for
+            // nothing.
+            let during_window = next_within(Duration::from_millis(300)).is_none();
+            let pressed = Instant::now();
+            quit.request();
+            let asked = matches!(
+                next_within(Duration::from_secs(5)),
+                Some(KeeperMsg::BatonRequest)
+            );
+            let latency = pressed.elapsed();
+            if asked {
+                lend(2);
+                let _ = next_within(Duration::from_secs(5));
+            }
+            control.unregister_parallel(parallel);
+            assert!(yielded, "the window's give-back ends the stop");
+            assert!(during_window, "Main re-requested before the second press");
+            assert!(
+                asked,
+                "the second press did not end the window within 5 s ({latency:?})"
+            );
             main_thread.join().expect("main thread");
         });
 

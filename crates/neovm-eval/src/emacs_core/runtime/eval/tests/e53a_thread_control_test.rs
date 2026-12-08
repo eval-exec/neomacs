@@ -2584,6 +2584,10 @@ fn e53a_blocker2_post_detach_poisoned_fails_closed_without_restoring_scope() {
                 None,
                 "ParallelOwnerControl::drop must unregister key on fail-closed unwind"
             );
+            assert!(
+                !crate::emacs_core::eval::parallel_entry::serial_detach::has_any_active_serial_turn_marker_for_test(),
+                "ACTIVE_SERIAL_TURN must be clear after fail-closed post-detach unwind"
+            );
             // Re-acquire one real turn on the healthy underlying `port` so
             // `state.reattach` retires the parked `RootBatchLease` from
             // `GreenRuntime::parked` before normal era teardown.
@@ -2601,10 +2605,19 @@ fn e53a_blocker2_post_detach_poisoned_fails_closed_without_restoring_scope() {
             let mut turn2 = begin_turn(state, home, (grant2, lend2), port, standalone)
                 .ok()
                 .expect("cleanup begin");
+            assert!(
+                !turn2.enter_turn_saw_occupied_for_test(),
+                "FreshTurn begin_turn after post-detach unwind must see ACTIVE_SERIAL_TURN == None in enter_turn (release-fast & dev)"
+            );
             turn2.with_world(|ev| {
+                assert!(ev.in_active_serial_turn());
                 let _ = ev.threads.finish_thread(key.id(), Value::NIL);
             });
             turn2.end(port).ok().expect("cleanup end");
+            assert!(
+                !crate::emacs_core::eval::parallel_entry::serial_detach::has_any_active_serial_turn_marker_for_test(),
+                "ACTIVE_SERIAL_TURN must be clear after cleanup turn end"
+            );
             done.store(true, Ordering::Release);
         },
         move |main, _control| {

@@ -1,8 +1,10 @@
 //! Architecture gate and negative fixtures for the explicit source scanner.
 //!
 //! Inputs are syntax fixtures, not alternative native implementations. The
-//! resulting mock source/output trees stay under this worktree's tmp/pentry.
+//! mock input trees stay under this worktree's tmp/pentry; the architecture
+//! output is scoped by the shared test scratch owner.
 
+use neomacs_test_env::TestScratchDir;
 use std::fs;
 use std::path::PathBuf;
 
@@ -10,7 +12,7 @@ use std::path::PathBuf;
 mod generator;
 
 struct Fixture {
-    _directory: tempfile::TempDir,
+    _directory: neomacs_test_env::TestScratchDir,
     manifest: PathBuf,
     project: PathBuf,
     output: PathBuf,
@@ -18,11 +20,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(input: &str) -> Self {
-        let evidence = neomacs_infra::crate_root!().join("../../tmp/pentry/generator-fixtures");
-        fs::create_dir_all(&evidence).expect("create worktree fixture evidence directory");
-        let directory = tempfile::Builder::new()
-            .prefix("inventory-")
-            .tempdir_in(evidence)
+        let directory = neomacs_test_env::TestScratchDir::new("pentry-inventory-fixture")
             .expect("create isolated inventory fixture");
         let manifest = directory.path().join("crate");
         let project = directory.path().join("project");
@@ -411,13 +409,8 @@ fn architecture_pentry_inventory_source_matches_cold_sidecar() {
         !build_script.contains("build_support/pentry_inventory.rs"),
         "the full-source inventory scanner belongs in the architecture gate, not build.rs"
     );
-    let evidence = project.join("tmp/pentry/architecture-inventory");
-    fs::create_dir_all(&evidence).expect("architecture artifact root");
-    let output = tempfile::Builder::new()
-        .prefix("catalog-")
-        .tempdir_in(evidence)
-        .expect("independent architecture artifact directory")
-        .keep();
+    let output = TestScratchDir::new("pentry-architecture")
+        .expect("independent architecture artifact directory");
     generator::generate(&manifest, &project, &output)
         .unwrap_or_else(|error| panic!("primitive inventory architecture gate: {error}"));
     let generated = fs::read(output.join("pentry_inventory.rs")).expect("fresh source inventory");

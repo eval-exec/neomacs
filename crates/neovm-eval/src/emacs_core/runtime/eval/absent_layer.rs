@@ -865,6 +865,10 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_panic("ABSENT-LAYER core::wait.service_timers_without_redisplay");
             }
 
+            pub(crate) fn wait_swallow_events(ctx: &mut Context, do_display: bool) -> Result<(), Flow> {
+                absent_layer_panic("ABSENT-LAYER core::wait.swallow_events");
+            }
+
             pub(crate) fn wait_for_command_input_with_idle_policy(ctx: &mut Context, deadline: Option<std::time::Instant>, idle_policy: IdleTransitionPolicy) -> Result<CommandInputWaitOutcome, Flow> {
                 absent_layer_panic("ABSENT-LAYER core::wait.wait_for_command_input_with_idle_policy");
             }
