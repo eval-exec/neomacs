@@ -765,6 +765,7 @@ impl BufferSourceOutputSetup {
             crate::string_property_snapshot::StringSourceRootScope::Rooted(
                 evaluator.owned_root_retainer(),
             ),
+            params.overline_margin,
         );
         let measured = render_or_retain_window_chrome(
             output.reborrow(),
@@ -1160,6 +1161,7 @@ impl BufferSourceOutputSetup {
                 crate::string_property_snapshot::StringSourceRootScope::Rooted(
                     evaluator.owned_root_retainer(),
                 ),
+                params.overline_margin,
             );
 
             // Install retained body rows verbatim (already bidi-finalized), with
@@ -1576,6 +1578,7 @@ impl BufferSourceOutputSetup {
                 crate::string_property_snapshot::StringSourceRootScope::Rooted(
                     evaluator.owned_root_retainer(),
                 ),
+                params.overline_margin,
             );
 
             // Redisplay positions: window_end is the LAST visible row.
@@ -2287,6 +2290,7 @@ impl BufferSourceOutputSetup {
             crate::string_property_snapshot::StringSourceRootScope::Rooted(
                 evaluator.owned_root_retainer(),
             ),
+            params.overline_margin,
         );
         let mut output_emitter = output_emitter;
         let redisplay_positions = walk_setup.install_body(

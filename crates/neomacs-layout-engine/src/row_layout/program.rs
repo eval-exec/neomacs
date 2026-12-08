@@ -44,6 +44,7 @@ pub(crate) enum RowProgramError {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RowProgramGeometry {
     pub inherited_line_spacing: f32,
+    pub overline_margin: crate::types::OverlineMargin,
     pub character_wrap: bool,
     pub word_wrap: bool,
     pub word_wrap_policy: neovm_core::window::WordWrapPolicy,
@@ -231,7 +232,14 @@ struct Measurements {
     char_width: f32,
     advances: FxHashMap<(char, FaceId, u8), Option<f32>>,
     vertical: FxHashMap<(char, FaceId), Option<DisplayRowVerticalMetrics>>,
-    faces: FxHashMap<FaceId, (Option<f32>, Option<DisplayRowVerticalMetrics>)>,
+    faces: FxHashMap<
+        FaceId,
+        (
+            Option<f32>,
+            Option<DisplayRowVerticalMetrics>,
+            Option<DisplayRowVerticalMetrics>,
+        ),
+    >,
     missing: bool,
 }
 
@@ -243,12 +251,9 @@ impl Measurements {
         base: FaceId,
     ) {
         let face = render_face_ref_id(item.face, base);
-        self.faces.entry(face).or_insert_with(|| {
-            (
-                measurer.face_space_width_px(face),
-                measurer.face_vertical_metrics_px(face),
-            )
-        });
+        self.faces
+            .entry(face)
+            .or_insert_with(|| measurer.face_capture_metrics_px(face));
         let text = match &item.kind {
             DisplayItemKind::TextRun(run) => run.text.as_ref(),
             DisplayItemKind::SourceMappedText(run) => run.text.as_ref(),
@@ -314,6 +319,18 @@ impl DisplayGlyphMeasurer for Measurements {
         self.faces
             .get(&face)
             .map(|entry| entry.1)
+            .unwrap_or_else(|| {
+                self.missing = true;
+                None
+            })
+    }
+    fn space_width_vertical_metrics_px(
+        &mut self,
+        face: FaceId,
+    ) -> Option<DisplayRowVerticalMetrics> {
+        self.faces
+            .get(&face)
+            .map(|entry| entry.2)
             .unwrap_or_else(|| {
                 self.missing = true;
                 None
@@ -667,6 +684,7 @@ impl RowProgram {
             self.geometry.metrics.char_width(),
             crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
             DisplayRowMeasurementMode::ConcreteFont,
+            self.geometry.overline_margin,
         );
         for (operation, plan) in &mut self.operations {
             if cancelled() {
@@ -877,6 +895,7 @@ impl RowProgram {
                             self.geometry.metrics.char_width(),
                             crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
                             DisplayRowMeasurementMode::ConcreteFont,
+                            self.geometry.overline_margin,
                         );
                     let plan = measure_item_text_run(
                         &item,

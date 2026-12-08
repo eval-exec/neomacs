@@ -117,10 +117,12 @@ fn unseen_row_worker_glyphs_match_canonical_window_body() {
         metrics.char_width(),
         GlyphAdvanceQuantization::PreserveLogicalPixels,
         mode,
+        crate::types::OverlineMargin::GNU_DEFAULT,
     );
     let program = RowProgram::capture(
         RowProgramGeometry {
             inherited_line_spacing: 0.0,
+            overline_margin: crate::types::OverlineMargin::GNU_DEFAULT,
             character_wrap: false,
             word_wrap: false,
             word_wrap_policy: Default::default(),

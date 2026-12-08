@@ -128,6 +128,8 @@ mod line_spacing;
 mod no_op_chrome_source;
 #[path = "no_safe_exhaustion_test.rs"]
 mod no_safe_exhaustion_test;
+#[path = "../../tests/engine_overline_margin_test.rs"]
+mod overline_margin;
 #[path = "sparse_exhaustion_test.rs"]
 mod sparse_exhaustion_test;
 #[path = "../../tests/engine_trailing_whitespace_test.rs"]
@@ -2023,6 +2025,7 @@ fn test_window_params() -> WindowParams {
         fill_column_indicator_char: '|',
         fill_column_indicator_fg: 0,
         extra_line_spacing: 0.0,
+        overline_margin: crate::types::OverlineMargin::GNU_DEFAULT,
         selective_display: 0,
         escape_glyph_fg: 0,
         nobreak_char_display: crate::types::NobreakDisplayMode::Literal,
@@ -2347,8 +2350,11 @@ fn render_buffer_text_source_shadow_row(
         StringSourceRootScope::CallbackFree,
     );
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00ff_ffff, 0x0000_0000, 14.0, None);
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
@@ -24619,8 +24625,11 @@ fn render_buffer_plain_item_source_shadow_row(
         RenderFaceRef::FaceId(base_face_id),
     );
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00ff_ffff, 0x0000_0000, 14.0, None);
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(base_face_id.get() + 1);
@@ -24705,8 +24714,11 @@ fn render_buffer_plain_item_prefix_shadow_row_at(
         RenderFaceRef::FaceId(base_face_id),
     );
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00ff_ffff, 0x0000_0000, 14.0, None);
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(base_face_id.get() + 1);
@@ -26295,8 +26307,11 @@ fn assert_segmented_plain_shadow_row(
     let base_face_id =
         crate::display_row::face_state::stable_face_id_for_resolved(&mut face_ids, &base_resolved);
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let shadow_row = DisplayRowSourceFragmentFrame::new(
         DisplayRowGeometry::new(
             0.0,

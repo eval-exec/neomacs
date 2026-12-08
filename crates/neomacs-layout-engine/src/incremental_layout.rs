@@ -235,6 +235,8 @@ pub struct RetainedWindowKey {
     // so they live in the key and the derived PartialEq compares them.
     /// `line-spacing` extra pixels per row; changes row height + window_end.
     pub extra_line_spacing: f32,
+    /// Effective `overline-margin`; changes row height + window_end.
+    pub overline_margin: crate::types::OverlineMargin,
     /// GNU `default_line_pixel_height` (`src/xdisp.c:1595-1624`): frame line
     /// height plus resolved buffer/default/frame `line-spacing` in pixels.
     /// Drives `ScrollMargin::pixels` on cursor-only replay.
@@ -533,6 +535,7 @@ impl RetainedWindowKey {
             glyph_matrix_rows: p.glyph_matrix_rows,
             font_pixel_size: p.font_pixel_size,
             extra_line_spacing: p.extra_line_spacing,
+            overline_margin: p.overline_margin,
             default_line_pixel_height: default_line_pixel_height(
                 p.char_height,
                 neovm_core::window::WindowId(p.window_id as u64),
@@ -746,6 +749,7 @@ impl RetainedWindowKey {
             glyph_matrix_rows,
             font_pixel_size,
             extra_line_spacing,
+            overline_margin,
             default_line_pixel_height,
             selective_display,
             selected,

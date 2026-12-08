@@ -281,6 +281,7 @@ fn render_mock_display_area(request: MockDisplayAreaRenderRequest<'_>) {
     let mut executor = DisplayRowRenderExecutor::new(
         font_metrics,
         DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::ZERO,
         face_resolver,
         None,
         face_ids,

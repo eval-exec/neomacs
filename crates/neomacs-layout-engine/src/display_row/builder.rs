@@ -178,8 +178,12 @@ impl DisplayRowVerticalMetrics {
     fn with_vertical_offset(self, offset_px: f32) -> Self {
         let ascent = self.ascent_px.max(0.0).min(self.height_px.max(0.0));
         let descent = (self.height_px - ascent).max(0.0);
-        let shifted_ascent = (ascent - offset_px).max(0.0);
-        let shifted_descent = (descent + offset_px).max(0.0);
+        // GNU `take_vertical_position_into_account` (`src/xdisp.c:32363-32376`)
+        // enlarges only the displaced side and retains the opposite extent,
+        // matching `display_row_visible_content_metrics_opt` and
+        // `OmittedVisibleExtents::record_metrics`.
+        let shifted_ascent = ascent - offset_px.min(0.0);
+        let shifted_descent = descent + offset_px.max(0.0);
         Self::new(shifted_ascent + shifted_descent, shifted_ascent)
     }
 
@@ -631,10 +635,36 @@ pub(crate) trait DisplayGlyphMeasurer {
     }
 
     /// Global metrics of the face's primary font, independent of which font
-    /// would cover a concrete character.  GNU uses these for stretch glyphs
-    /// produced by `(space-width ...)`.
+    /// would cover a concrete character.
     fn face_vertical_metrics_px(&mut self, _face_id: FaceId) -> Option<DisplayRowVerticalMetrics> {
         None
+    }
+
+    /// Decorated vertical metrics of the face's primary font for a stretched
+    /// `(space-width FACTOR)` space glyph, including `:box` and `overline-margin`
+    /// (GNU `gui_produce_glyphs`, `src/xdisp.c:33711-33739`).
+    fn space_width_vertical_metrics_px(
+        &mut self,
+        face_id: FaceId,
+    ) -> Option<DisplayRowVerticalMetrics> {
+        self.face_vertical_metrics_px(face_id)
+    }
+
+    /// Capture `(space_width, undecorated_vertical, space_width_vertical)` in a
+    /// single font lookup per face for `RowProgram` measurement capture.
+    fn face_capture_metrics_px(
+        &mut self,
+        face_id: FaceId,
+    ) -> (
+        Option<f32>,
+        Option<DisplayRowVerticalMetrics>,
+        Option<DisplayRowVerticalMetrics>,
+    ) {
+        (
+            self.face_space_width_px(face_id),
+            self.face_vertical_metrics_px(face_id),
+            self.space_width_vertical_metrics_px(face_id),
+        )
     }
 
     /// The face primary font's space advance.  This deliberately differs
@@ -2983,7 +3013,15 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                     self.writer
                         .glyph_measurer
                         .as_deref_mut()
+                        .and_then(|measurer| measurer.space_width_vertical_metrics_px(face_id))
+                });
+                let raise_reference_height = item_layout.raise.and_then(|_| {
+                    self.writer
+                        .glyph_measurer
+                        .as_deref_mut()
                         .and_then(|measurer| measurer.face_vertical_metrics_px(face_id))
+                        .map(|m| m.height_px)
+                        .filter(|h| *h > 0.0)
                 });
                 let face_fallback_vertical = self
                     .writer
@@ -3042,9 +3080,8 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                             .as_deref_mut()
                             .and_then(|measurer| measurer.glyph_vertical_metrics_px(ch, face_id))
                     };
-                    let ref_h = glyph_vertical
-                        .map(|m| m.height_px)
-                        .filter(|h| *h > 0.0)
+                    let ref_h = raise_reference_height
+                        .or_else(|| glyph_vertical.map(|m| m.height_px).filter(|h| *h > 0.0))
                         .unwrap_or(self.writer.layout.height_px);
                     let offset = item_layout.vertical_offset_px(ref_h);
                     if let Some(vmetrics) = glyph_vertical {
@@ -3912,7 +3949,17 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             let face_vertical_metrics = applied_space_width.and_then(|_| {
                 self.glyph_measurer
                     .as_deref_mut()
+                    .and_then(|measurer| measurer.space_width_vertical_metrics_px(face_id))
+            });
+            // GNU `handle_single_display_spec` (`src/xdisp.c:6325-6328`) computes
+            // `(raise FACTOR)` against the face's primary font height, before
+            // `:box` or `overline-margin` are added to `it->ascent`.
+            let raise_reference_height = item_layout.raise.and_then(|_| {
+                self.glyph_measurer
+                    .as_deref_mut()
                     .and_then(|measurer| measurer.face_vertical_metrics_px(face_id))
+                    .map(|m| m.height_px)
+                    .filter(|h| *h > 0.0)
             });
             for glyph in &mut self.row.glyphs[area_index][before_len..] {
                 if matches!(glyph.glyph_type, GlyphType::Char { ch: ' ' }) {
@@ -3930,11 +3977,9 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
                         }
                     }
                 }
-                let reference_height = if glyph.pixel_height > 0.0 {
-                    glyph.pixel_height
-                } else {
-                    self.layout.height_px
-                };
+                let reference_height = raise_reference_height
+                    .or_else(|| (glyph.pixel_height > 0.0).then_some(glyph.pixel_height))
+                    .unwrap_or(self.layout.height_px);
                 glyph.vertical_offset_px = item_layout.vertical_offset_px(reference_height);
             }
         } else {
@@ -4248,8 +4293,24 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
 
     fn push_glyphless(&mut self, glyphless: DisplayGlyphless, face_id: FaceId, charpos: usize) {
         if let GlyphlessMethod::Acronym(acronym) = glyphless.method {
+            let area_index = self.area_index();
+            let before_len = self.row.glyphs[area_index].len();
+            // GNU `produce_glyphless_glyph` (`src/xdisp.c:33429`) never applies
+            // `IT_APPLY_FACE_BOX` or `overline-margin` to glyphless acronyms.
+            let undecorated = self
+                .glyph_measurer
+                .as_deref_mut()
+                .and_then(|measurer| measurer.face_vertical_metrics_px(face_id));
             for ch in acronym.tty_text().chars() {
                 self.push_text_char(ch, face_id, charpos);
+            }
+            if let Some(metrics) = undecorated {
+                for glyph in &mut self.row.glyphs[area_index][before_len..] {
+                    if !glyph.padding {
+                        glyph.pixel_height = metrics.height_px;
+                        glyph.pixel_ascent = metrics.ascent_px;
+                    }
+                }
             }
             return;
         }

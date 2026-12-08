@@ -22,6 +22,7 @@ fn fixed_terminal_capability_requires_no_font_logical_mode_and_valid_face() {
         8.0,
         GlyphAdvanceQuantization::SnapToIntegerPixels,
         DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
     );
     let fixed = logical
         .fixed_terminal_cell_advances(FaceId::new(2), 8.0)
@@ -46,6 +47,7 @@ fn fixed_terminal_capability_requires_no_font_logical_mode_and_valid_face() {
         8.0,
         GlyphAdvanceQuantization::PreserveLogicalPixels,
         DisplayRowMeasurementMode::ConcreteFont,
+        crate::types::OverlineMargin::GNU_DEFAULT,
     );
     assert!(
         concrete
@@ -59,6 +61,7 @@ fn fixed_terminal_capability_requires_no_font_logical_mode_and_valid_face() {
         8.0,
         GlyphAdvanceQuantization::SnapToIntegerPixels,
         DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
     );
     assert!(
         logical_with_fonts
@@ -88,6 +91,7 @@ fn fixed_terminal_fractional_face_width_preserves_wide_glyphs_and_clipping() {
             8.0,
             GlyphAdvanceQuantization::SnapToIntegerPixels,
             DisplayRowMeasurementMode::LogicalCells,
+            crate::types::OverlineMargin::GNU_DEFAULT,
         );
         let row_layout = layout();
         let mut row = GlyphRow::new(GlyphRowRole::Text);
@@ -169,6 +173,7 @@ fn fixed_terminal_capability_is_once_per_item_and_keeps_tab_callback_path() {
             8.0,
             GlyphAdvanceQuantization::SnapToIntegerPixels,
             DisplayRowMeasurementMode::LogicalCells,
+            crate::types::OverlineMargin::GNU_DEFAULT,
         ),
         capability_queries: Cell::new(0),
         glyph_calls: Vec::new(),
@@ -330,6 +335,7 @@ fn fixed_terminal_special_kinds_keep_existing_emission_and_lookup_rules() {
                 8.0,
                 GlyphAdvanceQuantization::SnapToIntegerPixels,
                 DisplayRowMeasurementMode::LogicalCells,
+                crate::types::OverlineMargin::GNU_DEFAULT,
             ),
             capability_queries: Cell::new(0),
             glyph_calls: Vec::new(),
@@ -357,6 +363,7 @@ fn fixed_terminal_special_kinds_keep_existing_emission_and_lookup_rules() {
             8.0,
             GlyphAdvanceQuantization::SnapToIntegerPixels,
             DisplayRowMeasurementMode::LogicalCells,
+            crate::types::OverlineMargin::GNU_DEFAULT,
         ),
         capability_queries: Cell::new(0),
         glyph_calls: Vec::new(),
@@ -388,6 +395,7 @@ fn fixed_terminal_missing_face_keeps_row_fallback_geometry() {
         8.0,
         GlyphAdvanceQuantization::SnapToIntegerPixels,
         DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
     );
     let row_layout = layout();
     let mut row = GlyphRow::new(GlyphRowRole::Text);
@@ -520,6 +528,7 @@ fn fixed_terminal_final_geometry_matches_character_path_for_distinct_fallbacks_a
                 measurer_fallback,
                 quantization,
                 DisplayRowMeasurementMode::LogicalCells,
+                crate::types::OverlineMargin::GNU_DEFAULT,
             ),
             capability_queries: Cell::new(0),
             glyph_calls: Vec::new(),
@@ -532,6 +541,7 @@ fn fixed_terminal_final_geometry_matches_character_path_for_distinct_fallbacks_a
                 measurer_fallback,
                 quantization,
                 DisplayRowMeasurementMode::LogicalCells,
+                crate::types::OverlineMargin::GNU_DEFAULT,
             ),
             glyph_calls: Vec::new(),
         };
@@ -582,6 +592,7 @@ fn fixed_terminal_stored_explicit_per_char_plan_keeps_capability_and_default_non
             8.0,
             GlyphAdvanceQuantization::SnapToIntegerPixels,
             DisplayRowMeasurementMode::LogicalCells,
+            crate::types::OverlineMargin::GNU_DEFAULT,
         ),
         capability_queries: Cell::new(0),
         glyph_calls: Vec::new(),
@@ -716,6 +727,7 @@ fn fixed_terminal_short_empty_special_and_rejected_items_preserve_callback_geome
                 8.0,
                 GlyphAdvanceQuantization::SnapToIntegerPixels,
                 DisplayRowMeasurementMode::LogicalCells,
+                crate::types::OverlineMargin::GNU_DEFAULT,
             ),
             capability_queries: Cell::new(0),
             glyph_calls: Vec::new(),
@@ -728,6 +740,7 @@ fn fixed_terminal_short_empty_special_and_rejected_items_preserve_callback_geome
                 8.0,
                 GlyphAdvanceQuantization::SnapToIntegerPixels,
                 DisplayRowMeasurementMode::LogicalCells,
+                crate::types::OverlineMargin::GNU_DEFAULT,
             ),
             glyph_calls: Vec::new(),
         };

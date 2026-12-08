@@ -528,6 +528,7 @@ impl<'emit> BufferSourceOutputState<'emit> {
         output_emitter: &'output mut WindowOutputEmitter,
         font_metrics: &'output mut Option<FontMetricsService>,
         measurement_mode: DisplayRowMeasurementMode,
+        overline_margin: crate::types::OverlineMargin,
         faces: WindowFaces<'output, FS>,
         resolve_images_sync: bool,
     ) -> TextRowSourceRenderState<'output, FS> {
@@ -540,6 +541,7 @@ impl<'emit> BufferSourceOutputState<'emit> {
             .with_resolve_images_sync(resolve_images_sync),
             font_metrics,
             measurement_mode,
+            overline_margin,
             faces,
         )
     }

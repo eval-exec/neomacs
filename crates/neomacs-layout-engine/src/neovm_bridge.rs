@@ -1077,6 +1077,14 @@ pub fn frame_params_from_neovm(
         divider_first_fg: face_fg_pixel(face_table, FixedFace::WindowDividerFirstPixel, fg),
         divider_last_fg: face_fg_pixel(face_table, FixedFace::WindowDividerLastPixel, fg),
         face_near_same_color_threshold: face_near_same_color_threshold_from_vars(vars),
+        overline_margin: overline_margin_from_vars(vars),
+    }
+}
+
+fn overline_margin_from_vars(vars: VariableView<'_>) -> crate::types::OverlineMargin {
+    match vars.value(LayoutVar::OverlineMargin.sym_id()) {
+        Some(v) if v.is_fixnum() => crate::types::OverlineMargin::from_gnu(v.as_fixnum().unwrap()),
+        _ => crate::types::OverlineMargin::GNU_DEFAULT,
     }
 }
 
@@ -1261,6 +1269,7 @@ fn chrome_face_pixel_height(
     face: &ResolvedFace,
     fallback_char_height: f32,
     device_scale: neomacs_display_protocol::DeviceScale,
+    overline_margin: crate::types::OverlineMargin,
 ) -> f32 {
     // GNU Emacs frame.c:1184-1185 — non-window (TTY) frames have
     //   f->column_width = 1;
@@ -1296,7 +1305,12 @@ fn chrome_face_pixel_height(
     } else {
         0.0
     };
-    (line_height + box_pixels).max(1.0)
+    let overline_pixels = if face.overline {
+        overline_margin.logical_px(device_scale)
+    } else {
+        0.0
+    };
+    (line_height + box_pixels + overline_pixels).max(1.0)
 }
 
 /// Resolve a LOGICAL fringe indicator (`empty-line`, `truncation`,
@@ -2651,6 +2665,13 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
         )
     };
 
+    let overline_margin = crate::types::OverlineMargin::from_gnu(effective_buffer_int(
+        buffer,
+        vars,
+        LayoutVar::OverlineMargin,
+        2,
+    ));
+
     // GNU xdisp.c's estimate_mode_line_height starts from the frame line
     // height and lets realized face metrics grow from there.
     let mode_line_height = if wants_mode_line {
@@ -2660,6 +2681,7 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
             }),
             char_height,
             device_scale,
+            overline_margin,
         )
     } else {
         0.0
@@ -2698,6 +2720,7 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
             }),
             char_height,
             device_scale,
+            overline_margin,
         )
     } else {
         0.0
@@ -2711,6 +2734,7 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
             ),
             char_height,
             device_scale,
+            overline_margin,
         )
     } else {
         0.0
@@ -2872,6 +2896,7 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
             Some(v) if v.is_float() => v.xfloat() as f32,
             _ => 0.0,
         },
+        overline_margin,
         selective_display: buffer_selective_display(buffer),
         escape_glyph_fg: face_fg_pixel(face_table, FixedFace::EscapeGlyph, 0),
         nobreak_char_display: effective_nobreak_char_display(buffer, vars),
