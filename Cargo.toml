@@ -334,7 +334,7 @@ objc2-web-kit = { version = "0.3", features = [
 ] }
 wayland-backend = { version = "0.3.15", features = ["client_system", "dlopen"] }
 wayland-client = { version = "0.31.14", features = ["system", "dlopen"] }
-wayland-protocols = { version = "0.32.12", features = ["client", "staging"] }
+wayland-protocols = { version = "0.32.12", features = ["client", "staging", "unstable"] }
 ash = "0.38"
 pollster = "1.0"
 resvg = "0.47"
@@ -353,7 +353,6 @@ swash = "0.2.9"
 fontdb = "0.23"
 ttf-parser = "0.25"
 arboard = "3.4"
-smithay-clipboard = "0.7.3"
 
 # GStreamer (video)
 gstreamer = "0.25"
@@ -584,3 +583,8 @@ freetype-sys = { git = "https://github.com/neomacs-deps/freetype-sys", rev = "a4
 # to the registry's `zune-jpeg` 0.5.15 and `zune-core` 0.5.1.
 zune-jpeg = { git = "https://github.com/neomacs-deps/zune-image", rev = "39dd805e32d74b2092405b5da0bec86747f04e34" }
 zune-core = { git = "https://github.com/neomacs-deps/zune-image", rev = "39dd805e32d74b2092405b5da0bec86747f04e34" }
+# `neomacs` branch (based on v3.6.1, a3750c79).
+# Exposes `GetExtLinux::text_with_ownership` on Linux X11 so callers know
+# whether `arboard`'s own selection window served the text locally on the same
+# X11 connection that issued `SetSelectionOwner` (zero race, zero extra socket).
+arboard = { git = "https://github.com/neomacs-deps/arboard", rev = "ec7cdd607fa24ee7b16a705faf7ad6d7300051f4" }

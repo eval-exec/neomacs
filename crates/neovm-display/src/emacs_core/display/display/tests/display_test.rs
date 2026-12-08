@@ -137,7 +137,9 @@ impl DisplayHost for FailingClipboardDisplayHost {
         Err("system clipboard unavailable".to_owned())
     }
 
-    fn clipboard_text(&mut self) -> Result<Option<String>, String> {
+    fn clipboard_text(
+        &mut self,
+    ) -> Result<Option<neomacs_display_protocol::SelectionValue>, String> {
         Err("system clipboard unavailable".to_owned())
     }
 
@@ -145,7 +147,9 @@ impl DisplayHost for FailingClipboardDisplayHost {
         Err("system clipboard unavailable".to_owned())
     }
 
-    fn primary_selection_text(&mut self) -> Result<Option<String>, String> {
+    fn primary_selection_text(
+        &mut self,
+    ) -> Result<Option<neomacs_display_protocol::SelectionValue>, String> {
         Err("system clipboard unavailable".to_owned())
     }
 

@@ -44,7 +44,7 @@ impl ClipboardBackend for FakeBackend {
 
     fn text(&mut self, selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
         Ok(match self.selections.get(&selection) {
-            Some(text) => text_policy::TextRead::Text(text.clone()),
+            Some(text) => text_policy::TextRead::Text(SelectionValue::Decoded(text.clone())),
             None => text_policy::TextRead::NoSelection,
         })
     }
@@ -98,7 +98,9 @@ impl ClipboardBackend for AliasingBackend {
     }
 
     fn text(&mut self, _selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
-        Ok(text_policy::TextRead::Text(self.value.clone()))
+        Ok(text_policy::TextRead::Text(SelectionValue::Decoded(
+            self.value.clone(),
+        )))
     }
 
     fn owner(&mut self, _selection: ClipboardSelection) -> Result<SelectionOwner, String> {
@@ -117,15 +119,17 @@ fn assert_contract(backend: &mut dyn ClipboardBackend) {
         .text(clipboard)
         .expect("absence must be an answer, not a transport error");
 
-    // 2. Text round-trips.
-    backend
-        .set_text(clipboard, Some(PROBE))
-        .expect("setting text must not fail");
-    assert_eq!(
-        backend.text(clipboard).expect("reading text must not fail"),
-        text_policy::TextRead::Text(PROBE.to_owned()),
-        "a backend must read back the text it was given"
-    );
+    // 2. Own text round-trips verbatim, including literal CR and CRLF bytes (#951).
+    for sample in [PROBE, "#include <stdlib.h>\r\n", "A\rB\n\rC\r\n\r\nD"] {
+        backend
+            .set_text(clipboard, Some(sample))
+            .expect("setting text must not fail");
+        assert_eq!(
+            backend.text(clipboard).expect("reading text must not fail"),
+            text_policy::TextRead::Text(SelectionValue::decoded(sample)),
+            "a backend must read back {sample:?} verbatim without stripping CR"
+        );
+    }
 
     // 3. An empty string is text, not absence.
     backend
@@ -133,7 +137,7 @@ fn assert_contract(backend: &mut dyn ClipboardBackend) {
         .expect("setting empty text must not fail");
     assert_eq!(
         backend.text(clipboard).expect("reading text must not fail"),
-        text_policy::TextRead::Text(String::new()),
+        text_policy::TextRead::Text(SelectionValue::decoded("")),
         "an empty selection is text, not absence"
     );
 
@@ -145,7 +149,7 @@ fn assert_contract(backend: &mut dyn ClipboardBackend) {
         backend
             .text(primary)
             .expect("reading PRIMARY must not fail"),
-        text_policy::TextRead::Text(PROBE.to_owned()),
+        text_policy::TextRead::Text(SelectionValue::decoded(PROBE)),
         "PRIMARY must not alias CLIPBOARD"
     );
 
@@ -158,7 +162,7 @@ fn assert_contract(backend: &mut dyn ClipboardBackend) {
         .expect("absence must be an answer, not a transport error");
     assert_ne!(
         cleared,
-        text_policy::TextRead::Text(String::new()),
+        text_policy::TextRead::Text(SelectionValue::decoded("")),
         "a cleared selection must not read as empty text"
     );
 }

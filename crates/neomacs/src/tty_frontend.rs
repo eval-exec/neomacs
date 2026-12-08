@@ -3,7 +3,7 @@ use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use neomacs_display_protocol::SelectionOwner;
+use neomacs_display_protocol::{SelectionOwner, SelectionValue};
 use neomacs_display_runtime::thread_comm::{LifecycleCommand, RenderCommand, RenderCommandSender};
 use neovm_core::emacs_core::{DisplayHost, GuiFrameHostRequest, PopupMenuRequest};
 
@@ -74,7 +74,7 @@ impl DisplayHost for TtyPopupDisplayHost {
         Err("system clipboard is unavailable in TTY mode".to_owned())
     }
 
-    fn clipboard_text(&mut self) -> Result<Option<String>, String> {
+    fn clipboard_text(&mut self) -> Result<Option<SelectionValue>, String> {
         Err("system clipboard is unavailable in TTY mode".to_owned())
     }
 
@@ -82,7 +82,7 @@ impl DisplayHost for TtyPopupDisplayHost {
         Err("PRIMARY selection is unavailable in TTY mode".to_owned())
     }
 
-    fn primary_selection_text(&mut self) -> Result<Option<String>, String> {
+    fn primary_selection_text(&mut self) -> Result<Option<SelectionValue>, String> {
         Err("PRIMARY selection is unavailable in TTY mode".to_owned())
     }
 

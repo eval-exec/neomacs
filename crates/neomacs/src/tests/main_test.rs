@@ -5181,7 +5181,11 @@ fn primary_window_display_host_round_trips_clipboard_requests_through_renderer()
             panic!("expected PRIMARY get command");
         };
         assert_eq!(selection, ClipboardSelection::Primary);
-        reply.send(Ok(Some("selected".to_owned()))).unwrap();
+        reply
+            .send(Ok(Some(neomacs_display_protocol::SelectionValue::decoded(
+                "selected",
+            ))))
+            .unwrap();
 
         let RenderCommand::Clipboard(ClipboardCommand::GetOwnership {
             selection, reply, ..
@@ -5225,7 +5229,9 @@ fn primary_window_display_host_round_trips_clipboard_requests_through_renderer()
         .expect("clipboard set should round-trip through renderer");
     assert_eq!(
         neovm_core::emacs_core::DisplayHost::primary_selection_text(&mut host).unwrap(),
-        Some("selected".to_owned())
+        Some(neomacs_display_protocol::SelectionValue::decoded(
+            "selected"
+        ))
     );
     assert_eq!(
         neovm_core::emacs_core::DisplayHost::primary_selection_owner(&mut host).unwrap(),
@@ -7394,6 +7400,64 @@ fn neo_selection_backend_forwards_nil_to_disown_clipboard_and_primary() {
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(rendered, "((clipboard nil) (primary nil))");
+}
+
+#[test]
+fn neo_selection_backend_decodes_foreign_string_preserves_own_object_and_rejects_unsupported_targets()
+ {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let* ((window-system 'neo)
+                 (host-clip nil)
+                 (stored (propertize "a\r\nb\r\n" 'yank-handler '(my-handler)))
+                 (foreign-raw (propertize
+                               (encode-coding-string "h\u00e9llo\r\nworld\r\n" 'utf-8-unix)
+                               'foreign-selection 'UTF8_STRING)))
+            (cl-letf (((symbol-function 'neomacs-clipboard-set)
+                       (lambda (value) (setq host-clip value)))
+                      ((symbol-function 'neomacs-clipboard-get)
+                       (lambda () host-clip)))
+              (gui-set-selection 'CLIPBOARD stored)
+              (let ((own-utf8 (gui-get-selection 'CLIPBOARD 'UTF8_STRING))
+                    (own-str (gui-get-selection 'CLIPBOARD 'STRING))
+                    (own-targets (gui-get-selection 'CLIPBOARD 'TARGETS))
+                    (own-image (gui-get-selection 'CLIPBOARD 'image/png)))
+                (setq host-clip foreign-raw)
+                (let ((foreign-str (gui-get-selection 'CLIPBOARD 'STRING))
+                      (foreign-text (gui-get-selection 'CLIPBOARD 'TEXT))
+                      (foreign-utf8 (gui-get-selection 'CLIPBOARD 'UTF8_STRING))
+                      (foreign-inhibit (let ((inhibit-eol-conversion t))
+                                         (gui-get-selection 'CLIPBOARD 'STRING)))
+                      (foreign-unix (let ((selection-coding-system 'utf-8-unix))
+                                      (gui-get-selection 'CLIPBOARD 'STRING)))
+                      (foreign-targets (gui-get-selection 'CLIPBOARD 'TARGETS)))
+                  (list
+                   (eq own-utf8 stored)
+                   (eq own-str stored)
+                   (equal (get-text-property 0 'yank-handler own-utf8) '(my-handler))
+                   own-targets
+                   own-image
+                   (equal foreign-str "h\u00e9llo\nworld\n")
+                   (equal foreign-text "h\u00e9llo\nworld\n")
+                   (get-text-property 0 'foreign-selection foreign-str)
+                   (equal foreign-utf8 "h\u00e9llo\nworld\n")
+                   (equal foreign-inhibit "h\u00e9llo\r\nworld\r\n")
+                   (equal foreign-unix "h\u00e9llo\r\nworld\r\n")
+                   foreign-targets
+                   (assq 'CLIPBOARD neo--local-selection-alist)))))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t t nil nil t t nil t t t nil nil)");
 }
 
 #[test]

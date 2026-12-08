@@ -200,14 +200,32 @@ pub enum SelectionHostReply {
     /// Both set primitives return nil.
     Set,
     /// `neomacs-clipboard-get`: nil when the host has no text.
-    Clipboard(Option<String>),
+    Clipboard(Option<SelectionValueReply>),
     /// `neomacs-primary-selection-get`: nil when the host has no text.
-    Primary(Option<String>),
+    Primary(Option<SelectionValueReply>),
     /// `neomacs-primary-selection-owner`: one of four symbols.
     Owner(SelectionOwnerReply),
     /// The host refused; the caller signals `(error MESSAGE)` exactly as the
     /// direct body does.
     HostError(String),
+}
+
+/// Wire encoding of foreign selection bytes carried across the host-effect
+/// boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForeignSelectionEncodingReply {
+    Utf8,
+    String,
+}
+
+/// One selection value returned across the host-effect boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectionValueReply {
+    Decoded(String),
+    ForeignBytes {
+        bytes: Vec<u8>,
+        encoding: ForeignSelectionEncodingReply,
+    },
 }
 
 /// The four owner symbols `neomacs-primary-selection-owner` can return.

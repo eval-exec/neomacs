@@ -67,4 +67,6 @@ allow-git = [
   "https://github.com/neomacs-deps/zune-image",
   # The decoration buffer-scale pin in hide().
   "https://github.com/neomacs-deps/sctk-adwaita",
+  # X11 selection ownership reporting on arboard's own server connection.
+  "https://github.com/neomacs-deps/arboard",
 ]

@@ -361,15 +361,24 @@ impl DisplayHost for ParallelHostSuite {
         *self.0.clipboard.borrow_mut() = text.map(str::to_owned);
         Ok(())
     }
-    fn clipboard_text(&mut self) -> Result<Option<String>, String> {
+    fn clipboard_text(
+        &mut self,
+    ) -> Result<Option<neomacs_display_protocol::SelectionValue>, String> {
         self.0.note("clipboard_text");
-        Ok(self.0.clipboard.borrow().clone())
+        Ok(self
+            .0
+            .clipboard
+            .borrow()
+            .clone()
+            .map(neomacs_display_protocol::SelectionValue::Decoded))
     }
     fn set_primary_selection_text(&mut self, _text: Option<&str>) -> Result<(), String> {
         self.0.note("set_primary_selection_text");
         Ok(())
     }
-    fn primary_selection_text(&mut self) -> Result<Option<String>, String> {
+    fn primary_selection_text(
+        &mut self,
+    ) -> Result<Option<neomacs_display_protocol::SelectionValue>, String> {
         self.0.note("primary_selection_text");
         Ok(None)
     }

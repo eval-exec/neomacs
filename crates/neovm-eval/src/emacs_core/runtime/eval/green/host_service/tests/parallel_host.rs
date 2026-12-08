@@ -56,14 +56,23 @@ impl crate::emacs_core::eval::protocol::DisplayHost for RecordingHost {
         self.0.borrow_mut().clipboard = text.map(str::to_owned);
         Ok(())
     }
-    fn clipboard_text(&mut self) -> Result<Option<String>, String> {
+    fn clipboard_text(
+        &mut self,
+    ) -> Result<Option<neomacs_display_protocol::SelectionValue>, String> {
         self.note("clipboard_text");
-        Ok(self.0.borrow().clipboard.clone())
+        Ok(self
+            .0
+            .borrow()
+            .clipboard
+            .clone()
+            .map(neomacs_display_protocol::SelectionValue::Decoded))
     }
     fn set_primary_selection_text(&mut self, _text: Option<&str>) -> Result<(), String> {
         Ok(())
     }
-    fn primary_selection_text(&mut self) -> Result<Option<String>, String> {
+    fn primary_selection_text(
+        &mut self,
+    ) -> Result<Option<neomacs_display_protocol::SelectionValue>, String> {
         Ok(None)
     }
     fn primary_selection_owner(&mut self) -> Result<SelectionOwner, String> {
@@ -123,7 +132,9 @@ fn p1_test_clipboard_roundtrip(ctx: &mut Context) -> EvalResult {
     assert_eq!(reply, SelectionHostReply::Set);
     let read = ctx.green_host_selection(SelectionRequest::ClipboardGet)?;
     match read {
-        SelectionHostReply::Clipboard(Some(text)) => Ok(Value::string(text)),
+        SelectionHostReply::Clipboard(Some(
+            crate::host_effect::contracts::SelectionValueReply::Decoded(text),
+        )) => Ok(Value::string(text)),
         other => panic!("unexpected clipboard reply: {other:?}"),
     }
 }
@@ -293,7 +304,9 @@ fn parallel_requester_completion_target_and_stale_turn_rejection() {
     let ret = control.complete_parallel_host_service(
         key,
         transport::NativeOutcome::Reply(transport::NativeReply::Returned(
-            OwnedNativeData::SelectionReply(SelectionHostReply::Clipboard(Some("ok".to_owned()))),
+            OwnedNativeData::SelectionReply(SelectionHostReply::Clipboard(Some(
+                crate::host_effect::contracts::SelectionValueReply::Decoded("ok".to_owned()),
+            ))),
         )),
         baton,
         &main_rx,
