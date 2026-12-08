@@ -1371,10 +1371,6 @@ fn anchor_byte_gt(anchor: TextPositionAnchor, other: TextPositionAnchor) -> bool
     anchor.emacs_byte_pos() > other.emacs_byte_pos()
 }
 
-fn anchor_byte_ge(anchor: TextPositionAnchor, other: TextPositionAnchor) -> bool {
-    anchor.emacs_byte_pos() >= other.emacs_byte_pos()
-}
-
 fn anchor_byte_eq(anchor: TextPositionAnchor, other: TextPositionAnchor) -> bool {
     anchor.emacs_byte_pos() == other.emacs_byte_pos()
 }
@@ -1392,14 +1388,14 @@ fn move_after_insert(
     }
 }
 
-fn move_after_delete(
-    position: TextPositionAnchor,
-    range: TextEditRange,
-    move_at_end: bool,
-) -> TextPositionAnchor {
+fn move_after_delete(position: TextPositionAnchor, range: TextEditRange) -> TextPositionAnchor {
     let start = range.start_anchor();
     let end = range.end_anchor();
-    if anchor_byte_gt(position, end) || (move_at_end && anchor_byte_eq(position, end)) {
+    // GNU `insdel.c` (`adjust_markers_for_delete` / `del_range_2`): only
+    // anchors strictly past `end` shift by the deleted extent; the deleted
+    // end itself collapses directly to `start`, even when a coding probe
+    // retains an older logical character coordinate at that byte endpoint.
+    if anchor_byte_gt(position, end) {
         TextExtentDelta::deletion(range.extent()).apply_to_anchor(position)
     } else if anchor_byte_gt(position, start) {
         start
@@ -1454,10 +1450,13 @@ fn move_after_replace_for_zv(
     let start = replacement.old_start_anchor();
     let end = replacement.old_end_anchor();
 
-    if anchor_byte_ge(position, end) {
+    // Only anchors strictly past `end` shift by the replacement delta;
+    // `end` itself (and anything inside `(start, end]`) maps directly from
+    // `start + new_extent`.
+    if anchor_byte_gt(position, end) {
         TextExtentDelta::replacement(old_range.extent(), replacement.new_extent())
             .apply_to_anchor(position)
-    } else if anchor_byte_gt(position, start) {
+    } else if anchor_byte_gt(position, start) || anchor_byte_eq(position, end) {
         TextExtentDelta::insertion(replacement.new_extent()).apply_to_anchor(start)
     } else {
         position
@@ -1506,12 +1505,12 @@ pub(in crate::buffer) fn delete_state_after_edit(
         return state;
     }
 
-    state.set_point(move_after_delete(state.point(), range, true));
+    state.set_point(move_after_delete(state.point(), range));
 
     if policy.accessible_start.shift_after_edit() {
-        state.set_begv(move_after_delete(state.begv(), range, true));
+        state.set_begv(move_after_delete(state.begv(), range));
     }
-    state.set_zv(move_after_delete(state.zv(), range, true));
+    state.set_zv(move_after_delete(state.zv(), range));
 
     state
 }
