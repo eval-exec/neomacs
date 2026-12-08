@@ -15,6 +15,7 @@ fn switch_through_the_view(ctx: &mut Context) {
     bm.switch_current(id);
     bm.switch_current_unrecorded(id);
     bm.set_current(id);
+    let _ = bm.switch_current_as(id, neovm_core::buffer::BufferRecording::Recorded);
 }
 
 fn main() {}
