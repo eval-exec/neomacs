@@ -6900,26 +6900,43 @@ fn define_yield_spin(ctx: &mut Context) {
 /// finished owner, not exactly one window: an owner that blocks for a moment
 /// (a ticket) ends a window early. RED before the window: each yield gave the
 /// owner only the gap until Main's next interval (no window counter moved).
+///
+/// A window opens only when a yield finds the owner parked at Main's stop.
+/// The owner also gets turns without a window (its `garbage-collect` park
+/// points can be served at Main's stops), so on a loaded host it can finish
+/// before any yield finds it parked: an oversubscribed run (two CPUs, six
+/// spinners) finished window-less in 24 of 200 runs, Main yielding 4,596 to
+/// 8,123 times (78z nojit flake). The row therefore settles on the event:
+/// each attempt starts a fresh owner, and an attempt in which no yield
+/// opened a window is retried, up to 10 attempts.
 #[test]
 fn a_yield_window_runs_a_parked_owner_until_it_finishes() {
+    const ATTEMPTS: usize = 10;
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     define_yield_spin(&mut ctx);
     ctx.set_yield_window_quantum_for_test(std::time::Duration::from_secs(30));
-    let windows_before = ctx.yield_windows_opened_for_test();
-    let out = eval_printed(
-        &mut ctx,
-        "(progn (setq p4-yw nil)
-           (let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-yw-spin 300000) \"yw-win\")) (k 0))
-             (while (and (thread-live-p th) (< k 300000)) (thread-yield) (setq k (1+ k)))
-             (list (thread-live-p th) (< k 300000) (thread-join th) (neomacs-thread-parallel-p th))))",
-    );
-    let windows = ctx.yield_windows_opened_for_test() - windows_before;
-    assert_eq!(
-        out, "(nil t (2997 7 . 8) t)",
-        "the owner finished while Main yielded"
-    );
-    assert!(windows >= 1, "a yield window opened for the parked owner");
+    for attempt in 1..=ATTEMPTS {
+        let windows_before = ctx.yield_windows_opened_for_test();
+        let out = eval_printed(
+            &mut ctx,
+            "(progn (setq p4-yw nil)
+               (let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-yw-spin 300000) \"yw-win\")) (k 0))
+                 (while (and (thread-live-p th) (< k 300000)) (thread-yield) (setq k (1+ k)))
+                 (list (thread-live-p th) (< k 300000) (thread-join th) (neomacs-thread-parallel-p th))))",
+        );
+        assert_eq!(
+            out, "(nil t (2997 7 . 8) t)",
+            "the owner finished while Main yielded (attempt {attempt})"
+        );
+        if ctx.yield_windows_opened_for_test() > windows_before {
+            break;
+        }
+        assert!(
+            attempt < ATTEMPTS,
+            "no yield opened a window for the parked owner in {ATTEMPTS} attempts"
+        );
+    }
     let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
 }
