@@ -174,8 +174,8 @@ jobs:
           export CARGO_TERM_COLOR=never
           cargo nextest run -p neovm-core --lib \
             -E 'test(windows_make_temp_name_preserves_invalid_filename_prefixes)' \
-            --no-tests=fail 2>&1 | tee nextest-windows-temp-name.txt
-          grep -E 'Summary \[.*\] 1 tests run:' nextest-windows-temp-name.txt
+            --no-tests=fail --success-output final 2>&1 | tee nextest-windows-temp-name.txt
+          grep -E 'Summary \[.*\] 1 tests? run:' nextest-windows-temp-name.txt
 
       # GitHub #926: Windows signal-process must resolve the GNU Windows
       # signal-name set (including SIGTERM, returning -1 without error via
