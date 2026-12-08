@@ -50,7 +50,7 @@ impl Obarray {
             .function
             .store_atomic(super::super::Value::fixnum(31));
         symbol.plist.store_atomic(super::super::Value::fixnum(47));
-        symbol.set_declared_special(true);
+        self.set_declared_special_id(id, true);
         if nonmember {
             assert!(self.clear_global_member(id));
         }

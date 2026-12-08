@@ -581,7 +581,7 @@ impl Context {
             mode: binding_mode,
         };
         let function_epoch = self.obarray.function_epoch();
-        let special_var_epoch = neovm_value::symbol::special_var_epoch();
+        let special_var_epoch = self.obarray.special_var_epoch();
         let gc_collections = crate::emacs_core::gc_stats::snapshot().collections;
 
         // 1. Fast path: compiled cache hit.

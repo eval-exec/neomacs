@@ -101,9 +101,19 @@ impl Context {
         // hooks from a restored image (stage-3b C7); the install is
         // idempotent and delegates to perf_trace's existing counters.
         super::construct::install_text_substrate_hooks();
+        #[cfg(test)]
+        use crate::emacs_core::pdump::convert::assert_special_epoch_progress_for_test;
+        #[cfg(test)]
+        let special_epoch_entry = obarray.special_var_epoch();
         let dumped_function_surface = obarray.clone();
         let mut obarray = obarray;
         let core_eval_symbols = install_core_eval_symbols(&mut obarray, false);
+        #[cfg(test)]
+        let special_epoch_after_core = assert_special_epoch_progress_for_test(
+            "Context::from_dump/install_core_eval_symbols",
+            special_epoch_entry,
+            &obarray,
+        );
         let tagged_heap = tagged_heap;
         // SAFETY: the reconstructed Context owns this AliasableBox. The root
         // stays live until that Context clears it, and no heap reference is live yet.
@@ -433,7 +443,19 @@ impl Context {
             );
         }
 
+        #[cfg(test)]
+        let special_epoch_before_activation = assert_special_epoch_progress_for_test(
+            "Context::from_dump/registration-and-startup",
+            special_epoch_after_core,
+            &ev.obarray,
+        );
         ev.finish_runtime_activation(true);
+        #[cfg(test)]
+        let _ = assert_special_epoch_progress_for_test(
+            "Context::from_dump/finish_runtime_activation",
+            special_epoch_before_activation,
+            &ev.obarray,
+        );
 
         ev
     }

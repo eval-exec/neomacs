@@ -511,26 +511,6 @@ impl LispBufferLocalValue {
 /// the OLD epoch and rescans.
 static BLV_ALIST_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-/// Monotonic epoch bumped whenever any symbol flips `declared_special`
-/// (`defvar`, `make-variable-buffer-local`, `make_special`, `make_non_special`).
-/// Used by ITU (`NEOVM_ITU`) to invalidate compiled lexical bodies whose
-/// previously-lexical variables become dynamically scoped.
-static SPECIAL_VAR_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
-/// Current special-variable declaration epoch (see [`SPECIAL_VAR_EPOCH`]).
-#[inline]
-#[doc(hidden)]
-pub fn special_var_epoch() -> u64 {
-    SPECIAL_VAR_EPOCH.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// Record a change in a symbol's `declared_special` flag.
-#[inline]
-#[doc(hidden)]
-pub(crate) fn note_special_var_epoch_mutation() {
-    SPECIAL_VAR_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-}
-
 /// Current structural epoch (see [`BLV_ALIST_EPOCH`]).
 #[inline]
 #[doc(hidden)]
@@ -1088,6 +1068,10 @@ pub struct Obarray {
     /// Canonical function clock and debugger descriptor, addressed together by
     /// the Context-owned World projection. Neither value is mirrored.
     dispatch_cells: CanonicalDispatchCells,
+    /// Canonical declaration clock for this symbol owner. Every Context in a
+    /// World shares this Obarray; unrelated Worlds and clones do not share it.
+    /// Mutations are owner-serialized under the existing ITU thread fence.
+    special_var_epoch: AtomicU64,
     /// Bumped whenever global-obarray MEMBERSHIP changes (mark/clear);
     /// keys the completion bucket-order cache below.
     members_epoch: u64,
@@ -1862,6 +1846,7 @@ impl Clone for Obarray {
             // Clone re-leaks stateful forwarders, so its canonical descriptor
             // starts unresolved rather than pointing at the source's cell.
             dispatch_cells: CanonicalDispatchCells::new(FunctionEpoch(self.function_epoch())),
+            special_var_epoch: AtomicU64::new(self.special_var_epoch()),
             members_epoch: self.members_epoch,
             member_order: self.member_order.clone(),
             completion_order_cache: std::sync::Mutex::new(None),
@@ -2055,7 +2040,7 @@ impl Obarray {
         if self.slot(id).is_some_and(|s| s.interned_global) {
             return;
         }
-        let keyword = {
+        let (keyword, special_changed) = {
             let sym = self.ensure_slot(id);
             if sym.interned_global {
                 return;
@@ -2064,15 +2049,17 @@ impl Obarray {
             sym.set_interned(SymbolInterned::InternedInInitial);
             let name = resolve_sym_lisp_string(id);
             let keyword = name.as_bytes().first().is_some_and(|byte| *byte == b':');
+            // Match GNU lread.c intern_sym: keywords in the initial obarray
+            // are self-evaluating constants and declared-special.
+            let special_changed = keyword && sym.set_declared_special(true);
             if keyword {
-                // Match GNU lread.c intern_sym: keywords interned in the
-                // initial obarray are self-evaluating constants and are marked
-                // declared-special.
-                sym.set_declared_special(true);
                 sym.set_trapped_write(SymbolTrappedWrite::NoWrite);
             }
-            keyword
+            (keyword, special_changed)
         };
+        if special_changed {
+            self.note_special_var_epoch_mutation();
+        }
         // A keyword interned after its World admitted threads was born on
         // the VOID projection; GNU makes it PLAINVAL (lread.c:4685).
         if keyword && !self.leave_void_projection(id, Value::keyword_id(id))
@@ -2209,6 +2196,7 @@ impl Obarray {
             symbol_slot_read_count: std::sync::atomic::AtomicUsize::new(0),
             global_member_count: 0,
             dispatch_cells: CanonicalDispatchCells::new(FunctionEpoch(0)),
+            special_var_epoch: AtomicU64::new(1),
             members_epoch: 0,
             member_order: Vec::new(),
             completion_order_cache: std::sync::Mutex::new(None),
@@ -2227,7 +2215,7 @@ impl Obarray {
             }
             let sym = ob.ensure_slot(id);
             sym.set_trapped_write(SymbolTrappedWrite::NoWrite);
-            sym.set_declared_special(true);
+            ob.set_declared_special_id(id, true);
             ob.mark_global_member(id);
         }
 
@@ -2428,7 +2416,10 @@ impl Obarray {
         };
         symbol.set_trapped_write(trapped_write);
         symbol.set_interned(interned);
-        symbol.set_declared_special(declared_special);
+        let special_changed = symbol.set_declared_special(declared_special);
+        if special_changed {
+            self.note_special_var_epoch_mutation();
+        }
         true
     }
 
@@ -3612,8 +3603,10 @@ impl Obarray {
             }
             ArmMut::Alias(_) | ArmMut::Localized(_) => false,
         };
-        if installed {
-            write.set_declared_special(true);
+        let special_changed = installed && write.set_declared_special(true);
+        drop(write);
+        if special_changed {
+            self.note_special_var_epoch_mutation();
         }
         debug_assert!(
             installed,
@@ -4755,11 +4748,32 @@ impl Obarray {
         }
     }
 
+    /// Current special-variable declaration epoch for this World-owned symbol
+    /// table. Cache consumers compare only against this same owner.
+    #[inline]
+    pub fn special_var_epoch(&self) -> u64 {
+        self.special_var_epoch.load(Ordering::Relaxed)
+    }
+
+    /// Record a changed declaration after the mutable symbol loan has ended.
+    /// Relaxed ordering and wrapping fetch_add preserve the previous clock's
+    /// policy; this change scopes ownership rather than changing exhaustion.
+    #[inline]
+    fn note_special_var_epoch_mutation(&self) {
+        self.special_var_epoch.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn set_declared_special_id(&mut self, id: SymId, declared_special: bool) {
+        if self.ensure_slot(id).set_declared_special(declared_special) {
+            self.note_special_var_epoch_mutation();
+        }
+    }
+
     /// Mark a symbol as special (dynamically bound).
     pub fn make_special(&mut self, name: &str) {
         let id = intern(name);
         self.mark_global_member(id);
-        self.ensure_slot(id).set_declared_special(true);
+        self.set_declared_special_id(id, true);
     }
 
     /// Define a bound special variable in one semantic operation.
@@ -4797,20 +4811,20 @@ impl Obarray {
     /// Mark a symbol as special by identity.
     pub fn make_special_id(&mut self, id: SymId) {
         self.ensure_global_member_if_canonical(id);
-        self.ensure_slot(id).set_declared_special(true);
+        self.set_declared_special_id(id, true);
     }
 
     /// Clear the special flag on a symbol.
     pub fn make_non_special(&mut self, name: &str) {
         let id = intern(name);
         self.mark_global_member(id);
-        self.ensure_slot(id).set_declared_special(false);
+        self.set_declared_special_id(id, false);
     }
 
     /// Clear the special flag on a symbol by identity.
     pub fn make_non_special_id(&mut self, id: SymId) {
         self.ensure_global_member_if_canonical(id);
-        self.ensure_slot(id).set_declared_special(false);
+        self.set_declared_special_id(id, false);
     }
 
     /// Check if a symbol is special.
@@ -5436,6 +5450,7 @@ impl Obarray {
             symbol_slot_read_count: std::sync::atomic::AtomicUsize::new(0),
             global_member_count: 0,
             dispatch_cells: CanonicalDispatchCells::new(FunctionEpoch(function_epoch)),
+            special_var_epoch: AtomicU64::new(1),
             members_epoch: 0,
             member_order: Vec::new(),
             completion_order_cache: std::sync::Mutex::new(None),
@@ -5586,6 +5601,10 @@ mod plist_epoch_tests;
 #[cfg(test)]
 #[path = "tests/member_funnel_test.rs"]
 mod member_funnel_tests;
+
+#[cfg(test)]
+#[path = "tests/special_var_epoch_test.rs"]
+mod special_var_epoch_tests;
 
 #[cfg(test)]
 #[path = "tests/blv_clone_and_mut_borrow_test.rs"]

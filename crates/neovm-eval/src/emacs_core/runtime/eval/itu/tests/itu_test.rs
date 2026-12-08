@@ -555,6 +555,132 @@ fn quoted_spine_mutation_invalidates_via_world_sink() {
 }
 
 #[test]
+fn same_world_special_declaration_transitions_recompile_and_match_gnu() {
+    let mut ctx = new_itu_ctx(ItuMode::Verify, ItuTrigger::Call1);
+    let definition = r#"(progn
+        (internal-make-var-non-special 'itu-epoch-local)
+        (setq itu-epoch-local 40)
+        (fset 'itu-epoch-fn
+              (eval '(function
+                      (lambda ()
+                        (let ((itu-epoch-local 3))
+                          (symbol-value 'itu-epoch-local)))) t)))"#;
+    let call = "(itu-epoch-fn)";
+    let declare = "(defvar itu-epoch-local 40)";
+    let undeclare = "(internal-make-var-non-special 'itu-epoch-local)";
+    eval_str(&mut ctx, definition);
+    ctx.clear_itu_cache_for_test();
+    let lexical = eval_str(&mut ctx, call);
+    assert_eq!(lexical, "40");
+    assert_eq!(eval_str(&mut ctx, call), "40");
+    let before = ctx.itu_stats_for_test();
+    assert!(before.cache_hits >= 1);
+    let lexical_epoch = ctx.obarray.special_var_epoch();
+    eval_str(&mut ctx, declare);
+    assert_ne!(ctx.obarray.special_var_epoch(), lexical_epoch);
+    let dynamic = eval_str(&mut ctx, call);
+    assert_eq!(dynamic, "3");
+    let after_declare = ctx.itu_stats_for_test();
+    assert!(after_declare.compiled > before.compiled);
+    assert!(after_declare.epoch_invalidations > before.epoch_invalidations);
+    let dynamic_epoch = ctx.obarray.special_var_epoch();
+    eval_str(&mut ctx, undeclare);
+    assert_ne!(ctx.obarray.special_var_epoch(), dynamic_epoch);
+    let lexical_again = eval_str(&mut ctx, call);
+    assert_eq!(lexical_again, "40");
+    let after = ctx.itu_stats_for_test();
+    assert!(after.compiled > after_declare.compiled);
+    assert!(after.epoch_invalidations > after_declare.epoch_invalidations);
+    let neo = format!("({lexical} {dynamic} {lexical_again})");
+    let form = format!(
+        "(progn {definition} (let ((before {call})) {declare} (let ((special {call})) {undeclare} (list before special {call}))))"
+    );
+    let mode = neomacs_test_oracle::gnu::OracleMode::from_env()
+        .expect("valid explicit declaration oracle mode");
+    match mode {
+        neomacs_test_oracle::gnu::OracleMode::Snapshot => {
+            eprintln!("ITU declaration transitions: UNATTESTED snapshot; form={form}; Neo={neo}");
+        }
+        neomacs_test_oracle::gnu::OracleMode::Verify
+        | neomacs_test_oracle::gnu::OracleMode::Live => {
+            let oracle = crate::test_utils::gnu_oracle();
+            let owner = crate::test_utils::CanonicalTestSpawn::new("itu-declaration-transitions");
+            let printed_form = format!("(prin1 {form})");
+            let output = owner
+                .gnu_probe_command()
+                .args(["--batch", "--quick", "--eval", &printed_form])
+                .output()
+                .expect("checked GNU declaration transitions");
+            assert!(
+                output.status.success(),
+                "GNU declaration transitions: {output:?}"
+            );
+            let gnu = String::from_utf8(output.stdout).expect("GNU printed UTF-8");
+            eprintln!(
+                "ITU declaration transitions GNU: {}\n{}\nform={form}\nGNU={:?}, Neo={neo}; before={before:?}; after={after:?}",
+                oracle.stamp(),
+                oracle.recipe_check_output(),
+                gnu.trim(),
+            );
+            assert_eq!(gnu.trim(), neo);
+        }
+        neomacs_test_oracle::gnu::OracleMode::Refresh => {
+            panic!(
+                "declaration transition comparison requires snapshot, verify or live, never refresh"
+            );
+        }
+    }
+}
+
+#[test]
+fn world_b_initialization_preserves_world_a_compiled_declaration_epoch() {
+    use std::sync::mpsc;
+
+    let (start_b, wait_for_a) = mpsc::channel();
+    let (b_ready, wait_for_b) = mpsc::channel();
+    let (finish_b, hold_b) = mpsc::channel();
+    let thread_b = std::thread::spawn(move || {
+        wait_for_a.recv().expect("World A compiled");
+        let ctx_b = new_itu_ctx(ItuMode::Off, ItuTrigger::Call1);
+        b_ready.send(()).expect("World B initialized");
+        hold_b.recv().expect("World A checked cache");
+        drop(ctx_b);
+    });
+
+    let mut ctx_a = new_itu_ctx(ItuMode::Verify, ItuTrigger::Call1);
+    eval_str(
+        &mut ctx_a,
+        "(fset 'itu-epoch-a (eval '(function (lambda () (let ((x 1)) (+ x 10)))) t))",
+    );
+    ctx_a.clear_itu_cache_for_test();
+    assert_eq!(eval_str(&mut ctx_a, "(itu-epoch-a)"), "11");
+    assert_eq!(ctx_a.itu_compiled_count_for_test(), 1);
+    let before = ctx_a.itu_stats_for_test();
+    let epoch_before = ctx_a.obarray.special_var_epoch();
+    start_b.send(()).expect("start World B initialization");
+    wait_for_b.recv().expect("World B is live");
+    let epoch_after = ctx_a.obarray.special_var_epoch();
+    let result = eval_str(&mut ctx_a, "(itu-epoch-a)");
+    let after = ctx_a.itu_stats_for_test();
+    // Retire the peer before asserting, including on the expected RED path.
+    finish_b.send(()).expect("release World B");
+    thread_b.join().expect("World B thread succeeded");
+
+    assert_eq!(result, "11");
+    assert_eq!(ctx_a.itu_sink_stats_for_test().cons_invalidations, 0);
+    assert_eq!(ctx_a.itu_sink_stats_for_test().prepared_reserved, 0);
+    assert_eq!(ctx_a.itu_sink_stats_for_test().active_reservations, 0);
+    assert_eq!(
+        after.cache_hits,
+        before.cache_hits + 1,
+        "special epoch {epoch_before} -> {epoch_after}; before={before:?}; after={after:?}",
+    );
+    assert_eq!(epoch_after, epoch_before);
+    assert_eq!(after.compiled, before.compiled);
+    assert_eq!(after.epoch_invalidations, before.epoch_invalidations);
+}
+
+#[test]
 fn two_world_isolation_unengaged_peer_and_separate_sinks() {
     use std::sync::{Arc, Barrier};
 
