@@ -100,6 +100,13 @@ impl CallableSource<'_> {
             .flatten()
     }
 
+    pub(super) fn symbol_property(&self, symbol: Value, prop: Value) -> Option<Value> {
+        let guard = self.ctx.borrow();
+        crate::emacs_core::builtins::symbols::symbol_property_get(&guard, symbol, prop)
+            .ok()
+            .and_then(|(_, value)| value)
+    }
+
     #[doc(hidden)]
     pub fn code_and_next(&self, position: EmacsBytePos) -> Option<(u32, EmacsBytePos)> {
         let pos = position.get();

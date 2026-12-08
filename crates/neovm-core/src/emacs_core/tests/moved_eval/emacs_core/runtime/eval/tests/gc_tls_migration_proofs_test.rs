@@ -104,6 +104,14 @@ fn gc_tls_ownership_context_registries_survive_owner_collection_and_reactivation
         vec![Value::symbol("default"), Value::symbol(":family"), family],
     )
     .unwrap();
+    let cmp = ctx.eval_str("(lambda (a b) (eq a b))").unwrap();
+    let hash = ctx.eval_str("(lambda (a) 1)").unwrap();
+    builtins::builtin_define_hash_table_test(vec![
+        Value::symbol("gc-tls-roundtrip-custom"),
+        cmp,
+        hash,
+    ])
+    .unwrap();
     ctx.eval_str(
         "(define-hash-table-test 'gc-tls-roundtrip-custom \
          (lambda (a b) (eq a b)) (lambda (a) 1))",

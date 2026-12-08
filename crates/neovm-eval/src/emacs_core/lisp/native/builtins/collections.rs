@@ -769,6 +769,7 @@ fn hash_test_from_user_test_pair(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn register_hash_table_test_alias(name: &str, alias: HashTableTestAlias) {
     HASH_TABLE_TEST_ALIASES.with(|slot| slot.borrow_mut().aliases.insert(name.to_string(), alias));
 }
@@ -809,6 +810,28 @@ pub(crate) fn maybe_resize_hash_table_for_insert(
     // each backing collection grow with the entries actually inserted.
 }
 
+/// Parse a symbol's `'hash-table-test` property according to GNU Emacs 31.1
+/// `get_hash_table_user_test` (`src/fns.c:5686-5693`):
+///   `CONSP (prop) && CONSP (XCDR (prop))` -> `(equal_fn, hash_fn)`.
+pub(crate) fn parse_hash_table_test_plist_pair(
+    prop: Value,
+    mode: SymbolMode,
+) -> Option<(HashTableTest, Value, Value)> {
+    if !prop.is_cons() {
+        return None;
+    }
+    let tail = prop.cons_cdr();
+    if !tail.is_cons() {
+        return None;
+    }
+    let cmp_fn = prop.cons_car();
+    let hash_fn = tail.cons_car();
+    let storage_test = hash_test_from_user_test_pair(&cmp_fn, &hash_fn, mode)
+        .or_else(|| hash_test_from_designator(&cmp_fn, mode))
+        .unwrap_or(HashTableTest::Equal);
+    Some((storage_test, cmp_fn, hash_fn))
+}
+
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_define_hash_table_test(args: Vec<Value>) -> EvalResult {
@@ -820,9 +843,14 @@ pub fn builtin_define_hash_table_test_in_state(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    define_hash_table_test_with_symbols(args, eval.symbol_mode())
+    expect_args("define-hash-table-test", &args, 3)?;
+    // Match GNU Emacs 31.1 `Fdefine_hash_table_test` (`src/fns.c:5983-5986`):
+    //   return Fput (name, Qhash_table_test, list2 (test, hash));
+    let pair = Value::list(vec![args[1], args[2]]);
+    super::symbols::builtin_put_3(eval, args[0], Value::symbol("hash-table-test"), pair)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn define_hash_table_test_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
     expect_args("define-hash-table-test", &args, 3)?;
     let Some(alias_name) = args[0].as_symbol_name(mode) else {
@@ -862,10 +890,18 @@ pub fn builtin_make_hash_table_in_state(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    make_hash_table_with_symbols(args, eval.symbol_mode())
+    make_hash_table_impl(Some(eval), args, eval.symbol_mode())
 }
 
 fn make_hash_table_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult {
+    make_hash_table_impl(None, args, mode)
+}
+
+fn make_hash_table_impl(
+    eval: Option<&super::eval::Context>,
+    args: &[Value],
+    mode: SymbolMode,
+) -> EvalResult {
     if !args.len().is_multiple_of(2) {
         return Err(signal(
             "error",
@@ -896,30 +932,51 @@ fn make_hash_table_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult 
         }
     }
 
-    let (test, test_name) = match test_arg.kind() {
-        ValueKind::Nil => (HashTableTest::Eql, None),
+    let (test, test_name, user_cmp_function, user_hash_function) = match test_arg.kind() {
+        ValueKind::Nil => (HashTableTest::Eql, None, None, None),
         _ => {
-            let Some(name) = test_arg.as_symbol_name(mode) else {
+            let Some(sym_id) = test_arg.as_symbol_id(mode) else {
                 return Err(signal(
                     LispCondition::WrongTypeArgument,
                     vec![Value::symbol("symbolp"), test_arg],
                 ));
             };
-            let test = match HashTableTest::from_symbol_name(name) {
-                Some(test) if test_arg.as_symbol_id(mode) == Some(intern(test.name())) => test,
-                _ => {
-                    if let Some(alias) = lookup_hash_table_test_alias(name) {
-                        alias.standard_test.unwrap_or(HashTableTest::Equal)
-                    } else {
-                        return Err(signal(
-                            "error",
-                            vec![Value::string("Invalid hash table test"), test_arg],
-                        ));
-                    }
-                }
-            };
-            let test_name = test_arg.as_symbol_id(mode);
-            (test, test_name)
+            if sym_id == intern("eq") {
+                (HashTableTest::Eq, Some(sym_id), None, None)
+            } else if sym_id == intern("eql") {
+                (HashTableTest::Eql, Some(sym_id), None, None)
+            } else if sym_id == intern("equal") {
+                (HashTableTest::Equal, Some(sym_id), None, None)
+            } else if let Some(eval) = eval {
+                let (_, prop) = super::symbols::symbol_property_get(
+                    eval,
+                    test_arg,
+                    Value::symbol("hash-table-test"),
+                )?;
+                let Some((storage_test, cmp_fn, hash_fn)) =
+                    parse_hash_table_test_plist_pair(prop.unwrap_or(Value::NIL), mode)
+                else {
+                    return Err(signal(
+                        "error",
+                        vec![Value::string("Invalid hash table test"), test_arg],
+                    ));
+                };
+                (storage_test, Some(sym_id), Some(cmp_fn), Some(hash_fn))
+            } else if let Some(name) = test_arg.as_symbol_name(mode)
+                && let Some(alias) = lookup_hash_table_test_alias(name)
+            {
+                (
+                    alias.standard_test.unwrap_or(HashTableTest::Equal),
+                    Some(sym_id),
+                    alias.user_cmp_function,
+                    alias.user_hash_function,
+                )
+            } else {
+                return Err(signal(
+                    "error",
+                    vec![Value::string("Invalid hash table test"), test_arg],
+                ));
+            }
         }
     };
 
@@ -952,14 +1009,8 @@ fn make_hash_table_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult 
     if table.is_hash_table() {
         let _ = table.with_hash_table_mut(|ht| {
             ht.test_name = test_name;
-            if let Some(name_id) = test_name
-                && !HashTableTest::from_symbol_name(resolve_sym(name_id))
-                    .is_some_and(|test| name_id == intern(test.name()))
-                && let Some(alias) = lookup_hash_table_test_alias(resolve_sym(name_id))
-            {
-                ht.user_cmp_function = alias.user_cmp_function;
-                ht.user_hash_function = alias.user_hash_function;
-            }
+            ht.user_cmp_function = user_cmp_function;
+            ht.user_hash_function = user_hash_function;
         });
     }
     Ok(table)
