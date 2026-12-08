@@ -695,3 +695,89 @@ fn coretext_layout_and_opened_identity_share_lround_advances() {
         );
     }
 }
+
+/// GNU `macfont_shape` (`src/macfont.m:3225-3229`) rounds every shaped glyph
+/// advance to integer pixels via `lround(gl->advance)` (or monospace cell
+/// multiples). Proportional ligature and non-ASCII runs must have integer
+/// `x_advance` on both `shape_run_for_realized_face` and
+/// `resolved_glyphs_for_cluster`.
+#[test]
+fn coretext_shaped_run_uses_lround_integer_advances() {
+    let mut system = FontMetricsService::new();
+    let selection = RealizedFaceFontSelection::new("Helvetica", 400, false, 13.0);
+    let text = "fi fl café—αβγ";
+    let shaped = system.shape_run_for_realized_face(text, selection);
+    assert!(
+        !shaped.is_empty(),
+        "Helvetica 13px must produce shaped glyphs for {text:?}"
+    );
+    for glyph in &shaped {
+        assert_eq!(
+            glyph.x_advance,
+            glyph.x_advance.round(),
+            "shaped glyph {:?} in {text:?} must have integer x_advance on macOS",
+            glyph
+        );
+        assert_eq!(
+            glyph.position.pen_x,
+            glyph.position.pen_x.round(),
+            "shaped glyph {:?} in {text:?} must have integer pen_x on macOS",
+            glyph
+        );
+        assert_eq!(
+            glyph.x,
+            glyph.x.round(),
+            "shaped glyph {:?} in {text:?} must have integer painted x on macOS",
+            glyph
+        );
+    }
+    let last_shaped = shaped.last().unwrap();
+    let total_shaped_advance: f32 = shaped.iter().map(|glyph| glyph.x_advance).sum();
+    assert_eq!(
+        last_shaped.position.pen_x + last_shaped.x_advance,
+        total_shaped_advance,
+        "macOS painted pen extent must match sum of rounded advances"
+    );
+    let (cluster_glyphs, _) = system
+        .resolved_glyphs_for_cluster(text, "Helvetica", 400, false, 13.0)
+        .expect("resolved cluster for Helvetica");
+    assert!(!cluster_glyphs.is_empty());
+    for glyph in &cluster_glyphs {
+        assert_eq!(
+            glyph.x_advance,
+            glyph.x_advance.round(),
+            "resolved cluster glyph {:?} in {text:?} must have integer x_advance on macOS",
+            glyph
+        );
+        assert_eq!(
+            glyph.x,
+            glyph.x.round(),
+            "resolved cluster glyph {:?} in {text:?} must have integer painted x on macOS",
+            glyph
+        );
+    }
+
+    // Review #21906: 20 glyphs with 2.89px fractional advances must place
+    // their pens at 0, 3, 6, ..., 57 (total extent 60px), not 57.8px.
+    let mut glyphs: Vec<ShapedGlyph> = (0..20)
+        .map(|i| ShapedGlyph {
+            font_id: fontdb::ID::dummy(),
+            glyph_id: 1,
+            x: (i as f32) * 2.89,
+            position: ShapedGlyphPosition {
+                pen_x: (i as f32) * 2.89,
+                offset_x: 0.0,
+            },
+            y: 0.0,
+            x_advance: 2.89,
+            cluster_start: i,
+            cluster_end: i + 1,
+        })
+        .collect();
+    normalize_shaped_advances(&mut glyphs, &HashMap::default());
+    for (i, glyph) in glyphs.iter().enumerate() {
+        assert_eq!(glyph.x_advance, 3.0);
+        assert_eq!(glyph.position.pen_x, (i as f32) * 3.0);
+        assert_eq!(glyph.x, (i as f32) * 3.0);
+    }
+}

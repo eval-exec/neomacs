@@ -1156,6 +1156,28 @@ impl RowProgram {
                 return Err(RowProgramError::Budget);
             }
             if progress.status() == DisplayRowAppendStatus::Clipped {
+                if self.geometry.character_wrap
+                    && can_split
+                    && whole_run_operations[operation_index]
+                    && !scalar_operations.contains(&operation_index)
+                    && !progress.slots().is_empty()
+                    && matches!(
+                        &render_item.source_item().kind,
+                        DisplayItemKind::TextRun(run)
+                            if !run.text.is_ascii()
+                                && run.composition == DisplayTextComposition::Independent
+                    )
+                {
+                    // Mirror canonical `buffer_source/item_render.rs:368-373`
+                    // (`RenderedToRowEdge`): consume the fitting prefix and
+                    // re-produce the remaining suffix from the resume offset on
+                    // the same row so joining scripts (e.g. Arabic) whose
+                    // isolated first glyph shrinks after the split match
+                    // canonical fresh layout bit-for-bit.
+                    predecessor_extend = active_extend;
+                    operation_offset += progress.slots().len();
+                    continue;
+                }
                 if !self.geometry.character_wrap {
                     if !physical_complete
                         || self.measurements.backend != DisplayGeometryBackend::WindowSystemPixels

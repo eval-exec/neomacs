@@ -5649,9 +5649,18 @@ fn proportional_cluster_preserves_fractional_and_negative_mark_offsets() {
     let (glyphs, _) = svc
         .resolved_glyphs_for_cluster("abc", &family, 400, false, 14.0)
         .unwrap();
+    // On macOS GNU `macfont_shape` (`src/macfont.m:3223-3229`) rounds both
+    // glyph advances (`lround(7.392) = 7`) and horizontal offsets
+    // (`lround(0.9) = 1`, `lround(-7.2) = -7`), placing glyphs at the running
+    // integer pen sum plus `xoff`: `[0 + 1, 7 + (-7), 14 + 0] = [1, 0, 14]`.
+    let expected = if cfg!(target_os = "macos") {
+        vec![1.0, 0.0, 14.0]
+    } else {
+        vec![1.0, -1.0, 14.0]
+    };
     assert_eq!(
         glyphs.iter().map(|glyph| glyph.x).collect::<Vec<_>>(),
-        vec![1.0, -1.0, 14.0]
+        expected
     );
 }
 

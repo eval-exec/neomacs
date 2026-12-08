@@ -427,7 +427,8 @@ fn macos_round_advance_px(advance: f32) -> f32 {
     // to an integer pixel via `lround(fwidth)` (half-away-from-zero, which
     // matches `f32::round()` for non-negative advances).
     if advance.is_finite() {
-        advance.round()
+        let rounded = advance.round();
+        if rounded == 0.0 { 0.0 } else { rounded }
     } else {
         advance
     }
@@ -436,6 +437,56 @@ fn macos_round_advance_px(advance: f32) -> f32 {
 /// Apply the realized font's contract before either measurement or rendering
 /// consumes shaping output. Geometric pen order handles RTL without changing
 /// glyph order, and equal-pen groups keep zero-width marks with their bases.
+#[cfg(target_os = "macos")]
+fn normalize_shaped_advances(
+    glyphs: &mut [ShapedGlyph],
+    policies: &HashMap<fontdb::ID, ResolvedFontAdvance>,
+) {
+    if glyphs.is_empty() {
+        return;
+    }
+    let mut visual_order: Vec<usize> = (0..glyphs.len()).collect();
+    visual_order.sort_by(|&a, &b| {
+        glyphs[a]
+            .position
+            .pen_x
+            .total_cmp(&glyphs[b].position.pen_x)
+    });
+    // GNU `macfont_shape` (`src/macfont.m:3223-3229`) sets each glyph's width
+    // to `font->space_width * multiplier` (monospace) or `lround(gl->advance)`
+    // and its horizontal offset to `xoff = lround(gl->advance_delta)`. Glyphs
+    // are positioned at the running sum of integer widths plus `xoff`, so the
+    // painted run extent matches the sum of rounded advances.
+    let mut running_pen_x = macos_round_advance_px(glyphs[visual_order[0]].position.pen_x);
+    let mut start = 0;
+    while start < visual_order.len() {
+        let orig_pen_x = glyphs[visual_order[start]].position.pen_x;
+        let mut end = start + 1;
+        while end < visual_order.len() && glyphs[visual_order[end]].position.pen_x == orig_pen_x {
+            end += 1;
+        }
+        let mut group_advance = 0.0;
+        for &index in &visual_order[start..end] {
+            let glyph = &mut glyphs[index];
+            let policy = policies.get(&glyph.font_id).copied().unwrap_or_default();
+            let advance = macos_round_advance_px(policy.resolve(glyph.x_advance));
+            let xoff = macos_round_advance_px(glyph.position.offset_x);
+            glyph.x_advance = advance;
+            glyph.position.pen_x = running_pen_x;
+            glyph.position.offset_x = xoff;
+            let x = running_pen_x + xoff;
+            glyph.x = if x == 0.0 { 0.0 } else { x };
+            group_advance += advance;
+        }
+        running_pen_x += group_advance;
+        start = end;
+    }
+}
+
+/// Apply the realized font's contract before either measurement or rendering
+/// consumes shaping output. Geometric pen order handles RTL without changing
+/// glyph order, and equal-pen groups keep zero-width marks with their bases.
+#[cfg(not(target_os = "macos"))]
 fn normalize_shaped_advances(
     glyphs: &mut [ShapedGlyph],
     policies: &HashMap<fontdb::ID, ResolvedFontAdvance>,
@@ -2797,20 +2848,15 @@ impl FontMetricsService {
         {
             return None;
         }
-        let metrics = self
-            .coretext_faces
+        self.coretext_faces
             .borrow_mut()
-            .glyph_text_metrics(
+            .glyph_advance_for_char(
                 &materialized.font.identity,
                 materialized.font.pixel_size,
-                &[u32::from(ch)],
+                ch,
             )
-            .ok()?;
-        metrics
-            .into_iter()
-            .next()
+            .ok()
             .flatten()
-            .map(|glyph| glyph.extents.advance_px)
     }
 
     /// Batched ASCII (0..128) advance table from `CoreTextFaceCache` mirroring

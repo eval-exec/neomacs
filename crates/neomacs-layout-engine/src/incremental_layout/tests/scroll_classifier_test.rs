@@ -40,6 +40,7 @@ fn synthetic_key(window_start: i64, point: i64) -> RetainedWindowKey {
         glyph_matrix_rows: None,
         font_pixel_size: 16.0,
         extra_line_spacing: 0.0,
+        default_line_pixel_height: 16,
         selective_display: 0,
         selected: true,
         scroll_margin: Default::default(),
@@ -184,6 +185,83 @@ fn cursor_only_reuses_an_untouched_window_whose_point_sits_on_the_last_row() {
     assert!(
         exact_fit.cursor_only_replay(&moved_exact).is_ok(),
         "a point move onto a fully visible, non-continued last row with scroll-margin 0 must reuse"
+    );
+
+    // With `scroll-margin > 0` and rows taller than one frame line (e.g.
+    // `line-spacing`), the last row's index is below `last_usable_row`, yet
+    // GNU's pixel-based `last_y = text_bottom - margin` (`src/xdisp.c:19938`)
+    // still triggers a scroll. Cursor-only must decline so the full pass runs.
+    // Physical tall-row geometry: 5 rows of 32px (`char_height = 16`,
+    // `line-spacing = 16`, `default_line_pixel_height = 32`) in a 160px body
+    // (10 frame lines, 5 effective lines). With `scroll-margin = 2`, GNU clamps
+    // to 1 line = 32px (`last_y = 128`): row 4 (`y=128..160`) is inside the
+    // pixel margin and must decline even though row ordinal 4 <= last_usable_row.
+    let mut tall_margin = synthetic_matrix(0, 5);
+    for (idx, row) in tall_margin.matrix.rows.iter_mut().enumerate() {
+        let r = MatrixRow::make_mut(row);
+        r.ends_at_zv = false;
+        r.pixel_y = (idx as f32) * 32.0;
+        r.height_px = 32.0;
+    }
+    tall_margin.key.partition =
+        WindowPartitionSignature::from_regions(neovm_core::window::PresentedWindowRegions {
+            outer: Rect::new(0.0, 0.0, 800.0, 176.0),
+            text_body: Rect::new(0.0, 0.0, 800.0, 160.0),
+            mode_line: Some(Rect::new(0.0, 160.0, 800.0, 16.0)),
+            ..Default::default()
+        });
+    tall_margin.key.extra_line_spacing = 16.0;
+    tall_margin.key.default_line_pixel_height = 32;
+    tall_margin.key.viewport_rows = 10; // 160 / 16 frame lines -> last_usable_row = 7 > 4
+    tall_margin.key.scroll_margin = neovm_core::window::ScrollMargin::from_lisp_values(2, None);
+    tall_margin.key.point = 35;
+    let mut moved_margin = tall_margin.key.clone();
+    moved_margin.point = 45;
+    assert_eq!(
+        tall_margin.cursor_only_replay(&moved_margin).err(),
+        Some(CursorOnlyDecline::PointMoveMayScrollDown),
+        "a point move onto an exact-fit last row with scroll-margin > 0 must decline to scroll"
+    );
+
+    // Physical interior tall-row case (GNU `window_scroll_margin` with
+    // `default_line_pixel_height = 32` = 16 + 16): 10 rows of 32px fill a
+    // 320px body (`viewport_rows = 20` frame lines, 10 effective lines). With
+    // `scroll-margin = 2`, GNU gives `2 * 32 = 64px` (`last_y = 256`):
+    //   - row 7 (`y = 224..256`, bottom == 256) is outside the margin (allowed);
+    //   - row 8 (`y = 256..288`, interior row `last_body_index - 1`, bottom 288 > 256)
+    //     is inside GNU's pixel margin even though row 8 <= last_usable_row(20) = 17,
+    //     and must decline.
+    let mut tall_interior = synthetic_matrix(0, 10);
+    for (idx, row) in tall_interior.matrix.rows.iter_mut().enumerate() {
+        let r = MatrixRow::make_mut(row);
+        r.ends_at_zv = false;
+        r.pixel_y = (idx as f32) * 32.0;
+        r.height_px = 32.0;
+    }
+    tall_interior.key.partition =
+        WindowPartitionSignature::from_regions(neovm_core::window::PresentedWindowRegions {
+            outer: Rect::new(0.0, 0.0, 800.0, 336.0),
+            text_body: Rect::new(0.0, 0.0, 800.0, 320.0),
+            mode_line: Some(Rect::new(0.0, 320.0, 800.0, 16.0)),
+            ..Default::default()
+        });
+    tall_interior.key.extra_line_spacing = 16.0;
+    tall_interior.key.default_line_pixel_height = 32;
+    tall_interior.key.viewport_rows = 20; // 320 / 16 frame lines -> last_usable_row = 17
+    tall_interior.key.scroll_margin = neovm_core::window::ScrollMargin::from_lisp_values(2, None);
+    tall_interior.key.point = 15; // row 1 (y=32..64)
+    let mut moved_outside = tall_interior.key.clone();
+    moved_outside.point = 75; // row 7 (y=224..256 == 320 - 64)
+    assert!(
+        tall_interior.cursor_only_replay(&moved_outside).is_ok(),
+        "row 7 ends exactly at last_y = 256 and must remain cursor-only eligible"
+    );
+    let mut moved_interior = tall_interior.key.clone();
+    moved_interior.point = 85; // row 8 (y=256..288 > 320 - 64 = 256)
+    assert_eq!(
+        tall_interior.cursor_only_replay(&moved_interior).err(),
+        Some(CursorOnlyDecline::PointMoveMayScrollDown),
+        "a point move onto interior tall row 8 inside GNU's 64px scroll-margin must decline"
     );
 }
 
@@ -1038,4 +1116,41 @@ fn cursor_only_and_gnu_skip_cached_face_ids_match_raw_glyph_scan() {
             FaceId::new(19)
         ]
     );
+}
+
+#[test]
+fn default_line_pixel_height_matches_gnu_precedence() {
+    use neovm_core::window::DisplayFrameManagerExt;
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer = eval.buffer_manager().current_buffer_id().unwrap();
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("F1", 800, 600, buffer);
+    assert!(eval.frame_manager_mut().select_frame(frame));
+    let window = eval.frame_manager().get(frame).unwrap().selected_window;
+
+    // Baseline: no buffer, default, or frame line-spacing.
+    assert_eq!(default_line_pixel_height(16.0, window, buffer, &eval), 16);
+
+    // Frame parameter fallback when buffer and default are nil.
+    eval.eval_str("(modify-frame-parameters nil '((line-spacing . 5)))")
+        .unwrap();
+    assert_eq!(default_line_pixel_height(16.0, window, buffer, &eval), 21);
+
+    // Default `line-spacing` overrides frame parameter when buffer-local is nil.
+    eval.eval_str("(set-default 'line-spacing 0.5)").unwrap();
+    assert_eq!(default_line_pixel_height(16.0, window, buffer, &eval), 24);
+
+    // Buffer-local fixnum overrides default `line-spacing`.
+    eval.eval_str("(progn (make-local-variable 'line-spacing) (setq line-spacing 16))")
+        .unwrap();
+    assert_eq!(default_line_pixel_height(16.0, window, buffer, &eval), 32);
+
+    // Buffer-local float uses GNU's `(int)(f * height + 0.5)` rounding.
+    eval.eval_str("(setq line-spacing 0.25)").unwrap();
+    assert_eq!(default_line_pixel_height(15.0, window, buffer, &eval), 19);
+
+    // Buffer-local `nil` falls back to default `line-spacing` (GNU xdisp.c:1605).
+    eval.eval_str("(setq line-spacing nil)").unwrap();
+    assert_eq!(default_line_pixel_height(16.0, window, buffer, &eval), 24);
 }

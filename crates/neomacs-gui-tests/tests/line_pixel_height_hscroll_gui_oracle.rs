@@ -59,7 +59,8 @@ fn hscrolled_row_does_not_inherit_previous_tall_row_metrics_like_gnu() {
 
 #[test]
 fn wrapped_short_face_row_and_default_newline_heights_match_gnu() {
-    let results = paired_case("wrapped-short");
+    let mut case_scratch = Vec::new();
+    let results = paired_case("wrapped-short", &mut case_scratch);
     let reference = &results[0];
     let plain = reference["plain"]["visible"].as_i64().unwrap();
     let all_short_first = reference["all-short"]["first"].as_i64().unwrap();
@@ -83,6 +84,28 @@ fn wrapped_short_face_row_and_default_newline_heights_match_gnu() {
         "GNU default-face newline must expand the final wrapped row to default {plain}: {reference}"
     );
     assert_eq!(results[1], results[0], "paired results: {results:#?}");
+}
+
+#[test]
+fn line_spacing_exact_fit_last_row_scroll_margin_matches_gnu() {
+    let mut case_scratch = Vec::new();
+    let results = paired_case("line-spacing-scroll-margin", &mut case_scratch);
+    let gnu = &results[0]["line-spacing-scroll-margin"];
+    for key in ["exact-last", "interior-tall-margin2", "interior-tall"] {
+        assert!(
+            gnu[key]["window-start"].as_i64().unwrap() > 1,
+            "GNU must scroll for {key} tall row inside pixel scroll-margin: {gnu}"
+        );
+    }
+    assert_eq!(
+        gnu["margin-zero-last"]["window-start"].as_i64().unwrap(),
+        1,
+        "GNU must not scroll on an exact-fit last row when scroll-margin is 0: {gnu}"
+    );
+    assert_eq!(
+        results[1]["line-spacing-scroll-margin"], results[0]["line-spacing-scroll-margin"],
+        "line-spacing-scroll-margin, paired results: {results:#?}"
+    );
 }
 
 fn assert_hidden_metric_case(case: &str) {

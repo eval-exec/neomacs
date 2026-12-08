@@ -32970,27 +32970,51 @@ fn layout_frame_rust_publishes_authoritative_frame_chrome() {
         .expect("display state");
     let bands = state.frame_chrome.bands();
     let frame = eval.frame_manager().get(frame_id).expect("frame");
-    assert_eq!(
-        bands.len(),
-        3,
-        "published kinds={:?}, frame heights=({}, {}, {}, {}), parent={:?}",
-        bands.iter().map(|band| band.kind()).collect::<Vec<_>>(),
-        frame.menu_bar_height,
-        frame.tool_bar_height,
-        frame.compact_bar_height,
-        frame.tab_bar_height,
-        frame.parent_frame,
-    );
-    assert_eq!(bands[0].kind(), FrameChromeKind::MenuBar);
-    assert_eq!(bands[0].bounds().y(), 0.0);
-    assert_eq!(bands[1].kind(), FrameChromeKind::ToolBar);
-    assert_eq!(bands[1].bounds().y(), bands[0].bounds().height());
-    assert_eq!(bands[2].kind(), FrameChromeKind::TabBar);
-    assert_eq!(
-        bands[2].bounds().y(),
-        bands[0].bounds().height() + bands[1].bounds().height()
-    );
-    let FrameChromeContent::DisplayRow(tab_row) = bands[2].content() else {
+    let tab_band = if cfg!(target_os = "macos") {
+        // On macOS, the menu bar lives in the global screen NSMenu and the
+        // tool bar lives in the window's external NSToolbar (GNU Emacs 31.1
+        // `src/nsfns.m:599-623, 723-771, 3604-3607`), so only the in-window
+        // tab bar publishes a GPU frame-chrome band.
+        assert_eq!(frame.menu_bar_height, 0);
+        assert_eq!(frame.tool_bar_height, 0);
+        assert_eq!(
+            bands.len(),
+            1,
+            "published kinds={:?}, frame heights=({}, {}, {}, {}), parent={:?}",
+            bands.iter().map(|band| band.kind()).collect::<Vec<_>>(),
+            frame.menu_bar_height,
+            frame.tool_bar_height,
+            frame.compact_bar_height,
+            frame.tab_bar_height,
+            frame.parent_frame,
+        );
+        assert_eq!(bands[0].kind(), FrameChromeKind::TabBar);
+        assert_eq!(bands[0].bounds().y(), 0.0);
+        &bands[0]
+    } else {
+        assert_eq!(
+            bands.len(),
+            3,
+            "published kinds={:?}, frame heights=({}, {}, {}, {}), parent={:?}",
+            bands.iter().map(|band| band.kind()).collect::<Vec<_>>(),
+            frame.menu_bar_height,
+            frame.tool_bar_height,
+            frame.compact_bar_height,
+            frame.tab_bar_height,
+            frame.parent_frame,
+        );
+        assert_eq!(bands[0].kind(), FrameChromeKind::MenuBar);
+        assert_eq!(bands[0].bounds().y(), 0.0);
+        assert_eq!(bands[1].kind(), FrameChromeKind::ToolBar);
+        assert_eq!(bands[1].bounds().y(), bands[0].bounds().height());
+        assert_eq!(bands[2].kind(), FrameChromeKind::TabBar);
+        assert_eq!(
+            bands[2].bounds().y(),
+            bands[0].bounds().height() + bands[1].bounds().height()
+        );
+        &bands[2]
+    };
+    let FrameChromeContent::DisplayRow(tab_row) = tab_band.content() else {
         panic!("tab bar must contain a display row");
     };
     assert_eq!(tab_row.row().pixel_y, 0.0);
@@ -42606,6 +42630,24 @@ fn issue_941_n2_wrapped_display_and_overlay_string_cursor_replay() {
             ));
             buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
         }
+        let body_px = eval
+            .eval_str("(window-body-width nil t)")
+            .expect("window body width in pixels")
+            .as_fixnum()
+            .expect("integer body width") as f32;
+        let base_px =
+            crate::font::sizing::FontSizing::native_gui().face_height_to_layout_pixels(100);
+        let char_w = crate::font::metrics::test_catalog::metrics_service()
+            .char_width_for_realized_face(
+                'D',
+                crate::font::metrics::RealizedFaceFontSelection::new(
+                    "monospace",
+                    400,
+                    false,
+                    base_px,
+                ),
+            );
+        let body_cols = (body_px / char_w).floor() as usize;
         let mut engine = crate::font::metrics::test_catalog::layout_engine();
         engine.layout_frame_rust(&mut eval, frame_id);
         let first_row_cols = engine
@@ -42617,11 +42659,11 @@ fn issue_941_n2_wrapped_display_and_overlay_string_cursor_replay() {
             .rows[0]
             .glyphs[GlyphArea::Text.index()]
         .len();
-        assert!(
-            first_row_cols > 2 && first_row_cols < 32,
-            "30-char display string must wrap across two rows, got first_row_cols={first_row_cols}"
+        assert_eq!(
+            first_row_cols, body_cols,
+            "30-char display string must wrap at window-body-width / realized glyph advance"
         );
-        let wrapped_col = (32 - first_row_cols) as u16;
+        let wrapped_col = (32 - body_cols) as u16;
 
         for (byte, expected_row, expected_col) in [(2, 0, 2), (3, 1, wrapped_col), (2, 0, 2)] {
             eval.buffer_manager_mut()
@@ -42666,6 +42708,24 @@ fn issue_941_n2_wrapped_display_and_overlay_string_cursor_replay() {
             buffer.overlays_mut().insert_overlay(ov);
             buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
         }
+        let body_px = eval
+            .eval_str("(window-body-width nil t)")
+            .expect("window body width in pixels")
+            .as_fixnum()
+            .expect("integer body width") as f32;
+        let base_px =
+            crate::font::sizing::FontSizing::native_gui().face_height_to_layout_pixels(100);
+        let char_w = crate::font::metrics::test_catalog::metrics_service()
+            .char_width_for_realized_face(
+                'P',
+                crate::font::metrics::RealizedFaceFontSelection::new(
+                    "monospace",
+                    400,
+                    false,
+                    base_px,
+                ),
+            );
+        let body_cols = (body_px / char_w).floor() as usize;
         let mut engine = crate::font::metrics::test_catalog::layout_engine();
         engine.layout_frame_rust(&mut eval, frame_id);
         let first_row_cols = engine
@@ -42677,11 +42737,11 @@ fn issue_941_n2_wrapped_display_and_overlay_string_cursor_replay() {
             .rows[0]
             .glyphs[GlyphArea::Text.index()]
         .len();
-        assert!(
-            first_row_cols > 2 && first_row_cols < 32,
-            "30-char overlay before-string must wrap across two rows, got first_row_cols={first_row_cols}"
+        assert_eq!(
+            first_row_cols, body_cols,
+            "30-char overlay before-string must wrap at window-body-width / realized glyph advance"
         );
-        let wrapped_col = (32 - first_row_cols) as u16;
+        let wrapped_col = (32 - body_cols) as u16;
 
         for (byte, expected_row, expected_col) in [
             (2, 1, wrapped_col),

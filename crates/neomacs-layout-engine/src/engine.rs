@@ -4740,6 +4740,8 @@ impl LayoutEngine {
                         automatic_composition_resolve,
                         cursor_only_replay.take(),
                         scroll_replay.take(),
+                        retry_retained_faces.as_ref(),
+                        retry_continuation_generation,
                         is_edit,
                         tall_point_row_temp_scroll_step,
                         tall_point_row_settled,
@@ -4818,22 +4820,11 @@ impl LayoutEngine {
                                 // admission union. Other continuations reuse the
                                 // matrix whose enabled rows were all admitted,
                                 // so matching its generation is sufficient.
-                                let faces_admitted =
-                                    match (&retry_retained_faces, &retry_continuation_generation) {
-                                        (Some((generation, faces)), _) => {
-                                            *generation == Some(replay.face_generation)
-                                                && replay
-                                                    .retained_face_ids()
-                                                    .iter()
-                                                    .filter(|id| **id != FaceId::new(0))
-                                                    .all(|id| faces.binary_search(id).is_ok())
-                                        }
-                                        (None, Some(generation)) => {
-                                            *generation == replay.face_generation
-                                        }
-                                        (None, None) => false,
-                                    };
-                                if faces_admitted {
+                                if Self::scroll_replay_faces_admitted(
+                                    &replay,
+                                    retry_retained_faces.as_ref(),
+                                    retry_continuation_generation,
+                                ) {
                                     scroll_replay = Some(replay);
                                 }
                             }
@@ -7596,6 +7587,25 @@ impl LayoutEngine {
         Some(replay)
     }
 
+    fn scroll_replay_faces_admitted(
+        replay: &ScrollReplay,
+        retry_retained_faces: Option<&(Option<FrameFaceGeneration>, Vec<FaceId>)>,
+        retry_continuation_generation: Option<FrameFaceGeneration>,
+    ) -> bool {
+        match (retry_retained_faces, retry_continuation_generation) {
+            (Some((generation, faces)), _) => {
+                *generation == Some(replay.face_generation)
+                    && replay
+                        .retained_face_ids()
+                        .iter()
+                        .filter(|id| **id != FaceId::new(0))
+                        .all(|id| faces.binary_search(id).is_ok())
+            }
+            (None, Some(generation)) => generation == replay.face_generation,
+            (None, None) => false,
+        }
+    }
+
     /// Phase 2: if this window's previous-frame matrix can be reused after a
     /// whole-row scroll (overlapping rows shifted, only newly-exposed rows
     /// walked), return the scroll replay; else `None`. Selected window only, for
@@ -8526,6 +8536,8 @@ impl LayoutEngine {
         // `is_edit` only steers the commit-path stats classification.
         cursor_only_replay: Option<CursorOnlyReplay>,
         scroll_replay: Option<ScrollReplay>,
+        retry_retained_faces: Option<&(Option<FrameFaceGeneration>, Vec<FaceId>)>,
+        retry_continuation_generation: Option<FrameFaceGeneration>,
         is_edit: bool,
         tall_point_row_temp_scroll_step: bool,
         tall_point_row_settled: bool,
@@ -8575,43 +8587,6 @@ impl LayoutEngine {
             None
         };
         let scroll_replay = if sources_current { scroll_replay } else { None };
-        // How much of the window this layout will actually (re)produce.  A
-        // scroll replay regenerates only the newly exposed rows; the rest
-        // are reused with their advances already baked in.  Record the first
-        // regenerated position and the newly exposed row count so the
-        // composition resolver can cover just that band.  A cursor-only
-        // replay leaves `scroll_replay` None and keeps the full range.
-        let replay_composition_walk = scroll_replay.as_ref().map(|replay| {
-            (
-                usize::try_from(replay.walk_start.get().max(0)).unwrap_or(0),
-                replay.exposed_row_count,
-            )
-        });
-        // When a reused row starts BELOW the regenerated start (an upward
-        // scroll or an edit above the viewport), the regenerated band ends at
-        // that row's source position; the rows below it are reused and need
-        // no resolution.  `None` means the walk regenerates to the window end
-        // (a downward scroll).
-        let replay_first_reused_below_start =
-            replay_composition_walk.and_then(|(walk_start, _)| {
-                scroll_replay.as_ref().and_then(|replay| {
-                    replay
-                        .reused_row_snapshots
-                        .iter()
-                        .filter_map(|row| row.start_buffer_pos)
-                        .map(|pos| neovm_core::buffer::CharPos0::from_lisp(pos).get())
-                        .filter(|start| *start > walk_start)
-                        .min()
-                })
-            });
-        tracing::debug!(
-            target: "neomacs_layout_engine::composition_resolver",
-            replay = scroll_replay.is_some(),
-            cursor_only = cursor_only_replay.is_some(),
-            ?replay_composition_walk,
-            ?replay_first_reused_below_start,
-            "composition walk scope"
-        );
         let face_resolver = face_services.resolver();
         #[cfg(test)]
         let _viewport_retry_depth = viewport_retry_depth_probe::Guard::enter();
@@ -8729,30 +8704,75 @@ impl LayoutEngine {
         }
         // When `resolve_leaf_window_start` discovers a new `window_start`
         // before walking (for example, point stepping off the bottom of a
-        // window whose last row fit without clipping), route through the
-        // `Commit` continuation seam so the outer loop can classify a
-        // `ScrollReplay` against the Phase-A-admitted retained matrix instead
-        // of walking every body row from scratch.
+        // window whose last row fit without clipping), classify a `ScrollReplay`
+        // in place against the Phase-A-admitted retained matrix instead of
+        // walking every body row from scratch or paying for an extra leaf
+        // attempt. Never bypass `force_start` (GNU keeps `force_start` after
+        // clamping `startp` to BEGV/ZV, moving point into the window instead
+        // of scrolling).
+        let (mut scroll_replay, mut is_edit, mut tall_point_row_temp_scroll_step) =
+            (scroll_replay, is_edit, tall_point_row_temp_scroll_step);
         if matches!(viewport_resolution, ViewportResolutionPhase::Resolve)
+            && !orig_params.force_start
             && resolved_window_start.get() != orig_params.window_start
+            && sources_current
+            && previous_sources
+                .as_ref()
+                .is_some_and(|sources| sources.unchanged())
             && scroll_replay.is_none()
             && cursor_only_replay.is_none()
-            && remaining_visibility_retries > 0
-            && self
-                .retained_window_matrices
-                .contains_key(&DisplayWindowId::new(orig_params.window_id))
+            && (retry_retained_faces.is_some() || retry_continuation_generation.is_some())
+            && let Some(replay) = {
+                let curr_key = RetainedWindowKey::from_params(params, *layout_box, evaluator);
+                self.build_scroll_replay(params, &curr_key, evaluator)
+            }
+            && Self::scroll_replay_faces_admitted(
+                &replay,
+                retry_retained_faces,
+                retry_continuation_generation,
+            )
         {
-            let mut retry_params = orig_params.clone();
-            retry_params.window_start = resolved_window_start.get();
-            retry_params.force_start = false;
-            retry_params.previous_visible_end = None;
-            return LeafLayoutAttempt::Retry(Box::new(WindowLayoutRetry {
-                params: retry_params,
-                remaining_visibility_retries: remaining_visibility_retries.saturating_sub(1),
-                viewport_resolution: ViewportResolutionPhase::Commit(resolved_window_start),
-                tall_point_row_settled,
-            }));
+            scroll_replay = Some(replay);
+            is_edit = false;
+            tall_point_row_temp_scroll_step = false;
         }
+        // How much of the window this layout will actually (re)produce.  A
+        // scroll replay regenerates only the newly exposed rows; the rest
+        // are reused with their advances already baked in.  Record the first
+        // regenerated position and the newly exposed row count so the
+        // composition resolver can cover just that band.  A cursor-only
+        // replay leaves `scroll_replay` None and keeps the full range.
+        let replay_composition_walk = scroll_replay.as_ref().map(|replay| {
+            (
+                usize::try_from(replay.walk_start.get().max(0)).unwrap_or(0),
+                replay.exposed_row_count,
+            )
+        });
+        // When a reused row starts BELOW the regenerated start (an upward
+        // scroll or an edit above the viewport), the regenerated band ends at
+        // that row's source position; the rows below it are reused and need
+        // no resolution.  `None` means the walk regenerates to the window end
+        // (a downward scroll).
+        let replay_first_reused_below_start =
+            replay_composition_walk.and_then(|(walk_start, _)| {
+                scroll_replay.as_ref().and_then(|replay| {
+                    replay
+                        .reused_row_snapshots
+                        .iter()
+                        .filter_map(|row| row.start_buffer_pos)
+                        .map(|pos| neovm_core::buffer::CharPos0::from_lisp(pos).get())
+                        .filter(|start| *start > walk_start)
+                        .min()
+                })
+            });
+        tracing::debug!(
+            target: "neomacs_layout_engine::composition_resolver",
+            replay = scroll_replay.is_some(),
+            cursor_only = cursor_only_replay.is_some(),
+            ?replay_composition_walk,
+            ?replay_first_reused_below_start,
+            "composition walk scope"
+        );
         let buf_id = neovm_core::buffer::BufferId(params.buffer_id);
 
         // GNU reaches `handle_fontified_prop` from this leaf's display

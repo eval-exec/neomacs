@@ -4498,7 +4498,7 @@ fn tall_partially_visible_point_row_follows_gnu_scroll_and_publishes_cursor() {
                     ),
                 )
                 .map(|m| m.line_height)
-                .unwrap_or(16.0);
+                .expect("monospace vertical metrics for realized GUI frame");
             let frame_height = (base_line_h * 9.0).round() as u32;
             let (mut eval, frame, buffer, window) = incr_editing_frame(&text, 640, frame_height);
             realize_test_gui_frame(&mut eval, frame);
