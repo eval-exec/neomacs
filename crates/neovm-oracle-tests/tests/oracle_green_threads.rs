@@ -1596,3 +1596,114 @@ fn green_a_buffer_local_inhibit_quit_follows_the_current_buffer() {
         expect_test::expect![[r#""OK (t quit)""#]],
     );
 }
+
+/// `kill-local-variable` of an uninterned symbol named `max-lisp-eval-depth`
+/// removes only that symbol's local (GNU `Fkill_local_variable` finds the
+/// binding by `assq_no_quit` of the symbol itself, src/data.c:2396), so the
+/// buffer keeps its real local limit and the other buffer the default.
+/// Byte-compiled, so the host mirror decides (bytecode.c:788). Option S r4
+/// (lead #22248 B1). RED at b367aaf453: `(error error)`.
+#[test]
+fn green_an_uninterned_namesakes_kill_local_keeps_the_depth_limit() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (byte-compile 'neovm-gr-d)
+  (let ((x (generate-new-buffer " gr-un"))
+        (s (make-symbol "max-lisp-eval-depth")))
+    (with-current-buffer x
+      (setq-local max-lisp-eval-depth 200)
+      (make-local-variable s)
+      (kill-local-variable s))
+    (prog1
+        (list (with-current-buffer x (condition-case e (neovm-gr-d 300) (error (car e))))
+              (condition-case e (neovm-gr-d 300) (error (car e))))
+      (kill-buffer x))))
+"##,
+        expect_test::expect![[r#""OK (error 300)""#]],
+    );
+}
+
+/// A `setq` of an automatic buffer-local `max-lisp-eval-depth` (GNU
+/// `make-variable-buffer-local`, then `set_internal` conses the local onto
+/// the buffer's `local_var_alist`, src/data.c:1766-1782) gives that buffer
+/// its own limit;
+/// the other buffer keeps the default. Option S r4 (lead #22248 M2).
+#[test]
+fn green_an_automatic_local_depth_limit_follows_the_buffer() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (byte-compile 'neovm-gr-d)
+  (make-variable-buffer-local 'max-lisp-eval-depth)
+  (let ((x (generate-new-buffer " gr-al")))
+    (with-current-buffer x (setq max-lisp-eval-depth 200))
+    (prog1
+        (list (local-variable-p 'max-lisp-eval-depth x)
+              (condition-case e (neovm-gr-d 300) (error (car e)))
+              (with-current-buffer x (condition-case e (neovm-gr-d 300) (error (car e))))
+              (condition-case e (neovm-gr-d 300) (error (car e))))
+      (kill-buffer x))))
+"##,
+        expect_test::expect![[r#""OK (t 300 error 300)""#]],
+    );
+}
+
+/// `kill-all-local-variables` keeps a `permanent-local` `max-lisp-eval-depth`
+/// (GNU `reset_buffer_local_variables` skips it, src/buffer.c:1136-1245):
+/// the buffer still has its limit after a switch away and back. Option S r4
+/// (lead #22248 M3).
+#[test]
+fn green_kill_all_keeps_a_permanent_local_depth_limit() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (byte-compile 'neovm-gr-d)
+  (put 'max-lisp-eval-depth 'permanent-local t)
+  (let ((x (generate-new-buffer " gr-pl")))
+    (with-current-buffer x
+      (setq-local max-lisp-eval-depth 200)
+      (kill-all-local-variables))
+    (prog1
+        (list (local-variable-p 'max-lisp-eval-depth x)
+              (condition-case e (neovm-gr-d 300) (error (car e)))
+              (with-current-buffer x (condition-case e (neovm-gr-d 300) (error (car e))))
+              (condition-case e (neovm-gr-d 300) (error (car e))))
+      (kill-buffer x))))
+"##,
+        expect_test::expect![[r#""OK (t 300 error 300)""#]],
+    );
+}
+
+/// `make-indirect-buffer` with CLONE copies the base's locals (GNU
+/// `clone_per_buffer_values`, src/buffer.c:727-758, called at :942), so the
+/// clone has the
+/// base's local limit. Option S r4 (lead #22248 M4).
+#[test]
+fn green_an_indirect_clone_has_its_bases_depth_limit() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (byte-compile 'neovm-gr-d)
+  (let* ((base (generate-new-buffer " gr-base"))
+         (clone (progn (with-current-buffer base (setq-local max-lisp-eval-depth 200))
+                       (make-indirect-buffer base " gr-clone" t))))
+    (prog1
+        (list (buffer-local-value 'max-lisp-eval-depth clone)
+              (local-variable-p 'max-lisp-eval-depth clone)
+              (condition-case e (neovm-gr-d 300) (error (car e)))
+              (with-current-buffer clone (condition-case e (neovm-gr-d 300) (error (car e))))
+              (condition-case e (neovm-gr-d 300) (error (car e))))
+      (kill-buffer clone) (kill-buffer base))))
+"##,
+        expect_test::expect![[r#""OK (200 t 300 error 300)""#]],
+    );
+}

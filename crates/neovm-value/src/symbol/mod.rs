@@ -1129,10 +1129,6 @@ pub struct Obarray {
     /// target's name, which that mask cannot attribute; a buffer switch adds
     /// these bits. Sticky, like the flag above.
     pub(crate) host_mirror_alias_mask: HostMirrorMask,
-    /// The ids of [`HOST_MIRRORED_VARIABLES`], in order, with a one-word
-    /// filter, so "which host copy does this variable feed" rejects every
-    /// other symbol with one AND.
-    pub(crate) host_mirror_ids: HostMirrorIds,
     /// Process-unique identity of this obarray's symbol storage, drawn from
     /// [`next_obarray_generation`] by every constructor (`new`, `clone`,
     /// `from_dump`). A consumer that keeps an address inside this obarray --
@@ -1873,7 +1869,6 @@ impl Clone for Obarray {
             value_fwds,
             max_lisp_eval_depth_localized: self.max_lisp_eval_depth_localized,
             host_mirror_alias_mask: self.host_mirror_alias_mask,
-            host_mirror_ids: self.host_mirror_ids,
             // A deep copy is new storage: every address it holds is new.
             generation: next_obarray_generation(),
         }
@@ -2218,7 +2213,6 @@ impl Obarray {
             value_fwds: Vec::new(),
             max_lisp_eval_depth_localized: false,
             host_mirror_alias_mask: HostMirrorMask::EMPTY,
-            host_mirror_ids: HostMirrorIds::intern(),
             generation: next_obarray_generation(),
         };
 
@@ -4925,7 +4919,7 @@ impl Obarray {
     /// buffer-local cell is refused with GNU `Fdefvaralias`'s reason
     /// (`src/eval.c:665-679`) and left as it is.
     pub fn make_alias(&mut self, id: SymId, target: SymId) -> Result<(), MakeAliasError> {
-        if let Some(index) = self.host_mirror_ids.index_of(id) {
+        if let Some(index) = host_mirror_ids().index_of(id) {
             self.host_mirror_alias_mask.set(index);
         }
         if self.thread_projection_of(id).is_some() {
@@ -5446,7 +5440,6 @@ impl Obarray {
             // dumped Localized symbol through `make_symbol_localized`.
             max_lisp_eval_depth_localized: false,
             host_mirror_alias_mask: HostMirrorMask::EMPTY,
-            host_mirror_ids: HostMirrorIds::intern(),
             generation: next_obarray_generation(),
         };
         for (id, mut sym) in symbols {
@@ -5570,6 +5563,10 @@ mod jit_layout_tests;
 #[cfg(test)]
 #[path = "tests/fn_stamps_test.rs"]
 mod fn_stamps_tests;
+
+#[cfg(test)]
+#[path = "tests/host_mirror_test.rs"]
+mod host_mirror_tests;
 
 /// Ledger 196: the buffer-local-read class ledger 191 named, pinned per site.
 
@@ -5698,8 +5695,8 @@ impl Obarray {
     /// The interned ids of [`HOST_MIRRORED_VARIABLES`].
     #[inline]
     #[doc(hidden)]
-    pub fn host_mirror_ids(&self) -> &HostMirrorIds {
-        &self.host_mirror_ids
+    pub fn host_mirror_ids(&self) -> &'static HostMirrorIds {
+        host_mirror_ids()
     }
 
     /// Recount [`Self::host_mirror_alias_mask`] from the cells: a dump
@@ -5708,7 +5705,7 @@ impl Obarray {
     fn recompute_host_mirror_alias_mask(&mut self) {
         for index in 0..HOST_MIRRORED_VARIABLES.len() {
             let aliased = self
-                .slot(self.host_mirror_ids.id(index))
+                .slot(host_mirror_ids().id(index))
                 .is_some_and(|symbol| symbol.redirect() == SymbolRedirect::Varalias);
             if aliased {
                 self.host_mirror_alias_mask.set(index);
@@ -5737,7 +5734,8 @@ impl std::ops::BitOrAssign for HostMirrorMask {
 #[doc(hidden)]
 pub struct HostMirrorMask(u16);
 
-const _: () = assert!(HOST_MIRRORED_VARIABLES.len() <= u16::BITS as usize);
+// `ALL` is `(1 << len) - 1` in a u16, so the list must stay below 16.
+const _: () = assert!(HOST_MIRRORED_VARIABLES.len() < u16::BITS as usize);
 
 impl HostMirrorMask {
     pub const EMPTY: Self = Self(0);
@@ -5749,19 +5747,14 @@ impl HostMirrorMask {
         self.0 |= 1 << index;
     }
 
-    /// The bit of the variable named NAME, or none.
-    #[inline]
-    pub fn of_name(name: &str) -> Self {
-        HOST_MIRRORED_VARIABLES
-            .iter()
-            .position(|mirrored| *mirrored == name)
-            .map_or(Self::EMPTY, |index| Self(1 << index))
-    }
-
-    /// The bit of the variable ID, or none.
+    /// The bit of the variable ID, or none. By identity: an uninterned
+    /// symbol that shares a mirrored variable's name is a different
+    /// variable, and has no bit.
     #[inline]
     pub fn of_symbol(id: SymId) -> Self {
-        Self::of_name(crate::intern::resolve_sym(id))
+        host_mirror_ids()
+            .index_of(id)
+            .map_or(Self::EMPTY, |index| Self(1 << index))
     }
 
     /// Whether every bit of SELF is set in OTHER.
@@ -5802,6 +5795,14 @@ pub struct HostMirrorIds {
     ids: [SymId; HOST_MIRRORED_VARIABLES.len()],
     /// Bit `id % 64` of every id above: a clear bit rules an id out.
     filter: u64,
+}
+
+/// The process-wide [`HostMirrorIds`]: interned ids are process-wide, so one
+/// immutable table serves every obarray and every buffer's binding list.
+#[doc(hidden)]
+pub fn host_mirror_ids() -> &'static HostMirrorIds {
+    static IDS: std::sync::OnceLock<HostMirrorIds> = std::sync::OnceLock::new();
+    IDS.get_or_init(HostMirrorIds::intern)
 }
 
 impl HostMirrorIds {

@@ -6897,6 +6897,12 @@ pub struct BufferStorage {
     // Keep cold observer state after the existing fields: shipping codegen
     // gates verify that hot default-slot displacements remain unchanged.
     buffer_order_observer: Option<Weak<RefCell<BufferListLinks>>>,
+    /// Host mirrors a switch owes beyond the two buffers it compares: set
+    /// when a buffer became current with no buffer left behind outside the
+    /// Context seam ([`BufferManagerMut::adopt_current_buffer`] from none),
+    /// whose previous bindings a mirror may still show. The next
+    /// `switch_current_with_recording` hands them out and clears them.
+    host_mirrors_owed: HostMirrorMask,
     /// Install-time value of every slot, materialized once per storage,
     /// apart from `buffer_defaults`. A new buffer starts from a copy, so
     /// creating one computes no default (no cwd lookup, no string
@@ -7177,6 +7183,7 @@ impl BufferStorage {
             dead_buffers: self.dead_buffers.clone(),
             buffer_order: self.buffer_order.clone(),
             buffer_order_observer: None,
+            host_mirrors_owed: self.host_mirrors_owed,
             next_id: self.next_id,
             labeled_restrictions: self.labeled_restrictions.clone(),
             default_text_backend_kind: self.default_text_backend_kind,
@@ -7508,6 +7515,7 @@ impl BufferManager {
             dead_buffers: FxHashMap::default(),
             buffer_order: Vec::new(),
             buffer_order_observer: None,
+            host_mirrors_owed: HostMirrorMask::EMPTY,
             next_id: 1,
             labeled_restrictions: FxHashMap::default(),
             default_text_backend_kind: ImplementedBufferTextBackendKind::GAP_BUFFER,
@@ -8119,9 +8127,13 @@ impl BufferManager {
             return BufferSwitch::Deleted;
         };
         let entered_mirrors = entered.host_mirror_mask();
+        let owed = std::mem::take(&mut self.storage_mut().host_mirrors_owed);
         if self.current_id_opt() == Some(id) {
             if record_order {
                 self.note_buffer_order_head(id);
+            }
+            if !owed.is_empty() {
+                return BufferSwitch::Switched { host_mirrors: owed };
             }
             return BufferSwitch::Current;
         }
@@ -8144,7 +8156,7 @@ impl BufferManager {
         };
         let _ = self.fetch_buffer_state_markers(id);
         BufferSwitch::Switched {
-            host_mirrors: left_mirrors | entered_mirrors,
+            host_mirrors: left_mirrors | entered_mirrors | owed,
         }
     }
 
@@ -9902,6 +9914,7 @@ impl BufferManager {
             buffers: LiveBuffers::from_map(buffers),
             buffer_order: Vec::new(),
             buffer_order_observer: None,
+            host_mirrors_owed: HostMirrorMask::EMPTY,
             next_id,
             labeled_restrictions: FxHashMap::default(),
             dead_buffers: FxHashMap::default(),
@@ -10202,4 +10215,12 @@ pub enum BufferSwitch {
     /// owes a republish, as GNU's `set_buffer_internal_2` swaps only those
     /// two buffers' bindings (src/buffer.c:2374-2391).
     Switched { host_mirrors: HostMirrorMask },
+}
+
+impl BufferManager {
+    /// Owe every host mirror to the next switch: a buffer became current
+    /// outside the Context seam with no buffer left behind.
+    pub(crate) fn owe_all_host_mirrors(&mut self) {
+        self.storage_mut().host_mirrors_owed = HostMirrorMask::ALL;
+    }
 }

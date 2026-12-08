@@ -617,45 +617,47 @@ fn set_buffer_local_toplevel_value_in_the_current_buffer_publishes_the_mirror() 
     assert_eq!(ev.max_depth, 300);
 }
 
-/// The obarray's list of host-mirrored variables, which decides when a
-/// buffer switch must look at the mirrors at all, is the mirror table's own
-/// list, in the same order.
+/// A mirrored variable is known by identity, not by name: the Context maps
+/// each mirror's canonical symbol back to it, and an uninterned symbol with
+/// the same name to nothing, so a write to the namesake publishes no mirror
+/// (Option S r4, lead #22248 B1).
 #[test]
-fn the_obarray_watches_exactly_the_host_mirrored_variables() {
+fn a_host_mirror_is_known_by_identity_not_by_name() {
     use super::super::HostMirror;
     let ev = Context::new(crate::test_utils::unit_runtime());
     for mirror in HostMirror::ALL {
-        assert_eq!(
-            neovm_value::intern::resolve_sym(ev.host_mirror_symbol(mirror)),
-            neovm_value::symbol::HOST_MIRRORED_VARIABLES[mirror as usize],
-            "{mirror:?}"
-        );
+        let name = neovm_value::symbol::HOST_MIRRORED_VARIABLES[mirror as usize];
+        assert_eq!(ev.host_mirror_of(intern(name)), Some(mirror), "{name}");
+        let namesake = neovm_value::intern::make_uninterned_symbol(name);
+        assert_eq!(ev.host_mirror_of(namesake), None, "{name}'s namesake");
     }
 }
 
+/// The mirrored locals buffer NAME's mask records, by position.
+fn mask_of(ev: &Context, name: &str) -> Vec<usize> {
+    let id = ev
+        .edit
+        .buffers
+        .find_buffer_by_name(name)
+        .expect("buffer exists");
+    ev.edit
+        .buffers
+        .get(id)
+        .expect("live buffer")
+        .host_mirror_mask()
+        .indices()
+        .collect()
+}
+
 /// A buffer's host-mirror mask records the mirrored variables it holds a
-/// local of: making one local sets its bit in that buffer only, an automatic
-/// local set by `set` does too, and killing the local (one, or all) clears
-/// it. A buffer switch republishes only the two buffers' bits (Option S r3,
-/// lead #22094 R1).
+/// local of: making one local sets its bit in that buffer only, and killing
+/// the local (one, or all) clears it. A buffer switch republishes only the
+/// two buffers' bits (Option S r3, lead #22094 R1). The automatic local is
+/// `an_automatic_local_sets_the_bit_of_the_buffer_it_lands_in`.
 #[test]
 fn a_buffer_records_the_mirrored_locals_it_holds() {
     use super::super::HostMirror;
     let mut ev = Context::new(crate::test_utils::unit_runtime());
-    let mask_of = |ev: &Context, name: &str| {
-        let id = ev
-            .edit
-            .buffers
-            .find_buffer_by_name(name)
-            .expect("buffer exists");
-        ev.edit
-            .buffers
-            .get(id)
-            .expect("live buffer")
-            .host_mirror_mask()
-            .indices()
-            .collect::<Vec<_>>()
-    };
     eval(
         &mut ev,
         "(progn (get-buffer-create \" mask-y\") (set-buffer (get-buffer-create \" mask-x\")) (make-local-variable 'case-fold-search) (make-local-variable 'inhibit-quit))",
@@ -673,7 +675,7 @@ fn a_buffer_records_the_mirrored_locals_it_holds() {
     assert_eq!(mask_of(&ev, " mask-x"), Vec::<usize>::new(), "kill-local");
     eval(
         &mut ev,
-        "(progn (make-variable-buffer-local 'neovm-mask-auto) (make-local-variable 'max-lisp-eval-depth) (setq max-lisp-eval-depth 900))",
+        "(progn (make-local-variable 'max-lisp-eval-depth) (setq max-lisp-eval-depth 900))",
     );
     assert_eq!(
         mask_of(&ev, " mask-x"),
@@ -697,4 +699,146 @@ fn a_buffer_local_inhibit_quit_mirror_follows_the_current_buffer() {
     assert!(ev.inhibit_quit.is_nil(), "left it");
     eval(&mut ev, "(set-buffer \" iq-x\")");
     assert!(ev.inhibit_quit.is_truthy(), "back in it");
+}
+
+/// B1 (Option S r4, lead #22248): `kill-local-variable` of an uninterned
+/// symbol named `max-lisp-eval-depth` removes only that symbol's local, so
+/// the buffer keeps its real local and its bit, and leaving the buffer
+/// restores the default limit. RED at b367aaf453: the namesake's kill
+/// cleared the bit by name, and the limit stayed 300 in the other buffer.
+#[test]
+fn an_uninterned_namesake_keeps_the_mirror_bit_of_the_real_local() {
+    use super::super::HostMirror;
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let default = eval(&mut ev, "max-lisp-eval-depth");
+    assert_eq!(
+        eval(
+            &mut ev,
+            "(progn (get-buffer-create \" un-y\") (set-buffer (get-buffer-create \" un-x\")) (make-local-variable 'max-lisp-eval-depth) (setq max-lisp-eval-depth 300) (let ((s (make-symbol \"max-lisp-eval-depth\"))) (make-local-variable s) (kill-local-variable s)) (list max-lisp-eval-depth (local-variable-p 'max-lisp-eval-depth)))"
+        ),
+        "(300 t)"
+    );
+    assert_eq!(
+        mask_of(&ev, " un-x"),
+        vec![HostMirror::MaxLispEvalDepth as usize]
+    );
+    eval(&mut ev, "(set-buffer \" un-y\")");
+    assert_eq!(ev.max_depth.to_string(), default, "left the local");
+    eval(&mut ev, "(set-buffer \" un-x\")");
+    assert_eq!(ev.max_depth, 300, "back in it");
+}
+
+/// M2: a `setq` of an automatic buffer-local (`make-variable-buffer-local`)
+/// makes the local in the buffer it runs in, and that buffer's bit follows
+/// (the `replace_alist` prefix walk), so a switch into it shows the local.
+#[test]
+fn an_automatic_local_sets_the_bit_of_the_buffer_it_lands_in() {
+    use super::super::HostMirror;
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    assert_eq!(
+        eval(
+            &mut ev,
+            "(progn (get-buffer-create \" al-y\") (make-variable-buffer-local 'inhibit-quit) (save-current-buffer (set-buffer (get-buffer-create \" al-x\")) (setq inhibit-quit t)) (set-buffer \" al-y\") (list inhibit-quit (local-variable-p 'inhibit-quit (get-buffer \" al-x\"))))"
+        ),
+        "(nil t)"
+    );
+    assert_eq!(
+        mask_of(&ev, " al-x"),
+        vec![HostMirror::InhibitQuit as usize]
+    );
+    assert_eq!(mask_of(&ev, " al-y"), Vec::<usize>::new());
+    assert!(ev.inhibit_quit.is_nil());
+    eval(&mut ev, "(set-buffer \" al-x\")");
+    assert!(ev.inhibit_quit.is_truthy(), "entered the automatic local");
+    eval(&mut ev, "(set-buffer \" al-y\")");
+    assert!(ev.inhibit_quit.is_nil(), "left it");
+}
+
+/// M3: `kill-all-local-variables` keeps a `permanent-local` mirrored local,
+/// and its bit (`retain_bindings` recounts the kept entries), so a switch
+/// away and back still shows it.
+#[test]
+fn kill_all_keeps_the_bit_of_a_permanent_local_mirrored_variable() {
+    use super::super::HostMirror;
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let default = eval(&mut ev, "max-lisp-eval-depth");
+    assert_eq!(
+        eval(
+            &mut ev,
+            "(progn (get-buffer-create \" pl-y\") (put 'max-lisp-eval-depth 'permanent-local t) (set-buffer (get-buffer-create \" pl-x\")) (set (make-local-variable 'max-lisp-eval-depth) 300) (kill-all-local-variables) (list max-lisp-eval-depth (local-variable-p 'max-lisp-eval-depth)))"
+        ),
+        "(300 t)"
+    );
+    assert_eq!(
+        mask_of(&ev, " pl-x"),
+        vec![HostMirror::MaxLispEvalDepth as usize]
+    );
+    assert_eq!(ev.max_depth, 300);
+    eval(&mut ev, "(set-buffer \" pl-y\")");
+    assert_eq!(ev.max_depth.to_string(), default, "left it");
+    eval(&mut ev, "(set-buffer \" pl-x\")");
+    assert_eq!(ev.max_depth, 300, "back in it");
+}
+
+/// M4: an indirect buffer made with CLONE copies its base's locals, and the
+/// clone's mask has their bits, so a switch into the clone shows the local.
+#[test]
+fn an_indirect_clone_carries_the_mirror_bit_of_its_base() {
+    use super::super::HostMirror;
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let default = eval(&mut ev, "max-lisp-eval-depth");
+    assert_eq!(
+        eval(
+            &mut ev,
+            "(progn (get-buffer-create \" ic-y\") (save-current-buffer (set-buffer (get-buffer-create \" ic-base\")) (set (make-local-variable 'max-lisp-eval-depth) 300)) (list (buffer-local-value 'max-lisp-eval-depth (make-indirect-buffer \" ic-base\" \" ic-clone\" t)) max-lisp-eval-depth))"
+        ),
+        format!("(300 {default})")
+    );
+    assert_eq!(
+        mask_of(&ev, " ic-clone"),
+        vec![HostMirror::MaxLispEvalDepth as usize]
+    );
+    eval(&mut ev, "(set-buffer \" ic-clone\")");
+    assert_eq!(ev.max_depth, 300, "entered the clone");
+    eval(&mut ev, "(set-buffer \" ic-y\")");
+    assert_eq!(ev.max_depth.to_string(), default, "left it");
+}
+
+/// The mask invariant, path by path (review suggestion): after each form,
+/// every live buffer's mask holds the bit of every mirrored local it has. A
+/// stale-clear fails here at once, without needing a switch to expose it.
+/// (`kill-buffer` is an absent layer in this runtime; its reset recounts the
+/// mask to EMPTY and is covered by the kill_buffer rows.)
+#[test]
+fn every_local_path_keeps_each_buffers_mask_a_superset_of_its_mirrored_locals() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let forms = [
+        "(set-buffer (get-buffer-create \" inv-x\"))",
+        "(set (make-local-variable 'max-lisp-eval-depth) 300)",
+        "(let ((s (make-symbol \"max-lisp-eval-depth\"))) (make-local-variable s) (set s 1) (kill-local-variable s))",
+        "(let ((s (make-symbol \"inhibit-quit\"))) (set (make-local-variable s) t) (kill-local-variable s))",
+        "(set-buffer-local-toplevel-value 'inhibit-quit nil)",
+        "(save-current-buffer (set-buffer (get-buffer-create \" inv-y\")) (set (make-local-variable 'throw-on-input) nil))",
+        "(make-variable-buffer-local 'quit-flag)",
+        "(save-current-buffer (set-buffer \" inv-y\") (setq quit-flag nil))",
+        "(put 'max-lisp-eval-depth 'permanent-local t)",
+        "(kill-all-local-variables)",
+        "(make-indirect-buffer \" inv-x\" \" inv-clone\" t)",
+        "(kill-local-variable 'max-lisp-eval-depth)",
+        "(save-current-buffer (set-buffer \" inv-clone\") (kill-all-local-variables))",
+        "(set-buffer \" inv-y\")",
+    ];
+    for form in forms {
+        let result = eval(&mut ev, form);
+        assert!(!result.starts_with("ERR"), "{form}: {result}");
+        for id in ev.edit.buffers.buffer_list() {
+            let buffer = ev.edit.buffers.get(id).expect("listed buffer is live");
+            assert!(
+                buffer
+                    .host_mirror_mask_counted()
+                    .is_subset_of(buffer.host_mirror_mask()),
+                "after {form}: a buffer's mask lost the bit of a local it holds"
+            );
+        }
+    }
 }

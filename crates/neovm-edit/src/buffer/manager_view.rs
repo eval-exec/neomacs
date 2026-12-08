@@ -164,10 +164,18 @@ impl<'a> BufferManagerMut<'a> {
     /// local bindings are visible, so nothing that follows the current
     /// buffer can go stale; any other switch is refused and returns false.
     pub fn adopt_current_buffer(&mut self, id: BufferId) -> bool {
-        match self.manager.current_buffer_id() {
-            Some(current) if current != id => false,
-            _ => self.manager.switch_current(id),
+        let from_none = match self.manager.current_buffer_id() {
+            Some(current) if current != id => return false,
+            current => current.is_none(),
+        };
+        let adopted = self.manager.switch_current(id);
+        // From no current buffer: whatever the last one held may still show
+        // in a host mirror, and no Context is here to republish, so the next
+        // switch owes every mirror.
+        if adopted && from_none {
+            self.manager.owe_all_host_mirrors();
         }
+        adopted
     }
 
     /// Raw switch for split-state test fixtures that have no Context.

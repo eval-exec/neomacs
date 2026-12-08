@@ -563,6 +563,53 @@ fn test_restore_snapshot_preserves_core_subr_callable_surface() {
     );
 }
 
+/// A pdump restores a buffer's local bindings through `from_dump_parts`,
+/// which recounts the buffer's host-mirror mask from them (Option S r4,
+/// lead #22248 M6): the buffer holding a mirrored local has its bit, the
+/// other buffer none, and the restored runtime republishes the limit on a
+/// switch into it.
+#[test]
+fn pdump_round_trip_recounts_each_buffers_host_mirror_mask() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    eval.eval_str(
+        "(progn (get-buffer-create \" pd-plain\") (save-current-buffer (set-buffer (get-buffer-create \" pd-mirror\")) (set (make-local-variable 'max-lisp-eval-depth) 300) (set (make-local-variable 'case-fold-search) nil)))",
+    )
+    .expect("locals set");
+    let mirror = eval
+        .edit
+        .buffers
+        .find_buffer_by_name(" pd-mirror")
+        .expect("pd-mirror");
+    let plain = eval
+        .edit
+        .buffers
+        .find_buffer_by_name(" pd-plain")
+        .expect("pd-plain");
+    let dump = crate::emacs_core::pdump::convert::dump_evaluator(&eval);
+    let proof = eval.hooks_installed();
+    drop(eval);
+
+    let mut loaded = restore_snapshot(&dump, proof).expect("restore snapshot should succeed");
+    let depth = crate::emacs_core::eval::HostMirror::MaxLispEvalDepth as usize;
+    let mask = |loaded: &Context, id| {
+        loaded
+            .edit
+            .buffers
+            .get(id)
+            .expect("restored buffer")
+            .host_mirror_mask()
+            .indices()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(mask(&loaded, mirror), vec![depth]);
+    assert_eq!(mask(&loaded, plain), Vec::<usize>::new());
+    loaded
+        .eval_str("(set-buffer \" pd-mirror\")")
+        .expect("switch in");
+    assert_eq!(loaded.max_depth, 300);
+}
+
 #[test]
 fn test_restore_snapshot_preserves_lone_uninterned_symbol_identity() {
     crate::test_utils::init_test_tracing();
