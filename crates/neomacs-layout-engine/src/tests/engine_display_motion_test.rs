@@ -3168,6 +3168,496 @@ fn query_reuse_after_unrelated_local_write(invalidate_hook_cache: bool) {
 }
 
 #[test]
+fn bounded_gui_rows_reuse_published_layout_after_point_motion() {
+    use crate::engine::viewport_retry_depth_probe as probe;
+    use neovm_core::window::WindowLayoutQueryScope;
+    use std::num::NonZeroUsize;
+
+    let line = "ordinary row\n";
+    let (mut eval, frame, window) = position_query_fixture(&line.repeat(80), 400, 240);
+    eval.eval_str(
+        r#"(set (make-local-variable 'display-line-numbers) nil)
+           (put-text-property 30 35 'display "XY")
+           (goto-char 2)"#,
+    )
+    .unwrap();
+    let mut engine = LayoutEngine::new_without_font_metrics();
+    engine.layout_frame_rust(&mut eval, frame);
+    engine.layout_frame_rust(&mut eval, frame);
+    eval.eval_str("(set-window-point nil 3)").unwrap();
+
+    let scope = WindowLayoutQueryScope::Rows {
+        start: LispCharPos1::from_one_based_usize(2 * line.len() + 1),
+        count: NonZeroUsize::new(3).unwrap(),
+    };
+    probe::reset();
+    let actual = engine
+        .query_window_layout(&mut eval, frame, window, scope)
+        .unwrap();
+    let walks = probe::attempts();
+    let expected = WindowLayoutQueryEngine::new_without_font_metrics()
+        .query_window_layout(&mut eval, frame, window, scope)
+        .unwrap();
+    assert_eq!(actual.end(), expected.end());
+    let actual = actual.into_geometry().unwrap();
+    let expected = expected.into_geometry().unwrap();
+    assert_eq!(actual.rows, expected.rows);
+    assert_eq!(actual.body_rows, expected.body_rows);
+    assert_eq!(actual.regions, expected.regions);
+    assert_ne!(expected.display_strings, Default::default());
+    assert_eq!(actual.display_strings, expected.display_strings);
+    let actual_inputs = &actual.layout_freshness.as_ref().unwrap().window;
+    let expected_inputs = &expected.layout_freshness.as_ref().unwrap().window;
+    assert_eq!(actual_inputs.window_start, expected_inputs.window_start);
+    assert_eq!(
+        actual.iter_points().collect::<Vec<_>>(),
+        expected.iter_points().collect::<Vec<_>>()
+    );
+    assert_eq!(walks, 0, "published rows should not require a second walk");
+}
+
+#[test]
+fn bounded_gui_pixel_geometry_scopes_match_the_canonical_walk() {
+    use neovm_core::window::{SnapshotContentKind, WindowLayoutQueryScope};
+    use std::num::NonZeroUsize;
+
+    let line = "ordinary row\n";
+    let start = LispCharPos1::from_one_based_usize(2 * line.len() + 1);
+    let height = NonZeroUsize::new(64).unwrap();
+    for scope in [
+        WindowLayoutQueryScope::PixelsGeometry { start, height },
+        WindowLayoutQueryScope::PixelsGeometryUntil {
+            start,
+            height,
+            stop_after: start,
+        },
+    ] {
+        // Give each scope a published viewport and an empty query cache.
+        let (mut eval, frame, window) = position_query_fixture(&line.repeat(80), 400, 240);
+        eval.eval_str("(set-window-point nil 2)").unwrap();
+        let mut engine = LayoutEngine::new_without_font_metrics();
+        engine.layout_frame_rust(&mut eval, frame);
+        engine.layout_frame_rust(&mut eval, frame);
+        eval.eval_str("(set-window-point nil 3)").unwrap();
+
+        let actual = engine
+            .query_window_layout(&mut eval, frame, window, scope)
+            .unwrap();
+        let expected = WindowLayoutQueryEngine::new_without_font_metrics()
+            .query_window_layout(&mut eval, frame, window, scope)
+            .unwrap();
+
+        assert_eq!(actual.end(), expected.end(), "{scope:?}");
+        let actual = actual.into_geometry().unwrap();
+        let expected = expected.into_geometry().unwrap();
+        assert_eq!(
+            actual.content_kind,
+            SnapshotContentKind::GUI_ROW_GEOMETRY_ONLY
+        );
+        assert_eq!(actual.point_count(), 0);
+        assert_eq!(actual.rows, expected.rows, "{scope:?}");
+        assert_eq!(actual.body_rows, expected.body_rows, "{scope:?}");
+        assert_eq!(actual.regions, expected.regions, "{scope:?}");
+        if matches!(scope, WindowLayoutQueryScope::PixelsGeometryUntil { .. }) {
+            assert_eq!(actual.rows.len(), 1, "stop at the starting row");
+        } else {
+            assert!(actual.rows.len() > 1, "the pixel extent covers more rows");
+        }
+    }
+}
+
+#[test]
+fn bounded_gui_rows_match_the_canonical_walk_across_display_variable_let_transitions() {
+    use crate::engine::viewport_retry_depth_probe as probe;
+    use neovm_core::window::WindowLayoutQueryScope;
+    use std::num::NonZeroUsize;
+
+    let line = "ordinary row\n";
+    let (mut eval, frame, window) = position_query_fixture(&line.repeat(80), 400, 240);
+    eval.eval_str("(setq truncate-lines nil) (set-window-point nil 2)")
+        .unwrap();
+    let mut engine = LayoutEngine::new_without_font_metrics();
+    engine.layout_frame_rust(&mut eval, frame);
+    engine.layout_frame_rust(&mut eval, frame);
+    eval.eval_str("(set-window-point nil 3)").unwrap();
+    let scope = WindowLayoutQueryScope::Rows {
+        start: LispCharPos1::from_one_based_usize(2 * line.len() + 1),
+        count: NonZeroUsize::new(3).unwrap(),
+    };
+    probe::reset();
+    engine
+        .query_window_layout(&mut eval, frame, window, scope)
+        .unwrap();
+    assert_eq!(probe::attempts(), 0, "the published rows start eligible");
+
+    let depth = eval.specpdl().len();
+    eval.specbind_resolved(
+        neovm_core::emacs_core::intern::intern("truncate-lines"),
+        Value::T,
+    )
+    .unwrap();
+    for binding in ["active", "unwound"] {
+        if binding == "unwound" {
+            eval.unbind_to(depth);
+        }
+        probe::reset();
+        let actual = engine
+            .query_window_layout(&mut eval, frame, window, scope)
+            .unwrap();
+        // Unwinding can restore the fingerprint of the published rows.
+        if binding == "active" {
+            assert!(
+                probe::attempts() > 0,
+                "the active let must reject published rows"
+            );
+        }
+        let expected = WindowLayoutQueryEngine::new_without_font_metrics()
+            .query_window_layout(&mut eval, frame, window, scope)
+            .unwrap();
+        assert_eq!(actual.end(), expected.end());
+        let actual = actual.into_geometry().unwrap();
+        let expected = expected.into_geometry().unwrap();
+        assert_eq!(actual.rows, expected.rows);
+        assert_eq!(actual.body_rows, expected.body_rows);
+        assert_eq!(actual.regions, expected.regions);
+        assert_eq!(
+            actual.layout_freshness.as_ref().unwrap().display_vars,
+            expected.layout_freshness.as_ref().unwrap().display_vars,
+            "{binding} let must report the live display-variable fingerprint"
+        );
+    }
+}
+
+#[test]
+fn bounded_gui_rows_walk_when_top_chrome_changes_the_row_origin() {
+    use crate::engine::viewport_retry_depth_probe as probe;
+    use neovm_core::window::WindowLayoutQueryScope;
+    use std::num::NonZeroUsize;
+
+    let line = "ordinary row\n";
+    let (mut eval, frame, window) = position_query_fixture(&line.repeat(80), 400, 350);
+    eval.eval_str(
+        "(setq header-line-format
+                 '(:eval (propertize \"header\" 'face
+                                     (list :height (if (= (point) 2) 1.0 3.0)))))
+          (set-window-point nil 2)",
+    )
+    .unwrap();
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame);
+    engine.layout_frame_rust(&mut eval, frame);
+    let accepted_header_height = eval
+        .frame_manager()
+        .get(frame)
+        .unwrap()
+        .redisplay_snapshot(window)
+        .unwrap()
+        .header_line_height;
+    assert!(accepted_header_height > 0);
+    eval.eval_str("(set-window-point nil 3)").unwrap();
+    let scope = WindowLayoutQueryScope::Rows {
+        start: LispCharPos1::from_one_based_usize(2 * line.len() + 1),
+        count: NonZeroUsize::new(3).unwrap(),
+    };
+    probe::reset();
+    crate::display_status_line::reset_mode_line_eval_count();
+    let actual = engine
+        .query_window_layout(&mut eval, frame, window, scope)
+        .unwrap();
+    assert!(
+        probe::attempts() > 0,
+        "top chrome needs the canonical Rows origin"
+    );
+    assert_eq!(crate::display_status_line::header_line_eval_count(), 0);
+    let mut fresh = WindowLayoutQueryEngine::for_test_catalog();
+    probe::reset();
+    let expected = fresh
+        .query_window_layout(&mut eval, frame, window, scope)
+        .unwrap();
+    assert!(probe::attempts() > 0);
+    assert_eq!(crate::display_status_line::header_line_eval_count(), 0);
+    assert_eq!(actual.end(), expected.end());
+    let actual = actual.into_geometry().unwrap();
+    let expected = expected.into_geometry().unwrap();
+    assert_eq!(actual.rows, expected.rows);
+    assert_eq!(actual.body_rows, expected.body_rows);
+    assert_eq!(actual.regions, expected.regions);
+    let position = fresh
+        .query_window_layout(
+            &mut eval,
+            frame,
+            window,
+            WindowLayoutQueryScope::Position {
+                target: LispCharPos1::new(3),
+            },
+        )
+        .unwrap()
+        .into_geometry()
+        .unwrap();
+    assert!(position.header_line_height > accepted_header_height);
+}
+
+#[test]
+fn bounded_gui_rows_remeasure_explicit_string_cursor() {
+    use crate::engine::viewport_retry_depth_probe as probe;
+    use neovm_core::window::WindowLayoutQueryScope;
+    use std::num::NonZeroUsize;
+
+    let line = "ordinary row\n";
+    for published_point in [32, 2] {
+        let (mut eval, frame, window) = position_query_fixture(&line.repeat(80), 400, 240);
+        eval.eval_str(&format!(
+            r#"(set (make-local-variable 'display-line-numbers) nil)
+               (put-text-property 30 35 'display (concat "X" (propertize "Y" 'cursor 4)))
+               (set-window-point nil {published_point})"#
+        ))
+        .unwrap();
+        let mut engine = LayoutEngine::new_without_font_metrics();
+        engine.layout_frame_rust(&mut eval, frame);
+        engine.layout_frame_rust(&mut eval, frame);
+        eval.eval_str("(set-window-point nil 32)").unwrap();
+
+        let scope = WindowLayoutQueryScope::Rows {
+            start: LispCharPos1::from_one_based_usize(2 * line.len() + 1),
+            count: NonZeroUsize::new(3).unwrap(),
+        };
+        probe::reset();
+        let actual = engine
+            .query_window_layout(&mut eval, frame, window, scope)
+            .unwrap();
+        let walks = probe::attempts();
+        let expected = WindowLayoutQueryEngine::new_without_font_metrics()
+            .query_window_layout(&mut eval, frame, window, scope)
+            .unwrap();
+        assert_eq!(actual.end(), expected.end());
+        let actual = actual.into_geometry().unwrap();
+        let expected = expected.into_geometry().unwrap();
+        assert!(expected.logical_cursor.is_some());
+        assert_eq!(
+            actual.logical_cursor, expected.logical_cursor,
+            "bounded query lost the explicit string cursor at point 32 (published at {published_point})"
+        );
+        assert!(
+            walks > 0,
+            "explicit string cursor should require a fresh walk"
+        );
+    }
+}
+
+#[test]
+fn bounded_gui_rows_walk_when_published_coverage_or_inputs_change() {
+    use crate::engine::viewport_retry_depth_probe as probe;
+    use neovm_core::window::WindowLayoutQueryScope;
+    use std::num::NonZeroUsize;
+
+    let line = "ordinary row\n";
+    for (before, after, count) in [
+        ("nil", "(set-window-point nil 3)", 30),
+        ("nil", "(narrow-to-region 2 120)", 3),
+        (
+            r#"(progn (setq use-special-row t)
+                       (put-text-property 27 28 'display
+                          '(when use-special-row . "replacement")))"#,
+            "(setq use-special-row nil)",
+            3,
+        ),
+        (
+            "(set (make-local-variable 'display-line-numbers) 'relative)",
+            "(set-window-point nil 16)",
+            3,
+        ),
+        (
+            "(setq fontification-functions
+                   (list (lambda (start)
+                           (put-text-property start (point-max) 'fontified t))))",
+            "(set-window-point nil 3)",
+            3,
+        ),
+        ("nil", "(goto-char 32) (insert \"edit\")", 3),
+        (
+            "(setq face-overlay (make-overlay 30 35)) (overlay-put face-overlay 'face 'bold)",
+            "(overlay-put face-overlay 'face 'italic)",
+            3,
+        ),
+        ("nil", "(set-window-hscroll nil 2)", 3),
+        (
+            "(compose-region-internal 30 34 [?X])",
+            "(set-window-point nil 32)",
+            3,
+        ),
+        (
+            "(compose-region-internal 30 34 [?X]) (set-window-point nil 32)",
+            "(set-window-point nil 3)",
+            3,
+        ),
+        (
+            "(set (make-local-variable 'line-prefix) \"| \")",
+            "(set-window-point nil 3)",
+            3,
+        ),
+        (
+            "(set (make-local-variable 'wrap-prefix) \"| \")",
+            "(set-window-point nil 3)",
+            3,
+        ),
+    ] {
+        let (mut eval, frame, window) = position_query_fixture(&line.repeat(80), 400, 240);
+        eval.eval_str("(set (make-local-variable 'display-line-numbers) nil) (goto-char 2)")
+            .unwrap();
+        eval.eval_str(before).unwrap();
+        let mut engine = LayoutEngine::new_without_font_metrics();
+        engine.layout_frame_rust(&mut eval, frame);
+        engine.layout_frame_rust(&mut eval, frame);
+        eval.eval_str(after).unwrap();
+        let scope = WindowLayoutQueryScope::Rows {
+            start: LispCharPos1::from_one_based_usize(2 * line.len() + 1),
+            count: NonZeroUsize::new(count).unwrap(),
+        };
+        probe::reset();
+        let actual = engine
+            .query_window_layout(&mut eval, frame, window, scope)
+            .unwrap();
+        assert!(probe::attempts() > 0, "{before} then {after}");
+        let expected = WindowLayoutQueryEngine::new_without_font_metrics()
+            .query_window_layout(&mut eval, frame, window, scope)
+            .unwrap();
+        assert_eq!(actual.end(), expected.end());
+        let actual = actual.into_geometry().unwrap();
+        let expected = expected.into_geometry().unwrap();
+        assert_eq!(actual.rows, expected.rows, "{before} then {after}");
+        assert_eq!(
+            actual.iter_points().collect::<Vec<_>>(),
+            expected.iter_points().collect::<Vec<_>>(),
+            "{before} then {after}"
+        );
+    }
+}
+
+#[test]
+fn bounded_gui_rows_walk_at_unproven_source_boundaries() {
+    use crate::engine::viewport_retry_depth_probe as probe;
+    use neovm_core::window::WindowLayoutQueryScope;
+    use std::num::NonZeroUsize;
+
+    let wrapped_line = "x".repeat(160);
+    let text = format!("{wrapped_line}\n{}", "ordinary row\n".repeat(80));
+    for row_index in [0, 1] {
+        let (mut eval, frame, window) = position_query_fixture(&text, 400, 240);
+        eval.eval_str(
+            "(set (make-local-variable 'display-line-numbers) nil) (set-window-point nil 2)",
+        )
+        .unwrap();
+        let mut engine = LayoutEngine::new_without_font_metrics();
+        engine.layout_frame_rust(&mut eval, frame);
+        engine.layout_frame_rust(&mut eval, frame);
+        let start = eval
+            .frame_manager()
+            .get(frame)
+            .unwrap()
+            .redisplay_snapshot(window)
+            .unwrap()
+            .rows[row_index]
+            .start_buffer_pos
+            .unwrap();
+        if row_index == 0 {
+            assert_eq!(start, LispCharPos1::ONE);
+        } else {
+            assert!((2..=wrapped_line.len() as i64).contains(&start.as_i64()));
+        }
+        eval.eval_str("(set-window-point nil 3)").unwrap();
+        let scope = WindowLayoutQueryScope::Rows {
+            start,
+            count: NonZeroUsize::new(3).unwrap(),
+        };
+        probe::reset();
+        let actual = engine
+            .query_window_layout(&mut eval, frame, window, scope)
+            .unwrap();
+        assert!(probe::attempts() > 0, "reused from visible row {row_index}");
+        let expected = WindowLayoutQueryEngine::new_without_font_metrics()
+            .query_window_layout(&mut eval, frame, window, scope)
+            .unwrap();
+        assert_eq!(actual.end(), expected.end());
+        assert_eq!(
+            actual.geometry().unwrap().rows,
+            expected.geometry().unwrap().rows
+        );
+    }
+}
+
+#[test]
+fn bounded_gui_rows_preserve_lisp_vertical_motion() {
+    use crate::engine::viewport_retry_depth_probe as probe;
+    use neovm_core::window::WindowLayoutQueryScope;
+    use std::{cell::RefCell, rc::Rc};
+
+    let (mut eval, frame, _) = position_query_fixture(&"ordinary row\n".repeat(80), 400, 240);
+    // A static composition far below the viewport (row 70; GNU's answer is
+    // unchanged by it) makes the redisplay-snapshot motion layer refuse to
+    // reuse the viewport across a bare point move
+    // (`point_move_affects_body_geometry`, neovm-display
+    // `window/display.rs`), so both motions below fall through to the
+    // layout query. The published-slice path still serves the forward
+    // `Rows` query: it declines only when the point move enters or leaves
+    // that composition (`point_breaks_static_composition`).
+    eval.eval_str(
+        "(set (make-local-variable 'display-line-numbers) nil)
+         (compose-region-internal 900 904 [?X])
+         (goto-char 2)",
+    )
+    .unwrap();
+    let mut engine = LayoutEngine::new_without_font_metrics();
+    engine.layout_frame_rust(&mut eval, frame);
+    engine.layout_frame_rust(&mut eval, frame);
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    let observed = requests.clone();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        let before = probe::attempts();
+        let result = engine.query_window_layout(eval, frame, window, scope);
+        observed
+            .borrow_mut()
+            .push((scope, probe::attempts() - before));
+        match result {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .unwrap();
+    probe::reset();
+    let result = eval
+        .eval_str(
+            "(let ((noninteractive nil))
+               (set-window-point nil 31)
+               (list (vertical-motion (cons 4 1)) (point)
+                     (vertical-motion (cons 4 -1)) (point)))",
+        )
+        .unwrap();
+    assert_eq!(
+        neovm_core::emacs_core::print::print_value(&result),
+        "(1 44 -1 31)"
+    );
+    let requests = requests.borrow();
+    assert!(
+        requests.iter().any(
+            |(scope, walks)| matches!(scope, WindowLayoutQueryScope::Rows { .. }) && *walks == 0
+        ),
+        "forward motion must reuse a bounded published slice: {requests:?}"
+    );
+    assert!(
+        requests.iter().any(|(scope, walks)| matches!(
+            scope,
+            WindowLayoutQueryScope::RowsUntil { .. }
+        ) && *walks == 1),
+        "backward motion must use the canonical RowsUntil walk: {requests:?}"
+    );
+    assert_eq!(
+        probe::attempts(),
+        1,
+        "only the RowsUntil query needs a walk"
+    );
+}
+
+#[test]
 fn repeated_query_points_keep_bounded_independent_observations() {
     use crate::engine::viewport_retry_depth_probe as probe;
     use neovm_core::window::WindowLayoutQueryScope;
