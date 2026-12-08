@@ -3404,7 +3404,9 @@ impl BufferText {
             while !curr.is_null() {
                 let data = &mut (*curr).data;
                 let marker_byte_pos = marker_data_byte_pos(data);
-                if marker_byte_pos >= range.byte_end() {
+                // GNU `insdel.c` `adjust_markers_for_delete` collapses the end
+                // itself to `start`; only strictly later markers shift by delta.
+                if marker_byte_pos > range.byte_end() {
                     apply_marker_data_delta(data, delete_delta);
                 } else if marker_byte_pos > range.byte_start() {
                     set_marker_data_anchor(data, range.start_anchor());
@@ -3425,6 +3427,8 @@ impl BufferText {
         }
 
         let replace_delta = TextExtentDelta::replacement(old_range.extent(), new_extent);
+        let new_end_anchor =
+            TextExtentDelta::insertion(new_extent).apply_to_anchor(old_range.start_anchor());
         let storage = self.storage.borrow();
         let mut curr = storage.markers_head;
         // SAFETY: same invariant as adjust_markers_for_insert.
@@ -3432,8 +3436,14 @@ impl BufferText {
             while !curr.is_null() {
                 let data = &mut (*curr).data;
                 let marker_byte_pos = marker_data_byte_pos(data);
-                if marker_byte_pos >= old_range.byte_end() {
+                // GNU `insdel.c` `adjust_markers_for_replace`: markers strictly
+                // after `old_range` shift by the replacement delta, markers at
+                // `old_range.end` land at `start + new_extent`, and markers
+                // inside `(start, end)` collapse to `start`.
+                if marker_byte_pos > old_range.byte_end() {
                     apply_marker_data_delta(data, replace_delta);
+                } else if marker_byte_pos == old_range.byte_end() {
+                    set_marker_data_anchor(data, new_end_anchor);
                 } else if marker_byte_pos > old_range.byte_start() {
                     set_marker_data_anchor(data, old_range.start_anchor());
                 }
