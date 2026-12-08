@@ -9,6 +9,60 @@
 use crate::common::assert_oracle_parity;
 use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
+/// #949 portable control for the GT_NOCREATE contract. Windows additionally
+/// needs its real ERROR_INVALID_NAME regression in the named core CI row.
+#[test]
+fn oracle_make_temp_name_keeps_non_file_prefixes_and_lookup_errors() {
+    let form = r#"
+(let* ((root (make-temp-file "neo949-oracle-" t))
+       (ordinary (expand-file-name "ordinary" root))
+       (denied (expand-file-name "denied" root)))
+  (unwind-protect
+      (list
+       (mapcar
+        (lambda (prefix)
+          (let* ((prefix (expand-file-name prefix root))
+                 (name (make-temp-name prefix))
+                 (with-suffix (make-temp-file-internal prefix 0 ".suffix" nil)))
+            (list
+             (string-prefix-p prefix name)
+             (= (length name) (+ (length prefix) 6))
+             (not (null (string-match-p "\\`[a-zA-Z0-9]\\{6\\}\\'" (substring name (length prefix)))))
+             (and (string-prefix-p prefix with-suffix)
+                  (string-suffix-p ".suffix" with-suffix)
+                  (= (length with-suffix) (+ (length prefix) 13)))
+             (and (not (file-exists-p name))
+                  (not (file-attributes name))
+                  (not (file-directory-p name))
+                  (not (file-symlink-p name))
+                  (equal (expand-file-name name) name))
+             (not (directory-files root nil "\\`[^.]")))))
+        '("*dirvish-batch*" "question?pipe|" "é*"))
+       (let* ((prefix (expand-file-name "missing/prefix-" root))
+              (name (make-temp-name prefix)))
+         (and (string-prefix-p prefix name) (not (file-exists-p name))))
+       (progn
+         (write-region "" nil ordinary nil 'silent)
+         (condition-case err
+             (progn (make-temp-name (concat ordinary "/prefix-")) 'success)
+           (error (car err))))
+       (progn
+         (make-directory denied)
+         (set-file-modes denied 0)
+         (condition-case err
+             (progn (make-temp-name (concat denied "/prefix-")) 'success)
+           (error (car err)))))
+    (when (file-directory-p denied) (set-file-modes denied #o700))
+    (delete-directory root t)))
+"#;
+    crate::common::assert_oracle_parity_expect(
+        form,
+        expect_test::expect![[
+            r#""OK (((t t t t t t) (t t t t t t) (t t t t t t)) t file-error permission-denied)""#
+        ]],
+    );
+}
+
 #[test]
 fn oracle_make_temp_file_prefix_suffix_text_directory_and_error_edges() {
     return_if_neovm_enable_oracle_proptest_not_set!();
