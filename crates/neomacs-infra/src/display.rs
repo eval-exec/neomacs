@@ -12,7 +12,10 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
+
+static NEXT_WESTON_SOCKET_SEQ: AtomicU64 = AtomicU64::new(0);
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -142,7 +145,8 @@ pub fn start_weston_pixman_xwayland(artifact_root: &Path) -> io::Result<DisplayS
     let runtime_dir = runtime_directory.address.clone();
     fs::create_dir_all(artifact_root)?;
     let log_path = artifact_root.join("weston-pixman-xwayland.log");
-    let socket = format!("neomacs-infra-weston-{}", std::process::id());
+    let seq = NEXT_WESTON_SOCKET_SEQ.fetch_add(1, Ordering::Relaxed);
+    let socket = format!("neomacs-infra-weston-{}-{seq}", std::process::id());
     let mut child = Command::new("weston")
         .arg("--config")
         .arg(crate::crate_root!().join("fixtures/weston-headless.ini"))
@@ -223,7 +227,8 @@ pub fn start_weston_with_desktop(
     fs::create_dir_all(artifact_root)?;
     let log_path = artifact_root.join("weston-headless.log");
 
-    let socket = format!("neomacs-infra-weston-{}", std::process::id());
+    let seq = NEXT_WESTON_SOCKET_SEQ.fetch_add(1, Ordering::Relaxed);
+    let socket = format!("neomacs-infra-weston-{}-{seq}", std::process::id());
     let mut command = Command::new("weston");
     match desktop {
         WestonDesktop::Solid => {
@@ -259,6 +264,8 @@ pub fn start_weston_with_desktop(
         // than assuming it, or it will break the runner again.
         .arg(format!("--log={}", log_path.display()))
         .env("XDG_RUNTIME_DIR", runtime_dir)
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("DISPLAY")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
@@ -1093,6 +1100,82 @@ impl Drop for PendingSwaySession {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+}
+
+/// Start a private headless `labwc` compositor for tests that require
+/// protocols Weston omits (such as `xdg-toplevel-icon-v1`).
+///
+/// Each call creates an isolated [`RuntimeDirectory`] addressed via `/proc` on
+/// Linux so concurrent test processes never collide on `WAYLAND_DISPLAY` or
+/// exceed `sockaddr_un`'s path limit. Dropping the returned [`DisplaySession`]
+/// kills `labwc`, reaps it, and removes its private runtime directory.
+pub fn start_labwc_headless(artifact_root: &Path) -> io::Result<DisplaySession> {
+    fs::create_dir_all(artifact_root)?;
+    let runtime_directory = RuntimeDirectory::new(artifact_root)?;
+    let runtime_dir = runtime_directory.address.clone();
+    let log_path = artifact_root.join("labwc-headless.log");
+    let log = fs::File::create(&log_path)?;
+    let program = std::env::var_os("NEOMACS_GUI_LABWC").unwrap_or_else(|| "labwc".into());
+
+    let mut pending = PendingSwaySession::default();
+    let child = Command::new(&program)
+        .env("XDG_RUNTIME_DIR", &runtime_dir)
+        .env("WLR_BACKENDS", "headless")
+        .env("WLR_RENDERER", "pixman")
+        .env("WLR_LIBINPUT_NO_DEVICES", "1")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("DISPLAY")
+        .stdout(Stdio::from(log.try_clone()?))
+        .stderr(Stdio::from(log))
+        .spawn()?;
+    pending.child = Some(child);
+
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        if let Some(status) = pending
+            .child
+            .as_mut()
+            .expect("pending labwc owns its child")
+            .try_wait()?
+        {
+            return Err(io::Error::other(format!(
+                "labwc exited ({status}) before creating Wayland socket; log: {}",
+                read_log_tail(&log_path)
+            )));
+        }
+        if let Some(socket) = fs::read_dir(&runtime_directory.path)?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|p| {
+                let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+                matches!(name, Some(n) if n.starts_with("wayland-") && !n.ends_with(".lock"))
+            })
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        {
+            return Ok(DisplaySession {
+                child: pending.child.take(),
+                env: vec![
+                    ("XDG_RUNTIME_DIR".to_string(), path_to_string(&runtime_dir)),
+                    ("WAYLAND_DISPLAY".to_string(), socket),
+                    locale_pin(),
+                ],
+                cleanup_dir: None,
+                runtime_directory: Some(runtime_directory),
+                _held_directory: None,
+            });
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "labwc socket absent below {}: {}",
+                    runtime_directory.path.display(),
+                    read_log_tail(&log_path)
+                ),
+            ));
+        }
+        thread::sleep(Duration::from_millis(25));
     }
 }
 
