@@ -94,19 +94,25 @@ mod probe {
             [10., 64., 630., 574.],
         ),
     ];
+    #[derive(Clone, Copy)]
+    enum ProbeState {
+        Sampling { index: usize },
+        Finished,
+    }
+
     struct App {
         window: Option<Arc<dyn Window>>,
         host: Option<Retained<NSView>>,
         system: Option<WebViewSystem>,
-        index: usize,
+        state: ProbeState,
         changed: Instant,
         script_sent: bool,
         dom: Value,
         results: Rc<RefCell<Vec<Value>>>,
     }
     impl App {
-        fn place(&mut self) {
-            let (_, scale, c, v) = CASES[self.index];
+        fn place(&mut self, index: usize) {
+            let (_, scale, c, v) = CASES[index];
             let system = self.system.as_mut().unwrap();
             system
                 .command(WebViewCommand::SetModelSize {
@@ -118,7 +124,7 @@ mod probe {
             let visible = RootSurfaceRect::new(v[0], v[1], v[2], v[3]).unwrap();
             let p = ResolvedWebViewPlacement::new(
                 WebViewId::new(1),
-                WebViewOccurrenceId::new(self.index as u64 + 1),
+                WebViewOccurrenceId::new(index as u64 + 1),
                 DisplayWindowId::new(7),
                 content,
                 visible,
@@ -129,7 +135,7 @@ mod probe {
                 .synchronize_presentation(
                     ResolvedWebViewScene::try_new(
                         HostWindowId::new(1),
-                        WebViewSceneRevision::new(self.index as u64 + 1),
+                        WebViewSceneRevision::new(index as u64 + 1),
                         vec![p],
                     )
                     .unwrap(),
@@ -139,8 +145,8 @@ mod probe {
             self.script_sent = false;
             self.dom = Value::Null;
         }
-        fn sample(&mut self) {
-            let (label, scale, c, v) = CASES[self.index];
+        fn sample(&mut self, index: usize) {
+            let (label, scale, c, v) = CASES[index];
             let host = self.host.as_ref().unwrap();
             let clip = host
                 .subviews()
@@ -202,6 +208,9 @@ mod probe {
             if self.window.is_some() {
                 return;
             }
+            let ProbeState::Sampling { index } = self.state else {
+                return;
+            };
             let win: Arc<dyn Window> = Arc::from(
                 e.create_window(
                     winit::window::WindowAttributes::default()
@@ -222,18 +231,24 @@ mod probe {
             self.window = Some(win);
             self.host = Some(host);
             self.system = Some(system);
-            self.place();
+            self.place(index);
         }
         fn window_event(&mut self, e: &dyn ActiveEventLoop, _: WindowId, event: WindowEvent) {
             if matches!(event, WindowEvent::CloseRequested) {
+                self.state = ProbeState::Finished;
                 e.exit();
             }
         }
         fn about_to_wait(&mut self, e: &dyn ActiveEventLoop) {
+            // exit() requests shutdown; AppKit can still deliver a final callback.
+            // Finished callbacks must not service or index another geometry case.
+            let ProbeState::Sampling { index } = self.state else {
+                return;
+            };
             if let Some(system) = self.system.as_mut() {
                 system.service();
                 if self.changed.elapsed() > Duration::from_secs(1) && !self.script_sent {
-                    system.command(WebViewCommand::EvaluateScript(ScriptRequest{request:ScriptRequestId::new(self.index as u64+1),view:WebViewId::new(1),source:"JSON.stringify({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,visualScale:visualViewport.scale})".into(),world:ScriptWorld::Page})).unwrap();
+                    system.command(WebViewCommand::EvaluateScript(ScriptRequest{request:ScriptRequestId::new(index as u64+1),view:WebViewId::new(1),source:"JSON.stringify({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,visualScale:visualViewport.scale})".into(),world:ScriptWorld::Page})).unwrap();
                     self.script_sent = true;
                 }
                 for ev in system.drain_events() {
@@ -241,7 +256,7 @@ mod probe {
                         request, result, ..
                     } = ev
                     {
-                        if request.get() == self.index as u64 + 1 {
+                        if request.get() == index as u64 + 1 {
                             self.dom = match result {
                                 Ok(WebValue::String(s)) => {
                                     serde_json::from_str(&s).unwrap_or(json!(s))
@@ -252,13 +267,22 @@ mod probe {
                     }
                 }
                 if self.changed.elapsed() > Duration::from_secs(2) {
-                    self.sample();
-                    self.index += 1;
-                    if self.index == CASES.len() {
+                    self.sample(index);
+                    let next = index + 1;
+                    if next == CASES.len() {
+                        self.state = ProbeState::Finished;
                         e.exit();
+                        // Requesting exit may leave a final native callback queued.
+                        // Exercise that callback before run_app has returned.
+                        let completed = self.results.borrow().len();
+                        assert_eq!(completed, CASES.len());
+                        self.about_to_wait(e);
+                        assert_eq!(self.results.borrow().len(), completed);
+                        println!("RETINA950_TERMINAL_CALLBACK records={completed}");
                         return;
                     }
-                    self.place();
+                    self.state = ProbeState::Sampling { index: next };
+                    self.place(next);
                 }
             }
             e.set_control_flow(ControlFlow::WaitUntil(
@@ -272,7 +296,7 @@ mod probe {
             window: None,
             host: None,
             system: None,
-            index: 0,
+            state: ProbeState::Sampling { index: 0 },
             changed: Instant::now(),
             script_sent: false,
             dom: Value::Null,
