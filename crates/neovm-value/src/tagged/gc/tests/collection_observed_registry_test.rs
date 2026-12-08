@@ -13,10 +13,10 @@ fn unobserved_cons() -> (ConsBlock, usize) {
     // The block stays live until the worker has joined. Its owner is never
     // mutated or reclaimed while another thread queries its atomic metadata.
     unsafe {
-        block.cells_ptr().write(ConsCell {
-            car: ConsWord::new(TaggedValue::NIL),
-            cdr_or_next: ConsCdrWord::new(TaggedValue::NIL),
-        });
+        block.cells_ptr().write(ConsCell::new_unattached_for_test(
+            TaggedValue::NIL,
+            TaggedValue::NIL,
+        ));
     }
     let bits = unsafe { TaggedValue::from_cons_ptr(block.cells_ptr()) }.bits();
     (block, bits)
@@ -84,10 +84,10 @@ fn compiled_cons_observation_word_survives_clear_and_reuse() {
 
     // Reinitialize the same retained free cell, then observe its new lifetime.
     unsafe {
-        free_list.write(ConsCell {
-            car: ConsWord::new(TaggedValue::NIL),
-            cdr_or_next: ConsCdrWord::new(TaggedValue::NIL),
-        });
+        free_list.write(ConsCell::new_unattached_for_test(
+            TaggedValue::NIL,
+            TaggedValue::NIL,
+        ));
     }
     let (reused_word, reused_mask) = cons_collection_observed_word(bits);
     assert!(std::ptr::eq(word, reused_word));

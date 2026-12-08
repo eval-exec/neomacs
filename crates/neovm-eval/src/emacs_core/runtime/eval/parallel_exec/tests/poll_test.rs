@@ -119,14 +119,10 @@ fn value_from_bits(bits: usize) -> Value {
 }
 
 fn cons_at(addr: usize) -> Value {
-    let cell = addr as *const ConsCell;
+    let cell = addr as *mut ConsCell;
     // SAFETY: `addr` is a cell this owner's reserve just carved. The stores
     // finish before the value is rooted.
-    unsafe {
-        (*cell).set_car(Value::NIL);
-        (*cell).set_cdr(Value::NIL);
-        Value::from_cons_ptr(cell)
-    }
+    unsafe { ConsCell::init_fresh_cons_for_test(cell, Value::NIL, Value::NIL) }
 }
 
 struct HeldCons {
@@ -1090,11 +1086,13 @@ fn poll_detached_carve_races_concurrent_keeper_stop_grant_and_collect() {
                                     };
                                     // SAFETY: `addr` is an exclusive cell from this owner's
                                     // carved detached block tail.
-                                    let cell = addr as *const ConsCell;
+                                    let cell = addr as *mut ConsCell;
                                     let val = unsafe {
-                                        (*cell).set_car(Value::fixnum(seq));
-                                        (*cell).set_cdr(Value::fixnum(seq + 1));
-                                        Value::from_cons_ptr(cell)
+                                        ConsCell::init_fresh_cons_for_test(
+                                            cell,
+                                            Value::fixnum(seq),
+                                            Value::fixnum(seq + 1),
+                                        )
                                     };
                                     if roots.len() < KEPT_ROOTS_CAP {
                                         arena

@@ -1,16 +1,15 @@
-//! Typed storage for a GC-visible value word.
+//! Typed storage for a GC-visible value word (independent of [`super::ConsWord`]).
 
-use super::{ConsWord, TaggedValue};
-use std::sync::atomic::AtomicUsize;
+use super::TaggedValue;
+use std::cell::UnsafeCell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A value slot whose single owner writes while the concurrent marker reads.
 ///
-/// Reuses the cons word's interior-mutability and publication contract. Owner
-/// reads are plain loads, marker reads acquire, and publications release. A
-/// copied value is returned for owner reads: no shared reference to an ordinary
-/// value word is exposed by this type.
+/// Owns its own `UnsafeCell<TaggedValue>` rather than wrapping `ConsWord` so
+/// cons-cell write sealing never leaks through non-cons value slots.
 #[repr(transparent)]
-pub struct AtomicTaggedValue(ConsWord);
+pub struct AtomicTaggedValue(UnsafeCell<TaggedValue>);
 
 static_assertions::assert_eq_size!(AtomicTaggedValue, TaggedValue, AtomicUsize);
 static_assertions::assert_eq_align!(AtomicTaggedValue, TaggedValue, AtomicUsize);
@@ -20,32 +19,52 @@ const _: () = assert!(!std::mem::needs_drop::<AtomicTaggedValue>());
 impl AtomicTaggedValue {
     #[inline(always)]
     pub const fn new(value: TaggedValue) -> Self {
-        Self(ConsWord::new(value))
+        Self(UnsafeCell::new(value))
     }
 
     /// Plain read by the sole writer. The marker only reads this slot.
     #[inline(always)]
     pub fn get(&self) -> TaggedValue {
-        self.0.get()
+        // SAFETY: reads through an UnsafeCell are always allowed; the owner
+        // contract bounds concurrent writers.
+        unsafe { *self.0.get() }
     }
 
     /// Relaxed atomic read through the interior-mutable cell.
     #[inline(always)]
     pub fn load_relaxed(&self) -> TaggedValue {
-        self.0.load_relaxed()
+        // SAFETY: the slot is live and aligned; `UnsafeCell` supplies interior
+        // mutability for atomic loads alongside single-slot atomic stores.
+        let word =
+            unsafe { AtomicUsize::from_ptr(self.0.get().cast::<usize>()).load(Ordering::Relaxed) };
+        unsafe {
+            /* SAFETY: value-internal construction from a real Value */
+            TaggedValue::from_bits(word)
+        }
     }
 
     /// Acquire the owner's release publication, through the actual cell.
     #[inline(always)]
     pub fn load_atomic(&self) -> TaggedValue {
-        self.0.load_atomic()
+        // SAFETY: the slot is live and aligned; concurrent access is atomic.
+        let word =
+            unsafe { AtomicUsize::from_ptr(self.0.get().cast::<usize>()).load(Ordering::Acquire) };
+        unsafe {
+            /* SAFETY: value-internal construction from a real Value */
+            TaggedValue::from_bits(word)
+        }
     }
 
     /// Publish through a shared cell borrow, without creating a unique slot
     /// reference that would invalidate the marker's shared provenance.
     #[inline(always)]
     pub fn store_atomic(&self, value: TaggedValue) {
-        self.0.store_atomic(value);
+        // SAFETY: the slot is live and aligned, and all concurrent writes use
+        // this atomic path. `UnsafeCell` supplies the write permission.
+        unsafe {
+            AtomicUsize::from_ptr(self.0.get().cast::<usize>())
+                .store(value.bits(), Ordering::Release)
+        };
     }
 }
 

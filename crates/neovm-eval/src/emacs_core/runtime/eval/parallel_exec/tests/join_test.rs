@@ -476,14 +476,10 @@ struct GrantedPair {
 }
 
 fn cons_at(addr: usize) -> Value {
-    let cell = addr as *const ConsCell;
+    let cell = addr as *mut ConsCell;
     // SAFETY: `addr` is a cell the owner's reserve just carved and has not
     // published. The stores finish before the tagged value is rooted.
-    unsafe {
-        (*cell).set_car(Value::NIL);
-        (*cell).set_cdr(Value::NIL);
-        Value::from_cons_ptr(cell)
-    }
+    unsafe { ConsCell::init_fresh_cons_for_test(cell, Value::NIL, Value::NIL) }
 }
 
 fn probe_bits(addr: usize) -> usize {

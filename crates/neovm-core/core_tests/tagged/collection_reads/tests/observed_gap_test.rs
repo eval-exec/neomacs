@@ -259,12 +259,16 @@ fn observed_heap_switch_dump_change_discards_empty_gap() {
     let mut second = context();
     // This valid writable image allocation outlives both heaps, as an actual
     // pdump mapping does. No fabricated header or non-object address is used.
-    let image = Box::leak(Box::new(ConsCell {
-        car: ConsWord::new(TaggedValue::make_int(7)),
-        cdr_or_next: ConsCdrWord::new(TaggedValue::NIL),
-    }));
+    let image = Box::leak(Box::new(ConsCell::new_unattached_for_test(
+        TaggedValue::make_int(7),
+        TaggedValue::NIL,
+    )));
     // SAFETY: serial test setup; the WorldView is used in place and never swapped.
-    unsafe { unsafe { second.tagged_heap_mut() }.register_mapped_cons_range(image, 1) };
+    unsafe {
+        second
+            .tagged_heap_mut()
+            .register_mapped_cons_range(image, 1)
+    };
     let dump = second.tagged_heap().collection_dump_window();
     assert_ne!(dump, BarrierWindow::NONE);
     assert!(

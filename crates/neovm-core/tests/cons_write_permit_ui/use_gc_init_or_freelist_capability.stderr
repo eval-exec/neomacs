@@ -1,0 +1,40 @@
+error[E0624]: associated function `init_fresh_release` is private
+ --> tests/cons_write_permit_ui/use_gc_init_or_freelist_capability.rs:5:23
+  |
+5 |       let _ = ConsCell::init_fresh_release;
+  |                         ^^^^^^^^^^^^^^^^^^ private associated function
+  |
+ ::: $WORKSPACE/crates/neovm-value/src/tagged/cons_cell/mod.rs
+  |
+  | /     pub(in crate::tagged) fn init_fresh_release(
+  | |         slot: FreshConsSlot<'_>,
+  | |         car: TaggedValue,
+  | |         cdr: TaggedValue,
+  | |     ) -> TaggedValue {
+  | |____________________- private associated function defined here
+
+error[E0624]: associated function `init_fresh_plain` is private
+ --> tests/cons_write_permit_ui/use_gc_init_or_freelist_capability.rs:6:23
+  |
+6 |       let _ = ConsCell::init_fresh_plain;
+  |                         ^^^^^^^^^^^^^^^^ private associated function
+  |
+ ::: $WORKSPACE/crates/neovm-value/src/tagged/cons_cell/mod.rs
+  |
+  | /     pub(in crate::tagged) fn init_fresh_plain(
+  | |         slot: FreshConsSlot<'_>,
+  | |         car: TaggedValue,
+  | |         cdr: TaggedValue,
+  | |     ) -> TaggedValue {
+  | |____________________- private associated function defined here
+
+error[E0624]: associated function `link_free_list` is private
+ --> tests/cons_write_permit_ui/use_gc_init_or_freelist_capability.rs:7:23
+  |
+7 |     let _ = ConsCell::link_free_list;
+  |                       ^^^^^^^^^^^^^^ private associated function
+  |
+ ::: $WORKSPACE/crates/neovm-value/src/tagged/cons_cell/mod.rs
+  |
+  |     pub(in crate::tagged) fn link_free_list(slot: ReclaimedConsSlot<'_>, next: *mut ConsCell) {
+  |     ----------------------------------------------------------------------------------------- private associated function defined here

@@ -1060,7 +1060,9 @@ impl AllocatorState {
             debug_assert_eq!(ConsBlockBase::of_cell(cell), base);
             // SAFETY: linking exclusive unused storage to this block's list is
             // serialized with every reservation and list publication.
-            unsafe { (*cell).set_free_next(block.head as *mut ConsCell) };
+            // SAFETY: `cell` is reclaimed/unused and being linked into the free list.
+            let slot = unsafe { crate::tagged::cons_cell::ReclaimedConsSlot::from_raw(cell) };
+            ConsCell::link_free_list(slot, block.head as *mut ConsCell);
             block.head = cell as usize;
         }
         block.count += unused;
@@ -2379,7 +2381,7 @@ impl ConsStopAll<'_> {
                 // SAFETY: this guard proves stopped mutators/closed regions,
                 // and its caller retains every listed block's storage.
                 let cell = unsafe { &*block.cells_ptr().add(index) };
-                if !cell.car.get().is_dead() && !block.trailer().is_old(index) {
+                if !cell.car().is_dead() && !block.trailer().is_old(index) {
                     assert!(
                         metadata.young.load(Ordering::Relaxed),
                         "allocated young cell missing flag"

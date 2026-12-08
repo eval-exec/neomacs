@@ -456,9 +456,9 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: Send`
            `Rc<OverlayList>: Send`
            which is required by `neovm_core::Context: Send`
-           `Rc<()>: std::marker::Sync`
-           which is required by `neovm_core::Context: Send`
            `UnsafeCell<TaggedValue>: std::marker::Sync`
+           which is required by `neovm_core::Context: Send`
+           `Rc<()>: std::marker::Sync`
            which is required by `neovm_core::Context: Send`
            `*const AtomicTaggedValue: std::marker::Sync`
            which is required by `neovm_core::Context: Send`

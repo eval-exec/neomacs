@@ -281,6 +281,10 @@ const _: () = {
                 + size_of::<Option<std::sync::Arc<super::era_cons_pool::EraPoolShared>>>()
                 + size_of::<std::sync::Arc<super::qsbr_reclaim::ReclaimRegistry>>()
                 + size_of::<Option<std::num::NonZeroU64>>()
+                + size_of::<std::sync::OnceLock<super::super::cons_cell::sink::BoundConsWriteSink>>(
+                )
+                + size_of::<std::cell::Cell<u8>>()
+                + (align_of::<TaggedHeap>() - size_of::<std::cell::Cell<u8>>())
     );
     assert!(align_of::<TaggedHeap>() == 8);
     assert!(offset_of!(TaggedHeap, mutator_gc) == 24);

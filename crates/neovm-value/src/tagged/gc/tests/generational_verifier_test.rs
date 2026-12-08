@@ -87,7 +87,9 @@ fn missed_barrier_is_detected_before_sweep(class: OwnerClass) {
     // No Lisp allocation or safepoint occurs after this unrooted child exists.
     unsafe {
         match class {
-            OwnerClass::Cons => (*(owner.xcons_ptr() as *mut ConsCell)).set_car(child),
+            OwnerClass::Cons => {
+                (*(owner.xcons_ptr() as *mut ConsCell)).store_car_for_gc_test(child)
+            }
             OwnerClass::ArenaVector => {
                 let ptr = owner.as_veclike_ptr().unwrap() as *mut VectorObj;
                 (*ptr).data.store_atomic(0, child);

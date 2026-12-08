@@ -503,11 +503,11 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `std::sync::mpsc::Receiver<Result<Vec<std::net::SocketAddr>, std::string::String>>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
+           `UnsafeCell<TaggedValue>: std::marker::Sync`
+           which is required by `neovm_core::Context: std::marker::Sync`
            `Rc<Vec<AutomaticCompositionSpan>>: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `(dyn std::io::Read + Send + 'static): std::marker::Sync`
-           which is required by `neovm_core::Context: std::marker::Sync`
-           `UnsafeCell<TaggedValue>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `*const AtomicTaggedValue: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`

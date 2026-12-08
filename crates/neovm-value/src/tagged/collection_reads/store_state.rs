@@ -29,6 +29,10 @@ pub(crate) struct MutatorStoreState {
 pub(crate) struct StoreWindows {
     pub(crate) cons_window: Cell<BarrierWindow>,
     pub(crate) window: Cell<BarrierWindow>,
+    /// Fast-path hint mirror of `TaggedHeap::itu_engaged` (C1).
+    /// Authoritative checks on the slow path always read `TaggedHeap::itu_engaged`
+    /// directly via raw place.
+    pub(crate) itu_engaged: Cell<u8>,
 }
 
 /// The authoritative store protocol lives inline at the heap tail while
@@ -60,6 +64,7 @@ impl StoreState {
             windows: StoreWindows {
                 cons_window: Cell::new(BarrierWindow::NONE),
                 window: Cell::new(BarrierWindow::NONE),
+                itu_engaged: Cell::new(0),
             },
             heap: Cell::new(std::ptr::null_mut()),
         }
@@ -92,6 +97,10 @@ impl StoreState {
     pub(crate) fn publish_windows(&self, cons: BarrierWindow, ordinary: BarrierWindow) {
         self.windows.cons_window.set(cons);
         self.windows.window.set(ordinary);
+    }
+
+    pub(crate) fn publish_itu_engaged(&self, engaged: bool) {
+        self.windows.itu_engaged.set(u8::from(engaged));
     }
 }
 
@@ -279,6 +288,7 @@ impl ObservationWorld {
         self.store().heap.set(std::ptr::null_mut());
         self.store()
             .publish_windows(BarrierWindow::NONE, BarrierWindow::NONE);
+        self.store().publish_itu_engaged(false);
         self.refresh_location_tls();
     }
 

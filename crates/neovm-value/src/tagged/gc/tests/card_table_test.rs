@@ -247,7 +247,7 @@ fn verify_mode_rejects_an_old_cons_edge_with_a_clean_card() {
     // The window path remembers an old cons by its card alone; the minor
     // would reach the young child only through that card.
     heap.remember_owner(owner);
-    unsafe { (*(owner.xcons_ptr() as *mut ConsCell)).set_car(child) };
+    unsafe { (*(owner.xcons_ptr() as *mut ConsCell)).store_car_for_gc_test(child) };
     assert!(heap.current_mutator_gc().remset.is_empty());
     assert!(heap.owner_card_is_dirty_for_test(owner));
     heap.card_table()
@@ -293,7 +293,7 @@ fn minor_traces_every_old_cell_of_a_dirty_card() {
     store_young_child(logged, OwnerClass::Cons, logged_child);
     // An unbarriered store into the neighbour: only the shared card covers it.
     let hidden_child = heap.alloc_string(LispString::from_utf8("card-only-child"));
-    unsafe { (*(neighbour.xcons_ptr() as *mut ConsCell)).set_car(hidden_child) };
+    unsafe { (*(neighbour.xcons_ptr() as *mut ConsCell)).store_car_for_gc_test(hidden_child) };
     assert!(
         heap.current_mutator_gc().remset.is_empty(),
         "cons stores only mark"

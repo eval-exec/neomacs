@@ -497,9 +497,9 @@ pub(crate) fn emit_inline_cons_store_known_cons(
     let ptr = iadd_imm_p(fb, cell, -(TAG_CONS as i64));
     emit_cons_store_barrier(fb, rt, ptr, value, value_proof, slow);
     let field = if is_cdr {
-        core::mem::offset_of!(ConsCell, cdr_or_next)
+        ConsCell::CDR_OFFSET
     } else {
-        core::mem::offset_of!(ConsCell, car)
+        ConsCell::CAR_OFFSET
     };
     fb.ins()
         .store(MemFlagsData::trusted(), value, ptr, field as i32);
@@ -613,9 +613,9 @@ fn emit_direct_admitted_cons_store(
     merge: Block,
 ) {
     let field = if is_cdr {
-        core::mem::offset_of!(ConsCell, cdr_or_next)
+        ConsCell::CDR_OFFSET
     } else {
-        core::mem::offset_of!(ConsCell, car)
+        ConsCell::CAR_OFFSET
     };
     fb.ins().store(
         MemFlagsData::trusted(),
@@ -738,13 +738,13 @@ pub(crate) fn emit_inline_cons(
         MemFlagsData::trusted(),
         car,
         cell,
-        core::mem::offset_of!(ConsCell, car) as i32,
+        ConsCell::CAR_OFFSET as i32,
     );
     fb.ins().store(
         MemFlagsData::trusted(),
         cdr,
         cell,
-        core::mem::offset_of!(ConsCell, cdr_or_next) as i32,
+        ConsCell::CDR_OFFSET as i32,
     );
     let tagged = bor_imm_p(fb, cell, TAG_CONS as i64);
     fb.def_var(res, tagged);

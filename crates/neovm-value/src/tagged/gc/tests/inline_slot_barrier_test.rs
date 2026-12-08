@@ -222,10 +222,7 @@ impl ForeignConses {
     fn new() -> Box<Self> {
         // `ConsCell` words are interior-mutable, so the cell is not `Copy`;
         // build one per fixture slot.
-        let cell = || ConsCell {
-            car: crate::tagged::header::ConsWord::new(TaggedValue::NIL),
-            cdr_or_next: crate::tagged::header::ConsCdrWord::new(TaggedValue::NIL),
-        };
+        let cell = || ConsCell::new_unattached_for_test(TaggedValue::NIL, TaggedValue::NIL);
         Box::new(Self {
             aligned: cell(),
             spacer: 0,

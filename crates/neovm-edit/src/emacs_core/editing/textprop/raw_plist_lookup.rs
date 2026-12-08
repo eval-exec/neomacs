@@ -27,7 +27,7 @@ impl ReadPolicy for Observed {
             // The original lookup reads both fields of this key cell as well.
             unsafe {
                 ConsParts {
-                    car: (*pointer).car.get(),
+                    car: (*pointer).car(),
                     cdr: (*pointer).cdr(),
                 }
             }

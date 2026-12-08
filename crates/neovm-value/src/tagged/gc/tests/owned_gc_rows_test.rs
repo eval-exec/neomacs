@@ -13,10 +13,10 @@ struct MappedFixture {
 impl MappedFixture {
     fn new() -> Self {
         Self {
-            cons: Box::new([ConsCell {
-                car: ConsWord::new(TaggedValue::NIL),
-                cdr_or_next: ConsCdrWord::new(TaggedValue::NIL),
-            }]),
+            cons: Box::new([ConsCell::new_unattached_for_test(
+                TaggedValue::NIL,
+                TaggedValue::NIL,
+            )]),
             string: Box::new(StringObj {
                 header: GcHeader::new(HeapObjectKind::String),
                 data: LispString::from_utf8(&"m".repeat(777)),

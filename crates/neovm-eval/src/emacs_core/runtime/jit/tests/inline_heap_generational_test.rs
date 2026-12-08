@@ -422,10 +422,10 @@ fn mapped_blv_default_never_uses_the_owned_cons_trailer_or_a_baked_remembered_fa
     let old_default = blv_cell(&context, false);
     // One process-lifetime image cell keeps the mapped span exact. It has no
     // 64 KiB owned-block trailer and is registered like a pdump loader cell.
-    let mapped = Box::leak(Box::new(ConsCell {
-        car: ConsWord::new(Value::symbol("u34-inline-blv")),
-        cdr_or_next: ConsCdrWord::new(old_default.cons_cdr()),
-    }));
+    let mapped = Box::leak(Box::new(ConsCell::new_unattached_for_test(
+        Value::symbol("u34-inline-blv"),
+        old_default.cons_cdr(),
+    )));
     // SAFETY: leaked writable storage satisfies mapped range lifetime and
     // alignment. `replace_blv_defcell_for_test` updates `defcell` (and
     // `valcell` while equal to `defcell`, which holds for `blv_fixture(false)`)

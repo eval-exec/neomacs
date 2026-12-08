@@ -1939,8 +1939,9 @@ unsafe fn sync_heap_tls_mirrors(root: *mut TaggedHeap) {
         TAGGED_HEAP_BARRIER_WINDOW.with(|w| w.set(window));
         TAGGED_HEAP_CONS_BARRIER_WINDOW.with(|w| w.set(heap.cons_barrier_window(window)));
         // This is the legitimate current loan, not the retained sibling root.
-        unsafe { heap.store.assume_init_ref() }
-            .publish_windows(heap.cons_barrier_window(window), window);
+        let store = unsafe { heap.store.assume_init_ref() };
+        store.publish_windows(heap.cons_barrier_window(window), window);
+        store.publish_itu_engaged(heap.is_itu_cons_engaged());
         heap.current_mutator_gc_mut().remembered_cache.fill(0);
     }
     clear_barrier_cache(&TAGGED_HEAP_SATB_CACHE);
@@ -2181,7 +2182,9 @@ impl TaggedHeap {
                 self.store.as_mut_ptr(),
                 std::ptr::NonNull::new_unchecked(destination),
             );
-            self.store.assume_init_ref().publish_windows(cons, window);
+            let store = self.store.assume_init_ref();
+            store.publish_windows(cons, window);
+            store.publish_itu_engaged(self.is_itu_cons_engaged());
         }
     }
 
@@ -2512,6 +2515,22 @@ pub unsafe fn with_tagged_heap<R>(f: impl FnOnce(&mut TaggedHeap) -> R) -> R {
     })
 }
 
+/// Return a raw pointer to the currently installed heap's inline `StoreState`,
+/// or null if no heap is installed on this thread. Used by `set_cons_car` /
+/// `set_cons_cdr` so their hot paths inline without a closure call frame.
+#[inline(always)]
+pub(in crate::tagged) fn current_heap_store_state_ptr()
+-> *const super::super::collection_reads::StoreState {
+    let heap = TAGGED_HEAP.with(Cell::get);
+    if heap.is_null() {
+        std::ptr::null()
+    } else {
+        // SAFETY: installation initializes the inline protocol before publishing
+        // TLS. No callback or safepoint changes installation during a slot store.
+        unsafe { std::ptr::addr_of!((*heap).store).cast() }
+    }
+}
+
 /// The shared store entry: one const-initialized heap TLS load, then inline
 /// scalar fields at fixed offsets. A null installation is supported by native
 /// symbol stores and admission tests; its outlined path never installs a heap.
@@ -2536,6 +2555,7 @@ fn store_without_heap<R>(f: impl FnOnce(&super::super::collection_reads::StoreSt
         // infer a live GEN1 heap from such a cons-window mirror.
         store.heap.set(std::ptr::null_mut());
         store.publish_windows(BarrierWindow::NONE, BarrierWindow::NONE);
+        store.publish_itu_engaged(false);
         f(store)
     })
 }
@@ -2804,7 +2824,7 @@ fn note_cons_write_slow(
 /// Memory ordering (Dekker store-load fence pair, sound under concurrent
 /// mutators and TSan):
 /// - Writer (`finish_cons_store_in_store` -> `note_mapped_cons_write_post_store`):
-///   1. Executes `ConsCell::set_car`/`set_cdr` (atomic `Release` store).
+///   1. Executes `store_cons_slot`'s private atomic `Release` store.
 ///   2. Executes `fence(SeqCst)`.
 ///   3. Loads both Bloom slots (`Relaxed`, ordered after `fence(SeqCst)`).
 ///   4. If both bits are set, bumps `DISPLAY_WATCHED_MAPPED_CONS_EPOCH` with `Release`.
@@ -2871,7 +2891,7 @@ pub fn display_watched_mapped_cons_epoch() -> u64 {
 }
 
 /// Post-store notification for real-window (including mapped pdump) cons
-/// mutations. Must run AFTER `ConsCell::set_car` / `set_cdr` so a concurrent
+/// mutations. Must run AFTER `store_cons_slot`'s atomic `Release` store so a concurrent
 /// reader observing the bumped epoch via `Acquire` is guaranteed to observe the
 /// newly stored value.
 #[cold]
@@ -3366,16 +3386,16 @@ mod mapped_display_cons_ordering_tests {
 
     /// Concurrent TSan stress test for the Dekker `SeqCst` fence pair and
     /// post-store `Release`/`Acquire` epoch protocol between a writer running
-    /// `ConsCell::set_cdr` + `note_mapped_cons_write_post_store` and a reader
+    /// `store_cons_slot` + `note_mapped_cons_write_post_store` and a reader
     /// running `display_watched_mapped_cons_epoch` + `watch_mapped_display_cons_addr`
     /// + `ConsCell::load_cdr` + epoch re-check.
     #[test]
     fn mapped_display_cons_post_store_epoch_never_caches_stale_value() {
         const ITERS: i64 = 4_000;
-        let cell = Box::new(AlignedCons(ConsCell {
-            car: crate::tagged::header::ConsWord::new(TaggedValue::NIL),
-            cdr_or_next: crate::tagged::header::ConsCdrWord::new(TaggedValue::fixnum(0)),
-        }));
+        let cell = Box::new(AlignedCons(ConsCell::new_unattached_for_test(
+            TaggedValue::NIL,
+            TaggedValue::fixnum(0),
+        )));
         let raw_ptr = Box::into_raw(cell) as usize;
         assert_eq!(raw_ptr & crate::tagged::value::TAG_MASK, 0);
         let done = Arc::new(AtomicBool::new(false));
@@ -3389,8 +3409,10 @@ mod mapped_display_cons_ordering_tests {
             let owner = unsafe { TaggedValue::from_bits(raw_ptr | crate::tagged::value::TAG_CONS) };
             for i in 1..=ITERS {
                 // SAFETY: `raw_ptr` points to the live boxed `ConsCell` and
-                // `set_cdr` uses atomic Release ordering.
-                unsafe { (*(raw_ptr as *const ConsCell)).set_cdr(TaggedValue::fixnum(i)) };
+                // `store_cdr_for_gc_test` uses atomic Release ordering.
+                unsafe {
+                    (*(raw_ptr as *const ConsCell)).store_cdr_for_gc_test(TaggedValue::fixnum(i))
+                };
                 note_mapped_cons_write_post_store(owner);
                 published_writer.store(i as u64, Ordering::Release);
             }

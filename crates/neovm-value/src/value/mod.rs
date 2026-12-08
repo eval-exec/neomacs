@@ -6854,13 +6854,13 @@ fn cons_ptr_unchecked(value: Value) -> *const ConsCell {
 unsafe fn cons_car_unchecked(ptr: *const ConsCell) -> Value {
     // SAFETY: caller proves `ptr` names a live cons cell; `get` is a plain
     // owner load of the interior-mutable word.
-    unsafe { (*ptr).car.get() }
+    unsafe { (*ptr).car() }
 }
 
 #[inline(always)]
 unsafe fn cons_cdr_unchecked(ptr: *const ConsCell) -> Value {
     // SAFETY: as `cons_car_unchecked`; `cdr` is the active union member.
-    unsafe { (*ptr).cdr_or_next.get() }
+    unsafe { (*ptr).cdr() }
 }
 
 /// Mutate a binding in place: set cdr of the `(sym . val)` cons cell.
