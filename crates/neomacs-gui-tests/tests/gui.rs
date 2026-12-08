@@ -496,3 +496,7 @@ mod motion_display_when_point_dependency;
 #[cfg(target_os = "linux")]
 #[path = "overline_margin_gui_oracle.rs"]
 mod overline_margin_gui_oracle;
+
+#[cfg(target_os = "linux")]
+#[path = "motion_snapshot_admission_gui_oracle.rs"]
+mod motion_snapshot_admission_gui_oracle;

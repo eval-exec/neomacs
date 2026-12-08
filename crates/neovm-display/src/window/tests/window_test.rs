@@ -5054,3 +5054,472 @@ fn motion_and_position_gate_honors_three_state_display_when_and_point_sensitive_
         "moving live point with display-line-numbers must reject stale snapshot"
     );
 }
+
+#[test]
+fn snapshot_live_query_admission_rejects_display_when_and_pending_fontification() {
+    use crate::window::{DisplayRowSnapshot, SnapshotDisplayWhenStatus};
+
+    let mut eval = crate::test_utils::unit_context();
+    let buf_id = eval
+        .edit
+        .buffers
+        .create_buffer(" *snapshot-admission-22138*");
+    eval.set_current_buffer_unrecorded(buf_id)
+        .expect("switch buffer");
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .insert("line1\nline2\nline3\n");
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
+    let fid = eval.frame_manager_mut().create_frame("F", 640, 480, buf_id);
+    let wid = eval
+        .frame_manager()
+        .get(fid)
+        .expect("frame")
+        .selected_window;
+
+    let install_snapshot = |eval: &mut neovm_eval::emacs_core::eval::Context,
+                            status: SnapshotDisplayWhenStatus| {
+        let freshness = eval
+            .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+            .expect("freshness");
+        eval.frame_manager_mut()
+            .get_mut(fid)
+            .expect("frame")
+            .commit_redisplay_cache_for_test(vec![WindowDisplaySnapshot {
+                window_id: wid,
+                layout_freshness: Some(freshness),
+                display_when_status: status,
+                rows: vec![DisplayRowSnapshot {
+                    row: 0,
+                    y: 0,
+                    height: 16,
+                    start_buffer_pos: Some(LispCharPos1::new(1)),
+                    end_buffer_pos: Some(LispCharPos1::new(18)),
+                    ..DisplayRowSnapshot::default()
+                }],
+                ..WindowDisplaySnapshot::default()
+            }]);
+    };
+
+    // 1. HasSitesOrUnknown must deny BOTH exact-point and point-ignoring reuse
+    //    because `(when FORM . SPEC)` can read an arbitrary Lisp variable
+    //    mutated via `setq` without moving point.
+    install_snapshot(&mut eval, SnapshotDisplayWhenStatus::HasSitesOrUnknown);
+    let same_pt = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    assert!(
+        eval.fresh_window_display_snapshot_for(fid, wid, &same_pt)
+            .is_none(),
+        "HasSitesOrUnknown must deny exact-point reuse"
+    );
+    assert!(
+        eval.fresh_viewport_or_scroll_carried_snapshot_for(fid, wid, &same_pt)
+            .is_none(),
+        "HasSitesOrUnknown must deny viewport reuse"
+    );
+    assert!(
+        eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &same_pt)
+            .is_none(),
+        "HasSitesOrUnknown must deny motion reuse even at same point"
+    );
+
+    // 2. Non-nil `fontification-functions` with unfontified text in the
+    //    snapshot span denies reuse (exact and point-ignoring).
+    eval.eval_str("(set (make-local-variable 'fontification-functions) (list 'ignore))")
+        .expect("set fontification-functions");
+    install_snapshot(&mut eval, SnapshotDisplayWhenStatus::NoSites);
+    let same_pt = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    assert!(
+        eval.fresh_window_display_snapshot_for(fid, wid, &same_pt)
+            .is_none(),
+        "unfontified text with fontification-functions must deny exact reuse"
+    );
+    assert!(
+        eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &same_pt)
+            .is_none(),
+        "unfontified text with fontification-functions must deny motion reuse"
+    );
+
+    // 3. Marking the snapshot range `fontified = t` across multiple face
+    //    intervals restores reuse (steady state under jit-lock-mode after
+    //    redisplay) AND populates the per-snapshot `fontified_span_memo`.
+    {
+        let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
+        let region = buf.accessible_emacs_byte_region();
+        let range = neovm_edit::buffer::EmacsByteRange::new(region.start(), region.end());
+        buf.text_props_put_property_in_emacs_byte_range(
+            range,
+            Value::from_sym_id(neovm_value::intern::WellKnown::Fontified.id()),
+            Value::T,
+        );
+        // Split into multiple text-property intervals with distinct faces so
+        // the `fontified` run loop must cross interval boundaries.
+        let face_key = Value::from_sym_id(neovm_value::intern::WellKnown::Face.id());
+        buf.text_props_put_property_in_emacs_byte_range(
+            neovm_edit::buffer::EmacsByteRange::from_usize(0, 6),
+            face_key,
+            Value::symbol("bold"),
+        );
+        buf.text_props_put_property_in_emacs_byte_range(
+            neovm_edit::buffer::EmacsByteRange::from_usize(6, 12),
+            face_key,
+            Value::symbol("italic"),
+        );
+    }
+    install_snapshot(&mut eval, SnapshotDisplayWhenStatus::NoSites);
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(6));
+    let moved_pt = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    let reused = eval
+        .fresh_viewport_or_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &moved_pt)
+        .expect("fully fontified multi-interval snapshot range must allow motion reuse");
+    assert_eq!(
+        reused.fontified_span_memo.get(),
+        Some(true),
+        "live query must memoize fully-fontified result on published snapshot"
+    );
+    assert!(
+        eval.retained_position_rows_fresh_ignoring_point(fid, wid, buf_id, &moved_pt),
+        "fully fontified snapshot range must allow position reuse under jit-lock"
+    );
+
+    // 4. `NotWalked` snapshot: allowed when buffer lacks `display (when ...)`
+    //    sources, denied on BOTH exact-point and point-ignoring queries once a
+    //    `display` text property is present (M1).
+    install_snapshot(&mut eval, SnapshotDisplayWhenStatus::NotWalked);
+    let same_pt = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    assert!(
+        eval.fresh_window_display_snapshot_for(fid, wid, &same_pt)
+            .is_some(),
+        "NotWalked without display-when sources allows exact-point reuse"
+    );
+    {
+        let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
+        buf.text_props_put_property_in_emacs_byte_range(
+            neovm_edit::buffer::EmacsByteRange::from_usize(0, 5),
+            Value::from_sym_id(neovm_value::intern::WellKnown::Display.id()),
+            Value::string("X"),
+        );
+    }
+    install_snapshot(&mut eval, SnapshotDisplayWhenStatus::NotWalked);
+    let same_pt = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    assert!(
+        eval.fresh_window_display_snapshot_for(fid, wid, &same_pt)
+            .is_none(),
+        "NotWalked with display text property must deny exact-point reuse"
+    );
+    assert!(
+        eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &same_pt)
+            .is_none(),
+        "NotWalked with display text property must deny motion reuse"
+    );
+
+    // 5. Scroll-carried snapshot path (`fresh_scroll_carried_snapshot_for_motion`
+    //    and `fresh_viewport_or_scroll_carried_snapshot_for`) enforces the same
+    //    live-query gate.
+    let install_scroll_carried = |eval: &mut neovm_eval::emacs_core::eval::Context,
+                                  status: SnapshotDisplayWhenStatus,
+                                  start_pos: i64,
+                                  end_pos: i64| {
+        let freshness = eval
+            .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+            .expect("freshness");
+        let snap = std::sync::Arc::new(WindowDisplaySnapshot {
+            window_id: wid,
+            layout_freshness: Some(freshness),
+            display_when_status: status,
+            rows: vec![DisplayRowSnapshot {
+                row: 0,
+                y: 0,
+                height: 16,
+                start_buffer_pos: Some(LispCharPos1::new(start_pos)),
+                end_buffer_pos: Some(LispCharPos1::new(end_pos)),
+                ..DisplayRowSnapshot::default()
+            }],
+            ..WindowDisplaySnapshot::default()
+        });
+        let frame = eval.frame_manager_mut().get_mut(fid).expect("frame");
+        frame.commit_redisplay_cache_for_test(Vec::new());
+        frame.set_scroll_carried_snapshot(wid, Some(snap));
+    };
+    install_scroll_carried(
+        &mut eval,
+        SnapshotDisplayWhenStatus::HasSitesOrUnknown,
+        1,
+        18,
+    );
+    let cur = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    assert!(
+        eval.fresh_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &cur)
+            .is_none(),
+        "scroll-carried HasSitesOrUnknown must deny motion reuse"
+    );
+    install_scroll_carried(&mut eval, SnapshotDisplayWhenStatus::NoSites, 1, 18);
+    assert!(
+        eval.fresh_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &cur)
+            .is_some(),
+        "scroll-carried NoSites fully fontified must allow motion reuse"
+    );
+
+    // 6. Unfontified hole OUTSIDE the snapshot span keeps reuse, while an
+    //    unfontified prefix on a continued first line (before `window-start`)
+    //    denies reuse (LOW (a)), and narrowed `ZV < Z` with unfontified `ZV`
+    //    denies reuse (LOW (b)).
+    {
+        let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
+        let fontified_key = Value::from_sym_id(neovm_value::intern::WellKnown::Fontified.id());
+        // Mark line3 (bytes 12..18) unfontified while line1..line2 (bytes 0..12)
+        // remain fontified.
+        buf.text_props_put_property_in_emacs_byte_range(
+            neovm_edit::buffer::EmacsByteRange::from_usize(12, 18),
+            fontified_key,
+            Value::NIL,
+        );
+    }
+    // Snapshot covering only bytes 0..11 (1-based 1..11) has no unfontified chars.
+    install_scroll_carried(&mut eval, SnapshotDisplayWhenStatus::NoSites, 1, 11);
+    let cur = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    assert!(
+        eval.fresh_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &cur)
+            .is_some(),
+        "unfontified hole outside snapshot span must keep reuse"
+    );
+    // Continued line starting mid-line (1-based pos 15 inside line3 = 13..18),
+    // with 15..18 fontified and prefix 13..14 unfontified: must deny reuse!
+    {
+        let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
+        let fontified_key = Value::from_sym_id(neovm_value::intern::WellKnown::Fontified.id());
+        buf.text_props_put_property_in_emacs_byte_range(
+            neovm_edit::buffer::EmacsByteRange::from_usize(14, 18),
+            fontified_key,
+            Value::T,
+        );
+    }
+    install_scroll_carried(&mut eval, SnapshotDisplayWhenStatus::NoSites, 15, 18);
+    let cur = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    assert!(
+        eval.fresh_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &cur)
+            .is_none(),
+        "continued first row with unfontified line prefix before window-start must deny reuse"
+    );
+    // Narrow to 1..13 (0-based 0..12, ZV = 13 < Z = 19) where chars 1..12 are
+    // fontified and char at ZV = 13 (0-based 12) is unfontified: must deny reuse!
+    {
+        let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
+        buf.narrow_to_emacs_byte_range(neovm_edit::buffer::EmacsByteRange::from_usize(0, 12));
+    }
+    install_scroll_carried(&mut eval, SnapshotDisplayWhenStatus::NoSites, 1, 13);
+    let cur = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    assert!(
+        eval.fresh_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &cur)
+            .is_none(),
+        "narrowed buffer with unfontified char at ZV < Z must deny reuse"
+    );
+    // Empty narrowed region at BEGV == ZV == 13 < Z with unfontified char at 13:
+    {
+        let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
+        buf.narrow_to_emacs_byte_range(neovm_edit::buffer::EmacsByteRange::from_usize(12, 12));
+    }
+    install_scroll_carried(&mut eval, SnapshotDisplayWhenStatus::NoSites, 13, 13);
+    let cur = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("freshness");
+    assert!(
+        eval.fresh_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &cur)
+            .is_none(),
+        "empty narrowed region with BEGV == ZV < Z and unfontified char at ZV must deny reuse"
+    );
+}
+
+#[test]
+fn query_window_layout_scope_unavailable_preserves_window_point() {
+    let mut eval = crate::test_utils::unit_context();
+    let buf_id = eval
+        .edit
+        .buffers
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    {
+        let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
+        buf.insert("alpha line\nbeta line\ngamma line\n");
+    }
+    let fid = eval
+        .frame_manager_mut()
+        .create_frame("test", 800, 600, buf_id);
+    let wid = eval
+        .frame_manager()
+        .get(fid)
+        .expect("frame")
+        .selected_window;
+    eval.set_window_point_for_redisplay(fid, wid, LispCharPos1::new(1));
+    // Move buffer point without syncing `Window::Leaf.point`, matching
+    // `(goto-char ...)` before a display pass.
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(15));
+
+    let outcome = eval
+        .query_window_layout_scope(
+            fid,
+            wid,
+            crate::window::WindowLayoutQueryScope::Position {
+                target: LispCharPos1::new(16),
+            },
+        )
+        .expect("unavailable layout query should not error");
+    assert!(
+        matches!(
+            outcome,
+            crate::window::WindowLayoutQueryOutcome::Unavailable
+        ),
+        "expected Unavailable without an installed adapter"
+    );
+    let leaf_point = match eval
+        .frame_manager()
+        .get(fid)
+        .expect("frame")
+        .find_window(wid)
+        .expect("leaf")
+    {
+        Window::Leaf { point, .. } => point,
+        other => panic!("expected leaf window, got {other:?}"),
+    };
+    assert_eq!(
+        *leaf_point,
+        LispCharPos1::new(1),
+        "Unavailable layout query must not mutate Window::Leaf.point"
+    );
+}
+
+#[test]
+fn whole_scroll_inhibits_fontification_functions_for_long_lines_and_fast_scroll() {
+    let mut eval = crate::test_utils::unit_context();
+    let buf_id = eval
+        .edit
+        .buffers
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    {
+        let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
+        buf.insert(&"a".repeat(20_000));
+        buf.insert("\n");
+        for i in 0..80 {
+            buf.insert(&format!("line-{i:03}\n"));
+        }
+        buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
+    }
+    let fid = eval
+        .frame_manager_mut()
+        .create_frame("test", 800, 320, buf_id);
+    eval.frame_manager_mut()
+        .get_mut(fid)
+        .expect("frame")
+        .initial = false;
+    let wid = eval
+        .frame_manager()
+        .get(fid)
+        .expect("frame")
+        .selected_window;
+    eval.eval_str(
+        "(progn
+           (setq truncate-lines t)
+           (setq long-line-threshold 10000)
+           (set (make-local-variable 'fontification-functions)
+                (list (lambda (_p) (setq test-font-calls (1+ test-font-calls)) nil)))
+           (setq test-font-calls 0))",
+    )
+    .expect("setup long-line buffer");
+    eval.refresh_long_line_optimizations(buf_id);
+    assert!(
+        eval.edit
+            .buffers
+            .get(buf_id)
+            .expect("buffer")
+            .long_line_optimizations_p(),
+        "long-line threshold should be active"
+    );
+    // Install a query adapter that observes `fontification-functions` inside
+    // `scroll-down`'s `pos-visible-in-window-p` call, proving GNU `src/window.c:6178-6179`
+    // binds `fontification-functions` to nil for the whole scroll AND restores
+    // the buffer-local binding afterward (including on `beginning-of-buffer` error).
+    let observed_called = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed_non_nil = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let called_clone = observed_called.clone();
+    let non_nil_clone = observed_non_nil.clone();
+    eval.install_window_layout_query(move |ctx, _f, _w, _scope| {
+        called_clone.store(true, std::sync::atomic::Ordering::SeqCst);
+        let is_non_nil = ctx
+            .edit
+            .buffers
+            .get(buf_id)
+            .and_then(|buf| {
+                ctx.variable_value_in_buffer_inline(
+                    Some(buf),
+                    neovm_value::intern::WellKnown::FontificationFunctions.id(),
+                )
+            })
+            .is_some_and(|v| !v.is_nil());
+        non_nil_clone.store(is_non_nil, std::sync::atomic::Ordering::SeqCst);
+        crate::window::WindowLayoutQueryOutcome::Unavailable
+    })
+    .expect("install query adapter");
+    // `scroll-down` at BOB signals `beginning-of-buffer`; verify it still
+    // binds `fontification-functions` to nil during the scroll and restores
+    // the buffer-local value on unwind.
+    let err = crate::emacs_core::window_cmds::builtin_scroll_down(&mut eval, vec![]);
+    assert!(err.is_err(), "scroll-down at BOB must signal error");
+    assert!(
+        observed_called.load(std::sync::atomic::Ordering::SeqCst),
+        "scroll-down should reach layout query probe"
+    );
+    assert!(
+        !observed_non_nil.load(std::sync::atomic::Ordering::SeqCst),
+        "fontification-functions must be specbound to nil during whole long-line scroll"
+    );
+    let restored = eval
+        .edit
+        .buffers
+        .get(buf_id)
+        .and_then(|buf| {
+            eval.variable_value_in_buffer_inline(
+                Some(buf),
+                neovm_value::intern::WellKnown::FontificationFunctions.id(),
+            )
+        })
+        .is_some_and(|v| !v.is_nil());
+    assert!(
+        restored,
+        "buffer-local fontification-functions must be restored after scroll unwind"
+    );
+    let _ = wid;
+}

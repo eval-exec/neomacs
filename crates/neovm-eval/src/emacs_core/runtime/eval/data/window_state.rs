@@ -1482,6 +1482,68 @@ impl SnapshotDisplayWhenStatus {
     }
 }
 
+/// Lock-free per-snapshot memo for whether every character in the snapshot's
+/// covered buffer span carries a non-nil `fontified` text property.
+///
+/// Only read/written when `layout_freshness` is `Some` and matched `current`
+/// (which pins `props_modified_tick`, `chars_modified_tick`, `accessible_chars`,
+/// `total_chars`, and `buffer.id`). Cloning resets to uncomputed so spliced or
+/// mutated copies never inherit a stale result, and `PartialEq` ignores it.
+#[doc(hidden)]
+pub struct SnapshotFontifiedMemo(std::sync::atomic::AtomicU8);
+
+impl SnapshotFontifiedMemo {
+    const UNCOMPUTED: u8 = 0;
+    const FULLY_FONTIFIED: u8 = 1;
+    const HAS_UNFONTIFIED: u8 = 2;
+
+    #[inline]
+    pub const fn new() -> Self {
+        Self(std::sync::atomic::AtomicU8::new(Self::UNCOMPUTED))
+    }
+
+    #[inline]
+    pub fn get(&self) -> Option<bool> {
+        match self.0.load(std::sync::atomic::Ordering::Acquire) {
+            Self::FULLY_FONTIFIED => Some(true),
+            Self::HAS_UNFONTIFIED => Some(false),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn set(&self, fully_fontified: bool) {
+        self.0.store(
+            if fully_fontified {
+                Self::FULLY_FONTIFIED
+            } else {
+                Self::HAS_UNFONTIFIED
+            },
+            std::sync::atomic::Ordering::Release,
+        );
+    }
+}
+
+impl Default for SnapshotFontifiedMemo {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Clone for SnapshotFontifiedMemo {
+    fn clone(&self) -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for SnapshotFontifiedMemo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("SnapshotFontifiedMemo")
+            .field(&self.get())
+            .finish()
+    }
+}
+
 /// Per-row metrics from the last redisplay of a window.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DisplayRowSnapshot {
@@ -3535,11 +3597,14 @@ pub struct WindowDisplaySnapshot {
     /// synthetic test fixtures that intentionally install trusted rows.
     pub layout_freshness: Option<WindowDisplaySnapshotFreshness>,
     /// Settled `(when FORM . SPEC)` display-spec status from the walk that
-    /// produced this snapshot. `NoSites` allows point-ignoring reuse,
+    /// produced this snapshot. `NoSites` allows live reuse,
     /// `HasSitesOrUnknown` always denies it (never overridden by a buffer
     /// property scan), and `NotWalked` (default for synthetic snapshots) falls
     /// back to a conservative buffer source scan.
     pub display_when_status: SnapshotDisplayWhenStatus,
+    /// Per-snapshot lock-free memo for the `fontified` span check.
+    #[doc(hidden)]
+    pub fontified_span_memo: SnapshotFontifiedMemo,
     /// First buffer charpos of each contiguous invisible span skipped during
     /// this walk, in walk order. GNU `it_props` (`src/xdisp.c:1012-1022`) runs
     /// `handle_fontified_prop` (`src/xdisp.c:4667-4688`) BEFORE
@@ -5509,6 +5574,7 @@ impl Default for WindowDisplaySnapshot {
             buffer_modiff: None,
             layout_freshness: None,
             display_when_status: SnapshotDisplayWhenStatus::NotWalked,
+            fontified_span_memo: SnapshotFontifiedMemo::new(),
             invisible_entry_starts: Vec::new(),
             full_points_from_row: None,
             posn_matrix: None,
