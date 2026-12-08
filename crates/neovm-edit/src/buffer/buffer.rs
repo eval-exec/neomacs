@@ -23,6 +23,7 @@ use std::rc::{Rc, Weak};
 use std::sync::OnceLock;
 
 use super::buffer_text::BufferText;
+use super::manager_view::BufferManagerMut;
 use super::marker_data::{marker_data_anchor, positioned_marker_data, set_marker_data_anchor};
 use super::position::{
     AccessibleCharRange, AccessibleEmacsByteRange, BufferLispPos, CharLen, CharPos0, CharRange,
@@ -6610,15 +6611,15 @@ impl LiveBuffers {
     }
 }
 
-/// Host that owns or exposes mutable access to a [`BufferManager`] for a
+/// Host that lends an exclusive [`BufferManagerMut`] view for a
 /// scoped [`RawUnibyteCodingProbeGuard`].
 pub trait RawUnibyteProbeHost {
-    fn raw_unibyte_probe_buffers(&mut self) -> &mut BufferManager;
+    fn raw_unibyte_probe_buffers(&mut self) -> BufferManagerMut<'_>;
 }
 
 impl RawUnibyteProbeHost for BufferManager {
-    fn raw_unibyte_probe_buffers(&mut self) -> &mut BufferManager {
-        self
+    fn raw_unibyte_probe_buffers(&mut self) -> BufferManagerMut<'_> {
+        BufferManagerMut::new(self)
     }
 }
 
@@ -8855,7 +8856,7 @@ impl BufferManager {
         Some(())
     }
 
-    fn enter_raw_unibyte_coding_probe_internal(&mut self, id: BufferId) -> Option<bool> {
+    pub(super) fn enter_raw_unibyte_coding_probe_internal(&mut self, id: BufferId) -> Option<bool> {
         let buf = self.storage_mut().buffers.get_mut(&id)?;
         let saved_multibyte = buf.get_multibyte();
         if buf.text.is_empty() {
@@ -8869,7 +8870,11 @@ impl BufferManager {
         Some(saved_multibyte)
     }
 
-    fn exit_raw_unibyte_coding_probe_internal(&mut self, id: BufferId, saved_multibyte: bool) {
+    pub(super) fn exit_raw_unibyte_coding_probe_internal(
+        &mut self,
+        id: BufferId,
+        saved_multibyte: bool,
+    ) {
         let Some(buf) = self.storage_mut().buffers.get_mut(&id) else {
             return;
         };

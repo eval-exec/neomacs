@@ -6489,8 +6489,8 @@ fn auto_coding_system_name(
 struct EvalRawUnibyteProbeHost<'a>(&'a mut neovm_eval::emacs_core::eval::Context);
 
 impl neovm_edit::buffer::RawUnibyteProbeHost for EvalRawUnibyteProbeHost<'_> {
-    fn raw_unibyte_probe_buffers(&mut self) -> &mut neovm_edit::buffer::BufferManager {
-        &mut self.0.edit.buffers
+    fn raw_unibyte_probe_buffers(&mut self) -> neovm_edit::buffer::BufferManagerMut<'_> {
+        neovm_edit::buffer::BufferManagerMut::new(&mut self.0.edit.buffers)
     }
 }
 
