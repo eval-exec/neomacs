@@ -146,6 +146,9 @@ static TEST_NMJIT_FORCE_CALL_ERROR_AFTER: std::sync::atomic::AtomicUsize =
 static TEST_NMJIT_FORCE_GC_BEFORE_CALL: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
+#[cfg(all(test, feature = "jit"))]
+static TEST_MAIN_NMJIT_ENTERED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Outcome of a Main-thread `nmjit` OSR attempt (`Slice 3.3b`).
 #[cfg(feature = "jit")]
 pub(crate) enum NmjitOsrMainRun {
@@ -208,6 +211,15 @@ impl Context {
     #[cfg(all(test, feature = "jit"))]
     pub(crate) fn arm_nmjit_force_gc_before_call_for_test(count: usize) {
         TEST_NMJIT_FORCE_GC_BEFORE_CALL.store(count, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Monotonic count of Main-thread compiled `nmjit` native dispatches
+    /// entered (incremented with `Release` immediately before entering native
+    /// code, after pre-entry `maybe_quit()` has passed). Lets concurrency
+    /// tests synchronize cross-thread signals deterministically without sleeps.
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn main_nmjit_entered_for_test() -> u64 {
+        TEST_MAIN_NMJIT_ENTERED.load(std::sync::atomic::Ordering::Acquire)
     }
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     #[doc(hidden)]
@@ -3715,6 +3727,9 @@ impl Context {
                 .nmjit_dispatches
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
+
+        #[cfg(test)]
+        TEST_MAIN_NMJIT_ENTERED.fetch_add(1, std::sync::atomic::Ordering::Release);
 
         // SAFETY: `dispatch` came from `registry` in the live open era, Main
         // holds `BatonWorldTurn`, `rt` + `poll_ctx` + `world_bases` + `waiter`

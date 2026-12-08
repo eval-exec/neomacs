@@ -1329,16 +1329,25 @@ fn nmjit_main_compiled_loop_inhibit_quit_and_triple_cg_emergency_escape() {
     assert_eq!(eval_printed(&mut ctx, "(s31-hot-loop 100)"), "4950");
 
     // Part 1: single C-g under inhibit-quit sets quit-flag and lets the loop finish.
+    // Synchronize on Main's compiled-loop entry counter (never a wall-clock sleep)
+    // so `inhibit-quit` is guaranteed bound before `quit.request()` fires, and keep
+    // Main inside the inhibited `let` until `quit-flag` is observed even if the
+    // sender thread is delayed past a single loop pass.
     let quit = ctx.quit_requested.clone();
+    let entered_before_p1 = Context::main_nmjit_entered_for_test();
     let sender = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        while Context::main_nmjit_entered_for_test() <= entered_before_p1 {
+            std::thread::yield_now();
+        }
         quit.request();
     });
     let inhibited_out = eval_printed(
         &mut ctx,
-        "(let ((inhibit-quit t))
-           (let ((res (s31-hot-loop 40000000)))
-             (list res quit-flag)))",
+        "(let ((inhibit-quit t)
+               (res nil))
+           (while (null quit-flag)
+             (setq res (s31-hot-loop 40000000)))
+           (list res quit-flag))",
     );
     sender.join().expect("single C-g sender joined");
     assert_eq!(inhibited_out, "(5100000000 t)");
@@ -1346,18 +1355,37 @@ fn nmjit_main_compiled_loop_inhibit_quit_and_triple_cg_emergency_escape() {
     ctx.set_quit_flag_value(Value::NIL);
 
     // Part 2: three C-g presses under inhibit-quit trigger GNU emergency escape.
+    // Wait until Main has entered the compiled loop before sending the 3 presses
+    // so `inhibit-quit` is guaranteed bound and the compiled loop's `on_poll`
+    // slow path handles the emergency escape.
     let quit3 = ctx.quit_requested.clone();
-    let t0 = std::time::Instant::now();
+    let entered_before_p2 = Context::main_nmjit_entered_for_test();
+    let polls_before_p2 = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("open era stats")
+        .nmjit_poll_hits;
     let sender3 = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        while Context::main_nmjit_entered_for_test() <= entered_before_p2 {
+            std::thread::yield_now();
+        }
         quit3.request_n(3);
     });
+    let t0 = std::time::Instant::now();
     let res = ctx.eval_str("(let ((inhibit-quit t)) (s31-hot-loop 20000000000))");
     let elapsed = t0.elapsed();
     sender3.join().expect("triple C-g sender joined");
     assert!(
         elapsed < std::time::Duration::from_secs(2),
         "triple-C-g emergency escape must interrupt inhibited Main loop promptly, took {elapsed:?}"
+    );
+    let polls_after_p2 = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("open era stats")
+        .nmjit_poll_hits;
+    assert!(
+        polls_after_p2 > polls_before_p2,
+        "triple-C-g emergency escape must fire inside compiled loop on_poll \
+         (before={polls_before_p2}, after={polls_after_p2})"
     );
     match res {
         Err(EvalError::Signal { symbol, .. }) => {
