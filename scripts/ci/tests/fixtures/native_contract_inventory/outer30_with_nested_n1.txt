@@ -1,0 +1,76 @@
+ Nextest run ID 4df674cc-d9b8-4db3-bada-e06fd906fa88 with nextest profile: default
+    Starting 30 tests across 8 binaries
+        PASS [   0.007s] ( 1/30) neovm-core::cons_write_permit_contracts cons_write_permit_positive_api_compiles
+        PASS [  38.773s] ( 2/30) neovm-core::chartable_write_contracts chartable_write_compile_contracts
+        PASS [ 120.148s] ( 3/30) neovm-core::heap_capability_contracts heap_capability_u1_compile_contracts
+        PASS [   0.006s] ( 4/30) neovm-core::p1rv_contracts nmjit_n2_actual_api_compile_contracts
+        PASS [ 120.921s] ( 5/30) neovm-core::cons_write_permit_contracts cons_write_permit_compile_contracts
+        PASS [ 121.590s] ( 6/30) neovm-core::mint_seal_contracts mint_seal_compile_contracts
+        PASS [  83.545s] ( 7/30) neovm-core::p0s3_contracts p0s3_compile_contracts
+        PASS [   3.435s] ( 8/30) neovm-core::p1rv_contracts p1rv_compile_contracts
+        PASS [   3.397s] ( 9/30) neovm-core::p1rv_contracts p3sym_compile_contracts
+        PASS [   5.473s] (10/30) neovm-core::retained_leaf_contracts retained_leaf_compile_contracts
+        PASS [   9.954s] (11/30) neovm-core::thread_safety_contracts buffer_manager_view_compile_contracts
+        PASS [   0.006s] (12/30) neovm-core::thread_safety_contracts host_effect_contracts::rooted_error_and_signal_require_the_original_request
+        PASS [   0.006s] (13/30) neovm-core::thread_safety_contracts host_effect_contracts::same_family_cross_reply_preserves_authority_and_payload
+        PASS [  20.923s] (14/30) neovm-core::thread_safety_contracts e4p2_slab_lease_contracts::e4p2_slab_lease_compile_contracts
+        PASS [  28.739s] (15/30) neovm-core::thread_safety_contracts e51_turn_contracts::e51_turn_compile_contracts
+        PASS [   1.318s] (16/30) neovm-core::thread_safety_contracts nmjit_n1_sketch_compile_contracts
+        PASS [  47.828s] (17/30) neovm-core::thread_safety_contracts host_effect_contracts::host_effect_compile_contracts
+        PASS [  44.400s] (18/30) neovm-core::thread_safety_contracts intern_shared_contracts::intern_shared_scope_compile_contracts
+        PASS [  32.818s] (19/30) neovm-core::thread_safety_contracts jit_grace_contracts::jit_grace_compile_contracts
+        PASS [  23.600s] (20/30) neovm-core::thread_safety_contracts obarray_view_swap_compile_contracts
+        PASS [  17.705s] (21/30) neovm-core::thread_safety_contracts p15_threading_compile_contracts
+        PASS [  23.299s] (22/30) neovm-core::thread_safety_contracts p2ht_contracts::p2ht_compile_contracts
+        PASS [  43.127s] (23/30) neovm-core::thread_safety_contracts pentry_contracts::pentry_compile_contracts
+        PASS [  67.006s] (24/30) neovm-core::thread_safety_contracts pentry_e2_loan_contracts::pentry_e2_loan_compile_contracts
+        PASS [  97.636s] (25/30) neovm-core::thread_safety_contracts pentry_e2_loan_contracts::pentry_e2_loan_transfer_compile_contracts
+        PASS [ 128.907s] (26/30) neovm-core::thread_safety_contracts pentry_e2_loan_contracts::pentry_e2_receipt_compile_contracts
+        PASS [ 113.176s] (27/30) neovm-core::thread_safety_contracts poller_registration_contracts::poller_registration_compile_contracts
+        PASS [  92.828s] (28/30) neovm-core::thread_safety_contracts sole_owner_compile_contracts
+        PASS [  51.986s] (29/30) neovm-core::thread_safety_contracts split_t2_storage_compile_contracts
+        PASS [  39.241s] (30/30) neovm-core::thread_safety_contracts thread_safety_compile_contracts
+────────────
+     Summary [ 368.131s] 30 tests run: 30 passed, 0 skipped
+        PASS [   0.007s] ( 1/30) neovm-core::cons_write_permit_contracts cons_write_permit_positive_api_compiles
+        PASS [  38.773s] ( 2/30) neovm-core::chartable_write_contracts chartable_write_compile_contracts
+        PASS [ 120.148s] ( 3/30) neovm-core::heap_capability_contracts heap_capability_u1_compile_contracts
+        PASS [   0.006s] ( 4/30) neovm-core::p1rv_contracts nmjit_n2_actual_api_compile_contracts
+        PASS [ 120.921s] ( 5/30) neovm-core::cons_write_permit_contracts cons_write_permit_compile_contracts
+        PASS [ 121.590s] ( 6/30) neovm-core::mint_seal_contracts mint_seal_compile_contracts
+        PASS [  83.545s] ( 7/30) neovm-core::p0s3_contracts p0s3_compile_contracts
+        PASS [   3.435s] ( 8/30) neovm-core::p1rv_contracts p1rv_compile_contracts
+        PASS [   3.397s] ( 9/30) neovm-core::p1rv_contracts p3sym_compile_contracts
+        PASS [   5.473s] (10/30) neovm-core::retained_leaf_contracts retained_leaf_compile_contracts
+        PASS [   9.954s] (11/30) neovm-core::thread_safety_contracts buffer_manager_view_compile_contracts
+        PASS [   0.006s] (12/30) neovm-core::thread_safety_contracts host_effect_contracts::rooted_error_and_signal_require_the_original_request
+        PASS [   0.006s] (13/30) neovm-core::thread_safety_contracts host_effect_contracts::same_family_cross_reply_preserves_authority_and_payload
+        PASS [  20.923s] (14/30) neovm-core::thread_safety_contracts e4p2_slab_lease_contracts::e4p2_slab_lease_compile_contracts
+        PASS [  28.739s] (15/30) neovm-core::thread_safety_contracts e51_turn_contracts::e51_turn_compile_contracts
+        PASS [   1.318s] (16/30) neovm-core::thread_safety_contracts nmjit_n1_sketch_compile_contracts
+  stdout ───
+
+    running 1 test
+    test nmjit_n1_sketch_compile_contracts ... ok
+
+  stderr ───
+     Nextest run ID 9f79c5eb-52de-48e3-9218-aee5488e2c29 with nextest profile: default
+        Starting 1 test across 1 binary
+            PASS [   1.144s] (1/1) nmjit-type-contracts::contracts nmjit_n1_sketch_compile_contracts
+    ────────────
+         Summary [   1.144s] 1 test run: 1 passed, 0 skipped
+
+        PASS [  47.828s] (17/30) neovm-core::thread_safety_contracts host_effect_contracts::host_effect_compile_contracts
+        PASS [  44.400s] (18/30) neovm-core::thread_safety_contracts intern_shared_contracts::intern_shared_scope_compile_contracts
+        PASS [  32.818s] (19/30) neovm-core::thread_safety_contracts jit_grace_contracts::jit_grace_compile_contracts
+        PASS [  23.600s] (20/30) neovm-core::thread_safety_contracts obarray_view_swap_compile_contracts
+        PASS [  17.705s] (21/30) neovm-core::thread_safety_contracts p15_threading_compile_contracts
+        PASS [  23.299s] (22/30) neovm-core::thread_safety_contracts p2ht_contracts::p2ht_compile_contracts
+        PASS [  43.127s] (23/30) neovm-core::thread_safety_contracts pentry_contracts::pentry_compile_contracts
+        PASS [  67.006s] (24/30) neovm-core::thread_safety_contracts pentry_e2_loan_contracts::pentry_e2_loan_compile_contracts
+        PASS [  97.636s] (25/30) neovm-core::thread_safety_contracts pentry_e2_loan_contracts::pentry_e2_loan_transfer_compile_contracts
+        PASS [ 128.907s] (26/30) neovm-core::thread_safety_contracts pentry_e2_loan_contracts::pentry_e2_receipt_compile_contracts
+        PASS [ 113.176s] (27/30) neovm-core::thread_safety_contracts poller_registration_contracts::poller_registration_compile_contracts
+        PASS [  92.828s] (28/30) neovm-core::thread_safety_contracts sole_owner_compile_contracts
+        PASS [  51.986s] (29/30) neovm-core::thread_safety_contracts split_t2_storage_compile_contracts
+        PASS [  39.241s] (30/30) neovm-core::thread_safety_contracts thread_safety_compile_contracts

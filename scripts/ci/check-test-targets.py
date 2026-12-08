@@ -48,6 +48,8 @@ ALLOWED_EXTRA_TARGETS = {
     # heap_capability_contracts is the U1 collect/sweep E0133 runner.
     # retained_leaf_contracts is the same kind of runner: trybuild pass and
     # compile-fail fixtures, selected by both compile-contracts jobs.
+    # cons_write_permit_contracts combines the positive sealed-write API
+    # client and trybuild rejection fixtures, also selected by both jobs.
     ("neovm-core", "thread_safety_contracts"),
     ("neovm-core", "chartable_write_contracts"),
     ("neovm-core", "p0s3_contracts"),
@@ -55,6 +57,7 @@ ALLOWED_EXTRA_TARGETS = {
     ("neovm-core", "mint_seal_contracts"),
     ("neovm-core", "heap_capability_contracts"),
     ("neovm-core", "retained_leaf_contracts"),
+    ("neovm-core", "cons_write_permit_contracts"),
     # A process-wide global allocator must not leak into other tests.
     ("neovm-core", "gnu_overlay_deletion_allocations"),
     ("neomacs", "daemon_lifecycle"),
