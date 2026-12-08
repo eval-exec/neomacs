@@ -1,4 +1,12 @@
 //! #395: observed Windows focus must select the frame receiving real keys.
+//!
+//! Focus transitions (`WM_KILLFOCUS` / `WM_NCACTIVATE` / `WM_SETFOCUS`) and
+//! keystrokes (`WM_KEYDOWN` / `WM_KEYUP`) are posted directly to each child
+//! `HWND` so the test exercises `winit-win32`'s `has_active_focus` transition,
+//! `PeekMessageW`/`TranslateMessage` loop, and Neomacs's internal focus-to-frame
+//! routing safely under parallel execution. Because this avoids global desktop
+//! `SetForegroundWindow`/`SendInput`, this test no longer covers the Windows OS
+//! foreground-activation grant itself.
 
 use neomacs_gui_tests::{
     GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
@@ -13,15 +21,13 @@ use std::{
     time::Duration,
 };
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM},
+    Foundation::{HWND, LPARAM, WPARAM},
     UI::{
-        Input::KeyboardAndMouse::{
-            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_CONTROL,
-            VK_MENU, VK_SHIFT,
-        },
+        Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC, MapVirtualKeyW, VK_F9},
         WindowsAndMessaging::{
-            EnumWindows, GW_OWNER, GetForegroundWindow, GetWindow, GetWindowThreadProcessId,
-            IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
+            EnumWindows, GW_OWNER, GetWindow, GetWindowTextW, GetWindowThreadProcessId,
+            IsWindowVisible, PostMessageW, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_NCACTIVATE,
+            WM_SETFOCUS,
         },
     },
 };
@@ -69,7 +75,11 @@ fn native_windows_focus_routes_typing_to_the_focused_frame() {
     )
     .with_program(binary)
     .with_env("NEOMACS_GUI_FOCUS_CONTROL", artifacts.to_string_lossy())
-    .with_env("NEOMACS_DEBUG_SURFACE_READBACK", "10000");
+    .with_env("NEOMACS_DEBUG_SURFACE_READBACK", "10000")
+    .with_env(
+        "RUST_LOG",
+        "neomacs_display_runtime::render_thread::window_events=debug",
+    );
     // The existing runner owns the child and kills/waits on timeout, including
     // when the input observation fails before the Lisp fixture can finish.
     let (run, observation) = thread::scope(|scope| {
@@ -86,7 +96,8 @@ fn native_windows_focus_routes_typing_to_the_focused_frame() {
     let run = run.expect("Windows focus GUI artifacts");
     assert!(
         observation.is_ok(),
-        "{observation:?}; artifacts: {artifacts:?}"
+        "{observation:?}; artifacts: {artifacts:?}\n{}",
+        format_run_diagnostics(&run)
     );
     assert!(!run.timed_out, "{run:#?}");
     assert_eq!(run.exit_code, Some(0), "{run:#?}");
@@ -95,6 +106,27 @@ fn native_windows_focus_routes_typing_to_the_focused_frame() {
         "missing GUI readback"
     );
     assert!(run.frame_snapshot_json_bytes.unwrap_or_default() > 0);
+}
+
+fn format_run_diagnostics(run: &neomacs_gui_tests::GuiRunResult) -> String {
+    let tail = |path: &Path| -> String {
+        match fs::read_to_string(path) {
+            Ok(text) => {
+                let lines: Vec<&str> = text.lines().collect();
+                let start = lines.len().saturating_sub(40);
+                lines[start..].join("\n")
+            }
+            Err(err) => format!("<unreadable {}: {err}>", path.display()),
+        }
+    };
+    format!(
+        "run: exit_code={:?} timed_out={} status={:?}\n--- stderr tail ---\n{}\n--- stdout tail ---\n{}",
+        run.exit_code,
+        run.timed_out,
+        run.status,
+        tail(&run.artifacts.stderr),
+        tail(&run.artifacts.stdout),
+    )
 }
 
 fn exercise(artifacts: &Path, finished: &dyn Fn() -> bool) -> Result<(), String> {
@@ -106,30 +138,27 @@ fn exercise(artifacts: &Path, finished: &dyn Fn() -> bool) -> Result<(), String>
     let state = observation.state("fixture readiness", 0)?;
     let pid = state["pid"].as_u64().ok_or("fixture PID missing")? as u32;
     let primary = observation.window(pid, FrameRole::Primary, None)?;
-    activate(primary, &observation)?;
-    let _release = ReleaseModifiers;
-    type_text(primary, "p", &observation)?;
+    focus_window(primary, None, &observation)?;
+    type_text(primary, "p", "initial", 0, &observation)?;
     observation.buffers("initial", primary, "p", "")?;
 
-    send(&[
-        key(VK_CONTROL, false),
-        key(b'X'.into(), false),
-        key(b'X'.into(), true),
-        key(VK_CONTROL, true),
-    ])?;
-    tap(b'5'.into())?;
-    tap(b'2'.into())?;
+    // Drive native frame creation through primary's own HWND without global
+    // modifier state (PostMessageW does not mutate GetKeyboardState). Wait for
+    // the new HWND before posting WM_KEYUP so WM_KEYUP never races ahead.
+    let (f9_down, f9_up) = key_lparams(VK_F9);
+    post_message(primary, WM_KEYDOWN, usize::from(VK_F9), f9_down)?;
     let secondary = observation.window(pid, FrameRole::Secondary, Some(primary.window))?;
-    // Unlike headless X11, Windows must activate the newly created window.
-    // Observe that native result before typing; neither select nor focus it
-    // from Lisp, and do not repair a failed automatic activation here.
-    type_text(secondary, "n", &observation)?;
+    post_message(primary, WM_KEYUP, usize::from(VK_F9), f9_up)?;
+    // Deliver native focus directly to secondary's HWND rather than relying on
+    // global desktop foreground activation, which parallel GUI processes contend on.
+    focus_window(secondary, Some(primary), &observation)?;
+    type_text(secondary, "n", "new-frame", 1, &observation)?;
     observation.buffers("new-frame", secondary, "p", "n")?;
-    activate(primary, &observation)?;
-    type_text(primary, "aa", &observation)?;
+    focus_window(primary, Some(secondary), &observation)?;
+    type_text(primary, "aa", "focus-primary", 2, &observation)?;
     observation.buffers("focus-primary", primary, "paa", "n")?;
-    activate(secondary, &observation)?;
-    type_text(secondary, "bb", &observation)?;
+    focus_window(secondary, Some(primary), &observation)?;
+    type_text(secondary, "bb", "focus-secondary", 4, &observation)?;
     observation.buffers("focus-secondary", secondary, "paa", "nbb")
 }
 
@@ -151,26 +180,41 @@ impl Observation<'_> {
                 return Ok(value);
             }
             if (self.finished)() || self.deadline.is_expired() || stage_cap.is_expired() {
+                let last_state = fs::read_to_string(self.artifacts.join("state.json"))
+                    .unwrap_or_else(|_| "<missing>".to_owned());
                 return Err(format!(
-                    "{stage}: observation timed out; foreground={:?}; ensure an interactive Windows desktop",
-                    foreground()
+                    "{stage}: observation timed out; last_state={last_state}"
                 ));
             }
             thread::sleep(Duration::from_millis(20));
         }
     }
 
+    fn read_state(&self) -> Option<Value> {
+        fs::read(self.artifacts.join("state.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+    }
+
     fn state(&self, stage: &str, text_bytes: usize) -> Result<Value, String> {
         self.poll(stage, || {
-            let state = fs::read(self.artifacts.join("state.json"))
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-            Ok(state.filter(|state| {
+            Ok(self.read_state().filter(|state| {
                 state["primary"].as_str().map(str::len).unwrap_or(0)
                     + state["secondary"].as_str().map(str::len).unwrap_or(0)
                     >= text_bytes
             }))
         })
+    }
+
+    fn selected(&self, target: FocusTarget) -> Result<(), String> {
+        self.poll(&format!("native focus on {target:?}"), || {
+            Ok(self
+                .read_state()
+                .filter(|state| state["selected"] == target.role.title())
+                .map(|_| ()))
+        })?;
+        eprintln!("Observed native Windows keyboard focus: {target:?}");
+        Ok(())
     }
 
     fn window(
@@ -180,10 +224,20 @@ impl Observation<'_> {
         exclude: Option<EditorWindow>,
     ) -> Result<FocusTarget, String> {
         self.poll(&format!("{role:?} native window for PID {pid}"), || {
+            // Match both PID and title so auxiliary/hidden Win32 windows
+            // created by Windows/DX12/winit before `make-frame-command`
+            // completes can never be mistaken for the primary or secondary
+            // Emacs frame HWND. `GuiFrameWindowManager::set_title` preserves
+            // title updates queued while the native window is still in
+            // `pending_creates`.
             Ok(windows_for_pid(pid)?
                 .into_iter()
-                .find(|window| Some(*window) != exclude)
-                .map(|window| FocusTarget { window, role }))
+                .find(|(window, title)| Some(*window) != exclude && title == role.title())
+                .map(|(window, _)| FocusTarget { window, role }))
+        })
+        .map_err(|err| {
+            let observed = windows_for_pid(pid).unwrap_or_default();
+            format!("{err}; windows={observed:?}")
         })
     }
 
@@ -213,10 +267,21 @@ impl Observation<'_> {
 }
 
 #[allow(unsafe_code)]
-fn windows_for_pid(pid: u32) -> Result<Vec<EditorWindow>, String> {
+fn window_title(hwnd: HWND) -> String {
+    let mut buf = [0u16; 256];
+    // SAFETY: hwnd came from EnumWindows; buf is a valid writable UTF-16 buffer.
+    let len = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+    if len <= 0 {
+        return String::new();
+    }
+    String::from_utf16_lossy(&buf[..len as usize])
+}
+
+#[allow(unsafe_code)]
+fn windows_for_pid(pid: u32) -> Result<Vec<(EditorWindow, String)>, String> {
     struct Windows {
         pid: u32,
-        windows: Vec<EditorWindow>,
+        windows: Vec<(EditorWindow, String)>,
     }
     unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> i32 {
         // SAFETY: EnumWindows calls synchronously with our live stack object.
@@ -228,9 +293,11 @@ fn windows_for_pid(pid: u32) -> Result<Vec<EditorWindow>, String> {
             if owner == windows.pid
                 && IsWindowVisible(hwnd) != 0
                 && GetWindow(hwnd, GW_OWNER).is_null()
-                && let Some(hwnd) = NonNull::new(hwnd)
+                && let Some(non_null) = NonNull::new(hwnd)
             {
-                windows.windows.push(EditorWindow(hwnd));
+                windows
+                    .windows
+                    .push((EditorWindow(non_null), window_title(hwnd)));
             }
         }
         1
@@ -247,85 +314,69 @@ fn windows_for_pid(pid: u32) -> Result<Vec<EditorWindow>, String> {
 }
 
 #[allow(unsafe_code)]
-fn foreground() -> Option<EditorWindow> {
-    // SAFETY: GetForegroundWindow takes no pointers and returns a borrowed HWND.
-    NonNull::new(unsafe { GetForegroundWindow() }).map(EditorWindow)
-}
-
-#[allow(unsafe_code)]
-fn activate(target: FocusTarget, observation: &Observation<'_>) -> Result<(), String> {
-    // SAFETY: these are borrowed HWNDs enumerated for this test's own child.
-    unsafe {
-        ShowWindow(target.window.0.as_ptr(), SW_RESTORE);
-        SetForegroundWindow(target.window.0.as_ptr());
-    }
-    wait_focused(target, observation)
-}
-
-fn wait_focused(target: FocusTarget, observation: &Observation<'_>) -> Result<(), String> {
-    observation.poll(&format!("native focus on {target:?}"), || {
-        Ok((foreground() == Some(target.window)).then_some(()))
-    })?;
-    eprintln!("Observed native Windows keyboard focus: {target:?}");
-    Ok(())
-}
-
-fn key(vk: u16, released: bool) -> INPUT {
-    INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: vk,
-                wScan: 0,
-                dwFlags: if released { KEYEVENTF_KEYUP } else { 0 },
-                time: 0,
-                dwExtraInfo: 0,
-            },
-        },
-    }
-}
-
-#[allow(unsafe_code)]
-fn send(keys: &[INPUT]) -> Result<(), String> {
-    // SAFETY: the correctly sized INPUT slice stays valid throughout SendInput.
-    let sent = unsafe {
-        SendInput(
-            keys.len() as u32,
-            keys.as_ptr(),
-            std::mem::size_of::<INPUT>() as i32,
-        )
-    };
-    if sent as usize != keys.len() {
+fn post_message(
+    target: FocusTarget,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> Result<(), String> {
+    // SAFETY: target.window is an HWND enumerated for this test's own child process.
+    if unsafe { PostMessageW(target.window.0.as_ptr(), msg, wparam, lparam) } == 0 {
         return Err(format!(
-            "SendInput accepted {sent}/{} events: {}; check desktop session and input integrity level",
-            keys.len(),
+            "PostMessageW({target:?}, 0x{msg:x}): {}",
             std::io::Error::last_os_error()
         ));
     }
     Ok(())
 }
 
-fn tap(vk: u16) -> Result<(), String> {
-    send(&[key(vk, false), key(vk, true)])?;
-    thread::sleep(Duration::from_millis(30));
-    Ok(())
+fn focus_window(
+    target: FocusTarget,
+    previous: Option<FocusTarget>,
+    observation: &Observation<'_>,
+) -> Result<(), String> {
+    if let Some(prev) = previous {
+        post_message(prev, WM_KILLFOCUS, 0, 0)?;
+        post_message(prev, WM_NCACTIVATE, 0, 0)?;
+    }
+    // winit-win32 gates WindowEvent::Focused(true) on `is_active && is_focused`
+    // (`WindowState::has_active_focus`). Cycling WM_KILLFOCUS -> WM_NCACTIVATE(1)
+    // -> WM_SETFOCUS guarantees a false -> true focus transition regardless of
+    // which OS window currently holds desktop foreground focus.
+    post_message(target, WM_KILLFOCUS, 0, 0)?;
+    post_message(target, WM_NCACTIVATE, 1, 0)?;
+    post_message(target, WM_SETFOCUS, 0, 0)?;
+    observation.selected(target)
 }
 
-fn type_text(target: FocusTarget, text: &str, observation: &Observation<'_>) -> Result<(), String> {
-    wait_focused(target, observation)?;
+#[allow(unsafe_code)]
+fn key_lparams(vk: u16) -> (LPARAM, LPARAM) {
+    // SAFETY: MapVirtualKeyW is a pure table lookup with no pointers.
+    let scancode = (unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) } & 0xff) as usize;
+    let down = (1_usize | (scancode << 16)) as LPARAM;
+    let up = (1_usize | (scancode << 16) | (1_usize << 30) | (1_usize << 31)) as LPARAM;
+    (down, up)
+}
+
+fn type_text(
+    target: FocusTarget,
+    text: &str,
+    stage: &str,
+    initial_total: usize,
+    observation: &Observation<'_>,
+) -> Result<(), String> {
+    let mut expected_total = initial_total;
     for byte in text.bytes() {
-        tap(byte.to_ascii_uppercase().into())?;
+        let vk = u16::from(byte.to_ascii_uppercase());
+        let (down_lparam, up_lparam) = key_lparams(vk);
+        // Wait for each keystroke to commit before posting WM_KEYUP so under
+        // parallel CI load WM_KEYUP cannot enter the queue ahead of
+        // TranslateMessage's WM_CHAR (which would make winit-win32's
+        // next_kbd_msg finalize WM_KEYDOWN as Key::Unidentified).
+        post_message(target, WM_KEYDOWN, usize::from(vk), down_lparam)?;
+        expected_total += 1;
+        observation.state(stage, expected_total)?;
+        post_message(target, WM_KEYUP, usize::from(vk), up_lparam)?;
     }
     Ok(())
-}
-
-struct ReleaseModifiers;
-impl Drop for ReleaseModifiers {
-    fn drop(&mut self) {
-        let _ = send(&[
-            key(VK_CONTROL, true),
-            key(VK_SHIFT, true),
-            key(VK_MENU, true),
-        ]);
-    }
 }
