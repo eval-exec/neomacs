@@ -123,6 +123,28 @@ fn oracle_prop_buffer_text_properties() {
 }
 
 #[test]
+fn oracle_prop_erase_and_insert_reclaims_dead_intervals() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"
+(let* ((before (nth 2 (assq 'intervals (garbage-collect))))
+       (buffer (generate-new-buffer " *interval-reclamation-oracle*")))
+  (unwind-protect
+      (progn
+        (with-current-buffer buffer
+          (buffer-disable-undo)
+          (dotimes (_ 10000)
+            (erase-buffer)
+            (insert (propertize "abc" 'face 'bold))))
+        (garbage-collect)
+        (- (nth 2 (assq 'intervals (garbage-collect))) before))
+    (kill-buffer buffer)))
+"#;
+    let expect = expect_test::expect![[r#""OK 1""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
 fn oracle_prop_propertize_preserves_string() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 

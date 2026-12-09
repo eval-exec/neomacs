@@ -1210,6 +1210,75 @@ fn adjust_delete_shrinks_spanning_interval() {
 }
 
 #[test]
+fn erase_and_insert_interval_arena_stays_bounded_for_a_million_rounds() {
+    crate::test_utils::init_test_tracing();
+    let mut table = TextPropertyTable::new();
+    let face = Value::symbol("face");
+    let bold = Value::symbol("bold");
+
+    for _ in 0..1_000_000 {
+        delete_char_range(&mut table, 0, 3);
+        assert!(table.intervals.nodes.is_empty(), "erase releases all slots");
+        insert_chars_at(&mut table, 0, 3);
+        put_chars(&mut table, 0, 3, face, bold);
+        assert_eq!(table.intervals.nodes.len(), 1);
+    }
+    assert_eq!(get_at_char(&table, 2, face), Some(bold));
+}
+
+#[test]
+fn property_churn_and_partial_delete_reuse_interval_slots() {
+    crate::test_utils::init_test_tracing();
+    let mut table = TextPropertyTable::new();
+    let face = Value::symbol("face");
+    let fontified = Value::symbol("fontified");
+    let bold = Value::symbol("bold");
+    let italic = Value::symbol("italic");
+    put_chars(&mut table, 0, 16, face, bold);
+
+    for _ in 0..4_096 {
+        put_chars(&mut table, 4, 8, fontified, Value::T);
+        assert!(remove_chars(&mut table, 4, 8, fontified));
+        insert_chars_at(&mut table, 16, 4);
+        put_chars(&mut table, 16, 20, face, italic);
+        assert_eq!(get_at_char(&table, 17, face), Some(italic));
+        delete_char_range(&mut table, 16, 20);
+        assert!(
+            table.intervals.nodes.len() <= 8,
+            "partial edits reuse slots"
+        );
+    }
+    assert_eq!(get_at_char(&table, 5, face), Some(bold));
+    assert_eq!(get_at_char(&table, 5, fontified), None);
+    assert_eq!(get_at_char(&table, 16, face), None);
+}
+
+#[test]
+fn sparse_interval_arena_compacts_after_partial_delete() {
+    crate::test_utils::init_test_tracing();
+    let mut table = TextPropertyTable::new();
+    let face = Value::symbol("face");
+    let bold = Value::symbol("bold");
+    let italic = Value::symbol("italic");
+    for i in 0..512 {
+        let value = if i % 2 == 0 { bold } else { italic };
+        put_chars(&mut table, i, i + 1, face, value);
+    }
+    assert!(table.intervals.nodes.len() >= 512);
+    assert_eq!(get_at_char(&table, 511, face), Some(italic));
+
+    delete_char_range(&mut table, 1, 511);
+
+    assert!(
+        table.intervals.nodes.len() <= 6,
+        "sparse arena releases dead slots"
+    );
+    assert_eq!(get_at_char(&table, 0, face), Some(bold));
+    assert_eq!(get_at_char(&table, 1, face), Some(italic));
+    assert_eq!(get_at_char(&table, 2, face), None);
+}
+
+#[test]
 fn adjust_delete_inside_one_interval_does_not_create_raw_boundary() {
     crate::test_utils::init_test_tracing();
     let mut table = TextPropertyTable::new();

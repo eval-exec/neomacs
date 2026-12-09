@@ -714,28 +714,28 @@ impl IntervalRun {
     }
 }
 
-/// GNU `intervals_consed` (`src/alloc.c:7442`) counts every interval node
-/// allocated, and the sweep leaves `gcstat.total_intervals` at the live count.
-/// Neo's nodes are owned by trees rather than swept individually. Every node
-/// is charged when its tree allocates it (insertion or a deep clone) through
-/// the per-mutator [`crate::value::add_wrapping`] path, so parallel owners do
-/// not contend on one process-wide counter; the drop credit stays global
-/// because a tree can be dropped on any thread and drops are rare compared
-/// with allocations.
-static INTERVALS_DROPPED: AtomicU64 = AtomicU64::new(0);
+/// GNU counts every logical allocation, including reused slots, and reports
+/// the live count after sweep (alloc.c:`make_interval`, `sweep_intervals`).
+/// Charge allocations to the mutator. Credit retired nodes and live nodes in
+/// a dropped tree here, since a tree may be dropped by another mutator.
+static INTERVALS_RETIRED: AtomicU64 = AtomicU64::new(0);
 
 /// Nodes still owned by a live interval tree, given the allocated total (the
 /// `Intervals` slot of the per-mutator memory-use accounting, summed over
 /// owners by the caller).
 #[inline]
 pub(crate) fn intervals_live_from(allocated: u64) -> u64 {
-    allocated.saturating_sub(INTERVALS_DROPPED.load(Ordering::Relaxed))
+    allocated.saturating_sub(INTERVALS_RETIRED.load(Ordering::Relaxed))
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct IntervalTree {
     root: Option<IntervalId>,
     pub(crate) nodes: Vec<IntervalNode>,
+    /// Vacant slots are unreachable from root. Their parent field links the
+    /// free list, as in GNU's interval allocator.
+    free_head: Option<IntervalId>,
+    free_len: usize,
     /// Positional last-descent memo for `find_id`: `(start, end, id)` of the most
     /// recently located interval, tagged with the tree version it was valid for.
     /// A lookup that lands inside `[start, end)` returns in O(1) instead of
@@ -746,9 +746,8 @@ pub(crate) struct IntervalTree {
     ///
     /// Stored as plain atomics (not a `Cell`) because `TextPropertyTable` once
     /// backed a process-wide empty sentinel; it holds Lisp values and is now
-    /// confined to its mutator thread like them. `version` is bumped by the
-    /// three in-place structural/positional mutators (`push_node`,
-    /// `add_length_to_ancestors`, `delete_node`); a lookup trusts the memo only
+    /// confined to its mutator thread like them. Structural and positional
+    /// edits bump `version`. A lookup trusts the memo only
     /// when `cache_gen == gen`, so any such mutation invalidates it. Plist-value
     /// changes (`set_node_plist`) deliberately do NOT bump `version`: they move no
     /// interval boundary, the `pos -> interval` mapping is unchanged, and the
@@ -769,9 +768,7 @@ pub(crate) struct IntervalTree {
 
 impl Drop for IntervalTree {
     fn drop(&mut self) {
-        // Nodes are append-only inside one tree (`delete_node` only unlinks),
-        // so the whole vector leaves the live interval count together.
-        INTERVALS_DROPPED.fetch_add(self.nodes.len() as u64, Ordering::Relaxed);
+        self.credit_remaining_live_nodes();
     }
 }
 
@@ -816,16 +813,17 @@ impl Default for MemoGeneration {
 
 impl Clone for IntervalTree {
     fn clone(&self) -> Self {
-        // A deep clone owns a new node for every source node (GNU
-        // `copy_intervals` likewise allocates copied intervals).
+        // Vacant slots are copied to keep the links stable but carry no charge.
         crate::value::add_wrapping(
             crate::tagged::gc::MemoryUseCountSlot::Intervals,
-            self.nodes.len() as u64,
+            self.live_node_count() as u64,
         );
         // A clone starts with a fresh (empty) memo; it will populate its own.
         Self {
             root: self.root,
             nodes: self.nodes.clone(),
+            free_head: self.free_head,
+            free_len: self.free_len,
             version: AtomicU64::new(0),
             cache_gen: MemoGeneration::default(),
             cache_start: AtomicUsize::new(0),
@@ -1074,12 +1072,100 @@ impl IntervalTree {
 
     fn push_node(&mut self, node: IntervalNode) -> IntervalId {
         self.invalidate_find_cache();
-        let id = IntervalId(self.nodes.len());
-        // GNU `intervals-consed` counts every interval node allocated; a split
-        // or a fresh insertion creates one here.
+        // GNU's allocation counter advances even when it reuses a slot.
         crate::value::add_wrapping(crate::tagged::gc::MemoryUseCountSlot::Intervals, 1);
-        self.nodes.push(node);
-        id
+        if let Some(id) = self.free_head {
+            self.free_head = self.nodes[id.0].parent;
+            self.free_len -= 1;
+            self.nodes[id.0] = node;
+            id
+        } else {
+            let id = IntervalId(self.nodes.len());
+            self.nodes.push(node);
+            id
+        }
+    }
+
+    fn live_node_count(&self) -> usize {
+        self.nodes.len() - self.free_len
+    }
+
+    fn credit_remaining_live_nodes(&self) {
+        let live = self.live_node_count();
+        if live != 0 {
+            INTERVALS_RETIRED.fetch_add(live as u64, Ordering::Relaxed);
+        }
+    }
+
+    /// Return a slot only after repairing the root and all links to it.
+    fn recycle_unlinked_node(&mut self, id: IntervalId) {
+        let vacant = &mut self.nodes[id.0];
+        vacant.left = None;
+        vacant.right = None;
+        vacant.parent = self.free_head;
+        vacant.total_length = CharLen::ZERO;
+        vacant.plist = Value::NIL;
+        // Position and cached flags are overwritten on reuse.
+        self.free_head = Some(id);
+        self.free_len += 1;
+        INTERVALS_RETIRED.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn release_arena(&mut self) {
+        self.credit_remaining_live_nodes();
+        self.invalidate_find_cache();
+        self.root = None;
+        self.nodes = Vec::new();
+        self.free_head = None;
+        self.free_len = 0;
+    }
+
+    /// Compact at the end of the edit, after temporary IDs fall out of use.
+    #[inline]
+    fn compact_if_sparse(&mut self) {
+        let live = self.live_node_count();
+        if self.free_len > live.saturating_mul(2) {
+            self.compact(live);
+        }
+    }
+
+    /// More than two vacant slots per live node pays for the linear copy.
+    /// Preserve the topology and plist handles without charging allocations.
+    #[cold]
+    fn compact(&mut self, live: usize) {
+        let Some(root) = self.root else {
+            self.release_arena();
+            return;
+        };
+
+        let mut dense = Vec::with_capacity(live);
+        dense.push(self.nodes[root.0].clone());
+        dense[0].parent = None;
+        // Unvisited copies still hold source child IDs. Rewrite each pair as
+        // its children are queued, then publish the complete dense tree.
+        let mut index = 0;
+        while index < dense.len() {
+            let (left, right) = (dense[index].left, dense[index].right);
+            let mut copy_child = |child: IntervalId| {
+                let new_id = IntervalId(dense.len());
+                let mut node = self.nodes[child.0].clone();
+                node.parent = Some(IntervalId(index));
+                dense.push(node);
+                new_id
+            };
+            let left = left.map(&mut copy_child);
+            let right = right.map(&mut copy_child);
+            dense[index].left = left;
+            dense[index].right = right;
+            index += 1;
+        }
+        debug_assert_eq!(dense.len(), live);
+
+        self.invalidate_find_cache();
+        self.root = Some(IntervalId(0));
+        self.nodes = dense;
+        self.free_head = None;
+        self.free_len = 0;
     }
 
     fn leftmost_id(&self, mut id: IntervalId) -> IntervalId {
@@ -1184,10 +1270,10 @@ impl IntervalTree {
     }
 
     /// Node `id`, reached through `root` or another node's link, without
-    /// the bounds check. Every id a tree holds was minted by `push_node` as
-    /// the index it pushed at, and `nodes` only grows -- `delete_node`
-    /// unlinks a node and leaves its slot in place, and a rebuilt tree comes
-    /// with its own `nodes` -- so a linked id is always in bounds. The
+    /// the bounds check. Linked IDs index occupied slots. Retirement unlinks
+    /// each slot before reuse, and compaction remaps every link before
+    /// replacing the arena. Compaction runs at edit boundaries after temporary
+    /// IDs are no longer used, and invalidates both memo generations. The
     /// balancing code below is the one user: it reads and rewrites a handful
     /// of neighbouring nodes per step, and the checks were over a quarter of
     /// its instructions on org's put path.
@@ -2002,6 +2088,9 @@ impl IntervalTree {
                 left = right;
             }
         }
+        if merged_any {
+            self.compact_if_sparse();
+        }
         merged_any
     }
 
@@ -2057,13 +2146,7 @@ impl IntervalTree {
             }
         }
 
-        let node = &mut self.nodes[id.0];
-        node.left = None;
-        node.right = None;
-        node.parent = None;
-        node.total_length = CharLen::ZERO;
-        node.plist = Value::NIL;
-        node.refresh_cache();
+        self.recycle_unlinked_node(id);
     }
 
     fn interval_deletion_adjustment(
@@ -2123,16 +2206,16 @@ impl IntervalTree {
 
         let mut left_to_delete = end.min(tree_len).saturating_sub(start);
         if left_to_delete == tree_len {
-            self.root = None;
+            self.release_arena();
             return;
         }
 
         while !left_to_delete.is_empty() {
             let Some(root) = self.root else {
-                return;
+                break;
             };
             if left_to_delete == self.nodes[root.0].total_length {
-                self.root = None;
+                self.release_arena();
                 return;
             }
             let deleted = self.interval_deletion_adjustment(root, start, left_to_delete);
@@ -2141,6 +2224,7 @@ impl IntervalTree {
             }
             left_to_delete = left_to_delete.saturating_sub(deleted);
         }
+        self.compact_if_sparse();
     }
 
     pub(crate) fn merge_interval_left(&mut self, id: IntervalId) -> Option<IntervalId> {
@@ -2204,15 +2288,15 @@ impl IntervalTree {
             self.invalidate_find_cache();
         }
 
+        self.recycle_unlinked_node(id);
         Some(removed_len)
     }
 
     /// The in-order-last interval, memoized against the structural `version`.
-    /// Rotations preserve in-order and node ids are arena-stable, so only an
-    /// insertion or deletion — each of which bumps `version` — can change which
-    /// node is rightmost. The per-put trailing prune (an insert can leave a
-    /// default tail that a later put must drop) thus costs one node read in the
-    /// steady state instead of a right-spine walk from the root on every put.
+    /// Rotations preserve in-order and node IDs. Insertions and deletions can
+    /// change the rightmost node, and compaction bumps `version` to invalidate
+    /// remapped IDs. The per-put trailing prune costs one node read in the
+    /// steady state, avoiding a right-spine walk on every put.
     fn rightmost_id_memo(&self, root: IntervalId) -> IntervalId {
         let version = self.version.load(Ordering::Relaxed);
         if self.rightmost_gen.get() == version {
@@ -2232,6 +2316,7 @@ impl IntervalTree {
             }
             self.remove_rightmost_interval();
         }
+        self.compact_if_sparse();
     }
 
     fn live_plists(&self, id: Option<IntervalId>, f: &mut impl FnMut(Value)) {
@@ -2355,7 +2440,7 @@ impl IntervalTree {
     }
 
     /// Invalidate the `find_id` memo by advancing the tree version. Called by the
-    /// three in-place structural/positional mutators.
+    /// operations that change positions or node IDs.
     #[inline]
     fn invalidate_find_cache(&self) {
         self.version.fetch_add(1, Ordering::Relaxed);
@@ -3216,8 +3301,7 @@ impl TextPropertyTable {
             table_struct_bytes: size_of::<Self>(),
             node_logical_bytes: self
                 .intervals
-                .nodes
-                .len()
+                .live_node_count()
                 .saturating_mul(size_of::<IntervalNode>()),
             node_capacity_bytes: self
                 .intervals
@@ -4755,6 +4839,7 @@ impl TextPropertyTable {
             }
             cursor = node_end;
         }
+        self.intervals.compact_if_sparse();
         self.note_interval_tree_presence();
         self.mark_journal_dirty();
     }
@@ -5989,6 +6074,7 @@ impl TextPropertyTable {
             }
             BoundaryInheritanceTarget::Inserted => {}
         }
+        self.intervals.compact_if_sparse();
         Ok(())
     }
 }
@@ -6123,6 +6209,7 @@ pub(crate) mod b13_test_hooks {
                 cursor = node_end;
             }
 
+            self.intervals.compact_if_sparse();
             if plist.is_empty() {
             } else {
                 self.note_interval_tree_presence();
