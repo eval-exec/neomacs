@@ -436,36 +436,46 @@ fn windows_startup_instance_falls_back_gl_then_vulkan() {
         StartupDisplaySlot::Omit
     );
 
-    // Microsoft Basic Render is Cpu. It is not a usable adapter, so GL is next.
+    // Microsoft Basic Render is Cpu (Software). It is not hardware, so GL is next.
     assert_eq!(
-        choose_startup_instance(&[
-            vec![wgpu::DeviceType::Cpu],
-            vec![wgpu::DeviceType::IntegratedGpu],
-            vec![wgpu::DeviceType::DiscreteGpu],
+        choose_startup_instance_tier(&[
+            StartupAttemptTier::Software,
+            StartupAttemptTier::Hardware,
+            StartupAttemptTier::Hardware,
         ]),
         Some(1)
     );
     assert_eq!(
-        choose_startup_instance(&[vec![], vec![], vec![wgpu::DeviceType::IntegratedGpu],]),
+        choose_startup_instance_tier(&[
+            StartupAttemptTier::Empty,
+            StartupAttemptTier::Empty,
+            StartupAttemptTier::Hardware,
+        ]),
         Some(2)
     );
     assert_eq!(
-        choose_startup_instance(&[
-            vec![wgpu::DeviceType::IntegratedGpu, wgpu::DeviceType::Cpu],
-            vec![wgpu::DeviceType::DiscreteGpu],
-        ]),
+        choose_startup_instance_tier(
+            &[StartupAttemptTier::Hardware, StartupAttemptTier::Hardware,]
+        ),
         Some(0)
     );
-    // No hardware anywhere: keep the first software adapter.
+    // No hardware anywhere: keep the first usable software adapter.
     assert_eq!(
-        choose_startup_instance(&[
-            vec![wgpu::DeviceType::Cpu],
-            vec![],
-            vec![wgpu::DeviceType::Cpu],
+        choose_startup_instance_tier(&[
+            StartupAttemptTier::Software,
+            StartupAttemptTier::Empty,
+            StartupAttemptTier::Software,
         ]),
         Some(0)
     );
-    assert_eq!(choose_startup_instance(&[vec![], vec![], vec![]]), None);
+    assert_eq!(
+        choose_startup_instance_tier(&[
+            StartupAttemptTier::Empty,
+            StartupAttemptTier::Empty,
+            StartupAttemptTier::Empty,
+        ]),
+        None
+    );
 }
 
 #[test]
@@ -541,6 +551,96 @@ fn macos_startup_instance_keeps_descriptor_backends() {
     );
 }
 
+fn full_adapter_info(
+    name: &str,
+    vendor: u32,
+    device: u32,
+    device_type: wgpu::DeviceType,
+    backend: wgpu::Backend,
+    driver: &str,
+    driver_info: &str,
+) -> wgpu::AdapterInfo {
+    wgpu::AdapterInfo {
+        name: name.to_string(),
+        vendor,
+        device,
+        device_type,
+        driver: driver.to_string(),
+        driver_info: driver_info.to_string(),
+        backend,
+        ..wgpu::AdapterInfo::new(device_type, backend)
+    }
+}
+
+#[test]
+fn classify_startup_attempt_infos_distinguishes_hardware_software_degraded_and_excluded() {
+    let ranked = StartupAdapterChoice::Ranked;
+    let hw_vk = full_adapter_info(
+        "Quadro P620",
+        0x10de,
+        0x1cb6,
+        wgpu::DeviceType::DiscreteGpu,
+        wgpu::Backend::Vulkan,
+        "NVK",
+        "Mesa 25.0.0",
+    );
+    let old_lvp = full_adapter_info(
+        "llvmpipe (LLVM 15.0.7, 256 bits)",
+        0x10005,
+        0,
+        wgpu::DeviceType::Cpu,
+        wgpu::Backend::Vulkan,
+        "llvmpipe",
+        "Mesa 23.2.1-1ubuntu3.1~22.04.4 (LLVM 15.0.7)",
+    );
+    let fixed_lvp = full_adapter_info(
+        "llvmpipe (LLVM 19.1.0, 256 bits)",
+        0x10005,
+        0,
+        wgpu::DeviceType::Cpu,
+        wgpu::Backend::Vulkan,
+        "llvmpipe",
+        "Mesa 24.0.2 (LLVM 19.1.0)",
+    );
+
+    assert_eq!(
+        classify_startup_attempt_infos(&[], true, &ranked),
+        StartupAttemptTier::Empty
+    );
+    assert_eq!(
+        classify_startup_attempt_infos(&[hw_vk.clone()], true, &ranked),
+        StartupAttemptTier::Hardware
+    );
+    assert_eq!(
+        classify_startup_attempt_infos(&[old_lvp.clone()], true, &ranked),
+        StartupAttemptTier::DegradedSoftware,
+        "lavapipe before Mesa 24.0.2 on X11 must classify as DegradedSoftware"
+    );
+    assert_eq!(
+        classify_startup_attempt_infos(&[old_lvp.clone()], false, &ranked),
+        StartupAttemptTier::Software,
+        "lavapipe before Mesa 24.0.2 on Wayland is usable Software"
+    );
+    assert_eq!(
+        classify_startup_attempt_infos(&[fixed_lvp.clone()], true, &ranked),
+        StartupAttemptTier::Software,
+        "lavapipe >= Mesa 24.0.2 on X11 is usable Software"
+    );
+
+    let mut skip_hw = StartupAdapterChoice::Ranked;
+    skip_hw.record_failure(AdapterIdentity::from_info(&hw_vk));
+    assert_eq!(
+        classify_startup_attempt_infos(&[hw_vk.clone()], false, &skip_hw),
+        StartupAttemptTier::Empty,
+        "excluded hardware Vulkan adapter must not classify the Vulkan stage as Hardware"
+    );
+    assert_eq!(
+        classify_startup_attempt_infos(&[hw_vk, fixed_lvp], false, &skip_hw),
+        StartupAttemptTier::Software,
+        "when hardware Vulkan is excluded and llvmpipe remains, tier drops to Software so GL is probed"
+    );
+}
+
 #[test]
 fn linux_hardware_vulkan_never_probes_gl_or_takes_display_handle() {
     let plan = instance_backend_plan(
@@ -549,7 +649,7 @@ fn linux_hardware_vulkan_never_probes_gl_or_takes_display_handle() {
         wgpu::Backends::all(),
     );
     let mut probed = Vec::new();
-    let (chosen, adapters) = run_startup_backend_plan(
+    let opened = run_startup_backend_plan(
         plan,
         Some("display-handle"),
         |backends, display| {
@@ -559,12 +659,383 @@ fn linux_hardware_vulkan_never_probes_gl_or_takes_display_handle() {
         |tiers| tiers[0],
     )
     .expect("hardware Vulkan succeeds");
-    assert_eq!(chosen, wgpu::Backends::VULKAN);
-    assert_eq!(adapters, vec![StartupAttemptTier::Hardware]);
+    assert_eq!(opened.instance, wgpu::Backends::VULKAN);
+    assert_eq!(opened.adapters, vec![StartupAttemptTier::Hardware]);
+    assert_eq!(
+        opened.remaining,
+        RemainingStartupPlan {
+            attempts: vec![InstanceBackendAttempt {
+                backends: wgpu::Backends::GL,
+                fallback: true,
+            }],
+            display: Some("display-handle"),
+        },
+        "GL fallback stage and untouched display handle must remain available for lazy fallback"
+    );
     assert_eq!(
         probed,
         vec![(wgpu::Backends::VULKAN, None)],
         "GL/EGL must not be probed once Vulkan enumerates a hardware adapter"
+    );
+}
+
+#[test]
+fn linux_surface_incompatible_or_failed_device_vulkan_advances_lazily_to_same_gpu_gl() {
+    let plan = instance_backend_plan(
+        StartupOs::Other,
+        StartupBackendPolicy::Default,
+        wgpu::Backends::all(),
+    );
+    let vk_gpu = full_adapter_info(
+        "Quadro P620",
+        0x10de,
+        0x1cb6,
+        wgpu::DeviceType::DiscreteGpu,
+        wgpu::Backend::Vulkan,
+        "NVK",
+        "Mesa 25.0.0",
+    );
+    let gl_gpu = full_adapter_info(
+        "Quadro P620",
+        0x10de,
+        0x1cb6,
+        wgpu::DeviceType::Other,
+        wgpu::Backend::Gl,
+        "nouveau",
+        "Mesa 25.0.0",
+    );
+    let mut choice = StartupAdapterChoice::Ranked;
+    let mut probed = Vec::new();
+
+    // Stage 0: Vulkan enumerates hardware NVK and stops before probing GL.
+    let stage0 = run_startup_backend_plan(
+        plan,
+        Some("display-handle"),
+        |backends, display| {
+            probed.push((backends, display));
+            let infos = if backends == wgpu::Backends::VULKAN {
+                vec![vk_gpu.clone()]
+            } else {
+                vec![gl_gpu.clone()]
+            };
+            (backends, infos)
+        },
+        |infos| classify_startup_attempt_infos(infos, false, &choice),
+    )
+    .expect("stage 0 opens Vulkan");
+    assert_eq!(stage0.instance, wgpu::Backends::VULKAN);
+    assert_eq!(probed, vec![(wgpu::Backends::VULKAN, None)]);
+
+    // Subcase A1: Vulkan adapter has no surface support -> select_adapter yields None.
+    let surface_candidates = [StartupAdapterCandidate {
+        identity: AdapterIdentity::from_info(&vk_gpu),
+        device_type: vk_gpu.device_type,
+        surface_compatible: false,
+    }];
+    let surface_pick = choose_startup_adapter_on(
+        &surface_candidates,
+        high_performance(),
+        &choice,
+        StartupOs::Other,
+        StartupBackendPolicy::Default,
+    );
+    assert_eq!(
+        decide_stage_fallback(
+            surface_pick.map(|p| (p.index, adapter_tier_for_info(&vk_gpu, false))),
+            !stage0.remaining.attempts.is_empty(),
+            PreservedSoftwareTier::None,
+        ),
+        StageFallbackAction::ProbeRemainingStages {
+            preserve_software: PreservedSoftwareTier::None,
+        }
+    );
+
+    // Subcase A2: Vulkan adapter supports surface, fails request_renderer_device
+    // (NVK/hasvk), and gets recorded in choice -> no adapter remains in stage 0,
+    // so startup advances lazily into stage0.remaining (GL with preserved display).
+    choice.record_failure(AdapterIdentity::from_info(&vk_gpu));
+    let retry_candidates = [StartupAdapterCandidate {
+        identity: AdapterIdentity::from_info(&vk_gpu),
+        device_type: vk_gpu.device_type,
+        surface_compatible: true,
+    }];
+    let retry_pick = choose_startup_adapter_on(
+        &retry_candidates,
+        high_performance(),
+        &choice,
+        StartupOs::Other,
+        StartupBackendPolicy::Default,
+    );
+    assert_eq!(
+        decide_stage_fallback(
+            retry_pick.map(|p| (p.index, adapter_tier_for_info(&vk_gpu, false))),
+            !stage0.remaining.attempts.is_empty(),
+            PreservedSoftwareTier::None,
+        ),
+        StageFallbackAction::ProbeRemainingStages {
+            preserve_software: PreservedSoftwareTier::None,
+        }
+    );
+
+    let stage1 = run_startup_backend_plan(
+        stage0.remaining.attempts,
+        stage0.remaining.display,
+        |backends, display| {
+            probed.push((backends, display));
+            (backends, vec![gl_gpu.clone()])
+        },
+        |infos| classify_startup_attempt_infos(infos, false, &choice),
+    )
+    .expect("lazy GL fallback stage succeeds");
+    assert_eq!(stage1.instance, wgpu::Backends::GL);
+    assert!(stage1.remaining.attempts.is_empty());
+    assert_eq!(
+        probed,
+        vec![
+            (wgpu::Backends::VULKAN, None),
+            (wgpu::Backends::GL, Some("display-handle")),
+        ]
+    );
+    let gl_candidates = [StartupAdapterCandidate {
+        identity: AdapterIdentity::from_info(&gl_gpu),
+        device_type: gl_gpu.device_type,
+        surface_compatible: true,
+    }];
+    let gl_pick = choose_startup_adapter_on(
+        &gl_candidates,
+        high_performance(),
+        &choice,
+        StartupOs::Other,
+        StartupBackendPolicy::Default,
+    )
+    .expect("same-GPU GL adapter is NOT excluded by Vulkan failure");
+    assert_eq!(
+        decide_stage_fallback(
+            Some((gl_pick.index, adapter_tier_for_info(&gl_gpu, false))),
+            false,
+            PreservedSoftwareTier::None,
+        ),
+        StageFallbackAction::UseAdapter(0)
+    );
+}
+
+#[test]
+fn linux_failed_vulkan_hardware_probes_gl_and_preserves_software_fallback() {
+    let vk_hw = full_adapter_info(
+        "Quadro P620",
+        0x10de,
+        0x1cb6,
+        wgpu::DeviceType::DiscreteGpu,
+        wgpu::Backend::Vulkan,
+        "NVK",
+        "Mesa 25.0.0",
+    );
+    let vk_sw = full_adapter_info(
+        "llvmpipe",
+        0x10005,
+        0,
+        wgpu::DeviceType::Cpu,
+        wgpu::Backend::Vulkan,
+        "llvmpipe",
+        "Mesa 25.0.0",
+    );
+    let mut choice = StartupAdapterChoice::Ranked;
+    choice.record_failure(AdapterIdentity::from_info(&vk_hw));
+
+    // After NVK fails inside stage 0, only llvmpipe remains while GL is unprobed:
+    // probe GL first while preserving the Vulkan software stage as Usable.
+    let stage0_candidates = [
+        StartupAdapterCandidate {
+            identity: AdapterIdentity::from_info(&vk_hw),
+            device_type: vk_hw.device_type,
+            surface_compatible: true,
+        },
+        StartupAdapterCandidate {
+            identity: AdapterIdentity::from_info(&vk_sw),
+            device_type: vk_sw.device_type,
+            surface_compatible: true,
+        },
+    ];
+    let sw_pick = choose_startup_adapter_on(
+        &stage0_candidates,
+        high_performance(),
+        &choice,
+        StartupOs::Other,
+        StartupBackendPolicy::Default,
+    )
+    .expect("llvmpipe remains");
+    assert_eq!(
+        decide_stage_fallback(
+            Some((sw_pick.index, adapter_tier_for_info(&vk_sw, false))),
+            true,
+            PreservedSoftwareTier::None,
+        ),
+        StageFallbackAction::ProbeRemainingStages {
+            preserve_software: PreservedSoftwareTier::Usable,
+        }
+    );
+
+    // Subcase 1: GL stage has hardware -> GL hardware beats preserved Vulkan software.
+    assert_eq!(
+        decide_stage_fallback(
+            Some((0, StartupAttemptTier::Hardware)),
+            false,
+            PreservedSoftwareTier::Usable,
+        ),
+        StageFallbackAction::UseAdapter(0)
+    );
+
+    // Subcase 2: GL stage has only software (e.g. Weston pixman + RADV where
+    // RADV lacked surface support and GL only found llvmpipe) -> preserved
+    // Vulkan llvmpipe beats GL llvmpipe (preserving Vulkan COPY_SRC readback).
+    assert_eq!(
+        decide_stage_fallback(
+            Some((0, StartupAttemptTier::Software)),
+            false,
+            PreservedSoftwareTier::Usable,
+        ),
+        StageFallbackAction::UseSoftwareFallback
+    );
+
+    // Subcase 3: Preserved stage was degraded pre-24.0.2 X11 lavapipe and GL
+    // stage has usable software -> usable GL software wins.
+    assert_eq!(
+        decide_stage_fallback(
+            Some((0, StartupAttemptTier::Software)),
+            false,
+            PreservedSoftwareTier::Degraded,
+        ),
+        StageFallbackAction::UseAdapter(0)
+    );
+
+    // Subcase 4: GL stage has no usable adapter (or panics) -> fall back to
+    // the preserved Vulkan software stage instead of exhausting.
+    assert_eq!(
+        decide_stage_fallback(None, false, PreservedSoftwareTier::Usable),
+        StageFallbackAction::UseSoftwareFallback
+    );
+    assert_eq!(
+        decide_stage_fallback(None, false, PreservedSoftwareTier::Degraded),
+        StageFallbackAction::UseSoftwareFallback
+    );
+
+    // Once on the preserved software stage (no remaining stages, no fallback),
+    // the software adapter is selected directly.
+    let sw_pick_again = choose_startup_adapter_on(
+        &stage0_candidates,
+        high_performance(),
+        &choice,
+        StartupOs::Other,
+        StartupBackendPolicy::Default,
+    )
+    .expect("llvmpipe remains");
+    assert_eq!(
+        decide_stage_fallback(
+            Some((sw_pick_again.index, adapter_tier_for_info(&vk_sw, false))),
+            false,
+            PreservedSoftwareTier::None,
+        ),
+        StageFallbackAction::UseAdapter(1)
+    );
+}
+
+#[test]
+fn linux_pre_present_vulkan_failure_reopens_into_same_gpu_gl_then_exhausts() {
+    let plan = instance_backend_plan(
+        StartupOs::Other,
+        StartupBackendPolicy::Default,
+        wgpu::Backends::all(),
+    );
+    let vk_gpu = full_adapter_info(
+        "Intel HD Graphics 4000",
+        0x8086,
+        0x0166,
+        wgpu::DeviceType::IntegratedGpu,
+        wgpu::Backend::Vulkan,
+        "Intel open-source Mesa driver",
+        "Mesa 25.0.0",
+    );
+    let gl_gpu = full_adapter_info(
+        "Intel HD Graphics 4000",
+        0x8086,
+        0x0166,
+        wgpu::DeviceType::IntegratedGpu,
+        wgpu::Backend::Gl,
+        "crocus",
+        "Mesa 25.0.0",
+    );
+
+    // Pre-present failure recorded the Vulkan adapter in SkipFailed.
+    let mut choice = StartupAdapterChoice::Ranked;
+    choice.record_failure(AdapterIdentity::from_info(&vk_gpu));
+
+    // Reopening the plan classifies stage 0 (excluded Vulkan GPU) as Empty and
+    // proceeds immediately to stage 1 (same-GPU GL) with the display handle.
+    let mut probed = Vec::new();
+    let reopened = run_startup_backend_plan(
+        plan.clone(),
+        Some("display-handle"),
+        |backends, display| {
+            probed.push((backends, display));
+            let infos = if backends == wgpu::Backends::VULKAN {
+                vec![vk_gpu.clone()]
+            } else {
+                vec![gl_gpu.clone()]
+            };
+            (backends, infos)
+        },
+        |infos| classify_startup_attempt_infos(infos, false, &choice),
+    )
+    .expect("reopen after Vulkan pre-present failure must select same-GPU GL");
+    assert_eq!(reopened.instance, wgpu::Backends::GL);
+    assert_eq!(
+        probed,
+        vec![
+            (wgpu::Backends::VULKAN, None),
+            (wgpu::Backends::GL, Some("display-handle")),
+        ]
+    );
+
+    // If the GL adapter also fails before first present, both backends are
+    // excluded and reopening leaves no eligible adapter (clean exhaustion).
+    choice.record_failure(AdapterIdentity::from_info(&gl_gpu));
+    let exhausted = run_startup_backend_plan(
+        plan,
+        Some("display-handle"),
+        |backends, _display| {
+            let infos = if backends == wgpu::Backends::VULKAN {
+                vec![vk_gpu.clone()]
+            } else {
+                vec![gl_gpu.clone()]
+            };
+            (backends, infos)
+        },
+        |infos| classify_startup_attempt_infos(infos, false, &choice),
+    )
+    .expect("probe itself still returns last instance for adapter filtering");
+    let final_candidates: Vec<StartupAdapterCandidate> = exhausted
+        .adapters
+        .iter()
+        .map(|info| StartupAdapterCandidate {
+            identity: AdapterIdentity::from_info(info),
+            device_type: info.device_type,
+            surface_compatible: true,
+        })
+        .collect();
+    let final_pick = choose_startup_adapter_on(
+        &final_candidates,
+        high_performance(),
+        &choice,
+        StartupOs::Other,
+        StartupBackendPolicy::Default,
+    );
+    assert_eq!(
+        decide_stage_fallback(
+            final_pick.map(|p| (p.index, adapter_tier_for_info(&gl_gpu, false))),
+            !exhausted.remaining.attempts.is_empty(),
+            PreservedSoftwareTier::None,
+        ),
+        StageFallbackAction::Exhausted
     );
 }
 
@@ -576,7 +1047,7 @@ fn panicking_backend_probe_falls_through_to_next_stage() {
         wgpu::Backends::all(),
     );
     let mut probed = Vec::new();
-    let (chosen, adapters) = run_startup_backend_plan(
+    let opened = run_startup_backend_plan(
         plan,
         Some("display-handle"),
         |backends, display| {
@@ -589,8 +1060,8 @@ fn panicking_backend_probe_falls_through_to_next_stage() {
         |tiers| tiers[0],
     )
     .expect("fallback stage must succeed after primary stage panics");
-    assert_eq!(chosen, wgpu::Backends::GL);
-    assert_eq!(adapters, vec![StartupAttemptTier::Hardware]);
+    assert_eq!(opened.instance, wgpu::Backends::GL);
+    assert_eq!(opened.adapters, vec![StartupAttemptTier::Hardware]);
     assert_eq!(
         probed,
         vec![
@@ -609,7 +1080,7 @@ fn software_vulkan_falls_through_to_gl_and_survives_panicking_egl() {
     );
 
     // Subcase 1: Vulkan software-only + GL hardware -> GL hardware wins.
-    let (chosen_hw, _) = run_startup_backend_plan(
+    let opened_hw = run_startup_backend_plan(
         plan.clone(),
         Some("display-handle"),
         |backends, _display| {
@@ -623,10 +1094,10 @@ fn software_vulkan_falls_through_to_gl_and_survives_panicking_egl() {
         |tiers| tiers[0],
     )
     .expect("GL hardware must beat Vulkan CPU");
-    assert_eq!(chosen_hw, wgpu::Backends::GL);
+    assert_eq!(opened_hw.instance, wgpu::Backends::GL);
 
     // Subcase 2: Vulkan software-only + panicking EGL -> Vulkan software survives.
-    let (chosen_sw, _) = run_startup_backend_plan(
+    let opened_sw = run_startup_backend_plan(
         plan.clone(),
         Some("display-handle"),
         |backends, _display| {
@@ -638,10 +1109,10 @@ fn software_vulkan_falls_through_to_gl_and_survives_panicking_egl() {
         |tiers| tiers[0],
     )
     .expect("Vulkan software must survive a panicking EGL fallback");
-    assert_eq!(chosen_sw, wgpu::Backends::VULKAN);
+    assert_eq!(opened_sw.instance, wgpu::Backends::VULKAN);
 
     // Subcase 3: Degraded Vulkan lavapipe (< Mesa 24.0.2 on X11) + GL software -> GL software wins.
-    let (chosen_gl_sw, _) = run_startup_backend_plan(
+    let opened_gl_sw = run_startup_backend_plan(
         plan.clone(),
         Some("display-handle"),
         |backends, _display| {
@@ -655,7 +1126,7 @@ fn software_vulkan_falls_through_to_gl_and_survives_panicking_egl() {
         |tiers| tiers[0],
     )
     .expect("usable GL software must beat degraded X11 lavapipe");
-    assert_eq!(chosen_gl_sw, wgpu::Backends::GL);
+    assert_eq!(opened_gl_sw.instance, wgpu::Backends::GL);
 
     // Subcase 4: Every stage panics -> clean Err instead of aborting the worker thread.
     let err = run_startup_backend_plan::<wgpu::Backends, StartupAttemptTier, &str, _, _>(
