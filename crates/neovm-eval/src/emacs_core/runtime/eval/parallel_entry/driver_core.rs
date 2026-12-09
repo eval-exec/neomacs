@@ -745,6 +745,10 @@ pub(crate) struct TurnStats {
     /// Escapes that serialized an entire unadmitted callee or entry function
     /// (subset of `escape_class_count`).
     pub(crate) unadmitted_callee_escapes: sync::atomic::AtomicU64,
+    /// Thread functions that ran whole under their owner's serial ticket, by
+    /// [`OwnerEntryRefusal`]. Each is also one entry-refusal event in
+    /// `escape_class_count`.
+    pub(crate) entry_refusals: [sync::atomic::AtomicU64; OwnerEntryRefusal::COUNT],
     /// Sum of parallel owner thread monotonic run durations, in nanoseconds.
     pub(crate) owner_run_ns_total: sync::atomic::AtomicU64,
     /// Owner-side time in each phase of a ticket taken from owner-local code
@@ -825,6 +829,57 @@ impl TicketEscapeClass {
             Self::SetcarWrite => ":setcar-write",
             Self::OtherWorld => ":other-world",
             Self::HostRoute => ":host-route",
+        }
+    }
+}
+
+/// Why a parallel owner's thread function ran whole under its serial ticket
+/// instead of on the serial byte-code VM's owner mode, the one owner engine.
+/// The first three are the entry admission's answers; the last three are the
+/// owner path's own refusals, each of which admission should rule out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum OwnerEntryRefusal {
+    /// The function is not materialized byte-code.
+    NotByteCode = 0,
+    /// The iterative frame admission refused the function's frame.
+    FrameNotAdmitted = 1,
+    /// An opcode or the captured environment is outside the owner-local set.
+    OutsideOwnerLocalSet = 2,
+    /// The owner-local section could not be entered (the owner could not
+    /// detach from its ticket).
+    SectionRefused = 3,
+    /// Admitted, but the body does not execute verified ops, so the serial
+    /// VM's verified owner monomorph cannot run it. Admission requires
+    /// verified ops, so this is a proof or cache mismatch.
+    ProofMismatch = 4,
+    /// The section was entered but had no running mutator to poll, so no
+    /// serial owner port could be built. The owner returns under its ticket
+    /// first.
+    NoSerialPort = 5,
+}
+
+impl OwnerEntryRefusal {
+    pub(crate) const COUNT: usize = 6;
+
+    pub(crate) const ALL: [Self; Self::COUNT] = [
+        Self::NotByteCode,
+        Self::FrameNotAdmitted,
+        Self::OutsideOwnerLocalSet,
+        Self::SectionRefused,
+        Self::ProofMismatch,
+        Self::NoSerialPort,
+    ];
+
+    /// The reason's key in `neomacs-parallel-stats`' `:entry-refusals` plist.
+    pub(crate) const fn keyword_name(self) -> &'static str {
+        match self {
+            Self::NotByteCode => ":not-byte-code",
+            Self::FrameNotAdmitted => ":frame-not-admitted",
+            Self::OutsideOwnerLocalSet => ":outside-owner-local-set",
+            Self::SectionRefused => ":section-refused",
+            Self::ProofMismatch => ":proof-mismatch",
+            Self::NoSerialPort => ":no-serial-port",
         }
     }
 }
@@ -993,6 +1048,7 @@ pub(crate) struct TurnStatsSnapshot {
     pub(crate) escape_class_wait_ns_total: [u64; TicketEscapeClass::COUNT],
     pub(crate) escape_class_hold_ns_total: [u64; TicketEscapeClass::COUNT],
     pub(crate) unadmitted_callee_escapes: u64,
+    pub(crate) entry_refusals: [u64; OwnerEntryRefusal::COUNT],
     pub(crate) owner_run_ns_total: u64,
     pub(crate) escape_phase_ns_total: [u64; 5],
     pub(crate) escape_phase_ns_max: [u64; 5],
@@ -1052,6 +1108,11 @@ impl TurnStats {
         }
     }
 
+    /// Record one thread function that ran whole under its owner's ticket.
+    pub(crate) fn record_entry_refusal(&self, reason: OwnerEntryRefusal) {
+        self.entry_refusals[reason as usize].fetch_add(1, sync::atomic::Ordering::Relaxed);
+    }
+
     /// Record one parallel owner thread's total monotonic run duration.
     pub(crate) fn record_owner_run(&self, took: Duration) {
         use sync::atomic::Ordering::Relaxed;
@@ -1104,6 +1165,8 @@ impl TurnStats {
             escape_class_wait_ns_total,
             escape_class_hold_ns_total,
             unadmitted_callee_escapes: self.unadmitted_callee_escapes.load(Relaxed),
+            entry_refusals: OwnerEntryRefusal::ALL
+                .map(|reason| self.entry_refusals[reason as usize].load(Relaxed)),
             owner_run_ns_total: self.owner_run_ns_total.load(Relaxed),
             escape_phase_ns_total: EscapePhase::ALL
                 .map(|phase| self.escape_phase_ns_total[phase as usize].load(Relaxed)),

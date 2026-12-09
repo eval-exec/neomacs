@@ -2092,7 +2092,32 @@ fn green_b9_g_an_interleaved_unwind_leaves_the_entry_gnu_leaves() {
 fn green_debug_on_exit_from_a_thread_function_and_its_callee() {
     return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
-        r##"
+        DEBUG_ON_EXIT_FROM_A_THREAD_FORM,
+        expect_test::expect![[r#""OK ((6.0 4) (1.5 1))""#]],
+    );
+}
+
+/// PVM step 4 deleted the second owner engine and its control knob
+/// (`NEOVM_OWNER_INTERPRETER=vmexec`). The knob is set here and ignored: the
+/// parallel owner still runs on the serial VM's owner mode, so the row above
+/// still matches GNU. While the knob existed it put the owner on the deleted
+/// engine, which ran neither exit debugger: on ec6415fb46 this row gave
+/// `((6.0 0) (1.5 0))` against GNU's `((6.0 4) (1.5 1))`.
+#[test]
+fn green_debug_on_exit_from_a_thread_ignores_the_deleted_owner_engine_knob() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_under_envs_expect(
+        DEBUG_ON_EXIT_FROM_A_THREAD_FORM,
+        &[&[
+            ("NEOVM_THREADS", "green"),
+            ("NEOVM_OWNER_INTERPRETER", "vmexec"),
+        ]],
+        expect_test::expect![[r#""OK ((6.0 4) (1.5 1))""#]],
+    );
+}
+
+/// The stimulus of the two debug-on-exit rows above.
+const DEBUG_ON_EXIT_FROM_A_THREAD_FORM: &str = r##"
 (progn
   (require 'bytecomp)
   (defvar dx-n 0)
@@ -2108,7 +2133,4 @@ fn green_debug_on_exit_from_a_thread_function_and_its_callee() {
           (progn (setq dx-n 0)
                  (let ((th (funcall spawn (byte-compile (lambda () (backtrace-debug 1 t) 1.5)) "dx-b")))
                    (list (thread-join th) dx-n))))))
-"##,
-        expect_test::expect![[r#""OK ((6.0 4) (1.5 1))""#]],
-    );
-}
+"##;
