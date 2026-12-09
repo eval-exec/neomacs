@@ -43,23 +43,57 @@ pub fn system_default_resource(name: &str) -> Option<&'static str> {
         .map(|(_, value)| *value)
 }
 
+/// Parse one C `sscanf` `%u` field: skip ASCII whitespace (` `, `\t`, `\n`,
+/// `\r`, `\x0b`, `\x0c`), accept an optional `'+'` or `'-'` sign followed by
+/// one or more ASCII decimal digits, wrap modulo `2^32` on `'-'`, and stop at
+/// the first non-digit byte.
+fn scan_c_uint(mut bytes: &[u8]) -> Option<(u32, &[u8])> {
+    while let Some(&b) = bytes.first() {
+        if matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+            bytes = &bytes[1..];
+        } else {
+            break;
+        }
+    }
+    let negative = match bytes.first() {
+        Some(b'-') => {
+            bytes = &bytes[1..];
+            true
+        }
+        Some(b'+') => {
+            bytes = &bytes[1..];
+            false
+        }
+        _ => false,
+    };
+    let mut digits = 0usize;
+    let mut acc = 0u32;
+    while let Some(&b) = bytes.first() {
+        if b.is_ascii_digit() {
+            acc = acc.wrapping_mul(10).wrapping_add(u32::from(b - b'0'));
+            digits += 1;
+            bytes = &bytes[1..];
+        } else {
+            break;
+        }
+    }
+    if digits == 0 {
+        return None;
+    }
+    let value = if negative { acc.wrapping_neg() } else { acc };
+    Some((value, bytes))
+}
+
 /// Parse one `Control Panel\Colors` registry string (`"R G B"`) into 8-bit RGB
 /// channels, matching GNU `add_system_logical_colors_to_map`
 /// (`src/w32fns.c:914-916`: `sscanf(color_buffer, " %u %u %u", &r, &g, &b) == 3`
 /// followed by `RGB(r, g, b)`).
 #[must_use]
 pub fn parse_control_panel_color_rgb(value: &str) -> Option<(u8, u8, u8)> {
-    let mut parts = value.split_ascii_whitespace();
-    let parse_channel = |token: &str| -> Option<u8> {
-        if token.is_empty() || !token.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        token.parse::<u32>().ok().map(|v| (v & 0xff) as u8)
-    };
-    let r = parse_channel(parts.next()?)?;
-    let g = parse_channel(parts.next()?)?;
-    let b = parse_channel(parts.next()?)?;
-    Some((r, g, b))
+    let (r, rest) = scan_c_uint(value.as_bytes())?;
+    let (g, rest) = scan_c_uint(rest)?;
+    let (b, _) = scan_c_uint(rest)?;
+    Some(((r & 0xff) as u8, (g & 0xff) as u8, (b & 0xff) as u8))
 }
 
 /// Build one `(name, (r, g, b))` entry from a `Control Panel\Colors` registry
@@ -137,10 +171,24 @@ mod tests {
             parse_control_panel_color_rgb("12\t34\t56 trailing"),
             Some((12, 34, 56))
         );
-        // Win32 `RGB(r, g, b)` truncates each unsigned component to `(BYTE)`.
+        // C `sscanf(" %u %u %u")` accepts signs, ignores trailing junk after the 3rd
+        // field, and Win32 `RGB(r, g, b)` truncates each `unsigned` to `(BYTE)`.
         assert_eq!(parse_control_panel_color_rgb("256 1 2"), Some((0, 1, 2)));
+        assert_eq!(parse_control_panel_color_rgb("-1 0 0"), Some((255, 0, 0)));
+        assert_eq!(
+            parse_control_panel_color_rgb("+10 20 30"),
+            Some((10, 20, 30))
+        );
+        assert_eq!(
+            parse_control_panel_color_rgb("10 20 30x"),
+            Some((10, 20, 30))
+        );
+        assert_eq!(
+            parse_control_panel_color_rgb("10+20+30"),
+            Some((10, 20, 30))
+        );
 
-        for invalid in ["", "10 20", "abc 0 0", "-1 0 0", "10,20,30", "+10 20 30"] {
+        for invalid in ["", "10 20", "abc 0 0", "10x 20 30", "10,20,30", "- 0 0"] {
             assert_eq!(parse_control_panel_color_rgb(invalid), None, "{invalid:?}");
         }
 

@@ -1798,9 +1798,7 @@ impl FaceTable {
             faces: std::rc::Rc::new(FaceStorage {
                 map: HashMap::new(),
                 roots: std::cell::OnceCell::new(),
-                platform_colors: std::sync::Arc::new(
-                    neomacs_display_protocol::PlatformColorMap::default(),
-                ),
+                platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             }),
             lisp_face_refs: std::rc::Rc::new(HashMap::new()),
             tty_palette: std::rc::Rc::new(neomacs_display_protocol::TtyPalette::default()),
@@ -1891,6 +1889,10 @@ impl FaceTable {
     }
 
     /// Record the platform logical color table this table was realized against.
+    ///
+    /// [`FrameManager::platform_colors`] is the sole World-owned authority;
+    /// `FaceStorage::platform_colors` carries a derived `Arc`-shared snapshot
+    /// for layout and face-resolver consumers that hold only `&FaceTable`.
     pub fn set_platform_colors(
         &mut self,
         platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
@@ -1898,6 +1900,15 @@ impl FaceTable {
         if !std::sync::Arc::ptr_eq(&self.faces.platform_colors, &platform_colors) {
             std::rc::Rc::make_mut(&mut self.faces).platform_colors = platform_colors;
         }
+    }
+
+    /// Whether this table's derived platform color snapshot aliases `authority`.
+    #[must_use]
+    pub fn platform_colors_ptr_eq(
+        &self,
+        authority: &std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
+    ) -> bool {
+        std::sync::Arc::ptr_eq(&self.faces.platform_colors, authority)
     }
 
     /// Test-support copied census of the lisp-face-reference map's control
@@ -2433,7 +2444,7 @@ impl FaceTable {
             let own = Face::from_plist_realized_with_platform(
                 "--inline--",
                 &items,
-                self.tty_palette(),
+                None,
                 self.platform_colors(),
             );
             let parent = match own.inherit {
@@ -2514,9 +2525,7 @@ impl FaceTable {
                     .map(|(name, face)| (face_symbol_value(&name), face))
                     .collect(),
                 roots: std::cell::OnceCell::new(),
-                platform_colors: std::sync::Arc::new(
-                    neomacs_display_protocol::PlatformColorMap::default(),
-                ),
+                platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             }),
         }
     }
@@ -2532,9 +2541,7 @@ impl FaceTable {
                     .map(|(name, face)| (Value::from_sym_id(name), face))
                     .collect(),
                 roots: std::cell::OnceCell::new(),
-                platform_colors: std::sync::Arc::new(
-                    neomacs_display_protocol::PlatformColorMap::default(),
-                ),
+                platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             }),
         }
     }

@@ -5911,9 +5911,7 @@ impl Default for FrameManager {
             next_navigation_intent_generation: std::num::NonZeroU64::MIN,
             pending_content_transition_intents: PendingContentTransitionIntents::default(),
             window_topology_generation: 1,
-            platform_colors: std::sync::Arc::new(
-                neomacs_display_protocol::PlatformColorMap::default(),
-            ),
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
         }
     }
 }
@@ -9450,9 +9448,7 @@ impl FrameManager {
             next_navigation_intent_generation: std::num::NonZeroU64::MIN,
             pending_content_transition_intents: PendingContentTransitionIntents::default(),
             window_topology_generation: 1,
-            platform_colors: std::sync::Arc::new(
-                neomacs_display_protocol::PlatformColorMap::default(),
-            ),
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
         }
     }
 
