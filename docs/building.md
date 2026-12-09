@@ -201,6 +201,11 @@ cargo xtask fresh-build --profile release-fast
 Other distributions should follow similar dependency installation with their
 package manager.
 
+On Linux (including WSLg), NEO Emacs prefers Wayland when `WAYLAND_DISPLAY` is
+set and falls back to X11 if Wayland connection startup fails. To force X11
+explicitly, pass `neomacs -d "$DISPLAY"` (or `env -u WAYLAND_DISPLAY neomacs`);
+see [FAQ: Wayland vs X11](faq.md#linux-wayland-vs-x11-including-wslg).
+
 ## Linux (Fedora, RHEL 9+, and their rebuilds)
 
 ```bash
