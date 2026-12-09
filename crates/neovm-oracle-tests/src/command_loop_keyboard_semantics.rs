@@ -277,6 +277,65 @@ fn oracle_multibyte_keymap_strings_do_not_bind_meta_chords() {
 }
 
 #[test]
+fn oracle_local_escape_command_shadows_global_meta_prefix() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let expect = expect_test::expect![[
+        r#""OK ((nil nil 1) (2 \"fone two three\") (forward-word forward-word backward-word) (self-insert-command nil))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(
+        r#"(let* ((base (get-buffer-create "oracle-escape-base"))
+                  (child (make-indirect-buffer base "oracle-escape-child"))
+                  (local (make-sparse-keymap))
+                  (meta [?\M-f])
+                  (escape [27 ?f]))
+             (switch-to-buffer child)
+             (insert "one two three")
+             (use-local-map local)
+             (define-key local [27] 'ignore)
+             (let ((blocked (list (key-binding meta)
+                                  (key-binding escape)
+                                  (lookup-key (current-active-maps t) escape))))
+               (goto-char (point-min))
+               (execute-kbd-macro escape)
+               (let ((escape-result (list (point) (buffer-string))))
+                 (define-key local [27] nil)
+                 (define-key local [27 ?z] 'backward-word)
+                 (let ((merged (list (key-binding meta)
+                                     (key-binding escape)
+                                     (key-binding [?\M-z])))
+                       (default-map (make-sparse-keymap)))
+                   (define-key default-map [t] 'self-insert-command)
+                   (use-local-map default-map)
+                   (list blocked escape-result merged
+                         (list (key-binding meta t)
+                               (key-binding escape t)))))))"#,
+        expect,
+    );
+}
+
+#[test]
+fn oracle_meta_prefix_filter_can_enable_positioned_symbols() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let expect = expect_test::expect![[r#""OK (ignore t)""#]];
+    crate::common::assert_oracle_parity_expect(
+        r#"(let ((symbols-with-pos-enabled nil)
+                 (map (make-sparse-keymap))
+                 (prefix (make-sparse-keymap)))
+             (define-key prefix [?f] 'ignore)
+             (fset 'oracle-positioned-meta-prefix prefix)
+             (define-key map [27]
+               '(menu-item "prefix" nil :filter
+                  (lambda (_)
+                    (setq symbols-with-pos-enabled t)
+                    (position-symbol 'oracle-positioned-meta-prefix 7))))
+             (list (lookup-key map [?\M-f]) symbols-with-pos-enabled))"#,
+        expect,
+    );
+}
+
+#[test]
 fn oracle_execute_kbd_macro_publishes_raw_event_before_menu_filter() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 

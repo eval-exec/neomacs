@@ -2247,22 +2247,51 @@ pub fn list_keymap_lookup_one_runtime(
     event: &Value,
     t_ok: bool,
 ) -> Result<Value, Flow> {
-    let symbol_mode = ctx.symbol_mode();
+    let mut symbol_mode = ctx.symbol_mode();
     let root_scope = ctx.save_specpdl_roots();
     ctx.push_specpdl_root(*keymap);
     ctx.push_specpdl_root(*event);
-    let result = {
-        let mut resolution: &mut Context = ctx;
-        list_keymap_access_with_event(
-            keymap,
-            KeymapLookupEvent::from_event(*event, symbol_mode),
-            false,
-            t_ok,
-            true,
-            &mut resolution,
-            symbol_mode,
-        )
-    };
+    let result = (|| {
+        let mut resolution = &mut *ctx;
+        let mut map = *keymap;
+        let mut event = KeymapLookupEvent::from_event(*event, symbol_mode);
+        if let Some(code) = event.value().as_fixnum()
+            && code & KEY_CHAR_META != 0
+        {
+            // GNU access_keymap_1 resolves the Meta prefix on the composed
+            // map first, including any higher-precedence command.
+            let variable = KeymapStateVariable::MetaPrefixChar;
+            let mut prefix = variable
+                .global_value(resolution.variables())
+                .and_then(|value| value.as_fixnum())
+                .unwrap_or(KEY_META_PREFIX_CHAR_DEFAULT);
+            if prefix & KEY_CHAR_META != 0 {
+                prefix = KEY_META_PREFIX_CHAR_DEFAULT;
+                resolution.assign_by_id(variable.symbol_id(), Value::fixnum(prefix));
+            }
+            let binding = list_keymap_access_with_event(
+                &map,
+                KeymapLookupEvent::from_event(Value::fixnum(prefix), symbol_mode),
+                false,
+                t_ok,
+                true,
+                &mut resolution,
+                symbol_mode,
+            )?;
+            // A prefix filter or autoload can change how symbols are read.
+            symbol_mode = resolution.symbol_mode();
+            if let Some(prefix_map) = resolution.resolve_keymap(binding, symbol_mode)? {
+                map = prefix_map;
+                event = KeymapLookupEvent(Value::fixnum(code & !KEY_CHAR_META));
+            } else if t_ok {
+                event = KeymapLookupEvent(Value::T);
+            } else {
+                return Ok(Value::NIL);
+            }
+            symbol_mode = resolution.symbol_mode();
+        }
+        list_keymap_access_with_event(&map, event, false, t_ok, true, &mut resolution, symbol_mode)
+    })();
     ctx.restore_specpdl_roots(root_scope);
     result
 }
@@ -2444,46 +2473,29 @@ pub fn lookup_key_in_keymaps_in_obarray_runtime(
     events: &[Value],
     t_ok: bool,
 ) -> EvalResult {
-    let symbol_mode = ctx.symbol_mode();
     if events.is_empty() {
         return Ok(keymaps.first().copied().unwrap_or(Value::NIL));
     }
+    match keymaps {
+        [] => return Ok(Value::NIL),
+        [keymap] => return lookup_key_in_obarray_runtime(ctx, *keymap, events, t_ok),
+        _ => {}
+    }
 
-    // Root the entire `keymaps` slice and any heap events without allocating a
-    // holder cons list (N1 / r3-L1): an autoload or menu-item `:filter` on an
-    // earlier keymap may replace a buffer's local map or mutate
-    // `minor-mode-map-alist` and trigger GC while later entries remain live
-    // only in the caller's Rust slice.
+    // GNU Flookup_key and the command reader follow prefix events through a
+    // single ordered map. An earlier non-prefix binding ends the walk, while
+    // an earlier prefix can merge with later prefix maps.
     let root_scope = ctx.save_specpdl_roots();
     for value in keymaps.iter().chain(events.iter()) {
         if value.is_heap_object() {
             ctx.push_specpdl_root(*value);
         }
     }
-    let result = (|| -> EvalResult {
-        let mut best = Value::NIL;
-        for keymap in keymaps {
-            let direct = lookup_key_in_obarray_runtime(ctx, *keymap, events, t_ok)?;
-            if !direct.is_nil() && !direct.is_fixnum() {
-                return Ok(direct);
-            }
-
-            if let Some(expanded) =
-                expand_meta_prefix_char_events_in_obarray(ctx.variables(), events, symbol_mode)
-            {
-                let expanded_result = lookup_key_in_obarray_runtime(ctx, *keymap, &expanded, t_ok)?;
-                if !expanded_result.is_nil() && !expanded_result.is_fixnum() {
-                    return Ok(expanded_result);
-                }
-            }
-
-            if best.is_nil() {
-                best = direct;
-            }
-        }
-
-        Ok(best)
-    })();
+    let mut items = Vec::with_capacity(keymaps.len() + 1);
+    items.push(KeymapMarker::Keymap.symbol_value());
+    items.extend_from_slice(keymaps);
+    let composed = Value::list(items);
+    let result = lookup_key_in_obarray_runtime(ctx, composed, events, t_ok);
     ctx.restore_specpdl_roots(root_scope);
     result
 }
@@ -4434,28 +4446,7 @@ pub fn command_remapping_lookup_in_keymaps_autoload(
         KeymapMarker::Remap.symbol_value(),
         Value::from_sym_id(command),
     ];
-    // Mirror GNU `Fcommand_remapping` / `Fkey_binding` (`src/keymap.c:1229-1243,
-    // 1810`): wrap multi-map slices in `(keymap . keymaps)` so `lookup_key`
-    // merges `remap` submaps and loads unloaded autoload members across all
-    // active keymaps rather than stopping after the first map.
-    let raw = if keymaps.len() == 1 {
-        lookup_key_in_obarray_runtime(ctx, keymaps[0], &events, false)?
-    } else {
-        let root_scope = ctx.save_specpdl_roots();
-        for map in keymaps {
-            if map.is_heap_object() {
-                ctx.push_specpdl_root(*map);
-            }
-        }
-        let mut items = Vec::with_capacity(keymaps.len() + 1);
-        items.push(KeymapMarker::Keymap.symbol_value());
-        items.extend_from_slice(keymaps);
-        let composed = Value::list(items);
-        ctx.push_specpdl_root(composed);
-        let res = lookup_key_in_obarray_runtime(ctx, composed, &events, false);
-        ctx.restore_specpdl_roots(root_scope);
-        res?
-    };
+    let raw = lookup_key_in_keymaps_in_obarray_runtime(ctx, keymaps, &events, false)?;
     if raw.is_nil() || raw.is_fixnum() {
         return Ok(None);
     }
