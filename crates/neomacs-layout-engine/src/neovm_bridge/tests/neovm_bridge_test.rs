@@ -1385,6 +1385,45 @@ fn test_gui_frame_cursor_color_keeps_contrasting_parameter_like_gnu() {
 }
 
 #[test]
+fn test_frame_parameters_resolve_platform_logical_colors() {
+    let mut evaluator = neovm_core::emacs_core::eval_hook_installers::new_context();
+    evaluator.set_platform_colors(neomacs_display_protocol::PlatformColorMap::new(vec![
+        ("SystemWindow".into(), (0x12, 0x34, 0x56)),
+        ("SystemWindowText".into(), (0xab, 0xcd, 0xef)),
+    ]));
+    let buf_id = evaluator
+        .buffer_manager_mut()
+        .create_buffer("*platform-colors*");
+    let frame_id = evaluator
+        .frame_manager_mut()
+        .create_frame("test", 800, 600, buf_id);
+    {
+        let frame = evaluator.frame_manager_mut().get_mut(frame_id).unwrap();
+        frame.set_window_system(Some(Value::symbol("neo")));
+        frame.set_known_parameter(FrameParam::BackgroundColor, Value::string("SystemWindow"));
+        frame.set_known_parameter(
+            FrameParam::ForegroundColor,
+            Value::string("systemwindowtext"),
+        );
+        frame.set_known_parameter(FrameParam::CursorColor, Value::string("SystemWindowText"));
+    }
+    let frame = evaluator.frame_manager().get(frame_id).unwrap();
+
+    assert_eq!(
+        frame_background_color_pixel(frame, evaluator.face_table()),
+        0x123456
+    );
+    assert_eq!(
+        frame_foreground_color_pixel(frame, evaluator.face_table()),
+        0xabcdef
+    );
+    assert_eq!(
+        frame_cursor_color_pixel(frame, evaluator.face_table()),
+        0xabcdef
+    );
+}
+
+#[test]
 fn test_frame_cursor_foreground_defaults_to_frame_background_like_gnu() {
     let mut evaluator = neovm_core::emacs_core::eval_hook_installers::new_context();
     let buf_id = evaluator

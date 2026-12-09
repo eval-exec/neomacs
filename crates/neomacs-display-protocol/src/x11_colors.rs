@@ -156,6 +156,86 @@ pub fn x11_color_spec_16bit(spec: &[u8]) -> Option<(u16, u16, u16)> {
     None
 }
 
+/// Platform-supplied logical color table (for example Win32
+/// `Control Panel\Colors` `"System*"` entries, GNU `src/w32fns.c:883-927`).
+///
+/// Paired with GNU's `parse_color_spec` (`#hex`, `rgb:`, `rgbi:`) and the X11
+/// `etc/rgb.txt` table as the single color-lookup authority across Lisp color
+/// queries, face realization, frame parameters, and tooltips.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlatformColorMap {
+    entries: Vec<(String, (u8, u8, u8))>,
+}
+
+impl PlatformColorMap {
+    /// An empty platform logical color map (pure numeric specs + X11 `rgb.txt`).
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    /// Construct a logical color map from platform-enumerated `(name, (r, g, b))`
+    /// entries in lookup-precedence order.
+    #[must_use]
+    pub fn new(entries: Vec<(String, (u8, u8, u8))>) -> Self {
+        Self { entries }
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[must_use]
+    pub fn entries(&self) -> &[(String, (u8, u8, u8))] {
+        &self.entries
+    }
+
+    /// Case-insensitive lookup in the platform logical map alone, matching GNU
+    /// `w32_color_map_lookup` (`src/w32fns.c:867` `lstrcmpi`).
+    #[must_use]
+    pub fn lookup_logical(&self, name: &str) -> Option<(u8, u8, u8)> {
+        self.entries
+            .iter()
+            .find(|(entry_name, _)| entry_name.eq_ignore_ascii_case(name))
+            .map(|(_, rgb)| *rgb)
+    }
+
+    /// Resolve a named color against the platform logical map first (matching
+    /// GNU `add_system_logical_colors_to_map` prepending onto `Vw32_color_map`,
+    /// `src/w32fns.c:7197`), then the X11 `etc/rgb.txt` database.
+    #[must_use]
+    pub fn lookup_name(&self, name: &str) -> Option<(u8, u8, u8)> {
+        self.lookup_logical(name).or_else(|| x11_color_lookup(name))
+    }
+
+    /// Resolve any color string into 16-bit `(R, G, B)` channels.
+    ///
+    /// Numeric specs (`#hex`, `rgb:`, `rgbi:`) are parsed before named lookup
+    /// (matching GNU `x_to_w32_color`, `src/w32fns.c:938`). Named 8-bit entries
+    /// expand to 16-bit via `(v << 8) | v` (`v * 257`), matching GNU
+    /// `Fxw_color_values` (`src/w32fns.c:6727-6729`).
+    #[must_use]
+    pub fn resolve_16bit(&self, spec: &str) -> Option<(u16, u16, u16)> {
+        let trimmed = spec.trim();
+        let lower = trimmed.to_lowercase();
+        if let Some(rgb) = x11_color_spec_16bit(lower.as_bytes()) {
+            return Some(rgb);
+        }
+        self.lookup_name(trimmed)
+            .map(|(r, g, b)| (u16::from(r) * 257, u16::from(g) * 257, u16::from(b) * 257))
+    }
+
+    /// Resolve any color string into 8-bit `(R, G, B)` channels using the same
+    /// authority as [`Self::resolve_16bit`].
+    #[must_use]
+    pub fn resolve_rgb8(&self, spec: &str) -> Option<(u8, u8, u8)> {
+        self.resolve_16bit(spec).map(reduce_to_8_bits)
+    }
+}
+
 #[cfg(test)]
 #[path = "x11_colors/tests/x11_colors_test.rs"]
 mod tests;

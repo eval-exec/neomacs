@@ -42,7 +42,51 @@
                     x-resource-name))
            (unless (equal x-resource-name (invocation-name))
              (error "Windows GUI x-resource-name %S != invocation-name %S"
-                    x-resource-name (invocation-name))))
+                    x-resource-name (invocation-name)))
+           ;; GNU `src/w32reg.c:32-44, 137` (`SYSTEM_DEFAULT_RESOURCES`) +
+           ;; `src/w32fns.c:883-927, 7197` (`add_system_logical_colors_to_map`):
+           ;; default `neomacs` instance resolves `foreground`/`background` to
+           ;; `"SystemWindowText"`/`"SystemWindow"` when resources are not
+           ;; inhibited, custom `-name` gets nil, and `"SystemWindowText"`
+           ;; resolves through every color/face path.
+           (let ((fg-res (let ((inhibit-x-resources nil))
+                           (x-get-resource "foreground" "Foreground")))
+                 (bg-res (let ((inhibit-x-resources nil))
+                           (x-get-resource "background" "Background")))
+                 (custom-res (let ((inhibit-x-resources nil)
+                                   (x-resource-name "custom-instance"))
+                               (x-get-resource "foreground" "Foreground"))))
+             (unless (equal fg-res "SystemWindowText")
+               (error "Windows foreground resource expected SystemWindowText, got %S" fg-res))
+             (unless (equal bg-res "SystemWindow")
+               (error "Windows background resource expected SystemWindow, got %S" bg-res))
+             (when custom-res
+               (error "Windows custom instance must not get system defaults, got %S" custom-res))
+             (unless (and (color-defined-p fg-res)
+                          (color-defined-p (downcase fg-res))
+                          (color-defined-p bg-res))
+               (error "Windows logical system colors must be defined: fg=%S bg=%S" fg-res bg-res))
+             (let ((fg-vals (color-values fg-res))
+                   (fg-lower-vals (color-values (downcase fg-res)))
+                   (defined (defined-colors)))
+               (unless (and (listp fg-vals) (= (length fg-vals) 3)
+                            (integerp (nth 0 fg-vals)) (<= 0 (nth 0 fg-vals)) (<= (nth 0 fg-vals) 65535)
+                            (integerp (nth 1 fg-vals)) (<= 0 (nth 1 fg-vals)) (<= (nth 1 fg-vals) 65535)
+                            (integerp (nth 2 fg-vals)) (<= 0 (nth 2 fg-vals)) (<= (nth 2 fg-vals) 65535)
+                            (equal fg-vals fg-lower-vals))
+                 (error "Windows color-values for %S invalid: %S vs %S"
+                        fg-res fg-vals fg-lower-vals))
+               (unless (and (member fg-res defined) (member "white" defined))
+                 (error "Windows defined-colors must include %S and white" fg-res)))
+             (unless (integerp (color-distance fg-res bg-res))
+               (error "Windows color-distance failed for %S / %S" fg-res bg-res))
+             (let ((test-face (make-face 'neomacs-win-sys-color-test)))
+               (set-face-attribute test-face nil :foreground fg-res :background bg-res)
+               (unless (and (equal (face-foreground test-face nil t) fg-res)
+                            (equal (face-background test-face nil t) bg-res))
+                 (error "Windows face realization failed for %S / %S" fg-res bg-res)))
+             (let ((inhibit-x-resources nil))
+               (disable-theme 'user))))
          (let ((old-height (frame-native-height))
                (deadline (+ (float-time) 12)))
            (set-frame-width nil 91)

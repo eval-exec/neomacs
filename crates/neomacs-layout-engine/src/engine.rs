@@ -3616,7 +3616,12 @@ impl LayoutEngine {
                     outer_border_color: frame
                         .known_parameter(FrameParam::BorderColor)
                         .and_then(|value| value.as_utf8_str())
-                        .and_then(neovm_core::face::Color::parse)
+                        .and_then(|spec| {
+                            neovm_core::face::Color::parse_with_platform(
+                                spec,
+                                evaluator.platform_colors(),
+                            )
+                        })
                         .map(|color| Color::from_pixel(color.to_pixel()))
                         .unwrap_or(Color::BLACK),
                     background_alpha: frame.background_alpha,

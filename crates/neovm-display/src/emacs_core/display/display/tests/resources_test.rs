@@ -99,3 +99,212 @@ fn resource_lookup_validates_optional_pairs_before_querying_host() {
     assert_eq!(query.name, "emacs.font");
     assert_eq!(query.class, "Emacs.Font");
 }
+
+struct WindowsLogicalColorHost {
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+    colors: Vec<(String, (u8, u8, u8))>,
+}
+
+impl DisplayHost for WindowsLogicalColorHost {
+    fn graphical_connection_identity(
+        &self,
+        display: Option<&str>,
+    ) -> Result<Option<neomacs_display_protocol::GraphicalDisplayIdentity>, String> {
+        let identity = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+            neomacs_display_protocol::GraphicalBackend::Windows,
+            "w32",
+        )
+        .unwrap();
+        match display {
+            None | Some("w32") => Ok(Some(identity)),
+            Some(other) => Err(format!("unexpected display {other}")),
+        }
+    }
+
+    fn platform_logical_colors(&self) -> Vec<(String, (u8, u8, u8))> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.colors.clone()
+    }
+
+    fn realize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn resize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn windows_logical_system_colors_feed_all_color_queries_and_face_realization() {
+    use crate::emacs_core::terminal::pure::{
+        TerminalRuntimeConfig, configure_terminal_runtime, reset_terminal_runtime,
+        reset_terminal_thread_locals,
+    };
+
+    crate::test_utils::init_test_tracing();
+    reset_terminal_thread_locals();
+    reset_terminal_runtime();
+
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let identity = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+        neomacs_display_protocol::GraphicalBackend::Windows,
+        "w32",
+    )
+    .unwrap();
+    configure_terminal_runtime(TerminalRuntimeConfig::window_system(identity));
+    eval.set_variable("initial-window-system", Value::symbol("neo"));
+    eval.set_variable("window-system", Value::symbol("neo"));
+    let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("selected frame")
+        .set_window_system(Some(Value::symbol("neo")));
+
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    eval.set_display_host(Box::new(WindowsLogicalColorHost {
+        calls: Arc::clone(&calls),
+        colors: vec![
+            ("SystemWindowText".into(), (12, 34, 56)),
+            ("SystemWindow".into(), (240, 245, 250)),
+            ("SystemButtonFace".into(), (200, 190, 180)),
+            ("SystemMenuText".into(), (10, 20, 30)),
+            ("SystemInfoText".into(), (64, 64, 64)),
+        ],
+    }));
+
+    assert_eq!(
+        builtin_x_open_connection(&mut eval, vec![Value::string("w32")]).unwrap(),
+        Value::NIL
+    );
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "Control Panel\\Colors must be read once per x-open-connection"
+    );
+
+    // `w32-color-map` receives both System* entries (in Win32 COLORREF 0xBBGGRR)
+    // and the standard X11 color entries so `defined-colors` includes both.
+    let w32_map = eval.eval_str("w32-color-map").unwrap();
+    let expected_colorref = (56i64 << 16) | (34i64 << 8) | 12i64;
+    assert_eq!(
+        eval.eval_str(r#"(cdr (assoc "SystemWindowText" w32-color-map))"#)
+            .unwrap(),
+        Value::fixnum(expected_colorref),
+        "w32-color-map={w32_map:?}"
+    );
+    assert!(
+        !eval
+            .eval_str(r#"(assoc "white" w32-color-map)"#)
+            .unwrap()
+            .is_nil(),
+        "w32-color-map must retain X11 colors alongside System* entries"
+    );
+
+    // Every Lisp color query resolves through the same authority (case-insensitive, 16-bit v * 257).
+    assert_eq!(
+        crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(
+            &eval,
+            vec![Value::string("SystemWindowText")],
+        )
+        .unwrap(),
+        Value::T
+    );
+    assert_eq!(
+        crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(
+            &eval,
+            vec![Value::string("systemwindowtext")],
+        )
+        .unwrap(),
+        Value::T
+    );
+    assert_eq!(
+        crate::emacs_core::xfaces::builtin_xw_color_values_ctx(
+            &eval,
+            vec![Value::string("systemwindowtext")],
+        )
+        .unwrap(),
+        Value::list(vec![
+            Value::fixnum(12 * 257),
+            Value::fixnum(34 * 257),
+            Value::fixnum(56 * 257),
+        ])
+    );
+    assert_eq!(
+        crate::emacs_core::xfaces::builtin_color_supported_p(
+            &eval,
+            vec![Value::string("SystemWindowText")],
+        )
+        .unwrap(),
+        Value::T
+    );
+    assert_eq!(
+        crate::emacs_core::xfaces::builtin_color_gray_p(
+            &mut eval,
+            vec![Value::string("SystemInfoText")],
+        )
+        .unwrap(),
+        Value::T
+    );
+    assert!(
+        crate::emacs_core::xfaces::builtin_color_distance(
+            &mut eval,
+            vec![
+                Value::string("SystemWindowText"),
+                Value::string("SystemWindow"),
+            ],
+        )
+        .unwrap()
+        .as_fixnum()
+        .is_some_and(|d| d > 0)
+    );
+
+    // Face realization resolves System* names across fg/bg/underline/overline/box and inline plists.
+    eval.eval_str(
+        r#"(progn
+             (internal-set-lisp-face-attribute 'default :foreground "SystemWindowText" nil)
+             (internal-set-lisp-face-attribute 'default :background "SystemWindow" nil)
+             (internal-set-lisp-face-attribute 'default :underline "SystemButtonFace" nil)
+             (internal-set-lisp-face-attribute 'default :overline "SystemMenuText" nil)
+             (internal-set-lisp-face-attribute 'default :box '(:line-width 1 :color "SystemInfoText") nil))"#,
+    )
+    .unwrap();
+    crate::emacs_core::xfaces::sync_runtime_face_table_from_frame_lisp_faces(&mut eval, frame_id);
+    let default_face = eval.face_table().resolve("default");
+    assert_eq!(
+        default_face.foreground,
+        Some(crate::face::Color::rgb(12, 34, 56))
+    );
+    assert_eq!(
+        default_face.background,
+        Some(crate::face::Color::rgb(240, 245, 250))
+    );
+    assert_eq!(
+        default_face.underline.enabled().and_then(|u| u.color),
+        Some(crate::face::Color::rgb(200, 190, 180))
+    );
+    assert_eq!(
+        default_face.overline_color,
+        Some(crate::face::Color::rgb(10, 20, 30))
+    );
+    assert_eq!(
+        default_face.box_border.enabled().and_then(|b| b.color),
+        Some(crate::face::Color::rgb(64, 64, 64))
+    );
+
+    let inline_plist = eval
+        .eval_str(r#"'(:foreground "systemwindowtext" :background "SYSTEMWINDOW")"#)
+        .unwrap();
+    let inline_face = eval.face_table().resolve_reference(inline_plist);
+    assert_eq!(
+        inline_face.foreground,
+        Some(crate::face::Color::rgb(12, 34, 56))
+    );
+    assert_eq!(
+        inline_face.background,
+        Some(crate::face::Color::rgb(240, 245, 250))
+    );
+
+    reset_terminal_runtime();
+    reset_terminal_thread_locals();
+}

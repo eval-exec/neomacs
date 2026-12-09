@@ -1438,8 +1438,8 @@ pub(crate) fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     crate::emacs_core::display_subrs::register_merge_face_attribute(ctx);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "color-supported-p",
-        NativeFn::ContextVec(|_ctx, args| {
-            crate::emacs_core::xfaces::builtin_color_supported_p(args)
+        NativeFn::ContextVec(|ctx, args| {
+            crate::emacs_core::xfaces::builtin_color_supported_p(ctx, args)
         }),
         SubrArity::new(1, Some(3)),
     )));
