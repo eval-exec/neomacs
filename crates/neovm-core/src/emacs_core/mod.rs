@@ -560,6 +560,10 @@ mod moved_value;
 mod architecture_parallel_exec_substrate_test;
 
 #[cfg(test)]
+#[path = "tests/architecture/deleted_owner_engine_guard_test.rs"]
+mod architecture_deleted_owner_engine_guard_test;
+
+#[cfg(test)]
 #[path = "tests/moved_text/mod.rs"]
 mod moved_text;
 
