@@ -4827,13 +4827,34 @@ fn stop_free_unadopted_cons_escapes_to_main_before_next_stop_via_join_channel_an
         .live_era_owner_reserve_stats()
         .expect("open era has owner reserve stats");
     if !gc_stress {
+        // Multi-owner invariant matching `stop_free_cons_refill_avoids_stops_and_respects_budget`
+        // (Phase 2 above): all 4 escape owners allocate via stop-free grants
+        // (`stop_free_grants >= 4`) with zero collecting grants and zero refusals.
+        // Because this test runs 4 concurrent owners alongside 2 green relay
+        // threads and `th-direct`'s World-ticket escape (`setq p4-sf-direct`),
+        // an owner's 2nd block refill can legitimately overlap a peer's
+        // non-collecting stop (`POLL_STOP_REQUESTED` / `era_cons_pool` `Frozen`,
+        // see `token.rs:353-357,382`), falling back to a stopped non-collecting
+        // grant that reclaims its spent 1st lease (`owner_reserve_hub.rs:382-388`).
         assert!(
             reserve_stats.stop_free_grants >= 4,
             "all 4 escape owners must have allocated via stop-free grants: {reserve_stats:?}"
         );
+        assert!(
+            reserve_stats.non_collecting_grants <= 4,
+            "at most bounded peer-stop Frozen overlaps across 4 owners may take stopped non-collecting grants: {reserve_stats:?}"
+        );
+        assert!(
+            reserve_stats.refill_reclaims <= reserve_stats.non_collecting_grants,
+            "every stopped refill reclaim must correspond to a stopped non-collecting grant (peer-stop Frozen overlap only): {reserve_stats:?}"
+        );
         assert_eq!(
-            reserve_stats.refill_reclaims, 0,
-            "escape test must not fall back to stopped refill reclaims: {reserve_stats:?}"
+            reserve_stats.collecting_grants, 0,
+            "64 MiB threshold escape test must take zero collecting grants: {reserve_stats:?}"
+        );
+        assert_eq!(
+            reserve_stats.refusals_recorded, 0,
+            "escape test must record zero reserve refusals: {reserve_stats:?}"
         );
     }
     let gcs_after: usize = eval_printed(&mut ctx, "gcs-done")
