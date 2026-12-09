@@ -45,6 +45,11 @@ impl OwnedPrivateConsole {
             AllocConsole, FreeConsole, GetConsoleWindow, GetStdHandle, STD_ERROR_HANDLE,
             STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
         };
+        assert_eq!(
+            std::env::var("NEXTEST_EXECUTION_MODE").as_deref(),
+            Ok("process-per-test"),
+            "OwnedPrivateConsole mutates process-global Win32 console attachment (FreeConsole/AllocConsole) and requires `cargo nextest run` process-per-test isolation"
+        );
         // SAFETY: `GetStdHandle` queries the current process PEB standard
         // handle slots without taking ownership.
         let saved_stdin = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
