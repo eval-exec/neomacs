@@ -105,6 +105,9 @@ pub(crate) struct SsaCompileOptions {
     /// Memory ordering for cons `car`/`cdr` loads (`MainPlain` on Main,
     /// `OwnerAtomic` on parallel owners; `#20299` Item 1).
     pub(crate) cons_read_order: super::loop_compiler::ConsReadOrder,
+    /// Use fast straight-line Cranelift settings (`opt_level="none"`,
+    /// `regalloc_algorithm="fast"`) instead of full `speed` + `ion` regalloc.
+    pub(crate) fast_compile: bool,
 }
 
 impl SsaCompileOptions {
@@ -115,6 +118,7 @@ impl SsaCompileOptions {
             compile_itu_seq: None,
             inlines_sqrt: false,
             cons_read_order: super::loop_compiler::ConsReadOrder::MainPlain,
+            fast_compile: false,
         }
     }
 
@@ -129,6 +133,54 @@ impl SsaCompileOptions {
     ) -> Self {
         self.cons_read_order = cons_read_order;
         self
+    }
+}
+
+fn build_nmjit_isa(fast: bool) -> Result<cranelift_codegen::isa::OwnedTargetIsa, String> {
+    let mut flag_builder = settings::builder();
+    flag_builder
+        .set("opt_level", if fast { "none" } else { "speed" })
+        .map_err(|e| e.to_string())?;
+    if fast {
+        flag_builder
+            .set("regalloc_algorithm", "single_pass")
+            .map_err(|e| e.to_string())?;
+    }
+    flag_builder
+        .set("preserve_frame_pointers", "true")
+        .map_err(|e| e.to_string())?;
+    flag_builder
+        .set(
+            "enable_verifier",
+            if cfg!(debug_assertions) {
+                "true"
+            } else {
+                "false"
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    let isa_builder = cranelift_native::builder().map_err(|e| e.to_string())?;
+    isa_builder
+        .finish(settings::Flags::new(flag_builder))
+        .map_err(|e| e.to_string())
+}
+
+fn nmjit_cached_isa_speed() -> Result<cranelift_codegen::isa::OwnedTargetIsa, ParallelCompileError>
+{
+    static ISA: std::sync::OnceLock<Result<cranelift_codegen::isa::OwnedTargetIsa, String>> =
+        std::sync::OnceLock::new();
+    match ISA.get_or_init(|| build_nmjit_isa(false)) {
+        Ok(isa) => Ok(std::sync::Arc::clone(isa)),
+        Err(e) => Err(ParallelCompileError::Module(e.clone())),
+    }
+}
+
+fn nmjit_cached_isa_fast() -> Result<cranelift_codegen::isa::OwnedTargetIsa, ParallelCompileError> {
+    static ISA: std::sync::OnceLock<Result<cranelift_codegen::isa::OwnedTargetIsa, String>> =
+        std::sync::OnceLock::new();
+    match ISA.get_or_init(|| build_nmjit_isa(true)) {
+        Ok(isa) => Ok(std::sync::Arc::clone(isa)),
+        Err(e) => Err(ParallelCompileError::Module(e.clone())),
     }
 }
 
@@ -432,24 +484,43 @@ impl SsaBuildSnapshot {
         mut self,
         cons_read_order: super::loop_compiler::ConsReadOrder,
     ) -> Result<CompiledLoopCode, ParallelCompileError> {
-        let _ = passes::reps_lift::run(&mut self.func, &self.feedback);
-        if self.func.osr.is_some() {
-            let _ = passes::osr_entry::run(&mut self.func);
-        }
-        let float_stats = passes::float_lift::run(&mut self.func, &self.feedback, &self.sqrt_sites);
-        let used_sqrt = float_stats.as_ref().is_ok_and(|s| s.lifted_sqrt > 0);
-        let _ = passes::fold::run(&mut self.func);
-        let _ = passes::bools::run(&mut self.func);
-        let _ = passes::gvn::run(&mut self.func);
-        let _ = passes::range::run(&mut self.func);
-        let _ = passes::licm::run(&mut self.func);
-        let _ = passes::reps::run(&mut self.func);
-        let _ = passes::float_lift::unbox_floats(&mut self.func);
+        let has_poll = self
+            .func
+            .insts
+            .iter()
+            .any(|inst| matches!(inst.op, ir::Opcode::Poll));
+        let has_numeric_feedback = !self.sqrt_sites.is_empty() || !self.feedback.is_empty();
+        let fast_straight_line = !has_poll && !has_numeric_feedback;
+        let used_sqrt = if !fast_straight_line {
+            let _ = passes::reps_lift::run(&mut self.func, &self.feedback);
+            if self.func.osr.is_some() {
+                let _ = passes::osr_entry::run(&mut self.func);
+            }
+            let float_stats =
+                passes::float_lift::run(&mut self.func, &self.feedback, &self.sqrt_sites);
+            let used = float_stats.as_ref().is_ok_and(|s| s.lifted_sqrt > 0);
+            let _ = passes::fold::run(&mut self.func);
+            let _ = passes::bools::run(&mut self.func);
+            let _ = passes::gvn::run(&mut self.func);
+            let _ = passes::range::run(&mut self.func);
+            let _ = passes::licm::run(&mut self.func);
+            let _ = passes::reps::run(&mut self.func);
+            let _ = passes::float_lift::unbox_floats(&mut self.func);
+            used
+        } else {
+            // Non-numeric straight-line helpers skip loop/numeric passes
+            // (`reps_lift`, `float_lift`, `gvn`, `range`, `licm`, `reps`) and
+            // compile with `opt_level="none"` + `regalloc_algorithm="single_pass"`.
+            let _ = passes::fold::run(&mut self.func);
+            let _ = passes::bools::run(&mut self.func);
+            false
+        };
 
         let mut opts = SsaCompileOptions::for_source_constants(self.source_constants_len)
             .with_inlines_sqrt(used_sqrt)
             .with_cons_read_order(cons_read_order);
         opts.compile_itu_seq = Some(self.compile_itu_seq);
+        opts.fast_compile = fast_straight_line;
         compile_opt_ssa_with_direct_calls(
             &self.func,
             opts,
@@ -516,6 +587,7 @@ fn compile_opt_ssa_with_direct_calls(
     direct_call_specs: Vec<DirectCallSpec>,
     direct_call_by_pc: &HashMap<u32, usize>,
 ) -> Result<CompiledLoopCode, ParallelCompileError> {
+    #[cfg(debug_assertions)]
     func.verify()
         .map_err(|e| ParallelCompileError::Define(format!("opt IR verify failed: {e:?}")))?;
     let entry_kind = match &func.osr {
@@ -582,18 +654,11 @@ fn compile_opt_ssa_with_direct_calls(
         None
     };
 
-    let mut flag_builder = settings::builder();
-    flag_builder
-        .set("opt_level", "speed")
-        .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
-    flag_builder
-        .set("preserve_frame_pointers", "true")
-        .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
-    let isa_builder =
-        cranelift_native::builder().map_err(|e| ParallelCompileError::Module(e.to_string()))?;
-    let isa = isa_builder
-        .finish(settings::Flags::new(flag_builder))
-        .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
+    let isa = if options.fast_compile {
+        nmjit_cached_isa_fast()?
+    } else {
+        nmjit_cached_isa_speed()?
+    };
     let c_conv = isa.default_call_conv();
 
     let mut jit_builder = JITBuilder::with_isa(isa, default_libcall_names());

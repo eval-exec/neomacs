@@ -254,28 +254,24 @@ impl Context {
         }
         #[cfg(feature = "jit")]
         if let Some(era_cache) = self.cached_nmjit_era.as_deref() {
-            let anchors = era_cache
-                .active_native_anchors
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if !anchors.is_empty() {
-                group("nmjit_native");
-                let mut live_ids = Vec::new();
-                for &slot_addr in anchors.iter() {
-                    let slot = slot_addr as *const std::sync::atomic::AtomicUsize;
-                    // SAFETY: every slot address in `active_native_anchors` is pushed
-                    // once per `execute_nmjit_main_dispatch` activation pointing to a
-                    // pinned `OwnerRuntimeV2::last_native_frame` on Main's stack and
-                    // removed on drop before `OwnerRuntimeV2` exits scope.
-                    let anchor = unsafe { (*slot).load(std::sync::atomic::Ordering::Acquire) }
-                        as *const crate::emacs_core::jit::parallel::NativeFrameAnchor;
-                    if anchor.is_null() {
-                        continue;
+            let mut cur_era = Some(era_cache);
+            let mut grouped = false;
+            let mut live_ids = Vec::new();
+            while let Some(cur) = cur_era {
+                let anchor_addr = cur
+                    .main_anchor_head
+                    .load(std::sync::atomic::Ordering::Acquire);
+                if anchor_addr != 0 {
+                    if !grouped {
+                        group("nmjit_native");
+                        grouped = true;
                     }
+                    let anchor =
+                        anchor_addr as *const crate::emacs_core::jit::parallel::NativeFrameAnchor;
                     if let Err(err) = unsafe {
                         crate::emacs_core::jit::parallel::push_native_roots(
                             anchor,
-                            &era_cache.registry,
+                            &cur.registry,
                             &mut live_ids,
                             &mut |_, val| visit(val),
                         )
@@ -286,6 +282,7 @@ impl Context {
                         std::process::abort();
                     }
                 }
+                cur_era = cur.prev_era.as_deref();
             }
             // In an open parallel era, `KeeperEra::collect_stopped_kind` traces
             // `nmjit_registry.trace_reloc_roots`. In solo-Main mode

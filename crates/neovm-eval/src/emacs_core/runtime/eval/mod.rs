@@ -4338,7 +4338,7 @@ pub struct Context {
     /// outside an era). Boxed (8 bytes, niche-optimized) and appended after `itu`
     /// so every pinned offset in `context_layout_test` stays put.
     #[cfg(feature = "jit")]
-    pub(crate) cached_nmjit_era: Option<Box<NmjitMainEraCache>>,
+    pub(crate) cached_nmjit_era: Option<std::sync::Arc<NmjitMainEraCache>>,
     /// Per-redisplay-pass direct-mapped memo for `buffer_display_var_fingerprint`.
     /// Boxed (8 bytes, `Send + Sync`) and appended last so no pinned offset shifts.
     pub(crate) display_var_fingerprint_memo:
@@ -4447,13 +4447,44 @@ pub(crate) struct NmjitMainEraCache {
     pub(crate) registry: std::sync::Arc<crate::emacs_core::jit::parallel::NmjitCodeRegistry>,
     pub(crate) ring_waiter: Option<std::sync::Arc<parallel_entry::driver_core::RingWaiter>>,
     pub(crate) turn_stats: std::sync::Arc<parallel_entry::driver_core::TurnStats>,
-    /// Live `NativeFrameAnchor` heads (stored as `usize` addresses behind a
-    /// `Mutex` so `NmjitMainEraCache` stays `Send + Sync` and adds zero auto-trait
-    /// `!Send`/`!Sync` noise to `Context`) pushed during Main's `nmjit` `on_poll`
-    /// safepoints (covering both `maybe_quit_slow` Lisp hooks and `green_yield`
-    /// parks across arbitrary keeper stops). Walked by `Context::trace_roots`
-    /// using the exact same `push_native_roots` scanner parallel owners use (`F1`).
-    pub(crate) active_native_anchors: std::sync::Arc<std::sync::Mutex<Vec<usize>>>,
+    /// Pre-pinned head of Main's nested `NativeFrameAnchor` chain. Registered
+    /// ONCE in `registry.pinned_anchors` on creation and published/restored via
+    /// a single `AtomicUsize::swap`/`store` inside `on_poll`/`on_call`/
+    /// `on_resume_callee_deopt` — zero mutex locks per activation or per call.
+    pub(crate) main_anchor_head: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    pin_token: u64,
+    /// Optional previous era cache retained ONLY when an era transition occurs
+    /// while an outer native frame from `prev` is still live on Main's stack so
+    /// `Context::trace_roots` continues tracing outer frames with `prev.registry`.
+    pub(crate) prev_era: Option<std::sync::Arc<NmjitMainEraCache>>,
+}
+#[cfg(feature = "jit")]
+impl NmjitMainEraCache {
+    pub(crate) fn new(
+        registry: std::sync::Arc<crate::emacs_core::jit::parallel::NmjitCodeRegistry>,
+        ring_waiter: Option<std::sync::Arc<parallel_entry::driver_core::RingWaiter>>,
+        turn_stats: std::sync::Arc<parallel_entry::driver_core::TurnStats>,
+        prev_era: Option<std::sync::Arc<NmjitMainEraCache>>,
+    ) -> std::sync::Arc<Self> {
+        let main_anchor_head = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let pin_token = registry.pin_shared_anchor_slot(&main_anchor_head);
+        std::sync::Arc::new(Self {
+            registry,
+            ring_waiter,
+            turn_stats,
+            main_anchor_head,
+            pin_token,
+            prev_era,
+        })
+    }
+}
+#[cfg(feature = "jit")]
+impl Drop for NmjitMainEraCache {
+    fn drop(&mut self) {
+        if self.pin_token != 0 {
+            self.registry.unpin_shared_anchor_slot(self.pin_token);
+        }
+    }
 }
 #[cfg(feature = "jit")]
 static_assertions::assert_impl_all!(NmjitMainEraCache: Send, Sync);
@@ -4497,14 +4528,14 @@ impl Context {
         ) else {
             return;
         };
-        self.cached_nmjit_era = Some(Box::new(NmjitMainEraCache {
-            registry: std::sync::Arc::new(
+        self.cached_nmjit_era = Some(NmjitMainEraCache::new(
+            std::sync::Arc::new(
                 crate::emacs_core::jit::parallel::NmjitCodeRegistry::for_era_heap(heap_id),
             ),
-            ring_waiter: None,
-            turn_stats: std::sync::Arc::new(parallel_entry::driver_core::TurnStats::default()),
-            active_native_anchors: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
-        }));
+            None,
+            std::sync::Arc::new(parallel_entry::driver_core::TurnStats::default()),
+            None,
+        ));
         self.mark_legacy_jit_withdrawn();
     }
 

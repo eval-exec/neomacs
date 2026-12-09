@@ -632,26 +632,32 @@ impl RegistryState {
 /// the era teardown thread, sets `bg_closing`, closes the queue channel, and
 /// joins the worker without any `Arc` cycle or self-join risk.
 /// Registered native-frame anchor entry held in `NmjitRegistryCore::pinned_anchors`.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum PinnedAnchorEntry {
     /// Direct pointer to a pinned [`NativeFrameAnchor`] on a mutator's stack.
     Direct(usize),
     /// Pointer to a live activation's pinned `OwnerRuntimeV2::last_native_frame`
     /// (`AtomicUsize`), registered once per activation instead of per call/poll.
     HeadSlot(usize),
+    /// Weak handle to Main's era-level pre-pinned anchor-chain head
+    /// (`NmjitMainEraCache::main_anchor_head`), registered ONCE per era so Main
+    /// activations publish/restore with a single `AtomicUsize::swap`/`store`
+    /// and zero mutex locks.
+    SharedHeadSlot(std::sync::Weak<AtomicUsize>),
 }
 
 impl PinnedAnchorEntry {
     #[inline]
-    unsafe fn resolve_addr(self) -> usize {
+    unsafe fn resolve_addr(&self) -> usize {
         match self {
-            Self::Direct(addr) => addr,
+            Self::Direct(addr) => *addr,
             Self::HeadSlot(slot_addr) => {
                 // SAFETY: caller holds `pinned_anchors` lock and guard drops
                 // before the owning `OwnerRuntimeV2` stack frame exits.
-                let slot = slot_addr as *const AtomicUsize;
+                let slot = *slot_addr as *const AtomicUsize;
                 unsafe { (*slot).load(Ordering::Acquire) }
             }
+            Self::SharedHeadSlot(weak) => weak.upgrade().map_or(0, |a| a.load(Ordering::Acquire)),
         }
     }
 }
@@ -3824,6 +3830,37 @@ impl NmjitCodeRegistry {
         })
     }
 
+    /// Register a shared, era-lived `AtomicUsize` anchor-chain head ONCE for
+    /// Main so per-activation and per-call native transitions never acquire
+    /// `pinned_anchors`. Returns the unregistration token (or `0` on poison).
+    #[cfg(feature = "jit")]
+    pub(crate) fn pin_shared_anchor_slot(&self, slot: &Arc<AtomicUsize>) -> u64 {
+        let Ok(mut guard) = self.core.pinned_anchors.lock() else {
+            return 0;
+        };
+        let token = guard.0;
+        guard.0 = token.wrapping_add(1).max(1);
+        guard.1.push((
+            token,
+            PinnedAnchorEntry::SharedHeadSlot(Arc::downgrade(slot)),
+        ));
+        token
+    }
+
+    /// Unregister a shared anchor-chain head previously registered via
+    /// [`Self::pin_shared_anchor_slot`].
+    #[cfg(feature = "jit")]
+    pub(crate) fn unpin_shared_anchor_slot(&self, token: u64) {
+        if token == 0 {
+            return;
+        }
+        if let Ok(mut guard) = self.core.pinned_anchors.lock()
+            && let Some(pos) = guard.1.iter().position(|(t, _)| *t == token)
+        {
+            guard.1.swap_remove(pos);
+        }
+    }
+
     /// Reclaim retired executable mappings (never `active`) once a matching
     /// stop-bound [`EraGraceReceipt`] proves all mutators are stopped AND
     /// stop-time stack-scan liveness proves zero stopped stacks hold a frame
@@ -3874,7 +3911,7 @@ impl NmjitCodeRegistry {
                 .lock()
                 .map_err(|_| NmjitRegistryError::Poisoned)?;
             let mut pinned_live = Vec::new();
-            for &(_, entry) in &pinned_guard.1 {
+            for (_, entry) in &pinned_guard.1 {
                 // SAFETY: guard holds the entry live until Drop under `pinned_anchors`.
                 let mut cur =
                     unsafe { entry.resolve_addr() } as *const super::runtime_v2::NativeFrameAnchor;
@@ -3946,7 +3983,7 @@ impl NmjitCodeRegistry {
             .map_err(|_| NmjitRegistryError::Poisoned)?
             .1
             .iter()
-            .filter(|&&(_, entry)| {
+            .filter(|(_, entry)| {
                 // SAFETY: `pinned_anchors` lock held; only inspecting non-nullness.
                 unsafe { entry.resolve_addr() != 0 }
             })
@@ -4306,23 +4343,17 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
         // Straight-line functions:
         // - Call-free leaves (`!has_call`) take the zero-lock fast leaf entry
         //   (`run_nmjit_leaf_fast_on_main`) and qualify at >= 8 ops (or >= 4 ops
-        //   with an inlined pure subr, e.g. `org-element--property-idx`).
+        //   with an inlined pure subr, e.g. `org-element--property-idx`,
+        //   `eieio-object-p`, `class-p`).
         // - Straight-line functions with 1 cold/fallback call (e.g.
         //   `org-element-type`, `eieio-barf-if-slot-unbound`,
-        //   `eieio-slot-descriptor-name`) qualify at >= 14 ops with lazy pinning.
-        // - Larger straight-line dispatchers (e.g. `eieio-oref`, `eieio-oset`)
-        //   qualify when >= 32 ops and have heavy compute (`aref`/`aset`/`*`) or
-        //   inlined pure subrs.
+        //   `eieio-slot-descriptor-name`) qualify at >= 14 ops.
+        // - Straight-line dispatchers with 2+ calls stay on iterative
+        //   `Vm::run_loop` so hot calls avoid bouncing out to Rust.
         if !has_call {
             return ops.len() >= 8 || has_inlined_pure_subr;
         }
-        if call_count == 1 && ops.len() >= 14 {
-            return true;
-        }
-        return ops.len() >= 32
-            && (has_sqrt_call
-                || ((has_heavy_compute || has_inlined_pure_subr)
-                    && call_count <= compute_count + 4));
+        return call_count == 1 && ops.len() >= 14;
     }
     // `S4`: Counted loops that merely dispatch `Op::Call` / `Op::CallBuiltin*`
     // (or are call-dominated: `call_count > compute_count`) cannot amortize

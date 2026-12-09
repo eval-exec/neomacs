@@ -1995,15 +1995,24 @@ impl Context {
         let live_era = guard.commit(era_right, pending_spawns)?;
         #[cfg(feature = "jit")]
         {
-            if let Some(prev) =
-                self.cached_nmjit_era
-                    .replace(Box::new(super::super::NmjitMainEraCache {
-                        registry: Arc::clone(&live_era.nmjit_registry),
-                        ring_waiter: control.era_ring_waiter_handle(),
-                        turn_stats: Arc::clone(&live_era.turn_stats),
-                        active_native_anchors: Arc::new(std::sync::Mutex::new(Vec::new())),
-                    }))
-            {
+            let prev = self.cached_nmjit_era.take();
+            let keep_prev = prev.as_ref().and_then(|p| {
+                if p.main_anchor_head
+                    .load(std::sync::atomic::Ordering::Acquire)
+                    != 0
+                {
+                    Some(Arc::clone(p))
+                } else {
+                    None
+                }
+            });
+            self.cached_nmjit_era = Some(super::super::NmjitMainEraCache::new(
+                Arc::clone(&live_era.nmjit_registry),
+                control.era_ring_waiter_handle(),
+                Arc::clone(&live_era.turn_stats),
+                keep_prev,
+            ));
+            if let Some(prev) = prev {
                 prev.registry.shutdown_bg_worker();
             }
         }

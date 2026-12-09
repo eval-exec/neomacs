@@ -505,6 +505,16 @@ impl CompiledLoopCode {
         flag_builder
             .set("preserve_frame_pointers", "true")
             .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
+        flag_builder
+            .set(
+                "enable_verifier",
+                if cfg!(debug_assertions) {
+                    "true"
+                } else {
+                    "false"
+                },
+            )
+            .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
         let isa_builder =
             cranelift_native::builder().map_err(|e| ParallelCompileError::Module(e.to_string()))?;
         let isa = isa_builder
