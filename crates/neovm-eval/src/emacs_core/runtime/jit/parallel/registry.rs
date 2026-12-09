@@ -3739,7 +3739,29 @@ impl NmjitCodeRegistry {
         &self,
         receipt: &mut EraGraceReceipt<'_, '_>,
     ) -> Result<NmjitGraceReclaim, NmjitRegistryError> {
-        if receipt.heap_identity() != self.heap {
+        self.reclaim_retired_stopped_inner(receipt.heap_identity())
+    }
+
+    /// Reclaim retired `nmjit` mappings during a solo-Main stopped GC (no
+    /// parallel era open).
+    ///
+    /// # Safety contract (caller-checked)
+    /// Caller must be the sole mutator (`ring_waiter.is_none()`, `&mut Context`)
+    /// at a GC completion boundary where every live native frame above this
+    /// safepoint has its `NativeFrameAnchor` pinned in `self.core.pinned_anchors`.
+    #[cfg(feature = "jit")]
+    pub(crate) fn reclaim_solo_stopped(
+        &self,
+        heap_identity: HeapIdentity,
+    ) -> Result<NmjitGraceReclaim, NmjitRegistryError> {
+        self.reclaim_retired_stopped_inner(heap_identity)
+    }
+
+    fn reclaim_retired_stopped_inner(
+        &self,
+        heap_identity: HeapIdentity,
+    ) -> Result<NmjitGraceReclaim, NmjitRegistryError> {
+        if heap_identity != self.heap {
             return Err(NmjitRegistryError::WrongHeap);
         }
         let mut state = self.try_write_state()?;

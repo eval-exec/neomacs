@@ -2278,6 +2278,16 @@ impl Context {
         // single drain point for `TaggedHeap::pending_surface_destroys`.
         self.drain_pending_surface_destroys();
         self.drain_pending_video_destroys();
+        #[cfg(feature = "jit")]
+        if let Some(cache) = self.cached_nmjit_era.as_deref()
+            && cache.ring_waiter.is_none()
+            && cache.registry.has_retired()
+            && let Some(heap_id) = neovm_value::tagged::gc::HeapIdentity::from_legacy_word(
+                self.tagged_heap.tagged_heap_identity(),
+            )
+        {
+            let _ = cache.registry.reclaim_solo_stopped(heap_id);
+        }
         // GNU `garbage_collect` runs the doomed finalizers before
         // `post-gc-hook`.  A collection that completes while the cconv memo
         // observes a Lisp run leaves both to the end of that run.

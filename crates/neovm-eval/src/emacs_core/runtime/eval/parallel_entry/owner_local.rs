@@ -1396,6 +1396,20 @@ pub(crate) fn nmjit_enabled() -> bool {
     })
 }
 
+/// Whether Main should run solo `nmjit` from startup without opening a parallel
+/// era (`NEOVM_JIT_ENGINE=nmjit`, Step 12 Phase 12a A/B switch; default off
+/// until Phase 12b parity gates pass).
+#[cfg(feature = "jit")]
+pub(crate) fn nmjit_main_solo_enabled() -> bool {
+    if !nmjit_enabled() {
+        return false;
+    }
+    static SOLO_NMJIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SOLO_NMJIT.get_or_init(|| {
+        std::env::var_os("NEOVM_JIT_ENGINE").as_deref() == Some(std::ffi::OsStr::new("nmjit"))
+    })
+}
+
 /// The most arguments a parallel owner passes to a compiled `nmjit` loop: the
 /// serial owner's `Call` arm offers a call to the runner only up to this
 /// count, and the runner carries the callee and its arguments in a fixed

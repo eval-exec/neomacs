@@ -7889,3 +7889,82 @@ fn nmjit_cons_read_order_separates_main_plain_and_owner_atomic_ir_and_registry()
 
     ctx.green_teardown();
 }
+
+#[test]
+fn solo_main_nmjit_compiles_executes_and_reclaims_without_open_era() {
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.enable_solo_nmjit_for_test();
+    assert!(
+        ctx.live_era_nmjit_registry().is_none(),
+        "solo-Main nmjit must not require an open parallel era"
+    );
+    assert!(
+        ctx.legacy_jit_withdrawn_for_test(),
+        "solo-Main nmjit must withdraw legacy serial JIT"
+    );
+
+    // Hot arithmetic loop returning sum(1..=n).
+    let (sum_fn, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Constant(0),   // 0: acc = 0
+            Op::StackRef(1),   // 1: n
+            Op::Constant(0),   // 2: 0
+            Op::Gtr,           // 3: (> n 0)
+            Op::GotoIfNil(11), // 4: done
+            Op::StackRef(1),   // 5: n
+            Op::Add,           // 6: acc + n
+            Op::StackRef(1),   // 7: n
+            Op::Sub1,          // 8: n - 1
+            Op::StackSet(2),   // 9: n = n - 1
+            Op::Goto(1),       // 10: loop
+            Op::Return,        // 11: return acc
+        ],
+        vec![Value::fixnum(0)],
+        4,
+    );
+    let sym = neovm_value::intern::intern("solo-nmjit-sum-test");
+    ctx.obarray.set_symbol_function_id(sym, sum_fn);
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    let bc = sum_fn.get_bytecode_data().unwrap();
+    bc.jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    let entered_before = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    let res = ctx
+        .apply(Value::symbol(sym), vec![Value::fixnum(100)])
+        .expect("solo nmjit call should succeed");
+    assert_eq!(res, Value::fixnum(5050));
+    let entered_after = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    assert!(
+        entered_after > entered_before,
+        "expected solo Main to execute compiled nmjit leaf (before={entered_before}, after={entered_after})"
+    );
+
+    // Explicit solo GC while leaf is active must keep reloc roots and code alive.
+    ctx.gc_collect_exact();
+    let res2 = ctx
+        .apply(Value::symbol(sym), vec![Value::fixnum(200)])
+        .expect("solo nmjit call after GC should succeed");
+    assert_eq!(res2, Value::fixnum(20100));
+
+    // Redefining the symbol retires the compiled leaf; solo STW GC reclaims it.
+    let cache_registry = ctx
+        .cached_nmjit_era
+        .as_deref()
+        .expect("solo nmjit cache installed")
+        .registry
+        .clone();
+    ctx.retire_nmjit_for_fn(sum_fn);
+    ctx.obarray.set_symbol_function_id(sym, Value::NIL);
+    assert!(
+        cache_registry.has_retired(),
+        "retiring solo nmjit leaf must enqueue retired code"
+    );
+    ctx.gc_collect_exact();
+    assert!(
+        !cache_registry.has_retired(),
+        "solo STW GC must reclaim retired solo nmjit mappings"
+    );
+}

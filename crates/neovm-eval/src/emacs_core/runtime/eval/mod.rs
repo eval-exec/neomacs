@@ -4485,6 +4485,50 @@ impl Context {
         let _ = prev_fn;
     }
 
+    /// Install a solo-Main `NmjitCodeRegistry` (`ring_waiter: None`) and route
+    /// Main bytecode execution through `nmjit` without opening a parallel era.
+    #[cfg(feature = "jit")]
+    pub(crate) fn install_solo_nmjit_cache(&mut self) {
+        if self.cached_nmjit_era.is_some() {
+            return;
+        }
+        let Some(heap_id) = neovm_value::tagged::gc::HeapIdentity::from_legacy_word(
+            self.tagged_heap.tagged_heap_identity(),
+        ) else {
+            return;
+        };
+        self.cached_nmjit_era = Some(Box::new(NmjitMainEraCache {
+            registry: std::sync::Arc::new(
+                crate::emacs_core::jit::parallel::NmjitCodeRegistry::for_era_heap(heap_id),
+            ),
+            ring_waiter: None,
+            turn_stats: std::sync::Arc::new(parallel_entry::driver_core::TurnStats::default()),
+            active_native_anchors: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        }));
+        self.mark_legacy_jit_withdrawn();
+    }
+
+    /// Activate solo-Main `nmjit` on startup/re-arm when `NEOVM_JIT_ENGINE=nmjit`
+    /// is set (Step 12 Phase 12a A/B switch).
+    #[inline]
+    pub(crate) fn install_solo_nmjit_if_enabled(&mut self) {
+        #[cfg(feature = "jit")]
+        if self.role.is_main()
+            && self.cached_nmjit_era.is_none()
+            && parallel_entry::owner_local::nmjit_main_solo_enabled()
+        {
+            self.install_solo_nmjit_cache();
+        }
+    }
+
+    /// Test-only helper enabling solo-Main `nmjit` on this `Context` without
+    /// mutating process environment variables.
+    #[cfg(all(any(test, feature = "test-support"), feature = "jit"))]
+    #[doc(hidden)]
+    pub fn enable_solo_nmjit_for_test(&mut self) {
+        self.install_solo_nmjit_cache();
+    }
+
     /// Always-on QSBR/epoch reclamation participant currently installed on this
     /// `Context` (G6).
     #[inline]

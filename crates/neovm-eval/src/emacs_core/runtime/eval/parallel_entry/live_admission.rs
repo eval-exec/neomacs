@@ -1995,12 +1995,17 @@ impl Context {
         let live_era = guard.commit(era_right, pending_spawns)?;
         #[cfg(feature = "jit")]
         {
-            self.cached_nmjit_era = Some(Box::new(super::super::NmjitMainEraCache {
-                registry: Arc::clone(&live_era.nmjit_registry),
-                ring_waiter: control.era_ring_waiter_handle(),
-                turn_stats: Arc::clone(&live_era.turn_stats),
-                active_native_anchors: Arc::new(std::sync::Mutex::new(Vec::new())),
-            }));
+            if let Some(prev) =
+                self.cached_nmjit_era
+                    .replace(Box::new(super::super::NmjitMainEraCache {
+                        registry: Arc::clone(&live_era.nmjit_registry),
+                        ring_waiter: control.era_ring_waiter_handle(),
+                        turn_stats: Arc::clone(&live_era.turn_stats),
+                        active_native_anchors: Arc::new(std::sync::Mutex::new(Vec::new())),
+                    }))
+            {
+                prev.registry.shutdown_bg_worker();
+            }
         }
 
         self.with_green_runtime(|runtime| {
@@ -2220,6 +2225,7 @@ impl Context {
         // `reset_parallel_activation_on_teardown()` resets only activation state
         // and fast flag while leaving `legacy_jit_withdrawn` monotonic.
         self.reset_parallel_activation_on_teardown();
+        self.install_solo_nmjit_if_enabled();
         let _ = super::super::green::retire_transfer_publication_on_main(self, transfer_pub);
     }
 
@@ -2227,7 +2233,7 @@ impl Context {
     /// parallel era (`B18`), or `None` outside an open era.
     #[cfg_attr(not(any(test, feature = "jit")), allow(dead_code))]
     pub(crate) fn live_era_nmjit_registry(&self) -> Option<Arc<NmjitCodeRegistry>> {
-        self.with_green_runtime(|rt| {
+        self.green_runtime_ref().as_ref().and_then(|rt| {
             rt.live_era
                 .borrow()
                 .as_ref()

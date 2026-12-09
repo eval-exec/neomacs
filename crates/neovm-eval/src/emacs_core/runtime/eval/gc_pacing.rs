@@ -283,6 +283,23 @@ impl Context {
                     }
                 }
             }
+            // In an open parallel era, `KeeperEra::collect_stopped_kind` traces
+            // `nmjit_registry.trace_reloc_roots`. In solo-Main mode
+            // (`ring_waiter.is_none()`), trace them directly here so solo STW /
+            // concurrent GCs root every compiled leaf's embedded constants.
+            if era_cache.ring_waiter.is_none() {
+                group("nmjit_reloc");
+                let mut reloc_roots = Vec::new();
+                if let Err(err) = era_cache.registry.trace_reloc_roots(&mut reloc_roots) {
+                    eprintln!(
+                        "neomacs fatal: solo nmjit reloc root tracing failed during GC ({err:?}); aborting fail-closed"
+                    );
+                    std::process::abort();
+                }
+                for root in reloc_roots {
+                    visit(root);
+                }
+            }
         }
         for frame in &self.bc_frames {
             if frame.fun.is_heap_object()
@@ -996,6 +1013,7 @@ impl Context {
                 .with_legacy_storage_write(super::super::defvar_object::adopt);
         }
         self.obarray.refresh_admission();
+        self.install_solo_nmjit_if_enabled();
     }
 
     #[doc(hidden)]
