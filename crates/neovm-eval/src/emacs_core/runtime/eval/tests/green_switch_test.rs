@@ -1086,7 +1086,10 @@ fn main_mutex_lock_while_other_worker_exits_signals_all_blocked_and_keeps_owner_
 #[test]
 fn main_deadlock_real_wake_clears_only_deadlockable_wait() {
     let mut ev = green();
-    assert_eq!(eval(&mut ev, "(thread-join (make-thread (lambda () 1)))"), "1");
+    assert_eq!(
+        eval(&mut ev, "(thread-join (make-thread (lambda () 1)))"),
+        "1"
+    );
     let control = ev.green_control();
     let main_key = super::ThreadKey::from_id(0);
 

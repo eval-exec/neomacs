@@ -6056,7 +6056,12 @@ impl Control {
                     | Wait::HostRequest(_),
                 )
                 | None => false,
-                Some(prev @ (Wait::Join(_) | Wait::Mutex(_) | Wait::Condition(_) | Wait::Select { .. })) => {
+                Some(
+                    prev @ (Wait::Join(_)
+                    | Wait::Mutex(_)
+                    | Wait::Condition(_)
+                    | Wait::Select { .. }),
+                ) => {
                     // LOW 5: clear a pending Main deadlock verdict ONLY on a
                     // real `Join | Mutex | Condition -> Runnable` transition,
                     // never on a no-op wake or `Select` wake.

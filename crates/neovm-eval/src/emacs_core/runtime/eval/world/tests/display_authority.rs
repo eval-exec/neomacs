@@ -294,7 +294,8 @@ fn era_open_and_teardown_admit_after_killing_category_word_wrapped_buffer() {
 ///    releases both certificates cleanly, and finishes the keeper era without
 ///    `LiveCertificates`.
 #[test]
-fn teardown_certificate_release_reports_busy_helper_and_releases_real_cert_after_participant_exit() {
+fn teardown_certificate_release_reports_busy_helper_and_releases_real_cert_after_participant_exit()
+{
     use neovm_edit::emacs_core::word_wrap::{CachedWordWrapPolicy, WordWrapPolicy};
     use neovm_value::tagged::collection_reads;
 
@@ -374,7 +375,8 @@ fn teardown_certificate_release_reports_busy_helper_and_releases_real_cert_after
     );
 
     let (_, authority_era_reads) = collection_reads::capture(|| ());
-    *authority.held.borrow_mut() = Some(authority_era_reads.expect("canonical era CollectionReads"));
+    *authority.held.borrow_mut() =
+        Some(authority_era_reads.expect("canonical era CollectionReads"));
     let (_, buf_era_reads) = collection_reads::capture(|| ());
     ctx.edit
         .buffers

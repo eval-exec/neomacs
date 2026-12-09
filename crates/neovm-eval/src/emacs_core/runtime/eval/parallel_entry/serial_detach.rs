@@ -418,8 +418,7 @@ static_assertions::assert_not_impl_any!(DetachedOwner: Send, Sync, Clone, Copy);
 
 use crate::emacs_core::eval::AbortOnUnwind;
 
-const SERIAL_DETACH_ABORT_REASON: &str =
-    "a serial owner panicked between its detach steps; it would stay half-detached, so the process aborts";
+const SERIAL_DETACH_ABORT_REASON: &str = "a serial owner panicked between its detach steps; it would stay half-detached, so the process aborts";
 
 impl Context {
     /// Take this owner off its OS thread at the end of a serial turn: refuse
