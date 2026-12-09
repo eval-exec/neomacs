@@ -510,6 +510,12 @@ pub trait DisplayHost {
         None
     }
 
+    /// Enumerate platform logical system colors once per display connection open
+    /// (Win32 `Control Panel\Colors` -> `"System*"` names, GNU `src/w32fns.c:883-927`).
+    fn platform_logical_colors(&self) -> Vec<(String, (u8, u8, u8))> {
+        Vec::new()
+    }
+
     /// Refresh native preferences independently of Lisp's font adoption policy.
     fn update_system_fonts(&mut self, _fonts: SystemFonts) {}
 

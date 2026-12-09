@@ -3504,9 +3504,13 @@ fn image_element_extent(
             );
             (font, cell)
         };
-        let Some(mut request) =
-            super::image::image_resolve_request_from_spec(&spec, environment, colors, font)
-        else {
+        let Some(mut request) = super::image::image_resolve_request_from_spec_with_platform(
+            &spec,
+            environment,
+            colors,
+            font,
+            eval.platform_colors(),
+        ) else {
             return Ok(None);
         };
         request.colors = request
