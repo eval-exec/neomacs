@@ -5,11 +5,20 @@
 //! (GNU's `Vloads_in_progress`, lread.c:237, and `require_nesting_list`,
 //! fns.c:3768), evaluate a file's forms as top-level forms, and `provide`
 //! into `features`. Their bodies take a [`LoadTurn`], and the only way to
-//! get one is [`Context::with_load_turn`], which runs on the thread that
-//! holds the World: the Baton holder, the single owner of a Sim World, or a
-//! parallel owner holding the serial World under a ticket
-//! (`WorldLease::world_held_here`). A new route into a load body that does
-//! not go through the turn therefore does not compile.
+//! get one is [`Context::with_load_turn`]. It is meant to run on the thread
+//! that holds the World: the Baton holder, the single owner of a Sim World,
+//! or a parallel owner holding the serial World under a ticket
+//! (`WorldLease::world_held_here`).
+//!
+//! What the type enforces, and what it does not:
+//! - A route into a load body that does not call `with_load_turn` does not
+//!   compile. Every load funnels through that one mint, the place Phase 4
+//!   turns into the `L_load` acquisition.
+//! - The mint is crate-visible, and today it checks the turn only with a
+//!   debug assertion. So a new mint site in the wrong place still compiles;
+//!   it is caught in debug builds, and by review of the mint sites (the
+//!   load and require subrs, the VM-runtime load, `load_file_with_options`,
+//!   the loadup bootstrap and `require_value`).
 //!
 //! The token is zero-sized and carries no runtime state. It is `!Send`, and
 //! its brand lifetime is invariant and chosen by `with_load_turn`, so it

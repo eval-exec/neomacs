@@ -347,7 +347,14 @@ fn b9_owner_form(file: &str) -> String {
            (lambda ()
              (condition-case e (progn (load {file:?} nil t) 'loaded)
                (error (mutex-lock b9-m)
-                      (setq b9-failed (cons (car (cdr e)) b9-failed))
+                      ;; GNU's data: (error \"Recursive load\" FOUND . IN-PROGRESS),
+                      ;; the found file and the four entries already on the list.
+                      (setq b9-failed
+                            ;; `equal', a primitive: this runtime has no `string=' alias.
+                            (cons (list (car e) (car (cdr e)) (length (cdr (cdr e)))
+                                        (null (delq nil (mapcar (lambda (f) (null (equal f {file:?})))
+                                                                (cdr (cdr e))))))
+                                  b9-failed))
                       (condition-notify b9-cv t)
                       (mutex-unlock b9-m)
                       'failed)))
@@ -393,7 +400,7 @@ fn b9_parallel_owners_share_the_recursive_load_count() {
                            (mapcar (function neomacs-thread-parallel-p) ths))))"
             ),
         );
-        assert_eq!(out, "(4 (\"Recursive load\") 4 (t t t t t))");
+        assert_eq!(out, "(4 ((error \"Recursive load\" 5 t)) 4 (t t t t t))");
     });
 }
 

@@ -23,10 +23,10 @@ use std::sync::Arc;
 /// `SymId` stack is `Send + Sync`; the `LispString` one is exactly as
 /// `Send` as its strings). The count moves only on a load or require.
 #[derive(Debug)]
-pub(crate) struct ConsStack<T>(Option<Arc<ConsCell<T>>>);
+pub(crate) struct ConsStack<T>(Option<Arc<StackLink<T>>>);
 
 #[derive(Debug)]
-struct ConsCell<T> {
+struct StackLink<T> {
     car: T,
     cdr: ConsStack<T>,
 }
@@ -47,7 +47,7 @@ impl<T> ConsStack<T> {
     /// `Fcons (ENTRY, self)`.
     pub(crate) fn push(&mut self, entry: T) {
         let cdr = std::mem::take(self);
-        *self = Self(Some(Arc::new(ConsCell { car: entry, cdr })));
+        *self = Self(Some(Arc::new(StackLink { car: entry, cdr })));
     }
 
     /// The entries, newest first (GNU's list order).

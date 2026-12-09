@@ -1894,7 +1894,11 @@ that returned."
                       (make-thread
                        (lambda ()
                          (condition-case e (progn (load file nil t) 'loaded)
-                           (error (with-mutex neovm-b9-m (push (cadr e) neovm-b9-failed)
+                           (error (with-mutex neovm-b9-m
+                                    ;; GNU's data: (error "Recursive load" FOUND . IN-PROGRESS).
+                                    (push (list (car e) (cadr e) (length (cddr e))
+                                                (seq-every-p (lambda (f) (string= f file)) (cddr e)))
+                                          neovm-b9-failed)
                                               (condition-notify neovm-b9-cv t))
                                   'failed)))))
                     (number-sequence 1 n))))
@@ -1911,7 +1915,7 @@ that returned."
         (neovm-b9-park-loads (expand-file-name "neovm-b9-park.el" dir) 5))
     (delete-directory dir t)))
 "##,
-        expect_test::expect![[r#""OK (4 (\"Recursive load\") 4)""#]],
+        expect_test::expect![[r#""OK (4 ((error \"Recursive load\" 5 t)) 4)""#]],
     );
 }
 

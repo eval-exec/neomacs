@@ -1888,6 +1888,79 @@ fn parking_traces_private_roots_without_world_cells() {
     assert_eq!(parked, expected);
     ev.eval_temp_roots.pop();
 }
+/// B9 r2 pin (lead #22728 N2): the World inline slots live in WORLD-only
+/// root groups. The private walk names neither group, and the full walk
+/// names both, so the pin cannot pass by a group disappearing.
+#[test]
+fn world_inline_slot_groups_stay_out_of_the_private_walk() {
+    let mut ev = green();
+    let private: Vec<_> = ev.private_root_group_names();
+    for name in ["string_payloads", "world_inline_slots"] {
+        assert!(
+            !private.contains(&name),
+            "{name} must not be a private group"
+        );
+    }
+    let mut full = Vec::new();
+    ev.trace_roots(
+        ev.tagged_heap.tagged_heap_identity(),
+        |roots| {
+            neovm_value::tagged::transport::collect_shared_root_gc_roots(&ev.tagged_heap, roots)
+        },
+        &mut |name| full.push(name),
+        &mut |_| {},
+    );
+    for name in ["string_payloads", "world_inline_slots"] {
+        assert!(full.contains(&name), "the full walk traces {name}");
+    }
+    let _ = &mut ev;
+}
+
+/// B9 r2 pin (lead #22728 N2): a propertized file name on the World-wide
+/// `loads_in_progress` keeps its plist alive through the collecting walk, and
+/// stays out of a parking owner's private census, which runs outside the
+/// World turn. RED with the private walk reading `loads_in_progress` again.
+#[test]
+fn a_propertized_load_in_progress_stays_out_of_the_parked_census() {
+    use neovm_value::gc_trace::GcTrace as _;
+    let mut ev = green();
+    let name = ev
+        .eval_str("(propertize \"b9.el\" 'b9 (list 'b9-prop))")
+        .unwrap()
+        .as_lisp_string()
+        .expect("a string")
+        .clone();
+    // The exact values the entry's interval plist roots.
+    let mut plist_roots = Vec::new();
+    name.trace_roots_with(&mut |v| plist_roots.push(v));
+    assert!(!plist_roots.is_empty(), "the entry carries a plist");
+    ev.loads_in_progress.push(name);
+    let mut full = Vec::new();
+    ev.trace_roots(
+        ev.tagged_heap.tagged_heap_identity(),
+        |roots| {
+            neovm_value::tagged::transport::collect_shared_root_gc_roots(&ev.tagged_heap, roots)
+        },
+        &mut |_| {},
+        &mut |v| full.push(v),
+    );
+    for root in &plist_roots {
+        assert!(
+            full.contains(root),
+            "the collecting walk traces the entry's plist"
+        );
+    }
+    let mut parked = Vec::new();
+    ev.trace_private_roots(&mut parked);
+    for root in &plist_roots {
+        assert!(
+            !parked.contains(root),
+            "the parked census must not read the World's loads_in_progress"
+        );
+    }
+    ev.loads_in_progress.clear();
+}
+
 /// Fixed wall-time wait with a runnable peer: report select parks and peer
 /// throughput independently of the peer's machine-dependent turn count.
 #[test]
