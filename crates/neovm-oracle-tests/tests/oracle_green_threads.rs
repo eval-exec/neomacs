@@ -2297,3 +2297,23 @@ fn green_main_deadlock_verdict_when_last_runnable_worker_exits_matches_gnu_contr
     );
     assert_eq!(stdout.trim(), expected);
 }
+
+/// GNU `Fthread_signal` (`src/thread.c:1002-1021`): a signal aimed at the
+/// main thread is queued as a `thread-event`, and the reader dispatches it
+/// through `special-event-map`, which `keyboard.c:14581-14585` binds to
+/// `thread-handle-event`. The handler prints the error and `read-event`
+/// returns nothing (nil at its timeout), instead of handing the raw event to
+/// Lisp.
+#[test]
+fn green_thread_signal_to_main_runs_thread_handle_event() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let ((main (current-thread)))
+  (thread-join (make-thread (lambda () (thread-signal main 'error '("poke"))) "te-sender"))
+  (list (lookup-key special-event-map [thread-event])
+        (read-event nil nil 0.2)))
+"##,
+        expect_test::expect![[r#""OK (thread-handle-event nil)""#]],
+    );
+}

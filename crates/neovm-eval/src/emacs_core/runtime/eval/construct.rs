@@ -2873,6 +2873,16 @@ impl Context {
             }
             _ => {}
         }
+        // GNU `src/keyboard.c:14581-14585` (`#ifdef THREADS_ENABLED`): a
+        // `thread-signal` aimed at the main thread queues a `thread-event`,
+        // which the command loop dispatches here to `thread-handle-event`
+        // (thread.el), so the error message is shown.
+        list_keymap_define(
+            special_event_map,
+            Value::symbol("thread-event"),
+            Value::symbol("thread-handle-event"),
+            neovm_value::tagged::SymbolMode::Bare,
+        );
         // GNU keyboard.c installs file notification events in
         // `special-event-map` when file notification support is present.
         list_keymap_define(
