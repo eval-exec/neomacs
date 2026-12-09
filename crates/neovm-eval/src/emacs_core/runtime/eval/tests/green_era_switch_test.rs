@@ -1042,11 +1042,13 @@ fn l67b_b43_main_excluded_native_released_does_not_livelock_in_era_idle() {
     let (_solo, _wh, _port) = control.close_era(escrowed).expect("close era");
 }
 
-/// HIGH-2b: when a worker exits via `finish_era` Case (i) while Main is the
-/// sole surviving Baton thread and is blocked on a condition variable with NO
+/// HIGH-2b + Main deadlock verdict in `finish_era`: when a worker exits via
+/// `finish_era` Case (i) while Main is blocked on a condition variable with NO
 /// live parallel owner, `finish_era` runs QD2 `query_era_idle_for_deadlock()`,
-/// wakes Main, and returns cleanly so the parked carrier slot never wedges
-/// against `carriers.drain()`.
+/// delivers the `all_threads_blocked()` deadlock verdict to Main WITHOUT
+/// leaking `closing = true` (so subsequent `make-thread` bodies still run and
+/// Main still holds its mutex), and lets the worker's carrier return cleanly
+/// so `carriers.drain()` never wedges.
 #[test]
 fn l67b_b43_worker_exit_with_blocked_main_and_no_peer_reports_deadlock_and_drains_carrier() {
     run_in_live_green_era(
@@ -1065,25 +1067,93 @@ fn l67b_b43_worker_exit_with_blocked_main_and_no_peer_reports_deadlock_and_drain
         },
         false,
         |_state, _port, _home, _idle_receipt| {},
-        move |main, _control| {
+        move |main, control| {
             // Spawn a worker that yields once and exits WITHOUT notifying
             // b43-fin-cv, while Main locks b43-fin-mx and blocks in
             // condition-wait. When the worker exits, finish_era enters Case (i)
-            // with Main blocked and no live parallel owner -> QD2 wakes Main
-            // and the worker's carrier returns cleanly (so retire's
-            // carriers.drain() completes instead of wedging).
+            // with Main blocked and no live parallel owner -> QD2 records
+            // `main_deadlock`, wakes Main with `all_threads_blocked()`, keeps
+            // `closing == false`, keeps `b43-fin-mx` held, and returns the
+            // carrier cleanly so `carriers.drain()` completes.
             let out = eval(
                 main,
                 "(progn
                    (mutex-lock b43-fin-mx)
                    (make-thread (lambda () (thread-yield) 'worker-exited))
-                   (condition-wait b43-fin-cv)
-                   (mutex-unlock b43-fin-mx)
-                   'woken-by-qd2)",
+                   (list (condition-case e
+                             (progn (condition-wait b43-fin-cv) 'spurious-wake)
+                           (error (car (cdr e))))
+                         (condition-case nil (progn (mutex-unlock b43-fin-mx) 'unlocked)
+                           (error 'not-held))
+                         (thread-join (make-thread (lambda () 'after-era-dl)))))",
             );
             assert_eq!(
-                out, "woken-by-qd2",
-                "HIGH-2b: finish_era QD2 must wake blocked Main and let carrier exit cleanly"
+                out,
+                "(\"All threads are blocked: this one would wait forever (GNU Emacs hangs here; neomacs signals)\" unlocked after-era-dl)",
+                "HIGH-2b: finish_era QD2 must deliver all-blocked verdict, keep mutex held, avoid closing leak, and drain carrier cleanly"
+            );
+            assert!(
+                !control.is_closing(),
+                "finish_era Main deadlock verdict must not leak Control::closing"
+            );
+        },
+    );
+}
+
+/// Era `finish_era` mixed case: Main blocks in `thread-join` on a sibling
+/// Baton worker `w-sib` parked on `cv-sib` while a second runnable worker
+/// `w-exit` exits via `finish_era`. `finish_era` must wake ONLY Main with the
+/// deadlock verdict, leaving `w-sib` alive and blocked on `cv-sib` and
+/// `closing == false`, so Main can later notify `cv-sib` and join `w-sib`.
+#[test]
+fn finish_era_deadlock_verdict_wakes_only_main_and_leaves_sibling_blocked() {
+    run_in_live_green_era(
+        "finish-era-sib-dl",
+        |src| {
+            assert_eq!(
+                eval(
+                    src,
+                    "(progn
+                       (setq fes-mx (make-mutex \"fes-mx\"))
+                       (setq fes-cv (make-condition-variable fes-mx \"fes-cv\"))
+                       'ok)"
+                ),
+                "ok"
+            );
+        },
+        false,
+        |_state, _port, _home, _idle_receipt| {},
+        move |main, control| {
+            let out = eval(
+                main,
+                "(progn
+                   (setq fes-sib
+                         (make-thread
+                          (lambda ()
+                            (mutex-lock fes-mx)
+                            (condition-wait fes-cv)
+                            (mutex-unlock fes-mx)
+                            'sib-woke)))
+                   (make-thread (lambda () (thread-yield) 'exiter-done))
+                   (list (condition-case e
+                             (list 'joined (thread-join fes-sib))
+                           (error (car (cdr e))))
+                         (thread-live-p fes-sib)
+                         (eq (thread--blocker fes-sib) fes-cv)
+                         (progn
+                           (mutex-lock fes-mx)
+                           (condition-notify fes-cv)
+                           (mutex-unlock fes-mx)
+                           (thread-join fes-sib))))",
+            );
+            assert_eq!(
+                out,
+                "(\"All threads are blocked: this one would wait forever (GNU Emacs hangs here; neomacs signals)\" t t sib-woke)",
+                "finish_era deadlock verdict must wake only Main, keep sibling blocked on fes-cv, and let later notify+join succeed"
+            );
+            assert!(
+                !control.is_closing(),
+                "finish_era deadlock verdict must leave closing == false"
             );
         },
     );
