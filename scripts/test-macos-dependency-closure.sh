@@ -10,7 +10,14 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$root/tmp/dep-closure-test"
-rm -rf "$work"
+cleanup() {
+  if [[ -e "$work" ]]; then
+    chmod -R u+w "$work" 2>/dev/null || true
+    rm -rf "$work"
+  fi
+}
+trap cleanup EXIT
+cleanup
 mkdir -p "$work/bin" "$work/brew/lib" "$work/app/Contents/MacOS" "$work/app/Contents/Frameworks"
 
 cat > "$work/bin/file" <<'EOF'
