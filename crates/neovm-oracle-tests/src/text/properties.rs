@@ -145,6 +145,80 @@ fn oracle_prop_erase_and_insert_reclaims_dead_intervals() {
 }
 
 #[test]
+fn oracle_prop_sparse_interval_delete_preserves_queries_and_anchors() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    // The 512 alternating runs and deletion down to two survivors match
+    // sparse_interval_arena_compacts_after_partial_delete.
+    let form = r#"
+(progn
+  (require 'text-property-search)
+  (with-temp-buffer
+    (buffer-disable-undo)
+    (let ((left-value (vector 'left))
+          (right-value (list 'right))
+          (inserted-value (vector 'inserted)))
+      (insert (make-string 512 ?a))
+      (dotimes (i 512)
+        (put-text-property (1+ i) (+ i 2) 'token
+                           (if (= (% i 2) 0) left-value right-value)))
+      (let* ((left (copy-marker 1))
+             (middle (copy-marker 256))
+             (right (copy-marker 512 t))
+             (tail (copy-marker (point-max)))
+             (overlay (make-overlay left tail))
+             (intervals (object-intervals (current-buffer)))
+             (left-plist (text-properties-at left))
+             (right-plist (text-properties-at right))
+             (positions
+              (lambda ()
+                (list (marker-position left) (marker-position middle)
+                      (marker-position right) (marker-position tail)
+                      (overlay-start overlay) (overlay-end overlay))))
+             (search
+              (lambda (start value)
+                (save-excursion
+                  (goto-char start)
+                  (let ((match (text-property-search-forward 'token value #'eq)))
+                    (list (prop-match-beginning match) (prop-match-end match)
+                          (eq (prop-match-value match) value) (point))))))
+             (before
+              (list (length intervals)
+                    (funcall positions)
+                    (next-single-property-change left 'token)
+                    (funcall search left right-value)
+                    (funcall search 511 right-value))))
+        (delete-region 2 512)
+        (let* ((survivors (object-intervals (current-buffer)))
+               (after-delete
+                (list (length survivors)
+                      (funcall positions)
+                      (eq (text-properties-at left) left-plist)
+                      (eq (text-properties-at right) right-plist)
+                      (next-single-property-change left 'token)
+                      (next-single-property-change right 'token)
+                      (funcall search left left-value)
+                      (funcall search left right-value))))
+          (goto-char middle)
+          (insert (propertize "x" 'token inserted-value))
+          (list :before before
+                :after-delete after-delete
+                :after-insert
+                (list (length (object-intervals (current-buffer)))
+                      (buffer-substring-no-properties (point-min) (point-max))
+                      (funcall positions)
+                      (next-single-property-change left 'token)
+                      (next-single-property-change middle 'token)
+                      (funcall search left inserted-value)
+                      (funcall search middle right-value))))))))
+"#;
+    let expect = expect_test::expect![[
+        r#""OK (:before (512 (1 256 512 513 1 513) 2 (2 3 t 3) (512 513 t 513)) :after-delete (2 (1 2 2 3 1 3) t t 2 nil (1 2 t 2) (2 3 t 3)) :after-insert (3 \"axa\" (1 2 3 4 1 4) 2 3 (2 3 t 3) (3 4 t 4)))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
 fn oracle_prop_propertize_preserves_string() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 
