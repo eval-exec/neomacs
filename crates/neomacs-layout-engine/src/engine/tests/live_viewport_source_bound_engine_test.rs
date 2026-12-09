@@ -808,7 +808,19 @@ fn gui_pixels_until_caps_read_via_production_viewport_char_horizon_and_retries_c
     // 400 (byte 399, line 10's `\n`) and a large pixel budget (`1600px` = 100
     // rows). `ViewportCharHorizon -> WindowCharsWithinStop` must cap the read
     // at 2 preserved newlines starting at byte 399 (line 10's `\n` + line 11's
-    // `\n` = 11 * 40 B = 440 B) with 0 retries (uncapped would read ~10 KB+).
+    // `\n` = 11 * 40 B = 440 B) with 0 retries (uncapped would read ~10 KB+),
+    // and match an independent uncapped `Rows` reference for the exact 10 rows.
+    let reference = engine
+        .query_window_layout(
+            &mut eval,
+            frame_id,
+            window_id,
+            WindowLayoutQueryScope::Rows {
+                start: LispCharPos1::new(1),
+                count: NonZeroUsize::new(10).unwrap(),
+            },
+        )
+        .expect("reference 10-row query");
     reset_viewport_read_retries_for_test();
     let capped = engine
         .query_window_layout(
@@ -828,12 +840,17 @@ fn gui_pixels_until_caps_read_via_production_viewport_char_horizon_and_retries_c
         440,
         "production GUI PixelsUntil must cap text_buf via WindowCharsWithinStop (11 * 40 B = 440 B)"
     );
-    assert!(capped.end() >= LispCharPos1::new(401));
+    assert_eq!(
+        capped.end(),
+        reference.end(),
+        "capped GUI PixelsUntil end must match the independent 10-row reference exactly"
+    );
 
     // Case 2: force `QueryHorizonExhausted -> WindowTextReadBudget::grow() ->
     // CharHorizon` on the same GUI `PixelsUntil` query using `AllowanceGuard`
-    // (80 chars < stop at char 400). Must retry through `grow()` and produce
-    // the exact same `end()` as the single-attempt capped query.
+    // (80 chars < stop at char 400, so attempt 1 falls back to the 80-char
+    // `WindowChars` horizon and exhausts it). Must retry through `grow()` and
+    // produce the exact same `end()` as the single-attempt capped query.
     reset_viewport_read_retries_for_test();
     let retried = {
         let _guard = AllowanceGuard::set(80);
@@ -848,15 +865,56 @@ fn gui_pixels_until_caps_read_via_production_viewport_char_horizon_and_retries_c
                     stop_after: LispCharPos1::new(400),
                 },
             )
-            .expect("gui pixels_until retry after stop cap")
+            .expect("gui pixels_until retry after char horizon cap")
     };
     assert!(
         viewport_read_retries_for_test() >= 1,
-        "forced 80-char allowance must exhaust WindowCharsWithinStop and retry via grow() -> CharHorizon"
+        "forced 80-char allowance must exhaust the ViewportCharHorizon cap and retry via grow() -> CharHorizon"
     );
     assert_eq!(
         retried.end(),
         capped.end(),
         "retried GUI PixelsUntil must match single-attempt PixelsUntil end exactly"
+    );
+
+    // Case 3: pre-start `stop_after` (`stop_after: 1` < `start: 401`):
+    // `WindowCharsWithinStop` clamps `stop_byte` to `window_start` (byte 400),
+    // caps the read at 2 preserved newlines (`2 * 40 B = 80 B`) with a
+    // `WindowRows` boundary, completes in 0 retries, and matches a 1-row
+    // reference starting at char 401.
+    let pre_start_ref = engine
+        .query_window_layout(
+            &mut eval,
+            frame_id,
+            window_id,
+            WindowLayoutQueryScope::Rows {
+                start: LispCharPos1::new(401),
+                count: NonZeroUsize::new(1).unwrap(),
+            },
+        )
+        .expect("reference 1-row query at 401");
+    reset_viewport_read_retries_for_test();
+    let pre_start = engine
+        .query_window_layout(
+            &mut eval,
+            frame_id,
+            window_id,
+            WindowLayoutQueryScope::PixelsUntil {
+                start: LispCharPos1::new(401),
+                height: NonZeroUsize::new(1600).unwrap(),
+                stop_after: LispCharPos1::new(1),
+            },
+        )
+        .expect("gui pixels_until pre-start stop");
+    assert_eq!(viewport_read_retries_for_test(), 0);
+    assert_eq!(
+        engine.text_buf.len(),
+        80,
+        "pre-start stop_after must cap text_buf at 2 preserved newlines from window_start (80 B)"
+    );
+    assert_eq!(
+        pre_start.end(),
+        pre_start_ref.end(),
+        "pre-start stop_after GUI PixelsUntil end must match 1-row reference"
     );
 }

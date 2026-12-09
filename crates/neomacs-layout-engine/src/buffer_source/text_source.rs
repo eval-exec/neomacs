@@ -745,7 +745,9 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         // Overlay faces come from the shared ascending-priority collector.
         // Preserve the complete logical source stack so the resolver merges
         // every lface attribute before realizing inverse-video once.
-        let sources = crate::neovm_bridge::overlay_faces_at(self.buffer, bytepos, self.window_id)
+        let sources = self
+            .face_property
+            .overlay_faces_at(self.buffer, bytepos, self.window_id)
             .into_sources(text_face);
         context.resolve_face_sources(self.base_face, &sources)
     }

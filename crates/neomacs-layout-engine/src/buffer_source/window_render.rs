@@ -1060,10 +1060,14 @@ mod face_keyword_identity_tests {
         assert!(!is_face_keyword(unique));
         assert!(neovm_core::emacs_core::intern::lookup_interned(":foo-probe-unique").is_none());
     }
+}
+
+#[cfg(test)]
+mod viewport_read_budget_tests {
+    use super::{CharLen, ViewportSourceReadMode, WindowTextReadBudget};
 
     #[test]
     fn viewport_char_horizon_grow_promotes_to_char_horizon_914() {
-        use super::{CharLen, ViewportSourceReadMode, WindowTextReadBudget};
         let initial = WindowTextReadBudget {
             chars: CharLen::new(512),
             mode: ViewportSourceReadMode::ViewportCharHorizon,

@@ -870,6 +870,127 @@ mod category_capture_tests {
     }
 
     #[test]
+    fn absent_overlay_fast_paths_latch_range_view_underflow_914() {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        eval.eval_str(
+            "(progn
+               (insert (make-string 240 ?a))
+               (goto-char 20)
+               (insert \"\\n\")
+               (goto-char 40)
+               (insert \"\\n\")
+               (let ((below (make-overlay 10 30)))
+                 (overlay-put below 'display \"X\")
+                 (overlay-put below 'mouse-face 'highlight)
+                 (overlay-put below 'before-string \"[\")))",
+        )
+        .unwrap();
+        let id = eval.buffer_manager().current_buffer().unwrap().id();
+        let make_captured_range_view = || {
+            let buffer = eval.buffer_manager().get(id).unwrap();
+            LayoutBufferSnapshot::from_buffer_for_window_with_symbols_and_source(
+                buffer,
+                eval.variables(),
+                Some((0, 64)),
+                Some((100, 200)),
+                crate::display_property::DisplayPropertyTarget::Graphical,
+                SymbolMode::Bare,
+                &eval.owned_root_retainer(),
+                OverlaySourceMode::Captured,
+            )
+        };
+
+        // 1. overlay_or_text_source_at (absent display property in range view)
+        let snap = make_captured_range_view();
+        let lookup = crate::neovm_bridge::LayoutCharPropertyLookup::new(
+            &snap,
+            Value::symbol(crate::fixed_symbols::DISPLAY),
+        );
+        let _ = lookup.overlay_or_text_source_at(&snap, EmacsBytePos::new(150), None);
+        assert!(!snap.layout_overlay_view_start_underflow());
+        let _ = lookup.overlay_or_text_source_at(&snap, EmacsBytePos::new(50), None);
+        assert!(
+            snap.layout_overlay_view_start_underflow(),
+            "overlay_or_text_source_at fast path below capture floor must latch underflow"
+        );
+
+        // 2. find_nth_preserved_newline_within (absent display/invisible/composition in range view)
+        let snap = make_captured_range_view();
+        let access = crate::neovm_bridge::RustBufferAccess::new(&snap);
+        let _ = access.find_nth_preserved_newline_within(150, 180, 1);
+        assert!(!snap.layout_overlay_view_start_underflow());
+        let _ = access.find_nth_preserved_newline_within(10, 60, 1);
+        assert!(
+            snap.layout_overlay_view_start_underflow(),
+            "find_nth_preserved_newline_within fast path below capture floor must latch underflow"
+        );
+
+        // 3. LayoutCharPropertyLookup::overlay_faces_at on an empty range view
+        let snap = make_captured_range_view();
+        let face_lookup = crate::neovm_bridge::LayoutCharPropertyLookup::new(
+            &snap,
+            Value::symbol(crate::fixed_symbols::FACE),
+        );
+        let _ = face_lookup.overlay_faces_at(&snap, EmacsBytePos::new(150), None);
+        assert!(!snap.layout_overlay_view_start_underflow());
+        let _ = face_lookup.overlay_faces_at(&snap, EmacsBytePos::new(50), None);
+        assert!(
+            snap.layout_overlay_view_start_underflow(),
+            "overlay_faces_at empty-view fast path below capture floor must latch underflow"
+        );
+
+        // 4. RustTextPropAccess::overlay_strings_at (absent before/after-string in range view)
+        let snap = make_captured_range_view();
+        let props = crate::neovm_bridge::RustTextPropAccess::new(&snap);
+        let _ = props.overlay_strings_at(150);
+        assert!(!snap.layout_overlay_view_start_underflow());
+        let _ = props.overlay_strings_at(50);
+        assert!(
+            snap.layout_overlay_view_start_underflow(),
+            "overlay_strings_at fast path below capture floor must latch underflow"
+        );
+    }
+
+    #[test]
+    fn category_only_overlays_preserve_display_and_newline_preservation_914() {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        eval.eval_str(
+            "(progn
+               (insert \"abc\\ndef\\nghi\\n\")
+               (put 'cat-disp-914 'display \"REPL\")
+               (put 'cat-inv-914 'invisible t)
+               (let ((o1 (make-overlay 1 3))
+                     (o2 (make-overlay 3 6)))
+                 (overlay-put o1 'category 'cat-disp-914)
+                 (overlay-put o2 'category 'cat-inv-914)))",
+        )
+        .unwrap();
+        let id = eval.buffer_manager().current_buffer().unwrap().id();
+        let buffer = eval.buffer_manager().get(id).unwrap();
+        let snap = LayoutBufferSnapshot::from_buffer_with_obarray(buffer, eval.variables());
+
+        // Category-only overlay supplying `display` is not skipped by overlay_or_text_source_at.
+        let disp_lookup = crate::neovm_bridge::LayoutCharPropertyLookup::new(
+            &snap,
+            Value::symbol(crate::fixed_symbols::DISPLAY),
+        );
+        let src = disp_lookup
+            .overlay_or_text_source_at(&snap, EmacsBytePos::new(0), None)
+            .expect("category-only display overlay must resolve");
+        assert!(src.overlay.is_some());
+        assert_eq!(src.value.as_utf8_str(), Some("REPL"));
+
+        // Category-only overlay supplying `invisible` over byte 3's `\n` skips that
+        // newline and lands after byte 7's `\n` (byte 8) in find_nth_preserved_newline_within.
+        let access = crate::neovm_bridge::RustBufferAccess::new(&snap);
+        assert_eq!(
+            access.find_nth_preserved_newline_within(0, 12, 1),
+            Some(8),
+            "category-only invisible overlay covering byte 3 newline must skip to byte 8"
+        );
+    }
+
+    #[test]
     fn category_capture_keeps_text_and_overlay_symbol_properties() {
         let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
         eval.eval_str(

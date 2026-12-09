@@ -235,6 +235,32 @@ impl<'a, B: LayoutBufferView + ?Sized> MouseFaceRuns<'a, B> {
             // proof instead of making the core cursor support unbounded seeks.
             self.overlays = None;
             let buffer: &'a B = self.buffer;
+            if !self
+                .property
+                .overlays_may_carry_property_at(buffer.layout_overlays(), bytepos)
+            {
+                let text_value = self
+                    .property
+                    .text_value_at(buffer, bytepos)
+                    .and_then(NonNilMouseFace::new);
+                let cached = if let Some(value) = text_value {
+                    record_text_extent_query();
+                    let text_extent = self
+                        .property
+                        .effective_text_extent_at(buffer, bytepos, self.semantic_bounds)
+                        .expect("an active text property has a non-empty extent");
+                    let resolved = ResolvedMouseFace {
+                        value,
+                        range: text_extent,
+                        owner: MouseFaceOwner::Text,
+                    };
+                    CachedMouseFaceRun::active(text_extent, resolved)
+                } else {
+                    CachedMouseFaceRun::absent(stable.range())
+                };
+                self.cached = Some(cached);
+                return cached.resolved;
+            }
             let property_value = MouseFaceOverlayProperty {
                 buffer,
                 property: self.property.clone(),
@@ -367,5 +393,65 @@ impl<'a, B: LayoutBufferView + ?Sized> MouseFaceRuns<'a, B> {
         };
         self.cached = Some(cached);
         cached.resolved
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::neovm_bridge::{LayoutBufferSnapshot, LayoutBufferView, OverlaySourceMode};
+    use neovm_core::tagged::value::SymbolMode;
+
+    #[test]
+    fn mouse_face_runs_absent_fast_path_latches_range_view_underflow_914() {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        eval.eval_str(
+            "(progn
+               (insert (make-string 240 ?a))
+               (let ((below (make-overlay 10 30)))
+                 (overlay-put below 'mouse-face 'highlight)))",
+        )
+        .unwrap();
+        let id = eval.buffer_manager().current_buffer().unwrap().id();
+        let make_captured_range_view = || {
+            let buffer = eval.buffer_manager().get(id).unwrap();
+            LayoutBufferSnapshot::from_buffer_for_window_with_symbols_and_source(
+                buffer,
+                eval.variables(),
+                Some((0, 64)),
+                Some((100, 200)),
+                crate::display_property::DisplayPropertyTarget::Graphical,
+                SymbolMode::Bare,
+                &eval.owned_root_retainer(),
+                OverlaySourceMode::Captured,
+            )
+        };
+
+        let snap = make_captured_range_view();
+        let mut runs = MouseFaceRuns::new(
+            &snap,
+            EmacsByteRange::new(EmacsBytePos::new(100), EmacsBytePos::new(200)),
+            None,
+        );
+        let _ = runs.resolve(
+            EmacsBytePos::new(150),
+            MouseFaceStableRun::starting_at(EmacsBytePos::new(150), EmacsBytePos::new(160)),
+        );
+        assert!(!snap.layout_overlay_view_start_underflow());
+
+        let snap = make_captured_range_view();
+        let mut runs = MouseFaceRuns::new(
+            &snap,
+            EmacsByteRange::new(EmacsBytePos::new(0), EmacsBytePos::new(200)),
+            None,
+        );
+        let _ = runs.resolve(
+            EmacsBytePos::new(50),
+            MouseFaceStableRun::starting_at(EmacsBytePos::new(50), EmacsBytePos::new(60)),
+        );
+        assert!(
+            snap.layout_overlay_view_start_underflow(),
+            "MouseFaceRuns::resolve absent-property fast path below capture floor must latch underflow"
+        );
     }
 }

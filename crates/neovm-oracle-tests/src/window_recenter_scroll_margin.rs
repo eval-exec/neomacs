@@ -108,3 +108,45 @@ fn oracle_scroll_and_vertical_motion_across_hunk_overlays_914() {
         expect,
     );
 }
+
+#[test]
+fn oracle_fontified_property_with_unrelated_and_semantic_overlays_914() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let expect = expect_test::expect![[
+        r#""OK ((t nil t) (from-ov nil) (nil from-cat nil) (nil from-alias) (nil))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(
+        r#"(with-temp-buffer
+  (insert "abcdefghij\n")
+  (put-text-property 1 (point-max) 'fontified t)
+  (put-text-property 4 7 'fontified nil)
+  (let ((o-face (make-overlay 1 10))
+        (o-evap (make-overlay 3 8)))
+    (overlay-put o-face 'face 'bold)
+    (overlay-put o-evap 'evaporate t)
+    (let ((r1 (list (get-char-property 1 'fontified)
+                    (get-char-property 4 'fontified)
+                    (get-char-property 7 'fontified)))
+          (o-font (make-overlay 4 5)))
+      (overlay-put o-font 'fontified 'from-ov)
+      (let ((r2 (list (get-char-property 4 'fontified)
+                      (get-char-property 5 'fontified))))
+        (delete-overlay o-font)
+        (put 'cat-914 'fontified 'from-cat)
+        (let ((o-cat (make-overlay 5 6)))
+          (overlay-put o-cat 'category 'cat-914)
+          (let ((r3 (list (get-char-property 4 'fontified)
+                          (get-char-property 5 'fontified)
+                          (get-char-property 6 'fontified))))
+            (delete-overlay o-cat)
+            (let ((o-alias (make-overlay 6 7)))
+              (overlay-put o-alias 'my-font-914 'from-alias)
+              (let ((r4 (let ((char-property-alias-alist '((fontified my-font-914))))
+                          (list (get-char-property 5 'fontified)
+                                (get-char-property 6 'fontified))))
+                    (r5 (list (get-char-property 6 'fontified))))
+                (list r1 r2 r3 r4 r5)))))))))"#,
+        expect,
+    );
+}

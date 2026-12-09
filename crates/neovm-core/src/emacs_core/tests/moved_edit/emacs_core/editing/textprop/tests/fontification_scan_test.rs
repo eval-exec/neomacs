@@ -121,7 +121,7 @@ fn fontification_scan_refuses_every_resolver_fallback_and_overlay() {
         "(set (make-local-variable 'default-text-properties) '(fontified t))",
         "(set (make-local-variable 'default-text-properties) '(fontified nil))",
         "(let ((o (make-overlay 1 3))) (overlay-put o 'fontified t))",
-        "(let ((o (make-overlay 2 5))) (overlay-put o 'face 'bold))",
+        "(let ((o (make-overlay 2 5))) (overlay-put o 'category 'fs-cat))",
         "(let ((o (make-overlay 2 5))) (overlay-put o 'fontified nil))",
     ] {
         let mut ctx = crate::test_utils::new_context();
@@ -158,6 +158,70 @@ fn fontification_scan_reacquires_live_state_after_source_changes() {
     ctx.eval_str("(let ((o (make-overlay 2 3))) (overlay-put o 'fontified t))")
         .unwrap();
     assert_eq!(scan(&ctx, 2, 7), FontificationScanAdmission::UseGeneric);
+}
+
+#[test]
+fn fontification_scan_admits_raw_and_caches_with_unrelated_overlays_914() {
+    let mut ctx = crate::test_utils::new_context();
+    ctx.eval_str(
+        "(progn
+           (insert \"abcdefgh\")
+           (put-text-property 1 9 'fontified t)
+           (let ((o1 (make-overlay 1 9))
+                 (o2 (make-overlay 2 6))
+                 (o3 (make-overlay 3 7)))
+             (overlay-put o1 'face 'bold)
+             (overlay-put o2 'evaporate t)
+             (overlay-put o3 'magit-section t)))",
+    )
+    .expect("unrelated overlays");
+
+    // Overlays carrying neither `fontified` nor `category` (and with no
+    // `char-property-alias-alist` entry for `fontified`) cannot supply
+    // `fontified` per GNU `lookup_char_property` / `get_char_property_and_overlay`.
+    let _ = take_fontification_raw_scans();
+    assert_eq!(scan(&ctx, 1, 9), FontificationScanAdmission::Raw(None));
+    assert_eq!(take_fontification_raw_scans(), 1);
+    // Repeat scan hits `verified_fontified_span` without rescanning intervals.
+    assert_eq!(scan(&ctx, 1, 9), FontificationScanAdmission::Raw(None));
+    assert_eq!(take_fontification_raw_scans(), 0);
+
+    // Unfontified hole is reported via Raw while unrelated overlays remain.
+    ctx.eval_str("(put-text-property 4 5 'fontified nil)")
+        .unwrap();
+    assert_raw(&ctx, 1, 9);
+    assert_eq!(
+        scan(&ctx, 1, 9),
+        FontificationScanAdmission::Raw(Some(LispCharPos1::new(4)))
+    );
+    ctx.eval_str("(put-text-property 4 5 'fontified t)")
+        .unwrap();
+    assert_eq!(scan(&ctx, 1, 9), FontificationScanAdmission::Raw(None));
+
+    // Adding an overlay with `fontified` immediately forces UseGeneric (even
+    // after verified_fontified_span cached 1..9); deleting it restores Raw.
+    ctx.eval_str(
+        "(progn
+           (defvar fs-914-ov (make-overlay 2 4))
+           (overlay-put fs-914-ov 'fontified t))",
+    )
+    .unwrap();
+    assert_eq!(scan(&ctx, 1, 9), FontificationScanAdmission::UseGeneric);
+    ctx.eval_str("(delete-overlay fs-914-ov)").unwrap();
+    assert_eq!(scan(&ctx, 1, 9), FontificationScanAdmission::Raw(None));
+
+    // Adding an overlay with `category` immediately forces UseGeneric; deleting
+    // it restores Raw.
+    ctx.eval_str(
+        "(progn
+           (put 'fs-914-cat 'fontified t)
+           (setq fs-914-ov (make-overlay 2 4))
+           (overlay-put fs-914-ov 'category 'fs-914-cat))",
+    )
+    .unwrap();
+    assert_eq!(scan(&ctx, 1, 9), FontificationScanAdmission::UseGeneric);
+    ctx.eval_str("(delete-overlay fs-914-ov)").unwrap();
+    assert_eq!(scan(&ctx, 1, 9), FontificationScanAdmission::Raw(None));
 }
 
 fn scan(ctx: &Context, from: i64, end: i64) -> FontificationScanAdmission {
