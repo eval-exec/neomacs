@@ -1920,10 +1920,22 @@ impl Context {
         result
     }
 
-    #[tracing::instrument(level = "info", skip(self), err(Debug))]
+    /// GNU `Frequire`. The body runs under the World turn (B9 Part 2): it
+    /// pushes the World-wide `require_stack` and loads.
     #[doc(hidden)]
     pub fn require_value(
         &mut self,
+        feature: Value,
+        filename: Option<Value>,
+        noerror: Option<Value>,
+    ) -> EvalResult {
+        self.with_load_turn(|eval, turn| eval.require_in_turn(turn, feature, filename, noerror))
+    }
+
+    #[tracing::instrument(name = "require_value", level = "info", skip(self, turn), err(Debug))]
+    fn require_in_turn(
+        &mut self,
+        turn: super::LoadTurn<'_>,
         feature: Value,
         filename: Option<Value>,
         noerror: Option<Value>,
@@ -1988,6 +2000,7 @@ impl Context {
                                 // GNU records "rx"/"rx.elc".
                                 super::super::load::load_file_with_requested_and_found_options(
                                     eval,
+                                    turn,
                                     &path,
                                     &requested,
                                     &found,

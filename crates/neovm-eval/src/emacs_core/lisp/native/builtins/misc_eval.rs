@@ -886,9 +886,11 @@ pub(crate) fn builtin_load(eval: &mut super::eval::Context, args: Vec<Value>) ->
                 args.get(1).is_some_and(|v| v.is_truthy()),
                 args.get(2).is_some_and(|v| v.is_truthy()),
             );
-            super::load::load_file_with_requested_and_found_options(
-                eval, &path, &requested, &found, options,
-            )
+            eval.with_load_turn(|eval, turn| {
+                super::load::load_file_with_requested_and_found_options(
+                    eval, turn, &path, &requested, &found, options,
+                )
+            })
             .map_err(eval_error_to_flow)
         }
     }

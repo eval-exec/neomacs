@@ -94,6 +94,7 @@ pub use world::Baton;
 // the real crate so that its crate-private constructor, not a fixture-local
 // copy of the source, is the rejected item.
 pub(crate) use world::WorldSlot;
+pub(crate) use world::load_turn::LoadTurn;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use world::sole_owner::SoleOwnerDriver;

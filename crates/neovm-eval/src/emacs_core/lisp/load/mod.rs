@@ -1249,10 +1249,13 @@ pub fn builtin_load_in_vm_runtime(
             for root in &extra_roots {
                 shared.push_specpdl_root(*root);
             }
-            let result = load_file_with_requested_and_found_options(
-                shared, &path, &requested, &found, options,
-            )
-            .map_err(neovm_value::error::flow_from_eval_error);
+            let result = shared
+                .with_load_turn(|shared, turn| {
+                    load_file_with_requested_and_found_options(
+                        shared, turn, &path, &requested, &found, options,
+                    )
+                })
+                .map_err(neovm_value::error::flow_from_eval_error);
             shared.restore_specpdl_roots(root_scope);
             result
         }
@@ -2440,21 +2443,30 @@ pub(crate) fn load_file_with_options(
     let path = std::path::Path::new(&expanded);
     tracing::info!("load {}", path.display());
     let requested = load_path_lisp_string(path);
-    load_file_with_requested_and_found_options(eval, path, &requested, &requested, options)
+    eval.with_load_turn(|eval, turn| {
+        load_file_with_requested_and_found_options(
+            eval, turn, path, &requested, &requested, options,
+        )
+    })
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn load_file_with_found_options(
     eval: &mut super::eval::Context,
+    turn: super::eval::LoadTurn<'_>,
     path: &Path,
     found: &LispString,
     options: LoadOptions,
 ) -> Result<Value, EvalError> {
-    load_file_with_requested_and_found_options(eval, path, found, found, options)
+    load_file_with_requested_and_found_options(eval, turn, path, found, found, options)
 }
 
+/// The load body every file load funnels into: GNU `Fload` from the
+/// `Vloads_in_progress` check on. It pushes the World-wide
+/// `loads_in_progress`, so it runs only under the World turn (B9 Part 2).
 pub(crate) fn load_file_with_requested_and_found_options(
     eval: &mut super::eval::Context,
+    _turn: super::eval::LoadTurn<'_>,
     path: &Path,
     requested: &LispString,
     found: &LispString,
@@ -6732,13 +6744,16 @@ pub fn bootstrap_evaluator_for_loadup(
         // expansion falls back instead of aborting the load.
         let loadup_result = {
             let _image_construction = ImageConstructionExpansionScope::enter();
-            load_file_with_requested_and_found_options(
-                &mut eval,
-                &loadup_path,
-                &loadup_requested,
-                &loadup_found,
-                LoadOptions::EXPLICIT,
-            )
+            eval.with_load_turn(|eval, turn| {
+                load_file_with_requested_and_found_options(
+                    eval,
+                    turn,
+                    &loadup_path,
+                    &loadup_requested,
+                    &loadup_found,
+                    LoadOptions::EXPLICIT,
+                )
+            })
         };
         match loadup_result {
             Ok(_) => tracing::info!("loadup.el completed successfully"),

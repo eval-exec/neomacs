@@ -1,0 +1,12 @@
+error: lifetime may not live long enough
+ --> tests/load_turn_ui/keep_a_turn_past_its_call.rs:5:35
+  |
+5 |     with_load_turn(ctx, |_, turn| turn)
+  |                             ----- ^^^^ returning this value requires that `'1` must outlive `'2`
+  |                             |   |
+  |                             |   return type of closure is neovm_core::load_turn_contract::LoadTurn<'2>
+  |                             has type `neovm_core::load_turn_contract::LoadTurn<'1>`
+  |
+  = note: requirement occurs because of the type `neovm_core::load_turn_contract::LoadTurn<'_>`, which makes the generic argument `'_` invariant
+  = note: the struct `neovm_core::load_turn_contract::LoadTurn<'turn>` is invariant over the parameter `'turn`
+  = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance

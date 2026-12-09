@@ -43,6 +43,7 @@ mod era_world_loan;
 mod function_write_hooks;
 mod green_owner;
 mod heap_transfer_adapter;
+pub(crate) mod load_turn;
 pub(crate) use heap_transfer_adapter::{
     PreparedHeapTransferProductionEra, freeze_live_legacy_roots, prepare_reference_free_transfer,
     recover_transferred_source,
