@@ -2887,13 +2887,7 @@ impl Context {
             retirement?;
             match verdict {
                 Some(DeadlockVerdict::Blocked) => {
-                    return Err(signal(
-                        "error",
-                        vec![Value::string(
-                            "All threads are blocked: this one would wait forever \
-                             (GNU Emacs hangs here; neomacs signals)",
-                        )],
-                    ));
+                    return Err(crate::emacs_core::threads::all_threads_blocked());
                 }
                 Some(DeadlockVerdict::IndexInconsistent(error)) => {
                     let message = format!(

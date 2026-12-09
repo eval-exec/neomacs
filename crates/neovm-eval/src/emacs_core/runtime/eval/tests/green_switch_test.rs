@@ -776,6 +776,177 @@ fn the_last_thread_to_block_is_told_that_all_threads_are_blocked() {
     );
 }
 
+const ALL_BLOCKED: &str = "\"All threads are blocked: this one would wait forever (GNU Emacs hangs here; neomacs signals)\"";
+
+fn context(mode: ThreadingMode) -> Context {
+    crate::test_utils::init_test_tracing();
+    #[cfg(feature = "jit")]
+    crate::emacs_core::jit::force_jit_off_for_test(true);
+    Context::new_with_threading(mode, crate::test_utils::unit_runtime())
+}
+
+/// Run ROW in both threading modes and compare all answers at once, so a
+/// failure shows every mode's result.
+fn assert_each_mode(row: impl Fn(ThreadingMode) -> String, expected: &str) {
+    let modes = [ThreadingMode::Sim, ThreadingMode::Green];
+    let got: Vec<_> = modes.iter().map(|&mode| (mode, row(mode))).collect();
+    let want: Vec<_> = modes
+        .iter()
+        .map(|&mode| (mode, expected.to_owned()))
+        .collect();
+    assert_eq!(got, want);
+}
+
+/// Main's last-blocker wait on a condition nobody can notify. GNU Emacs
+/// waits forever; Neomacs raises the all-blocked `error`. It must be a
+/// signal a handler sees (a non-signal blocked flow escaped every handler
+/// and ended a batch run with status 0), and like GNU's wait it reacquires
+/// the mutex before raising (thread.c:466-475), so the unlock after it
+/// finds the mutex held. PRELUDE runs a thread to completion first, which
+/// moves Main's wait off the no-thread path onto the scheduler's.
+fn main_condition_wait_with_no_notifier(mode: ThreadingMode, prelude: &str) -> String {
+    let mut ev = context(mode);
+    eval(
+        &mut ev,
+        &format!(
+            "(progn
+               {prelude}
+               (let* ((m (make-mutex)) (cv (make-condition-variable m)))
+                 (mutex-lock m)
+                 (list (condition-case e (condition-wait cv) (error (car (cdr e))))
+                       (condition-case e (progn (mutex-unlock m) 'unlocked)
+                         (error (car (cdr e)))))))"
+        ),
+    )
+}
+
+#[test]
+fn a_lone_main_condition_wait_signals_all_blocked_and_keeps_its_mutex() {
+    assert_each_mode(
+        |mode| main_condition_wait_with_no_notifier(mode, ""),
+        &format!("({ALL_BLOCKED} unlocked)"),
+    );
+}
+
+#[test]
+fn main_condition_wait_after_a_thread_ran_signals_all_blocked_and_keeps_its_mutex() {
+    assert_each_mode(
+        |mode| {
+            main_condition_wait_with_no_notifier(mode, "(thread-join (make-thread (lambda () 1)))")
+        },
+        &format!("({ALL_BLOCKED} unlocked)"),
+    );
+}
+
+/// The same wait at recursive depth 2, in the reported `with-mutex` shape:
+/// the all-blocked signal leaves through both `with-mutex` unwinds, so the
+/// wait must restore the saved count 2 (GNU `lisp_mutex_lock_for_thread`
+/// with `saved_count`, thread.c:466-475). Afterwards Main owns the mutex
+/// zero times: one more unlock is refused.
+fn main_condition_wait_at_depth_two(mode: ThreadingMode, prelude: &str) -> String {
+    eval(
+        &mut context(mode),
+        &format!(
+            "(progn
+               {prelude}
+               (let* ((m (make-mutex)) (cv (make-condition-variable m)))
+                 ;; `with-mutex` twice, spelt out: the unit runtime has no
+                 ;; subr.el.
+                 (list (condition-case e
+                           (progn
+                             (mutex-lock m)
+                             (unwind-protect
+                                 (progn
+                                   (mutex-lock m)
+                                   (unwind-protect (progn (condition-wait cv) 'woke)
+                                     (mutex-unlock m)))
+                               (mutex-unlock m)))
+                         (error (car (cdr e))))
+                       (condition-case nil (progn (mutex-unlock m) 'unlocked)
+                         (error 'not-held)))))"
+        ),
+    )
+}
+
+#[test]
+fn main_condition_wait_at_depth_two_restores_the_count_through_with_mutex() {
+    for prelude in ["", "(thread-join (make-thread (lambda () 1)))"] {
+        assert_each_mode(
+            |mode| main_condition_wait_at_depth_two(mode, prelude),
+            &format!("({ALL_BLOCKED} not-held)"),
+        );
+    }
+}
+
+/// A quit already pending when Main reaches a wait no thread can end wins
+/// over the all-blocked verdict (lead #22663): the quit is raised, and the
+/// mutex is still held, at depth 2, as GNU's `maybe_quit` before the call
+/// leaves it (cired2's oracle row
+/// `green_condition_wait_quit_restores_mutex_and_lock_count`, form 3).
+#[test]
+fn a_pending_quit_wins_over_main_s_all_blocked_verdict() {
+    for prelude in ["", "(thread-join (make-thread (lambda () 1)))"] {
+        assert_each_mode(
+            |mode| {
+                eval(
+                    &mut context(mode),
+                    &format!(
+                        "(progn
+                           {prelude}
+                           (let* ((m (make-mutex)) (cv (make-condition-variable m)))
+                             (mutex-lock m)
+                             (mutex-lock m)
+                             (list (condition-case e
+                                       (progn (setq quit-flag t) (condition-wait cv) 'woke)
+                                     (quit 'quit)
+                                     (error (car (cdr e))))
+                                   (condition-case nil (progn (mutex-unlock m) 'u1)
+                                     (error 'not-held))
+                                   (condition-case nil (progn (mutex-unlock m) 'u2)
+                                     (error 'not-held))
+                                   (condition-case nil (progn (mutex-unlock m) 'u3)
+                                     (error 'not-held)))))"
+                    ),
+                )
+            },
+            "(quit u1 u2 not-held)",
+        );
+    }
+}
+
+/// Main locking a mutex owned by a thread that is itself parked on a
+/// condition nobody else can notify: the same catchable all-blocked
+/// signal. Main then notifies the condition so the thread finishes.
+#[test]
+fn main_mutex_lock_held_by_a_parked_thread_signals_all_blocked() {
+    assert_each_mode(
+        |mode| {
+            eval(
+                &mut context(mode),
+                "(progn
+                   (setq tpk-m (make-mutex) tpk-w (make-mutex)
+                         tpk-cv (make-condition-variable tpk-w)
+                         tpk-th (make-thread (lambda ()
+                                               (mutex-lock tpk-m)
+                                               (mutex-lock tpk-w)
+                                               (condition-wait tpk-cv)
+                                               (mutex-unlock tpk-w)
+                                               (mutex-unlock tpk-m)
+                                               'finished))
+                         tpk-n 0)
+                   (while (and (< (setq tpk-n (1+ tpk-n)) 1000)
+                               (null (eq (thread--blocker tpk-th) tpk-cv)))
+                     (thread-yield))
+                   (list (eq (thread--blocker tpk-th) tpk-cv)
+                         (condition-case e (mutex-lock tpk-m) (error (car (cdr e))))
+                         (progn (mutex-lock tpk-w) (condition-notify tpk-cv)
+                                (mutex-unlock tpk-w) (thread-join tpk-th))))",
+            )
+        },
+        &format!("(t {ALL_BLOCKED} finished)"),
+    );
+}
+
 /// A stale wait-index entry must surface as the typed internal error at the
 /// deadlock verdict, not as the GNU deadlock message. Release-only: in debug
 /// builds the per-transition checker catches the skipped removal at the seam

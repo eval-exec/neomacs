@@ -1909,3 +1909,156 @@ fn e54a_r3_closing_wakes_parked_mutex_lock_with_shutdown_and_cleanup() {
         },
     );
 }
+
+/// `#22663` (ParallelConditionSeat): a parallel owner in `condition-wait`
+/// under nested `with-mutex` (depth 2) while Main is blocked in
+/// `thread-join`. Whichever way the wait ends, `wait_with_seat` reacquires
+/// the mutex at the saved depth 2 first, so both unwind `(mutex-unlock m)`
+/// calls succeed and a third finds the mutex free.
+///
+/// Both blocked threads run the D8 detection (Main in its era-idle wait, the
+/// owner in `wait_parallel_parked`), and whichever confirms first takes the
+/// verdict, as the pinned mixed row in `e53a_thread_control_test.rs` accepts.
+/// So the row takes either outcome:
+/// - the owner gets "All threads are blocked" inside `condition-wait`, and
+///   Main's join returns normally;
+/// - Main gets it in `thread-join`, notifies the condition, and the owner's
+///   wait returns `woke`.
+/// The two sides must agree on who got it. On a quiet host the owner, the
+/// last to block, gets it; under load (batch 79a, jit) Main did, and the
+/// earlier form of this row, which assumed the owner, panicked on Main's
+/// side and then hung the harness.
+#[test]
+fn cond_wait_parallel_owner_deadlock_reacquires_mutex_before_signaling() {
+    let peer_ready = Arc::new(AtomicBool::new(false));
+    let peer_ready_m = Arc::clone(&peer_ready);
+    let peer_done = Arc::new(AtomicBool::new(false));
+    let peer_done_m = Arc::clone(&peer_done);
+    let peer_got_verdict = Arc::new(AtomicBool::new(false));
+    let peer_got_verdict_m = Arc::clone(&peer_got_verdict);
+    let owner_verdict = "((error (error \"All threads are blocked: this one would wait forever (GNU Emacs hangs here; neomacs signals)\")) not-held)";
+    let owner_woken = "(woke not-held)";
+
+    run_in_e54a_era(
+        "cond-wait-parallel-deadlock",
+        |src| {
+            assert_eq!(
+                eval(
+                    src,
+                    "(progn
+                       (setq e54a-cwdl-mx (make-mutex \"cwdl-mx\")
+                             e54a-cwdl-cv (make-condition-variable e54a-cwdl-mx))
+                       'ok)"
+                ),
+                "ok"
+            );
+        },
+        move |mut state, mut port, home, control| {
+            let grant = port
+                .request_turn_rootless(
+                    &crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test(),
+                )
+                .ok()
+                .expect("turn");
+            let mut turn = begin_turn(&mut state, home, grant, &mut port, standalone)
+                .ok()
+                .expect("begin");
+            let key = turn.with_world(|ev| {
+                create_parallel_thread_handle(ev, "e54a-cwdl-peer", "e54a-cwdl-peer")
+            });
+            let mut owner = ParallelOwnerControl::register(Arc::clone(control), key);
+            // Release the turn so Main enters `Wait::Join(key)` first; the
+            // owner is then the last to block.
+            turn.end(&mut port).ok().expect("end setup turn");
+            peer_ready.store(true, Ordering::Release);
+            let wait_start = Instant::now();
+            while !matches!(control.wait_of(ThreadKey::Main), Some(Wait::Join(_))) {
+                assert!(
+                    wait_start.elapsed() < BOUND,
+                    "timed out waiting for Main to enter Wait::Join"
+                );
+                std::thread::yield_now();
+            }
+            let grant2 = port
+                .request_turn_rootless(
+                    &crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test(),
+                )
+                .ok()
+                .expect("turn 2");
+            let mut turn = begin_turn(&mut state, home, grant2, &mut port, standalone)
+                .ok()
+                .expect("begin 2");
+            let out = with_world_parkable(&mut turn, &mut owner, &mut port, standalone, |ev| {
+                ev.threads.enter_thread(key.id());
+                eval(
+                    ev,
+                    "(list
+                       (condition-case e
+                           (progn
+                             (mutex-lock e54a-cwdl-mx)
+                             (unwind-protect
+                                 (progn
+                                   (mutex-lock e54a-cwdl-mx)
+                                   (unwind-protect
+                                       (progn (condition-wait e54a-cwdl-cv) 'woke)
+                                     (mutex-unlock e54a-cwdl-mx)))
+                               (mutex-unlock e54a-cwdl-mx)))
+                         (error (list 'error e)))
+                       (condition-case nil (progn (mutex-unlock e54a-cwdl-mx) 'over-unlocked)
+                         (error 'not-held)))",
+                )
+            });
+            turn.end(&mut port).ok().expect("end");
+            retire_peer(state, owner, port, home);
+            peer_got_verdict.store(out == owner_verdict, Ordering::Release);
+            peer_done.store(true, Ordering::Release);
+            assert!(
+                out == owner_verdict || out == owner_woken,
+                "ParallelConditionSeat must restore saved depth 2 on every exit, got {out}"
+            );
+        },
+        move |main, _control| {
+            let start = Instant::now();
+            while !peer_ready_m.load(Ordering::Acquire) {
+                assert!(start.elapsed() < BOUND, "timed out waiting for peer_ready");
+                let _ = eval(main, "(sleep-for 0.005)");
+            }
+            let joined = eval(
+                main,
+                "(condition-case e (progn (thread-join e54a-cwdl-peer) 'joined)
+                   (error (car (cdr e))))",
+            );
+            let main_got_verdict = joined.contains("All threads are blocked");
+            if main_got_verdict {
+                // The owner is still parked: wake it the ordinary way.
+                assert_eq!(
+                    eval(
+                        main,
+                        "(progn (mutex-lock e54a-cwdl-mx) (condition-notify e54a-cwdl-cv)
+                                (mutex-unlock e54a-cwdl-mx) 'notified)"
+                    ),
+                    "notified"
+                );
+            } else {
+                assert_eq!(joined, "joined");
+            }
+            let start = Instant::now();
+            while !peer_done_m.load(Ordering::Acquire) {
+                assert!(start.elapsed() < BOUND, "timed out waiting for the owner");
+                let _ = eval(main, "(sleep-for 0.005)");
+            }
+            assert_ne!(
+                main_got_verdict,
+                peer_got_verdict_m.load(Ordering::Acquire),
+                "exactly one blocked thread is told that all threads are blocked"
+            );
+            assert_eq!(
+                eval(
+                    main,
+                    "(progn (mutex-lock e54a-cwdl-mx) (mutex-unlock e54a-cwdl-mx) 'unlocked)"
+                ),
+                "unlocked"
+            );
+        },
+    );
+}

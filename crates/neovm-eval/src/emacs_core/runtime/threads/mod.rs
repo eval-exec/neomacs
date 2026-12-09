@@ -1333,10 +1333,13 @@ fn sim_mutex_lock_blocked(
                     return Err(mutex_depth_limit_error());
                 }
                 MutexAcquisition::Blocked if !ran => {
-                    // GNU would keep waiting; a simulated main thread none
-                    // of whose threads can release the mutex is deadlocked.
+                    // GNU would keep waiting; a main thread none of whose
+                    // threads can release the mutex is deadlocked. Signal it
+                    // as the Green scheduler does: a `ThreadBlocked` flow is
+                    // no signal, so it escaped every handler and ended a
+                    // batch run with status 0.
                     ctx.threads.clear_thread_blocker(current);
-                    return Err(Flow::thread_blocked(mutex_value, Value::NIL));
+                    return Err(main_deadlock_unless_woken(ctx)?);
                 }
                 MutexAcquisition::Blocked => {}
             }
@@ -1494,6 +1497,10 @@ pub fn builtin_condition_wait(
     ctx: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
+    // A quit already pending wins over the wait, and over its deadlock
+    // verdict: in GNU, `eval_sub` / `funcall` run `maybe_quit` before the
+    // call, so the mutex is never released.
+    ctx.maybe_quit()?;
     expect_args("condition-wait", &args, 1)?;
     let id = expect_cv_id(&ctx.threads, &args[0])?;
     if ctx.in_active_serial_turn() {
@@ -1525,12 +1532,22 @@ pub fn builtin_condition_wait(
         // and recheck whether a notification ended the wait.
         ctx.threads.set_main_wait_object(args[0]);
         let mut notified = false;
+        // A signal raised while the other threads run (a quit, an error in
+        // the release pass) is held until the mutex is reacquired below, as
+        // GNU raises nothing before `lisp_mutex_lock_for_thread` restores the
+        // saved count (thread.c:466-475). Any other flow (kill-emacs,
+        // teardown) never returns to Lisp in GNU and leaves at once.
+        let mut released = Ok(());
         loop {
             let ran = match ctx.sim_release_point(SimReleasePoint::ConditionWait) {
                 Ok(ran) => ran,
-                Err(flow) => {
+                Err(flow) if !flow.is_signal() => {
                     ctx.threads.clear_main_wait_object();
                     return Err(flow);
+                }
+                Err(flow) => {
+                    released = Err(flow);
+                    break;
                 }
             };
             if !ctx.threads.main_waiting_on(&args[0]) {
@@ -1546,11 +1563,14 @@ pub fn builtin_condition_wait(
         // the saved count before returning or raising (thread.c:466-475).
         let reacquired =
             ctx.sim_relock_after_wait(mutex_id, depth, SimReleasePoint::ConditionWait)?;
+        released?;
         if !notified || !reacquired {
-            // GNU blocks until COND is notified; a simulation with no
-            // notifier left cannot make progress, so report the wait instead
-            // of hanging.
-            return Err(Flow::thread_blocked(args[0], Value::NIL));
+            // GNU blocks until COND is notified; with no notifier left this
+            // wait cannot end, so signal it (the mutex is already reacquired
+            // when it can be, as GNU's would be). A `ThreadBlocked` flow is
+            // no signal: it escaped every handler and ended a batch run with
+            // status 0.
+            return Err(main_deadlock_unless_woken(ctx)?);
         }
         return Ok(Value::NIL);
     }
@@ -1589,6 +1609,30 @@ pub fn builtin_condition_wait(
         return Ok(Value::NIL);
     }
     Err(Flow::thread_blocked(args[0], Value::NIL))
+}
+
+/// The deadlock verdict for a Main wait with no thread left to end it, unless
+/// a wake source GNU would honour is already pending: a `thread-signal` to
+/// Main or a quit wins, and is raised instead (lead #22663).
+fn main_deadlock_unless_woken(ctx: &mut crate::emacs_core::eval::Context) -> Result<Flow, Flow> {
+    if let Some(flow) = ctx.threads.take_pending_thread_signal(0) {
+        return Err(flow);
+    }
+    ctx.maybe_quit()?;
+    Ok(all_threads_blocked())
+}
+
+/// The error a blocking wait raises when no thread is left that could end
+/// it. GNU Emacs hangs in that wait forever; Neomacs signals instead, the
+/// same error from the Green scheduler and from Main's in-place waits.
+pub(crate) fn all_threads_blocked() -> Flow {
+    signal(
+        "error",
+        vec![Value::string(
+            "All threads are blocked: this one would wait forever \
+             (GNU Emacs hangs here; neomacs signals)",
+        )],
+    )
 }
 
 fn condition_mutex_not_held() -> Flow {

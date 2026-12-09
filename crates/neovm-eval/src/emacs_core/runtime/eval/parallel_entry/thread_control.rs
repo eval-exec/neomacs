@@ -151,13 +151,7 @@ pub(crate) fn parallel_deadlock_flow(
     invariant: Result<(), crate::emacs_core::eval::green::SchedulerIndexInconsistency>,
 ) -> Flow {
     match invariant {
-        Ok(()) => signal(
-            LispCondition::Error,
-            vec![Value::string(
-                "All threads are blocked: this one would wait forever \
-                 (GNU Emacs hangs here; neomacs signals)",
-            )],
-        ),
+        Ok(()) => crate::emacs_core::threads::all_threads_blocked(),
         Err(error) => {
             let message =
                 format!("neomacs internal error: scheduler wait-index invariant violated: {error}");

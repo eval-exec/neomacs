@@ -1707,3 +1707,68 @@ fn green_an_indirect_clone_has_its_bases_depth_limit() {
         expect_test::expect![[r#""OK (200 t 300 error 300)""#]],
     );
 }
+
+/// GNU `condition_wait_callback` (`src/thread.c:456-475`) always reacquires
+/// the condition variable's mutex at `saved_count` before raising a signal or
+/// quit. Attested against GNU Emacs 31.1 (`linux-gtk3`).
+#[test]
+fn green_condition_wait_quit_restores_mutex_and_lock_count() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((m (make-mutex))
+       (cv (make-condition-variable m))
+       (res nil)
+       (w (make-thread
+           (lambda ()
+             (mutex-lock m)
+             (mutex-lock m)
+             (let ((caught
+                    (condition-case e
+                        (progn (condition-wait cv) 'woke)
+                      (quit (list 'quit e)))))
+               ;; Must still hold m at recursive lock count 2 before unwinding.
+               (let ((u1 (condition-case e (progn (mutex-unlock m) 'ok) (error (car e))))
+                     (u2 (condition-case e (progn (mutex-unlock m) 'ok) (error (car e))))
+                     (u3 (condition-case e (progn (mutex-unlock m) 'ok) (error (car e)))))
+                 (setq res (list caught u1 u2 u3))))))))
+  (while (not (eq (thread--blocker w) cv)) (thread-yield))
+  (thread-signal w 'quit nil)
+  (while (thread-live-p w) (thread-yield))
+  (thread-join w)
+  (let* ((m2 (make-mutex))
+         (cv2 (make-condition-variable m2))
+         (res2 nil)
+         (w2 (make-thread
+              (lambda ()
+                (setq res2
+                      (condition-case e
+                          (with-mutex m2
+                            (with-mutex m2
+                              (condition-wait cv2)
+                              'woke))
+                        (quit (list 'quit e))
+                        (error (list 'error e))))))))
+    (while (not (eq (thread--blocker w2) cv2)) (thread-yield))
+    (thread-signal w2 'quit nil)
+    (while (thread-live-p w2) (thread-yield))
+    (thread-join w2)
+    (let* ((m3 (make-mutex))
+           (cv3 (make-condition-variable m3))
+           (res3 (condition-case e
+                     (with-mutex m3
+                       (with-mutex m3
+                         (setq quit-flag t)
+                         (condition-wait cv3)
+                         'woke))
+                   (quit (list 'quit e))
+                   (error (list 'error e)))))
+      (mutex-lock m2) (mutex-unlock m2)
+      (mutex-lock m3) (mutex-unlock m3)
+      (list res res2 res3 'all-unlocked))))
+"##,
+        expect_test::expect![[
+            r#""OK (((quit (quit)) ok ok error) (quit (quit)) (quit (quit)) all-unlocked)""#
+        ]],
+    );
+}
