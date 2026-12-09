@@ -831,6 +831,13 @@ pub fn builtin_thread_join(
     if target_live {
         ctx.deliver_pending_sim_signal()?;
     }
+    // Main ran every other runnable thread at the release point and the target
+    // is still alive (blocked): GNU `thread_join_callback` (`src/thread.c:1101-1116`)
+    // waits forever; signal Main's all-blocked verdict instead of falling
+    // through and returning the unfinished target's `nil` result.
+    if current == 0 && pending_join_signal.is_none() && ctx.threads.thread_alive_p(id) {
+        return Err(main_deadlock_unless_woken(ctx)?);
+    }
     // GNU `Fthread_join` (thread.c:1118-1144) re-raises only an error injected
     // into this thread by `thread-signal` (recorded in `error_symbol`); an
     // error signalled *inside* the thread function is surfaced via

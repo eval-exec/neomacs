@@ -2656,6 +2656,20 @@ impl Context {
             // Re-pin Main or re-register resumed Green Baton worker (`fence(SeqCst)`)
             // BEFORE restoring carrier state or loading any reclaimable backing pointer.
             self.resume_reclaim_after_green_park(saved_reclaim_pin);
+            // If Main's deadlock verdict arrived on a plain `Wake::Resume`
+            // inside `receive_owner_turn` (after serving a `ServiceTurn`) or
+            // across `ParkDispatch::ReturnMainJob` (neither of which returns
+            // through `Control::transfer`), claim it here before restoring.
+            if matches!(disposition, OwnerRestore::Ordinary)
+                && verdict.is_none()
+                && key == ThreadKey::Main
+                && let Some(invariant) = control.take_main_deadlock()
+            {
+                verdict = Some(match invariant {
+                    Ok(()) => DeadlockVerdict::Blocked,
+                    Err(error) => DeadlockVerdict::IndexInconsistent(error),
+                });
+            }
             let resumed_era = parked_era_tls || baton.is_era();
             let (exit, case_table_changed, moved, case_table) = {
                 let era_resume_guard =

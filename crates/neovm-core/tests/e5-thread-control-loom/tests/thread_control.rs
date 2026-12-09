@@ -32,6 +32,7 @@ pub enum RendezvousError {
 
 mod model_abc;
 mod model_d;
+mod main_deadlock_verdict;
 mod sync;
 
 /// `Builder::new` reads `LOOM_MAX_PREEMPTIONS`; without it the bound is 2.
