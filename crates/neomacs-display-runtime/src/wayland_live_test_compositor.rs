@@ -9,18 +9,21 @@ use neomacs_infra::display::{
     DisplaySession, WaylandOutput, start_labwc_headless, start_weston_headless,
 };
 use neomacs_test_env::TestScratchDir;
-use std::ffi::OsString;
 
+/// Owns a private headless compositor for the lifetime of a single nextest
+/// test process.
+///
+/// Field declaration order is load-bearing: `_session` drops before `_scratch`
+/// so the compositor is killed/reaped and its `RuntimeDirectory` removed before
+/// the parent scratch directory is cleaned up.
 pub(crate) struct PrivateWaylandCompositor {
-    prev_xdg_runtime_dir: Option<OsString>,
-    prev_wayland_display: Option<OsString>,
-    prev_display: Option<OsString>,
     _session: DisplaySession,
     _scratch: TestScratchDir,
 }
 
 impl PrivateWaylandCompositor {
     pub(crate) fn start_weston(test_slug: &str) -> Self {
+        Self::assert_process_per_test();
         let scratch = TestScratchDir::new(test_slug).expect("allocate Wayland test scratch dir");
         let session = start_weston_headless(&scratch, WaylandOutput::Standard)
             .expect("start private headless Weston compositor for wayland-live-tests");
@@ -28,10 +31,19 @@ impl PrivateWaylandCompositor {
     }
 
     pub(crate) fn start_labwc(test_slug: &str) -> Self {
+        Self::assert_process_per_test();
         let scratch = TestScratchDir::new(test_slug).expect("allocate Wayland test scratch dir");
         let session = start_labwc_headless(&scratch)
             .expect("start private headless labwc compositor for wayland-live-tests");
         Self::bind_env(scratch, session)
+    }
+
+    fn assert_process_per_test() {
+        assert_eq!(
+            std::env::var("NEXTEST_EXECUTION_MODE").as_deref(),
+            Ok("process-per-test"),
+            "PrivateWaylandCompositor mutates process-global Wayland env vars and requires `cargo nextest run` process-per-test isolation"
+        );
     }
 
     fn bind_env(scratch: TestScratchDir, session: DisplaySession) -> Self {
@@ -48,13 +60,11 @@ impl PrivateWaylandCompositor {
             .map(|(_, v)| v.as_str())
             .expect("private Wayland session must publish WAYLAND_DISPLAY");
 
-        let prev_xdg_runtime_dir = std::env::var_os("XDG_RUNTIME_DIR");
-        let prev_wayland_display = std::env::var_os("WAYLAND_DISPLAY");
-        let prev_display = std::env::var_os("DISPLAY");
-
-        // SAFETY: `cargo nextest` runs each test in its own OS process, and
-        // `PrivateWaylandCompositor` is constructed at the start of the test
-        // before winit or wgpu spawns worker threads.
+        // SAFETY: Verified `NEXTEST_EXECUTION_MODE == "process-per-test"` above,
+        // so this test owns its OS process, and this runs at the very start of
+        // the test before winit or wgpu spawns worker threads. We intentionally
+        // do not restore the environment on Drop (wgpu/Mesa threads may still
+        // be alive, and the process exits right after the test finishes).
         unsafe {
             std::env::set_var("XDG_RUNTIME_DIR", xdg_runtime_dir);
             std::env::set_var("WAYLAND_DISPLAY", wayland_display);
@@ -62,32 +72,8 @@ impl PrivateWaylandCompositor {
         }
 
         Self {
-            prev_xdg_runtime_dir,
-            prev_wayland_display,
-            prev_display,
             _session: session,
             _scratch: scratch,
-        }
-    }
-}
-
-impl Drop for PrivateWaylandCompositor {
-    fn drop(&mut self) {
-        // SAFETY: Restores the process environment after the test's event loop
-        // has exited.
-        unsafe {
-            match &self.prev_xdg_runtime_dir {
-                Some(val) => std::env::set_var("XDG_RUNTIME_DIR", val),
-                None => std::env::remove_var("XDG_RUNTIME_DIR"),
-            }
-            match &self.prev_wayland_display {
-                Some(val) => std::env::set_var("WAYLAND_DISPLAY", val),
-                None => std::env::remove_var("WAYLAND_DISPLAY"),
-            }
-            match &self.prev_display {
-                Some(val) => std::env::set_var("DISPLAY", val),
-                None => std::env::remove_var("DISPLAY"),
-            }
         }
     }
 }
