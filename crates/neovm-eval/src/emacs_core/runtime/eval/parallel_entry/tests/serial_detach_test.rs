@@ -1162,3 +1162,32 @@ fn fast_reattach_fails_closed_when_foreign_context_touches_carrier_tls() {
     reattach(&mut main, main_detached);
     main.seat_green_main_for_test(baton);
 }
+
+/// Regression for `serial_detach::AbortOnPanic`: a clean detach + reattach
+/// executed during an outer unwind (when `std::thread::panicking() == true`)
+/// must disarm cleanly and never falsely call `std::process::abort()`.
+#[test]
+fn serial_detach_abort_on_panic_does_not_abort_during_outer_unwind() {
+    let mut ev = owner();
+    assert_eq!(eval(&mut ev, "(+ 40 2)"), "42");
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        struct DetachReattachOnUnwind<'a>(&'a mut Context);
+        impl Drop for DetachReattachOnUnwind<'_> {
+            fn drop(&mut self) {
+                assert!(
+                    std::thread::panicking(),
+                    "regression guard must run while outer unwind is active"
+                );
+                let detached = detach(self.0);
+                reattach(self.0, detached);
+            }
+        }
+        let _guard = DetachReattachOnUnwind(&mut ev);
+        panic!("simulated outer test assertion failure");
+    }));
+    assert!(
+        unwound.is_err(),
+        "outer panic must unwind cleanly through detach/reattach without SIGABRT"
+    );
+    assert_eq!(eval(&mut ev, "(+ 20 22)"), "42");
+}

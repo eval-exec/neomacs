@@ -1906,3 +1906,54 @@ fn worker_solo_gc_advances_gcs_done_and_hook_after_hosting_era_gc_and_era_close(
         ctx.green_teardown();
     });
 }
+
+/// Regression for `EraTransitionAbortOnPanic` (`green/switch.rs`):
+/// An outer panic (such as a test `assert!` failure) unwinding through a live
+/// parallel-era `Context::drop` -> `green_teardown()` (and any clean
+/// `green_park_impl` era-park/era-resume during an outer unwind) must NOT
+/// misclassify the outer unwind as a mid-transition panic and `SIGABRT`.
+#[test]
+fn era_transition_abort_on_panic_does_not_abort_during_outer_unwind_teardown() {
+    with_parallel_admission_enabled_for_test(|| {
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut ctx = green_context(true);
+            assert_eq!(
+                eval_printed(
+                    &mut ctx,
+                    "(thread-join (neomacs-make-parallel-thread (lambda () 42) \"era-unwind-open\"))",
+                ),
+                "42"
+            );
+            assert!(
+                ctx.green_control().era_is_open(),
+                "parallel era must be open before simulated panic so green_park_impl exercises EraTransitionAbortOnPanic"
+            );
+            // Spawn a Baton worker that requires Main to park & resume through
+            // `green_park_impl` (`EraTransitionAbortOnPanic("era-park")` and
+            // `"era-resume"`) while `std::thread::panicking() == true`.
+            eval_printed(
+                &mut ctx,
+                "(setq era-unwind-worker (make-thread (lambda () (thread-yield) 99)))",
+            );
+            struct JoinOnUnwind<'a>(&'a mut Context);
+            impl Drop for JoinOnUnwind<'_> {
+                fn drop(&mut self) {
+                    assert!(
+                        std::thread::panicking(),
+                        "regression guard must run while outer unwind is active"
+                    );
+                    assert_eq!(
+                        eval_printed(self.0, "(thread-join era-unwind-worker)"),
+                        "99"
+                    );
+                }
+            }
+            let _join_guard = JoinOnUnwind(&mut ctx);
+            panic!("simulated outer test assertion failure");
+        }));
+        assert!(
+            unwound.is_err(),
+            "outer panic must unwind cleanly through era-park/era-resume and Context::drop without SIGABRT"
+        );
+    });
+}
