@@ -2723,6 +2723,7 @@ fn gui_startup() -> StartupOptions {
         gui: Default::default(),
         frontend: FrontendKind::Gui,
         forwarded_args: vec!["neomacs".to_string(), "-Q".to_string()],
+        explicit_display: None,
         terminal_device: None,
         noninteractive: false,
         daemon: None,
@@ -2849,6 +2850,7 @@ fn gui_startup_with_args(args: &[&str]) -> StartupOptions {
         gui: Default::default(),
         frontend: FrontendKind::Gui,
         forwarded_args,
+        explicit_display: None,
         terminal_device: None,
         noninteractive: false,
         daemon: None,
@@ -2868,6 +2870,7 @@ fn tty_batch_startup_with_args(args: &[&str]) -> StartupOptions {
         gui: Default::default(),
         frontend: FrontendKind::Tty,
         forwarded_args,
+        explicit_display: None,
         terminal_device: None,
         noninteractive: true,
         daemon: None,
@@ -3353,6 +3356,30 @@ fn parse_startup_options_normalizes_display_args_to_gnu_form() {
             "-Q".to_string()
         ]
     );
+    assert_eq!(startup.explicit_display.as_deref(), Some(":1"));
+}
+
+#[test]
+fn parse_startup_options_records_last_explicit_display_and_clears_for_tty() {
+    let gui = parse_startup_options([
+        "neomacs".to_string(),
+        "-d".to_string(),
+        ":0".to_string(),
+        "-display".to_string(),
+        ":2".to_string(),
+        "--display=wayland-1".to_string(),
+    ])
+    .expect("multiple display flags should parse");
+    assert_eq!(gui.explicit_display.as_deref(), Some("wayland-1"));
+
+    let nw = parse_startup_options([
+        "neomacs".to_string(),
+        "--display=:0".to_string(),
+        "-nw".to_string(),
+    ])
+    .expect("-nw with --display should parse");
+    assert_eq!(nw.frontend, FrontendKind::Tty);
+    assert_eq!(nw.explicit_display, None);
 }
 
 #[test]
@@ -7587,6 +7614,7 @@ fn configure_gnu_startup_state_clears_window_system_for_tty_boots() {
         frontend: FrontendKind::Tty,
         forwarded_args: vec!["neomacs".to_string(), "-q".to_string()],
         gui: Default::default(),
+        explicit_display: None,
         terminal_device: Some("/dev/tty".to_string()),
         noninteractive: false,
         daemon: None,
@@ -7692,6 +7720,7 @@ fn live_tty_defface_keeps_dark_color_parent_attributes_through_inverse_video() {
         frontend: FrontendKind::Tty,
         forwarded_args: vec!["neomacs".to_string(), "-Q".to_string()],
         gui: Default::default(),
+        explicit_display: None,
         terminal_device: None,
         noninteractive: false,
         daemon: None,
@@ -7776,6 +7805,7 @@ fn configure_gnu_startup_state_marks_batch_mode_noninteractive() {
             "(princ 1)".to_string(),
         ],
         gui: Default::default(),
+        explicit_display: None,
         terminal_device: None,
         noninteractive: true,
         daemon: None,

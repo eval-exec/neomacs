@@ -311,6 +311,9 @@ pub(crate) struct StartupOptions {
     rows_query_admission: neomacs_layout_engine::RowsQueryAdmission,
     frontend: FrontendKind,
     forwarded_args: Vec<String>,
+    /// Last explicit `-d` / `--display` / `-display` argument for GUI startup
+    /// (GNU `emacs.c:2092-2120`), cleared when `frontend == FrontendKind::Tty`.
+    explicit_display: Option<String>,
     terminal_device: Option<String>,
     noninteractive: bool,
     daemon: Option<daemon::Options>,
@@ -633,6 +636,7 @@ fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<Start
         .unwrap_or_else(|| "neomacs".to_string());
     let mut forwarded_args = vec![program];
     let mut frontend = FrontendKind::Gui;
+    let mut explicit_display = None;
     let mut terminal_device = None;
     let mut noninteractive = false;
     let mut script_rewritten = false;
@@ -892,13 +896,14 @@ fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<Start
             ArgMatch::Bare => unreachable!(),
         }
 
-        // -d / --display / -display (GNU emacs.c:2097-2099 — peek + roll
-        // back). Our window backend uses winit which reads `DISPLAY` from
-        // the environment, so we don't need to act on the value, but we
-        // still consume it from argv structurally and re-forward it so
-        // Lisp's `command-line-1` sees it where GNU does.
+        // -d / --display / -display (GNU emacs.c:2092-2120 — last one wins).
+        // Record the value for native GUI startup (selecting X11 vs Wayland
+        // and applying the target display before winit opens) and re-forward
+        // it so Lisp's `command-line-1` / `x-handle-display` observes it where
+        // GNU does.
         match argmatch(&parsed, &mut idx, "-d", Some("--display"), 3, true) {
             ArgMatch::Value(value) => {
+                explicit_display = Some(value.clone());
                 forwarded_args.push("-d".to_string());
                 forwarded_args.push(value);
                 continue;
@@ -913,6 +918,7 @@ fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<Start
         // for this row. Use a None lstr to match.
         match argmatch(&parsed, &mut idx, "-display", None, 0, true) {
             ArgMatch::Value(value) => {
+                explicit_display = Some(value.clone());
                 forwarded_args.push("-display".to_string());
                 forwarded_args.push(value);
                 continue;
@@ -954,6 +960,7 @@ fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<Start
         frontend = FrontendKind::Tty;
     }
     if frontend == FrontendKind::Tty {
+        explicit_display = None;
         // A TTY/batch session never opens the X display: GNU -batch/-nw do
         // not, and native display observation belongs to the GUI runtime.
         let mut tty_args = Vec::with_capacity(forwarded_args.len());
@@ -1003,6 +1010,7 @@ fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<Start
         rows_query_admission,
         frontend,
         forwarded_args,
+        explicit_display,
         terminal_device,
         noninteractive,
         daemon,
@@ -5959,6 +5967,28 @@ pub unsafe fn run(mode: RuntimeMode) {
         unsafe { neomacs_webview::configure_before_threads() };
     }
 
+    // Apply an explicit CLI `-d`/`--display` target before any background
+    // threads spawn (`text_huge_pages`, tracing) so winit's `XOpenDisplay(NULL)`
+    // / Wayland socket lookup and X11 DPI/geometry helpers see the requested
+    // display.
+    #[cfg(target_os = "linux")]
+    let explicit_display_request =
+        if mode == RuntimeMode::FinalRun && startup.frontend == FrontendKind::Gui {
+            // SAFETY: `run`'s caller guarantees the process is single-threaded,
+            // and no threads or forks have occurred in `run` yet.
+            unsafe {
+                neomacs_display_runtime::display_identity::apply_explicit_display_before_threads(
+                    startup.explicit_display.as_deref(),
+                )
+            }
+        } else {
+            None
+        };
+    #[cfg(not(target_os = "linux"))]
+    let explicit_display_request: Option<
+        neomacs_display_runtime::display_identity::ExplicitDisplayRequest,
+    > = None;
+
     // Fork before tracing, display, evaluator, or worker threads exist. The
     // original invocation exits only when Lisp calls daemon-initialized.
     // SAFETY: `run`'s caller guarantees the process is single-threaded, and no
@@ -6050,7 +6080,10 @@ pub unsafe fn run(mode: RuntimeMode) {
     let gui_connection = if startup.frontend == FrontendKind::Gui {
         let system_name = graphical_system_name();
         Some(
-            match neomacs_display_runtime::render_thread::open_gui_connection_host(&system_name) {
+            match neomacs_display_runtime::render_thread::open_gui_connection_host_with_display(
+                &system_name,
+                explicit_display_request.as_ref(),
+            ) {
                 Ok(host) => match finish_gui_connection(interactivity, &host) {
                     Ok(setup) => (host, setup),
                     Err(error) => {

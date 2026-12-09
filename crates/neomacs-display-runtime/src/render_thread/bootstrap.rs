@@ -555,33 +555,69 @@ impl RenderApp {
     }
 }
 
-fn build_render_event_loop_impl(allow_any_thread: bool) -> Result<EventLoop, String> {
+fn build_render_event_loop_impl(
+    allow_any_thread: bool,
+    explicit_display: Option<&crate::display_identity::ExplicitDisplayRequest>,
+) -> Result<EventLoop, String> {
     #[cfg(target_os = "linux")]
     {
-        validate_linux_display_before_winit()?;
+        use crate::display_identity::{
+            LinuxDisplayBackend, LinuxDisplayEnv, plan_linux_event_loop,
+            resolve_linux_event_loop_backend,
+        };
+
+        let env = LinuxDisplayEnv::capture();
+        let plan = plan_linux_event_loop(explicit_display, &env);
+        let resolved = resolve_linux_event_loop_backend(
+            &plan,
+            &env,
+            || probe_wayland_connection(&env),
+            validate_x11_display_before_winit,
+        )?;
+
+        if let Some(wayland_err) = resolved.fallback_from_wayland.as_deref() {
+            let x11_display = env.x11_display.as_deref().unwrap_or("<unknown>");
+            tracing::warn!(
+                wayland_error = %wayland_err,
+                x11_display = %x11_display,
+                "Wayland connection failed; falling back to X11"
+            );
+            eprintln!(
+                "neomacs: Wayland display unavailable ({wayland_err}); falling back to X11 display {x11_display}"
+            );
+        }
+
         tracing::info!(
-            "Building winit event loop (allow_any_thread={} wayland_display_present={})",
+            "Building winit event loop (allow_any_thread={} backend={:?} explicit={})",
             allow_any_thread,
-            std::env::var("WAYLAND_DISPLAY").is_ok(),
+            resolved.backend,
+            explicit_display.is_some(),
         );
         let mut builder = EventLoop::builder();
-        // Try Wayland first, fall back to X11.
-        if allow_any_thread {
-            if std::env::var("WAYLAND_DISPLAY").is_ok() {
-                EventLoopBuilderExtWayland::with_any_thread(&mut builder, true);
-            } else {
-                EventLoopBuilderExtX11::with_any_thread(&mut builder, true);
+        match resolved.backend {
+            LinuxDisplayBackend::Wayland => {
+                EventLoopBuilderExtWayland::with_wayland(&mut builder);
+                if allow_any_thread {
+                    EventLoopBuilderExtWayland::with_any_thread(&mut builder, true);
+                }
+            }
+            LinuxDisplayBackend::X11 => {
+                EventLoopBuilderExtX11::with_x11(&mut builder);
+                if allow_any_thread {
+                    EventLoopBuilderExtX11::with_any_thread(&mut builder, true);
+                }
             }
         }
         let event_loop = builder
             .build()
-            .map_err(|err| format!("Failed to create event loop: {err}"))?;
-        tracing::info!("Built winit event loop");
+            .map_err(|err| format!("Failed to create {:?} event loop: {err}", resolved.backend))?;
+        tracing::info!("Built winit event loop (backend={:?})", resolved.backend);
         Ok(event_loop)
     }
 
     #[cfg(not(target_os = "linux"))]
     {
+        let _ = (allow_any_thread, explicit_display);
         EventLoop::builder()
             .build()
             .map_err(|err| format!("Failed to create event loop: {err}"))
@@ -589,23 +625,79 @@ fn build_render_event_loop_impl(allow_any_thread: bool) -> Result<EventLoop, Str
 }
 
 #[cfg(target_os = "linux")]
-fn validate_linux_display_before_winit() -> Result<(), String> {
-    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        return Ok(());
+fn probe_wayland_connection(env: &crate::display_identity::LinuxDisplayEnv) -> Result<(), String> {
+    if let Some(socket) = env.wayland_socket.as_deref() {
+        // Never call `Connection::connect_to_env()` when WAYLAND_SOCKET is set:
+        // wayland-client takes ownership of and unsets WAYLAND_SOCKET.
+        return if crate::display_identity::is_valid_wayland_socket_fd(socket) {
+            Ok(())
+        } else {
+            Err(format!(
+                "invalid WAYLAND_SOCKET '{socket}'; expected an open socket descriptor"
+            ))
+        };
     }
-    let Some(display) = std::env::var_os("DISPLAY") else {
-        return Ok(());
-    };
+
+    let display_label = env
+        .wayland_display
+        .as_deref()
+        .unwrap_or("<unset>")
+        .to_owned();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("wayland-display-probe".to_string())
+        .spawn(move || {
+            let result = probe_wayland_named_socket();
+            let _ = tx.send(result);
+        });
+
+    match rx.recv_timeout(std::time::Duration::from_secs(1)) {
+        Ok(result) => result,
+        Err(_) => Err(format!(
+            "Cannot open Wayland display {display_label}: connection timed out"
+        )),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn probe_wayland_named_socket() -> Result<(), String> {
+    use wayland_client::globals::{GlobalListContents, registry_queue_init};
+    use wayland_client::protocol::wl_registry;
+    use wayland_client::{Connection, Dispatch, QueueHandle};
+
+    struct ProbeState;
+    impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for ProbeState {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wl_registry::WlRegistry,
+            _event: wl_registry::Event,
+            _data: &GlobalListContents,
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    let conn = Connection::connect_to_env()
+        .map_err(|err| format!("Wayland connect_to_env failed: {err}"))?;
+    let _ = registry_queue_init::<ProbeState>(&conn)
+        .map_err(|err| format!("Wayland registry roundtrip failed: {err}"))?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn validate_x11_display_before_winit(display: &str) -> Result<(), String> {
     if display.is_empty() {
         return Ok(());
     }
 
-    let display_for_error = display.to_string_lossy().into_owned();
+    let display_for_error = display.to_owned();
+    let display_for_probe = display.to_owned();
     let (tx, rx) = std::sync::mpsc::channel();
     let _ = std::thread::Builder::new()
         .name("x11-display-probe".to_string())
         .spawn(move || {
-            let result = x11_display_responds();
+            let result = x11_display_responds(&display_for_probe);
             let _ = tx.send(result);
         });
 
@@ -619,11 +711,14 @@ fn validate_linux_display_before_winit() -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-fn x11_display_responds() -> bool {
+fn x11_display_responds(display_name: &str) -> bool {
     let Ok(xlib) = xlib::Xlib::open() else {
         return false;
     };
-    let display = unsafe { (xlib.XOpenDisplay)(std::ptr::null()) };
+    let Ok(c_display) = std::ffi::CString::new(display_name) else {
+        return false;
+    };
+    let display = unsafe { (xlib.XOpenDisplay)(c_display.as_ptr()) };
     if display.is_null() {
         return false;
     }
@@ -635,12 +730,20 @@ fn x11_display_responds() -> bool {
 
 /// Build a render event loop for the current OS thread.
 pub fn build_render_event_loop() -> Result<super::RenderEventLoop, String> {
-    build_render_event_loop_impl(false).map(super::RenderEventLoop)
+    build_render_event_loop_impl(false, None).map(super::RenderEventLoop)
+}
+
+/// Build a render event loop for the current OS thread with an optional
+/// explicit CLI display request.
+pub(crate) fn build_render_event_loop_with_display(
+    explicit_display: Option<&crate::display_identity::ExplicitDisplayRequest>,
+) -> Result<super::RenderEventLoop, String> {
+    build_render_event_loop_impl(false, explicit_display).map(super::RenderEventLoop)
 }
 
 /// Build a render event loop for the legacy render-thread helper.
 pub(crate) fn build_render_event_loop_any_thread() -> Result<super::RenderEventLoop, String> {
-    build_render_event_loop_impl(true).map(super::RenderEventLoop)
+    build_render_event_loop_impl(true, None).map(super::RenderEventLoop)
 }
 
 /// Run the render loop with an already-created event loop.
