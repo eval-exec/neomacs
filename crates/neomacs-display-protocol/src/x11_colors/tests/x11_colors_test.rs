@@ -152,30 +152,55 @@ fn compiled_table_matches_every_rgb_txt_entry() {
 }
 
 #[test]
-fn platform_color_map_resolves_logical_colors_case_insensitively_and_expands_16bit() {
-    let map = PlatformColorMap::new(vec![
+fn platform_color_map_resolves_standard_and_win32_policies_matching_gnu_contracts() {
+    let standard = PlatformColorMap::empty();
+    // Standard (Linux X11 `x_parse_color` / `XParseColor`): no whitespace trimming,
+    // case-insensitive `rgb:` prefix, full 16-bit numeric precision, no digit strip.
+    assert_eq!(standard.resolve_16bit("rgb:ff/00/00"), Some((65535, 0, 0)));
+    assert_eq!(standard.resolve_16bit("RGB:ff/00/00"), Some((65535, 0, 0)));
+    assert_eq!(standard.resolve_16bit("Red"), Some((65535, 0, 0)));
+    assert_eq!(standard.resolve_16bit(" red"), None);
+    assert_eq!(standard.resolve_16bit("red "), None);
+    assert_eq!(standard.resolve_16bit("#000100020003"), Some((1, 2, 3)));
+    assert_eq!(standard.resolve_16bit("red7"), None);
+
+    // Win32 (`x_to_w32_color` / `Fxw_color_values`, `src/w32fns.c:931-973, 6726-6729`):
+    // logical entries searched in reverse enumeration order (GNU conses onto front),
+    // 8-bit truncation of numeric specs, trailing-digit stripping, no trimming.
+    let win32 = PlatformColorMap::win32(vec![
+        ("SystemWindowText".into(), (1, 2, 3)),
         ("SystemWindowText".into(), (12, 34, 56)),
         ("SystemWindow".into(), (255, 250, 240)),
         ("red".into(), (1, 2, 3)),
     ]);
 
     assert_eq!(
-        map.resolve_16bit("SystemWindowText"),
+        win32.resolve_16bit("SystemWindowText"),
         Some((12 * 257, 34 * 257, 56 * 257))
     );
     assert_eq!(
-        map.resolve_16bit("systemwindowtext"),
+        win32.resolve_16bit("systemwindowtext"),
         Some((12 * 257, 34 * 257, 56 * 257))
     );
     assert_eq!(
-        map.resolve_16bit("SYSTEMWINDOW"),
+        win32.resolve_16bit("SYSTEMWINDOW"),
         Some((255 * 257, 250 * 257, 240 * 257))
     );
-    assert_eq!(map.resolve_rgb8("systemwindowtext"), Some((12, 34, 56)));
+    assert_eq!(win32.resolve_rgb8("systemwindowtext"), Some((12, 34, 56)));
     // Logical entries precede rgb.txt, matching GNU `add_system_logical_colors_to_map`.
-    assert_eq!(map.resolve_rgb8("red"), Some((1, 2, 3)));
-    // Numeric specs still precede named lookup (GNU `x_to_w32_color`, w32fns.c:938).
-    assert_eq!(map.resolve_16bit("#00ff00"), Some((0, 65535, 0)));
-    assert_eq!(map.resolve_rgb8("light blue"), Some((173, 216, 230)));
-    assert_eq!(map.resolve_16bit("SystemNoSuchColor"), None);
+    assert_eq!(win32.resolve_rgb8("red"), Some((1, 2, 3)));
+    // Numeric specs precede named lookup and truncate to 8-bit on W32.
+    assert_eq!(win32.resolve_16bit("#00ff00"), Some((0, 65535, 0)));
+    assert_eq!(win32.resolve_16bit("#000100020003"), Some((0, 0, 0)));
+    assert_eq!(win32.resolve_16bit("rgb:ff/00/00"), Some((65535, 0, 0)));
+    assert_eq!(win32.resolve_16bit("RGB:ff/00/00"), None);
+    // Trailing-digit stripping fallback (`src/w32fns.c:954-969`), exact match still wins.
+    assert_eq!(win32.resolve_rgb8("red7"), Some((1, 2, 3)));
+    assert_eq!(win32.resolve_rgb8("SystemWindow2"), Some((255, 250, 240)));
+    assert_eq!(win32.resolve_rgb8("gray50"), Some((127, 127, 127)));
+    // No leading/trailing whitespace trimming.
+    assert_eq!(win32.resolve_16bit(" red"), None);
+    assert_eq!(win32.resolve_16bit("red "), None);
+    assert_eq!(win32.resolve_rgb8("light blue"), Some((173, 216, 230)));
+    assert_eq!(win32.resolve_16bit("SystemNoSuchColor"), None);
 }

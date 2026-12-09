@@ -20,6 +20,27 @@ fn realize_standard_named_and_hex_specs() {
         r.realize(&SpecifiedColor::Rgb(9, 8, 7)),
         Some(Color::rgb(9, 8, 7))
     );
+    // Standard (non-Windows) policy matches GNU X11 `x_parse_color`:
+    // `rgb:`/`RGB:` and `Red` resolve, `#000100020003` takes high bytes (0,0,0),
+    // and leading/trailing whitespace is never trimmed.
+    assert_eq!(
+        r.realize(&SpecifiedColor::parse("rgb:ff/00/00")),
+        Some(Color::rgb(255, 0, 0))
+    );
+    assert_eq!(
+        r.realize(&SpecifiedColor::parse("RGB:ff/00/00")),
+        Some(Color::rgb(255, 0, 0))
+    );
+    assert_eq!(
+        r.realize(&SpecifiedColor::parse("Red")),
+        Some(Color::rgb(255, 0, 0))
+    );
+    assert_eq!(
+        r.realize(&SpecifiedColor::parse("#000100020003")),
+        Some(Color::rgb(0, 0, 0))
+    );
+    assert_eq!(r.realize(&SpecifiedColor::parse(" red")), None);
+    assert_eq!(r.realize(&SpecifiedColor::parse("red ")), None);
 }
 
 #[test]
