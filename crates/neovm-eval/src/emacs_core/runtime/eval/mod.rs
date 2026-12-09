@@ -5892,7 +5892,17 @@ impl Context {
 
     /// Install the platform logical color map established by `x-open-connection`
     /// and invalidate cached face realizations so subsequent lookups see it.
+    ///
+    /// When the incoming map equals the current map (for example empty -> empty
+    /// on Linux/macOS), this is a no-op with zero allocation or cache invalidation.
     pub fn set_platform_colors(&mut self, colors: neomacs_display_protocol::PlatformColorMap) {
+        if *self.frame_manager().platform_colors == colors {
+            debug_assert!(
+                self.face_table
+                    .platform_colors_ptr_eq(&self.frame_manager().platform_colors)
+            );
+            return;
+        }
         let colors = std::sync::Arc::new(colors);
         self.frame_manager_mut().platform_colors = std::sync::Arc::clone(&colors);
         self.face_table.set_platform_colors(colors);
@@ -5911,9 +5921,17 @@ impl Context {
         }
         let source = (frame_id, self.face_change_count);
         if (*self.materialized_face_table_source) == Some(source) {
+            debug_assert!(
+                self.face_table
+                    .platform_colors_ptr_eq(&self.frame_manager().platform_colors)
+            );
             return false;
         }
         crate::emacs_core::eval::lifecycle::sync_runtime_face_table(self, frame_id);
+        debug_assert!(
+            self.face_table
+                .platform_colors_ptr_eq(&self.frame_manager().platform_colors)
+        );
         *self.materialized_face_table_source = Some(source);
         true
     }

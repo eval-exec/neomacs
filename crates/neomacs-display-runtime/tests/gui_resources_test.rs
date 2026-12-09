@@ -112,7 +112,11 @@ fn windows_system_logical_colors_and_default_resources_match_gnu_registry_contra
     use windows_sys::Win32::System::Registry::{
         HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RegOverridePredefKey,
     };
-    use winreg::{HKCU, RegKey, enums::REG_DWORD, types::ToRegValue};
+    use winreg::{
+        HKCU, RegKey,
+        enums::{REG_DWORD, REG_EXPAND_SZ},
+        types::ToRegValue,
+    };
 
     struct IsolatedHives {
         path: String,
@@ -141,6 +145,11 @@ fn windows_system_logical_colors_and_default_resources_match_gnu_registry_contra
     let (machine_colors, _) = machine.create_subkey(r"Control Panel\Colors").unwrap();
     machine_colors.set_value("WindowText", &"10 20 30").unwrap();
     machine_colors.set_value("Window", &"250 245 240").unwrap();
+    let mut expanded_color = "40 50 60".to_reg_value();
+    expanded_color.vtype = REG_EXPAND_SZ;
+    machine_colors
+        .set_raw_value("ExpandedColor", &expanded_color)
+        .unwrap();
     machine_colors.set_value("Invalid", &"not-rgb").unwrap();
     let mut dword = 42u32.to_reg_value();
     dword.vtype = REG_DWORD;
@@ -174,6 +183,10 @@ fn windows_system_logical_colors_and_default_resources_match_gnu_registry_contra
     assert!(
         hklm_colors.contains(&("SystemWindow".into(), (250, 245, 240))),
         "hklm_colors={hklm_colors:?}"
+    );
+    assert!(
+        hklm_colors.contains(&("SystemExpandedColor".into(), (40, 50, 60))),
+        "GNU reads REG_EXPAND_SZ in Control Panel\\Colors: {hklm_colors:?}"
     );
     assert!(
         !hklm_colors

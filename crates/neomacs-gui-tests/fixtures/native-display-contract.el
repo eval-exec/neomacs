@@ -77,7 +77,38 @@
                  (error "Windows color-values for %S invalid: %S vs %S"
                         fg-res fg-vals fg-lower-vals))
                (unless (and (member fg-res defined) (member "white" defined))
-                 (error "Windows defined-colors must include %S and white" fg-res)))
+                 (error "Windows defined-colors must include %S and white" fg-res))
+               ;; GNU `Fx_load_color_file` + `add_system_logical_colors_to_map` cons
+               ;; onto the front of `w32-color-map`, and `xw-defined-colors` reverses
+               ;; again: `(car w32-color-map)` is a System* entry while
+               ;; `(car (defined-colors))` is the first `etc/rgb.txt` entry (`snow`).
+               (unless (and (consp w32-color-map)
+                            (stringp (caar w32-color-map))
+                            (string-prefix-p "System" (caar w32-color-map)))
+                 (error "Windows (car w32-color-map) expected System* entry, got %S"
+                        (car w32-color-map)))
+               (unless (equal (car defined) "snow")
+                 (error "Windows (car (defined-colors)) expected \"snow\", got %S"
+                        (car defined))))
+             ;; GNU `x_to_w32_color` (`src/w32fns.c:938-969`): 8-bit truncation of
+             ;; numeric specs, trailing-digit stripping, no whitespace trimming.
+             (unless (equal (color-values "#000100020003") '(0 0 0))
+               (error "Windows 8-bit numeric truncation mismatch: %S"
+                      (color-values "#000100020003")))
+             (unless (and (color-defined-p "red7")
+                          (color-defined-p "SystemWindow2")
+                          (not (color-defined-p " red"))
+                          (not (color-defined-p "red ")))
+               (error "Windows color resolution rules mismatch"))
+             ;; Second `x-open-connection` must not reset user edits to `w32-color-map`.
+             (let ((saved-map w32-color-map))
+               (unwind-protect
+                   (progn
+                     (push '("NeomacsCustomTestColor" . 123456) w32-color-map)
+                     (x-open-connection "w32")
+                     (unless (equal (cdr (assoc "NeomacsCustomTestColor" w32-color-map)) 123456)
+                       (error "Second x-open-connection clobbered w32-color-map")))
+                 (setq w32-color-map saved-map)))
              (unless (integerp (color-distance fg-res bg-res))
                (error "Windows color-distance failed for %S / %S" fg-res bg-res))
              (let ((test-face (make-face 'neomacs-win-sys-color-test)))

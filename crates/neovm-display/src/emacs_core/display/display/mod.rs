@@ -3923,32 +3923,43 @@ fn publish_gui_window_identity(
     Ok(())
 }
 
-/// Query platform logical colors once per graphical connection open (GNU
-/// `src/w32fns.c:7191-7197`: load `rgb.txt`, then prepend
+/// Query platform logical colors once per Windows graphical connection open
+/// (GNU `src/w32fns.c:7173, 7191-7197`: return early if already initialized,
+/// otherwise load `rgb.txt` by consing each line onto the front and prepend
 /// `add_system_logical_colors_to_map` onto `Vw32_color_map`).
 fn load_platform_logical_colors(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     backend: neomacs_display_protocol::GraphicalBackend,
 ) -> Result<(), Flow> {
-    let entries = eval.platform_logical_colors()?;
-    if backend == neomacs_display_protocol::GraphicalBackend::Windows {
-        // GNU `w32-color-map` stores `(NAME . COLORREF)` with Win32
-        // `RGB(r, g, b) = (b << 16) | (g << 8) | r`, with `"System*"` logical
-        // entries prepended ahead of the standard `etc/rgb.txt` colors so
-        // `xw-defined-colors` (`lisp/term/common-win.el:399-400`) reports both.
-        let colorref = |(r, g, b): (u8, u8, u8)| -> Value {
-            Value::fixnum((i64::from(b) << 16) | (i64::from(g) << 8) | i64::from(r))
-        };
-        let mut alist = Value::NIL;
-        for &(name, rgb) in neomacs_display_protocol::X11_COLOR_ENTRIES.iter().rev() {
-            alist = Value::cons(Value::cons(Value::string(name), colorref(rgb)), alist);
-        }
-        for (name, rgb) in entries.iter().rev() {
-            alist = Value::cons(Value::cons(Value::string(name), colorref(*rgb)), alist);
-        }
-        eval.assign("w32-color-map", alist);
+    if backend != neomacs_display_protocol::GraphicalBackend::Windows {
+        return Ok(());
     }
-    eval.set_platform_colors(neomacs_display_protocol::PlatformColorMap::new(entries));
+    // GNU `src/w32fns.c:7173` (`if (window_system_available (NULL)) return Qnil;`):
+    // a second `x-open-connection` on Windows must not re-read the registry or
+    // overwrite user edits to `w32-color-map`.
+    if eval.platform_colors().is_win32() {
+        return Ok(());
+    }
+    let entries = eval.platform_logical_colors()?;
+    // GNU `Fx_load_color_file` (`src/xfaces.c:7287`) conses each `etc/rgb.txt`
+    // entry onto the front (reverse file order), then
+    // `add_system_logical_colors_to_map` (`src/w32fns.c:915-917`) conses each
+    // enumerated system color onto the front (reverse enumeration order).
+    // `xw-defined-colors` (`lisp/term/common-win.el:399-404`) then reverses
+    // again, yielding `etc/rgb.txt` in file order followed by `System*` colors
+    // in enumeration order.
+    let colorref = |(r, g, b): (u8, u8, u8)| -> Value {
+        Value::fixnum((i64::from(b) << 16) | (i64::from(g) << 8) | i64::from(r))
+    };
+    let mut alist = Value::NIL;
+    for &(name, rgb) in neomacs_display_protocol::X11_COLOR_ENTRIES {
+        alist = Value::cons(Value::cons(Value::string(name), colorref(rgb)), alist);
+    }
+    for (name, rgb) in &entries {
+        alist = Value::cons(Value::cons(Value::string(name), colorref(*rgb)), alist);
+    }
+    eval.assign("w32-color-map", alist);
+    eval.set_platform_colors(neomacs_display_protocol::PlatformColorMap::win32(entries));
     Ok(())
 }
 
