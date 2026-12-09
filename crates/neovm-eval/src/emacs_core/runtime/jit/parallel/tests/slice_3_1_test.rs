@@ -2502,7 +2502,7 @@ fn nmjit_f1a_main_compiled_frame_survives_fifo_eviction_and_multi_stop_during_gr
 /// at hop 256 (compiled `UserStackMap` cursor at `node_256`). While Main is
 /// parked inside the native frame, `green-driver` severs `node_0`
 /// (`(setcdr s31-s4-head nil)` + `(setq s31-s4-head nil)`) so NEITHER the global
-/// NOR `args[0]` in `Context::bc_buf` reaches `node_256..node_4095` — ONLY the
+/// NOR `head_val` in the caller's argument slot reaches `node_256..node_4095` — ONLY the
 /// compiled cursor in Main's `UserStackMap` slot reaches the 3840-cons tail!
 /// `green-driver` then triggers two full `(garbage-collect)` passes interleaved
 /// with 40,000 `(cons 'poison 'poison)` slot-reuse overwrites. With native root
@@ -2538,7 +2538,7 @@ fn nmjit_s4_stackmap_cursor_only_root_survives_list_cut_gc_and_slot_reuse() {
                        (make-thread
                          (lambda ()
                            ;; Sever the head cell so NEITHER `s31-s4-head` NOR
-                           ;; `args[0]` in `Context::bc_buf` reaches the tail!
+                           ;; `head_val` in the caller's argument slot reaches the tail!
                            (setcdr s31-s4-head nil)
                            (setq s31-s4-head nil)
                            ;; GC #1: ONLY Main's native `UserStackMap` cursor

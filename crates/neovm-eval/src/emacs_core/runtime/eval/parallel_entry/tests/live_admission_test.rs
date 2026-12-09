@@ -1787,9 +1787,13 @@ fn e8p4_parallel_owner_preserves_current_buffer_and_bindings_across_sibling_set_
 /// F1 regression row (review GCSTRESS-STACK-REVIEW-7e8ff9b472):
 /// Open a parallel era, run `(garbage-collect)` on a Green worker inside the
 /// era (exercising `gc_collect_era_interval` step 6 `parked.enter()` ->
-/// `into_active_green_parts()`), close the era back to Solo, then wake the
-/// same Green worker to run `(garbage-collect)` in Solo mode. The worker's
-/// Solo collection MUST advance `gcs-done` by 1 and run `post-gc-hook` once.
+/// `into_active_green_parts()`), then construct the post-era-close Solo worker
+/// state via the `#[cfg(test)]` non-terminal `close_live_parallel_era_to_solo_for_test`
+/// seam (production teardown calls `Control::close()`), and wake the same Green
+/// worker to run `(garbage-collect)` in Solo mode. Phase 1 asserts that the
+/// keeper's era-GC path actually ran (`stops_taken`, `world_turns_lent`, and
+/// era turn epoch all advance); Phase 2 asserts that the worker's Solo
+/// collection advances `gcs-done` and `post-gc-hook` by 1.
 #[test]
 fn worker_solo_gc_advances_gcs_done_and_hook_after_hosting_era_gc_and_era_close() {
     with_parallel_admission_enabled_for_test(|| {
@@ -1797,6 +1801,12 @@ fn worker_solo_gc_advances_gcs_done_and_hook_after_hosting_era_gc_and_era_close(
         ctx.gc_stress = false;
         ctx.ensure_live_parallel_era()
             .expect("open live parallel era");
+        let epoch_before_era_gc = ctx
+            .green_era_turn_epoch_for_test()
+            .expect("Main holds TurnRight::Era");
+        let turns_before_era_gc = ctx
+            .parallel_turn_stats_snapshot()
+            .expect("open era has turn stats");
         eval_printed(
             &mut ctx,
             r#"(progn
@@ -1825,6 +1835,22 @@ fn worker_solo_gc_advances_gcs_done_and_hook_after_hosting_era_gc_and_era_close(
                         "f1-worker"))
                  (while (null f1-phase1-done) (thread-yield))
                  t)"#,
+        );
+        let epoch_after_era_gc = ctx
+            .green_era_turn_epoch_for_test()
+            .expect("Main still holds TurnRight::Era after worker era GC");
+        let turns_after_era_gc = ctx
+            .parallel_turn_stats_snapshot()
+            .expect("open era has turn stats");
+        assert!(
+            epoch_after_era_gc > epoch_before_era_gc
+                && turns_after_era_gc.stops_taken > turns_before_era_gc.stops_taken
+                && turns_after_era_gc.world_turns_lent > turns_before_era_gc.world_turns_lent,
+            "phase 1 must traverse gc_collect_era_interval keeper stop/re-lend (epoch {epoch_before_era_gc}->{epoch_after_era_gc}, stops {}->{}, turns {}->{})",
+            turns_before_era_gc.stops_taken,
+            turns_after_era_gc.stops_taken,
+            turns_before_era_gc.world_turns_lent,
+            turns_after_era_gc.world_turns_lent,
         );
         let stress_env = std::env::var("NEOVM_GC_STRESS").as_deref() == Ok("1");
         let gcs_after_era_gc: i64 = eval_printed(&mut ctx, "gcs-done").parse().unwrap();

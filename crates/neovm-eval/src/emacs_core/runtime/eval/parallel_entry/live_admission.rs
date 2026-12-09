@@ -1659,6 +1659,15 @@ pub(crate) enum SpawnParallelError {
     Refused(LiveEraOpenError),
 }
 
+/// Whether closing the live parallel era also closes `Control` (terminal
+/// shutdown) or leaves `Control` open so parked Green workers can resume Solo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EraCloseMode {
+    Terminal,
+    #[cfg(test)]
+    ToSolo,
+}
+
 impl Context {
     /// Ensure a live parallel keeper era is open on this Green World (`E6-P.4`
     /// Seam 1 + `E6-P4-I1`).
@@ -1864,7 +1873,7 @@ impl Context {
     #[cold]
     #[inline(never)]
     pub(crate) fn teardown_live_parallel_era(&mut self) {
-        self.teardown_live_parallel_era_inner(true);
+        self.teardown_live_parallel_era_inner(EraCloseMode::Terminal);
     }
 
     /// Test-only non-terminal era close: finishes the open parallel era and
@@ -1874,12 +1883,12 @@ impl Context {
     #[cold]
     #[inline(never)]
     pub(crate) fn close_live_parallel_era_to_solo_for_test(&mut self) {
-        self.teardown_live_parallel_era_inner(false);
+        self.teardown_live_parallel_era_inner(EraCloseMode::ToSolo);
     }
 
     #[cold]
     #[inline(never)]
-    fn teardown_live_parallel_era_inner(&mut self, close_control: bool) {
+    fn teardown_live_parallel_era_inner(&mut self, mode: EraCloseMode) {
         let Some(mut live_era) = self
             .green_runtime_ref()
             .as_ref()
@@ -1905,8 +1914,10 @@ impl Context {
         // E6-P4-I2(a): closing `Control` wakes every blocked
         // `Participant::Parallel` owner via `OwnerWake` so parked waits return
         // `Flow::shutdown` instead of blocking forever.
-        if close_control {
-            control.close();
+        match mode {
+            EraCloseMode::Terminal => control.close(),
+            #[cfg(test)]
+            EraCloseMode::ToSolo => {}
         }
         if let Some(inbox) = live_era.inbox.as_ref() {
             let _ = inbox.send(KeeperMsg::Wake);

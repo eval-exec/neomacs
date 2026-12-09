@@ -687,7 +687,7 @@ impl GreenSeat {
     pub(crate) fn take_baton(&mut self) -> Option<TurnRight> {
         match std::mem::replace(&mut self.turn_state, SeatTurnState::Parked) {
             SeatTurnState::Baton(right) => Some(right),
-            other => {
+            other @ (SeatTurnState::Parked | SeatTurnState::UnbridgedWorldSeat { .. }) => {
                 self.turn_state = other;
                 None
             }
@@ -713,6 +713,12 @@ impl GreenSeat {
         self.turn_state = SeatTurnState::UnbridgedWorldSeat { saved_baton };
     }
 
+    /// Consume `UnbridgedWorldSeat` when decomposing or switching out an
+    /// `ActiveWorldSeat`. Also accepts `Parked` because seats adopted via
+    /// `ActiveWorldSeat::from_active_green_seat` (after `take_baton` left the
+    /// seat `Parked`, e.g. `gc_collect_era_interval` step 4 `Err` and
+    /// `probe_world_seat_refusals_in_main_job`) never transition through
+    /// `ParkedWorldSeat::enter`.
     pub(crate) fn clear_unbridged_world_seat(&mut self) {
         let prev = std::mem::replace(&mut self.turn_state, SeatTurnState::Parked);
         self.turn_state = match prev {
