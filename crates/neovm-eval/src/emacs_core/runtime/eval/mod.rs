@@ -7429,6 +7429,11 @@ pub(crate) fn check_forwarded_unbind(
 impl Context {
     /// Call a registered subr value directly. Returns None if VALUE is not a
     /// fully registered subr.
+    ///
+    /// Direct internal callers pass an owned `Vec<Value>` without a Lisp
+    /// caller-root frame (`bc_buf`, `NativeArgs`, `backtrace_args_stack`, or
+    /// `eval_call_roots`), so root any heap arguments in `eval_temp_roots` for
+    /// the duration of the dispatch.
     pub(crate) fn dispatch_subr_value(
         &mut self,
         function: Value,
@@ -7436,7 +7441,15 @@ impl Context {
     ) -> Option<EvalResult> {
         let sym_id = function.as_subr_id()?;
         let wrong_arity_callee = Value::from_sym_id(sym_id);
-        self.dispatch_subr_value_internal(function, &args, wrong_arity_callee)
+        let saved_roots = self.save_eval_temp_roots();
+        for &arg in &args {
+            if arg.is_heap_object() {
+                self.push_eval_temp_root(arg);
+            }
+        }
+        let result = self.dispatch_subr_value_internal(function, &args, wrong_arity_callee);
+        self.restore_eval_temp_roots(saved_roots);
+        result
     }
 
     /// Resolve a symbol identity to its canonical subr object and call it.
@@ -8337,6 +8350,9 @@ mod gc_elapsed_whole_cycle_tests;
 #[path = "tests/gc_sweep_cap_test.rs"]
 mod gc_sweep_cap_tests;
 
+#[cfg(test)]
+#[path = "tests/dispatch_subr_rooting_test.rs"]
+mod dispatch_subr_rooting_tests;
 #[cfg(test)]
 #[path = "tests/gc_root_ownership_test.rs"]
 mod gc_root_ownership_tests;
