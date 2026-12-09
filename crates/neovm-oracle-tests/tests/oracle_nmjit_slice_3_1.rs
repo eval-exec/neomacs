@@ -30,31 +30,18 @@ const NMJIT_WITNESS_EPILOGUE: &str = r#"(when (and (getenv "NEOVM_NMJIT_ERA")
                         (or (plist-get stats :nmjit-dispatches) 0)))))))"#;
 
 fn assert_nmjit_oracle_row(form: &str, min_dispatches: u64, expected: expect_test::Expect) {
-    assert_nmjit_oracle_row_with_env(form, min_dispatches, &[], expected);
-}
-
-/// [`assert_nmjit_oracle_row`] with EXTRA environment on the Neomacs arm
-/// (for example the owner engine knob).
-fn assert_nmjit_oracle_row_with_env(
-    form: &str,
-    min_dispatches: u64,
-    extra: &[(&str, &str)],
-    expected: expect_test::Expect,
-) {
     let dir = tempfile::tempdir().expect("nmjit oracle witness tempdir");
     let witness_path = dir
         .path()
         .join("witness.txt")
         .to_string_lossy()
         .into_owned();
-    let mut arm: Vec<(&str, &str)> = vec![
+    let arm: &[(&str, &str)] = &[
         ("NEOVM_THREADS", "green"),
         ("NEOVM_NMJIT_ERA", "1"),
         ("NEOVM_NMJIT_BG", "off"),
         ("NEOVM_NMJIT_WITNESS", witness_path.as_str()),
     ];
-    arm.extend_from_slice(extra);
-    let arm: &[(&str, &str)] = &arm;
     let wrapped = format!("(progn {NMJIT_ERA_PRELUDE} (prog1 {form} {NMJIT_WITNESS_EPILOGUE}))");
 
     common::assert_oracle_parity_under_envs_expect(&wrapped, &[arm], expected);
@@ -704,13 +691,13 @@ fn nmjit_oracle_osr_mid_loop_error_signal_caught() {
 /// itself is the frame that crosses the limit (`s3d-rec 0` sits at the depth
 /// K = 116's `s3d-loop` reached), so a native call that skipped the depth
 /// check would return 162 there. On Neomacs the owners run on the serial
-/// engine (`NEOVM_OWNER_INTERPRETER=serial`) with the era's nmjit, and the
+/// VM's owner mode (the one owner engine) with the era's nmjit, and the
 /// witness proves the warm calls ran natively. A thread's own error is
 /// `thread-last-error`, not re-signalled by `thread-join` (GNU thread.c).
 #[test]
 fn nmjit_oracle_serial_owner_call_at_the_depth_ceiling_signals_like_gnu() {
     return_if_neovm_enable_oracle_proptest_not_set!();
-    assert_nmjit_oracle_row_with_env(
+    assert_nmjit_oracle_row(
         r##"
 (progn
   (require 'bytecomp)
@@ -733,7 +720,6 @@ fn nmjit_oracle_serial_owner_call_at_the_depth_ceiling_signals_like_gnu() {
     out))
 "##,
         1,
-        &[("NEOVM_OWNER_INTERPRETER", "serial")],
         expect_test::expect![[
             r#""OK ((115 160 nil) (116 161 nil) (117 nil (error \"Lisp nesting exceeds ‘max-lisp-eval-depth’\")) (118 nil (error \"Lisp nesting exceeds ‘max-lisp-eval-depth’\")))""#
         ]],

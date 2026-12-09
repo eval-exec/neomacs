@@ -1,7 +1,9 @@
 //! The owner-local section of a parallel owner's body (PARALLEL-DEFAULT
 //! phase 4, slice 1b): the stretch between two serial tickets in which the
-//! owner steps its admitted byte-code on [`VmExec`] with no World access, and
-//! the two transitions around it.
+//! owner runs its admitted byte-code on the serial VM's owner mode
+//! ([`Vm::for_owner`] over [`SerialOwnerPort`]) with no World access, and the
+//! two transitions around it. A thread function the owner path refuses runs
+//! whole under the owner's ticket ([`OwnerEntryRefusal`]).
 //!
 //! Before this slice a parallel owner ran its whole body inside ONE ticket
 //! (`run_parallel_opt_in_owner` -> `ev.apply`), so the owner-local VM and the
@@ -13,10 +15,10 @@
 //!   the Context's private roots), return the ticket, then
 //!   [`ChannelPort::enter_running`] so the Mutator polls instead of sitting
 //!   native-stopped;
-//! - **owner-local**: `VmExec` steps; every poll edge publishes the
-//!   `FrameArena` scan ([`OwnerPoll`]); an escape or an interrupt goes
-//!   through [`OwnerSerial::serial`];
-//! - **to serial**: request a ticket with the arena's roots published,
+//! - **owner-local**: the serial VM steps in owner mode; every poll edge
+//!   publishes the owner's roots; a World arm or an interrupt takes a ticket
+//!   through the port (`OwnerVmPort::ticket_begin` / `ticket_end`);
+//! - **to serial**: request a ticket with the owner's roots published,
 //!   receive, reattach, re-enter the owner's thread, and put the rebind state
 //!   back in the frame so Lisp that parks inside the ticket finds the bridge.
 //!
@@ -28,12 +30,13 @@
 use super::super::Context;
 use super::super::green::{Control, Lifecycle, SignalHint, ThreadKey};
 use super::super::parallel_exec::owner_ports::{
-    CalleeAdmission, FunctionCellRead, OwnerArith, OwnerCode, OwnerEscape, OwnerNmjitDispatch,
-    OwnerPlain, OwnerPoll, OwnerSealed, OwnerSerial, admits_owner_local, call_env_now,
-    peek_callee_admission,
+    CalleeAdmission, FunctionCellRead, OwnerCode, OwnerNmjitDispatch, OwnerPoll, OwnerSerial,
+    admits_owner_local, call_env_now, peek_callee_admission,
 };
-use super::super::parallel_exec::vm::{CallEnv, CallEscape, VmEntry, VmExec, VmOutcome};
-use super::driver_core::{EscapeAttribution, EscapePhase, LocalEscapeStats, TurnStats};
+use super::super::parallel_exec::vm::{CallEnv, CallEscape};
+use super::driver_core::{
+    EscapeAttribution, EscapePhase, LocalEscapeStats, OwnerEntryRefusal, TurnStats,
+};
 use super::escape_class::classify_entry_refusal;
 use super::keeper_custody::CarriedRoots;
 use super::keeper_driver::{ChannelLend, ChannelPort};
@@ -48,7 +51,6 @@ use super::serial_turn::SerialHost;
 use super::thread_control::{PostDetachParkError, PreDetachParkError};
 use crate::emacs_core::bytecode::owner_mode::{OwnerPollCause, OwnerPollWords, OwnerVmPort};
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
-use crate::emacs_core::bytecode::vm::bytecode_frame_bytes;
 use crate::emacs_core::bytecode::{ByteCodeFunction, ByteCodeFunctionExt as _, Vm};
 use crate::emacs_core::eval::world::poll::{PollOutcome, poll_vm_back_edge};
 use crate::emacs_core::jit::parallel::{
@@ -793,124 +795,77 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
     }
 }
 
-/// Test-only: run the next thread functions on VmExec whatever their
-/// verification state, for rows that pin VmExec's own behaviour.
+/// Test-only: report the next admitted thread functions as not executing
+/// verified ops, so the owner path takes its [`OwnerEntryRefusal::ProofMismatch`]
+/// refusal (admission rules that out in production).
 #[cfg(test)]
-static FORCE_VMEXEC_FOR_TEST: std::sync::atomic::AtomicBool =
+static FORCE_PROOF_MISMATCH_FOR_TEST: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// RAII scope of [`FORCE_PROOF_MISMATCH_FOR_TEST`].
 #[cfg(test)]
-pub(super) fn force_vmexec_for_test(on: bool) {
-    FORCE_VMEXEC_FOR_TEST.store(on, Ordering::Relaxed);
-}
-
-/// Test-only: run the next verified thread functions on the serial VM's owner
-/// mode even under `NEOVM_OWNER_INTERPRETER=vmexec`, for rows that pin the
-/// serial engine's own behaviour (the serial VM is already the default for
-/// verified bodies since S3c).
-#[cfg(test)]
-static FORCE_SERIAL_OWNER_FOR_TEST: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// RAII scope of [`FORCE_SERIAL_OWNER_FOR_TEST`].
-#[cfg(test)]
-pub(super) struct ForceSerialOwnerForTest(());
+pub(super) struct ForceProofMismatchForTest(());
 
 #[cfg(test)]
-impl ForceSerialOwnerForTest {
-    /// Without the `jit` feature no era is nmjit-capable, so the production
-    /// selection already picks the serial VM; the hook then stays off and
-    /// the rows run the path as shipped.
+impl ForceProofMismatchForTest {
     pub(super) fn arm() -> Self {
-        if cfg!(feature = "jit") {
-            FORCE_SERIAL_OWNER_FOR_TEST.store(true, Ordering::Relaxed);
-        }
+        FORCE_PROOF_MISMATCH_FOR_TEST.store(true, Ordering::Relaxed);
         Self(())
     }
 }
 
 #[cfg(test)]
-impl Drop for ForceSerialOwnerForTest {
+impl Drop for ForceProofMismatchForTest {
     fn drop(&mut self) {
-        FORCE_SERIAL_OWNER_FOR_TEST.store(false, Ordering::Relaxed);
+        FORCE_PROOF_MISMATCH_FOR_TEST.store(false, Ordering::Relaxed);
     }
 }
 
-/// Which engine runs an admitted owner's thread function. Chosen once per
-/// owner admission by [`OwnerEngine::select`], matched once at the dispatch
-/// in [`run_owner_thread_function`]. Either engine gets the era's nmjit
-/// runner when the era runs nmjit ([`era_nmjit_capable`]): the serial VM
-/// enters it from its `Call` arm (INTERPRETER step (3) S3b), VmExec from
-/// its own call path (77el).
-///
-/// INTERPRETER step (3) S3c: the serial VM's owner mode runs every verified
-/// body, in jit builds too (it replaced lead ruling #18805's interim, under
-/// which an nmjit era kept its owners on VmExec). VmExec remains for
-/// unverified bodies and the `NEOVM_OWNER_INTERPRETER=vmexec` control knob
-/// until INTERPRETER step (4) deletes it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum OwnerEngine {
-    /// The serial byte-code VM's owner mode.
-    SerialVm,
-    /// VmExec: a body the serial VM's verified monomorph cannot run
-    /// (unverified), or the `NEOVM_OWNER_INTERPRETER=vmexec` control knob.
-    VmExec,
-}
+/// Test-only: build no serial owner port for the next entered sections, so
+/// the owner path takes its [`OwnerEntryRefusal::NoSerialPort`] refusal (an
+/// entered section always has a running mutator in production).
+#[cfg(test)]
+static FORCE_NO_SERIAL_PORT_FOR_TEST: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
-impl OwnerEngine {
-    /// VERIFIED: the entry body executes verified ops.
-    pub(super) fn select(verified: bool) -> Self {
-        #[cfg(test)]
-        if FORCE_VMEXEC_FOR_TEST.load(Ordering::Relaxed) {
-            return Self::VmExec;
-        }
-        #[cfg(test)]
-        if verified && FORCE_SERIAL_OWNER_FOR_TEST.load(Ordering::Relaxed) {
-            return Self::SerialVm;
-        }
-        match (verified, owner_interpreter_knob()) {
-            (true, OwnerInterpreterKnob::Default | OwnerInterpreterKnob::Serial) => Self::SerialVm,
-            (true, OwnerInterpreterKnob::VmExec) | (false, _) => Self::VmExec,
-        }
+/// RAII scope of [`FORCE_NO_SERIAL_PORT_FOR_TEST`].
+#[cfg(test)]
+pub(super) struct ForceNoSerialPortForTest(());
+
+#[cfg(test)]
+impl ForceNoSerialPortForTest {
+    pub(super) fn arm() -> Self {
+        FORCE_NO_SERIAL_PORT_FOR_TEST.store(true, Ordering::Relaxed);
+        Self(())
     }
 }
 
-/// Whether this era runs nmjit for its owners: both engines then attach the
-/// era's runner.
+#[cfg(test)]
+impl Drop for ForceNoSerialPortForTest {
+    fn drop(&mut self) {
+        FORCE_NO_SERIAL_PORT_FOR_TEST.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Whether the admitted entry BC runs on the serial VM's verified owner
+/// monomorph. Admission requires verified ops on both the lazy and the eager
+/// path, so `false` here is a proof or cache mismatch.
+fn entry_executes_verified_ops(bc: &ByteCodeFunction) -> bool {
+    #[cfg(test)]
+    if FORCE_PROOF_MISMATCH_FOR_TEST.load(Ordering::Relaxed) {
+        return false;
+    }
+    bc.executes_verified_ops()
+}
+
+/// Whether this era runs nmjit for its owners: the serial owner port then
+/// attaches the era's runner.
 #[cfg(feature = "jit")]
 fn era_nmjit_capable(nmjit_registry: Option<&Arc<NmjitCodeRegistry>>) -> bool {
     // `NEOVM_NMJIT=0` leaves the registry in place but turns native loops
     // off: attaching the runner then only costs every small call a publish,
     // a dynamic call that returns `None` and a rejoin.
     nmjit_registry.is_some() && nmjit_enabled()
-}
-
-/// The owner engine control knob (`NEOVM_OWNER_INTERPRETER`), kept until
-/// INTERPRETER step 4 deletes VmExec.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum OwnerInterpreterKnob {
-    /// Unset: [`OwnerEngine::select`]'s default (the serial VM for every
-    /// verified body).
-    Default,
-    /// `vmexec`: VmExec for every body (with nmjit when the era runs it).
-    VmExec,
-    /// `serial`: the default, named, so A/B scripts can spell both sides.
-    Serial,
-}
-
-pub(super) fn owner_interpreter_knob() -> OwnerInterpreterKnob {
-    static KNOB: std::sync::OnceLock<OwnerInterpreterKnob> = std::sync::OnceLock::new();
-    *KNOB.get_or_init(|| match std::env::var("NEOVM_OWNER_INTERPRETER") {
-        Ok(value) if value.trim().eq_ignore_ascii_case("vmexec") => OwnerInterpreterKnob::VmExec,
-        Ok(value) if value.trim().eq_ignore_ascii_case("serial") => OwnerInterpreterKnob::Serial,
-        _ => OwnerInterpreterKnob::Default,
-    })
-}
-
-/// Whether the knob forces VmExec (`NEOVM_OWNER_INTERPRETER=vmexec`).
-#[cfg(test)]
-pub(super) fn vmexec_knob() -> bool {
-    owner_interpreter_knob() == OwnerInterpreterKnob::VmExec
 }
 
 struct ActiveSerialEscape {
@@ -1328,10 +1283,10 @@ impl FunctionCellRead for ObarrayCells {
 /// parameters, every opcode admitted, and an iterative frame shape. The lazy
 /// admission cell is initialized here, under the ticket, so the classifier
 /// between tickets never writes it.
-fn admitted_entry(function: Value) -> Result<&'static ByteCodeFunction, &'static str> {
+fn admitted_entry(function: Value) -> Result<&'static ByteCodeFunction, OwnerEntryRefusal> {
     let bc = function
         .bytecode_data_if_materialized()
-        .ok_or("not materialized byte-code")?;
+        .ok_or(OwnerEntryRefusal::NotByteCode)?;
     // The probe decodes a lazy GNU string and initializes the shared
     // admission cell; it runs under the ticket, so the classifier between
     // tickets reads a warm cell for this function.
@@ -1339,17 +1294,17 @@ fn admitted_entry(function: Value) -> Result<&'static ByteCodeFunction, &'static
         .lazy_iterative_admission(0)
         .unwrap_or_else(|| Vm::can_enter_eager_interpreter_frame_iteratively(bc, 0));
     if !admitted {
-        return Err("the iterative frame admission refused");
+        return Err(OwnerEntryRefusal::FrameNotAdmitted);
     }
     if !admits_owner_local(bc) {
-        return Err("an opcode or the environment is outside the owner-local set");
+        return Err(OwnerEntryRefusal::OutsideOwnerLocalSet);
     }
     Ok(bc)
 }
 
 /// Why `function` would not run owner-locally, or `None` when it would.
 #[cfg(test)]
-pub(super) fn entry_refusal_for_test(function: Value) -> Option<&'static str> {
+pub(super) fn entry_refusal_for_test(function: Value) -> Option<OwnerEntryRefusal> {
     admitted_entry(function).err()
 }
 
@@ -1915,22 +1870,6 @@ impl EscapeRoots for [Value] {
     }
 }
 
-impl EscapeRoots for VmOutcome {
-    fn escape_roots(&self, out: &mut Vec<Value>) {
-        match self {
-            // `pending` is a root handle inside the arena, which the final
-            // ticket's roots scan.
-            VmOutcome::Done { .. } => {}
-            VmOutcome::Signaled(flow) => flow.escape_roots(out),
-            VmOutcome::InvalidBytecode => {}
-            VmOutcome::VoidVariable { symbol } => out.push(*symbol),
-            VmOutcome::MissingCore { .. } => {}
-            // An engine fault names a contract, not a Lisp value.
-            VmOutcome::Fault(_) => {}
-        }
-    }
-}
-
 /// The values a ticket boundary carries (`EscapeRoots`), appended to the
 /// owner's published root set. The one conversion every boundary uses: the
 /// give-back (`detach_and_give_back`), the final request (`leave`) and a
@@ -1962,9 +1901,36 @@ pub(crate) fn arm_owner_giveback_hold_for_test(hold: std::time::Duration) {
     );
 }
 
-/// Run the owner's thread `function` with no arguments: owner-locally on
-/// [`VmExec`] (with Slice 3.1 `nmjit` loop dispatch when available) when
-/// [`admitted_entry`] admits it, else today's `ev.apply` under the ticket.
+/// Run the owner's thread `function` whole under the owner's serial ticket,
+/// because REASON kept it off the serial VM's owner mode. Called attached
+/// under the ticket. The run is one entry-refusal escape (no ticket wait:
+/// the owner already holds it), counted by REASON.
+fn run_entry_under_ticket<A>(
+    ev: &mut Context,
+    frame: &Frame<'_, '_, '_, A>,
+    function: Value,
+    reason: OwnerEntryRefusal,
+    stats: Option<&Arc<TurnStats>>,
+) -> EvalResult {
+    let attribution = classify_entry_refusal(ev, function);
+    let started = Instant::now();
+    let park_ns_before = frame.detached_park_ns();
+    let result = ev.apply(function, vec![]);
+    if let Some(stats) = stats {
+        let nested_park = std::time::Duration::from_nanos(
+            frame.detached_park_ns().saturating_sub(park_ns_before),
+        );
+        let hold = started.elapsed().saturating_sub(nested_park);
+        stats.record_escape_class(attribution, std::time::Duration::ZERO, hold);
+        stats.record_entry_refusal(reason);
+    }
+    result
+}
+
+/// Run the owner's thread `function` with no arguments: owner-locally on the
+/// serial VM's owner mode (with Slice 3.1 `nmjit` loop dispatch when the era
+/// runs it) when [`admitted_entry`] admits it, else whole under the ticket
+/// ([`run_entry_under_ticket`], one [`OwnerEntryRefusal`] per reason).
 /// Called attached under the owner's ticket; returns attached under a ticket.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_owner_thread_function<A>(
@@ -1994,27 +1960,23 @@ pub(super) fn run_owner_thread_function<A>(
         stats,
     };
 
-    let Ok(bc) = admitted_entry(function) else {
-        let attribution = classify_entry_refusal(ev, function);
-        let started = Instant::now();
-        let park_ns_before = frame.detached_park_ns();
-        let result = ev.apply(function, vec![]);
-        if let Some(stats) = stats {
-            let nested_park = std::time::Duration::from_nanos(
-                frame.detached_park_ns().saturating_sub(park_ns_before),
-            );
-            let hold = started.elapsed().saturating_sub(nested_park);
-            stats.record_escape_class(attribution, std::time::Duration::ZERO, hold);
-        }
-        return result;
+    let bc = match admitted_entry(function) {
+        Ok(bc) => bc,
+        Err(reason) => return run_entry_under_ticket(ev, frame, function, reason, stats),
     };
-    // INTERPRETER-r0 step 1: the serial VM's owner mode runs the admitted
-    // function (verified body: the owner driver is the verified monomorph;
-    // the decode runs here, under the ticket). VmExec stays behind the knob
-    // until step (4) deletes it.
-    let engine = OwnerEngine::select(bc.executes_verified_ops());
-    let env = call_env_now(ev);
-    let frame_bytes = bytecode_frame_bytes(bc.max_stack().get());
+    // The serial VM's owner mode runs the admitted function on its verified
+    // monomorph (the decode runs here, under the ticket). Admission already
+    // required verified ops, so this refusal is decided before the owner
+    // leaves its ticket.
+    if !entry_executes_verified_ops(bc) {
+        return run_entry_under_ticket(
+            ev,
+            frame,
+            function,
+            OwnerEntryRefusal::ProofMismatch,
+            stats,
+        );
+    }
     #[cfg(feature = "jit")]
     let function_epoch_ptr: *const u64 = ev.obarray.function_epoch_word_ptr();
     let section = match OwnerLocalSection::enter(
@@ -2028,191 +1990,88 @@ pub(super) fn run_owner_thread_function<A>(
     ) {
         Ok(section) => Rc::new(RefCell::new(section)),
         Err(_refusal) => {
-            let attribution = classify_entry_refusal(ev, function);
-            let started = Instant::now();
-            let park_ns_before = frame.detached_park_ns();
-            let result = ev.apply(function, vec![]);
-            if let Some(stats) = stats {
-                let nested_park = std::time::Duration::from_nanos(
-                    frame.detached_park_ns().saturating_sub(park_ns_before),
-                );
-                let hold = started.elapsed().saturating_sub(nested_park);
-                stats.record_escape_class(attribution, std::time::Duration::ZERO, hold);
-            }
-            return result;
+            return run_entry_under_ticket(
+                ev,
+                frame,
+                function,
+                OwnerEntryRefusal::SectionRefused,
+                stats,
+            );
         }
     };
     let obarray = section.borrow().obarray;
-    // The one dispatch on the engine (see `OwnerEngine`).
-    let serial_port = match engine {
-        OwnerEngine::SerialVm => SerialOwnerPort::new(Rc::clone(&section), obarray, stats.cloned()),
-        OwnerEngine::VmExec => None,
+    #[cfg(test)]
+    let forced_no_port = FORCE_NO_SERIAL_PORT_FOR_TEST.load(Ordering::Relaxed);
+    #[cfg(not(test))]
+    let forced_no_port = false;
+    let port = if forced_no_port {
+        None
+    } else {
+        SerialOwnerPort::new(Rc::clone(&section), obarray, stats.cloned())
     };
-    if let Some(mut port) = serial_port {
-        #[cfg(test)]
-        SERIAL_OWNER_RUNS_FOR_TEST.fetch_add(1, Ordering::Relaxed);
-        // INTERPRETER step (3) S3b: the era's `nmjit` runner, the same one
-        // VmExec attaches, entered from the serial owner's `Call` arm.
-        #[cfg(feature = "jit")]
-        if let Some(registry) = nmjit_registry.filter(|_| era_nmjit_capable(nmjit_registry)) {
-            port.attach_nmjit(ParallelOwnerNmjitRunner::new(
-                Arc::clone(registry),
-                Arc::clone(&port.entry),
-                function_epoch_ptr,
-            ));
-        }
-        let args_start = ev.bc_buf.len();
-        // GNU charges the thread function's own funcall against
-        // `max-lisp-eval-depth` (thread.c `run_thread` -> `Ffuncall`, eval.c
-        // `lisp_eval_depth++`), so the body runs one level deep. VmExec
-        // counts its entry frame the same way; the serial owner enters the
-        // body directly, so it takes that level here. The owner's Context is
-        // fresh (built at depth 0 for this thread), so the body starts at
-        // depth 1, which cannot exceed the limit (GNU's floor is 100): there
-        // is no check to make and nothing to signal while detached. Both
-        // facts are asserted: depth 0 at entry, and the run restores the
-        // depth on every exit, value or signal.
-        debug_assert_eq!(ev.depth, 0, "an owner's thread function starts at depth 0");
-        let depth_at_entry = ev.depth;
-        // GNU `invoke_thread_function` calls the thread function through
-        // `Ffuncall` (`src/thread.c:743-749`), which records it in the
-        // backtrace (`src/eval.c:3204`) and, when `backtrace-debug` flags
-        // that frame, calls the debugger with `(exit VAL)` on return
-        // (`src/eval.c:3214-3215`). The frame lives on this owner's specpdl,
-        // owner-local; it is completed below, back under the ticket, because
-        // the debugger is World-class Lisp.
-        let frame_base = ev.specpdl.len();
-        ev.push_backtrace_frame(function, &[]);
-        ev.depth += 1;
-        let result = {
-            let mut vm = Vm::for_owner(ev, &mut port);
-            vm.execute_from_stack_args(bc, args_start, 0, function)
-        };
-        ev.depth -= 1;
-        debug_assert_eq!(
-            ev.depth,
-            depth_at_entry,
-            "the serial owner run restores the depth on every exit (result ok: {})",
-            result.is_ok()
-        );
-        #[cfg(test)]
-        record_call_escapes_for_test(&port.call_escapes);
-        // Back under a ticket (a no-op when a signal already left the owner
-        // attached). The function's value or its signal's payload is carried
-        // in the request's roots (`EscapeRoots`), not left in a Rust local.
-        section.borrow_mut().leave_owner(ev, &result);
-        // Under the ticket now: pop the thread function's frame, running the
-        // exit debugger if the frame owes one (its value replaces the
-        // function's, as in `Ffuncall`).
-        return ev.pop_bytecode_backtrace_frame_with_result(frame_base, result);
-    }
-    let mut vm = VmExec::new(
-        &(),
-        OwnerEscape::new(Rc::clone(&section)),
-        OwnerSealed,
-        OwnerArith,
-        OwnerPlain,
-        OwnerPoll::new(Rc::clone(&section)),
-    );
-    vm.set_call_env(env);
+    let Some(mut port) = port else {
+        // Detached with no running mutator to poll: return to the ticket
+        // first (nothing ran, so nothing is carried), then run the body
+        // whole under it.
+        section.borrow_mut().leave_owner(ev, &());
+        drop(section);
+        return run_entry_under_ticket(ev, frame, function, OwnerEntryRefusal::NoSerialPort, stats);
+    };
+    #[cfg(test)]
+    SERIAL_OWNER_RUNS_FOR_TEST.fetch_add(1, Ordering::Relaxed);
+    // INTERPRETER step (3) S3b: the era's `nmjit` runner, entered from the
+    // serial owner's `Call` arm.
     #[cfg(feature = "jit")]
-    let code = {
-        let base = OwnerCode::new(ObarrayCells(obarray));
-        let mutator_entry = section
-            .borrow_mut()
-            .read_running_mutator(|m| m.entry())
-            .ok();
-        match (engine, nmjit_registry, mutator_entry) {
-            (OwnerEngine::VmExec, Some(reg), Some(entry)) if era_nmjit_capable(nmjit_registry) => {
-                base.with_nmjit(Box::new(ParallelOwnerNmjitRunner::new(
-                    Arc::clone(reg),
-                    entry,
-                    function_epoch_ptr,
-                )))
-            }
-            _ => base,
-        }
-    };
+    if let Some(registry) = nmjit_registry.filter(|_| era_nmjit_capable(nmjit_registry)) {
+        port.attach_nmjit(ParallelOwnerNmjitRunner::new(
+            Arc::clone(registry),
+            Arc::clone(&port.entry),
+            function_epoch_ptr,
+        ));
+    }
     #[cfg(not(feature = "jit"))]
-    let code = {
-        let _ = nmjit_registry;
-        OwnerCode::new(ObarrayCells(obarray))
+    let _ = nmjit_registry;
+    let args_start = ev.bc_buf.len();
+    // GNU charges the thread function's own funcall against
+    // `max-lisp-eval-depth` (thread.c `run_thread` -> `Ffuncall`, eval.c
+    // `lisp_eval_depth++`), so the body runs one level deep. The serial
+    // owner enters the body directly, so it takes that level here. The
+    // owner's Context is fresh (built at depth 0 for this thread), so the
+    // body starts at depth 1, which cannot exceed the limit (GNU's floor is
+    // 100): there is no check to make and nothing to signal while detached.
+    // Both facts are asserted: depth 0 at entry, and the run restores the
+    // depth on every exit, value or signal.
+    debug_assert_eq!(ev.depth, 0, "an owner's thread function starts at depth 0");
+    let depth_at_entry = ev.depth;
+    // GNU `invoke_thread_function` calls the thread function through
+    // `Ffuncall` (`src/thread.c:743-749`), which records it in the
+    // backtrace (`src/eval.c:3204`) and, when `backtrace-debug` flags
+    // that frame, calls the debugger with `(exit VAL)` on return
+    // (`src/eval.c:3214-3215`). The frame lives on this owner's specpdl,
+    // owner-local; it is completed below, back under the ticket, because
+    // the debugger is World-class Lisp.
+    let frame_base = ev.specpdl.len();
+    ev.push_backtrace_frame(function, &[]);
+    ev.depth += 1;
+    let result = {
+        let mut vm = Vm::for_owner(ev, &mut port);
+        vm.execute_from_stack_args(bc, args_start, 0, function)
     };
-    let outcome = vm.run_with_code(
-        ev,
-        &code,
-        VmEntry {
-            function,
-            code: function,
-            frame_bytes,
-        },
+    ev.depth -= 1;
+    debug_assert_eq!(
+        ev.depth,
+        depth_at_entry,
+        "the serial owner run restores the depth on every exit (result ok: {})",
+        result.is_ok()
     );
     #[cfg(test)]
-    record_call_escapes_for_test(vm.call_escapes());
-    let (dispatches, escapes) = vm.take_run_counters();
-    let nmjit_dispatches = vm.take_nmjit_dispatches();
-    if let Some(stats) = stats {
-        stats
-            .owner_local_dispatches
-            .fetch_add(dispatches, Ordering::Relaxed);
-        stats
-            .nmjit_dispatches
-            .fetch_add(nmjit_dispatches, Ordering::Relaxed);
-        stats.escapes.fetch_add(escapes, Ordering::Relaxed);
-    }
-    // Back under a ticket with the arena's roots (the `Done` root among
-    // them) published for the stop that lends it.
-    let roots = {
-        let section = section.borrow();
-        let mut out = Vec::new();
-        if let Err(error) = vm.arena().publish_scan_in(section.heap(), &mut out) {
-            tracing::error!(
-                ?error,
-                "owner-local arena scan refused before the final ticket"
-            );
-            fail_closed(PostDetachParkError::Failed);
-        }
-        out
-    };
-    {
-        // ALLOCATION A1: VmExec never allocates on the book, but the final
-        // request publishes the owner's roots, so it closes it too.
-        let mut section = section.borrow_mut();
-        if section.is_local() {
-            let closed = section
-                .close_owner_book()
-                .unwrap_or_else(|error| fail_closed_book(error, "leave"));
-            section.leave(ev, &roots, &outcome, &closed);
-        }
-    }
-    match outcome {
-        VmOutcome::Done { pending } => vm.take(pending).map_err(|error| {
-            signal(
-                "error",
-                vec![Value::string(format!(
-                    "neovm internal error: owner-local result root refused: {error:?}"
-                ))],
-            )
-        }),
-        VmOutcome::Signaled(flow) => Err(flow),
-        // Attached again (after `leave`): the stepper's payload-free
-        // outcome becomes the serial VM's signal here.
-        VmOutcome::InvalidBytecode => Err(crate::emacs_core::bytecode::vm::invalid_bytecode_flow()),
-        VmOutcome::VoidVariable { symbol } => Err(signal("void-variable", vec![symbol])),
-        VmOutcome::MissingCore { name } => Err(signal(
-            "error",
-            vec![Value::string(format!(
-                "neovm internal error: owner-local VM has no core for {name}"
-            ))],
-        )),
-        VmOutcome::Fault(fault) => {
-            tracing::error!(?fault, "owner-local VM fault");
-            Err(signal(
-                "error",
-                vec![Value::string(format!(
-                    "neovm internal error: owner-local VM fault: {fault:?}"
-                ))],
-            ))
-        }
-    }
+    record_call_escapes_for_test(&port.call_escapes);
+    // Back under a ticket (a no-op when a signal already left the owner
+    // attached). The function's value or its signal's payload is carried
+    // in the request's roots (`EscapeRoots`), not left in a Rust local.
+    section.borrow_mut().leave_owner(ev, &result);
+    // Under the ticket now: pop the thread function's frame, running the
+    // exit debugger if the frame owes one (its value replaces the
+    // function's, as in `Ffuncall`).
+    ev.pop_bytecode_backtrace_frame_with_result(frame_base, result)
 }
