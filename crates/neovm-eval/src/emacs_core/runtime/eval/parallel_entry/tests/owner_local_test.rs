@@ -7041,25 +7041,49 @@ fn define_stoppable_spin(ctx: &mut Context) {
 /// takes milliseconds; under the mutation (the window ignores a ready Baton
 /// peer) every Main yield waits out its 1 s, so the row fails on its 10 s
 /// bound after about 20 s instead of hanging.
+///
+/// A window opens only when a yield finds the owner parked at the group's
+/// stop. The keeper takes a stop for Main, and grants Main the World only
+/// once every enrolled owner has parked; so once the owner has joined the
+/// era, every Main yield finds it parked. The flake (3/40 under 8-way load on
+/// main da74867b56) was the gap before the new owner first joined: the 20
+/// yields could all run in it. Main therefore settles on the event itself:
+/// it yields, one at a time, until a yield has opened a window (the counter
+/// moves only when the yield saw the owner parked), and only then starts the
+/// peer.
 #[test]
 fn a_ready_baton_peer_ends_a_yield_window_at_once() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     define_stoppable_spin(&mut ctx);
     ctx.set_yield_window_quantum_for_test(std::time::Duration::from_secs(1));
+    eval_printed(
+        &mut ctx,
+        "(progn (setq p4-cell (list nil))
+           (setq p4-yw-owner
+                 (neomacs-make-parallel-thread (p4-thunk 'p4-cell-spin p4-cell 100000) \"pp-owner\"))
+           t)",
+    );
+    let settle = std::time::Instant::now();
+    let joined_before = ctx.yield_windows_opened_for_test();
+    while ctx.yield_windows_opened_for_test() == joined_before {
+        assert!(
+            settle.elapsed() < std::time::Duration::from_secs(60),
+            "a Main yield finds the spinning owner parked"
+        );
+        eval_printed(&mut ctx, "(thread-yield)");
+    }
     let windows_before = ctx.yield_windows_opened_for_test();
     let started = std::time::Instant::now();
     let out = eval_printed(
         &mut ctx,
-        "(progn (setq p4-cell (list nil))
-           (let* ((owner (neomacs-make-parallel-thread (p4-thunk 'p4-cell-spin p4-cell 100000) \"pp-owner\"))
-                  (peer (make-thread (lambda () (let ((k 0)) (while (< k 20) (thread-yield) (setq k (1+ k)))) 'peer-done) \"pp-peer\")))
-             ;; Main yields only while the peer lives: with the peer gone,
-             ;; each yield would rightly wait out its window.
-             (while (thread-live-p peer) (thread-yield))
-             (let ((peer-result (thread-join peer)))
-               (setcar p4-cell t)
-               (list peer-result (thread-join owner)))))",
+        "(let ((peer (make-thread (lambda () (let ((k 0)) (while (< k 20) (thread-yield) (setq k (1+ k)))) 'peer-done) \"pp-peer\")))
+           ;; Main yields only while the peer lives: with the peer gone,
+           ;; each yield would rightly wait out its window.
+           (while (thread-live-p peer) (thread-yield))
+           (let ((peer-result (thread-join peer)))
+             (setcar p4-cell t)
+             (list peer-result (thread-join p4-yw-owner))))",
     );
     let elapsed = started.elapsed();
     assert_eq!(out, "(peer-done 100000)", "both threads finished");
