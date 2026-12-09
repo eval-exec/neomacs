@@ -675,6 +675,7 @@ fn normalize_shaped_advances(
 #[derive(Debug, Hash, Eq, PartialEq, Clone)]
 struct MetricsCacheKey {
     fontset: crate::font::fallback_order::FaceFontsetId,
+    fontset_name: Option<String>,
     family: String,
     foundry: Option<String>,
     weight: u16,
@@ -929,6 +930,7 @@ impl MetricsCacheKey {
         };
         Self {
             fontset: crate::font::fallback_order::FaceFontsetId::default(),
+            fontset_name: None,
             family: family.to_string(),
             foundry: None,
             weight,
@@ -972,6 +974,7 @@ impl MetricsCacheKey {
             && self.device_scale_bits == device_scale.get().to_bits()
             && self.fontset_generation == fontset_generation
             && self.fontset == crate::font::fallback_order::FaceFontsetId::default()
+            && self.fontset_name.is_none()
             && self.foundry.as_deref() == foundry
             && self.family == selection.family
     }
@@ -1007,6 +1010,7 @@ const FACE_METRICS_MRU_CAP: usize = 8;
 pub struct RealizedFaceFontSelection<'a> {
     family: &'a str,
     foundry: Option<&'a str>,
+    fontset_name: Option<&'a str>,
     weight: u16,
     italic: bool,
     slant: FontSlant,
@@ -1022,6 +1026,7 @@ impl<'a> RealizedFaceFontSelection<'a> {
         Self {
             family,
             foundry: None,
+            fontset_name: None,
             weight,
             italic,
             slant: if italic {
@@ -1037,6 +1042,14 @@ impl<'a> RealizedFaceFontSelection<'a> {
 
     pub fn with_foundry(mut self, foundry: Option<&'a str>) -> Self {
         self.foundry = foundry.filter(|value| !value.is_empty());
+        self
+    }
+
+    /// Optional base fontset name from the face's `:fontset` attribute.
+    /// `None` (or empty / default fontset name) resolves against the default
+    /// fontset directly.
+    pub fn with_fontset_name(mut self, fontset_name: Option<&'a str>) -> Self {
+        self.fontset_name = crate::font::resolver::normalize_fontset_name(fontset_name);
         self
     }
 
@@ -1896,6 +1909,7 @@ impl FontMetricsService {
                 (
                     family,
                     None,
+                    None,
                     ch,
                     weight,
                     slant,
@@ -1913,6 +1927,7 @@ impl FontMetricsService {
         face_families: &[&str],
         requests: &[(
             &str,
+            Option<&str>,
             Option<&str>,
             char,
             u16,
@@ -1941,22 +1956,25 @@ impl FontMetricsService {
         let (frame, face_epoch) = self.realized_fontset_context();
         let requests: Vec<_> = requests
             .iter()
-            .map(|&(family, foundry, ch, weight, slant, width, size, face)| {
-                (
-                    family,
-                    foundry,
-                    ch,
-                    weight,
-                    slant,
-                    width,
-                    self.selection_size(size),
-                    crate::font::fallback_order::FaceFontsetId {
-                        frame,
-                        face,
-                        face_epoch,
-                    },
-                )
-            })
+            .map(
+                |&(family, foundry, fontset_name, ch, weight, slant, width, size, face)| {
+                    crate::font::resolver::WorkerFontsetPolicyRequest {
+                        family,
+                        foundry,
+                        fontset_name,
+                        ch,
+                        weight,
+                        slant,
+                        width,
+                        size: self.selection_size(size),
+                        fontset: crate::font::fallback_order::FaceFontsetId {
+                            frame,
+                            face,
+                            face_epoch,
+                        },
+                    }
+                },
+            )
             .collect();
         let characters =
             crate::font::resolver::FrozenCharacterPolicies::capture_for_fontsets_and_primary_families(
@@ -2565,6 +2583,7 @@ impl FontMetricsService {
             )
             .with_face_style(selection.foundry, selection.slant, selection.width);
         key.fontset = selection.fontset;
+        key.fontset_name = selection.fontset_name.map(str::to_owned);
         key
     }
 
@@ -3796,6 +3815,7 @@ impl FontMetricsService {
         let style_selection = RealizedFaceFontSelection {
             family,
             foundry,
+            fontset_name: None,
             weight,
             italic: slant.is_italic(),
             slant,
@@ -5257,6 +5277,7 @@ impl FontMetricsService {
         let resolution = self.font_resolver.resolve_character(
             selection.family,
             selection.foundry,
+            selection.fontset_name,
             ch,
             selection.weight,
             requested_slant,
@@ -6075,6 +6096,7 @@ impl FontMetricsService {
         let style_selection = RealizedFaceFontSelection {
             family: primary_family,
             foundry,
+            fontset_name: None,
             weight: face.font_weight,
             italic: slant.is_italic(),
             slant,
@@ -6158,6 +6180,7 @@ impl FontMetricsService {
         let style_selection = RealizedFaceFontSelection {
             family,
             foundry: selection.foundry,
+            fontset_name: None,
             weight: selection.weight,
             italic: selection.slant.is_italic(),
             slant: selection.slant,
@@ -6748,6 +6771,7 @@ fn protocol_face_font_selection<'a>(
         face.font_size.max(1.0),
     )
     .with_foundry(face.font_foundry.as_deref())
+    .with_fontset_name(face.font_fontset.as_deref())
     .with_slant(slant)
     .with_width(width)
     .with_fontset(frame, face_id.get(), face_epoch)

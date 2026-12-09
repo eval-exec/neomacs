@@ -115,3 +115,30 @@ fn oracle_prop_inline_face_plist_ignores_invalid_stipple() {
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_face_fontset_attribute_tty_and_inline_plist() {
+    // GNU `Finternal_set_lisp_face_attribute` QCfontset arm (src/xfaces.c:3698-3715),
+    // `realize_default_face` TTY branch (src/xfaces.c:6045-6046), and
+    // `merge_face_ref` anonymous plist (src/xfaces.c:2804-2995).
+    let form = r#"(progn
+      (make-face 'fs-oracle-face)
+      (list
+       (face-attribute 'default :fontset)
+       (face-attribute 'fs-oracle-face :fontset)
+       (progn
+         (internal-set-lisp-face-attribute 'fs-oracle-face :fontset "no-such" (selected-frame))
+         (face-attribute 'fs-oracle-face :fontset))
+       (condition-case e (set-face-attribute 'fs-oracle-face nil :fontset "no-such") (error e))
+       (condition-case e (set-face-attribute 'fs-oracle-face t :fontset "fontset-default") (error e))
+       (condition-case e (set-face-attribute 'fs-oracle-face t :fontset nil) (error e))
+       (condition-case e (set-face-attribute 'fs-oracle-face t :fontset 'unspecified) (error e))
+       (progn
+         (set-face-attribute 'fs-oracle-face t :fontset 'reset)
+         (face-attribute 'fs-oracle-face :fontset t))
+       (aref (face-attributes-as-vector '(:fontset "fontset-default")) 17)))"#;
+    let expect = expect_test::expect![[
+        r#""OK (nil unspecified unspecified (error \"Window system is not in use or not initialized\") (error \"Window system is not in use or not initialized\") (error \"Window system is not in use or not initialized\") (error \"Window system is not in use or not initialized\") reset unspecified)""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

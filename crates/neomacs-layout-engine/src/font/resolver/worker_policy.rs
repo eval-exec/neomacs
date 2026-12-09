@@ -5,7 +5,7 @@ use neovm_core::emacs_core::font::{
 };
 use neovm_core::emacs_core::fontset::{
     CapturedFontsetChain, FontSelectionRevision, FontsetCaptureError, FontsetRenderingEntry,
-    FontsetRenderingSpec, capture_default_fontset_chain,
+    FontsetRenderingSpec, capture_fontset_chain,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -54,6 +54,19 @@ pub(crate) enum FontPolicyMergeError {
     Budget,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WorkerFontsetPolicyRequest<'a> {
+    pub(crate) family: &'a str,
+    pub(crate) foundry: Option<&'a str>,
+    pub(crate) fontset_name: Option<&'a str>,
+    pub(crate) ch: char,
+    pub(crate) weight: u16,
+    pub(crate) slant: FontSlant,
+    pub(crate) width: FontWidth,
+    pub(crate) size: FontSelectionSize,
+    pub(crate) fontset: crate::font::fallback_order::FaceFontsetId,
+}
+
 impl FrozenCharacterPolicies {
     /// Join only policies captured under the same authority. Duplicate queries
     /// must carry identical owner references; the worker never consults Lisp.
@@ -100,7 +113,11 @@ impl FrozenCharacterPolicies {
         let bytes = queries
             .keys()
             .try_fold(std::mem::size_of::<Self>(), |bytes, key| {
-                bytes.checked_add(Self::query_bytes(&key.family, key.foundry.as_deref())?)
+                bytes.checked_add(Self::query_bytes(
+                    &key.family,
+                    key.foundry.as_deref(),
+                    key.fontset_name.as_deref(),
+                )?)
             })
             .and_then(|bytes| {
                 primary_families.keys().try_fold(bytes, |bytes, family| {
@@ -138,6 +155,7 @@ impl FrozenCharacterPolicies {
         Self::capture_for_fontsets(&stamped, max_bytes)
     }
 
+    #[cfg(test)]
     pub(crate) fn capture_for_fontsets(
         requests: &[(
             &str,
@@ -157,16 +175,17 @@ impl FrozenCharacterPolicies {
                 } else {
                     FontSlant::Normal
                 };
-                (
+                WorkerFontsetPolicyRequest {
                     family,
-                    None,
+                    foundry: None,
+                    fontset_name: None,
                     ch,
                     weight,
                     slant,
-                    FontWidth::Normal,
+                    width: FontWidth::Normal,
                     size,
                     fontset,
-                )
+                }
             })
             .collect();
         Self::capture_for_fontsets_and_primary_families(&[], &styled, max_bytes)
@@ -174,16 +193,7 @@ impl FrozenCharacterPolicies {
 
     pub(crate) fn capture_for_fontsets_and_primary_families(
         face_families: &[&str],
-        requests: &[(
-            &str,
-            Option<&str>,
-            char,
-            u16,
-            FontSlant,
-            FontWidth,
-            FontSelectionSize,
-            crate::font::fallback_order::FaceFontsetId,
-        )],
+        requests: &[WorkerFontsetPolicyRequest<'_>],
         max_bytes: usize,
     ) -> Result<Self, FontPolicyCaptureError> {
         let generation = FontSelectionRevision::try_from(fontset_generation())
@@ -216,13 +226,25 @@ impl FrozenCharacterPolicies {
                 .primary_families
                 .insert(family.to_owned(), inherited);
         }
-        for &(family, foundry, ch, weight, slant, width, size, fontset) in requests {
+        for &WorkerFontsetPolicyRequest {
+            family,
+            foundry,
+            fontset_name,
+            ch,
+            weight,
+            slant,
+            width,
+            size,
+            fontset,
+        } in requests
+        {
             if ch.is_ascii() {
                 continue;
             }
             let foundry = foundry.filter(|value| !value.is_empty());
-            let query_bytes =
-                Self::query_bytes(family, foundry).ok_or(FontPolicyCaptureError::Budget)?;
+            let fontset_name = normalize_fontset_name(fontset_name);
+            let query_bytes = Self::query_bytes(family, foundry, fontset_name)
+                .ok_or(FontPolicyCaptureError::Budget)?;
             if std::mem::size_of::<Self>()
                 .checked_add(query_bytes)
                 .ok_or(FontPolicyCaptureError::Budget)?
@@ -232,6 +254,7 @@ impl FrozenCharacterPolicies {
             }
             let key = CharCacheKey {
                 fontset,
+                fontset_name: fontset_name.map(str::to_owned),
                 family: family.to_owned(),
                 foundry: foundry.map(str::to_owned),
                 ch,
@@ -254,7 +277,8 @@ impl FrozenCharacterPolicies {
             if bytes > max_bytes {
                 return Err(FontPolicyCaptureError::Budget);
             }
-            let chain = capture_default_fontset_chain(ch).map_err(map_fontset_capture_error)?;
+            let chain =
+                capture_fontset_chain(fontset_name, ch).map_err(map_fontset_capture_error)?;
             if chain.revision() != generation {
                 return Err(FontPolicyCaptureError::Changed);
             }
@@ -279,14 +303,19 @@ impl FrozenCharacterPolicies {
     /// Charge page-owned query headers and spelling storage. Shared fontset and
     /// family-alternative chains are allocated/accounted at their owning policy,
     /// rather than copied and charged again for each character/page admission.
-    fn query_bytes(family: &str, foundry: Option<&str>) -> Option<usize> {
+    fn query_bytes(
+        family: &str,
+        foundry: Option<&str>,
+        fontset_name: Option<&str>,
+    ) -> Option<usize> {
         std::mem::size_of::<CharCacheKey>()
             .checked_add(std::mem::size_of::<FrozenCharacterQuery>())?
             .checked_add(std::mem::size_of::<Arc<str>>())?
             // Conservatively reserve a second request-family spelling for its
             // transient native-query materialization at resolution time.
             .checked_add(family.len().checked_mul(2)?)?
-            .checked_add(foundry.map_or(0, str::len))
+            .checked_add(foundry.map_or(0, str::len))?
+            .checked_add(fontset_name.map_or(0, str::len))
     }
 
     fn primary_family_bytes(family: &str) -> Option<usize> {
@@ -415,8 +444,10 @@ impl FontResolver {
         let Some(style) = WorkerFontStyle::from_key(&key) else {
             return super::CharacterResolution::none();
         };
-        let order_key = crate::font::fallback_order::FallbackOrderKey {
+        let base_order_key = crate::font::fallback_order::FallbackOrderKey {
             fontset: key.fontset,
+            fontset_name: key.fontset_name.clone(),
+            default_fallback: false,
             family: key.family.clone(),
             weight: key.weight,
             slant: key.slant,
@@ -427,15 +458,7 @@ impl FontResolver {
         if let Some(cached) = self.cached_character(&key) {
             return cached;
         }
-        let (selected, fallback) = self.resolve_frozen_query(&key, query, &style, &order_key);
-        let fallback =
-            fallback.map(
-                |(winner, generation)| crate::font::fallback_order::FallbackAnswerStamp {
-                    order_key,
-                    winner,
-                    generation,
-                },
-            );
+        let (selected, fallback) = self.resolve_frozen_query(&key, query, &style, &base_order_key);
         self.store_character(key, fallback.clone(), selected.clone());
         super::CharacterResolution {
             font: selected,
@@ -443,23 +466,29 @@ impl FontResolver {
         }
     }
 
-    /// Specific group, then the shared fallback order. A failed open tries the
-    /// next entry and does not move. Only a fallback that finishes moves.
+    /// Four-stage GNU `fontset_font` resolution over the captured chain,
+    /// reordering only each fallback group on a successful open.
     fn resolve_frozen_query(
         &self,
         key: &CharCacheKey,
         query: &FrozenCharacterQuery,
         style: &WorkerFontStyle,
-        order_key: &crate::font::fallback_order::FallbackOrderKey,
+        base_order_key: &crate::font::fallback_order::FallbackOrderKey,
     ) -> (
         Option<PlatformFontMatch>,
-        Option<(FontSpecEntry, crate::font::fallback_order::OrderGeneration)>,
+        Option<crate::font::fallback_order::FallbackAnswerStamp>,
     ) {
         let prefer_monospace = self.family_prefers_monospace(&key.family);
-        let (specific, fallback) = query.chain.rendering_groups();
-        for (_, entry) in specific {
+        let groups = query.chain.rendering_stage_groups();
+        let mut base_allows_fallback = true;
+        let mut default_allows_fallback = true;
+
+        for (_, entry) in groups.base_specific {
             match entry {
-                FontsetRenderingEntry::ExplicitNone => return (None, None),
+                FontsetRenderingEntry::ExplicitNone => {
+                    base_allows_fallback = false;
+                    break;
+                }
                 FontsetRenderingEntry::Font(spec) => {
                     if let Some(font) =
                         self.open_rendering_entry(key, query, style, &spec, prefer_monospace)
@@ -469,20 +498,100 @@ impl FontResolver {
                 }
             }
         }
-        let ordered = order_fallback_pairs(order_key, fallback);
-        for (spec, entry) in ordered {
-            match entry {
-                FontsetRenderingEntry::ExplicitNone => return (None, None),
-                FontsetRenderingEntry::Font(rendering) => {
-                    if let Some(font) =
-                        self.open_rendering_entry(key, query, style, &rendering, prefer_monospace)
-                    {
-                        let generation =
-                            crate::font::fallback_order::promote_fallback(order_key, &spec);
-                        return (Some(font), Some((spec, generation)));
+        if groups.has_separate_default {
+            for (_, entry) in groups.default_specific {
+                match entry {
+                    FontsetRenderingEntry::ExplicitNone => {
+                        default_allows_fallback = false;
+                        break;
+                    }
+                    FontsetRenderingEntry::Font(spec) => {
+                        if let Some(font) =
+                            self.open_rendering_entry(key, query, style, &spec, prefer_monospace)
+                        {
+                            return (Some(font), None);
+                        }
                     }
                 }
             }
+        }
+        if base_allows_fallback {
+            let ordered = order_fallback_pairs(base_order_key, groups.base_fallback);
+            for (spec, entry) in ordered {
+                match entry {
+                    FontsetRenderingEntry::ExplicitNone => {
+                        base_allows_fallback = false;
+                        break;
+                    }
+                    FontsetRenderingEntry::Font(rendering) => {
+                        if let Some(font) = self.open_rendering_entry(
+                            key,
+                            query,
+                            style,
+                            &rendering,
+                            prefer_monospace,
+                        ) {
+                            let generation = crate::font::fallback_order::promote_fallback(
+                                base_order_key,
+                                &spec,
+                            );
+                            return (
+                                Some(font),
+                                Some(crate::font::fallback_order::FallbackAnswerStamp {
+                                    order_key: base_order_key.clone(),
+                                    winner: spec,
+                                    generation,
+                                }),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if groups.has_separate_default && default_allows_fallback {
+            let default_order_key = crate::font::fallback_order::FallbackOrderKey {
+                default_fallback: true,
+                ..base_order_key.clone()
+            };
+            let ordered = order_fallback_pairs(&default_order_key, groups.default_fallback);
+            for (spec, entry) in ordered {
+                match entry {
+                    FontsetRenderingEntry::ExplicitNone => {
+                        default_allows_fallback = false;
+                        break;
+                    }
+                    FontsetRenderingEntry::Font(rendering) => {
+                        if let Some(font) = self.open_rendering_entry(
+                            key,
+                            query,
+                            style,
+                            &rendering,
+                            prefer_monospace,
+                        ) {
+                            let generation = crate::font::fallback_order::promote_fallback(
+                                &default_order_key,
+                                &spec,
+                            );
+                            return (
+                                Some(font),
+                                Some(crate::font::fallback_order::FallbackAnswerStamp {
+                                    order_key: default_order_key,
+                                    winner: spec,
+                                    generation,
+                                }),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let allow_generic_fallback = if groups.has_separate_default {
+            default_allows_fallback
+        } else {
+            base_allows_fallback
+        };
+        if !allow_generic_fallback {
+            return (None, None);
         }
         let fallback = FontsetRenderingSpec {
             family: None,

@@ -17,7 +17,9 @@ pub(crate) use super::types::{
 const FACE_MAGIC: [u8; 16] = *b"NEOFACE\0\0\0\0\0\0\0\0\0";
 // Version 4 separates plain boxes from flat-button in the logical face table.
 // Older sections conflated these styles and cannot recover their color default.
-const FACE_FORMAT_VERSION: u32 = 5;
+// Version 5 adds `box_border.vertical_width` for asymmetric box borders.
+// Version 6 adds `fontset_value` (`:fontset` face attribute).
+const FACE_FORMAT_VERSION: u32 = 6;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -134,6 +136,7 @@ fn write_face(out: &mut Vec<u8>, face: &DumpFace) -> Result<(), DumpError> {
     write_opt_string(out, face.family.as_deref())?;
     write_opt_value(out, face.foundry_value.as_ref())?;
     write_opt_string(out, face.foundry.as_deref())?;
+    write_opt_value(out, face.fontset_value.as_ref())?;
     write_opt_face_height(out, face.height.as_ref());
     write_opt_u16(out, face.weight);
     write_opt_font_slant(out, face.slant.as_ref());
@@ -163,6 +166,7 @@ fn read_face(cursor: &mut Cursor<'_>) -> Result<DumpFace, DumpError> {
         family: read_opt_string(cursor)?,
         foundry_value: read_opt_value(cursor)?,
         foundry: read_opt_string(cursor)?,
+        fontset_value: read_opt_value(cursor)?,
         height: read_opt_face_height(cursor)?,
         weight: read_opt_u16(cursor, "face weight")?,
         slant: read_opt_font_slant(cursor)?,

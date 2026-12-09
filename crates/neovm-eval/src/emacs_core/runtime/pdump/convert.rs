@@ -5033,6 +5033,7 @@ fn dump_face(encoder: &mut DumpEncoder, f: &Face) -> DumpFace {
         family: None,
         foundry_value: f.foundry.as_ref().map(|value| encoder.dump_value(value)),
         foundry: None,
+        fontset_value: f.fontset.as_ref().map(|value| encoder.dump_value(value)),
         height: f.height.as_ref().map(dump_face_height),
         weight: f.weight.map(FontWeight::dump_code),
         slant: f.slant.as_ref().map(dump_font_slant),
@@ -7857,6 +7858,10 @@ fn load_face(decoder: &mut LoadDecoder, df: &DumpFace) -> Face {
             .as_ref()
             .map(|value| decoder.load_value(value))
             .or_else(|| df.foundry.as_ref().map(Value::string)),
+        fontset: df
+            .fontset_value
+            .as_ref()
+            .map(|value| decoder.load_value(value)),
         width: None,
     }
 }

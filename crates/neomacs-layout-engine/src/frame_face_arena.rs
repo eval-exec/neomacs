@@ -91,6 +91,7 @@ fn same_face_realization(left: &Face, right: &Face) -> bool {
         stipple,
         underline_placement,
         font_foundry,
+        font_fontset,
         font_slant,
         font_width,
     } = left;
@@ -137,6 +138,7 @@ fn same_face_realization(left: &Face, right: &Face) -> bool {
         && box_color == &right.box_color
         && font_family == &right.font_family
         && font_foundry == &right.font_foundry
+        && font_fontset == &right.font_fontset
         && left_slant == right_slant
         && left_width == right_width
         && font_size == &right.font_size
@@ -171,6 +173,9 @@ fn face_identity_hash(identity: &Face) -> u64 {
     hasher.write_u32(identity.background.g.to_bits());
     hasher.write_u32(identity.background.b.to_bits());
     hasher.write(identity.font_family.as_bytes());
+    if let Some(fontset) = &identity.font_fontset {
+        hasher.write(fontset.as_bytes());
+    }
     hasher.write_u16(identity.font_weight);
     hasher.write_u32(identity.font_size.to_bits());
     hasher.write_u8(identity.underline_style as u8);

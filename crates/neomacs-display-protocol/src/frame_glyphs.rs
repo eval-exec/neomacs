@@ -1649,6 +1649,7 @@ impl FrameGlyphBuffer {
             stipple: None,
             underline_placement: crate::face::UnderlinePosition::default(),
             font_foundry: None,
+            font_fontset: None,
             font_slant: None,
             font_width: None,
         }

@@ -1659,6 +1659,7 @@ pub(crate) fn same_resolved_face(lhs: &ResolvedFace, rhs: &ResolvedFace) -> bool
         && lhs.bg == rhs.bg
         && lhs.font_family == rhs.font_family
         && lhs.font_foundry == rhs.font_foundry
+        && lhs.font_fontset == rhs.font_fontset
         && lhs.font_weight == rhs.font_weight
         && lhs.font_slant == rhs.font_slant
         && lhs.font_width == rhs.font_width

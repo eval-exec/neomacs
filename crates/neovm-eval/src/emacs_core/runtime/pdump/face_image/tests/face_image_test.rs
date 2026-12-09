@@ -18,6 +18,7 @@ fn face_section_round_trips_face_table() {
                 family: Some("legacy-family".into()),
                 foundry_value: Some(DumpValue::Symbol(DumpSymId(6))),
                 foundry: None,
+                fontset_value: Some(DumpValue::Str(DumpHeapRef { index: 9 })),
                 height: Some(DumpFaceHeight::Relative(1.25)),
                 weight: Some(700),
                 slant: Some(DumpFontSlant::Italic),
@@ -66,6 +67,7 @@ fn face_section_round_trips_face_table() {
                 family: None,
                 foundry_value: None,
                 foundry: Some("foundry".into()),
+                fontset_value: None,
                 height: Some(DumpFaceHeight::Absolute(120)),
                 weight: None,
                 slant: Some(DumpFontSlant::ReverseOblique),
@@ -110,4 +112,16 @@ fn face_section_rejects_bad_magic() {
     bytes[0] ^= 1;
     let err = load_face_table_section(&bytes).expect_err("bad magic should fail");
     assert!(matches!(err, DumpError::ImageFormatError(_)));
+}
+
+#[test]
+fn face_section_rejects_v5_header() {
+    let mut bytes = face_table_section_bytes(&empty_face_table()).expect("encode face table");
+    // FaceHeader layout: magic ([u8; 16]) at 0..16, version (u32) at 16..20.
+    bytes[16..20].copy_from_slice(&5u32.to_le_bytes());
+    let err = load_face_table_section(&bytes).expect_err("v5 face section should be rejected");
+    assert!(
+        matches!(err, DumpError::UnsupportedVersion(5)),
+        "expected UnsupportedVersion(5), got {err:?}"
+    );
 }

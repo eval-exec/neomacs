@@ -4984,6 +4984,9 @@ pub struct ResolvedFace {
     pub font_family: neomacs_display_protocol::face::FaceString,
     /// Font foundry name (e.g. `"SRC"`), inherited from `default`.
     pub font_foundry: Option<neomacs_display_protocol::face::FaceString>,
+    /// Canonical `:fontset` name, if explicitly specified (or inherited from a
+    /// face with `:fontset`). `None` uses the default fontset.
+    pub font_fontset: Option<neomacs_display_protocol::face::FaceString>,
     /// Font weight (CSS 100-900).
     pub font_weight: u16,
     /// Full GNU font slant (normal, italic, oblique, reverse-italic, reverse-oblique).
@@ -5085,6 +5088,7 @@ impl Default for ResolvedFace {
             use_default_background: false,
             font_family: neomacs_display_protocol::face::empty_face_string(),
             font_foundry: None,
+            font_fontset: None,
             font_weight: 400,
             font_slant: neovm_core::face::FontSlant::Normal,
             font_width: neovm_core::face::FontWidth::Normal,
@@ -5145,6 +5149,7 @@ impl PartialEq for ResolvedFace {
             && self.use_default_background == other.use_default_background
             && self.font_family == other.font_family
             && self.font_foundry == other.font_foundry
+            && self.font_fontset == other.font_fontset
             && self.font_weight == other.font_weight
             && self.font_slant == other.font_slant
             && self.font_width == other.font_width
@@ -5216,6 +5221,7 @@ pub(crate) struct GuiDistantFaceKey {
     color_attributes: FaceColorAttributes,
     font_family: neomacs_display_protocol::face::FaceString,
     font_foundry: Option<neomacs_display_protocol::face::FaceString>,
+    font_fontset: Option<neomacs_display_protocol::face::FaceString>,
     font_weight: u16,
     font_slant: neovm_core::face::FontSlant,
     font_width: neovm_core::face::FontWidth,
@@ -5244,6 +5250,7 @@ impl std::hash::Hash for GuiDistantFaceKey {
         self.color_attributes.hash(state);
         self.font_family.hash(state);
         self.font_foundry.hash(state);
+        self.font_fontset.hash(state);
         self.font_weight.hash(state);
         self.font_slant.hash(state);
         self.font_width.hash(state);
@@ -5300,6 +5307,7 @@ impl ResolvedFace {
             self.font_size.max(1.0),
         )
         .with_foundry(self.font_foundry.as_deref())
+        .with_fontset_name(self.font_fontset.as_deref())
         .with_slant(self.font_slant)
         .with_width(self.font_width)
     }
@@ -5316,6 +5324,15 @@ impl ResolvedFace {
             .filter(|value| !value.is_empty())
         {
             self.font_foundry = Some(std::sync::Arc::from(foundry));
+        }
+        if face.fontset.is_some() {
+            // A non-None `face.fontset` overrides any inherited fontset:
+            // string names set the base fontset, while `'reset` clears back
+            // to `None` (default fontset) per GNU `merge_face_vectors` +
+            // `face_fontset`.
+            self.font_fontset = face
+                .fontset_runtime_string_shared()
+                .filter(|value| !value.is_empty());
         }
         if let Some(weight) = face.weight {
             self.font_weight = weight.css_weight();
@@ -5419,6 +5436,7 @@ impl ResolvedFace {
             color_attributes,
             font_family: self.font_family.clone(),
             font_foundry: self.font_foundry.clone(),
+            font_fontset: self.font_fontset.clone(),
             font_weight: self.font_weight,
             font_slant: self.font_slant,
             font_width: self.font_width,

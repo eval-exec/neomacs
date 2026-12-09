@@ -2958,6 +2958,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                     query.realized_face_epoch,
                 )
                 .with_foundry(requested_foundry)
+                .with_fontset_name(query.fontset.as_deref())
                 .with_slant(requested_slant)
                 .with_width(requested_width),
             );

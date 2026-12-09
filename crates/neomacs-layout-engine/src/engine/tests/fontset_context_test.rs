@@ -23,6 +23,8 @@ fn probe_key(frame: u64) -> crate::font::fallback_order::FallbackOrderKey {
             face: 1,
             face_epoch: 1,
         },
+        fontset_name: None,
+        default_fallback: false,
         family: "Probe".to_string(),
         weight: 400,
         slant: 0,

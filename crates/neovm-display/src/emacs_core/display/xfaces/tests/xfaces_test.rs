@@ -727,3 +727,295 @@ fn ensure_startup_compat_variables_preserves_restored_created_faces_and_ids() {
     assert_eq!(id_after_builtin, Some(id_before));
     assert_eq!(next_after_builtin, next_before);
 }
+
+#[test]
+fn face_fontset_validation_canonicalization_inheritance_and_reset() {
+    use neovm_eval::emacs_core::eval::Context;
+    use neovm_value::error::FlowKind;
+
+    crate::test_utils::init_test_tracing();
+    crate::emacs_core::fontset::reset_fontset_registry();
+
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    let frame_val = Value::make_frame(frame_id.0);
+
+    // 1. Headless/TTY frame: `default` :fontset is nil; setting on live TTY is
+    //    a no-op; setting on frame=t signals window-system error unless `reset`.
+    realize_default_lisp_face_for_frame(&mut eval, frame_id);
+    assert_eq!(
+        builtin_internal_get_lisp_face_attribute(
+            &mut eval,
+            vec![
+                Value::symbol("default"),
+                Value::symbol(":fontset"),
+                frame_val
+            ],
+        )
+        .expect("tty default :fontset"),
+        Value::NIL
+    );
+    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol("fs-parent"), frame_val])
+        .expect("make fs-parent");
+    builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol("fs-child"), frame_val])
+        .expect("make fs-child");
+    builtin_internal_set_lisp_face_attribute(
+        &mut eval,
+        vec![
+            Value::symbol("fs-parent"),
+            Value::symbol(":fontset"),
+            Value::string("no-such-fontset"),
+            frame_val,
+        ],
+    )
+    .expect("live TTY ignores :fontset");
+    assert_eq!(
+        builtin_internal_get_lisp_face_attribute(
+            &mut eval,
+            vec![
+                Value::symbol("fs-parent"),
+                Value::symbol(":fontset"),
+                frame_val
+            ],
+        )
+        .expect("tty fs-parent :fontset stays unspecified"),
+        Value::symbol("unspecified")
+    );
+    let err_headless = builtin_internal_set_lisp_face_attribute(
+        &mut eval,
+        vec![
+            Value::symbol("fs-parent"),
+            Value::symbol(":fontset"),
+            Value::string("fontset-default"),
+            Value::T,
+        ],
+    )
+    .expect_err("frame=t without window system must signal");
+    match err_headless.into_kind() {
+        FlowKind::Signal(sig) => assert_eq!(
+            sig.data,
+            vec![Value::string(
+                "Window system is not in use or not initialized"
+            )]
+        ),
+        other => panic!("unexpected flow: {other:?}"),
+    }
+    builtin_internal_set_lisp_face_attribute(
+        &mut eval,
+        vec![
+            Value::symbol("fs-parent"),
+            Value::symbol(":fontset"),
+            Value::symbol("reset"),
+            Value::T,
+        ],
+    )
+    .expect("reset succeeds even without window system");
+
+    // 2. Switch to a GUI frame: `realize_default_lisp_face_for_frame` replaces
+    //    the bootstrap/TTY `nil` slot with the canonical default fontset;
+    //    validation & canonicalization match GNU `src/xfaces.c:3698-3715`.
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("selected frame")
+        .window_system = Some(Value::symbol("neo"));
+    realize_default_lisp_face_for_frame(&mut eval, frame_id);
+    assert_eq!(
+        builtin_internal_get_lisp_face_attribute(
+            &mut eval,
+            vec![
+                Value::symbol("default"),
+                Value::symbol(":fontset"),
+                frame_val
+            ],
+        )
+        .expect("gui default :fontset"),
+        Value::string("-*-*-*-*-*-*-*-*-*-*-*-*-fontset-default")
+    );
+
+    let err_non_string = builtin_internal_set_lisp_face_attribute(
+        &mut eval,
+        vec![
+            Value::symbol("fs-parent"),
+            Value::symbol(":fontset"),
+            Value::symbol("unspecified"),
+            frame_val,
+        ],
+    )
+    .expect_err("unspecified must signal wrong-type-argument stringp like GNU");
+    match err_non_string.into_kind() {
+        FlowKind::Signal(sig) => {
+            assert_eq!(sig.symbol_name(), "wrong-type-argument");
+            assert_eq!(
+                sig.data,
+                vec![Value::symbol("stringp"), Value::symbol("unspecified")]
+            );
+        }
+        other => panic!("unexpected flow: {other:?}"),
+    }
+
+    let err_invalid = builtin_internal_set_lisp_face_attribute(
+        &mut eval,
+        vec![
+            Value::symbol("fs-parent"),
+            Value::symbol(":fontset"),
+            Value::string("no-such-fontset"),
+            frame_val,
+        ],
+    )
+    .expect_err("unknown fontset must signal Invalid fontset name");
+    match err_invalid.into_kind() {
+        FlowKind::Signal(sig) => {
+            assert_eq!(sig.symbol_name(), "error");
+            assert_eq!(
+                sig.data,
+                vec![
+                    Value::string("Invalid fontset name"),
+                    Value::string("no-such-fontset")
+                ]
+            );
+        }
+        other => panic!("unexpected flow: {other:?}"),
+    }
+
+    let custom_canonical = crate::emacs_core::fontset::new_fontset(
+        "-*-*-*-*-*-*-*-*-*-*-*-*-fontset-myunit",
+        &Value::NIL,
+        None,
+        None,
+        None,
+    )
+    .expect("create custom fontset");
+    builtin_internal_set_lisp_face_attribute(
+        &mut eval,
+        vec![
+            Value::symbol("fs-parent"),
+            Value::symbol(":fontset"),
+            Value::string("fontset-myunit"),
+            frame_val,
+        ],
+    )
+    .expect("set alias fontset on GUI frame");
+    assert_eq!(
+        builtin_internal_get_lisp_face_attribute(
+            &mut eval,
+            vec![
+                Value::symbol("fs-parent"),
+                Value::symbol(":fontset"),
+                frame_val
+            ],
+        )
+        .expect("canonicalized :fontset"),
+        Value::string(&custom_canonical)
+    );
+
+    // 3. Realization & inheritance: child inheriting parent gets canonical fontset,
+    //    and `reset` on child overrides inherited fontset back to None (default).
+    builtin_internal_set_lisp_face_attribute(
+        &mut eval,
+        vec![
+            Value::symbol("fs-child"),
+            Value::symbol(":inherit"),
+            Value::symbol("fs-parent"),
+            frame_val,
+        ],
+    )
+    .expect("set inherit");
+    let remapping = FaceRemapping::default();
+    let view = FrameFaceView::new(&eval, frame_id, false);
+    let parent_face = view.resolve_named_with_remapping(Value::symbol("fs-parent"), &remapping);
+    let child_face = view.resolve_named_with_remapping(Value::symbol("fs-child"), &remapping);
+    assert_eq!(
+        parent_face.fontset_runtime_string_owned().as_deref(),
+        Some(custom_canonical.as_str())
+    );
+    assert_eq!(
+        child_face.fontset_runtime_string_owned().as_deref(),
+        Some(custom_canonical.as_str())
+    );
+
+    builtin_internal_set_lisp_face_attribute(
+        &mut eval,
+        vec![
+            Value::symbol("fs-child"),
+            Value::symbol(":fontset"),
+            Value::symbol("reset"),
+            frame_val,
+        ],
+    )
+    .expect("reset child :fontset");
+    let view_after_reset = FrameFaceView::new(&eval, frame_id, false);
+    let child_reset_face =
+        view_after_reset.resolve_named_with_remapping(Value::symbol("fs-child"), &remapping);
+    assert_eq!(child_reset_face.fontset_runtime_string_owned(), None);
+
+    // 4. GNU `realize_default_face` (`src/xfaces.c:6030`) unconditionally
+    //    overwrites `default`'s `:fontset` slot on GUI realization even if a
+    //    user previously set a custom fontset on `default`.
+    builtin_internal_set_lisp_face_attribute(
+        &mut eval,
+        vec![
+            Value::symbol("default"),
+            Value::symbol(":fontset"),
+            Value::string("fontset-myunit"),
+            frame_val,
+        ],
+    )
+    .expect("set custom fontset on default face");
+    assert_eq!(
+        builtin_internal_get_lisp_face_attribute(
+            &mut eval,
+            vec![
+                Value::symbol("default"),
+                Value::symbol(":fontset"),
+                frame_val
+            ],
+        )
+        .expect("default :fontset before realization"),
+        Value::string(&custom_canonical)
+    );
+    realize_default_lisp_face_for_frame(&mut eval, frame_id);
+    assert_eq!(
+        builtin_internal_get_lisp_face_attribute(
+            &mut eval,
+            vec![
+                Value::symbol("default"),
+                Value::symbol(":fontset"),
+                frame_val
+            ],
+        )
+        .expect("default :fontset overwritten on realization"),
+        Value::string("-*-*-*-*-*-*-*-*-*-*-*-*-fontset-default")
+    );
+
+    // 5. GNU `check_window_system (NULL)` (`src/frame.c:117-142`) checks whether
+    //    any window-system display is live, not just the selected frame. With
+    //    a live GUI frame open and a TTY frame selected, `frame = t` must still
+    //    validate and store `:fontset`.
+    let buf = eval.edit.buffers.create_buffer("*fontset-tty-test*");
+    let tty_frame_id = eval
+        .frame_manager_mut()
+        .create_frame("tty-selected", 80, 24, buf);
+    eval.frame_manager_mut().select_frame(tty_frame_id);
+    builtin_internal_set_lisp_face_attribute(
+        &mut eval,
+        vec![
+            Value::symbol("fs-parent"),
+            Value::symbol(":fontset"),
+            Value::string("fontset-myunit"),
+            Value::T,
+        ],
+    )
+    .expect("frame=t :fontset succeeds when a live GUI frame exists even if TTY is selected");
+    assert_eq!(
+        builtin_internal_get_lisp_face_attribute(
+            &mut eval,
+            vec![
+                Value::symbol("fs-parent"),
+                Value::symbol(":fontset"),
+                Value::T,
+            ],
+        )
+        .expect("frame=t :fontset canonicalized"),
+        Value::string(&custom_canonical)
+    );
+}

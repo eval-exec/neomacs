@@ -794,6 +794,7 @@ pub struct CharFontRequestWire {
     character: u32,
     family: Option<String>,
     foundry: Option<String>,
+    fontset: Option<String>,
     weight: Option<u16>,
     slant: Option<u16>,
     width: Option<u16>,
@@ -815,6 +816,7 @@ impl CharFontRequestWire {
             character: query.character.code(),
             family: query.family.clone(),
             foundry: query.foundry.clone(),
+            fontset: query.fontset.clone(),
             weight: weight_code(query.weight),
             slant: query.slant.map(|slant| slant.gnu_numeric()),
             width: query.width.map(|width| width.gnu_numeric()),
@@ -847,6 +849,7 @@ impl CharFontRequestWire {
                 character: neovm_value::emacs_char::EmacsChar::from_code(self.character)?,
                 family: self.family,
                 foundry: self.foundry,
+                fontset: self.fontset,
                 weight: weight_from(self.weight),
                 slant: code_from(
                     self.slant,

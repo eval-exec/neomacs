@@ -34,6 +34,13 @@ pub(crate) struct FaceFontsetId {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct FallbackOrderKey {
     pub(crate) fontset: FaceFontsetId,
+    /// Optional base fontset name (`:fontset` face attribute). `None` is the
+    /// default fontset.
+    pub(crate) fontset_name: Option<String>,
+    /// Distinguishes the base fontset's fallback group (`false`) from the
+    /// separate `Vdefault_fontset` fallback group (`true`) when a custom
+    /// `:fontset` falls through to default fallback (GNU `FONTSET_DEFAULT`).
+    pub(crate) default_fallback: bool,
     pub(crate) family: String,
     pub(crate) weight: u16,
     pub(crate) slant: u16,

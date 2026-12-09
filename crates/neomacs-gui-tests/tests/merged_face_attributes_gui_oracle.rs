@@ -341,3 +341,174 @@ fn merged_face_attributes_and_rendered_colors_match_gnu() {
         fmt_rgb(expected_cursor_fg)
     );
 }
+
+#[test]
+// Prerequisites: requires the attested GNU 31.1 GUI oracle binary and Xvfb.
+fn face_fontset_attribute_selection_and_metrics_match_gnu_on_x11() {
+    let root = neomacs_infra::workspace_root();
+    let oracle = neomacs_test_oracle::gnu::gnu_oracle();
+    assert!(
+        oracle.is_attested(),
+        "requires the attested GNU 31.1 oracle"
+    );
+    eprintln!("{}", oracle.stamp());
+
+    let backend = GuiBackend::LinuxX11;
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-face-fontset-gui-oracle")
+        .expect("create owned GUI scratch");
+    fs::create_dir_all(&artifact_root).expect("artifact dir");
+    let session = DisplayHarness::for_backend(backend)
+        .start_session(&artifact_root)
+        .expect("X11 display session should start");
+
+    let fixture_path = root.join("crates/neomacs-gui-tests/fixtures/face-fontset-gui-oracle.el");
+    let gnu_json_path = artifact_root.join("gnu-fontset-state.json");
+    let neo_json_path = artifact_root.join("neo-fontset-state.json");
+
+    let mut gnu_env = vec![
+        ("GDK_BACKEND".to_string(), "x11".to_string()),
+        ("GSETTINGS_BACKEND".to_string(), "memory".to_string()),
+        (
+            "NEOMACS_FACE_FONTSET_ORACLE_JSON".to_string(),
+            gnu_json_path.display().to_string(),
+        ),
+    ];
+    gnu_env.extend(session.env().iter().cloned());
+    let gnu_cmd = CommandSpec {
+        program: oracle.executable().to_path_buf(),
+        args: vec![
+            "-Q".to_string(),
+            "-l".to_string(),
+            fixture_path.display().to_string(),
+        ],
+        env: gnu_env,
+    };
+    let mut runner = ProcessGuiCommandRunner;
+    let gnu_out = runner
+        .run(
+            &gnu_cmd,
+            &GuiArtifactSet::new(&artifact_root, backend, "gnu-fontset"),
+            &GuiRunOptions::with_timeout(Duration::from_secs(30)),
+        )
+        .expect("GNU face-fontset oracle should run");
+    assert_eq!(
+        gnu_out.exit_code,
+        Some(0),
+        "GNU face-fontset oracle failed; stderr:\n{}",
+        gnu_out.stderr
+    );
+
+    let binary = neomacs_binary(&root);
+    assert!(
+        binary.exists(),
+        "build {binary:?} before running the face-fontset GUI oracle"
+    );
+    let scenario = GuiScenario::new("face-fontset-oracle", &fixture_path);
+    let mut plan = GuiTestPlan::new(backend, &root, &artifact_root, scenario)
+        .with_program(binary)
+        .with_env("GDK_BACKEND", "x11")
+        .with_env("GSETTINGS_BACKEND", "memory")
+        .with_env(
+            "NEOMACS_FACE_FONTSET_ORACLE_JSON",
+            neo_json_path.display().to_string(),
+        );
+    for (k, v) in session.env() {
+        plan = plan.with_env(k.clone(), v.clone());
+    }
+    let neo_out = plan
+        .run_with(
+            &mut runner,
+            GuiRunOptions::with_timeout(Duration::from_secs(30)),
+        )
+        .expect("Neomacs face-fontset oracle should run");
+    assert_eq!(
+        neo_out.exit_code,
+        Some(0),
+        "Neomacs face-fontset oracle failed; stderr: {:?}",
+        neo_out.artifacts.stderr
+    );
+
+    let gnu: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&gnu_json_path).expect("read gnu json"))
+            .expect("parse gnu json");
+    let neo: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&neo_json_path).expect("read neo json"))
+            .expect("parse neo json");
+
+    // 1. Exact validation, canonicalization, inheritance, reset, default-face
+    //    realization overwrite, and font selection parity.
+    for key in [
+        "default_fs_is_string",
+        "err_invalid",
+        "err_nil",
+        "err_unspec",
+        "alias_stored",
+        "child_raw",
+        "child_inherited",
+        "ff_default_alpha",
+        "ff_parent_alpha",
+        "ff_child_alpha",
+        "ff_parent_beta",
+        "ff_parent_ascii_matches_default",
+        "font_at_default",
+        "font_at_parent",
+        "font_at_child",
+        "font_at_anon",
+        "after_reset_attr",
+        "after_reset_matches_default",
+        "default_override_reverted",
+        "default_override_alpha_matches",
+    ] {
+        assert_eq!(
+            neo[key], gnu[key],
+            "face `:fontset` oracle mismatch on `{key}`:\n  neo={}\n  gnu={}",
+            neo[key], gnu[key]
+        );
+    }
+    assert_eq!(
+        gnu["default_override_reverted"],
+        serde_json::json!(true),
+        "GNU must overwrite default :fontset on redisplay"
+    );
+    assert_eq!(
+        gnu["default_override_alpha_matches"],
+        serde_json::json!(true),
+        "GNU default face must keep rendering through its frame fontset after redisplay"
+    );
+
+    // 1b. Known pre-existing divergence (recorded in LOCAL-ISSUES.md):
+    // GNU synthesizes a per-frame automatic fontset (`FRAME_FONTSET(f)` via
+    // `fontset_from_font`, ending in `-fontset-startup`), whereas Neomacs does
+    // not yet synthesize per-frame fontsets and stores `fontset-default`'s
+    // canonical XLFD name. Pin both exact values rather than hiding the gap.
+    let gnu_default_fs = gnu["default_fs_value"]
+        .as_str()
+        .expect("gnu default_fs_value string");
+    let neo_default_fs = neo["default_fs_value"]
+        .as_str()
+        .expect("neo default_fs_value string");
+    assert!(
+        gnu_default_fs.ends_with("-fontset-startup"),
+        "expected GNU startup frame fontset, got {gnu_default_fs:?}"
+    );
+    assert_eq!(
+        neo_default_fs, "-*-*-*-*-*-*-*-*-*-*-*-*-fontset-default",
+        "expected Neomacs canonical default fontset name, got {neo_default_fs:?}"
+    );
+
+    // 2. Verify layout actually measured with the `:fontset` font (pixel width parity).
+    assert_eq!(
+        neo["px_default_w"], gnu["px_default_w"],
+        "default 20x alpha pixel width mismatch: neo={} gnu={}",
+        neo["px_default_w"], gnu["px_default_w"]
+    );
+    assert_eq!(
+        neo["px_parent_w"], gnu["px_parent_w"],
+        ":fontset face 20x alpha pixel width mismatch: neo={} gnu={}",
+        neo["px_parent_w"], gnu["px_parent_w"]
+    );
+    assert_ne!(
+        neo["px_parent_w"], neo["px_default_w"],
+        "sanity: DejaVu Serif :fontset width must differ from default font width"
+    );
+}

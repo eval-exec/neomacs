@@ -32,6 +32,11 @@ pub fn native_font_name(symbol: SymId) -> Cow<'static, str> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FontSelectionRevision(NonZeroU64);
 
+/// Four-stage GNU `fontset_font` (`src/fontset.c:759-815`) rendering groups
+/// paired with their detached worker rendering views.
+pub type CapturedFontsetStageGroups =
+    super::FontsetRenderingGroups<(FontSpecEntry, FontsetRenderingEntry)>;
+
 impl FontSelectionRevision {
     /// Legacy query-cache keys store this authority as its numeric generation.
     pub fn get(self) -> u64 {
@@ -295,15 +300,43 @@ impl Deref for SharedFontsetEntries {
 pub struct CapturedFontsetChain {
     revision: FontSelectionRevision,
     specific: SharedFontsetEntries,
+    default_specific: SharedFontsetEntries,
     fallback: SharedFontsetEntries,
+    default_fallback: SharedFontsetEntries,
+    has_separate_default: bool,
 }
 
 impl CapturedFontsetChain {
     fn from_data(revision: FontSelectionRevision, data: &FontsetData, ch: char) -> Self {
+        Self::from_base_and_default(revision, data, None, ch)
+    }
+
+    fn from_base_and_default(
+        revision: FontSelectionRevision,
+        data: &FontsetData,
+        separate_default: Option<&FontsetData>,
+        ch: char,
+    ) -> Self {
+        let code = ch as u32;
+        let (default_specific, default_fallback, has_separate_default) = match separate_default {
+            Some(default_data) => (
+                default_data.specific_in_charset_order(code),
+                default_data.fallback_in_charset_order(),
+                true,
+            ),
+            None => (
+                SharedFontsetEntries::default(),
+                SharedFontsetEntries::default(),
+                false,
+            ),
+        };
         Self {
             revision,
-            specific: data.specific_in_charset_order(ch as u32),
+            specific: data.specific_in_charset_order(code),
+            default_specific,
             fallback: data.fallback_in_charset_order(),
+            default_fallback,
+            has_separate_default,
         }
     }
 
@@ -311,27 +344,32 @@ impl CapturedFontsetChain {
         self.revision
     }
 
-    /// Rendering specs in charset order, split so a caller can reorder only
-    /// the fallback group. Each spec is the rendering view (no encoding
-    /// metadata), which is the value the live walk stores.
-    pub fn rendering_groups(
-        &self,
-    ) -> (
-        Vec<(FontSpecEntry, FontsetRenderingEntry)>,
-        Vec<(FontSpecEntry, FontsetRenderingEntry)>,
-    ) {
-        (
-            rendering_view(&self.specific),
-            rendering_view(&self.fallback),
-        )
+    /// Four-stage rendering groups matching GNU `fontset_font`
+    /// (`src/fontset.c:759-815`) for worker-thread character resolution.
+    pub fn rendering_stage_groups(&self) -> CapturedFontsetStageGroups {
+        super::FontsetRenderingGroups {
+            base_specific: rendering_view(&self.specific),
+            default_specific: rendering_view(&self.default_specific),
+            base_fallback: rendering_view(&self.fallback),
+            default_fallback: rendering_view(&self.default_fallback),
+            has_separate_default: self.has_separate_default,
+        }
     }
 
-    /// The terminal ExplicitNone is deliberately visible. Consumers distinguish
-    /// that stop from exhaustion before deciding to try generic native fallback.
+    /// Flat diagnostic/test view concatenating all four captured stage groups
+    /// in order (`specific`, `default_specific`, `fallback`, `default_fallback`)
+    /// with `ExplicitNone` sentinels left visible.
+    ///
+    /// Because stage-1 `ExplicitNone` skips only stage 3 (and still consults
+    /// stage 2) while stage-2 `ExplicitNone` skips only stage 4, rendering
+    /// callers must use [`Self::rendering_stage_groups`] rather than stopping
+    /// at the first `ExplicitNone` in this flat iterator.
     pub fn iter(&self) -> impl Iterator<Item = &FontsetRenderingEntry> {
         self.specific
             .iter()
+            .chain(self.default_specific.iter())
             .chain(self.fallback.iter())
+            .chain(self.default_fallback.iter())
             .map(StoredFontsetEntry::rendering)
     }
 }
@@ -356,15 +394,34 @@ static_assertions::assert_impl_all!(FontsetRenderingEntry: Send, Sync, Clone, st
 pub fn capture_default_fontset_chain(
     ch: char,
 ) -> Result<CapturedFontsetChain, FontsetCaptureError> {
+    capture_fontset_chain(None, ch)
+}
+
+/// Acquire `fontset`'s 4-stage rendering chain (falling back to the default
+/// fontset per GNU `fontset_font`, `src/fontset.c:759-815`) by reference.
+pub fn capture_fontset_chain(
+    fontset: Option<&str>,
+    ch: char,
+) -> Result<CapturedFontsetChain, FontsetCaptureError> {
     let slot = registry()
         .read()
         .map_err(|_| FontsetCaptureError::Unavailable)?;
     let revision = FontSelectionRevision::try_from(slot.generation)?;
-    let data = slot
+    let default_data = slot
         .fontsets
         .get(&fontset_name_spelling(DEFAULT_FONTSET_NAME))
         .ok_or(FontsetCaptureError::MissingDefault)?;
-    Ok(CapturedFontsetChain::from_data(revision, data, ch))
+    if let Some(base_name) = slot.resolve_rendering_base(fontset)
+        && let Some(base_data) = slot.fontsets.get(&base_name)
+    {
+        return Ok(CapturedFontsetChain::from_base_and_default(
+            revision,
+            base_data,
+            Some(default_data),
+            ch,
+        ));
+    }
+    Ok(CapturedFontsetChain::from_data(revision, default_data, ch))
 }
 
 #[cfg(test)]
