@@ -400,7 +400,11 @@ pub(super) fn resolve_with_snapshot_min_rows(
             )
             .is_some();
         if request.rows < 0
-            && let Some(origin_idx) = snapshot_row_index_for_pos(&rows, request.origin)
+            && let Some(origin_idx) = snapshot_row_index_for_pos_or_truncated_line(
+                &rows,
+                request.origin,
+                accessible.end_lisp(),
+            )
             && start > accessible.start_lisp()
         {
             let covered_rows = origin_idx.max(1);

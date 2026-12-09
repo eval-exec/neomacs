@@ -1440,9 +1440,12 @@ pub enum DisplayRowLeadingSkip {
     /// `position_hidden_by_hscroll` returns `true` and `point_for_buffer_pos`
     /// returns `None` so callers re-walk for the left-of-text-area coordinate.
     Hscroll,
-    /// Leading characters were hidden by invisibility (not hscroll).
-    /// GNU `pos_visible_p` (`src/xdisp.c:1808-1813`) overshoots the
-    /// invisible run to the first visible glyph on the row.
+    /// Leading characters produced no text-area glyph without horizontal scroll
+    /// (invisibility, empty display-table vector `[]`, or `zero-width`
+    /// glyphless character). GNU `display_line` keeps `row->start` at the
+    /// skipped prefix (`src/xdisp.c:25875`), and `pos_visible_p`
+    /// (`src/xdisp.c:1808-1813`) overshoots it to the first visible glyph on
+    /// the row.
     Invisible,
 }
 

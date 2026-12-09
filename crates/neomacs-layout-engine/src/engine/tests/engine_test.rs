@@ -8840,6 +8840,187 @@ fn layout_frame_rust_empty_display_vector_before_newline_keeps_cursor_on_its_row
         );
     }
 }
+
+#[test]
+fn layout_frame_rust_leading_empty_display_vector_preserves_row_start_and_point_lookup() {
+    // Issue #952: GNU `display_line` records `row->start = it->start`
+    // (src/xdisp.c:25875) before `get_next_display_element` skips an empty
+    // display-table vector `[]` (src/xdisp.c:8488-8512). A row starting with
+    // `\r` mapped to `[]` (such as `\r\n`, `\r ?` at EOB, bare `\r` at EOB,
+    // or consecutive `\r\r\rdef\n`) must keep `start_buffer_pos` at the first
+    // `\r` with `DisplayRowLeadingSkip::Invisible` so motion and
+    // `point_for_buffer_pos` never leave a coverage gap.
+    let setup_cr_empty = |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, _t: &str| {
+        let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+        neovm_core::emacs_core::chartable::ct_set_single(
+            &table,
+            '\r' as i64,
+            Value::vector(vec![]),
+        );
+        buffer.set_buffer_local("buffer-display-table", table);
+    };
+
+    // Case 1: `\r\n` blank line and `\r ?` last line at EOB.
+    let trace = layout_trace_with_buffer_setup("abc\n\r\ndef\n\r ?", 360, 180, setup_cr_empty);
+    let text_rows: Vec<&DisplayRowSnapshot> = trace
+        .output_rows
+        .iter()
+        .filter(|row| row.start_buffer_pos.is_some())
+        .collect();
+    assert_eq!(text_rows.len(), 4, "expected 4 text rows: {text_rows:?}");
+    assert_eq!(
+        (
+            text_rows[1].start_buffer_pos,
+            text_rows[1].end_buffer_pos,
+            text_rows[1].leading_skip,
+        ),
+        (
+            Some(LispCharPos1::new(5)),
+            Some(LispCharPos1::new(6)),
+            neovm_core::window::DisplayRowLeadingSkip::Invisible,
+        ),
+        "blank \\r\\n row must start at CR pos 5"
+    );
+    assert_eq!(
+        (
+            text_rows[3].start_buffer_pos,
+            text_rows[3].end_buffer_pos,
+            text_rows[3].leading_skip,
+        ),
+        (
+            Some(LispCharPos1::new(11)),
+            Some(LispCharPos1::new(14)),
+            neovm_core::window::DisplayRowLeadingSkip::Invisible,
+        ),
+        "last \\r ? row must start at CR pos 11"
+    );
+    let snap = neovm_core::window::WindowDisplaySnapshot {
+        rows: trace.output_rows.clone(),
+        points: trace.points.clone(),
+        ..Default::default()
+    };
+    let pt5 = snap
+        .point_for_buffer_pos(LispCharPos1::new(5))
+        .expect("leading CR pos 5 on \\r\\n row must resolve");
+    assert_eq!(pt5.row, text_rows[1].row);
+    assert_eq!(pt5.buffer_pos, LispCharPos1::new(6));
+    let pt11 = snap
+        .point_for_buffer_pos(LispCharPos1::new(11))
+        .expect("leading CR pos 11 on \\r ? row must resolve");
+    assert_eq!(pt11.row, text_rows[3].row);
+    assert_eq!(pt11.buffer_pos, LispCharPos1::new(12));
+
+    // Case 2: bare `\r` at EOB with no trailing newline.
+    let trace_eob = layout_trace_with_buffer_setup("abc\n\r", 360, 180, setup_cr_empty);
+    let eob_rows: Vec<&DisplayRowSnapshot> = trace_eob
+        .output_rows
+        .iter()
+        .filter(|row| row.start_buffer_pos.is_some())
+        .collect();
+    assert_eq!(eob_rows.len(), 2, "expected 2 text rows: {eob_rows:?}");
+    assert_eq!(
+        (
+            eob_rows[1].start_buffer_pos,
+            eob_rows[1].end_buffer_pos,
+            eob_rows[1].leading_skip,
+        ),
+        (
+            Some(LispCharPos1::new(5)),
+            Some(LispCharPos1::new(6)),
+            neovm_core::window::DisplayRowLeadingSkip::Invisible,
+        ),
+        "bare \\r at EOB must start at CR pos 5 and end at EOB pos 6"
+    );
+
+    // Case 3: multiple consecutive leading CRs.
+    let trace_multi = layout_trace_with_buffer_setup("abc\n\r\r\rdef\n", 360, 180, setup_cr_empty);
+    let multi_rows: Vec<&DisplayRowSnapshot> = trace_multi
+        .output_rows
+        .iter()
+        .filter(|row| row.start_buffer_pos.is_some())
+        .collect();
+    assert_eq!(
+        (multi_rows[1].start_buffer_pos, multi_rows[1].leading_skip),
+        (
+            Some(LispCharPos1::new(5)),
+            neovm_core::window::DisplayRowLeadingSkip::Invisible,
+        ),
+        "multiple leading CRs must preserve first CR pos 5"
+    );
+    let multi_snap = neovm_core::window::WindowDisplaySnapshot {
+        rows: trace_multi.output_rows.clone(),
+        points: trace_multi.points.clone(),
+        ..Default::default()
+    };
+    for cr_pos in [5, 6, 7] {
+        let resolved = multi_snap
+            .point_for_buffer_pos(LispCharPos1::new(cr_pos))
+            .unwrap_or_else(|| panic!("CR pos {cr_pos} must resolve"));
+        assert_eq!(resolved.row, multi_rows[1].row);
+        assert_eq!(resolved.buffer_pos, LispCharPos1::new(8));
+    }
+}
+
+#[test]
+fn layout_frame_rust_leading_zero_width_glyphless_preserves_row_start_and_point_lookup() {
+    // GNU `get_next_display_element` (src/xdisp.c:8515-8522) skips a
+    // `zero-width` glyphless character via the same post-`row->start` skip as
+    // an empty display-table vector.
+    let setup_zw = |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, _t: &str| {
+        let table = Value::make_char_table(Value::symbol("glyphless-char-display"), Value::NIL, 1);
+        neovm_core::emacs_core::chartable::ct_set_single(
+            &table,
+            0x200b,
+            Value::symbol("zero-width"),
+        );
+        buffer.set_buffer_local("glyphless-char-display", table);
+    };
+    let trace =
+        layout_trace_with_buffer_setup("abc\n\u{200b}\ndef\n\u{200b} ?", 360, 180, setup_zw);
+    let text_rows: Vec<&DisplayRowSnapshot> = trace
+        .output_rows
+        .iter()
+        .filter(|row| row.start_buffer_pos.is_some())
+        .collect();
+    assert_eq!(text_rows.len(), 4, "expected 4 text rows: {text_rows:?}");
+    assert_eq!(
+        (
+            text_rows[1].start_buffer_pos,
+            text_rows[1].end_buffer_pos,
+            text_rows[1].leading_skip,
+        ),
+        (
+            Some(LispCharPos1::new(5)),
+            Some(LispCharPos1::new(6)),
+            neovm_core::window::DisplayRowLeadingSkip::Invisible,
+        )
+    );
+    assert_eq!(
+        (
+            text_rows[3].start_buffer_pos,
+            text_rows[3].end_buffer_pos,
+            text_rows[3].leading_skip,
+        ),
+        (
+            Some(LispCharPos1::new(11)),
+            Some(LispCharPos1::new(14)),
+            neovm_core::window::DisplayRowLeadingSkip::Invisible,
+        )
+    );
+    let snap = neovm_core::window::WindowDisplaySnapshot {
+        rows: trace.output_rows.clone(),
+        points: trace.points.clone(),
+        ..Default::default()
+    };
+    let pt5 = snap
+        .point_for_buffer_pos(LispCharPos1::new(5))
+        .expect("leading zero-width glyphless pos 5 must resolve");
+    assert_eq!(pt5.row, text_rows[1].row);
+    let pt11 = snap
+        .point_for_buffer_pos(LispCharPos1::new(11))
+        .expect("leading zero-width glyphless pos 11 must resolve");
+    assert_eq!(pt11.row, text_rows[3].row);
+}
 #[test]
 fn layout_frame_rust_display_table_decodes_cons_glyph_code() {
     // A glyph code can be a `(char . face-id)` cons (GNU `make-glyph-code` when

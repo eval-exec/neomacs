@@ -261,6 +261,8 @@ mod issue_702_truncated_margin_parity;
 mod issue_860_display_table_newline_parity;
 #[path = "issue_937_dead_frame_oracle.rs"]
 mod issue_937_dead_frame_oracle;
+#[path = "issue_952_empty_display_vector_motion_oracle.rs"]
+mod issue_952_empty_display_vector_motion_oracle;
 
 #[path = "tab_stop_list_display_tui_oracle.rs"]
 mod tab_stop_list_display_tui_oracle;

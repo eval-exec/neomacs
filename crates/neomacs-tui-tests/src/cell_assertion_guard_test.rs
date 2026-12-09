@@ -172,13 +172,16 @@ struct CellAssertionPin {
 /// After adding `gnu_redisplay_mutation_oracle.rs::zero_chrome_and_one_row_window_skip_matches_gnu`
 /// (`LispOracleOrProperty`):
 /// `min_total = 1210, min_text_and_cells = 1004, text_and_face = 2, text_only = 204, blocked_chrome_divergence = 0`.
+/// After adding the two `issue_952_empty_display_vector_motion_oracle.rs` motion oracles
+/// (`LispOracleOrProperty`):
+/// `min_total = 1212, min_text_and_cells = 1004, text_and_face = 2, text_only = 206, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1210,
+        min_total: 1212,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 204,
+        text_only: 206,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -192,6 +195,18 @@ struct NonCellAllowance {
 }
 
 const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
+    NonCellAllowance {
+        file: "tests/issue_952_empty_display_vector_motion_oracle.rs",
+        test: "empty_display_vector_dos_eol_motion_and_previous_line_match_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "paired GNU 31.1 vertical-motion / posn / previous-line oracle across empty display vectors (#952)",
+    },
+    NonCellAllowance {
+        file: "tests/issue_952_empty_display_vector_motion_oracle.rs",
+        test: "zero_width_glyphless_leading_char_motion_matches_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "paired GNU 31.1 vertical-motion / posn oracle across a zero-width glyphless leading char (#952)",
+    },
     NonCellAllowance {
         file: "tests/after_string_motion_parity.rs",
         test: "vertical_motion_across_after_strings_matches_gnu",

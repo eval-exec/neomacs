@@ -116,6 +116,11 @@ pub(crate) fn render_source_char_and_apply<
     let display_table_vector = source_item.is_display_table_vector();
     let empty_display_vector = display_table_vector
         && matches!(&source_item.kind, DisplayItemKind::SourceMappedText(mapped) if mapped.text.is_empty());
+    let zero_width_glyphless = matches!(
+        &source_item.kind,
+        DisplayItemKind::Glyphless(glyphless)
+            if glyphless.method == crate::display_item::GlyphlessMethod::ZeroWidth
+    );
     // GNU get_next_display_element skips an empty vector before display_line
     // can save a word-wrap candidate for it (xdisp.c:8491-8517).
     if !empty_display_vector {
@@ -190,6 +195,17 @@ pub(crate) fn render_source_char_and_apply<
             ) else {
                 return BufferSourceItemRenderOutcome::Stop;
             };
+            if zero_width_glyphless {
+                // GNU `display_line` records `row->start = it->start`
+                // (src/xdisp.c:25875) before `get_next_display_element` skips a
+                // `zero-width` glyphless character (src/xdisp.c:8515-8522).
+                state
+                    .source_render
+                    .output_emitter()
+                    .note_row_invisible_prefix_start(LispCharPos1::new(
+                        source_step_char.start_charpos() + 1,
+                    ));
+            }
             special_outcome.capture_cursor_info_for_main_char_if_point(
                 state.cursor_info,
                 state.row_build.row_geometry,
@@ -750,6 +766,16 @@ fn render_display_table_vector_and_apply<
                     );
                 }
                 if empty_display_vector {
+                    // GNU `display_line` records `row->start = it->start`
+                    // (src/xdisp.c:25875) before `get_next_display_element`
+                    // skips an empty display-table vector `[]`
+                    // (src/xdisp.c:8488-8512).
+                    state
+                        .source_render
+                        .output_emitter()
+                        .note_row_invisible_prefix_start(LispCharPos1::new(
+                            source_step_char.start_charpos() + 1,
+                        ));
                     state.progress.advance_charpos_by_one();
                 } else {
                     prepared_append.apply_rendered_progress_to_walk_state(

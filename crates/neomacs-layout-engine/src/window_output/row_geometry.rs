@@ -596,10 +596,13 @@ impl WindowRowGeometry {
         self.current_row_leading_skip = neovm_core::window::DisplayRowLeadingSkip::Hscroll;
     }
 
-    /// Record where a row's leading invisible span began when the row was not
-    /// clipped by horizontal scroll. Unlike [`Self::note_row_hscroll_start`], a
-    /// leading invisible span is NOT hidden by hscroll: GNU `pos_visible_p`
-    /// (`src/xdisp.c:1808-1813`) overshoots it to the row's first visible glyph.
+    /// Record where a row's leading non-hscroll zero-glyph prefix began
+    /// (invisible text, empty display-table vector `[]`, or `zero-width`
+    /// glyphless character). Unlike [`Self::note_row_hscroll_start`], these
+    /// skipped characters are NOT hidden by hscroll: GNU `display_line` records
+    /// `row->start = it->start` (`src/xdisp.c:25875`) before skipping them, and
+    /// `pos_visible_p` (`src/xdisp.c:1808-1813`) overshoots to the row's first
+    /// visible glyph.
     pub(super) fn note_row_invisible_prefix_start(&mut self, buffer_pos: LispCharPos1) {
         if self.current_row_first_display_pos.is_none() {
             self.current_row_first_display_pos = Some(buffer_pos);
