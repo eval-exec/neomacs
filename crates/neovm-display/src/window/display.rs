@@ -1468,6 +1468,29 @@ fn snapshot_can_serve_live_query(
     let covered = source_range.unwrap_or_else(|| buffer.accessible_char_region().range());
     buffer.text_props_plist_facts_are_current_in_range(covered)
         && !snapshot_has_pending_fontification(eval, buffer, snapshot, source_range)
+        && snapshot_string_plists_are_current(eval, buffer, snapshot, || covered)
+}
+
+/// Admit the interval and display-string facts of retained synchronous query
+/// geometry. The caller supplies the walked bounds, including source that may
+/// have been skipped without emission, and checks its ordinary query tokens.
+#[doc(hidden)]
+pub fn layout_query_plists_are_current(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    buffer: &Buffer,
+    snapshot: &WindowDisplaySnapshot,
+    start: LispCharPos1,
+    end: LispCharPos1,
+) -> bool {
+    let range = std::cell::OnceCell::new();
+    let covered = || {
+        *range.get_or_init(|| {
+            let (first, last) = snapshot_buffer_char_span(snapshot).unwrap_or((start, end));
+            motion_source_char_range(buffer, first.min(start), last.max(end))
+        })
+    };
+    (buffer.text_props_plist_facts_are_current()
+        || buffer.text_props_plist_facts_are_current_in_range(covered()))
         && snapshot_string_plists_are_current(eval, buffer, snapshot, covered)
 }
 
@@ -1475,7 +1498,7 @@ fn snapshot_string_plists_are_current(
     eval: &neovm_eval::emacs_core::eval::Context,
     buffer: &Buffer,
     snapshot: &WindowDisplaySnapshot,
-    covered: CharRange,
+    covered: impl Fn() -> CharRange,
 ) -> bool {
     let line_prefix = WellKnown::LinePrefix.id();
     let wrap_prefix = WellKnown::WrapPrefix.id();
@@ -1495,6 +1518,7 @@ fn snapshot_string_plists_are_current(
         .iter()
         .any(|&property| buffer.text_props_has_property_anywhere(property))
     {
+        let covered = covered();
         let mut position = covered.start();
         while position < covered.end() {
             if properties.iter().any(|&property| {
@@ -1523,6 +1547,7 @@ fn snapshot_string_plists_are_current(
         return true;
     }
     let accessible = buffer.accessible_emacs_byte_region();
+    let covered = covered();
     let covered = EmacsByteRange::new(
         accessible.clamp(buffer.char_pos_to_emacs_byte_pos_clamped(covered.start())),
         accessible.clamp(buffer.char_pos_to_emacs_byte_pos_clamped(covered.end())),
@@ -1639,18 +1664,27 @@ fn snapshot_has_pending_fontification(
 fn snapshot_motion_source_char_range(
     buffer: &Buffer,
     snapshot: &WindowDisplaySnapshot,
-) -> Option<neovm_edit::buffer::CharRange> {
+) -> Option<CharRange> {
     let begv = buffer.point_min_char_pos();
-    let zv = buffer.point_max_char_pos();
-    let z = buffer.total_char_end_pos();
-    if begv >= z {
-        return Some(neovm_edit::buffer::CharRange::new(begv, begv));
+    if begv >= buffer.total_char_end_pos() {
+        return Some(CharRange::new(begv, begv));
     }
     let Some((min_lisp, max_lisp)) = snapshot_buffer_char_span(snapshot) else {
         // Synthetic/empty snapshot with active `fontification-functions`:
         // fail closed while buffer text `< Z` exists at or after `BEGV`.
         return None;
     };
+    Some(motion_source_char_range(buffer, min_lisp, max_lisp))
+}
+
+fn motion_source_char_range(
+    buffer: &Buffer,
+    min_lisp: LispCharPos1,
+    max_lisp: LispCharPos1,
+) -> CharRange {
+    let begv = buffer.point_min_char_pos();
+    let zv = buffer.point_max_char_pos();
+    let z = buffer.total_char_end_pos();
     let min_char = min_lisp.to_char_pos().clamp(begv, zv);
     // `Fvertical_motion` (`src/indent.c:2382`) reseats at the beginning of
     // point's buffer line before moving, so a continued first row can visit
@@ -1668,7 +1702,7 @@ fn snapshot_motion_source_char_range(
     // `ZV`) so narrowed buffers with `ZV < Z` (including `BEGV == ZV < Z`)
     // still check `ZV`, matching GNU `IT_CHARPOS(*it) < Z`.
     let end = neovm_edit::buffer::CharPos0::new(max_lisp.as_i64().max(0) as usize).clamp(start, z);
-    Some(neovm_edit::buffer::CharRange::new(start, end))
+    CharRange::new(start, end)
 }
 
 fn snapshot_span_is_fully_fontified(

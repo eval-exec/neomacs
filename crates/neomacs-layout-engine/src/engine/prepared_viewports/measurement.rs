@@ -4,7 +4,7 @@
 use super::*;
 use neovm_core::window::DisplayFrameExt;
 use neovm_core::window::DisplayFrameManagerExt;
-use neovm_core::window::display::WindowDisplayContextExt;
+use neovm_core::window::display::{WindowDisplayContextExt, layout_query_plists_are_current};
 use neovm_core::{
     buffer::LispCharPos1,
     window::{
@@ -87,13 +87,14 @@ impl PreparedViewports {
             {
                 return None;
             }
-            measure_retained_rows(&entry.retained, buffer, &current, scope, start)
+            measure_retained_rows(evaluator, &entry.retained, buffer, &current, scope, start)
         })
     }
 }
 
 /// Project a validated viewport's covered rows into the query's coordinate space.
 pub(in crate::engine) fn measure_retained_rows(
+    evaluator: &neovm_core::emacs_core::Context,
     retained: &RetainedWindowMatrix,
     buffer: &neovm_core::buffer::Buffer,
     current: &neovm_core::window::WindowDisplaySnapshotFreshness,
@@ -221,6 +222,11 @@ pub(in crate::engine) fn measure_retained_rows(
         && (end <= stop_after || !stop_after_covered)
         && end != buffer.accessible_char_region().end_lisp()
     {
+        return None;
+    }
+    // Projection still depends on the original rows and restart boundaries.
+    // Stale live plists must not let this route rescue a rejected cache hit.
+    if !layout_query_plists_are_current(evaluator, buffer, original, start, end) {
         return None;
     }
     let top = (original.regions.text_body.y - original.regions.outer.y).round() as i64;

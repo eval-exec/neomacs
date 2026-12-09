@@ -5,8 +5,9 @@ use super::rows_lifetime::{CertifiedRowsHit, PublicationCandidate, StoredRows};
 use crate::buffer_source::render_attempt::QueryRowCoverage;
 use neovm_core::window::DisplayFrameExt;
 use neovm_core::window::DisplayFrameManagerExt;
-use neovm_core::window::display::WindowDisplayContextExt;
+use neovm_core::window::display::{WindowDisplayContextExt, layout_query_plists_are_current};
 use neovm_core::{
+    buffer::LispCharPos1,
     emacs_core::Context,
     window::{FrameId, WindowDisplaySnapshot, WindowId, WindowLayoutQuery, WindowLayoutQueryScope},
 };
@@ -66,6 +67,21 @@ fn snapshot_fits(snapshot: &WindowDisplaySnapshot) -> bool {
         && snapshot.rows.len() <= MAX_ROWS
         && snapshot.body_rows.len() <= MAX_ROWS
         && snapshot.point_count() <= MAX_POINTS
+}
+
+fn query_source_start(scope: WindowLayoutQueryScope, window_start: LispCharPos1) -> LispCharPos1 {
+    match scope {
+        WindowLayoutQueryScope::Viewport | WindowLayoutQueryScope::Position { .. } => window_start,
+        WindowLayoutQueryScope::TextExtent { start, .. }
+        | WindowLayoutQueryScope::Rows { start, .. }
+        | WindowLayoutQueryScope::RowsUntil { start, .. }
+        | WindowLayoutQueryScope::RowGeometry { start, .. }
+        | WindowLayoutQueryScope::RowGeometryUntil { start, .. }
+        | WindowLayoutQueryScope::Pixels { start, .. }
+        | WindowLayoutQueryScope::PixelsUntil { start, .. }
+        | WindowLayoutQueryScope::PixelsGeometry { start, .. }
+        | WindowLayoutQueryScope::PixelsGeometryUntil { start, .. } => start,
+    }
 }
 
 /// Check the existing entry payload limits before any retained query clone.
@@ -194,10 +210,8 @@ impl QueryCache {
             return None;
         }
         let current = evaluator.window_display_snapshot_freshness(frame, window, buffer)?;
-        let source_point = evaluator
-            .buffer_manager()
-            .get(buffer)?
-            .point_lisp_char_pos();
+        let source = evaluator.buffer_manager().get(buffer)?;
+        let source_point = source.point_lisp_char_pos();
         tracing::trace!(target: "neomacs_layout_engine::query_cache", ?scope,
             entries = self.entries.len(),
             invisible_presence = ?evaluator.buffer_manager().get(buffer).map(|source|
@@ -300,13 +314,12 @@ impl QueryCache {
                 entry_scope = ?entry.scope, covers_scope,
                 owner_matches = entry.frame == frame && entry.window == window,
                 "query cache coverage");
+            let snapshot = query.geometry()?;
             if !(entry.frame == frame
                 && entry.window == window
                 && covers_scope
                 && entry.source_point == source_point
-                && query
-                    .geometry()
-                    .is_some_and(|g| g.content_kind.satisfies(required_content_kind))
+                && snapshot.content_kind.satisfies(required_content_kind)
                 && collections.unchanged_and_observe())
             {
                 return None;
@@ -322,6 +335,22 @@ impl QueryCache {
                 if fontification.is_some_and(|value| !value.is_nil()) {
                     return None;
                 }
+            }
+            // A native absent-property shortcut can avoid reading any cons.
+            // Publishing that spine later makes the shortcut revocable even
+            // when every recorded collection and native input still matches.
+            let source_start = query_source_start(
+                entry.scope,
+                snapshot.layout_freshness.as_ref()?.window.window_start,
+            );
+            if !layout_query_plists_are_current(
+                evaluator,
+                source,
+                snapshot,
+                source_start,
+                query.end(),
+            ) {
+                return None;
             }
             if let (
                 WindowLayoutQueryScope::Pixels {
