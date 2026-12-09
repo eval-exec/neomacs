@@ -100,13 +100,20 @@
                           (not (color-defined-p " red"))
                           (not (color-defined-p "red ")))
                (error "Windows color resolution rules mismatch"))
-             ;; Second `x-open-connection` must not reset user edits to `w32-color-map`.
+             ;; Second `x-open-connection` must not reset user edits to `w32-color-map`,
+             ;; and live edits to `w32-color-map` must be visible to color lookup
+             ;; (GNU `w32_color_map_lookup`, `src/w32fns.c:858`, UNATTESTED).
              (let ((saved-map w32-color-map))
                (unwind-protect
                    (progn
-                     (push '("NeomacsCustomTestColor" . 123456) w32-color-map)
+                     (push '("NeomacsCustomTestColor" . 255) w32-color-map)
+                     (unless (and (color-defined-p "NeomacsCustomTestColor")
+                                  (equal (color-values "NeomacsCustomTestColor") '(65535 0 0))
+                                  (equal (color-values "neomacscustomtestcolor2") '(65535 0 0)))
+                       (error "Live w32-color-map edit not visible to color lookup: %S"
+                              (color-values "NeomacsCustomTestColor")))
                      (x-open-connection "w32")
-                     (unless (equal (cdr (assoc "NeomacsCustomTestColor" w32-color-map)) 123456)
+                     (unless (equal (cdr (assoc "NeomacsCustomTestColor" w32-color-map)) 255)
                        (error "Second x-open-connection clobbered w32-color-map")))
                  (setq w32-color-map saved-map)))
              (unless (integerp (color-distance fg-res bg-res))
@@ -118,6 +125,15 @@
                  (error "Windows face realization failed for %S / %S" fg-res bg-res)))
              (let ((inhibit-x-resources nil))
                (disable-theme 'user))))
+         (when (eq system-type 'darwin)
+           ;; GNU `ns_get_color` (`src/nsterm.m:2191-2265`): strict lowercase
+           ;; prefixes (`RGB:`/`RGBI:` rejected) and `[0, 1]` decimal triples.
+           (unless (and (not (color-defined-p "RGB:ff/00/00"))
+                        (not (color-defined-p "RGBI:1/0/0"))
+                        (equal (color-values "1 0 0") '(65535 0 0))
+                        (equal (color-values ".5 .5 .5") '(32768 32768 32768))
+                        (equal (color-values "1 0 0 extra") '(65535 0 0)))
+             (error "macOS Ns color resolution contract failed")))
          (let ((old-height (frame-native-height))
                (deadline (+ (float-time) 12)))
            (set-frame-width nil 91)
