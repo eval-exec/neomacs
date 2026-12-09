@@ -84,7 +84,7 @@ impl RenderApp {
             }
             Err(failure) => {
                 self.startup_adapter_choice = failure.choice;
-                if failure.exhausted {
+                if failure.disposition == super::gpu_startup::StartupFailureDisposition::Exhausted {
                     self.startup_adapter_exhausted = true;
                 }
                 tracing::error!(
