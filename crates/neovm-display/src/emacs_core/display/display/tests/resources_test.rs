@@ -183,10 +183,28 @@ fn windows_logical_system_colors_feed_all_color_queries_and_face_realization() {
         "Control Panel\\Colors must be read once per x-open-connection"
     );
 
-    // `w32-color-map` receives both System* entries (in Win32 COLORREF 0xBBGGRR)
-    // and the standard X11 color entries so `defined-colors` includes both.
+    // `w32-color-map` receives System* entries in reverse enumeration order at
+    // the front (GNU `add_system_logical_colors_to_map` conses onto the head),
+    // followed by `etc/rgb.txt` in reverse file order (GNU `Fx_load_color_file`).
     let w32_map = eval.eval_str("w32-color-map").unwrap();
     let expected_colorref = (56i64 << 16) | (34i64 << 8) | 12i64;
+    assert_eq!(
+        eval.eval_str(r#"(car (car w32-color-map))"#).unwrap(),
+        Value::string("SystemInfoText"),
+        "last enumerated system color must be at (car w32-color-map): {w32_map:?}"
+    );
+    assert_eq!(
+        eval.eval_str(r#"(car (nth 4 w32-color-map))"#).unwrap(),
+        Value::string("SystemWindowText"),
+        "first enumerated system color follows later ones in reverse order"
+    );
+    let first_rgb_txt = neomacs_display_protocol::X11_COLOR_ENTRIES[0].0;
+    assert_eq!(
+        eval.eval_str(r#"(car (nth (1- (length w32-color-map)) w32-color-map))"#)
+            .unwrap(),
+        Value::string(first_rgb_txt),
+        "first rgb.txt entry must be at the tail so xw-defined-colors reverses it to the head"
+    );
     assert_eq!(
         eval.eval_str(r#"(cdr (assoc "SystemWindowText" w32-color-map))"#)
             .unwrap(),
@@ -199,6 +217,74 @@ fn windows_logical_system_colors_feed_all_color_queries_and_face_realization() {
             .unwrap()
             .is_nil(),
         "w32-color-map must retain X11 colors alongside System* entries"
+    );
+    assert!(
+        eval.face_table()
+            .platform_colors_ptr_eq(&eval.platform_colors_arc()),
+        "FaceTable must share the authoritative FrameManager platform color Arc"
+    );
+
+    // Win32 policy: 8-bit truncation of numeric specs, trailing-digit stripping,
+    // no leading/trailing whitespace trimming.
+    assert_eq!(
+        crate::emacs_core::xfaces::builtin_xw_color_values_ctx(
+            &eval,
+            vec![Value::string("#000100020003")],
+        )
+        .unwrap(),
+        Value::list(vec![Value::fixnum(0), Value::fixnum(0), Value::fixnum(0)])
+    );
+    assert_eq!(
+        crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(
+            &eval,
+            vec![Value::string("red7")],
+        )
+        .unwrap(),
+        Value::T
+    );
+    assert_eq!(
+        crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(
+            &eval,
+            vec![Value::string("SystemWindow2")],
+        )
+        .unwrap(),
+        Value::T
+    );
+    assert_eq!(
+        crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(
+            &eval,
+            vec![Value::string(" red")],
+        )
+        .unwrap(),
+        Value::NIL
+    );
+    assert_eq!(
+        crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(
+            &eval,
+            vec![Value::string("red ")],
+        )
+        .unwrap(),
+        Value::NIL
+    );
+
+    // Second `x-open-connection` returns early without re-reading registry or
+    // clobbering user edits to `w32-color-map` (GNU `src/w32fns.c:7173`).
+    eval.eval_str(r#"(setq w32-color-map (cons '("UserCustom" . 123456) w32-color-map))"#)
+        .unwrap();
+    assert_eq!(
+        builtin_x_open_connection(&mut eval, vec![Value::string("w32")]).unwrap(),
+        Value::NIL
+    );
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "second x-open-connection must not re-query platform logical colors"
+    );
+    assert_eq!(
+        eval.eval_str(r#"(cdr (assoc "UserCustom" w32-color-map))"#)
+            .unwrap(),
+        Value::fixnum(123456),
+        "second x-open-connection must not overwrite user edits to w32-color-map"
     );
 
     // Every Lisp color query resolves through the same authority (case-insensitive, 16-bit v * 257).
@@ -303,6 +389,95 @@ fn windows_logical_system_colors_feed_all_color_queries_and_face_realization() {
     assert_eq!(
         inline_face.background,
         Some(crate::face::Color::rgb(240, 245, 250))
+    );
+
+    reset_terminal_runtime();
+    reset_terminal_thread_locals();
+}
+
+#[test]
+fn x11_open_connection_skips_platform_logical_color_host_roundtrip_and_invalidation() {
+    use crate::emacs_core::terminal::pure::{
+        TerminalRuntimeConfig, configure_terminal_runtime, reset_terminal_runtime,
+        reset_terminal_thread_locals,
+    };
+
+    struct CountingX11Host {
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl DisplayHost for CountingX11Host {
+        fn graphical_connection_identity(
+            &self,
+            display: Option<&str>,
+        ) -> Result<Option<neomacs_display_protocol::GraphicalDisplayIdentity>, String> {
+            let identity = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+                neomacs_display_protocol::GraphicalBackend::X11,
+                ":77",
+            )
+            .unwrap();
+            match display {
+                None | Some(":77") => Ok(Some(identity)),
+                Some(other) => Err(format!("unexpected display {other}")),
+            }
+        }
+
+        fn platform_logical_colors(&self) -> Vec<(String, (u8, u8, u8))> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Vec::new()
+        }
+
+        fn realize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    crate::test_utils::init_test_tracing();
+    reset_terminal_thread_locals();
+    reset_terminal_runtime();
+
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let identity = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+        neomacs_display_protocol::GraphicalBackend::X11,
+        ":77",
+    )
+    .unwrap();
+    configure_terminal_runtime(TerminalRuntimeConfig::window_system(identity));
+    eval.set_variable("initial-window-system", Value::symbol("neo"));
+    eval.set_variable("window-system", Value::symbol("neo"));
+    let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("selected frame")
+        .set_window_system(Some(Value::symbol("neo")));
+
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    eval.set_display_host(Box::new(CountingX11Host {
+        calls: Arc::clone(&calls),
+    }));
+
+    let before_table = eval.face_table().clone();
+    assert_eq!(
+        builtin_x_open_connection(&mut eval, vec![Value::string(":77")]).unwrap(),
+        Value::NIL
+    );
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "X11 x-open-connection must not query Win32 logical colors"
+    );
+    assert!(
+        eval.face_table().same_snapshot(&before_table),
+        "X11 x-open-connection must not clone/invalidate FaceTable"
+    );
+    assert!(
+        eval.face_table()
+            .platform_colors_ptr_eq(&eval.platform_colors_arc()),
+        "FaceTable and FrameManager must share the canonical empty PlatformColorMap Arc"
     );
 
     reset_terminal_runtime();

@@ -167,6 +167,27 @@ fn div_color_defined_p() {
 }
 
 #[test]
+fn div_color_resolution_r1_tty() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let expect = expect_test::expect![[
+        r##""OK ((\"rgb:ff/00/00\" t (65535 0 0) (65535 0 0) \"rgb:ff/00/00\") (\"RGB:ff/00/00\" t (65535 0 0) nil \"RGB:ff/00/00\") (\" red\" t (65535 0 0) nil \" red\") (\"Red\" t (65535 0 0) nil \"Red\") (\"red \" t (65535 0 0) nil \"red \") (\"#000100020003\" t (0 0 0) (1 2 3) \"#000100020003\"))""##
+    ]];
+    crate::common::assert_oracle_parity_expect(
+        r##"(mapcar
+  (lambda (c)
+    (let ((f (make-face (intern (format "r1-tty-face-%s" (sxhash c))))))
+      (set-face-attribute f nil :foreground c)
+      (list c
+            (color-defined-p c)
+            (color-values c)
+            (color-values-from-color-spec c)
+            (face-foreground f nil t))))
+  '("rgb:ff/00/00" "RGB:ff/00/00" " red" "Red" "red " "#000100020003"))"##,
+        expect,
+    );
+}
+
+#[test]
 fn div_color_values_basic() {
     return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =

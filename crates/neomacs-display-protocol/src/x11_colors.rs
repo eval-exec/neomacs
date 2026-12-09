@@ -156,6 +156,23 @@ pub fn x11_color_spec_16bit(spec: &[u8]) -> Option<(u16, u16, u16)> {
     None
 }
 
+/// Backend color-resolution policy for [`PlatformColorMap`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColorResolutionPolicy {
+    /// Non-Windows GUI policy (GNU X11 `x_parse_color`, `src/xterm.c:9264-9330`):
+    /// full 16-bit precision for numeric specs (`#hex`, `rgb:`, `rgbi:`),
+    /// case-insensitive `rgb:` prefix (matching `XParseColor`), no whitespace
+    /// trimming, and no trailing-digit approximation.
+    #[default]
+    Standard,
+    /// Win32 GUI policy (GNU `x_to_w32_color` / `Fxw_color_values`,
+    /// `src/w32fns.c:931-973, 6726-6729`): strict `parse_color_spec` with 8-bit
+    /// channel truncation (`(v >> 8) * 257`), case-insensitive `Vw32_color_map`
+    /// lookup without whitespace trimming, and trailing ASCII digit stripping
+    /// fallback (`"red7"` -> `"red"`).
+    Win32,
+}
+
 /// Platform-supplied logical color table (for example Win32
 /// `Control Panel\Colors` `"System*"` entries, GNU `src/w32fns.c:883-927`).
 ///
@@ -164,6 +181,7 @@ pub fn x11_color_spec_16bit(spec: &[u8]) -> Option<(u16, u16, u16)> {
 /// queries, face realization, frame parameters, and tooltips.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlatformColorMap {
+    policy: ColorResolutionPolicy,
     entries: Vec<(String, (u8, u8, u8))>,
 }
 
@@ -172,15 +190,47 @@ impl PlatformColorMap {
     #[must_use]
     pub const fn empty() -> Self {
         Self {
+            policy: ColorResolutionPolicy::Standard,
             entries: Vec::new(),
         }
     }
 
-    /// Construct a logical color map from platform-enumerated `(name, (r, g, b))`
-    /// entries in lookup-precedence order.
+    /// Canonical shared empty map handle, avoiding per-table allocation and
+    /// keeping `Arc::ptr_eq` true between freshly constructed owners.
+    #[must_use]
+    pub fn empty_arc() -> std::sync::Arc<Self> {
+        static EMPTY: std::sync::OnceLock<std::sync::Arc<PlatformColorMap>> =
+            std::sync::OnceLock::new();
+        std::sync::Arc::clone(EMPTY.get_or_init(|| std::sync::Arc::new(Self::empty())))
+    }
+
+    /// Construct a logical color map with [`ColorResolutionPolicy::Standard`].
     #[must_use]
     pub fn new(entries: Vec<(String, (u8, u8, u8))>) -> Self {
-        Self { entries }
+        Self {
+            policy: ColorResolutionPolicy::Standard,
+            entries,
+        }
+    }
+
+    /// Construct a Win32 logical color map (`Control Panel\Colors` entries in
+    /// enumeration order) with [`ColorResolutionPolicy::Win32`].
+    #[must_use]
+    pub fn win32(entries: Vec<(String, (u8, u8, u8))>) -> Self {
+        Self {
+            policy: ColorResolutionPolicy::Win32,
+            entries,
+        }
+    }
+
+    #[must_use]
+    pub const fn policy(&self) -> ColorResolutionPolicy {
+        self.policy
+    }
+
+    #[must_use]
+    pub const fn is_win32(&self) -> bool {
+        matches!(self.policy, ColorResolutionPolicy::Win32)
     }
 
     #[must_use]
@@ -195,10 +245,15 @@ impl PlatformColorMap {
 
     /// Case-insensitive lookup in the platform logical map alone, matching GNU
     /// `w32_color_map_lookup` (`src/w32fns.c:867` `lstrcmpi`).
+    ///
+    /// Searches in reverse enumeration order because GNU
+    /// `add_system_logical_colors_to_map` conses each enumerated value onto the
+    /// front of `Vw32_color_map`.
     #[must_use]
     pub fn lookup_logical(&self, name: &str) -> Option<(u8, u8, u8)> {
         self.entries
             .iter()
+            .rev()
             .find(|(entry_name, _)| entry_name.eq_ignore_ascii_case(name))
             .map(|(_, rgb)| *rgb)
     }
@@ -211,21 +266,57 @@ impl PlatformColorMap {
         self.lookup_logical(name).or_else(|| x11_color_lookup(name))
     }
 
-    /// Resolve any color string into 16-bit `(R, G, B)` channels.
-    ///
-    /// Numeric specs (`#hex`, `rgb:`, `rgbi:`) are parsed before named lookup
-    /// (matching GNU `x_to_w32_color`, `src/w32fns.c:938`). Named 8-bit entries
-    /// expand to 16-bit via `(v << 8) | v` (`v * 257`), matching GNU
-    /// `Fxw_color_values` (`src/w32fns.c:6727-6729`).
+    /// Resolve any color string into 16-bit `(R, G, B)` channels without
+    /// trimming leading or trailing whitespace (matching GNU `x_parse_color`
+    /// and `x_to_w32_color`).
     #[must_use]
     pub fn resolve_16bit(&self, spec: &str) -> Option<(u16, u16, u16)> {
-        let trimmed = spec.trim();
-        let lower = trimmed.to_lowercase();
-        if let Some(rgb) = x11_color_spec_16bit(lower.as_bytes()) {
-            return Some(rgb);
+        let expand_8bit =
+            |(r, g, b): (u8, u8, u8)| (u16::from(r) * 257, u16::from(g) * 257, u16::from(b) * 257);
+        match self.policy {
+            ColorResolutionPolicy::Standard => {
+                if let Some(rgb) = x11_color_spec_16bit(spec.as_bytes()) {
+                    return Some(rgb);
+                }
+                // X11 `XParseColor` accepts `rgb:` case-insensitively (`RGB:ff/00/00`).
+                if spec.len() >= 4 && spec.as_bytes()[..4].eq_ignore_ascii_case(b"rgb:") {
+                    let mut normalized = Vec::with_capacity(spec.len());
+                    normalized.extend_from_slice(b"rgb:");
+                    normalized.extend_from_slice(&spec.as_bytes()[4..]);
+                    if let Some(rgb) = x11_color_spec_16bit(&normalized) {
+                        return Some(rgb);
+                    }
+                }
+                self.lookup_name(spec).map(expand_8bit)
+            }
+            ColorResolutionPolicy::Win32 => {
+                // GNU `x_to_w32_color` (`src/w32fns.c:938-943`) calls
+                // `parse_color_spec` directly and truncates to 8-bit `COLORREF`;
+                // `Fxw_color_values` (`src/w32fns.c:6727-6729`) re-expands via `(v << 8) | v`.
+                if let Some(rgb16) = x11_color_spec_16bit(spec.as_bytes()) {
+                    return Some(expand_8bit(reduce_to_8_bits(rgb16)));
+                }
+                if let Some(rgb8) = self.lookup_name(spec) {
+                    return Some(expand_8bit(rgb8));
+                }
+                // GNU `x_to_w32_color` (`src/w32fns.c:954-969`): if a lookup
+                // fails and the name ends in ASCII digits, strip trailing digits
+                // (leaving at least one byte) and retry.
+                let bytes = spec.as_bytes();
+                if let Some(&last) = bytes.last()
+                    && last.is_ascii_digit()
+                {
+                    let mut end = bytes.len();
+                    while end > 1 && bytes[end - 1].is_ascii_digit() {
+                        end -= 1;
+                    }
+                    if let Some(approx) = spec.get(..end) {
+                        return self.lookup_name(approx).map(expand_8bit);
+                    }
+                }
+                None
+            }
         }
-        self.lookup_name(trimmed)
-            .map(|(r, g, b)| (u16::from(r) * 257, u16::from(g) * 257, u16::from(b) * 257))
     }
 
     /// Resolve any color string into 8-bit `(R, G, B)` channels using the same
