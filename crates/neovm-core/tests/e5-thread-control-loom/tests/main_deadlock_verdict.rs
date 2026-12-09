@@ -326,12 +326,18 @@ macro_rules! define_model_e {
 }
 
 define_model_e!(real_core, "main_deadlock_core.rs");
-define_model_e!(drop_wake_clear_core, "main_deadlock_core_drop_wake_clear.rs");
+define_model_e!(
+    drop_wake_clear_core,
+    "main_deadlock_core_drop_wake_clear.rs"
+);
 define_model_e!(
     drop_fresh_park_clear_core,
     "main_deadlock_core_drop_fresh_park_clear.rs"
 );
-define_model_e!(always_shutdown_core, "main_deadlock_core_always_shutdown.rs");
+define_model_e!(
+    always_shutdown_core,
+    "main_deadlock_core_always_shutdown.rs"
+);
 
 #[test]
 fn model_e_finish_main_deadlock_wakes_only_main_and_real_wake_races_cleanly() {
@@ -340,8 +346,14 @@ fn model_e_finish_main_deadlock_wakes_only_main_and_real_wake_races_cleanly() {
         "Model (e1) real main_deadlock_core coverage: executions={exec} deadlock={deadlock} real_wake={real_wake}"
     );
     assert!(exec > 1, "Model (e1) must explore multiple schedules");
-    assert!(deadlock > 0, "Model (e1) must explore finish-before-notify deadlock branch");
-    assert!(real_wake > 0, "Model (e1) must explore notify-before-finish real-wake branch");
+    assert!(
+        deadlock > 0,
+        "Model (e1) must explore finish-before-notify deadlock branch"
+    );
+    assert!(
+        real_wake > 0,
+        "Model (e1) must explore notify-before-finish real-wake branch"
+    );
 }
 
 #[test]

@@ -317,8 +317,7 @@ pub(crate) unsafe extern "C" fn nmjit_call_general_rust(
     if rt.is_null() || out_result.is_null() {
         return NmjitCallStatus::Error as i64;
     }
-    let abort_guard =
-        AbortOnUnwind::arm("nmjit_call_general_rust", NMJIT_TRAMPOLINE_ABORT_REASON);
+    let abort_guard = AbortOnUnwind::arm("nmjit_call_general_rust", NMJIT_TRAMPOLINE_ABORT_REASON);
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         assert_not_in_nmjit_leaf_call("nmjit_call_general_rust");
         // SAFETY: caller forwarded the live pinned `rt` pointer.

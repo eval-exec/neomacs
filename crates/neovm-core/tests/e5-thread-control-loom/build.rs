@@ -104,7 +104,10 @@ fn main() {
             "use super::cw_env::Value;",
         )
         .replace("std::sync::Arc::clone", "crate::sync::Arc::clone")
-        .replace("super::switch::switch_refusal", "super::cw_env::switch_refusal")
+        .replace(
+            "super::switch::switch_refusal",
+            "super::cw_env::switch_refusal",
+        )
         .replace(
             "static_assertions::assert_not_impl_any!(ConditionWait: Send, Sync, Clone, Copy);",
             "// static_assertions checked in neovm-eval",
@@ -186,9 +189,8 @@ fn main() {
     write(&out, "control.rs", &control);
 
     // 5. green/scheduler/main_deadlock_core.rs (Model (e), MEDIUM 1)
-    let main_deadlock_core = strip_header(
-        &fs::read_to_string(MAIN_DEADLOCK_CORE).expect("read main_deadlock_core.rs"),
-    );
+    let main_deadlock_core =
+        strip_header(&fs::read_to_string(MAIN_DEADLOCK_CORE).expect("read main_deadlock_core.rs"));
     for forbidden in ["crate::", "super::super", "std::sync", "std::thread"] {
         assert!(
             !main_deadlock_core.contains(forbidden),

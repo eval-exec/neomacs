@@ -4905,10 +4905,8 @@ pub(super) fn run_carrier_job(
     } = job;
     // A panic here would drop the Baton with this thread's owner, and every
     // parked thread would wait for it forever: end the process instead.
-    let abort_on_panic = crate::emacs_core::eval::AbortOnUnwind::arm(
-        "run-carrier-job",
-        GREEN_CARRIER_ABORT_REASON,
-    );
+    let abort_on_panic =
+        crate::emacs_core::eval::AbortOnUnwind::arm("run-carrier-job", GREEN_CARRIER_ABORT_REASON);
     let mut receiver = OwnerReceive::new(key, receiver);
     let Ok(wake) = receiver.as_channel().recv() else {
         // The runtime went away before this thread ever ran; the pool is

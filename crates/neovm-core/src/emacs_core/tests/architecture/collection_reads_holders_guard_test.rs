@@ -1364,8 +1364,7 @@ fn mutably_delegated_self_fields_in_block(
         fn visit_local(&mut self, node: &'ast syn::Local) {
             if let Some(init) = &node.init {
                 let field_opt = borrowed_self_field(&init.expr).or_else(|| {
-                    root_ident_of_expr(&init.expr)
-                        .and_then(|v| self.var_to_field.get(&v).cloned())
+                    root_ident_of_expr(&init.expr).and_then(|v| self.var_to_field.get(&v).cloned())
                 });
                 if let Some(field) = field_opt {
                     let mut idents = Vec::new();
@@ -1521,8 +1520,11 @@ fn root_certificate_holders_clear_every_certificate_field_in_release_methods() {
         !layout_engine_cert_fields.is_empty(),
         "expected non-empty LayoutEngine certificate-bearing field set"
     );
-    let layout_block =
-        find_impl_method_block(&engine_rs, "LayoutEngine", "release_observation_certificates");
+    let layout_block = find_impl_method_block(
+        &engine_rs,
+        "LayoutEngine",
+        "release_observation_certificates",
+    );
     let released_layout_fields = cleared_self_fields_in_block(&layout_block);
     let missing_layout_fields: Vec<_> = layout_engine_cert_fields
         .difference(&released_layout_fields)
@@ -1614,8 +1616,7 @@ fn root_certificate_holders_clear_every_certificate_field_in_release_methods() {
         BTreeSet::from(["word_wrap_policy_cache".to_string()]),
         "Buffer gained or lost certificate-bearing fields; update kill-time release audit: {buffer_cert_fields:?}"
     );
-    let kill_block =
-        find_impl_method_block(&buffer_rs, "Buffer", "mark_killed_after_local_reset");
+    let kill_block = find_impl_method_block(&buffer_rs, "Buffer", "mark_killed_after_local_reset");
     assert!(
         has_self_call_with_none_arg(&kill_block, "store_word_wrap_policy_cache"),
         "Buffer::mark_killed_after_local_reset must call `self.store_word_wrap_policy_cache(None)` at kill time (N1/L1)"
