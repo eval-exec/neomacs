@@ -227,37 +227,10 @@ impl std::fmt::Debug for LiveEraRuntime {
     }
 }
 
-/// Fail-closed RAII guard armed ONLY across irreversible by-value state
-/// transitions (`transfer_to_keeper`, `open_era_on_control`, `commit`) where
-/// ownership is temporarily on the local stack between two typestate guards.
-///
-/// If an unexpected panic unwinds while armed, `Drop` aborts fail-closed
-/// rather than silently returning to Lisp with `Control::SoloSurrendered` or
-/// parked `TAGGED_HEAP` TLS. Disarmed via [`Self::disarm`] as soon as the
-/// target typestate guard is constructed or rollback finishes.
-struct AbortOnUnwind(&'static str);
+use crate::emacs_core::eval::AbortOnUnwind;
 
-impl AbortOnUnwind {
-    #[inline]
-    fn arm(step: &'static str) -> Self {
-        Self(step)
-    }
-
-    #[inline]
-    fn disarm(self) {
-        std::mem::forget(self);
-    }
-}
-
-impl Drop for AbortOnUnwind {
-    fn drop(&mut self) {
-        tracing::error!(
-            step = self.0,
-            "E6-P4-I1: panic during non-recoverable era-open transition; aborting fail-closed"
-        );
-        std::process::abort();
-    }
-}
+const LIVE_ERA_OPEN_ABORT_REASON: &str =
+    "E6-P4-I1: panic during non-recoverable era-open transition; aborting fail-closed";
 
 /// Main-thread resources shared across every active typestate phase of
 /// [`LiveEraOpenGuard`]. Plain struct with no `Drop` and zero `Option` fields.
@@ -760,7 +733,7 @@ impl<'a> LiveEraOpenGuard<'a, IdleKeeperSpawned> {
         ),
         LiveEraOpenError,
     > {
-        let abort_guard = AbortOnUnwind::arm("transfer_to_keeper");
+        let abort_guard = AbortOnUnwind::arm("transfer_to_keeper", LIVE_ERA_OPEN_ABORT_REASON);
         let (
             open,
             IdleKeeperSpawned {
@@ -906,7 +879,7 @@ impl<'a> LiveEraOpenGuard<'a, KeeperStarting> {
 
 impl<'a> LiveEraOpenGuard<'a, KeeperStarted> {
     fn open_era_on_control(self) -> Result<LiveEraOpenGuard<'a, EraOpened>, LiveEraOpenError> {
-        let abort_guard = AbortOnUnwind::arm("open_era_on_control");
+        let abort_guard = AbortOnUnwind::arm("open_era_on_control", LIVE_ERA_OPEN_ABORT_REASON);
         let (
             open,
             KeeperStarted {
@@ -1062,7 +1035,7 @@ impl<'a> LiveEraOpenGuard<'a, EraOpened> {
         // Point of no return: `DetachedSourceCache` has irreversibly moved
         // Main's legacy cache into `ManuallyDrop`. Any failure or unwind from
         // here until `mark_legacy_jit_withdrawn()` completes MUST fail closed.
-        let abort_guard = AbortOnUnwind::arm("commit");
+        let abort_guard = AbortOnUnwind::arm("commit", LIVE_ERA_OPEN_ABORT_REASON);
         // SAFETY: `cache` is the actual withdrawn cache receipt for `open.ctx`.
         let backend = match unsafe { source_jit_backend::withdraw(&cache) } {
             Ok(backend) => backend,

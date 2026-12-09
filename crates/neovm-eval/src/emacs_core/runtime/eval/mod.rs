@@ -81,6 +81,57 @@ pub mod keyboard;
 pub mod keyboard_input;
 pub(crate) mod print_buffer;
 pub(crate) mod world;
+
+/// Fail-closed RAII guard that aborts the process if dropped while still armed.
+///
+/// Protects non-recoverable carrier-TLS, stow/unstow, era-open, carrier-turn,
+/// and `extern "C"` trampoline windows where unwinding would leave the runtime
+/// half-detached or lose the exclusive `Baton`.
+///
+/// Uses an explicit `armed` flag rather than `std::thread::panicking()` so
+/// clean transitions executed during an outer unwind (such as `Context::drop`
+/// -> `green_teardown()` or `LiveEraOpenGuard::drop`) disarm cleanly instead
+/// of falsely aborting the process.
+///
+/// Every normal exit must call [`Self::disarm`]; an early `?` or `return`
+/// inside the guarded window drops the armed guard and aborts fail-closed.
+#[must_use = "AbortOnUnwind aborts the process if dropped without calling disarm()"]
+pub(crate) struct AbortOnUnwind {
+    step: &'static str,
+    reason: &'static str,
+    armed: bool,
+}
+
+impl AbortOnUnwind {
+    #[inline]
+    pub(crate) fn arm(step: &'static str, reason: &'static str) -> Self {
+        Self {
+            step,
+            reason,
+            armed: true,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn disarm(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for AbortOnUnwind {
+    fn drop(&mut self) {
+        if self.armed {
+            let thread = std::thread::current();
+            tracing::error!(
+                step = self.step,
+                thread = thread.name().unwrap_or("?"),
+                "{}",
+                self.reason
+            );
+            std::process::abort();
+        }
+    }
+}
 #[doc(hidden)]
 pub use world::ObarrayView;
 #[doc(hidden)]
