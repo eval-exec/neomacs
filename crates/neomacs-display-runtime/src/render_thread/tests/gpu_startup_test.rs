@@ -469,9 +469,69 @@ fn windows_startup_instance_falls_back_gl_then_vulkan() {
 }
 
 #[test]
-fn other_os_startup_instance_keeps_descriptor_backends() {
-    let backends = wgpu::Backends::VULKAN | wgpu::Backends::GL;
-    let plan = instance_backend_plan(StartupOs::Other, StartupBackendPolicy::Default, backends);
+fn linux_default_startup_instance_stages_vulkan_before_gl_fallback() {
+    let plan = instance_backend_plan(
+        StartupOs::Other,
+        StartupBackendPolicy::Default,
+        wgpu::Backends::all(),
+    );
+    assert_eq!(
+        plan,
+        vec![
+            InstanceBackendAttempt {
+                backends: wgpu::Backends::VULKAN,
+                fallback: false,
+            },
+            InstanceBackendAttempt {
+                backends: wgpu::Backends::GL,
+                fallback: true,
+            },
+        ]
+    );
+}
+
+#[test]
+fn linux_explicit_and_limited_wgpu_backend_keep_requested_set() {
+    assert_eq!(
+        instance_backend_plan(
+            StartupOs::Other,
+            StartupBackendPolicy::Explicit(wgpu::Backend::Gl),
+            wgpu::Backends::all(),
+        ),
+        vec![InstanceBackendAttempt {
+            backends: wgpu::Backends::GL,
+            fallback: false,
+        }]
+    );
+    assert_eq!(
+        instance_backend_plan(
+            StartupOs::Other,
+            StartupBackendPolicy::Explicit(wgpu::Backend::Vulkan),
+            wgpu::Backends::all(),
+        ),
+        vec![InstanceBackendAttempt {
+            backends: wgpu::Backends::VULKAN,
+            fallback: false,
+        }]
+    );
+    let limited = wgpu::Backends::VULKAN | wgpu::Backends::GL;
+    assert_eq!(
+        instance_backend_plan(
+            StartupOs::Other,
+            StartupBackendPolicy::Limited(limited),
+            wgpu::Backends::all(),
+        ),
+        vec![InstanceBackendAttempt {
+            backends: limited,
+            fallback: false,
+        }]
+    );
+}
+
+#[test]
+fn macos_startup_instance_keeps_descriptor_backends() {
+    let backends = wgpu::Backends::all();
+    let plan = instance_backend_plan(StartupOs::MacOs, StartupBackendPolicy::Default, backends);
     assert_eq!(
         plan,
         vec![InstanceBackendAttempt {
@@ -479,6 +539,133 @@ fn other_os_startup_instance_keeps_descriptor_backends() {
             fallback: false,
         }]
     );
+}
+
+#[test]
+fn linux_hardware_vulkan_never_probes_gl_or_takes_display_handle() {
+    let plan = instance_backend_plan(
+        StartupOs::Other,
+        StartupBackendPolicy::Default,
+        wgpu::Backends::all(),
+    );
+    let mut probed = Vec::new();
+    let (chosen, adapters) = run_startup_backend_plan(
+        plan,
+        Some("display-handle"),
+        |backends, display| {
+            probed.push((backends, display));
+            (backends, vec![StartupAttemptTier::Hardware])
+        },
+        |tiers| tiers[0],
+    )
+    .expect("hardware Vulkan succeeds");
+    assert_eq!(chosen, wgpu::Backends::VULKAN);
+    assert_eq!(adapters, vec![StartupAttemptTier::Hardware]);
+    assert_eq!(
+        probed,
+        vec![(wgpu::Backends::VULKAN, None)],
+        "GL/EGL must not be probed once Vulkan enumerates a hardware adapter"
+    );
+}
+
+#[test]
+fn panicking_backend_probe_falls_through_to_next_stage() {
+    let plan = instance_backend_plan(
+        StartupOs::Other,
+        StartupBackendPolicy::Default,
+        wgpu::Backends::all(),
+    );
+    let mut probed = Vec::new();
+    let (chosen, adapters) = run_startup_backend_plan(
+        plan,
+        Some("display-handle"),
+        |backends, display| {
+            probed.push((backends, display));
+            if backends == wgpu::Backends::VULKAN {
+                panic!("simulated Vulkan loader panic");
+            }
+            (backends, vec![StartupAttemptTier::Hardware])
+        },
+        |tiers| tiers[0],
+    )
+    .expect("fallback stage must succeed after primary stage panics");
+    assert_eq!(chosen, wgpu::Backends::GL);
+    assert_eq!(adapters, vec![StartupAttemptTier::Hardware]);
+    assert_eq!(
+        probed,
+        vec![
+            (wgpu::Backends::VULKAN, None),
+            (wgpu::Backends::GL, Some("display-handle")),
+        ]
+    );
+}
+
+#[test]
+fn software_vulkan_falls_through_to_gl_and_survives_panicking_egl() {
+    let plan = instance_backend_plan(
+        StartupOs::Other,
+        StartupBackendPolicy::Default,
+        wgpu::Backends::all(),
+    );
+
+    // Subcase 1: Vulkan software-only + GL hardware -> GL hardware wins.
+    let (chosen_hw, _) = run_startup_backend_plan(
+        plan.clone(),
+        Some("display-handle"),
+        |backends, _display| {
+            let tier = if backends == wgpu::Backends::VULKAN {
+                StartupAttemptTier::Software
+            } else {
+                StartupAttemptTier::Hardware
+            };
+            (backends, vec![tier])
+        },
+        |tiers| tiers[0],
+    )
+    .expect("GL hardware must beat Vulkan CPU");
+    assert_eq!(chosen_hw, wgpu::Backends::GL);
+
+    // Subcase 2: Vulkan software-only + panicking EGL -> Vulkan software survives.
+    let (chosen_sw, _) = run_startup_backend_plan(
+        plan.clone(),
+        Some("display-handle"),
+        |backends, _display| {
+            if backends == wgpu::Backends::GL {
+                panic!("simulated khronos-egl EGL_NO_DISPLAY panic");
+            }
+            (backends, vec![StartupAttemptTier::Software])
+        },
+        |tiers| tiers[0],
+    )
+    .expect("Vulkan software must survive a panicking EGL fallback");
+    assert_eq!(chosen_sw, wgpu::Backends::VULKAN);
+
+    // Subcase 3: Degraded Vulkan lavapipe (< Mesa 24.0.2 on X11) + GL software -> GL software wins.
+    let (chosen_gl_sw, _) = run_startup_backend_plan(
+        plan.clone(),
+        Some("display-handle"),
+        |backends, _display| {
+            let tier = if backends == wgpu::Backends::VULKAN {
+                StartupAttemptTier::DegradedSoftware
+            } else {
+                StartupAttemptTier::Software
+            };
+            (backends, vec![tier])
+        },
+        |tiers| tiers[0],
+    )
+    .expect("usable GL software must beat degraded X11 lavapipe");
+    assert_eq!(chosen_gl_sw, wgpu::Backends::GL);
+
+    // Subcase 4: Every stage panics -> clean Err instead of aborting the worker thread.
+    let err = run_startup_backend_plan::<wgpu::Backends, StartupAttemptTier, &str, _, _>(
+        plan,
+        Some("display-handle"),
+        |backends, _display| panic!("boom in {backends:?}"),
+        |tiers| tiers[0],
+    )
+    .expect_err("all-panicking stages must return Err");
+    assert!(err.contains("boom in"), "{err}");
 }
 
 #[test]
