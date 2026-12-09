@@ -2496,8 +2496,12 @@ impl Context {
             let parked_era_tls = baton.is_era();
             let parked_native_jit = Self::current_parked_native_jit_state();
             {
-                let era_stow_guard =
-                    parked_era_tls.then(|| EraTransitionAbortOnPanic::new("era-park"));
+                let era_stow_guard = parked_era_tls.then(|| {
+                    crate::emacs_core::eval::AbortOnUnwind::arm(
+                        "era-park",
+                        ERA_TRANSITION_ABORT_REASON,
+                    )
+                });
                 stow_owner_state(self, &baton);
                 stow_carried_state(&baton);
                 if parked_era_tls {
@@ -2672,8 +2676,12 @@ impl Context {
             }
             let resumed_era = parked_era_tls || baton.is_era();
             let (exit, case_table_changed, moved, case_table) = {
-                let era_resume_guard =
-                    resumed_era.then(|| EraTransitionAbortOnPanic::new("era-resume"));
+                let era_resume_guard = resumed_era.then(|| {
+                    crate::emacs_core::eval::AbortOnUnwind::arm(
+                        "era-resume",
+                        ERA_TRANSITION_ABORT_REASON,
+                    )
+                });
                 if resumed_era {
                     baton.clear_stowed_for_return();
                     if !parked_era_tls {
@@ -4755,7 +4763,10 @@ fn receive_owner_turn(
     receiver: &mut OwnerReceive,
     host: &mut Option<&mut (dyn crate::emacs_core::eval::protocol::DisplayHost + 'static)>,
 ) -> RestoringTurn {
-    let abort_on_panic = AbortOnPanic::new();
+    let abort_on_panic = crate::emacs_core::eval::AbortOnUnwind::arm(
+        "receive-owner-turn",
+        GREEN_CARRIER_ABORT_REASON,
+    );
     let turn = loop {
         wake = control.intercept_acquire(key, wake, receiver.as_channel());
         let result = match wake {
@@ -4907,7 +4918,10 @@ pub(super) fn run_carrier_job(
     } = job;
     // A panic here would drop the Baton with this thread's owner, and every
     // parked thread would wait for it forever: end the process instead.
-    let abort_on_panic = AbortOnPanic::new();
+    let abort_on_panic = crate::emacs_core::eval::AbortOnUnwind::arm(
+        "run-carrier-job",
+        GREEN_CARRIER_ABORT_REASON,
+    );
     let mut receiver = OwnerReceive::new(key, receiver);
     let Ok(wake) = receiver.as_channel().recv() else {
         // The runtime went away before this thread ever ran; the pool is
@@ -5208,79 +5222,10 @@ pub(crate) fn carrier_job_threads_for_test() -> Vec<(u64, std::thread::ThreadId)
         .clone()
 }
 
-/// Aborts the process when a panic unwinds midway through `green_park_impl`'s
-/// era stow/TLS-park or TLS-reset/unstow windows (matching `world_seat.rs`).
-///
-/// Uses an explicit `armed` flag rather than `std::thread::panicking()` alone
-/// so callers invoked during an outer unwind (such as `Context::drop` ->
-/// `green_teardown()` parking while an outer test `assert!` is unwinding) abort
-/// ONLY on a nested panic inside the transition, never on a clean completion.
-///
-/// Every normal exit must call `disarm()`; an early `?`/`return` inside the
-/// window aborts.
-struct EraTransitionAbortOnPanic {
-    step: &'static str,
-    armed: bool,
-}
-
-impl EraTransitionAbortOnPanic {
-    fn new(step: &'static str) -> Self {
-        Self { step, armed: true }
-    }
-
-    fn disarm(mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for EraTransitionAbortOnPanic {
-    fn drop(&mut self) {
-        if self.armed {
-            tracing::error!(
-                step = self.step,
-                "a seated Green era transition panicked between stow/TLS steps; aborting"
-            );
-            std::process::abort();
-        }
-    }
-}
-
-/// Aborts the process when dropped by a panic unwinding across a Green
-/// receive/carrier boundary.
-///
-/// Uses an explicit `armed` flag rather than `std::thread::panicking()` alone
-/// so callers invoked during an outer unwind (such as `Context::drop` ->
-/// `green_teardown()` parking through `receive_owner_turn`) disarm cleanly on
-/// normal return instead of falsely aborting the process.
-///
-/// Every normal exit must call `disarm()`; an early `?`/`return` inside the
-/// window aborts.
-struct AbortOnPanic {
-    armed: bool,
-}
-
-impl AbortOnPanic {
-    fn new() -> Self {
-        Self { armed: true }
-    }
-
-    fn disarm(mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for AbortOnPanic {
-    fn drop(&mut self) {
-        if self.armed {
-            let thread = std::thread::current();
-            tracing::error!(
-                thread = thread.name().unwrap_or("?"),
-                "a Green Lisp thread panicked; its Baton would be lost, so the process aborts"
-            );
-            std::process::abort();
-        }
-    }
-}
+const ERA_TRANSITION_ABORT_REASON: &str =
+    "a seated Green era transition panicked between stow/TLS steps; aborting";
+const GREEN_CARRIER_ABORT_REASON: &str =
+    "a Green Lisp thread panicked; its Baton would be lost, so the process aborts";
 
 /// Test hook: the next worker panics as it starts its function.
 #[cfg(test)]
