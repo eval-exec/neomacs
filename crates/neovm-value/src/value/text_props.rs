@@ -5233,7 +5233,7 @@ impl TextPropertyTable {
             if boundary == CharPos0::ZERO {
                 return None;
             }
-            if !plist_values_equal_eq(current, node.plist) {
+            if !plist_values_equal_eq(node.plist, current) {
                 return Some(boundary);
             }
             boundary = start;

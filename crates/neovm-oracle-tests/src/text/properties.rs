@@ -256,6 +256,50 @@ fn oracle_prop_buffer_object_intervals_shares_live_plists() {
 }
 
 #[test]
+fn oracle_prop_previous_property_change_compares_eq_values() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"
+(let* ((left (list 'same))
+       (right (list 'same))
+       (text (concat (propertize "a" 'token left)
+                     (propertize "b" 'token right))))
+  (list
+   (list (eq left right) (equal left right)
+         (next-property-change 0 text)
+         (previous-property-change 2 text)
+         (previous-property-change 2 text -7)
+         (previous-property-change 2 text 1)
+         (next-single-property-change 0 'token text)
+         (previous-single-property-change 2 'token text))
+   (with-temp-buffer
+     (insert text "cd")
+     (let ((wide (list (next-property-change 1)
+                       (previous-property-change 3)
+                       (previous-property-change 3 nil 1)
+                       (previous-property-change 3 nil 2)
+                       (previous-single-property-change 3 'token))))
+       (narrow-to-region 3 4)
+       (let ((narrowed (list (previous-property-change 3)
+                             (previous-property-change 3 nil 1))))
+         (narrow-to-region 3 3)
+         (list wide narrowed
+               (list (previous-property-change 3)
+                     (previous-property-change 3 nil 1))))))
+   (with-temp-buffer
+     (insert "ab")
+     (set-text-properties 1 2 (list 'token 'same 'extra 'same))
+     (set-text-properties 2 3 (list 'token 'same 'other 'value))
+     (setcar (nthcdr 2 (text-properties-at 1)) 'token)
+     (list (next-property-change 1) (previous-property-change 3)))))
+"#;
+    let expect = expect_test::expect![[
+        r#""OK ((nil t 1 1 1 1 1 1) ((2 2 2 2 2) (nil 2) (nil 1)) (nil nil))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
 fn oracle_prop_propertize_preserves_string() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 

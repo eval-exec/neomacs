@@ -451,63 +451,21 @@ pub(crate) fn builtin_previous_property_change_in_buffers(
         let s = str_val
             .as_lisp_string()
             .expect("string object must carry LispString payload");
-        // A read-only walk: borrow the live table rather than copying it.
-        // The clone made `previous-property-change` O(intervals) per call
-        // where GNU is O(log n) -- 2,000 calls on a 3,200-interval string
-        // took 18.8ms against GNU's 1.0ms.  Nothing below runs Lisp, so the
-        // borrow cannot be invalidated under us.
-        let empty_table;
-        let table =
-            match neovm_value::value::borrow_string_text_properties_table_for_value(*str_val) {
-                Some(table) => table,
-                None => {
-                    empty_table = neovm_edit::buffer::text_props::TextPropertyTable::new();
-                    &empty_table
-                }
-            };
         let char_pos = textprop::validate_string_point_raw(s, pos, args[0])?;
-        let (limit_pos, limit_val) = match args.get(2) {
-            Some(v) if !v.is_nil() => {
-                let lim_int = neovm_edit::emacs_core::buffer::expect_integer_or_marker_in_buffers(
-                    buffers, v,
-                )?;
-                (Some(lim_int), Some(lim_int))
-            }
-            _ => (None, None),
-        };
-
-        let ref_char = CharPos0::new(char_pos).saturating_sub_len(CharLen::new(1));
-        let current_props = table.get_properties_at_char_pos(ref_char);
-        let mut cursor = CharPos0::new(char_pos);
-
-        while let Some(prev) = table.previous_property_change_before_char_pos(cursor) {
-            if let Some(lim) = limit_pos
-                && (prev.get() as i64) <= lim
-            {
-                return Ok(match limit_val {
-                    Some(lv) => Value::fixnum(lv),
-                    None => Value::NIL,
-                });
-            }
-            let check = prev.saturating_sub_len(CharLen::new(1));
-            let new_props = table.get_properties_at_char_pos(check);
-            if new_props != current_props {
-                return Ok(Value::fixnum(textprop::string_char_to_elisp_pos(s, prev)));
-            }
-            if prev == CharPos0::ZERO {
-                break;
-            }
-            cursor = if prev < cursor {
-                prev
-            } else {
-                prev.saturating_sub_len(CharLen::new(1))
-            };
-        }
-
-        return Ok(match limit_val {
-            Some(lv) => Value::fixnum(lv),
-            None => Value::NIL,
-        });
+        let limit = args
+            .get(2)
+            .filter(|value| !value.is_nil())
+            .map(|value| {
+                neovm_edit::emacs_core::buffer::expect_integer_or_marker_in_buffers(buffers, value)
+            })
+            .transpose()?;
+        let previous = neovm_value::value::borrow_string_text_properties_table_for_value(*str_val)
+            .and_then(|table| {
+                table.previous_property_change_before_char_pos(CharPos0::new(char_pos))
+            })
+            .map(|position| textprop::string_char_to_elisp_pos(s, position))
+            .filter(|position| *position > limit.unwrap_or(0));
+        return Ok(previous.or(limit).map_or(Value::NIL, Value::fixnum));
     }
 
     // --- Buffer OBJECT ---
@@ -542,46 +500,23 @@ pub(crate) fn builtin_previous_property_change_in_buffers(
     // because it delegates, exactly as GNU does (src/textprop.c:767).
     let byte_pos = textprop::validate_buffer_property_point_raw(buf, pos, args[0])?;
 
-    let (limit_pos, limit_val) = match args.get(2) {
-        Some(v) if !v.is_nil() => {
-            let limit =
-                neovm_edit::emacs_core::buffer::expect_integer_or_marker_in_buffers(buffers, v)?;
-            (Some(limit), Some(limit))
-        }
-        _ => (None, None),
+    let limit = args
+        .get(2)
+        .filter(|value| !value.is_nil())
+        .map(|value| {
+            neovm_edit::emacs_core::buffer::expect_integer_or_marker_in_buffers(buffers, value)
+        })
+        .transpose()?;
+    let accessible = buf.accessible_emacs_byte_region().range();
+    let lower_bound = limit.unwrap_or_else(|| textprop::byte_to_elisp_pos(buf, accessible.start()));
+    let previous = if accessible.is_empty() {
+        None
+    } else {
+        buf.text_props_previous_change_before_emacs_byte_pos(EmacsBytePos::new(byte_pos))
+            .map(|position| textprop::byte_to_elisp_pos(buf, position))
+            .filter(|position| *position > lower_bound)
     };
-
-    let ref_byte = textprop::emacs_byte_pos_of_preceding_char(buf, EmacsBytePos::new(byte_pos));
-    let current_props = buf.text_props_get_properties_at_emacs_byte_pos(ref_byte);
-    let mut cursor = EmacsBytePos::new(byte_pos);
-
-    while let Some(prev) = buf.text_props_previous_change_before_emacs_byte_pos(cursor) {
-        if let (Some(lim), Some(lv)) = (limit_pos, limit_val)
-            && textprop::byte_to_elisp_pos(buf, prev) <= lim
-        {
-            return Ok(Value::fixnum(lv));
-        }
-
-        let check = textprop::emacs_byte_pos_of_preceding_char(buf, prev);
-        let new_props = buf.text_props_get_properties_at_emacs_byte_pos(check);
-        if new_props != current_props {
-            return Ok(Value::fixnum(textprop::byte_to_elisp_pos(buf, prev)));
-        }
-
-        if prev == EmacsBytePos::ZERO {
-            break;
-        }
-        cursor = if prev < cursor {
-            prev
-        } else {
-            textprop::emacs_byte_pos_of_preceding_char(buf, prev)
-        };
-    }
-
-    match limit_val {
-        Some(lv) => Ok(Value::fixnum(lv)),
-        None => Ok(Value::NIL),
-    }
+    Ok(previous.or(limit).map_or(Value::NIL, Value::fixnum))
 }
 
 #[doc(hidden)]
