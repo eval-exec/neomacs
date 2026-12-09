@@ -287,15 +287,17 @@ fn era_open_and_teardown_admit_after_killing_category_word_wrapped_buffer() {
     ctx.green_teardown();
 }
 
-/// Step 11 P3 r3 N3 regression:
-/// 1. Teardown certificate release returns a typed `TeardownCertificateReleaseOutcome`
-///    and still clears buffer word-wrap caches when the display authority is busy,
-///    without panicking via `debug_assert!(false)`.
-/// 2. `teardown_live_parallel_era` runs the release AFTER
-///    `wait_all_parallel_participants_exited`, so a busy authority that holds no
-///    stray certificate does not panic during `green_teardown()`.
+/// Step 11 P3 r3 N3 / L3 regression:
+/// 1. `release_observation_certificates_for_era_teardown()` returns
+///    `TeardownCertificateReleaseOutcome::DisplayAuthorityBusy(EngineBusy)` and
+///    still clears buffer word-wrap caches when the display authority is busy.
+/// 2. Real `green_teardown()` with a live opt-in parallel participant AND an
+///    era-minted `CollectionReads` certificate held by BOTH the display
+///    authority and a buffer word-wrap cache waits for the participant to exit,
+///    releases both certificates cleanly, and finishes the keeper era without
+///    `LiveCertificates`.
 #[test]
-fn teardown_certificate_release_uses_typed_outcome_after_participants_exit() {
+fn teardown_certificate_release_reports_busy_helper_and_releases_real_cert_after_participant_exit() {
     use neovm_edit::emacs_core::word_wrap::{CachedWordWrapPolicy, WordWrapPolicy};
     use neovm_value::tagged::collection_reads;
 
@@ -313,10 +315,8 @@ fn teardown_certificate_release_uses_typed_outcome_after_participants_exit() {
     ctx.start_green_threads().expect("green runtime starts");
     ctx.ensure_live_parallel_era().expect("era open succeeds");
 
-    // Populate an era-minted word-wrap cache, mark the display authority busy
-    // (with no stray display certificate), and confirm the typed teardown helper
-    // reports `DisplayAuthorityBusy(EngineBusy)` while still clearing the
-    // buffer word-wrap cache without panicking.
+    // 1. Direct helper check under busy authority: returns typed
+    //    `DisplayAuthorityBusy(EngineBusy)` while still clearing buffer caches.
     let buf_id = ctx.edit.buffers.create_buffer("*p3-n3-busy-teardown*");
     let (_, era_reads) = collection_reads::capture(|| ());
     ctx.edit
@@ -343,12 +343,42 @@ fn teardown_certificate_release_uses_typed_outcome_after_participants_exit() {
             .expect("live buffer")
             .cached_word_wrap_policy()
             .is_none(),
-        "N3: teardown must clear word-wrap caches even when display authority is busy"
+        "N3: teardown helper must clear word-wrap caches even when display authority is busy"
     );
 
-    // Re-populate an era-minted word-wrap cache and verify real `green_teardown()`
-    // completes cleanly under busy display authority (no debug_assert!(false)).
-    let (_, era_reads_2) = collection_reads::capture(|| ());
+    // 2. Real participant + real era-minted certificate held by BOTH display
+    //    authority and buffer cache: `green_teardown()` wakes the parked
+    //    parallel participant, waits for it to exit, releases both
+    //    certificates, and closes the keeper era cleanly.
+    authority.busy.set(false);
+    let _ = ctx
+        .eval_str(
+            "(progn
+               (setq p3-l3-m (make-mutex)
+                     p3-l3-cv (make-condition-variable p3-l3-m)
+                     p3-l3-ready nil
+                     p3-l3-worker
+                     (neomacs-make-parallel-thread
+                       (lambda ()
+                         (mutex-lock p3-l3-m)
+                         (setq p3-l3-ready t)
+                         (condition-wait p3-l3-cv)
+                         (mutex-unlock p3-l3-m))
+                       \"p3-l3-teardown\"))
+               (while (and (null p3-l3-ready) (thread-live-p p3-l3-worker))
+                 (thread-yield))
+               p3-l3-ready)",
+        )
+        .expect("spawn parked opt-in parallel participant");
+    assert_eq!(
+        ctx.green_control().live_parallel_participant_count(),
+        1,
+        "L3: parallel participant must be live when teardown begins"
+    );
+
+    let (_, authority_era_reads) = collection_reads::capture(|| ());
+    *authority.held.borrow_mut() = Some(authority_era_reads.expect("canonical era CollectionReads"));
+    let (_, buf_era_reads) = collection_reads::capture(|| ());
     ctx.edit
         .buffers
         .get(buf_id)
@@ -356,7 +386,7 @@ fn teardown_certificate_release_uses_typed_outcome_after_participants_exit() {
         .store_word_wrap_policy_cache(Some(Rc::new(CachedWordWrapPolicy::new(
             1,
             1,
-            era_reads_2.expect("canonical era CollectionReads"),
+            buf_era_reads.expect("canonical era CollectionReads"),
             WordWrapPolicy::default(),
         ))));
     let calls_before = authority.release_calls.get();
@@ -364,7 +394,11 @@ fn teardown_certificate_release_uses_typed_outcome_after_participants_exit() {
     assert_eq!(
         authority.release_calls.get(),
         calls_before + 1,
-        "N3: green_teardown must invoke display authority release once after participants exit"
+        "N3/L3: green_teardown must invoke display authority release once after participants exit"
+    );
+    assert!(
+        authority.held.borrow().is_none(),
+        "L3: green_teardown must release the display authority's era-minted certificate"
     );
     assert!(
         ctx.edit
@@ -373,6 +407,16 @@ fn teardown_certificate_release_uses_typed_outcome_after_participants_exit() {
             .expect("live buffer")
             .cached_word_wrap_policy()
             .is_none(),
-        "N3: green_teardown must clear word-wrap caches"
+        "N3/L3: green_teardown must clear word-wrap caches"
+    );
+}
+
+#[test]
+#[should_panic(expected = "display authority remained busy")]
+fn teardown_invariant_panics_naming_display_authority_when_busy() {
+    crate::emacs_core::eval::parallel_entry::live_admission::assert_teardown_certificates_released(
+        TeardownCertificateReleaseOutcome::DisplayAuthorityBusy(
+            DisplayAuthorityCertificateReleaseError::EngineBusy,
+        ),
     );
 }
