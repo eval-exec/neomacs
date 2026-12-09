@@ -9814,61 +9814,17 @@ fn resolve_optional_window_buffer(
     eval: &neovm_eval::emacs_core::eval::Context,
     value: Option<&Value>,
 ) -> Option<BufferId> {
-    let windowish = value?;
-    if windowish.is_nil() {
-        return None;
-    }
-
-    let wid = if let Some(id) = windowish.as_window_id() {
-        Some(WindowId(id))
-    } else {
-        windowish
-            .as_fixnum()
-            .filter(|&id| id >= 0)
-            .map(|id| WindowId(id as u64))
-    }?;
-
-    for fid in eval.frame_manager().frame_list() {
-        let Some(frame) = eval.frame_manager().get(fid) else {
-            continue;
-        };
-        if let Some(window) = frame.find_window(wid) {
-            return window.buffer_id();
-        }
-    }
-
-    None
+    resolve_optional_window_buffer_in_state(&eval.frame_manager(), value)
 }
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 fn resolve_optional_window_buffer_in_state(
     frames: &crate::window::FrameManager,
     value: Option<&Value>,
 ) -> Option<BufferId> {
-    let windowish = value?;
-    if windowish.is_nil() {
-        return None;
-    }
-
-    let wid = if let Some(id) = windowish.as_window_id() {
-        Some(WindowId(id))
-    } else {
-        windowish
-            .as_fixnum()
-            .filter(|&id| id >= 0)
-            .map(|id| WindowId(id as u64))
-    }?;
-
-    for fid in frames.frame_list() {
-        let Some(frame) = frames.get(fid) else {
-            continue;
-        };
-        if let Some(window) = frame.find_window(wid) {
-            return window.buffer_id();
-        }
-    }
-
-    None
+    // GNU `Fformat_mode_line` (`src/xdisp.c:29029-29033`): `WINDOW` defaults to
+    // `selected_window` and omitted `BUFFER` defaults to `w->contents` (the
+    // resolved window's buffer, NOT `current_buffer`).
+    resolve_mode_line_window(frames, value).and_then(crate::window::Window::buffer_id)
 }
 
 fn resolve_mode_line_buffer(
