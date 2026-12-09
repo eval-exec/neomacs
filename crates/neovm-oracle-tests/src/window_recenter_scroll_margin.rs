@@ -282,3 +282,29 @@ fn oracle_scroll_command_list_prefix_args_match_gnu() {
         expect,
     );
 }
+
+#[test]
+fn oracle_scroll_context_lines_clamped_like_gnu() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    // GNU `sanitize_next_screen_context_lines` (`src/window.c:6233-6235`):
+    // clamps `next-screen-context-lines` to `0..=1_000_000`, so `-5` behaves
+    // identically to `0` rather than scrolling 5 lines too far.
+    let expect = expect_test::expect![[r#""OK ((-5 24) (0 24) (2 22) (1000000 2))""#]];
+    crate::common::assert_oracle_parity_expect(
+        r#"(mapcar (lambda (ctx)
+  (let ((buf (generate-new-buffer "*nscl*")))
+    (unwind-protect
+        (with-current-buffer buf
+          (dotimes (i 100) (insert (format "line-%03d\n" i)))
+          (goto-char (point-min))
+          (set-window-buffer (selected-window) buf)
+          (set-window-start (selected-window) 1)
+          (let ((next-screen-context-lines ctx))
+            (scroll-up nil)
+            (list ctx (line-number-at-pos (window-start)))))
+      (kill-buffer buf))))
+  (list -5 0 2 1000000))"#,
+        expect,
+    );
+}

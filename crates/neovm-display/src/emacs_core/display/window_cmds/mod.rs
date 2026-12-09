@@ -7377,10 +7377,13 @@ fn run_scroll_command(
                 eval.invalidate_redisplay();
                 return Ok(Value::NIL);
             }
+            // Mirror GNU `sanitize_next_screen_context_lines` (`src/window.c:6233-6235`):
+            // `clip_to_bounds (0, next_screen_context_lines, 1000000)`.
             let context_lines = eval
                 .builtin_var_value_by_name("next-screen-context-lines")
                 .and_then(|v| v.as_fixnum())
-                .unwrap_or(2);
+                .unwrap_or(2)
+                .clamp(0, 1_000_000);
             let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
             let lines =
                 scroll_lines_in_state(context_lines, frames, &mut buffers, arg.as_ref(), direction);
@@ -7405,9 +7408,9 @@ fn run_scroll_command(
         && eval.edit.buffers.current_buffer_id() != Some(buffer_id)
     {
         let mut excursion = neovm_eval::emacs_core::eval::ExcursionScope::enter(eval);
-        excursion
-            .context()
-            .set_current_buffer_unrecorded(buffer_id)?;
+        if let Err(flow) = excursion.context().set_current_buffer_unrecorded(buffer_id) {
+            return excursion.finish(Err(flow));
+        }
         let result = run_in_window_buffer(excursion.context());
         excursion.finish(result)
     } else {
