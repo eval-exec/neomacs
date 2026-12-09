@@ -2791,6 +2791,54 @@ fn gui_startup_font_keeps_lisp_arguments_and_ignores_option_looking_operands() {
     );
 }
 
+#[test]
+fn windows_startup_resources_strip_exe_from_invocation_name() {
+    let default_opts = parse_startup_options(["neomacs.exe"].map(str::to_owned)).unwrap();
+    assert_eq!(
+        default_opts
+            .gui
+            .font_resource_query_for_platform("neomacs.exe", true)
+            .name,
+        "neomacs.font"
+    );
+    assert_eq!(
+        default_opts
+            .gui
+            .font_resource_query_for_platform("neomacs-0.0.22.exe", true)
+            .name,
+        "neomacs-0_0_22.font"
+    );
+    assert_eq!(
+        default_opts
+            .gui
+            .font_resource_query_for_platform("neomacs.bin", false)
+            .name,
+        "neomacs-bin.font"
+    );
+
+    let named_opts =
+        parse_startup_options(["neomacs.exe", "-name", "my.app"].map(str::to_owned)).unwrap();
+    assert_eq!(
+        named_opts
+            .gui
+            .font_resource_query_for_platform("neomacs.exe", true)
+            .name,
+        "my_app.font"
+    );
+
+    #[cfg(windows)]
+    {
+        let xrm_opts = parse_startup_options(
+            ["neomacs.exe", "-Q", "-xrm", "neomacs.font: Consolas-11"].map(str::to_owned),
+        )
+        .unwrap();
+        assert_eq!(
+            xrm_opts.gui.prepare("neomacs.exe").1.as_deref(),
+            Some("Consolas-11")
+        );
+    }
+}
+
 fn gui_startup_with_args(args: &[&str]) -> StartupOptions {
     let mut forwarded_args = vec!["neomacs".to_string()];
     forwarded_args.extend(args.iter().map(|arg| (*arg).to_string()));

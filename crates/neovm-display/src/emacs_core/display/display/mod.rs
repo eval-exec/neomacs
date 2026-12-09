@@ -3842,6 +3842,10 @@ pub(crate) fn ensure_daemon_graphical_connection(
 ///   `validate_x_resource_name()`, updates `x-resource-name` and
 ///   `x-resource-class`, and passes the validated instance name to
 ///   `x_term_init` / `gtk_init("--name", ...)`.
+/// - Windows (`src/w32fns.c:7205-7216`): strips from the last `.` onward from
+///   `invocation-name` (removing `.exe`), derives default `x-resource-name`
+///   from the stripped name instead of keeping `"-exe"`, and validates
+///   `x-resource-name` / `x-resource-class` via `validate_x_resource_name()`.
 /// - Wayland / PGTK (`src/pgtkfns.c:2145`, `src/pgtkterm.c:7115-7141`): passes
 ///   `x-resource-name` directly to `pgtk_term_init` / `gtk_init("--name", ...)`
 ///   without replacing dots, preserving reverse-DNS Wayland `app_id`s.
@@ -3858,6 +3862,48 @@ fn publish_gui_window_identity(
         let raw_name = dynamic_or_global_symbol_value_fixed(eval, WellKnown::XResourceName)
             .and_then(|value| display_string_text(&value));
         let validated = match raw_name {
+            Some(name) => super::display_host::GuiResourceQuery::normalize_instance_name(&name),
+            None => "emacs".into(),
+        };
+        eval.assign("x-resource-name", Value::string(&validated));
+        eval.assign("x-resource-class", Value::string(&class));
+        eval.frame_host(FrameHostRequest::SetWindowIdentity {
+            name: validated,
+            class,
+        })?;
+    } else if backend == neomacs_display_protocol::GraphicalBackend::Windows {
+        let raw_invocation = eval
+            .eval_symbol_by_id(neovm_value::intern::intern("invocation-name"))
+            .ok()
+            .and_then(|value| display_string_text(&value));
+        let stripped_invocation = raw_invocation.as_deref().map(|inv| {
+            let stripped =
+                super::display_host::GuiResourceQuery::strip_windows_invocation_extension(inv)
+                    .to_owned();
+            if stripped != inv {
+                eval.assign("invocation-name", Value::string(&stripped));
+            }
+            stripped
+        });
+        let raw_name = dynamic_or_global_symbol_value_fixed(eval, WellKnown::XResourceName)
+            .and_then(|value| display_string_text(&value));
+        // `lisp/term/neo-win.el` seeds `x-resource-name` from `invocation-name`
+        // with `[.*]` -> `-` before calling `x-open-connection`. Replace that
+        // pre-strip default (or nil) with the stripped `invocation-name`, while
+        // preserving an explicit `-name` override and validating it.
+        let pre_strip_default = raw_invocation
+            .as_deref()
+            .map(|inv| inv.replace(['.', '*'], "-"));
+        let effective_name = match raw_name {
+            Some(name)
+                if raw_invocation.as_deref() != Some(name.as_str())
+                    && pre_strip_default.as_deref() != Some(name.as_str()) =>
+            {
+                Some(name)
+            }
+            _ => stripped_invocation.or(raw_name),
+        };
+        let validated = match effective_name {
             Some(name) => super::display_host::GuiResourceQuery::normalize_instance_name(&name),
             None => "emacs".into(),
         };
