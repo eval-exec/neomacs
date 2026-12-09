@@ -224,6 +224,35 @@ jobs:
             --no-tests=fail 2>&1 | tee nextest-w32-signal.txt
           grep -E 'Summary \[.*\] 4 tests run:' nextest-w32-signal.txt
 
+      # GitHub #953: Windows local time zone must read the OS system zone when
+      # TZ is unset, honor TZ="CST-8" and DST ("EST5EDT" + Windows OS DST),
+      # and support set-time-zone-rule / 'wall.
+      - name: Test Windows local time zone contracts
+        if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TERM_COLOR=never
+          export MSYS_NO_PATHCONV=1
+          export MSYS2_ARG_CONV_EXCL='*'
+          orig_tz="$(tzutil.exe /g | tr -d '\r\n')"
+          echo "Original Windows TZ: $orig_tz"
+          trap 'tzutil.exe /s "$orig_tz" || true' EXIT
+
+          tzutil.exe /s "China Standard Time"
+          echo "Switched Windows TZ: $(tzutil.exe /g | tr -d '\r\n')"
+          cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
+            -E 'test(windows_timefns_)' \
+            --no-tests=fail 2>&1 | tee nextest-w32-tz-cst.txt
+          grep -E 'Summary \[.*\] 5 tests run:' nextest-w32-tz-cst.txt
+
+          tzutil.exe /s "Eastern Standard Time"
+          echo "Switched Windows TZ: $(tzutil.exe /g | tr -d '\r\n')"
+          cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
+            -E 'test(windows_timefns_system_zone_dst_transitions)' \
+            --no-tests=fail 2>&1 | tee nextest-w32-tz-est.txt
+          grep -E 'Summary \[.*\] 1 tests? run:' nextest-w32-tz-est.txt
+
       # #950: WebView2 raw bounds, composition placement and mouse points
       # convert the logical presentation exactly once, including at scale two.
       - name: Test Windows WebView2 presentation geometry and input

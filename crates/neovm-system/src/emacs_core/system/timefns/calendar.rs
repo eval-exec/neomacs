@@ -76,7 +76,19 @@ impl CalendarTime {
 }
 
 impl CalendarTime {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
+    pub(super) fn tm_fields(self) -> (i32, i32, i32, i32, i32, i32) {
+        (
+            self.sec,
+            self.min,
+            self.hour,
+            self.day,
+            self.month_zero,
+            self.year_from_1900,
+        )
+    }
+
+    #[cfg(all(unix, any(test, feature = "test-support")))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(super) fn into_tm(self) -> libc::tm {
         // SAFETY: zero initializes every field of libc::tm validly; the

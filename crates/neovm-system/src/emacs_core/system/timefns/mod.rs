@@ -35,16 +35,18 @@ use neovm_value::intern::{intern, resolve_sym};
 use neovm_value::value::*;
 use neovm_value::value::{ValueKind, VecLikeType};
 use std::cell::RefCell;
-use std::ffi::{CStr, OsString};
+use std::ffi::OsString;
 use std::sync::{Mutex, OnceLock};
 #[cfg(not(feature = "test-support"))]
 mod calendar;
 #[cfg(feature = "test-support")]
 pub mod calendar;
 use calendar::{CalendarFieldOverflow, CalendarTime};
-#[cfg(all(unix, not(feature = "test-support")))]
+mod local_zone;
+use local_zone::LocalZone;
+#[cfg(all(any(unix, windows), not(feature = "test-support")))]
 mod mktime;
-#[cfg(all(unix, feature = "test-support"))]
+#[cfg(all(any(unix, windows), feature = "test-support"))]
 pub mod mktime;
 #[cfg(not(feature = "test-support"))]
 mod time_zone_spec;
@@ -260,6 +262,7 @@ const MONTH_NAMES: [&str; 12] = [
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 enum ZoneRule {
     Local,
+    Wall,
     Utc,
     FixedOffset(i64),
     FixedNamedOffset(i64, String),
@@ -398,127 +401,33 @@ fn tz_string_for_named_offset(offset: i64, name: &str) -> String {
     let body_sign = if offset < 0 { "" } else { "-" };
     format!("<{}>{}{}:{:02}:{:02}", name, body_sign, hour, min, sec)
 }
-/// Resolve an explicit numeric/named ZONE through libc exactly as GNU does:
-/// build the POSIX TZ string GNU's `tzlookup` would, then read back the
-/// clamped `tm_gmtoff` and validated `tm_zone`. libc clamps the offset to
-/// +/-24h and rejects abbreviations shorter than 3 characters (empty zone),
-/// for which GNU substitutes the numeric `+HH[MM[SS]]` abbreviation.
-#[cfg(unix)]
-fn fixed_zone_offset_name(tz_string: &str, epoch_secs: i64) -> (i64, String) {
-    let (offset, name) = with_tz_env(Some(tz_string), || {
-        let mut time_val: libc::time_t = epoch_secs as libc::time_t;
-        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-        let tm_ptr = unsafe { libc::localtime_r(&mut time_val as *mut _, &mut tm as *mut _) };
-        if tm_ptr.is_null() {
-            return (0i64, String::new());
-        }
-        let offset = tm.tm_gmtoff as i64;
-        let name = if tm.tm_zone.is_null() {
-            String::new()
-        } else {
-            unsafe { CStr::from_ptr(tm.tm_zone) }
-                .to_string_lossy()
-                .into_owned()
-        };
-        (offset, name)
-    });
-    let name = if name.is_empty() {
-        numeric_zone_abbrev(offset)
-    } else {
-        name
-    };
-    (offset, name)
-}
-#[cfg(unix)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 fn local_offset_name_at_epoch(epoch_secs: i64) -> (i64, String) {
-    let mut time_val: libc::time_t = epoch_secs as libc::time_t;
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    let tm_ptr = unsafe { libc::localtime_r(&mut time_val as *mut _, &mut tm as *mut _) };
-    if tm_ptr.is_null() {
-        return (0, "UTC".to_string());
+    match LocalZone::resolve_local(epoch_secs) {
+        Ok(instant) => (instant.utcoff, instant.zone_name),
+        Err(_) => (0, "UTC".to_string()),
     }
-    let offset = tm.tm_gmtoff as i64;
-    let name = if tm.tm_zone.is_null() {
-        format_fixed_offset_name(offset)
-    } else {
-        unsafe { CStr::from_ptr(tm.tm_zone) }
-            .to_string_lossy()
-            .into_owned()
-    };
-    (offset, name)
 }
-#[cfg(not(unix))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-fn local_offset_name_at_epoch(_epoch_secs: i64) -> (i64, String) {
-    (0, "UTC".to_string())
-}
-#[cfg(unix)]
 fn local_decoded_time_at_epoch(epoch_secs: i64) -> Result<ZonedDecodedTime, Flow> {
-    let mut time_val: libc::time_t = epoch_secs as libc::time_t;
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    let tm_ptr = unsafe { libc::localtime_r(&mut time_val as *mut _, &mut tm as *mut _) };
-    if tm_ptr.is_null() {
-        return Err(signal(
-            "error",
-            vec![Value::string("Invalid time specification")],
-        ));
-    }
-
-    let dst = match tm.tm_isdst {
-        n if n < 0 => Value::fixnum(-1),
-        0 => Value::NIL,
-        _ => Value::T,
-    };
-
+    let instant = LocalZone::resolve_local(epoch_secs)?;
     Ok(ZonedDecodedTime {
-        time: DecodedTime {
-            sec: tm.tm_sec as i64,
-            min: tm.tm_min as i64,
-            hour: tm.tm_hour as i64,
-            day: tm.tm_mday as i64,
-            month: tm.tm_mon as i64 + 1,
-            year: tm.tm_year as i64 + 1900,
-            dow: tm.tm_wday as i64,
-        },
-        utcoff: tm.tm_gmtoff as i64,
-        dst,
+        dst: instant.dst_lisp_value(),
+        time: instant.time,
+        utcoff: instant.utcoff,
     })
 }
-#[cfg(not(unix))]
-fn local_decoded_time_at_epoch(epoch_secs: i64) -> Result<ZonedDecodedTime, Flow> {
-    let time = decode_epoch_secs(epoch_secs)?;
-    Ok(ZonedDecodedTime {
-        time,
-        dst: Value::NIL,
-        utcoff: 0,
-    })
-}
-#[cfg(unix)]
 fn refresh_tz_env() {
-    unsafe extern "C" {
-        fn tzset();
-    }
-    // SAFETY: tzset has no pointer arguments. Timezone mutations using this
-    // helper are serialized by ScopedTzEnv's process-wide lock.
-    unsafe {
-        tzset();
-    }
+    LocalZone::refresh_tz_env();
 }
-#[cfg(not(unix))]
-fn refresh_tz_env() {}
-/// Serializes local libc timezone reads with temporary timezone writers.
+/// Serializes local timezone reads with temporary timezone writers.
 /// This lock-only guard preserves the process TZ and stays on its mutator thread.
-#[cfg(unix)]
 #[must_use = "dropping the guard permits temporary timezone writers"]
 #[derive(Debug)]
 struct LocalTzReadGuard {
     _lock: std::sync::MutexGuard<'static, ()>,
     _thread: std::marker::PhantomData<std::rc::Rc<()>>,
 }
-#[cfg(unix)]
 static_assertions::assert_not_impl_any!(LocalTzReadGuard: Send, Sync);
-#[cfg(unix)]
 impl LocalTzReadGuard {
     fn new() -> Self {
         Self {
@@ -579,13 +488,40 @@ fn with_tz_env<T>(spec: Option<&str>, f: impl FnOnce() -> T) -> T {
     let _guard = ScopedTzEnv::new(spec.map(TimeZoneSpec::from));
     f()
 }
+/// Run `f` against system wall-clock time (`TZ` unset) under `tz_env_lock()`.
+/// When `TZ` is already unset in the process environment (the steady state
+/// after `(set-time-zone-rule nil)` / `(setenv "TZ" nil)`), this takes only
+/// the lock with zero env mutations and zero `tzset()` calls.
+fn with_wall_tz<T>(f: impl FnOnce() -> T) -> T {
+    let guard = LocalTzReadGuard::new();
+    let Some(previous) = std::env::var_os("TZ") else {
+        return f();
+    };
+    // SAFETY: `guard` owns `tz_env_lock()`.
+    unsafe { std::env::remove_var("TZ") };
+    refresh_tz_env();
+    struct RestorePreviousTz(OsString);
+    impl Drop for RestorePreviousTz {
+        fn drop(&mut self) {
+            // SAFETY: `guard` outlives `_restore` in reverse drop order and
+            // still owns `tz_env_lock()`.
+            unsafe { std::env::set_var("TZ", &self.0) };
+            refresh_tz_env();
+        }
+    }
+    let _restore = RestorePreviousTz(previous);
+    let out = f();
+    drop(_restore);
+    drop(guard);
+    out
+}
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 fn parse_zone_rule(zone: &Value) -> Result<ZoneRule, Flow> {
     match zone.kind() {
         ValueKind::Nil => Ok(ZoneRule::Local),
         ValueKind::T => Ok(ZoneRule::Utc),
         ValueKind::Symbol(_) => match TimeZoneSymbol::from_value(zone) {
-            Some(TimeZoneSymbol::Wall) => Ok(ZoneRule::Local),
+            Some(TimeZoneSymbol::Wall) => Ok(ZoneRule::Wall),
             None => Err(invalid_time_zone_spec(zone)),
         },
         // GNU `tzlookup` (timefns.c:250) treats the integer 0 as a special
@@ -627,30 +563,6 @@ fn effective_zone_rule(zone: Option<&Value>) -> Result<ZoneRule, Flow> {
         Some(value) => parse_zone_rule(value),
     }
 }
-/// GNU's UTC zone has no `timezone_t`: `tzlookup` returns `utc_tz`, which is
-/// NULL, so `emacs_localtime_rz` falls through to `gmtime_r`
-/// (`src/timefns.c:198-199`, :249-254, :206-218).  The abbreviation is
-/// therefore the C library's own: glibc says "GMT", Darwin says "UTC".
-#[cfg(unix)]
-fn utc_zone_abbreviation(epoch_secs: i64) -> String {
-    let value: libc::time_t = epoch_secs as libc::time_t;
-    let mut tm = unsafe { std::mem::zeroed::<libc::tm>() };
-    // SAFETY: `tm` is a valid out-parameter for the call.
-    let converted = unsafe { libc::gmtime_r(&value, &mut tm) };
-    if converted.is_null() || tm.tm_zone.is_null() {
-        return numeric_zone_abbrev(0);
-    }
-    // SAFETY: `tm_zone` points at a NUL-terminated string owned by libc.
-    let name = unsafe { CStr::from_ptr(tm.tm_zone) }
-        .to_string_lossy()
-        .into_owned();
-    if name.is_empty() {
-        numeric_zone_abbrev(0)
-    } else {
-        name
-    }
-}
-#[cfg(unix)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 fn zone_rule_to_offset_name(rule: &ZoneRule, epoch_secs: i64) -> (i64, String) {
     match rule {
@@ -658,45 +570,18 @@ fn zone_rule_to_offset_name(rule: &ZoneRule, epoch_secs: i64) -> (i64, String) {
             let _guard = LocalTzReadGuard::new();
             local_offset_name_at_epoch(epoch_secs)
         }
-        ZoneRule::Utc => (0, utc_zone_abbreviation(epoch_secs)),
-        // GNU `tzlookup` builds a POSIX TZ string and hands it to libc
-        // `tzalloc`; the resulting offset is therefore clamped to +/-24h and a
-        // too-short/invalid abbreviation falls back to UTC.
+        ZoneRule::Wall => with_wall_tz(|| local_offset_name_at_epoch(epoch_secs)),
+        ZoneRule::Utc => (0, LocalZone::utc_abbreviation(epoch_secs)),
         ZoneRule::FixedOffset(offset) => {
-            fixed_zone_offset_name(&tz_string_for_fixed_offset(*offset), epoch_secs)
+            match LocalZone::resolve_fixed_offset(*offset, None, epoch_secs) {
+                Ok(instant) => (instant.utcoff, instant.zone_name),
+                Err(_) => (0, numeric_zone_abbrev(0)),
+            }
         }
         ZoneRule::FixedNamedOffset(offset, name) => {
-            fixed_zone_offset_name(&tz_string_for_named_offset(*offset, name), epoch_secs)
-        }
-        ZoneRule::TzString(spec) => {
-            with_tz_env(Some(spec), || local_offset_name_at_epoch(epoch_secs))
-        }
-    }
-}
-/// Clamp a fixed zone offset (in seconds) to +/-24h. GNU routes an explicit
-/// numeric/named ZONE through libc `tzalloc`, which enforces this bound; the
-/// non-Unix fallback (which does not call libc) applies it directly.
-#[cfg(not(unix))]
-fn fixed_offset_clamped(offset: i64) -> i64 {
-    offset.clamp(-86_400, 86_400)
-}
-#[cfg(not(unix))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-fn zone_rule_to_offset_name(rule: &ZoneRule, epoch_secs: i64) -> (i64, String) {
-    match rule {
-        ZoneRule::Local => local_offset_name_at_epoch(epoch_secs),
-        ZoneRule::Utc => (0, "GMT".to_string()),
-        ZoneRule::FixedOffset(offset) => {
-            let clamped = fixed_offset_clamped(*offset);
-            (clamped, numeric_zone_abbrev(clamped))
-        }
-        ZoneRule::FixedNamedOffset(offset, name) => {
-            let clamped = fixed_offset_clamped(*offset);
-            // Short names are invalid: libc would fall back to UTC.
-            if name.chars().count() < 3 {
-                (0, numeric_zone_abbrev(0))
-            } else {
-                (clamped, name.clone())
+            match LocalZone::resolve_fixed_offset(*offset, Some(name), epoch_secs) {
+                Ok(instant) => (instant.utcoff, instant.zone_name),
+                Err(_) => (0, numeric_zone_abbrev(0)),
             }
         }
         ZoneRule::TzString(spec) => {
@@ -715,54 +600,35 @@ pub fn zone_offset_name_for_time(
 fn decode_time_for_zone(rule: &ZoneRule, epoch_secs: i64) -> Result<ZonedDecodedTime, Flow> {
     match rule {
         ZoneRule::Local => {
-            #[cfg(unix)]
             let _guard = LocalTzReadGuard::new();
             local_decoded_time_at_epoch(epoch_secs)
         }
+        ZoneRule::Wall => with_wall_tz(|| local_decoded_time_at_epoch(epoch_secs)),
         ZoneRule::Utc => Ok(ZonedDecodedTime {
             time: decode_epoch_secs(epoch_secs)?,
             dst: Value::NIL,
             utcoff: 0,
         }),
-        // Mirror GNU: route the explicit numeric/named ZONE through libc so the
-        // offset (and the broken-down time it produces) is clamped to +/-24h
-        // and an invalid/too-short abbreviation falls back to UTC.
         ZoneRule::FixedOffset(offset) => {
-            decode_time_for_fixed_zone(&tz_string_for_fixed_offset(*offset), *offset, epoch_secs)
+            let instant = LocalZone::resolve_fixed_offset(*offset, None, epoch_secs)?;
+            Ok(ZonedDecodedTime {
+                dst: instant.dst_lisp_value(),
+                time: instant.time,
+                utcoff: instant.utcoff,
+            })
         }
-        ZoneRule::FixedNamedOffset(offset, name) => decode_time_for_fixed_zone(
-            &tz_string_for_named_offset(*offset, name),
-            *offset,
-            epoch_secs,
-        ),
+        ZoneRule::FixedNamedOffset(offset, name) => {
+            let instant = LocalZone::resolve_fixed_offset(*offset, Some(name), epoch_secs)?;
+            Ok(ZonedDecodedTime {
+                dst: instant.dst_lisp_value(),
+                time: instant.time,
+                utcoff: instant.utcoff,
+            })
+        }
         ZoneRule::TzString(spec) => {
             with_tz_env(Some(spec), || local_decoded_time_at_epoch(epoch_secs))
         }
     }
-}
-/// Decode a time at an explicit numeric/named ZONE, honoring libc's clamping
-/// and short-name fallback. On Unix this defers to libc (`localtime_r` under
-/// the GNU-style TZ string); elsewhere it applies the clamp directly.
-#[cfg(unix)]
-fn decode_time_for_fixed_zone(
-    tz_string: &str,
-    _offset: i64,
-    epoch_secs: i64,
-) -> Result<ZonedDecodedTime, Flow> {
-    with_tz_env(Some(tz_string), || local_decoded_time_at_epoch(epoch_secs))
-}
-#[cfg(not(unix))]
-fn decode_time_for_fixed_zone(
-    _tz_string: &str,
-    offset: i64,
-    epoch_secs: i64,
-) -> Result<ZonedDecodedTime, Flow> {
-    let clamped = fixed_offset_clamped(offset);
-    Ok(ZonedDecodedTime {
-        time: decode_epoch_secs(epoch_secs.saturating_add(clamped))?,
-        dst: Value::NIL,
-        utcoff: clamped,
-    })
 }
 /// Extract a time component as a fixnum, mirroring GNU `encode-time`'s
 /// `CHECK_FIXNUM`: nil, non-numbers, AND bignums all signal
@@ -837,49 +703,8 @@ impl TmIsDst {
         }
     }
 }
-/// Compute the epoch seconds for a broken-down local time in a DST-aware zone
-/// (`Local`/`TzString`) honoring the forced `isdst` flag, mirroring GNU's
-/// `mktime_z` (`src/timefns.c:1761`). Unlike `localtime_r`, libc `mktime`
-/// treats `tm_isdst` as an *input* that disambiguates which UTC offset applies,
-/// so an explicit `nil` DST slot forces standard time even during the summer.
-#[cfg(unix)]
 fn mktime_with_isdst(calendar: CalendarTime, isdst: TmIsDst) -> Result<i64, Flow> {
-    let mut tm = calendar.into_tm();
-    tm.tm_isdst = isdst.to_c();
-    tm.tm_wday = -1;
-    // GNU's `Fencode_time` calls `mktime_z`, which on Apple resolves to
-    // gnulib's replacement and on glibc to the same algorithm in libc.  The
-    // port keeps the answer GNU's on both (Darwin's own `mktime` rejects every
-    // time before 1900; libc/mktime.c is the reference).
-    match mktime::mktime_local(&mut tm) {
-        Ok(seconds) => Ok(seconds),
-        Err(mktime::MktimeError::Overflow) => Err(time_error_overflow()),
-        Err(mktime::MktimeError::Invalid) => Err(time_spec_invalid()),
-    }
-}
-#[cfg(not(unix))]
-fn mktime_with_isdst(calendar: CalendarTime, _isdst: TmIsDst) -> Result<i64, Flow> {
-    calendar.epoch_seconds()
-}
-#[cfg(unix)]
-fn encode_calendar_in_fixed_zone(
-    calendar: CalendarTime,
-    spec: &str,
-    _offset: i64,
-) -> Result<i64, Flow> {
-    with_tz_env(Some(spec), || mktime_with_isdst(calendar, TmIsDst::Auto))
-}
-#[cfg(not(unix))]
-fn encode_calendar_in_fixed_zone(
-    calendar: CalendarTime,
-    _spec: &str,
-    offset: i64,
-) -> Result<i64, Flow> {
-    let seconds = calendar
-        .epoch_seconds()?
-        .checked_sub(fixed_offset_clamped(offset))
-        .ok_or_else(time_error_overflow)?;
-    Ok(seconds)
+    LocalZone::mktime_local(calendar, isdst)
 }
 /// An offset that POSIX timezone parsing leaves unchanged. The private field
 /// permits direct calendar arithmetic without bypassing GNU's offset clamping.
@@ -924,7 +749,7 @@ fn encode_calendar_numeric_zone(calendar: CalendarTime, offset: i64) -> Result<i
     match DirectZoneOffset::try_from(offset) {
         Ok(offset) => calendar.at_offset(offset),
         Err(OffsetNormalization::Required) => {
-            encode_calendar_in_fixed_zone(calendar, &tz_string_for_fixed_offset(offset), offset)
+            LocalZone::encode_fixed_offset(calendar, offset, None)
         }
     }
 }
@@ -939,7 +764,7 @@ fn encode_calendar_named_zone(
             Err(OffsetNormalization::Required) => {}
         }
     }
-    encode_calendar_in_fixed_zone(calendar, &tz_string_for_named_offset(offset, name), offset)
+    LocalZone::encode_fixed_offset(calendar, offset, Some(name))
 }
 /// Encode a broken-down local time to epoch seconds honoring the zone's DST
 /// rules and the forced `isdst` flag, mirroring GNU `Fencode_time` +
@@ -950,10 +775,10 @@ fn encode_time_to_epoch(calendar: CalendarTime, zone: &Value, isdst: TmIsDst) ->
 
     match rule {
         ZoneRule::Local => {
-            #[cfg(unix)]
             let _guard = LocalTzReadGuard::new();
             mktime_with_isdst(calendar, isdst)
         }
+        ZoneRule::Wall => with_wall_tz(|| mktime_with_isdst(calendar, isdst)),
         ZoneRule::TzString(spec) => with_tz_env(Some(&spec), || mktime_with_isdst(calendar, isdst)),
         ZoneRule::Utc => calendar.epoch_seconds(),
         ZoneRule::FixedOffset(offset) => encode_calendar_numeric_zone(calendar, offset),
@@ -1384,11 +1209,30 @@ fn builtin_time_convert_with_default_output(
     }
 }
 /// `(set-time-zone-rule ZONE)` -> nil.
+///
+/// Mirrors GNU `Fset_time_zone_rule` (`src/timefns.c:1964-1984`): `nil` or
+/// `wall` switches to system wall clock time (`ZoneRule::Wall`), ignoring any
+/// ambient `TZ` in the process environment.
 #[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_set_time_zone_rule(args: Vec<Value>) -> EvalResult {
     expect_args("set-time-zone-rule", &args, 1)?;
-    let rule = parse_zone_rule(&args[0])?;
+    let rule = if args[0].is_nil() {
+        ZoneRule::Wall
+    } else {
+        parse_zone_rule(&args[0])?
+    };
+    if matches!(rule, ZoneRule::Wall) {
+        // Mirror GNU `tzlookup(..., true)` (`src/timefns.c:328-329`): unset
+        // process `TZ` once so subsequent nil-zone calls take `with_wall_tz`'s
+        // zero-write fast path instead of mutating env on every call.
+        let _guard = LocalTzReadGuard::new();
+        if std::env::var_os("TZ").is_some() {
+            // SAFETY: `_guard` owns `tz_env_lock()`.
+            unsafe { std::env::remove_var("TZ") };
+            refresh_tz_env();
+        }
+    }
     TIME_ZONE_RULE.with(|slot| *slot.borrow_mut() = rule);
     Ok(Value::NIL)
 }
