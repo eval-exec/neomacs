@@ -2897,3 +2897,131 @@ fn forward_adjacent_puts_keep_the_tree_shallow_with_local_balancing() {
         "{intervals} intervals at depth {depth} (log2 {log2}) after the backward pass"
     );
 }
+
+// -----------------------------------------------------------------------
+// Arena reclaim (eval-exec/neomacs#956)
+// -----------------------------------------------------------------------
+
+const RENDER_ROWS: usize = 100;
+const ROW_LEN: usize = 6;
+
+/// Insert `RENDER_ROWS` rows at `at`, each carrying its own `row` value and
+/// an alternating `face`, like a board re-rendered after `erase-buffer`.
+fn render_rows(table: &mut TextPropertyTable, at: usize) {
+    let faces = [Value::symbol("bold"), Value::symbol("italic")];
+    for i in 0..RENDER_ROWS {
+        let start = at + i * ROW_LEN;
+        insert_chars_at(table, start, ROW_LEN);
+        put_chars(
+            table,
+            start,
+            start + ROW_LEN,
+            Value::symbol("face"),
+            faces[i % 2],
+        );
+        put_chars(
+            table,
+            start,
+            start + ROW_LEN,
+            Value::symbol("row"),
+            Value::fixnum(i as i64),
+        );
+    }
+}
+
+#[test]
+fn deleting_the_whole_text_frees_every_interval_node() {
+    crate::test_utils::init_test_tracing();
+    let mut table = TextPropertyTable::new();
+    for _ in 0..200 {
+        delete_char_range(&mut table, 0, RENDER_ROWS * ROW_LEN);
+        assert!(table.intervals.nodes.is_empty());
+        render_rows(&mut table, 0);
+    }
+    table.assert_tree_invariants_for_test();
+    assert_eq!(table.interval_plist_runs_for_test().len(), RENDER_ROWS);
+    assert!(
+        table.intervals.nodes.len() <= 3 * RENDER_ROWS,
+        "{} arena slots for {RENDER_ROWS} runs",
+        table.intervals.nodes.len()
+    );
+}
+
+#[test]
+fn partial_deletes_reclaim_dead_nodes_once_they_outnumber_live_ones() {
+    crate::test_utils::init_test_tracing();
+    let mut table = TextPropertyTable::new();
+    // A propertized header survives every pass, so no delete is whole-text.
+    insert_chars_at(&mut table, 0, 1);
+    put_chars(
+        &mut table,
+        0,
+        1,
+        Value::symbol("face"),
+        Value::symbol("header"),
+    );
+    render_rows(&mut table, 1);
+    let mut peak = 0;
+    for _ in 0..200 {
+        delete_char_range(&mut table, 1, 1 + RENDER_ROWS * ROW_LEN);
+        render_rows(&mut table, 1);
+        peak = peak.max(table.intervals.nodes.len());
+    }
+    table.assert_tree_invariants_for_test();
+    let live = table.interval_plist_runs_for_test().len();
+    assert_eq!(live, RENDER_ROWS + 1);
+    // Reclaim fires past three slots per live node; the arena then grows by
+    // at most one render (about two pushes per row) before the next check.
+    assert!(
+        peak <= 3 * live + 3 * RENDER_ROWS,
+        "arena peaked at {peak} slots for {live} runs"
+    );
+    assert!(
+        get_at_char(&table, 0, Value::symbol("face"))
+            .is_some_and(|face| eq_value(&face, &Value::symbol("header")))
+    );
+    for i in 0..RENDER_ROWS {
+        let pos = 1 + i * ROW_LEN + 2;
+        assert!(
+            get_at_char(&table, pos, Value::symbol("row"))
+                .is_some_and(|row| eq_value(&row, &Value::fixnum(i as i64))),
+            "row {i}"
+        );
+    }
+}
+
+#[test]
+fn rebuilding_from_live_runs_keeps_runs_and_plist_identity() {
+    crate::test_utils::init_test_tracing();
+    let mut table = TextPropertyTable::new();
+    render_rows(&mut table, 0);
+    // Merge the first half of the rows into one interval: their nodes go dead.
+    let half = RENDER_ROWS / 2 * ROW_LEN;
+    set_chars(
+        &mut table,
+        0,
+        half,
+        vec![(Value::symbol("face"), Value::symbol("bold"))],
+    );
+    let before = table.interval_plist_runs_for_test();
+    assert_eq!(before.len(), RENDER_ROWS / 2 + 1);
+    assert!(table.intervals.nodes.len() > before.len());
+    let starts: Vec<usize> = before.iter().map(|&(start, _, _)| start).collect();
+    let plists: Vec<Value> = starts
+        .iter()
+        .map(|&start| table.raw_plist_at_for_test(char_pos(start)).unwrap())
+        .collect();
+
+    table.intervals.rebuild_from_live_runs();
+
+    table.assert_tree_invariants_for_test();
+    assert_eq!(table.intervals.nodes.len(), before.len());
+    assert_eq!(table.interval_plist_runs_for_test(), before);
+    for (start, plist) in starts.iter().zip(&plists) {
+        let after = table.raw_plist_at_for_test(char_pos(*start)).unwrap();
+        assert!(
+            eq_value(&after, plist),
+            "run at {start} lost its plist identity"
+        );
+    }
+}

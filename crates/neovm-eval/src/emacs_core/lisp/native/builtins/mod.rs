@@ -717,6 +717,9 @@ mod obarray_order_test;
 #[path = "tests/assoc_callbacks_test.rs"]
 mod assoc_callbacks_test;
 #[cfg(test)]
+#[path = "tests/interval_reclaim_test.rs"]
+mod interval_reclaim_test;
+#[cfg(test)]
 #[path = "tests/predicate_walk_gc_test.rs"]
 mod predicate_walk_gc_test;
 

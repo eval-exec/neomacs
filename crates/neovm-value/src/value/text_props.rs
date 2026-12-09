@@ -765,15 +765,24 @@ pub(crate) struct IntervalTree {
     /// `version` exactly like the find memo (see `rightmost_id_memo`).
     rightmost_gen: MemoGeneration,
     rightmost_id_cache: AtomicUsize,
+    /// `nodes.len()` at which `reclaim_dead_nodes` next counts the linked
+    /// nodes. Unlinked slots stay in `nodes` until a reclaim, so without this
+    /// a buffer that is re-rendered in place kept every node it ever had
+    /// (eval-exec/neomacs#956).
+    reclaim_at: usize,
 }
 
 impl Drop for IntervalTree {
     fn drop(&mut self) {
-        // Nodes are append-only inside one tree (`delete_node` only unlinks),
-        // so the whole vector leaves the live interval count together.
+        // Every slot, linked or not, was charged when it was pushed, so the
+        // whole vector leaves the live interval count together.
         INTERVALS_DROPPED.fetch_add(self.nodes.len() as u64, Ordering::Relaxed);
     }
 }
+
+/// A tree whose arena is smaller than this is never counted for reclaim: the
+/// walk would cost more than the few dead slots it could free.
+const RECLAIM_MIN_SLACK: usize = 64;
 
 /// Generation tag pairing a memo with the tree version it was computed for.
 ///
@@ -833,6 +842,7 @@ impl Clone for IntervalTree {
             cache_id: AtomicUsize::new(0),
             rightmost_gen: MemoGeneration::default(),
             rightmost_id_cache: AtomicUsize::new(0),
+            reclaim_at: self.reclaim_at,
         }
     }
 }
@@ -1185,9 +1195,10 @@ impl IntervalTree {
 
     /// Node `id`, reached through `root` or another node's link, without
     /// the bounds check. Every id a tree holds was minted by `push_node` as
-    /// the index it pushed at, and `nodes` only grows -- `delete_node`
-    /// unlinks a node and leaves its slot in place, and a rebuilt tree comes
-    /// with its own `nodes` -- so a linked id is always in bounds. The
+    /// the index it pushed at, and `nodes` only grows between reclaims --
+    /// `delete_node` unlinks a node and leaves its slot in place, and
+    /// `release_all_nodes` / `rebuild_from_live_runs` replace `root` together
+    /// with `nodes` -- so a linked id is always in bounds. The
     /// balancing code below is the one user: it reads and rewrites a handful
     /// of neighbouring nodes per step, and the checks were over a quarter of
     /// its instructions on org's put path.
@@ -2109,6 +2120,11 @@ impl IntervalTree {
     }
 
     fn delete_range(&mut self, range: CharRange) {
+        self.unlink_range(range);
+        self.reclaim_dead_nodes();
+    }
+
+    fn unlink_range(&mut self, range: CharRange) {
         self.invalidate_find_cache();
         if range.is_empty() || self.root.is_none() {
             return;
@@ -2123,7 +2139,7 @@ impl IntervalTree {
 
         let mut left_to_delete = end.min(tree_len).saturating_sub(start);
         if left_to_delete == tree_len {
-            self.root = None;
+            self.release_all_nodes();
             return;
         }
 
@@ -2132,7 +2148,7 @@ impl IntervalTree {
                 return;
             };
             if left_to_delete == self.nodes[root.0].total_length {
-                self.root = None;
+                self.release_all_nodes();
                 return;
             }
             let deleted = self.interval_deletion_adjustment(root, start, left_to_delete);
@@ -2141,6 +2157,61 @@ impl IntervalTree {
             }
             left_to_delete = left_to_delete.saturating_sub(deleted);
         }
+    }
+
+    /// Empty the tree and free its arena: deleting the whole text unlinks
+    /// every node at once, so none of the slots can be reached again.
+    fn release_all_nodes(&mut self) {
+        self.invalidate_find_cache();
+        self.root = None;
+        INTERVALS_DROPPED.fetch_add(self.nodes.len() as u64, Ordering::Relaxed);
+        self.nodes = Vec::new();
+        self.reclaim_at = 0;
+    }
+
+    /// Free the arena slots no longer linked into the tree once they
+    /// outnumber the linked ones two to one, by rebuilding a balanced tree
+    /// from the live runs.
+    ///
+    /// Splits, merges and partial deletes unlink nodes but leave their slots
+    /// in `nodes` (ids are arena indices), so the arena grows with every edit
+    /// that churns intervals. The linked count is a walk, so it is only taken
+    /// once the arena has grown by the linked count of the previous walk
+    /// (at least [`RECLAIM_MIN_SLACK`]) -- amortized O(1) per pushed node.
+    ///
+    /// Call it only between operations: every [`IntervalId`] is invalid
+    /// afterwards.
+    fn reclaim_dead_nodes(&mut self) {
+        if self.nodes.len() < self.reclaim_at.max(RECLAIM_MIN_SLACK) {
+            return;
+        }
+        let Some(root) = self.root else {
+            self.release_all_nodes();
+            return;
+        };
+        let live = self.linked_count(Some(root));
+        if self.nodes.len() - live > 2 * live {
+            self.rebuild_from_live_runs();
+        }
+        self.reclaim_at = self.nodes.len() + live.max(RECLAIM_MIN_SLACK);
+    }
+
+    fn linked_count(&self, id: Option<IntervalId>) -> usize {
+        let Some(id) = id else {
+            return 0;
+        };
+        let node = &self.nodes[id.0];
+        1 + self.linked_count(node.left) + self.linked_count(node.right)
+    }
+
+    /// Replace the arena with one holding only the linked nodes, as a
+    /// balanced tree over the same partition, plists and cached bits.
+    fn rebuild_from_live_runs(&mut self) {
+        let runs = self.runs();
+        self.invalidate_find_cache();
+        INTERVALS_DROPPED.fetch_add(self.nodes.len() as u64, Ordering::Relaxed);
+        self.nodes = Vec::with_capacity(runs.len());
+        self.root = self.build_balanced(&runs, 0, runs.len(), None);
     }
 
     pub(crate) fn merge_interval_left(&mut self, id: IntervalId) -> Option<IntervalId> {
@@ -3599,6 +3670,7 @@ impl TextPropertyTable {
             }
         }
         self.intervals.prune_trailing_empty_intervals();
+        self.intervals.reclaim_dead_nodes();
         self.note_interval_tree_presence();
         if changed {
             self.mark_journal_dirty();
@@ -4637,6 +4709,7 @@ impl TextPropertyTable {
             self.intervals.set_node_plist(id, Value::NIL);
         }
         self.intervals.prune_trailing_empty_intervals();
+        self.intervals.reclaim_dead_nodes();
         if wrote {
             self.mark_journal_dirty();
         }
@@ -4701,6 +4774,7 @@ impl TextPropertyTable {
             }
             cursor = node_end;
         }
+        self.intervals.reclaim_dead_nodes();
         self.note_interval_tree_presence();
         self.mark_journal_dirty();
     }
@@ -5682,6 +5756,7 @@ impl TextPropertyTable {
             return;
         }
         self.intervals.merge_equal_neighbors_in(range);
+        self.intervals.reclaim_dead_nodes();
     }
 
     #[doc(hidden)]
@@ -5923,6 +5998,7 @@ impl TextPropertyTable {
             }
             BoundaryInheritanceTarget::Inserted => {}
         }
+        self.intervals.reclaim_dead_nodes();
         Ok(())
     }
 }
@@ -6061,6 +6137,7 @@ pub(crate) mod b13_test_hooks {
             } else {
                 self.note_interval_tree_presence();
                 self.intervals.prune_trailing_empty_intervals();
+                self.intervals.reclaim_dead_nodes();
             }
             self.mark_journal_dirty();
         }
