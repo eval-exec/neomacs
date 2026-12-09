@@ -299,3 +299,94 @@ fn qsbr_defers_context_symbol_id_reuse_while_export_pin_is_active() {
         "RetireBag must drain once the ExportEpochPin drops and QSBR advances"
     );
 }
+
+#[test]
+fn make_symbol_and_reader_gensyms_leak_zero_name_atoms_and_survive_text_prop_chains() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    // Warm up Lisp builtins/symbols used by the loop before snapshotting `name_span_total`.
+    let _ = ctx
+        .eval_str(r##"(progn (make-symbol (format "warm-%d" 0)) (car (read-from-string "#:warm-r0")) (garbage-collect) nil)"##)
+        .expect("warmup");
+    let atoms_before = neovm_value::intern::name_span_total();
+    let span_before = neovm_value::intern::symbol_span_total();
+
+    ctx.eval_str(
+        r##"
+(let ((i 0))
+  (while (< i 20000)
+    (make-symbol (format "soak-g%d" i))
+    (setq i (1+ i)))
+  (garbage-collect)
+  (setq i 0)
+  (while (< i 5000)
+    (car (read-from-string (format "#:soak-r%d" i)))
+    (setq i (1+ i)))
+  (garbage-collect)
+  nil)"##,
+    )
+    .expect("soak make-symbol and reader gensym");
+
+    let atoms_after = neovm_value::intern::name_span_total();
+    assert_eq!(
+        atoms_after, atoms_before,
+        "unique counter-style make-symbol and #: reader gensyms must leak 0 StringInterner atoms"
+    );
+
+    // Second round reuses the released SymIds rather than growing the table.
+    let span_mid = neovm_value::intern::symbol_span_total();
+    assert!(span_mid >= span_before);
+    ctx.eval_str(
+        r#"
+(let ((i 0))
+  (while (< i 20000)
+    (make-symbol (format "soak2-g%d" i))
+    (setq i (1+ i)))
+  (garbage-collect)
+  nil)"#,
+    )
+    .expect("second soak");
+    assert_eq!(neovm_value::intern::name_span_total(), atoms_before);
+    let span_growth = neovm_value::intern::symbol_span_total() - span_mid;
+    assert!(
+        span_growth < 500,
+        "second soak should reuse SymIds, grew by {span_growth}"
+    );
+
+    // Transitive HeapOnly chain through string text properties:
+    // outer_sym -> outer_name --(text-prop 'ref)--> inner_sym -> inner_name.
+    let res = ctx
+        .eval_str(
+            r#"
+(let* ((inner (make-symbol (copy-sequence "chain-inner")))
+       (outer-name (copy-sequence "chain-outer"))
+       (_ (put-text-property 0 5 'ref inner outer-name))
+       (outer (make-symbol outer-name)))
+  (setq inner nil outer-name nil)
+  (garbage-collect)
+  (garbage-collect)
+  (list (symbol-name outer)
+        (symbol-name (get-text-property 0 'ref (symbol-name outer)))))"#,
+        )
+        .expect("text-property chain across GC");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&res),
+        r##"(#("chain-outer" 0 5 (ref chain-inner)) "chain-inner")"##
+    );
+
+    // Pdump round-trip with live HeapOnly uninterned symbols and swept holes.
+    let _ = ctx
+        .eval_str(r#"(defvar reclaim-pdump-live-gensym (make-symbol (copy-sequence "pdump-heap-only-live")))"#)
+        .expect("define live HeapOnly symbol");
+    ctx.gc_collect_exact();
+    let restored = crate::emacs_core::pdump::clone_active_evaluator(&mut ctx)
+        .expect("pdump clone with HeapOnly symbols and swept holes");
+    drop(ctx);
+    let mut restored = restored.resume().expect("resume restored evaluator");
+    let restored_name = restored
+        .eval_str("(symbol-name reclaim-pdump-live-gensym)")
+        .expect("read restored HeapOnly symbol name");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&restored_name),
+        r#""pdump-heap-only-live""#
+    );
+}

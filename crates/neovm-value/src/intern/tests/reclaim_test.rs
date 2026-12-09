@@ -14,6 +14,7 @@ fn is_free(id: SymId) -> bool {
 fn unreached_make_symbol_is_released_and_its_id_and_name_reused() {
     let mut heap = TestHeap::new();
     let heap_id = SymbolNameHeapId(heap.tagged_heap_identity());
+    let name_span_before = name_span_total();
     let name = TaggedValue::string("reclaim-test-dead");
     let dead = make_collectable_uninterned_symbol_with_name_value(name);
     let name_word = SymbolNameObjectId::of(HeapNameWord::of(name));
@@ -25,17 +26,33 @@ fn unreached_make_symbol_is_released_and_its_id_and_name_reused() {
             .get(&heap_id)
             .is_some_and(|roots| roots.contains_key(&object))
     };
-    assert!(rooted(name_word), "make-symbol roots its name object");
+    assert!(
+        !rooted(name_word),
+        "collectable HeapOnly make-symbol must not pin its name in name_value_roots"
+    );
+    assert_eq!(
+        name_span_total(),
+        name_span_before,
+        "collectable HeapOnly make-symbol must not intern a permanent StringInterner atom"
+    );
+    let visible = resolve_lisp_visible_symbol_name(dead);
+    assert_eq!(visible.text().as_bytes(), b"reclaim-test-dead");
 
+    // While rooted, the symbol's HeapOnly StringObj name survives collection.
+    heap.collect_rooted(std::iter::once(TaggedValue::from_sym_id(dead)));
+    assert!(is_collectable_for_test(dead));
+    let visible = resolve_lisp_visible_symbol_name(dead);
+    assert_eq!(visible.text().as_bytes(), b"reclaim-test-dead");
+
+    // Once unreachable, the symbol is condemned and its StringObj name is freed
+    // in the same GC cycle without touching StringInterner or name_value_roots.
     heap.collect_rooted(std::iter::empty());
     assert!(!is_collectable_for_test(dead), "the cycle condemned it");
     assert_eq!(heap.release_unreached_symbols(|_| true), 1);
     assert_eq!(heap.released_symbol_count(), 1);
     assert!(is_free(dead), "the slot is released onto the free list");
-    assert!(
-        !rooted(name_word),
-        "the dead symbol's name is no longer a root"
-    );
+    assert!(!rooted(name_word));
+    assert_eq!(name_span_total(), name_span_before);
 
     // The next symbol allocated takes the freed id. Other tests share the
     // process registry, so pick the id under its lock.
@@ -78,14 +95,33 @@ fn reachable_permanent_and_late_born_symbols_survive() {
 #[test]
 fn a_symbol_whose_cell_the_world_keeps_stays_allocated_and_is_not_condemned_again() {
     let mut heap = TestHeap::new();
-    let kept = collectable("reclaim-test-kept-cell");
-    heap.collect_rooted(std::iter::empty());
-    assert_eq!(heap.release_unreached_symbols(|id| id != kept), 0);
-    assert_eq!(resolve_sym(kept), "reclaim-test-kept-cell");
+    // Pinning before GC (as Obarray does for BLV/watcher/alias/constant) keeps
+    // both the symbol and its name object alive across collection.
+    let pinned = collectable("reclaim-test-pinned-cell");
+    pin_collectable_symbol(pinned);
     assert!(
-        !is_collectable_for_test(kept),
-        "a refused symbol is permanent"
+        !is_collectable_for_test(pinned),
+        "a pinned symbol is permanent"
     );
+    let mut name_roots = Vec::new();
+    collect_symbol_name_gc_roots(&mut name_roots, heap.tagged_heap_identity());
+    heap.collect_rooted(name_roots.into_iter());
+    assert_eq!(heap.release_unreached_symbols(|_| true), 0);
+    let visible = resolve_lisp_visible_symbol_name(pinned);
+    assert_eq!(visible.text().as_bytes(), b"reclaim-test-pinned-cell");
+
+    // Even if a custom World callback refuses a condemned HeapOnly symbol
+    // after sweep, its SymId is never returned to free_ids, never condemned
+    // again, and dump_symbol_table does not dereference its swept name.
+    let refused = collectable("reclaim-test-refused-cell");
+    heap.collect_rooted(std::iter::empty());
+    assert_eq!(heap.release_unreached_symbols(|id| id != refused), 0);
+    assert!(!is_free(refused));
+    assert!(!is_collectable_for_test(refused));
+    let dumped = global_symbol_registry().read().dump_symbol_table();
+    let (_, symbol_names, canonical) = dumped.into_parts();
+    assert!(!canonical[refused.0 as usize]);
+    assert_eq!(symbol_names[refused.0 as usize], 0);
     heap.collect_rooted(std::iter::empty());
     assert_eq!(heap.release_unreached_symbols(|_| true), 0);
 }
@@ -98,11 +134,58 @@ fn only_the_birth_heap_reclaims_and_a_foreign_name_read_pins() {
     assert!(condemn_unmarked_symbols(other, symbol_birth_watermark(), |_| false).is_empty());
     global_symbol_registry()
         .write()
-        .collectable
         .pin_if_foreign(symbol, SymbolNameHeapId(other));
     assert!(!is_collectable_for_test(symbol));
     heap.collect_rooted(std::iter::empty());
     assert_eq!(heap.release_unreached_symbols(|_| true), 0);
+}
+
+#[test]
+fn heap_only_uninterned_symbols_leak_zero_atoms_and_round_trip_dump() {
+    let mut heap = TestHeap::new();
+    let name_span_before = name_span_total();
+    let mut last_live = None;
+    for i in 0..2_000usize {
+        let s = TaggedValue::string(&format!("heap-only-soak-g{i}"));
+        let sym = make_collectable_uninterned_symbol_with_name_value(s);
+        let reader_sym = make_collectable_uninterned_reader_symbol(LispString::from_utf8(
+            &format!("heap-only-soak-r{i}"),
+        ));
+        if i == 1_999 {
+            last_live = Some((sym, reader_sym));
+        }
+        if i % 500 == 499 {
+            let roots: Vec<_> = last_live
+                .into_iter()
+                .flat_map(|(a, b)| [TaggedValue::from_sym_id(a), TaggedValue::from_sym_id(b)])
+                .collect();
+            heap.collect_rooted(roots.into_iter());
+            let _ = heap.release_unreached_symbols(|_| true);
+        }
+    }
+    assert_eq!(
+        name_span_total(),
+        name_span_before,
+        "2k unique HeapOnly make-symbol + #: reader symbols must leak 0 StringInterner atoms"
+    );
+    let (live_sym, live_reader) = last_live.expect("live symbols");
+    let vis_sym = resolve_lisp_visible_symbol_name(live_sym);
+    assert_eq!(vis_sym.text().as_bytes(), b"heap-only-soak-g1999");
+    let vis_reader = resolve_lisp_visible_symbol_name(live_reader);
+    assert_eq!(vis_reader.text().as_bytes(), b"heap-only-soak-r1999");
+    // Dump with both live HeapOnly symbols and released holes.
+    let dumped = global_symbol_registry().read().dump_symbol_table();
+    let (names, symbol_names, canonical) = dumped.into_parts();
+    assert!(!canonical[live_sym.0 as usize]);
+    assert!(!canonical[live_reader.0 as usize]);
+    assert_eq!(
+        names[symbol_names[live_sym.0 as usize] as usize].as_bytes(),
+        b"heap-only-soak-g1999"
+    );
+    assert_eq!(
+        names[symbol_names[live_reader.0 as usize] as usize].as_bytes(),
+        b"heap-only-soak-r1999"
+    );
 }
 
 #[test]

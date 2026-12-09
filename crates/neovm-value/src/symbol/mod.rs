@@ -2135,6 +2135,9 @@ impl Obarray {
     /// watched from startup), so every bind and unbind used to hash into it.
     #[doc(hidden)]
     pub fn note_watchers_changed(&mut self, id: SymId, has_watchers: bool) {
+        if has_watchers {
+            crate::intern::pin_collectable_symbol(id);
+        }
         let sym = self.ensure_slot(id);
         match (sym.trapped_write(), has_watchers) {
             (SymbolTrappedWrite::Untrapped, true) => {
@@ -3024,6 +3027,7 @@ impl Obarray {
     /// construction, not carried by a dump image.
     #[doc(hidden)]
     pub fn mark_runtime_projected_id(&mut self, id: SymId) {
+        crate::intern::pin_collectable_symbol(id);
         self.ensure_slot(id).set_runtime_projected(true);
     }
 
@@ -3034,6 +3038,7 @@ impl Obarray {
     /// `SymbolFlags::RUNTIME_PROJECTED_BIT` (preserving parallel admission).
     #[doc(hidden)]
     pub fn mark_display_affecting_id(&mut self, id: SymId) {
+        crate::intern::pin_collectable_symbol(id);
         self.ensure_slot(id).set_display_affecting(true);
     }
 
@@ -3129,6 +3134,7 @@ impl Obarray {
         });
         let record = BlvPtr::leak(blv);
         self.blvs.push(record);
+        crate::intern::pin_collectable_symbol(target);
         // The cell write notes the plain pre-image during a concurrent mark
         // (it only survives transitively if it equals `default`).
         match self.cell_write_ensure(target).arm() {
@@ -5081,6 +5087,7 @@ impl Obarray {
         base: SymId,
     ) -> Result<(), MakeAliasError> {
         self.check_variable_alias(new_alias, base)?;
+        crate::intern::pin_collectable_symbol(new_alias);
         // Install the alias edge.
         self.make_alias(new_alias, base)?;
         self.make_special_id(new_alias);

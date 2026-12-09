@@ -119,10 +119,11 @@ pub(crate) fn name_publication_for_test(
         }),
         roots.is_some_and(|roots| roots.contains_key(&SymbolNameObjectId(losing_name))),
         registry.slot(id).is_some_and(|slot| {
-            !registry
-                .names
-                .resolve_lisp_string(slot.name)
-                .has_intervals()
+            slot.name != NO_NAME_ATOM
+                && !registry
+                    .names
+                    .resolve_lisp_string(slot.name)
+                    .has_intervals()
         }),
     )
 }

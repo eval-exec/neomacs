@@ -28,6 +28,37 @@ impl SymbolReclaim {
 }
 
 impl TaggedHeap {
+    /// Mark `StringObj` names of live `SymbolNameOrigin::HeapOnly` collectable
+    /// uninterned symbols belonging to this heap.
+    ///
+    /// Runs inside the stopped-world ephemeron and weak-table fixpoint loops
+    /// before sweep so reachable uninterned symbols keep their name strings
+    /// (and any text-property intervals attached to those strings) alive,
+    /// while unreachable uninterned symbols free their name strings in the
+    /// same GC cycle. Returns `true` when new gray work was pushed.
+    pub(super) fn mark_reached_heap_only_symbol_names(&mut self) -> bool {
+        if crate::intern::live_heap_only_symbol_count() == 0 {
+            return false;
+        }
+        let heap_id = self.tagged_heap_identity();
+        let cycle_start = self.symbol_reclaim.cycle_start;
+        let keep_all = self.is_minor_collection() || self.is_partition_first_cycle();
+        let to_mark = crate::intern::collect_unmarked_live_heap_only_symbol_names(
+            heap_id,
+            cycle_start,
+            keep_all,
+            |id| self.marked_symbols.contains(id),
+            |val| self.is_value_marked(val),
+        );
+        if to_mark.is_empty() {
+            return false;
+        }
+        for name_val in to_mark {
+            self.mark_or_push_child(name_val, "heap-only-symbol-name");
+        }
+        true
+    }
+
     /// Condemn the collectable uninterned symbols this cycle left unmarked.
     ///
     /// Only a full collection marks every symbol reference (`is_value_marked`

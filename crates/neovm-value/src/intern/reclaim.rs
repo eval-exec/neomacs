@@ -19,6 +19,12 @@
 //! deduplicated by spelling, so repeated names cost nothing per symbol.
 
 use super::*;
+use std::sync::atomic::AtomicUsize;
+
+/// Fast global count of live `SymbolNameOrigin::HeapOnly` collectable symbols.
+/// Allows the GC fixpoint adapter to skip acquiring the symbol-registry lock
+/// entirely on workloads with zero live heap-only uninterned symbols.
+static LIVE_HEAP_ONLY_SYMBOLS: AtomicUsize = AtomicUsize::new(0);
 
 /// Position of a collectable symbol's birth in the process-wide sequence.
 ///
@@ -34,6 +40,10 @@ pub struct SymbolBirth(u64);
 struct CollectableBirth {
     heap: SymbolNameHeapId,
     birth: SymbolBirth,
+    /// Exact heap string object for [`SymbolNameOrigin::HeapOnly`] symbols,
+    /// traced conditionally by the birth heap's collector instead of being
+    /// unconditionally rooted in `name_value_roots`.
+    heap_only_name: Option<HeapNameWord>,
 }
 
 /// Registry side of reclamation: the collectable set and the free list.
@@ -45,22 +55,26 @@ pub(super) struct CollectableSymbols {
 }
 
 impl CollectableSymbols {
-    pub(super) fn note_birth(&mut self, id: SymId, heap: SymbolNameHeapId) {
+    pub(super) fn note_birth(
+        &mut self,
+        id: SymId,
+        heap: SymbolNameHeapId,
+        heap_only_name: Option<HeapNameWord>,
+    ) {
         let birth = self.next_birth;
         self.next_birth = SymbolBirth(birth.0 + 1);
-        let old = self.births.insert(id, CollectableBirth { heap, birth });
-        debug_assert!(old.is_none(), "a new symbol id was already collectable");
-    }
-
-    /// Make ID permanent when a heap other than its birth heap uses it.
-    pub(super) fn pin_if_foreign(&mut self, id: SymId, heap: SymbolNameHeapId) {
-        if self
-            .births
-            .get(&id)
-            .is_some_and(|collectable| collectable.heap != heap)
-        {
-            self.births.remove(&id);
+        if heap_only_name.is_some() {
+            LIVE_HEAP_ONLY_SYMBOLS.fetch_add(1, Ordering::Relaxed);
         }
+        let old = self.births.insert(
+            id,
+            CollectableBirth {
+                heap,
+                birth,
+                heap_only_name,
+            },
+        );
+        debug_assert!(old.is_none(), "a new symbol id was already collectable");
     }
 
     /// A reclaimed id to reuse, if one is free and reuse is safe here.
@@ -78,6 +92,67 @@ impl CollectableSymbols {
 }
 
 impl SymbolRegistry {
+    /// Promote a collectable symbol to permanent lifetime (e.g., when a
+    /// foreign heap reads its name or the World attaches non-releasable cell
+    /// state such as a BLV, watcher, alias, or constant flag).
+    pub(super) fn pin_collectable_symbol(&mut self, id: SymId) {
+        let Some(entry) = self.collectable.births.remove(&id) else {
+            return;
+        };
+        if let Some(slot) = self.symbols.get_mut(id.0 as usize)
+            && slot.state == SymbolSlotState::Live
+        {
+            slot.lifetime = SymbolLifetime::Permanent;
+            if entry.heap_only_name.is_some() {
+                LIVE_HEAP_ONLY_SYMBOLS.fetch_sub(1, Ordering::Relaxed);
+                slot.name_origin = SymbolNameOrigin::LispObject;
+                if let Some(name_value) = self.name_values.get(&id).copied() {
+                    self.name_value_roots.insert(name_value);
+                }
+            }
+        } else if entry.heap_only_name.is_some() {
+            LIVE_HEAP_ONLY_SYMBOLS.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Make ID permanent when a heap other than its birth heap uses it.
+    pub(super) fn pin_if_foreign(&mut self, id: SymId, heap: SymbolNameHeapId) {
+        if self
+            .collectable
+            .births
+            .get(&id)
+            .is_some_and(|collectable| collectable.heap != heap)
+        {
+            self.pin_collectable_symbol(id);
+        }
+    }
+
+    fn collect_unmarked_live_heap_only_names(
+        &self,
+        heap: SymbolNameHeapId,
+        cycle_start: SymbolBirth,
+        keep_all: bool,
+        mut is_sym_marked: impl FnMut(SymId) -> bool,
+        mut is_val_marked: impl FnMut(TaggedValue) -> bool,
+    ) -> Vec<TaggedValue> {
+        let mut to_mark = Vec::new();
+        for (&id, collectable) in &self.collectable.births {
+            if collectable.heap != heap {
+                continue;
+            }
+            let Some(word) = collectable.heap_only_name else {
+                continue;
+            };
+            if keep_all || collectable.birth >= cycle_start || is_sym_marked(id) {
+                let value = word.value();
+                if !is_val_marked(value) {
+                    to_mark.push(value);
+                }
+            }
+        }
+        to_mark
+    }
+
     fn condemn_unmarked(
         &mut self,
         heap: SymbolNameHeapId,
@@ -85,14 +160,33 @@ impl SymbolRegistry {
         mut is_marked: impl FnMut(SymId) -> bool,
     ) -> Vec<SymId> {
         let mut condemned = Vec::new();
+        let mut condemned_heap_only = 0usize;
         self.collectable.births.retain(|&id, collectable| {
             let unreached =
                 collectable.heap == heap && collectable.birth < cycle_start && !is_marked(id);
             if unreached {
+                if collectable.heap_only_name.is_some() {
+                    condemned_heap_only += 1;
+                }
                 condemned.push(id);
             }
             !unreached
         });
+        if condemned_heap_only > 0 {
+            LIVE_HEAP_ONLY_SYMBOLS.fetch_sub(condemned_heap_only, Ordering::Relaxed);
+            // Detach `HeapOnly` name pointers BEFORE sweep can free the
+            // unmarked `StringObj`s so `name_values` never holds a dangling
+            // heap pointer across sweep.
+            for &id in &condemned {
+                if let Some(slot) = self.symbols.get_mut(id.0 as usize)
+                    && slot.state == SymbolSlotState::Live
+                    && slot.name_origin == SymbolNameOrigin::HeapOnly
+                {
+                    self.name_values.remove(&id);
+                    slot.state = SymbolSlotState::Condemned;
+                }
+            }
+        }
         condemned
     }
 
@@ -110,7 +204,11 @@ impl SymbolRegistry {
             // Only an uninterned symbol is ever condemned, and nothing interns
             // an existing symbol object. Keep a symbol that somehow became
             // canonical rather than free an obarray member.
-            if slot.state != SymbolSlotState::Live || slot.canonical {
+            if !matches!(
+                slot.state,
+                SymbolSlotState::Live | SymbolSlotState::Condemned
+            ) || slot.canonical
+            {
                 debug_assert!(false, "released a canonical or free symbol {id:?}");
                 continue;
             }
@@ -125,6 +223,10 @@ impl SymbolRegistry {
                     if let Some(name) = self.name_values.remove(&id) {
                         self.name_value_roots.release(name);
                     }
+                }
+                SymbolNameOrigin::HeapOnly => {
+                    // Already detached during `condemn_unmarked`, before sweep.
+                    self.name_values.remove(&id);
                 }
                 SymbolNameOrigin::ReaderAtom => {
                     self.reader_name_atoms.remove(&id);
@@ -160,6 +262,47 @@ impl SymbolRegistry {
             self.collectable.free_ids.push(id);
         }
     }
+}
+
+/// Fast atomic count of live `HeapOnly` collectable symbols across the process.
+#[inline]
+pub(crate) fn live_heap_only_symbol_count() -> usize {
+    LIVE_HEAP_ONLY_SYMBOLS.load(Ordering::Relaxed)
+}
+
+/// Pin a collectable uninterned symbol permanent (used by `Obarray` when
+/// attaching non-releasable cell state such as BLV, alias, watcher, or
+/// constant status).
+#[inline]
+pub(crate) fn pin_collectable_symbol(id: SymId) {
+    if is_canonical_id(id) {
+        return;
+    }
+    global_symbol_registry().write().pin_collectable_symbol(id);
+}
+
+/// Collect unmarked `StringObj` names of live `HeapOnly` collectable symbols
+/// belonging to `heap` so the stopped-world mark fixpoint keeps them (and
+/// their text-property intervals) alive while unmarked dead symbols free their
+/// `StringObj` names in the same GC cycle.
+pub(crate) fn collect_unmarked_live_heap_only_symbol_names(
+    heap: usize,
+    cycle_start: SymbolBirth,
+    keep_all: bool,
+    is_sym_marked: impl FnMut(SymId) -> bool,
+    is_val_marked: impl FnMut(TaggedValue) -> bool,
+) -> Vec<TaggedValue> {
+    if live_heap_only_symbol_count() == 0 {
+        return Vec::new();
+    }
+    let registry = global_symbol_registry().read();
+    registry.collect_unmarked_live_heap_only_names(
+        SymbolNameHeapId(heap),
+        cycle_start,
+        keep_all,
+        is_sym_marked,
+        is_val_marked,
+    )
 }
 
 /// The birth sequence a collection starting now records: every collectable

@@ -405,8 +405,9 @@ pub use reclaim::SymbolBirth;
 #[doc(hidden)]
 pub use reclaim::is_collectable_for_test;
 pub(crate) use reclaim::{
-    condemn_unmarked_symbols, release_unreached_slots, return_released_ids_to_free_list,
-    symbol_birth_watermark,
+    collect_unmarked_live_heap_only_symbol_names, condemn_unmarked_symbols,
+    live_heap_only_symbol_count, pin_collectable_symbol, release_unreached_slots,
+    return_released_ids_to_free_list, symbol_birth_watermark,
 };
 pub(crate) mod shared;
 #[cfg(not(feature = "test-support"))]
@@ -480,13 +481,26 @@ impl std::fmt::Debug for SymId {
         match global_symbol_registry().try_read() {
             Some(registry) => match registry.slot(*self) {
                 Some(slot) => {
-                    let name = registry.names.resolve_lisp_string(slot.name);
-                    write!(
-                        f,
-                        "SymId({} {})",
-                        self.0,
-                        format_lisp_symbol_name_for_diagnostic(name)
-                    )
+                    if slot.name != NO_NAME_ATOM {
+                        let name = registry.names.resolve_lisp_string(slot.name);
+                        write!(
+                            f,
+                            "SymId({} {})",
+                            self.0,
+                            format_lisp_symbol_name_for_diagnostic(name)
+                        )
+                    } else if let Some(value) = registry.resolve_name_value(*self)
+                        && let Some(name) = value.as_lisp_string()
+                    {
+                        write!(
+                            f,
+                            "SymId({} {})",
+                            self.0,
+                            format_lisp_symbol_name_for_diagnostic(name)
+                        )
+                    } else {
+                        write!(f, "SymId({})", self.0)
+                    }
                 }
                 None => write!(f, "SymId({})", self.0),
             },
@@ -1239,6 +1253,12 @@ impl SymbolNameRootIndex {
 /// sites use `AtomOnly` or an exact frozen `ReaderAtom`; the first Lisp-visible
 /// `symbol-name` read materializes
 /// one heap-local string from the atom and subsequent reads reuse it.
+/// Sentinel [`NameId`] for [`SymbolNameOrigin::HeapOnly`] collectable
+/// uninterned symbols that have not needed a process-lifetime name atom.
+///
+/// `NameId(u32::MAX)` is already reserved globally (see `SymbolCacheEntry`).
+const NO_NAME_ATOM: NameId = NameId(u32::MAX);
+
 #[derive(Clone, Copy, Debug)]
 enum NewSymbolName {
     /// No Lisp string object was involved; the interned name atom is the whole
@@ -1247,8 +1267,13 @@ enum NewSymbolName {
     /// A reader-created, frozen spelling with a different representation from
     /// the identity atom. No Lisp caller can already hold this name object.
     ReaderAtom(NameAtomRef),
-    /// GNU's case: this string object IS the symbol's name.
+    /// GNU's case for permanent symbols: this string object IS the symbol's
+    /// name, unconditionally rooted in `name_value_roots`.
     LispObject(SymbolNameValue),
+    /// Collectable uninterned symbol whose exact Lisp string object is traced
+    /// conditionally by the birth heap's collector without interning a
+    /// process-lifetime name atom or adding an entry to `name_value_roots`.
+    HeapOnly(SymbolNameValue),
 }
 
 /// Storage selected for a symbol's first Lisp-visible name.
@@ -1262,6 +1287,7 @@ enum SymbolNameOrigin {
     AtomOnly,
     ReaderAtom,
     LispObject,
+    HeapOnly,
 }
 
 /// The Lisp-visible name of a symbol, keeping GNU's two ownership cases
@@ -1311,6 +1337,7 @@ impl NewSymbolName {
             Self::AtomOnly => SymbolNameOrigin::AtomOnly,
             Self::ReaderAtom(_) => SymbolNameOrigin::ReaderAtom,
             Self::LispObject(_) => SymbolNameOrigin::LispObject,
+            Self::HeapOnly(_) => SymbolNameOrigin::HeapOnly,
         }
     }
 
@@ -1320,6 +1347,17 @@ impl NewSymbolName {
         let heap_id = crate::tagged::gc::current_tagged_heap_identity()
             .expect("a Lisp symbol name value requires an installed tagged heap");
         Self::LispObject(SymbolNameValue {
+            word: HeapNameWord::of(value),
+            heap_id: SymbolNameHeapId(heap_id),
+        })
+    }
+
+    /// Adopt a Lisp string object for a collectable uninterned symbol without
+    /// interning a permanent name atom or pinning it in `name_value_roots`.
+    fn from_heap_only_object(value: TaggedValue) -> Self {
+        let heap_id = crate::tagged::gc::current_tagged_heap_identity()
+            .expect("a Lisp symbol name value requires an installed tagged heap");
+        Self::HeapOnly(SymbolNameValue {
             word: HeapNameWord::of(value),
             heap_id: SymbolNameHeapId(heap_id),
         })
@@ -1347,7 +1385,11 @@ static_assertions::assert_eq_size!(SymbolSlot, [u8; 8]);
 #[repr(u8)]
 enum SymbolSlotState {
     Live,
-    /// The collector reclaimed the symbol; the id waits on the free list.
+    /// Condemned at STW mark finish (for `HeapOnly` symbols whose name object
+    /// is detached before sweep can free it), waiting for World cell reset.
+    Condemned,
+    /// The collector reclaimed the symbol; the id waits on the free list (or
+    /// G6 QSBR grace period before entering the free list).
     Released,
 }
 
@@ -1504,7 +1546,9 @@ impl SymbolRegistry {
         crate::value::add_wrapping(crate::tagged::gc::MemoryUseCountSlot::Symbols, 1);
         let birth_heap = if lifetime == SymbolLifetime::Collectable && !canonical {
             match name_value {
-                NewSymbolName::LispObject(name_value) => Some(name_value.heap_id),
+                NewSymbolName::LispObject(name_value) | NewSymbolName::HeapOnly(name_value) => {
+                    Some(name_value.heap_id)
+                }
                 NewSymbolName::AtomOnly | NewSymbolName::ReaderAtom(_) => {
                     crate::tagged::gc::current_tagged_heap_identity().map(SymbolNameHeapId)
                 }
@@ -1537,16 +1581,27 @@ impl SymbolRegistry {
                 id
             }
         };
+        let heap_only_name = match name_value {
+            NewSymbolName::HeapOnly(nv) => Some(nv.word),
+            _ => None,
+        };
         if let Some(heap) = birth_heap {
-            self.collectable.note_birth(id, heap);
+            self.collectable.note_birth(id, heap, heap_only_name);
         }
-        if let NewSymbolName::LispObject(name_value) = name_value {
-            let old = self.name_values.insert(id, name_value);
-            debug_assert!(old.is_none(), "new symbol id already had a name value");
-            self.name_value_roots.insert(name_value);
-        }
-        if let NewSymbolName::ReaderAtom(atom) = name_value {
-            self.reader_name_atoms.insert(id, atom);
+        match name_value {
+            NewSymbolName::LispObject(name_value) => {
+                let old = self.name_values.insert(id, name_value);
+                debug_assert!(old.is_none(), "new symbol id already had a name value");
+                self.name_value_roots.insert(name_value);
+            }
+            NewSymbolName::HeapOnly(name_value) => {
+                let old = self.name_values.insert(id, name_value);
+                debug_assert!(old.is_none(), "new symbol id already had a name value");
+            }
+            NewSymbolName::ReaderAtom(atom) => {
+                self.reader_name_atoms.insert(id, atom);
+            }
+            NewSymbolName::AtomOnly => {}
         }
         if canonical {
             self.canonical_by_name.insert(name, id);
@@ -1621,6 +1676,15 @@ impl SymbolRegistry {
         name_value: TaggedValue,
         lifetime: SymbolLifetime,
     ) -> SymId {
+        if lifetime == SymbolLifetime::Collectable {
+            debug_assert!(name_value.is_string(), "symbol name value must be a string");
+            return self.alloc_symbol_with_lifetime(
+                NO_NAME_ATOM,
+                false,
+                NewSymbolName::from_heap_only_object(name_value),
+                SymbolLifetime::Collectable,
+            );
+        }
         let name = self
             .names
             .intern_lisp_string(name_value.as_lisp_string().expect("string name"));
@@ -1688,15 +1752,23 @@ impl SymbolRegistry {
         self.alloc_symbol_with_lifetime(identity, canonical, origin, lifetime)
     }
 
-    fn resolve_name_template(&self, id: SymId) -> &'static LispString {
-        if self.slot(id).expect("valid symbol id").name_origin == SymbolNameOrigin::ReaderAtom {
-            self.reader_name_atoms
-                .get(&id)
-                .expect("reader name atom exists")
-                .0
+    fn try_resolve_name_template(&self, id: SymId) -> Option<&'static LispString> {
+        let slot = self.slot(id).expect("valid symbol id");
+        if slot.name_origin == SymbolNameOrigin::ReaderAtom {
+            Some(
+                self.reader_name_atoms
+                    .get(&id)
+                    .expect("reader name atom exists")
+                    .0,
+            )
         } else {
-            self.resolve_lisp_string(id)
+            self.try_resolve_lisp_string(id)
         }
+    }
+
+    fn resolve_name_template(&self, id: SymId) -> &'static LispString {
+        self.try_resolve_name_template(id)
+            .expect("symbol name atom must be materialized before resolve_name_template")
     }
 
     fn lookup(&self, s: &str) -> Option<SymId> {
@@ -1737,11 +1809,45 @@ impl SymbolRegistry {
     /// name reads go through [`Self::resolve_name_value`] instead, which is
     /// what `symbol-name` prefers.
     #[inline]
-    fn resolve_lisp_string(&self, id: SymId) -> &'static LispString {
+    fn try_resolve_lisp_string(&self, id: SymId) -> Option<&'static LispString> {
         let slot = self
             .slot(id)
             .unwrap_or_else(|| panic!("invalid symbol id {:?}", id));
-        self.names.resolve_lisp_string(slot.name)
+        if slot.name == NO_NAME_ATOM {
+            return None;
+        }
+        Some(self.names.resolve_lisp_string(slot.name))
+    }
+
+    #[inline]
+    fn resolve_lisp_string(&self, id: SymId) -> &'static LispString {
+        self.try_resolve_lisp_string(id)
+            .expect("symbol name atom must be materialized before resolve_lisp_string")
+    }
+
+    /// Lazily intern a process-lifetime name atom for a `HeapOnly` symbol when
+    /// a legacy `&'static` or `NameId` API explicitly requests one.
+    fn ensure_name_atom(&mut self, id: SymId) -> NameId {
+        let slot = self
+            .slot(id)
+            .unwrap_or_else(|| panic!("invalid symbol id {:?}", id));
+        if slot.name != NO_NAME_ATOM {
+            return slot.name;
+        }
+        let name_val = self
+            .name_values
+            .get(&id)
+            .copied()
+            .expect("HeapOnly symbol must carry an exact Lisp name value");
+        let name_id = self.names.intern_lisp_string(
+            name_val
+                .word
+                .value()
+                .as_lisp_string()
+                .expect("registered symbol name value remains a string"),
+        );
+        self.symbols[id.0 as usize].name = name_id;
+        name_id
     }
 
     #[inline]
@@ -1753,7 +1859,10 @@ impl SymbolRegistry {
         let slot = self
             .slot(id)
             .unwrap_or_else(|| panic!("invalid symbol id {:?}", id));
-        if slot.name_origin == SymbolNameOrigin::LispObject {
+        if matches!(
+            slot.name_origin,
+            SymbolNameOrigin::LispObject | SymbolNameOrigin::HeapOnly
+        ) {
             note_exact_symbol_name_value_probe();
             if let Some(value) = self
                 .name_values
@@ -1780,26 +1889,41 @@ impl SymbolRegistry {
     }
 
     #[inline]
-    fn resolve_lisp_visible_name(&self, id: SymId) -> LispVisibleSymbolName {
+    fn try_resolve_lisp_visible_name(&self, id: SymId) -> Option<LispVisibleSymbolName> {
         if let Some(value) = self.resolve_name_value(id) {
             debug_assert!(
                 value.is_string(),
                 "a registered symbol name object remains a string"
             );
-            LispVisibleSymbolName::LispObject(value)
+            Some(LispVisibleSymbolName::LispObject(value))
         } else {
-            LispVisibleSymbolName::Atom {
+            Some(LispVisibleSymbolName::Atom {
                 symbol: id,
-                string: self.resolve_name_template(id),
-            }
+                string: self.try_resolve_name_template(id)?,
+            })
         }
     }
 
     #[inline]
-    fn name_id(&self, id: SymId) -> NameId {
-        self.slot(id)
+    fn resolve_lisp_visible_name(&self, id: SymId) -> LispVisibleSymbolName {
+        self.try_resolve_lisp_visible_name(id)
+            .expect("symbol name must be available in heap or atom table")
+    }
+
+    #[inline]
+    fn try_name_id(&self, id: SymId) -> Option<NameId> {
+        let name = self
+            .slot(id)
             .unwrap_or_else(|| panic!("invalid symbol id {:?}", id))
-            .name
+            .name;
+        (name != NO_NAME_ATOM).then_some(name)
+    }
+
+    #[inline]
+    #[cfg(test)]
+    fn name_id(&self, id: SymId) -> NameId {
+        self.try_name_id(id)
+            .expect("symbol name atom must be materialized before name_id")
     }
 
     #[inline]
@@ -1818,21 +1942,31 @@ impl SymbolRegistry {
         let mut symbol_names = Vec::with_capacity(self.symbols.len());
         let mut canonical = Vec::with_capacity(self.symbols.len());
         for (index, slot) in self.symbols.iter().enumerate() {
-            if slot.state == SymbolSlotState::Released {
-                // Image ids are positions in this table, so a reclaimed slot
-                // keeps its place. Nothing live names it; the restored
-                // placeholder is an unreferenced uninterned symbol.
-                symbol_names.push(slot.name.0);
+            if slot.state != SymbolSlotState::Live {
+                // Image ids are positions in this table, so a reclaimed or
+                // condemned slot keeps its place. Nothing live names it; the
+                // restored placeholder is an unreferenced uninterned symbol.
+                symbol_names.push(0);
                 canonical.push(false);
                 continue;
             }
-            let name_index = if slot.name_origin == SymbolNameOrigin::ReaderAtom {
-                let exact = self.reader_name_atoms[&SymId(index as u32)].0;
-                let index = u32::try_from(names.len()).expect("dump name index fits u32");
-                names.push(exact.clone());
-                index
-            } else {
-                slot.name.0
+            let name_index = match slot.name_origin {
+                SymbolNameOrigin::ReaderAtom => {
+                    let exact = self.reader_name_atoms[&SymId(index as u32)].0;
+                    let index = u32::try_from(names.len()).expect("dump name index fits u32");
+                    names.push(exact.clone());
+                    index
+                }
+                SymbolNameOrigin::HeapOnly => {
+                    let name_val = self.name_values[&SymId(index as u32)].word.value();
+                    let exact = name_val
+                        .as_lisp_string()
+                        .expect("live HeapOnly symbol carries a string name");
+                    let index = u32::try_from(names.len()).expect("dump name index fits u32");
+                    names.push(exact.clone());
+                    index
+                }
+                SymbolNameOrigin::AtomOnly | SymbolNameOrigin::LispObject => slot.name.0,
             };
             symbol_names.push(name_index);
             canonical.push(slot.canonical);
@@ -2029,11 +2163,18 @@ impl SymbolRegistry {
         #[cfg(all(any(test, feature = "test-support"), debug_assertions))]
         {
             let mut unique = FxHashMap::default();
-            for name_value in self
-                .name_values
-                .values()
-                .filter(|name_value| name_value.heap_id == heap_id)
-            {
+            for (&id, name_value) in self.name_values.iter() {
+                if name_value.heap_id != heap_id {
+                    continue;
+                }
+                if self
+                    .slot(id)
+                    .is_some_and(|slot| slot.name_origin == SymbolNameOrigin::HeapOnly)
+                {
+                    // `HeapOnly` names are traced conditionally by the birth
+                    // heap's collector, not unconditionally rooted here.
+                    continue;
+                }
                 unique.insert(SymbolNameObjectId::of(name_value.word), name_value.word);
             }
             for value in self
@@ -2129,6 +2270,13 @@ pub fn restore_runtime_interner(
 #[doc(hidden)]
 pub fn symbol_span_total() -> usize {
     global_symbol_registry().read().symbol_span()
+}
+
+/// Number of permanent name atoms interned in `StringInterner`.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn name_span_total() -> usize {
+    global_symbol_registry().read().name_span()
 }
 
 /// Intern a string using the global runtime symbol registry.
@@ -2301,8 +2449,16 @@ pub fn make_uninterned_reader_symbol(name: LispString) -> SymId {
 
 /// The Lisp reader's `#:NAME`: an uninterned symbol the collector reclaims
 /// once the read form that holds it is garbage.
+///
+/// When a tagged heap is installed (the normal Lisp reader path), allocates a
+/// heap string for `name` and uses [`SymbolNameOrigin::HeapOnly`] so repeated
+/// `#:g1`, `#:g2`, ... reads never leak permanent atoms in `StringInterner`.
 #[doc(hidden)]
 pub fn make_collectable_uninterned_reader_symbol(name: LispString) -> SymId {
+    if crate::tagged::gc::current_tagged_heap_identity().is_some() {
+        let name_value = TaggedValue::heap_string(name);
+        return make_collectable_uninterned_symbol_with_name_value(name_value);
+    }
     global_symbol_registry().write().intern_reader_name(
         name,
         ReaderSymbolKind::Uninterned(SymbolLifetime::Collectable),
@@ -2409,10 +2565,15 @@ pub fn symbol_name_id(id: SymId) -> NameId {
     if let Some(name_id) = thread_local_name_id(id) {
         return name_id;
     }
-    let registry = global_symbol_registry().read();
-    let name_id = registry.name_id(id);
-    let cacheable = registry.is_tls_cacheable_id(id);
-    drop(registry);
+    let (name_id, cacheable) = {
+        let registry = global_symbol_registry().read();
+        let cacheable = registry.is_tls_cacheable_id(id);
+        (registry.try_name_id(id), cacheable)
+    };
+    let name_id = match name_id {
+        Some(name_id) => name_id,
+        None => global_symbol_registry().write().ensure_name_atom(id),
+    };
     if cacheable {
         thread_local_record_name_id(id, name_id);
     }
@@ -2482,11 +2643,22 @@ pub fn resolve_sym(id: SymId) -> &'static str {
     {
         return s;
     }
-    let registry = global_symbol_registry().read();
-    let name_value = registry.resolve_lisp_string(id);
-    let is_canonical = registry.is_canonical_id(id);
-    let cacheable = registry.is_tls_cacheable_id(id);
-    drop(registry);
+    let (name_value, is_canonical, cacheable) = {
+        let registry = global_symbol_registry().read();
+        (
+            registry.try_resolve_lisp_string(id),
+            registry.is_canonical_id(id),
+            registry.is_tls_cacheable_id(id),
+        )
+    };
+    let name_value = match name_value {
+        Some(name) => name,
+        None => {
+            let mut registry = global_symbol_registry().write();
+            let atom = registry.ensure_name_atom(id);
+            registry.names.resolve_lisp_string(atom)
+        }
+    };
     if cacheable {
         thread_local_record_canonical(id, is_canonical);
         if is_canonical {
@@ -2508,10 +2680,21 @@ pub fn resolve_sym_lisp_string(id: SymId) -> &'static LispString {
     }
     #[cfg(any(test, feature = "test-support"))]
     note_resolve_sym_lisp_string_registry_read();
-    let registry = global_symbol_registry().read();
-    let name = registry.resolve_lisp_string(id);
-    let cacheable = registry.is_tls_cacheable_id(id);
-    drop(registry);
+    let (name, cacheable) = {
+        let registry = global_symbol_registry().read();
+        (
+            registry.try_resolve_lisp_string(id),
+            registry.is_tls_cacheable_id(id),
+        )
+    };
+    let name = match name {
+        Some(name) => name,
+        None => {
+            let mut registry = global_symbol_registry().write();
+            let atom = registry.ensure_name_atom(id);
+            registry.names.resolve_lisp_string(atom)
+        }
+    };
     if cacheable {
         thread_local_record_name(id, name);
     }
@@ -2619,13 +2802,26 @@ fn resolve_lisp_visible_symbol_name_uncached(
     id: SymId,
     heap_id: Option<SymbolNameHeapId>,
 ) -> LispVisibleSymbolName {
-    let registry = global_symbol_registry().read();
-    let name = registry.resolve_lisp_visible_name(id);
-    let cacheable = registry.is_tls_cacheable_id(id);
-    // Pair the epoch with the resolved view under the same lock. Reading it
-    // after unlocking could label an old atom with a newly materialized epoch.
-    let epoch = SYMBOL_NAME_MATERIALIZATION_EPOCH.load(Ordering::Acquire);
-    drop(registry);
+    let (name, cacheable, epoch) = {
+        let registry = global_symbol_registry().read();
+        let name = registry.try_resolve_lisp_visible_name(id);
+        let cacheable = registry.is_tls_cacheable_id(id);
+        // Pair the epoch with the resolved view under the same lock. Reading it
+        // after unlocking could label an old atom with a newly materialized epoch.
+        let epoch = SYMBOL_NAME_MATERIALIZATION_EPOCH.load(Ordering::Acquire);
+        (name, cacheable, epoch)
+    };
+    let (name, cacheable, epoch) = match name {
+        Some(name) => (name, cacheable, epoch),
+        None => {
+            let mut registry = global_symbol_registry().write();
+            let _ = registry.ensure_name_atom(id);
+            let name = registry.resolve_lisp_visible_name(id);
+            let cacheable = registry.is_tls_cacheable_id(id);
+            let epoch = SYMBOL_NAME_MATERIALIZATION_EPOCH.load(Ordering::Acquire);
+            (name, cacheable, epoch)
+        }
+    };
     if cacheable {
         // Diagnostics can resolve names after this cache's thread-local destructor
         // has run. The registry remains available, so caching is optional there.
@@ -2664,7 +2860,18 @@ pub fn materialize_symbol_name_value(id: SymId) -> TaggedValue {
         if let Some(value) = registry.resolve_name_value_in_heap(id, heap_id) {
             return value;
         }
-        registry.resolve_name_template(id)
+        registry.try_resolve_name_template(id)
+    };
+    let atom = match atom {
+        Some(atom) => atom,
+        None => {
+            let mut registry = global_symbol_registry().write();
+            if let Some(value) = registry.resolve_name_value_in_heap(id, heap_id) {
+                return value;
+            }
+            let _ = registry.ensure_name_atom(id);
+            registry.resolve_name_template(id)
+        }
     };
 
     let materialized = TaggedValue::heap_string(atom.clone());
@@ -2675,7 +2882,7 @@ pub fn materialize_symbol_name_value(id: SymId) -> TaggedValue {
 
     // Another heap reading the name means the symbol left its birth heap,
     // whose collector alone decides reclamation.
-    registry.collectable.pin_if_foreign(id, heap_id);
+    registry.pin_if_foreign(id, heap_id);
     let key = MaterializedSymbolNameKey {
         heap_id,
         symbol: id,

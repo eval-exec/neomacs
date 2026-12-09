@@ -2240,6 +2240,7 @@ impl TaggedHeap {
             marked |= self.mark_reached_killed_buffers();
             marked |= self.mark_reached_deleted_frames();
             marked |= self.mark_reached_deleted_windows();
+            marked |= self.mark_reached_heap_only_symbol_names();
             // Drain whatever those surviving entries reached, then re-check.
             self.mark_all();
             if !marked {
@@ -2279,7 +2280,8 @@ impl TaggedHeap {
             let buffers = self.mark_reached_killed_buffers();
             let frames = self.mark_reached_deleted_frames();
             let windows = self.mark_reached_deleted_windows();
-            if !(processes || buffers || frames || windows) {
+            let symbol_names = self.mark_reached_heap_only_symbol_names();
+            if !(processes || buffers || frames || windows || symbol_names) {
                 break;
             }
             self.mark_all();
