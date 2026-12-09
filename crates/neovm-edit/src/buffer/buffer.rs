@@ -43,7 +43,7 @@ pub use super::text::{BufferTextBackendKind, ImplementedBufferTextBackendKind};
 // buffer.h:330-462.
 use super::overlay::{OverlayList, OverlaySnapshot};
 use super::shared::{SavedPointBeforeCommand, SharedUndoState};
-use super::text_props::{ObjectIntervalRun, TextPropertyTable};
+use super::text_props::{ObjectIntervalPlistRun, ObjectIntervalRun, TextPropertyTable};
 use super::undo;
 #[cfg(any(test, feature = "test-support"))]
 use super::visited_file_modtime::BaseVisitedFileModtime;
@@ -4563,6 +4563,12 @@ impl Buffer {
     pub fn text_props_object_interval_runs(&self) -> Vec<ObjectIntervalRun> {
         self.text
             .text_props_object_interval_runs(self.total_char_len())
+    }
+
+    #[doc(hidden)]
+    pub fn text_props_object_interval_plist_runs(&self) -> Vec<ObjectIntervalPlistRun> {
+        self.text
+            .text_props_object_interval_plist_runs(self.total_char_len())
     }
 
     #[cfg(any(test, feature = "test-support"))]

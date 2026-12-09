@@ -219,6 +219,43 @@ fn oracle_prop_sparse_interval_delete_preserves_queries_and_anchors() {
 }
 
 #[test]
+fn oracle_prop_buffer_object_intervals_shares_live_plists() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"
+(with-temp-buffer
+  (let ((first-value (vector 'first))
+        (last-value (list 'last))
+        (replacement (vector 'replacement)))
+    (insert "abc")
+    (put-text-property 1 2 'token first-value)
+    (put-text-property 3 4 'token last-value)
+    (let* ((one (object-intervals (current-buffer)))
+           (two (object-intervals (current-buffer)))
+           (first-plist (nth 2 (nth 0 one)))
+           (last-plist (nth 2 (nth 2 one)))
+           (identity
+            (list (eq one two)
+                  (eq (car one) (car two))
+                  (eq first-plist (nth 2 (nth 0 two)))
+                  (eq last-plist (nth 2 (nth 2 two)))
+                  (eq first-plist (text-properties-at 1))
+                  (eq last-plist (text-properties-at 3))
+                  (eq (plist-get last-plist 'token) last-value))))
+      (put-text-property 1 2 'token replacement)
+      (list (mapcar (lambda (run) (list (car run) (cadr run)
+                                       (and (nth 2 run) t)))
+                    one)
+            identity
+            (eq (plist-get first-plist 'token) replacement)
+            (eq (get-text-property 1 'token) replacement)))))
+"#;
+    let expect =
+        expect_test::expect![[r#""OK (((0 1 t) (1 2 nil) (2 3 t)) (nil nil t t t t t) t t)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
 fn oracle_prop_propertize_preserves_string() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 
