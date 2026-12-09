@@ -398,6 +398,15 @@ pub fn is_gnu_startup_uninterned_spelling(name: &str) -> bool {
 pub mod parallel;
 #[cfg(not(feature = "test-support"))]
 pub(crate) mod parallel;
+mod reclaim;
+#[doc(hidden)]
+pub use reclaim::SymbolBirth;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub use reclaim::is_collectable_for_test;
+pub(crate) use reclaim::{
+    condemn_unmarked_symbols, release_unreached_symbols, symbol_birth_watermark,
+};
 pub(crate) mod shared;
 #[cfg(not(feature = "test-support"))]
 mod well_known;
@@ -1148,26 +1157,67 @@ struct MaterializedSymbolNameKey {
 /// follows name-object identity, not symbol cardinality.
 #[derive(Debug, Default)]
 struct SymbolNameRootIndex {
-    by_heap: FxHashMap<SymbolNameHeapId, FxHashMap<SymbolNameObjectId, HeapNameWord>>,
+    by_heap: FxHashMap<SymbolNameHeapId, FxHashMap<SymbolNameObjectId, RootedNameObject>>,
+}
+
+/// One rooted name object and the number of symbol names that use it.
+///
+/// A reclaimed uninterned symbol releases its name; the object stops being a
+/// root once no remaining symbol names it, as GNU's sweep frees a dead
+/// symbol's name string with it.
+#[derive(Clone, Copy, Debug)]
+struct RootedNameObject {
+    word: HeapNameWord,
+    holders: u32,
+}
+
+impl RootedNameObject {
+    fn new(word: HeapNameWord) -> Self {
+        Self { word, holders: 1 }
+    }
+
+    fn retain(&mut self, word: HeapNameWord) {
+        debug_assert_eq!(
+            self.word, word,
+            "one symbol-name object identity mapped to different values"
+        );
+        self.holders = self.holders.saturating_add(1);
+    }
 }
 
 impl SymbolNameRootIndex {
     fn insert(&mut self, name: SymbolNameValue) {
-        let object_id = SymbolNameObjectId::of(name.word);
-        let old = self
-            .by_heap
+        self.by_heap
             .entry(name.heap_id)
             .or_default()
-            .insert(object_id, name.word);
-        debug_assert!(
-            old.is_none_or(|old| old == name.word),
-            "one symbol-name object identity mapped to different values"
-        );
+            .entry(SymbolNameObjectId::of(name.word))
+            .and_modify(|rooted| rooted.retain(name.word))
+            .or_insert_with(|| RootedNameObject::new(name.word));
+    }
+
+    /// Drop one symbol's use of NAME; the last use unroots the object.
+    fn release(&mut self, name: SymbolNameValue) {
+        let Some(by_object) = self.by_heap.get_mut(&name.heap_id) else {
+            debug_assert!(false, "released a name of an unrooted heap");
+            return;
+        };
+        let object_id = SymbolNameObjectId::of(name.word);
+        let Some(rooted) = by_object.get_mut(&object_id) else {
+            debug_assert!(false, "released an unrooted symbol-name object");
+            return;
+        };
+        rooted.holders -= 1;
+        if rooted.holders == 0 {
+            by_object.remove(&object_id);
+            if by_object.is_empty() {
+                self.by_heap.remove(&name.heap_id);
+            }
+        }
     }
 
     fn extend_roots(&self, roots: &mut Vec<TaggedValue>, heap_id: SymbolNameHeapId) {
         if let Some(by_object) = self.by_heap.get(&heap_id) {
-            roots.extend(by_object.values().map(|word| word.value()));
+            roots.extend(by_object.values().map(|rooted| rooted.word.value()));
         }
     }
 
@@ -1280,6 +1330,34 @@ struct SymbolSlot {
     name: NameId,
     canonical: bool,
     name_origin: SymbolNameOrigin,
+    /// Lives in padding already present in the slot.
+    state: SymbolSlotState,
+}
+
+/// Whether a registry slot currently holds a symbol.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+enum SymbolSlotState {
+    Live,
+    /// The collector reclaimed the symbol; the id waits on the free list.
+    Released,
+}
+
+/// Whether the collector may reclaim a symbol once nothing reaches it.
+///
+/// GNU sweeps every unmarked symbol that is not in the obarray
+/// (`sweep_symbols`, alloc.c). Neomacs reclaims only the uninterned symbols
+/// Lisp creates (`make-symbol`, the reader's `#:`, `intern` into another
+/// obarray): those are reachable only through Lisp values of the heap that
+/// made them, which its collector marks. Symbols Rust code creates may be held
+/// in Rust statics the collector never sees, so they stay permanent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[doc(hidden)]
+pub enum SymbolLifetime {
+    /// Lives for the process.
+    Permanent,
+    /// Reclaimed by the birth heap's full collection once unmarked.
+    Collectable,
 }
 
 #[doc(hidden)]
@@ -1314,7 +1392,10 @@ impl RestoredDumpSymbolTable {
     }
 }
 
-/// Process-global append-only registry of Lisp symbols.
+/// Process-global registry of Lisp symbols.
+///
+/// Ids are dense. A slot is reused only after the collector reclaimed its
+/// collectable uninterned symbol (see [`SymbolLifetime`] and `reclaim`).
 struct SymbolRegistry {
     names: StringInterner,
     symbols: Vec<SymbolSlot>,
@@ -1338,6 +1419,8 @@ struct SymbolRegistry {
     /// by object identity rather than symbol id: many uninterned symbols can
     /// share one name object, and seeding it once is sufficient.
     name_value_roots: SymbolNameRootIndex,
+    /// Uninterned symbols the collector may reclaim, with their birth heap.
+    collectable: reclaim::CollectableSymbols,
 }
 
 impl Default for SymbolRegistry {
@@ -1349,7 +1432,7 @@ impl Default for SymbolRegistry {
 #[derive(Clone, Copy, Debug)]
 enum ReaderSymbolKind {
     Canonical,
-    Uninterned,
+    Uninterned(SymbolLifetime),
 }
 
 impl SymbolRegistry {
@@ -1363,6 +1446,7 @@ impl SymbolRegistry {
             reader_name_storage: NameAtomStorage::new(),
             materialized_name_values: FxHashMap::default(),
             name_value_roots: SymbolNameRootIndex::default(),
+            collectable: reclaim::CollectableSymbols::default(),
         };
         let nil_name = registry.names.intern("nil");
         let nil_id = registry.alloc_symbol(nil_name, true, NewSymbolName::AtomOnly);
@@ -1395,16 +1479,50 @@ impl SymbolRegistry {
     }
 
     fn alloc_symbol(&mut self, name: NameId, canonical: bool, name_value: NewSymbolName) -> SymId {
-        let id = SymId(self.symbols.len() as u32);
+        self.alloc_symbol_with_lifetime(name, canonical, name_value, SymbolLifetime::Permanent)
+    }
+
+    fn alloc_symbol_with_lifetime(
+        &mut self,
+        name: NameId,
+        canonical: bool,
+        name_value: NewSymbolName,
+        lifetime: SymbolLifetime,
+    ) -> SymId {
         // GNU `syms_of_alloc` `symbols-consed` (`src/alloc.c:7429`) counts
         // every symbol object, interned or uninterned; this is the one place
         // a symbol id is handed out.
         crate::value::add_wrapping(crate::tagged::gc::MemoryUseCountSlot::Symbols, 1);
-        self.symbols.push(SymbolSlot {
+        let slot = SymbolSlot {
             name,
             canonical,
             name_origin: name_value.origin(),
-        });
+            state: SymbolSlotState::Live,
+        };
+        let id = match self.collectable.take_free_id() {
+            Some(id) => {
+                let reused = &mut self.symbols[id.0 as usize];
+                debug_assert_eq!(reused.state, SymbolSlotState::Released);
+                *reused = slot;
+                id
+            }
+            None => {
+                let id = SymId(self.symbols.len() as u32);
+                self.symbols.push(slot);
+                id
+            }
+        };
+        if lifetime == SymbolLifetime::Collectable && !canonical {
+            let heap = match name_value {
+                NewSymbolName::LispObject(name_value) => Some(name_value.heap_id),
+                NewSymbolName::AtomOnly | NewSymbolName::ReaderAtom(_) => {
+                    crate::tagged::gc::current_tagged_heap_identity().map(SymbolNameHeapId)
+                }
+            };
+            if let Some(heap) = heap {
+                self.collectable.note_birth(id, heap);
+            }
+        }
         if let NewSymbolName::LispObject(name_value) = name_value {
             let old = self.name_values.insert(id, name_value);
             debug_assert!(old.is_none(), "new symbol id already had a name value");
@@ -1420,7 +1538,9 @@ impl SymbolRegistry {
     }
 
     fn slot(&self, id: SymId) -> Option<&SymbolSlot> {
-        self.symbols.get(id.0 as usize)
+        self.symbols
+            .get(id.0 as usize)
+            .filter(|slot| slot.state == SymbolSlotState::Live)
     }
 
     /// Number of symbol ids allocated so far: the current `SymId` span.
@@ -1479,11 +1599,20 @@ impl SymbolRegistry {
         self.alloc_symbol(name, true, NewSymbolName::from_lisp_object(name_value))
     }
 
-    fn make_uninterned_symbol_with_name_value(&mut self, name_value: TaggedValue) -> SymId {
+    fn make_uninterned_symbol_with_name_value(
+        &mut self,
+        name_value: TaggedValue,
+        lifetime: SymbolLifetime,
+    ) -> SymId {
         let name = self
             .names
             .intern_lisp_string(name_value.as_lisp_string().expect("string name"));
-        self.alloc_symbol(name, false, NewSymbolName::from_lisp_object(name_value))
+        self.alloc_symbol_with_lifetime(
+            name,
+            false,
+            NewSymbolName::from_lisp_object(name_value),
+            lifetime,
+        )
     }
 
     /// A reader token has no pre-existing Lisp string identity to retain.
@@ -1531,15 +1660,15 @@ impl SymbolRegistry {
 
     fn intern_reader_name(&mut self, name: LispString, kind: ReaderSymbolKind) -> SymId {
         let identity = self.names.intern_lisp_string(&name);
-        let canonical = match kind {
-            ReaderSymbolKind::Canonical => true,
-            ReaderSymbolKind::Uninterned => false,
+        let (canonical, lifetime) = match kind {
+            ReaderSymbolKind::Canonical => (true, SymbolLifetime::Permanent),
+            ReaderSymbolKind::Uninterned(lifetime) => (false, lifetime),
         };
         if canonical && let Some(existing) = self.canonical_by_name.get(&identity) {
             return *existing;
         }
         let origin = self.reader_name_origin(name, identity);
-        self.alloc_symbol(identity, canonical, origin)
+        self.alloc_symbol_with_lifetime(identity, canonical, origin, lifetime)
     }
 
     fn resolve_name_template(&self, id: SymId) -> &'static LispString {
@@ -1666,6 +1795,14 @@ impl SymbolRegistry {
         let mut symbol_names = Vec::with_capacity(self.symbols.len());
         let mut canonical = Vec::with_capacity(self.symbols.len());
         for (index, slot) in self.symbols.iter().enumerate() {
+            if slot.state == SymbolSlotState::Released {
+                // Image ids are positions in this table, so a reclaimed slot
+                // keeps its place. Nothing live names it; the restored
+                // placeholder is an unreferenced uninterned symbol.
+                symbol_names.push(slot.name.0);
+                canonical.push(false);
+                continue;
+            }
             let name_index = if slot.name_origin == SymbolNameOrigin::ReaderAtom {
                 let exact = self.reader_name_atoms[&SymId(index as u32)].0;
                 let index = u32::try_from(names.len()).expect("dump name index fits u32");
@@ -1964,8 +2101,8 @@ pub fn restore_runtime_interner(
     restored
 }
 
-/// Number of symbol ids allocated so far. Neomacs never frees a symbol id, so
-/// this is also the live symbol count reported by `(garbage-collect)`.
+/// Number of symbol ids allocated so far, including reclaimed ids waiting on
+/// the free list.
 #[doc(hidden)]
 pub fn symbol_span_total() -> usize {
     global_symbol_registry().read().symbol_span()
@@ -2128,19 +2265,47 @@ pub fn intern_reader_name(name: LispString) -> SymId {
 }
 
 /// The reader's #: token likewise has no caller-owned string to adopt.
+///
+/// The symbol is [`SymbolLifetime::Permanent`]; the Lisp reader uses
+/// [`make_collectable_uninterned_reader_symbol`].
 #[doc(hidden)]
 pub fn make_uninterned_reader_symbol(name: LispString) -> SymId {
-    global_symbol_registry()
-        .write()
-        .intern_reader_name(name, ReaderSymbolKind::Uninterned)
+    global_symbol_registry().write().intern_reader_name(
+        name,
+        ReaderSymbolKind::Uninterned(SymbolLifetime::Permanent),
+    )
+}
+
+/// The Lisp reader's `#:NAME`: an uninterned symbol the collector reclaims
+/// once the read form that holds it is garbage.
+#[doc(hidden)]
+pub fn make_collectable_uninterned_reader_symbol(name: LispString) -> SymId {
+    global_symbol_registry().write().intern_reader_name(
+        name,
+        ReaderSymbolKind::Uninterned(SymbolLifetime::Collectable),
+    )
 }
 
 /// Create an uninterned symbol that stores NAME_VALUE as its exact name
 /// object, matching GNU `make-symbol`.
+///
+/// The symbol is [`SymbolLifetime::Permanent`]: Rust callers may keep it
+/// where the collector cannot see it. Lisp-level creation uses
+/// [`make_collectable_uninterned_symbol_with_name_value`].
 #[inline]
 pub fn make_uninterned_symbol_with_name_value(name_value: TaggedValue) -> SymId {
     let mut registry = global_symbol_registry().write();
-    registry.make_uninterned_symbol_with_name_value(name_value)
+    registry.make_uninterned_symbol_with_name_value(name_value, SymbolLifetime::Permanent)
+}
+
+/// GNU `make-symbol`: an uninterned symbol named by the NAME_VALUE object,
+/// which the collector of the current heap reclaims once no Lisp value
+/// reaches it. Only Lisp values may hold the result: a Rust static or side
+/// table the collector does not trace would keep a reused id.
+#[inline]
+pub fn make_collectable_uninterned_symbol_with_name_value(name_value: TaggedValue) -> SymId {
+    let mut registry = global_symbol_registry().write();
+    registry.make_uninterned_symbol_with_name_value(name_value, SymbolLifetime::Collectable)
 }
 
 /// Look up the canonical interned symbol id for a string without interning it.
@@ -2465,6 +2630,9 @@ pub fn materialize_symbol_name_value(id: SymId) -> TaggedValue {
         return value;
     }
 
+    // Another heap reading the name means the symbol left its birth heap,
+    // whose collector alone decides reclamation.
+    registry.collectable.pin_if_foreign(id, heap_id);
     let key = MaterializedSymbolNameKey {
         heap_id,
         symbol: id,

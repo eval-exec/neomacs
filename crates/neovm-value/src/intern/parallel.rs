@@ -111,7 +111,10 @@ pub(crate) fn name_publication_for_test(
             .map(|name| name.word.0),
         name.is_some_and(|name| {
             roots.is_some_and(|roots| {
-                roots.get(&SymbolNameObjectId::of(name.word)) == Some(&name.word)
+                roots
+                    .get(&SymbolNameObjectId::of(name.word))
+                    .map(|rooted| rooted.word)
+                    == Some(name.word)
             })
         }),
         roots.is_some_and(|roots| roots.contains_key(&SymbolNameObjectId(losing_name))),

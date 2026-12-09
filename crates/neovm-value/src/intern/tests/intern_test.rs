@@ -898,7 +898,8 @@ fn reader_name_templates_preserve_first_encoding_without_gc_roots() {
         symbol
     );
     assert!(registry.resolve_name_template(symbol).is_multibyte());
-    let uninterned = registry.intern_reader_name(ub, ReaderSymbolKind::Uninterned);
+    let uninterned =
+        registry.intern_reader_name(ub, ReaderSymbolKind::Uninterned(SymbolLifetime::Permanent));
     assert_ne!(symbol, uninterned);
     assert!(!registry.resolve_name_template(uninterned).is_multibyte());
     let mut roots = Vec::new();
@@ -917,7 +918,7 @@ fn reader_name_templates_round_trip_dump_without_changing_identity() {
     );
     let ub = registry.intern_reader_name(
         LispString::from_unibyte_slice(b"reader-dump-shared"),
-        ReaderSymbolKind::Uninterned,
+        ReaderSymbolKind::Uninterned(SymbolLifetime::Permanent),
     );
     let declared = LispString::from_emacs_bytes_with_declared_chars(
         b"reader-dump-count".to_vec(),
@@ -1001,8 +1002,14 @@ fn reader_name_templates_preserve_count_proof_independently_of_identity() {
             (computed, supplied)
         };
         let expected_kind = second.character_count_kind();
-        let first = registry.intern_reader_name(first, ReaderSymbolKind::Uninterned);
-        let second = registry.intern_reader_name(second, ReaderSymbolKind::Uninterned);
+        let first = registry.intern_reader_name(
+            first,
+            ReaderSymbolKind::Uninterned(SymbolLifetime::Permanent),
+        );
+        let second = registry.intern_reader_name(
+            second,
+            ReaderSymbolKind::Uninterned(SymbolLifetime::Permanent),
+        );
         assert_eq!(registry.name_id(first), registry.name_id(second));
         assert_eq!(
             registry

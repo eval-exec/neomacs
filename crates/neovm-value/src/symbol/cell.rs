@@ -1525,11 +1525,18 @@ pub(super) fn read_symbol_children<const MAJOR: bool>(
         }
         // Consistent snapshot. `is_heap_object()` excludes fixnums, nil, symbol
         // ids and UNBOUND, so the Plainval gate never traces a non-heap word.
-        if let ValueCell::Plain(plain) = CellWord::new(word).decode(redirect)
-            && (plain.is_heap_object()
-                || (MAJOR && matches!(plain.kind(), crate::tagged::value::ValueKind::Symbol(_))))
-        {
-            push(plain);
+        match CellWord::new(word).decode(redirect) {
+            ValueCell::Plain(plain)
+                if plain.is_heap_object()
+                    || (MAJOR
+                        && matches!(plain.kind(), crate::tagged::value::ValueKind::Symbol(_))) =>
+            {
+                push(plain);
+            }
+            // GNU marks a varalias target (alloc.c, SYMBOL_VARALIAS); only a
+            // full collection's symbol marks decide reclamation.
+            ValueCell::Alias(target) if MAJOR => push(Value::from_sym_id(target)),
+            _ => {}
         }
         if function.is_heap_object()
             || (MAJOR && matches!(function.kind(), crate::tagged::value::ValueKind::Symbol(_)))

@@ -279,6 +279,7 @@ const _: () = {
                 + size_of::<super::ObjectArena<super::BoolVectorObj>>()
                 + 2 * size_of::<usize>()
                 + size_of::<Option<std::sync::Arc<super::era_cons_pool::EraPoolShared>>>()
+                + size_of::<super::symbol_reclaim::SymbolReclaim>()
     );
     assert!(align_of::<TaggedHeap>() == 8);
     assert!(offset_of!(TaggedHeap, mutator_gc) == 24);

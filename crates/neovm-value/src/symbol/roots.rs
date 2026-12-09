@@ -22,11 +22,14 @@ impl Obarray {
                         roots.push(v);
                     }
                 }
-                // Alias:     a SymId, not a heap ref.
+                // Alias: GNU `mark_object` marks the target symbol
+                // (alloc.c, SYMBOL_VARALIAS), which keeps an uninterned
+                // target from being reclaimed under its alias.
+                ValueCell::Alias(target) => roots.push(Value::from_sym_id(target)),
                 // Forwarded: 'static forwarder metadata (owned values are
                 //            traced from `value_fwds` below).
                 // Localized: BLV contents traced via self.blvs below.
-                ValueCell::Alias(_) | ValueCell::Forwarded(_) | ValueCell::Localized(_) => {}
+                ValueCell::Forwarded(_) | ValueCell::Localized(_) => {}
             }
             roots.push(sym.function.load_atomic());
             roots.push(sym.plist.load_atomic());

@@ -320,14 +320,28 @@ impl Context {
                 .iter()
                 .flat_map(|state| state.specpdl.iter()),
         ) {
+            // GNU `mark_specpdl` marks each binding's symbol with its saved
+            // value (eval.c): unwinding writes the symbol's cell, so a bound
+            // uninterned symbol must not be reclaimed while bound.
             match entry {
-                SpecBinding::Let { old_value, .. } => {
+                SpecBinding::Let {
+                    sym_id, old_value, ..
+                } => {
+                    visit(Value::from_sym_id(*sym_id));
                     if let Some(value) = old_value.get() {
                         visit(value);
                     }
                 }
-                SpecBinding::LetLocal { old_value, .. } => visit(*old_value),
-                SpecBinding::LetDefault { old_value, .. } => {
+                SpecBinding::LetLocal {
+                    sym_id, old_value, ..
+                } => {
+                    visit(Value::from_sym_id(*sym_id));
+                    visit(*old_value);
+                }
+                SpecBinding::LetDefault {
+                    sym_id, old_value, ..
+                } => {
+                    visit(Value::from_sym_id(*sym_id));
                     if let Some(value) = old_value.get() {
                         visit(value);
                     }

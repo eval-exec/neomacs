@@ -377,6 +377,7 @@ impl TaggedHeap {
         // -- Seed gray queue from roots --
         self.gray_queue.clear();
         self.marked_symbols.clear();
+        self.symbol_reclaim.begin_cycle();
         self.weak_hash_tables.clear();
         self.weak_hash_tables_set.clear();
         self.mark_cons_block_cache = None;
@@ -2023,7 +2024,8 @@ impl TaggedHeap {
     /// `incremental_finish`.
     ///
     /// The order is fixed: ephemeron fixpoint, doomed finalizers, fixpoint,
-    /// weak sweep, then the three explicit reclaims. This method is the only
+    /// weak sweep, the explicit reclaims, then the uninterned-symbol
+    /// condemnation, which reads the final symbol marks. This method is the only
     /// caller of those steps, except the era path's test permit, which still
     /// calls `mark_and_sweep_weak_tables` by itself.
     ///
@@ -2059,6 +2061,7 @@ impl TaggedHeap {
         self.reclaim_unreached_killed_buffers();
         self.reclaim_unreached_deleted_frames();
         self.reclaim_unreached_deleted_windows();
+        self.condemn_unreached_uninterned_symbols();
         (finalizer_us, weak_us)
     }
 

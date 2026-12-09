@@ -1957,9 +1957,11 @@ pub fn builtin_intern_fn(eval: &mut super::eval::Context, args: Vec<Value>) -> E
         let name_value = rewritten
             .map(|name| Value::heap_string(name.into_lisp_string()))
             .unwrap_or(args[0]);
-        let sym = Value::from_sym_id(neovm_value::intern::make_uninterned_symbol_with_name_value(
-            name_value,
-        ));
+        // The obarray object's buckets hold the symbol, so it lives as long
+        // as some Lisp value reaches it, like GNU's.
+        let sym = Value::from_sym_id(
+            neovm_value::intern::make_collectable_uninterned_symbol_with_name_value(name_value),
+        );
         let new_bucket = Value::cons(sym, bucket);
         let _ = set_obarray_bucket(obarray_val, bucket_idx, new_bucket);
         note_obarray_symbol_added(obarray_val);
@@ -2444,9 +2446,11 @@ pub(crate) fn obarray_intern_reader_name(
     // GNU's single creation path shares `Fmake_symbol` for both obarrays
     // (`intern_driver`, lread.c:4705-4708); the reader's token string becomes
     // the new symbol's name object.
-    let sym = Value::from_sym_id(neovm_value::intern::make_uninterned_symbol_with_name_value(
-        Value::heap_string(name),
-    ));
+    let sym = Value::from_sym_id(
+        neovm_value::intern::make_collectable_uninterned_symbol_with_name_value(
+            Value::heap_string(name),
+        ),
+    );
     let new_bucket = Value::cons(sym, bucket);
     let _ = set_obarray_bucket(obarray, idx, new_bucket);
     note_obarray_symbol_added(obarray);

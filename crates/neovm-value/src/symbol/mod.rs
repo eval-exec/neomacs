@@ -2028,7 +2028,9 @@ impl Obarray {
                         push(v);
                     }
                 }
-                ValueCell::Alias(_) | ValueCell::Forwarded(_) | ValueCell::Localized(_) => {}
+                // GNU marks a varalias target (alloc.c, SYMBOL_VARALIAS).
+                ValueCell::Alias(target) => push(Value::from_sym_id(target)),
+                ValueCell::Forwarded(_) | ValueCell::Localized(_) => {}
             }
             push(sym.function.load_atomic());
             push(sym.plist.load_atomic());
@@ -2397,6 +2399,44 @@ impl Obarray {
     /// signed test-support fence, never a raw borrow of the symbol cell.
     pub(crate) fn get_mut_by_id(&mut self, id: SymId) -> Option<&mut LispSymbol> {
         self.slot_mut(id)
+    }
+
+    /// Empty the cell of an uninterned symbol the collector found
+    /// unreachable, so its id can name a new symbol (GNU `sweep_symbols`).
+    ///
+    /// Returns `false`, leaving the cell alone, when the cell carries state
+    /// that lives outside the traced Lisp values: a buffer-local, forwarded,
+    /// aliased or thread-projected value cell, variable watchers or constant
+    /// status, display invalidation, or global obarray membership. Such a
+    /// symbol stays allocated. A function binding is cleared through the
+    /// function-epoch path first, so no call cache keyed by the id survives
+    /// into its next use.
+    ///
+    /// Call between collections only: a concurrent mark's collector thread
+    /// reads the cells without the writer protocol a reset would need.
+    #[doc(hidden)]
+    pub fn release_unreached_symbol(&mut self, id: SymId) -> bool {
+        debug_assert!(
+            !crate::tagged::gc::current_heap_concurrent_mark_active(),
+            "released a symbol cell during a concurrent mark"
+        );
+        let Some(sym) = self.slot(id) else {
+            return true;
+        };
+        let flags = sym.flags();
+        if sym.interned_global
+            || sym.display_affecting
+            || flags.redirect() != SymbolRedirect::Plainval
+            || flags.trapped_write() != SymbolTrappedWrite::Untrapped
+            || flags.runtime_projected()
+        {
+            return false;
+        }
+        self.clear_function_silent_id(id);
+        if let Some(slot) = self.slot_mut(id) {
+            *slot = LispSymbol::empty();
+        }
+        true
     }
 
     /// Restore the dump-carried per-symbol flags without handing out the
