@@ -2074,6 +2074,15 @@ pub(super) fn run_owner_thread_function<A>(
         // depth on every exit, value or signal.
         debug_assert_eq!(ev.depth, 0, "an owner's thread function starts at depth 0");
         let depth_at_entry = ev.depth;
+        // GNU `invoke_thread_function` calls the thread function through
+        // `Ffuncall` (`src/thread.c:743-749`), which records it in the
+        // backtrace (`src/eval.c:3204`) and, when `backtrace-debug` flags
+        // that frame, calls the debugger with `(exit VAL)` on return
+        // (`src/eval.c:3214-3215`). The frame lives on this owner's specpdl,
+        // owner-local; it is completed below, back under the ticket, because
+        // the debugger is World-class Lisp.
+        let frame_base = ev.specpdl.len();
+        ev.push_backtrace_frame(function, &[]);
         ev.depth += 1;
         let result = {
             let mut vm = Vm::for_owner(ev, &mut port);
@@ -2092,7 +2101,10 @@ pub(super) fn run_owner_thread_function<A>(
         // attached). The function's value or its signal's payload is carried
         // in the request's roots (`EscapeRoots`), not left in a Rust local.
         section.borrow_mut().leave_owner(ev, &result);
-        return result;
+        // Under the ticket now: pop the thread function's frame, running the
+        // exit debugger if the frame owes one (its value replaces the
+        // function's, as in `Ffuncall`).
+        return ev.pop_bytecode_backtrace_frame_with_result(frame_base, result);
     }
     let mut vm = VmExec::new(
         &(),

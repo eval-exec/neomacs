@@ -2077,3 +2077,38 @@ fn green_b9_g_an_interleaved_unwind_leaves_the_entry_gnu_leaves() {
         expect_test::expect![[r#""OK (3 3)""#]],
     );
 }
+
+/// PVM step 4 R1: debug-on-exit from a thread. (a) A callee frame flagged by
+/// `backtrace-debug`; (b) the thread function's OWN frame, which GNU records
+/// because `invoke_thread_function` calls it through `Ffuncall`
+/// (`src/thread.c:743-749`, `src/eval.c:3204`, `:3214-3215`). The creator is
+/// chosen with `fboundp`: GNU has no `neomacs-make-parallel-thread`, and only
+/// a parallel owner reaches the owner path this row pins (a Green
+/// `make-thread` already matched GNU). The stimulus and the compared answer
+/// are the same in both editors; `owner_local_test`'s
+/// `an_owner_thread_function_that_flags_its_own_frame_runs_the_exit_debugger`
+/// asserts the owner was parallel and ran on the serial VM.
+#[test]
+fn green_debug_on_exit_from_a_thread_function_and_its_callee() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (require 'bytecomp)
+  (defvar dx-n 0)
+  (setq debugger (lambda (&rest a) (setq dx-n (1+ dx-n)) (car (cdr a))))
+  (defun dx-dexit (x) (backtrace-debug 1 t) (+ x 0.5))
+  (defun dx-loop (n) (let ((acc 0.0)) (while (> n 0) (setq acc (+ acc (dx-dexit 1.0)) n (1- n))) acc))
+  (byte-compile 'dx-dexit) (byte-compile 'dx-loop) (dx-loop 1)
+  (let ((spawn (if (fboundp 'neomacs-make-parallel-thread)
+                   #'neomacs-make-parallel-thread #'make-thread)))
+    (list (progn (setq dx-n 0)
+                 (let ((th (funcall spawn (byte-compile (lambda () (dx-loop 4))) "dx-a")))
+                   (list (thread-join th) dx-n)))
+          (progn (setq dx-n 0)
+                 (let ((th (funcall spawn (byte-compile (lambda () (backtrace-debug 1 t) 1.5)) "dx-b")))
+                   (list (thread-join th) dx-n))))))
+"##,
+        expect_test::expect![[r#""OK ((6.0 4) (1.5 1))""#]],
+    );
+}
