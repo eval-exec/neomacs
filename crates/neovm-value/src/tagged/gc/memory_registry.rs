@@ -86,12 +86,7 @@ impl TaggedHeap {
             state.bytes_since_gc = 0;
         }
         if let Some(shared) = &self.era_pool_shared {
-            let refreshed = if super::era_cons_pool::gc_stress_env_enabled() {
-                0
-            } else {
-                self.gc_threshold
-            };
-            shared.store_budget_and_advance_generation(refreshed);
+            shared.store_budget_and_advance_generation(self.gc_threshold);
         }
     }
 

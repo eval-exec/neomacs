@@ -167,18 +167,14 @@ impl EraConsBlockPool {
     }
 }
 
-/// Whether `NEOVM_GC_STRESS=1` is active in the current process environment.
-///
-/// Under GC stress, stop-free pacing budget initializes/refreshes to `0` so
-/// owner cons allocation falls back to the stopped collection path.
-pub(super) fn gc_stress_env_enabled() -> bool {
-    std::env::var("NEOVM_GC_STRESS").as_deref() == Ok("1")
-}
-
 /// Compute the initial or post-collection stop-free pacing budget for `heap`.
+///
+/// Tracks real allocation headroom (`gc_threshold - bytes_since_gc`) rather than
+/// reading `NEOVM_GC_STRESS` from the environment: `EraPoolShared`'s countdown
+/// backs `TaggedHeap::should_collect()` during an open era, while stress GC and
+/// owner stop-free opt-out are controlled per-`Context` via `Context::gc_stress`.
 pub(super) fn compute_stop_free_budget_bytes(heap: &super::TaggedHeap) -> usize {
-    if gc_stress_env_enabled()
-        || heap.has_unfinished_concurrent_mark()
+    if heap.has_unfinished_concurrent_mark()
         || heap.mark_in_progress
         || heap.sweep_in_progress
         || heap.generational.major_in_progress

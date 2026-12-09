@@ -869,11 +869,7 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             // still held uncarved cells in live leases, restore the remaining
             // handed-out headroom so peers keep refilling stop-free until
             // actual allocation debt reaches `gc_threshold`.
-            let remaining = if super::super::era_cons_pool::gc_stress_env_enabled() {
-                0
-            } else {
-                heap.gc_threshold().saturating_sub(bytes_since_gc)
-            };
+            let remaining = heap.gc_threshold().saturating_sub(bytes_since_gc);
             self.registry()
                 .era_cons_pool
                 .refresh_budget_while_frozen(remaining);

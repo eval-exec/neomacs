@@ -1580,9 +1580,7 @@ impl TaggedHeap {
         let old_threshold = self.gc_threshold;
         self.gc_threshold = new_threshold;
         if let Some(shared) = &self.era_pool_shared {
-            if era_cons_pool::gc_stress_env_enabled() {
-                shared.store_budget_and_advance_generation(0);
-            } else if new_threshold > old_threshold {
+            if new_threshold > old_threshold {
                 shared.credit_threshold_increase(new_threshold - old_threshold, new_threshold);
             } else if new_threshold < old_threshold {
                 shared.debit_bytes(old_threshold - new_threshold);
