@@ -2282,6 +2282,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         self.resources.platform_logical_colors()
     }
 
+    fn ns_color_list_entries(&self) -> Vec<neomacs_display_protocol::NsColorEntry> {
+        self.resources.ns_color_list_entries()
+    }
+
     fn update_system_fonts(&mut self, fonts: neovm_core::emacs_core::display_host::SystemFonts) {
         self.system_fonts = fonts;
     }

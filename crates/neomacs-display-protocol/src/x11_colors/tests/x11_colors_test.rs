@@ -161,8 +161,38 @@ fn platform_color_map_resolves_x11_ns_and_win32_policies_matching_gnu_contracts(
     assert_eq!(x11.resolve_16bit("rgb:ff/00/00"), Some((65535, 0, 0)));
     assert_eq!(x11.resolve_16bit("RGB:ff/00/00"), Some((65535, 0, 0)));
     assert_eq!(x11.resolve_16bit("rgbi:1/0/0"), Some((65535, 0, 0)));
-    assert_eq!(x11.resolve_16bit("RGBI:1/0/0"), Some((65535, 0, 0)));
-    assert_eq!(x11.resolve_16bit("Rgbi:0/1/0"), Some((0, 65535, 0)));
+    assert_eq!(
+        x11.resolve_16bit("rgbi:0.5/0.25/0"),
+        Some((32768, 16384, 0))
+    );
+    // Non-lowercase `RGBI:` / `Rgbi:` hit libX11-1.8.13 `XcmsRGBiToRGB`
+    // (`src/xcms/LRGB.c:225-414, 1103-1226, 1642-1714`) with the default
+    // Tektronix CRT LUT and `MASK[8] = 0xff00`.
+    assert_eq!(x11.resolve_16bit("RGBI:1/0/0"), Some((65280, 0, 0)));
+    assert_eq!(x11.resolve_16bit("Rgbi:0/1/0"), Some((0, 65280, 0)));
+    assert_eq!(
+        x11.resolve_16bit("RGBI:0.5/0.25/0"),
+        Some((49408, 36096, 0))
+    );
+    assert_eq!(
+        x11.resolve_16bit("Rgbi:0.25/0.5/0.75"),
+        Some((37632, 47872, 57088))
+    );
+    assert_eq!(
+        x11.resolve_16bit("RGBI:0.1/0.2/0.3"),
+        Some((26368, 33024, 38912))
+    );
+    assert_eq!(x11.resolve_16bit("RGBI:0/0/0"), Some((0, 0, 0)));
+    assert_eq!(x11.resolve_16bit("RGBI:1/1/1"), Some((65280, 65280, 65280)));
+    assert_eq!(x11.resolve_16bit("RGBI:0.5/0.25/0extra"), None);
+    assert_eq!(
+        x11.resolve_16bit("RGBI:0.5/0.25/0z"),
+        Some((49408, 36096, 0))
+    );
+    assert_eq!(
+        x11.resolve_16bit("RGBI:0,5/0,25/0"),
+        Some((49408, 36096, 0))
+    );
     assert_eq!(x11.resolve_16bit("Red"), Some((65535, 0, 0)));
     assert_eq!(x11.resolve_16bit(" red"), None);
     assert_eq!(x11.resolve_16bit("red "), None);
@@ -218,6 +248,46 @@ fn platform_color_map_resolves_x11_ns_and_win32_policies_matching_gnu_contracts(
     assert_eq!(ns.resolve_16bit("Grey50"), Some((32639, 32639, 32639)));
     assert_eq!(ns.resolve_16bit("light blue"), Some((44461, 55512, 59110)));
     assert_eq!(ns.resolve_16bit("LightBlue"), Some((44461, 55512, 59110)));
+    // GNU `ns_defined_color` -> `ns_query_color` (`src/nsterm.m:2324-2326`)
+    // truncates `(unsigned short)(c * 65535)`, whereas `Fxw_color_values`
+    // (`src/nsfns.m:2642-2643`) rounds with `lrint`.
+    assert_eq!(
+        ns.resolve_defined_16bit(".5 .5 .5"),
+        Some((32767, 32767, 32767))
+    );
+    assert_eq!(
+        ns.resolve_defined_16bit("0.25 0.5 0.75"),
+        Some((16383, 32767, 49151))
+    );
+    assert_eq!(ns.resolve_defined_16bit("0 0.5 1"), Some((0, 32767, 65535)));
+    assert_eq!(
+        ns.resolve_defined_16bit("rgbi:0.5/0.25/0"),
+        Some((32768, 16384, 0))
+    );
+    let ns_list = PlatformColorMap::ns_with_entries(vec![
+        NsColorEntry {
+            name: "Red".into(),
+            xw_rgb16: (65535, 9773, 0),
+            defined_rgb16: (65535, 9773, 0),
+        },
+        NsColorEntry {
+            name: "light blue".into(),
+            xw_rgb16: (44461, 55512, 59110),
+            defined_rgb16: (44460, 55511, 59109),
+        },
+    ]);
+    assert_eq!(ns_list.resolve_16bit("Red"), Some((65535, 9773, 0)));
+    assert_eq!(ns_list.resolve_defined_16bit("red"), Some((65535, 9773, 0)));
+    assert_eq!(
+        ns_list.resolve_16bit("Light Blue"),
+        Some((44461, 55512, 59110))
+    );
+    assert_eq!(
+        ns_list.resolve_defined_16bit("light blue"),
+        Some((44460, 55511, 59109))
+    );
+    // Names absent from `ns_entries` still fall back to `etc/rgb.txt`.
+    assert_eq!(ns_list.resolve_16bit("Grey50"), Some((32639, 32639, 32639)));
 
     // Win32 (`x_to_w32_color` / `Fxw_color_values`, `src/w32fns.c:931-973, 6726-6729`,
     // UNATTESTED against a Windows GNU Emacs 31.1 binary):

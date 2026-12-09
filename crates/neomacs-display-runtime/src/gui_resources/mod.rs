@@ -61,6 +61,17 @@ impl GuiResources {
         }
     }
 
+    pub fn ns_color_list_entries(&self) -> Vec<neomacs_display_protocol::NsColorEntry> {
+        #[cfg(target_os = "macos")]
+        {
+            cocoa::read_ns_color_list_entries()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Vec::new()
+        }
+    }
+
     pub fn query(&self, query: &GuiResourceQuery) -> Option<String> {
         #[cfg(target_os = "windows")]
         {

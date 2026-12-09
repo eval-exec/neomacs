@@ -516,6 +516,12 @@ pub trait DisplayHost {
         Vec::new()
     }
 
+    /// Enumerate macOS `[NSColorList availableColorLists]` entries once per
+    /// Cocoa connection open (GNU `src/nsterm.m:2280-2294`).
+    fn ns_color_list_entries(&self) -> Vec<neomacs_display_protocol::NsColorEntry> {
+        Vec::new()
+    }
+
     /// Refresh native preferences independently of Lisp's font adoption policy.
     fn update_system_fonts(&mut self, _fonts: SystemFonts) {}
 
