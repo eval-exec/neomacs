@@ -62,9 +62,7 @@ use super::text::{
 #[cfg(test)]
 use super::text::{GapDebugLayout, TextBackendDebugLayout};
 use super::text_index::TextLineIndex;
-use super::text_props::{
-    ObjectIntervalPlistRun, ObjectIntervalRun, PropertyInterval, TextPropertyTable,
-};
+use super::text_props::{ObjectIntervalPlistRun, PropertyInterval, TextPropertyTable};
 
 #[cfg(not(any(test, feature = "test-support")))]
 mod line_index;
@@ -2984,13 +2982,6 @@ impl BufferText {
 
     pub(crate) fn text_props_intervals_snapshot(&self) -> Vec<PropertyInterval> {
         self.storage.borrow().text_props.intervals_snapshot()
-    }
-
-    pub fn text_props_object_interval_runs(&self, len: CharLen) -> Vec<ObjectIntervalRun> {
-        self.storage
-            .borrow()
-            .text_props
-            .object_interval_runs_for_char_len(len)
     }
 
     pub(crate) fn expose_text_props_object_interval_plist_runs(
