@@ -129,3 +129,108 @@ fn a_dump_keeps_the_position_of_a_released_slot() {
     assert_eq!(symbol_names.len(), registry.symbol_span());
     assert!(!canonical[dead.0 as usize]);
 }
+
+#[test]
+fn qsbr_defers_free_list_reuse_while_export_pin_is_active() {
+    let mut heap = TestHeap::new();
+    let dead = collectable("reclaim-qsbr-gated");
+
+    // Hold a G6 ExportEpochPin representing a concurrent native/export reader.
+    let export_pin = heap.reclaim_registry().acquire_export_pin();
+
+    heap.collect_rooted(std::iter::empty());
+    assert_eq!(heap.release_unreached_symbols(|_| true), 1);
+    assert!(
+        !is_free(dead),
+        "free-list reuse must be deferred while a G6 QSBR participant is pinned"
+    );
+
+    // Dropping the export pin allows QSBR epoch advance to return `dead` to free_ids.
+    drop(export_pin);
+    let _ = heap.reclaim_registry().try_advance_and_reclaim_orphans();
+    assert!(
+        is_free(dead),
+        "released symbol id must enter free_ids once the QSBR grace period completes"
+    );
+}
+
+#[test]
+fn collectable_symbols_bypass_tls_caches_and_release_does_not_bump_epochs() {
+    let mut heap = TestHeap::new();
+    let dead = collectable("reclaim-no-tls-cache");
+
+    // Exercise every TLS-cached reader on both this thread and a second thread.
+    assert!(!is_canonical_id(dead));
+    assert!(!is_keyword_id(dead));
+    let _old_name_id = symbol_name_id(dead);
+    assert_eq!(resolve_sym(dead), "reclaim-no-tls-cache");
+    assert_eq!(
+        resolve_sym_lisp_string(dead).as_bytes(),
+        b"reclaim-no-tls-cache"
+    );
+    assert_eq!(
+        resolve_lisp_visible_symbol_name(dead).text().as_bytes(),
+        b"reclaim-no-tls-cache"
+    );
+
+    let peer_saw_old = std::thread::spawn(move || {
+        assert!(!is_canonical_id(dead));
+        assert!(!is_keyword_id(dead));
+        assert_eq!(resolve_sym(dead), "reclaim-no-tls-cache");
+        assert_eq!(
+            resolve_sym_lisp_string(dead).as_bytes(),
+            b"reclaim-no-tls-cache"
+        );
+        symbol_name_id(dead)
+    })
+    .join()
+    .expect("peer thread read");
+
+    let reg_epoch_before = symbol_registry_epoch_value();
+    let mat_epoch_before = SYMBOL_NAME_MATERIALIZATION_EPOCH.load(Ordering::Acquire);
+
+    heap.collect_rooted(std::iter::empty());
+    assert_eq!(heap.release_unreached_symbols(|_| true), 1);
+    assert!(is_free(dead));
+
+    assert_eq!(
+        symbol_registry_epoch_value(),
+        reg_epoch_before,
+        "releasing a collectable symbol must not bump symbol_registry_epoch or wipe canonical TLS caches"
+    );
+    assert_eq!(
+        SYMBOL_NAME_MATERIALIZATION_EPOCH.load(Ordering::Acquire),
+        mat_epoch_before,
+        "releasing a collectable symbol must not bump SYMBOL_NAME_MATERIALIZATION_EPOCH"
+    );
+
+    // Reuse `dead` for a canonical keyword and verify both threads immediately
+    // observe the new canonical keyword without any epoch bump.
+    let kw_name = format!(":reclaim-reused-kw-{}", dead.0);
+    let reborn = {
+        let mut registry = global_symbol_registry().write();
+        let free = &mut registry.collectable.free_ids;
+        let pos = free.iter().position(|&id| id == dead).expect("still free");
+        let last = free.len() - 1;
+        free.swap(pos, last);
+        registry.intern(&kw_name)
+    };
+    assert_eq!(reborn, dead, "reused the released SymId");
+    assert!(is_canonical_id(reborn));
+    assert!(is_keyword_id(reborn));
+    assert_ne!(symbol_name_id(reborn), peer_saw_old);
+    assert_eq!(resolve_sym(reborn), kw_name);
+    assert_eq!(
+        resolve_lisp_visible_symbol_name(reborn).text().as_bytes(),
+        kw_name.as_bytes()
+    );
+
+    let kw_name_peer = kw_name.clone();
+    std::thread::spawn(move || {
+        assert!(is_canonical_id(reborn));
+        assert!(is_keyword_id(reborn));
+        assert_eq!(resolve_sym(reborn), kw_name_peer);
+    })
+    .join()
+    .expect("peer thread after reuse");
+}

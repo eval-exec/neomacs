@@ -42,12 +42,42 @@ impl Context {
     }
 
     /// Release the uninterned symbols completed collections found
-    /// unreachable: empty each one's obarray cell, then free its id. A cell
-    /// holding state outside the traced Lisp values keeps its symbol.
+    /// unreachable: empty each one's obarray cell, evict World-side caches and
+    /// attachments keyed by its `SymId`, then retire its id to the registry
+    /// free list through G6 QSBR. A cell holding state outside the traced Lisp
+    /// values keeps its symbol.
     pub(crate) fn release_unreached_uninterned_symbols(&mut self) {
+        // Drain any previously QSBR-deferred symbol batches (or orphans) whose
+        // grace period has now elapsed at this clean between-collections
+        // safepoint before processing the current batch.
+        if let Some(participant) = self.reclaim_participant.as_deref_mut()
+            && (!participant.retire_bag().is_empty()
+                || self.tagged_heap.reclaim_registry().orphan_count() > 0)
+        {
+            // SAFETY: called between collections outside L2-L6 locks with zero
+            // raw backing pointers live in caller frames.
+            let mut sp = unsafe {
+                neovm_value::tagged::gc::QsbrSafepointScope::assume_no_live_backing_ptrs()
+            };
+            let _ = participant.try_advance_and_reclaim_at_safepoint(&mut sp);
+        }
         let obarray = &mut self.obarray;
+        let watchers = &mut self.watchers;
+        let named_call_cache = &mut self.named_call_cache;
+        let participant = self.reclaim_participant.as_deref_mut();
         self.tagged_heap
-            .release_unreached_symbols(|id| obarray.release_unreached_symbol(id));
+            .release_unreached_symbols_with_qsbr(participant, |id| {
+                if !obarray.release_unreached_symbol(id) {
+                    return false;
+                }
+                watchers.clear_watchers(id);
+                if !named_call_cache.is_empty() {
+                    named_call_cache.remove(&id);
+                }
+                crate::emacs_core::jit::cache::evict_released_symbol(id);
+                neovm_value::symbol::SymbolPropertyRevision::evict(id);
+                true
+            });
     }
 
     /// Exclude image reconstruction and all native activation, including the

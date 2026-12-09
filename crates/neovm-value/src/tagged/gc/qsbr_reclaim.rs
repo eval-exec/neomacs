@@ -582,6 +582,47 @@ impl ReclaimRegistry {
         self.orphans.adopt(entries);
     }
 
+    /// Retire a detached `ByteOnly` callback when the caller has no
+    /// [`ReclaimParticipant`] handle (e.g., standalone heap teardown/tests).
+    ///
+    /// Executes `drop_fn` inline when zero participants are registered and no
+    /// concurrent mark is active (after `publish_retire_barrier()`), otherwise
+    /// adopts into [`Self::orphans`] until all registered participants advance
+    /// past `retire_epoch` and any active mark cycle finishes.
+    ///
+    /// # Safety
+    /// Caller transfers exclusive ownership of `(ptr, drop_fn)`, and `drop_fn`
+    /// must be `Send`-safe and touch no TLS or evaluator state.
+    pub(super) unsafe fn retire_detached_or_inline(
+        &self,
+        ptr: *mut u8,
+        drop_fn: unsafe fn(*mut u8),
+        bytes: usize,
+    ) -> RetireOutcome {
+        self.core.publish_retire_barrier();
+        if self.core.registered_count_seq_cst() == 0 && !self.core.concurrent_marking_active() {
+            // SAFETY: zero registered participants and no active concurrent mark.
+            unsafe { drop_fn(ptr) };
+            self.inline_frees.fetch_add(1, Ordering::Relaxed);
+            return RetireOutcome::FreedInline;
+        }
+        let retire_epoch = self.core.capture_retire_epoch_after_barrier();
+        let active_cycle = self.core.active_mark_cycle();
+        let trace_lease = if active_cycle != 0 {
+            TraceLease::Cycle(active_cycle)
+        } else {
+            TraceLease::None
+        };
+        self.adopt_orphans(vec![RetiredEntry {
+            ptr,
+            drop_fn,
+            bytes,
+            retire_epoch,
+            trace_lease,
+        }]);
+        RetireOutcome::Deferred { retire_epoch }
+    }
+
     /// Whether any currently pinned, Context-attached participant still has an
     /// unserviced per-participant epoch-advance nudge flag (N3).
     pub fn has_pending_context_nudge(&self) -> bool {

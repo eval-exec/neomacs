@@ -222,3 +222,80 @@ fn hash_user_callback_suppresses_allocation_and_explicit_gc_even_under_in_flight
         "inside user hash-test guard, explicit GC returns nil, inhibited garbage-collect-maybe 1 returns nil (GNU HI_THRESHOLD countdown), and gcs-done must not advance even under heavy allocation"
     );
 }
+
+#[test]
+fn release_unreached_uninterned_symbols_evicts_world_side_attachments() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    let sym = ctx
+        .eval_str(r#"(let ((s (make-symbol "reclaim-attach-probe"))) (fset s (lambda () 1)) (funcall s) s)"#)
+        .expect("create and call uninterned symbol")
+        .as_bare_symbol_id()
+        .expect("bare symbol");
+    let sym_mode = ctx.symbol_mode();
+    // Attach entries across World-side tables keyed by `SymId`:
+    // 1. `watchers` (inserted directly without trapping so the cell is releasable)
+    ctx.watchers
+        .add_watcher(sym, Value::symbol("ignore"), sym_mode);
+    // 2. `named_call_cache` (already populated by `funcall`, ensure present)
+    ctx.store_named_call_cache(
+        sym,
+        crate::emacs_core::eval::NamedCallTarget::Obarray(Value::NIL),
+    );
+    // 3. `SymbolPropertyRevision::OBSERVED`
+    neovm_value::symbol::SymbolPropertyRevision::observe(sym);
+
+    assert!(ctx.watchers.has_watchers(sym));
+    assert!(ctx.named_call_cache.contains_key(&sym));
+    assert!(neovm_value::symbol::SymbolPropertyRevision::is_observed_for_test(sym));
+
+    // Drop all Lisp references and run a full GC.
+    ctx.gc_collect_exact();
+
+    assert!(
+        !neovm_value::intern::is_collectable_for_test(sym),
+        "unreachable uninterned symbol must be condemned and released"
+    );
+    assert!(
+        !ctx.watchers.has_watchers(sym),
+        "watchers entry must be evicted on symbol release"
+    );
+    assert!(
+        !ctx.named_call_cache.contains_key(&sym),
+        "named_call_cache entry must be evicted on symbol release"
+    );
+    assert!(
+        !neovm_value::symbol::SymbolPropertyRevision::is_observed_for_test(sym),
+        "SymbolPropertyRevision::OBSERVED must be evicted on symbol release"
+    );
+}
+
+#[test]
+fn qsbr_defers_context_symbol_id_reuse_while_export_pin_is_active() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    let sym = ctx
+        .eval_str(r#"(make-symbol "reclaim-ctx-qsbr-probe")"#)
+        .expect("make-symbol")
+        .as_bare_symbol_id()
+        .expect("bare symbol");
+
+    // Hold a G6 ExportEpochPin so registered_count > 1 during collection release.
+    let export_pin = ctx.tagged_heap.reclaim_registry().acquire_export_pin();
+    ctx.gc_collect_exact();
+
+    assert!(
+        !neovm_value::intern::is_collectable_for_test(sym),
+        "symbol is condemned and released from collectable set"
+    );
+    assert!(
+        !ctx.reclaim_participant().retire_bag().is_empty(),
+        "released SymId batch must stay deferred in RetireBag while ExportEpochPin is active"
+    );
+
+    // Drop the export pin and run another release pass at a clean safepoint.
+    drop(export_pin);
+    ctx.release_unreached_uninterned_symbols();
+    assert!(
+        ctx.reclaim_participant().retire_bag().is_empty(),
+        "RetireBag must drain once the ExportEpochPin drops and QSBR advances"
+    );
+}

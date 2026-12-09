@@ -2181,6 +2181,18 @@ pub(crate) fn inline_callee_is_unstable(sym: SymId) -> bool {
     })
 }
 
+/// Evict any JIT inline-dependency or eviction-counter records keyed by a
+/// released uninterned symbol before its `SymId` can be reused.
+pub(crate) fn evict_released_symbol(sym: SymId) {
+    evict_inline_dependents(sym);
+    INLINE_EVICTIONS.with(|m| {
+        let mut m = m.borrow_mut();
+        if !m.is_empty() {
+            m.remove(&sym);
+        }
+    });
+}
+
 pub(crate) fn evict_inline_dependents(sym: SymId) {
     let Some(dependents) = INLINE_DEPS.with(|m| m.borrow_mut().remove(&sym)) else {
         return;

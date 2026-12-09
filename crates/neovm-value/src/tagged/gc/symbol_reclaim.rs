@@ -49,14 +49,33 @@ impl TaggedHeap {
 
     /// Release the symbols completed cycles condemned, returning how many.
     ///
-    /// RELEASE_CELL empties the World's obarray cell of one symbol and says
-    /// whether it could; a symbol it refuses stays allocated for the process.
-    /// The released ids return to the registry's free list, so the cells
-    /// must be empty before this returns. Does nothing while a concurrent
-    /// mark runs: its collector thread reads the cells a release resets.
+    /// Delegates to [`Self::release_unreached_symbols_with_qsbr`] with no
+    /// participant handle (single-owner inline fast path when zero participants
+    /// are registered on [`Self::reclaim`], otherwise deferred via G6 QSBR
+    /// orphan reclamation).
     #[doc(hidden)]
-    pub fn release_unreached_symbols(
+    pub fn release_unreached_symbols(&mut self, release_cell: impl FnMut(SymId) -> bool) -> usize {
+        self.release_unreached_symbols_with_qsbr(None, release_cell)
+    }
+
+    /// Release the symbols completed cycles condemned, gating registry
+    /// free-list reuse on G6 QSBR (`ReclaimRegistry`).
+    ///
+    /// RELEASE_CELL empties the World's obarray cell and side-table
+    /// attachments of one symbol and says whether it could; a symbol it
+    /// refuses stays allocated for the process. Does nothing while a
+    /// concurrent mark runs: its collector thread reads the cells a release
+    /// resets.
+    ///
+    /// On the single-owner fast path (`registered_count <= 1` and no active
+    /// concurrent mark), G6 R1a returns the released ids to the registry free
+    /// list inline. When parallel owners or `ExportEpochPin` readers are
+    /// active, G6 defers returning those ids to the free list until every
+    /// registered participant has passed a quiescent epoch.
+    #[doc(hidden)]
+    pub fn release_unreached_symbols_with_qsbr(
         &mut self,
+        participant: Option<&mut qsbr_reclaim::ReclaimParticipant>,
         mut release_cell: impl FnMut(SymId) -> bool,
     ) -> usize {
         if self.concurrent_mark_running() || self.symbol_reclaim.condemned.is_empty() {
@@ -64,14 +83,63 @@ impl TaggedHeap {
         }
         let mut released = std::mem::take(&mut self.symbol_reclaim.condemned);
         released.retain(|&id| release_cell(id));
-        crate::intern::release_unreached_symbols(self.tagged_heap_identity(), &released);
-        self.symbol_reclaim.released += released.len() as u64;
-        released.len()
+        let released =
+            crate::intern::release_unreached_slots(self.tagged_heap_identity(), &released);
+        let count = released.len();
+        if count > 0 {
+            self.symbol_reclaim.released += count as u64;
+            retire_released_symbol_ids_via_qsbr(&self.reclaim, participant, released);
+        }
+        count
     }
 
     /// Symbols this heap has released, for the `garbage-collect` census.
     #[doc(hidden)]
     pub fn released_symbol_count(&self) -> u64 {
         self.symbol_reclaim.released
+    }
+}
+
+/// Drop callback invoked by G6 QSBR once all registered participants have
+/// passed the retirement epoch (or inline under R1a single-owner fast path).
+///
+/// # Safety
+/// `ptr` must have been produced by `Box::into_raw(Box::new(Vec::<SymId>::...))`.
+unsafe fn return_symbol_ids_after_qsbr(ptr: *mut u8) {
+    // SAFETY: allocated with `Box::into_raw(Box::new(released))` below.
+    let ids = unsafe { Box::from_raw(ptr.cast::<Vec<SymId>>()) };
+    crate::intern::return_released_ids_to_free_list(&ids);
+}
+
+fn retire_released_symbol_ids_via_qsbr(
+    reclaim: &std::sync::Arc<qsbr_reclaim::ReclaimRegistry>,
+    participant: Option<&mut qsbr_reclaim::ReclaimParticipant>,
+    released: Vec<SymId>,
+) {
+    let bytes = released.len().saturating_mul(std::mem::size_of::<SymId>());
+    let raw = Box::into_raw(Box::new(released)).cast::<u8>();
+    if let Some(participant) = participant
+        && let Ok(mut reservation) = participant.try_reserve_retire(1)
+    {
+        // SAFETY: `raw` transfers exclusive ownership of the boxed `Vec<SymId>`
+        // batch; `return_symbol_ids_after_qsbr` touches only the process-global
+        // symbol registry (no TLS or evaluator state) and contains no traced
+        // heap `TaggedValue` pointers (`ByteOnly`, `TraceLease::None`).
+        unsafe {
+            let _ = reservation.finish_publish_retire(
+                None,
+                raw,
+                return_symbol_ids_after_qsbr,
+                bytes,
+                qsbr_reclaim::BackingTraceKind::ByteOnly,
+                qsbr_reclaim::TraceLease::None,
+                true,
+            );
+        }
+        return;
+    }
+    // SAFETY: same ownership and `Send`-safety invariants as above.
+    unsafe {
+        let _ = reclaim.retire_detached_or_inline(raw, return_symbol_ids_after_qsbr, bytes);
     }
 }

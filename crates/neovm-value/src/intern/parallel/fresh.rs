@@ -310,6 +310,7 @@ impl PreparedFreshCanonical<'_, '_> {
             canonical: true,
             name_origin: SymbolNameOrigin::LispObject,
             state: SymbolSlotState::Live,
+            lifetime: SymbolLifetime::Permanent,
         });
         registry.name_values.insert(data.metadata.id, data.exact);
         registry

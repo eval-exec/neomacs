@@ -96,7 +96,12 @@ impl SymbolRegistry {
         condemned
     }
 
-    fn release_unreached(&mut self, heap: SymbolNameHeapId, ids: &[SymId]) {
+    fn release_unreached_slots_only(
+        &mut self,
+        heap: SymbolNameHeapId,
+        ids: &[SymId],
+    ) -> Vec<SymId> {
+        let mut released = Vec::with_capacity(ids.len());
         for &id in ids {
             let Some(slot) = self.symbols.get_mut(id.0 as usize) else {
                 debug_assert!(false, "released an unknown symbol id {id:?}");
@@ -109,6 +114,11 @@ impl SymbolRegistry {
                 debug_assert!(false, "released a canonical or free symbol {id:?}");
                 continue;
             }
+            debug_assert_eq!(
+                slot.lifetime,
+                SymbolLifetime::Collectable,
+                "only collectable symbols may be released"
+            );
             slot.state = SymbolSlotState::Released;
             match slot.name_origin {
                 SymbolNameOrigin::LispObject => {
@@ -133,6 +143,20 @@ impl SymbolRegistry {
                     heap_id: heap,
                 });
             }
+            released.push(id);
+        }
+        released
+    }
+
+    fn return_released_ids_to_free_list(&mut self, ids: &[SymId]) {
+        self.collectable.free_ids.reserve(ids.len());
+        for &id in ids {
+            debug_assert!(
+                self.symbols
+                    .get(id.0 as usize)
+                    .is_some_and(|slot| slot.state == SymbolSlotState::Released),
+                "returning a non-released symbol id {id:?} to the free list"
+            );
             self.collectable.free_ids.push(id);
         }
     }
@@ -161,21 +185,38 @@ pub(crate) fn condemn_unmarked_symbols(
     registry.condemn_unmarked(SymbolNameHeapId(heap), cycle_start, is_marked)
 }
 
-/// Free the registry slots of symbols HEAP condemned and its World released.
+/// Release the registry slots and name roots of symbols HEAP condemned and its
+/// World reset, WITHOUT pushing their ids onto the free list yet.
 ///
-/// Each id must come from [`condemn_unmarked_symbols`] for HEAP, and the
-/// World must already have reset its obarray cell: the id is reused by the
-/// next symbol allocated.
-pub(crate) fn release_unreached_symbols(heap: usize, ids: &[SymId]) {
+/// The caller gates free-list reuse via G6 QSBR (`ReclaimRegistry`), calling
+/// [`return_released_ids_to_free_list`] once all registered participants have
+/// passed a quiescent epoch (or inline on the single-owner R1a fast path).
+///
+/// Because `Collectable` symbols are never cached in thread-local `SymId`
+/// caches (`SYMBOL_CACHE`, `VISIBLE_SYMBOL_NAME_CACHE`), releasing them needs
+/// no process-wide epoch bump and leaves warm canonical caches untouched.
+pub(crate) fn release_unreached_slots(heap: usize, ids: &[SymId]) -> Vec<SymId> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let mut registry = global_symbol_registry().write();
+    registry.release_unreached_slots_only(SymbolNameHeapId(heap), ids)
+}
+
+/// Return previously released symbol ids to the registry free list once the
+/// G6 QSBR grace period has elapsed.
+pub(crate) fn return_released_ids_to_free_list(ids: &[SymId]) {
     if ids.is_empty() {
         return;
     }
     let mut registry = global_symbol_registry().write();
-    registry.release_unreached(SymbolNameHeapId(heap), ids);
-    // Every thread's id-keyed caches drop the released ids before their next
-    // read, under the same guard that frees them.
-    symbol_registry_epoch().fetch_add(1, Ordering::AcqRel);
-    SYMBOL_NAME_MATERIALIZATION_EPOCH.fetch_add(1, Ordering::Release);
+    registry.return_released_ids_to_free_list(ids);
+}
+
+#[cfg(test)]
+pub(crate) fn release_unreached_symbols(heap: usize, ids: &[SymId]) {
+    let released = release_unreached_slots(heap, ids);
+    return_released_ids_to_free_list(&released);
 }
 
 /// Whether ID is still on the collectable set (born, not yet condemned).

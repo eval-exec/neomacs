@@ -405,7 +405,8 @@ pub use reclaim::SymbolBirth;
 #[doc(hidden)]
 pub use reclaim::is_collectable_for_test;
 pub(crate) use reclaim::{
-    condemn_unmarked_symbols, release_unreached_symbols, symbol_birth_watermark,
+    condemn_unmarked_symbols, release_unreached_slots, return_released_ids_to_free_list,
+    symbol_birth_watermark,
 };
 pub(crate) mod shared;
 #[cfg(not(feature = "test-support"))]
@@ -1332,7 +1333,14 @@ struct SymbolSlot {
     name_origin: SymbolNameOrigin,
     /// Lives in padding already present in the slot.
     state: SymbolSlotState,
+    /// Lives in the final byte of 8-byte alignment padding.
+    /// `Collectable` symbols are never cached in thread-local `SymId` caches
+    /// (`SYMBOL_CACHE`, `VISIBLE_SYMBOL_NAME_CACHE`), so releasing and reusing
+    /// them never requires a process-wide epoch bump or canonical cache wipe.
+    lifetime: SymbolLifetime,
 }
+
+static_assertions::assert_eq_size!(SymbolSlot, [u8; 8]);
 
 /// Whether a registry slot currently holds a symbol.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1352,6 +1360,7 @@ enum SymbolSlotState {
 /// made them, which its collector marks. Symbols Rust code creates may be held
 /// in Rust statics the collector never sees, so they stay permanent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
 #[doc(hidden)]
 pub enum SymbolLifetime {
     /// Lives for the process.
@@ -1493,11 +1502,27 @@ impl SymbolRegistry {
         // every symbol object, interned or uninterned; this is the one place
         // a symbol id is handed out.
         crate::value::add_wrapping(crate::tagged::gc::MemoryUseCountSlot::Symbols, 1);
+        let birth_heap = if lifetime == SymbolLifetime::Collectable && !canonical {
+            match name_value {
+                NewSymbolName::LispObject(name_value) => Some(name_value.heap_id),
+                NewSymbolName::AtomOnly | NewSymbolName::ReaderAtom(_) => {
+                    crate::tagged::gc::current_tagged_heap_identity().map(SymbolNameHeapId)
+                }
+            }
+        } else {
+            None
+        };
+        let effective_lifetime = if birth_heap.is_some() {
+            SymbolLifetime::Collectable
+        } else {
+            SymbolLifetime::Permanent
+        };
         let slot = SymbolSlot {
             name,
             canonical,
             name_origin: name_value.origin(),
             state: SymbolSlotState::Live,
+            lifetime: effective_lifetime,
         };
         let id = match self.collectable.take_free_id() {
             Some(id) => {
@@ -1512,16 +1537,8 @@ impl SymbolRegistry {
                 id
             }
         };
-        if lifetime == SymbolLifetime::Collectable && !canonical {
-            let heap = match name_value {
-                NewSymbolName::LispObject(name_value) => Some(name_value.heap_id),
-                NewSymbolName::AtomOnly | NewSymbolName::ReaderAtom(_) => {
-                    crate::tagged::gc::current_tagged_heap_identity().map(SymbolNameHeapId)
-                }
-            };
-            if let Some(heap) = heap {
-                self.collectable.note_birth(id, heap);
-            }
+        if let Some(heap) = birth_heap {
+            self.collectable.note_birth(id, heap);
         }
         if let NewSymbolName::LispObject(name_value) = name_value {
             let old = self.name_values.insert(id, name_value);
@@ -1695,6 +1712,12 @@ impl SymbolRegistry {
     #[inline]
     fn is_canonical_id(&self, id: SymId) -> bool {
         self.slot(id).map(|slot| slot.canonical).unwrap_or(false)
+    }
+
+    #[inline]
+    fn is_tls_cacheable_id(&self, id: SymId) -> bool {
+        self.slot(id)
+            .is_some_and(|slot| slot.lifetime == SymbolLifetime::Permanent)
     }
 
     #[inline]
@@ -2343,8 +2366,11 @@ pub fn is_canonical_id(id: SymId) -> bool {
     }
     let registry = global_symbol_registry().read();
     let is_canonical = registry.is_canonical_id(id);
+    let cacheable = registry.is_tls_cacheable_id(id);
     drop(registry);
-    thread_local_record_canonical(id, is_canonical);
+    if cacheable {
+        thread_local_record_canonical(id, is_canonical);
+    }
     is_canonical
 }
 
@@ -2356,20 +2382,23 @@ pub fn is_keyword_id(id: SymId) -> bool {
         return is_keyword;
     }
     let registry = global_symbol_registry().read();
-    let is_keyword = registry
+    let (is_keyword, cacheable) = registry
         .slot(id)
         .map(|slot| {
-            slot.canonical
+            let is_kw = slot.canonical
                 && registry
                     .names
                     .resolve_lisp_string(slot.name)
                     .as_bytes()
                     .first()
-                    .is_some_and(|byte| *byte == b':')
+                    .is_some_and(|byte| *byte == b':');
+            (is_kw, slot.lifetime == SymbolLifetime::Permanent)
         })
-        .unwrap_or(false);
+        .unwrap_or((false, false));
     drop(registry);
-    thread_local_record_keyword(id, is_keyword);
+    if cacheable {
+        thread_local_record_keyword(id, is_keyword);
+    }
     is_keyword
 }
 
@@ -2382,8 +2411,11 @@ pub fn symbol_name_id(id: SymId) -> NameId {
     }
     let registry = global_symbol_registry().read();
     let name_id = registry.name_id(id);
+    let cacheable = registry.is_tls_cacheable_id(id);
     drop(registry);
-    thread_local_record_name_id(id, name_id);
+    if cacheable {
+        thread_local_record_name_id(id, name_id);
+    }
     name_id
 }
 
@@ -2453,10 +2485,13 @@ pub fn resolve_sym(id: SymId) -> &'static str {
     let registry = global_symbol_registry().read();
     let name_value = registry.resolve_lisp_string(id);
     let is_canonical = registry.is_canonical_id(id);
+    let cacheable = registry.is_tls_cacheable_id(id);
     drop(registry);
-    thread_local_record_canonical(id, is_canonical);
-    if is_canonical {
-        thread_local_record_name(id, name_value);
+    if cacheable {
+        thread_local_record_canonical(id, is_canonical);
+        if is_canonical {
+            thread_local_record_name(id, name_value);
+        }
     }
     name_value
         .as_utf8_str()
@@ -2475,8 +2510,11 @@ pub fn resolve_sym_lisp_string(id: SymId) -> &'static LispString {
     note_resolve_sym_lisp_string_registry_read();
     let registry = global_symbol_registry().read();
     let name = registry.resolve_lisp_string(id);
+    let cacheable = registry.is_tls_cacheable_id(id);
     drop(registry);
-    thread_local_record_name(id, name);
+    if cacheable {
+        thread_local_record_name(id, name);
+    }
     name
 }
 
@@ -2583,24 +2621,27 @@ fn resolve_lisp_visible_symbol_name_uncached(
 ) -> LispVisibleSymbolName {
     let registry = global_symbol_registry().read();
     let name = registry.resolve_lisp_visible_name(id);
+    let cacheable = registry.is_tls_cacheable_id(id);
     // Pair the epoch with the resolved view under the same lock. Reading it
     // after unlocking could label an old atom with a newly materialized epoch.
     let epoch = SYMBOL_NAME_MATERIALIZATION_EPOCH.load(Ordering::Acquire);
     drop(registry);
-    // Diagnostics can resolve names after this cache's thread-local destructor
-    // has run. The registry remains available, so caching is optional there.
-    let _ = VISIBLE_SYMBOL_NAME_CACHE.try_with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.heap_id != heap_id {
-            *cache = VisibleSymbolNameCache {
-                heap_id,
-                names: FxHashMap::default(),
-            };
-        }
-        cache
-            .names
-            .insert(id, VisibleSymbolNameCacheEntry { epoch, name });
-    });
+    if cacheable {
+        // Diagnostics can resolve names after this cache's thread-local destructor
+        // has run. The registry remains available, so caching is optional there.
+        let _ = VISIBLE_SYMBOL_NAME_CACHE.try_with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.heap_id != heap_id {
+                *cache = VisibleSymbolNameCache {
+                    heap_id,
+                    names: FxHashMap::default(),
+                };
+            }
+            cache
+                .names
+                .insert(id, VisibleSymbolNameCacheEntry { epoch, name });
+        });
+    }
     name
 }
 
@@ -2650,7 +2691,9 @@ pub fn materialize_symbol_name_value(id: SymId) -> TaggedValue {
         word: HeapNameWord::of(materialized),
         heap_id,
     });
-    SYMBOL_NAME_MATERIALIZATION_EPOCH.fetch_add(1, Ordering::Release);
+    if registry.is_tls_cacheable_id(id) {
+        SYMBOL_NAME_MATERIALIZATION_EPOCH.fetch_add(1, Ordering::Release);
+    }
     materialized
 }
 
