@@ -623,8 +623,27 @@ impl WindowRowGeometry {
     /// visible glyph.
     pub(super) fn note_row_invisible_prefix_start(&mut self, buffer_pos: LispCharPos1) {
         if self.current_row_first_display_pos.is_none() {
-            self.current_row_first_display_pos = Some(buffer_pos);
-            self.current_row_leading_skip = neovm_core::window::DisplayRowLeadingSkip::Invisible;
+            // If the immediately preceding row ended in an overlay
+            // `before-string` at this exact anchor, GNU's `set_iterator_to_next`
+            // popped the string and skipped the invisible span before opening
+            // this row (`src/xdisp.c:25875`), so this row starts at its first
+            // visible buffer character rather than repeating the anchor.
+            let preceded_by_before_string_at_anchor = self.rows.last().is_some_and(|prev| {
+                prev.end_source == DisplayRowEndSource::OverlayBeforeString
+                    && prev.end_buffer_pos == Some(buffer_pos)
+            });
+            if !preceded_by_before_string_at_anchor {
+                self.current_row_first_display_pos = Some(buffer_pos);
+                self.current_row_leading_skip =
+                    neovm_core::window::DisplayRowLeadingSkip::Invisible;
+            } else if let Some(progress) = self.current_row_progress.as_mut()
+                && progress.walk_start == Some(buffer_pos)
+            {
+                // Clear `walk_start` too so `push_text_row` does not pull
+                // `start_buffer_pos` back to the preceding before-string anchor
+                // instead of this row's first visible buffer character.
+                progress.walk_start = None;
+            }
         }
     }
 

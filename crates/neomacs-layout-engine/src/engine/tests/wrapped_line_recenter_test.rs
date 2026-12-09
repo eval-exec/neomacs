@@ -685,3 +685,333 @@ fn forced_start_point_clamp_single_pass_vs_dirty_retry() {
         "display-line-numbers = 'relative must trigger a 2nd pass on force_start clamp, got {attempts_rel}"
     );
 }
+
+#[test]
+fn forced_start_invisible_text_skips_to_alt_pt_row_like_gnu() {
+    // GNU `redisplay_window` `force_start` invisible-text skip
+    // (`src/xdisp.c:20774-20804, 20866-20872`): when point did not appear on a
+    // forced window start and `TEXT_PROP_MEANS_INVISIBLE (get-char-property PT
+    // 'invisible)` is non-zero, GNU looks up `alt_pt =
+    // next-single-char-property-change (PT, 'invisible)` (or ZV) and moves point
+    // to the start of the fully visible row containing `alt_pt` instead of the
+    // middle of the window.
+    let mut text = String::new();
+    for i in 0..60usize {
+        text.push_str(&format!("line-{i:02}-abcdefghij\n"));
+    }
+    let line_len = "line-00-abcdefghij\n".len() as i64;
+    let p2 = 2 * line_len + 1;
+    let p3 = 3 * line_len + 6;
+    let p5 = 5 * line_len + 1;
+    let p6 = 6 * line_len + 1;
+    let p10 = 10 * line_len + 1;
+
+    // 1. Text property `'invisible t` on [p2..p10), ws=p6, pt=p3:
+    //    `alt_pt = p10` lies on Row 0 (whose start is p6) -> PT moves to p6,
+    //    NOT the middle of the window.
+    {
+        let (mut eval, frame, _buffer, _window) = incr_editing_frame(&text, 640, 400);
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame);
+        eval.eval_str(&format!(
+            "(progn
+               (setq buffer-invisibility-spec t)
+               (put-text-property {p2} {p10} 'invisible t)
+               (set-window-start nil {p6})
+               (goto-char {p3}))"
+        ))
+        .unwrap();
+        engine.layout_frame_rust(&mut eval, frame);
+        let pt_text_prop = eval.eval_str("(point)").unwrap().as_fixnum().unwrap();
+        assert_eq!(
+            pt_text_prop, p6,
+            "force_start invisible text-prop skip must land on Row 0 start ({p6}), got {pt_text_prop}"
+        );
+    }
+
+    // 2. Overlay `'invisible t` on [p2..p10), ws=p6, pt=p3 -> same p6.
+    {
+        let (mut eval, frame, _buffer, _window) = incr_editing_frame(&text, 640, 400);
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame);
+        eval.eval_str(&format!(
+            "(progn
+               (setq buffer-invisibility-spec t)
+               (overlay-put (make-overlay {p2} {p10}) 'invisible t)
+               (set-window-start nil {p6})
+               (goto-char {p3}))"
+        ))
+        .unwrap();
+        engine.layout_frame_rust(&mut eval, frame);
+        let pt_overlay = eval.eval_str("(point)").unwrap().as_fixnum().unwrap();
+        assert_eq!(
+            pt_overlay, p6,
+            "force_start invisible overlay skip must land on Row 0 start ({p6}), got {pt_overlay}"
+        );
+    }
+
+    // 3. Multi-line `before-string` at ws=p6 pushes `alt_pt = p10` onto Row 3
+    //    (whose start is p10) -> PT moves to p10, NOT p6 and NOT middle.
+    {
+        let (mut eval, frame, _buffer, _window) = incr_editing_frame(&text, 640, 400);
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame);
+        eval.eval_str(&format!(
+            "(progn
+               (setq buffer-invisibility-spec t)
+               (put-text-property {p2} {p10} 'invisible t)
+               (overlay-put (make-overlay {p6} {p6}) 'before-string \"HDR0\\nHDR1\\nHDR2\\n\")
+               (set-window-start nil {p6})
+               (goto-char {p3}))"
+        ))
+        .unwrap();
+        engine.layout_frame_rust(&mut eval, frame);
+        let pt_before_str = eval.eval_str("(point)").unwrap().as_fixnum().unwrap();
+        assert_eq!(
+            pt_before_str, p10,
+            "force_start invisible skip past multiline before-string must land on Row 3 start ({p10}), got {pt_before_str}"
+        );
+    }
+
+    // 4. Two adjacent distinct invisible symbols `'a` on [p2..p5) and `'b` on
+    //    [p5..p10): GNU calls `next-single-char-property-change` ONCE, stopping
+    //    at p5 (< ws=p6), so `row_containing_pos` is NULL and GNU falls back to
+    //    the middle of the window (> p10).
+    {
+        let (mut eval, frame, _buffer, _window) = incr_editing_frame(&text, 640, 400);
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame);
+        eval.eval_str(&format!(
+            "(progn
+               (setq buffer-invisibility-spec '(a b))
+               (put-text-property {p2} {p5} 'invisible 'a)
+               (put-text-property {p5} {p10} 'invisible 'b)
+               (set-window-start nil {p6})
+               (goto-char {p3}))"
+        ))
+        .unwrap();
+        engine.layout_frame_rust(&mut eval, frame);
+        let pt_adj = eval.eval_str("(point)").unwrap().as_fixnum().unwrap();
+        assert!(
+            pt_adj > p10,
+            "adjacent distinct invisible symbols must stop at first change ({p5} < {p6}) and fall back to middle (> {p10}), got {pt_adj}"
+        );
+    }
+}
+
+#[test]
+fn forced_start_non_selected_window_runs_buffer_local_pre_redisplay_like_gnu() {
+    // GNU `redisplay_window` (`src/xdisp.c:20555, 20871-20903, 21607-21633`):
+    // 1. A non-selected window displaying another buffer runs that buffer's
+    //    buffer-local `pre-redisplay-function` with `(current-buffer)` set to
+    //    the window's buffer and `(point)` temporarily equal to the clamped
+    //    point, then restores the buffer's own point afterward while keeping
+    //    `(window-point w2)` at the clamped point.
+    // 2. A non-selected window sharing the SAME buffer as the selected window
+    //    runs `pre-redisplay-function` with `(point)` temporarily equal to the
+    //    clamped point, triggers a 2nd layout pass if the hook edits the buffer,
+    //    and restores the selected window's `(point)` afterward.
+    let mut text = String::new();
+    for i in 0..60usize {
+        text.push_str(&format!("line-{i:02}-abcdefghij\n"));
+    }
+    let line_len = "line-00-abcdefghij\n".len() as i64;
+    let p20 = 20 * line_len + 1;
+    let p50 = 50 * line_len + 1;
+
+    // 1. Non-selected window displaying a DIFFERENT buffer with buffer-local hook.
+    {
+        let (mut eval, frame, _buf1, w1) = incr_editing_frame(&text, 640, 400);
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame);
+        let buf2 = eval.buffer_manager_mut().create_buffer("*non-sel-buf2*");
+        let w2 = eval
+            .frame_manager_mut()
+            .split_window(
+                frame,
+                w1,
+                neovm_core::window::SplitDirection::Vertical,
+                buf2,
+                None,
+                neovm_core::window::SplitPlacement::AfterTarget,
+            )
+            .expect("split vertical window");
+        let _ = w2;
+        eval.eval_str(&format!(
+            "(progn
+               (setq w1 (selected-window))
+               (setq w2 (next-window w1))
+               (setq buf2 (window-buffer w2))
+               (set-window-buffer w2 buf2)
+               (save-current-buffer
+                 (set-buffer buf2)
+                 (erase-buffer)
+                 (insert {text:?})
+                 (goto-char (point-min)))
+               (select-window w1))"
+        ))
+        .unwrap();
+        engine.layout_frame_rust(&mut eval, frame);
+        eval.eval_str(&format!(
+            "(progn
+               (setq hook-log nil)
+               (save-current-buffer
+                 (set-buffer buf2)
+                 (set (make-local-variable 'pre-redisplay-function)
+                      (lambda (wins)
+                        (setq hook-log
+                              (cons (list (eq (current-buffer) buf2)
+                                          (eq (car wins) w2)
+                                          (point)
+                                          (window-point w2))
+                                    hook-log)))))
+               (set-window-start w2 {p20})
+               (set-window-point w2 {p50}))"
+        ))
+        .unwrap();
+        engine.layout_frame_rust(&mut eval, frame);
+
+        let w2_pt = eval
+            .eval_str("(window-point w2)")
+            .unwrap()
+            .as_fixnum()
+            .unwrap();
+        let buf2_pt = eval
+            .eval_str("(save-current-buffer (set-buffer buf2) (point))")
+            .unwrap()
+            .as_fixnum()
+            .unwrap();
+        assert!(
+            w2_pt >= p20 && w2_pt < p50,
+            "w2 point must clamp inside viewport, got {w2_pt}"
+        );
+        assert_eq!(
+            buf2_pt, 1,
+            "non-selected buffer's own point must be restored to opoint=1, got {buf2_pt}"
+        );
+        let hook_entry = eval
+            .eval_str("(format \"%S\" hook-log)")
+            .unwrap()
+            .as_utf8_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            hook_entry,
+            format!("((t t {w2_pt} {w2_pt}))"),
+            "buffer-local pre-redisplay-function in non-selected window must run in buf2 with temp PT={w2_pt}"
+        );
+    }
+
+    // 2. Non-selected window sharing the SAME buffer with hook editing at clamped PT.
+    {
+        let (mut eval, frame, buf1, w1) = incr_editing_frame(&text, 640, 400);
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame);
+        let _w2 = eval
+            .frame_manager_mut()
+            .split_window(
+                frame,
+                w1,
+                neovm_core::window::SplitDirection::Vertical,
+                buf1,
+                None,
+                neovm_core::window::SplitPlacement::AfterTarget,
+            )
+            .expect("split vertical same-buffer window");
+        eval.eval_str(
+            "(progn
+               (setq w1 (selected-window))
+               (setq w2 (next-window w1))
+               (set-window-buffer w2 (window-buffer w1))
+               (select-window w1)
+               (goto-char (point-min)))",
+        )
+        .unwrap();
+        engine.layout_frame_rust(&mut eval, frame);
+        eval.eval_str(&format!(
+            "(progn
+               (setq did nil)
+               (set (make-local-variable 'pre-redisplay-function)
+                    (lambda (wins)
+                      (if (and (null did) (eq (car wins) w2)
+                               (>= (point) {p20}) (< (point) {p50}))
+                          (progn
+                            (setq did t)
+                            (save-excursion (insert \"W2MARK:\"))))))
+               (set-window-start w2 {p20})
+               (set-window-point w2 {p50}))"
+        ))
+        .unwrap();
+        engine.layout_frame_rust(&mut eval, frame);
+
+        let w1_pt = eval.eval_str("(point)").unwrap().as_fixnum().unwrap();
+        let did = eval.eval_str("did").unwrap().is_truthy();
+        assert_eq!(w1_pt, 1, "selected window point must stay 1, got {w1_pt}");
+        assert!(
+            did,
+            "pre-redisplay-function on non-selected same-buffer window must see clamped (point)"
+        );
+        let inserted_line = eval
+            .eval_str(
+                "(save-excursion
+                   (goto-char (window-point w2))
+                   (buffer-substring-no-properties (line-beginning-position) (line-end-position)))",
+            )
+            .unwrap()
+            .as_utf8_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            inserted_line.starts_with("W2MARK:"),
+            "hook edit must land at w2's clamped point, got {inserted_line:?}"
+        );
+    }
+
+    // 3. Selected window redisplayed while another buffer is current:
+    //    GNU `src/xdisp.c:20876-20877, 21607-21633` runs `buf1`'s
+    //    `pre-redisplay-function` in `buf1` with temp PT=clamped, then restores
+    //    `buf1`'s own point (`opoint`) because `current_buffer != old`.
+    {
+        let (mut eval, frame, _buf1, _w1) = incr_editing_frame(&text, 640, 400);
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame);
+        eval.eval_str(&format!(
+            "(progn
+               (setq w1 (selected-window))
+               (setq buf1 (current-buffer))
+               (setq other (get-buffer-create \"*other-buf*\"))
+               (setq other-hook-log nil)
+               (set (make-local-variable 'pre-redisplay-function)
+                    (lambda (wins)
+                      (setq other-hook-log
+                            (cons (list (eq (current-buffer) buf1)
+                                        (eq (car wins) w1)
+                                        (point))
+                                  other-hook-log))))
+               (set-window-start w1 {p20})
+               (goto-char {p50})
+               (set-buffer other))"
+        ))
+        .unwrap();
+        engine.layout_frame_rust(&mut eval, frame);
+        let buf1_pt = eval
+            .eval_str("(save-current-buffer (set-buffer buf1) (point))")
+            .unwrap()
+            .as_fixnum()
+            .unwrap();
+        assert_eq!(
+            buf1_pt, p50,
+            "selected window redisplayed from another buffer must restore buf1 opoint={p50}, got {buf1_pt}"
+        );
+        let other_log = eval
+            .eval_str("(format \"%S\" other-hook-log)")
+            .unwrap()
+            .as_utf8_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            other_log.starts_with("((t t ") && !other_log.contains(&format!(" {p50})")),
+            "buf1's pre-redisplay-function must have run in buf1 with clamped temp PT, got {other_log}"
+        );
+    }
+}

@@ -10713,7 +10713,6 @@ impl LayoutEngine {
             }
             BufferSourceRenderAttemptOutcome::RetryPointIntoWindow {
                 point_charpos,
-                point_already_applied,
                 re_collect_live_inputs,
             } => {
                 if let Some(attempt) = window_end_attempt.take() {
@@ -10722,32 +10721,6 @@ impl LayoutEngine {
                 if evaluator.has_mode_line_display_flow() || evaluator.redisplay_hook_flow_pending()
                 {
                     return LeafLayoutAttempt::AbortedByFlow;
-                }
-                // GNU redisplay_window force_start branch (src/xdisp.c:20774-20904):
-                // the explicitly set window start stays, and POINT moves to the
-                // start of the row reaching `window_box_height / 2`. Update the
-                // real buffer point + window point marker when not already
-                // applied before `pre-redisplay-function`.
-                if !point_already_applied {
-                    let point_lisp = neovm_core::buffer::LispCharPos1::new(point_charpos + 1);
-                    let window_id = neovm_core::window::WindowId(params.window_id as u64);
-                    let buffer_id = neovm_core::buffer::BufferId(params.buffer_id);
-                    let window_selected = evaluator
-                        .frame_manager()
-                        .get(frame_id)
-                        .is_some_and(|frame| frame.selected_window == window_id);
-                    if window_selected {
-                        let byte_pos = evaluator
-                            .buffer_manager()
-                            .get(buffer_id)
-                            .map(|buffer| buffer.lisp_pos_to_emacs_byte_pos(point_lisp));
-                        if let Some(byte_pos) = byte_pos {
-                            let _ = evaluator
-                                .buffer_manager_view_mut()
-                                .goto_buffer_emacs_byte_pos(buffer_id, byte_pos);
-                        }
-                    }
-                    evaluator.set_window_point_for_redisplay(frame_id, window_id, point_lisp);
                 }
                 if re_collect_live_inputs {
                     return LeafLayoutAttempt::ForceStartHookDirtied;

@@ -1234,48 +1234,13 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
         }
     }
 
-    /// GNU `redisplay_window` `force_start` point target (`src/xdisp.c:3522-3523,
-    /// 20803, 20866-20872`): when `w->cursor.vpos < 0` on a forced window start,
-    /// `new_vpos = window_box_height (w) / 2` (excluding header/tab/mode lines),
-    /// while `MATRIX_ROW_BOTTOM_Y (row) = row->y + row->height` is window-relative
-    /// and ALREADY includes tab-line + header-line height (`text_area_top`). Walk
-    /// from the first text row while `MATRIX_ROW_BOTTOM_Y (row) < new_vpos &&
-    /// !row->ends_at_zv_p`, and move point to `MATRIX_ROW_START_CHARPOS (row)`.
     fn forced_start_middle_row_start(&self) -> Option<ForcedStartPointTarget> {
-        if self.rows.is_empty() {
-            return None;
-        }
-        let text_area_height = self.text_area_bottom.saturating_sub(self.text_area_top);
-        let new_vpos = text_area_height / 2;
-        let mut idx = 0usize;
-        while idx + 1 < self.rows.len()
-            && self.rows[idx].y.saturating_add(self.rows[idx].height) < new_vpos
-        {
-            idx += 1;
-        }
-        let (matched_idx, start_pos) = self
-            .rows
-            .get(idx)
-            .and_then(|row| row.start_buffer_pos.map(|pos| (idx, pos)))
-            .or_else(|| {
-                self.rows[..=idx]
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .find_map(|(row_idx, row)| row.start_buffer_pos.map(|pos| (row_idx, pos)))
-            })
-            .or_else(|| {
-                self.rows
-                    .iter()
-                    .enumerate()
-                    .find_map(|(row_idx, row)| row.start_buffer_pos.map(|pos| (row_idx, pos)))
-            })?;
-        let row = &self.rows[matched_idx];
-        Some(ForcedStartPointTarget {
-            charpos: crate::coords::lisp_char_pos_to_layout_i64(start_pos),
-            body_row_idx: matched_idx,
-            row_fully_visible: row.y.saturating_add(row.height) <= self.text_area_bottom,
-        })
+        forced_start_point_target_from_rows(
+            self.rows,
+            self.text_area_top,
+            self.text_area_bottom,
+            None,
+        )
     }
 
     /// New window start when point laid out below the bottom scroll margin —
@@ -1631,6 +1596,97 @@ impl TextWindowVisibilityRetryOutcome {
             .or(self.point_row_window_start)
             .or(self.point_line_window_start)
     }
+}
+
+/// GNU `row_containing_pos (w, alt_pt, w->desired_matrix->rows, NULL, 0)`
+/// (`src/xdisp.c:20797-20798, 22445-22515, 24941-25021`) on laid-out text rows.
+///
+/// Rejects partially visible rows (`row.y + row.height > text_area_bottom`,
+/// matching GNU `MATRIX_ROW_BOTTOM_Y (row) > last_y`) and skips non-buffer
+/// overlay string rows (`OverlayBeforeString` / `OverlayAfterString`) when
+/// `alt_pt == end` so the subsequent buffer row owns the anchor.
+fn row_containing_pos_for_force_start(
+    rows: &[DisplayRowSnapshot],
+    text_area_bottom: i64,
+    alt_pt: LispCharPos1,
+) -> Option<&DisplayRowSnapshot> {
+    for (idx, row) in rows.iter().enumerate() {
+        if row.y.saturating_add(row.height) > text_area_bottom {
+            return None;
+        }
+        let Some(start) = row.start_buffer_pos else {
+            continue;
+        };
+        let Some(end) = row.truncated_end_buffer_pos.or(row.end_buffer_pos) else {
+            continue;
+        };
+        if alt_pt < start || alt_pt > end {
+            continue;
+        }
+        if alt_pt == end
+            && matches!(
+                row.end_source,
+                neovm_core::window::DisplayRowEndSource::OverlayBeforeString
+                    | neovm_core::window::DisplayRowEndSource::OverlayAfterString
+            )
+            && rows
+                .get(idx + 1)
+                .and_then(|next| next.start_buffer_pos)
+                .is_some_and(|next_start| next_start <= alt_pt)
+        {
+            continue;
+        }
+        return Some(row);
+    }
+    None
+}
+
+/// GNU `redisplay_window` `force_start` point target (`src/xdisp.c:3522-3523,
+/// 20774-20804, 20866-20872`): when `w->cursor.vpos < 0` on a forced window
+/// start, if `invisible_alt_pt` is `Some(alt_pt)` and lies on a fully visible
+/// row `r`, use `new_vpos = MATRIX_ROW_BOTTOM_Y (r)`; otherwise fall back to
+/// `new_vpos = window_box_height (w) / 2` (excluding header/tab/mode lines).
+/// Walk from the first text row while `MATRIX_ROW_BOTTOM_Y (row) < new_vpos`
+/// and move point to `MATRIX_ROW_START_CHARPOS (row)`.
+pub(crate) fn forced_start_point_target_from_rows(
+    rows: &[DisplayRowSnapshot],
+    text_area_top: i64,
+    text_area_bottom: i64,
+    invisible_alt_pt: Option<LispCharPos1>,
+) -> Option<ForcedStartPointTarget> {
+    if rows.is_empty() {
+        return None;
+    }
+    let text_area_height = text_area_bottom.saturating_sub(text_area_top);
+    let new_vpos = invisible_alt_pt
+        .and_then(|alt_pt| row_containing_pos_for_force_start(rows, text_area_bottom, alt_pt))
+        .map(|row| row.y.saturating_add(row.height))
+        .unwrap_or(text_area_height / 2);
+    let mut idx = 0usize;
+    while idx + 1 < rows.len() && rows[idx].y.saturating_add(rows[idx].height) < new_vpos {
+        idx += 1;
+    }
+    let (matched_idx, start_pos) = rows
+        .get(idx)
+        .and_then(|row| row.start_buffer_pos.map(|pos| (idx, pos)))
+        .or_else(|| {
+            rows[..=idx]
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(row_idx, row)| row.start_buffer_pos.map(|pos| (row_idx, pos)))
+        })
+        .or_else(|| {
+            rows.iter()
+                .enumerate()
+                .find_map(|(row_idx, row)| row.start_buffer_pos.map(|pos| (row_idx, pos)))
+        })?;
+    let row = &rows[matched_idx];
+    Some(ForcedStartPointTarget {
+        charpos: crate::coords::lisp_char_pos_to_layout_i64(start_pos),
+        body_row_idx: matched_idx,
+        row_fully_visible: row.y.saturating_add(row.height) <= text_area_bottom,
+    })
 }
 
 #[cfg(test)]
