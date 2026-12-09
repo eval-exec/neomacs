@@ -26,7 +26,6 @@ fn line_number_modes_declare_their_point_motion_body_dependency() {
 #[test]
 fn window_params_construction() {
     let params = WindowParams {
-        image_font_context: neomacs_display_protocol::ImageFontContext::Standalone,
         space_image_catalog: None,
         resolve_images_sync: false,
         window_id: 12345,
@@ -147,7 +146,6 @@ fn window_params_construction() {
 #[test]
 fn window_params_minibuffer() {
     let params = WindowParams {
-        image_font_context: neomacs_display_protocol::ImageFontContext::Standalone,
         space_image_catalog: None,
         resolve_images_sync: false,
         window_id: 1,
@@ -246,7 +244,6 @@ fn window_params_minibuffer() {
 #[test]
 fn window_params_clone() {
     let params = WindowParams {
-        image_font_context: neomacs_display_protocol::ImageFontContext::Standalone,
         space_image_catalog: None,
         resolve_images_sync: false,
         window_id: 1,

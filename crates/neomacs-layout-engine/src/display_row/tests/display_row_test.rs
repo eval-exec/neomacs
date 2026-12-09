@@ -2181,7 +2181,8 @@ fn render_tab_line_with_sized_media_metadata_host(
 ) -> (RenderedDisplayRow, RecordingDisplayRowMediaHost) {
     let mut host = RecordingDisplayRowMediaHost::with_image_size(image_width, image_height);
     host.image_metadata = image_metadata;
-    let mut font_metrics = None;
+    // Image lookup requires an opened font even with fixed logical row geometry.
+    let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
     let mut renderer = DisplayRowRenderer::new(
         &mut font_metrics,
         DisplayRowMeasurementMode::LogicalCells,

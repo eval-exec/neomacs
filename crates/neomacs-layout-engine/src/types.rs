@@ -4,7 +4,6 @@
 //! The layout engine produces display rows and frame display state snapshots
 //! that renderers consume without owning display semantics.
 
-use neomacs_display_protocol::ImageFontContext;
 mod cursor_effects;
 pub use cursor_effects::SharedCursorEffects;
 
@@ -186,7 +185,6 @@ impl WindowParams {
     /// Inputs for resolving `(image …)` operands inside `(space …)` specs.
     pub(crate) fn space_image_inputs(&self) -> crate::display_pixel_calc::PixelCalcImageInputs {
         crate::display_pixel_calc::PixelCalcImageInputs {
-            font: self.image_font_context.clone(),
             catalog: self.space_image_catalog.clone(),
             scale: self.image_scale_environment,
             dimensions: crate::display_spec::DisplayImageDimensionEnvironment::new(
@@ -406,7 +404,6 @@ pub struct WindowParams {
     pub font_pixel_size: f32,
     /// Immutable GNU image-scaling facts inherited from the containing frame.
     pub image_scale_environment: ImageScaleEnvironment,
-    pub image_font_context: ImageFontContext,
 
     /// Shared image catalog used to resolve `(image …)` operands inside
     /// `(space :width/:align-to …)` expressions before layout arithmetic runs.

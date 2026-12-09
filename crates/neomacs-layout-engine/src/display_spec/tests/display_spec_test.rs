@@ -98,14 +98,13 @@ fn image_scale_default_survives_parsing_until_frame_realization() {
     assert_eq!(parsed.request.colors.specified_background(), None);
     assert_eq!(parsed.scale, ImageScalePolicy::Default);
 
-    let request = parsed.into_resolve_request(
+    let request = parsed.into_standalone_resolve_request(
         ImageScaleEnvironment::new(
             7.2,
             1.75,
             neovm_core::emacs_core::image_catalog::ImageDefaultScale::Auto,
         ),
         DisplayImageDimensionEnvironment::new(14.0, 18.0, 7.2),
-        neomacs_display_protocol::ImageFontContext::Standalone,
     );
     assert_eq!(
         request
@@ -143,11 +142,7 @@ fn image_dimensions_resolve_gnu_face_relative_units_in_logical_pixels() {
     ]);
     let exact_request = parse_display_image_layout(&exact, 0, 0, 0, 0)
         .expect("valid image spec")
-        .into_resolve_request(
-            scale,
-            dimensions,
-            neomacs_display_protocol::ImageFontContext::Standalone,
-        );
+        .into_standalone_resolve_request(scale, dimensions);
     assert_eq!(
         exact_request.size,
         ImageSizeSpec::new(AxisSize::Exact(21), AxisSize::Exact(9)),
@@ -165,11 +160,7 @@ fn image_dimensions_resolve_gnu_face_relative_units_in_logical_pixels() {
     ]);
     let clamped_request = parse_display_image_layout(&clamped, 0, 0, 0, 0)
         .expect("valid image spec")
-        .into_resolve_request(
-            scale,
-            dimensions,
-            neomacs_display_protocol::ImageFontContext::Standalone,
-        );
+        .into_standalone_resolve_request(scale, dimensions);
     assert_eq!(
         clamped_request.size,
         ImageSizeSpec::new(AxisSize::AtMost(15), AxisSize::AtMost(18))
@@ -429,9 +420,16 @@ fn image_dimensions_use_opened_em_size_without_changing_character_units() {
                 Value::keyword("height"),
                 Value::cons(Value::make_float(1.25), Value::symbol("em")),
             ]);
-            let request = parse_display_image_layout(&spec, 0, 0, 0, 0)
-                .expect("valid image spec")
-                .into_resolve_request(ImageScaleEnvironment::default(), dimensions, font.clone());
+            let layout = parse_display_image_layout(&spec, 0, 0, 0, 0).expect("valid image spec");
+            let request = match &font {
+                ImageFontContext::Standalone => layout
+                    .into_standalone_resolve_request(ImageScaleEnvironment::default(), dimensions),
+                ImageFontContext::Face(font) => layout.into_resolve_request(
+                    ImageScaleEnvironment::default(),
+                    dimensions,
+                    font.clone(),
+                ),
+            };
             assert_eq!(
                 request.size,
                 ImageSizeSpec::new(

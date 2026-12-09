@@ -2091,6 +2091,9 @@ impl ImageCache {
             rotation,
             ImageRealization::with_device_scale(1.0, raster_scale),
             colors,
+            // This renderer-owned asset API has no Lisp display face (including
+            // private chrome icons). GNU editor images use the catalog's
+            // required ImageFaceFont path; GTK toolbar face lookup is separate.
             ImageFontContext::Standalone,
             neomacs_display_protocol::ImageColorSymbols::empty(),
             ImageMaskPolicy::default(),

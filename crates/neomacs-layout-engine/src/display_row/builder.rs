@@ -132,26 +132,15 @@ impl DisplayRowLayout {
     fn pixel_calc_for_space_spec(
         &self,
         spec: &neovm_core::emacs_core::Value,
-        font: Option<neomacs_display_protocol::ImageFontContext>,
+        font: &neomacs_display_protocol::ImageFaceFont,
     ) -> PixelCalcContext {
         let Some(inputs) = self.space_image_params.as_ref() else {
+            // Non-window rows have no image catalog and require no image lookup.
             return self.pixel_calc.clone();
         };
-        let contextual;
-        let inputs = if let Some(font) = font {
-            contextual = crate::display_pixel_calc::PixelCalcImageInputs {
-                font,
-                ..inputs.clone()
-            };
-            &contextual
-        } else {
-            inputs
-        };
-        let sizes =
-            crate::display_pixel_calc::PixelCalcImageSizes::resolve_for_space_spec(spec, inputs);
-        if sizes.is_empty() {
-            return self.pixel_calc.clone();
-        }
+        let sizes = crate::display_pixel_calc::PixelCalcImageSizes::resolve_for_space_spec(
+            spec, inputs, font,
+        );
         let mut pixel_calc = self.pixel_calc.clone();
         pixel_calc.image_sizes = sizes;
         pixel_calc
@@ -611,8 +600,10 @@ pub(crate) trait DisplayGlyphMeasurer {
     fn face_image_font_context(
         &mut self,
         _face_id: FaceId,
-    ) -> Option<neomacs_display_protocol::ImageFontContext> {
-        None
+    ) -> Result<neomacs_display_protocol::ImageFaceFont, crate::font::metrics::ImageFontUnavailable>
+    {
+        // Fontless test/terminal measurers cannot certify an editor image font.
+        Err(crate::font::metrics::ImageFontUnavailable::MissingService)
     }
 
     fn glyph_advance_px(
@@ -4478,7 +4469,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
                 // width (GNU `lookup_image`, xdisp.c:30506). Resolve the
                 // operand's images for this evaluation; the sizes are owned, so
                 // the evaluator itself stays free of the display host.
-                let pixel_calc = self.pixel_calc_for_space_spec(prop, face_id);
+                let pixel_calc = self.pixel_calc_for_space_spec(prop, face_id)?;
                 let evaluated =
                     calc_pixel_width_or_height(&pixel_calc, prop, true, Some(&mut align_to));
                 // GNU xdisp.c:32878 — when no width form computes, the stretch
@@ -4565,21 +4556,24 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
         &mut self,
         spec: &neovm_core::emacs_core::Value,
         face_id: FaceId,
-    ) -> PixelCalcContext {
-        let font = if self
+    ) -> Option<PixelCalcContext> {
+        if !self
             .layout
             .space_image_params
             .as_ref()
             .is_some_and(|inputs| inputs.catalog.is_some())
-            && crate::display_pixel_calc::PixelCalcImageSizes::contains_image_operand(spec)
+            || !crate::display_pixel_calc::PixelCalcImageSizes::contains_image_operand(spec)
         {
+            // Numeric and non-window expressions need no font service.
+            return Some(self.layout.pixel_calc.clone());
+        }
+        let font = crate::font::metrics::image_font_or_diagnose(
             self.glyph_measurer
                 .as_deref_mut()
-                .and_then(|measurer| measurer.face_image_font_context(face_id))
-        } else {
-            None
-        };
-        self.layout.pixel_calc_for_space_spec(spec, font)
+                .ok_or(crate::font::metrics::ImageFontUnavailable::MissingService)
+                .and_then(|measurer| measurer.face_image_font_context(face_id)),
+        )?;
+        Some(self.layout.pixel_calc_for_space_spec(spec, &font))
     }
 
     /// Evaluate a `(space :width/:height/:ascent …)` length.
@@ -4604,7 +4598,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             // authority scales bare numbers consistently with the explicit
             // `Em` arm above.
             DisplayLength::Expr(prop) => {
-                let pixel_calc = self.pixel_calc_for_space_spec(prop, face_id);
+                let pixel_calc = self.pixel_calc_for_space_spec(prop, face_id)?;
                 calc_pixel_width_or_height(&pixel_calc, prop, axis.is_horizontal(), None)
                     .map(|pixels| pixels as f32)
             }
