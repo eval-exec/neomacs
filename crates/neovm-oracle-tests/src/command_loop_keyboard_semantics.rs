@@ -680,3 +680,32 @@ fn oracle_read_event_inside_kbd_macro_updates_last_input_event() {
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_execute_kbd_macro_decodes_latin1_meta_and_preserves_raw_bytes() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"(with-temp-buffer
+  (save-window-excursion
+    (set-window-buffer (selected-window) (current-buffer))
+    (let* ((raw-byte (string-as-multibyte (unibyte-string 230)))
+           (map (make-sparse-keymap)))
+      (define-key map (vector (aref raw-byte 0)) 'end-of-line)
+      (use-local-map map)
+      (mapcar
+       (lambda (macro)
+         (erase-buffer)
+         (insert "one two three")
+         (goto-char (point-min))
+         (execute-kbd-macro macro)
+         (list (point) (buffer-string)))
+       (list (string 230)
+             (unibyte-string 230)
+             raw-byte
+             [230]
+             (string #x100))))))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((4 \"one two three\") (4 \"one two three\") (14 \"one two three\") (2 \"æone two three\") (2 \"Āone two three\"))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
