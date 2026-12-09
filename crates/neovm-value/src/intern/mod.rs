@@ -2351,6 +2351,7 @@ pub fn is_canonical_id(id: SymId) -> bool {
 #[inline]
 #[doc(hidden)]
 pub fn is_keyword_id(id: SymId) -> bool {
+    ensure_thread_local_cache_epoch_current();
     if let Some(is_keyword) = thread_local_keyword(id) {
         return is_keyword;
     }
@@ -2375,6 +2376,7 @@ pub fn is_keyword_id(id: SymId) -> bool {
 #[inline]
 #[doc(hidden)]
 pub fn symbol_name_id(id: SymId) -> NameId {
+    ensure_thread_local_cache_epoch_current();
     if let Some(name_id) = thread_local_name_id(id) {
         return name_id;
     }

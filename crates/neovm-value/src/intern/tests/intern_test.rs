@@ -1162,3 +1162,44 @@ fn native_plist_keyword_ids_survive_isolated_unintern_and_reintern() {
         assert_eq!(registry.intern(spelling), fresh);
     }
 }
+
+#[test]
+fn is_keyword_id_invalidates_tls_cache_after_cross_thread_unintern() {
+    crate::test_utils::init_test_tracing();
+    let kw = intern(":c1b-cross-thread-unintern-kw");
+    assert!(
+        is_keyword_id(kw),
+        "interned keyword must initially report true and populate TLS cache"
+    );
+    // Unintern on a DIFFERENT thread so THIS thread's `THREAD_CACHE_EPOCH`
+    // stays stale relative to `symbol_registry_epoch`.
+    let removed = std::thread::spawn(move || unintern_canonical_id(kw))
+        .join()
+        .expect("unintern thread");
+    assert!(removed);
+    assert!(
+        !is_keyword_id(kw),
+        "is_keyword_id must validate the TLS cache epoch instead of returning stale true"
+    );
+}
+
+#[test]
+fn symbol_name_id_invalidates_tls_cache_on_registry_epoch_bump() {
+    crate::test_utils::init_test_tracing();
+    let sym = intern("c1b-name-id-epoch-probe");
+    let expected = symbol_name_id(sym);
+    let bump_target = intern("c1b-name-id-epoch-bump-target");
+    // Bump `symbol_registry_epoch` on a DIFFERENT thread so THIS thread's
+    // `THREAD_CACHE_EPOCH` is stale when `symbol_name_id` runs next.
+    let removed = std::thread::spawn(move || unintern_canonical_id(bump_target))
+        .join()
+        .expect("epoch bump thread");
+    assert!(removed);
+    let global_epoch = symbol_registry_epoch_value();
+    assert_eq!(symbol_name_id(sym), expected);
+    let tls_epoch = THREAD_CACHE_EPOCH.with(Cell::get);
+    assert_eq!(
+        tls_epoch, global_epoch,
+        "symbol_name_id must refresh THREAD_CACHE_EPOCH before reading SYMBOL_CACHE"
+    );
+}
