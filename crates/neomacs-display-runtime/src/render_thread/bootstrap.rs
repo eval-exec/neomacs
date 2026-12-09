@@ -17,6 +17,15 @@ use winit::window::Window;
 #[cfg(target_os = "linux")]
 use x11_dl::xlib;
 
+enum StartupDeviceOutcome {
+    Ready(wgpu::Adapter, wgpu::Device, wgpu::Queue),
+    AdvanceStage {
+        preserve_software: super::gpu_startup::PreservedSoftwareTier,
+    },
+    UseSoftwareFallback,
+    Exhausted,
+}
+
 impl RenderApp {
     /// Record the installed adapter when it fails with no surface submission yet.
     /// A later loss keeps the same adapter so a shader-surface TDR can rebuild it.
@@ -41,21 +50,24 @@ impl RenderApp {
         surface: &wgpu::Surface<'_>,
         window: &Arc<dyn Window>,
         adapter: wgpu::Adapter,
-    ) -> Option<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
+        has_remaining_stages: bool,
+        preserved_software: super::gpu_startup::PreservedSoftwareTier,
+    ) -> StartupDeviceOutcome {
         let mut adapter = adapter;
+        let display_is_x11 = super::gpu_startup::is_x11(window.as_ref());
         loop {
             match pollster::block_on(neomacs_renderer_wgpu::request_renderer_device(
                 &adapter,
                 "Neomacs Render Thread Device",
             )) {
-                Ok((device, queue)) => return Some((adapter, device, queue)),
+                Ok((device, queue)) => return StartupDeviceOutcome::Ready(adapter, device, queue),
                 Err(error) => {
                     if super::frame_stats::SURFACE_SUBMISSIONS
                         .load(std::sync::atomic::Ordering::Relaxed)
                         != 0
                     {
                         tracing::error!("Failed to create wgpu device: {error}");
-                        return None;
+                        return StartupDeviceOutcome::Exhausted;
                     }
                     let failed =
                         super::gpu_startup::AdapterIdentity::from_info(&adapter.get_info());
@@ -65,31 +77,58 @@ impl RenderApp {
                         "renderer device request failed before the first present"
                     );
                     self.startup_adapter_choice.record_failure(failed.clone());
-                    if self.startup_adapter_choice.exclusion_len() >= adapters.len() {
-                        self.startup_adapter_exhausted = true;
-                        tracing::error!("device request failed and no alternate adapter remains");
-                        return None;
-                    }
-                    let choice = self.startup_adapter_choice.clone();
-                    let Some(next) = super::gpu_startup::select_adapter(
-                        adapters.to_vec(),
-                        surface,
-                        window.as_ref(),
-                        &choice,
-                    ) else {
-                        self.startup_adapter_exhausted = true;
-                        tracing::error!("device request failed and no alternate adapter remains");
-                        return None;
+                    let selected = if adapters.iter().all(|candidate| {
+                        self.startup_adapter_choice.excludes(
+                            &super::gpu_startup::AdapterIdentity::from_info(&candidate.get_info()),
+                        )
+                    }) {
+                        None
+                    } else {
+                        let choice = self.startup_adapter_choice.clone();
+                        super::gpu_startup::select_adapter(
+                            adapters.to_vec(),
+                            surface,
+                            window.as_ref(),
+                            &choice,
+                        )
+                        .filter(|next| {
+                            super::gpu_startup::AdapterIdentity::from_info(&next.get_info())
+                                != failed
+                        })
                     };
-                    if super::gpu_startup::AdapterIdentity::from_info(&next.get_info()) == failed {
-                        self.startup_adapter_exhausted = true;
-                        tracing::error!(
-                            %error,
-                            "device request failed and the same adapter was selected again"
-                        );
-                        return None;
+                    let action = super::gpu_startup::decide_stage_fallback(
+                        selected.as_ref().map(|next| {
+                            (
+                                0,
+                                super::gpu_startup::adapter_tier_for_info(
+                                    &next.get_info(),
+                                    display_is_x11,
+                                ),
+                            )
+                        }),
+                        has_remaining_stages,
+                        preserved_software,
+                    );
+                    match action {
+                        super::gpu_startup::StageFallbackAction::UseAdapter(_) => {
+                            adapter = selected.expect("UseAdapter requires a selected adapter");
+                        }
+                        super::gpu_startup::StageFallbackAction::ProbeRemainingStages {
+                            preserve_software,
+                        } => {
+                            return StartupDeviceOutcome::AdvanceStage { preserve_software };
+                        }
+                        super::gpu_startup::StageFallbackAction::UseSoftwareFallback => {
+                            return StartupDeviceOutcome::UseSoftwareFallback;
+                        }
+                        super::gpu_startup::StageFallbackAction::Exhausted => {
+                            self.startup_adapter_exhausted = true;
+                            tracing::error!(
+                                "device request failed and no alternate adapter remains"
+                            );
+                            return StartupDeviceOutcome::Exhausted;
+                        }
                     }
-                    adapter = next;
                 }
             }
         }
@@ -100,54 +139,181 @@ impl RenderApp {
 
         let instance_descriptor =
             crate::wgpu_instance_descriptor_with_display(event_loop.owned_display_handle());
-        let (instance, adapters) =
-            match super::gpu_startup::open_startup_instance(instance_descriptor) {
-                Ok(ready) => ready,
+        let mut stages =
+            super::gpu_startup::PendingBackendStages::from_descriptor(instance_descriptor);
+        let mut software_fallback: Option<super::gpu_startup::PreservedSoftwareStage> = None;
+        let mut pending_stage: Option<(wgpu::Instance, Vec<wgpu::Adapter>)> = None;
+        let display_is_x11 = super::gpu_startup::is_x11(window.as_ref());
+
+        loop {
+            let (instance, adapters) = if let Some(stage) = pending_stage.take() {
+                stage
+            } else if !stages.is_empty() {
+                let current_stages = std::mem::replace(
+                    &mut stages,
+                    super::gpu_startup::PendingBackendStages::empty(),
+                );
+                match current_stages.open_next(&self.startup_adapter_choice) {
+                    Ok(opened) => {
+                        stages = opened.remaining;
+                        (opened.instance, opened.adapters)
+                    }
+                    Err(e) => {
+                        if let Some(fb) = software_fallback.take() {
+                            tracing::warn!(
+                                "Fallback wgpu startup instance failed ({e}); using preserved software adapter"
+                            );
+                            (fb.instance, fb.adapters)
+                        } else {
+                            tracing::error!("Failed to initialize wgpu startup instance: {e}");
+                            if matches!(
+                                self.startup_adapter_choice,
+                                super::gpu_startup::StartupAdapterChoice::SkipFailed { .. }
+                            ) {
+                                self.startup_adapter_exhausted = true;
+                            }
+                            return;
+                        }
+                    }
+                }
+            } else if let Some(fb) = software_fallback.take() {
+                (fb.instance, fb.adapters)
+            } else {
+                if matches!(
+                    self.startup_adapter_choice,
+                    super::gpu_startup::StartupAdapterChoice::SkipFailed { .. }
+                ) {
+                    self.startup_adapter_exhausted = true;
+                }
+                return;
+            };
+
+            let surface = match instance.create_surface(window.clone()) {
+                Ok(s) => s,
                 Err(e) => {
-                    tracing::error!("Failed to initialize wgpu startup instance: {e}");
+                    tracing::error!("Failed to create wgpu surface: {:?}", e);
+                    if !stages.is_empty() {
+                        continue;
+                    }
+                    if let Some(fb) = software_fallback.take() {
+                        pending_stage = Some((fb.instance, fb.adapters));
+                        continue;
+                    }
+                    return;
+                }
+            };
+            let selected = super::gpu_startup::select_adapter(
+                adapters.clone(),
+                &surface,
+                window.as_ref(),
+                &self.startup_adapter_choice,
+            );
+            let preserved_tier = software_fallback
+                .as_ref()
+                .map_or(super::gpu_startup::PreservedSoftwareTier::None, |fb| {
+                    fb.tier
+                });
+            let action = super::gpu_startup::decide_stage_fallback(
+                selected.as_ref().map(|adapter| {
+                    (
+                        0,
+                        super::gpu_startup::adapter_tier_for_info(
+                            &adapter.get_info(),
+                            display_is_x11,
+                        ),
+                    )
+                }),
+                !stages.is_empty(),
+                preserved_tier,
+            );
+            let adapter = match action {
+                super::gpu_startup::StageFallbackAction::UseAdapter(_) => {
+                    selected.expect("UseAdapter requires a selected adapter")
+                }
+                super::gpu_startup::StageFallbackAction::ProbeRemainingStages {
+                    preserve_software,
+                } => {
+                    drop(surface);
+                    if preserve_software != super::gpu_startup::PreservedSoftwareTier::None
+                        && software_fallback.is_none()
+                    {
+                        software_fallback = Some(super::gpu_startup::PreservedSoftwareStage {
+                            instance,
+                            adapters,
+                            tier: preserve_software,
+                        });
+                    }
+                    tracing::warn!(
+                        "current startup backend stage has no usable hardware adapter for the native surface; probing fallback backend stage"
+                    );
+                    continue;
+                }
+                super::gpu_startup::StageFallbackAction::UseSoftwareFallback => {
+                    drop(surface);
+                    pending_stage = software_fallback
+                        .take()
+                        .map(|fb| (fb.instance, fb.adapters));
+                    continue;
+                }
+                super::gpu_startup::StageFallbackAction::Exhausted => {
+                    tracing::error!(
+                        "Failed to find suitable GPU adapter: none supports the native surface"
+                    );
+                    if matches!(
+                        self.startup_adapter_choice,
+                        super::gpu_startup::StartupAdapterChoice::SkipFailed { .. }
+                    ) {
+                        self.startup_adapter_exhausted = true;
+                    }
                     return;
                 }
             };
 
-        let surface = match instance.create_surface(window.clone()) {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::error!("Failed to create wgpu surface: {:?}", e);
-                return;
-            }
-        };
-        let Some(adapter) = super::gpu_startup::select_adapter(
-            adapters.clone(),
-            &surface,
-            window.as_ref(),
-            &self.startup_adapter_choice,
-        ) else {
-            tracing::error!(
-                "Failed to find suitable GPU adapter: none supports the native surface"
-            );
-            if matches!(
-                self.startup_adapter_choice,
-                super::gpu_startup::StartupAdapterChoice::SkipFailed { .. }
+            match self.request_startup_device(
+                &adapters,
+                &surface,
+                &window,
+                adapter,
+                !stages.is_empty(),
+                preserved_tier,
             ) {
-                self.startup_adapter_exhausted = true;
+                StartupDeviceOutcome::Ready(adapter, device, queue) => {
+                    self.install_wgpu(super::gpu_startup::PreparedGpu {
+                        window,
+                        instance,
+                        surface,
+                        adapter,
+                        device,
+                        queue,
+                    });
+                    return;
+                }
+                StartupDeviceOutcome::AdvanceStage { preserve_software } => {
+                    drop(surface);
+                    if preserve_software != super::gpu_startup::PreservedSoftwareTier::None
+                        && software_fallback.is_none()
+                    {
+                        software_fallback = Some(super::gpu_startup::PreservedSoftwareStage {
+                            instance,
+                            adapters,
+                            tier: preserve_software,
+                        });
+                    }
+                    tracing::warn!(
+                        "current startup backend stage exhausted; probing fallback backend stage"
+                    );
+                    continue;
+                }
+                StartupDeviceOutcome::UseSoftwareFallback => {
+                    drop(surface);
+                    pending_stage = software_fallback
+                        .take()
+                        .map(|fb| (fb.instance, fb.adapters));
+                    continue;
+                }
+                StartupDeviceOutcome::Exhausted => return,
             }
-            return;
-        };
-
-        let (adapter, device, queue) =
-            match self.request_startup_device(&adapters, &surface, &window, adapter) {
-                Some(ready) => ready,
-                None => return,
-            };
-
-        self.install_wgpu(super::gpu_startup::PreparedGpu {
-            window,
-            instance,
-            surface,
-            adapter,
-            device,
-            queue,
-        });
+        }
     }
 
     pub(super) fn install_wgpu(&mut self, prepared: super::gpu_startup::PreparedGpu) {
