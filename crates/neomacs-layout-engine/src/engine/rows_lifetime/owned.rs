@@ -5,7 +5,7 @@ use neovm_core::window::DisplayFrameExt;
 use neovm_core::window::DisplayFrameManagerExt;
 use neovm_core::window::display::WindowDisplayContextExt;
 use neovm_core::{
-    buffer::{BufferId, BufferSourceAuthority, LispCharPos1},
+    buffer::{BufferId, BufferSourceAuthority, CharRange, LispCharPos1},
     emacs_core::{Context, eval::RowsObservationEpoch},
     tagged::collection_reads::CollectionReads,
     window::{
@@ -19,6 +19,7 @@ use neovm_core::{
 pub(super) struct OriginalRowsFacts {
     pub(super) epoch: RowsObservationEpoch,
     pub(super) source_authority: BufferSourceAuthority,
+    pub(super) source_range: CharRange,
     pub(super) frame: FrameId,
     pub(super) window: WindowId,
     pub(super) source: BufferId,
@@ -89,7 +90,12 @@ impl PublicationCandidate {
             // Native exact facts/full attempt checks precede this phase. No
             // Lisp, callback, tracing, reentry, collection/safepoint, service,
             // source mutation or saved-Value formatting occurs while leased.
-            let lease = unsafe { self.0.facts.source_authority.validate(source) }?;
+            let lease = unsafe {
+                self.0
+                    .facts
+                    .source_authority
+                    .validate_in_char_range(source, self.0.facts.source_range)
+            }?;
             if !self.0.reads.unchanged_and_observe() {
                 return None;
             }
@@ -214,7 +220,12 @@ impl StoredRows {
             // both points/current-buffer/full attempt match. No callback,
             // Lisp, reentry, GC/safepoint, trace, service, source mutation or
             // saved-Value formatting occurs before the explicit lease drop.
-            let lease = unsafe { self.0.facts.source_authority.validate(source) }?;
+            let lease = unsafe {
+                self.0
+                    .facts
+                    .source_authority
+                    .validate_in_char_range(source, self.0.facts.source_range)
+            }?;
             if !self.0.reads.unchanged_and_observe() {
                 return None;
             }

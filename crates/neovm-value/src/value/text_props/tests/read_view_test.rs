@@ -138,10 +138,10 @@ fn read_view_queries_preserve_nil_gaps_duplicates_tied_boundaries_and_eq_values(
         .cursor_at(CharPos0::ZERO)
         .map(|(_, _, node)| node.plist.bits())
         .collect::<Vec<_>>();
+    let mut roots = Vec::new();
+    view.trace_roots(&mut roots);
     assert_eq!(
-        view.root_operands()
-            .map(|value| value.bits())
-            .collect::<Vec<_>>(),
+        roots.into_iter().map(Value::bits).collect::<Vec<_>>(),
         heads
     );
     assert_same_queries(
@@ -352,8 +352,11 @@ fn read_view_fixed_seed_generated_layouts_match_all_table_queries() {
             "EQ-equivalent reordered/shared boundaries must be skipped"
         );
         witnessed_reordered_boundaries += 1;
+        let mut roots = Vec::new();
+        view.trace_roots(&mut roots);
         assert!(
-            view.root_operands()
+            roots
+                .into_iter()
                 .filter(|head| head.bits() == shared.bits())
                 .count()
                 >= 2,
@@ -385,6 +388,34 @@ fn read_view_fixed_seed_generated_layouts_match_all_table_queries() {
     assert_eq!(witnessed_reordered_boundaries, 32);
     assert_eq!(witnessed_shared_heads, 32);
     assert_eq!(witnessed_trailing_extents, 32);
+}
+
+#[test]
+fn native_point_run_and_walk_borrow_the_same_unexposed_plist() {
+    let key = Value::symbol("borrowed-native-key");
+    let plist = Value::list(vec![key, Value::T]);
+    let table = make_table(&[(0, 2, plist)]);
+    let pos = CharPos0::new(1);
+    let end = CharPos0::new(2);
+
+    let point = table.interval_plist_at_char_pos(pos).unwrap();
+    let (run, start, stop) = table.interval_plist_run_at_char_pos(pos, 4);
+    assert_eq!((start, stop), (CharPos0::ZERO, end));
+    assert!(point.eq_spine(run.unwrap()));
+    assert_eq!(point.get_eq(key), Some(Value::T));
+
+    let mut visited = 0;
+    table.for_each_interval_from_char_pos(pos, |start, stop, walked| {
+        visited += 1;
+        assert_eq!((start, stop), (CharPos0::ZERO, end));
+        assert!(point.eq_spine(walked));
+        true
+    });
+    assert_eq!(visited, 1);
+    assert!(table.plist_facts_are_current());
+
+    assert!(eq_value(&point.expose_to_lisp(), &plist));
+    assert!(!table.plist_facts_are_current());
 }
 
 #[test]
@@ -537,4 +568,65 @@ fn copying_part_of_an_exposed_interval_indexes_its_live_names() {
         table.get_property_at_char_pos(right.start(), syntax),
         Some(Value::T)
     );
+}
+
+#[test]
+fn exposed_name_cache_observes_mutation_and_scopes_outer_dependency() {
+    let historical = Value::symbol("exposed-name-historical");
+    let renamed = Value::symbol("exposed-name-renamed");
+    let spliced = Value::symbol("exposed-name-spliced");
+    let unrelated = Value::symbol("exposed-name-unrelated");
+    let table = make_table(&[
+        (0, 1, Value::list(vec![historical, Value::T])),
+        (1, 2, Value::list(vec![historical, Value::NIL])),
+    ]);
+    let pos = CharPos0::ZERO;
+    let live = table.get_properties_plist_value_at_char_pos(pos);
+    let other = table.get_properties_plist_value_at_char_pos(CharPos0::new(1));
+    let view = table.read_view();
+
+    assert_eq!(
+        table.property_name_presence(renamed),
+        PropertyNamePresence::DefinitelyAbsent
+    );
+    assert_eq!(view.get_property_at_char_pos(pos, renamed), None);
+    let (presence, reads) =
+        crate::tagged::collection_reads::capture(|| table.property_name_presence(unrelated));
+    assert_eq!(presence, PropertyNamePresence::PossiblyPresent);
+    assert!(
+        reads
+            .expect("the outer capture succeeded")
+            .reads_empty_for_test()
+    );
+
+    let (properties, reads) = crate::tagged::collection_reads::capture(|| {
+        (
+            table.get_property_at_char_pos(pos, unrelated),
+            view.get_property_at_char_pos(pos, unrelated),
+        )
+    });
+    assert_eq!(properties, (None, None));
+    let reads = reads.expect("only the point reads contribute live spine dependencies");
+    assert!(reads.unchanged());
+    assert!(reads.contains_owner_for_test(live.bits()));
+    assert!(!reads.contains_owner_for_test(other.bits()));
+
+    live.set_car(renamed);
+    assert!(!reads.unchanged());
+    assert_eq!(
+        table.property_name_presence(renamed),
+        PropertyNamePresence::PossiblyPresent
+    );
+    assert_eq!(view.get_property_at_char_pos(pos, renamed), Some(Value::T));
+
+    live.cons_cdr()
+        .set_cdr(Value::list(vec![spliced, Value::T]));
+    assert_eq!(table.get_property_at_char_pos(pos, spliced), Some(Value::T));
+    assert_eq!(view.get_property_at_char_pos(pos, spliced), Some(Value::T));
+    live.cons_cdr().set_cdr(Value::NIL);
+    assert_eq!(
+        table.property_name_presence(spliced),
+        PropertyNamePresence::DefinitelyAbsent
+    );
+    assert_eq!(view.get_property_at_char_pos(pos, spliced), None);
 }

@@ -367,9 +367,9 @@ fn held_snapshot_text_property_operands_survive_replacing_fontifier_gc() {
     .unwrap();
     let buffer = eval.buffer_manager().current_buffer().unwrap();
     let buffer_id = buffer.id();
-    let old_plist = buffer
-        .interval_plist_at_emacs_byte_pos(EmacsBytePos::new(0))
-        .unwrap();
+    let old_plist = buffer.with_interval_plist_at_emacs_byte_pos(EmacsBytePos::new(0), |plist| {
+        plist.unwrap().expose_to_lisp()
+    });
     let snapshot = LayoutBufferSnapshot::from_buffer_for_window_with_symbols(
         buffer,
         eval.variables(),

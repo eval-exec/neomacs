@@ -17,7 +17,7 @@ use super::text_host::TextHost;
 // The variable view is EditHost::Vars; its read methods live on
 // EditVariableRead, so method resolution on the projection needs it in scope.
 use neovm_edit::buffer::{
-    Buffer, BufferManager, CharLen, CharPos0, EmacsByteLen, EmacsBytePos, LispCharPos1,
+    Buffer, BufferManager, CharLen, CharPos0, CharRange, EmacsByteLen, EmacsBytePos, LispCharPos1,
     TextPropertyTable,
 };
 use neovm_edit::emacs_core::edit_host::EditVariableRead;
@@ -3622,7 +3622,9 @@ impl<'a> SyntaxProperties<'a> {
         let (Self::Honor(resolver) | Self::PositionedHonor(resolver)) = self else {
             return None;
         };
-        resolver.resolve_interval_plist(buf.interval_plist_at_emacs_byte_pos(byte_pos)?)
+        buf.with_interval_plist_at_emacs_byte_pos(byte_pos, |plist| {
+            resolver.resolve_borrowed_interval_plist(plist?)
+        })
     }
 }
 
@@ -4257,7 +4259,7 @@ impl<'a> StringSyntaxPropByteRun<'a> {
         let (plist, start, end) = source
             .intervals
             .interval_plist_run_at_char_pos(char_pos, string.schars());
-        let value = plist.and_then(|plist| source.resolver.resolve_interval_plist(plist));
+        let value = plist.and_then(|plist| source.resolver.resolve_borrowed_interval_plist(plist));
         let (start, end, char_pos) = (start.get(), end.get(), char_pos.get());
         let (start_byte, end_byte) = if !string.is_multibyte() || string.schars() == string.sbytes()
         {
@@ -4904,8 +4906,10 @@ impl<'a> SyntaxPropRange<'a> {
             if let SyntaxProperties::Honor(resolver) | SyntaxProperties::PositionedHonor(resolver) =
                 self.props
             {
-                let plist = buf.interval_plist_at_char_pos(offset_char_pos(CharPos0::ZERO, pos));
-                let fresh = plist.and_then(|plist| resolver.resolve_interval_plist(plist));
+                let fresh = buf.with_interval_plist_at_char_pos(
+                    offset_char_pos(CharPos0::ZERO, pos),
+                    |plist| plist.and_then(|plist| resolver.resolve_borrowed_interval_plist(plist)),
+                );
                 debug_assert!(
                     value == fresh,
                     "SyntaxPropRange stale syntax-table at char {pos} in [{}, {})",
@@ -6179,6 +6183,7 @@ fn back_comment_safe_key(
     table: &SyntaxTable,
     props: SyntaxProperties<'_>,
     escape_policy: CommentEndEscapePolicy,
+    parse_range: CharRange,
 ) -> Option<neovm_edit::buffer::buffer_text::SyntaxSafeKey> {
     // See parse_cache::parse_cache_mode: the bypass is a test-support switch.
     #[cfg(any(test, feature = "test-support"))]
@@ -6193,7 +6198,8 @@ fn back_comment_safe_key(
     let honor_props = match props {
         SyntaxProperties::Ignore | SyntaxProperties::PositionedIgnore => false,
         SyntaxProperties::Honor(resolver) | SyntaxProperties::PositionedHonor(resolver) => {
-            if !resolver.supports_presence_coalescing() || !buf.text_props_plist_facts_are_current()
+            if !resolver.supports_presence_coalescing()
+                || !buf.text_props_plist_facts_are_current_in_range(parse_range)
             {
                 return None;
             }
@@ -6289,7 +6295,11 @@ fn back_comment_reparse(
     {
         state
     } else {
-        match back_comment_safe_key(buf, &table, props, escape_policy) {
+        let (_, to_char) = clamped_parse_range(buf, from, to);
+        // The saved states only prove an accessible prefix. The parser reads
+        // syntax strictly before to_char, as in the canonical parse cache.
+        let parse_range = CharRange::new(begv, CharPos0::new(to_char));
+        match back_comment_safe_key(buf, &table, props, escape_policy, parse_range) {
             Some(key) => {
                 let mut index = buf.take_syntax_safe_positions();
                 // The re-homed back-comment tests assert this counter.
@@ -6301,8 +6311,7 @@ fn back_comment_reparse(
                 }
                 // Restart from the last safe position before `to` (BEGV if none),
                 // and extend the index only when parsing past its end.
-                let to0 = (to - 1) as usize;
-                let i = index.points().partition_point(|&p| p < to0);
+                let i = index.points().partition_point(|&p| p < to_char);
                 let start0 = if i == 0 {
                     begv.get()
                 } else {
@@ -6314,7 +6323,6 @@ fn back_comment_reparse(
                 } else {
                     usize::MAX
                 };
-                let (_, to_char) = clamped_parse_range(buf, from, to);
                 let ScanEnd::Finished(ScanFinish { state, .. }) = run_parse_loop(
                     buf,
                     &table,

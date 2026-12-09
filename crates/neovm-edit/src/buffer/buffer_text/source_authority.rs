@@ -2,7 +2,7 @@
 //! Raw property-table installation retains its existing paired-byte-edit or
 //! fresh-construction precondition; see BufferText::text_props_replace.
 use super::BufferTextStorage;
-use crate::buffer::Buffer;
+use crate::buffer::{Buffer, CharRange};
 use std::cell::{Ref, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -134,15 +134,13 @@ impl Buffer {
         }
     }
 
-    /// Capture existing text/property authority; performs no mutation.
+    /// Capture the native revision before a motion walk. The property facts
+    /// for the resulting source span must be checked when validating it.
     pub fn capture_motion_source_authority(&self) -> Option<BufferSourceAuthority> {
         if self.name_value().is_nil() {
             return None;
         }
         let storage = self.text.storage.try_borrow().ok()?;
-        if !storage.text_props.plist_facts_are_current() {
-            return None;
-        }
         let revision = SourceRevision::of(&storage);
         Some(BufferSourceAuthority {
             owner: Rc::downgrade(&self.text.storage),
@@ -152,9 +150,7 @@ impl Buffer {
 }
 
 impl BufferSourceAuthority {
-    /// Validate against the requested current live source. Query context,
-    /// logical buffer/window owner, restrictions and source dependencies remain
-    /// separately mandatory; indirect buffers may share this text authority.
+    /// Validate against the current live source and its entire property table.
     ///
     /// # Safety
     /// The caller must establish a closed inert native read phase and keep
@@ -163,9 +159,35 @@ impl BufferSourceAuthority {
     /// is alive. Drop the lease before leaving the phase. Its opaque Ref
     /// prevents checked storage writes but does not exclude the collector's
     /// existing raw marker-head access or establish nested Lisp lifetimes.
+    #[cfg(any(test, feature = "test-support"))]
     pub unsafe fn validate<'source>(
         &self,
         source: &'source Buffer,
+    ) -> Option<BufferSourceReadLease<'source>> {
+        self.validate_for_range(source, None)
+    }
+
+    /// Validate the native revision and plist facts within the observed
+    /// source span. Query context, logical buffer/window owner, restrictions
+    /// and source dependencies remain separately mandatory.
+    ///
+    /// # Safety
+    /// The caller must establish a closed inert native read phase and keep
+    /// the lease entirely within it. No Lisp, callbacks, reentry, collection,
+    /// safepoints or source mutation may occur while the lease is alive.
+    /// The range must cover every source position the motion may observe.
+    pub unsafe fn validate_in_char_range<'source>(
+        &self,
+        source: &'source Buffer,
+        range: CharRange,
+    ) -> Option<BufferSourceReadLease<'source>> {
+        self.validate_for_range(source, Some(range))
+    }
+
+    fn validate_for_range<'source>(
+        &self,
+        source: &'source Buffer,
+        range: Option<CharRange>,
     ) -> Option<BufferSourceReadLease<'source>> {
         if source.name_value().is_nil() {
             return None;
@@ -175,9 +197,14 @@ impl BufferSourceAuthority {
             return None;
         }
         let storage = source.text.storage.try_borrow().ok()?;
-        if !storage.text_props.plist_facts_are_current()
-            || SourceRevision::of(&storage) != self.revision
-        {
+        if SourceRevision::of(&storage) != self.revision {
+            return None;
+        }
+        let plists_current = match range {
+            Some(range) => storage.text_props.plist_facts_are_current_in_range(range),
+            None => storage.text_props.plist_facts_are_current(),
+        };
+        if !plists_current {
             return None;
         }
         Some(BufferSourceReadLease {

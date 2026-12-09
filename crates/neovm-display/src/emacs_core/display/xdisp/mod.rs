@@ -55,6 +55,7 @@ use neovm_edit::emacs_core::display_metrics::{
     InvisibleRunContext, LineWrap, line_number_digit_width,
 };
 use neovm_value::emacs_char::EmacsChar;
+use neovm_value::value::text_props::BorrowedIntervalPlist;
 
 #[inline]
 pub fn mode_line_flow_enabled() -> bool {
@@ -1237,7 +1238,7 @@ impl MeasurePropEnv {
     /// True when one interval plist cannot produce `display` or active
     /// `invisible` under `textget`.  Any `category` entry falls back to full
     /// `textget`.
-    fn plist_has_no_display_or_invis(&self, plist: Option<Value>) -> bool {
+    fn plist_has_no_display_or_invis(&self, plist: Option<BorrowedIntervalPlist<'_>>) -> bool {
         if self.has_default_display || self.has_display_alias {
             return false;
         }
@@ -1247,14 +1248,10 @@ impl MeasurePropEnv {
         let Some(pl) = plist else {
             return true;
         };
-        let mut tail = pl;
-        while tail.is_cons() {
-            let key = tail.cons_car();
-            let rest = tail.cons_cdr();
-            if !rest.is_cons() {
+        for (key, val) in pl.entries() {
+            let Some(val) = val else {
                 break;
-            }
-            let val = rest.cons_car();
+            };
             if eq_value(&key, &self.category_sym) {
                 return false;
             }
@@ -1264,14 +1261,13 @@ impl MeasurePropEnv {
             if self.invis_active() && eq_value(&key, &self.invisible_sym) && !val.is_nil() {
                 return false;
             }
-            tail = rest.cons_cdr();
         }
         true
     }
 
     /// True when one interval plist cannot produce active `invisible` under
     /// `textget`.  Any `category` entry falls back to full `textget`.
-    fn plist_has_no_invis(&self, plist: Option<Value>) -> bool {
+    fn plist_has_no_invis(&self, plist: Option<BorrowedIntervalPlist<'_>>) -> bool {
         if !self.invis_active() {
             return true;
         }
@@ -1281,21 +1277,16 @@ impl MeasurePropEnv {
         let Some(pl) = plist else {
             return true;
         };
-        let mut tail = pl;
-        while tail.is_cons() {
-            let key = tail.cons_car();
-            let rest = tail.cons_cdr();
-            if !rest.is_cons() {
+        for (key, val) in pl.entries() {
+            let Some(val) = val else {
                 break;
-            }
-            let val = rest.cons_car();
+            };
             if eq_value(&key, &self.category_sym) {
                 return false;
             }
             if eq_value(&key, &self.invisible_sym) && !val.is_nil() {
                 return false;
             }
-            tail = rest.cons_cdr();
         }
         true
     }
@@ -1511,9 +1502,12 @@ pub(crate) fn region_text_metrics_with_display(
                     end
                 } else {
                     let charpos0 = buf.emacs_byte_pos_to_char_pos_clamped(EmacsBytePos::new(scan));
-                    let (plist, _, run_end_char) = buf.interval_plist_run_at_char_pos(charpos0);
-                    if prop_env.plist_has_no_display_or_invis(plist) {
-                        buf.char_pos_to_emacs_byte_pos_clamped(run_end_char).get()
+                    let plain_end =
+                        buf.with_interval_plist_run_at_char_pos(charpos0, |plist, _, end| {
+                            prop_env.plist_has_no_display_or_invis(plist).then_some(end)
+                        });
+                    if let Some(end) = plain_end {
+                        buf.char_pos_to_emacs_byte_pos_clamped(end).get()
                     } else {
                         0
                     }

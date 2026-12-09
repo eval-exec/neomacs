@@ -411,6 +411,13 @@ impl DirectCharProperties {
         }
         found
     }
+
+    #[inline]
+    fn from_borrowed_plist(plist: BorrowedIntervalPlist<'_>, prop: Value) -> Self {
+        let (value, category) =
+            plist.get_eq_with_fallback(prop, Value::from_sym_id(category_sym_id()));
+        Self { value, category }
+    }
 }
 
 /// Resolve one GNU effective character property from what its property list
@@ -550,32 +557,11 @@ impl<'a> CharPropertyResolver<'a> {
     /// fallback.
     #[inline]
     #[doc(hidden)]
-    pub fn resolve_interval_plist(&self, plist: Value) -> Option<Value> {
-        self.resolve_interval_properties(
-            DirectCharProperties::from_plist(plist, self.prop),
-            |name| plist_get_value(plist, name),
-        )
-    }
-
-    #[inline]
-    #[doc(hidden)]
     pub fn resolve_borrowed_interval_plist(
         &self,
         plist: BorrowedIntervalPlist<'_>,
     ) -> Option<Value> {
-        let category_key = Value::from_sym_id(category_sym_id());
-        let mut direct = DirectCharProperties::default();
-        for (name, value) in plist.entries() {
-            let Some(value) = value else {
-                break;
-            };
-            if eq_value(&name, &self.prop) {
-                return Some(value);
-            }
-            if eq_value(&name, &category_key) {
-                direct.category = Some(value);
-            }
-        }
+        let direct = DirectCharProperties::from_borrowed_plist(plist, self.prop);
         self.resolve_interval_properties(direct, |name| plist.get_eq(name))
     }
 
@@ -1414,7 +1400,7 @@ pub fn verify_text_read_only_emacs_byte_range_in_state<'a, Vars: EditVariableRea
     .filter(|value| value.is_cons())
     .and_then(|defaults| plist_get_value(defaults, read_only_sym));
     buf.text_props_try_for_each_interval_plist_in_emacs_byte_range(byte_range, |_range, plist| {
-        let direct = DirectCharProperties::from_plist(plist, read_only_sym);
+        let direct = DirectCharProperties::from_borrowed_plist(plist, read_only_sym);
         let mut alias_tail = read_only_aliases;
         let alias_iter = std::iter::from_fn(move || {
             if !alias_tail.is_cons() {
@@ -1435,7 +1421,7 @@ pub fn verify_text_read_only_emacs_byte_range_in_state<'a, Vars: EditVariableRea
             },
             read_only_sym,
             alias_iter,
-            |name| plist_get_value(plist, name),
+            |name| plist.get_eq(name),
             read_only_default,
         )
         .unwrap_or(Value::NIL);
@@ -1443,7 +1429,7 @@ pub fn verify_text_read_only_emacs_byte_range_in_state<'a, Vars: EditVariableRea
             return Ok::<(), Flow>(());
         }
         // INTERVAL_EXPRESSLY_WRITABLE_P (intervals.h:217).
-        let express_inhibit = plist_get_value(plist, inhibit_sym).unwrap_or(Value::NIL);
+        let express_inhibit = plist.get_eq(inhibit_sym).unwrap_or(Value::NIL);
         if !express_inhibit.is_nil() {
             return Ok(());
         }
@@ -3682,15 +3668,24 @@ fn walk_single_property_change<T, W>(
 ) -> SinglePropertyWalk
 where
     T: Fn(CharPos0) -> i64,
-    W: FnOnce(CharPos0, &mut dyn FnMut(CharPos0, CharPos0, Value) -> bool),
+    W: FnOnce(CharPos0, &mut dyn FnMut(CharPos0, CharPos0, BorrowedIntervalPlist<'_>) -> bool),
 {
-    let resolve = |plist: Value| resolver.resolve_interval_plist(plist).unwrap_or(Value::NIL);
+    let resolve = |plist: Option<BorrowedIntervalPlist<'_>>| {
+        match plist {
+            Some(plist) => resolver.resolve_borrowed_interval_plist(plist),
+            None => resolver.resolve_interval_properties(DirectCharProperties::default(), |_| None),
+        }
+        .unwrap_or(Value::NIL)
+    };
     let mut here_val: Option<Value> = None;
     let mut last_end = start_pos;
     let mut outcome: Option<SinglePropertyWalk> = None;
     // Compare the interval starting at `start` against `here_val`; `Some`
     // ends the walk.
-    let step = |start: CharPos0, plist: Value, here_val: Value| -> Option<SinglePropertyWalk> {
+    let step = |start: CharPos0,
+                plist: Option<BorrowedIntervalPlist<'_>>,
+                here_val: Value|
+     -> Option<SinglePropertyWalk> {
         let lisp_pos = to_elisp(start);
         if limit.is_some_and(|lim| lisp_pos >= lim) || start >= object_end {
             return Some(SinglePropertyWalk::Exhausted);
@@ -3701,10 +3696,10 @@ where
         last_end = end;
         match here_val {
             None => {
-                here_val = Some(resolve(plist));
+                here_val = Some(resolve(Some(plist)));
                 true
             }
-            Some(current) => match step(start, plist, current) {
+            Some(current) => match step(start, Some(plist), current) {
                 Some(result) => {
                     outcome = Some(result);
                     false
@@ -3718,7 +3713,7 @@ where
     }
     match here_val {
         Some(current) if last_end < object_end => {
-            step(last_end, Value::NIL, current).unwrap_or(SinglePropertyWalk::Exhausted)
+            step(last_end, None, current).unwrap_or(SinglePropertyWalk::Exhausted)
         }
         _ => SinglePropertyWalk::Exhausted,
     }

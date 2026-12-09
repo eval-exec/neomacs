@@ -3113,6 +3113,40 @@ fn next_and_previous_property_change_cursor_eq_different_key_orders_914() {
 }
 
 #[test]
+fn exposed_ranges_skip_unrelated_nodes() {
+    let key = Value::symbol("face");
+    let runs = (0..2_048)
+        .map(|index| {
+            IntervalRun::new_in_char_range(
+                CharRange::from_usize(index, index + 1),
+                Value::list(vec![key, Value::fixnum(index as i64)]),
+            )
+        })
+        .collect();
+    let table = TextPropertyTable::from_interval_runs_preserving_shape(runs);
+    for index in (0..2_048).step_by(2) {
+        table.get_properties_plist_value_at_char_pos(CharPos0::new(index));
+    }
+
+    table.intervals.exposed_search_visits.set(0);
+    let gap = CharRange::from_usize(1_987, 1_988);
+    assert!(table.plist_facts_are_current_in_range(gap));
+    assert_eq!(
+        table.syntax_prop_free_run_end(gap.start(), CharPos0::new(2_048)),
+        gap.end()
+    );
+    assert_eq!(
+        table.previous_syntax_prop_state_run_start_at_char_pos(gap.start()),
+        gap.start()
+    );
+    assert!(
+        table.intervals.exposed_search_visits.get() < 96,
+        "queries inspected {} nodes for one unexposed interval",
+        table.intervals.exposed_search_visits.get(),
+    );
+}
+
+#[test]
 fn exposed_ranges_follow_shifts_and_compaction_remaps_sparse_ids() {
     let mut table = TextPropertyTable::new();
     table.put_property_in_char_range(CharRange::from_usize(0, 2), Value::symbol("left"), Value::T);
@@ -3126,22 +3160,19 @@ fn exposed_ranges_follow_shifts_and_compaction_remaps_sparse_ids() {
     let exported = original.nodes[id].plist;
     original.expose_plist_at(id);
     original.insert_default_at(CharPos0::ZERO, CharLen::new(3));
-    original.with_exposed_nodes(|ids| {
-        assert_eq!(ids.len(), 1);
-        assert_eq!(
-            original.exposed_node_range(ids[0]),
-            CharRange::from_usize(5, 7)
-        );
-    });
+    assert_eq!(
+        original.exposed_range_at_or_after(CharPos0::ZERO),
+        Some(CharRange::from_usize(5, 7))
+    );
     original.compact(original.live_node_count());
     original.with_exposed_nodes(|ids| {
         assert_eq!(ids.len(), 1);
-        assert_eq!(original.nodes[ids[0]].plist, exported);
-        assert_eq!(
-            original.exposed_node_range(ids[0]),
-            CharRange::from_usize(5, 7)
-        );
+        assert_eq!(original.nodes[*ids.iter().next().unwrap()].plist, exported);
     });
+    assert_eq!(
+        original.exposed_range_at_or_before(CharPos0::new(7)),
+        Some(CharRange::from_usize(5, 7))
+    );
     assert_eq!(original.remove_rightmost_interval(), Some(CharLen::new(2)));
     assert!(!original.has_exposed_nodes());
     original.ensure_cover(CharPos0::new(9));

@@ -19,11 +19,13 @@ fn point_reference(table: &TextPropertyTable, pos: usize, cap: usize, keys: &[Va
         return char_pos(cap);
     }
     let at = |position| {
-        let plist = table
-            .interval_plist_at_char_pos(char_pos(position))
-            .unwrap_or(Value::NIL);
+        let plist = table.interval_plist_at_char_pos(char_pos(position));
         keys.iter()
-            .map(|key| plist_value_get(plist, *key).unwrap_or(Value::NIL))
+            .map(|key| {
+                plist
+                    .and_then(|plist| plist.get_eq(*key))
+                    .unwrap_or(Value::NIL)
+            })
             .collect::<Vec<_>>()
     };
     let initial = at(pos);

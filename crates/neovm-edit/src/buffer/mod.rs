@@ -78,7 +78,7 @@ pub(crate) use text::{TextInsertion, TextReplacement, TextTransposition};
 #[cfg(feature = "test-support")]
 pub use text::{TextInsertion, TextReplacement, TextTransposition};
 pub use text_props::{
-    BorrowedObjectIntervalPlistRun, ObjectIntervalPlistRun, ObjectIntervalRun, TextPropertyTable,
+    BorrowedIntervalPlist, BorrowedObjectIntervalPlistRun, ObjectIntervalRun, TextPropertyTable,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use undo::truncate_undo_list;

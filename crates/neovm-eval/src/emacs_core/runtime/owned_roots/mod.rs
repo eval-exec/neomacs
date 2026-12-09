@@ -6,7 +6,9 @@
 use crate::emacs_core::eval::Context;
 use neovm_edit::buffer::TextPropertyRoots;
 use neovm_edit::buffer::buffer::BufferStorage;
+use neovm_value::gc_trace::GcTrace;
 use neovm_value::value::Value;
+use neovm_value::value::text_props::TextPropertyReadView;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -106,6 +108,20 @@ impl OwnedRootRetainer {
     pub fn retain(&self, values: impl IntoIterator<Item = Value>) -> Option<OwnedRoots> {
         let leases = self.leases.upgrade()?;
         Some(OwnedRootRegistry::retain_in(&leases, values))
+    }
+
+    /// Retain the view's original plist graphs without exposing their spines
+    /// through the native read API.
+    pub fn retain_text_property_read_view(
+        &self,
+        view: Option<&TextPropertyReadView>,
+    ) -> Option<OwnedRoots> {
+        let leases = self.leases.upgrade()?;
+        let mut roots = Vec::new();
+        if let Some(view) = view {
+            view.trace_roots(&mut roots);
+        }
+        Some(OwnedRootRegistry::retain_in(&leases, roots))
     }
 }
 

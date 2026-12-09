@@ -36,6 +36,7 @@ fn property_string(plist: Value) -> Value {
             .expect("fixture interval table")
             .interval_plist_at_char_pos(CharPos0::ZERO)
             .expect("fixture interval plist")
+            .expose_to_lisp()
     };
     assert!(plist.is_cons());
     installed.set_car(plist.cons_car());

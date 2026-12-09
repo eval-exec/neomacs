@@ -366,6 +366,76 @@
       (redisplay t)
       (push (format "7-overlay-exhausted motion=%S" (list (vertical-motion 2) (point))) rows)
 
+      ;; Buffer text can change a live display query without changing a tick.
+      (msa-prep "*msa-8-buffer*")
+      (insert "aa\nbb\ncc\n")
+      (setq-local buffer-invisibility-spec t)
+      (put-text-property 4 7 'probe t)
+      (goto-char 1)
+      (redisplay t)
+      (let ((warm (save-excursion (list (vertical-motion 2) (point))))
+            (visible (pos-visible-in-window-p 7 nil t))
+            (position (posn-col-row (posn-at-point 7))))
+        (setcar (text-properties-at 4) 'invisible)
+        (push (format "8-buffer-live-plist warm=%S raw=%S visible_changed=%S posn_changed=%S invisible=%S"
+                      warm (save-excursion (list (vertical-motion 2) (point)))
+                      (not (equal visible (pos-visible-in-window-p 7 nil t)))
+                      (not (equal position (posn-col-row (posn-at-point 7))))
+                      (invisible-p 4))
+              rows))
+
+      ;; These strings are separate live objects from the buffer intervals.
+      (dolist (placement '(display overlay-display line-prefix wrap-prefix))
+        (msa-prep (format "*msa-8-%s*" placement))
+        (insert (make-string (+ (window-body-width) 25) ?a) "\nbb\ncc\n")
+        (setq-local buffer-invisibility-spec t)
+        (let* ((string (propertize "PREFIX" 'probe t))
+               (position (if (eq placement 'wrap-prefix)
+                             (+ (window-body-width) 4)
+                           5)))
+          (pcase placement
+            ('display (put-text-property 1 2 'display string))
+            ('overlay-display (overlay-put (make-overlay 1 2) 'display string))
+            (_ (set (make-local-variable placement) string)))
+          (goto-char 1)
+          (redisplay t)
+          (let ((warm (posn-col-row (posn-at-point position))))
+            (setcar (text-properties-at 0 string) 'invisible)
+            (let ((raw (posn-col-row (posn-at-point position))))
+              (push (format "8-string-live-plist %S changed=%S" placement
+                            (not (equal warm raw)))
+                    rows)))))
+
+      ;; The inner replacement still controls the landing when the outer
+      ;; overlay source is an after-string or the target crosses several rows.
+      (dolist (property '(before-string after-string))
+        (msa-prep (format "*msa-9-%s*" property))
+        (insert "aa\nbb\ncc\ndd\nee\n")
+        (let ((overlay (if (eq property 'before-string)
+                           (make-overlay 5 6)
+                         (make-overlay 4 5))))
+          (overlay-put overlay property (propertize "x" 'display "first\nsecond\nthird")))
+        (goto-char 1)
+        (redisplay t)
+        (let ((results
+               (mapcar (lambda (lines)
+                         (save-excursion (list (vertical-motion lines) (point))))
+                       '(2 3 4))))
+          (push (format "9-overlay-targets %S motion=%S" property results) rows)))
+
+      ;; Fill the remainder of the physical row with the replacement. Its
+      ;; ordinary overlay tail starts on the next row at the source anchor.
+      (msa-prep "*msa-9-exhausted-wrap*")
+      (insert "aa\nbb\ncc\ndd\nee\n")
+      (let ((overlay (make-overlay 5 6)))
+        (overlay-put overlay 'before-string
+                     (concat (propertize "x" 'display
+                                         (make-string (1- (window-body-width)) ?x))
+                             "tail")))
+      (goto-char 1)
+      (redisplay t)
+      (push (format "9-overlay-exhausted-wrap motion=%S" (list (vertical-motion 2) (point))) rows)
+
       (with-temp-file out-file
         (dolist (row (nreverse rows))
           (insert row "\n")))

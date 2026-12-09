@@ -3198,11 +3198,11 @@ pub fn builtin_object_intervals(eval: &mut super::eval::Context, args: Vec<Value
     Ok(Value::list(
         intervals
             .into_iter()
-            .map(|run| {
+            .map(|(start, end, plist)| {
                 Value::list(vec![
-                    Value::fixnum(run.start().get() as i64),
-                    Value::fixnum(run.end().get() as i64),
-                    run.plist(),
+                    Value::fixnum(start.get() as i64),
+                    Value::fixnum(end.get() as i64),
+                    plist,
                 ])
             })
             .collect(),

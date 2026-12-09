@@ -33,14 +33,18 @@ fn casing_insertion_preserves_interior_and_resolves_boundary_stickiness() {
 
     let mut interior = TextPropertyTable::new();
     set_run(&mut interior, 0, 3, vec![(face, bold)]);
-    let original_plist = interior.interval_plist_at_char_pos(CharPos0::ZERO).unwrap();
+    let original_plist = interior
+        .interval_plist_at_char_pos(CharPos0::ZERO)
+        .unwrap()
+        .expose_to_lisp();
     let mut ordinary = interior.clone();
     insert(&mut interior, 1, &context);
     assert_eq!(faces(&interior, 4), vec![Some(bold); 4]);
     assert!(neovm_value::value::eq_value(
         &interior
             .interval_plist_at_char_pos(CharPos0::new(1))
-            .unwrap(),
+            .unwrap()
+            .expose_to_lisp(),
         &original_plist,
     ));
     ordinary.adjust_for_insert_raw(CharPos0::new(1), CharLen::new(1));
@@ -142,13 +146,15 @@ fn casing_insertion_preserves_interior_and_resolves_boundary_stickiness() {
     set_run(&mut default_start, 0, 3, vec![(face, bold)]);
     let successor_plist = default_start
         .interval_plist_at_char_pos(CharPos0::ZERO)
-        .unwrap();
+        .unwrap()
+        .expose_to_lisp();
     insert(&mut default_start, 0, &default_front);
     assert_eq!(faces(&default_start, 4), vec![Some(bold); 4]);
     assert!(neovm_value::value::eq_value(
         &default_start
             .interval_plist_at_char_pos(CharPos0::ZERO)
-            .unwrap(),
+            .unwrap()
+            .expose_to_lisp(),
         &successor_plist,
     ));
 
@@ -156,20 +162,23 @@ fn casing_insertion_preserves_interior_and_resolves_boundary_stickiness() {
     set_run(&mut forced_boundary, 0, 3, vec![(face, bold)]);
     let original = forced_boundary
         .interval_plist_at_char_pos(CharPos0::ZERO)
-        .unwrap();
+        .unwrap()
+        .expose_to_lisp();
     insert(&mut forced_boundary, 1, &default_front);
     assert_eq!(forced_boundary.interval_plist_runs_for_test().len(), 2);
     assert!(neovm_value::value::eq_value(
         &forced_boundary
             .interval_plist_at_char_pos(CharPos0::new(1))
-            .unwrap(),
+            .unwrap()
+            .expose_to_lisp(),
         &original,
     ));
     // GNU copy_properties (intervals.c:118-125,895) copies the right
     // plist's cons cells. Its property values are equal, its identity differs.
     let copied = forced_boundary
         .interval_plist_at_char_pos(CharPos0::new(2))
-        .unwrap();
+        .unwrap()
+        .expose_to_lisp();
     assert_eq!(copied, original);
     assert!(!neovm_value::value::eq_value(&copied, &original));
 

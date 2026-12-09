@@ -130,6 +130,21 @@ fn motion_snapshot_admission_matches_gnu() {
         gnu_lines.contains(&"7-overlay-exhausted motion=(2 5)"),
         "GNU did not return to the overlay anchor after the child ended:\n{gnu_result}"
     );
+    for expected in [
+        "8-buffer-live-plist warm=(2 7) raw=(2 10) visible_changed=t posn_changed=t invisible=t",
+        "8-string-live-plist display changed=t",
+        "8-string-live-plist overlay-display changed=t",
+        "8-string-live-plist line-prefix changed=t",
+        "8-string-live-plist wrap-prefix changed=t",
+        "9-overlay-targets before-string motion=((3 6) (3 6) (4 7))",
+        "9-overlay-targets after-string motion=((3 6) (3 6) (4 7))",
+        "9-overlay-exhausted-wrap motion=(2 5)",
+    ] {
+        assert!(
+            gnu_lines.contains(&expected),
+            "GNU did not exercise the recorded geometry change {expected:?}:\n{gnu_result}"
+        );
+    }
     assert_eq!(
         neo_lines.len(),
         gnu_lines.len(),

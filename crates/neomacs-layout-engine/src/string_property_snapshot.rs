@@ -67,7 +67,7 @@ impl StringSourceRootScope {
                 // A later source-property replacement can detach these exact
                 // original plist graphs. Keep them independently of the source.
                 let plists = retainer
-                    .retain(view.iter().flat_map(TextPropertyReadView::root_operands))
+                    .retain_text_property_read_view(view.as_ref())
                     .ok_or(RetiredStringSourceRoots)?;
                 Ok(StringPropertySnapshot {
                     view,
@@ -154,10 +154,12 @@ mod tests {
         // Calibrate under an independent strong lease. If snapshot ownership
         // regresses, the count assertion below fails before any reclaimed
         // operand is dereferenced by the semantic checks.
-        let safety_guard = context.retain_gc_roots(
-            [source]
-                .into_iter()
-                .chain(snapshot.as_ref().unwrap().root_operands()),
+        let safety_guard = (
+            context.retain_gc_roots([source]),
+            context
+                .owned_root_retainer()
+                .retain_text_property_read_view(snapshot.as_ref())
+                .unwrap(),
         );
         set_string_text_properties_for_value(
             source,

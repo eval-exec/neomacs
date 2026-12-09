@@ -4530,14 +4530,14 @@ fn rooted_lisp_string_frame_keeps_detached_face_operands_through_callback_gc() {
         StringSourceRootScope::Rooted(evaluator.owned_root_retainer()),
     )
     .expect("actual rooted string frame");
-    let safety_guard = evaluator.retain_gc_roots(
-        [source].into_iter().chain(
-            frame
-                .props
-                .as_ref()
-                .expect("captured frame properties")
-                .root_operands(),
-        ),
+    let safety_guard = (
+        evaluator.retain_gc_roots([source]),
+        evaluator
+            .owned_root_retainer()
+            .retain_text_property_read_view(Some(
+                frame.props.as_ref().expect("captured frame properties"),
+            ))
+            .unwrap(),
     );
     // The source no longer owns either old face plist. Only the independent
     // safety guard and the actual frame's snapshot leases can retain them.

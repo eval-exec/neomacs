@@ -579,7 +579,19 @@ fn exporting_a_live_plist_revokes_existing_source_authority() {
     let plist = buffer.text_props_get_properties_plist_value_at_emacs_byte_pos(EmacsBytePos::ZERO);
     assert!(plist.is_cons());
     assert_eq!(buffer.props_modified_tick(), tick);
-    // SAFETY: No Lisp or source mutation occurs during validation.
-    assert!(unsafe { authority.validate(buffer) }.is_none());
-    assert!(buffer.capture_motion_source_authority().is_none());
+    let overlapping = CharRange::new(CharPos0::ZERO, CharPos0::new(1));
+    let disjoint = CharRange::new(CharPos0::new(1), CharPos0::new(2));
+    let current = buffer.capture_motion_source_authority().unwrap();
+    for captured in [authority, current] {
+        // SAFETY: The native probes cover only the specified range and drop
+        // their leases before any Lisp or mutation.
+        unsafe {
+            assert!(
+                captured
+                    .validate_in_char_range(buffer, overlapping)
+                    .is_none()
+            );
+            assert!(captured.validate_in_char_range(buffer, disjoint).is_some());
+        }
+    }
 }

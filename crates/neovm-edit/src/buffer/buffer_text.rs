@@ -62,7 +62,7 @@ use super::text::{
 #[cfg(test)]
 use super::text::{GapDebugLayout, TextBackendDebugLayout};
 use super::text_index::TextLineIndex;
-use super::text_props::{ObjectIntervalPlistRun, PropertyInterval, TextPropertyTable};
+use super::text_props::{BorrowedIntervalPlist, PropertyInterval, TextPropertyTable};
 
 #[cfg(not(any(test, feature = "test-support")))]
 mod line_index;
@@ -2312,20 +2312,23 @@ impl BufferText {
     }
 
     /// See [`text_props::TextPropertyTable::interval_plist_at_char_pos`].
-    pub fn interval_plist_at_char_pos(&self, pos: CharPos0) -> Option<Value> {
-        self.storage
-            .borrow()
-            .text_props
-            .interval_plist_at_char_pos(pos)
+    pub fn with_interval_plist_at_char_pos<R>(
+        &self,
+        pos: CharPos0,
+        f: impl FnOnce(Option<BorrowedIntervalPlist<'_>>) -> R,
+    ) -> R {
+        let storage = self.storage.borrow();
+        f(storage.text_props.interval_plist_at_char_pos(pos))
     }
 
     /// See [`text_props::TextPropertyTable::interval_plist_at_char_pos`].
-    pub fn interval_plist_at_emacs_byte_pos(&self, pos: EmacsBytePos) -> Option<Value> {
+    pub fn with_interval_plist_at_emacs_byte_pos<R>(
+        &self,
+        pos: EmacsBytePos,
+        f: impl FnOnce(Option<BorrowedIntervalPlist<'_>>) -> R,
+    ) -> R {
         let pos = self.byte_range_to_char_range(EmacsByteRange::new(pos, pos));
-        self.storage
-            .borrow()
-            .text_props
-            .interval_plist_at_char_pos(pos.start())
+        self.with_interval_plist_at_char_pos(pos.start(), f)
     }
 
     pub fn text_props_get_property_at_emacs_byte_pos(
@@ -2358,15 +2361,17 @@ impl BufferText {
     }
 
     /// See [`text_props::TextPropertyTable::interval_plist_run_at_char_pos`].
-    pub fn interval_plist_run_at_char_pos(
+    pub fn with_interval_plist_run_at_char_pos<R>(
         &self,
         pos: CharPos0,
-    ) -> (Option<Value>, CharPos0, CharPos0) {
+        f: impl FnOnce(Option<BorrowedIntervalPlist<'_>>, CharPos0, CharPos0) -> R,
+    ) -> R {
         let storage = self.storage.borrow();
         let total = storage.metrics.char_len().get();
-        storage
+        let (plist, start, end) = storage
             .text_props
-            .interval_plist_run_at_char_pos(pos, total)
+            .interval_plist_run_at_char_pos(pos, total);
+        f(plist, start, end)
     }
 
     /// Next char position in `(pos, cap)` where any of `keys` changes value.
@@ -2893,7 +2898,7 @@ impl BufferText {
     /// runs under the storage borrow, so it must not touch this buffer's text.
     pub(crate) fn text_props_for_each_interval_from_char_pos<F>(&self, pos: CharPos0, f: F)
     where
-        F: FnMut(CharPos0, CharPos0, Value) -> bool,
+        F: FnMut(CharPos0, CharPos0, BorrowedIntervalPlist<'_>) -> bool,
     {
         self.storage
             .borrow()
@@ -2987,7 +2992,7 @@ impl BufferText {
     pub(crate) fn expose_text_props_object_interval_plist_runs(
         &self,
         len: CharLen,
-    ) -> Vec<ObjectIntervalPlistRun> {
+    ) -> Vec<(CharPos0, CharPos0, Value)> {
         self.storage
             .borrow()
             .text_props
@@ -3006,12 +3011,12 @@ impl BufferText {
             .try_for_each_interval_in_char_range(range, f)
     }
 
-    /// Plist-Value twin of the above — no per-interval pair-slice
+    /// Borrowed plist twin of the above — no per-interval pair-slice
     /// materialization (see `try_for_each_interval_plist_in_char_range`).
     pub(crate) fn text_props_try_for_each_interval_plist_in_emacs_byte_range<E>(
         &self,
         byte_range: EmacsByteRange,
-        f: impl FnMut(CharRange, Value) -> Result<(), E>,
+        f: impl FnMut(CharRange, BorrowedIntervalPlist<'_>) -> Result<(), E>,
     ) -> Result<(), E> {
         let range = self.byte_range_to_char_range(byte_range);
         self.storage

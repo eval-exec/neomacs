@@ -10,7 +10,7 @@ use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerExt;
 use crate::window::LayoutPrefixInputExt;
 use neovm_edit::buffer::{
-    Buffer, BufferId, BufferManager, EmacsByteLen, EmacsByteRange, LispCharPos1,
+    Buffer, BufferId, BufferManager, CharRange, EmacsByteLen, EmacsByteRange, LispCharPos1,
 };
 use neovm_eval::emacs_core::eval::data::window_layout_query::{
     LayoutQueryInstallError, WindowLayoutQueryAdapter,
@@ -1445,8 +1445,8 @@ fn same_viewport_rows_ignoring_point(
 ///    published snapshot and caches the result in `snapshot.fontified_span_memo`
 ///    while `layout_freshness` pins `props_modified_tick`, so steady-state
 ///    repeated queries under `jit-lock-mode` cost a single atomic load.
-/// 3. Live overlay string plists can change the layout that a fresh query
-///    computes without an overlay edit.
+/// 3. The buffer span and its display strings can contain live plists that
+///    affect a fresh query without changing any freshness input.
 fn snapshot_can_serve_live_query(
     eval: &neovm_eval::emacs_core::eval::Context,
     buffer_id: BufferId,
@@ -1464,28 +1464,69 @@ fn snapshot_can_serve_live_query(
     let Some(buffer) = eval.edit.buffers.get(buffer_id) else {
         return false;
     };
-    !snapshot_has_pending_fontification(eval, buffer, snapshot)
-        && snapshot_overlay_string_plists_are_current(buffer, snapshot)
+    let source_range = snapshot_motion_source_char_range(buffer, snapshot);
+    let covered = source_range.unwrap_or_else(|| buffer.accessible_char_region().range());
+    buffer.text_props_plist_facts_are_current_in_range(covered)
+        && !snapshot_has_pending_fontification(eval, buffer, snapshot, source_range)
+        && snapshot_string_plists_are_current(eval, buffer, snapshot, covered)
 }
 
-fn snapshot_overlay_string_plists_are_current(
+fn snapshot_string_plists_are_current(
+    eval: &neovm_eval::emacs_core::eval::Context,
     buffer: &Buffer,
     snapshot: &WindowDisplaySnapshot,
+    covered: CharRange,
 ) -> bool {
+    let line_prefix = WellKnown::LinePrefix.id();
+    let wrap_prefix = WellKnown::WrapPrefix.id();
+    let properties = [WellKnown::Display.id(), line_prefix, wrap_prefix].map(Value::from_sym_id);
+    // Check the replacements recorded by the walk as well as live sources
+    // whose strings can gain visible glyphs after the snapshot was published.
+    if !snapshot.display_strings.strings().iter().all(|root| {
+        eval.materialize(root)
+            .is_ok_and(|string| display_spec_plists_are_current(string.value(), &mut 128))
+    }) || [line_prefix, wrap_prefix].into_iter().any(|variable| {
+        eval.variable_value_in_buffer_inline(Some(buffer), variable)
+            .is_some_and(|value| !display_spec_plists_are_current(value, &mut 128))
+    }) {
+        return false;
+    }
+    if properties
+        .iter()
+        .any(|&property| buffer.text_props_has_property_anywhere(property))
+    {
+        let mut position = covered.start();
+        while position < covered.end() {
+            if properties.iter().any(|&property| {
+                buffer
+                    .text_props_get_property_at_char_pos(position, property)
+                    .is_some_and(|value| !display_spec_plists_are_current(value, &mut 128))
+            }) {
+                return false;
+            }
+            position = buffer.next_watched_property_change_at_char_pos(
+                position,
+                covered.end(),
+                &properties,
+            );
+        }
+    }
+
     let overlays = buffer.overlays();
     let before = Value::from_sym_id(WellKnown::BeforeString.id());
     let after = Value::from_sym_id(WellKnown::AfterString.id());
-    if !overlays.may_contain_property(before) && !overlays.may_contain_property(after) {
+    if ![before, after]
+        .into_iter()
+        .chain(properties)
+        .any(|property| overlays.may_contain_property(property))
+    {
         return true;
     }
     let accessible = buffer.accessible_emacs_byte_region();
-    let covered =
-        snapshot_motion_source_char_range(buffer, snapshot).map_or(accessible.range(), |range| {
-            EmacsByteRange::new(
-                accessible.clamp(buffer.char_pos_to_emacs_byte_pos_clamped(range.start())),
-                accessible.clamp(buffer.char_pos_to_emacs_byte_pos_clamped(range.end())),
-            )
-        });
+    let covered = EmacsByteRange::new(
+        accessible.clamp(buffer.char_pos_to_emacs_byte_pos_clamped(covered.start())),
+        accessible.clamp(buffer.char_pos_to_emacs_byte_pos_clamped(covered.end())),
+    );
     // Before- and after-strings attach at the endpoints. Query either side
     // of the closed covered span so abutting overlays are included.
     let byte = EmacsByteLen::new(1);
@@ -1497,18 +1538,46 @@ fn snapshot_overlay_string_plists_are_current(
         .iter_overlays_in_accessible_emacs_byte_range(scan, accessible.end())
         .filter(|&overlay| overlays.overlay_applies_to_window(overlay, Some(snapshot.window_id.0)))
         .all(|overlay| {
-            [
-                (before, overlays.overlay_start_emacs_byte_pos(overlay)),
-                (after, overlays.overlay_end_emacs_byte_pos(overlay)),
-            ]
-            .into_iter()
-            .filter(|(_, anchor)| {
-                anchor.is_some_and(|anchor| covered.start() <= anchor && anchor <= covered.end())
-            })
-            .filter_map(|(property, _)| overlays.overlay_get_named(overlay, property))
-            .filter_map(borrow_string_text_properties_table_for_value)
-            .all(|properties| properties.plist_facts_are_current())
+            let start = overlays.overlay_start_emacs_byte_pos(overlay);
+            let end = overlays.overlay_end_emacs_byte_pos(overlay);
+            let in_span = |pos| covered.start() <= pos && pos <= covered.end();
+            let covers_text = start
+                .zip(end)
+                .is_some_and(|(start, end)| start <= covered.end() && end > covered.start());
+            [(before, start), (after, end)]
+                .into_iter()
+                .filter_map(|(property, anchor)| {
+                    anchor.filter(|&pos| in_span(pos)).map(|_| property)
+                })
+                .chain(properties.into_iter().filter(|_| covers_text))
+                .filter_map(|property| overlays.overlay_get_named(overlay, property))
+                .all(|value| display_spec_plists_are_current(value, &mut 128))
         })
+}
+
+fn display_spec_plists_are_current(value: Value, budget: &mut usize) -> bool {
+    if let Some(properties) = borrow_string_text_properties_table_for_value(value) {
+        return properties.plist_facts_are_current();
+    }
+    if !value.is_cons() && !value.is_vector() {
+        return true;
+    }
+    // Display specifications can contain cycles. A bounded walk which
+    // cannot account for its sources leaves the live query to the iterator.
+    let Some(remaining) = budget.checked_sub(1) else {
+        return false;
+    };
+    *budget = remaining;
+    if value.is_cons() {
+        display_spec_plists_are_current(value.cons_car(), budget)
+            && display_spec_plists_are_current(value.cons_cdr(), budget)
+    } else {
+        value.as_vector_data().is_some_and(|entries| {
+            entries
+                .iter()
+                .all(|entry| display_spec_plists_are_current(entry, budget))
+        })
+    }
 }
 
 fn snapshot_buffer_char_span(
@@ -1539,6 +1608,7 @@ fn snapshot_has_pending_fontification(
     eval: &neovm_eval::emacs_core::eval::Context,
     buffer: &Buffer,
     snapshot: &WindowDisplaySnapshot,
+    source_range: Option<CharRange>,
 ) -> bool {
     let hooks_non_nil = eval
         .variable_value_in_buffer_inline(Some(buffer), WellKnown::FontificationFunctions.id())
@@ -1554,7 +1624,7 @@ fn snapshot_has_pending_fontification(
     // no pinned property tick and always walk live.
     let can_memo = snapshot.layout_freshness.is_some()
         && (buffer.text_props_plist_facts_are_current()
-            || snapshot_motion_source_char_range(buffer, snapshot)
+            || source_range
                 .is_some_and(|range| buffer.text_props_plist_facts_are_current_in_range(range)));
     if can_memo && let Some(fully_fontified) = snapshot.fontified_span_memo.get() {
         return !fully_fontified;
