@@ -12,6 +12,7 @@
 ;;   5. Pending fontification (`fontification-functions` with unfontified text,
 ;;      both after bare point move and without point move, plus already-fontified)
 ;;   6. Overlay arrows (`overlay-arrow-position`, static and moved marker)
+;;   7. A live overlay string plist changed without a buffer or overlay edit
 
 (defun msa-prep (name)
   (let ((buf (get-buffer-create name)))
@@ -330,6 +331,40 @@
                (cr-23 (posn-col-row (posn-at-point 23))))
           (push (format "6-overlay-arrow up1=%S cr12=%S up2=%S cr23=%S"
                         vm-up1 cr-12 vm-up2 cr-23) rows)))
+
+      ;; 7: a replacement added to an overlay string's live plist.
+      (msa-prep "*msa-7*")
+      (insert "aa\nbb\ncc\ndd\nee\n")
+      (let* ((replacement "first\nsecond\nthird")
+             (before (propertize "x" 'probe replacement))
+             (overlay (make-overlay 5 6)))
+        (overlay-put overlay 'before-string before)
+        (goto-char (point-min))
+        (redisplay t)
+        (let ((warm (list (vertical-motion 2) (point))))
+          (goto-char (point-min))
+          (redisplay t)
+          (setcar (text-properties-at 0 before) 'display)
+          (let ((raw (list (vertical-motion 2) (point))))
+            (goto-char (point-min))
+            (force-window-update (selected-window))
+            (redisplay t)
+            (let ((forced (list (vertical-motion 2) (point))))
+              (push (format "7-overlay-live-plist warm=%S raw=%S forced=%S display=%S"
+                            warm raw forced
+                            (eq (get-text-property 0 'display before) replacement))
+                    rows)))))
+
+      ;; A terminal child newline pops the replacement before motion lands.
+      ;; The trailing plain before-string text still resumes at the anchor.
+      (msa-prep "*msa-7-exhausted*")
+      (insert "aa\nbb\ncc\ndd\nee\n")
+      (let ((overlay (make-overlay 5 6)))
+        (overlay-put overlay 'before-string
+                     (concat (propertize "x" 'display "first\n") "tail")))
+      (goto-char (point-min))
+      (redisplay t)
+      (push (format "7-overlay-exhausted motion=%S" (list (vertical-motion 2) (point))) rows)
 
       (with-temp-file out-file
         (dolist (row (nreverse rows))

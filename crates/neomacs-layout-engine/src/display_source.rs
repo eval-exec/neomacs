@@ -3076,32 +3076,48 @@ impl LispStringSourceOrigin {
 }
 
 impl LispStringSourceCursor {
+    fn frame_at(
+        &self,
+        pending: Option<LispStringPrefixPosition>,
+    ) -> Option<(&LispStringSourceFrame, CharPos0)> {
+        match pending {
+            Some(LispStringPrefixPosition {
+                source_id,
+                char_index,
+            }) => self
+                .stack
+                .frames
+                .iter()
+                .rev()
+                .find(|frame| frame.source_id == source_id.get())
+                .map(|frame| (frame, char_index)),
+            None => self
+                .stack
+                .frames
+                .last()
+                .map(|frame| (frame, CharPos0::new(frame.char_index))),
+        }
+    }
+
+    /// GNU pops an exhausted string at newline, and position zero in a
+    /// pushed string still represents its source position.
+    pub(crate) fn inside_display_replacement(
+        &self,
+        pending: Option<LispStringPrefixPosition>,
+    ) -> bool {
+        self.frame_at(pending).is_some_and(|(frame, index)| {
+            frame.nested_display_policy == NestedDisplayPolicy::ModifiersOnly
+                && index > CharPos0::ZERO
+                && index.get() < frame.char_count()
+        })
+    }
+
     pub(crate) fn prefix_properties_at(
         &self,
         pending: Option<LispStringPrefixPosition>,
     ) -> LispStringPrefixProperties {
-        let (frame, index) = match pending {
-            Some(LispStringPrefixPosition {
-                source_id,
-                char_index,
-            }) => {
-                let Some(frame) = self
-                    .stack
-                    .frames
-                    .iter()
-                    .rev()
-                    .find(|frame| frame.source_id == source_id.get())
-                else {
-                    return LispStringPrefixProperties::default();
-                };
-                (frame, char_index)
-            }
-            None => {
-                let Some(frame) = self.stack.frames.last() else {
-                    return LispStringPrefixProperties::default();
-                };
-                (frame, CharPos0::new(frame.char_index))
-            }
+        let Some((frame, index)) = self.frame_at(pending) else {
+            return LispStringPrefixProperties::default();
         };
         let Some(props) = frame.props.as_ref() else {
             return LispStringPrefixProperties::default();

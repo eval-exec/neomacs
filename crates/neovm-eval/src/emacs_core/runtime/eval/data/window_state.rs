@@ -1628,6 +1628,10 @@ pub enum DisplayRowEndSource {
     DisplayStringWrap,
     OverlayBeforeString,
     OverlayAfterString,
+    /// The next row starts inside a display replacement of the before-string.
+    OverlayBeforeStringReplacement,
+    /// The next row starts inside a display replacement of the after-string.
+    OverlayAfterStringReplacement,
 }
 
 /// The fringe bitmaps one display row carried out of the last redisplay.
@@ -4474,7 +4478,28 @@ impl DisplayRowEndSource {
     }
 
     pub const fn is_overlay_string(self) -> bool {
-        matches!(self, Self::OverlayBeforeString | Self::OverlayAfterString)
+        self.is_overlay_before_string() || self.is_overlay_after_string()
+    }
+
+    pub const fn is_overlay_before_string(self) -> bool {
+        matches!(
+            self,
+            Self::OverlayBeforeString | Self::OverlayBeforeStringReplacement
+        )
+    }
+
+    pub const fn is_overlay_after_string(self) -> bool {
+        matches!(
+            self,
+            Self::OverlayAfterString | Self::OverlayAfterStringReplacement
+        )
+    }
+
+    pub const fn continues_overlay_replacement(self) -> bool {
+        matches!(
+            self,
+            Self::OverlayBeforeStringReplacement | Self::OverlayAfterStringReplacement
+        )
     }
 }
 

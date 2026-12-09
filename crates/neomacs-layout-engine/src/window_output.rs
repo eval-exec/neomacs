@@ -2722,10 +2722,11 @@ impl WindowOutputEmitter {
         kind: crate::display_origin::OverlayStringKind,
         cell: Option<DisplayRowTerminatorCell>,
         string_pos: Option<DisplayStringGlyphPos>,
+        continues_replacement: bool,
     ) {
         self.pending_display_string_row_end = string_pos;
         self.geometry
-            .note_overlay_string_row_end(buffer_pos, kind, cell)
+            .note_overlay_string_row_end(buffer_pos, kind, cell, continues_replacement)
     }
 
     pub(crate) fn mark_eob_overlay_motion_incomplete(&mut self, anchor: LispCharPos1) {

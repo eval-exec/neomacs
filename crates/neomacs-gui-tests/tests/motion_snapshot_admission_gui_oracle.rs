@@ -3,7 +3,7 @@
 //! point-dependent and Lisp-dependent display classes (`(when ...)` display
 //! specs, explicit `cursor` text properties, non-face overlays,
 //! `line-prefix`/`wrap-prefix`, pending `fontification-functions`, and
-//! overlay arrows).
+//! overlay arrows, and live overlay string property lists).
 
 use neomacs_gui_tests::{
     CommandSpec, DisplayHarness, GuiArtifactSet, GuiBackend, GuiCommandRunner, GuiRunOptions,
@@ -122,6 +122,14 @@ fn motion_snapshot_admission_matches_gnu() {
 
     let gnu_lines = gnu_result.lines().collect::<Vec<_>>();
     let neo_lines = neo_result.lines().collect::<Vec<_>>();
+    assert!(
+        gnu_lines.contains(&"7-overlay-live-plist warm=(2 7) raw=(3 6) forced=(3 6) display=t"),
+        "GNU did not exercise the live overlay string replacement:\n{gnu_result}"
+    );
+    assert!(
+        gnu_lines.contains(&"7-overlay-exhausted motion=(2 5)"),
+        "GNU did not return to the overlay anchor after the child ended:\n{gnu_result}"
+    );
     assert_eq!(
         neo_lines.len(),
         gnu_lines.len(),

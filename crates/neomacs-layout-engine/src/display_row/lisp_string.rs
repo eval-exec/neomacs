@@ -870,6 +870,12 @@ impl<'a> LispStringSourceRowAppendSession<'a> {
             .prefix_properties_at(self.source_session.source_state.pending_string_position())
     }
 
+    pub(crate) fn continues_display_replacement(&self) -> bool {
+        self.source_session
+            .source
+            .inside_display_replacement(self.source_session.source_state.pending_string_position())
+    }
+
     pub(crate) fn discard_pending_until_row_break(
         &mut self,
         target: crate::display_property::DisplayPropertyTarget,

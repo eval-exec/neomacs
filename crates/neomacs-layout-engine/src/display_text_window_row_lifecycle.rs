@@ -1604,7 +1604,7 @@ impl TextWindowVisibilityRetryOutcome {
 ///
 /// Rejects partially visible rows (`row.y + row.height > text_area_bottom`,
 /// matching GNU `MATRIX_ROW_BOTTOM_Y (row) > last_y`) and skips non-buffer
-/// overlay string rows (`OverlayBeforeString` / `OverlayAfterString`) when
+/// overlay string rows when
 /// `alt_pt == end` so the subsequent buffer row owns the anchor.
 fn row_containing_pos_for_force_start(
     rows: &[DisplayRowSnapshot],
@@ -1625,11 +1625,7 @@ fn row_containing_pos_for_force_start(
             continue;
         }
         if alt_pt == end
-            && matches!(
-                row.end_source,
-                neovm_core::window::DisplayRowEndSource::OverlayBeforeString
-                    | neovm_core::window::DisplayRowEndSource::OverlayAfterString
-            )
+            && row.end_source.is_overlay_string()
             && rows
                 .get(idx + 1)
                 .and_then(|next| next.start_buffer_pos)

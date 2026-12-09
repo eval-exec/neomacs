@@ -166,6 +166,7 @@ pub(crate) fn position_buffer_rows(
                     LispCharPos1::from_one_based_usize(end.get() + 1),
                     kind,
                     None,
+                    false,
                 );
             }
             ComputedRowEnd::Truncated { .. } => {
