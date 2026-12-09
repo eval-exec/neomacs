@@ -881,6 +881,7 @@ fn render_overlay_string<B: LayoutBufferView, FS: crate::neovm_bridge::FaceServi
         base_face.face_id(),
         base_face.face(),
         string_roots,
+        state.source_render.string_invisibility(buffer),
     );
     let row_session_request = LispStringSourceRowAppendSessionRequest::new(
         session_request,

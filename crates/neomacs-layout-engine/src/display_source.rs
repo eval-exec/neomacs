@@ -29,7 +29,9 @@ use crate::display_when::DisplayWhenConditions;
 use crate::neovm_bridge::{
     LayoutBufferView, LayoutVar, OrderedFaceSources, TtyGlyphlessCharDisplay,
 };
-use crate::string_property_snapshot::{StringPropertySnapshot, StringSourceRootScope};
+use crate::string_property_snapshot::{
+    RetiredStringSourceRoots, StringPropertySnapshot, StringSourceRootScope,
+};
 use crate::types::{NobreakDisplayMode, WindowParams};
 use crate::unicode::{EmacsTextStorage, decode_emacs_char, decode_utf8};
 use neomacs_display_protocol::face::BoxVerticalEdges;
@@ -3380,8 +3382,40 @@ impl Default for LispStringInvisibility {
 impl LispStringInvisibility {
     pub(crate) fn capture<B: LayoutBufferView + ?Sized>(
         buffer: &B,
-        scope: &StringSourceRootScope,
+        evaluator: &neovm_core::emacs_core::Context,
     ) -> Self {
+        let mut policy = Self::read(buffer);
+        if policy.spec.is_cons() {
+            policy._roots = Some(evaluator.retain_gc_roots(policy.operands()));
+        }
+        policy
+    }
+
+    pub(crate) fn try_capture<B: LayoutBufferView + ?Sized>(
+        buffer: &B,
+        scope: &StringSourceRootScope,
+    ) -> Result<Self, RetiredStringSourceRoots> {
+        let mut policy = Self::read(buffer);
+        if policy.spec.is_cons()
+            && let StringSourceRootScope::Rooted(retainer) = scope
+        {
+            policy._roots = Some(
+                retainer
+                    .retain(policy.operands())
+                    .ok_or(RetiredStringSourceRoots)?,
+            );
+        }
+        Ok(policy)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capture_without_callbacks<B: LayoutBufferView + ?Sized>(buffer: &B) -> Self {
+        Self::read(buffer)
+    }
+
+    // Copy the operands and inspect their tags before registering their roots.
+    // Their conses and display-table contents are only read during iteration.
+    fn read<B: LayoutBufferView + ?Sized>(buffer: &B) -> Self {
         let spec = buffer
             .layout_buffer_local_value(LayoutVar::BufferInvisibilitySpec)
             .unwrap_or(Value::T);
@@ -3396,19 +3430,15 @@ impl LispStringInvisibility {
             };
         }
         let display_table = crate::neovm_bridge::active_buffer_display_table(buffer);
-        let roots = match scope {
-            StringSourceRootScope::Rooted(retainer) => Some(
-                retainer
-                    .retain(std::iter::once(spec).chain(display_table))
-                    .expect("display string root scope retired before visibility capture"),
-            ),
-            StringSourceRootScope::CallbackFree => None,
-        };
         Self {
             spec,
             display_table,
-            _roots: roots,
+            _roots: None,
         }
+    }
+
+    fn operands(&self) -> impl Iterator<Item = Value> + use<> {
+        std::iter::once(self.spec).chain(self.display_table)
     }
 
     fn ellipsis_text(&self) -> String {

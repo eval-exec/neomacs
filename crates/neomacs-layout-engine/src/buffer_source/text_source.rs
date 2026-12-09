@@ -267,11 +267,13 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             end,
             base_face,
             crate::string_property_snapshot::StringSourceRootScope::CallbackFree,
+            LispStringInvisibility::capture_without_callbacks(buffer),
         )
     }
 
     /// Cursor scoped to `window_id`, so overlay `window` properties are honored
     /// (a windowed overlay's face / `display` / `mouse-face` applies only there).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_for_window(
         buffer_id: BufferId,
         buffer: &'a B,
@@ -280,6 +282,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         end: CharPos0,
         base_face: RenderFaceRef,
         string_roots: crate::string_property_snapshot::StringSourceRootScope,
+        string_invisibility: LispStringInvisibility,
     ) -> Self {
         let accessible_end = buffer.layout_point_max_char_pos();
         let start = start.min(accessible_end);
@@ -288,7 +291,6 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         let end_byte = buffer.layout_char_pos_to_emacs_byte_pos(end);
         let tty_glyphless_char_display =
             crate::neovm_bridge::TtyGlyphlessCharDisplay::capture(buffer);
-        let string_invisibility = LispStringInvisibility::capture(buffer, &string_roots);
         Self {
             buffer_id,
             buffer,

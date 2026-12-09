@@ -138,10 +138,10 @@ pub(super) fn capture_insertions<B: LayoutBufferView>(
             string_roots.clone(),
         )
         .ok_or(RowProgramError::Unsupported)?
-        .with_invisibility(LispStringInvisibility::capture(
-            context.buffer(),
-            string_roots,
-        ));
+        .with_invisibility(
+            LispStringInvisibility::try_capture(context.buffer(), string_roots)
+                .map_err(|_| RowProgramError::Incomplete)?,
+        );
         let start_index = items.len();
         append_source(
             context,
@@ -295,10 +295,10 @@ pub(super) fn capture_replacement<B: LayoutBufferView>(
     .with_box_boundaries(descriptor.box_boundaries())
     .into_source(base.face_id(), string_roots.clone())
     .ok_or(RowProgramError::Unsupported)?
-    .with_invisibility(LispStringInvisibility::capture(
-        context.buffer(),
-        string_roots,
-    ));
+    .with_invisibility(
+        LispStringInvisibility::try_capture(context.buffer(), string_roots)
+            .map_err(|_| RowProgramError::Incomplete)?,
+    );
     let (measurement_face, resolved) =
         context.resolve_routed_position_face(face_ids, descriptor.anchor_charpos());
     faces.push(PendingDisplaySourceFace::new(measurement_face, resolved));

@@ -536,14 +536,14 @@ impl DisplayReplacementStringAppendRequest {
         item: DisplayReplacementStringSourceItem,
         replacement_base_face: Option<DisplayStringBaseFace>,
         active_face_state: DisplayRowActiveFaceState,
-        string_roots: &crate::string_property_snapshot::StringSourceRootScope,
+        invisibility: LispStringInvisibility,
     ) -> Self {
         Self {
             item,
             face_scope: crate::display_source_resolver::DisplaySourceFaceScope::for_buffer(buffer),
             replacement_base_face,
             active_face_state,
-            invisibility: LispStringInvisibility::capture(buffer, string_roots),
+            invisibility,
         }
     }
 
@@ -1384,7 +1384,7 @@ impl DisplayPropertyReplacementAppendPlanItemRequest {
                         item,
                         replacement_base_face,
                         active_face_state.clone(),
-                        &state.string_source_root_scope(),
+                        state.string_invisibility(buffer),
                     ),
                 )
             }

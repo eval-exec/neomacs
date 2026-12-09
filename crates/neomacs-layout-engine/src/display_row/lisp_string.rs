@@ -141,6 +141,7 @@ impl<'row> DisplayRowPrefixAppendContext<'row> {
         match prefix_source.value {
             DisplayRowPrefixValue::LispString(value) => {
                 let string_roots = state.string_source_root_scope();
+                let invisibility = state.string_invisibility(buffer);
                 LispStringRowAppendContext {
                     active_face_context: self.active_face_context,
                 }
@@ -157,6 +158,7 @@ impl<'row> DisplayRowPrefixAppendContext<'row> {
                         base_face.face_id(),
                         base_face.face(),
                         string_roots,
+                        invisibility,
                     ),
                 )
             }
@@ -371,8 +373,8 @@ impl<'a> LispStringSourceAppendSessionRequest<'a> {
         base_face_id: FaceId,
         base_face: &'a ResolvedFace,
         string_roots: crate::string_property_snapshot::StringSourceRootScope,
+        invisibility: LispStringInvisibility,
     ) -> Self {
-        let invisibility = LispStringInvisibility::capture(buffer, &string_roots);
         Self {
             string_roots,
             append_request,

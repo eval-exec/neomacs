@@ -2350,6 +2350,7 @@ fn render_buffer_text_source_shadow_row(
         line_end,
         RenderFaceRef::FaceId(FaceId::new(0)),
         StringSourceRootScope::CallbackFree,
+        crate::display_source::LispStringInvisibility::capture_without_callbacks(snapshot),
     );
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(

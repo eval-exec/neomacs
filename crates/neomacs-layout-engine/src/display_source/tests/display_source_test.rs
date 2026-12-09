@@ -1384,7 +1384,7 @@ fn lisp_string_source_cursor_reads_live_invisibility_and_preserves_source_spans(
             scope.clone(),
         )
         .expect("string source")
-        .with_invisibility(LispStringInvisibility::capture(buffer, &scope))
+        .with_invisibility(LispStringInvisibility::capture(buffer, &eval))
     };
     let warm = collect_items(&mut make_source());
     assert!(
@@ -1413,6 +1413,25 @@ fn lisp_string_source_cursor_reads_live_invisibility_and_preserves_source_spans(
             ),
         );
     }
+}
+
+#[test]
+fn string_visibility_capture_rejects_retired_scope() {
+    let retired = {
+        let evaluator = neovm_core::emacs_core::eval_hook_installers::new_context();
+        StringSourceRootScope::Rooted(evaluator.owned_root_retainer())
+    };
+    let mut evaluator = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let mut buffers = evaluator.buffer_manager_mut();
+    let buffer = buffers.current_buffer_mut().unwrap();
+    buffer.set_buffer_local(
+        "buffer-invisibility-spec",
+        Value::list(vec![Value::symbol("folded")]),
+    );
+    assert!(matches!(
+        LispStringInvisibility::try_capture(buffer, &retired),
+        Err(RetiredStringSourceRoots),
+    ));
 }
 
 #[test]
