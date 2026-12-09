@@ -390,7 +390,7 @@ struct BufferTextStorage {
     syntax_run_memo_cursor: Cell<usize>,
     /// Monotonic-revision verified-fontified span cache for
     /// `first_unfontified_position_in_state`: when `content_epoch` and
-    /// `text_props.mutation_tick()` still match, every character in
+    /// `text_props.fontified_span_revision()` still match, every character in
     /// `[start, end)` is already proven to carry a non-nil raw `fontified`
     /// property (immune to `restore-buffer-modified-p` tick rollbacks and
     /// shared automatically across indirect buffers).
@@ -508,7 +508,7 @@ pub struct BufferTextStorage {
     syntax_run_memo_cursor: Cell<usize>,
     /// Monotonic-revision verified-fontified span cache for
     /// `first_unfontified_position_in_state`: when `content_epoch` and
-    /// `text_props.mutation_tick()` still match, every character in
+    /// `text_props.fontified_span_revision()` still match, every character in
     /// `[start, end)` is already proven to carry a non-nil raw `fontified`
     /// property (immune to `restore-buffer-modified-p` tick rollbacks and
     /// shared automatically across indirect buffers).
@@ -1935,6 +1935,17 @@ impl BufferText {
         self.storage.borrow().text_props.is_empty()
     }
 
+    pub(crate) fn text_props_plist_facts_are_current(&self) -> bool {
+        self.storage.borrow().text_props.plist_facts_are_current()
+    }
+
+    pub(crate) fn text_props_plist_facts_are_current_in_range(&self, range: CharRange) -> bool {
+        self.storage
+            .borrow()
+            .text_props
+            .plist_facts_are_current_in_range(range)
+    }
+
     /// GNU `buffer_intervals (buffer) != NULL`: the interval tree exists,
     /// even when it currently carries no properties. Sticky across property
     /// removal; cleared only where GNU sets the tree to NULL.
@@ -1944,7 +1955,7 @@ impl BufferText {
 
     /// Return true when every character in `range` is already proven to have a
     /// non-nil raw `fontified` text property at the current monotonic
-    /// `(content_epoch, text_props.mutation_tick())` revision.
+    /// `(content_epoch, text_props.fontified_span_revision())` revision.
     pub fn is_verified_fontified_in_char_range(&self, range: CharRange) -> bool {
         let start = range.start().get();
         let end = range.end().get();
@@ -1952,10 +1963,13 @@ impl BufferText {
             return true;
         }
         let storage = self.storage.borrow();
+        if !storage.text_props.plist_facts_are_current_in_range(range) {
+            return false;
+        }
         let span = storage.verified_fontified_span.get();
         span.start < span.end
             && span.content_epoch == storage.content_epoch
-            && span.props_mutation_tick == storage.text_props.mutation_tick()
+            && span.props_mutation_tick == storage.text_props.fontified_span_revision()
             && span.start <= start
             && end <= span.end
     }
@@ -1970,8 +1984,11 @@ impl BufferText {
             return;
         }
         let storage = self.storage.borrow();
+        if !storage.text_props.plist_facts_are_current_in_range(range) {
+            return;
+        }
         let content_epoch = storage.content_epoch;
-        let props_mutation_tick = storage.text_props.mutation_tick();
+        let props_mutation_tick = storage.text_props.fontified_span_revision();
         let prev = storage.verified_fontified_span.get();
         let next = if prev.start < prev.end
             && prev.content_epoch == content_epoch
@@ -2435,16 +2452,29 @@ impl BufferText {
     }
 
     pub fn syntax_prop_free_run_end_at_char_pos(&self, pos: CharPos0, cap: CharPos0) -> CharPos0 {
+        if cap <= pos {
+            return cap;
+        }
         let storage = self.storage.borrow();
         let epoch = storage.content_epoch;
         let tick = storage.text_props.syntax_prop_tick();
         for entry in storage.syntax_run_memo.borrow().iter() {
             if entry.epoch == epoch && entry.tick == tick && pos >= entry.start && pos < entry.end {
-                return entry.end.min(cap);
+                let end = entry.end.min(cap);
+                if storage
+                    .text_props
+                    .plist_facts_are_current_in_range(CharRange::new(pos, end))
+                {
+                    return end;
+                }
             }
         }
         let end = storage.text_props.syntax_prop_free_run_end(pos, cap);
-        if end > pos {
+        if end > pos
+            && storage
+                .text_props
+                .plist_facts_are_current_in_range(CharRange::new(pos, end))
+        {
             let mut memo = storage.syntax_run_memo.borrow_mut();
             let slot = storage.syntax_run_memo_cursor.get() % memo.len();
             memo[slot] = SyntaxRunMemoEntry {
@@ -2963,14 +2993,14 @@ impl BufferText {
             .object_interval_runs_for_char_len(len)
     }
 
-    pub(crate) fn text_props_object_interval_plist_runs(
+    pub(crate) fn expose_text_props_object_interval_plist_runs(
         &self,
         len: CharLen,
     ) -> Vec<ObjectIntervalPlistRun> {
         self.storage
             .borrow()
             .text_props
-            .object_interval_plist_runs_for_char_len(len)
+            .expose_object_interval_plist_runs_for_char_len(len)
     }
 
     pub(crate) fn text_props_try_for_each_interval_in_emacs_byte_range<E>(

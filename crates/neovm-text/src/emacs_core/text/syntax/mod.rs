@@ -6193,7 +6193,8 @@ fn back_comment_safe_key(
     let honor_props = match props {
         SyntaxProperties::Ignore | SyntaxProperties::PositionedIgnore => false,
         SyntaxProperties::Honor(resolver) | SyntaxProperties::PositionedHonor(resolver) => {
-            if !resolver.supports_presence_coalescing() {
+            if !resolver.supports_presence_coalescing() || !buf.text_props_plist_facts_are_current()
+            {
                 return None;
             }
             true

@@ -564,3 +564,22 @@ fn inner_counts(buffer: &Buffer) -> (usize, usize, usize, usize) {
         Rc::weak_count(&storage.text_props),
     )
 }
+
+#[test]
+fn exporting_a_live_plist_revokes_existing_source_authority() {
+    let (mut buffers, id) = fixture("ab");
+    let buffer = buffers.get_mut(id).unwrap();
+    buffer.text_props_put_property_in_emacs_byte_range(
+        EmacsByteRange::new(EmacsBytePos::ZERO, EmacsBytePos::new(1)),
+        Value::symbol("face"),
+        Value::T,
+    );
+    let authority = buffer.capture_motion_source_authority().unwrap();
+    let tick = buffer.props_modified_tick();
+    let plist = buffer.text_props_get_properties_plist_value_at_emacs_byte_pos(EmacsBytePos::ZERO);
+    assert!(plist.is_cons());
+    assert_eq!(buffer.props_modified_tick(), tick);
+    // SAFETY: No Lisp or source mutation occurs during validation.
+    assert!(unsafe { authority.validate(buffer) }.is_none());
+    assert!(buffer.capture_motion_source_authority().is_none());
+}

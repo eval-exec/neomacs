@@ -4249,7 +4249,7 @@ impl Buffer {
         } else {
             byte_pos.get()
         };
-        if memo_ok {
+        if memo_ok && self.text_props_plist_facts_are_current_in_range(CharRange::new(start, end)) {
             self.text
                 .syntax_byte_run_memo_store(start_byte as u64, end_byte as u64, value);
         }
@@ -4274,7 +4274,7 @@ impl Buffer {
         let (plist, start, _end) = self.interval_plist_run_at_char_pos(char_pos);
         let value = plist.and_then(|plist| resolver.resolve_interval_plist(plist));
         let end = self.coalesced_syntax_run_end(char_pos, resolver);
-        if memo_ok {
+        if memo_ok && self.text_props_plist_facts_are_current_in_range(CharRange::new(start, end)) {
             self.text
                 .syntax_char_run_memo_store(start.get() as u64, end.get() as u64, value);
         }
@@ -4540,6 +4540,16 @@ impl Buffer {
         self.text.text_props_is_empty()
     }
 
+    /// Whether persistent native caches can use table revisions for plist spines.
+    pub fn text_props_plist_facts_are_current(&self) -> bool {
+        self.text.text_props_plist_facts_are_current()
+    }
+
+    /// Whether property-derived facts can be reused in these character bounds.
+    pub fn text_props_plist_facts_are_current_in_range(&self, range: CharRange) -> bool {
+        self.text.text_props_plist_facts_are_current_in_range(range)
+    }
+
     /// GNU `buffer_intervals (buffer) != NULL`: the interval tree exists,
     /// even if every property has been removed. `current_column` dispatches
     /// on this state (`src/indent.c:365-370`).
@@ -4559,16 +4569,15 @@ impl Buffer {
         self.text.text_props_snapshot()
     }
 
-    #[doc(hidden)]
     pub fn text_props_object_interval_runs(&self) -> Vec<ObjectIntervalRun> {
         self.text
             .text_props_object_interval_runs(self.total_char_len())
     }
 
     #[doc(hidden)]
-    pub fn text_props_object_interval_plist_runs(&self) -> Vec<ObjectIntervalPlistRun> {
+    pub fn expose_text_props_object_interval_plist_runs(&self) -> Vec<ObjectIntervalPlistRun> {
         self.text
-            .text_props_object_interval_plist_runs(self.total_char_len())
+            .expose_text_props_object_interval_plist_runs(self.total_char_len())
     }
 
     #[cfg(any(test, feature = "test-support"))]

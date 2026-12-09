@@ -2298,7 +2298,7 @@ pub mod mode_line_gc_roots_test_upper_layer_helpers {
         );
         let first = runs.first().expect("retained first interval");
         assert_eq!(first.start(), neovm_edit::buffer::CharPos0::ZERO);
-        let plist = first.plist();
+        let plist = first.plist().expose_to_lisp();
         assert!(plist.is_cons(), "the property spine must be retained");
 
         assert_owned_property(
@@ -2362,7 +2362,7 @@ pub mod mode_line_incremental_lifetimes_test_upper_layer_helpers {
             return;
         };
         for run in table.object_interval_plist_runs_for_char_len(CharLen::new(string.schars())) {
-            let mut plist = run.plist();
+            let mut plist = run.plist().expose_to_lisp();
             while plist.is_cons() {
                 assert!(
                     eval.tagged_heap().owns_heap_value_for_test(plist),

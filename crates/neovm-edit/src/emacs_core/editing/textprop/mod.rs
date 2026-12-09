@@ -24,6 +24,7 @@ use crate::emacs_core::display_metrics::WindowId;
 use neovm_value::intern::SymId;
 use neovm_value::intern::WellKnown;
 use neovm_value::tagged::value::SymbolMode;
+use neovm_value::value::text_props::BorrowedIntervalPlist;
 use neovm_value::value::*;
 use std::collections::{HashMap, HashSet};
 use strum::IntoStaticStr;
@@ -550,7 +551,40 @@ impl<'a> CharPropertyResolver<'a> {
     #[inline]
     #[doc(hidden)]
     pub fn resolve_interval_plist(&self, plist: Value) -> Option<Value> {
-        let direct = DirectCharProperties::from_plist(plist, self.prop);
+        self.resolve_interval_properties(
+            DirectCharProperties::from_plist(plist, self.prop),
+            |name| plist_get_value(plist, name),
+        )
+    }
+
+    #[inline]
+    #[doc(hidden)]
+    pub fn resolve_borrowed_interval_plist(
+        &self,
+        plist: BorrowedIntervalPlist<'_>,
+    ) -> Option<Value> {
+        let category_key = Value::from_sym_id(category_sym_id());
+        let mut direct = DirectCharProperties::default();
+        for (name, value) in plist.entries() {
+            let Some(value) = value else {
+                break;
+            };
+            if eq_value(&name, &self.prop) {
+                return Some(value);
+            }
+            if eq_value(&name, &category_key) {
+                direct.category = Some(value);
+            }
+        }
+        self.resolve_interval_properties(direct, |name| plist.get_eq(name))
+    }
+
+    #[inline]
+    fn resolve_interval_properties(
+        &self,
+        direct: DirectCharProperties,
+        alias_get: impl FnMut(Value) -> Option<Value>,
+    ) -> Option<Value> {
         if let Some(value) = direct.value {
             return Some(value);
         }
@@ -561,13 +595,17 @@ impl<'a> CharPropertyResolver<'a> {
         if direct.category.is_none() && !self.aliases.is_cons() && self.default.is_none() {
             return None;
         }
-        self.resolve_fallbacks(direct, plist)
+        self.resolve_fallbacks(direct, alias_get)
     }
 
     /// The `category` / alias / `default-text-properties` tail, outlined so the
     /// common answer above stays inlinable into the scanners.
     #[inline(never)]
-    fn resolve_fallbacks(&self, direct: DirectCharProperties, plist: Value) -> Option<Value> {
+    fn resolve_fallbacks(
+        &self,
+        direct: DirectCharProperties,
+        alias_get: impl FnMut(Value) -> Option<Value>,
+    ) -> Option<Value> {
         let mut aliases = self.aliases;
         let alias_iter = std::iter::from_fn(move || {
             if !aliases.is_cons() {
@@ -586,7 +624,7 @@ impl<'a> CharPropertyResolver<'a> {
             },
             self.prop,
             alias_iter,
-            |name| plist_get_value(plist, name),
+            alias_get,
             self.default,
         )
     }

@@ -140,6 +140,9 @@ impl Buffer {
             return None;
         }
         let storage = self.text.storage.try_borrow().ok()?;
+        if !storage.text_props.plist_facts_are_current() {
+            return None;
+        }
         let revision = SourceRevision::of(&storage);
         Some(BufferSourceAuthority {
             owner: Rc::downgrade(&self.text.storage),
@@ -172,7 +175,9 @@ impl BufferSourceAuthority {
             return None;
         }
         let storage = source.text.storage.try_borrow().ok()?;
-        if SourceRevision::of(&storage) != self.revision {
+        if !storage.text_props.plist_facts_are_current()
+            || SourceRevision::of(&storage) != self.revision
+        {
             return None;
         }
         Some(BufferSourceReadLease {

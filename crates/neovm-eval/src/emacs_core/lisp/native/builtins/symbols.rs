@@ -3177,17 +3177,17 @@ pub fn builtin_object_intervals(eval: &mut super::eval::Context, args: Vec<Value
             .expect("string value must carry LispString payload")
             .schars();
         let Some(table) =
-            neovm_value::value::get_string_text_properties_interval_table_for_value(args[0])
+            neovm_value::value::borrow_string_text_properties_table_for_value(args[0])
         else {
             return Ok(Value::NIL);
         };
-        table.object_interval_plist_runs_for_char_len(CharLen::new(len))
+        table.expose_object_interval_plist_runs_for_char_len(CharLen::new(len))
     } else if args[0].is_buffer() {
         let id = args[0].as_buffer_id().expect("buffer value has id");
         let Some(buf) = eval.edit.buffers.get_any(id) else {
             return Ok(Value::NIL);
         };
-        buf.text_props_object_interval_plist_runs()
+        buf.expose_text_props_object_interval_plist_runs()
     } else {
         return Err(signal(
             LispCondition::WrongTypeArgument,

@@ -519,7 +519,7 @@ impl PlainEncoder {
         );
         let mut properties: Vec<(CapturedMemoKey<'_>, Value)> = Vec::new();
         for run in runs {
-            let mut plist = run.plist();
+            let plist = run.plist();
             if plist.is_nil() {
                 continue;
             }
@@ -531,24 +531,13 @@ impl PlainEncoder {
             // the order means nothing to the render: encode by name, the
             // first binding of a name winning as in `plist-get`.
             properties.clear();
-            while plist.is_cons() {
+            for (name, value) in plist.entries() {
                 self.visit(depth)?;
-                let name = plist.cons_car();
-                let rest = plist.cons_cdr();
-                let value = if rest.is_cons() {
-                    rest.cons_car()
-                } else {
-                    Value::NIL
-                };
+                let value = value.unwrap_or(Value::NIL);
                 let name = keys.capture(name);
                 if !properties.iter().any(|(seen, _)| seen.equivalent(&name)) {
                     properties.push((name, value));
                 }
-                plist = if rest.is_cons() {
-                    rest.cons_cdr()
-                } else {
-                    Value::NIL
-                };
             }
             properties.sort_by_key(|(name, _)| name.original().bits());
             for (name, value) in &properties {

@@ -218,3 +218,58 @@ fn scrolling_back_walks_only_the_exposed_rows_and_matches_a_full_layout() {
     }
     tracing::info!("scroll-back session:\n{}", report.join("\n"));
 }
+
+#[test]
+fn fontified_yank_preserves_syntax_ppss_and_cursor_only_replay() {
+    use neomacs_display_protocol::DisplayWindowId;
+    use neomacs_layout_engine::incremental_layout::LayoutClass;
+
+    let mut s = Session::new();
+    s.step("load source", SOURCE);
+    s.step(
+        "stable chrome",
+        "(setq-local mode-line-format '(\" sync \"))",
+    );
+    let selected = s
+        .eval
+        .frame_manager()
+        .selected_frame()
+        .unwrap()
+        .selected_window()
+        .unwrap()
+        .id();
+    let window = DisplayWindowId::new(selected.0 as i64);
+    let before = s.step("typed-property cursor replay", "(backward-char 1)");
+    assert_eq!(
+        before.window_classes.get(&window),
+        Some(&LayoutClass::CursorOnly)
+    );
+
+    let parse_state =
+        "(save-excursion (goto-char (point-min)) (forward-line 26) (nth 0 (syntax-ppss (point))))";
+    let before_state = s
+        .eval
+        .eval_str(parse_state)
+        .expect("syntax-ppss before yank");
+    s.step(
+        "fontified yank",
+        r#"(progn
+          (kill-new (propertize "(ignore)" 'face 'bold 'fontified t))
+          (yank)
+          (unless (eq (get-text-property (1- (point)) 'face) 'bold)
+            (error "yank discarded the face at its plist access point"))
+          (font-lock-ensure))"#,
+    );
+    let after_state = s
+        .eval
+        .eval_str(parse_state)
+        .expect("syntax-ppss after yank");
+    assert_eq!(before_state, after_state);
+
+    let after = s.step("cursor replay after yank", "(backward-char 1)");
+    assert_eq!(
+        after.window_classes.get(&window),
+        Some(&LayoutClass::CursorOnly)
+    );
+    assert!(after.reused_rows > 0);
+}

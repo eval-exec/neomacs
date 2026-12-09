@@ -316,7 +316,7 @@ impl CoreEqualityEncoder {
         let runs = intervals.object_interval_plist_runs_for_char_len(CharLen::new(string.schars()));
         let mut properties: Vec<(Value, Value)> = Vec::new();
         for run in runs {
-            let mut plist = run.plist();
+            let plist = run.plist();
             if plist.is_nil() {
                 continue;
             }
@@ -325,23 +325,12 @@ impl CoreEqualityEncoder {
             self.inner.u64(run.start().get() as u64);
             self.inner.u64(run.end().get() as u64);
             properties.clear();
-            while plist.is_cons() {
+            for (name, value) in plist.entries() {
                 self.inner.visit(depth)?;
-                let name = plist.cons_car();
-                let rest = plist.cons_cdr();
-                let value = if rest.is_cons() {
-                    rest.cons_car()
-                } else {
-                    Value::NIL
-                };
+                let value = value.unwrap_or(Value::NIL);
                 if !properties.iter().any(|(seen, _)| *seen == name) {
                     properties.push((name, value));
                 }
-                plist = if rest.is_cons() {
-                    rest.cons_cdr()
-                } else {
-                    Value::NIL
-                };
             }
             properties.sort_by_key(|(name, _)| name.bits());
             for &(name, value) in &properties {

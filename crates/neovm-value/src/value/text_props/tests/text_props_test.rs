@@ -680,17 +680,22 @@ fn property_name_presence_never_turns_a_possible_property_into_an_absent_one() {
     );
 
     let snapshot = table.clone();
-    let (
-        ConservativePropertyNames::Assigned(live_names),
-        ConservativePropertyNames::Assigned(snapshot_names),
-    ) = (&table.property_names, &snapshot.property_names)
-    else {
-        panic!("a table with properties must carry an assigned-name summary");
-    };
-    assert!(
-        Arc::ptr_eq(live_names, snapshot_names),
-        "snapshot clones must share the immutable summary"
-    );
+    {
+        let (
+            ConservativePropertyNames::Assigned(live_names),
+            ConservativePropertyNames::Assigned(snapshot_names),
+        ) = (
+            &*table.property_names.borrow(),
+            &*snapshot.property_names.borrow(),
+        )
+        else {
+            panic!("a table with properties must carry an assigned-name summary");
+        };
+        assert!(
+            Arc::ptr_eq(live_names, snapshot_names),
+            "snapshot clones must share the immutable summary"
+        );
+    }
 
     let keymap = Value::symbol("keymap");
     put_chars(&mut table, 0, 1, keymap, Value::symbol("map"));
@@ -709,14 +714,17 @@ fn merging_equal_intervals_preserves_the_shared_property_name_summary() {
     put_chars(&mut table, 0, 5, face, bold);
     put_chars(&mut table, 5, 10, face, bold);
 
-    let ConservativePropertyNames::Assigned(before) = &table.property_names else {
-        panic!("a table with properties must carry an assigned-name summary");
+    let before = {
+        let names = table.property_names.borrow();
+        let ConservativePropertyNames::Assigned(before) = &*names else {
+            panic!("a table with properties must carry an assigned-name summary");
+        };
+        Arc::clone(before)
     };
-    let before = Arc::clone(before);
 
     table.merge_adjacent_equal_properties_around_char_range(char_range(0, 10));
 
-    let ConservativePropertyNames::Assigned(after) = &table.property_names else {
+    let ConservativePropertyNames::Assigned(after) = &*table.property_names.borrow() else {
         panic!("merging intervals must preserve the property-name summary");
     };
     assert!(
@@ -1342,14 +1350,18 @@ fn retired_interval_id_rejects_reused_and_compacted_slots() {
     let reused = tree.push_node(create_node());
     assert_eq!(retired.0, reused.0);
     assert_ne!(retired, reused);
-    assert!(std::panic::catch_unwind(|| &tree.nodes[retired]).is_err());
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| &tree.nodes[retired])).is_err()
+    );
 
     tree.root = Some(reused);
     tree.compact(1);
     let compacted = tree.root.unwrap();
     assert_eq!(reused.0, compacted.0);
     assert_ne!(reused, compacted);
-    assert!(std::panic::catch_unwind(|| tree.linked(reused)).is_err());
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tree.linked(reused))).is_err()
+    );
     assert_eq!(tree.nodes[compacted].total_length, CharLen::new(1));
 }
 
@@ -3098,4 +3110,41 @@ fn next_and_previous_property_change_cursor_eq_different_key_orders_914() {
     assert_eq!(previous_change_before_char(&table, 205), Some(200));
     assert_eq!(previous_change_before_char(&table, 210), Some(200));
     assert_eq!(previous_change_before_char(&table, 220), Some(210));
+}
+
+#[test]
+fn exposed_ranges_follow_shifts_and_compaction_remaps_sparse_ids() {
+    let mut table = TextPropertyTable::new();
+    table.put_property_in_char_range(CharRange::from_usize(0, 2), Value::symbol("left"), Value::T);
+    table.put_property_in_char_range(
+        CharRange::from_usize(2, 4),
+        Value::symbol("right"),
+        Value::T,
+    );
+    let mut original = table.intervals;
+    let (_, id) = original.find_id(CharPos0::new(2)).unwrap();
+    let exported = original.nodes[id].plist;
+    original.expose_plist_at(id);
+    original.insert_default_at(CharPos0::ZERO, CharLen::new(3));
+    original.with_exposed_nodes(|ids| {
+        assert_eq!(ids.len(), 1);
+        assert_eq!(
+            original.exposed_node_range(ids[0]),
+            CharRange::from_usize(5, 7)
+        );
+    });
+    original.compact(original.live_node_count());
+    original.with_exposed_nodes(|ids| {
+        assert_eq!(ids.len(), 1);
+        assert_eq!(original.nodes[ids[0]].plist, exported);
+        assert_eq!(
+            original.exposed_node_range(ids[0]),
+            CharRange::from_usize(5, 7)
+        );
+    });
+    assert_eq!(original.remove_rightmost_interval(), Some(CharLen::new(2)));
+    assert!(!original.has_exposed_nodes());
+    original.ensure_cover(CharPos0::new(9));
+    assert!(!original.has_exposed_nodes());
+    original.with_fresh_copy_nodes(|ids| assert!(ids.is_empty()));
 }

@@ -300,6 +300,134 @@ fn oracle_prop_previous_property_change_compares_eq_values() {
 }
 
 #[test]
+fn oracle_prop_live_plist_renames_and_splices_are_visible() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"
+(let ((exercise
+       (lambda (object start end)
+         (let ((replacement (vector 'replacement))
+               (spliced (list 'new-value)))
+           (put-text-property start end 'obsolete replacement object)
+           (let ((live (text-properties-at start object)))
+             (setcar live 'renamed)
+             (setcdr (cdr live) (list 'spliced spliced))
+             (list (eq live (text-properties-at start object))
+                   (get-text-property start 'obsolete object)
+                   (eq (get-text-property start 'renamed object) replacement)
+                   (eq (get-text-property start 'spliced object) spliced)
+                   (next-single-property-change (1- start) 'renamed object)
+                   (previous-single-property-change (1+ end) 'spliced object)))))))
+  (list (funcall exercise (copy-sequence "abcd") 1 3)
+        (with-temp-buffer
+          (insert "abcd")
+          (funcall exercise (current-buffer) 2 4))))
+"#;
+    let expect = expect_test::expect![[r#""OK ((t nil t t 1 3) (t nil t t 2 4))""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_prop_live_renamed_front_sticky_changes_inheritance() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r##"
+(with-temp-buffer
+  (insert "ab")
+  (set-text-properties 2 3 '(obsolete t p stored))
+  (setcar (text-properties-at 2) 'front-sticky)
+  (get-pos-property 2 'p))
+"##;
+    let expect = expect_test::expect![[r#""OK stored""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_prop_live_renamed_rear_nonsticky_changes_inheritance() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r##"
+(with-temp-buffer
+  (insert "ab")
+  (set-text-properties 1 2 '(obsolete t p stored))
+  (setcar (text-properties-at 1) 'rear-nonsticky)
+  (get-pos-property 2 'p))
+"##;
+    let expect = expect_test::expect![[r#""OK nil""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_prop_live_renamed_read_only_blocks_edits() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r##"
+(let ((exercise
+       (lambda (operation)
+         (with-temp-buffer
+           (insert "ab")
+           (set-text-properties 1 3 '(obsolete t))
+           (setcar (text-properties-at 1) 'read-only)
+           (list (condition-case error
+                     (progn
+                       (if (eq operation 'insert)
+                           (progn (goto-char (point-max)) (insert "X"))
+                         (delete-region 1 2))
+                       'allowed)
+                   (error (car error)))
+                 (buffer-substring-no-properties (point-min) (point-max)))))))
+  (list (funcall exercise 'delete) (funcall exercise 'insert)))
+"##;
+    let expect =
+        expect_test::expect![[r#""OK ((text-read-only \"ab\") (text-read-only \"ab\"))""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_prop_live_renamed_invisibility_is_observed() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r##"
+(with-temp-buffer
+  (setq buffer-invisibility-spec t)
+  (insert "ab")
+  (put-text-property 1 2 'face t)
+  (let ((before (invisible-p 1)))
+    (setcar (text-properties-at 1) 'invisible)
+    (list before (invisible-p 1) (get-text-property 1 'invisible))))
+"##;
+    let expect = expect_test::expect![[r#""OK (nil t t)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_prop_live_syntax_table_plist_edits_change_scans() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r##"
+(list
+ (with-temp-buffer
+   (let ((parse-sexp-lookup-properties t))
+     (insert "aa")
+     (put-text-property 2 3 'syntax-table (string-to-syntax "w"))
+     (let ((before (scan-sexps 1 1)))
+       (setcar (cdr (text-properties-at 2)) (string-to-syntax "."))
+       (list before (syntax-class (syntax-after 2)) (scan-sexps 1 1)))))
+ (with-temp-buffer
+   (let ((parse-sexp-lookup-properties t))
+     (insert "aaa")
+     (put-text-property 2 3 'face (string-to-syntax "."))
+     (put-text-property 3 4 'syntax-table (string-to-syntax "w"))
+     (setcar (text-properties-at 2) 'syntax-table)
+     (list (syntax-class (syntax-after 2)) (scan-sexps 1 1))))
+ (with-temp-buffer
+   (let ((parse-sexp-lookup-properties t))
+     (insert "aaa")
+     (put-text-property 1 2 'syntax-table (string-to-syntax "w"))
+     (put-text-property 2 3 'face (string-to-syntax "."))
+     (setcar (text-properties-at 2) 'syntax-table)
+     (list (syntax-class (syntax-after 2)) (scan-sexps 4 -1)))))
+"##;
+    let expect = expect_test::expect![[r#""OK ((3 1 2) (1 2) (1 3))""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
 fn oracle_prop_propertize_preserves_string() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 
@@ -307,4 +435,54 @@ fn oracle_prop_propertize_preserves_string() {
     let expect = expect_test::expect![[r#""OK t""#]];
     let (o, n) = crate::common::eval_oracle_and_neovm_expect(form, expect);
     assert_ok_eq("t", &o, &n);
+}
+
+#[test]
+fn oracle_prop_live_object_intervals_buffer_publishes_the_plist() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"
+(with-temp-buffer
+  (insert "abc")
+  (put-text-property 2 3 'old 'buffer-value)
+  (let ((plist (nth 2 (nth 1 (object-intervals (current-buffer))))))
+    (setcar plist 'published)
+    (let ((value (get-text-property 2 'published)))
+      (list (eq plist (text-properties-at 2)) value))))
+"#;
+    let expect = expect_test::expect![[r#""OK (t buffer-value)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_prop_live_object_intervals_string_publishes_the_plist() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"
+(let ((string (copy-sequence "abc")))
+  (put-text-property 1 2 'old 'string-value string)
+  (let ((plist (nth 2 (nth 1 (object-intervals string)))))
+    (setcar plist 'published)
+    (let ((value (get-text-property 1 'published string)))
+      (list (eq plist (text-properties-at 1 string)) value))))
+"#;
+    let expect = expect_test::expect![[r#""OK (t string-value)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_prop_live_renamed_category_changes_inherited_syntax() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"
+(with-temp-buffer
+  (insert "abc")
+  (setq-local parse-sexp-lookup-properties t)
+  (put 'oracle-live-category 'face 'inherited-face)
+  (put 'oracle-live-category 'syntax-table (string-to-syntax "."))
+  (put-text-property 2 3 'obsolete 'oracle-live-category)
+  (let ((warm (scan-sexps 1 1)))
+    (setcar (text-properties-at 2) 'category)
+    (list warm (get-text-property 2 'category)
+          (get-text-property 2 'face) (scan-sexps 1 1))))
+"#;
+    let expect = expect_test::expect![[r#""OK (4 oracle-live-category inherited-face 2)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
 }

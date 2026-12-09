@@ -134,7 +134,7 @@ impl Written {
             .map(|run| StringTextPropertyRun {
                 start: run.start().get(),
                 end: run.end().get(),
-                plist: run.plist(),
+                plist: run.plist().expose_to_lisp(),
             })
             .collect())
     }
@@ -228,7 +228,7 @@ impl Written {
                     && old.iter().zip(&new).all(|(a, b)| {
                         a.start() == b.start()
                             && a.end() == b.end()
-                            && neovm_value::value::eq_value(&a.plist(), &b.plist())
+                            && a.plist().eq_spine(b.plist())
                     });
                 if !same {
                     let chars = neovm_edit::buffer::CharRange::from_start_len(
@@ -246,7 +246,7 @@ impl Written {
                                 vec![
                                     Value::fixnum(origin + run.start().get() as i64),
                                     Value::fixnum(origin + run.end().get() as i64),
-                                    run.plist(),
+                                    run.plist().expose_to_lisp(),
                                     Value::NIL,
                                 ],
                             )?;

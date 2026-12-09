@@ -1504,39 +1504,34 @@ fn snapshot_has_pending_fontification(
     // properties across this snapshot's span cannot have changed since the
     // first check. Legacy synthetic snapshots (`layout_freshness: None`) have
     // no pinned property tick and always walk live.
-    if snapshot.layout_freshness.is_some()
-        && let Some(fully_fontified) = snapshot.fontified_span_memo.get()
-    {
+    let can_memo = snapshot.layout_freshness.is_some()
+        && (buffer.text_props_plist_facts_are_current()
+            || snapshot_fontification_range(buffer, snapshot)
+                .is_some_and(|range| buffer.text_props_plist_facts_are_current_in_range(range)));
+    if can_memo && let Some(fully_fontified) = snapshot.fontified_span_memo.get() {
         return !fully_fontified;
     }
     let fully_fontified = snapshot_span_is_fully_fontified(buffer, snapshot);
-    if snapshot.layout_freshness.is_some() {
+    if can_memo {
         snapshot.fontified_span_memo.set(fully_fontified);
     }
     !fully_fontified
 }
 
-fn snapshot_span_is_fully_fontified(
+fn snapshot_fontification_range(
     buffer: &neovm_edit::buffer::Buffer,
     snapshot: &WindowDisplaySnapshot,
-) -> bool {
-    // GNU `handle_fontified_prop` (`src/xdisp.c:4684-4688`) checks
-    // `NILP (Fget_char_property (pos, Qfontified, Qnil)) && IT_CHARPOS (*it) < Z`.
-    // In `get_char_property_and_overlay` (`src/textprop.c:652`), overlays with
-    // nil `fontified` are skipped, so an overlay can only make `fontified`
-    // non-nil, never mask a non-nil text property. Checking text properties
-    // alone is therefore sound without rejecting buffers that carry overlays
-    // with `fontified`.
+) -> Option<neovm_edit::buffer::CharRange> {
     let begv = buffer.point_min_char_pos();
     let zv = buffer.point_max_char_pos();
     let z = buffer.total_char_end_pos();
     if begv >= z {
-        return true;
+        return Some(neovm_edit::buffer::CharRange::new(begv, begv));
     }
     let Some((min_lisp, max_lisp)) = snapshot_buffer_char_span(snapshot) else {
         // Synthetic/empty snapshot with active `fontification-functions`:
         // fail closed while buffer text `< Z` exists at or after `BEGV`.
-        return false;
+        return None;
     };
     let min_char = min_lisp.to_char_pos().clamp(begv, zv);
     // `Fvertical_motion` (`src/indent.c:2382`) reseats at the beginning of
@@ -1555,6 +1550,24 @@ fn snapshot_span_is_fully_fontified(
     // `ZV`) so narrowed buffers with `ZV < Z` (including `BEGV == ZV < Z`)
     // still check `ZV`, matching GNU `IT_CHARPOS(*it) < Z`.
     let end = neovm_edit::buffer::CharPos0::new(max_lisp.as_i64().max(0) as usize).clamp(start, z);
+    Some(neovm_edit::buffer::CharRange::new(start, end))
+}
+
+fn snapshot_span_is_fully_fontified(
+    buffer: &neovm_edit::buffer::Buffer,
+    snapshot: &WindowDisplaySnapshot,
+) -> bool {
+    // GNU `handle_fontified_prop` (`src/xdisp.c:4684-4688`) checks
+    // `NILP (Fget_char_property (pos, Qfontified, Qnil)) && IT_CHARPOS (*it) < Z`.
+    // In `get_char_property_and_overlay` (`src/textprop.c:652`), overlays with
+    // nil `fontified` are skipped, so an overlay can only make `fontified`
+    // non-nil, never mask a non-nil text property. Checking text properties
+    // alone is therefore sound without rejecting buffers that carry overlays
+    // with `fontified`.
+    let Some(range) = snapshot_fontification_range(buffer, snapshot) else {
+        return false;
+    };
+    let (start, end) = (range.start(), range.end());
     let fontified_key = Value::from_sym_id(WellKnown::Fontified.id());
     let mut pos = start;
     while pos < end {

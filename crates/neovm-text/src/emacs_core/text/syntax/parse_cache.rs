@@ -95,6 +95,7 @@ use super::parse_loop::{
     Entry, LoopState, LoopTop, Plain, ScanEnd, ScanFinish, ScanMode, TopAction, run_parse_loop,
 };
 use super::*;
+use neovm_edit::buffer::{CharPos0, CharRange};
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 #[cfg(not(any(test, feature = "test-support")))]
@@ -1279,6 +1280,24 @@ fn resolves_through_lisp(buf: &Buffer, props: SyntaxProperties<'_>) -> bool {
     }
 }
 
+/// The parse loop peeks only before TO, so an escaping plist outside
+/// these bounds cannot change a result for this scan.
+fn observes_exposed_plists(
+    buf: &Buffer,
+    props: SyntaxProperties<'_>,
+    from_char: usize,
+    to_char: usize,
+) -> bool {
+    match props {
+        SyntaxProperties::Ignore | SyntaxProperties::PositionedIgnore => false,
+        SyntaxProperties::Honor(_) | SyntaxProperties::PositionedHonor(_) => !buf
+            .text_props_plist_facts_are_current_in_range(CharRange::new(
+                CharPos0::new(from_char),
+                CharPos0::new(to_char),
+            )),
+    }
+}
+
 fn finished(end: ScanEnd) -> ScanFinish {
     match end {
         ScanEnd::Finished(finish) => finish,
@@ -1355,12 +1374,23 @@ pub(super) fn parse_partial_sexp_cached(
     count(|stats| stats.queries += 1);
     if props.symbol_mode() == neovm_value::tagged::SymbolMode::Positioned
         || resolves_through_lisp(buf, props)
+        || observes_exposed_plists(buf, props, from_char, to_char)
     {
         count(|stats| stats.bypassed += 1);
         let finish = plain(start);
         return (finish.state, finish.stop);
     }
-    let l2_mode = canon_mode();
+    // Canonical states may also depend on text before this query's FROM.
+    let l2_mode = if observes_exposed_plists(
+        buf,
+        props,
+        buf.accessible_char_region().start().get(),
+        to_char,
+    ) {
+        CanonMode::Off
+    } else {
+        canon_mode()
+    };
     let verify_start =
         (mode == ParseCacheMode::Verify || l2_mode == CanonMode::Verify).then(|| start.clone());
     let key = RunKey {
@@ -1624,6 +1654,7 @@ pub(super) fn back_comment_canonical_state(
     };
     if props.symbol_mode() == neovm_value::tagged::SymbolMode::Positioned
         || resolves_through_lisp(buf, props)
+        || observes_exposed_plists(buf, props, from_char, to_char)
     {
         count(|stats| stats.bypassed += 1);
         let state = plain(PartialParseState::new()).state;

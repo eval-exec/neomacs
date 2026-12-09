@@ -386,3 +386,155 @@ fn read_view_fixed_seed_generated_layouts_match_all_table_queries() {
     assert_eq!(witnessed_shared_heads, 32);
     assert_eq!(witnessed_trailing_extents, 32);
 }
+
+#[test]
+fn exporting_a_plist_invalidates_existing_views_and_shallow_copies() {
+    let old = Value::symbol("exported-old-key");
+    let new = Value::symbol("syntax-table");
+    let pos = CharPos0::new(1);
+    let cap = CharPos0::new(3);
+    let mut table = make_table(&[
+        (0, 1, Value::NIL),
+        (1, 2, Value::list(vec![old, Value::T])),
+        (2, 3, Value::NIL),
+    ]);
+    let copy = table.clone();
+    let view = copy.read_view();
+    assert!(table.plist_facts_are_current());
+    assert!(copy.plist_facts_are_current());
+    assert_eq!(copy.syntax_prop_free_run_end(CharPos0::ZERO, cap), cap);
+    assert_eq!(view.get_property_at_char_pos(pos, new), None);
+
+    let plist = table.get_properties_plist_value_at_char_pos(pos);
+    assert!(table.put_property_appending_new_in_char_range(
+        CharRange::from_usize(1, 2),
+        Value::symbol("exported-typed-write"),
+        Value::fixnum(1),
+    ));
+    plist.set_car(new);
+    assert!(!table.plist_facts_are_current());
+    assert!(!copy.plist_facts_are_current());
+    assert_eq!(copy.get_property_at_char_pos(pos, new), Some(Value::T));
+    assert_eq!(view.get_property_at_char_pos(pos, new), Some(Value::T));
+    assert_eq!(view.get_property_at_char_pos(pos, old), None);
+    assert_eq!(copy.syntax_prop_free_run_end(CharPos0::ZERO, cap), pos);
+
+    let slice = copy.slice_char_range(CharRange::from_usize(0, 3));
+    assert!(slice.plist_facts_are_current());
+    assert_eq!(slice.get_property_at_char_pos(pos, new), Some(Value::T));
+    assert_eq!(slice.syntax_prop_free_run_end(CharPos0::ZERO, cap), pos);
+    plist.set_car(old);
+    assert_eq!(slice.get_property_at_char_pos(pos, new), Some(Value::T));
+}
+
+#[test]
+fn appending_to_a_shared_spine_invalidates_the_siblings_absence_proof() {
+    let old = Value::symbol("shared-old-key");
+    let new = Value::symbol("shared-new-key");
+    let zone = CharRange::from_usize(0, 1);
+    let mut table = make_table(&[(0, 1, Value::list(vec![old, Value::T]))]);
+    let sibling = table.clone();
+    let view = sibling.read_view();
+    assert_eq!(
+        sibling.property_name_presence(new),
+        PropertyNamePresence::DefinitelyAbsent
+    );
+    assert_eq!(view.get_property_at_char_pos(CharPos0::ZERO, new), None);
+
+    assert!(table.put_property_appending_new_in_char_range(zone, new, Value::T));
+    assert!(table.plist_facts_are_current());
+    assert!(!sibling.plist_facts_are_current());
+    assert_eq!(
+        sibling.get_property_at_char_pos(CharPos0::ZERO, new),
+        Some(Value::T)
+    );
+    assert_eq!(
+        view.get_property_at_char_pos(CharPos0::ZERO, new),
+        Some(Value::T)
+    );
+}
+
+#[test]
+fn updating_a_stale_sibling_keeps_its_other_derived_facts_stale() {
+    let first = Value::symbol("sibling-first-key");
+    let second = Value::symbol("sibling-second-key");
+    let third = Value::symbol("sibling-third-key");
+    let zone = CharRange::from_usize(0, 1);
+    let pos = CharPos0::ZERO;
+    let mut table = make_table(&[(0, 1, Value::list(vec![first, Value::T]))]);
+    let mut sibling = table.clone();
+
+    assert!(table.put_property_appending_new_in_char_range(zone, second, Value::T));
+    assert!(table.plist_facts_are_current());
+    assert!(!sibling.plist_facts_are_current());
+    assert!(sibling.put_property_appending_new_in_char_range(zone, third, Value::T));
+    assert!(!sibling.plist_facts_are_current());
+    assert!(!table.plist_facts_are_current());
+    assert_eq!(
+        sibling.get_property_at_char_pos(pos, second),
+        Some(Value::T)
+    );
+    assert_eq!(table.get_property_at_char_pos(pos, third), Some(Value::T));
+}
+
+#[test]
+fn replacing_an_exposed_spine_recovers_the_known_ranges() {
+    let old = Value::symbol("scoped-old-key");
+    let new = Value::symbol("scoped-raw-key");
+    let replacement = Value::symbol("scoped-fresh-key");
+    let mut table = make_table(&[
+        (0, 1, Value::list(vec![old, Value::T])),
+        (1, 2, Value::list(vec![old, Value::NIL])),
+    ]);
+    let exposed = CharRange::from_usize(0, 1);
+    let untouched = CharRange::from_usize(1, 2);
+    let plist = table.get_properties_plist_value_at_char_pos(exposed.start());
+    plist.set_car(new);
+    assert!(!table.plist_facts_are_current_in_range(exposed));
+    assert!(table.plist_facts_are_current_in_range(untouched));
+    assert_eq!(
+        table.property_name_presence(new),
+        PropertyNamePresence::PossiblyPresent
+    );
+
+    table.set_properties_for_object_char_len(
+        exposed,
+        CharLen::new(2),
+        vec![(replacement, Value::T)],
+    );
+    assert!(table.plist_facts_are_current());
+    assert_eq!(
+        table.property_name_presence(new),
+        PropertyNamePresence::DefinitelyAbsent
+    );
+    plist.set_car(Value::symbol("detached-key"));
+    assert_eq!(
+        table.get_property_at_char_pos(exposed.start(), replacement),
+        Some(Value::T)
+    );
+}
+
+#[test]
+fn copying_part_of_an_exposed_interval_indexes_its_live_names() {
+    let old = Value::symbol("scoped-before-split");
+    let syntax = Value::symbol("syntax-table");
+    let face = Value::symbol("face");
+    let mut table = make_table(&[(0, 4, Value::list(vec![old, Value::T]))]);
+    let plist = table.get_properties_plist_value_at_char_pos(CharPos0::ZERO);
+    plist.set_car(syntax);
+    let right = CharRange::from_usize(2, 4);
+    table.put_property_for_object_char_len(right, CharLen::new(4), face, Value::T);
+
+    // Further writes to the original plist affect the retained left half.
+    plist.set_car(old);
+    assert!(!table.plist_facts_are_current_in_range(CharRange::from_usize(0, 2)));
+    assert!(table.plist_facts_are_current_in_range(right));
+    assert_eq!(
+        table.property_name_presence(syntax),
+        PropertyNamePresence::PossiblyPresent
+    );
+    assert_eq!(
+        table.get_property_at_char_pos(right.start(), syntax),
+        Some(Value::T)
+    );
+}
