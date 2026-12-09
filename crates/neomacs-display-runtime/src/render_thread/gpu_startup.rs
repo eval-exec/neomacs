@@ -315,12 +315,12 @@ impl PendingGpu {
                     }
                 };
                 let mut ops = WgpuStageOps::new(window.clone());
-                let step = machine.on_stage_opened(result, &mut ops);
-                Self::apply_step(
+                let action = advance_async_adapters_reply(&mut machine, result, &mut ops);
+                Self::apply_action(
                     proxy,
                     window,
                     machine,
-                    step,
+                    action,
                     watch_started,
                     watch_warned,
                     false,
@@ -331,19 +331,19 @@ impl PendingGpu {
                 window,
                 mut machine,
                 watch_started,
-                watch_warned,
+                mut watch_warned,
                 mut device_named,
             } => {
                 let ready = match reply.try_recv() {
                     Ok(Ok(ready)) => ready,
                     Ok(Err(error)) => {
                         let mut ops = WgpuStageOps::new(window.clone());
-                        let step = machine.on_device_failed(error, &mut ops);
-                        return Self::apply_step(
+                        let action = advance_async_device_error(&mut machine, error, &mut ops);
+                        return Self::apply_action(
                             proxy,
                             window,
                             machine,
-                            step,
+                            action,
                             watch_started,
                             watch_warned,
                             device_named,
@@ -377,14 +377,7 @@ impl PendingGpu {
                             if step.warning.is_some() {
                                 device_named = true;
                             }
-                            return Ok(GpuPoll::Pending(Self::Device {
-                                window,
-                                machine,
-                                reply,
-                                watch_started,
-                                watch_warned: step.warned,
-                                device_named,
-                            }));
+                            watch_warned = step.warned;
                         }
                         return Ok(GpuPoll::Pending(Self::Device {
                             window,
@@ -427,17 +420,17 @@ impl PendingGpu {
         }
     }
 
-    fn apply_step(
+    fn apply_action(
         proxy: &EventLoopProxy,
         window: Arc<dyn Window>,
         machine: StagedFallbackMachine<WgpuStageOps>,
-        step: StageStep<WgpuStageOps>,
+        action: AsyncStepAction<WgpuStageOps>,
         watch_started: EventTime,
         watch_warned: bool,
         device_named: bool,
     ) -> Result<GpuPoll, GpuStartupError> {
-        match step {
-            StageStep::ProbeStages { stages, choice } => {
+        match action {
+            AsyncStepAction::SpawnAdapters { stages, choice } => {
                 let reply = match spawn("gpu-adapters", proxy.clone(), move || {
                     stages.open_next(&choice)
                 }) {
@@ -452,7 +445,7 @@ impl PendingGpu {
                     watch_warned,
                 }))
             }
-            StageStep::RequestDevice { adapter } => {
+            AsyncStepAction::SpawnDevice { adapter } => {
                 let reply = match spawn("gpu-device", proxy.clone(), move || {
                     pollster::block_on(neomacs_renderer_wgpu::request_renderer_device(
                         &adapter,
@@ -472,7 +465,7 @@ impl PendingGpu {
                     device_named,
                 }))
             }
-            StageStep::Exhausted { error, choice } => Err(startup_err(choice, error)),
+            AsyncStepAction::Fail { error, choice } => Err(startup_err(choice, error)),
         }
     }
 
@@ -1037,21 +1030,62 @@ pub(super) fn choose_startup_instance_tier(tiers: &[StartupAttemptTier]) -> Opti
     None
 }
 
-/// Quality of a software-capable earlier stage preserved while probing later
-/// fallback stages (e.g. Vulkan `llvmpipe` preserved while checking GL for
-/// hardware).
+/// Quality of a preserved software-capable stage (never absent: presence is
+/// represented by `Option<PreservedSoftware<I, A>>`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PreservedSoftwareTier {
-    None,
+pub(super) enum SoftwareFallbackQuality {
     Usable,
     Degraded,
+}
+
+/// Priority rank of a preserved software fallback stage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PreservedSoftwareRank {
+    /// Preserved from an earlier (higher-priority) backend stage before probing
+    /// a later fallback stage (e.g. Stage 1 Vulkan `llvmpipe` while probing
+    /// Stage 2 GL). Beats an equal-tier software adapter in the later stage.
+    EarlierStage(SoftwareFallbackQuality),
+    /// Preserved from a non-chosen lower-priority attempt in the same probe
+    /// (e.g. GL `llvmpipe` kept as backup behind chosen Vulkan `lavapipe`, or
+    /// Vulkan `llvmpipe` kept behind chosen GL hardware). Only beats a strictly
+    /// lower tier or serves as backup when the chosen stage fails.
+    SecondaryAttempt(SoftwareFallbackQuality),
+}
+
+impl PreservedSoftwareRank {
+    fn priority(self) -> u8 {
+        match self {
+            Self::EarlierStage(SoftwareFallbackQuality::Usable) => 4,
+            Self::SecondaryAttempt(SoftwareFallbackQuality::Usable) => 3,
+            Self::EarlierStage(SoftwareFallbackQuality::Degraded) => 2,
+            Self::SecondaryAttempt(SoftwareFallbackQuality::Degraded) => 1,
+        }
+    }
+
+    fn beats_current_stage(self, current: StartupAttemptTier) -> bool {
+        match (self, current) {
+            (
+                Self::EarlierStage(SoftwareFallbackQuality::Usable),
+                StartupAttemptTier::Software | StartupAttemptTier::DegradedSoftware,
+            ) => true,
+            (
+                Self::EarlierStage(SoftwareFallbackQuality::Degraded),
+                StartupAttemptTier::DegradedSoftware,
+            ) => true,
+            (
+                Self::SecondaryAttempt(SoftwareFallbackQuality::Usable),
+                StartupAttemptTier::DegradedSoftware,
+            ) => true,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct PreservedSoftware<I, A> {
     pub instance: I,
     pub adapters: Vec<A>,
-    pub tier: PreservedSoftwareTier,
+    pub rank: PreservedSoftwareRank,
 }
 
 /// Next action after picking (or failing to pick) an adapter within the
@@ -1063,14 +1097,13 @@ pub(super) enum StageFallbackAction<A> {
     /// No non-excluded hardware adapter remains usable in this stage, and
     /// later backend stages (e.g. Linux GL fallback after Vulkan, or Windows
     /// GL/Vulkan after DX12) are still unprobed. `preserve_software` records
-    /// whether the current stage still has a software adapter to fall back to
-    /// if later stages yield no hardware (or fail).
+    /// whether the current stage has a software adapter to preserve before
+    /// probing the later stage.
     ProbeRemainingStages {
-        preserve_software: PreservedSoftwareTier,
+        preserve_software: Option<SoftwareFallbackQuality>,
     },
-    /// All backend stages have been probed and this stage yielded no better
-    /// tier than the previously preserved software stage (e.g. Vulkan
-    /// `llvmpipe` beats GL `llvmpipe`).
+    /// All backend stages have been probed and the preserved software stage is
+    /// preferred over (or backs up) the current stage.
     UseSoftwareFallback,
     /// Every stage and fallback adapter is exhausted.
     Exhausted,
@@ -1079,39 +1112,41 @@ pub(super) enum StageFallbackAction<A> {
 pub(super) fn decide_stage_fallback<A>(
     pick: Option<(A, StartupAttemptTier)>,
     has_remaining_stages: bool,
-    preserved_software: PreservedSoftwareTier,
+    preserved_software: Option<PreservedSoftwareRank>,
 ) -> StageFallbackAction<A> {
     match pick {
         Some((adapter, StartupAttemptTier::Hardware)) => StageFallbackAction::UseAdapter(adapter),
         Some((_, StartupAttemptTier::Software)) if has_remaining_stages => {
             StageFallbackAction::ProbeRemainingStages {
-                preserve_software: PreservedSoftwareTier::Usable,
+                preserve_software: Some(SoftwareFallbackQuality::Usable),
             }
         }
         Some((_, StartupAttemptTier::DegradedSoftware)) if has_remaining_stages => {
             StageFallbackAction::ProbeRemainingStages {
-                preserve_software: PreservedSoftwareTier::Degraded,
+                preserve_software: Some(SoftwareFallbackQuality::Degraded),
             }
         }
-        Some((_, StartupAttemptTier::Software))
-            if preserved_software == PreservedSoftwareTier::Usable =>
-        {
-            StageFallbackAction::UseSoftwareFallback
-        }
-        Some((_, StartupAttemptTier::DegradedSoftware))
-            if preserved_software != PreservedSoftwareTier::None =>
+        Some((_, tier))
+            if preserved_software.is_some_and(|preserved| preserved.beats_current_stage(tier)) =>
         {
             StageFallbackAction::UseSoftwareFallback
         }
         Some((adapter, _)) => StageFallbackAction::UseAdapter(adapter),
         None if has_remaining_stages => StageFallbackAction::ProbeRemainingStages {
-            preserve_software: PreservedSoftwareTier::None,
+            preserve_software: None,
         },
-        None if preserved_software != PreservedSoftwareTier::None => {
-            StageFallbackAction::UseSoftwareFallback
-        }
+        None if preserved_software.is_some() => StageFallbackAction::UseSoftwareFallback,
         None => StageFallbackAction::Exhausted,
     }
+}
+
+/// Whether a terminal startup failure represents permanent adapter exhaustion
+/// (so device-loss recovery must not rearm) or a retryable failure (such as a
+/// post-present TDR error or a transient `create_surface` failure).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StartupFailureDisposition {
+    Exhausted,
+    Retryable,
 }
 
 /// Operations supplied by a concrete GPU startup backend (real wgpu or a
@@ -1156,11 +1191,56 @@ pub(super) enum StageStep<O: StartupStageOps> {
     },
     /// Request a renderer device from `adapter`.
     RequestDevice { adapter: O::Adapter },
-    /// Every backend stage and preserved software fallback is exhausted.
-    Exhausted {
+    /// No further stage can proceed right now.
+    Failed {
+        error: String,
+        choice: StartupAdapterChoice,
+        disposition: StartupFailureDisposition,
+    },
+}
+
+/// Pure async worker action mapped from [`StageStep`] and consumed by
+/// `PendingGpu::apply_action`.
+pub(super) enum AsyncStepAction<O: StartupStageOps> {
+    SpawnAdapters {
+        stages: O::Stages,
+        choice: StartupAdapterChoice,
+    },
+    SpawnDevice {
+        adapter: O::Adapter,
+    },
+    Fail {
         error: String,
         choice: StartupAdapterChoice,
     },
+}
+
+pub(super) fn map_stage_step_to_async_action<O: StartupStageOps>(
+    step: StageStep<O>,
+) -> AsyncStepAction<O> {
+    match step {
+        StageStep::ProbeStages { stages, choice } => {
+            AsyncStepAction::SpawnAdapters { stages, choice }
+        }
+        StageStep::RequestDevice { adapter } => AsyncStepAction::SpawnDevice { adapter },
+        StageStep::Failed { error, choice, .. } => AsyncStepAction::Fail { error, choice },
+    }
+}
+
+pub(super) fn advance_async_adapters_reply<O: StartupStageOps>(
+    machine: &mut StagedFallbackMachine<O>,
+    reply: Result<OpenedStageData<O>, String>,
+    ops: &mut O,
+) -> AsyncStepAction<O> {
+    map_stage_step_to_async_action(machine.on_stage_opened(reply, ops))
+}
+
+pub(super) fn advance_async_device_error<O: StartupStageOps>(
+    machine: &mut StagedFallbackMachine<O>,
+    error: String,
+    ops: &mut O,
+) -> AsyncStepAction<O> {
+    map_stage_step_to_async_action(machine.on_device_failed(error, ops))
 }
 
 /// Shared state machine for both async (`PendingGpu`) and sync (`init_wgpu`)
@@ -1203,10 +1283,16 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
         }
     }
 
-    fn preserved_tier(&self) -> PreservedSoftwareTier {
-        self.software_fallback
-            .as_ref()
-            .map_or(PreservedSoftwareTier::None, |fb| fb.tier)
+    fn preserved_rank(&self) -> Option<PreservedSoftwareRank> {
+        self.software_fallback.as_ref().map(|fb| fb.rank)
+    }
+
+    fn exhaustion_disposition(&self) -> StartupFailureDisposition {
+        if matches!(self.choice, StartupAdapterChoice::SkipFailed { .. }) {
+            StartupFailureDisposition::Exhausted
+        } else {
+            StartupFailureDisposition::Retryable
+        }
     }
 
     fn merge_software_fallback(
@@ -1216,15 +1302,9 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
         let Some(candidate) = candidate else {
             return;
         };
-        if candidate.tier == PreservedSoftwareTier::None {
-            return;
-        }
         let replace = match self.software_fallback.as_ref() {
             None => true,
-            Some(existing) => {
-                existing.tier == PreservedSoftwareTier::Degraded
-                    && candidate.tier == PreservedSoftwareTier::Usable
-            }
+            Some(existing) => candidate.rank.priority() > existing.rank.priority(),
         };
         if replace {
             self.software_fallback = Some(candidate);
@@ -1251,9 +1331,10 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
                     self.remaining = O::empty_stages();
                     self.enter_stage(fb.instance, fb.adapters, ops)
                 } else {
-                    StageStep::Exhausted {
+                    StageStep::Failed {
                         error,
                         choice: self.choice.clone(),
+                        disposition: self.exhaustion_disposition(),
                     }
                 }
             }
@@ -1268,13 +1349,20 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
     ) -> StageStep<O> {
         let surface = match ops.create_surface(&instance) {
             Ok(surface) => surface,
-            Err(error) => return self.advance_after_stage_failure(None, error, ops),
+            Err(error) => {
+                return self.advance_after_stage_failure(
+                    None,
+                    error,
+                    StartupFailureDisposition::Retryable,
+                    ops,
+                );
+            }
         };
         let selected = ops.select_adapter(&adapters, &surface, &self.choice);
         let action = decide_stage_fallback(
             selected,
             !O::stages_empty(&self.remaining),
-            self.preserved_tier(),
+            self.preserved_rank(),
         );
         match action {
             StageFallbackAction::UseAdapter(adapter) => {
@@ -1291,11 +1379,11 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
             }
             StageFallbackAction::ProbeRemainingStages { preserve_software } => {
                 drop(surface);
-                if preserve_software != PreservedSoftwareTier::None {
+                if let Some(quality) = preserve_software {
                     self.merge_software_fallback(Some(PreservedSoftware {
                         instance,
                         adapters,
-                        tier: preserve_software,
+                        rank: PreservedSoftwareRank::EarlierStage(quality),
                     }));
                 }
                 tracing::warn!(
@@ -1316,15 +1404,17 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
                     self.remaining = O::empty_stages();
                     self.enter_stage(fb.instance, fb.adapters, ops)
                 } else {
-                    StageStep::Exhausted {
+                    StageStep::Failed {
                         error: "no GPU adapter supports the native surface".to_string(),
                         choice: self.choice.clone(),
+                        disposition: self.exhaustion_disposition(),
                     }
                 }
             }
-            StageFallbackAction::Exhausted => StageStep::Exhausted {
+            StageFallbackAction::Exhausted => StageStep::Failed {
                 error: "no GPU adapter supports the native surface".to_string(),
                 choice: self.choice.clone(),
+                disposition: self.exhaustion_disposition(),
             },
         }
     }
@@ -1333,6 +1423,7 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
         &mut self,
         preserved: Option<PreservedSoftware<O::Instance, O::Adapter>>,
         error: String,
+        terminal_disposition: StartupFailureDisposition,
         ops: &mut O,
     ) -> StageStep<O> {
         self.merge_software_fallback(preserved);
@@ -1354,17 +1445,19 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
             );
             return self.enter_stage(fb.instance, fb.adapters, ops);
         }
-        StageStep::Exhausted {
+        StageStep::Failed {
             error,
             choice: self.choice.clone(),
+            disposition: terminal_disposition,
         }
     }
 
     pub(super) fn on_device_failed(&mut self, error: String, ops: &mut O) -> StageStep<O> {
         let Some(active) = self.active.take() else {
-            return StageStep::Exhausted {
+            return StageStep::Failed {
                 error,
                 choice: self.choice.clone(),
+                disposition: self.exhaustion_disposition(),
             };
         };
         let failed = ops.adapter_identity(&active.adapter);
@@ -1382,7 +1475,7 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
         let action = decide_stage_fallback(
             selected,
             !O::stages_empty(&self.remaining),
-            self.preserved_tier(),
+            self.preserved_rank(),
         );
         match action {
             StageFallbackAction::UseAdapter(next) => {
@@ -1397,19 +1490,22 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
             }
             StageFallbackAction::ProbeRemainingStages { preserve_software } => {
                 drop(active.surface);
-                let preserved = (preserve_software != PreservedSoftwareTier::None).then_some(
-                    PreservedSoftware {
-                        instance: active.instance,
-                        adapters: active.adapters,
-                        tier: preserve_software,
-                    },
-                );
-                self.advance_after_stage_failure(preserved, error, ops)
+                let preserved = preserve_software.map(|quality| PreservedSoftware {
+                    instance: active.instance,
+                    adapters: active.adapters,
+                    rank: PreservedSoftwareRank::EarlierStage(quality),
+                });
+                self.advance_after_stage_failure(
+                    preserved,
+                    error,
+                    self.exhaustion_disposition(),
+                    ops,
+                )
             }
             StageFallbackAction::UseSoftwareFallback => {
                 drop(active.surface);
                 self.remaining = O::empty_stages();
-                self.advance_after_stage_failure(None, error, ops)
+                self.advance_after_stage_failure(None, error, self.exhaustion_disposition(), ops)
             }
             StageFallbackAction::Exhausted => {
                 tracing::error!(
@@ -1417,9 +1513,10 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
                     adapter = %failed.name,
                     "device request failed and no alternate adapter remains"
                 );
-                StageStep::Exhausted {
+                StageStep::Failed {
                     error,
                     choice: self.choice.clone(),
+                    disposition: self.exhaustion_disposition(),
                 }
             }
         }
@@ -1438,7 +1535,7 @@ pub(super) enum SyncDeviceError {
 pub(super) struct SyncStartupFailure {
     pub error: String,
     pub choice: StartupAdapterChoice,
-    pub exhausted: bool,
+    pub disposition: StartupFailureDisposition,
 }
 
 /// Synchronous staged startup loop shared by `RenderApp::init_wgpu` and unit
@@ -1473,7 +1570,14 @@ where
                         Err(choice) => Err(SyncStartupFailure {
                             error: "sync device request completed without an active stage"
                                 .to_string(),
-                            exhausted: matches!(choice, StartupAdapterChoice::SkipFailed { .. }),
+                            disposition: if matches!(
+                                choice,
+                                StartupAdapterChoice::SkipFailed { .. }
+                            ) {
+                                StartupFailureDisposition::Exhausted
+                            } else {
+                                StartupFailureDisposition::Retryable
+                            },
                             choice,
                         }),
                     };
@@ -1485,16 +1589,19 @@ where
                     return Err(SyncStartupFailure {
                         error,
                         choice: machine.into_choice(),
-                        exhausted: false,
+                        disposition: StartupFailureDisposition::Retryable,
                     });
                 }
             },
-            StageStep::Exhausted { error, choice } => {
-                let exhausted = matches!(choice, StartupAdapterChoice::SkipFailed { .. });
+            StageStep::Failed {
+                error,
+                choice,
+                disposition,
+            } => {
                 return Err(SyncStartupFailure {
                     error,
                     choice,
-                    exhausted,
+                    disposition,
                 });
             }
         }
@@ -1682,34 +1789,33 @@ where
     ) {
         tracing::warn!("no hardware adapter on any startup instance; keeping the software adapter");
     }
-    let preserved_software = if tiers[index] == StartupAttemptTier::Hardware {
-        [
-            (StartupAttemptTier::Software, PreservedSoftwareTier::Usable),
-            (
-                StartupAttemptTier::DegradedSoftware,
-                PreservedSoftwareTier::Degraded,
-            ),
-        ]
-        .into_iter()
-        .find_map(|(wanted_tier, preserved_tier)| {
-            let sw_index = tiers
-                .iter()
-                .enumerate()
-                .position(|(i, tier)| i != index && *tier == wanted_tier && opened[i].is_some())?;
-            opened[sw_index]
-                .take()
-                .map(|(instance, adapters)| PreservedSoftware {
-                    instance,
-                    adapters,
-                    tier: preserved_tier,
-                })
-        })
-    } else {
-        None
+    let preserved_software = [
+        (
+            StartupAttemptTier::Software,
+            SoftwareFallbackQuality::Usable,
+        ),
+        (
+            StartupAttemptTier::DegradedSoftware,
+            SoftwareFallbackQuality::Degraded,
+        ),
+    ]
+    .into_iter()
+    .find_map(|(wanted_tier, quality)| {
+        let sw_index = tiers
+            .iter()
+            .enumerate()
+            .position(|(i, tier)| i != index && *tier == wanted_tier && opened[i].is_some())?;
+        opened[sw_index]
+            .take()
+            .map(|(instance, adapters)| PreservedSoftware {
+                instance,
+                adapters,
+                rank: PreservedSoftwareRank::SecondaryAttempt(quality),
+            })
+    });
+    let Some((instance, adapters)) = opened[index].take() else {
+        return Err("chosen startup GPU instance slot was unexpectedly empty".to_string());
     };
-    let (instance, adapters) = opened[index]
-        .take()
-        .expect("chosen startup instance slot must be populated");
     Ok(OpenedStartupInstance {
         instance,
         adapters,
