@@ -2083,11 +2083,16 @@ fn green_b9_g_an_interleaved_unwind_leaves_the_entry_gnu_leaves() {
 /// Neomacs intentionally diverges by raising `all_threads_blocked()` on Main
 /// (established in `a9acf95e4b`).
 ///
-/// When `NEOVM_ORACLE_MODE` runs live GNU (`verify` / `live`), spawns the
-/// attested GNU Emacs binary with a bounded timeout and asserts GNU does NOT
-/// return spuriously (process still alive past the bound, then killed).
-fn assert_gnu_hangs_bounded(label: &str, form: &str) {
+/// MEDIUM 2: each form prints `marker` via `(message ...)` (unbuffered stderr
+/// in `--batch`) immediately before entering the blocking call. When
+/// `NEOVM_ORACLE_MODE` runs live GNU (`verify` / `live`), we bounded-wait up
+/// to 5s for `marker` to arrive (ruling out slow startup), THEN require the
+/// process to stay alive for 500ms after the marker (proving it genuinely
+/// blocked), and then kill & reap it.
+fn assert_gnu_hangs_bounded(label: &str, marker: &str, form: &str) {
+    use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
+    use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
     if !common::oracle_mode_runs_live_gnu() {
@@ -2102,22 +2107,64 @@ fn assert_gnu_hangs_bounded(label: &str, form: &str) {
         .spawn()
         .unwrap_or_else(|err| panic!("{label}: failed to spawn GNU oracle {emacs:?}: {err}"));
 
-    let deadline = Instant::now() + Duration::from_millis(1200);
+    let stderr = child.stderr.take().expect("piped stderr");
+    let marker_owned = marker.to_string();
+    let (marker_tx, marker_rx) = mpsc::channel::<Result<(), String>>();
+    let stderr_thread = std::thread::spawn(move || {
+        let mut reader = BufReader::new(stderr);
+        let mut line = String::new();
+        let mut captured = String::new();
+        let mut sent = false;
+        while reader.read_line(&mut line).unwrap_or(0) > 0 {
+            captured.push_str(&line);
+            if !sent && line.contains(&marker_owned) {
+                let _ = marker_tx.send(Ok(()));
+                sent = true;
+            }
+            line.clear();
+        }
+        if !sent {
+            let _ = marker_tx.send(Err(captured));
+        }
+    });
+
+    match marker_rx.recv_timeout(Duration::from_millis(5000)) {
+        Ok(Ok(())) => {}
+        Ok(Err(stderr_log)) => {
+            let status = child.wait().ok();
+            let _ = stderr_thread.join();
+            panic!(
+                "{label}: GNU Emacs 31.1 exited ({status:?}) before printing marker {marker:?}\nstderr:\n{stderr_log}"
+            );
+        }
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stderr_thread.join();
+            panic!(
+                "{label}: timed out (5s) waiting for GNU Emacs 31.1 to reach marker {marker:?} before blocking call"
+            );
+        }
+    }
+
+    let hang_deadline = Instant::now() + Duration::from_millis(500);
     loop {
         if let Some(status) = child
             .try_wait()
             .unwrap_or_else(|err| panic!("{label}: wait failed: {err}"))
         {
             let out = child.wait_with_output().expect("collect output");
+            let _ = stderr_thread.join();
             panic!(
-                "{label}: GNU Emacs 31.1 exited early with {status} instead of hanging\nstdout: {}\nstderr: {}",
+                "{label}: GNU Emacs 31.1 exited early with {status} after reaching {marker:?} instead of hanging\nstdout: {}\nstderr: {}",
                 String::from_utf8_lossy(&out.stdout),
                 String::from_utf8_lossy(&out.stderr),
             );
         }
-        if Instant::now() >= deadline {
+        if Instant::now() >= hang_deadline {
             let _ = child.kill();
             let _ = child.wait();
+            let _ = stderr_thread.join();
             return;
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -2127,28 +2174,34 @@ fn assert_gnu_hangs_bounded(label: &str, form: &str) {
 /// GNU `src/thread.c:230-235, 456-475, 838-863, 1101-1116`: when the last
 /// runnable worker exits while Main is blocked in `condition-wait`,
 /// `thread-join` (of a blocked target), or `mutex-lock` (held by a blocked
-/// owner), GNU hangs forever (bounded timeout: no spurious return, no global
-/// closing flag, sibling blocked threads stay alive and waiting).
+/// owner), GNU hangs forever (marker-gated bounded hang check: no spurious
+/// return, no global closing flag, sibling blocked threads stay alive).
 ///
-/// Neomacs keeps its deliberate divergence on Main (`a9acf95e4b`): signals
+/// Neomacs intentionally diverges on Main (`a9acf95e4b`, LOW 3): signals
 /// `all_threads_blocked()` on Main (retaking `condition-wait`'s mutex at its
 /// saved depth), leaves sibling blocked threads alive and waiting, and leaves
 /// `closing == false` so subsequent `make-thread` bodies still execute.
 #[test]
-fn green_main_deadlock_verdict_when_last_runnable_worker_exits_matches_gnu_contract() {
+fn green_main_deadlock_verdict_when_last_runnable_worker_exits_diverges_from_gnu_hang() {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
     return_if_neovm_enable_oracle_proptest_not_set!();
 
-    // 1. Live attested GNU Emacs 31.1 bounded hang contract (3/3 cases).
+    // 1. Live attested GNU Emacs 31.1 marker-gated bounded hang contract (3/3 cases).
     assert_gnu_hangs_bounded(
         "gnu-condwait-worker-exit",
+        "GNU-MARKER-CONDWAIT",
         r#"(let* ((m (make-mutex)) (cv (make-condition-variable m)))
              (mutex-lock m)
              (make-thread (lambda () 'done))
+             (message "GNU-MARKER-CONDWAIT")
              (condition-wait cv)
              (princ "SPURIOUS-CONDWAIT\n"))"#,
     );
     assert_gnu_hangs_bounded(
         "gnu-join-blocked-worker-exit",
+        "GNU-MARKER-JOIN",
         r#"(let* ((m (make-mutex)) (cv (make-condition-variable m))
                   (w (make-thread (lambda ()
                                     (mutex-lock m)
@@ -2156,10 +2209,12 @@ fn green_main_deadlock_verdict_when_last_runnable_worker_exits_matches_gnu_contr
                                     (mutex-unlock m)
                                     'woke))))
              (make-thread (lambda () 'exit))
+             (message "GNU-MARKER-JOIN")
              (princ (format "SPURIOUS-JOIN=%S\n" (thread-join w))))"#,
     );
     assert_gnu_hangs_bounded(
         "gnu-mutex-blocked-worker-exit",
+        "GNU-MARKER-MUTEX",
         r#"(let* ((m (make-mutex)) (mw (make-mutex))
                   (cv (make-condition-variable mw))
                   (w (make-thread (lambda ()
@@ -2168,16 +2223,20 @@ fn green_main_deadlock_verdict_when_last_runnable_worker_exits_matches_gnu_contr
                                     (condition-wait cv)
                                     (mutex-unlock mw)
                                     (mutex-unlock m)))))
-             (while (not (eq (thread--blocker w) cv)) (thread-yield))
+             (let ((n 0))
+               (while (and (< n 1000) (not (eq (thread--blocker w) cv)))
+                 (setq n (1+ n))
+                 (thread-yield)))
              (make-thread (lambda () 'exit))
+             (message "GNU-MARKER-MUTEX")
              (mutex-lock m)
              (princ "SPURIOUS-MUTEX\n"))"#,
     );
 
-    // 2. Neomacs Green binary (`NEOVM_THREADS=green`): signals
-    //    `all_threads_blocked()` on Main across all 3 cases, keeps mutex held
-    //    at saved depth, leaves sibling blocked workers alive/waiting, and
-    //    does not leak `closing` (subsequent `make-thread` runs normally).
+    // 2. Neomacs Green binary (`NEOVM_THREADS=green`, bounded process timeout):
+    //    signals `all_threads_blocked()` on Main across all 3 cases, keeps
+    //    mutex held at saved depth, leaves sibling blocked workers alive and
+    //    waiting, and does not leak `closing` (subsequent `make-thread` runs).
     let neo_form = r#"(progn
   (let* ((m (make-mutex)) (cv (make-condition-variable m)))
     (mutex-lock m)
@@ -2211,7 +2270,10 @@ fn green_main_deadlock_verdict_when_last_runnable_worker_exits_matches_gnu_contr
                            (mutex-unlock mw)
                            (mutex-unlock m)
                            'owner-done))))
-    (while (not (eq (thread--blocker w) cv)) (thread-yield))
+    (let ((n 0))
+      (while (and (< n 1000) (not (eq (thread--blocker w) cv)))
+        (setq n (1+ n))
+        (thread-yield)))
     (make-thread (lambda () 'exiting-peer))
     (setq r3 (list (condition-case e (mutex-lock m) (error (car (cdr e))))
                    (thread-live-p w)
@@ -2221,11 +2283,31 @@ fn green_main_deadlock_verdict_when_last_runnable_worker_exits_matches_gnu_contr
                    (thread-join (make-thread (lambda () 'after-mx))))))
   (princ (format "%S" (list r1 r2 r3))))"#;
 
-    let out = std::process::Command::new(common::neomacs_binary_path())
+    let mut child = Command::new(common::neomacs_binary_path())
         .env("NEOVM_THREADS", "green")
         .args(["-Q", "--batch", "--eval", neo_form])
-        .output()
-        .expect("run neomacs binary");
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn neomacs binary");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if child.try_wait().expect("poll neomacs child").is_some() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let out = child.wait_with_output().expect("collect timed-out output");
+            panic!(
+                "neomacs timed out (15s) on main deadlock divergence form\nstdout={}\nstderr={}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let out = child.wait_with_output().expect("collect neomacs output");
     assert!(
         out.status.success(),
         "neomacs failed: status={:?}\nstdout={}\nstderr={}",
@@ -2244,19 +2326,22 @@ fn green_main_deadlock_verdict_when_last_runnable_worker_exits_matches_gnu_contr
 /// GNU `Fthread_signal` (`src/thread.c:1002-1021`): a signal aimed at the
 /// main thread is queued as a `thread-event`, and the reader dispatches it
 /// through `special-event-map`, which `keyboard.c:14581-14585` binds to
-/// `thread-handle-event`. The handler prints the error and `read-event`
-/// returns nothing (nil at its timeout), instead of handing the raw event to
-/// Lisp.
+/// `thread-handle-event`. The handler runs (witnessed via `:before` advice,
+/// LOW 7), prints the error, and `read-event` returns nil at its timeout
+/// instead of handing the raw event to Lisp.
 #[test]
 fn green_thread_signal_to_main_runs_thread_handle_event() {
     return_if_neovm_enable_oracle_proptest_not_set!();
     assert_green_oracle(
         r##"
-(let ((main (current-thread)))
+(let ((main (current-thread))
+      (ran nil))
+  (advice-add 'thread-handle-event :before (lambda (&rest _) (setq ran t)))
   (thread-join (make-thread (lambda () (thread-signal main 'error '("poke"))) "te-sender"))
   (list (lookup-key special-event-map [thread-event])
-        (read-event nil nil 0.2)))
+        (read-event nil nil 0.2)
+        ran))
 "##,
-        expect_test::expect![[r#""OK (thread-handle-event nil)""#]],
+        expect_test::expect![[r#""OK (thread-handle-event nil t)""#]],
     );
 }

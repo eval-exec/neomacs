@@ -1079,35 +1079,63 @@ fn main_mutex_lock_while_other_worker_exits_signals_all_blocked_and_keeps_owner_
     );
 }
 
-/// Direct `Control` invariant check for `main_deadlock`:
-/// 1. Any real wake targeting `ThreadKey::Main` (`control.wake(Main)` ->
-///    `wake_locked`) clears a pending `main_deadlock`.
-/// 2. Main starting a fresh park (`(thread-yield)` -> `Control::transfer`)
-///    clears any stale `main_deadlock` so it cannot poison the next park.
+/// Direct `Control` invariant check for `main_deadlock` (LOW 5):
+/// A no-op `control.wake(Main)` while Main is already `Wait::Runnable` does
+/// NOT clear `main_deadlock`; ONLY a real `Join | Mutex | Condition ->
+/// Runnable` transition clears `main_deadlock`.
 #[test]
-fn main_deadlock_cleared_on_real_wake_and_fresh_park() {
+fn main_deadlock_real_wake_clears_only_deadlockable_wait() {
     let mut ev = green();
     assert_eq!(eval(&mut ev, "(thread-join (make-thread (lambda () 1)))"), "1");
     let control = ev.green_control();
     let main_key = super::ThreadKey::from_id(0);
 
+    // 1a. LOW 5: no-op wake while Main is already Runnable must NOT clear.
     control.record_main_deadlock_for_test();
     assert!(control.has_main_deadlock_for_test());
     control.wake(main_key);
     assert!(
-        !control.has_main_deadlock_for_test(),
-        "real wake targeting Main must clear pending main_deadlock"
+        control.has_main_deadlock_for_test(),
+        "LOW 5: no-op wake targeting already-Runnable Main must preserve pending main_deadlock"
     );
 
+    // 1b. LOW 5: real Condition -> Runnable wake MUST clear main_deadlock.
+    control.set_main_condition_wait_with_deadlock_for_test(super::ConditionId::new(9001));
+    assert!(control.has_main_deadlock_for_test());
+    control.wake(main_key);
+    assert!(
+        !control.has_main_deadlock_for_test(),
+        "LOW 5: real Condition -> Runnable wake targeting Main must clear pending main_deadlock"
+    );
+}
+
+/// Isolated fresh-park clear regression (LOW 4):
+/// Spawn a ready worker that never calls `wake_locked(Main)` (Main parks via
+/// `(thread-yield)` as `Wait::Runnable` and is picked directly back by the
+/// exiting worker). Inject a stale `main_deadlock` right before `(thread-yield)`:
+/// ONLY `Control::transfer`'s `clear_on_fresh_park()` clears it. Deleting that
+/// clear makes `(thread-yield)` falsely signal `"All threads are blocked"`.
+#[test]
+fn main_deadlock_fresh_park_in_transfer_clears_stale_verdict() {
+    let mut ev = green();
+    assert_eq!(
+        eval(
+            &mut ev,
+            "(progn (setq fresh-park-ran nil) (make-thread (lambda () (setq fresh-park-ran t))) 'spawned)"
+        ),
+        "spawned"
+    );
+    let control = ev.green_control();
     control.record_main_deadlock_for_test();
     assert!(control.has_main_deadlock_for_test());
+    let yield_out = eval(&mut ev, "(list (thread-yield) fresh-park-ran)");
     assert_eq!(
-        eval(&mut ev, "(thread-join (make-thread (lambda () 'fresh-park)))"),
-        "fresh-park"
+        yield_out, "(nil t)",
+        "LOW 4: Control::transfer fresh-park clear must discard stale main_deadlock before worker resumes Main"
     );
     assert!(
         !control.has_main_deadlock_for_test(),
-        "fresh park by Main must clear any stale main_deadlock"
+        "fresh park by Main must leave main_deadlock cleared"
     );
 }
 

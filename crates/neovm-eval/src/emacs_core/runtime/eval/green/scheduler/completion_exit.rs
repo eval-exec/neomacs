@@ -42,13 +42,7 @@ impl Control {
                 let mut state = self.state();
                 if let Some((next, _)) = Self::pick(&mut state) {
                     Some(NextOwner::Resume(next))
-                } else if !state.closing
-                    && !Self::main_excluded(&state)
-                    && matches!(
-                        state.waits.get(&ThreadKey::Main),
-                        Some(Wait::Join(_) | Wait::Mutex(_) | Wait::Condition(_))
-                    )
-                {
+                } else if Self::should_deliver_main_deadlock_on_exit_locked(&state) {
                     // A live Main parked in a wait only a running thread could
                     // end (GNU hangs forever, `src/thread.c:230-235, 456-475,
                     // 838-863, 1101-1116`): deliver the deadlock verdict to
@@ -287,17 +281,7 @@ impl Control {
                                     enrolled_owners,
                                 ) && !state.baton_participants_empty()
                                 {
-                                    if !state.closing
-                                        && !Self::main_excluded(&state)
-                                        && matches!(
-                                            state.waits.get(&ThreadKey::Main),
-                                            Some(
-                                                Wait::Join(_)
-                                                    | Wait::Mutex(_)
-                                                    | Wait::Condition(_)
-                                            )
-                                        )
-                                    {
+                                    if Self::should_deliver_main_deadlock_on_exit_locked(&state) {
                                         // Same contract as Solo `Control::finish`:
                                         // deliver the deadlock verdict to Main
                                         // only, leaving `closing == false` and

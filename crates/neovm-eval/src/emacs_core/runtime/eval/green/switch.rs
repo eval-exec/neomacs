@@ -318,14 +318,7 @@ fn selection_internal_error(message: &str) -> Flow {
     )
 }
 
-/// What the scheduler concluded when no owner could run.
-enum DeadlockVerdict {
-    /// No runnable owner and the wait index agrees: the GNU deadlock signal.
-    Blocked,
-    /// No runnable owner but the wait index disagrees with the wait map: a
-    /// typed internal error instead of the misleading deadlock message.
-    IndexInconsistent(SchedulerIndexInconsistency),
-}
+use super::scheduler::DeadlockVerdict;
 
 /// Waits that gave the Baton up (tests read it).
 #[cfg(any(test, feature = "test-support"))]
@@ -2601,11 +2594,8 @@ impl Context {
                     native_resume = initial_native_resume;
                     match outcome {
                         Ok(wake) => wake,
-                        Err(Handoff::NoRunnable { baton, invariant }) => {
-                            verdict = Some(match invariant {
-                                Ok(()) => DeadlockVerdict::Blocked,
-                                Err(error) => DeadlockVerdict::IndexInconsistent(error),
-                            });
+                        Err(Handoff::NoRunnable { baton, verdict: v }) => {
+                            verdict = Some(v);
                             Wake::Resume(baton)
                         }
                     }
@@ -2667,12 +2657,9 @@ impl Context {
             if matches!(disposition, OwnerRestore::Ordinary)
                 && verdict.is_none()
                 && key == ThreadKey::Main
-                && let Some(invariant) = control.take_main_deadlock()
+                && let Some(v) = control.take_main_deadlock()
             {
-                verdict = Some(match invariant {
-                    Ok(()) => DeadlockVerdict::Blocked,
-                    Err(error) => DeadlockVerdict::IndexInconsistent(error),
-                });
+                verdict = Some(v);
             }
             let resumed_era = parked_era_tls || baton.is_era();
             let (exit, case_table_changed, moved, case_table) = {
