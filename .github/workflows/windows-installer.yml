@@ -3,6 +3,7 @@ name: Windows installer contract
 on:
   push:
     paths:
+      - .cargo/config.toml
       - .github/workflows/windows-installer.yml
       - .github/actions/install-build-deps/**
       - docs/**
@@ -15,6 +16,7 @@ on:
       - scripts/run-windows-installer-contract.ps1
       - scripts/test-windows-installer.ps1
       - scripts/test-windows-installer-upgrade.ps1
+      - scripts/verify-windows-crt-imports.ps1
       - crates/xtask/**
       - Cargo.toml
       - crates/neomacs/Cargo.toml
@@ -23,6 +25,7 @@ on:
       - crates/neomacs/tests/windows_launcher.rs
   pull_request:
     paths:
+      - .cargo/config.toml
       - .github/workflows/windows-installer.yml
       - .github/actions/install-build-deps/**
       - docs/**
@@ -35,6 +38,7 @@ on:
       - scripts/run-windows-installer-contract.ps1
       - scripts/test-windows-installer.ps1
       - scripts/test-windows-installer-upgrade.ps1
+      - scripts/verify-windows-crt-imports.ps1
       - crates/xtask/**
       - Cargo.toml
       - crates/neomacs/Cargo.toml
@@ -182,6 +186,34 @@ jobs:
           ./scripts/package-windows-installer.sh \
             --target "${{ matrix.target }}" \
             --skip-build --no-smoke
+          ls -la dist/*-user-setup.exe
+
+      - name: Verify static CRT imports (dumpbin /dependents)
+        shell: powershell
+        timeout-minutes: 5
+        run: >-
+          ./scripts/verify-windows-crt-imports.ps1
+          -Target "${{ matrix.target }}"
+          -DistDirectory "dist"
+
+      - name: Measure batch startup (static CRT)
+        shell: powershell
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = "Stop"
+          $pkgDir = @(Get-ChildItem -LiteralPath "dist" -Directory | Where-Object { $_.Name -like "neomacs-*-${{ matrix.target }}" })[0]
+          $exe = Join-Path $pkgDir.FullName "bin\neomacs.exe"
+          $env:NEOMACS_RUNTIME_ROOT = Join-Path $pkgDir.FullName "share\neomacs"
+          $samples = @()
+          for ($i = 1; $i -le 5; $i++) {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            & $exe --batch --eval "(kill-emacs 0)"
+            $sw.Stop()
+            if ($LASTEXITCODE -ne 0) { throw "batch startup failed with exit $LASTEXITCODE" }
+            $samples += $sw.ElapsedMilliseconds
+          }
+          $sorted = @($samples | Sort-Object)
+          Write-Host "Batch startup (${{ matrix.arch }}): samples_ms=$($samples -join ',') median_ms=$($sorted[2])"
 
       - name: Verify Windows installer ownership contract
         shell: powershell

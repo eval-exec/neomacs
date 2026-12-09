@@ -682,6 +682,14 @@ jobs:
           mkdir -p dist
           7z a -tzip "dist/${STAGING}.zip" "$STAGING"
 
+      - name: Verify static CRT imports (zip binaries)
+        shell: powershell
+        timeout-minutes: 5
+        run: >-
+          ./scripts/verify-windows-crt-imports.ps1
+          -Target "${{ matrix.target }}"
+          -FlatDirectory "neomacs-${{ env.VERSION }}-${{ matrix.target }}"
+
       - name: Package .exe installer
         shell: bash
         timeout-minutes: 20
@@ -689,6 +697,14 @@ jobs:
           ./scripts/package-windows-installer.sh \
             --target "$NEOMACS_RELEASE_TARGET" \
             --skip-build --no-smoke
+
+      - name: Verify static CRT imports (installer binaries)
+        shell: powershell
+        timeout-minutes: 5
+        run: >-
+          ./scripts/verify-windows-crt-imports.ps1
+          -Target "${{ matrix.target }}"
+          -DistDirectory "dist"
 
       - name: Verify Windows installer ownership contract
         shell: powershell
