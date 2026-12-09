@@ -2318,12 +2318,27 @@ pub(crate) enum FaceColorResolver<'a> {
         tty: &'a TtyColorMap,
         platform: &'a neomacs_display_protocol::PlatformColorMap,
     },
+    /// Win32 GUI frames (**UNATTESTED** against a Windows GNU Emacs 31.1
+    /// binary; source contract `src/w32fns.c:852-879, 931-973` at
+    /// `a360712c9d`): resolves live `w32-color-map` entries (plus numeric
+    /// 8-bit truncation and trailing-digit stripping) without any overhead on
+    /// non-Windows platforms.
+    Win32Live(&'a neovm_eval::emacs_core::eval::Context),
 }
 
 impl<'a> FaceColorResolver<'a> {
+    fn for_gui(eval: &'a neovm_eval::emacs_core::eval::Context) -> Self {
+        if eval.platform_colors().is_win32() {
+            Self::Win32Live(eval)
+        } else {
+            Self::Standard(eval.platform_colors())
+        }
+    }
+
     fn platform(self) -> &'a neomacs_display_protocol::PlatformColorMap {
         match self {
             Self::Standard(platform) | Self::TtyPalette { platform, .. } => platform,
+            Self::Win32Live(eval) => eval.platform_colors(),
         }
     }
 
@@ -2338,6 +2353,11 @@ impl<'a> FaceColorResolver<'a> {
                 match self {
                     Self::Standard(_) => standard(),
                     Self::TtyPalette { tty, .. } => tty.get(s.as_str()).copied().or_else(standard),
+                    Self::Win32Live(eval) => {
+                        resolve_w32_color_16bit_live(eval, s).map(|(r, g, b)| {
+                            Color::rgb((r >> 8) as u8, (g >> 8) as u8, (b >> 8) as u8)
+                        })
+                    }
                 }
             }
             SpecifiedColor::Rgb(r, g, b) => Some(Color::rgb(*r, *g, *b)),
@@ -2606,7 +2626,7 @@ pub(crate) fn runtime_face_table_from_frame_lisp_faces(
         eval,
         frame_id,
         preserve_default_baseline,
-        FaceColorResolver::Standard(eval.platform_colors()),
+        FaceColorResolver::for_gui(eval),
     )
 }
 
@@ -2696,7 +2716,7 @@ pub(crate) fn runtime_face_table_from_frame_lisp_faces_incremental(
         let runtime_face = runtime_face_from_lisp_face_vector_resolved(
             face_name,
             vector,
-            FaceColorResolver::Standard(eval.platform_colors()),
+            FaceColorResolver::for_gui(eval),
         );
         if let Some(lisp_face_id) = lisp_face_id {
             table.define_lisp_face(lisp_face_id, face_name, runtime_face);
@@ -2867,7 +2887,7 @@ impl<'a> FrameFaceView<'a> {
                     return Some(runtime_face_from_lisp_face_vector_resolved(
                         name,
                         vector,
-                        FaceColorResolver::Standard(self.eval.platform_colors()),
+                        FaceColorResolver::for_gui(self.eval),
                     ));
                 }
                 if unseeded_placeholder {
@@ -3072,7 +3092,7 @@ pub fn sync_runtime_face_table_from_frame_lisp_faces(
             tty: palette,
             platform: eval.platform_colors(),
         },
-        None => FaceColorResolver::Standard(eval.platform_colors()),
+        None => FaceColorResolver::for_gui(eval),
     };
     *eval.face_table_mut() =
         runtime_face_table_from_frame_lisp_faces_resolved(eval, frame_id, false, resolver);
@@ -5345,8 +5365,98 @@ pub fn builtin_xw_color_defined_p_ctx(
         }
     };
     Ok(Value::bool_val(
-        parse_color_16bit_any(&color_name, ctx.platform_colors()).is_some(),
+        resolve_color_16bit_for_ctx(ctx, &color_name).is_some(),
     ))
+}
+
+/// Walk the live Lisp `w32-color-map` alist (`((NAME . COLORREF) ...)`)
+/// case-insensitively, matching GNU `w32_color_map_lookup`
+/// (`src/w32fns.c:852-879`, **UNATTESTED** against a Windows GNU Emacs 31.1
+/// binary). Uses Floyd cycle detection so a circular user list terminates.
+fn lookup_live_w32_color_map_rgb8(map_val: Value, name: &str) -> Option<(u8, u8, u8)> {
+    let mut cursor = map_val;
+    let mut slow = map_val;
+    let mut advance_slow = false;
+    while cursor.is_cons() {
+        let elt = cursor.cons_car();
+        if elt.is_cons()
+            && let Some(key) = elt.cons_car().as_lisp_string()
+            && key
+                .as_utf8_str()
+                .is_some_and(|s| s.eq_ignore_ascii_case(name))
+            && let Some(colorref) = elt.cons_cdr().as_fixnum()
+        {
+            let r = (colorref & 0xff) as u8;
+            let g = ((colorref >> 8) & 0xff) as u8;
+            let b = ((colorref >> 16) & 0xff) as u8;
+            return Some((r, g, b));
+        }
+        cursor = cursor.cons_cdr();
+        if advance_slow && slow.is_cons() {
+            slow = slow.cons_cdr();
+            if cursor == slow {
+                break;
+            }
+        }
+        advance_slow = !advance_slow;
+    }
+    None
+}
+
+/// Resolve a color on Win32 using GNU `x_to_w32_color` / `w32_color_map_lookup`
+/// (`src/w32fns.c:852-879, 931-973`, **UNATTESTED** against a Windows GNU Emacs
+/// 31.1 binary): strict lowercase `parse_color_spec` truncated to 8-bit, then
+/// live `w32-color-map` lookup (with trailing ASCII digit stripping fallback)
+/// when `w32-color-map` is bound, falling back to `PlatformColorMap` only when
+/// `w32-color-map` is unbound (e.g. unit tests without `x-open-connection`).
+pub(crate) fn resolve_w32_color_16bit_live(
+    ctx: &neovm_eval::emacs_core::eval::Context,
+    color_name: &str,
+) -> Option<(i64, i64, i64)> {
+    let expand_8bit =
+        |(r, g, b): (u8, u8, u8)| (i64::from(r) * 257, i64::from(g) * 257, i64::from(b) * 257);
+    if let Some((r, g, b)) = neomacs_display_protocol::x11_color_spec_16bit(color_name.as_bytes()) {
+        return Some(expand_8bit((
+            (r >> 8) as u8,
+            (g >> 8) as u8,
+            (b >> 8) as u8,
+        )));
+    }
+    if let Some(map_val) = ctx.variable_value_in_buffer(
+        ctx.buffer_manager().current_buffer(),
+        intern("w32-color-map"),
+    ) {
+        if let Some(rgb8) = lookup_live_w32_color_map_rgb8(map_val, color_name) {
+            return Some(expand_8bit(rgb8));
+        }
+        let bytes = color_name.as_bytes();
+        if let Some(&last) = bytes.last()
+            && last.is_ascii_digit()
+        {
+            let mut end = bytes.len();
+            while end > 1 && bytes[end - 1].is_ascii_digit() {
+                end -= 1;
+            }
+            if let Some(approx) = color_name.get(..end)
+                && let Some(rgb8) = lookup_live_w32_color_map_rgb8(map_val, approx)
+            {
+                return Some(expand_8bit(rgb8));
+            }
+        }
+        return None;
+    }
+    parse_color_16bit_any(color_name, ctx.platform_colors())
+}
+
+fn resolve_color_16bit_for_ctx(
+    ctx: &neovm_eval::emacs_core::eval::Context,
+    color_name: &str,
+) -> Option<(i64, i64, i64)> {
+    if ctx.platform_colors().is_win32() {
+        resolve_w32_color_16bit_live(ctx, color_name)
+    } else {
+        parse_color_16bit_any(color_name, ctx.platform_colors())
+    }
 }
 
 /// `(color-values COLOR &optional FRAME)` -- resolve COLOR and return a
@@ -5395,7 +5505,7 @@ pub fn builtin_xw_color_values_ctx(
             ));
         }
     };
-    let Some((r, g, b)) = parse_color_16bit_any(&color_name, ctx.platform_colors()) else {
+    let Some((r, g, b)) = resolve_color_16bit_for_ctx(ctx, &color_name) else {
         return Ok(Value::NIL);
     };
     Ok(Value::list(vec![
@@ -5469,7 +5579,7 @@ pub fn builtin_color_supported_p(
     expect_optional_color_frame_arg(&args, 1)?;
     let _ = args.get(2);
     Ok(Value::bool_val(
-        parse_color_16bit_any(&color, ctx.platform_colors()).is_some(),
+        resolve_color_16bit_for_ctx(ctx, &color).is_some(),
     ))
 }
 
@@ -5530,8 +5640,7 @@ fn resolve_color_distance_rgb(
     }
     let color = font_string_text(value).expect("checked string");
     if graphic {
-        return parse_color_16bit_any(&color, ctx.platform_colors())
-            .ok_or_else(|| invalid_color_error(value));
+        return resolve_color_16bit_for_ctx(ctx, &color).ok_or_else(|| invalid_color_error(value));
     }
     // TTY frame: resolve via `tty-color-desc' -> (NAME INDEX R G B), exactly as
     // GNU's `tty_lookup_color' does. GNU guards this with `Ffboundp

@@ -3923,37 +3923,101 @@ fn publish_gui_window_identity(
     Ok(())
 }
 
-/// Query platform logical colors once per Windows graphical connection open
-/// (GNU `src/w32fns.c:7173, 7191-7197`: return early if already initialized,
-/// otherwise load `rgb.txt` by consing each line onto the front and prepend
-/// `add_system_logical_colors_to_map` onto `Vw32_color_map`).
+/// Parse an `rgb.txt`-format file (`R G B   name` per line) matching GNU
+/// `Fx_load_color_file` (`src/xfaces.c:7275-7289`, **UNATTESTED** on Windows):
+/// three decimal channels followed by whitespace and the remainder of the line
+/// (with trailing `\r`/`\n` stripped), truncated to 8-bit via `& 0xff`.
+fn parse_w32_rgb_txt_file(contents: &str) -> Vec<(String, (u8, u8, u8))> {
+    let mut out = Vec::new();
+    for raw_line in contents.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('!') || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut rest = trimmed;
+        let mut parse_int = || -> Option<i32> {
+            rest = rest.trim_start();
+            let end = rest
+                .find(|c: char| c.is_ascii_whitespace())
+                .unwrap_or(rest.len());
+            let token = &rest[..end];
+            rest = &rest[end..];
+            token.parse::<i32>().ok()
+        };
+        let (Some(r), Some(g), Some(b)) = (parse_int(), parse_int(), parse_int()) else {
+            continue;
+        };
+        let name = rest.trim_start();
+        if name.is_empty() {
+            continue;
+        }
+        out.push((
+            name.to_owned(),
+            ((r & 0xff) as u8, (g & 0xff) as u8, (b & 0xff) as u8),
+        ));
+    }
+    out
+}
+
+/// Configure the backend color-resolution policy and, on Windows, query
+/// platform logical colors once per graphical connection open.
+///
+/// - `Cocoa` (macOS): installs [`PlatformColorMap::ns`] (GNU `ns_get_color`,
+///   `src/nsterm.m:2191-2297`) with no host round-trip.
+/// - `Windows` (**UNATTESTED** against a Windows GNU Emacs 31.1 binary; source
+///   contract `src/w32fns.c:7173, 7184-7197` at `a360712c9d`): returns early
+///   if already initialized, otherwise loads `~/rgb.txt` first (falling back
+///   to `etc/rgb.txt`), consing each entry onto the front, and prepends
+///   `add_system_logical_colors_to_map` onto `w32-color-map`.
+/// - All other backends (`X11`, `Wayland`, etc.): no-op (keeps the default
+///   [`ColorResolutionPolicy::X11`] empty map without host round-trip or
+///   face-table invalidation).
 fn load_platform_logical_colors(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     backend: neomacs_display_protocol::GraphicalBackend,
 ) -> Result<(), Flow> {
-    if backend != neomacs_display_protocol::GraphicalBackend::Windows {
-        return Ok(());
+    match backend {
+        neomacs_display_protocol::GraphicalBackend::Cocoa => {
+            eval.set_platform_colors(neomacs_display_protocol::PlatformColorMap::ns());
+            return Ok(());
+        }
+        neomacs_display_protocol::GraphicalBackend::Windows => {}
+        _ => return Ok(()),
     }
-    // GNU `src/w32fns.c:7173` (`if (window_system_available (NULL)) return Qnil;`):
-    // a second `x-open-connection` on Windows must not re-read the registry or
-    // overwrite user edits to `w32-color-map`.
+    // GNU `src/w32fns.c:7173` (`if (window_system_available (NULL)) return Qnil;`,
+    // **UNATTESTED** on Windows): a second `x-open-connection` on Windows must
+    // not re-read the registry or overwrite user edits to `w32-color-map`.
     if eval.platform_colors().is_win32() {
         return Ok(());
     }
     let entries = eval.platform_logical_colors()?;
-    // GNU `Fx_load_color_file` (`src/xfaces.c:7287`) conses each `etc/rgb.txt`
-    // entry onto the front (reverse file order), then
-    // `add_system_logical_colors_to_map` (`src/w32fns.c:915-917`) conses each
-    // enumerated system color onto the front (reverse enumeration order).
+    // GNU `src/w32fns.c:7184-7197` (**UNATTESTED** on Windows): try `~/rgb.txt`
+    // first via `Fx_load_color_file` (`src/xfaces.c:7287`, consing each entry
+    // onto the front -> reverse file order), falling back to `etc/rgb.txt`,
+    // then `add_system_logical_colors_to_map` (`src/w32fns.c:915-917`) conses
+    // each enumerated system color onto the front (reverse enumeration order).
     // `xw-defined-colors` (`lisp/term/common-win.el:399-404`) then reverses
-    // again, yielding `etc/rgb.txt` in file order followed by `System*` colors
+    // again, yielding the base file in file order followed by `System*` colors
     // in enumeration order.
     let colorref = |(r, g, b): (u8, u8, u8)| -> Value {
         Value::fixnum((i64::from(b) << 16) | (i64::from(g) << 8) | i64::from(r))
     };
+    let user_rgb_path =
+        neovm_eval::emacs_core::eval::data::file_name_expand::expand_file_name("~/rgb.txt", None);
+    let user_rgb_entries = std::fs::read_to_string(&user_rgb_path)
+        .ok()
+        .map(|contents| parse_w32_rgb_txt_file(&contents))
+        .filter(|parsed| !parsed.is_empty());
     let mut alist = Value::NIL;
-    for &(name, rgb) in neomacs_display_protocol::X11_COLOR_ENTRIES {
-        alist = Value::cons(Value::cons(Value::string(name), colorref(rgb)), alist);
+    if let Some(ref custom) = user_rgb_entries {
+        for (name, rgb) in custom {
+            alist = Value::cons(Value::cons(Value::string(name), colorref(*rgb)), alist);
+        }
+    } else {
+        for &(name, rgb) in neomacs_display_protocol::X11_COLOR_ENTRIES {
+            alist = Value::cons(Value::cons(Value::string(name), colorref(rgb)), alist);
+        }
     }
     for (name, rgb) in &entries {
         alist = Value::cons(Value::cons(Value::string(name), colorref(*rgb)), alist);
