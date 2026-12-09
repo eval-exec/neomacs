@@ -65,6 +65,8 @@ pub(super) fn capture_insertions<B: LayoutBufferView>(
     overlay_string_kinds: &mut Vec<(usize, OverlayStringKind)>,
     faces: &mut Vec<PendingDisplaySourceFace>,
     roots: &mut Vec<Value>,
+    display_strings: &mut Vec<Value>,
+    display_string_source_base: u64,
     max_chars: usize,
     max_items: usize,
     cancelled: &impl Fn() -> bool,
@@ -100,6 +102,10 @@ pub(super) fn capture_insertions<B: LayoutBufferView>(
             return Err(RowProgramError::Budget);
         }
         roots.extend([entry.string, entry.overlay_id]);
+        let source_id = display_string_source_base
+            .checked_add(display_strings.len() as u64)
+            .ok_or(RowProgramError::Budget)?;
+        display_strings.push(entry.string);
         let kind = if entry.after_string_p {
             OverlayStringKind::After
         } else {
@@ -118,7 +124,7 @@ pub(super) fn capture_insertions<B: LayoutBufferView>(
             face_ids,
         );
         let mut source = LispStringSourceCursor::new_with_box_boundaries(
-            1,
+            source_id,
             entry.string,
             crate::display_item::RenderFaceRef::FaceId(base.face_id()),
             LispStringSourceOrigin::OverlayString {

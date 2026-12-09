@@ -865,6 +865,7 @@ fn render_overlay_string<B: LayoutBufferView, FS: crate::neovm_bridge::FaceServi
         state.source_completion = OverlaySourceCompletion::Complete;
         return DisplayRowTransitionContinuation::Continue;
     }
+    let display_string_index = state.source_render.register_display_string(text_value);
     let cursor_context = source_request.cursor_context(point);
     let base_face = state.source_render.default_display_string_base_face(
         buffer,
@@ -925,19 +926,51 @@ fn render_overlay_string<B: LayoutBufferView, FS: crate::neovm_bridge::FaceServi
             );
         }
         let end = outcome.end_position();
-        let span_width = end.x_px() - start_pos.x_px();
-        if span_width > 0.0 {
+        let anchor_lisp_pos = neovm_core::buffer::LispCharPos1::new(anchor_charpos + 1);
+        let row_index = state.geometry.row();
+        let row_y = state.geometry.y();
+        let fallback_height = state.geometry.height();
+        let mut emitted_slot = false;
+        for slot in outcome.source_slots() {
+            if slot.is_left_hscroll_hidden() || slot.width_px() <= 0.0 {
+                continue;
+            }
+            emitted_slot = true;
+            let slot_height = slot.overlay_glyph_height(fallback_height);
+            let string_pos = display_string_index.and_then(|string_index| {
+                slot.overlay_string_glyph_pos(Some((
+                    LispStringSourceId::OVERLAY_STRING.raw(),
+                    string_index,
+                )))
+            });
             state
                 .source_render
                 .output_emitter()
                 .push_text_overlay_string_point(
-                    neovm_core::buffer::LispCharPos1::new(anchor_charpos + 1),
+                    anchor_lisp_pos,
+                    slot.x_px(),
+                    row_y,
+                    slot.width_px(),
+                    slot_height,
+                    row_index,
+                    slot.col(),
+                    string_pos,
+                );
+        }
+        let span_width = end.x_px() - start_pos.x_px();
+        if !emitted_slot && span_width > 0.0 {
+            state
+                .source_render
+                .output_emitter()
+                .push_text_overlay_string_point(
+                    anchor_lisp_pos,
                     start_pos.x_px(),
-                    state.geometry.y(),
+                    row_y,
                     span_width,
-                    state.geometry.height(),
-                    state.geometry.row(),
+                    fallback_height,
+                    row_index,
                     start_pos.col(),
+                    None,
                 );
         }
         state.progress.apply_position(end);
@@ -949,12 +982,25 @@ fn render_overlay_string<B: LayoutBufferView, FS: crate::neovm_bridge::FaceServi
                     return DisplayRowTransitionContinuation::Exhausted;
                 }
             }
+            let row_break_charpos = source_context
+                .take_last_row_break_charpos_for(LispStringSourceId::OVERLAY_STRING.raw());
+            let terminator_cell = crate::window_output::DisplayRowTerminatorCell::new(
+                row_context.metrics.char_width(),
+                state.geometry.height(),
+            )
+            .with_ascent(state.geometry.ascent());
             state
                 .source_render
                 .output_emitter()
                 .note_overlay_string_row_end(
                     crate::coords::layout_i64_char_pos_to_lisp_char_pos(anchor_charpos),
                     source_request.kind,
+                    Some(terminator_cell),
+                    display_string_index
+                        .zip(row_break_charpos)
+                        .map(|(string_index, charpos)| {
+                            crate::window_output::DisplayStringGlyphPos::new(string_index, charpos)
+                        }),
                 );
             let continuation = row_break_context.finish_row(
                 buffer,
@@ -1005,6 +1051,8 @@ fn render_overlay_string<B: LayoutBufferView, FS: crate::neovm_bridge::FaceServi
                         .note_overlay_string_row_end(
                             crate::coords::layout_i64_char_pos_to_lisp_char_pos(anchor_charpos),
                             source_request.kind,
+                            None,
+                            None,
                         );
                     let continuation = row_break_context.finish_visual_row(
                         buffer,
@@ -1023,6 +1071,8 @@ fn render_overlay_string<B: LayoutBufferView, FS: crate::neovm_bridge::FaceServi
                         .note_overlay_string_row_end(
                             crate::coords::layout_i64_char_pos_to_lisp_char_pos(anchor_charpos),
                             source_request.kind,
+                            None,
+                            None,
                         );
                     let continuation = row_break_context.finish_row(
                         buffer,

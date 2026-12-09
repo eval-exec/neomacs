@@ -13097,7 +13097,11 @@ impl TextAreaClick {
         let dx = if at_gutter_col0 {
             0
         } else if tty_cell_grid
-            && point.role == crate::window::DisplayPointRole::Glyph
+            && matches!(
+                point.role,
+                crate::window::DisplayPointRole::Glyph
+                    | crate::window::DisplayPointRole::OverlayString
+            )
             && self.x >= metrics.x
             && self.x < metrics.x.saturating_add(point.width.max(1))
         {

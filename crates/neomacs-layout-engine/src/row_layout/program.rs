@@ -1156,7 +1156,12 @@ impl RowProgram {
                 slot_overlay_anchors.extend(std::iter::repeat_n(None, progress.slots().len()));
                 slots.extend(progress.slots().iter().cloned());
             } else if overlay_anchor.is_some() {
-                slot_heights.extend(std::iter::repeat_n(row.height_px, progress.slots().len()));
+                slot_heights.extend(
+                    progress
+                        .slots()
+                        .iter()
+                        .map(|slot| slot.overlay_glyph_height(row.height_px)),
+                );
                 slot_overlay_anchors
                     .extend(std::iter::repeat_n(overlay_anchor, progress.slots().len()));
                 slots.extend(progress.slots().iter().cloned());

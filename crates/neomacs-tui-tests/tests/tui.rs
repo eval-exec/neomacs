@@ -277,3 +277,6 @@ mod continuation_window_start_oracle;
 
 #[path = "redisplay_swallow_events_oracle.rs"]
 mod redisplay_swallow_events_oracle;
+
+#[path = "issue_963_overlay_string_posn_tui_oracle.rs"]
+mod issue_963_overlay_string_posn_tui_oracle;

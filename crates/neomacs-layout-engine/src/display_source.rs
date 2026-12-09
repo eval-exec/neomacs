@@ -3015,6 +3015,7 @@ impl LispStringPrefixPosition {
 
 pub(crate) struct LispStringSourceCursor {
     stack: LispStringSourceStack,
+    last_row_break_source: Option<(u64, u32)>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3129,6 +3130,7 @@ impl LispStringSourceCursor {
     ) -> Option<Self> {
         Some(Self {
             stack: LispStringSourceStack::with_root(source_id, value, base_face, origin, scope)?,
+            last_row_break_source: None,
         })
     }
 
@@ -3149,7 +3151,17 @@ impl LispStringSourceCursor {
                 box_boundaries,
                 scope,
             )?,
+            last_row_break_source: None,
         })
+    }
+
+    pub(crate) fn take_last_row_break_charpos_for(
+        &mut self,
+        expected_source_id: u64,
+    ) -> Option<u32> {
+        self.last_row_break_source
+            .take()
+            .and_then(|(source_id, charpos)| (source_id == expected_source_id).then_some(charpos))
     }
 
     pub(crate) fn with_tty_glyphless_char_display(
@@ -3191,7 +3203,20 @@ impl LispStringSourceCursor {
 
 impl DisplayItemSource for LispStringSourceCursor {
     fn next_item(&mut self, context: &mut DisplaySourceContext<'_>) -> Option<DisplayItem> {
-        self.stack.next_item(context)
+        let item = self.stack.next_item(context)?;
+        if matches!(item.kind, DisplayItemKind::RowBreak(_)) {
+            self.last_row_break_source = match item.span.start {
+                DisplaySourcePosition::LispString {
+                    source_id,
+                    char_index,
+                    ..
+                } => u32::try_from(char_index)
+                    .ok()
+                    .map(|charpos| (source_id.get(), charpos)),
+                _ => None,
+            };
+        }
+        Some(item)
     }
 }
 

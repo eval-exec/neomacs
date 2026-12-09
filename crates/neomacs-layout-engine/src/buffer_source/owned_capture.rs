@@ -352,6 +352,8 @@ pub(crate) fn capture_source_fragment<B: LayoutBufferView>(
                     &mut overlay_string_kinds,
                     &mut faces,
                     &mut roots,
+                    &mut display_strings,
+                    display_string_source_base,
                     max_chars,
                     max_items,
                     &cancelled,

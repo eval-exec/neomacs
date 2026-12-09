@@ -1544,12 +1544,32 @@ impl WindowChromeStringState {
     }
 }
 
+/// Typed `(string_index, charpos)` coordinate inside a window's
+/// `PresentedWindowDisplayStrings` table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DisplayStringGlyphPos {
+    pub(crate) string_index: u32,
+    pub(crate) charpos: u32,
+}
+
+impl DisplayStringGlyphPos {
+    pub(crate) const fn new(string_index: u32, charpos: u32) -> Self {
+        Self {
+            string_index,
+            charpos,
+        }
+    }
+}
+
 /// Per-window accumulator for `'display` replacement string objects and their
 /// emitted glyph coordinates, mirroring [`WindowChromeStringState`].
 #[derive(Debug)]
 enum WindowDisplayStringState {
     Building {
         strings: Vec<neovm_core::tagged::transport::SharedRoot>,
+        /// Lisp `eq` identity (`Value::bits`) of each entry in `strings`, so
+        /// registration dedupes by object in O(1) instead of scanning.
+        string_index: rustc_hash::FxHashMap<usize, u32>,
         committed_glyphs: Vec<PresentedDisplayStringGlyph>,
         current_row_glyphs: Vec<(usize, PresentedDisplayStringGlyph)>,
     },
@@ -1563,6 +1583,7 @@ impl WindowDisplayStringState {
     fn empty() -> Self {
         Self::Building {
             strings: Vec::new(),
+            string_index: rustc_hash::FxHashMap::default(),
             committed_glyphs: Vec::new(),
             current_row_glyphs: Vec::new(),
         }
@@ -1572,14 +1593,24 @@ impl WindowDisplayStringState {
         &mut self,
     ) -> (
         &mut Vec<neovm_core::tagged::transport::SharedRoot>,
+        &mut rustc_hash::FxHashMap<usize, u32>,
         &mut Vec<PresentedDisplayStringGlyph>,
         &mut Vec<(usize, PresentedDisplayStringGlyph)>,
     ) {
         if let Self::ReusedFrozen(previous) = self {
             let strings = previous.strings().to_vec();
+            let mut string_index = rustc_hash::FxHashMap::default();
+            for (index, root) in strings.iter().enumerate() {
+                if let (Some(value), Ok(index)) =
+                    (root.value_on_current_mutator(), u32::try_from(index))
+                {
+                    string_index.entry(value.bits()).or_insert(index);
+                }
+            }
             let committed_glyphs = previous.glyphs().to_vec();
             *self = Self::Building {
                 strings,
+                string_index,
                 committed_glyphs,
                 current_row_glyphs: Vec::new(),
             };
@@ -1587,20 +1618,21 @@ impl WindowDisplayStringState {
         match self {
             Self::Building {
                 strings,
+                string_index,
                 committed_glyphs,
                 current_row_glyphs,
-            } => (strings, committed_glyphs, current_row_glyphs),
+            } => (strings, string_index, committed_glyphs, current_row_glyphs),
             Self::ReusedFrozen(_) => unreachable!(),
         }
     }
 
     fn register_string(&mut self, evaluator: &Context, value: neovm_core::Value) -> Option<u32> {
-        let (strings, _, _) = self.ensure_building();
-        if let Some(index) = strings.iter().position(|root| {
-            root.value_on_current_mutator()
-                .is_some_and(|existing| existing == value)
-        }) {
-            return u32::try_from(index).ok();
+        let (strings, string_index, _, _) = self.ensure_building();
+        // Dedupe by Lisp `eq` (GNU stores `glyph->object = it->object`,
+        // `src/xdisp.c:32224`), never by `equal`: two same-text strings with
+        // different properties are distinct objects.
+        if let Some(&index) = string_index.get(&value.bits()) {
+            return Some(index);
         }
         // SAFETY: `value` belongs to `evaluator`'s installed mutator and is
         // rooted by the buffer/overlay display property during layout.
@@ -1608,16 +1640,17 @@ impl WindowDisplayStringState {
         let root = roots.pop()?;
         let index = u32::try_from(strings.len()).ok()?;
         strings.push(root);
+        string_index.insert(value.bits(), index);
         Some(index)
     }
 
     fn push_current_row_glyph(&mut self, point_idx: usize, glyph: PresentedDisplayStringGlyph) {
-        let (_, _, current_row_glyphs) = self.ensure_building();
+        let (_, _, _, current_row_glyphs) = self.ensure_building();
         current_row_glyphs.push((point_idx, glyph));
     }
 
     fn push_committed_glyph(&mut self, glyph: PresentedDisplayStringGlyph) {
-        let (_, committed_glyphs, _) = self.ensure_building();
+        let (_, _, committed_glyphs, _) = self.ensure_building();
         committed_glyphs.push(glyph);
     }
 
@@ -1663,10 +1696,20 @@ impl WindowDisplayStringState {
         if sources.is_empty() {
             return;
         }
-        let (strings, committed_glyphs, _) = self.ensure_building();
+        let (strings, string_index, committed_glyphs, _) = self.ensure_building();
         let Ok(base) = u32::try_from(strings.len()) else {
             return;
         };
+        for (offset, root) in sources.strings().iter().enumerate() {
+            if let (Some(value), Some(index)) = (
+                root.value_on_current_mutator(),
+                u32::try_from(offset)
+                    .ok()
+                    .and_then(|offset| base.checked_add(offset)),
+            ) {
+                string_index.entry(value.bits()).or_insert(index);
+            }
+        }
         strings.extend(sources.strings().iter().cloned());
         committed_glyphs.extend(sources.glyphs().iter().copied().map(|mut glyph| {
             glyph.string_index = glyph.string_index.saturating_add(base);
@@ -1678,6 +1721,7 @@ impl WindowDisplayStringState {
         match self {
             Self::Building {
                 mut strings,
+                string_index: _,
                 mut committed_glyphs,
                 current_row_glyphs,
             } => {
@@ -1936,7 +1980,7 @@ pub(crate) struct WindowOutputEmitter {
     chrome_strings: WindowChromeStringState,
     display_strings: WindowDisplayStringState,
     active_display_string_index: Option<u32>,
-    pending_display_string_row_end: Option<(u32, u32)>,
+    pending_display_string_row_end: Option<DisplayStringGlyphPos>,
 }
 
 /// One exclusive observation of every ordered string at an EOB anchor.
@@ -2655,7 +2699,7 @@ impl WindowOutputEmitter {
         &mut self,
         buffer_pos: LispCharPos1,
         cell: Option<DisplayRowTerminatorCell>,
-        string_pos: Option<(u32, u32)>,
+        string_pos: Option<DisplayStringGlyphPos>,
     ) {
         self.pending_display_string_row_end = string_pos;
         self.geometry.note_display_string_row_end(buffer_pos, cell)
@@ -2669,8 +2713,12 @@ impl WindowOutputEmitter {
         &mut self,
         buffer_pos: LispCharPos1,
         kind: crate::display_origin::OverlayStringKind,
+        cell: Option<DisplayRowTerminatorCell>,
+        string_pos: Option<DisplayStringGlyphPos>,
     ) {
-        self.geometry.note_overlay_string_row_end(buffer_pos, kind)
+        self.pending_display_string_row_end = string_pos;
+        self.geometry
+            .note_overlay_string_row_end(buffer_pos, kind, cell)
     }
 
     pub(crate) fn mark_eob_overlay_motion_incomplete(&mut self, anchor: LispCharPos1) {
@@ -2878,9 +2926,15 @@ impl WindowOutputEmitter {
         height: f32,
         row: usize,
         col: usize,
+        string_pos: Option<DisplayStringGlyphPos>,
     ) {
-        self.geometry
-            .push_text_overlay_string_point(buffer_pos, glyph_x, glyph_y, width, height, row, col)
+        let point_idx = self.geometry.display_point_len();
+        if let Some(glyph) = self.geometry.push_text_overlay_string_point(
+            buffer_pos, glyph_x, glyph_y, width, height, row, col, string_pos,
+        ) {
+            self.display_strings
+                .push_current_row_glyph(point_idx, glyph);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2898,6 +2952,22 @@ impl WindowOutputEmitter {
         let (x, col) = self.project_source_end(row, x, col);
         self.geometry
             .push_text_insertion_boundary(buffer_pos, x, y, width, height, row, col)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn push_sourceless_text_insertion_boundary(
+        &mut self,
+        buffer_pos: LispCharPos1,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        row: usize,
+        col: usize,
+    ) {
+        let (x, col) = self.project_source_end(row, x, col);
+        self.geometry
+            .push_sourceless_text_insertion_boundary(buffer_pos, x, y, width, height, row, col)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3187,7 +3257,7 @@ impl WindowOutputEmitter {
         self.current_automatic_mini_row_end = AutomaticMiniRowEnd::Ordinary;
         let emitted_display_string_end = self.geometry.push_text_row(metrics);
         self.display_strings.commit_current_row();
-        if let (Some((row, x, col, buffer_pos)), Some((string_index, charpos))) = (
+        if let (Some((row, x, col, buffer_pos)), Some(string_pos)) = (
             emitted_display_string_end,
             self.pending_display_string_row_end.take(),
         ) {
@@ -3197,8 +3267,8 @@ impl WindowOutputEmitter {
                     x,
                     col,
                     buffer_pos,
-                    string_index,
-                    charpos,
+                    string_index: string_pos.string_index,
+                    charpos: string_pos.charpos,
                 });
         } else {
             self.pending_display_string_row_end = None;

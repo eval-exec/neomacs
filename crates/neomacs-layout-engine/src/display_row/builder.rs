@@ -1720,6 +1720,44 @@ impl DisplayRowGlyphSlot {
         self.selected_primitive_dimensions
     }
 
+    /// Per-glyph height for an overlay-string hit box (GNU `dispnew.c:6413`:
+    /// `glyph->ascent + glyph->descent`), falling back to `fallback_height`
+    /// when no concrete glyph primitive was measured. Shared by canonical
+    /// layout (`overlay_string.rs`) and offscreen row programs (`program.rs`).
+    pub(crate) fn overlay_glyph_height(&self, fallback_height: f32) -> f32 {
+        self.selected_primitive_dimensions
+            .map_or(fallback_height, |dims| dims.height as f32)
+    }
+
+    /// Resolve `(string_index, charpos)` for an overlay-string glyph slot.
+    /// When `fixed_root_source` is `Some((expected_source_id, string_index))`,
+    /// matches only slots emitted by that root source; when `None` (offscreen
+    /// prepared rows), derives `string_index = source_id - 1`.
+    pub(crate) fn overlay_string_glyph_pos(
+        &self,
+        fixed_root_source: Option<(u64, u32)>,
+    ) -> Option<crate::window_output::DisplayStringGlyphPos> {
+        let DisplaySourcePosition::LispString {
+            source_id,
+            char_index,
+            ..
+        } = &self.source
+        else {
+            return None;
+        };
+        let charpos = u32::try_from(*char_index).ok()?;
+        let string_index = match fixed_root_source {
+            Some((expected_source_id, string_index)) => {
+                (source_id.get() == expected_source_id).then_some(string_index)?
+            }
+            None => u32::try_from(source_id.get()).ok()?.checked_sub(1)?,
+        };
+        Some(crate::window_output::DisplayStringGlyphPos::new(
+            string_index,
+            charpos,
+        ))
+    }
+
     pub(crate) fn text_glyph_offset(&self) -> Option<usize> {
         self.text_glyph_offset
     }

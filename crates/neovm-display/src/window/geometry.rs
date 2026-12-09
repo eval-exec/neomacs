@@ -652,11 +652,13 @@ impl SnapshotPointGeometry {
         let glyph_x = self.body_point.x().get().round() as i64;
         let glyph_width = self.width.get().round() as i64;
         let end_x = match self.role {
-            crate::window::DisplayPointRole::Glyph => glyph_x.saturating_add(glyph_width.max(0)),
+            crate::window::DisplayPointRole::Glyph
+            | crate::window::DisplayPointRole::OverlayString => {
+                glyph_x.saturating_add(glyph_width.max(0))
+            }
             crate::window::DisplayPointRole::InsertionBoundary
             | crate::window::DisplayPointRole::SyntheticBoundary
             | crate::window::DisplayPointRole::OverlaidMarker
-            | crate::window::DisplayPointRole::OverlayString
             | crate::window::DisplayPointRole::QueryAnchor => glyph_x,
         };
         if click_x < end_x {

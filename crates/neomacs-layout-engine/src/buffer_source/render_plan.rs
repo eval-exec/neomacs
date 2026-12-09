@@ -1534,6 +1534,10 @@ impl BufferSourceOutputSetup {
                 {
                     reused.rows.extend(placed.rows);
                 }
+                if !placed.display_strings.is_empty() {
+                    scroll.reused_display_strings =
+                        scroll.reused_display_strings.merge(&placed.display_strings);
+                }
             }
             // Whether reused rows sit BELOW the walked span.
             // Sync still reuses rows below the walk when dy is zero; the

@@ -5334,7 +5334,29 @@ impl WindowDisplaySnapshot {
                 WindowSnapshotRowAtY::Within(row) => (row.row, Some(row)),
                 // GNU's ZV exit: the walk ran out of buffer above this Y, so the
                 // answer is the last text row's own end, which is point-max.
-                WindowSnapshotRowAtY::BelowLastTextRow(row) => return self.row_end_point(row),
+                // When a trailing-newline EOB overlay string published a
+                // sourceless insertion-boundary point on the row below the last
+                // finished `DisplayRowSnapshot`, prefer that boundary row.
+                WindowSnapshotRowAtY::BelowLastTextRow(row) => {
+                    if let Some(virtual_eob_row) = self
+                        .body_rows
+                        .iter()
+                        .filter(|body_row| body_row.output_row > row.row)
+                        .find_map(|body_row| {
+                            self.iter_row_points(body_row.output_row)
+                                .find(|point| {
+                                    point.role.is_hit_testable()
+                                        && y >= point.y
+                                        && y < point.y.saturating_add(point.height.max(1))
+                                })
+                                .map(|_| body_row.output_row)
+                        })
+                    {
+                        (virtual_eob_row, None)
+                    } else {
+                        return self.row_end_point(row);
+                    }
+                }
                 WindowSnapshotRowAtY::NoTextRow => return None,
             }
         };

@@ -3369,7 +3369,15 @@ struct BackendLayoutTrace {
     window_end_pos: usize,
     /// GNU `w->window_end_bytepos` (byte companion of `window_end_pos`).
     window_end_bytepos: usize,
+    /// Per-glyph `(row, x, col, buffer_pos, string_text, eq_ordinal, charpos)`
+    /// entries from `display_strings`, asserting coordinates, string text,
+    /// intra-snapshot `eq` aliasing, and charpos match across layout paths.
+    display_string_glyphs: Vec<DisplayStringGlyphTrace>,
 }
+
+/// `(row, x, col, buffer_pos, string_text, eq_ordinal, charpos)` of one
+/// `display_strings` glyph in a [`BackendLayoutTrace`].
+type DisplayStringGlyphTrace = (i64, i64, i64, LispCharPos1, Option<String>, usize, u32);
 
 fn selected_window_layout_trace(
     eval: &Context,
@@ -3434,7 +3442,69 @@ fn window_layout_trace(
         window_point,
         window_end_pos: record.char_offset_from_z().get(),
         window_end_bytepos: record.byte_offset_from_z().get(),
+        display_string_glyphs: {
+            let strings = display_snapshot.display_strings.strings();
+            let mut ordinals: std::collections::HashMap<usize, usize> =
+                std::collections::HashMap::new();
+            display_snapshot
+                .display_strings
+                .glyphs()
+                .iter()
+                .map(|glyph| {
+                    let (text, ordinal) = strings
+                        .get(glyph.string_index as usize)
+                        .and_then(|root| eval.materialize(root).ok())
+                        .map_or((None, usize::MAX), |m| {
+                            let val = m.value();
+                            let next = ordinals.len();
+                            let ord = *ordinals.entry(val.bits()).or_insert(next);
+                            (val.as_utf8_str().map(str::to_owned), ord)
+                        });
+                    (
+                        glyph.row,
+                        glyph.x,
+                        glyph.col,
+                        glyph.buffer_pos,
+                        text,
+                        ordinal,
+                        glyph.charpos,
+                    )
+                })
+                .collect()
+        },
     }
+}
+
+/// Exact `eq` (`Value::bits()`) identity of every `display_strings` glyph on
+/// the selected window for same-`Context` worker-vs-canonical checks.
+fn selected_window_display_string_bits(
+    eval: &Context,
+    frame_id: neovm_core::window::FrameId,
+) -> Vec<(i64, i64, i64, LispCharPos1, usize, u32)> {
+    let frame = eval.frame_manager().get(frame_id).expect("frame");
+    let display_snapshot = frame
+        .redisplay_snapshot(frame.selected_window)
+        .expect("display snapshot");
+    let strings = display_snapshot.display_strings.strings();
+    display_snapshot
+        .display_strings
+        .glyphs()
+        .iter()
+        .map(|glyph| {
+            let bits = strings
+                .get(glyph.string_index as usize)
+                .and_then(|root| eval.materialize(root).ok())
+                .map_or(0, |m| m.value().bits());
+            (
+                glyph.row,
+                glyph.x,
+                glyph.col,
+                glyph.buffer_pos,
+                bits,
+                glyph.charpos,
+            )
+        })
+        .collect()
 }
 
 fn backend_layout_trace_with_buffer_and_window_setup(
@@ -16634,6 +16704,76 @@ fn layout_frame_rust_emits_display_string_replacement_glyphs() {
         .collect();
 
     assert_eq!(rendered, "dir: (287 GiB available)");
+}
+
+/// GNU records `glyph->object = it->object` (`src/xdisp.c:32224`), so two
+/// overlay strings with the same text but different properties stay distinct
+/// objects for `posn-string`. Registration must dedupe by `eq`, never by
+/// `equal` (which ignores text properties).
+#[test]
+fn display_strings_keep_equal_text_overlay_strings_distinct_by_identity() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    eval.eval_str(
+        r#"(progn
+             (insert "ab")
+             (setq dup-hint-1 (propertize "H" 'inlay-location 'first))
+             (setq dup-hint-2 (propertize "H" 'inlay-location 'second))
+             (overlay-put (make-overlay 2 2) 'before-string dup-hint-1)
+             (overlay-put (make-overlay 3 3) 'before-string dup-hint-2)
+             (overlay-put (make-overlay 3 3) 'after-string dup-hint-1))"#,
+    )
+    .unwrap();
+    let frame_id =
+        eval.frame_manager_mut()
+            .create_frame("display-string-identity", 320, 120, buf_id);
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let hint_1 = eval.eval_str("dup-hint-1").unwrap();
+    let hint_2 = eval.eval_str("dup-hint-2").unwrap();
+    assert_ne!(hint_1.bits(), hint_2.bits());
+    let frame = eval.frame_manager().get(frame_id).expect("frame");
+    let snapshot = frame
+        .redisplay_snapshot(frame.selected_window)
+        .expect("display snapshot");
+    let strings = snapshot.display_strings.strings();
+    let glyph_bits: Vec<usize> = snapshot
+        .display_strings
+        .glyphs()
+        .iter()
+        .map(|glyph| {
+            eval.materialize(&strings[glyph.string_index as usize])
+                .expect("display string root")
+                .value()
+                .bits()
+        })
+        .collect();
+    // Display order: before-string 1 at 2, then at 3 the after-string of the
+    // first overlay and the before-string of the second (GNU interleaves
+    // after-strings before before-strings at one position).
+    assert_eq!(glyph_bits.len(), 3, "{glyph_bits:?}");
+    assert_eq!(glyph_bits[0], hint_1.bits());
+    assert!(glyph_bits.contains(&hint_2.bits()), "{glyph_bits:?}");
+    assert_eq!(
+        glyph_bits
+            .iter()
+            .filter(|bits| **bits == hint_1.bits())
+            .count(),
+        2,
+        "the reused hint-1 object must share one entry: {glyph_bits:?}"
+    );
+    let distinct: std::collections::HashSet<u32> = snapshot
+        .display_strings
+        .glyphs()
+        .iter()
+        .map(|glyph| glyph.string_index)
+        .collect();
+    assert_eq!(distinct.len(), 2, "one entry per distinct object");
 }
 
 /// GNU computes a display string's box terminals from the source faces
@@ -41980,6 +42120,186 @@ fn display_property_strings_emit_per_glyph_points_and_rooted_string_map() {
         .get_mut(buf)
         .unwrap()
         .goto_emacs_byte_pos(EmacsBytePos::new(3));
+    engine.layout_frame_rust(&mut eval, frame);
+    let replayed = eval
+        .frame_manager()
+        .get(frame)
+        .unwrap()
+        .redisplay_snapshot(win)
+        .expect("replayed snapshot");
+    assert_eq!(replayed.display_strings, snapshot.display_strings);
+}
+
+#[test]
+fn overlay_strings_emit_per_glyph_points_and_rooted_string_map() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("overlay-strings", 360, 180, buf);
+    let win = eval.frame_manager().get(frame).unwrap().selected_window;
+    {
+        let buffer = eval.buffer_manager_mut().get_mut(buf).unwrap();
+        buffer.insert("abcd\n");
+        buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
+    }
+    let hint = eval
+        .eval_str(
+            r#"(let ((s (copy-sequence "BE\nFO")))
+                 (overlay-put (make-overlay 2 2 nil t t) 'before-string s)
+                 s)"#,
+        )
+        .expect("install before-string");
+
+    let mut engine = LayoutEngine::new();
+    engine.layout_frame_rust(&mut eval, frame);
+    let snapshot = eval
+        .frame_manager()
+        .get(frame)
+        .unwrap()
+        .redisplay_snapshot(win)
+        .expect("redisplay snapshot")
+        .clone();
+
+    // Row 0: 'a' (pos 1, Glyph), 'B' (pos 2, OverlayString, charpos 0),
+    // 'E' (pos 2, OverlayString, charpos 1), embedded '\n' (pos 2, OverlayString, charpos 2).
+    let row0: Vec<(
+        i64,
+        i64,
+        i64,
+        i64,
+        neovm_core::window::DisplayPointRole,
+        Option<u32>,
+    )> = snapshot
+        .iter_points()
+        .filter(|p| p.row == 0)
+        .map(|p| {
+            let charpos = snapshot
+                .display_strings
+                .lookup(p.row, p.x, p.col, p.buffer_pos)
+                .map(|(root, cp)| {
+                    assert_eq!(eval.materialize(root).expect("materialize").value(), hint);
+                    cp
+                });
+            (p.buffer_pos.as_i64(), p.x, p.col, p.width, p.role, charpos)
+        })
+        .collect();
+    assert_eq!(
+        row0,
+        vec![
+            (
+                1,
+                0,
+                0,
+                8,
+                neovm_core::window::DisplayPointRole::Glyph,
+                None
+            ),
+            (
+                2,
+                8,
+                1,
+                8,
+                neovm_core::window::DisplayPointRole::OverlayString,
+                Some(0),
+            ),
+            (
+                2,
+                16,
+                2,
+                8,
+                neovm_core::window::DisplayPointRole::OverlayString,
+                Some(1),
+            ),
+            (
+                2,
+                24,
+                3,
+                8,
+                neovm_core::window::DisplayPointRole::OverlayString,
+                Some(2),
+            ),
+        ]
+    );
+
+    // Row 1: 'F' (pos 2, OverlayString, charpos 3), 'O' (pos 2, OverlayString, charpos 4),
+    // 'b' (pos 2, Glyph, None), 'c' (pos 3), 'd' (pos 4), '\n' (pos 5).
+    let row1: Vec<(
+        i64,
+        i64,
+        i64,
+        neovm_core::window::DisplayPointRole,
+        Option<u32>,
+    )> = snapshot
+        .iter_points()
+        .filter(|p| p.row == 1)
+        .map(|p| {
+            let charpos = snapshot
+                .display_strings
+                .lookup(p.row, p.x, p.col, p.buffer_pos)
+                .map(|(root, cp)| {
+                    assert_eq!(eval.materialize(root).expect("materialize").value(), hint);
+                    cp
+                });
+            (p.buffer_pos.as_i64(), p.x, p.col, p.role, charpos)
+        })
+        .collect();
+    assert_eq!(
+        row1,
+        vec![
+            (
+                2,
+                0,
+                0,
+                neovm_core::window::DisplayPointRole::OverlayString,
+                Some(3),
+            ),
+            (
+                2,
+                8,
+                1,
+                neovm_core::window::DisplayPointRole::OverlayString,
+                Some(4),
+            ),
+            (2, 16, 2, neovm_core::window::DisplayPointRole::Glyph, None),
+            (3, 24, 3, neovm_core::window::DisplayPointRole::Glyph, None),
+            (4, 32, 4, neovm_core::window::DisplayPointRole::Glyph, None),
+            (5, 40, 5, neovm_core::window::DisplayPointRole::Glyph, None),
+        ]
+    );
+
+    // `point_for_buffer_pos(2)` must still resolve to buffer char 'b' on row 1,
+    // not any of the OverlayString points.
+    let anchor_point = snapshot
+        .point_for_buffer_pos(neovm_core::buffer::LispCharPos1::new(2))
+        .expect("anchor point");
+    assert_eq!(anchor_point.row, 1);
+    assert_eq!(anchor_point.col, 2);
+    assert_eq!(
+        anchor_point.role,
+        neovm_core::window::DisplayPointRole::Glyph
+    );
+    assert!(
+        snapshot
+            .display_strings
+            .lookup(
+                anchor_point.row,
+                anchor_point.x,
+                anchor_point.col,
+                anchor_point.buffer_pos
+            )
+            .is_none()
+    );
+
+    // Cursor-only replay must retain overlay display_strings verbatim.
+    eval.buffer_manager_mut()
+        .get_mut(buf)
+        .unwrap()
+        .goto_emacs_byte_pos(EmacsBytePos::new(2));
     engine.layout_frame_rust(&mut eval, frame);
     let replayed = eval
         .frame_manager()

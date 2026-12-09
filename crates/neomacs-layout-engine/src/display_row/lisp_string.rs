@@ -432,6 +432,11 @@ impl<'a> LispStringSourceAppendSession<'a> {
         self.source_state.discard_pending_item();
         self.source.discard_until_row_break(target)
     }
+
+    fn take_last_row_break_charpos_for(&mut self, expected_source_id: u64) -> Option<u32> {
+        self.source
+            .take_last_row_break_charpos_for(expected_source_id)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -870,6 +875,14 @@ impl<'a> LispStringSourceRowAppendSession<'a> {
         target: crate::display_property::DisplayPropertyTarget,
     ) -> bool {
         self.source_session.discard_pending_until_row_break(target)
+    }
+
+    pub(crate) fn take_last_row_break_charpos_for(
+        &mut self,
+        expected_source_id: u64,
+    ) -> Option<u32> {
+        self.source_session
+            .take_last_row_break_charpos_for(expected_source_id)
     }
 }
 
