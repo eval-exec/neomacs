@@ -1544,6 +1544,43 @@ fn p4s2_3_car_error_datum_built_from_a_fresh_owner_value_survives() {
 /// round, so the `+` give-back's superseded publication is retired by the
 /// first collection while an owner still waits in the request, and the second
 /// one frees an unrooted value; then it reuses the slots with fresh floats.
+/// PVM step 4 R1(b): the thread function's OWN frame. GNU calls it through
+/// `Ffuncall` (`src/thread.c:743-749` `invoke_thread_function`), which
+/// records the frame (`src/eval.c:3204`) and runs the exit debugger when
+/// `backtrace-debug` flagged it (`src/eval.c:3214-3215`); attested on GNU
+/// 31.1, a thread whose function flags its own frame and returns 1.5 joins
+/// to 1.5 with one debugger entry. The owner entered its body with no frame,
+/// so `(backtrace-debug 1 t)` flagged nothing and the debugger never ran.
+/// The function is `(lambda () (p4-prim3 1 t) 1.5)`, bytes from GNU 31.1
+/// `byte-compile` (lexical-binding t), with `p4-prim3` = `backtrace-debug`.
+#[test]
+fn an_owner_thread_function_that_flags_its_own_frame_runs_the_exit_debugger() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (defvar p4-dbg-calls 0)
+                    (setq debugger (lambda (&rest args) (setq p4-dbg-calls (1+ p4-dbg-calls)) (car (cdr args))))
+                    (fset 'p4-self-dexit (p4-bc 0 '(192 193 194 34 195 135) [p4-prim3 1 t 1.5] 4))
+                    (setq p4-dbg-calls 0)
+                    'ok)"
+        ),
+        "ok"
+    );
+    let before = super::owner_local::serial_owner_runs_for_test();
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (symbol-function 'p4-self-dexit) \"p4-self-dexit\")))
+           (list (thread-join th) (neomacs-thread-parallel-p th) p4-dbg-calls))",
+    );
+    assert_eq!(out, "(1.5 t 1)");
+    assert!(
+        super::owner_local::serial_owner_runs_for_test() > before,
+        "the thread function ran on the serial VM's owner mode"
+    );
+}
+
 #[test]
 fn p4s2_3_debug_on_exit_value_survives_the_slow_cleanup_ticket_request() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
