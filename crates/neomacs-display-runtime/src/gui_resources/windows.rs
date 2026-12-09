@@ -1,10 +1,13 @@
 use neovm_core::emacs_core::display_host::GuiResourceQuery;
-use winreg::{HKCU, HKLM, RegKey, RegValue, enums::REG_SZ, types::FromRegValue};
+use winreg::{
+    HKCU, HKLM, RegKey, RegValue,
+    enums::{REG_EXPAND_SZ, REG_SZ},
+    types::FromRegValue,
+};
 
-fn decode_reg_sz(value: &RegValue) -> Option<String> {
-    // The general crate conversion also accepts expanded and multi strings;
-    // GNU resources accept only REG_SZ, including a valid empty string.
-    if value.vtype != REG_SZ || value.bytes.len() % 2 != 0 {
+fn decode_reg_string(value: &RegValue, allow_expand_sz: bool) -> Option<String> {
+    let valid_type = value.vtype == REG_SZ || (allow_expand_sz && value.vtype == REG_EXPAND_SZ);
+    if !valid_type || value.bytes.len() % 2 != 0 {
         return None;
     }
     let mut text = String::from_reg_value(value).ok()?;
@@ -16,7 +19,9 @@ fn decode_reg_sz(value: &RegValue) -> Option<String> {
 
 fn string(key: &RegKey, name: &str) -> Option<String> {
     let value = key.get_raw_value(name).ok()?;
-    decode_reg_sz(&value)
+    // GNU `w32_get_string_resource_1` (`src/w32reg.c:164`) passes `REG_SZ`
+    // strictly, rejecting `REG_EXPAND_SZ` while accepting empty `REG_SZ`.
+    decode_reg_string(&value, false)
 }
 
 pub(super) fn query(query: &GuiResourceQuery) -> Option<String> {
@@ -31,9 +36,11 @@ pub(super) fn query(query: &GuiResourceQuery) -> Option<String> {
 }
 
 /// Read Win32 logical system colors from `Control Panel\Colors`, matching GNU
-/// `add_system_logical_colors_to_map` (`src/w32fns.c:883-927`): open
-/// `HKCU\Control Panel\Colors`, falling back to `HKLM\Control Panel\Colors`
-/// only when opening `HKCU` fails; never calls `GetSysColor`.
+/// `add_system_logical_colors_to_map` (`src/w32fns.c:883-927`):
+/// - Open `HKCU\Control Panel\Colors`, falling back to `HKLM\Control Panel\Colors`
+///   only when opening `HKCU` fails; never calls `GetSysColor`.
+/// - Stop enumeration at the first non-success error (matching `while (RegEnumValueA(...) == ERROR_SUCCESS)`).
+/// - Do not filter out `REG_EXPAND_SZ` (GNU passes `NULL` for `lpType`).
 pub(super) fn read_system_logical_colors() -> Vec<(String, (u8, u8, u8))> {
     let key = HKCU
         .open_subkey(r"Control Panel\Colors")
@@ -44,9 +51,9 @@ pub(super) fn read_system_logical_colors() -> Vec<(String, (u8, u8, u8))> {
     let mut entries = Vec::new();
     for item in key.enum_values() {
         let Ok((name, raw_value)) = item else {
-            continue;
+            break;
         };
-        let Some(text) = decode_reg_sz(&raw_value) else {
+        let Some(text) = decode_reg_string(&raw_value, true) else {
             continue;
         };
         if let Some(entry) = super::windows_contract::system_logical_color_entry(&name, &text) {

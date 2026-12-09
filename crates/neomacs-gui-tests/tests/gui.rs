@@ -197,6 +197,9 @@ mod font_name_pattern_resize;
 #[path = "font_open_gui_oracle.rs"]
 mod font_open_gui_oracle;
 
+#[path = "color_resolution_gui_oracle.rs"]
+mod color_resolution_gui_oracle;
+
 #[path = "font_otf_spec_selection.rs"]
 mod font_otf_spec_selection;
 
