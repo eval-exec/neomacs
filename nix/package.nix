@@ -77,9 +77,6 @@ let
       "--set-default"
       "VK_DRIVER_FILES"
       "$(echo ${pkgs.mesa}/share/vulkan/icd.d/*.json | tr ' ' ':')"
-      "--set-default"
-      "__EGL_VENDOR_LIBRARY_DIRS"
-      "${pkgs.mesa}/share/glvnd/egl_vendor.d"
     ]
     ++ lib.optionals (pkgs.stdenv.hostPlatform.isLinux && videoEnabled) [
       "--set-default"

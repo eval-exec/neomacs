@@ -194,8 +194,11 @@ pub(super) enum PendingGpu {
     },
     Adapters {
         window: Arc<dyn Window>,
-        reply: Reply<(wgpu::Instance, Vec<wgpu::Adapter>)>,
+        reply: Reply<OpenedStartupStage>,
         choice: StartupAdapterChoice,
+        /// Preserved software-capable stage when hardware in an earlier stage
+        /// failed and later stages (e.g. Linux GL) are being probed lazily.
+        software_fallback: Option<PreservedSoftwareStage>,
         /// One 10s budget from [`PendingGpu::start`], shared with the device phase.
         watch_started: EventTime,
         watch_warned: bool,
@@ -207,6 +210,8 @@ pub(super) enum PendingGpu {
         adapters: Vec<wgpu::Adapter>,
         adapter: wgpu::Adapter,
         choice: StartupAdapterChoice,
+        remaining: PendingBackendStages,
+        software_fallback: Option<PreservedSoftwareStage>,
         reply: Reply<(wgpu::Device, wgpu::Queue)>,
         watch_started: EventTime,
         watch_warned: bool,
@@ -231,13 +236,17 @@ impl PendingGpu {
         proxy: EventLoopProxy,
         started: EventTime,
     ) -> Result<Self, String> {
+        let stages = PendingBackendStages::from_descriptor(descriptor);
+        let choice = StartupAdapterChoice::Ranked;
+        let worker_choice = choice.clone();
         let reply = spawn("gpu-adapters", proxy, move || {
-            open_startup_instance(descriptor)
+            stages.open_next(&worker_choice)
         })?;
         Ok(Self::Adapters {
             window,
             reply,
-            choice: StartupAdapterChoice::Ranked,
+            choice,
+            software_fallback: None,
             watch_started: started,
             watch_warned: false,
         })
@@ -287,6 +296,7 @@ impl PendingGpu {
                 reply,
                 window,
                 choice,
+                mut software_fallback,
                 watch_started,
                 watch_warned,
             } => {
@@ -305,6 +315,7 @@ impl PendingGpu {
                             window,
                             reply,
                             choice,
+                            software_fallback,
                             watch_started,
                             watch_warned: step.warned,
                         }));
@@ -316,45 +327,31 @@ impl PendingGpu {
                         ));
                     }
                 };
-                let (instance, adapters) = match result {
-                    Ok(ready) => ready,
-                    Err(message) => return Err(startup_err(choice, message)),
+                let (instance, adapters, remaining) = match result {
+                    Ok(opened) => (opened.instance, opened.adapters, opened.remaining),
+                    Err(message) => {
+                        if let Some(fb) = software_fallback.take() {
+                            tracing::warn!(
+                                error = %message,
+                                "fallback GPU backend stage failed; using preserved software adapter"
+                            );
+                            (fb.instance, fb.adapters, PendingBackendStages::empty())
+                        } else {
+                            return Err(startup_err(choice, message));
+                        }
+                    }
                 };
-                let surface = match instance.create_surface(window.clone()) {
-                    Ok(surface) => surface,
-                    Err(error) => return Err(startup_err(choice, error.to_string())),
-                };
-                let Some(adapter) =
-                    select_adapter(adapters.clone(), &surface, window.as_ref(), &choice)
-                else {
-                    return Err(startup_err(
-                        choice,
-                        "no GPU adapter supports the native surface",
-                    ));
-                };
-                let worker_adapter = adapter.clone();
-                let reply = match spawn("gpu-device", proxy.clone(), move || {
-                    pollster::block_on(neomacs_renderer_wgpu::request_renderer_device(
-                        &worker_adapter,
-                        "Neomacs Render Thread Device",
-                    ))
-                    .map_err(|error| error.to_string())
-                }) {
-                    Ok(reply) => reply,
-                    Err(message) => return Err(startup_err(choice, message)),
-                };
-                Ok(GpuPoll::Pending(Self::Device {
+                Self::enter_stage(
+                    proxy,
                     window,
                     instance,
-                    surface,
                     adapters,
-                    adapter,
                     choice,
-                    reply,
+                    remaining,
+                    software_fallback,
                     watch_started,
                     watch_warned,
-                    device_named: false,
-                }))
+                )
             }
             Self::Device {
                 reply,
@@ -364,6 +361,8 @@ impl PendingGpu {
                 adapters,
                 adapter,
                 choice,
+                remaining,
+                software_fallback,
                 watch_started,
                 watch_warned,
                 mut device_named,
@@ -379,6 +378,8 @@ impl PendingGpu {
                             adapters,
                             adapter,
                             choice,
+                            remaining,
+                            software_fallback,
                             watch_started,
                             watch_warned,
                             device_named,
@@ -419,6 +420,8 @@ impl PendingGpu {
                             adapters,
                             adapter,
                             choice,
+                            remaining,
+                            software_fallback,
                             reply,
                             watch_started,
                             watch_warned: step.warned,
@@ -448,49 +451,191 @@ impl PendingGpu {
         }
     }
 
-    /// Record this adapter and request the next one. Stop once every enumerated
-    /// adapter has failed, or the choice would select the adapter that just failed.
-    fn retry_device(
+    #[allow(clippy::too_many_arguments)]
+    fn enter_stage(
+        proxy: &EventLoopProxy,
+        window: Arc<dyn Window>,
+        instance: wgpu::Instance,
+        adapters: Vec<wgpu::Adapter>,
+        choice: StartupAdapterChoice,
+        remaining: PendingBackendStages,
+        mut software_fallback: Option<PreservedSoftwareStage>,
+        watch_started: EventTime,
+        watch_warned: bool,
+    ) -> Result<GpuPoll, GpuStartupError> {
+        let surface = match instance.create_surface(window.clone()) {
+            Ok(surface) => surface,
+            Err(error) => {
+                return Self::advance_after_stage_failure(
+                    proxy,
+                    window,
+                    None,
+                    choice,
+                    remaining,
+                    software_fallback,
+                    watch_started,
+                    watch_warned,
+                    error.to_string(),
+                );
+            }
+        };
+        let selected = select_adapter(adapters.clone(), &surface, window.as_ref(), &choice);
+        let display_is_x11 = is_x11(window.as_ref());
+        let action = decide_stage_fallback(
+            selected.as_ref().map(|adapter| {
+                (
+                    0,
+                    adapter_tier_for_info(&adapter.get_info(), display_is_x11),
+                )
+            }),
+            !remaining.is_empty(),
+            software_fallback
+                .as_ref()
+                .map_or(PreservedSoftwareTier::None, |fb| fb.tier),
+        );
+        match action {
+            StageFallbackAction::UseAdapter(_) => {
+                let adapter = selected.expect("UseAdapter requires a selected adapter");
+                Self::spawn_device_request(
+                    proxy,
+                    window,
+                    instance,
+                    surface,
+                    adapters,
+                    adapter,
+                    choice,
+                    remaining,
+                    software_fallback,
+                    watch_started,
+                    watch_warned,
+                    false,
+                )
+            }
+            StageFallbackAction::ProbeRemainingStages { preserve_software } => {
+                if preserve_software != PreservedSoftwareTier::None && software_fallback.is_none() {
+                    software_fallback = Some(PreservedSoftwareStage {
+                        instance,
+                        adapters,
+                        tier: preserve_software,
+                    });
+                }
+                tracing::warn!(
+                    "current startup backend stage has no usable hardware adapter for the native surface; probing fallback backend stage"
+                );
+                let worker_choice = choice.clone();
+                let reply = match spawn("gpu-adapters", proxy.clone(), move || {
+                    remaining.open_next(&worker_choice)
+                }) {
+                    Ok(reply) => reply,
+                    Err(message) => return Err(startup_err(choice, message)),
+                };
+                Ok(GpuPoll::Pending(Self::Adapters {
+                    window,
+                    reply,
+                    choice,
+                    software_fallback,
+                    watch_started,
+                    watch_warned,
+                }))
+            }
+            StageFallbackAction::UseSoftwareFallback => {
+                let fb = software_fallback
+                    .take()
+                    .expect("UseSoftwareFallback requires a preserved software stage");
+                tracing::warn!(
+                    "fallback backend stage had no hardware adapter; using preserved software stage"
+                );
+                Self::enter_stage(
+                    proxy,
+                    window,
+                    fb.instance,
+                    fb.adapters,
+                    choice,
+                    PendingBackendStages::empty(),
+                    None,
+                    watch_started,
+                    watch_warned,
+                )
+            }
+            StageFallbackAction::Exhausted => Err(startup_err(
+                choice,
+                "no GPU adapter supports the native surface",
+            )),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn advance_after_stage_failure(
+        proxy: &EventLoopProxy,
+        window: Arc<dyn Window>,
+        preserved_stage: Option<PreservedSoftwareStage>,
+        choice: StartupAdapterChoice,
+        remaining: PendingBackendStages,
+        mut software_fallback: Option<PreservedSoftwareStage>,
+        watch_started: EventTime,
+        watch_warned: bool,
+        error: String,
+    ) -> Result<GpuPoll, GpuStartupError> {
+        if !remaining.is_empty() {
+            if software_fallback.is_none() {
+                software_fallback = preserved_stage;
+            }
+            tracing::warn!(
+                %error,
+                "current startup backend stage exhausted; probing fallback backend stage"
+            );
+            let worker_choice = choice.clone();
+            let reply = match spawn("gpu-adapters", proxy.clone(), move || {
+                remaining.open_next(&worker_choice)
+            }) {
+                Ok(reply) => reply,
+                Err(message) => return Err(startup_err(choice, message)),
+            };
+            return Ok(GpuPoll::Pending(Self::Adapters {
+                window,
+                reply,
+                choice,
+                software_fallback,
+                watch_started,
+                watch_warned,
+            }));
+        }
+        if let Some(fb) = software_fallback.take() {
+            tracing::warn!(
+                %error,
+                "fallback backend stage failed; using preserved software stage"
+            );
+            return Self::enter_stage(
+                proxy,
+                window,
+                fb.instance,
+                fb.adapters,
+                choice,
+                PendingBackendStages::empty(),
+                None,
+                watch_started,
+                watch_warned,
+            );
+        }
+        Err(startup_err(choice, error))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_device_request(
         proxy: &EventLoopProxy,
         window: Arc<dyn Window>,
         instance: wgpu::Instance,
         surface: wgpu::Surface<'static>,
         adapters: Vec<wgpu::Adapter>,
         adapter: wgpu::Adapter,
-        mut choice: StartupAdapterChoice,
+        choice: StartupAdapterChoice,
+        remaining: PendingBackendStages,
+        software_fallback: Option<PreservedSoftwareStage>,
         watch_started: EventTime,
         watch_warned: bool,
         device_named: bool,
-        error: String,
     ) -> Result<GpuPoll, GpuStartupError> {
-        let failed = AdapterIdentity::from_info(&adapter.get_info());
-        choice.record_failure(failed.clone());
-        if choice.exclusion_len() >= adapters.len() {
-            tracing::error!(
-                %error,
-                adapter = %failed.name,
-                "device request failed and no alternate adapter remains"
-            );
-            return Err(startup_err(choice, error));
-        }
-        let Some(next) = select_adapter(adapters.clone(), &surface, window.as_ref(), &choice)
-        else {
-            tracing::error!(
-                %error,
-                adapter = %failed.name,
-                "device request failed and no alternate adapter remains"
-            );
-            return Err(startup_err(choice, error));
-        };
-        if AdapterIdentity::from_info(&next.get_info()) == failed {
-            tracing::error!(
-                %error,
-                adapter = %failed.name,
-                "device request failed and the same adapter was selected again"
-            );
-            return Err(startup_err(choice, error));
-        }
-        let worker_adapter = next.clone();
+        let worker_adapter = adapter.clone();
         let reply = match spawn("gpu-device", proxy.clone(), move || {
             pollster::block_on(neomacs_renderer_wgpu::request_renderer_device(
                 &worker_adapter,
@@ -506,13 +651,119 @@ impl PendingGpu {
             instance,
             surface,
             adapters,
-            adapter: next,
+            adapter,
             choice,
+            remaining,
+            software_fallback,
             reply,
             watch_started,
             watch_warned,
             device_named,
         }))
+    }
+
+    /// Record this adapter and request the next one. When the current backend
+    /// stage has no usable hardware adapter left, advance to any unprobed
+    /// fallback stage (e.g. Linux GL after Vulkan) before declaring exhaustion.
+    #[allow(clippy::too_many_arguments)]
+    fn retry_device(
+        proxy: &EventLoopProxy,
+        window: Arc<dyn Window>,
+        instance: wgpu::Instance,
+        surface: wgpu::Surface<'static>,
+        adapters: Vec<wgpu::Adapter>,
+        adapter: wgpu::Adapter,
+        mut choice: StartupAdapterChoice,
+        remaining: PendingBackendStages,
+        software_fallback: Option<PreservedSoftwareStage>,
+        watch_started: EventTime,
+        watch_warned: bool,
+        device_named: bool,
+        error: String,
+    ) -> Result<GpuPoll, GpuStartupError> {
+        let failed = AdapterIdentity::from_info(&adapter.get_info());
+        choice.record_failure(failed.clone());
+        let selected = if adapters
+            .iter()
+            .all(|candidate| choice.excludes(&AdapterIdentity::from_info(&candidate.get_info())))
+        {
+            None
+        } else {
+            select_adapter(adapters.clone(), &surface, window.as_ref(), &choice)
+                .filter(|next| AdapterIdentity::from_info(&next.get_info()) != failed)
+        };
+        let display_is_x11 = is_x11(window.as_ref());
+        let action = decide_stage_fallback(
+            selected
+                .as_ref()
+                .map(|next| (0, adapter_tier_for_info(&next.get_info(), display_is_x11))),
+            !remaining.is_empty(),
+            software_fallback
+                .as_ref()
+                .map_or(PreservedSoftwareTier::None, |fb| fb.tier),
+        );
+        match action {
+            StageFallbackAction::UseAdapter(_) => {
+                let next = selected.expect("UseAdapter requires a selected adapter");
+                Self::spawn_device_request(
+                    proxy,
+                    window,
+                    instance,
+                    surface,
+                    adapters,
+                    next,
+                    choice,
+                    remaining,
+                    software_fallback,
+                    watch_started,
+                    watch_warned,
+                    device_named,
+                )
+            }
+            StageFallbackAction::ProbeRemainingStages { preserve_software } => {
+                drop(surface);
+                let preserved = (preserve_software != PreservedSoftwareTier::None).then_some(
+                    PreservedSoftwareStage {
+                        instance,
+                        adapters,
+                        tier: preserve_software,
+                    },
+                );
+                Self::advance_after_stage_failure(
+                    proxy,
+                    window,
+                    preserved,
+                    choice,
+                    remaining,
+                    software_fallback,
+                    watch_started,
+                    watch_warned,
+                    error,
+                )
+            }
+            StageFallbackAction::UseSoftwareFallback => {
+                drop(surface);
+                Self::advance_after_stage_failure(
+                    proxy,
+                    window,
+                    None,
+                    choice,
+                    PendingBackendStages::empty(),
+                    software_fallback,
+                    watch_started,
+                    watch_warned,
+                    error,
+                )
+            }
+            StageFallbackAction::Exhausted => {
+                tracing::error!(
+                    %error,
+                    adapter = %failed.name,
+                    "device request failed and no alternate adapter remains"
+                );
+                Err(startup_err(choice, error))
+            }
+        }
     }
 
     fn when_sized(prepared: PreparedGpu, choice: StartupAdapterChoice) -> GpuPoll {
@@ -651,7 +902,7 @@ pub(super) fn select_adapter(
     Some(adapters[chosen].clone())
 }
 
-fn is_x11(window: &dyn Window) -> bool {
+pub(super) fn is_x11(window: &dyn Window) -> bool {
     window.display_handle().is_ok_and(|handle| {
         matches!(
             handle.as_raw(),
@@ -1009,25 +1260,37 @@ pub(super) fn startup_display_slot(backends: wgpu::Backends) -> StartupDisplaySl
     }
 }
 
-/// Classify a staged attempt's enumerated adapters into a selection tier.
-pub(super) fn classify_startup_attempt(
-    adapters: &[wgpu::Adapter],
+pub(super) fn adapter_tier_for_info(
+    info: &wgpu::AdapterInfo,
     display_is_x11: bool,
 ) -> StartupAttemptTier {
-    if adapters.is_empty() {
-        return StartupAttemptTier::Empty;
+    if info.device_type != wgpu::DeviceType::Cpu {
+        StartupAttemptTier::Hardware
+    } else if display_is_x11 && lavapipe_drops_x11_frames(info) {
+        StartupAttemptTier::DegradedSoftware
+    } else {
+        StartupAttemptTier::Software
     }
+}
+
+/// Pure adapter-tier classifier over `AdapterInfo`, skipping any adapter
+/// already excluded by `choice`.
+pub(super) fn classify_startup_attempt_infos(
+    infos: &[wgpu::AdapterInfo],
+    display_is_x11: bool,
+    choice: &StartupAdapterChoice,
+) -> StartupAttemptTier {
     let mut has_usable_software = false;
     let mut has_degraded_software = false;
-    for adapter in adapters {
-        let info = adapter.get_info();
-        if info.device_type != wgpu::DeviceType::Cpu {
-            return StartupAttemptTier::Hardware;
+    for info in infos {
+        if choice.excludes(&AdapterIdentity::from_info(info)) {
+            continue;
         }
-        if display_is_x11 && lavapipe_drops_x11_frames(&info) {
-            has_degraded_software = true;
-        } else {
-            has_usable_software = true;
+        match adapter_tier_for_info(info, display_is_x11) {
+            StartupAttemptTier::Hardware => return StartupAttemptTier::Hardware,
+            StartupAttemptTier::Software => has_usable_software = true,
+            StartupAttemptTier::DegradedSoftware => has_degraded_software = true,
+            StartupAttemptTier::Empty => {}
         }
     }
     if has_usable_software {
@@ -1037,6 +1300,16 @@ pub(super) fn classify_startup_attempt(
     } else {
         StartupAttemptTier::Empty
     }
+}
+
+/// Classify a staged attempt's enumerated adapters into a selection tier.
+pub(super) fn classify_startup_attempt(
+    adapters: &[wgpu::Adapter],
+    display_is_x11: bool,
+    choice: &StartupAdapterChoice,
+) -> StartupAttemptTier {
+    let infos: Vec<wgpu::AdapterInfo> = adapters.iter().map(wgpu::Adapter::get_info).collect();
+    classify_startup_attempt_infos(&infos, display_is_x11, choice)
 }
 
 /// Pick the best staged attempt by tier: first `Hardware`, else first usable
@@ -1054,25 +1327,98 @@ pub(super) fn choose_startup_instance_tier(tiers: &[StartupAttemptTier]) -> Opti
     None
 }
 
-/// First attempt that enumerated something other than `DeviceType::Cpu`.
-/// CPU-only (Microsoft Basic Render or Vulkan llvmpipe) allows a later stage
-/// to win if that stage has hardware. When every attempt is empty or CPU-only,
-/// the first CPU-only attempt remains so the software last resort still runs.
-#[cfg(test)]
-pub(super) fn choose_startup_instance(attempts: &[Vec<wgpu::DeviceType>]) -> Option<usize> {
-    let tiers: Vec<StartupAttemptTier> = attempts
-        .iter()
-        .map(|types| {
-            if types.iter().any(|kind| *kind != wgpu::DeviceType::Cpu) {
-                StartupAttemptTier::Hardware
-            } else if types.iter().any(|kind| *kind == wgpu::DeviceType::Cpu) {
-                StartupAttemptTier::Software
-            } else {
-                StartupAttemptTier::Empty
+/// Quality of a software-capable earlier stage preserved while probing later
+/// fallback stages (e.g. Vulkan `llvmpipe` preserved while checking GL for
+/// hardware).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PreservedSoftwareTier {
+    None,
+    Usable,
+    Degraded,
+}
+
+pub(super) struct PreservedSoftwareStage {
+    pub instance: wgpu::Instance,
+    pub adapters: Vec<wgpu::Adapter>,
+    pub tier: PreservedSoftwareTier,
+}
+
+/// Next action after picking (or failing to pick) an adapter within the
+/// current startup backend stage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StageFallbackAction {
+    /// Request a device from this adapter in the current stage.
+    UseAdapter(usize),
+    /// No non-excluded hardware adapter remains usable in this stage, and
+    /// later backend stages (e.g. Linux GL fallback after Vulkan) are still
+    /// unprobed. `preserve_software` records whether the current stage still
+    /// has a software adapter to fall back to if later stages yield no
+    /// hardware (or fail).
+    ProbeRemainingStages {
+        preserve_software: PreservedSoftwareTier,
+    },
+    /// All backend stages have been probed and this stage yielded no better
+    /// tier than the previously preserved software stage (e.g. Vulkan
+    /// `llvmpipe` beats GL `llvmpipe`).
+    UseSoftwareFallback,
+    /// Every stage and fallback adapter is exhausted.
+    Exhausted,
+}
+
+pub(super) fn decide_stage_fallback(
+    pick: Option<(usize, StartupAttemptTier)>,
+    has_remaining_stages: bool,
+    preserved_software: PreservedSoftwareTier,
+) -> StageFallbackAction {
+    match pick {
+        Some((index, StartupAttemptTier::Hardware)) => StageFallbackAction::UseAdapter(index),
+        Some((_, tier @ (StartupAttemptTier::Software | StartupAttemptTier::DegradedSoftware)))
+            if has_remaining_stages =>
+        {
+            StageFallbackAction::ProbeRemainingStages {
+                preserve_software: match tier {
+                    StartupAttemptTier::Software => PreservedSoftwareTier::Usable,
+                    StartupAttemptTier::DegradedSoftware => PreservedSoftwareTier::Degraded,
+                    StartupAttemptTier::Hardware | StartupAttemptTier::Empty => unreachable!(),
+                },
             }
-        })
-        .collect();
-    choose_startup_instance_tier(&tiers)
+        }
+        Some((_, StartupAttemptTier::Software))
+            if preserved_software == PreservedSoftwareTier::Usable =>
+        {
+            StageFallbackAction::UseSoftwareFallback
+        }
+        Some((_, StartupAttemptTier::DegradedSoftware))
+            if preserved_software != PreservedSoftwareTier::None =>
+        {
+            StageFallbackAction::UseSoftwareFallback
+        }
+        Some((index, _)) => StageFallbackAction::UseAdapter(index),
+        None if has_remaining_stages => StageFallbackAction::ProbeRemainingStages {
+            preserve_software: PreservedSoftwareTier::None,
+        },
+        None if preserved_software != PreservedSoftwareTier::None => {
+            StageFallbackAction::UseSoftwareFallback
+        }
+        None => StageFallbackAction::Exhausted,
+    }
+}
+
+/// Unprobed fallback stages left when an earlier stage stopped on `Hardware`.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct RemainingStartupPlan<D> {
+    pub attempts: Vec<InstanceBackendAttempt>,
+    pub display: Option<D>,
+}
+
+/// Result of probing a staged backend plan, retaining any unprobed fallback
+/// stages so surface-incompatible or device-creation failures can lazily
+/// advance into the next backend (e.g. Linux GL after Vulkan).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct OpenedStartupInstance<I, A, D> {
+    pub instance: I,
+    pub adapters: Vec<A>,
+    pub remaining: RemainingStartupPlan<D>,
 }
 
 fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
@@ -1093,7 +1439,7 @@ pub(super) fn run_startup_backend_plan<I, A, D, Probe, Classify>(
     mut display: Option<D>,
     mut probe: Probe,
     mut classify: Classify,
-) -> Result<(I, Vec<A>), String>
+) -> Result<OpenedStartupInstance<I, A, D>, String>
 where
     Probe: FnMut(wgpu::Backends, Option<D>) -> (I, Vec<A>),
     Classify: FnMut(&[A]) -> StartupAttemptTier,
@@ -1102,8 +1448,9 @@ where
     let mut opened: Vec<Option<(I, Vec<A>)>> = Vec::with_capacity(plan_len);
     let mut tiers: Vec<StartupAttemptTier> = Vec::with_capacity(plan_len);
     let mut panic_messages: Vec<String> = Vec::new();
+    let mut attempts = plan.into_iter();
 
-    for attempt in plan {
+    while let Some(attempt) = attempts.next() {
         if attempt.fallback {
             tracing::warn!(
                 backends = ?attempt.backends,
@@ -1158,10 +1505,19 @@ where
         }
     }
 
+    let remaining = RemainingStartupPlan {
+        attempts: attempts.collect(),
+        display,
+    };
+
     let Some(index) = choose_startup_instance_tier(&tiers) else {
         tracing::error!("no adapter enumerated on any startup instance");
-        if let Some(last) = opened.into_iter().rev().flatten().next() {
-            return Ok(last);
+        if let Some((instance, adapters)) = opened.into_iter().rev().flatten().next() {
+            return Ok(OpenedStartupInstance {
+                instance,
+                adapters,
+                remaining,
+            });
         }
         return Err(if panic_messages.is_empty() {
             "no startup GPU backend attempt succeeded".to_string()
@@ -1178,53 +1534,116 @@ where
     ) {
         tracing::warn!("no hardware adapter on any startup instance; keeping the software adapter");
     }
-    Ok(opened
+    let (instance, adapters) = opened
         .swap_remove(index)
-        .expect("chosen startup instance slot must be populated"))
+        .expect("chosen startup instance slot must be populated");
+    Ok(OpenedStartupInstance {
+        instance,
+        adapters,
+        remaining,
+    })
 }
 
-/// Open the startup instance plan. Enumerate only each attempt's backends.
-/// A single attempt keeps the display handle. A multi-attempt plan attaches
-/// it to the GL instance, because DX12 and Vulkan do not use it.
-pub(super) fn open_startup_instance(
+/// Concrete staged backend plan carrying the descriptor and untouched display
+/// handle across lazy fallback stages.
+pub(super) struct PendingBackendStages {
+    attempts: Vec<InstanceBackendAttempt>,
     descriptor: wgpu::InstanceDescriptor,
-) -> Result<(wgpu::Instance, Vec<wgpu::Adapter>), String> {
-    let plan = instance_backend_plan(
-        host_startup_os(),
-        startup_backend_policy(),
-        descriptor.backends,
-    );
-    tracing::info!(
-        attempts = ?plan.iter().map(|attempt| attempt.backends).collect::<Vec<_>>(),
-        "startup instance backend plan"
-    );
-    let display_is_x11 = descriptor.display.as_ref().is_some_and(|handle| {
-        handle.display_handle().is_ok_and(|raw| {
-            matches!(
-                raw.as_raw(),
-                RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_)
-            )
+    display_is_x11: bool,
+}
+
+pub(super) struct OpenedStartupStage {
+    pub instance: wgpu::Instance,
+    pub adapters: Vec<wgpu::Adapter>,
+    pub remaining: PendingBackendStages,
+}
+
+impl PendingBackendStages {
+    pub(super) fn from_descriptor(descriptor: wgpu::InstanceDescriptor) -> Self {
+        let attempts = instance_backend_plan(
+            host_startup_os(),
+            startup_backend_policy(),
+            descriptor.backends,
+        );
+        tracing::info!(
+            attempts = ?attempts.iter().map(|attempt| attempt.backends).collect::<Vec<_>>(),
+            "startup instance backend plan"
+        );
+        let display_is_x11 = descriptor.display.as_ref().is_some_and(|handle| {
+            handle.display_handle().is_ok_and(|raw| {
+                matches!(
+                    raw.as_raw(),
+                    RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_)
+                )
+            })
+        });
+        Self {
+            attempts,
+            descriptor,
+            display_is_x11,
+        }
+    }
+
+    pub(super) fn empty() -> Self {
+        Self {
+            attempts: Vec::new(),
+            descriptor: wgpu::InstanceDescriptor::new_without_display_handle(),
+            display_is_x11: false,
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.attempts.is_empty()
+    }
+
+    /// Open the next stage(s) in the plan, skipping any adapters already
+    /// excluded by `choice`.
+    pub(super) fn open_next(
+        self,
+        choice: &StartupAdapterChoice,
+    ) -> Result<OpenedStartupStage, String> {
+        let Self {
+            attempts,
+            descriptor,
+            display_is_x11,
+        } = self;
+        let orig_backends = descriptor.backends;
+        let flags = descriptor.flags;
+        let memory_budget_thresholds = descriptor.memory_budget_thresholds;
+        let backend_options = descriptor.backend_options;
+        let probe_options = backend_options.clone();
+        let opened = run_startup_backend_plan(
+            attempts,
+            descriptor.display,
+            move |backends, attempt_display| {
+                let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                    backends,
+                    flags,
+                    memory_budget_thresholds,
+                    backend_options: probe_options.clone(),
+                    display: attempt_display,
+                });
+                let adapters = pollster::block_on(instance.enumerate_adapters(backends));
+                (instance, adapters)
+            },
+            move |adapters| classify_startup_attempt(adapters, display_is_x11, choice),
+        )?;
+        Ok(OpenedStartupStage {
+            instance: opened.instance,
+            adapters: opened.adapters,
+            remaining: Self {
+                attempts: opened.remaining.attempts,
+                descriptor: wgpu::InstanceDescriptor {
+                    backends: orig_backends,
+                    flags,
+                    memory_budget_thresholds,
+                    backend_options,
+                    display: opened.remaining.display,
+                },
+                display_is_x11,
+            },
         })
-    });
-    let flags = descriptor.flags;
-    let memory_budget_thresholds = descriptor.memory_budget_thresholds;
-    let backend_options = descriptor.backend_options;
-    run_startup_backend_plan(
-        plan,
-        descriptor.display,
-        move |backends, attempt_display| {
-            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-                backends,
-                flags,
-                memory_budget_thresholds,
-                backend_options: backend_options.clone(),
-                display: attempt_display,
-            });
-            let adapters = pollster::block_on(instance.enumerate_adapters(backends));
-            (instance, adapters)
-        },
-        move |adapters| classify_startup_attempt(adapters, display_is_x11),
-    )
+    }
 }
 
 /// Where the 10s startup budget is waiting. Enumeration has no adapter yet.
