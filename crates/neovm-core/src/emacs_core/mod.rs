@@ -541,6 +541,10 @@ mod architecture_aot_abi_tag_history_guard_test;
 #[path = "tests/architecture/trybuild_os_lock_guard_test.rs"]
 mod architecture_trybuild_os_lock_guard_test;
 
+#[cfg(test)]
+#[path = "tests/architecture/collection_reads_holders_guard_test.rs"]
+mod architecture_collection_reads_holders_guard_test;
+
 // Booted-Context tests re-homed from neovm-value (TEST-SUPPORT-DESIGN 1a,
 // lead ruling 01:1xZ option A). Bodies/test names/assertions unchanged.
 #[cfg(test)]

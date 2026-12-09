@@ -803,12 +803,11 @@ fn p2b_r5_e2e_byte_compiled_sit_for_worker_never_delays_main_key_handling() {
     let mut context = crate::test_utils::runtime_startup_context();
     context.set_green_threading_mode_at_construction_for_test();
     let publisher = HostInputPublisher::install(&mut context);
-    // Start Green runtime and opt this hosted input session into Phase 2 hosted
-    // parallel-era admission so `neomacs-make-parallel-thread` admits `r5-worker`.
+    // Start Green runtime so `neomacs-make-parallel-thread` admits `r5-worker`
+    // in this hosted input session (Step 11 P3 lifts HostedSession refusal).
     context
         .eval_str(r#"(thread-join (make-thread (lambda () t) "r5-boot"))"#)
         .expect("boot green runtime");
-    context.set_allow_hosted_parallel_era(true);
 
     // Spawn a byte-compiled parallel worker looping `(while r5-keep (sit-for 10))`.
     let spawned = context

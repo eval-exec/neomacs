@@ -252,7 +252,6 @@ fn hosted_parallel() -> (Context, Rc<RefCell<Recorded>>) {
     let recorded = Rc::new(RefCell::new(Recorded::default()));
     ctx.set_display_host(Box::new(RecordingHost(Rc::clone(&recorded))));
     assert!(ctx.in_hosted_green_session());
-    ctx.set_allow_hosted_parallel_era(true);
     (ctx, recorded)
 }
 

@@ -514,6 +514,39 @@ impl RedisplayRuntime {
         }
     }
 
+    /// Release all retained layout/query/scroll caches holding
+    /// `CollectionReads` observation certificates (or `OwnedRoots`) before a
+    /// parallel-era heap transfer or teardown (`Step 11 P3 M1/M2`).
+    ///
+    /// Keeps `reentrant_query_engine` intact (releasing only its inner
+    /// `LayoutEngine`'s caches) so GUI sessions do not pay a system-font scan
+    /// stall on the next `window-end` in a scroll hook. Returns an explicit
+    /// error instead of silently skipping if either engine is actively
+    /// borrowed or `InPass`.
+    pub fn release_observation_certificates(
+        &self,
+    ) -> Result<(), neovm_core::emacs_core::eval::DisplayAuthorityCertificateReleaseError> {
+        use neovm_core::emacs_core::eval::DisplayAuthorityCertificateReleaseError;
+
+        let mut slot = self
+            .engine
+            .try_borrow_mut()
+            .map_err(|_| DisplayAuthorityCertificateReleaseError::EngineBusy)?;
+        let EngineSlot::Idle(engine) = &mut *slot else {
+            return Err(DisplayAuthorityCertificateReleaseError::EngineBusy);
+        };
+        let mut reentrant = self
+            .reentrant_query_engine
+            .try_borrow_mut()
+            .map_err(|_| DisplayAuthorityCertificateReleaseError::ReentrantQueryEngineBusy)?;
+
+        engine.release_observation_certificates();
+        if let Some(query_engine) = reentrant.as_mut() {
+            query_engine.release_observation_certificates();
+        }
+        Ok(())
+    }
+
     /// Construct a runtime without the expensive scalable-font database.
     /// GUI startup enables it explicitly; TTY keeps cell metrics.
     pub fn new_without_font_metrics() -> Self {
@@ -887,6 +920,14 @@ impl RedisplayRuntime {
             query_engine.synchronize(self.query_seed.borrow().clone());
         }
         Some(query_engine)
+    }
+}
+
+impl neovm_core::emacs_core::eval::DisplayAuthority for RedisplayRuntime {
+    fn release_observation_certificates(
+        &self,
+    ) -> Result<(), neovm_core::emacs_core::eval::DisplayAuthorityCertificateReleaseError> {
+        RedisplayRuntime::release_observation_certificates(self)
     }
 }
 

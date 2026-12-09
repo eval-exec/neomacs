@@ -178,13 +178,16 @@ struct CellAssertionPin {
 /// After adding `mode_line_buffer_default_oracle.rs::format_mode_line_omitted_buffer_defaults_to_window_buffer_like_gnu`
 /// (`LispOracleOrProperty`):
 /// `min_total = 1213, min_text_and_cells = 1004, text_and_face = 2, text_only = 207, blocked_chrome_divergence = 0`.
+/// After adding the 2 `hosted_parallel_opt_in.rs` hosted-TUI parallel-admission
+/// and zero-opt-in lifecycle rows (`EventOrProcessRouting`):
+/// `min_total = 1215, min_text_and_cells = 1004, text_and_face = 2, text_only = 209, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1213,
+        min_total: 1215,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 207,
+        text_only: 209,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -461,6 +464,18 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "zero_chrome_and_one_row_window_skip_matches_gnu",
         kind: NonCellAssertionKind::LispOracleOrProperty,
         reason: "Lisp redisplay mutation/hook-count trace oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/hosted_parallel_opt_in.rs",
+        test: "hosted_tui_make_thread_only_keeps_parallel_era_inactive",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "Step 11 P3 hosted-TUI zero-opt-in parallel-era lifecycle check",
+    },
+    NonCellAllowance {
+        file: "tests/hosted_parallel_opt_in.rs",
+        test: "hosted_tui_opt_in_parallel_thread_admits_without_env_and_runs_process_wait",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "Step 11 P3 hosted-TUI BetweenCommands parallel admission and process-wait routing check",
     },
     NonCellAllowance {
         file: "tests/ibuffer.rs",

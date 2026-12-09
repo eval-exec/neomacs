@@ -641,8 +641,8 @@ fn jit_compiled_tight_loop_on_main_cg_interrupts_and_matches_gnu() {
      (let ((inhibit-quit nil))
        ;; Warm `cg-tight-loop` past Neomacs's JIT HOT_THRESHOLD (1000) so Main
        ;; enters native JIT code before `C-g` arrives (GNU runs the identical
-       ;; byte-code object; interactive hosted TUI permanently refuses parallel
-       ;; era open with `HostedSession`, so `nmjit` Main-quit parity is covered
+       ;; byte-code object; this session never calls `neomacs-make-parallel-thread`,
+       ;; so legacy JIT stays intact, while `nmjit` Main-quit parity is covered
        ;; by `slice_3_1_tests::nmjit_main_compiled_loop_*`).
        (let ((k 0))
          (while (< k 1200)

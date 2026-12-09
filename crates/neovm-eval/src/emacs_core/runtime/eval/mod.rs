@@ -98,7 +98,10 @@ pub(crate) use world::load_turn::LoadTurn;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use world::sole_owner::SoleOwnerDriver;
-pub use world::{ContextShutdownError, DisplayAuthorityError, ObarrayWriteAccess, WorldEra};
+pub use world::{
+    ContextShutdownError, DisplayAuthority, DisplayAuthorityCertificateReleaseError,
+    DisplayAuthorityError, ObarrayWriteAccess, WorldEra,
+};
 pub(crate) use world::{OwnedRootRegistryView, WorldView};
 
 pub(crate) mod subr_abi;

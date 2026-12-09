@@ -1779,6 +1779,13 @@ pub(crate) struct Control {
     /// mirrored onto `quit_request_mirror` so non-Main owners and `quit-flag`
     /// forwarding pay one atomic load and zero `Control` mutex locks (#18052 F7).
     main_owns_keyboard_quit_fast: std::sync::atomic::AtomicBool,
+    /// Lock-free mirror of `Control::queued_native_work(state) == NativeWork::Ready`
+    /// (`Step 11 P3` Condition 4). Synced under `Control::state`'s mutex on every
+    /// `ControlStateGuard` drop and before every `Condvar::wait`, so there is no
+    /// lost-wake window between enqueueing a `DisplayHost` hop / `MainJob` and
+    /// publishing the flag. Shared by `BetweenCommands` (`between_commands.rs`)
+    /// and `IdleWindow::BetweenCommands` (`transfer_era_idle_window`).
+    pending_host_service_fast: std::sync::atomic::AtomicBool,
     quit_request_mirror: OnceLock<neovm_value::quit::QuitRequest>,
     /// Debug-only non-zero token of the OS thread currently holding `self.state`
     /// (zero when unlocked, zero TLS). Guards the lock-order invariant
@@ -1958,6 +1965,7 @@ impl<'a> ControlStateGuard<'a> {
     fn into_raw_synced(mut self) -> MutexGuard<'a, ControlState> {
         let guard = self.guard.take().expect("ControlStateGuard still held");
         self.control.sync_main_owns_keyboard_quit(&guard);
+        self.control.sync_pending_host_service(&guard);
         #[cfg(debug_assertions)]
         self.control
             .state_holder_tid
@@ -1986,6 +1994,7 @@ impl Drop for ControlStateGuard<'_> {
     fn drop(&mut self) {
         if let Some(guard) = self.guard.take() {
             self.control.sync_main_owns_keyboard_quit(&guard);
+            self.control.sync_pending_host_service(&guard);
             #[cfg(debug_assertions)]
             self.control
                 .state_holder_tid
@@ -2327,6 +2336,43 @@ impl Control {
             control: self,
             guard: Some(guard),
         }
+    }
+
+    #[inline(always)]
+    fn sync_pending_host_service(&self, state: &ControlState) {
+        // Fast path (Step 11 P3 Green20): when both queues are empty and
+        // `pending_host_service_fast` is already `false`, `queued_native_work`
+        // is guaranteed `Idle` with no state transition needed. Keeping the
+        // empty check inline and moving the slow path out-of-line avoids
+        // spilling callee-saved registers or calling `queued_native_work` on
+        // every `Control::state()` unlock.
+        if state.pending_acquires.is_empty()
+            && state.pending_services.is_empty()
+            && !self
+                .pending_host_service_fast
+                .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return;
+        }
+        self.sync_pending_host_service_slow(state);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn sync_pending_host_service_slow(&self, state: &ControlState) {
+        let pending = Self::queued_native_work(state) == NativeWork::Ready;
+        // `Control.state` mutex serializes all writers to
+        // `pending_host_service_fast`; skip the `Release` store when unchanged
+        // so unrelated lock drops do not dirty the shared cache line.
+        if self
+            .pending_host_service_fast
+            .load(std::sync::atomic::Ordering::Relaxed)
+            == pending
+        {
+            return;
+        }
+        self.pending_host_service_fast
+            .store(pending, std::sync::atomic::Ordering::Release);
     }
 
     #[inline]
@@ -3034,6 +3080,7 @@ impl Control {
         }
         state.pending_services.push_back(plan.key);
         drop(state);
+        self.metadata_changed.notify_all();
         self.nudge_main(crate::host_effect::wake::ControlNudge::HostServiceReady);
         let mut state = self.state();
         loop {
@@ -3285,24 +3332,6 @@ impl Control {
         }
     }
 
-    /// Only the rooted registration, never a generic wake, starts a service.
-    /// Main's original wait and its ordinary FIFO position remain untouched.
-    #[allow(
-        dead_code,
-        reason = "dormant service API; hosted activation remains refused"
-    )]
-    pub(crate) fn transfer_to_service(
-        &self,
-        slice: &ReservedServiceSlice,
-        baton: TurnRight,
-    ) -> Result<ServiceTransfer, ServiceTransferRefusal> {
-        let plan = match self.prepare_service_transfer(slice) {
-            Ok(plan) => plan,
-            Err(reason) => return Err(ServiceTransferRefusal { reason, baton }),
-        };
-        self.transfer_prepared_service(plan, baton)
-    }
-
     pub(crate) fn prepare_service_transfer(
         &self,
         slice: &ReservedServiceSlice,
@@ -3387,6 +3416,7 @@ impl Control {
             Some(OwnerLocation::NativeReleased) => {
                 state.pending_services.push_back(slice.key);
                 drop(state);
+                self.metadata_changed.notify_all();
                 self.nudge_main(crate::host_effect::wake::ControlNudge::HostServiceReady);
                 Ok(ServiceTransfer::Queued(baton))
             }
@@ -3402,34 +3432,6 @@ impl Control {
                 })
             }
         }
-    }
-
-    /// Called on main's acquire path before its Lisp continuation is restored.
-    #[allow(
-        dead_code,
-        reason = "dormant service API; hosted activation remains refused"
-    )]
-    pub(crate) fn take_queued_service(
-        &self,
-        baton: TurnRight,
-    ) -> Result<Wake, ServiceTransferRefusal> {
-        let mut state = self.state();
-        if state.main_os_thread != Some(std::thread::current().id()) {
-            return Err(ServiceTransferRefusal {
-                reason: ServiceRefusal::WrongMainThread,
-                baton,
-            });
-        }
-        state
-            .physical
-            .insert(ThreadKey::Main, OwnerLocation::Receiving);
-        if let Some(turn) = Self::pick_service(&mut state) {
-            return Ok(Self::native_wake(turn, baton));
-        }
-        state
-            .physical
-            .insert(ThreadKey::Main, OwnerLocation::Running);
-        Ok(Wake::Resume(baton))
     }
 
     /// The service result was committed to the registry first. An immediate
@@ -4050,6 +4052,7 @@ impl Control {
                 Self::coalesce_request_locked(&mut state);
                 let port = Self::take_era_port_if_requested(&mut state);
                 drop(state);
+                self.metadata_changed.notify_all();
                 Ok(self.reacquire_era_wake(ThreadKey::Main, port, receiver))
             }
             NativeRelease::Transferred => {
@@ -4062,6 +4065,7 @@ impl Control {
                 Self::coalesce_request_locked(&mut state);
                 let port = Self::take_era_port_if_requested(&mut state);
                 drop(state);
+                self.metadata_changed.notify_all();
                 if port.is_some() {
                     Ok(self.reacquire_era_wake(ThreadKey::Main, port, receiver))
                 } else {
@@ -4217,58 +4221,9 @@ impl Control {
         }
     }
 
-    #[allow(
-        dead_code,
-        reason = "dormant service API; hosted activation remains refused"
-    )]
-    pub(crate) fn wait_queued_service(
-        &self,
-        slice: &ReservedServiceSlice,
-        baton: TurnRight,
-    ) -> Result<ServiceTransfer, ServiceTransferRefusal> {
-        let plan = match self.prepare_service_transfer(slice) {
-            Ok(plan) => plan,
-            Err(reason) => return Err(ServiceTransferRefusal { reason, baton }),
-        };
-        self.wait_queued_prepared(plan, baton)
-    }
-
-    /// A main native wait returning without the Baton announces that its
-    /// receive loop can now accept service turns, preserving the original Wait.
+    /// Test-only helper announcing Main's physical release without altering
+    /// its semantic Wait or making a peer runnable.
     #[cfg(test)]
-    #[allow(
-        dead_code,
-        reason = "dormant service API; hosted activation remains refused"
-    )]
-    pub(crate) fn main_native_acquire(&self, receiver: &mpsc::Receiver<Wake>) -> Wake {
-        {
-            let mut state = self.state();
-            if state.main_os_thread != Some(std::thread::current().id())
-                || state.physical.get(&ThreadKey::Main) != Some(&OwnerLocation::NativeReleased)
-            {
-                std::process::abort()
-            }
-            state
-                .physical
-                .insert(ThreadKey::Main, OwnerLocation::Receiving);
-        }
-        self.metadata_changed.notify_all();
-        self.notify_select();
-        match receiver.recv() {
-            Ok(wake) => {
-                wake.baton().enter();
-                wake
-            }
-            Err(_) => std::process::abort(),
-        }
-    }
-
-    /// The existing native blocking wrapper announces its physical release;
-    /// this does not alter the owner's semantic Wait or make a peer runnable.
-    #[allow(
-        dead_code,
-        reason = "dormant service API; hosted activation remains refused"
-    )]
     pub(crate) fn main_native_released(&self) -> Result<(), ServiceRefusal> {
         let mut state = self.state();
         if state.main_os_thread != Some(std::thread::current().id()) {
@@ -4411,6 +4366,7 @@ impl Control {
             }
         };
         if should_notify {
+            self.metadata_changed.notify_all();
             self.notify_select();
         }
     }
@@ -4705,6 +4661,21 @@ impl Control {
         }
         let state = self.state();
         self.era_ring_waiter(&state)
+    }
+
+    /// Lock-free check for whether any `DisplayHost` (`NativeHost`) or
+    /// dispatch-eligible `MainJob` service is queued for Main (`Step 11 P3`
+    /// Condition 4).
+    ///
+    /// Synced under `Control::state`'s mutex in [`ControlStateGuard`] (on drop
+    /// and before every `Condvar::wait`) so there is no lost-wake window
+    /// between enqueueing a service and raising the flag. Used by both
+    /// `BetweenCommands` (`between_commands.rs`) and
+    /// `IdleWindow::BetweenCommands` (`transfer_era_idle_window`).
+    #[inline]
+    pub(crate) fn has_pending_host_service(&self) -> bool {
+        self.pending_host_service_fast
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Register an opt-in parallel owner with Green `Control` (E5.3 D1, D2).
@@ -6598,7 +6569,20 @@ impl Control {
         None
     }
 
+    #[inline(always)]
     pub(crate) fn queued_native_work(state: &ControlState) -> NativeWork {
+        // Fast path (Step 11 P3 M6 + Green20): inline the empty-queue check
+        // and keep the non-empty scan out-of-line so empty unlocks/checks
+        // never pay the slow-path prologue.
+        if state.pending_acquires.is_empty() && state.pending_services.is_empty() {
+            return NativeWork::Idle;
+        }
+        Self::queued_native_work_nonempty(state)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn queued_native_work_nonempty(state: &ControlState) -> NativeWork {
         let main_job_eligible = Self::main_job_dispatch_eligible(state);
         if state.pending_acquires.iter().any(|acquire| match acquire {
             NativeAcquire::Pump => Self::pending_native(state) == NativeWork::Ready,
@@ -7970,13 +7954,21 @@ impl Control {
             Self::note_continuation_release(&mut state, me);
             Self::set_wait(&mut state, me, Wait::Select { wait_end: deadline });
             state.physical.insert(me, OwnerLocation::Receiving);
+            self.sync_pending_host_service(&state);
             let keep_turn = state.closing
                 || state.parallel_participant_count() == 0
                 || match &window {
-                    // A parallel serial turn already queued on the ring:
-                    // `transfer_era` Case (ii) yields `WorldTurn` directly to
-                    // the keeper.
-                    IdleWindow::BetweenCommands { .. } => self.era_ring_waiter(&state),
+                    // A parallel serial turn already queued on the ring, or a
+                    // queued DisplayHost / MainJob service waiting for Main:
+                    // `transfer_era` yields directly to the keeper / drains the
+                    // service without releasing into a FairnessSlice stall.
+                    IdleWindow::BetweenCommands { .. } => {
+                        debug_assert_eq!(
+                            self.has_pending_host_service(),
+                            Self::queued_native_work(&state) == NativeWork::Ready,
+                        );
+                        self.era_ring_waiter(&state) || self.has_pending_host_service()
+                    }
                     IdleWindow::YieldHandBack { .. } => false,
                 };
             if keep_turn {
@@ -8020,7 +8012,14 @@ impl Control {
             let now = Instant::now();
             let wait_step = match &window {
                 IdleWindow::BetweenCommands { .. } => {
-                    if self.era_ring_waiter(&state) || (now >= deadline && waited_once) {
+                    debug_assert_eq!(
+                        self.has_pending_host_service(),
+                        Self::queued_native_work(&state) == NativeWork::Ready,
+                    );
+                    if self.era_ring_waiter(&state)
+                        || self.has_pending_host_service()
+                        || (now >= deadline && waited_once)
+                    {
                         break;
                     }
                     let remaining = if now < deadline {
@@ -8604,6 +8603,7 @@ impl Control {
             Self::coalesce_request_locked(&mut state);
             (target, key)
         };
+        self.metadata_changed.notify_all();
         self.nudge_main(crate::host_effect::wake::ControlNudge::HostServiceReady);
         self.notify_select();
         Ok((target, key))

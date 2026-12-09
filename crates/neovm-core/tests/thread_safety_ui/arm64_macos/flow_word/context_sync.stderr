@@ -257,7 +257,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `Cell<bool>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
-           `RefCell<Option<Rc<(dyn std::any::Any + 'static)>>>: std::marker::Sync`
+           `RefCell<Option<Rc<(dyn DisplayAuthority + 'static)>>>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `RefCell<eval::frontend_seams::FrontendSeams>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
@@ -297,7 +297,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `*mut GcHeader: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
-           `Rc<(dyn std::any::Any + 'static)>: Send`
+           `Rc<(dyn DisplayAuthority + 'static)>: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `NonNull<[Op]>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
@@ -354,6 +354,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `(dyn FontDriver + 'static): Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `(dyn for<'a> FnMut(&'a mut neovm_core::Context, FrameId, WindowId, WindowLayoutQueryScope) -> WindowLayoutQueryOutcome + 'static): Send`
+           which is required by `neovm_core::Context: std::marker::Sync`
+           `*mut u8: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `NonNull<ByteCodeFunction>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
@@ -422,8 +424,6 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `NonNull<LispBufferLocalValue>: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `NonNull<LispFwd>: Send`
-           which is required by `neovm_core::Context: std::marker::Sync`
-           `*mut u8: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `*mut ConsCell: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`

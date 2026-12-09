@@ -171,11 +171,13 @@ struct World {
     /// default / no-opt-in path never touches this lock.
     parallel_activation:
         std::sync::Mutex<super::parallel_entry::between_commands::ParallelActivationState>,
-    /// The one display authority (C4b-redisplay R2). Type-erased because the
-    /// frontend crate is above this one. Non-Send by construction: installed
+    /// The one display authority (C4b-redisplay R2 + Step 11 P3). Every
+    /// installed display authority implements [`DisplayAuthority`] so it
+    /// must release retained `CollectionReads` observation certificates before
+    /// an era heap transfer or teardown. Non-Send by construction: installed
     /// once, and obtained only as an owned `Rc` clone under the Baton, so no
     /// World borrow spans a redisplay callback or a park.
-    display_authority: RefCell<Option<Rc<dyn Any>>>,
+    display_authority: RefCell<Option<Rc<dyn DisplayAuthority>>>,
     /// The frontend's display seams (C4b-redisplay R3): one registration per
     /// World, reached by every owner through a zero-capture forwarder in its
     /// `Context` field. A seam is lent out for the length of one call, so no
@@ -250,6 +252,30 @@ pub enum DisplayAuthorityError {
     Missing,
     AlreadyInstalled,
     TypeMismatch,
+}
+
+/// Why a [`DisplayAuthority`] could not release its retained `CollectionReads`
+/// observation certificates at an era-transition boundary (`Step 11 P3 M2`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayAuthorityCertificateReleaseError {
+    /// The primary layout engine is actively borrowed or inside a pass (`EngineSlot::InPass`).
+    EngineBusy,
+    /// The reentrant window-layout query engine is actively borrowed.
+    ReentrantQueryEngineBusy,
+}
+
+/// Typed World-owned frontend display authority (C4b-redisplay R2 + Step 11 P3).
+///
+/// Every installed display authority must implement
+/// [`Self::release_observation_certificates`] so no hook-less install path can
+/// silently leave `CollectionReads` certificates leased across an era transfer
+/// or teardown.
+pub trait DisplayAuthority: Any {
+    /// Drop all memoized `CollectionReads` observation certificates held by
+    /// this authority without discarding pre-warmed font/query engines.
+    fn release_observation_certificates(
+        &self,
+    ) -> Result<(), DisplayAuthorityCertificateReleaseError>;
 }
 
 impl WorldLease {
@@ -352,12 +378,12 @@ impl WorldLease {
             .unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Install the one display authority. A second install is an invariant
-    /// violation, not a replacement: the stored concrete type is fixed by the
-    /// single typed install site in the frontend.
+    /// Install the one typed display authority. A second install is an
+    /// invariant violation, not a replacement: the stored concrete type is
+    /// fixed by the single typed install site in the frontend.
     pub(in crate::emacs_core::eval) fn install_display_authority(
         &self,
-        authority: Rc<dyn Any>,
+        authority: Rc<dyn DisplayAuthority>,
     ) -> Result<(), DisplayAuthorityError> {
         let mut slot = self.0.display_authority.borrow_mut();
         if slot.is_some() {
@@ -367,10 +393,28 @@ impl WorldLease {
         Ok(())
     }
 
-    /// Clone the installed authority. The `RefCell` borrow ends inside this
-    /// accessor; the caller holds only the returned owned handle.
+    /// Clone the installed authority as `Rc<dyn Any>` for the frontend's single
+    /// typed downcast site. The `RefCell` borrow ends inside this accessor;
+    /// the caller holds only the returned owned handle.
     pub(in crate::emacs_core::eval) fn display_authority(&self) -> Option<Rc<dyn Any>> {
-        self.0.display_authority.borrow().clone()
+        self.0
+            .display_authority
+            .borrow()
+            .as_ref()
+            .map(|authority| Rc::clone(authority) as Rc<dyn Any>)
+    }
+
+    /// Release all retained `CollectionReads` observation certificates held by
+    /// the installed display authority, if any. The `RefCell` borrow ends
+    /// before invoking the authority method.
+    pub(in crate::emacs_core::eval) fn release_display_authority_observation_certificates(
+        &self,
+    ) -> Result<(), DisplayAuthorityCertificateReleaseError> {
+        let authority = self.0.display_authority.borrow().as_ref().map(Rc::clone);
+        match authority {
+            Some(authority) => authority.release_observation_certificates(),
+            None => Ok(()),
+        }
     }
 
     /// The World's frontend seam registry (R3). Callers borrow it only inside
@@ -2051,14 +2095,14 @@ impl Context {
         self.obarray.lease.mark_legacy_jit_withdrawn();
     }
 
-    /// Install the one display authority for this World. The frontend calls
-    /// this once at display startup; a second install is an internal error.
-    /// The Baton guard is a debug invariant: a Green owner must hold the
-    /// Baton, and Sim has no second owner to compare against.
+    /// Install the one typed display authority for this World. The frontend
+    /// calls this once at display startup; a second install is an internal
+    /// error. The Baton guard is a debug invariant: a Green owner must hold
+    /// the Baton, and Sim has no second owner to compare against.
     #[doc(hidden)]
     pub fn install_display_authority(
         &self,
-        authority: Rc<dyn Any>,
+        authority: Rc<dyn DisplayAuthority>,
     ) -> Result<(), DisplayAuthorityError> {
         debug_assert!(self.display_authority_baton_ok());
         self.obarray.lease.install_display_authority(authority)

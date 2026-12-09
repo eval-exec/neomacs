@@ -499,7 +499,10 @@ mod overline_margin_gui_oracle;
 #[cfg(target_os = "linux")]
 #[path = "motion_snapshot_admission_gui_oracle.rs"]
 mod motion_snapshot_admission_gui_oracle;
-
 #[cfg(target_os = "linux")]
 #[path = "clipboard_crlf_gui_oracle.rs"]
 mod clipboard_crlf_gui_oracle;
+
+#[cfg(target_os = "linux")]
+#[path = "hosted_parallel_opt_in_gui.rs"]
+mod hosted_parallel_opt_in_gui;

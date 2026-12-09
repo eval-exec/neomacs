@@ -101,9 +101,16 @@ fn admit_parallel(eval: &Context) -> Result<ParallelAdmission, NMutatorEntryErro
 
 /// `(neomacs-make-parallel-thread FUNCTION &optional NAME BUFFER-DISPOSITION)`.
 ///
-/// Ask for parallel execution of FUNCTION; when it is refused, start the
-/// ordinary thread `make-thread` would. Either way the result is a thread
-/// object with the standard semantics.
+/// Ask for parallel execution of FUNCTION in either batch or hosted
+/// (GUI/TUI/daemon) sessions; when admission is refused or deferred to the
+/// next top-level command boundary, start the ordinary thread `make-thread`
+/// would. Either way the result is a thread object with standard semantics.
+///
+/// Caveat: opening the parallel era in a hosted session currently withdraws
+/// Main's legacy serial JIT for the remainder of the session, exactly as in
+/// `--batch`, until the parallel-safe JIT replaces it. Sessions that never
+/// call `neomacs-make-parallel-thread` remain untouched (zero keeper threads,
+/// legacy JIT intact).
 #[doc(hidden)]
 pub fn builtin_neomacs_make_parallel_thread(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     match admit_parallel(eval) {

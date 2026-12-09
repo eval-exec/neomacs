@@ -2725,7 +2725,6 @@ fn subr_p4_probe_foreign_parallel_key(c: &mut Context) -> EvalResult {
 /// `neomacs-make-parallel-thread` spawns real hosted parallel owners.
 fn hosted_parallel_era() -> Context {
     let mut ctx = hosted();
-    ctx.set_allow_hosted_parallel_era(true);
     ctx.ensure_live_parallel_era()
         .expect("open live parallel era in hosted session");
     ctx
@@ -3737,5 +3736,339 @@ fn p4_ma_running_owner_and_parked_main_job_owner_one_cg_delivers_exactly_one_qui
         assert_eq!(runtime.control.active_service_count_for_test(), 0);
         assert!(runtime.control.host_roots_is_empty());
     });
+    ctx.green_teardown();
+}
+
+/// Helper: enter top-level `BetweenCommands` and upgrade a hosted context to
+/// `ParallelActivationTag::Active` with a live parallel era open.
+fn enter_hosted_active_between_commands(
+    ctx: &mut Context,
+) -> (
+    usize,
+    crate::emacs_core::eval::parallel_entry::between_commands::CommandLoopBaselineGuard,
+) {
+    ctx.set_variable("noninteractive", Value::NIL);
+    ctx.command_loop_mut().running = true;
+    ctx.command_loop_mut().recursive_depth = 1;
+    let outer = ctx.specpdl().len();
+    let guard = ctx
+        .enter_command_loop_baseline_scope(outer, true)
+        .expect("specbind baseline")
+        .expect("top-level command loop baseline guard");
+    ctx.arm_pending_upgrade_for_test();
+    ctx.parallel_between_commands_boundary()
+        .expect("hosted session upgrades to Active");
+    assert!(
+        ctx.is_parallel_activation_active_for_test(),
+        "hosted BetweenCommands must be Active"
+    );
+    (outer, guard)
+}
+
+/// Step 11 P3 Condition 4 (Row 4a — `MainJob` zero-16ms-stall drain):
+/// A parallel owner queues a `MainJob` (`main-job-set-flag 303`) while Main is
+/// inside a stack-pinning `ModalRealWait` (`main-job-native-probe`), leaving
+/// the `MainJob` `Reserved` in `pending_services` when Main returns to
+/// `Running` with `era_ring_waiter_raised_fast() == false`. With a 60 s
+/// `quantum_override`, a single `parallel_between_commands_boundary()` must
+/// immediately take `BurstYield` (`burst_yields == 1, fairness_releases == 0`)
+/// and drain the `MainJob` with zero 16 ms stall.
+#[test]
+fn p3_between_commands_drains_queued_main_job_without_16ms_stall() {
+    let _watchdog = Watchdog::arm("P3 Condition 4 BetweenCommands MainJob drain");
+    let mut ctx = hosted();
+    let (host_entered_tx, host_entered_rx) = mpsc::sync_channel::<()>(1);
+    let (release_host_tx, release_host_rx) = mpsc::sync_channel::<()>(1);
+    ctx.with_green_runtime(|runtime| {
+        runtime
+            .parked
+            .borrow_mut()
+            .services
+            .install_fixture_driver(move |scope| {
+                let _ = scope.take_arguments().expect("native selection args");
+                let _ = host_entered_tx.send(());
+                let _ = scope.receive_native(release_host_rx);
+                NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::SelectionReply(
+                    SelectionHostReply::Clipboard(None),
+                )))
+            });
+    });
+
+    let (outer, guard) = enter_hosted_active_between_commands(&mut ctx);
+    let control = ctx.green_control();
+    let control_bg = Arc::clone(&control);
+    let releaser = std::thread::spawn(move || {
+        host_entered_rx.recv().expect("main entered ModalRealWait");
+        // Wait until `p3-mj-worker`'s MainJob is queued in `pending_services`.
+        // Note: while Main is inside stack-pinning `ModalRealWait`,
+        // `main_job_dispatch_eligible` is false so `has_pending_host_service()`
+        // stays false until `ModalRealWait` unwinds and Main returns to Running.
+        while control_bg.pending_main_job_keys_for_test().is_empty() {
+            std::thread::yield_now();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let _ = release_host_tx.send(());
+    });
+
+    let spawned = eval(
+        &mut ctx,
+        "(progn
+           (setq p3-mj-worker
+                 (neomacs-make-parallel-thread
+                  (lambda () (main-job-set-flag 303))
+                  \"p3-mj-drain\"))
+           (main-job-native-probe)
+           (neomacs-thread-parallel-p p3-mj-worker))",
+    );
+    releaser.join().expect("releaser joined");
+    assert_eq!(spawned, "t");
+    assert!(
+        control.has_pending_host_service(),
+        "MainJob must remain queued when Main returns from ModalRealWait"
+    );
+    assert!(
+        !control.era_ring_waiter_raised_fast(),
+        "owner is parked on HostRequest, not queued on the keeper ring"
+    );
+
+    // Huge 60 s quantum: FairnessSlice CANNOT fire; ONLY `has_pending_host_service()`
+    // BurstYield can drain the MainJob on this boundary.
+    ctx.set_fairness_overrides_for_test(
+        Some(Duration::from_secs(60)),
+        Some(Duration::from_secs(5)),
+    );
+    let (burst_before, fairness_before) = ctx
+        .between_commands_counters_for_test()
+        .expect("active counters");
+    let start = std::time::Instant::now();
+    ctx.parallel_between_commands_boundary()
+        .expect("BetweenCommands drains queued MainJob");
+    let elapsed = start.elapsed();
+    let (burst_after, fairness_after) = ctx
+        .between_commands_counters_for_test()
+        .expect("active counters");
+
+    assert_eq!(
+        burst_after,
+        burst_before + 1,
+        "BetweenCommands must take BurstYield when MainJob is pending"
+    );
+    assert_eq!(
+        fairness_after, fairness_before,
+        "BetweenCommands must not fall back to FairnessSlice"
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "MainJob drain stalled unexpectedly: {elapsed:?}"
+    );
+    assert!(
+        !control.has_pending_host_service(),
+        "pending_host_service_fast must clear after drain"
+    );
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(list (thread-join p3-mj-worker) neovm--main-job-run-count)"
+        ),
+        "((303 . t) 1)"
+    );
+
+    drop(guard);
+    ctx.unbind_to(outer);
+    ctx.command_loop_mut().recursive_depth = 0;
+    ctx.command_loop_mut().running = false;
+    ctx.green_teardown();
+}
+
+/// Step 11 P3 Condition 4 (Row 4b — `DisplayHost` hop zero-16ms-stall drain):
+/// A `DisplayHost` (`NativeHost::FocusGuiFrame`) request is queued in
+/// `pending_services` while Main is `Running` at `BetweenCommands` with
+/// `era_ring_waiter_raised_fast() == false` and a 60 s `quantum_override`.
+/// A single `parallel_between_commands_boundary()` must immediately take
+/// `BurstYield` (`burst_yields == 1, fairness_releases == 0`) and dispatch the
+/// `DisplayHost` hop with zero 16 ms stall.
+#[test]
+fn p3_between_commands_drains_queued_display_host_hop_without_16ms_stall() {
+    use std::sync::atomic::AtomicUsize;
+
+    let _watchdog = Watchdog::arm("P3 Condition 4 BetweenCommands DisplayHost drain");
+    let mut ctx = hosted();
+    let focus_count = Arc::new(AtomicUsize::new(0));
+    ctx.set_display_host(Box::new(CountingDisplayHost {
+        focus_count: Arc::clone(&focus_count),
+        retire_count: Arc::new(AtomicUsize::new(0)),
+        destroy_count: Arc::new(AtomicUsize::new(0)),
+    }));
+    let (outer, guard) = enter_hosted_active_between_commands(&mut ctx);
+    let control = ctx.green_control();
+
+    let synthetic_owner = ThreadKey::Worker(NonZeroU64::new(900_001).unwrap());
+    let (_owner_wake, _hint) = control.register_parallel(synthetic_owner);
+    let (target, key) = {
+        let authority = HostOwnerAuthority::from_serial_context(&ctx);
+        control
+            .submit_parallel_host_request(
+                &authority,
+                synthetic_owner,
+                OwnedNativeData::FrameHostRequest(
+                    crate::host_effect::contracts::FrameHostRequest::Focus {
+                        frame: 7,
+                        no_activate: false,
+                    },
+                ),
+                false,
+            )
+            .expect("submit DisplayHost Focus request")
+    };
+
+    assert!(
+        control.has_pending_host_service(),
+        "DisplayHost hop must raise pending_host_service_fast under lock"
+    );
+    assert!(
+        !control.era_ring_waiter_raised_fast(),
+        "no ring waiter raised — only pending_host_service_fast wakes BetweenCommands"
+    );
+
+    ctx.set_fairness_overrides_for_test(
+        Some(Duration::from_secs(60)),
+        Some(Duration::from_secs(5)),
+    );
+    let (burst_before, fairness_before) = ctx
+        .between_commands_counters_for_test()
+        .expect("active counters");
+    let start = std::time::Instant::now();
+    ctx.parallel_between_commands_boundary()
+        .expect("BetweenCommands drains queued DisplayHost hop");
+    let elapsed = start.elapsed();
+    let (burst_after, fairness_after) = ctx
+        .between_commands_counters_for_test()
+        .expect("active counters");
+
+    assert_eq!(
+        burst_after,
+        burst_before + 1,
+        "BetweenCommands must take BurstYield when DisplayHost hop is pending"
+    );
+    assert_eq!(
+        fairness_after, fairness_before,
+        "BetweenCommands must not fall back to FairnessSlice"
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "DisplayHost drain stalled unexpectedly: {elapsed:?}"
+    );
+    assert_eq!(
+        focus_count.load(Ordering::Relaxed),
+        1,
+        "CountingDisplayHost::focus_gui_frame must execute during BetweenCommands drain"
+    );
+    assert!(
+        !control.has_pending_host_service(),
+        "pending_host_service_fast must clear after drain"
+    );
+
+    {
+        let authority = HostOwnerAuthority::from_serial_context(&ctx);
+        let (settlement, leases) = control
+            .take_parallel_host_settlement(&authority, target, key)
+            .expect("DisplayHost settlement ready");
+        assert!(leases.is_empty());
+        assert!(
+            matches!(
+                settlement,
+                transport::NativeSettlement::Completed(NativeOutcome::Reply(
+                    NativeReply::Returned(_)
+                ))
+            ),
+            "unexpected DisplayHost settlement: {settlement:?}"
+        );
+    }
+    control.unregister_parallel(synthetic_owner);
+
+    drop(guard);
+    ctx.unbind_to(outer);
+    ctx.command_loop_mut().recursive_depth = 0;
+    ctx.command_loop_mut().running = false;
+    ctx.green_teardown();
+}
+
+/// Step 11 P3 Condition 4 (Row 4c — `IdleWindow::BetweenCommands` early break):
+/// While Main is inside `green_fairness_slice(5 s)` (`IdleWindow::BetweenCommands`),
+/// a live parallel owner submits a `DisplayHost` hop (and in a second pass, a
+/// `MainJob`). `submit_parallel_host_request` syncs `pending_host_service_fast`
+/// under lock and calls `metadata_changed.notify_all()`, breaking the 5 s
+/// fairness slice early and draining the service immediately.
+#[test]
+fn p3_idle_window_between_commands_breaks_early_when_host_service_arrives() {
+    use std::sync::atomic::AtomicUsize;
+
+    let _watchdog = Watchdog::arm("P3 Condition 4 IdleWindow::BetweenCommands early break");
+    let mut ctx = hosted();
+    let focus_count = Arc::new(AtomicUsize::new(0));
+    ctx.set_display_host(Box::new(CountingDisplayHost {
+        focus_count: Arc::clone(&focus_count),
+        retire_count: Arc::new(AtomicUsize::new(0)),
+        destroy_count: Arc::new(AtomicUsize::new(0)),
+    }));
+    let (outer, guard) = enter_hosted_active_between_commands(&mut ctx);
+
+    // Pass 1: DisplayHost hop arrives during a 5 s FairnessSlice.
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(progn
+               (setq p3-iw-focus
+                     (neomacs-make-parallel-thread
+                      (lambda () (f8-focus-cancellable 7))
+                      \"p3-iw-focus\"))
+               (neomacs-thread-parallel-p p3-iw-focus))"
+        ),
+        "t"
+    );
+    let start1 = std::time::Instant::now();
+    ctx.green_fairness_slice(Duration::from_secs(5))
+        .expect("IdleWindow breaks early for DisplayHost hop");
+    let elapsed1 = start1.elapsed();
+    assert!(
+        elapsed1 < Duration::from_secs(2),
+        "IdleWindow::BetweenCommands must break early on DisplayHost hop, took {elapsed1:?}"
+    );
+    assert_eq!(eval(&mut ctx, "(thread-join p3-iw-focus)"), "t");
+    assert_eq!(focus_count.load(Ordering::Relaxed), 1);
+
+    // Pass 2: MainJob arrives during a 5 s FairnessSlice.
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(progn
+               (setq p3-iw-mj
+                     (neomacs-make-parallel-thread
+                      (lambda () (main-job-set-flag 404))
+                      \"p3-iw-mj\"))
+               (neomacs-thread-parallel-p p3-iw-mj))"
+        ),
+        "t"
+    );
+    let start2 = std::time::Instant::now();
+    ctx.green_fairness_slice(Duration::from_secs(5))
+        .expect("IdleWindow breaks early for MainJob");
+    let elapsed2 = start2.elapsed();
+    assert!(
+        elapsed2 < Duration::from_secs(2),
+        "IdleWindow::BetweenCommands must break early on MainJob, took {elapsed2:?}"
+    );
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(list (thread-join p3-iw-mj) neovm--main-job-run-count)"
+        ),
+        "((404 . t) 1)"
+    );
+
+    drop(guard);
+    ctx.unbind_to(outer);
+    ctx.command_loop_mut().recursive_depth = 0;
+    ctx.command_loop_mut().running = false;
     ctx.green_teardown();
 }

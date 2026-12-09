@@ -672,3 +672,6 @@ fn negative_control_4_m1_unscoped_abort_is_rejected() {
         run_model4_m1_abort_race,
     );
 }
+
+#[path = "between_commands_drain.rs"]
+mod between_commands_drain;

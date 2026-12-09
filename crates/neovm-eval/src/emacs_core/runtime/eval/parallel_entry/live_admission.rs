@@ -58,7 +58,8 @@ use super::thread_control::{
 use super::world_seat::{ParkedWorldSeat, prove_stowed_for_era_switch};
 use crate::emacs_core::jit::parallel::NmjitCodeRegistry;
 use neovm_value::error::Flow;
-use neovm_value::tagged::gc::heap_transfer::PendingHeapReturn;
+use neovm_value::tagged::collection_reads::SourceObservationError;
+use neovm_value::tagged::gc::heap_transfer::{PendingHeapReturn, TransferError};
 use neovm_value::tagged::gc::{
     Gen1Admission, Mutator, MutatorPermit, RegistrationError, RendezvousError,
 };
@@ -81,10 +82,6 @@ const TEARDOWN_OWNER_EXIT_BOUND: Duration = Duration::from_secs(5);
 /// Why live-Green era-open refused before admitting an opt-in owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LiveEraOpenError {
-    /// A display or input host is attached (a GUI or TUI session). Parallel
-    /// owners have no host route, so a hosted session keeps ordinary Green
-    /// threads; see [`Context::hosts_native_session`].
-    HostedSession,
     NotSeatedMain,
     NotSolo,
     GcBusy,
@@ -92,6 +89,8 @@ pub(crate) enum LiveEraOpenError {
     SeatPark,
     DrainFailed,
     HeapUnsupported,
+    DisplayAuthorityBusy,
+    ObservationCertificatesHeld,
     TransferFailed,
     KeeperStartFailed,
     OpenEraFailed,
@@ -779,6 +778,12 @@ impl<'a> LiveEraOpenGuard<'a, IdleKeeperSpawned> {
                 Err(failure) => {
                     let (reason, admission, owner, _roots, _obs) = failure.into_parts();
                     tracing::warn!(?reason, "E6-P.4 prepare_reference_free_transfer refused");
+                    let err = match reason {
+                        TransferError::Observations(SourceObservationError::LiveCertificates) => {
+                            LiveEraOpenError::ObservationCertificatesHeld
+                        }
+                        _ => LiveEraOpenError::TransferFailed,
+                    };
                     drop(admission);
                     let baton = Baton::from_world_loan(owner);
                     let restored_guard = LiveEraOpenGuard::new(
@@ -791,7 +796,7 @@ impl<'a> LiveEraOpenGuard<'a, IdleKeeperSpawned> {
                     );
                     abort_guard.disarm();
                     drop(restored_guard);
-                    return Err(LiveEraOpenError::TransferFailed);
+                    return Err(err);
                 }
             };
 
@@ -1668,7 +1673,53 @@ enum EraCloseMode {
     ToSolo,
 }
 
+/// Typed outcome of releasing memoized `CollectionReads` observation
+/// certificates during parallel-era teardown (`Step 11 P3 r3 N3`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TeardownCertificateReleaseOutcome {
+    /// Both the display authority (if installed) and all buffer word-wrap
+    /// caches released their observation certificates.
+    Released,
+    /// The display authority reported busy while buffer word-wrap caches were
+    /// still cleared unconditionally.
+    DisplayAuthorityBusy(crate::emacs_core::eval::DisplayAuthorityCertificateReleaseError),
+}
 impl Context {
+    /// Drop all memoized `CollectionReads` observation certificates held by
+    /// the frontend display authority (`RedisplayRuntime`) and buffers
+    /// (`CachedWordWrapPolicy`) before an era heap transfer (`Step 11 P3 M2`).
+    ///
+    /// Releases the fallible display authority first so a busy layout pass
+    /// (`DisplayAuthorityBusy`) returns early without dropping buffer
+    /// word-wrap caches.
+    fn release_observation_certificates_for_era_transition(
+        &mut self,
+    ) -> Result<(), LiveEraOpenError> {
+        self.world_lease()
+            .release_display_authority_observation_certificates()
+            .map_err(|_| LiveEraOpenError::DisplayAuthorityBusy)?;
+        self.edit.buffers.clear_all_word_wrap_policy_caches();
+        Ok(())
+    }
+
+    /// Drop era-minted observation certificates during parallel-era teardown,
+    /// after every parallel participant has finished unwinding and exited
+    /// (`Step 11 P3 r3 N3`). Always clears buffer word-wrap caches even if the
+    /// display authority reports busy, and returns a typed outcome instead of
+    /// panicking via `debug_assert!(false)`.
+    pub(crate) fn release_observation_certificates_for_era_teardown(
+        &self,
+    ) -> TeardownCertificateReleaseOutcome {
+        let display_result = self
+            .world_lease()
+            .release_display_authority_observation_certificates();
+        self.edit.buffers.clear_all_word_wrap_policy_caches();
+        match display_result {
+            Ok(()) => TeardownCertificateReleaseOutcome::Released,
+            Err(err) => TeardownCertificateReleaseOutcome::DisplayAuthorityBusy(err),
+        }
+    }
+
     /// Ensure a live parallel keeper era is open on this Green World (`E6-P.4`
     /// Seam 1 + `E6-P4-I1`).
     ///
@@ -1688,9 +1739,6 @@ impl Context {
             .is_some_and(|rt| rt.live_era.borrow().is_some())
         {
             return Ok(());
-        }
-        if self.hosts_native_session() && !self.hosted_parallel_era_allowed() {
-            return Err(LiveEraOpenError::HostedSession);
         }
         if self.gc_driver_active || self.gc_inhibit_depth > 0 {
             return Err(LiveEraOpenError::GcBusy);
@@ -1815,6 +1863,26 @@ impl Context {
             tracing::warn!(?err, "E6-P.4 heap stopped-collection preflight refused");
             drop(admission);
             return Err(LiveEraOpenError::HeapUnsupported);
+        }
+
+        // Step 11 P3 M2 / N4: drop memoized `CollectionReads` observation
+        // certificates ONLY after every fallible preflight (`DrainFailed`,
+        // `SeatPark`, `NotSolo`, `KeeperStartFailed` spawn, `HeapUnsupported`,
+        // `InjectedFault`) has succeeded, and BEFORE bumping `function_epoch`
+        // (`invalidate_function_bindings_for_era_open`) so a
+        // `DisplayAuthorityBusy` retry leaves `function_epoch` untouched.
+        // Note: if a later fallible step (`transfer_to_keeper`, `await_ready`,
+        // `open_era_on_control`, `acquire_initial_era_turn`) fails after this
+        // point, the dropped layout/word-wrap memoization caches stay cleared
+        // on retry and are recomputed transparently on the next layout pass.
+        if let Err(err) = guard
+            .inner
+            .0
+            .ctx
+            .release_observation_certificates_for_era_transition()
+        {
+            drop(admission);
+            return Err(err);
         }
 
         // SAFETY: `guard` still exclusively holds `Baton` on this OS thread
@@ -1967,6 +2035,23 @@ impl Context {
             "E6-P4-I2(b): timed out waiting for admitted parallel owners to wake and exit (remaining: {})",
             control.live_parallel_participant_count()
         );
+
+        // Step 11 P3 r3 N3: drop era-minted observation certificates AFTER
+        // every parallel participant has exited (so exiting owners'
+        // `unwind-protect` cleanups cannot mint new certificates after release)
+        // and BEFORE `group_port.exit()` -> `era.finish()` inspects
+        // `CertificateAvailability::Idle`. Dropping `CollectionReads` /
+        // `OwnedRoots` / `Rc<CachedWordWrapPolicy>` is pure refcount release
+        // with no TLS heap access or Lisp evaluation.
+        match self.release_observation_certificates_for_era_teardown() {
+            TeardownCertificateReleaseOutcome::Released => {}
+            TeardownCertificateReleaseOutcome::DisplayAuthorityBusy(err) => {
+                tracing::error!(
+                    ?err,
+                    "display authority remained busy during parallel-era teardown after all participants exited; buffer word-wrap caches cleared"
+                );
+            }
+        }
 
         // Every Baton worker is idle and every opt-in parallel owner has now
         // finished stowing and exited. Drop any `Rc<ObservationWorld>` clone in

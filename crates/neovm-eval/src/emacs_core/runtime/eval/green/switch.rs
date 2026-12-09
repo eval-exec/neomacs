@@ -340,10 +340,6 @@ enum BindingResumeError {
 }
 
 /// Ordinary waits and host service share the exact owner publication/restore path.
-#[allow(
-    dead_code,
-    reason = "routed host calls remain dormant until hosted activation"
-)]
 enum ParkRequest {
     Ordinary(Wait),
     MainNative {
@@ -364,10 +360,6 @@ enum ParkRequest {
 
 /// The consumer runs only on its restored requesting owner. It cannot borrow
 /// a mutable evaluator or run Lisp while registered reply roots are retired.
-#[allow(
-    dead_code,
-    reason = "routed host calls remain dormant until hosted activation"
-)]
 enum ParkCompletion<'owner> {
     Ordinary,
     /// Published parent roots remain live; there is no terminal acknowledgement.

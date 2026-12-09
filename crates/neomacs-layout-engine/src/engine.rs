@@ -334,6 +334,13 @@ impl WindowLayoutQueryEngine {
         self.inner.enable_cosmic_metrics();
     }
 
+    /// Release retained layout/query/scroll caches holding `CollectionReads`
+    /// observation certificates without discarding this query engine's
+    /// pre-warmed font metrics database (`Step 11 P3 M1`).
+    pub fn release_observation_certificates(&mut self) {
+        self.inner.release_observation_certificates();
+    }
+
     pub fn disable_cosmic_metrics(&mut self) {
         self.inner.disable_cosmic_metrics();
     }
@@ -2494,6 +2501,34 @@ impl LayoutEngine {
             cached_gui_menu_bar: None,
             cached_gui_compact_bar: None,
         }
+    }
+
+    /// Drop every retained layout, viewport, query, and scroll cache that holds
+    /// `CollectionReads` observation certificates (or `OwnedRoots`) before a
+    /// parallel-era heap transfer or teardown (`Step 11 P3`), so
+    /// `detach_source_observations()` sees `CertificateAvailability::Idle`.
+    ///
+    /// Preserves font metrics, display identity, font sizing, face arenas,
+    /// accepted chrome metrics, and the last presented `FrameDisplayState` so
+    /// the next redisplay simply re-layouts cleanly without reloading fonts.
+    pub fn release_observation_certificates(&mut self) {
+        self.window_snapshots.clear();
+        self.query_restart_rows.clear();
+        self.query_row_coverage = QueryRowCoverage::Complete;
+        self.query_body_cache_state = QueryBodyCacheState::Disabled;
+        self.query_cache = query_cache::QueryCache::default();
+        self.frame_visual_histories = FrameVisualHistories::default();
+        self.scroll_preview_coverage = scroll_preview::ScrollPreviewCoverage::default();
+        self.auxiliary_base = None;
+        self.face_composed_sources = None;
+        self.face_tty_realization = None;
+        self.retained_window_matrices.clear();
+        self.retained_composition_advances.clear();
+        self.prepared_viewports = PreparedViewports::default();
+        self.scroll_coverage = scroll_coverage::ScrollCoverage::default();
+        self.retained_by_frame.clear();
+        self.retained_frame = None;
+        self.retained_frame_body_fonts = None;
     }
 
     /// Create a layout engine without font metrics (TTY mode).

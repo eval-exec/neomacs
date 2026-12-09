@@ -26,6 +26,7 @@ mod extended_keysyms;
 mod fontset_family_only;
 mod frame_bar_parameters;
 mod frame_focus;
+mod hosted_parallel_opt_in;
 mod idle_timer_output;
 mod kill_emacs_shutdown;
 #[path = "minibuffer_quit_cleanup.rs"]

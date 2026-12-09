@@ -1991,7 +1991,6 @@ fn p4_s3b3_3c_parallel_owner_make_terminal_frame_opens_new_tty_via_main_job() {
     let opened_on_main = std::sync::Arc::new(AtomicUsize::new(0));
     let host = RecordingDisplayHost::new();
     let mut ev = hosted_on(host);
-    ev.set_allow_hosted_parallel_era(true);
     ev.set_variable("noninteractive", Value::NIL);
     ev.set_tty_frame_host_factory(Box::new(MockFactory {
         open_count: std::sync::Arc::clone(&open_count),
