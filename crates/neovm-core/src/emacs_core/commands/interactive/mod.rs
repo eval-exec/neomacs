@@ -34,11 +34,11 @@ use super::keymap::{
     command_remapping_normalize_target as keymap_command_remapping_normalize_target,
     current_active_maps_for_position, current_active_maps_for_position_read_only, get_keyelt,
     get_keymap_in_obarray, is_list_keymap, key_binding_apply_remap_in_active_maps,
-    key_event_to_emacs_event, keymap_mutation_epoch, keymaps_have_unloaded_autoload_member,
-    list_keymap_for_each_binding, lookup_key_in_keymaps_in_obarray_runtime, lookup_key_in_obarray,
-    lookup_key_in_obarray_runtime, lookup_keymap_with_partial,
-    minor_mode_key_binding_in_context_runtime, probe_command_remapping_in_keymaps_in_obarray,
-    resolve_active_key_binding, where_is_keymaps_in_context,
+    keymap_mutation_epoch, keymaps_have_unloaded_autoload_member, list_keymap_for_each_binding,
+    lookup_key_in_keymaps_in_obarray_runtime, lookup_key_in_obarray, lookup_key_in_obarray_runtime,
+    lookup_keymap_with_partial, minor_mode_key_binding_in_context_runtime,
+    probe_command_remapping_in_keymaps_in_obarray, resolve_active_key_binding,
+    where_is_keymaps_in_context,
 };
 use super::symbol::Obarray;
 use super::value::*;
@@ -2484,7 +2484,7 @@ pub(crate) fn builtin_key_binding_impl(
     // signals `(args-out-of-range BUFFER POS)` even if the key arg is
     // garbage. Mirror that early-exit so we don't shadow the position
     // error with a `wrong-type-argument arrayp` from
-    // key_events_from_designator below.
+    // keymap_events_from_designator below.
     if let Some(position) = args.get(3)
         && let ValueKind::Fixnum(pos_int) = position.kind()
         && let Some(buf_id) = ctx.edit.buffers.current_buffer_id()
@@ -2504,7 +2504,7 @@ pub(crate) fn builtin_key_binding_impl(
     }
     let string_designator = args[0].is_string();
     let no_remap = args.get(2).is_some_and(|v| v.is_truthy());
-    let events = match super::kbd::key_events_from_designator(&args[0]) {
+    let events = match super::kbd::keymap_events_from_designator(&args[0]) {
         Ok(events) => events,
         Err(super::kbd::KeyDesignatorError::WrongType(other)) => {
             return Err(signal(
@@ -2524,16 +2524,11 @@ pub(crate) fn builtin_key_binding_impl(
         return Ok(Value::list(active_maps));
     }
 
-    let emacs_events: Vec<Value> = events.iter().map(key_event_to_emacs_event).collect();
     let default_binding_mode = DefaultBindingMode::from(args.get(1).is_some_and(|v| v.is_truthy()));
-    Ok(resolve_active_key_binding(
-        ctx,
-        &emacs_events,
-        default_binding_mode,
-        no_remap,
-        args.get(3),
-    )?
-    .binding)
+    Ok(
+        resolve_active_key_binding(ctx, &events, default_binding_mode, no_remap, args.get(3))?
+            .binding,
+    )
 }
 
 /// `(minor-mode-key-binding KEY &optional ACCEPT-DEFAULTS)`
@@ -2543,12 +2538,11 @@ pub(crate) fn builtin_minor_mode_key_binding(eval: &mut Context, args: Vec<Value
     expect_max_args("minor-mode-key-binding", &args, 2)?;
     let accept_default = args.get(1).is_some_and(|v| v.is_truthy());
     // Emacs returns nil (not a type error) for non-array key designators here.
-    let events = match super::kbd::key_events_from_designator(&args[0]) {
+    let events = match super::kbd::keymap_events_from_designator(&args[0]) {
         Ok(events) => events,
         Err(_) => return Ok(Value::NIL),
     };
-    let emacs_events: Vec<Value> = events.iter().map(key_event_to_emacs_event).collect();
-    minor_mode_key_binding_in_context_runtime(eval, &emacs_events, accept_default)
+    minor_mode_key_binding_in_context_runtime(eval, &events, accept_default)
 }
 
 /// DEFINITION's non-nil `:advertised-binding` property, GNU's

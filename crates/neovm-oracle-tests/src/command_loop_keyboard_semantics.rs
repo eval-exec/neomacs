@@ -228,6 +228,55 @@ fn oracle_execute_kbd_macro_select_window_affects_following_key() {
 }
 
 #[test]
+fn oracle_multibyte_keymap_strings_do_not_bind_meta_chords() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let expect = expect_test::expect![[
+        r#""OK ((t ignore ignore recenter nil 1) (ignore forward-word forward-word eval-expression) (4 4 \"one two three\") (ignore backward-word backward-word backward-word))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(
+        r#"(let* ((base (get-buffer-create "oracle-multibyte-host"))
+                  (child (make-indirect-buffer base "oracle-multibyte-child"))
+                  (parent (make-keymap))
+                  (local (make-sparse-keymap))
+                  (glyph (string 230))
+                  (legacy (unibyte-string 230))
+                  (byte8 (string-as-multibyte legacy))
+                  (meta [?\M-f])
+                  (escape [27 ?f]))
+             (define-key parent glyph 'ignore)
+             (define-key parent [186] 'ignore)
+             (define-key parent byte8 'recenter)
+             (set-keymap-parent local parent)
+             (switch-to-buffer child)
+             (insert "one two three")
+             (use-local-map local)
+             (let ((lookup (list (multibyte-string-p glyph)
+                                 (lookup-key parent [230])
+                                 (lookup-key parent (string 186))
+                                 (lookup-key parent (vector (aref byte8 0)))
+                                 (lookup-key parent meta)
+                                 (lookup-key parent escape)))
+                   (bindings (list (key-binding glyph)
+                                   (key-binding meta)
+                                   (key-binding escape)
+                                   (key-binding [?\M-:]))))
+               (goto-char (point-min))
+               (execute-kbd-macro meta)
+               (let ((meta-point (point)))
+                 (goto-char (point-min))
+                 (execute-kbd-macro escape)
+                 (define-key parent legacy 'backward-word)
+                 (list lookup bindings (list meta-point (point) (buffer-string))
+                       (list (lookup-key parent glyph)
+                             (lookup-key parent legacy)
+                             (lookup-key parent escape)
+                             (key-binding legacy))))))"#,
+        expect,
+    );
+}
+
+#[test]
 fn oracle_execute_kbd_macro_publishes_raw_event_before_menu_filter() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 

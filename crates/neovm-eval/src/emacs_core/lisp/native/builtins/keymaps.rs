@@ -50,6 +50,7 @@ fn expect_keymap(eval: &mut super::eval::Context, value: &Value) -> EvalResult {
 #[doc(hidden)]
 pub fn expect_key_events(value: &Value, symbol_mode: SymbolMode) -> Result<Vec<Value>, Flow> {
     match value.kind() {
+        ValueKind::String => Ok(super::kbd::keymap_string_events(expect_lisp_string(value)?)),
         // Vectors: use elements directly — integers are already emacs event codes,
         // symbols are already event symbols.
         ValueKind::Veclike(VecLikeType::Vector) => {
@@ -101,7 +102,6 @@ pub fn expect_key_events(value: &Value, symbol_mode: SymbolMode) -> Result<Vec<V
             }
             Ok(events)
         }
-        // Strings and other forms: go through KeyEvent roundtrip
         _ => {
             let key_events = expect_key_description(value)?;
             Ok(key_events.iter().map(key_event_to_emacs_event).collect())
