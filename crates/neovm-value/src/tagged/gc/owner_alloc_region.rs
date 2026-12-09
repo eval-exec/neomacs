@@ -6,7 +6,7 @@
 //! with zero allocation bits and publishes each slot via
 //! `RunCore::commit_initialized_slot` only after payload initialization.
 //!
-//! This value is owned by the owner's `FrameArena` (`!Send` + `!Sync`). Its
+//! This value is owned by the owner's allocation book (`!Send` + `!Sync`). Its
 //! bump writes only these cons cursor cells. A second owner has a second value,
 //! so two owners' cursors cannot alias.
 //!

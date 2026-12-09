@@ -28,13 +28,71 @@ use super::runtime_v2::{
 };
 use super::trampoline::poll_trampoline;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
-use crate::emacs_core::eval::parallel_exec::frames::{FrameArena, RootGroup};
+use crate::emacs_core::eval::parallel_exec::frames::{NmjitRootSource, RootGroup};
 use crate::emacs_core::eval::{Context, ThreadingMode};
 use crate::emacs_core::print::print_value;
 use neovm_value::error::EvalError;
 use neovm_value::intern::resolve_sym;
-use neovm_value::tagged::gc::RendezvousError;
+use neovm_value::tagged::gc::{HeapIdentity, RendezvousError};
+use neovm_value::tagged::transport::SharedRoot;
 use neovm_value::value::Value;
+
+/// A test-only owner root source with no engine roots of its own: at an
+/// `nmjit` safepoint it publishes only the native frames on the anchor
+/// chain, as the serial owner's `ContextNmjitRoots` does around its Context
+/// (it records the walk's live code ids, the G1 invariant of
+/// `NmjitRootSource::publish_with_native`). `fail_next_reserve` forces the
+/// next publication's reservation to fail, which must leave `out` untouched.
+/// It stands in for the frame arena of the deleted VmExec engine.
+struct NativeRootsDouble {
+    fail_next_reserve: std::cell::Cell<bool>,
+}
+
+impl NativeRootsDouble {
+    fn new() -> Self {
+        Self {
+            fail_next_reserve: std::cell::Cell::new(false),
+        }
+    }
+}
+
+impl NmjitRootSource for NativeRootsDouble {
+    fn engine_roots(&self, _heap: HeapIdentity) -> Result<Vec<SharedRoot>, RendezvousError> {
+        Ok(Vec::new())
+    }
+
+    unsafe fn publish_with_native(
+        &self,
+        heap: HeapIdentity,
+        last_anchor: *const super::runtime_v2::NativeFrameAnchor,
+        registry: &NmjitCodeRegistry,
+        out: &mut Vec<SharedRoot>,
+    ) -> Result<(), RendezvousError> {
+        let mut values = Vec::new();
+        let mut live_code_ids = Vec::new();
+        // SAFETY: forwarded from this method's contract.
+        unsafe {
+            push_native_roots(
+                last_anchor,
+                registry,
+                &mut live_code_ids,
+                &mut |_group, value| values.push(value),
+            )?;
+        }
+        if self.fail_next_reserve.replace(false) {
+            return Err(RendezvousError::Capacity);
+        }
+        out.try_reserve(values.len())
+            .map_err(|_| RendezvousError::Capacity)?;
+        registry.record_live_code_ids(&live_code_ids)?;
+        out.extend(values.into_iter().map(|value| {
+            // SAFETY: this thread is the heap's mutator, and every value is
+            // held by a native frame pinned for the publication.
+            unsafe { SharedRoot::in_heap_identity(heap, value) }
+        }));
+        Ok(())
+    }
+}
 
 fn green_context() -> Context {
     let mut ctx =
@@ -591,8 +649,9 @@ fn nmjit_multi_frame_deopt_caller_first_and_interleaved_depth_guard() {
 /// live heap cons list, fires a mid-traversal safepoint, proves:
 /// 1. `count_native_roots` returns exact count `2` (`p` + `func_val`);
 /// 2. `push_native_roots` visits the live cons cell `p` and records `CodeId`;
-/// 3. `FrameArena::publish_scan_with_native_in` succeeds with exact count AND
-///    fails closed with `RendezvousError::Capacity` when reservation fails;
+/// 3. a root source's `publish_with_native` (the test-only
+///    `NativeRootsDouble`) succeeds with exact count AND fails closed with
+///    `RendezvousError::Capacity` when reservation fails;
 /// 4. `visit_native_root_slots_mut` write-back works on live `UserStackMap` slots.
 #[test]
 fn nmjit_uncounted_cons_listlen_exact_roots_capacity_and_liveness() {
@@ -632,7 +691,7 @@ fn nmjit_uncounted_cons_listlen_exact_roots_capacity_and_liveness() {
     rt.set_callee(fn_val, &[]);
 
     let polls_seen = AtomicUsize::new(0);
-    let arena = FrameArena::new(64);
+    let roots = NativeRootsDouble::new();
     let mut on_poll = |rt_ref: &mut OwnerRuntimeV2, _ret_pc: usize| -> NmjitPollStatus {
         poll_word.store(0, Ordering::Release);
         let anchor = rt_ref.last_anchor();
@@ -664,12 +723,11 @@ fn nmjit_uncounted_cons_listlen_exact_roots_capacity_and_liveness() {
         }
         assert_eq!(mut_slots, 2);
 
-        // Verify FrameArena::publish_scan_with_native_in exact count + fail-closed Capacity.
-        arena.fail_next_scan_reserve_for_test();
+        // Verify the native publication's exact count + fail-closed Capacity.
+        roots.fail_next_reserve.set(true);
         let mut empty_out = Vec::new();
-        let cap_err = unsafe {
-            arena.publish_scan_with_native_in(heap_id, anchor, &registry, &mut empty_out)
-        };
+        let cap_err =
+            unsafe { roots.publish_with_native(heap_id, anchor, &registry, &mut empty_out) };
         assert_eq!(cap_err, Err(RendezvousError::Capacity));
         assert!(
             empty_out.is_empty(),
@@ -678,9 +736,9 @@ fn nmjit_uncounted_cons_listlen_exact_roots_capacity_and_liveness() {
 
         let mut published = Vec::new();
         unsafe {
-            arena
-                .publish_scan_with_native_in(heap_id, anchor, &registry, &mut published)
-                .expect("publish_scan_with_native_in");
+            roots
+                .publish_with_native(heap_id, anchor, &registry, &mut published)
+                .expect("publish_with_native");
         }
         assert_eq!(published.len(), 2);
         polls_seen.fetch_add(1, Ordering::SeqCst);
@@ -731,7 +789,7 @@ fn nmjit_uncounted_cons_listlen_exact_roots_capacity_and_liveness() {
 
 /// Load-bearing stop-time native-frame root-walk test:
 /// Proves that a live cons chain held *ONLY* in a suspended native `nmjit`
-/// frame's `UserStackMap` slot (zero Lisp globals, zero `FrameArena`, zero
+/// frame's `UserStackMap` slot (zero Lisp globals, zero engine roots, zero
 /// `Context` / scratch roots) survives TWO real stop-the-world GC sweeps plus
 /// 2048-cons freelist-overwrite churn triggered inside the `PreserveAll`
 /// safepoint callback — AND simultaneously proves that:
@@ -1820,8 +1878,9 @@ fn nmjit_lock_free_negative_cache_and_zero_mutex_call_heavy_dispatch() {
 /// holds live heap roots `callee_func` and its returned constant string in its
 /// Cranelift `UserStackMap`) on live parallel owners while Main repeatedly
 /// triggers real stop-the-world `(garbage-collect)` cycles + unrooted garbage
-/// churn, proving real keeper stops walk `FrameArena::publish_scan_with_native_in`
-/// across live parallel owner native frames and return exact heap strings.
+/// churn, proving real keeper stops walk the owner's native-frame publication
+/// (`NmjitRootSource::publish_with_native`) across live parallel owner native
+/// frames and return exact heap strings.
 #[test]
 fn nmjit_parallel_owner_keeper_stop_gc_roots_native_list_via_publish_scan() {
     let mut ctx = green_context();
@@ -2343,7 +2402,7 @@ fn nmjit_parallel_owner_respects_max_lisp_eval_depth_ceiling() {
 /// Main enters compiled `s31-listlen` (`max_compiled_loops = 1`) over a list
 /// whose head `cdr` is severed by a peer during Main's `green_yield` (so only
 /// Main's native `UserStackMap` cursor `p` roots the remaining tail!), while a
-/// parallel owner compiles a second loop (`s31-evictor`) via `VmExec` that
+/// parallel owner compiles a second loop (`s31-evictor`) on the serial VM's owner mode that
 /// FIFO-evicts `s31-listlen` into `retired` and triggers Stop 2 + Stop 3 via
 /// `(garbage-collect)` while Main is still parked inside `s31-listlen`'s native
 /// frame. BOTH `s31-listlen`'s live code AND its `UserStackMap` cursor `p` MUST
@@ -2359,7 +2418,7 @@ fn nmjit_f1a_main_compiled_frame_survives_fifo_eviction_and_multi_stop_during_gr
     registry.set_max_compiled_loops_for_test(1);
 
     // Define a distinct hot loop template `s31-evictor` that will FIFO-evict
-    // `s31-listlen` when compiled by `peer1` via `VmExec` during Main's yield.
+    // `s31-listlen` when compiled by `peer1` on the serial VM's owner mode during Main's yield.
     assert_eq!(
         eval_printed(
             &mut ctx,
@@ -2723,7 +2782,7 @@ fn nmjit_f2_parallel_owner_non_admitted_aref_racing_main_fillarray_matches_seria
     //   Uses `Op::Aref` (72, `World(Escape)`): compiled by `nmjit` on Main,
     //   REFUSED by `admits_owner_slot(..., AdmissionContext::Opcode)` on owners.
     // - `s31-f2-vecscan`: `(lambda (v n k) (let ((i 0) (bad 0)) (while (< i k) (let ((r (s31-vecsum v n))) (unless (or (= r 0) (= r n)) (setq bad r))) (setq i (1+ i))) bad))`
-    //   Admitted into owner-local execution (`VmExec`/serial VM).
+    //   Admitted into owner-local execution (the serial VM's owner mode).
     assert_eq!(
         eval_printed(
             &mut ctx,
@@ -2784,7 +2843,7 @@ fn nmjit_f2_parallel_owner_non_admitted_aref_racing_main_fillarray_matches_seria
 
 /// Phase 2 P1 A3/A4 parity row: `Op::Cdr` (`s31-listlen`) IS admitted under the
 /// unified `admits_owner_slot(..., AdmissionContext::Opcode)` predicate (backed
-/// by A1 atomic cons loads across serial VM, VmExec, and nmjit) and executes
+/// by A1 atomic cons loads across the serial VM and nmjit) and executes
 /// turn-free on parallel owners.
 #[test]
 fn nmjit_p1_a3_parallel_owner_admits_op_cdr_listlen_turn_free() {

@@ -290,7 +290,6 @@ impl QuitFlagBinding {
 /// [`Context::detach_serial_owner_for_collect`] take it while the owner is
 /// still attached, before anything is parked. So between tickets an owner
 /// never reads the World's forwarded cells, which Main may be writing.
-/// VmExec's `CallEnv` is the same contract for its engine.
 ///
 /// Refresh contract (Step 11 P2a Condition 2):
 /// - `debug_on_next_call` and the `Local` vs `Global` classification of

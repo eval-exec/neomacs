@@ -30,10 +30,9 @@
 use super::super::Context;
 use super::super::green::{Control, Lifecycle, SignalHint, ThreadKey};
 use super::super::parallel_exec::owner_ports::{
-    CalleeAdmission, FunctionCellRead, OwnerCode, OwnerNmjitDispatch, OwnerPoll, OwnerSerial,
-    admits_owner_local, call_env_now, peek_callee_admission,
+    CalleeAdmission, OwnerCode, OwnerNmjitDispatch, OwnerPoll, OwnerSerial, admits_owner_local,
+    peek_callee_admission,
 };
-use super::super::parallel_exec::vm::{CallEnv, CallEscape};
 use super::driver_core::{
     EscapeAttribution, EscapePhase, LocalEscapeStats, OwnerEntryRefusal, TurnStats,
 };
@@ -49,7 +48,9 @@ use super::serial_park::{
 };
 use super::serial_turn::SerialHost;
 use super::thread_control::{PostDetachParkError, PreDetachParkError};
-use crate::emacs_core::bytecode::owner_mode::{OwnerPollCause, OwnerPollWords, OwnerVmPort};
+use crate::emacs_core::bytecode::owner_mode::{
+    CallEscape, OwnerPollCause, OwnerPollWords, OwnerVmPort,
+};
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::bytecode::{ByteCodeFunction, ByteCodeFunctionExt as _, Vm};
 use crate::emacs_core::eval::world::poll::{PollOutcome, poll_vm_back_edge};
@@ -61,9 +62,8 @@ use crate::emacs_core::jit::parallel::{
     NmjitDeoptOut, NmjitPollContext, NmjitRunOutcome, OwnerRuntimeV2, WorldBases,
     itu_invalidation_seq,
 };
-use neovm_value::error::{EvalResult, Flow, signal};
+use neovm_value::error::{EvalResult, Flow};
 use neovm_value::intern::SymId;
-use neovm_value::symbol::Obarray;
 use neovm_value::tagged::gc::{HeapIdentity, Mutator, MutatorEntry, RendezvousError};
 use neovm_value::tagged::transport::SharedRoot;
 use neovm_value::value::Value;
@@ -97,13 +97,6 @@ pub(super) struct OwnerLocalSection<'f, 'g, 'p, 'era, A> {
     control: Arc<Control>,
     hint: SignalHint,
     heap: HeapIdentity,
-    /// The World's obarray, read between tickets for the function cell of a
-    /// `Call(symbol)` (the row-(j) list in the READY). Safe today because a
-    /// ticket is lent inside a keeper stop and the Baton group only runs
-    /// inside a standing stop: no writer runs while an owner is between
-    /// tickets. Phase 5 removes the standing stop and makes this read an M3
-    /// publication obligation.
-    obarray: *const Obarray,
     polls_since_lifecycle_check: u32,
     /// What the owner may read of World variables while detached, as its
     /// last detach minted it (`TurnHostOps::detach_owner_for_collect`).
@@ -192,7 +185,6 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         stats: Option<Arc<TurnStats>>,
         owner_reserves: Option<&Arc<OwnerReserveHub>>,
     ) -> Result<Self, PreDetachParkError> {
-        let obarray: *const Obarray = &*ev.obarray;
         let state = frame.take_state().ok_or(PreDetachParkError::RebindBusy)?;
         let heap = state.home.heap;
         let owner_key = state.port.mutator_view().key();
@@ -203,7 +195,6 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             control,
             hint,
             heap,
-            obarray,
             polls_since_lifecycle_check: 0,
             detached: DetachedSnapshot::default(),
             quit_requested: ev
@@ -683,44 +674,6 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
         self.read_running_mutator(|m| m.poll_word_load())
     }
 
-    fn serial<R: EscapeRoots>(
-        &mut self,
-        ctx: &mut Context,
-        roots: &[SharedRoot],
-        closed: &RegionClosed,
-        f: impl FnOnce(&mut Context) -> (EscapeAttribution, R),
-    ) -> Result<(R, CallEnv), Flow> {
-        if !self.is_local() {
-            return Err(signal(
-                "error",
-                vec![Value::string(
-                    "neovm internal error: owner-local escape while attached under a ticket",
-                )],
-            ));
-        }
-        let started = self.stats.as_ref().map(|_| Instant::now());
-        let park_ns_before = self.frame.detached_park_ns();
-        let wait = self.request_and_reattach(ctx, roots, closed);
-        let (attribution, result) = f(ctx);
-        let env = call_env_now(ctx);
-        let detached = self.detach_again(ctx, &result);
-        if let Some(started) = started {
-            let ended_at = detached
-                .as_ref()
-                .ok()
-                .and_then(|t| *t)
-                .unwrap_or_else(Instant::now);
-            let total = ended_at.saturating_duration_since(started);
-            let nested_park = std::time::Duration::from_nanos(
-                self.frame.detached_park_ns().saturating_sub(park_ns_before),
-            );
-            let hold = total.saturating_sub(wait).saturating_sub(nested_park);
-            self.record_escape_class(attribution, wait, hold);
-        }
-        detached?;
-        Ok((result, env))
-    }
-
     fn interrupt_pending(&mut self, ctx: &Context) -> bool {
         // Clear `POLL_QUIT_PENDING` ahead of `self.hint` / `POLL_SIGNAL_PENDING`
         // early returns (`#21887` / `#21905`) so a simultaneous stale signal
@@ -779,14 +732,12 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
         ctx: &mut Context,
         roots: &[SharedRoot],
         closed: &RegionClosed,
-    ) -> Result<CallEnv, Flow> {
+    ) -> Result<(), Flow> {
         self.request_and_reattach(ctx, roots, closed);
-        let delivered = self.deliver(ctx);
-        let env = call_env_now(ctx);
-        match delivered {
+        match self.deliver(ctx) {
             Ok(()) => {
                 self.detach_again(ctx, &())?;
-                Ok(env)
+                Ok(())
             }
             // The signal ends the run: stay attached, the caller's `leave`
             // is a no-op and the body records the error under this ticket.
@@ -876,8 +827,7 @@ struct ActiveSerialEscape {
 }
 
 /// The serial VM's owner-mode port over the owner's section (INTERPRETER-r0
-/// §1: the protocol VmExec contributed, re-pointed at the serial VM's
-/// hooks): the poll words, the stop and the interrupt at a poll edge, the
+/// §1): the poll words, the stop and the interrupt at a poll edge, the
 /// ticket bracket around a World arm, the `Call` admission, the counters.
 struct SerialOwnerPort<'f, 'g, 'p, 'era, A> {
     section: Rc<RefCell<OwnerLocalSection<'f, 'g, 'p, 'era, A>>>,
@@ -893,7 +843,7 @@ struct SerialOwnerPort<'f, 'g, 'p, 'era, A> {
     /// This owner's `ThreadKey::id()` ordinal, copied once so turn-free
     /// `MutexKernel` runs with zero `RefCell` borrow.
     owner_thread_id: u64,
-    code: OwnerCode<ObarrayCells>,
+    code: OwnerCode,
     /// The section's [`DetachedSnapshot`], copied after every port call that
     /// can detach, so the driver's per-`Call` read borrows nothing.
     detached: DetachedSnapshot,
@@ -903,11 +853,10 @@ struct SerialOwnerPort<'f, 'g, 'p, 'era, A> {
     active_escape: Option<ActiveSerialEscape>,
     /// The era's `nmjit` runner, when the era runs `nmjit` for its owners
     /// (INTERPRETER step (3) S3b): the serial owner's `Call` arm enters a
-    /// compiled loop through it, as VmExec's `step_call` does.
+    /// compiled loop through it.
     #[cfg(feature = "jit")]
     nmjit: Option<ParallelOwnerNmjitRunner>,
-    /// The runner's safepoint and compile extent, over this port's section
-    /// (the same `OwnerPoll` VmExec hands the runner).
+    /// The runner's safepoint and compile extent, over this port's section.
     #[cfg(feature = "jit")]
     nmjit_poll: OwnerPoll<OwnerLocalSection<'f, 'g, 'p, 'era, A>>,
     /// Compiled-loop calls since the last flush (`note_run`).
@@ -922,7 +871,6 @@ impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
     /// to poll), which the caller treats as "run under the ticket".
     fn new(
         section: Rc<RefCell<OwnerLocalSection<'f, 'g, 'p, 'era, A>>>,
-        obarray: *const Obarray,
         stats: Option<Arc<TurnStats>>,
     ) -> Option<Self> {
         let (entry, hint, heap_identity, owner_thread_id) = {
@@ -944,7 +892,7 @@ impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
             hint,
             heap_identity,
             owner_thread_id,
-            code: OwnerCode::new(ObarrayCells(obarray)),
+            code: OwnerCode::new(),
             detached,
             stats,
             active_escape: None,
@@ -1033,8 +981,7 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
             .unwrap_or_else(|error| fail_closed_book(error, "poll"));
         // The stop, if one is requested: `Mutator::poll` re-reads the phase
         // word under the gate and publishes the Context's roots only when an
-        // epoch targets this owner (the same wrapper VmExec's back edge
-        // took; the poll-seam guard lists this site).
+        // epoch targets this owner (the poll-seam guard lists this site).
         let polled = section.poll_running(
             &closed,
             |mutator, roots| poll_vm_back_edge(mutator, roots),
@@ -1060,13 +1007,11 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         // The interrupt: `thread-signal`, quit, the closing runtime, under a
         // ticket. `Err` leaves the owner attached (the run ends). A Closing
         // the driver's lifecycle sample saw is delivered here: closing raises
-        // no hint, and the section's own 1-in-1024 lifecycle counter
-        // (VmExec's sampler) would swallow it again.
+        // no hint, and the section's own 1-in-1024 lifecycle counter would
+        // swallow it again.
         if cause == OwnerPollCause::Closing || section.interrupt_pending(ctx) {
             let roots = OwnerRoots::new(ctx, heap, &[], &closed);
-            let delivered = section
-                .deliver_interrupt(ctx, roots.as_slice(), &closed)
-                .map(|_env| ());
+            let delivered = section.deliver_interrupt(ctx, roots.as_slice(), &closed);
             self.detached = section.detached;
             delivered
         } else {
@@ -1265,19 +1210,6 @@ impl super::super::parallel_exec::frames::NmjitRootSource for ContextNmjitRoots<
     }
 }
 
-struct ObarrayCells(*const Obarray);
-
-impl FunctionCellRead for ObarrayCells {
-    fn function_cell(&self, sym: SymId) -> Option<Value> {
-        // SAFETY: the pointer was taken from the owner's attached `Context`
-        // under a ticket and the World outlives every owner OS thread (the
-        // keeper's scope joins them before the era ends). `symbol_function_id_atomic`
-        // performs one `Acquire` atomic load of `LispSymbol::function` (pairing
-        // with every writer's `Release` store, PARALLEL-IN-HOSTED-r6 §7 A1).
-        unsafe { (*self.0).symbol_function_id_atomic(sym) }
-    }
-}
-
 /// Whether `function` is a thread function this cut runs owner-locally:
 /// materialized, decoded byte-code with no environment, no required
 /// parameters, every opcode admitted, and an iterative frame shape. The lazy
@@ -1309,11 +1241,12 @@ pub(super) fn entry_refusal_for_test(function: Value) -> Option<OwnerEntryRefusa
 }
 
 #[cfg(test)]
-static CALL_ESCAPES_FOR_TEST: std::sync::Mutex<Vec<super::super::parallel_exec::vm::CallEscape>> =
-    std::sync::Mutex::new(Vec::new());
+static CALL_ESCAPES_FOR_TEST: std::sync::Mutex<
+    Vec<crate::emacs_core::bytecode::owner_mode::CallEscape>,
+> = std::sync::Mutex::new(Vec::new());
 
 #[cfg(test)]
-fn record_call_escapes_for_test(escapes: &[super::super::parallel_exec::vm::CallEscape]) {
+fn record_call_escapes_for_test(escapes: &[crate::emacs_core::bytecode::owner_mode::CallEscape]) {
     CALL_ESCAPES_FOR_TEST
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1321,7 +1254,7 @@ fn record_call_escapes_for_test(escapes: &[super::super::parallel_exec::vm::Call
 }
 
 /// How many thread functions this process ran on the serial VM's owner mode
-/// (INTERPRETER-r0 step 1), as opposed to VmExec or the ticket.
+/// (INTERPRETER-r0 step 1), as opposed to the ticket.
 #[cfg(test)]
 static SERIAL_OWNER_RUNS_FOR_TEST: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
@@ -1345,7 +1278,8 @@ pub(super) fn serial_owner_runs_for_test() -> u64 {
 /// The `Call(n)` escape reasons every owner-local run recorded so far in
 /// this process, then cleared.
 #[cfg(test)]
-pub(super) fn take_call_escapes_for_test() -> Vec<super::super::parallel_exec::vm::CallEscape> {
+pub(super) fn take_call_escapes_for_test()
+-> Vec<crate::emacs_core::bytecode::owner_mode::CallEscape> {
     std::mem::take(
         &mut *CALL_ESCAPES_FOR_TEST
             .lock()
@@ -1397,11 +1331,10 @@ pub(crate) fn nmjit_enabled() -> bool {
     })
 }
 
-/// The most arguments a parallel owner passes to a compiled `nmjit` loop: both
-/// owner engines offer a call to the runner only up to this count, and the
-/// runner carries the callee and its arguments in a fixed array of this size.
-/// Not gated on `jit`: VmExec's call path sizes its argument array with it in
-/// every build.
+/// The most arguments a parallel owner passes to a compiled `nmjit` loop: the
+/// serial owner's `Call` arm offers a call to the runner only up to this
+/// count, and the runner carries the callee and its arguments in a fixed
+/// array of this size.
 pub(crate) const OWNER_NMJIT_MAX_ARGS: usize = 4;
 
 /// Test-only: park the next owner compile inside its native extent
@@ -1676,8 +1609,8 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
         );
         rt.native_depth = 1;
         // gcfix #19520 G3: a `None` from this runner is replayed by the
-        // calling engine from the callee's FIRST instruction (VmExec's child
-        // frame, the serial owner's iterative frame). That replay is sound
+        // calling engine from the callee's FIRST instruction (the serial
+        // owner's iterative frame). That replay is sound
         // only because no observable effect ran natively: the owner runtime
         // has no World heap and no call hook, so every compiled body that
         // mutates, calls out, allocates a non-terminal float or calls `sqrt`
@@ -1999,7 +1932,6 @@ pub(super) fn run_owner_thread_function<A>(
             );
         }
     };
-    let obarray = section.borrow().obarray;
     #[cfg(test)]
     let forced_no_port = FORCE_NO_SERIAL_PORT_FOR_TEST.load(Ordering::Relaxed);
     #[cfg(not(test))]
@@ -2007,7 +1939,7 @@ pub(super) fn run_owner_thread_function<A>(
     let port = if forced_no_port {
         None
     } else {
-        SerialOwnerPort::new(Rc::clone(&section), obarray, stats.cloned())
+        SerialOwnerPort::new(Rc::clone(&section), stats.cloned())
     };
     let Some(mut port) = port else {
         // Detached with no running mutator to poll: return to the ticket
