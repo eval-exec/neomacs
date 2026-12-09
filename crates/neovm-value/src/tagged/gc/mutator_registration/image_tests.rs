@@ -139,6 +139,39 @@ fn stats_words(stats: &RegionStats) -> [u64; 11] {
 }
 
 #[test]
+fn owner_image_publication_flushes_worker_interval_retirements() {
+    let heap = TaggedHeap::new();
+    let heap_id = heap.heap_identity();
+    let before = crate::value::text_props::intervals_live_from(u64::MAX);
+
+    std::thread::scope(|scope| {
+        let (publish, published) = std::sync::mpsc::channel();
+        let (return_image, returned) = std::sync::mpsc::channel();
+        let worker = scope.spawn(move || {
+            let mut state = owner(heap_id);
+            crate::value::retire_intervals(1);
+            assert_eq!(crate::value::pending_interval_retirements_for_test(), 1);
+
+            let image = publish_owner_for_test(&mut state).unwrap();
+            assert_eq!(crate::value::pending_interval_retirements_for_test(), 0);
+            publish.send(image).unwrap();
+            restore_owner_for_test(&mut state, returned.recv().unwrap()).unwrap();
+        });
+
+        let image = published.recv().unwrap();
+        // The worker is still alive, so its TLS destructor cannot have
+        // published the retirement on its behalf.
+        let after = crate::value::text_props::intervals_live_from(u64::MAX);
+        return_image.send(image).unwrap();
+        worker.join().unwrap();
+        assert!(
+            after < before,
+            "the keeper must see the published retirement"
+        );
+    });
+}
+
+#[test]
 fn image_round_trip_preserves_facts_and_visits_every_work_family() {
     let mut heap = TaggedHeap::new();
     let mut state = owner(heap.heap_identity());

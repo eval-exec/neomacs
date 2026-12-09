@@ -909,7 +909,6 @@ impl PublishedGcImage {
             &OwnerAllocRegion::new(),
         )?;
         let young = heap.current_mutator_satb_mut().young.take_owner_payload()?;
-        crate::value::flush_interval_retirements();
         let stats = std::mem::take(&mut heap.region_stats);
         let mut hot = std::mem::replace(heap.current_mutator_gc_mut(), MutatorGcState::new());
         let facts = Facts::take(&mut hot, heap.current_mutator_satb_mut(), Vec::new(), stats);

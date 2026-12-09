@@ -316,6 +316,10 @@ thread_local! {
 
     #[cfg(any(test, feature = "test-support"))]
     static BYTECODE_DATA_ACCESS_COUNT: Cell<usize> = const { Cell::new(0) };
+
+    #[cfg(test)]
+    static LATE_ALLOCATION_DROP: std::cell::RefCell<Option<allocation_counts_tests::LateAllocationDrop>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -353,7 +357,10 @@ pub fn note_bytecode_data_access() {
 /// interval tree allocate outside the tagged heap, so they call this directly.
 #[inline(always)]
 pub(crate) fn add_wrapping(counter: MemoryUseCountSlot, delta: u64) {
-    THREAD_LOCAL_ALLOCATION_COUNTS.with(|counts| {
+    // Another TLS destructor may still allocate after this telemetry carrier
+    // has been destroyed. The allocation remains valid; its dying thread no
+    // longer has a local counter in which to record the charge.
+    let _ = THREAD_LOCAL_ALLOCATION_COUNTS.try_with(|counts| {
         let mut values = counts.allocated.get();
         let slot = counter.index();
         values[slot] = values[slot].wrapping_add(delta);
@@ -366,7 +373,16 @@ pub(crate) fn add_wrapping(counter: MemoryUseCountSlot, delta: u64) {
 /// and cannot take [`Value::memory_use_counts_snapshot`]'s `with_tagged_heap`.
 #[inline]
 pub(crate) fn thread_local_allocation_counts() -> [u64; MEMORY_USE_COUNT_LEN] {
-    THREAD_LOCAL_ALLOCATION_COUNTS.with(|counts| counts.allocated.get())
+    THREAD_LOCAL_ALLOCATION_COUNTS
+        .try_with(|counts| counts.allocated.get())
+        .unwrap_or([0; MEMORY_USE_COUNT_LEN])
+}
+
+#[cfg(test)]
+pub(crate) fn pending_interval_retirements_for_test() -> u64 {
+    THREAD_LOCAL_ALLOCATION_COUNTS
+        .try_with(|counts| counts.interval_retirements.get())
+        .unwrap_or(0)
 }
 
 #[inline]
@@ -6928,6 +6944,10 @@ use hash_index::{HashIndex, fx_hash_key, stored_hash};
 #[path = "tests/value_test.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "tests/allocation_counts_test.rs"]
+mod allocation_counts_tests;
+
 /// Round 3w (plan-3w.md section 7, C1): this World state lives in a
 /// thread-local while its World's Baton holder runs, and in the World while
 /// it is parked; the Green runtime moves it at each park and resume, so
@@ -6945,7 +6965,10 @@ pub fn swap_world_state(slot: &mut dyn std::any::Any) {
     let slot = slot
         .downcast_mut::<[u64; MEMORY_USE_COUNT_LEN]>()
         .expect("carried World state");
-    THREAD_LOCAL_ALLOCATION_COUNTS.with(|counts| {
+    // Teardown can restore a carried World after this OS thread's counter
+    // carrier is gone. Leave its saved counts intact when no slot can accept
+    // them, and do not attempt to resurrect the destroyed TLS key.
+    let _ = THREAD_LOCAL_ALLOCATION_COUNTS.try_with(|counts| {
         counts.flush_interval_retirements();
         *slot = counts.allocated.replace(*slot);
     });

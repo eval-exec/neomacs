@@ -331,6 +331,12 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         "BYTECODE_DATA_ACCESS_COUNT",
         TlsClass::SourceOnly,
     ),
+    // The late-allocation fixture holds only a report sender in test builds.
+    (
+        "neovm-value/src/value/mod.rs",
+        "LATE_ALLOCATION_DROP",
+        TlsClass::SourceOnly,
+    ),
     (
         "neovm-value/src/string_pos_cache.rs",
         "CACHE",
