@@ -6416,6 +6416,28 @@ impl Context {
         &mut self.face_table
     }
 
+    /// Active platform logical color map (e.g. Win32 `Control Panel\Colors`).
+    pub fn platform_colors(&self) -> &neomacs_display_protocol::PlatformColorMap {
+        &self.frame_manager().platform_colors
+    }
+
+    /// Shared handle to the active platform logical color map.
+    pub fn platform_colors_arc(
+        &self,
+    ) -> std::sync::Arc<neomacs_display_protocol::PlatformColorMap> {
+        std::sync::Arc::clone(&self.frame_manager().platform_colors)
+    }
+
+    /// Install the platform logical color map established by `x-open-connection`
+    /// and invalidate cached face realizations so subsequent lookups see it.
+    pub fn set_platform_colors(&mut self, colors: neomacs_display_protocol::PlatformColorMap) {
+        let colors = std::sync::Arc::new(colors);
+        self.frame_manager_mut().platform_colors = std::sync::Arc::clone(&colors);
+        self.face_table.set_platform_colors(colors);
+        *self.materialized_face_table_source = None;
+        self.face_change_count = self.face_change_count.wrapping_add(1);
+    }
+
     /// Refresh the render-facing face table from this frame's Lisp face
     /// vectors before redisplay.
     pub fn sync_runtime_faces_for_frame(

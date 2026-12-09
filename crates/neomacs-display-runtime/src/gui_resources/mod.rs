@@ -7,6 +7,7 @@ use neovm_core::emacs_core::display_host::GuiResourceQuery;
 mod cocoa;
 #[cfg(target_os = "windows")]
 mod windows;
+pub mod windows_contract;
 
 #[derive(Default)]
 pub struct GuiResources {
@@ -47,6 +48,17 @@ impl GuiResources {
         }
         #[cfg(not(target_os = "windows"))]
         let _ = resources;
+    }
+
+    pub fn platform_logical_colors(&self) -> Vec<(String, (u8, u8, u8))> {
+        #[cfg(target_os = "windows")]
+        {
+            windows::read_system_logical_colors()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Vec::new()
+        }
     }
 
     pub fn query(&self, query: &GuiResourceQuery) -> Option<String> {

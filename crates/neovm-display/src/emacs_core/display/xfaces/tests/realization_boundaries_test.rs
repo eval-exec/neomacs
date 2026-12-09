@@ -207,7 +207,7 @@ fn foreground_underline_symbol_does_not_become_a_color_name() {
     let converted = super::super::lisp_value_to_face_attr_resolved(
         LFaceAttr::Underline,
         attribute,
-        FaceColorResolver::Standard,
+        FaceColorResolver::Standard(&super::super::EMPTY_PLATFORM_COLORS),
     );
     let Some(crate::face::FaceAttrValue::SpecifiedUnderline { underline, color }) = converted
     else {
@@ -223,7 +223,7 @@ fn foreground_underline_symbol_does_not_become_a_color_name() {
     let converted = super::super::lisp_value_to_face_attr_resolved(
         LFaceAttr::Underline,
         attribute,
-        FaceColorResolver::Standard,
+        FaceColorResolver::Standard(&super::super::EMPTY_PLATFORM_COLORS),
     );
     let Some(crate::face::FaceAttrValue::SpecifiedUnderline { color, .. }) = converted else {
         panic!("a string color remains an explicitly enabled underline");
