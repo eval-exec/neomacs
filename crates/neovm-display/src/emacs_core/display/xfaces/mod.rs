@@ -5458,9 +5458,7 @@ fn lookup_live_w32_color_map_rgb8(map_val: Value, name: &str) -> Option<(u8, u8,
         let elt = cursor.cons_car();
         if elt.is_cons()
             && let Some(key) = elt.cons_car().as_lisp_string()
-            && key
-                .as_utf8_str()
-                .is_some_and(|s| s.eq_ignore_ascii_case(name))
+            && key.as_bytes().eq_ignore_ascii_case(name.as_bytes())
             && let Some(colorref) = elt.cons_cdr().as_fixnum()
         {
             let r = (colorref & 0xff) as u8;
@@ -5533,6 +5531,24 @@ fn resolve_color_16bit_for_ctx(
         resolve_w32_color_16bit_live(ctx, color_name)
     } else {
         parse_color_16bit_any(color_name, ctx.platform_colors())
+    }
+}
+
+/// Resolve a color through GNU's `FRAME_TERMINAL(f)->defined_color_hook`
+/// (`color-distance`, `src/xfaces.c:4809`, `alloc = false`; `color-gray-p`,
+/// `src/xfaces.c:1214`). On macOS (`Ns`), mirrors `ns_query_color` truncation
+/// (`src/nsterm.m:2324-2326`) rather than `Fxw_color_values` `lrint` rounding
+/// (`src/nsfns.m:2642-2643`).
+fn resolve_defined_color_16bit_for_ctx(
+    ctx: &neovm_eval::emacs_core::eval::Context,
+    color_name: &str,
+) -> Option<(i64, i64, i64)> {
+    if ctx.platform_colors().is_win32() {
+        resolve_w32_color_16bit_live(ctx, color_name)
+    } else {
+        ctx.platform_colors()
+            .resolve_defined_16bit(color_name)
+            .map(|(r, g, b)| (i64::from(r), i64::from(g), i64::from(b)))
     }
 }
 
@@ -5717,7 +5733,8 @@ fn resolve_color_distance_rgb(
     }
     let color = font_string_text(value).expect("checked string");
     if graphic {
-        return resolve_color_16bit_for_ctx(ctx, &color).ok_or_else(|| invalid_color_error(value));
+        return resolve_defined_color_16bit_for_ctx(ctx, &color)
+            .ok_or_else(|| invalid_color_error(value));
     }
     // TTY frame: resolve via `tty-color-desc' -> (NAME INDEX R G B), exactly as
     // GNU's `tty_lookup_color' does. GNU guards this with `Ffboundp

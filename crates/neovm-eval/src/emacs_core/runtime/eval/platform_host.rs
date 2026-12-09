@@ -45,6 +45,9 @@ pub(crate) fn perform_platform_host(
         PlatformHostRequest::PlatformLogicalColors => {
             PlatformHostReply::LogicalColors(host.platform_logical_colors())
         }
+        PlatformHostRequest::NsColorListEntries => {
+            PlatformHostReply::NsColorListEntries(host.ns_color_list_entries())
+        }
         #[cfg(target_os = "macos")]
         PlatformHostRequest::NsGetResource { name } => {
             PlatformHostReply::Resource(host.ns_resource(&name))
@@ -234,6 +237,23 @@ impl Context {
                 "error",
                 vec![Value::string(
                     "platform host reply did not match platform_logical_colors request",
+                )],
+            )),
+        }
+    }
+
+    /// Query macOS `NSColorList` entries once per Cocoa connection open,
+    /// directly on main or over the hop from a hosted worker.
+    pub fn platform_ns_color_list_entries(
+        &mut self,
+    ) -> Result<Vec<neomacs_display_protocol::NsColorEntry>, Flow> {
+        match self.platform_host(PlatformHostRequest::NsColorListEntries)? {
+            PlatformHostOutcome::Ran(PlatformHostReply::NsColorListEntries(entries)) => Ok(entries),
+            PlatformHostOutcome::NoHost => Ok(Vec::new()),
+            PlatformHostOutcome::Ran(_) => Err(signal(
+                "error",
+                vec![Value::string(
+                    "platform host reply did not match ns_color_list_entries request",
                 )],
             )),
         }

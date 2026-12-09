@@ -36,6 +36,10 @@ fn gnu_and_native_agree_on_gui_color_resolution() {
     for key in [
         "rgb-lower",
         "rgb-upper",
+        "rgbi-upper",
+        "rgbi-mixed",
+        "rgbi-mid-1",
+        "rgbi-mid-2",
         "rgbi-lower",
         "leading-space",
         "capitalized",
@@ -53,44 +57,11 @@ fn gnu_and_native_agree_on_gui_color_resolution() {
         );
     }
 
-    // Uppercase/mixed-case `RGBI:` / `Rgbi:` bypass GNU's lowercase
-    // `parse_color_spec` and hit libX11 `XParseColor`/`XcmsLookupColor`, whose
-    // 8-bit Xvfb screen-visual intensity LUT returns `65280` (`0xFF00`) rather
-    // than `65535` (`0xFFFF`). Assert exact parity on definedness,
-    // `color-values-from-color-spec`, `face-foreground`, and 8-bit channels
-    // (`ch >> 8`, tracked in `LOCAL-ISSUES.md`).
-    for key in ["rgbi-upper", "rgbi-mixed"] {
-        for field in ["defined", "xw_defined", "spec_values", "face_fg"] {
-            assert_eq!(
-                native[key][field], gnu[key][field],
-                "GUI color resolution diverged for {key}.{field}: native={} gnu={}",
-                native[key], gnu[key]
-            );
-        }
-        for field in ["values", "xw_values"] {
-            let n_vals = native[key][field]
-                .as_array()
-                .unwrap_or_else(|| panic!("native {key}.{field} missing: {}", native[key]));
-            let g_vals = gnu[key][field]
-                .as_array()
-                .unwrap_or_else(|| panic!("gnu {key}.{field} missing: {}", gnu[key]));
-            assert_eq!(n_vals.len(), 3);
-            assert_eq!(g_vals.len(), 3);
-            for idx in 0..3 {
-                let n8 = n_vals[idx].as_u64().unwrap() >> 8;
-                let g8 = g_vals[idx].as_u64().unwrap() >> 8;
-                assert_eq!(
-                    n8, g8,
-                    "GUI 8-bit channel {idx} diverged for {key}.{field}: native={} gnu={}",
-                    native[key], gnu[key]
-                );
-            }
-        }
-    }
-
     // Verify realized face foreground colors in the live Neomacs frame snapshot
     // match GNU's `x_defined_color` contract (unresolved `" red"`, `"red "`,
-    // and `""` inherit default blue `#0000FF`, while resolved specs realize).
+    // and `""` inherit default blue `#0000FF`, while resolved specs realize;
+    // `RGBI:0.5/0.25/0` = `#C18D00` sRGB -> `#884400` linear,
+    // `Rgbi:0.25/0.5/0.75` = `#93BBDF` sRGB -> `#4A7FBC` linear).
     let snapshot_txt = native_snapshot.expect("Neomacs text-faces snapshot must be written");
     let lines: Vec<&str> = snapshot_txt.lines().collect();
     for (row_idx, key, expected_fg) in [
@@ -98,16 +69,18 @@ fn gnu_and_native_agree_on_gui_color_resolution() {
         (1, "rgb-upper", "fg=#FF0000 bg=#FFFFFF"),
         (2, "rgbi-upper", "fg=#FF0000 bg=#FFFFFF"),
         (3, "rgbi-mixed", "fg=#00FF00 bg=#FFFFFF"),
-        (4, "rgbi-lower", "fg=#FF0000 bg=#FFFFFF"),
-        (5, "leading-space", "fg=#0000FF bg=#FFFFFF"),
-        (6, "capitalized", "fg=#FF0000 bg=#FFFFFF"),
-        (7, "trailing-space", "fg=#0000FF bg=#FFFFFF"),
-        (8, "wide-hex", "fg=#000000 bg=#FFFFFF"),
-        (9, "short-hex", "fg=#FFFFFF bg=#FFFFFF"),
-        (10, "empty", "fg=#0000FF bg=#FFFFFF"),
-        (11, "grey50", "fg=#363636 bg=#FFFFFF"),
-        (12, "light-blue-space", "fg=#6BAFCA bg=#FFFFFF"),
-        (13, "light-blue-camel", "fg=#6BAFCA bg=#FFFFFF"),
+        (4, "rgbi-mid-1", "fg=#884400 bg=#FFFFFF"),
+        (5, "rgbi-mid-2", "fg=#4A7FBC bg=#FFFFFF"),
+        (6, "rgbi-lower", "fg=#FF0000 bg=#FFFFFF"),
+        (7, "leading-space", "fg=#0000FF bg=#FFFFFF"),
+        (8, "capitalized", "fg=#FF0000 bg=#FFFFFF"),
+        (9, "trailing-space", "fg=#0000FF bg=#FFFFFF"),
+        (10, "wide-hex", "fg=#000000 bg=#FFFFFF"),
+        (11, "short-hex", "fg=#FFFFFF bg=#FFFFFF"),
+        (12, "empty", "fg=#0000FF bg=#FFFFFF"),
+        (13, "grey50", "fg=#363636 bg=#FFFFFF"),
+        (14, "light-blue-space", "fg=#6BAFCA bg=#FFFFFF"),
+        (15, "light-blue-camel", "fg=#6BAFCA bg=#FFFFFF"),
     ] {
         let row_line = format!("{row_idx:4}|{key}");
         let pos = lines
@@ -129,8 +102,11 @@ fn gnu_and_native_agree_on_gui_color_resolution() {
 #[test]
 fn gnu_and_native_agree_on_macos_ns_color_resolution() {
     let mut run_scratch = Vec::new();
-    let (native, native_snapshot) = run(Engine::Neomacs, &mut run_scratch);
+    // Run GNU first so `ns_init_colors` (`src/nsfns.m:2237-2289`) ensures
+    // `Emacs.clr` exists in `~/Library/Colors` on a fresh macOS host before
+    // both engines read `[NSColorList availableColorLists]`.
     let (gnu, _) = run(Engine::Gnu, &mut run_scratch);
+    let (native, native_snapshot) = run(Engine::Neomacs, &mut run_scratch);
 
     assert_eq!(gnu["passed"], true, "GNU contract failed: {gnu}");
     assert_eq!(native["passed"], true, "Neomacs contract failed: {native}");
@@ -140,22 +116,23 @@ fn gnu_and_native_agree_on_macos_ns_color_resolution() {
         "Neomacs must run on a graphic frame"
     );
 
-    // Every strict-prefix, decimal-triple, empty/whitespace, and etc/rgb.txt
-    // color case matches attested `macos-ns` GNU Emacs 31.1 identically on
-    // `defined`, `values`, `xw_defined`, `xw_values`, `spec_values`, `face_fg`,
-    // and whether `color-distance` succeeds or signals `"invalid"`.
-    // (GNU's `ns_defined_color` with `alloc=true` used by `color-distance`
-    // rounds through NSColor's 8-bit pixel representation, differing by <= 15
-    // out of 400,500 on fractional channels like `.5 .5 .5` and `light blue`.)
-    // (`"Red"` is checked for definedness only because macOS `NSColorList`
-    // Apple "Red" overrides rgb.txt; tracked in `LOCAL-ISSUES.md`.)
+    // Every strict-prefix, decimal-triple, empty/whitespace, and NSColorList
+    // case matches attested `macos-ns` GNU Emacs 31.1 identically across every
+    // field (`defined`, `values`, `xw_defined`, `xw_values`, `spec_values`,
+    // `distance`, and `face_fg`): `xw-color-values` rounds with `lrint`
+    // (`src/nsfns.m:2642-2643`) while `color-distance` calls `ns_defined_color`
+    // (`alloc = false`, `src/xfaces.c:4809`) -> `ns_query_color` truncation
+    // (`(unsigned short)(c * 65535)`, `src/nsterm.m:2324-2326`).
     for key in [
         "rgb-lower",
         "rgb-upper",
         "rgbi-upper",
         "rgbi-mixed",
+        "rgbi-mid-1",
+        "rgbi-mid-2",
         "rgbi-lower",
         "leading-space",
+        "capitalized",
         "trailing-space",
         "wide-hex",
         "short-hex",
@@ -173,32 +150,12 @@ fn gnu_and_native_agree_on_macos_ns_color_resolution() {
         "ns-negative",
         "ns-leading-space",
     ] {
-        for field in [
-            "defined",
-            "values",
-            "xw_defined",
-            "xw_values",
-            "spec_values",
-            "face_fg",
-        ] {
-            assert_eq!(
-                native[key][field], gnu[key][field],
-                "macOS NS color resolution diverged for {key}.{field}: native={} gnu={}",
-                native[key], gnu[key]
-            );
-        }
         assert_eq!(
-            native[key]["distance"].is_i64(),
-            gnu[key]["distance"].is_i64(),
-            "macOS NS color-distance validity diverged for {key}: native={} gnu={}",
-            native[key],
-            gnu[key]
+            native[key], gnu[key],
+            "macOS NS color resolution diverged for {key}: native={} gnu={}",
+            native[key], gnu[key]
         );
     }
-    assert_eq!(
-        native["capitalized"]["defined"],
-        gnu["capitalized"]["defined"]
-    );
 
     let snapshot_txt = native_snapshot.expect("Neomacs text-faces snapshot must be written");
     let lines: Vec<&str> = snapshot_txt.lines().collect();
@@ -207,12 +164,14 @@ fn gnu_and_native_agree_on_macos_ns_color_resolution() {
         (1, "rgb-upper", "fg=#0000FF bg=#FFFFFF"),
         (2, "rgbi-upper", "fg=#0000FF bg=#FFFFFF"),
         (3, "rgbi-mixed", "fg=#0000FF bg=#FFFFFF"),
-        (4, "rgbi-lower", "fg=#FF0000 bg=#FFFFFF"),
-        (14, "ns-red", "fg=#FF0000 bg=#FFFFFF"),
-        (15, "ns-half", "fg=#373737 bg=#FFFFFF"),
-        (16, "ns-mixed", "fg=#0037FF bg=#FFFFFF"),
-        (17, "ns-trailing", "fg=#FF0000 bg=#FFFFFF"),
-        (19, "ns-short", "fg=#0000FF bg=#FFFFFF"),
+        (4, "rgbi-mid-1", "fg=#0000FF bg=#FFFFFF"),
+        (5, "rgbi-mid-2", "fg=#0000FF bg=#FFFFFF"),
+        (6, "rgbi-lower", "fg=#FF0000 bg=#FFFFFF"),
+        (16, "ns-red", "fg=#FF0000 bg=#FFFFFF"),
+        (17, "ns-half", "fg=#363636 bg=#FFFFFF"),
+        (18, "ns-mixed", "fg=#0036FF bg=#FFFFFF"),
+        (19, "ns-trailing", "fg=#FF0000 bg=#FFFFFF"),
+        (21, "ns-short", "fg=#0000FF bg=#FFFFFF"),
     ] {
         let row_line = format!("{row_idx:4}|{key}");
         let pos = lines
