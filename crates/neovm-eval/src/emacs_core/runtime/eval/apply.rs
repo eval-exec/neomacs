@@ -2985,11 +2985,12 @@ impl Context {
     /// returning `true` without invalidating compiled leaves.
     #[cfg(feature = "jit")]
     #[inline(always)]
-    fn pure_subrs_active(&self, mask: u8) -> bool {
+    fn pure_subrs_active(&self, mask: u16) -> bool {
         use crate::emacs_core::jit::parallel::{
-            PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P, PURE_SUBR_BIT_FBOUNDP, PURE_SUBR_BIT_PLIST_GET,
-            PURE_SUBR_BIT_RECORDP, PURE_SUBR_BIT_SQRT, PURE_SUBR_BIT_SYMBOL_WITH_POS_P,
-            PURE_SUBR_BIT_TYPE_OF, PURE_SUBR_BIT_VECTORP,
+            PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P, PURE_SUBR_BIT_CL_TYPE_OF, PURE_SUBR_BIT_FBOUNDP,
+            PURE_SUBR_BIT_GETHASH, PURE_SUBR_BIT_PLIST_GET, PURE_SUBR_BIT_RECORDP,
+            PURE_SUBR_BIT_SQRT, PURE_SUBR_BIT_SYMBOL_WITH_POS_P, PURE_SUBR_BIT_TYPE_OF,
+            PURE_SUBR_BIT_VECTORP,
         };
         const _: () = {
             assert!(PURE_SUBR_BIT_SQRT == 1 << 0);
@@ -3000,6 +3001,8 @@ impl Context {
             assert!(PURE_SUBR_BIT_PLIST_GET == 1 << 5);
             assert!(PURE_SUBR_BIT_VECTORP == 1 << 6);
             assert!(PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P == 1 << 7);
+            assert!(PURE_SUBR_BIT_GETHASH == 1 << 8);
+            assert!(PURE_SUBR_BIT_CL_TYPE_OF == 1 << 9);
         };
         if mask == 0 {
             return true;
@@ -3008,7 +3011,7 @@ impl Context {
         {
             return false;
         }
-        static PURE_SUBR_SYMS: std::sync::OnceLock<[neovm_value::intern::SymId; 8]> =
+        static PURE_SUBR_SYMS: std::sync::OnceLock<[neovm_value::intern::SymId; 10]> =
             std::sync::OnceLock::new();
         let syms = PURE_SUBR_SYMS.get_or_init(|| {
             [
@@ -3020,6 +3023,8 @@ impl Context {
                 neovm_value::intern::intern("plist-get"),
                 neovm_value::intern::intern("vectorp"),
                 neovm_value::intern::intern("byte-code-function-p"),
+                neovm_value::intern::intern("gethash"),
+                neovm_value::intern::intern("cl-type-of"),
             ]
         });
         let mut rem = mask;
@@ -3037,6 +3042,39 @@ impl Context {
             }
         }
         true
+    }
+
+    /// Compute the active Main-thread inline-cache epoch for `OwnerRuntimeV2::main_ic_epoch`.
+    ///
+    /// Returns `0` (disabling all `NmjitCallSiteSlot` fast paths) when debug hooks,
+    /// compiler overrides, quit/attention, depth/stack headroom, or registry dispatch
+    /// epoch forbid unguarded IC dispatch. Otherwise encodes `(gc_collections, dispatch_epoch)`
+    /// with upper 32 bits in `1..=0x8000_0000` (never `0` and never `IC_EPOCH_EMPTY = 1`).
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    fn nmjit_main_ic_epoch(
+        &self,
+        reg: &crate::emacs_core::jit::parallel::NmjitCodeRegistry,
+    ) -> u64 {
+        #[cfg(test)]
+        if TEST_NMJIT_FORCE_GC_BEFORE_CALL.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+            return 0;
+        }
+        if self.compiler_function_overrides_active()
+            || self.obarray.debug_on_next_call_armed_fast()
+            || !self.maybe_quit_hot_ok()
+            || self.depth.saturating_add(4) > self.max_depth
+            || super::super::bytecode::vm::charge_frame_position(self.bytecode_stack_position, 256)
+                .is_none()
+        {
+            return 0;
+        }
+        let de = reg.dispatch_epoch();
+        if de == 0 {
+            return 0;
+        }
+        let gc = ((self.tagged_heap.gc_collections() as u64) & 0x7FFF_FFFF) + 1;
+        (gc << 32) | (de as u64)
     }
 
     /// Cold open-era Bcall tier probe (`S4`) for
@@ -3338,7 +3376,7 @@ impl Context {
                         }
                         && (cd.is_direct_call_leaf()
                             || (cd.is_speculative_direct_call_leaf()
-                                && !reg.is_speculative_dc_disabled(cd.id())))
+                                && !cd.is_speculative_dc_disabled()))
                         && (cd.inlined_pure_subrs() == 0
                             || ctx.pure_subrs_active(cd.inlined_pure_subrs()))
                         && (spec.nargs as usize) >= cd.nargs()
@@ -3437,6 +3475,7 @@ impl Context {
                     pure_mask == 0
                         || (ctx.pure_subrs_active(pure_mask) && ctx.depth < ctx.max_depth),
                 );
+                rt_ref.main_ic_epoch = ctx.nmjit_main_ic_epoch(reg);
             };
 
         let registry_ref = registry;
@@ -3453,6 +3492,7 @@ impl Context {
         rt.set_itu_has_compiled(unsafe { (*ctx_ptr).itu.has_compiled() });
         rt.set_symbols_with_pos_enabled(unsafe { (*ctx_ptr).symbols_with_pos_enabled });
         rt.set_pure_subr_guard_ok(true);
+        rt.main_ic_epoch = unsafe { (*ctx_ptr).nmjit_main_ic_epoch(registry_ref) };
         let transition_state: std::cell::RefCell<(Option<Flow>, u64, bool)> =
             std::cell::RefCell::new((None, 0, false));
         let mut on_poll = |rt_ref: &mut OwnerRuntimeV2, _ret_pc: usize| -> NmjitPollStatus {
@@ -3560,6 +3600,8 @@ impl Context {
             // here can only be this call's.
             let fallback_slot = std::mem::replace(&mut rt_ref.direct_fallback_slot, 0);
             let is_direct_builtin = std::mem::replace(&mut rt_ref.call_is_direct_builtin, 0) != 0;
+            let ic_slot_ptr =
+                std::mem::replace(&mut rt_ref.call_site_slot_ptr, std::ptr::null_mut());
             transition_state.borrow_mut().2 = true;
             turn_stats_ref
                 .nmjit_call_transitions
@@ -3605,8 +3647,7 @@ impl Context {
                 && let Some(callee_bc) = callee_val.get_bytecode_data()
                 && let Some(cd) = registry_ref.probe_compiled_dispatch_lockfree(callee_bc)
                 && (cd.is_direct_call_leaf()
-                    || (cd.is_speculative_direct_call_leaf()
-                        && !registry_ref.is_speculative_dc_disabled(cd.id())))
+                    || (cd.is_speculative_direct_call_leaf() && !cd.is_speculative_dc_disabled()))
                 && (cd.inlined_pure_subrs() == 0
                     || (ctx.pure_subrs_active(cd.inlined_pure_subrs())
                         && ctx.depth + 1 < ctx.max_depth))
@@ -3761,7 +3802,21 @@ impl Context {
             // `DirectCall`-only leaf (#45 step 1) retires this way; a loop
             // leaf bound as a `DirectCall` keeps the interpreter-entry rule,
             // which does not count `Fallback`.
-            if let Some(slot_idx) = usize::try_from(fallback_slot)
+            if fallback_slot > MAX_DIRECT_CALL_SLOTS as u64 {
+                let ic_slot = unsafe {
+                    &*(fallback_slot as usize
+                        as *const crate::emacs_core::jit::parallel::NmjitCallSiteSlot)
+                };
+                if ic_slot.ic_epoch == rt_ref.main_ic_epoch
+                    && let Some(nz) = std::num::NonZeroU64::new(ic_slot.leaf_id)
+                    && let Some(callee_bc) =
+                        unsafe { Value::from_bits(ic_slot.callee_bits as usize) }
+                            .get_bytecode_data()
+                {
+                    let _ = registry_ref
+                        .record_direct_call_fallback(NmjitLeafId::from_non_zero(nz), callee_bc);
+                }
+            } else if let Some(slot_idx) = usize::try_from(fallback_slot)
                 .ok()
                 .and_then(|slot| slot.checked_sub(1))
                 && slot_idx < direct_specs.len()
@@ -3840,7 +3895,30 @@ impl Context {
                 // Re-read GC-rooted (potentially moved during `maybe_quit`) callee
                 // and arguments from `ctx.bc_buf`.
                 let rooted_callee = ctx.bc_buf[call_roots_base];
-                let fast_target = if !ctx.obarray.debug_on_next_call_armed_fast()
+                let cur_ic_epoch = rt_ref.main_ic_epoch;
+                let cur_fn_epoch = ctx.obarray.canonical_function_epoch();
+                let ic_hit_target = if fallback_slot == 0
+                    && !ic_slot_ptr.is_null()
+                    && cur_ic_epoch != 0
+                    && !ctx.obarray.debug_on_next_call_armed_fast()
+                    && !ctx.compiler_function_overrides_active()
+                {
+                    let slot = unsafe { &*ic_slot_ptr };
+                    if slot.ic_epoch == cur_ic_epoch
+                        && slot.fn_epoch == cur_fn_epoch
+                        && (slot.kind == crate::emacs_core::jit::parallel::IC_KIND_SUBR
+                            || slot.kind == crate::emacs_core::jit::parallel::IC_KIND_NONLEAF_BC)
+                    {
+                        Some(unsafe { Value::from_bits(slot.callee_bits as usize) })
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let fast_target = if ic_hit_target.is_some() {
+                    ic_hit_target
+                } else if !ctx.obarray.debug_on_next_call_armed_fast()
                     && !ctx.compiler_function_overrides_active()
                 {
                     if matches!(
@@ -3865,6 +3943,25 @@ impl Context {
                     && let Some(resolved) =
                         super::super::bytecode::vm::ResolvedBuiltinCallee::from_subr_value(cell)
                 {
+                    if ic_hit_target.is_none()
+                        && fallback_slot == 0
+                        && !ic_slot_ptr.is_null()
+                        && cur_ic_epoch != 0
+                        && ctx.nmjit_main_ic_epoch(registry_ref) == cur_ic_epoch
+                    {
+                        let slot = unsafe { &mut *ic_slot_ptr };
+                        slot.fn_epoch = cur_fn_epoch;
+                        slot.entry = 0;
+                        slot.callee_bits = cell.bits() as u64;
+                        slot.consts_ptr = std::ptr::null();
+                        slot.leaf_id = 0;
+                        slot.max_stack = 0;
+                        slot.pure_mask = 0;
+                        slot.supports_mid_body_deopt = 0;
+                        slot.is_speculative_leaf = 0;
+                        slot.kind = crate::emacs_core::jit::parallel::IC_KIND_SUBR;
+                        slot.ic_epoch = cur_ic_epoch;
+                    }
                     // Fast Sub-case 3: direct Rust built-in subr dispatch on
                     // the staged `bc_buf` span (zero `LispArgVec`, zero `ctx.apply`).
                     // SAFETY: `bc_buf[call_roots_base + 1..call_roots_base + 1 + nargs]`
@@ -3894,6 +3991,27 @@ impl Context {
                         callee_bc.max_stack().get(),
                     )
                 {
+                    if ic_hit_target.is_none()
+                        && fallback_slot == 0
+                        && !ic_slot_ptr.is_null()
+                        && cur_ic_epoch != 0
+                        && !cd.has_direct_calls()
+                        && callee_bc.max_stack().get() <= usize::from(u16::MAX)
+                        && ctx.nmjit_main_ic_epoch(registry_ref) == cur_ic_epoch
+                    {
+                        let slot = unsafe { &mut *ic_slot_ptr };
+                        slot.fn_epoch = cur_fn_epoch;
+                        slot.entry = cd.entry_addr();
+                        slot.callee_bits = callee_val.bits() as u64;
+                        slot.consts_ptr = callee_bc.constants().as_ptr().cast::<u64>();
+                        slot.leaf_id = cd.id().get();
+                        slot.max_stack = callee_bc.max_stack().get() as u16;
+                        slot.pure_mask = cd.inlined_pure_subrs();
+                        slot.supports_mid_body_deopt = u8::from(cd.supports_mid_body_deopt());
+                        slot.is_speculative_leaf = u8::from(cd.is_speculative_direct_call_leaf());
+                        slot.kind = crate::emacs_core::jit::parallel::IC_KIND_NONLEAF_BC;
+                        slot.ic_epoch = cur_ic_epoch;
+                    }
                     // Fast Sub-case 2: direct native-to-native `nmjit` call
                     // (uses `run_nmjit_fast_on_main` when `!cd.has_direct_calls()`,
                     // or reuses `era_cache` in `execute_nmjit_main_dispatch_with_era`).
@@ -4029,7 +4147,8 @@ impl Context {
                     .last_native_frame
                     .load(std::sync::atomic::Ordering::Relaxed),
             );
-            if slot_idx >= direct_specs.len() {
+            let is_ic_slot = slot_idx >= MAX_DIRECT_CALL_SLOTS;
+            if !is_ic_slot && slot_idx >= direct_specs.len() {
                 transition_state.borrow_mut().0 = Some(signal(
                     "error",
                     vec![Value::string(
@@ -4039,13 +4158,35 @@ impl Context {
                 refresh_after_transition(ctx, registry_ref, rt_ref);
                 return NmjitCallStatus::Error;
             }
-            // `S2`: Root `call_args_slice` in `ctx.bc_buf` BEFORE
-            // `resolve_deopt_frames_with_float_box` (which may allocate/GC).
+            // `S2`: Root `callee_func_val` (for IC slots) and `call_args_slice`
+            // in `ctx.bc_buf` BEFORE `resolve_deopt_frames_with_float_box`
+            // (which may allocate/GC).
             let resume_roots_base = ctx.bc_buf.len();
-            ctx.bc_buf.extend_from_slice(call_args_slice);
-            // SAFETY: native code is suspended, reading `direct_entries[slot_idx]`.
-            let leaf_id_raw = unsafe { (*direct_entries_ptr.add(slot_idx)).leaf_id };
-            let callee_func_val = ctx.bc_buf[direct_roots_base + slot_idx];
+            let (leaf_id_raw, callee_func_root_idx, callee_sym_id, args_start_idx) = if is_ic_slot {
+                let ic_slot = unsafe {
+                    &*(slot_idx as *const crate::emacs_core::jit::parallel::NmjitCallSiteSlot)
+                };
+                let callee_val = unsafe { Value::from_bits(ic_slot.callee_bits as usize) };
+                ctx.bc_buf.push(callee_val);
+                ctx.bc_buf.extend_from_slice(call_args_slice);
+                (
+                    ic_slot.leaf_id,
+                    resume_roots_base,
+                    ic_slot.sym_id,
+                    resume_roots_base + 1,
+                )
+            } else {
+                ctx.bc_buf.extend_from_slice(call_args_slice);
+                // SAFETY: native code is suspended, reading `direct_entries[slot_idx]`.
+                let leaf_id_raw = unsafe { (*direct_entries_ptr.add(slot_idx)).leaf_id };
+                (
+                    leaf_id_raw,
+                    direct_roots_base + slot_idx,
+                    direct_specs[slot_idx].sym_id,
+                    resume_roots_base,
+                )
+            };
+            let callee_func_val = ctx.bc_buf[callee_func_root_idx];
             let res = if let Some(nz) = std::num::NonZeroU64::new(leaf_id_raw)
                 && let Some(callee_bc) = callee_func_val.get_bytecode_data()
                 && let Some(desc) = registry_ref
@@ -4064,7 +4205,7 @@ impl Context {
                 && frames.len() == 1
             {
                 // Re-read post-GC rooted callee + args after float boxing.
-                let callee_func_val = ctx.bc_buf[direct_roots_base + slot_idx];
+                let callee_func_val = ctx.bc_buf[callee_func_root_idx];
                 let callee_bc = callee_func_val.get_bytecode_data().unwrap_or(callee_bc);
                 let leaf_id = NmjitLeafId::from_non_zero(nz);
                 if callee_deopt_out.reason == DeoptReason::DirectCallSpeculation as u32 {
@@ -4074,8 +4215,8 @@ impl Context {
                 }
                 let frame = &frames[0];
                 let bt_count = ctx.specpdl.len();
-                let callee_sym = Value::from_sym_id(direct_specs[slot_idx].sym_id);
-                let rooted_args = LispArgVec::from_slice(&ctx.bc_buf[resume_roots_base..]);
+                let callee_sym = Value::from_sym_id(callee_sym_id);
+                let rooted_args = LispArgVec::from_slice(&ctx.bc_buf[args_start_idx..]);
                 ctx.push_backtrace_frame(callee_sym, &rooted_args);
                 ctx.depth += 1;
                 let specpdl_base = ctx.specpdl.len();
@@ -4531,6 +4672,7 @@ impl Context {
         };
         let itu_has_compiled = self.itu.has_compiled();
         let symbols_with_pos_enabled = self.symbols_with_pos_enabled;
+        let init_ic_epoch = self.nmjit_main_ic_epoch(&era_cache.registry);
         let ctx_ptr: *mut Context = std::ptr::from_mut(self);
 
         let (
@@ -4542,6 +4684,8 @@ impl Context {
             prev_world_heap,
             prev_world_ctx,
             prev_last_anchor,
+            prev_ic_epoch,
+            prev_dc_exec,
             prev_func_root_slot,
             prev_pure_mask,
             prev_era_cache_ptr,
@@ -4560,6 +4704,8 @@ impl Context {
                 rt.world_ctx,
                 rt.last_native_frame
                     .load(std::sync::atomic::Ordering::Relaxed),
+                rt.main_ic_epoch,
+                rt.direct_call_executed,
                 state.func_root_slot,
                 state.pure_mask,
                 state.era_cache_ptr,
@@ -4576,6 +4722,9 @@ impl Context {
             rt.pure_subr_guard_ok = 1;
             rt.direct_calls_ptr = std::ptr::null();
             rt.direct_calls_len = 0;
+            rt.direct_call_executed = 0;
+            rt.call_site_slot_ptr = std::ptr::null_mut();
+            rt.main_ic_epoch = init_ic_epoch;
             rt.last_native_frame.store(
                 era_cache
                     .main_anchor_head
@@ -4603,9 +4752,10 @@ impl Context {
             )
         };
 
-        let (any_transition, any_poll, pending_flow) = unsafe {
+        let (any_transition, did_direct_call, any_poll, pending_flow) = unsafe {
             let rt = &mut *rt_ptr;
             let state = &mut *state_ptr;
+            let child_dc_exec = rt.direct_call_executed != 0;
             rt.callee_func = prev_callee_func;
             rt.callee_constants_ptr = prev_callee_consts;
             rt.deopt_out = prev_deopt_out;
@@ -4613,6 +4763,9 @@ impl Context {
             rt.poll_word_ptr = prev_poll_word;
             rt.world_heap = prev_world_heap;
             rt.world_ctx = prev_world_ctx;
+            rt.main_ic_epoch = prev_ic_epoch;
+            rt.direct_call_executed = prev_dc_exec | u64::from(child_dc_exec);
+            rt.call_site_slot_ptr = std::ptr::null_mut();
             rt.last_native_frame
                 .store(prev_last_anchor, std::sync::atomic::Ordering::Relaxed);
             state.func_root_slot = prev_func_root_slot;
@@ -4620,6 +4773,7 @@ impl Context {
             state.era_cache_ptr = prev_era_cache_ptr;
             (
                 state.transition_seq != seq_before,
+                child_dc_exec,
                 state.poll_hits != polls_before,
                 state.pending_flow.take(),
             )
@@ -4710,7 +4864,7 @@ impl Context {
                         true,
                     ));
                 }
-                if any_transition {
+                if any_transition || did_direct_call {
                     let err = signal(
                         "error",
                         vec![Value::string(
@@ -4835,6 +4989,7 @@ impl Context {
             state.pure_mask == 0
                 || (ctx.pure_subrs_active(state.pure_mask) && ctx.depth < ctx.max_depth),
         );
+        rt_ref.main_ic_epoch = ctx.nmjit_main_ic_epoch(&era_cache.registry);
         unsafe {
             rt_ref.set_world_heap(std::ptr::from_mut(&mut *(*ctx_ptr).tagged_heap));
             rt_ref.set_world_ctx(ctx_ptr);
@@ -4877,7 +5032,9 @@ impl Context {
             }
         }
 
+        let fallback_slot = std::mem::replace(&mut rt_ref.direct_fallback_slot, 0);
         let is_direct_builtin = std::mem::replace(&mut rt_ref.call_is_direct_builtin, 0) != 0;
+        let ic_slot_ptr = std::mem::replace(&mut rt_ref.call_site_slot_ptr, std::ptr::null_mut());
         let state_ptr = rt_ref.poll_ctx.cast::<MainNmjitFastState>();
         let state = unsafe { &mut *state_ptr };
         state.transition_seq = state.transition_seq.saturating_add(1);
@@ -4922,7 +5079,399 @@ impl Context {
         #[cfg(not(test))]
         let force_gc_pending = false;
 
-        if !is_direct_builtin
+        // Fast IC hit path (`IC_KIND_NONLEAF_BC` / `IC_KIND_SUBR`) skipping
+        // `Obarray::symbol_function_id`, `NmjitLoopSlot::probe`, and
+        // `pure_subrs_active` completely.
+        let cur_ic_epoch = rt_ref.main_ic_epoch;
+        let mut ic_subr_hit: Option<Value> = None;
+        if fallback_slot == 0
+            && !is_direct_builtin
+            && !force_gc_pending
+            && !ic_slot_ptr.is_null()
+            && cur_ic_epoch != 0
+        {
+            let cur_fn_epoch = ctx.obarray.canonical_function_epoch();
+            let slot = unsafe { &*ic_slot_ptr };
+            if slot.ic_epoch == cur_ic_epoch && slot.fn_epoch == cur_fn_epoch {
+                if slot.kind == crate::emacs_core::jit::parallel::IC_KIND_NONLEAF_BC
+                    && let Some(saved_bc_stack) = super::super::bytecode::vm::charge_bytecode_frame(
+                        ctx,
+                        usize::from(slot.max_stack),
+                    )
+                {
+                    let callee_val = unsafe { Value::from_bits(slot.callee_bits as usize) };
+                    let saved_gc = ctx.tagged_heap.gc_collections();
+                    let call_roots_base = ctx.bc_buf.len();
+                    ctx.bc_buf.push(callee_val);
+                    ctx.bc_buf.extend_from_slice(call_args_slice);
+                    let bt =
+                        ctx.push_backtrace_frame_from_bc_stack(callee, call_roots_base + 1, nargs);
+                    ctx.depth += 1;
+                    let entry_specpdl_base = ctx.specpdl.len();
+                    let mut child_bind_stack = super::super::bytecode::vm::BindStack::new();
+                    let mut child_deopt_buf = std::mem::MaybeUninit::<NmjitDeoptOut>::uninit();
+                    let child_deopt_ptr = NmjitDeoptOut::init_header(&mut child_deopt_buf);
+                    let child_ic_epoch = if ctx.depth.saturating_add(4) > ctx.max_depth
+                        || super::super::bytecode::vm::charge_frame_position(
+                            ctx.bytecode_stack_position,
+                            256,
+                        )
+                        .is_none()
+                    {
+                        0
+                    } else {
+                        cur_ic_epoch
+                    };
+
+                    let (
+                        saved_callee,
+                        saved_consts,
+                        saved_deopt_out,
+                        saved_bind_stack,
+                        saved_dc_exec,
+                        saved_func_slot,
+                        saved_pure_mask,
+                        child_seq_before,
+                    ) = unsafe {
+                        let st = &mut *state_ptr;
+                        let saved = (
+                            rt_ref.callee_func,
+                            rt_ref.callee_constants_ptr,
+                            rt_ref.deopt_out,
+                            rt_ref.bind_stack_ptr,
+                            rt_ref.direct_call_executed,
+                            st.func_root_slot,
+                            st.pure_mask,
+                            st.transition_seq,
+                        );
+                        rt_ref.callee_func = slot.callee_bits;
+                        rt_ref.callee_constants_ptr = slot.consts_ptr;
+                        rt_ref.deopt_out = child_deopt_ptr;
+                        rt_ref.bind_stack_ptr =
+                            std::ptr::from_mut(&mut child_bind_stack).cast::<()>();
+                        rt_ref.pure_subr_guard_ok = 1;
+                        rt_ref.direct_call_executed = 0;
+                        rt_ref.main_ic_epoch = child_ic_epoch;
+                        st.func_root_slot = call_roots_base;
+                        st.pure_mask = slot.pure_mask;
+                        saved
+                    };
+
+                    let mut child_out_bits: usize = Value::NIL.bits();
+                    let child_status = unsafe {
+                        slot.invoke_entry_raw(
+                            rt_ref,
+                            call_args_slice.as_ptr().cast::<usize>(),
+                            nargs,
+                            &mut child_out_bits,
+                        )
+                    };
+
+                    let (child_did_transition, child_did_dc_exec, child_pending_flow) = unsafe {
+                        let st = &mut *state_ptr;
+                        let dc = rt_ref.direct_call_executed != 0;
+                        rt_ref.callee_func = saved_callee;
+                        rt_ref.callee_constants_ptr = saved_consts;
+                        rt_ref.deopt_out = saved_deopt_out;
+                        rt_ref.bind_stack_ptr = saved_bind_stack;
+                        rt_ref.direct_call_executed = saved_dc_exec | u64::from(dc);
+                        st.func_root_slot = saved_func_slot;
+                        st.pure_mask = saved_pure_mask;
+                        (
+                            st.transition_seq != child_seq_before,
+                            dc,
+                            st.pending_flow.take(),
+                        )
+                    };
+
+                    ctx.bytecode_stack_position = saved_bc_stack;
+                    ctx.depth -= 1;
+
+                    if child_status == NmjitLoopExit::Returned as i32
+                        && child_pending_flow.is_none()
+                        && ctx.specpdl.len() == bt.base() + 1
+                        && !ctx.backtrace_frame_wants_debug_on_exit(bt.base())
+                    {
+                        if era_cache.ring_waiter.is_some() {
+                            era_cache
+                                .turn_stats
+                                .nmjit_dispatches
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        ctx.pop_fast_bytecode_backtrace_frame_unchecked(bt);
+                        ctx.bc_buf.truncate(call_roots_base);
+                        if child_did_transition {
+                            if ctx.tagged_heap.gc_collections() != saved_gc
+                                && let Some(cur_bc) =
+                                    ctx.bc_buf[saved_func_slot].get_bytecode_data()
+                            {
+                                rt_ref.callee_constants_ptr =
+                                    cur_bc.constants().as_ptr().cast::<u64>();
+                            }
+                            if saved_pure_mask != 0 {
+                                rt_ref.set_pure_subr_guard_ok(
+                                    ctx.pure_subrs_active(saved_pure_mask)
+                                        && ctx.depth < ctx.max_depth,
+                                );
+                            }
+                            rt_ref.main_ic_epoch = ctx.nmjit_main_ic_epoch(registry_ref);
+                        } else {
+                            rt_ref.main_ic_epoch = cur_ic_epoch;
+                        }
+                        *out_result = unsafe { Value::from_bits(child_out_bits) };
+                        return NmjitCallStatus::Ok;
+                    }
+
+                    // Cold child exit (ReturnedF64, specpdl unwind, Flow, Deopt, debug-on-exit).
+                    let slot_leaf_id = slot.leaf_id;
+                    let slot_mid_body = slot.supports_mid_body_deopt != 0;
+                    rt_ref.clear_world_heap();
+                    let prev_anchor = era_cache.main_anchor_head.swap(
+                        rt_ref
+                            .last_native_frame
+                            .load(std::sync::atomic::Ordering::Relaxed),
+                        std::sync::atomic::Ordering::Release,
+                    );
+                    let _anchor_pub = AnchorPub {
+                        head: &era_cache.main_anchor_head,
+                        prev: prev_anchor,
+                    };
+                    let child_res: EvalResult = if let Some(flow) = child_pending_flow {
+                        if ctx.specpdl.len() > entry_specpdl_base {
+                            ctx.unbind_to_with_result(entry_specpdl_base, Err(flow))
+                        } else {
+                            Err(flow)
+                        }
+                    } else {
+                        match NmjitLoopExit::checked(child_status) {
+                            Some(NmjitLoopExit::Returned) => {
+                                let val = unsafe { Value::from_bits(child_out_bits) };
+                                if ctx.specpdl.len() > entry_specpdl_base {
+                                    ctx.unbind_to_with_result(entry_specpdl_base, Ok(val))
+                                } else {
+                                    Ok(val)
+                                }
+                            }
+                            Some(NmjitLoopExit::ReturnedF64) => {
+                                let val = Value::make_float(f64::from_bits(child_out_bits as u64));
+                                if ctx.specpdl.len() > entry_specpdl_base {
+                                    ctx.unbind_to_with_result(entry_specpdl_base, Ok(val))
+                                } else {
+                                    Ok(val)
+                                }
+                            }
+                            Some(NmjitLoopExit::Deopt) => {
+                                let child_deopt = unsafe {
+                                    NmjitDeoptOut::assume_init_after_deopt(&mut child_deopt_buf)
+                                };
+                                let rooted_callee_val = ctx.bc_buf[call_roots_base];
+                                if let Some(rooted_callee_bc) =
+                                    rooted_callee_val.get_bytecode_data()
+                                    && let Some(nz) = std::num::NonZeroU64::new(slot_leaf_id)
+                                {
+                                    let leaf_id = crate::emacs_core::jit::parallel::NmjitLeafId::from_non_zero(nz);
+                                    if child_deopt.reason != DeoptReason::InterruptOrClosing as u32
+                                        && child_deopt.reason != DeoptReason::Fallback as u32
+                                    {
+                                        let _ = registry_ref.record_deopt_and_maybe_retire(
+                                            leaf_id,
+                                            rooted_callee_bc,
+                                        );
+                                    }
+                                    if slot_mid_body
+                                        && child_deopt.deopt_id != 0
+                                        && child_deopt.reason != DeoptReason::Fallback as u32
+                                        && let Some(desc) = registry_ref
+                                            .deopt_desc_for_leaf(leaf_id, child_deopt.deopt_id)
+                                        && desc.resumable
+                                        && !desc.frames.is_empty()
+                                        && let Ok(mut frames) = unsafe {
+                                            resolve_deopt_frames_with_float_box(
+                                                &desc,
+                                                0,
+                                                child_deopt,
+                                                rooted_callee_val,
+                                                |f| Ok(Value::make_float(f)),
+                                            )
+                                        }
+                                        && frames.len() == 1
+                                    {
+                                        let frame = frames.remove(0);
+                                        let condition_stack_base = ctx.condition_stack.len();
+                                        ctx.depth += 1;
+                                        let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                                        let resumed = vm.run_resumed_frame_latched(
+                                            rooted_callee_bc,
+                                            rooted_callee_val,
+                                            frame.bytecode_pc,
+                                            &frame.operands,
+                                            frame.handler_depth as usize,
+                                            child_bind_stack.as_slice(),
+                                            entry_specpdl_base,
+                                            condition_stack_base,
+                                            true,
+                                        );
+                                        ctx.depth -= 1;
+                                        resumed
+                                    } else if child_did_transition || child_did_dc_exec {
+                                        let err = signal(
+                                            "error",
+                                            vec![Value::string(
+                                                "nmjit: mid-body deopt resume unavailable after call",
+                                            )],
+                                        );
+                                        if ctx.specpdl.len() > entry_specpdl_base {
+                                            ctx.unbind_to_with_result(entry_specpdl_base, Err(err))
+                                        } else {
+                                            Err(err)
+                                        }
+                                    } else {
+                                        ctx.depth += 1;
+                                        let fallback_args = LispArgVec::from_slice(
+                                            &ctx.bc_buf
+                                                [call_roots_base + 1..call_roots_base + 1 + nargs],
+                                        );
+                                        let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                                        let res = vm.execute_with_func_value(
+                                            rooted_callee_bc,
+                                            fallback_args,
+                                            rooted_callee_val,
+                                        );
+                                        ctx.depth -= 1;
+                                        res
+                                    }
+                                } else {
+                                    Err(signal(
+                                        "error",
+                                        vec![Value::string("nmjit: invalid IC non-leaf deopt")],
+                                    ))
+                                }
+                            }
+                            Some(NmjitLoopExit::Error | NmjitLoopExit::Signal) | None => {
+                                let err = signal(
+                                    "error",
+                                    vec![Value::string(
+                                        "nmjit: unrecoverable native execution error",
+                                    )],
+                                );
+                                if ctx.specpdl.len() > entry_specpdl_base {
+                                    ctx.unbind_to_with_result(entry_specpdl_base, Err(err))
+                                } else {
+                                    Err(err)
+                                }
+                            }
+                        }
+                    };
+                    let final_res = ctx.finish_traced_builtin_call(bt, child_res);
+                    ctx.bc_buf.truncate(call_roots_base);
+                    if ctx.tagged_heap.gc_collections() != saved_gc
+                        && let Some(cur_bc) = ctx.bc_buf[saved_func_slot].get_bytecode_data()
+                    {
+                        rt_ref.callee_constants_ptr = cur_bc.constants().as_ptr().cast::<u64>();
+                    }
+                    rt_ref.poll_word_ptr = if ctx.throw_on_input_bound() || !ctx.maybe_quit_hot_ok()
+                    {
+                        std::ptr::from_ref(&ALWAYS_POLL_ONE)
+                    } else {
+                        neovm_value::quit::ASYNC_ATTENTION.main_poll_word_ptr()
+                    };
+                    rt_ref.set_itu_has_compiled(ctx.itu.has_compiled());
+                    rt_ref.set_symbols_with_pos_enabled(ctx.symbols_with_pos_enabled);
+                    rt_ref.set_pure_subr_guard_ok(
+                        saved_pure_mask == 0
+                            || (ctx.pure_subrs_active(saved_pure_mask)
+                                && ctx.depth < ctx.max_depth),
+                    );
+                    rt_ref.main_ic_epoch = ctx.nmjit_main_ic_epoch(registry_ref);
+                    unsafe {
+                        rt_ref.set_world_heap(std::ptr::from_mut(&mut *(*ctx_ptr).tagged_heap));
+                        rt_ref.set_world_ctx(ctx_ptr);
+                    }
+                    return match final_res {
+                        Ok(val) => {
+                            *out_result = val;
+                            NmjitCallStatus::Ok
+                        }
+                        Err(flow) => {
+                            unsafe { (*state_ptr).pending_flow = Some(flow) };
+                            NmjitCallStatus::Signal
+                        }
+                    };
+                } else if slot.kind == crate::emacs_core::jit::parallel::IC_KIND_LEAF {
+                    // Fast leaf IC hit for large call-heavy functions (`> 8` IC
+                    // sites) that pass `slot_ptr` instead of expanding inline
+                    // `call_indirect` blocks.
+                    let saved_callee = rt_ref.callee_func;
+                    let saved_consts = rt_ref.callee_constants_ptr;
+                    let saved_deopt_out = rt_ref.deopt_out;
+                    let saved_in_dc = rt_ref.in_direct_call_leaf;
+                    let saved_pure_ok = rt_ref.pure_subr_guard_ok;
+                    let mut leaf_deopt_buf = std::mem::MaybeUninit::<NmjitDeoptOut>::uninit();
+                    rt_ref.deopt_out = NmjitDeoptOut::init_header(&mut leaf_deopt_buf);
+                    rt_ref.callee_func = slot.callee_bits;
+                    rt_ref.callee_constants_ptr = slot.consts_ptr;
+                    rt_ref.pure_subr_guard_ok = 1;
+                    rt_ref.in_direct_call_leaf = 1;
+                    let mut leaf_out_bits: usize = Value::NIL.bits();
+                    let leaf_status = unsafe {
+                        slot.invoke_entry_raw(
+                            rt_ref,
+                            call_args_slice.as_ptr().cast::<usize>(),
+                            nargs,
+                            &mut leaf_out_bits,
+                        )
+                    };
+                    rt_ref.in_direct_call_leaf = saved_in_dc;
+                    rt_ref.pure_subr_guard_ok = saved_pure_ok;
+                    rt_ref.callee_func = saved_callee;
+                    rt_ref.callee_constants_ptr = saved_consts;
+                    rt_ref.deopt_out = saved_deopt_out;
+                    if leaf_status == NmjitLoopExit::Returned as i32 {
+                        if era_cache.ring_waiter.is_some() {
+                            era_cache
+                                .turn_stats
+                                .nmjit_dispatches
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        *out_result = unsafe { Value::from_bits(leaf_out_bits) };
+                        return NmjitCallStatus::Ok;
+                    }
+                    if leaf_status == NmjitLoopExit::ReturnedF64 as i32 {
+                        if era_cache.ring_waiter.is_some() {
+                            era_cache
+                                .turn_stats
+                                .nmjit_dispatches
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        *out_result = Value::make_float(f64::from_bits(leaf_out_bits as u64));
+                        return NmjitCallStatus::Ok;
+                    }
+                    if leaf_status == NmjitLoopExit::Deopt as i32 && {
+                        let (did, rsn) = unsafe { NmjitDeoptOut::read_header(&leaf_deopt_buf) };
+                        did != 0 && rsn != DeoptReason::Fallback as u32
+                    } {
+                        let leaf_deopt =
+                            unsafe { NmjitDeoptOut::assume_init_after_deopt(&mut leaf_deopt_buf) };
+                        return unsafe {
+                            Self::nmjit_main_fast_on_resume_callee_deopt(
+                                rt_ref,
+                                _ret_pc,
+                                ic_slot_ptr as usize,
+                                call_args_slice,
+                                leaf_deopt,
+                                out_result,
+                            )
+                        };
+                    }
+                } else if slot.kind == crate::emacs_core::jit::parallel::IC_KIND_SUBR {
+                    ic_subr_hit = Some(unsafe { Value::from_bits(slot.callee_bits as usize) });
+                }
+            }
+        }
+
+        if ic_subr_hit.is_none()
+            && fallback_slot == 0
+            && !is_direct_builtin
             && !force_gc_pending
             && !ctx.compiler_function_overrides_active()
             && !ctx.obarray.debug_on_next_call_armed_fast()
@@ -4949,9 +5498,25 @@ impl Context {
                 super::super::bytecode::vm::charge_bytecode_frame(ctx, callee_bc.max_stack().get())
         {
             if cd.is_direct_call_leaf()
-                || (cd.is_speculative_direct_call_leaf()
-                    && !registry_ref.is_speculative_dc_disabled(cd.id()))
+                || (cd.is_speculative_direct_call_leaf() && !cd.is_speculative_dc_disabled())
             {
+                // Populate `NmjitCallSiteSlot` with `IC_KIND_LEAF` so future calls
+                // at this site invoke the leaf natively via `call_indirect`.
+                if !ic_slot_ptr.is_null() && cur_ic_epoch != 0 && callee_bc.max_stack().get() <= 256
+                {
+                    let slot = unsafe { &mut *ic_slot_ptr };
+                    slot.fn_epoch = ctx.obarray.canonical_function_epoch();
+                    slot.entry = cd.entry_addr();
+                    slot.callee_bits = callee_val.bits() as u64;
+                    slot.consts_ptr = callee_bc.constants().as_ptr().cast::<u64>();
+                    slot.leaf_id = cd.id().get();
+                    slot.max_stack = callee_bc.max_stack().get() as u16;
+                    slot.pure_mask = cd.inlined_pure_subrs();
+                    slot.supports_mid_body_deopt = u8::from(cd.supports_mid_body_deopt());
+                    slot.is_speculative_leaf = u8::from(cd.is_speculative_direct_call_leaf());
+                    slot.kind = crate::emacs_core::jit::parallel::IC_KIND_LEAF;
+                    slot.ic_epoch = cur_ic_epoch;
+                }
                 // Fast Sub-case 1: poll-free, call-free (or speculative) leaf callee.
                 let saved_callee = rt_ref.callee_func;
                 let saved_consts = rt_ref.callee_constants_ptr;
@@ -5089,6 +5654,7 @@ impl Context {
                             || (ctx.pure_subrs_active(state.pure_mask)
                                 && ctx.depth < ctx.max_depth),
                     );
+                    rt_ref.main_ic_epoch = ctx.nmjit_main_ic_epoch(registry_ref);
                     unsafe {
                         rt_ref.set_world_heap(std::ptr::from_mut(&mut *(*ctx_ptr).tagged_heap));
                         rt_ref.set_world_ctx(ctx_ptr);
@@ -5106,6 +5672,25 @@ impl Context {
                 }
                 // Pure pc-0 deopt: fall through to general path below.
             } else {
+                // Populate `NmjitCallSiteSlot` with `IC_KIND_NONLEAF_BC` so future
+                // calls at this site skip `Obarray` + `NmjitLoopSlot::probe`.
+                if !ic_slot_ptr.is_null()
+                    && cur_ic_epoch != 0
+                    && callee_bc.max_stack().get() <= usize::from(u16::MAX)
+                {
+                    let slot = unsafe { &mut *ic_slot_ptr };
+                    slot.fn_epoch = ctx.obarray.canonical_function_epoch();
+                    slot.entry = cd.entry_addr();
+                    slot.callee_bits = callee_val.bits() as u64;
+                    slot.consts_ptr = callee_bc.constants().as_ptr().cast::<u64>();
+                    slot.leaf_id = cd.id().get();
+                    slot.max_stack = callee_bc.max_stack().get() as u16;
+                    slot.pure_mask = cd.inlined_pure_subrs();
+                    slot.supports_mid_body_deopt = u8::from(cd.supports_mid_body_deopt());
+                    slot.is_speculative_leaf = u8::from(cd.is_speculative_direct_call_leaf());
+                    slot.kind = crate::emacs_core::jit::parallel::IC_KIND_NONLEAF_BC;
+                    slot.ic_epoch = cur_ic_epoch;
+                }
                 // Fast Sub-case 2: compiled non-leaf `nmjit` callee reusing
                 // `rt_ref` in place!
                 let saved_gc = ctx.tagged_heap.gc_collections();
@@ -5118,12 +5703,25 @@ impl Context {
                 let mut child_bind_stack = super::super::bytecode::vm::BindStack::new();
                 let mut child_deopt_buf = std::mem::MaybeUninit::<NmjitDeoptOut>::uninit();
                 let child_deopt_ptr = NmjitDeoptOut::init_header(&mut child_deopt_buf);
+                let child_ic_epoch = if cur_ic_epoch == 0
+                    || ctx.depth.saturating_add(4) > ctx.max_depth
+                    || super::super::bytecode::vm::charge_frame_position(
+                        ctx.bytecode_stack_position,
+                        256,
+                    )
+                    .is_none()
+                {
+                    0
+                } else {
+                    cur_ic_epoch
+                };
 
                 let (
                     saved_callee,
                     saved_consts,
                     saved_deopt_out,
                     saved_bind_stack,
+                    saved_dc_exec,
                     saved_func_slot,
                     saved_pure_mask,
                     child_seq_before,
@@ -5134,6 +5732,7 @@ impl Context {
                         rt_ref.callee_constants_ptr,
                         rt_ref.deopt_out,
                         rt_ref.bind_stack_ptr,
+                        rt_ref.direct_call_executed,
                         st.func_root_slot,
                         st.pure_mask,
                         st.transition_seq,
@@ -5143,6 +5742,8 @@ impl Context {
                     rt_ref.deopt_out = child_deopt_ptr;
                     rt_ref.bind_stack_ptr = std::ptr::from_mut(&mut child_bind_stack).cast::<()>();
                     rt_ref.pure_subr_guard_ok = 1;
+                    rt_ref.direct_call_executed = 0;
+                    rt_ref.main_ic_epoch = child_ic_epoch;
                     st.func_root_slot = call_roots_base;
                     st.pure_mask = cd.inlined_pure_subrs();
                     saved
@@ -5158,16 +5759,19 @@ impl Context {
                     )
                 };
 
-                let (child_did_transition, child_pending_flow) = unsafe {
+                let (child_did_transition, child_did_dc_exec, child_pending_flow) = unsafe {
                     let st = &mut *state_ptr;
+                    let dc = rt_ref.direct_call_executed != 0;
                     rt_ref.callee_func = saved_callee;
                     rt_ref.callee_constants_ptr = saved_consts;
                     rt_ref.deopt_out = saved_deopt_out;
                     rt_ref.bind_stack_ptr = saved_bind_stack;
+                    rt_ref.direct_call_executed = saved_dc_exec | u64::from(dc);
                     st.func_root_slot = saved_func_slot;
                     st.pure_mask = saved_pure_mask;
                     (
                         st.transition_seq != child_seq_before,
+                        dc,
                         st.pending_flow.take(),
                     )
                 };
@@ -5201,6 +5805,9 @@ impl Context {
                                 ctx.pure_subrs_active(saved_pure_mask) && ctx.depth < ctx.max_depth,
                             );
                         }
+                        rt_ref.main_ic_epoch = ctx.nmjit_main_ic_epoch(registry_ref);
+                    } else {
+                        rt_ref.main_ic_epoch = cur_ic_epoch;
                     }
                     *out_result = unsafe { Value::from_bits(child_out_bits) };
                     return NmjitCallStatus::Ok;
@@ -5299,7 +5906,7 @@ impl Context {
                                 );
                                 ctx.depth -= 1;
                                 resumed
-                            } else if child_did_transition {
+                            } else if child_did_transition || child_did_dc_exec {
                                 let err = signal(
                                     "error",
                                     vec![Value::string(
@@ -5359,6 +5966,7 @@ impl Context {
                     saved_pure_mask == 0
                         || (ctx.pure_subrs_active(saved_pure_mask) && ctx.depth < ctx.max_depth),
                 );
+                rt_ref.main_ic_epoch = ctx.nmjit_main_ic_epoch(registry_ref);
                 unsafe {
                     rt_ref.set_world_heap(std::ptr::from_mut(&mut *(*ctx_ptr).tagged_heap));
                     rt_ref.set_world_ctx(ctx_ptr);
@@ -5377,6 +5985,22 @@ impl Context {
         }
 
         // Fast Sub-case 3 (`Subr` / `CallBuiltinSym`) + general `ctx.apply`:
+        if fallback_slot > crate::emacs_core::jit::parallel::MAX_DIRECT_CALL_SLOTS as u64 {
+            let ic_slot = unsafe {
+                &*(fallback_slot as usize
+                    as *const crate::emacs_core::jit::parallel::NmjitCallSiteSlot)
+            };
+            if ic_slot.ic_epoch == cur_ic_epoch
+                && let Some(nz) = std::num::NonZeroU64::new(ic_slot.leaf_id)
+                && let Some(callee_bc) =
+                    unsafe { Value::from_bits(ic_slot.callee_bits as usize) }.get_bytecode_data()
+            {
+                let _ = registry_ref.record_direct_call_fallback(
+                    crate::emacs_core::jit::parallel::NmjitLeafId::from_non_zero(nz),
+                    callee_bc,
+                );
+            }
+        }
         let saved_gc = ctx.tagged_heap.gc_collections();
         rt_ref.clear_world_heap();
         let prev_anchor = era_cache.main_anchor_head.swap(
@@ -5437,7 +6061,11 @@ impl Context {
                 Err(flow)
             } else {
                 let rooted_callee = ctx.bc_buf[call_roots_base];
-                let fast_subr = if !ctx.obarray.debug_on_next_call_armed_fast()
+                let fast_subr = if let Some(cached_subr) = ic_subr_hit
+                    && ctx.tagged_heap.gc_collections() == saved_gc
+                {
+                    super::super::bytecode::vm::ResolvedBuiltinCallee::from_subr_value(cached_subr)
+                } else if !ctx.obarray.debug_on_next_call_armed_fast()
                     && !ctx.compiler_function_overrides_active()
                 {
                     let cell = if matches!(
@@ -5456,6 +6084,25 @@ impl Context {
                                 )
                             })
                     };
+                    if let Some(subr_cell) = cell
+                        && fallback_slot == 0
+                        && !ic_slot_ptr.is_null()
+                        && cur_ic_epoch != 0
+                        && ctx.nmjit_main_ic_epoch(registry_ref) == cur_ic_epoch
+                    {
+                        let slot = unsafe { &mut *ic_slot_ptr };
+                        slot.fn_epoch = ctx.obarray.canonical_function_epoch();
+                        slot.entry = 0;
+                        slot.callee_bits = subr_cell.bits() as u64;
+                        slot.consts_ptr = std::ptr::null();
+                        slot.leaf_id = 0;
+                        slot.max_stack = 0;
+                        slot.pure_mask = 0;
+                        slot.supports_mid_body_deopt = 0;
+                        slot.is_speculative_leaf = 0;
+                        slot.kind = crate::emacs_core::jit::parallel::IC_KIND_SUBR;
+                        slot.ic_epoch = cur_ic_epoch;
+                    }
                     cell.and_then(
                         super::super::bytecode::vm::ResolvedBuiltinCallee::from_subr_value,
                     )
@@ -5497,6 +6144,174 @@ impl Context {
             state.pure_mask == 0
                 || (ctx.pure_subrs_active(state.pure_mask) && ctx.depth < ctx.max_depth),
         );
+        rt_ref.main_ic_epoch = ctx.nmjit_main_ic_epoch(registry_ref);
+        unsafe {
+            rt_ref.set_world_heap(std::ptr::from_mut(&mut *(*ctx_ptr).tagged_heap));
+            rt_ref.set_world_ctx(ctx_ptr);
+        }
+        match res {
+            Ok(val) => {
+                *out_result = val;
+                NmjitCallStatus::Ok
+            }
+            Err(flow) => {
+                state.pending_flow = Some(flow);
+                NmjitCallStatus::Signal
+            }
+        }
+    }
+
+    /// Direct static Main-thread mid-body callee-deopt resume handler for
+    /// persistent `MainNmjitRuntimeBox` frames invoking `IC_KIND_LEAF` targets.
+    ///
+    /// # Safety
+    /// Invoked synchronously from `nmjit_resume_callee_deopt_rust` on Main while
+    /// `rt_ref.world_ctx` points to the exclusively borrowed `Context` and
+    /// `rt_ref.poll_ctx` points to `MainNmjitFastState`.
+    #[cfg(feature = "jit")]
+    pub(crate) unsafe fn nmjit_main_fast_on_resume_callee_deopt(
+        rt_ref: &mut crate::emacs_core::jit::parallel::OwnerRuntimeV2,
+        _ret_pc: usize,
+        slot_idx: usize,
+        call_args_slice: &[Value],
+        callee_deopt_out: &crate::emacs_core::jit::parallel::NmjitDeoptOut,
+        out_result: &mut Value,
+    ) -> crate::emacs_core::jit::parallel::NmjitCallStatus {
+        use crate::emacs_core::jit::parallel::{
+            DeoptReason, MAX_DIRECT_CALL_SLOTS, MainNmjitFastState, NmjitCallSiteSlot,
+            NmjitCallStatus, NmjitLeafId, resolve_deopt_frames_with_float_box,
+        };
+        static ALWAYS_POLL_ONE: u64 = 1;
+
+        struct AnchorPub<'a> {
+            head: &'a std::sync::atomic::AtomicUsize,
+            prev: usize,
+        }
+        impl Drop for AnchorPub<'_> {
+            #[inline(always)]
+            fn drop(&mut self) {
+                self.head
+                    .store(self.prev, std::sync::atomic::Ordering::Release);
+            }
+        }
+
+        let state_ptr = rt_ref.poll_ctx.cast::<MainNmjitFastState>();
+        let state = unsafe { &mut *state_ptr };
+        state.transition_seq = state.transition_seq.saturating_add(1);
+        let era_cache = unsafe { &*state.era_cache_ptr.cast::<super::NmjitMainEraCache>() };
+        let registry_ref = &*era_cache.registry;
+        let ctx_ptr = rt_ref.world_ctx;
+        let ctx = unsafe { &mut *ctx_ptr };
+        let saved_gc = ctx.tagged_heap.gc_collections();
+
+        rt_ref.clear_world_heap();
+        let prev_anchor = era_cache.main_anchor_head.swap(
+            rt_ref
+                .last_native_frame
+                .load(std::sync::atomic::Ordering::Relaxed),
+            std::sync::atomic::Ordering::Release,
+        );
+        let _anchor_pub = AnchorPub {
+            head: &era_cache.main_anchor_head,
+            prev: prev_anchor,
+        };
+
+        let res = if slot_idx >= MAX_DIRECT_CALL_SLOTS {
+            let ic_slot = unsafe { &*(slot_idx as *const NmjitCallSiteSlot) };
+            let callee_val = unsafe { Value::from_bits(ic_slot.callee_bits as usize) };
+            let leaf_id_raw = ic_slot.leaf_id;
+            let callee_sym = Value::from_sym_id(ic_slot.sym_id);
+            let resume_roots_base = ctx.bc_buf.len();
+            ctx.bc_buf.push(callee_val);
+            ctx.bc_buf.extend_from_slice(call_args_slice);
+            let inner = if let Some(nz) = std::num::NonZeroU64::new(leaf_id_raw)
+                && let Some(callee_bc) = ctx.bc_buf[resume_roots_base].get_bytecode_data()
+                && let Some(desc) = registry_ref
+                    .deopt_desc_for_leaf(NmjitLeafId::from_non_zero(nz), callee_deopt_out.deopt_id)
+                && desc.resumable
+                && !desc.frames.is_empty()
+                && let Ok(frames) = unsafe {
+                    resolve_deopt_frames_with_float_box(
+                        &desc,
+                        0,
+                        callee_deopt_out,
+                        ctx.bc_buf[resume_roots_base],
+                        |f| Ok(Value::make_float(f)),
+                    )
+                }
+                && frames.len() == 1
+            {
+                let callee_func_val = ctx.bc_buf[resume_roots_base];
+                let callee_bc = callee_func_val.get_bytecode_data().unwrap_or(callee_bc);
+                let leaf_id = NmjitLeafId::from_non_zero(nz);
+                if callee_deopt_out.reason == DeoptReason::DirectCallSpeculation as u32 {
+                    registry_ref.record_speculative_dc_miss(leaf_id);
+                } else {
+                    let _ = registry_ref.record_deopt_and_maybe_retire(leaf_id, callee_bc);
+                }
+                let frame = &frames[0];
+                let nargs = call_args_slice.len();
+                let bt = ctx.push_backtrace_frame_from_bc_stack(
+                    callee_sym,
+                    resume_roots_base + 1,
+                    nargs,
+                );
+                ctx.depth += 1;
+                let specpdl_base = ctx.specpdl.len();
+                let condition_stack_base = ctx.condition_stack.len();
+                let resumed = {
+                    let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                    vm.run_resumed_frame_latched(
+                        callee_bc,
+                        callee_func_val,
+                        frame.bytecode_pc,
+                        &frame.operands,
+                        frame.handler_depth as usize,
+                        &[],
+                        specpdl_base,
+                        condition_stack_base,
+                        true,
+                    )
+                };
+                ctx.depth -= 1;
+                ctx.finish_traced_builtin_call(bt, resumed)
+            } else {
+                Err(signal(
+                    "error",
+                    vec![Value::string(
+                        "nmjit: mid-body IC leaf callee deopt resume unavailable",
+                    )],
+                ))
+            };
+            ctx.bc_buf.truncate(resume_roots_base);
+            inner
+        } else {
+            Err(signal(
+                "error",
+                vec![Value::string(
+                    "nmjit: unexpected non-IC slot in main fast callee deopt resume",
+                )],
+            ))
+        };
+
+        let state = unsafe { &mut *state_ptr };
+        if ctx.tagged_heap.gc_collections() != saved_gc
+            && let Some(cur_bc) = ctx.bc_buf[state.func_root_slot].get_bytecode_data()
+        {
+            rt_ref.callee_constants_ptr = cur_bc.constants().as_ptr().cast::<u64>();
+        }
+        rt_ref.poll_word_ptr = if ctx.throw_on_input_bound() || !ctx.maybe_quit_hot_ok() {
+            std::ptr::from_ref(&ALWAYS_POLL_ONE)
+        } else {
+            neovm_value::quit::ASYNC_ATTENTION.main_poll_word_ptr()
+        };
+        rt_ref.set_itu_has_compiled(ctx.itu.has_compiled());
+        rt_ref.set_symbols_with_pos_enabled(ctx.symbols_with_pos_enabled);
+        rt_ref.set_pure_subr_guard_ok(
+            state.pure_mask == 0
+                || (ctx.pure_subrs_active(state.pure_mask) && ctx.depth < ctx.max_depth),
+        );
+        rt_ref.main_ic_epoch = ctx.nmjit_main_ic_epoch(registry_ref);
         unsafe {
             rt_ref.set_world_heap(std::ptr::from_mut(&mut *(*ctx_ptr).tagged_heap));
             rt_ref.set_world_ctx(ctx_ptr);

@@ -297,12 +297,14 @@ pub(crate) struct CompiledLoopCode {
     is_cons_listlen: bool,
     has_cons_reads: bool,
     supports_mid_body_deopt: bool,
-    inlined_pure_subrs: u8,
+    inlined_pure_subrs: u16,
     has_polls: bool,
     has_calls: bool,
     is_speculative_direct_call_leaf: bool,
+    speculative_dc_misses: Option<Box<std::sync::atomic::AtomicU8>>,
     osr_entry: Option<(u32, u16)>,
     direct_call_specs: Box<[DirectCallSpec]>,
+    _call_site_slots: Box<[super::runtime_v2::NmjitCallSiteSlot]>,
     deopt_count: std::sync::atomic::AtomicU32,
     safepoints: Vec<SafepointEntry>,
     deopt_descs: Vec<DeoptDesc>,
@@ -383,6 +385,34 @@ impl CompiledLoopCode {
         self.is_speculative_direct_call_leaf
     }
 
+    /// Stable raw address of this leaf's heap-pinned `AtomicU8` miss counter
+    /// (0 when `!is_speculative_direct_call_leaf`). Remains valid until
+    /// `CompiledLoopCode` is reclaimed under `EraGraceReceipt`.
+    #[inline]
+    pub(crate) fn speculative_dc_misses_addr(&self) -> usize {
+        self.speculative_dc_misses
+            .as_deref()
+            .map_or(0, |a| std::ptr::from_ref(a) as usize)
+    }
+
+    /// Record a `DirectCallSpeculation` deopt on this leaf. Returns `true`
+    /// on the exact transition (`1 -> 2`) that disqualifies speculative
+    /// `DirectCall` binding for this leaf.
+    #[inline]
+    pub(crate) fn record_speculative_dc_miss(&self) -> bool {
+        let Some(counter) = self.speculative_dc_misses.as_deref() else {
+            return false;
+        };
+        let prev = counter.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        if prev >= 2 {
+            // Avoid wrapping past u8::MAX on repeated cold races.
+            counter.store(2, std::sync::atomic::Ordering::Release);
+            false
+        } else {
+            prev == 1
+        }
+    }
+
     #[inline]
     pub(crate) fn osr_entry(&self) -> Option<(u32, u16)> {
         self.osr_entry
@@ -401,7 +431,7 @@ impl CompiledLoopCode {
     }
 
     #[inline]
-    pub(crate) fn inlined_pure_subrs(&self) -> u8 {
+    pub(crate) fn inlined_pure_subrs(&self) -> u16 {
         self.inlined_pure_subrs
     }
 
@@ -428,12 +458,13 @@ impl CompiledLoopCode {
         is_cons_listlen: bool,
         has_cons_reads: bool,
         supports_mid_body_deopt: bool,
-        inlined_pure_subrs: u8,
+        inlined_pure_subrs: u16,
         has_polls: bool,
         has_calls: bool,
         is_speculative_direct_call_leaf: bool,
         osr_entry: Option<(u32, u16)>,
         direct_call_specs: Vec<DirectCallSpec>,
+        call_site_slots: Box<[super::runtime_v2::NmjitCallSiteSlot]>,
         safepoints: Vec<SafepointEntry>,
         deopt_descs: Vec<DeoptDesc>,
         reloc_roots: Vec<Value>,
@@ -454,8 +485,11 @@ impl CompiledLoopCode {
             has_polls,
             has_calls,
             is_speculative_direct_call_leaf,
+            speculative_dc_misses: is_speculative_direct_call_leaf
+                .then(|| Box::new(std::sync::atomic::AtomicU8::new(0))),
             osr_entry,
             direct_call_specs: direct_call_specs.into_boxed_slice(),
+            _call_site_slots: call_site_slots,
             deopt_count: std::sync::atomic::AtomicU32::new(0),
             safepoints,
             deopt_descs,
@@ -667,8 +701,10 @@ impl CompiledLoopCode {
             has_polls: !safepoints.is_empty(),
             has_calls: false,
             is_speculative_direct_call_leaf: false,
+            speculative_dc_misses: None,
             osr_entry: None,
             direct_call_specs: Box::new([]),
+            _call_site_slots: Box::new([]),
             deopt_count: std::sync::atomic::AtomicU32::new(0),
             safepoints,
             deopt_descs,

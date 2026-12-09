@@ -439,15 +439,6 @@ pub(crate) unsafe extern "C" fn nmjit_resume_callee_deopt_rust(
         // SAFETY: `anchor` stays pinned on this stack frame for `_scope`.
         let _scope = unsafe { NativeAnchorScope::push(rt_ref, &anchor) };
 
-        let poll_ctx_ptr = rt_ref.poll_ctx.cast::<NmjitPollContext<'_>>();
-        if poll_ctx_ptr.is_null() {
-            return NmjitCallStatus::Error as i64;
-        }
-        // SAFETY: `poll_ctx` borrows the active `NmjitPollContext`.
-        let poll_ctx = unsafe { &mut *poll_ctx_ptr };
-        let Some(on_resume) = poll_ctx.on_resume_callee_deopt.as_deref_mut() else {
-            return NmjitCallStatus::Error as i64;
-        };
         let mut staged = [Value::NIL; super::runtime_v2::MAX_NMJIT_CALL_ARGS];
         if nargs > staged.len() {
             return NmjitCallStatus::Error as i64;
@@ -464,14 +455,38 @@ pub(crate) unsafe extern "C" fn nmjit_resume_callee_deopt_rust(
         // SAFETY: `deopt_out` points to the caller-stack callee deopt buffer.
         let deopt_ref = unsafe { &*deopt_out };
         let mut result_val = Value::NIL;
-        let status = on_resume(
-            rt_ref,
-            caller_ret_pc,
-            slot_idx,
-            &staged[..nargs],
-            deopt_ref,
-            &mut result_val,
-        );
+        let status = if rt_ref.poll_ctx_is_main_fast != 0 {
+            // SAFETY: `rt_ref` is Main's persistent `MainNmjitRuntimeBox` with
+            // exclusive `*mut Context` and `MainNmjitFastState`.
+            unsafe {
+                crate::emacs_core::eval::Context::nmjit_main_fast_on_resume_callee_deopt(
+                    rt_ref,
+                    caller_ret_pc,
+                    slot_idx,
+                    &staged[..nargs],
+                    deopt_ref,
+                    &mut result_val,
+                )
+            }
+        } else {
+            let poll_ctx_ptr = rt_ref.poll_ctx.cast::<NmjitPollContext<'_>>();
+            if poll_ctx_ptr.is_null() {
+                return NmjitCallStatus::Error as i64;
+            }
+            // SAFETY: `poll_ctx` borrows the active `NmjitPollContext`.
+            let poll_ctx = unsafe { &mut *poll_ctx_ptr };
+            let Some(on_resume) = poll_ctx.on_resume_callee_deopt.as_deref_mut() else {
+                return NmjitCallStatus::Error as i64;
+            };
+            on_resume(
+                rt_ref,
+                caller_ret_pc,
+                slot_idx,
+                &staged[..nargs],
+                deopt_ref,
+                &mut result_val,
+            )
+        };
         // SAFETY: `out_result` points to a writable 8-byte slot in the caller frame.
         unsafe { *out_result = result_val.bits() };
         status as i64

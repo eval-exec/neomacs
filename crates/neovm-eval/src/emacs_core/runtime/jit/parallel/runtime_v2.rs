@@ -560,7 +560,7 @@ pub(crate) struct MainNmjitFastState {
     /// `ByteCode` `Value` (used to refresh `callee_constants_ptr` after GC).
     pub(crate) func_root_slot: usize,
     /// Active frame's `inlined_pure_subrs` bitmask.
-    pub(crate) pure_mask: u8,
+    pub(crate) pure_mask: u16,
     /// Monotonic counter bumped on every `on_call` / `on_poll` transition so a
     /// deopting frame knows in O(1) whether any transition occurred.
     pub(crate) transition_seq: u64,
@@ -649,14 +649,136 @@ impl MainNmjitRuntimeBox {
 /// (`NmjitLoopDispatch::inlined_pure_subrs`). Every set bit must remain bound
 /// to its canonical primitive subr (with no compiler overrides or
 /// `debug-on-next-call` armed) before entering or resuming the leaf.
-pub(crate) const PURE_SUBR_BIT_SQRT: u8 = 1 << 0;
-pub(crate) const PURE_SUBR_BIT_RECORDP: u8 = 1 << 1;
-pub(crate) const PURE_SUBR_BIT_TYPE_OF: u8 = 1 << 2;
-pub(crate) const PURE_SUBR_BIT_SYMBOL_WITH_POS_P: u8 = 1 << 3;
-pub(crate) const PURE_SUBR_BIT_FBOUNDP: u8 = 1 << 4;
-pub(crate) const PURE_SUBR_BIT_PLIST_GET: u8 = 1 << 5;
-pub(crate) const PURE_SUBR_BIT_VECTORP: u8 = 1 << 6;
-pub(crate) const PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P: u8 = 1 << 7;
+pub(crate) const PURE_SUBR_BIT_SQRT: u16 = 1 << 0;
+pub(crate) const PURE_SUBR_BIT_RECORDP: u16 = 1 << 1;
+pub(crate) const PURE_SUBR_BIT_TYPE_OF: u16 = 1 << 2;
+pub(crate) const PURE_SUBR_BIT_SYMBOL_WITH_POS_P: u16 = 1 << 3;
+pub(crate) const PURE_SUBR_BIT_FBOUNDP: u16 = 1 << 4;
+pub(crate) const PURE_SUBR_BIT_PLIST_GET: u16 = 1 << 5;
+pub(crate) const PURE_SUBR_BIT_VECTORP: u16 = 1 << 6;
+pub(crate) const PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P: u16 = 1 << 7;
+pub(crate) const PURE_SUBR_BIT_GETHASH: u16 = 1 << 8;
+pub(crate) const PURE_SUBR_BIT_CL_TYPE_OF: u16 = 1 << 9;
+
+/// Sentinel `ic_epoch` for an unpopulated [`NmjitCallSiteSlot`].
+///
+/// Valid `OwnerRuntimeV2::main_ic_epoch` values are either `0` (IC disabled) or
+/// `>= (1 << 32)` (`(((gc_collections & 0x7FFF_FFFF) + 1) << 32) | dispatch_epoch`),
+/// so `1` never matches either disabled (`0`) or any active epoch.
+pub(crate) const IC_EPOCH_EMPTY: u64 = 1;
+
+pub(crate) const IC_KIND_EMPTY: u8 = 0;
+pub(crate) const IC_KIND_NONLEAF_BC: u8 = 1;
+pub(crate) const IC_KIND_SUBR: u8 = 2;
+/// Pure or non-disqualified speculative `DirectCall` leaf (`in_direct_call_leaf == 0`).
+pub(crate) const IC_KIND_LEAF: u8 = 3;
+
+/// Per-call-site epoch-guarded Main-thread inline cache owned in a pinned
+/// `Box<[NmjitCallSiteSlot]>` on `CompiledLoopCode`.
+///
+/// Accessed exclusively by Main while holding `BatonWorldTurn` (`rt.main_ic_epoch != 0`).
+/// Parallel owners keep `rt.main_ic_epoch == 0` and never read or write these slots.
+///
+/// GC safety: `ic_epoch` encodes `(gc_collections, dispatch_epoch)`, and `fn_epoch`
+/// snapshots `*wb.function_epoch_ptr`. Any GC collection, `fset`, or registry epoch
+/// bump immediately invalidates the slot before any cached `callee_bits`, `consts_ptr`,
+/// or `entry` can be read.
+#[repr(C)]
+pub(crate) struct NmjitCallSiteSlot {
+    /// Offset 0: `OwnerRuntimeV2::main_ic_epoch` when populated (`IC_EPOCH_EMPTY = 1` when empty).
+    pub(crate) ic_epoch: u64,
+    /// Offset 8: `*wb.function_epoch_ptr` when populated.
+    pub(crate) fn_epoch: u64,
+    /// Offset 16: compiled native entry address (`IC_KIND_LEAF` / `IC_KIND_NONLEAF_BC`), or `0`.
+    pub(crate) entry: usize,
+    /// Offset 24: cached `Value::bits()` of resolved `ByteCodeFunction` or `Subr`.
+    pub(crate) callee_bits: u64,
+    /// Offset 32: `bc.constants().as_ptr().cast::<u64>()` for compiled bytecode targets.
+    pub(crate) consts_ptr: *const u64,
+    /// Offset 40: `NmjitLeafId::get()` for compiled bytecode targets.
+    pub(crate) leaf_id: u64,
+    /// Offset 48: canonical `SymId` of the static callee symbol (immutable after compile).
+    pub(crate) sym_id: neovm_value::intern::SymId,
+    /// Offset 52: `bc.max_stack().get()` for `IC_KIND_NONLEAF_BC`.
+    pub(crate) max_stack: u16,
+    /// Offset 54: `cd.inlined_pure_subrs()` bitmask for compiled targets.
+    pub(crate) pure_mask: u16,
+    /// Offset 56: `IC_KIND_*`.
+    pub(crate) kind: u8,
+    /// Offset 57: `u8::from(cd.supports_mid_body_deopt())`.
+    pub(crate) supports_mid_body_deopt: u8,
+    /// Offset 58: `u8::from(cd.is_speculative_direct_call_leaf())`.
+    pub(crate) is_speculative_leaf: u8,
+    /// Offset 59: static `nargs` of the call site (immutable after compile).
+    pub(crate) call_nargs: u8,
+    /// Offset 60: padding to 64 bytes (1 cache line).
+    pub(crate) _pad: u32,
+}
+
+// SAFETY: `NmjitCallSiteSlot` is exclusively read/written on Main under
+// `BatonWorldTurn` when `rt.main_ic_epoch != 0`; parallel owners never access it.
+unsafe impl Send for NmjitCallSiteSlot {}
+
+const _: () = assert!(std::mem::size_of::<NmjitCallSiteSlot>() == 64);
+
+impl NmjitCallSiteSlot {
+    pub(crate) const OFF_IC_EPOCH: i32 = offset_of!(Self, ic_epoch) as i32;
+    pub(crate) const OFF_FN_EPOCH: i32 = offset_of!(Self, fn_epoch) as i32;
+    pub(crate) const OFF_ENTRY: i32 = offset_of!(Self, entry) as i32;
+    pub(crate) const OFF_CALLEE_BITS: i32 = offset_of!(Self, callee_bits) as i32;
+    pub(crate) const OFF_CONSTS_PTR: i32 = offset_of!(Self, consts_ptr) as i32;
+    pub(crate) const OFF_KIND: i32 = offset_of!(Self, kind) as i32;
+
+    #[inline]
+    pub(crate) const fn new(sym_id: neovm_value::intern::SymId, call_nargs: u8) -> Self {
+        Self {
+            ic_epoch: IC_EPOCH_EMPTY,
+            fn_epoch: 0,
+            entry: 0,
+            callee_bits: 0,
+            consts_ptr: std::ptr::null(),
+            leaf_id: 0,
+            sym_id,
+            max_stack: 0,
+            pure_mask: 0,
+            kind: IC_KIND_EMPTY,
+            supports_mid_body_deopt: 0,
+            is_speculative_leaf: 0,
+            call_nargs,
+            _pad: 0,
+        }
+    }
+
+    /// Invoke this slot's cached compiled native entry directly on Main.
+    ///
+    /// # Safety
+    /// Caller must hold `BatonWorldTurn` on Main and have verified
+    /// `self.ic_epoch == rt.main_ic_epoch && self.fn_epoch == canonical_function_epoch`
+    /// and `self.entry != 0`.
+    #[inline(always)]
+    #[cfg(feature = "jit")]
+    pub(crate) unsafe fn invoke_entry_raw(
+        &self,
+        rt: &mut OwnerRuntimeV2,
+        args_ptr: *const usize,
+        nargs: usize,
+        out_bits: &mut usize,
+    ) -> i32 {
+        #[repr(C)]
+        union EntryCast {
+            addr: usize,
+            call: super::loop_compiler::NmjitLoopEntry,
+        }
+        unsafe {
+            (EntryCast { addr: self.entry }.call)(
+                rt as *mut OwnerRuntimeV2,
+                args_ptr,
+                nargs,
+                out_bits as *mut usize,
+            )
+        }
+    }
+}
 
 /// Per-owner non-TLS runtime header passed in pinned `rt` (`RDI`/`X0`) to every
 /// Slice 3.1 `nmjit` compiled function (`JIT-MODERN-r1` D5 / Q1 / Q4).
@@ -768,6 +890,14 @@ pub(crate) struct OwnerRuntimeV2 {
     /// Offset 152: pointer to the active bytecode frame's `BindStack` on Main
     /// (`*mut BindStack`, null on parallel owners / call-free leaves).
     pub(crate) bind_stack_ptr: *mut (),
+    /// Offset 160: Main-thread inline-cache epoch (`(((gc_collections & 0x7FFF_FFFF) + 1) << 32)
+    /// | dispatch_epoch`, or `0` when IC is disabled on parallel owners / debug /
+    /// overrides / quit / near stack or depth limit).
+    pub(crate) main_ic_epoch: u64,
+    /// Offset 168: per-call-site [`NmjitCallSiteSlot`] passed from native code to
+    /// Main's `on_call` on IC miss or non-leaf/subr hit (null otherwise; always
+    /// cleared on entry to `on_call`).
+    pub(crate) call_site_slot_ptr: *mut NmjitCallSiteSlot,
 }
 
 impl OwnerRuntimeV2 {
@@ -796,6 +926,8 @@ impl OwnerRuntimeV2 {
     pub(crate) const OFF_WORLD_CTX: i32 = offset_of!(Self, world_ctx) as i32;
     pub(crate) const OFF_HELPER_OUT: i32 = offset_of!(Self, helper_out) as i32;
     pub(crate) const OFF_BIND_STACK_PTR: i32 = offset_of!(Self, bind_stack_ptr) as i32;
+    pub(crate) const OFF_MAIN_IC_EPOCH: i32 = offset_of!(Self, main_ic_epoch) as i32;
+    pub(crate) const OFF_CALL_SITE_SLOT_PTR: i32 = offset_of!(Self, call_site_slot_ptr) as i32;
 
     /// Construct a pinned runtime header for one `nmjit` activation.
     ///
@@ -858,6 +990,8 @@ impl OwnerRuntimeV2 {
             world_ctx: std::ptr::null_mut(),
             helper_out: Value::NIL.bits() as u64,
             bind_stack_ptr: std::ptr::null_mut(),
+            main_ic_epoch: 0,
+            call_site_slot_ptr: std::ptr::null_mut(),
         }
     }
 
@@ -1548,6 +1682,57 @@ pub(crate) unsafe extern "C" fn nmjit_plist_get(
         prop,
         Value::NIL,
     ) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `cl-type-of` helper (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; `obj_bits` must be a valid tagged `Value`.
+pub(crate) unsafe extern "C" fn nmjit_cl_type_of(rt: *mut OwnerRuntimeV2, obj_bits: u64) -> i32 {
+    let obj = unsafe { Value::from_bits(obj_bits as usize) };
+    let args = [obj];
+    match crate::emacs_core::builtins::types::builtin_cl_type_of(&args) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint 2-arg / 3-arg `gethash` helper (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// Deopts cleanly (returns `1`) if `table` is not a hash table or uses a
+/// user-defined Lisp test (`define-hash-table-test`), or on any lookup error.
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; operands must be valid tagged `Value`s.
+pub(crate) unsafe extern "C" fn nmjit_gethash(
+    rt: *mut OwnerRuntimeV2,
+    key_bits: u64,
+    table_bits: u64,
+    default_bits: u64,
+) -> i32 {
+    if unsafe { (*rt).world_heap.is_null() } {
+        return 1;
+    }
+    let table = unsafe { Value::from_bits(table_bits as usize) };
+    if !table.is_hash_table()
+        || crate::emacs_core::builtins::collections::hash_table_has_user_test(table)
+    {
+        return 1;
+    }
+    let key = unsafe { Value::from_bits(key_bits as usize) };
+    let default = unsafe { Value::from_bits(default_bits as usize) };
+    let swp = unsafe { (*rt).symbols_with_pos_enabled != 0 };
+    match crate::emacs_core::builtins::collections::builtin_gethash_values(key, table, default, swp)
+    {
         Ok(val) => {
             unsafe { (*rt).helper_out = val.bits() as u64 };
             0

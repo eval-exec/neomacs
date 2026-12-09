@@ -9154,3 +9154,427 @@ fn solo_main_nmjit_varbind_unbind_save_buffer_concat_and_watcher_deopt() {
         "((let . 10) (set . 11) (set . 12) (set . 13) (unlet . 100))"
     );
 }
+
+#[test]
+fn solo_main_nmjit_inlined_gethash_and_cl_type_of_leaf_and_deopts() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    use crate::emacs_core::jit::parallel::{PURE_SUBR_BIT_CL_TYPE_OF, PURE_SUBR_BIT_GETHASH};
+
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.enable_solo_nmjit_for_test();
+
+    // (lambda (k ht dflt)
+    //   (list (gethash k ht) (gethash k ht dflt) (cl-type-of k)))
+    let (leaf_fn, _) = make_bc_fn(
+        3,
+        0,
+        vec![
+            Op::Constant(0), // 0: 'gethash
+            Op::StackRef(3), // 1: k
+            Op::StackRef(3), // 2: ht
+            Op::Call(2),     // 3: (gethash k ht)
+            Op::Constant(0), // 4: 'gethash
+            Op::StackRef(4), // 5: k
+            Op::StackRef(4), // 6: ht
+            Op::StackRef(4), // 7: dflt
+            Op::Call(3),     // 8: (gethash k ht dflt)
+            Op::Constant(1), // 9: 'cl-type-of
+            Op::StackRef(5), // 10: k
+            Op::Call(1),     // 11: (cl-type-of k)
+            Op::List(3),     // 12
+            Op::Return,      // 13
+        ],
+        vec![Value::symbol("gethash"), Value::symbol("cl-type-of")],
+        10,
+    );
+    let sym = neovm_value::intern::intern("solo-nmjit-gethash-cltype");
+    ctx.obarray.set_symbol_function_id(sym, leaf_fn);
+    leaf_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    let ht = ctx
+        .eval_str(
+            r#"(let ((h (make-hash-table :test 'eq)))
+                 (puthash 'a 42 h)
+                 h)"#,
+        )
+        .unwrap();
+    let rec = ctx.eval_str("(record 'my-cls 99)").unwrap();
+    root_test_values(&mut ctx, &[ht, rec]);
+
+    let entered_before = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    let r_hit = ctx
+        .apply(
+            Value::symbol(sym),
+            vec![Value::symbol("a"), ht, Value::symbol("miss")],
+        )
+        .expect("gethash hit");
+    let s_hit = crate::emacs_core::print::print_value(&r_hit);
+    let r_miss = ctx
+        .apply(Value::symbol(sym), vec![rec, ht, Value::symbol("miss")])
+        .expect("gethash miss");
+    let s_miss = crate::emacs_core::print::print_value(&r_miss);
+    let entered_after = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    assert!(
+        entered_after >= entered_before + 2,
+        "expected both calls to execute via solo Main nmjit"
+    );
+
+    let bc = leaf_fn.get_bytecode_data().unwrap();
+    let disp = ctx
+        .cached_nmjit_era
+        .as_deref()
+        .expect("solo registry")
+        .registry
+        .probe_compiled_dispatch_lockfree(bc)
+        .expect("compiled dispatch");
+    assert!(
+        disp.is_direct_call_leaf(),
+        "gethash + cl-type-of must compile as a pure DirectCall leaf"
+    );
+    assert_eq!(
+        disp.inlined_pure_subrs(),
+        PURE_SUBR_BIT_GETHASH | PURE_SUBR_BIT_CL_TYPE_OF
+    );
+    assert_eq!(s_hit, "(42 42 symbol)");
+    assert_eq!(s_miss, "(nil miss my-cls)");
+
+    // Non-hash-table argument must deopt cleanly and signal wrong-type-argument.
+    let err = ctx
+        .apply(
+            Value::symbol(sym),
+            vec![Value::symbol("a"), Value::fixnum(1), Value::NIL],
+        )
+        .expect_err("non-hash-table must signal");
+    let err_str = format!("{err:?}");
+    assert!(
+        err_str.contains("wrong-type-argument") || err_str.contains("hash-table-p"),
+        "unexpected error for non-hash-table: {err_str}"
+    );
+
+    // User-defined hash-table test must deopt cleanly and run the Lisp test.
+    let user_ht = ctx
+        .eval_str(
+            r#"(progn
+                 (define-hash-table-test 'nmjit-mod2
+                   (lambda (a b) (= (% a 2) (% b 2)))
+                   (lambda (a) (% a 2)))
+                 (let ((h (make-hash-table :test 'nmjit-mod2)))
+                   (puthash 1 'odd h)
+                   h))"#,
+        )
+        .unwrap();
+    root_test_values(&mut ctx, &[user_ht]);
+    let r_user = ctx
+        .apply(
+            Value::symbol(sym),
+            vec![Value::fixnum(3), user_ht, Value::symbol("dflt")],
+        )
+        .expect("user-defined hash test deopt");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&r_user),
+        "(odd odd fixnum)"
+    );
+
+    // `fset` override of `gethash` must bypass the native leaf cleanly.
+    ctx.eval_str(
+        r#"(progn
+             (fset 'nmjit-saved-gethash (symbol-function 'gethash))
+             (fset 'gethash (lambda (&rest _args) 'hijacked-gethash)))"#,
+    )
+    .unwrap();
+    let r_over = ctx
+        .apply(
+            Value::symbol(sym),
+            vec![Value::symbol("a"), ht, Value::symbol("miss")],
+        )
+        .expect("overridden gethash");
+    let s_over = crate::emacs_core::print::print_value(&r_over);
+    ctx.eval_str("(fset 'gethash (symbol-function 'nmjit-saved-gethash))")
+        .unwrap();
+    assert_eq!(s_over, "(hijacked-gethash hijacked-gethash symbol)");
+}
+
+#[test]
+fn solo_main_nmjit_call_site_ic_leaf_speculative_nonleaf_subr_fset_and_gc() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.enable_solo_nmjit_for_test();
+
+    // 1. Pure leaf bytecode (`>= 8` ops): (lambda (x) (+ x 10))
+    let (pure_leaf_fn, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::StackRef(0),
+            Op::Constant(0),
+            Op::Add,
+            Op::Add1,
+            Op::Sub1,
+            Op::Add1,
+            Op::Sub1,
+            Op::Return,
+        ],
+        vec![Value::fixnum(10)],
+        4,
+    );
+    let pure_leaf_sym = neovm_value::intern::intern("nmjit-ic-pure-leaf");
+    ctx.obarray
+        .set_symbol_function_id(pure_leaf_sym, pure_leaf_fn);
+    pure_leaf_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    // 2. Speculative leaf bytecode (`>= 24` ops, bind-free, cold call):
+    //    hot branch returns (+ x 100), cold branch calls `nmjit-ic-cold-helper`.
+    ctx.eval_str("(fset 'nmjit-ic-cold-helper (lambda (v) (+ v 1000)))")
+        .unwrap();
+    let (spec_leaf_fn, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::StackRef(0),
+            Op::Constant(0), // 0
+            Op::Gtr,         // (> x 0)
+            Op::GotoIfNil(20),
+            Op::StackRef(0),
+            Op::Constant(1), // 100
+            Op::Add,
+            Op::Add1,
+            Op::Sub1,
+            Op::Add1,
+            Op::Sub1,
+            Op::Add1,
+            Op::Sub1,
+            Op::Add1,
+            Op::Sub1,
+            Op::Add1,
+            Op::Sub1,
+            Op::Add1,
+            Op::Sub1,
+            Op::Return,
+            Op::Constant(2), // 20: 'nmjit-ic-cold-helper
+            Op::StackRef(1),
+            Op::Call(1),
+            Op::Return,
+        ],
+        vec![
+            Value::fixnum(0),
+            Value::fixnum(100),
+            Value::symbol("nmjit-ic-cold-helper"),
+        ],
+        6,
+    );
+    let spec_leaf_sym = neovm_value::intern::intern("nmjit-ic-spec-leaf");
+    ctx.obarray
+        .set_symbol_function_id(spec_leaf_sym, spec_leaf_fn);
+    spec_leaf_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    // 3. Non-leaf bytecode (`>= 24` ops with `varbind` so not a speculative leaf).
+    ctx.eval_str("(defvar nmjit-ic-dyn 5)").unwrap();
+    let (nonleaf_fn, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Constant(1), // 5
+            Op::VarBind(0),  // bind nmjit-ic-dyn
+            Op::StackRef(0),
+            Op::VarRef(0),
+            Op::Add,
+            Op::Add1,
+            Op::Sub1,
+            Op::Add1,
+            Op::Sub1,
+            Op::Add1,
+            Op::Sub1,
+            Op::Add1,
+            Op::Sub1,
+            Op::Add1,
+            Op::Sub1,
+            Op::Add1,
+            Op::Sub1,
+            Op::Add1,
+            Op::Sub1,
+            Op::Add1,
+            Op::Sub1,
+            Op::Add1,
+            Op::Sub1,
+            Op::Unbind(1),
+            Op::Return,
+        ],
+        vec![Value::symbol("nmjit-ic-dyn"), Value::fixnum(5)],
+        6,
+    );
+    let nonleaf_sym = neovm_value::intern::intern("nmjit-ic-nonleaf");
+    ctx.obarray.set_symbol_function_id(nonleaf_sym, nonleaf_fn);
+    nonleaf_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    // 4. Straight-line caller (`>= 24` ops, 0 loops -> `run_nmjit_fast_on_main`)
+    //    calling pure leaf, speculative leaf, non-leaf bytecode, and `symbol-name` subr.
+    let (caller_fn, _) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::Constant(0), // 'nmjit-ic-pure-leaf
+            Op::StackRef(2), // x
+            Op::Call(1),     // a = pure(x)
+            Op::Constant(1), // 'nmjit-ic-spec-leaf
+            Op::StackRef(3), // x
+            Op::Call(1),     // b = spec(x)
+            Op::Constant(2), // 'nmjit-ic-nonleaf
+            Op::StackRef(4), // x
+            Op::Call(1),     // c = nonleaf(x)
+            Op::Constant(3), // 'symbol-name
+            Op::StackRef(4), // sym_arg
+            Op::Call(1),     // d = (symbol-name sym_arg)
+            Op::List(4),
+            Op::Dup,
+            Op::Pop,
+            Op::Dup,
+            Op::Pop,
+            Op::Dup,
+            Op::Pop,
+            Op::Dup,
+            Op::Pop,
+            Op::Dup,
+            Op::Pop,
+            Op::Dup,
+            Op::Pop,
+            Op::Return,
+        ],
+        vec![
+            Value::symbol("nmjit-ic-pure-leaf"),
+            Value::symbol("nmjit-ic-spec-leaf"),
+            Value::symbol("nmjit-ic-nonleaf"),
+            Value::symbol("symbol-name"),
+        ],
+        12,
+    );
+    let caller_sym = neovm_value::intern::intern("nmjit-ic-caller");
+    ctx.obarray.set_symbol_function_id(caller_sym, caller_fn);
+    caller_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    // Warm up callees so they are installed in the solo registry before caller IC fills.
+    assert_eq!(
+        crate::emacs_core::print::print_value(
+            &ctx.apply(Value::symbol(pure_leaf_sym), vec![Value::fixnum(1)])
+                .unwrap()
+        ),
+        "11"
+    );
+    assert_eq!(
+        crate::emacs_core::print::print_value(
+            &ctx.apply(Value::symbol(spec_leaf_sym), vec![Value::fixnum(1)])
+                .unwrap()
+        ),
+        "101"
+    );
+    assert_eq!(
+        crate::emacs_core::print::print_value(
+            &ctx.apply(Value::symbol(nonleaf_sym), vec![Value::fixnum(1)])
+                .unwrap()
+        ),
+        "6"
+    );
+    {
+        let reg = &ctx.cached_nmjit_era.as_deref().unwrap().registry;
+        let pure_d = reg
+            .probe_compiled_dispatch_lockfree(pure_leaf_fn.get_bytecode_data().unwrap())
+            .expect("pure_leaf_fn compiled");
+        assert!(pure_d.is_direct_call_leaf());
+        let spec_d = reg
+            .probe_compiled_dispatch_lockfree(spec_leaf_fn.get_bytecode_data().unwrap())
+            .expect("spec_leaf_fn compiled");
+        assert!(spec_d.is_speculative_direct_call_leaf());
+        assert!(!spec_d.is_speculative_dc_disabled());
+        let nl_d = reg
+            .probe_compiled_dispatch_lockfree(nonleaf_fn.get_bytecode_data().unwrap())
+            .expect("nonleaf_fn compiled");
+        assert!(!nl_d.is_direct_call_leaf() && !nl_d.is_speculative_direct_call_leaf());
+    }
+
+    // Call 1 fills all 4 IC slots; calls 2..5 hit IC_KIND_LEAF, IC_KIND_NONLEAF_BC, IC_KIND_SUBR.
+    for i in 1..=5 {
+        let res = ctx
+            .apply(
+                Value::symbol(caller_sym),
+                vec![Value::fixnum(i), Value::symbol("foo")],
+            )
+            .expect("hot IC call");
+        assert_eq!(
+            crate::emacs_core::print::print_value(&res),
+            format!("({} {} {} \"foo\")", i + 10, i + 100, i + 5)
+        );
+    }
+
+    // Trigger explicit GC: `main_ic_epoch` bumps, invalidating all cached slots safely.
+    ctx.gc_collect();
+    let res_post_gc = ctx
+        .apply(
+            Value::symbol(caller_sym),
+            vec![Value::fixnum(7), Value::symbol("bar")],
+        )
+        .expect("post-GC IC refill call");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&res_post_gc),
+        "(17 107 12 \"bar\")"
+    );
+
+    // Trigger `DirectCallSpeculation` cold branch twice on `spec_leaf` via `IC_KIND_LEAF`:
+    // first miss resumes at cold call PC; second miss disqualifies speculative DC lock-free!
+    for x in [-1, -2, -3] {
+        let res_cold = ctx
+            .apply(
+                Value::symbol(caller_sym),
+                vec![Value::fixnum(x), Value::symbol("neg")],
+            )
+            .expect("speculative leaf cold branch");
+        assert_eq!(
+            crate::emacs_core::print::print_value(&res_cold),
+            format!("({} {} {} \"neg\")", x + 10, x + 1000, x + 5)
+        );
+    }
+    let spec_disp = ctx
+        .cached_nmjit_era
+        .as_deref()
+        .unwrap()
+        .registry
+        .probe_compiled_dispatch_lockfree(spec_leaf_fn.get_bytecode_data().unwrap())
+        .unwrap();
+    assert!(
+        spec_disp.is_speculative_dc_disabled(),
+        "speculative leaf must be disqualified lock-free after 2 DirectCallSpeculation misses"
+    );
+
+    // `fset` rebinding of cached leaf must immediately invalidate `slot.fn_epoch`.
+    ctx.eval_str("(fset 'nmjit-ic-pure-leaf (lambda (x) (+ x 900)))")
+        .unwrap();
+    let res_rebound = ctx
+        .apply(
+            Value::symbol(caller_sym),
+            vec![Value::fixnum(2), Value::symbol("baz")],
+        )
+        .expect("post-fset IC invalidation");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&res_rebound),
+        "(902 102 7 \"baz\")"
+    );
+}
