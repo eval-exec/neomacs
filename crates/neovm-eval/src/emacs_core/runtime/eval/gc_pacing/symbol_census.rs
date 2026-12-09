@@ -18,27 +18,23 @@ const SEED_SYMBOL_COUNT: usize =
 /// Accessor-owned state in the boxed World, without moving Context/JIT fields.
 #[derive(Debug)]
 pub(crate) struct SymbolGcCensus {
-    activation_balance: Option<u64>,
+    activation_births: Option<u64>,
     last_gc_symbols: usize,
 }
 
 impl Default for SymbolGcCensus {
     fn default() -> Self {
         Self {
-            activation_balance: None,
+            activation_births: None,
             last_gc_symbols: SEED_SYMBOL_COUNT,
         }
     }
 }
 
 impl Context {
-    /// Symbols this World allocated minus those its collections released.
-    fn symbol_balance(&self) -> u64 {
-        // The existing World-carried snapshot combines heap and pending native
-        // counters of every symbol birth; releases are this heap's own.
-        let births =
-            Value::memory_use_counts_snapshot()[MemoryUseCountSlot::Symbols as usize] as u64;
-        births.wrapping_sub(self.tagged_heap.released_symbol_count())
+    /// Total symbol births observed by this World so far.
+    fn symbol_births(&self) -> u64 {
+        Value::memory_use_counts_snapshot()[MemoryUseCountSlot::Symbols as usize] as u64
     }
 
     /// Release the uninterned symbols completed collections found
@@ -83,9 +79,10 @@ impl Context {
     /// Exclude image reconstruction and all native activation, including the
     /// late subr/fringe registrations after the fresh inner constructor.
     pub(crate) fn capture_gc_symbol_census_after_activation(&mut self) {
-        let balance = self.symbol_balance();
+        let births = self.symbol_births();
+        self.tagged_heap.mark_symbol_census_activation();
         let census = &mut self.global_state_mut().gc_symbol_census;
-        census.activation_balance = Some(balance);
+        census.activation_births = Some(births);
         census.last_gc_symbols = SEED_SYMBOL_COUNT;
         // An activated World can return a stats list before its first new
         // sweep. Seed a snapshot with the same image-exclusion definition.
@@ -98,14 +95,19 @@ impl Context {
     /// allocations belong to the next collection's gcstat, as in GNU.
     pub(crate) fn refresh_gc_symbol_census_after_collection(&mut self) {
         self.release_unreached_uninterned_symbols();
-        let balance = self.symbol_balance();
+        let births = self.symbol_births();
+        let released_after_activation = self.tagged_heap.released_symbols_after_activation();
         let census = &mut self.global_state_mut().gc_symbol_census;
-        let Some(activation) = census.activation_balance else {
+        let Some(activation_births) = census.activation_births else {
             return;
         };
-        // Symbols born before activation can be released after it, so the
-        // runtime balance saturates at the seed rather than going negative.
-        let runtime = usize::try_from(balance.saturating_sub(activation)).unwrap_or(usize::MAX);
+        // Only releases of symbols born at or after activation offset
+        // post-activation runtime births; releasing a pre-activation symbol
+        // cannot swallow subsequent runtime births.
+        let post_activation_births = births.wrapping_sub(activation_births);
+        let runtime =
+            usize::try_from(post_activation_births.saturating_sub(released_after_activation))
+                .unwrap_or(usize::MAX);
         census.last_gc_symbols = SEED_SYMBOL_COUNT.saturating_add(runtime);
     }
 

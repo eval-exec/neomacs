@@ -13,11 +13,19 @@ use crate::intern::{SymId, SymbolBirth};
 pub(super) struct SymbolReclaim {
     /// Registry birth sequence when the current cycle began.
     cycle_start: SymbolBirth,
-    /// Unreached symbols the World has not released yet.
-    condemned: Vec<SymId>,
+    /// Unreached symbols the World has not released yet, paired with their
+    /// birth sequence so post-activation census only subtracts post-activation
+    /// releases.
+    condemned: Vec<(SymId, SymbolBirth)>,
     /// Symbols released so far, the reclaim side of this heap's
     /// `symbols-consed` count.
     released: u64,
+    /// Registry birth watermark captured at World activation (for the
+    /// `garbage-collect` runtime symbol census).
+    activation_birth_watermark: Option<SymbolBirth>,
+    /// Symbols born at or after `activation_birth_watermark` that this heap
+    /// has released.
+    released_after_activation: u64,
 }
 
 impl SymbolReclaim {
@@ -112,16 +120,46 @@ impl TaggedHeap {
         if self.concurrent_mark_running() || self.symbol_reclaim.condemned.is_empty() {
             return 0;
         }
-        let mut released = std::mem::take(&mut self.symbol_reclaim.condemned);
-        released.retain(|&id| release_cell(id));
-        let released =
-            crate::intern::release_unreached_slots(self.tagged_heap_identity(), &released);
+        let mut condemned = std::mem::take(&mut self.symbol_reclaim.condemned);
+        condemned.retain(|&(id, _)| release_cell(id));
+        let ids: Vec<SymId> = condemned.iter().map(|&(id, _)| id).collect();
+        let released = crate::intern::release_unreached_slots(self.tagged_heap_identity(), &ids);
         let count = released.len();
         if count > 0 {
             self.symbol_reclaim.released += count as u64;
+            if let Some(wm) = self.symbol_reclaim.activation_birth_watermark {
+                // `released` is an ordered subsequence of `condemned` (O(N)).
+                let mut post_activation = 0u64;
+                let mut ri = 0usize;
+                for &(id, birth) in &condemned {
+                    if ri < released.len() && released[ri] == id {
+                        ri += 1;
+                        if birth >= wm {
+                            post_activation += 1;
+                        }
+                    }
+                }
+                self.symbol_reclaim.released_after_activation += post_activation;
+            }
             retire_released_symbol_ids_via_qsbr(&self.reclaim, participant, released);
         }
         count
+    }
+
+    /// Record the current symbol birth watermark at World activation so later
+    /// releases of pre-activation symbols do not distort post-activation
+    /// runtime symbol counts in `garbage-collect`.
+    #[doc(hidden)]
+    pub fn mark_symbol_census_activation(&mut self) {
+        self.symbol_reclaim.activation_birth_watermark =
+            Some(crate::intern::symbol_birth_watermark());
+        self.symbol_reclaim.released_after_activation = 0;
+    }
+
+    /// Symbols born at or after World activation that this heap has released.
+    #[doc(hidden)]
+    pub fn released_symbols_after_activation(&self) -> u64 {
+        self.symbol_reclaim.released_after_activation
     }
 
     /// Symbols this heap has released, for the `garbage-collect` census.

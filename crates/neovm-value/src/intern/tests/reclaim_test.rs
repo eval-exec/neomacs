@@ -85,7 +85,11 @@ fn reachable_permanent_and_late_born_symbols_survive() {
     // keeps it even though nothing marked it.
     let cycle_start = symbol_birth_watermark();
     let late = collectable("reclaim-test-late");
-    let condemned = condemn_unmarked_symbols(heap.tagged_heap_identity(), cycle_start, |_| false);
+    let condemned: Vec<SymId> =
+        condemn_unmarked_symbols(heap.tagged_heap_identity(), cycle_start, |_| false)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
     assert!(!condemned.contains(&late));
     assert!(is_collectable_for_test(late));
     // Nothing references what the direct call condemned; free it.

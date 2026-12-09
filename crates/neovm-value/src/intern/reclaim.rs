@@ -26,6 +26,11 @@ use std::sync::atomic::AtomicUsize;
 /// entirely on workloads with zero live heap-only uninterned symbols.
 static LIVE_HEAP_ONLY_SYMBOLS: AtomicUsize = AtomicUsize::new(0);
 
+/// Fast global count of released `SymId`s currently sitting on
+/// `CollectableSymbols::free_ids`, reported in the `garbage-collect` `symbols`
+/// row's FREE column.
+static FREE_SYMBOL_ID_COUNT: AtomicUsize = AtomicUsize::new(0);
+
 /// Position of a collectable symbol's birth in the process-wide sequence.
 ///
 /// A cycle records the sequence at its start. Symbols born later were never
@@ -87,7 +92,9 @@ impl CollectableSymbols {
         if crate::tagged::gc::current_heap_concurrent_mark_active() {
             return None;
         }
-        self.free_ids.pop()
+        let id = self.free_ids.pop()?;
+        FREE_SYMBOL_ID_COUNT.fetch_sub(1, Ordering::Relaxed);
+        Some(id)
     }
 }
 
@@ -158,7 +165,7 @@ impl SymbolRegistry {
         heap: SymbolNameHeapId,
         cycle_start: SymbolBirth,
         mut is_marked: impl FnMut(SymId) -> bool,
-    ) -> Vec<SymId> {
+    ) -> Vec<(SymId, SymbolBirth)> {
         let mut condemned = Vec::new();
         let mut condemned_heap_only = 0usize;
         self.collectable.births.retain(|&id, collectable| {
@@ -168,7 +175,7 @@ impl SymbolRegistry {
                 if collectable.heap_only_name.is_some() {
                     condemned_heap_only += 1;
                 }
-                condemned.push(id);
+                condemned.push((id, collectable.birth));
             }
             !unreached
         });
@@ -177,7 +184,7 @@ impl SymbolRegistry {
             // Detach `HeapOnly` name pointers BEFORE sweep can free the
             // unmarked `StringObj`s so `name_values` never holds a dangling
             // heap pointer across sweep.
-            for &id in &condemned {
+            for &(id, _) in &condemned {
                 if let Some(slot) = self.symbols.get_mut(id.0 as usize)
                     && slot.state == SymbolSlotState::Live
                     && slot.name_origin == SymbolNameOrigin::HeapOnly
@@ -261,6 +268,7 @@ impl SymbolRegistry {
             );
             self.collectable.free_ids.push(id);
         }
+        FREE_SYMBOL_ID_COUNT.fetch_add(ids.len(), Ordering::Relaxed);
     }
 }
 
@@ -268,6 +276,12 @@ impl SymbolRegistry {
 #[inline]
 pub(crate) fn live_heap_only_symbol_count() -> usize {
     LIVE_HEAP_ONLY_SYMBOLS.load(Ordering::Relaxed)
+}
+
+/// Number of released `SymId`s currently available on the symbol free list.
+#[inline]
+pub(crate) fn free_symbol_id_count() -> usize {
+    FREE_SYMBOL_ID_COUNT.load(Ordering::Relaxed)
 }
 
 /// Pin a collectable uninterned symbol permanent (used by `Obarray` when
@@ -321,7 +335,7 @@ pub(crate) fn condemn_unmarked_symbols(
     heap: usize,
     cycle_start: SymbolBirth,
     is_marked: impl FnMut(SymId) -> bool,
-) -> Vec<SymId> {
+) -> Vec<(SymId, SymbolBirth)> {
     let Some(mut registry) = global_symbol_registry().try_write() else {
         return Vec::new();
     };

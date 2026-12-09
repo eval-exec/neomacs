@@ -405,7 +405,7 @@ pub use reclaim::SymbolBirth;
 #[doc(hidden)]
 pub use reclaim::is_collectable_for_test;
 pub(crate) use reclaim::{
-    collect_unmarked_live_heap_only_symbol_names, condemn_unmarked_symbols,
+    collect_unmarked_live_heap_only_symbol_names, condemn_unmarked_symbols, free_symbol_id_count,
     live_heap_only_symbol_count, pin_collectable_symbol, release_unreached_slots,
     return_released_ids_to_free_list, symbol_birth_watermark,
 };
