@@ -356,6 +356,7 @@ mod tests {
             Value::string("png-bytes"),
         ]);
         ImageResolveRequest {
+            font: neomacs_display_protocol::ImageFontContext::from_face(16.0, "Mono").unwrap(),
             spec: ImageSpecIdentity::from_lisp_spec(&spec_val).expect("valid spec"),
             source: ImageResolveSource::Data(ImageDataSource::Isolated(EncodedBytes::copy_of(
                 b"\x89PNG\r\n\x1a\n",
@@ -377,6 +378,23 @@ mod tests {
             ),
             failed_extent: FailedImageExtent::new(30, 30),
         }
+    }
+
+    #[test]
+    fn image_request_cache_identity_includes_opened_font_size_and_family() {
+        use neomacs_display_protocol::ImageFontContext;
+        let mut request = sample_request();
+        request.font = ImageFontContext::from_face(16.0, "Mono").unwrap();
+        let mut taller = request.clone();
+        taller.font = ImageFontContext::from_face(48.0, "Mono").unwrap();
+        let mut other_family = request.clone();
+        other_family.font = ImageFontContext::from_face(16.0, "Sans").unwrap();
+        let mut entries = std::collections::HashSet::new();
+        entries.insert(request.clone());
+        entries.insert(request);
+        entries.insert(taller);
+        entries.insert(other_family);
+        assert_eq!(entries.len(), 3);
     }
 
     #[test]

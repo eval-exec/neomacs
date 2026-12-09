@@ -150,6 +150,7 @@ fn resolve_channel_value(
                 &value,
                 environment,
                 eval.face_table().default_face_colors(),
+                super::image::image_font_context_for_frame(eval, None),
             )
             .ok_or_else(|| {
                 surface_error("neomacs-surface-create: invalid image spec in :channel0")

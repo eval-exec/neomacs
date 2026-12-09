@@ -26,6 +26,7 @@
 //! call sites in the codebase yet; this is Step 1 of the display-engine
 //! unification plan. See `docs/plans/2026-04-11-display-engine-unification.md`.
 
+use neomacs_display_protocol::ImageFontContext;
 use neovm_core::emacs_core::Value;
 use std::collections::HashMap;
 use strum::{EnumString, IntoStaticStr};
@@ -119,12 +120,42 @@ impl PixelCalcImageSizes {
         self.entries.push((spec, (width, height)));
     }
 
+    /// Detect image operands without realizing fonts for numeric stretches.
+    /// Cons identity bounds cycles and shared subexpressions to one visit each.
+    pub(crate) fn contains_image_operand(spec: &Value) -> bool {
+        if !spec.is_cons() {
+            return false;
+        }
+        if spec.cons_car().is_bare_symbol_named("image") {
+            return true;
+        }
+        if !spec.cons_car().is_cons() && !spec.cons_cdr().is_cons() {
+            return false;
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut pending = vec![*spec];
+        while let Some(value) = pending.pop() {
+            if !value.is_cons() || !seen.insert(value) {
+                continue;
+            }
+            let car = value.cons_car();
+            if car.is_bare_symbol_named("image") {
+                return true;
+            }
+            if car.is_cons() {
+                pending.push(car);
+            }
+            let cdr = value.cons_cdr();
+            if cdr.is_cons() {
+                pending.push(cdr);
+            }
+        }
+        false
+    }
+
     /// Resolve every `(image …)` operand reachable in `spec` through the
     /// image catalog — GNU's inline `lookup_image` (xdisp.c:30506).
-    ///
-    /// Empty without a catalog (terminal frames), which reproduces GNU's
-    /// `FRAME_WINDOW_P` guard: the operand fails, so the whole expression
-    /// fails and `:align-to` goes unapplied.
+    /// Empty without a catalog, matching GNU's terminal-frame guard.
     pub fn resolve_for_space_spec(spec: &Value, inputs: &PixelCalcImageInputs) -> Self {
         let mut sizes = Self::default();
         if inputs.catalog.is_some() {
@@ -151,6 +182,7 @@ impl PixelCalcImageSizes {
 /// off `it->f` / `it->face_id`.
 #[derive(Clone, Debug)]
 pub struct PixelCalcImageInputs {
+    pub font: ImageFontContext,
     pub catalog: Option<crate::types::SharedImageCatalog>,
     pub scale: neovm_core::emacs_core::image_catalog::ImageScaleEnvironment,
     pub dimensions: crate::display_spec::DisplayImageDimensionEnvironment,
@@ -192,7 +224,8 @@ fn collect_space_image_operands(
         )
         && let Some(catalog) = inputs.catalog.as_ref()
     {
-        let request = layout.into_resolve_request(inputs.scale, inputs.dimensions);
+        let request =
+            layout.into_resolve_request(inputs.scale, inputs.dimensions, inputs.font.clone());
         let limit = inputs.scale.size_limit();
         let lookup = if let Some(queue) = inputs.pending_sync_images.as_ref() {
             let lookup = catalog.lookup(request.clone(), limit);

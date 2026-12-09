@@ -11849,6 +11849,7 @@ fn display_replacement_stretch_append_item_names_cursor_and_extent_policy() {
 
 fn test_display_space_window_params() -> WindowParams {
     WindowParams {
+        image_font_context: neomacs_display_protocol::ImageFontContext::Standalone,
         space_image_catalog: None,
         pending_sync_images: None,
         window_id: 1,
@@ -12084,6 +12085,7 @@ fn display_replacement_stretch_append_item_resolves_display_space_property() {
         13.0,
         8.0,
         &test_display_space_window_params(),
+        None,
     );
 
     assert_eq!(item.width_px(), 16.0);
@@ -12219,6 +12221,7 @@ fn display_replacement_media_append_item_resolves_direct_media_property() {
         &replacement,
         None,
         &active_face,
+        neomacs_display_protocol::ImageFontContext::Standalone,
         DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
         neovm_core::emacs_core::image_catalog::ImageScaleEnvironment::default(),
         None,
@@ -12249,6 +12252,7 @@ fn display_replacement_media_append_item_resolves_placeholder_item_without_host(
         &DisplayMediaReplacementProperty::Image,
         None,
         &active_face,
+        neomacs_display_protocol::ImageFontContext::Standalone,
         DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
         neovm_core::emacs_core::image_catalog::ImageScaleEnvironment::default(),
         None,

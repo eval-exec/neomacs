@@ -27,6 +27,7 @@ fn submit(
         ImageRotation::None,
         ImageRealization::default(),
         ImageColorContext::default(),
+        neomacs_display_protocol::ImageFontContext::Standalone,
         neomacs_display_protocol::ImageColorSymbols::empty(),
         ImageMaskPolicy::Preserve,
         ImageAnimationPolicy::disabled(),

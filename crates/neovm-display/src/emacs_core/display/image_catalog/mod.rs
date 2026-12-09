@@ -122,6 +122,17 @@ impl ImageDimensionEnvironment {
         }
     }
 
+    /// Use the opened font's pixel size for `em`, retaining the supplied
+    /// character-cell height and width for `ch` and `cw`.
+    #[must_use]
+    pub fn with_font_size(self, font_size: f32) -> Self {
+        Self::new(
+            font_size,
+            self.character_height.get(),
+            self.character_width.get(),
+        )
+    }
+
     fn base(self, unit: ImageRelativeUnit) -> f64 {
         f64::from(match unit {
             ImageRelativeUnit::Em => self.font_size.get(),

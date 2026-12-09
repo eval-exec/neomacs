@@ -5,6 +5,7 @@
 //! WebKit convenience spec.  Keep symbol/plist parsing in this module so layout
 //! code consumes typed requests instead of open-coding display-spec shapes.
 
+use neomacs_display_protocol::ImageFontContext;
 use neovm_core::emacs_core::Value;
 use neovm_core::emacs_core::eval::{
     ShaderSurfaceLanguage, SurfaceResolveRequest, WebKitResolveRequest, WebKitResolveSource,
@@ -254,8 +255,15 @@ impl DisplayImageLayout {
         self,
         environment: ImageScaleEnvironment,
         dimensions: DisplayImageDimensionEnvironment,
+        font: ImageFontContext,
     ) -> ImageResolveRequest {
+        // GNU resolves image `em` dimensions from the looked-up face's opened
+        // pixel size, including when the image is an operand of a stretch.
+        let dimensions = font.face().map_or(dimensions, |(pixel_size, _)| {
+            dimensions.with_font_size(pixel_size)
+        });
         ImageResolveRequest {
+            font,
             spec: self.request.spec,
             source: self.request.source,
             size: self.request.size.resolve(dimensions),

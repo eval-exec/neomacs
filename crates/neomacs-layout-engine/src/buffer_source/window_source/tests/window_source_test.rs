@@ -8,6 +8,7 @@ use neovm_core::emacs_core::{Context, Value};
 
 fn window_params() -> WindowParams {
     WindowParams {
+        image_font_context: neomacs_display_protocol::ImageFontContext::Standalone,
         space_image_catalog: None,
         pending_sync_images: None,
         window_id: 1,
