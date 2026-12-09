@@ -148,4 +148,34 @@ fn compiled_table_matches_every_rgb_txt_entry() {
         "parsed only {entries} entries from {}",
         path.display()
     );
+    assert_eq!(X11_COLOR_ENTRIES.len(), entries);
+}
+
+#[test]
+fn platform_color_map_resolves_logical_colors_case_insensitively_and_expands_16bit() {
+    let map = PlatformColorMap::new(vec![
+        ("SystemWindowText".into(), (12, 34, 56)),
+        ("SystemWindow".into(), (255, 250, 240)),
+        ("red".into(), (1, 2, 3)),
+    ]);
+
+    assert_eq!(
+        map.resolve_16bit("SystemWindowText"),
+        Some((12 * 257, 34 * 257, 56 * 257))
+    );
+    assert_eq!(
+        map.resolve_16bit("systemwindowtext"),
+        Some((12 * 257, 34 * 257, 56 * 257))
+    );
+    assert_eq!(
+        map.resolve_16bit("SYSTEMWINDOW"),
+        Some((255 * 257, 250 * 257, 240 * 257))
+    );
+    assert_eq!(map.resolve_rgb8("systemwindowtext"), Some((12, 34, 56)));
+    // Logical entries precede rgb.txt, matching GNU `add_system_logical_colors_to_map`.
+    assert_eq!(map.resolve_rgb8("red"), Some((1, 2, 3)));
+    // Numeric specs still precede named lookup (GNU `x_to_w32_color`, w32fns.c:938).
+    assert_eq!(map.resolve_16bit("#00ff00"), Some((0, 65535, 0)));
+    assert_eq!(map.resolve_rgb8("light blue"), Some((173, 216, 230)));
+    assert_eq!(map.resolve_16bit("SystemNoSuchColor"), None);
 }

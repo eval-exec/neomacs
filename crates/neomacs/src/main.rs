@@ -2278,6 +2278,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         self.resources.query(query)
     }
 
+    fn platform_logical_colors(&self) -> Vec<(String, (u8, u8, u8))> {
+        self.resources.platform_logical_colors()
+    }
+
     fn update_system_fonts(&mut self, fonts: neovm_core::emacs_core::display_host::SystemFonts) {
         self.system_fonts = fonts;
     }
