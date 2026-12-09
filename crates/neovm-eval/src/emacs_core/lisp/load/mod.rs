@@ -2493,15 +2493,12 @@ pub(crate) fn load_file_with_requested_and_found_options(
         .count();
     if load_count > 3 {
         let found_value = Value::heap_string(found.clone());
-        // `Vloads_in_progress` is a cons list: `Vloads_in_progress =
-        // Fcons (found, Vloads_in_progress)` (src/lread.c:1314) puts the
-        // most recent load at the head, while this Vec appends the newest
-        // last. Walk it backwards so the signal data lists the stack in
-        // GNU's order.
+        // `Vloads_in_progress` is a cons list, newest first
+        // (`Fcons (found, Vloads_in_progress)`, src/lread.c:1314), and so is
+        // the stack, so the signal data lists it in GNU's order.
         let in_progress = Value::list(
             eval.loads_in_progress
                 .iter()
-                .rev()
                 .cloned()
                 .map(Value::heap_string)
                 .collect(),
@@ -2526,7 +2523,7 @@ pub(crate) fn load_file_with_requested_and_found_options(
     let spec_entry = eval.specpdl.len();
     eval.specpdl
         .push(super::eval::SpecBinding::LoadsInProgress {
-            len: eval.loads_in_progress.len(),
+            saved: (*eval.loads_in_progress).clone(),
         });
     eval.loads_in_progress.push(found.clone());
     eval.try_specbind_or_unwind_to(spec_entry, intern("load-in-progress"), Value::T)

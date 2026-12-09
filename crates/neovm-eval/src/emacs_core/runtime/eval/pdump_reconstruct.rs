@@ -166,6 +166,8 @@ impl Context {
                     global.kmacro = kmacro;
                     global.registers = registers;
                     global.bookmarks = bookmarks;
+                    global.require_stack = ConsStack::from_oldest_first(require_stack);
+                    global.loads_in_progress = ConsStack::from_oldest_first(loads_in_progress);
                 };
                 if defer_process_wait_backend {
                     super::global_state::GlobalState::fresh_deferred_io_then(
@@ -226,8 +228,8 @@ impl Context {
             runtime_projection_mask: core_eval_symbols.runtime_projection_mask,
             print_symbols_bare,
             features: world.features,
-            require_stack,
-            loads_in_progress,
+            require_stack: world.global.require_stack,
+            loads_in_progress: world.global.loads_in_progress,
             load_read_cursors: Vec::new(),
             last_uncaught_signal_backtrace: None,
             edit: neovm_edit::buffer::EditRuntime::new(world.buffers),

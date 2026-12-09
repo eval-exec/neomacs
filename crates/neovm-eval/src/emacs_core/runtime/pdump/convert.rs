@@ -5296,14 +5296,16 @@ fn dump_evaluator_for_session(eval: &Context, session: DumpSession) -> DumpConte
         dynamic: Vec::new(),
         lexenv: encoder.dump_value(&eval.lexenv),
         features: eval.features.iter().copied().map(dump_sym_id).collect(),
+        // The image keeps both stacks oldest first.
         require_stack: eval
             .require_stack
-            .iter()
-            .copied()
+            .to_oldest_first()
+            .into_iter()
             .map(dump_sym_id)
             .collect(),
         loads_in_progress: eval
             .loads_in_progress
+            .to_oldest_first()
             .iter()
             .map(dump_lisp_string)
             .collect(),

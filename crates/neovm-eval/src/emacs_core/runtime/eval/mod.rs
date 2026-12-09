@@ -1480,19 +1480,22 @@ pub enum SpecBinding {
     SaveCurrentBuffer { buffer_id: neovm_edit::buffer::BufferId },
     /// save-restriction state. Matches GNU SPECPDL_UNWIND with save_restriction_restore.
     SaveRestriction { state: SavedRestrictionUnwind },
-    /// Truncate `Context::loads_in_progress` back to `len` on unbind — the
-    /// specpdl-carried form of GNU lread.c `Fload`'s
-    /// `record_unwind_protect (record_load_unwind, Vloads_in_progress)`.
-    /// Carried on the specpdl (not restored imperatively in `load_file_*`)
-    /// so EVERY unwind pops it: `Err(Flow)` propagation, condition-case
-    /// unwinds, and the panic-containment boundary restores. Truncate (not
-    /// pop) keeps it a no-op if a bootstrap reset cleared the stack first.
-    LoadsInProgress { len: usize },
-    /// Truncate `Context::require_stack` back to `len` on unbind — the
-    /// specpdl-carried form of GNU fns.c `Frequire`'s
-    /// `record_unwind_protect (require_unwind, require_nesting_list)`.
-    /// Same rationale as [`SpecBinding::LoadsInProgress`].
-    RequireStack { len: usize },
+    /// Restore `Context::loads_in_progress` to SAVED on unbind: GNU lread.c
+    /// `Fload`'s `record_unwind_protect (record_load_unwind,
+    /// Vloads_in_progress)`, which restores the list it saw rather than
+    /// popping its own entry (see [`load_nesting`] for what that does when
+    /// threads interleave). Carried on the specpdl (not restored
+    /// imperatively in `load_file_*`) so EVERY unwind restores it:
+    /// `Err(Flow)` propagation, condition-case unwinds, and the
+    /// panic-containment boundary.
+    LoadsInProgress {
+        saved: ConsStack<neovm_value::heap_types::LispString>,
+    },
+    /// Restore `Context::require_stack` to SAVED on unbind: GNU fns.c
+    /// `Frequire`'s `record_unwind_protect (require_unwind,
+    /// require_nesting_list)`. Same rationale as
+    /// [`SpecBinding::LoadsInProgress`].
+    RequireStack { saved: ConsStack<SymId> },
     /// A typed native-runtime cleanup.  Unlike Lisp `unwind-protect`, each
     /// variant carries exactly the state its cleanup requires and is traced by
     /// the GC while live on the specpdl.
@@ -3657,10 +3660,12 @@ pub struct Context {
     /// `specpdl` gives the single-threaded runtime the same isolation while
     /// retaining every parked value as a GC root.
     suspended_thread_bindings: Vec<ThreadDynamicBindingState>,
-    /// Features currently being resolved through `require`.
-    pub(crate) require_stack: Vec<SymId>,
-    /// Files currently being loaded (mirrors `Vloads_in_progress` in lread.c).
-    pub(crate) loads_in_progress: Vec<neovm_value::heap_types::LispString>,
+    /// Features currently being resolved through `require`: GNU's
+    /// `require_nesting_list`, World-wide (see [`load_nesting`]).
+    pub(crate) require_stack: WorldSlot<ConsStack<SymId>>,
+    /// Files currently being loaded: GNU's `Vloads_in_progress`, World-wide
+    /// (see [`load_nesting`]).
+    pub(crate) loads_in_progress: WorldSlot<ConsStack<neovm_value::heap_types::LispString>>,
     /// Stack of active load-read cursors (nested loads).  Each entry pairs the
     /// heap `LispString` being read with a byte offset that BOTH the
     /// readevalloop AND `(read STREAM=standard-input)` advance — mirroring GNU's
@@ -5045,7 +5050,7 @@ pub(crate) fn plan_require_in_state(
     vars: VariableView<'_>,
     buf: Option<&neovm_edit::buffer::Buffer>,
     features: &mut Vec<SymId>,
-    require_stack: &[SymId],
+    require_stack: &ConsStack<SymId>,
     feature: Value,
     filename: Option<Value>,
     noerror: Option<Value>,
@@ -8633,6 +8638,8 @@ pub(crate) use admission::AdmissionError;
 pub mod activation;
 mod activation_owner;
 mod global_state;
+mod load_nesting;
+pub(crate) use load_nesting::ConsStack;
 mod green;
 
 /// Plain copy of one main-native wait event. The scheduler log stays

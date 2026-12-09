@@ -263,13 +263,17 @@ impl<'a> PoppedBindingScope<'a> {
                 SpecBinding::NativeUnwind { action } => {
                     action.trace_roots(&mut |value| context.push_vm_frame_root(value))
                 }
+                SpecBinding::LoadsInProgress { saved } => {
+                    for text in saved.iter() {
+                        text.trace_roots_with(&mut |value| context.push_vm_frame_root(value));
+                    }
+                }
                 SpecBinding::Backtrace { .. }
                 | SpecBinding::Backtrace1 { .. }
                 | SpecBinding::Backtrace2 { .. }
                 | SpecBinding::BacktraceNative { .. }
                 | SpecBinding::SaveCurrentBuffer { .. }
                 | SpecBinding::SaveRestriction { .. }
-                | SpecBinding::LoadsInProgress { .. }
                 | SpecBinding::RequireStack { .. }
                 | SpecBinding::Nop => {}
             }
@@ -451,8 +455,8 @@ impl Context {
                         .buffers
                         .restore_saved_restriction_state(state.into_state());
                 }
-                SpecBinding::LoadsInProgress { len } => self.loads_in_progress.truncate(len),
-                SpecBinding::RequireStack { len } => self.require_stack.truncate(len),
+                SpecBinding::LoadsInProgress { saved } => *self.loads_in_progress = saved,
+                SpecBinding::RequireStack { saved } => *self.require_stack = saved,
                 SpecBinding::NativeUnwind { action } => match action {
                     NativeUnwindAction::OwnerBinding(binding) => {
                         self.discard_owner_binding(binding)
@@ -2237,11 +2241,11 @@ impl Context {
                     .buffers
                     .restore_saved_restriction_state(state.into_state());
             }
-            SpecBinding::LoadsInProgress { len } => {
-                self.loads_in_progress.truncate(len);
+            SpecBinding::LoadsInProgress { saved } => {
+                *self.loads_in_progress = saved;
             }
-            SpecBinding::RequireStack { len } => {
-                self.require_stack.truncate(len);
+            SpecBinding::RequireStack { saved } => {
+                *self.require_stack = saved;
             }
             SpecBinding::NativeUnwind { action } => {
                 action.run(self)?;

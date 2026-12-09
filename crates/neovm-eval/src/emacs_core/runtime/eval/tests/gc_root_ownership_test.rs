@@ -148,7 +148,10 @@ fn gc_preserves_retained_load_name_interval_plists() {
     ctx.loads_in_progress
         .push(value.as_lisp_string().unwrap().clone());
     let mut plists = Vec::new();
-    ctx.loads_in_progress[0]
+    ctx.loads_in_progress
+        .iter()
+        .next()
+        .expect("the load just pushed")
         .intervals()
         .for_each_root(|plist| plists.push(plist));
     assert!(!plists.is_empty());

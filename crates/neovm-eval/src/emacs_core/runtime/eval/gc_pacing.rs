@@ -391,15 +391,22 @@ impl Context {
                 }
                 SpecBinding::SaveExcursion { marker, .. } => visit(*marker),
                 SpecBinding::NativeUnwind { action } => action.trace_roots(visit),
-                // EXHAUSTIVE ON PURPOSE — no catch-all arm. These four carry
-                // no Lisp value (a buffer id, two lengths, nothing), and a new
-                // `SpecBinding` variant must state which group it belongs to
-                // instead of being absorbed by a `_ => {}`. A root walk is the
-                // one match where "the compiler did not complain" and "the
-                // value is marked" must be the same sentence
+                // The saved `Vloads_in_progress` a load unwind restores: its
+                // file names keep their interval plists, as the live list's
+                // do (`string_payloads` below).
+                SpecBinding::LoadsInProgress { saved } => {
+                    for text in saved.iter() {
+                        text.trace_roots_with(visit);
+                    }
+                }
+                // EXHAUSTIVE ON PURPOSE — no catch-all arm. These three carry
+                // no traced Lisp value (a buffer id, symbol ids, nothing),
+                // and a new `SpecBinding` variant must state which group it
+                // belongs to instead of being absorbed by a `_ => {}`. A root
+                // walk is the one match where "the compiler did not complain"
+                // and "the value is marked" must be the same sentence
                 // (DIVERGENCES.md 161's residual, closed by 162).
                 SpecBinding::SaveCurrentBuffer { .. }
-                | SpecBinding::LoadsInProgress { .. }
                 | SpecBinding::RequireStack { .. }
                 | SpecBinding::Nop => {}
             }
@@ -413,30 +420,51 @@ impl Context {
         }
         group("profiler");
         self.trace_profiler_roots(visit);
-        // These Rust-owned payloads clone interval tables but share their Lisp
-        // plists. The echo buffer's copied plists do not retain the message's
-        // own copies. GNU roots echo buffers and Vloads_in_progress instead.
-        group("string_payloads");
-        for text in self
-            .current_message
-            .iter()
-            .chain(self.loads_in_progress.iter())
-            .chain(
-                self.last_redisplay_signature
-                    .iter()
-                    .flat_map(|signature| signature.current_message.iter()),
-            )
-        {
-            text.trace_roots_with(visit);
+        // World inline slots (`WorldSlot`s into the shared `GlobalState`; the
+        // `INCLUDE_INLINE_SLOTS` half of `trace_world_roots_inner`). Only the
+        // collecting walk reads them: a parking owner walks its private roots
+        // outside the World turn (`ticket_begin`, `leave_owner`), while the
+        // turn holder may be replacing these very cells. `loads_in_progress`
+        // is the sharp case: a `load` unwind restores the saved head and can
+        // drop the last `Arc` of the cell a private walk is reading.
+        if WORLD {
+            // These Rust-owned payloads clone interval tables but share their
+            // Lisp plists. The echo buffer's copied plists do not retain the
+            // message's own copies. GNU roots echo buffers and
+            // Vloads_in_progress instead.
+            group("string_payloads");
+            for text in self
+                .current_message
+                .iter()
+                .chain(self.loads_in_progress.iter())
+                .chain(
+                    self.last_redisplay_signature
+                        .iter()
+                        .flat_map(|signature| signature.current_message.iter()),
+                )
+            {
+                text.trace_roots_with(visit);
+            }
+            group("world_inline_slots");
+            if self.cached_system_name.is_heap_object() {
+                visit(*self.cached_system_name);
+            }
+            for funcall in &self.pending_safe_funcalls {
+                visit(funcall.function);
+                for arg in funcall.args.iter().copied() {
+                    visit(arg);
+                }
+            }
+            let selected_global_map = self.selected_global_map.value();
+            if !selected_global_map.is_nil() {
+                visit(selected_global_map);
+            }
         }
         group("misc");
         visit(self.lexenv);
         visit(self.quit_flag);
         visit(self.inhibit_quit);
         visit(self.throw_on_input);
-        if self.cached_system_name.is_heap_object() {
-            visit(*self.cached_system_name);
-        }
         if let Some(filter_fn) = self.interpreted_closure_filter_fn {
             visit(filter_fn);
         }
@@ -445,12 +473,6 @@ impl Context {
         for entry in self.named_call_cache.values() {
             if let NamedCallTarget::Obarray(val) = &entry.target {
                 visit(*val);
-            }
-        }
-        for funcall in &self.pending_safe_funcalls {
-            visit(funcall.function);
-            for arg in funcall.args.iter().copied() {
-                visit(arg);
             }
         }
         for hook in self.edit.last_overlay_modification_hooks() {
@@ -465,10 +487,6 @@ impl Context {
         }
         if !self.current_local_map.is_nil() {
             visit(self.current_local_map);
-        }
-        let selected_global_map = self.selected_global_map.value();
-        if !selected_global_map.is_nil() {
-            visit(selected_global_map);
         }
         if self.standard_syntax_table.is_heap_object() {
             visit(self.standard_syntax_table);

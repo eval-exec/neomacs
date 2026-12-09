@@ -118,9 +118,12 @@ fn test_clone_active_evaluator_preserves_in_progress_require_and_load_state() {
     drop(eval);
     let cloned = cloned.resume().expect("resume cloned evaluator");
 
-    assert_eq!(cloned.require_stack, vec![intern("cl-macs")]);
     assert_eq!(
-        cloned.loads_in_progress,
+        cloned.require_stack.to_oldest_first(),
+        vec![intern("cl-macs")]
+    );
+    assert_eq!(
+        cloned.loads_in_progress.to_oldest_first(),
         vec![neovm_value::heap_types::LispString::from_utf8(
             "/tmp/neomacs-pdump-clone-in-progress.el"
         )]

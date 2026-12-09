@@ -1693,8 +1693,10 @@ const _: () = {
 // (the source of truth for `Context` layout pins, including the -4144 shift from
 // moving `visual_config` into World `GlobalState` in S3b.1 class 7, the -16
 // shift from moving `input_rx` to the World host_input slot in the lift batch,
-// the -184 shift from retiring superseded `tier_i: TierI` in ITU-2, and the -16
-// shift from deleting the dead `hash_table_test_registry` slot).
+// the -184 shift from retiring superseded `tier_i: TierI` in ITU-2, the -16
+// shift from deleting the dead `hash_table_test_registry` slot, and the -32
+// shift from moving `require_stack`/`loads_in_progress` to World
+// `GlobalState` slots in r7 B9).
 #[cfg(all(
     target_arch = "x86_64",
     target_os = "linux",
@@ -1702,8 +1704,8 @@ const _: () = {
     not(any(test, feature = "test-support"))
 ))]
 const _: () = {
-    assert!(core::mem::offset_of!(super::super::Context, processes) == 4792);
-    assert!(core::mem::offset_of!(super::super::Context, jit_root_stack_ptr) == 6488);
+    assert!(core::mem::offset_of!(super::super::Context, processes) == 4760);
+    assert!(core::mem::offset_of!(super::super::Context, jit_root_stack_ptr) == 6456);
 };
 
 /// Process allocation and round-robin discovery share one manager lifetime.

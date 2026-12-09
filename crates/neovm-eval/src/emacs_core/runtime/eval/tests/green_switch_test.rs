@@ -1851,6 +1851,8 @@ fn parking_traces_private_roots_without_world_cells() {
                 "owned_native"
                     | "owner_bindings"
                     | "treesit"
+                    | "string_payloads"
+                    | "world_inline_slots"
                     | "shared_roots"
                     | "ccl_registry"
                     | "charset_registry"

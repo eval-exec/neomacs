@@ -1939,7 +1939,7 @@ impl Context {
             VariableView::new(&self.obarray, &self.owner),
             self.edit.buffers.current_buffer(),
             &mut self.features,
-            &self.require_stack,
+            &*self.require_stack,
             feature,
             filename,
             noerror,
@@ -1973,8 +1973,8 @@ impl Context {
                         // unwind instead of leaking a spurious "Recursive
                         // require" entry.
                         let spec_entry = self.specpdl.len();
-                        let len = self.require_stack.len();
-                        self.push_specpdl_with(|| SpecBinding::RequireStack { len });
+                        let saved = (*self.require_stack).clone();
+                        self.push_specpdl_with(|| SpecBinding::RequireStack { saved });
                         self.require_stack.push(sym_id);
                         let result =
                             super::super::autoload::with_implicit_load_state(self, |eval| {

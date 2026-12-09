@@ -1772,3 +1772,304 @@ fn green_condition_wait_quit_restores_mutex_and_lock_count() {
         ]],
     );
 }
+
+/// r7 B9 row (a): A requires X and parks inside X's body; B requires X while
+/// X is still loading. X is not in `features` yet, so B loads it again: GNU
+/// never makes a requirer wait for another thread's load (fns.c Frequire,
+/// :3842-3858). The body counter reads 2.
+#[test]
+fn green_b9_a_concurrent_require_of_a_loading_feature_loads_it_again() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9a" t)))
+  (defvar neovm-b9a-m (make-mutex)) (defvar neovm-b9a-cv (make-condition-variable neovm-b9a-m))
+  (defvar neovm-b9a-count 0) (defvar neovm-b9a-go nil)
+  (setq neovm-b9a-count 0 neovm-b9a-go nil)
+  (unwind-protect
+      (progn
+        (with-temp-file (expand-file-name "neovm-b9a.el" dir)
+          (insert "(with-mutex neovm-b9a-m (setq neovm-b9a-count (1+ neovm-b9a-count)) (condition-notify neovm-b9a-cv t)
+                     (when (= neovm-b9a-count 1) (while (not neovm-b9a-go) (condition-wait neovm-b9a-cv))))
+                   (provide 'neovm-b9a)"))
+        (setq load-path (cons dir load-path))
+        (let ((a (make-thread (lambda () (require 'neovm-b9a) 'a-done))))
+          (with-mutex neovm-b9a-m (while (< neovm-b9a-count 1) (condition-wait neovm-b9a-cv)))
+          (let ((rb (thread-join (make-thread (lambda () (require 'neovm-b9a) 'b-done)))))
+            (with-mutex neovm-b9a-m (setq neovm-b9a-go t) (condition-notify neovm-b9a-cv t))
+            (list rb (thread-join a) neovm-b9a-count (featurep 'neovm-b9a)))))
+    (setq load-path (delete dir load-path))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (b-done a-done 2 t)""#]],
+    );
+}
+
+/// r7 B9 row (b): A requires X, whose body waits until B is inside Y and
+/// then requires Y; B does the mirror image. Neither feature is provided
+/// before its body's `require` returns, so the two loads reload each other
+/// until the shared nesting list counts a feature more than 3 times, and
+/// both threads get "Recursive `require'" (fns.c:3842-3851). Nothing
+/// deadlocks. Only the error symbols are asserted: which feature the message
+/// names depends on the interleaving, and its quoting is a separate
+/// LOCAL-ISSUES entry.
+#[test]
+fn green_b9_b_cross_requires_reach_the_recursive_require_limit() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9b" t)))
+  (defvar neovm-b9b-m (make-mutex)) (defvar neovm-b9b-cv (make-condition-variable neovm-b9b-m))
+  (defvar neovm-b9b-in nil)
+  (setq neovm-b9b-in nil)
+  (unwind-protect
+      (progn
+        (with-temp-file (expand-file-name "neovm-b9b-x.el" dir)
+          (insert "(with-mutex neovm-b9b-m (push 'x neovm-b9b-in) (condition-notify neovm-b9b-cv t)
+                     (while (not (memq 'y neovm-b9b-in)) (condition-wait neovm-b9b-cv)))
+                   (require 'neovm-b9b-y) (provide 'neovm-b9b-x)"))
+        (with-temp-file (expand-file-name "neovm-b9b-y.el" dir)
+          (insert "(with-mutex neovm-b9b-m (push 'y neovm-b9b-in) (condition-notify neovm-b9b-cv t)
+                     (while (not (memq 'x neovm-b9b-in)) (condition-wait neovm-b9b-cv)))
+                   (require 'neovm-b9b-x) (provide 'neovm-b9b-y)"))
+        (setq load-path (cons dir load-path))
+        (let ((a (make-thread (lambda () (condition-case e (require 'neovm-b9b-x) (error (car e))))))
+              (b (make-thread (lambda () (condition-case e (require 'neovm-b9b-y) (error (car e)))))))
+          (list (thread-join a) (thread-join b) (featurep 'neovm-b9b-x) (featurep 'neovm-b9b-y))))
+    (setq load-path (delete dir load-path))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (error error nil nil)""#]],
+    );
+}
+
+/// r7 B9 row (c): A, inside X's load, joins T, which requires Z. The join
+/// releases the global lock (and with it any load lock), so T loads Z and
+/// finishes, then A finishes X.
+#[test]
+fn green_b9_c_a_load_that_joins_a_requiring_thread_finishes() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9c" t)))
+  (defvar neovm-b9c-log nil)
+  (setq neovm-b9c-log nil)
+  (unwind-protect
+      (progn
+        (with-temp-file (expand-file-name "neovm-b9c-z.el" dir)
+          (insert "(push 'z-loaded neovm-b9c-log) (provide 'neovm-b9c-z)"))
+        (with-temp-file (expand-file-name "neovm-b9c-x.el" dir)
+          (insert "(push 'x-start neovm-b9c-log)
+                   (push (thread-join (make-thread (lambda () (require 'neovm-b9c-z) 't-done))) neovm-b9c-log)
+                   (push 'x-end neovm-b9c-log) (provide 'neovm-b9c-x)"))
+        (setq load-path (cons dir load-path))
+        (list (thread-join (make-thread (lambda () (require 'neovm-b9c-x) 'a-done)))
+              (reverse neovm-b9c-log)))
+    (setq load-path (delete dir load-path))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (a-done (x-start z-loaded t-done x-end))""#]],
+    );
+}
+
+/// r7 B9 row (d): five threads load one file whose body parks. GNU's
+/// `Vloads_in_progress` is one static list (lread.c:237), so the fifth load
+/// finds the file there four times and signals "Recursive load"
+/// (lread.c:1300-1316). RED on main 3cf5386bac: each thread kept its own
+/// list and all five loaded.
+#[test]
+fn green_b9_d_recursive_load_counts_across_threads() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9d" t)))
+  (defvar neovm-b9-m (make-mutex)) (defvar neovm-b9-cv (make-condition-variable neovm-b9-m))
+  (defvar neovm-b9-entered 0) (defvar neovm-b9-failed nil) (defvar neovm-b9-go nil)
+  (defun neovm-b9-park-loads (file n)
+  "Start N threads that each load FILE, whose body parks until released.
+Return (ENTERED FAILED LOADED): bodies entered, error messages, and loads
+that returned."
+  (setq neovm-b9-entered 0 neovm-b9-failed nil neovm-b9-go nil)
+  (let ((ts (mapcar (lambda (_)
+                      (make-thread
+                       (lambda ()
+                         (condition-case e (progn (load file nil t) 'loaded)
+                           (error (with-mutex neovm-b9-m (push (cadr e) neovm-b9-failed)
+                                              (condition-notify neovm-b9-cv t))
+                                  'failed)))))
+                    (number-sequence 1 n))))
+    (with-mutex neovm-b9-m
+      (while (< (+ neovm-b9-entered (length neovm-b9-failed)) n) (condition-wait neovm-b9-cv))
+      (setq neovm-b9-go t) (condition-notify neovm-b9-cv t))
+    (let ((results (mapcar #'thread-join ts)))
+      (list neovm-b9-entered neovm-b9-failed (length (delq 'failed results))))))
+  (unwind-protect
+      (progn
+        (with-temp-file (expand-file-name "neovm-b9-park.el" dir)
+          (insert "(with-mutex neovm-b9-m (setq neovm-b9-entered (1+ neovm-b9-entered)) (condition-notify neovm-b9-cv t)
+                     (while (not neovm-b9-go) (condition-wait neovm-b9-cv)))"))
+        (neovm-b9-park-loads (expand-file-name "neovm-b9-park.el" dir) 5))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (4 (\"Recursive load\") 4)""#]],
+    );
+}
+
+/// r7 B9 row (e): A loads X, which loads Y, whose body parks in
+/// condition-wait. A's entry for Y stays on the shared list across the wait
+/// (GNU releases only the global lock there), so of four more threads
+/// loading Y, three fit and the fourth gets "Recursive load". RED on main
+/// 3cf5386bac: the four other threads counted only their own loads.
+#[test]
+fn green_b9_e_a_nested_load_parked_in_condition_wait_keeps_its_entry() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9e" t))
+       (y (expand-file-name "neovm-b9-park.el" dir))
+       (x (expand-file-name "neovm-b9e-x.el" dir)))
+  (defvar neovm-b9-m (make-mutex)) (defvar neovm-b9-cv (make-condition-variable neovm-b9-m))
+  (defvar neovm-b9-entered 0) (defvar neovm-b9-failed nil) (defvar neovm-b9-go nil)
+  (defun neovm-b9-park-loads (file n)
+  "Start N threads that each load FILE, whose body parks until released.
+Return (ENTERED FAILED LOADED): bodies entered, error messages, and loads
+that returned."
+  (setq neovm-b9-entered 0 neovm-b9-failed nil neovm-b9-go nil)
+  (let ((ts (mapcar (lambda (_)
+                      (make-thread
+                       (lambda ()
+                         (condition-case e (progn (load file nil t) 'loaded)
+                           (error (with-mutex neovm-b9-m (push (cadr e) neovm-b9-failed)
+                                              (condition-notify neovm-b9-cv t))
+                                  'failed)))))
+                    (number-sequence 1 n))))
+    (with-mutex neovm-b9-m
+      (while (< (+ neovm-b9-entered (length neovm-b9-failed)) n) (condition-wait neovm-b9-cv))
+      (setq neovm-b9-go t) (condition-notify neovm-b9-cv t))
+    (let ((results (mapcar #'thread-join ts)))
+      (list neovm-b9-entered neovm-b9-failed (length (delq 'failed results))))))
+  (defvar neovm-b9e-y nil)
+  (setq neovm-b9e-y y neovm-b9-entered 0 neovm-b9-failed nil neovm-b9-go nil)
+  (unwind-protect
+      (progn
+        (with-temp-file (expand-file-name "neovm-b9-park.el" dir)
+          (insert "(with-mutex neovm-b9-m (setq neovm-b9-entered (1+ neovm-b9-entered)) (condition-notify neovm-b9-cv t)
+                     (while (not neovm-b9-go) (condition-wait neovm-b9-cv)))"))
+        (with-temp-file x (insert "(load neovm-b9e-y nil t)"))
+        (let ((a (make-thread (lambda () (load x nil t) 'loaded))))
+          (with-mutex neovm-b9-m (while (< neovm-b9-entered 1) (condition-wait neovm-b9-cv)))
+          (let ((bs (mapcar (lambda (_)
+                              (make-thread
+                               (lambda ()
+                                 (condition-case e (progn (load y nil t) 'loaded)
+                                   (error (with-mutex neovm-b9-m (push (cadr e) neovm-b9-failed)
+                                                      (condition-notify neovm-b9-cv t))
+                                          'failed)))))
+                            '(1 2 3 4))))
+            (with-mutex neovm-b9-m
+              (while (< (+ neovm-b9-entered (length neovm-b9-failed)) 5) (condition-wait neovm-b9-cv))
+              (setq neovm-b9-go t) (condition-notify neovm-b9-cv t))
+            (let ((results (mapcar #'thread-join bs)))
+              (list (thread-join a) neovm-b9-entered neovm-b9-failed
+                    (length (delq 'failed results)))))))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (loaded 4 (\"Recursive load\") 3)""#]],
+    );
+}
+
+/// r7 B9 row (f): five `throw`s and five `quit`s out of loads of one file
+/// each restore the shared list on the way out (record_load_unwind,
+/// lread.c:931), so five threads loading a parking file afterwards still
+/// fit exactly four, as in row (d).
+#[test]
+fn green_b9_f_throw_and_quit_out_of_a_load_restore_the_list() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9f" t))
+       (thrower (expand-file-name "neovm-b9f-throw.el" dir))
+       (quitter (expand-file-name "neovm-b9f-quit.el" dir)))
+  (defvar neovm-b9-m (make-mutex)) (defvar neovm-b9-cv (make-condition-variable neovm-b9-m))
+  (defvar neovm-b9-entered 0) (defvar neovm-b9-failed nil) (defvar neovm-b9-go nil)
+  (defun neovm-b9-park-loads (file n)
+  "Start N threads that each load FILE, whose body parks until released.
+Return (ENTERED FAILED LOADED): bodies entered, error messages, and loads
+that returned."
+  (setq neovm-b9-entered 0 neovm-b9-failed nil neovm-b9-go nil)
+  (let ((ts (mapcar (lambda (_)
+                      (make-thread
+                       (lambda ()
+                         (condition-case e (progn (load file nil t) 'loaded)
+                           (error (with-mutex neovm-b9-m (push (cadr e) neovm-b9-failed)
+                                              (condition-notify neovm-b9-cv t))
+                                  'failed)))))
+                    (number-sequence 1 n))))
+    (with-mutex neovm-b9-m
+      (while (< (+ neovm-b9-entered (length neovm-b9-failed)) n) (condition-wait neovm-b9-cv))
+      (setq neovm-b9-go t) (condition-notify neovm-b9-cv t))
+    (let ((results (mapcar #'thread-join ts)))
+      (list neovm-b9-entered neovm-b9-failed (length (delq 'failed results))))))
+  (unwind-protect
+      (progn
+        (with-temp-file (expand-file-name "neovm-b9-park.el" dir)
+          (insert "(with-mutex neovm-b9-m (setq neovm-b9-entered (1+ neovm-b9-entered)) (condition-notify neovm-b9-cv t)
+                     (while (not neovm-b9-go) (condition-wait neovm-b9-cv)))"))
+        (with-temp-file thrower (insert "(throw 'neovm-b9f-out 'thrown)"))
+        (with-temp-file quitter (insert "(signal 'quit nil)"))
+        (dotimes (_ 5) (catch 'neovm-b9f-out (load thrower nil t)))
+        (dotimes (_ 5) (condition-case nil (load quitter nil t) (quit nil)))
+        (neovm-b9-park-loads (expand-file-name "neovm-b9-park.el" dir) 5))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (4 (\"Recursive load\") 4)""#]],
+    );
+}
+
+/// r7 B9 row (g): GNU's load unwind RESTORES the list it saw on entry
+/// (record_load_unwind, lread.c:931). T1 enters, T2 enters, T1 exits (its
+/// restore drops T2's live entry), T2 exits (its restore brings back T1's
+/// finished one). The stale entry stays, so of six threads that then load
+/// the file together only three fit. Truncating by length would leave no
+/// entry and fit four. Every step is a mutex/condvar handshake.
+#[test]
+fn green_b9_g_an_interleaved_unwind_leaves_the_entry_gnu_leaves() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9g" t))
+       (file (expand-file-name "neovm-b9g.el" dir)))
+  (defvar neovm-b9g-m (make-mutex)) (defvar neovm-b9g-cv (make-condition-variable neovm-b9g-m))
+  (defvar neovm-b9g-entered nil) (defvar neovm-b9g-released nil) (defvar neovm-b9g-failed nil)
+  (setq neovm-b9g-entered nil neovm-b9g-released nil neovm-b9g-failed nil)
+  (unwind-protect
+      (progn
+        (with-temp-file file
+          (insert "(with-mutex neovm-b9g-m (push (current-thread) neovm-b9g-entered) (condition-notify neovm-b9g-cv t)
+                     (while (not (memq (current-thread) neovm-b9g-released)) (condition-wait neovm-b9g-cv)))"))
+        (let* ((start (lambda ()
+                        (make-thread (lambda ()
+                                       (condition-case e (progn (load file nil t) 'loaded)
+                                         (error (with-mutex neovm-b9g-m (push (cadr e) neovm-b9g-failed)
+                                                            (condition-notify neovm-b9g-cv t))
+                                                'failed))))))
+               (wait-for (lambda (pred) (with-mutex neovm-b9g-m (while (not (funcall pred)) (condition-wait neovm-b9g-cv)))))
+               (release (lambda (th) (with-mutex neovm-b9g-m (push th neovm-b9g-released) (condition-notify neovm-b9g-cv t)))))
+          (let ((t1 (funcall start)))
+            (funcall wait-for (lambda () (memq t1 neovm-b9g-entered)))
+            (let ((t2 (funcall start)))
+              (funcall wait-for (lambda () (memq t2 neovm-b9g-entered)))
+              (funcall release t1) (thread-join t1)
+              (funcall release t2) (thread-join t2)))
+          (setq neovm-b9g-entered nil)
+          (let ((ws (mapcar (lambda (_) (funcall start)) '(1 2 3 4 5 6))))
+            (funcall wait-for (lambda () (= (+ (length neovm-b9g-entered) (length neovm-b9g-failed)) 6)))
+            (let ((n (length neovm-b9g-entered)) (nf (length neovm-b9g-failed)))
+              (dolist (w ws) (funcall release w))
+              (mapc #'thread-join ws)
+              (list n nf)))))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (3 3)""#]],
+    );
+}

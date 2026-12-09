@@ -104,6 +104,10 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: Send`
            `NonNull<Option<RedisplaySignature>>: Send`
            which is required by `neovm_core::Context: Send`
+           `NonNull<eval::load_nesting::ConsStack<SymId>>: Send`
+           which is required by `neovm_core::Context: Send`
+           `NonNull<eval::load_nesting::ConsStack<LispString>>: Send`
+           which is required by `neovm_core::Context: Send`
            `NonNull<BookmarkManager>: Send`
            which is required by `neovm_core::Context: Send`
            `NonNull<neovm_core::emacs_core::rect::RectangleState>: Send`
@@ -212,8 +216,6 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: Send`
            `*const i64: Send`
            which is required by `neovm_core::Context: Send`
-           `*const u8: Send`
-           which is required by `neovm_core::Context: Send`
            `RefCell<eval::owner_bindings::OwnerSlabRegistry>: std::marker::Sync`
            which is required by `neovm_core::Context: Send`
            `RefCell<ThreadProjectionTable>: std::marker::Sync`
@@ -239,6 +241,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `(dyn neovm_value::cold_retained::ColdRetained + 'static): Send`
            which is required by `neovm_core::Context: Send`
            `NonNull<TaggedHeap>: std::marker::Sync`
+           which is required by `neovm_core::Context: Send`
+           `*const u8: Send`
            which is required by `neovm_core::Context: Send`
            `*mut (): std::marker::Sync`
            which is required by `neovm_core::Context: Send`
@@ -291,6 +295,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `NonNull<FloatObj>: Send`
            which is required by `neovm_core::Context: Send`
            `*mut emacs_value_tag: Send`
+           which is required by `neovm_core::Context: Send`
+           `*const u8: std::marker::Sync`
            which is required by `neovm_core::Context: Send`
            `*mut GcHeader: std::marker::Sync`
            which is required by `neovm_core::Context: Send`
