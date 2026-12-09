@@ -1250,6 +1250,7 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
             context
                 .display_host
                 .map(|host| crate::display_pixel_calc::PixelCalcImageInputs {
+                    font: neomacs_display_protocol::ImageFontContext::Standalone,
                     catalog: host
                         .image_catalog_shared()
                         .map(crate::types::SharedImageCatalog),
@@ -1312,7 +1313,13 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                 fallback_metrics,
                 image_scale_environment,
             );
-            state.next_resolved_item_into(source, params, context.face_ids(), &mut resolved);
+            state.next_resolved_item_into_with_font_metrics(
+                source,
+                params,
+                context.face_ids(),
+                &mut resolved,
+                face_realizer.font_metrics_service(),
+            );
             let item = resolved.take_item();
             for pending in resolved.drain_pending_faces() {
                 let (face_id, resolved) = pending.into_parts();

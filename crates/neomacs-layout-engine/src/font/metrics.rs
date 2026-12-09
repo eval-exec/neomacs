@@ -11,6 +11,7 @@ use super::instance::{FontInstanceInterner, FontInstanceProperties};
 use crate::font::frame_metrics::{FrameFontDomain, GraphicFontSizePx};
 use cosmic_text::{Attrs, AttrsOwned, Buffer, Family, FontSystem, Style, Weight};
 use neomacs_display_protocol::GraphicalDisplayIdentity;
+use neomacs_display_protocol::ImageFontContext;
 use neomacs_display_protocol::types::FaceId;
 use neomacs_font_materializer::FontFileCache;
 
@@ -5533,6 +5534,26 @@ impl FontMetricsService {
         selection: RealizedFaceFontSelection<'_>,
     ) -> FontMetrics {
         self.observe_font_metrics_for_selection(selection).metrics
+    }
+
+    /// Capture GNU image-cache font fields from the same observation as row metrics.
+    pub(crate) fn image_font_context_for_selection(
+        &mut self,
+        selection: RealizedFaceFontSelection<'_>,
+    ) -> ImageFontContext {
+        let observation = self.observe_font_metrics_for_selection(selection);
+        let Some(opened) = observation.effective_size else {
+            return ImageFontContext::Standalone;
+        };
+        // Actual probes retain integer pixel_size; portable fallback observations
+        // use the same integer opening conversion, never raw requested-float bits.
+        let pixel_size = opened.get().round().max(1.0);
+        let family = if selection.family.is_empty() {
+            neomacs_display_protocol::face::default_font_family()
+        } else {
+            std::sync::Arc::from(selection.family)
+        };
+        ImageFontContext::from_face(pixel_size, family).unwrap_or_default()
     }
 
     fn observe_font_metrics(

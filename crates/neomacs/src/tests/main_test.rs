@@ -2393,6 +2393,7 @@ fn partial_invalidation_read_on_renderer_exit_is_a_named_invariant_7_exception()
         // admit a retire; a headerless data source registers one without
         // needing the renderer.
         let request = ImageResolveRequest {
+            font: neomacs_display_protocol::ImageFontContext::Standalone,
             spec: test_image_spec_identity("invariant-7"),
             source: ImageResolveSource::Data(ImageDataSource::Isolated(EncodedBytes::new(
                 b"not an image".to_vec(),
@@ -2457,6 +2458,7 @@ fn clear_then_failed_load_then_renderer_exit_is_zero() {
             cleared_after_presentation: 0,
         });
         let request = ImageResolveRequest {
+            font: neomacs_display_protocol::ImageFontContext::Standalone,
             spec: test_image_spec_identity("after-clear-load"),
             source: ImageResolveSource::Data(ImageDataSource::Isolated(EncodedBytes::new(
                 b"not an image".to_vec(),
@@ -2563,6 +2565,7 @@ fn post_clear_ready_load_invalidates_the_known_zero() {
         cleared_after_presentation: 0,
     });
     let request = ImageResolveRequest {
+        font: neomacs_display_protocol::ImageFontContext::Standalone,
         spec: test_image_spec_identity("after-clear-ready"),
         source: ImageResolveSource::Data(ImageDataSource::Isolated(EncodedBytes::new(
             b"not an image".to_vec(),
@@ -3872,6 +3875,7 @@ fn primary_image_catalog_lookup_returns_pending_without_waiting_for_render_threa
     let repo_root = neomacs_infra::workspace_root();
     let image_path = repo_root.join("test/data/image/blank-100x200.png");
     let request = ImageResolveRequest {
+        font: neomacs_display_protocol::ImageFontContext::Standalone,
         spec: test_image_spec_identity(image_path.to_str().expect("utf8 path")),
         source: ImageResolveSource::File(ImageFileName::from_utf8(
             image_path.to_str().expect("utf8 path"),
@@ -3938,6 +3942,7 @@ fn primary_image_catalog_pending_layout_updates_when_the_decode_completes() {
     let image_metadata = Arc::new(ImageRenderState::default());
     let catalog = test_image_catalog(&cmd_tx, Arc::clone(&image_metadata));
     let request = ImageResolveRequest {
+        font: neomacs_display_protocol::ImageFontContext::Standalone,
         spec: test_image_spec_identity("pending-layout"),
         source: ImageResolveSource::Data(ImageDataSource::Isolated(EncodedBytes::new(
             b"not an image".to_vec(),
@@ -4007,6 +4012,7 @@ fn animation_frames_share_sequence_identity_and_retirement_advances_generation()
         b'G', b'I', b'F',
     ])));
     let mut request = ImageResolveRequest {
+        font: neomacs_display_protocol::ImageFontContext::Standalone,
         spec: test_image_spec_identity("animated.gif"),
         source: source.clone(),
         identity: test_file_image_identity("animated.gif"),
@@ -4060,6 +4066,7 @@ fn primary_image_catalog_does_not_block_on_render_command_backpressure() {
         }))
         .expect("fill command queue");
     let request = ImageResolveRequest {
+        font: neomacs_display_protocol::ImageFontContext::Standalone,
         spec: test_image_spec_identity("backpressure.png"),
         source: ImageResolveSource::Data(ImageDataSource::Isolated(EncodedBytes::new(vec![
             0x89, b'P', b'N', b'G',
@@ -4175,6 +4182,7 @@ fn primary_image_catalog_does_not_wait_for_renderer_metadata_lock() {
         x11_monitor_tracker: None,
     };
     let request = ImageResolveRequest {
+        font: neomacs_display_protocol::ImageFontContext::Standalone,
         spec: test_image_spec_identity("metadata-lock.png"),
         source: ImageResolveSource::Data(ImageDataSource::Isolated(EncodedBytes::new(vec![
             0x89, b'P', b'N', b'G',
@@ -4250,6 +4258,7 @@ fn primary_display_host_expands_tilde_in_image_file_before_render_command() {
         x11_monitor_tracker: None,
     };
     let request = ImageResolveRequest {
+        font: neomacs_display_protocol::ImageFontContext::Standalone,
         spec: test_image_spec_identity("~/Pictures/Pik.png"),
         source: ImageResolveSource::File(ImageFileName::from_utf8("~/Pictures/Pik.png")),
         identity: test_file_image_identity("~/Pictures/Pik.png"),
@@ -4361,6 +4370,7 @@ fn primary_display_host_resolve_image_sync_returns_cached_decode_failure_promptl
         x11_monitor_tracker: None,
     };
     let request = ImageResolveRequest {
+        font: neomacs_display_protocol::ImageFontContext::Standalone,
         spec: test_image_spec_identity("failed-decode.png"),
         source: ImageResolveSource::Data(ImageDataSource::Isolated(EncodedBytes::new(vec![
             0xde, 0xad,

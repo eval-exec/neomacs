@@ -63,6 +63,7 @@ fn computed_sequence_cache_respects_each_requested_sampling_policy() {
                 ANIMATED_SVG,
                 ImageFrameIndex::new(0),
                 ImageColorContext::default(),
+                &neomacs_display_protocol::ImageFontContext::Standalone,
                 &crate::svg::SvgResourceContext::Isolated,
                 ImageAnimationPolicy::enabled(Some(fps)),
             )

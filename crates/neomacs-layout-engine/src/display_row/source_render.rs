@@ -1166,6 +1166,16 @@ pub(crate) struct TextRowSourceRenderState<
 }
 
 impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS> {
+    pub(crate) fn image_font_context_for_face(
+        &mut self,
+        face: &ResolvedFace,
+    ) -> neomacs_display_protocol::ImageFontContext {
+        self.font_metrics
+            .as_mut()
+            .map(|service| service.image_font_context_for_selection(face.font_selection()))
+            .unwrap_or_default()
+    }
+
     pub(crate) fn string_source_root_scope(
         &self,
     ) -> crate::string_property_snapshot::StringSourceRootScope {

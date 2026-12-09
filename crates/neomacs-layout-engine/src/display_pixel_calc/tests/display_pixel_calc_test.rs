@@ -450,3 +450,37 @@ fn image_operand_without_resolved_size_fails_like_gnu_on_tty() {
         None
     );
 }
+
+#[test]
+fn image_operand_presence_handles_cons_cycles_and_shared_subexpressions() {
+    let (_ctx, _) = parse("nil");
+    let cycle = Value::cons(Value::NIL, Value::NIL);
+    cycle.set_car(cycle);
+    cycle.set_cdr(cycle);
+    assert!(!PixelCalcImageSizes::contains_image_operand(&cycle));
+
+    // The graph has 100 nodes, although recursively expanding both edges
+    // without remembering cons identity would visit exponentially many paths.
+    let mut shared = Value::fixnum(7);
+    for _ in 0..100 {
+        shared = Value::cons(shared, shared);
+    }
+    assert!(!PixelCalcImageSizes::contains_image_operand(&shared));
+    let image = Value::list(vec![
+        Value::symbol("image"),
+        Value::keyword("width"),
+        Value::fixnum(2),
+    ]);
+    cycle.set_cdr(image);
+    assert!(PixelCalcImageSizes::contains_image_operand(&cycle));
+    assert!(PixelCalcImageSizes::contains_image_operand(&Value::cons(
+        shared, image
+    )));
+    assert!(!PixelCalcImageSizes::contains_image_operand(
+        &Value::fixnum(3)
+    ));
+    assert!(!PixelCalcImageSizes::contains_image_operand(&Value::cons(
+        Value::fixnum(3),
+        Value::NIL
+    )));
+}

@@ -6,13 +6,14 @@ fn delayed_repeating_animation_preserves_initial_base_pixels() {
     let sampled = sampler::sample(
         source,
         ImageColorContext::default(),
+        &neomacs_display_protocol::ImageFontContext::Standalone,
         &crate::svg::SvgResourceContext::Isolated,
         ImageAnimationPolicy::enabled(Some(2)),
     )
     .expect("sampled delayed animation");
     let base = crate::svg::decode(
         br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="red" opacity="0.2"/></svg>"#,
-        Default::default(), Default::default(), Default::default(), Default::default(),
+        Default::default(), Default::default(), Default::default(), Default::default(), &neomacs_display_protocol::ImageFontContext::Standalone,
         crate::svg::SvgResourceContext::Isolated,
     ).unwrap();
     assert_eq!(
@@ -32,6 +33,7 @@ fn resolve_frame(
         source,
         neomacs_display_protocol::ImageFrameIndex::new(index),
         ImageColorContext::default(),
+        &neomacs_display_protocol::ImageFontContext::Standalone,
         &crate::svg::SvgResourceContext::Isolated,
         ImageAnimationPolicy::enabled(Some(fps)),
     ) {
@@ -63,6 +65,7 @@ fn prefix_and_loop_share_the_cap_without_stretching_either_duration() {
     let sampled = sampler::sample(
         source,
         ImageColorContext::default(),
+        &neomacs_display_protocol::ImageFontContext::Standalone,
         &crate::svg::SvgResourceContext::Isolated,
         ImageAnimationPolicy::enabled(Some(100)),
     )

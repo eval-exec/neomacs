@@ -3,7 +3,7 @@ use crate::display_row::render_item::DisplayRowClippedRemainder;
 use crate::display_source::DisplayItemSource;
 use crate::display_source_resolver::{
     DisplaySourceFaceScope, DisplaySourceResolveParams, DisplaySourceResolveState,
-    ResolvedDisplaySourceItem, resolve_next_display_source_item_into,
+    ResolvedDisplaySourceItem,
 };
 use crate::frame_face_arena::FrameFaceAttempt;
 use crate::neovm_bridge::ResolvedFace;
@@ -38,12 +38,24 @@ impl DisplayRowSourceState {
         self.face_scope
     }
 
+    #[cfg(test)]
     pub(crate) fn next_resolved_item_into(
         &mut self,
         source: &mut impl DisplayItemSource,
         params: DisplaySourceResolveParams<'_>,
         face_ids: &mut FrameFaceAttempt,
         output: &mut ResolvedDisplaySourceItem,
+    ) {
+        self.next_resolved_item_into_with_font_metrics(source, params, face_ids, output, None);
+    }
+
+    pub(crate) fn next_resolved_item_into_with_font_metrics(
+        &mut self,
+        source: &mut impl DisplayItemSource,
+        params: DisplaySourceResolveParams<'_>,
+        face_ids: &mut FrameFaceAttempt,
+        output: &mut ResolvedDisplaySourceItem,
+        font_metrics: Option<&mut crate::font::metrics::FontMetricsService>,
     ) {
         if self.is_finished() {
             output.clear();
@@ -53,13 +65,14 @@ impl DisplayRowSourceState {
             output.set_pending_item(item);
             return;
         }
-        resolve_next_display_source_item_into(
+        crate::display_source_resolver::resolve_next_display_source_item_into_with_font_metrics(
             source,
             self.face_scope,
             params,
             &mut self.resolve_state,
             face_ids,
             output,
+            font_metrics,
         );
         self.pending_non_text_area
             .extend(output.take_pending_non_text_area());

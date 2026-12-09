@@ -4,6 +4,7 @@
 //! the owner drains pixel outcomes, so attaching a renderer never decodes twice.
 
 use super::*;
+use neomacs_display_protocol::ImageFontContext;
 use neomacs_display_protocol::ImageSizeLimit;
 use std::collections::VecDeque;
 use std::sync::Condvar;
@@ -290,6 +291,7 @@ impl ImageDecodeClient {
         rotation: ImageRotation,
         realization: ImageRealization,
         colors: ImageColorContext,
+        font: ImageFontContext,
         color_symbols: neomacs_display_protocol::ImageColorSymbols,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
@@ -308,6 +310,7 @@ impl ImageDecodeClient {
             rotation,
             realization,
             colors,
+            font,
             color_symbols,
             mask,
             animation,
@@ -327,6 +330,7 @@ impl ImageDecodeClient {
         rotation: ImageRotation,
         realization: ImageRealization,
         colors: ImageColorContext,
+        font: ImageFontContext,
         color_symbols: neomacs_display_protocol::ImageColorSymbols,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
@@ -347,6 +351,7 @@ impl ImageDecodeClient {
             rotation,
             realization,
             colors,
+            font,
             color_symbols,
             mask,
             animation,
