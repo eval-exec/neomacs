@@ -19,6 +19,7 @@ fn image_frame_index_survives_layout_parsing_and_realization() {
         .into_resolve_request(
             ImageScaleEnvironment::default(),
             DisplayImageDimensionEnvironment::new(14.0, 18.0, 7.0),
+            neomacs_display_protocol::ImageFontContext::Standalone,
         );
 
     assert_eq!(request.frame, ImageFrameIndex::new(7));

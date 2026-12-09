@@ -1,4 +1,5 @@
 use image::AnimationDecoder;
+use neomacs_display_protocol::ImageFontContext;
 use neomacs_display_protocol::{
     EncodedBytes, ImageAnimationPolicy, ImageColorContext, ImageEmbeddedMetadata, ImageFrameDelay,
     ImageFrameIndex, ImageSequenceId, ImageSequenceRetirement,
@@ -234,6 +235,7 @@ enum SequenceMaterialization {
     AuthoredRaster,
     ComputedSvg {
         colors: ImageColorContext,
+        font: ImageFontContext,
         resources: crate::svg::SvgResourceContext,
         policy: ImageAnimationPolicy,
     },
@@ -832,6 +834,7 @@ impl ImageSequenceCache {
         data: &[u8],
         frame: ImageFrameIndex,
         colors: ImageColorContext,
+        font: &ImageFontContext,
         resources: &crate::svg::SvgResourceContext,
         policy: ImageAnimationPolicy,
     ) -> ImageSequenceResolution {
@@ -840,10 +843,11 @@ impl ImageSequenceCache {
             frame,
             SequenceMaterialization::ComputedSvg {
                 colors,
+                font: font.clone(),
                 resources: resources.clone(),
                 policy,
             },
-            || crate::svg_animation::sample_svg_sequence(data, colors, resources, policy),
+            || crate::svg_animation::sample_svg_sequence(data, colors, font, resources, policy),
         )
     }
 

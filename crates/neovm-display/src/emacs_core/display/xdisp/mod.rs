@@ -3383,6 +3383,7 @@ fn image_element_extent(
             &spec,
             environment,
             eval.face_table().default_face_colors(),
+            super::image::image_font_context(eval, live_frame),
         ) else {
             return Ok(None);
         };

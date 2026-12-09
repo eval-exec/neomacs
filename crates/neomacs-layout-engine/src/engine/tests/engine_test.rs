@@ -1953,6 +1953,7 @@ fn visual_text_window_cursor_publish_context_publishes_decorative_cursor_from_di
 
 fn test_window_params() -> WindowParams {
     WindowParams {
+        image_font_context: neomacs_display_protocol::ImageFontContext::Standalone,
         space_image_catalog: None,
         resolve_images_sync: false,
         window_id: 1,
@@ -20472,7 +20473,7 @@ fn issue_204_align_to_centers_image_by_its_resolved_width() {
     ]);
 
     let geometry = DisplaySpaceGeometry::from_display_space_spec(
-        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params,
+        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params, None,
     );
 
     // The 800px-wide text area centres at 400; half the 400px image is 200.
@@ -20509,7 +20510,7 @@ fn issue_204_align_to_image_operand_falls_back_without_a_catalog() {
     ]);
 
     let geometry = DisplaySpaceGeometry::from_display_space_spec(
-        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params,
+        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params, None,
     );
 
     assert_eq!(geometry.width, 8.0, "GNU falls back to one char width");
@@ -20542,7 +20543,7 @@ fn align_to_raw_number_rebases_to_the_frame_absolute_pen() {
     // 60 - 40 = 20px, so the stretch reaches column 21: width
     // = (40 + 21*8) - 60 = 148.
     let geometry = DisplaySpaceGeometry::from_display_space_spec(
-        &spec, 60.0, 40.0, 8.0, 8.0, 10.0, 7.0, &params,
+        &spec, 60.0, 40.0, 8.0, 8.0, 10.0, 7.0, &params, None,
     );
 
     assert_eq!(
@@ -20655,7 +20656,7 @@ fn space_image_operand_keys_the_catalog_with_the_frame_foreground() {
     let spec = Value::list(vec![Value::symbol("space"), Value::keyword("width"), image]);
 
     let _geometry = DisplaySpaceGeometry::from_display_space_spec(
-        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params,
+        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params, None,
     );
 
     let requests = requests.borrow();
@@ -20687,6 +20688,7 @@ fn display_space_relative_width_uses_displayed_character_width() {
         10.0,
         7.0,
         &params,
+        None,
     );
 
     assert_eq!(geometry.width, 32.0);
@@ -20702,7 +20704,7 @@ fn display_space_relative_width_truncates_to_integer_pixels() {
         Value::make_float(1.001),
     ]);
     let geometry = DisplaySpaceGeometry::from_display_space_spec(
-        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params,
+        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params, None,
     );
 
     assert_eq!(
@@ -20725,6 +20727,7 @@ fn display_space_geometry_uses_relative_height_and_percent_ascent() {
         10.0,
         7.0,
         &params,
+        None,
     );
 
     assert_eq!(
@@ -20749,7 +20752,7 @@ fn display_space_geometry_accepts_pixel_ascent_expression() {
         Value::list(vec![Value::fixnum(3)]),
     ]);
     let geometry = DisplaySpaceGeometry::from_display_space_spec(
-        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params,
+        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params, None,
     );
 
     assert_eq!(geometry.height, 20.0);
@@ -20769,7 +20772,7 @@ fn display_space_geometry_truncates_fractional_height_and_ascent_like_gnu() {
         Value::make_float(2.5),
     ]);
     let geom = DisplaySpaceGeometry::from_display_space_spec(
-        &h_2_5, 0.0, 0.0, 8.0, 8.0, 17.0, 13.0, &params,
+        &h_2_5, 0.0, 0.0, 8.0, 8.0, 17.0, 13.0, &params, None,
     );
     // GNU xdisp.c:32930 `(int)tem`: 2.5 * 17 = 42.5 -> 42; ascent = (42 * 13) / 17 = 32
     assert_eq!(geom.height, 42.0);
@@ -20781,7 +20784,7 @@ fn display_space_geometry_truncates_fractional_height_and_ascent_like_gnu() {
         Value::make_float(0.5),
     ]);
     let geom = DisplaySpaceGeometry::from_display_space_spec(
-        &h_0_5, 0.0, 0.0, 8.0, 8.0, 17.0, 13.0, &params,
+        &h_0_5, 0.0, 0.0, 8.0, 8.0, 17.0, 13.0, &params, None,
     );
     // 0.5 * 17 = 8.5 -> 8
     assert_eq!(geom.height, 8.0);
@@ -20792,7 +20795,7 @@ fn display_space_geometry_truncates_fractional_height_and_ascent_like_gnu() {
         Value::make_float(0.5),
     ]);
     let geom = DisplaySpaceGeometry::from_display_space_spec(
-        &rel_0_5, 0.0, 0.0, 8.0, 8.0, 17.0, 13.0, &params,
+        &rel_0_5, 0.0, 0.0, 8.0, 8.0, 17.0, 13.0, &params, None,
     );
     assert_eq!(geom.height, 8.0);
 }

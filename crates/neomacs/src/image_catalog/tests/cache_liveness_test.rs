@@ -161,6 +161,7 @@ fn retry_load_file_request(
     ]);
     let items = list_to_vec(&spec).expect("owned PNG image specification");
     ImageResolveRequest {
+        font: neomacs_display_protocol::ImageFontContext::Standalone,
         spec: ImageSpecIdentity::from_lisp_spec(&spec).expect("PNG image spec identity"),
         identity: image_load_identity(&spec, &items),
         source: ImageResolveSource::File(ImageFileName::from_utf8(path)),

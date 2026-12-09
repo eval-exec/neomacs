@@ -170,3 +170,27 @@ fn unresolved_image_color_context_preserves_the_visible_monochrome_fallback() {
     assert_eq!(colors.foreground().rgb24(), 0x00ff_ffff);
     assert_eq!(colors.background().rgb24(), 0x0000_0000);
 }
+
+#[test]
+fn image_face_font_context_validates_opened_integer_sizes_and_wire_values() {
+    use crate::ImageFontContext;
+    assert_eq!(ImageFontContext::default().face(), None);
+    for size in [0.0, -1.0, 16.25, f32::NAN, f32::INFINITY] {
+        assert!(ImageFontContext::from_face(size, "DejaVu Sans Mono").is_none());
+    }
+    assert!(ImageFontContext::from_face(16.0, "").is_none());
+    let font = ImageFontContext::from_face(16.0, "DejaVu Sans Mono").unwrap();
+    assert_eq!(font.face(), Some((16.0, "DejaVu Sans Mono")));
+    let wire = serde_json::to_value(&font).unwrap();
+    assert_eq!(
+        serde_json::from_value::<ImageFontContext>(wire).unwrap(),
+        font
+    );
+    for wire in [
+        serde_json::json!({"Face": {"pixel_size": 0, "family": "Mono"}}),
+        serde_json::json!({"Face": {"pixel_size": 16, "family": ""}}),
+        serde_json::json!({"Face": {"pixel_size": 16.25, "family": "Mono"}}),
+    ] {
+        assert!(serde_json::from_value::<ImageFontContext>(wire).is_err());
+    }
+}
