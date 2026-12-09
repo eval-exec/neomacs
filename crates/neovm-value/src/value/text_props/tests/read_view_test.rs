@@ -436,7 +436,7 @@ fn exporting_a_plist_invalidates_existing_views_and_shallow_copies() {
     assert_eq!(copy.syntax_prop_free_run_end(CharPos0::ZERO, cap), cap);
     assert_eq!(view.get_property_at_char_pos(pos, new), None);
 
-    let plist = table.get_properties_plist_value_at_char_pos(pos);
+    let plist = table.expose_properties_plist_at_char_pos(pos);
     assert!(table.put_property_appending_new_in_char_range(
         CharRange::from_usize(1, 2),
         Value::symbol("exported-typed-write"),
@@ -519,7 +519,7 @@ fn replacing_an_exposed_spine_recovers_the_known_ranges() {
     ]);
     let exposed = CharRange::from_usize(0, 1);
     let untouched = CharRange::from_usize(1, 2);
-    let plist = table.get_properties_plist_value_at_char_pos(exposed.start());
+    let plist = table.expose_properties_plist_at_char_pos(exposed.start());
     plist.set_car(new);
     assert!(!table.plist_facts_are_current_in_range(exposed));
     assert!(table.plist_facts_are_current_in_range(untouched));
@@ -551,7 +551,7 @@ fn copying_part_of_an_exposed_interval_indexes_its_live_names() {
     let syntax = Value::symbol("syntax-table");
     let face = Value::symbol("face");
     let mut table = make_table(&[(0, 4, Value::list(vec![old, Value::T]))]);
-    let plist = table.get_properties_plist_value_at_char_pos(CharPos0::ZERO);
+    let plist = table.expose_properties_plist_at_char_pos(CharPos0::ZERO);
     plist.set_car(syntax);
     let right = CharRange::from_usize(2, 4);
     table.put_property_for_object_char_len(right, CharLen::new(4), face, Value::T);
@@ -581,8 +581,8 @@ fn exposed_name_cache_observes_mutation_and_scopes_outer_dependency() {
         (1, 2, Value::list(vec![historical, Value::NIL])),
     ]);
     let pos = CharPos0::ZERO;
-    let live = table.get_properties_plist_value_at_char_pos(pos);
-    let other = table.get_properties_plist_value_at_char_pos(CharPos0::new(1));
+    let live = table.expose_properties_plist_at_char_pos(pos);
+    let other = table.expose_properties_plist_at_char_pos(CharPos0::new(1));
     let view = table.read_view();
 
     assert_eq!(

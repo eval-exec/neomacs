@@ -1396,7 +1396,7 @@ fn lisp_string_source_cursor_reads_live_invisibility_and_preserves_source_spans(
     let mut captured = make_source();
     let table = borrow_string_text_properties_table_for_value(value).unwrap();
     table
-        .get_properties_plist_value_at_char_pos(CharPos0::new(2))
+        .expose_properties_plist_at_char_pos(CharPos0::new(2))
         .set_car(Value::symbol("invisible"));
 
     for items in [

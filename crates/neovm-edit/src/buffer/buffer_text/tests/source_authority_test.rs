@@ -576,7 +576,7 @@ fn exporting_a_live_plist_revokes_existing_source_authority() {
     );
     let authority = buffer.capture_motion_source_authority().unwrap();
     let tick = buffer.props_modified_tick();
-    let plist = buffer.text_props_get_properties_plist_value_at_emacs_byte_pos(EmacsBytePos::ZERO);
+    let plist = buffer.expose_text_properties_plist_at_emacs_byte_pos(EmacsBytePos::ZERO);
     assert!(plist.is_cons());
     assert_eq!(buffer.props_modified_tick(), tick);
     let overlapping = CharRange::new(CharPos0::ZERO, CharPos0::new(1));

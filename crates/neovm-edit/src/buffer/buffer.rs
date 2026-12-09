@@ -4323,14 +4323,12 @@ impl Buffer {
             .text_props_get_properties_ordered_at_emacs_byte_pos(self.clamped_emacs_byte_pos(pos))
     }
 
-    pub(crate) fn text_props_get_properties_plist_value_at_emacs_byte_pos(
+    pub(crate) fn expose_text_properties_plist_at_emacs_byte_pos(
         &self,
         pos: EmacsBytePos,
     ) -> Value {
         self.text
-            .text_props_get_properties_plist_value_at_emacs_byte_pos(
-                self.clamped_emacs_byte_pos(pos),
-            )
+            .expose_text_properties_plist_at_emacs_byte_pos(self.clamped_emacs_byte_pos(pos))
     }
 
     pub fn text_props_put_property_in_emacs_byte_range(

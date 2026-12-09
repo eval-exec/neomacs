@@ -3251,7 +3251,7 @@ pub fn builtin_text_properties_at_in_buffers(
             return Ok(Value::NIL);
         }
         if let Some(table) = borrow_string_text_properties_table_for_value(str_val) {
-            return Ok(table.get_properties_plist_value_at_char_pos(char_pos));
+            return Ok(table.expose_properties_plist_at_char_pos(char_pos));
         }
         return Ok(Value::NIL);
     }
@@ -3267,7 +3267,7 @@ pub fn builtin_text_properties_at_in_buffers(
     {
         return Ok(Value::NIL);
     }
-    Ok(buf.text_props_get_properties_plist_value_at_emacs_byte_pos(byte_pos))
+    Ok(buf.expose_text_properties_plist_at_emacs_byte_pos(byte_pos))
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]

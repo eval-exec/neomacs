@@ -3125,7 +3125,7 @@ fn exposed_ranges_skip_unrelated_nodes() {
         .collect();
     let table = TextPropertyTable::from_interval_runs_preserving_shape(runs);
     for index in (0..2_048).step_by(2) {
-        table.get_properties_plist_value_at_char_pos(CharPos0::new(index));
+        table.expose_properties_plist_at_char_pos(CharPos0::new(index));
     }
 
     table.intervals.exposed_search_visits.set(0);

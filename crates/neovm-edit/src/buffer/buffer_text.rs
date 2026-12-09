@@ -2611,7 +2611,7 @@ impl BufferText {
             .get_properties_ordered_at_char_pos(pos.start())
     }
 
-    pub(crate) fn text_props_get_properties_plist_value_at_emacs_byte_pos(
+    pub(crate) fn expose_text_properties_plist_at_emacs_byte_pos(
         &self,
         pos: EmacsBytePos,
     ) -> Value {
@@ -2619,7 +2619,7 @@ impl BufferText {
         self.storage
             .borrow()
             .text_props
-            .get_properties_plist_value_at_char_pos(pos.start())
+            .expose_properties_plist_at_char_pos(pos.start())
     }
 
     pub(crate) fn text_props_range_has_all_properties_in_emacs_byte_range(

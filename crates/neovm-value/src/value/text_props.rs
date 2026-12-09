@@ -5548,7 +5548,7 @@ impl TextPropertyTable {
     }
 
     /// Expose the original Lisp plist, whose conses can be mutated directly.
-    pub fn get_properties_plist_value_at_char_pos(&self, pos: CharPos0) -> Value {
+    pub fn expose_properties_plist_at_char_pos(&self, pos: CharPos0) -> Value {
         let Some((_, id)) = self.intervals.find_id(pos) else {
             return Value::NIL;
         };
