@@ -114,7 +114,30 @@
                               (color-values "NeomacsCustomTestColor")))
                      (x-open-connection "w32")
                      (unless (equal (cdr (assoc "NeomacsCustomTestColor" w32-color-map)) 255)
-                       (error "Second x-open-connection clobbered w32-color-map")))
+                       (error "Second x-open-connection clobbered w32-color-map"))
+                     ;; Live w32-color-map + System* colors across display-supports-face-attributes-p,
+                     ;; face-remapping-alist, and inline XBM/XPM image specs (Q4(a) + static parse sites).
+                     (unless (display-supports-face-attributes-p
+                              '(:foreground "NeomacsCustomTestColor"))
+                       (error "display-supports-face-attributes-p failed for live w32-color-map color"))
+                     (let* ((xbm-spec `(image :type xbm :data [255 0 255 0 255 0 255 0]
+                                              :width 8 :height 8
+                                              :foreground ,fg-res :background ,bg-res))
+                            (xpm-spec `(image :type xpm
+                                              :data "/* XPM */\nstatic char *t[] = {\n\"2 1 2 1\",\n\"a c SystemWindow\",\n\"b s sym c #010203\",\n\"ab\"};\n"
+                                              :color-symbols (("sym" . "NeomacsCustomTestColor"))))
+                            (xbm-sz (image-size xbm-spec t))
+                            (xpm-sz (image-size xpm-spec t)))
+                       (unless (equal xbm-sz '(8 . 8))
+                         (error "Windows XBM image with System* colors returned %S" xbm-sz))
+                       (unless (equal xpm-sz '(2 . 1))
+                         (error "Windows XPM image with System* + live color-symbols returned %S" xpm-sz))
+                       (with-temp-buffer
+                         (setq-local face-remapping-alist
+                                     '((default (:foreground "NeomacsCustomTestColor"))))
+                         (insert (propertize "X" 'display xbm-spec)
+                                 (propertize "Y" 'display xpm-spec))
+                         (redisplay t))))
                  (setq w32-color-map saved-map)))
              (unless (integerp (color-distance fg-res bg-res))
                (error "Windows color-distance failed for %S / %S" fg-res bg-res))
@@ -132,7 +155,8 @@
                         (not (color-defined-p "RGBI:1/0/0"))
                         (equal (color-values "1 0 0") '(65535 0 0))
                         (equal (color-values ".5 .5 .5") '(32768 32768 32768))
-                        (equal (color-values "1 0 0 extra") '(65535 0 0)))
+                        (equal (color-values "1 0 0 extra") '(65535 0 0))
+                        (equal (color-distance ".5 .5 .5" "black") 147446))
              (error "macOS Ns color resolution contract failed")))
          (let ((old-height (frame-native-height))
                (deadline (+ (float-time) 12)))

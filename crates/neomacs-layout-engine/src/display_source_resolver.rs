@@ -21,7 +21,7 @@ use crate::display_source::{
 };
 use crate::display_spec::{DisplayImageDimensionEnvironment, DisplayImageSliceSpec};
 use crate::display_spec::{
-    DisplaySpecHead, DisplayVideoReference, parse_display_image_layout,
+    DisplaySpecHead, DisplayVideoReference, parse_display_image_layout_with_colors,
     parse_display_surface_source_layout, parse_display_video_layout, parse_display_webkit_layout,
 };
 use crate::font::metrics::{
@@ -525,6 +525,7 @@ pub(crate) fn resolve_display_replacement(
     image_slice: Option<DisplayImageSliceSpec>,
     frame_foreground: u32,
     frame_background: u32,
+    platform_colors: &std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
     pending_sync_images: Option<&crate::types::PendingSyncImageQueue>,
 ) -> Option<ResolvedDisplayReplacement> {
     if let Some(media) = replacement.direct_replacement() {
@@ -541,6 +542,7 @@ pub(crate) fn resolve_display_replacement(
         image_slice,
         frame_foreground,
         frame_background,
+        platform_colors,
         pending_sync_images,
     )
     .filter(|media| replacement.accepts_media_replacement(media))
@@ -566,6 +568,7 @@ impl DisplayReplacementMediaSourceItem {
         image_slice: Option<DisplayImageSliceSpec>,
         frame_foreground: u32,
         frame_background: u32,
+        platform_colors: &std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
         pending_sync_images: Option<&crate::types::PendingSyncImageQueue>,
     ) -> Option<DisplayReplacementMediaSourceResolution> {
         match resolve_display_replacement(
@@ -579,6 +582,7 @@ impl DisplayReplacementMediaSourceItem {
             image_slice,
             frame_foreground,
             frame_background,
+            platform_colors,
             pending_sync_images,
         )? {
             ResolvedDisplayReplacement::Media(media) => {
@@ -678,6 +682,7 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
                         *image_slice,
                         self.params.frame_foreground,
                         self.params.frame_background,
+                        &self.params.platform_colors,
                         self.params.pending_sync_images.as_ref(),
                     )?;
                     let kind = match resolution {
@@ -739,6 +744,7 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
                     display_property.image_slice(),
                     self.params.frame_foreground,
                     self.params.frame_background,
+                    &self.params.platform_colors,
                     self.params.pending_sync_images.as_ref(),
                 )?;
                 DisplayPropertyReplacementSourceInputs::empty().with_media(media)
@@ -1200,6 +1206,7 @@ impl DisplayItemFaceResolver for DisplaySourcePropertyResolver<'_> {
         // happens to be displayed under.
         let frame_foreground = face_basis.canonical_face().fg;
         let frame_background = face_basis.canonical_face().bg;
+        let platform_colors = face_basis.face_resolver().platform_colors_arc();
         resolve_display_property_media(
             &display_prop,
             self.params.display_host(),
@@ -1210,6 +1217,7 @@ impl DisplayItemFaceResolver for DisplaySourcePropertyResolver<'_> {
             image_slice,
             frame_foreground,
             frame_background,
+            &platform_colors,
             self.params.pending_sync_images(),
         )
     }
@@ -1289,6 +1297,7 @@ pub(crate) struct DisplayMediaResolveParams<'a> {
     /// GNU's `FRAME_BACKGROUND_PIXEL`: the frame's `background-color`, equal to
     /// the `default` face's background (src/image.c:10092-10118).
     pub(crate) frame_background: u32,
+    pub(crate) platform_colors: &'a std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
     pub(crate) fallback_metrics: DisplayRowFallbackMetrics,
     pub(crate) image_scale_environment: ImageScaleEnvironment,
     pub(crate) image_dimension_environment: DisplayImageDimensionEnvironment,
@@ -1311,12 +1320,13 @@ fn resolve_image_display_property(
     display_prop: &Value,
     params: DisplayMediaResolveParams<'_>,
 ) -> Option<DisplayMediaReplacement> {
-    let spec = parse_display_image_layout(
+    let spec = parse_display_image_layout_with_colors(
         display_prop,
         params.default_fg,
         params.default_bg,
         params.frame_foreground,
         params.frame_background,
+        params.platform_colors,
     )?;
     // An editor image without a certified face font is unavailable, never standalone.
     let font = image_font_or_diagnose(
@@ -1527,12 +1537,13 @@ fn resolve_surface_channel(
         return Some((SurfaceChannelKind::Surface, id));
     }
     if DisplaySpecHead::Image.is_head_of(value) {
-        let spec = parse_display_image_layout(
+        let spec = parse_display_image_layout_with_colors(
             value,
             params.default_fg,
             params.default_bg,
             params.frame_foreground,
             params.frame_background,
+            params.platform_colors,
         )?;
         let font = image_font_or_diagnose(
             params
@@ -1587,6 +1598,7 @@ pub(crate) fn resolve_display_property_media(
     image_slice: Option<DisplayImageSliceSpec>,
     frame_foreground: u32,
     frame_background: u32,
+    platform_colors: &std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
     pending_sync_images: Option<&crate::types::PendingSyncImageQueue>,
 ) -> Option<DisplayMediaReplacement> {
     let face_metrics = display_media_face_metrics(resolved_face, fallback_metrics);
@@ -1603,6 +1615,7 @@ pub(crate) fn resolve_display_property_media(
             default_bg: resolved_face.bg,
             frame_foreground,
             frame_background,
+            platform_colors,
             fallback_metrics: face_metrics,
             image_scale_environment,
             font,

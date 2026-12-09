@@ -1289,7 +1289,13 @@ pub fn builtin_display_supports_face_attributes_p(
     // xfaces.c).  Keep font selection behind DisplayHost: core owns GNU face
     // semantics while the GUI host owns the platform font database.
     let default_face = eval.face_table().resolve("default");
-    let requested_attributes = crate::face::Face::from_plist("anonymous", &attributes);
+    let platform_colors = eval.live_platform_colors_arc();
+    let requested_attributes = crate::face::Face::from_plist_realized_with_platform(
+        "anonymous",
+        &attributes,
+        None,
+        &platform_colors,
+    );
     let requested_face = default_face.merge(&requested_attributes);
     let graphical_request = GraphicalFaceRequest::from_faces(&default_face, &requested_attributes);
     match backend {

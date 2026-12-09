@@ -301,7 +301,8 @@ fn map_color(
                 .and_then(|index| TerminalColor::from_tty_color_desc(index, cells));
             return Ok(terminal.map(|terminal| {
                 descriptor_color(desc, cells).unwrap_or_else(|| {
-                    Color::parse_with_platform(name, eval.platform_colors())
+                    let platform_colors = eval.live_platform_colors_arc();
+                    Color::parse_with_platform(name, &platform_colors)
                         .unwrap_or(Color::rgb(0, 0, 0))
                         .with_terminal(terminal)
                 })

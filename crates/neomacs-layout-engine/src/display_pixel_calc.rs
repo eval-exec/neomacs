@@ -199,6 +199,8 @@ pub struct PixelCalcImageInputs {
     /// `gif_load` for borders outside frame 0 and transparent pixels when
     /// `:background` is omitted (src/image.c:10092-10118).
     pub frame_background: u32,
+    /// Active backend color-resolution policy and logical colors.
+    pub platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
     /// When `Some` (synchronous Lisp measurement queries), record cold
     /// `Pending` image operands so the outer `LayoutEngine` resolves them via
     /// `Context::image_host_resolve_sync` outside layout and retries. Live
@@ -219,12 +221,13 @@ fn collect_space_image_operands(
         return;
     }
     if value.cons_car().is_bare_symbol_named("image")
-        && let Some(layout) = crate::display_spec::parse_display_image_layout(
+        && let Some(layout) = crate::display_spec::parse_display_image_layout_with_colors(
             value,
             inputs.default_fg,
             inputs.default_bg,
             inputs.frame_foreground,
             inputs.frame_background,
+            &inputs.platform_colors,
         )
         && let Some(catalog) = inputs.catalog.as_ref()
     {
