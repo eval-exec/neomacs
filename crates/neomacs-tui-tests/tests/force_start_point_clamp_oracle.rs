@@ -221,3 +221,178 @@ fn force_start_clamp_pre_redisplay_posn_at_point_matches_gnu() {
         "Terminal cursor diverged from GNU 31.1"
     );
 }
+
+#[test]
+fn force_start_invisible_text_skip_matches_gnu() {
+    // GNU `redisplay_window` `force_start` invisible-text skip
+    // (`src/xdisp.c:20774-20804, 20866-20872`): when point did not appear on a
+    // forced start and sits in invisible text, GNU targets the fully visible
+    // row containing `next-single-char-property-change (PT, 'invisible)` (or
+    // falls back to the middle of the window when that position is not on a
+    // fully visible row).
+    let body = r#"
+      (let ((cases nil))
+        (dolist (kind '(text-prop overlay ellipsis before-string adjacent-diff))
+          (with-current-buffer (get-buffer-create (format "*fs-invis-%s*" kind))
+            (erase-buffer)
+            (setq-local buffer-invisibility-spec
+                        (cond ((eq kind 'ellipsis) '((fold . t)))
+                              ((eq kind 'adjacent-diff) '(a b))
+                              (t t)))
+            (dotimes (i 60)
+              (insert (format "line-%02d-abcdefghij\n" i)))
+            (switch-to-buffer (current-buffer))
+            (delete-other-windows)
+            (goto-char (point-min))
+            (redisplay t)
+            (let ((p2 (save-excursion (goto-char (point-min)) (forward-line 2) (point)))
+                  (p3 (save-excursion (goto-char (point-min)) (forward-line 3) (+ (point) 5)))
+                  (p5 (save-excursion (goto-char (point-min)) (forward-line 5) (point)))
+                  (p6 (save-excursion (goto-char (point-min)) (forward-line 6) (point)))
+                  (p10 (save-excursion (goto-char (point-min)) (forward-line 10) (point))))
+              (cond
+               ((eq kind 'text-prop)
+                (put-text-property p2 p10 'invisible t))
+               ((eq kind 'overlay)
+                (overlay-put (make-overlay p2 p10) 'invisible t))
+               ((eq kind 'ellipsis)
+                (put-text-property p2 p10 'invisible 'fold))
+               ((eq kind 'before-string)
+                (put-text-property p2 p10 'invisible t)
+                (overlay-put (make-overlay p6 p6) 'before-string "HDR0\nHDR1\nHDR2\n"))
+               ((eq kind 'adjacent-diff)
+                (put-text-property p2 p5 'invisible 'a)
+                (put-text-property p5 p10 'invisible 'b)))
+              (set-window-start nil p6)
+              (goto-char p3)
+              (redisplay t)
+              (push (list kind :ws (window-start) :pt (point)) cases))))
+        ;; Leave the multiline before-string case displayed on screen for the
+        ;; final cell+cursor snapshot comparison.
+        (switch-to-buffer "*fs-invis-before-string*")
+        (redisplay t)
+        (nreverse cases))
+    "#;
+    let gnu = run_force_start_case(neomacs_tui_tests::oracle::gnu_oracle_program(), true, body);
+    let neo = run_force_start_case(neomacs_tui_tests::neomacs_binary(), false, body);
+
+    assert_eq!(neo.report, gnu.report, "Elisp state diverged from GNU 31.1");
+    assert_raw_terminal_snapshots_eq("force-start-invisible-text-skip", &gnu.snap, &neo.snap);
+    assert_eq!(
+        neo.cursor, gnu.cursor,
+        "Terminal cursor diverged from GNU 31.1"
+    );
+}
+
+#[test]
+fn force_start_non_selected_window_pre_redisplay_matches_gnu() {
+    // GNU `redisplay_window` (`src/xdisp.c:20555, 20871-20903, 21607-21633`):
+    // 1. Non-selected window with another buffer runs that buffer's local
+    //    `pre-redisplay-function` in `w2`'s buffer with temp PT = clamped point,
+    //    then restores `buf2`'s own point.
+    // 2. Non-selected window sharing the SAME buffer runs `pre-redisplay-function`
+    //    with temp PT = clamped point, renders edits made by the hook, and
+    //    restores the selected window's point.
+    // 3. Selected window redisplayed inside `(with-current-buffer other ...)`
+    //    runs `buf1`'s hook in `buf1` with temp PT = clamped point and restores
+    //    `buf1`'s own point afterward.
+    let body = r#"
+      (let* ((w1 (selected-window))
+             (buf1 (current-buffer))
+             (w2 (split-window-below))
+             (buf2 (get-buffer-create "*fs-non-sel-buf2*"))
+             (other (get-buffer-create "*fs-other-buf*"))
+             (log1 nil)
+             (did2 nil)
+             (log2 nil)
+             (log3 nil))
+        (with-current-buffer buf2
+          (erase-buffer)
+          (dotimes (i 60)
+            (insert (format "b2-line-%02d-abcdefghij\n" i)))
+          (goto-char (point-min)))
+        (with-current-buffer other
+          (erase-buffer)
+          (insert "other-buffer\n"))
+
+        ;; Case 1: non-selected window displaying buf2 with buffer-local hook.
+        (set-window-buffer w2 buf2)
+        (select-window w1)
+        (redisplay t)
+        (let ((b2-p20 (with-current-buffer buf2
+                        (save-excursion (goto-char (point-min)) (forward-line 20) (point))))
+              (b2-p50 (with-current-buffer buf2
+                        (save-excursion (goto-char (point-min)) (forward-line 50) (point)))))
+          (with-current-buffer buf2
+            (setq-local pre-redisplay-function
+                        (lambda (wins)
+                          (push (list (eq (current-buffer) buf2)
+                                      (eq (car wins) w2)
+                                      (point)
+                                      (window-point w2))
+                                log1))))
+          (set-window-start w2 b2-p20)
+          (set-window-point w2 b2-p50)
+          (redisplay t)
+          (with-current-buffer buf2 (setq-local pre-redisplay-function nil)))
+
+        ;; Case 3: selected window redisplayed from another current buffer.
+        (let ((p20 (save-excursion (goto-char (point-min)) (forward-line 20) (point)))
+              (p50 (save-excursion (goto-char (point-min)) (forward-line 50) (point))))
+          (setq-local pre-redisplay-function
+                      (lambda (wins)
+                        (when (eq (car wins) w1)
+                          (push (list (eq (current-buffer) buf1) (point)) log3))))
+          (set-window-start w1 p20)
+          (goto-char p50)
+          (with-current-buffer other (redisplay t))
+          (setq-local pre-redisplay-function nil))
+        (let ((case3-buf1-pt (with-current-buffer buf1 (point))))
+          ;; Case 2: non-selected window sharing buf1 with editing hook (kept on
+          ;; screen for final snapshot comparison).
+          (set-window-buffer w2 buf1)
+          (select-window w1)
+          (goto-char (point-min))
+          (set-window-start w1 (point-min))
+          (redisplay t)
+          (let ((p20 (save-excursion (goto-char (point-min)) (forward-line 20) (point)))
+                (p50 (save-excursion (goto-char (point-min)) (forward-line 50) (point))))
+            (setq-local pre-redisplay-function
+                        (lambda (wins)
+                          (when (eq (car wins) w2)
+                            (push (list (point) (window-point w2)) log2)
+                            (when (and (not did2) (>= (point) p20) (< (point) p50))
+                              (setq did2 t)
+                              (save-excursion (insert "W2MARK:"))))))
+            (set-window-start w2 p20)
+            (set-window-point w2 p50)
+            (redisplay t)
+            (setq-local pre-redisplay-function nil))
+          (list :case1-buf2-pt (with-current-buffer buf2 (point))
+                :case1-log (nreverse log1)
+                :case2-w1-pt (point)
+                :case2-w2-pt (window-point w2)
+                :case2-did did2
+                :case2-log (nreverse log2)
+                :case3-buf1-pt case3-buf1-pt
+                :case3-log (nreverse log3))))
+    "#;
+    let gnu = run_force_start_case(neomacs_tui_tests::oracle::gnu_oracle_program(), true, body);
+    let neo = run_force_start_case(neomacs_tui_tests::neomacs_binary(), false, body);
+
+    assert!(
+        gnu.rows.iter().any(|r| r.contains("W2MARK:")),
+        "GNU 31.1 must render W2MARK: inserted in non-selected window; got:\n{}",
+        gnu.rows.join("\n")
+    );
+    assert_eq!(neo.report, gnu.report, "Elisp state diverged from GNU 31.1");
+    assert_raw_terminal_snapshots_eq(
+        "force-start-non-selected-pre-redisplay",
+        &gnu.snap,
+        &neo.snap,
+    );
+    assert_eq!(
+        neo.cursor, gnu.cursor,
+        "Terminal cursor diverged from GNU 31.1"
+    );
+}

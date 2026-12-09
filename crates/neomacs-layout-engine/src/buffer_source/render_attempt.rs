@@ -392,8 +392,6 @@ pub(crate) enum BufferSourceRenderAttemptOutcome {
     RetryPointIntoWindow {
         /// Layout 0-based charpos point should move to.
         point_charpos: i64,
-        /// Whether live point and `pre-redisplay-function` have already run.
-        point_already_applied: bool,
         /// Whether `pre-redisplay-function` dirtied live inputs so the retry
         /// must re-collect `WindowParams` / `BufferSnapshot` before re-walking.
         re_collect_live_inputs: bool,
