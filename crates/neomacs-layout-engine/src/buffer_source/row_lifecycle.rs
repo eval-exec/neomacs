@@ -2982,11 +2982,37 @@ impl<'a> BufferSourceLineBreakRenderRequest<'a> {
             &mut progress,
         );
 
+        // GNU `set_iterator_to_next` (`src/xdisp.c:8904-8909`) calls
+        // `reseat_at_next_visible_line_start` (`src/xdisp.c:7913-7934`) to skip
+        // lines hidden by `selective-display > 0` BEFORE `display_line` opens
+        // the next row (`row->start = it->start`, `src/xdisp.c:25875`). Run the
+        // skip here so the new row's `begin.start_charpos` / `walk_start` and
+        // `row_source_start` start at the next visible line (or ZV), never at
+        // the hidden indented line, while text-property invisibility and empty
+        // `'display ""` at BOL remain part of the new row.
+        if !self.string_newline_row_end {
+            source_walk
+                .consume_hidden_indented_lines_after_line_break(
+                    BufferSourceSelectiveDisplayContext::new(
+                        context.text,
+                        context.selective_display,
+                        context.tab_width,
+                    ),
+                    progress.source_position(),
+                    row_carryover.line_numbers,
+                )
+                .apply_to_progress(&mut progress);
+        }
+        let synced_charpos = buffer
+            .layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(
+                context.text_start_byte + progress.source_position().byte_idx(),
+            ))
+            .get() as i64;
         let line_break_transition = DisplayRowLineBreakTransitionPlan::line_break();
         if self.string_newline_row_end {
             source_render.mark_text_row_ends_in_newline_from_string();
         }
-        let next_row_start = self.next_row_start_charpos.unwrap_or(progress.charpos());
+        let next_row_start = self.next_row_start_charpos.unwrap_or(synced_charpos);
         let row_transition = DisplayRowTextWindowEmitContext::from_source_render(
             context.row_geometry_defaults,
             context.display_text_row_base,
@@ -3006,11 +3032,6 @@ impl<'a> BufferSourceLineBreakRenderRequest<'a> {
             progress.row_progress_mut().col_mut(),
         );
 
-        let synced_charpos = buffer
-            .layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(
-                context.text_start_byte + progress.source_position().byte_idx(),
-            ))
-            .get() as i64;
         let mut synced_source_position = progress.source_position();
         let continuation = line_break_action.apply_after_line_break_row_transition(
             row_transition,
@@ -3029,18 +3050,6 @@ impl<'a> BufferSourceLineBreakRenderRequest<'a> {
         if continuation.should_break() {
             return continuation;
         }
-
-        source_walk
-            .consume_hidden_indented_lines_after_line_break(
-                BufferSourceSelectiveDisplayContext::new(
-                    context.text,
-                    context.selective_display,
-                    context.tab_width,
-                ),
-                progress.source_position(),
-                row_carryover.line_numbers,
-            )
-            .apply_to_progress(&mut progress);
         // Preserve query-only short-circuiting. A normal walk asks for this
         // proof only at a prepared earlier frontier, before any next-row work.
         use crate::incremental_layout::edit_sync::{

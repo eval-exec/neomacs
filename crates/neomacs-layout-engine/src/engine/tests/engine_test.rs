@@ -9087,6 +9087,56 @@ fn layout_frame_rust_leading_empty_display_string_preserves_row_start_and_point_
         assert_eq!(pt.buffer_pos, LispCharPos1::new(13));
     }
 }
+
+#[test]
+fn layout_frame_rust_selective_display_row_start_skips_hidden_indented_lines() {
+    // GNU `set_iterator_to_next` (`src/xdisp.c:8904-8909`) calls
+    // `reseat_at_next_visible_line_start` (`src/xdisp.c:7913-7934`) BEFORE
+    // `display_line` stamps `row->start = it->start` (`src/xdisp.c:25875`).
+    // Hidden indented lines under `selective-display > 0` must NOT become the
+    // following row's `start_buffer_pos`, while an empty `'display ""` at BOL
+    // of the next visible line remains owned by that visible row.
+    //
+    // Case 1: `"hdr\n  hidden\nvis\n"` (pos 1..4 `"hdr\n"`, 5..13 `"  hidden\n"`,
+    //         14..17 `"vis\n"`) with `selective-display = 2` and `'display ""` on 14..15.
+    let trace =
+        layout_trace_with_buffer_setup("hdr\n  hidden\nvis\n", 360, 180, |buffer, _id, _t| {
+            buffer.set_buffer_local("selective-display", Value::fixnum(2));
+            buffer.put_text_property(13, 14, Value::symbol("display"), Value::string(""));
+        });
+    let text_rows: Vec<_> = trace
+        .output_rows
+        .iter()
+        .filter(|row| row.start_buffer_pos.is_some())
+        .collect();
+    assert!(
+        text_rows.len() >= 2,
+        "expected >= 2 rows, got {text_rows:?}"
+    );
+    assert_eq!(text_rows[0].start_buffer_pos, Some(LispCharPos1::new(1)));
+    assert_eq!(
+        text_rows[1].start_buffer_pos,
+        Some(LispCharPos1::new(14)),
+        "Row 1 must start at visible line BOL 14 (covering empty display at 14..15), not hidden line 5: {text_rows:?}"
+    );
+
+    // Case 2: `"hdr\n  hidden"` (hidden line runs to EOB = 13).
+    let trace_eob = layout_trace_with_buffer_setup("hdr\n  hidden", 360, 180, |buffer, _id, _t| {
+        buffer.set_buffer_local("selective-display", Value::fixnum(2));
+    });
+    let eob_rows: Vec<_> = trace_eob
+        .output_rows
+        .iter()
+        .filter(|row| row.start_buffer_pos.is_some())
+        .collect();
+    assert!(eob_rows.len() >= 2, "expected >= 2 rows, got {eob_rows:?}");
+    assert_eq!(eob_rows[0].start_buffer_pos, Some(LispCharPos1::new(1)));
+    assert_eq!(
+        eob_rows[1].start_buffer_pos,
+        Some(LispCharPos1::new(13)),
+        "EOB row after selective-display hidden tail must start at EOB 13, not hidden line 5: {eob_rows:?}"
+    );
+}
 #[test]
 fn layout_frame_rust_display_table_decodes_cons_glyph_code() {
     // A glyph code can be a `(char . face-id)` cons (GNU `make-glyph-code` when
