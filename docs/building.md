@@ -332,6 +332,60 @@ cargo xtask fresh-build --profile release-fast
 ./target/release-fast/neomacs
 ```
 
+## Windows (MSVC)
+
+Building natively on Windows (`x86_64-pc-windows-msvc` or
+`aarch64-pc-windows-msvc`) requires:
+
+- **Visual Studio 2022 Build Tools** with the **Desktop development with C++**
+  workload (MSVC toolset, tested with 14.44, and the Windows 10/11 SDK, tested
+  with 10.0.26100).
+- **Rust** via `rustup` (the toolchain is pinned in `rust-toolchain.toml`).
+- **`awk` on `PATH`**: `crates/neovm-core/build.rs` runs `awk` when generating
+  `charscript.el`. Git for Windows provides one under
+  `C:\Program Files\Git\usr\bin` (add it to `PATH` if it is not already).
+- **Texinfo** (`makeinfo` and `install-info`) for building the 66 shipped Info
+  manuals. Install via [MSYS2](https://www.msys2.org/):
+
+  ```powershell
+  # Either the MSYS2 package (installs C:\msys64\usr\bin\{makeinfo,perl.exe,install-info.exe})
+  C:\msys64\usr\bin\pacman.exe -S --needed texinfo
+
+  # Or the MinGW64 package (installs C:\msys64\mingw64\bin\{makeinfo.bat,install-info.exe},
+  # matching GitHub Actions Windows CI)
+  C:\msys64\usr\bin\pacman.exe -S --needed mingw-w64-x86_64-texinfo
+  ```
+
+  Do **not** add MSYS2's `mingw64\bin` or `usr\bin` globally ahead of MSVC on
+  `PATH` (MinGW compilers/linkers conflict with MSVC). `cargo xtask`
+  automatically detects MSYS2's `makeinfo` / `install-info` under `C:\msys64`
+  (or `%MSYS2_ROOT%`), invokes extensionless MSYS2 `makeinfo` through its
+  sibling `perl.exe`, and prepends that directory to `PATH` only for the
+  Texinfo subprocesses.
+
+  To select a custom location explicitly, set `MAKEINFO` and `INSTALL_INFO`:
+
+  ```powershell
+  # Example using MSYS2's MinGW64 texinfo
+  $env:MAKEINFO     = "C:\msys64\mingw64\bin\makeinfo.bat"
+  $env:INSTALL_INFO = "C:\msys64\mingw64\bin\install-info.exe"
+
+  # Or point MAKEINFO at C:\msys64\usr\bin\makeinfo (xtask runs it via sibling perl.exe),
+  # or at a one-line makeinfo.bat wrapper:
+  #   "C:\msys64\usr\bin\perl.exe" "C:\msys64\usr\bin\makeinfo" %*
+  ```
+
+```powershell
+# Build NEO Emacs (compiles Rust, bootstraps Elisp, generates pdump and Info manuals)
+cargo xtask fresh-build --profile release-fast
+
+# Shipping / release build
+cargo xtask fresh-build --profile release
+
+# Run
+.\target\release-fast\neomacs.exe
+```
+
 ## NixOS / Nix
 
 The development shell provides WPE WebKit through
