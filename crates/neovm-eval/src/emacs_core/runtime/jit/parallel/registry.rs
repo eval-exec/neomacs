@@ -600,12 +600,38 @@ impl RegistryState {
 /// `Arc<NmjitCodeRegistry>`), so dropping [`NmjitCodeRegistry`] always runs on
 /// the era teardown thread, sets `bg_closing`, closes the queue channel, and
 /// joins the worker without any `Arc` cycle or self-join risk.
+/// Registered native-frame anchor entry held in `NmjitRegistryCore::pinned_anchors`.
+#[derive(Clone, Copy)]
+enum PinnedAnchorEntry {
+    /// Direct pointer to a pinned [`NativeFrameAnchor`] on a mutator's stack.
+    Direct(usize),
+    /// Pointer to a live activation's pinned `OwnerRuntimeV2::last_native_frame`
+    /// (`AtomicUsize`), registered once per activation instead of per call/poll.
+    HeadSlot(usize),
+}
+
+impl PinnedAnchorEntry {
+    #[inline]
+    unsafe fn resolve_addr(self) -> usize {
+        match self {
+            Self::Direct(addr) => addr,
+            Self::HeadSlot(slot_addr) => {
+                // SAFETY: caller holds `pinned_anchors` lock and guard drops
+                // before the owning `OwnerRuntimeV2` stack frame exits.
+                let slot = slot_addr as *const AtomicUsize;
+                unsafe { (*slot).load(Ordering::Acquire) }
+            }
+        }
+    }
+}
+
 struct NmjitRegistryCore {
     state: Mutex<RegistryState>,
     /// Dedicated lock for live pinned native anchors (`(next_token, entries)`)
     /// so `CallGeneral` / `on_poll` transitions never contend with `state`
-    /// (`S4`). Walked at `AllStopped` by `reclaim_with_grace` (`F1`).
-    pinned_anchors: Mutex<(u64, Vec<(u64, usize)>)>,
+    /// (`S4`). Walked at `AllStopped` by `reclaim_with_grace` /
+    /// `reclaim_solo_stopped` (`F1`).
+    pinned_anchors: Mutex<(u64, Vec<(u64, PinnedAnchorEntry)>)>,
     retired_count: AtomicUsize,
     /// Globally unique monotonic `u32` generation word gating lock-free
     /// per-function `RuntimeState::nmjit_loop_slot` dispatch (`S2` / `F3`).
@@ -3719,7 +3745,47 @@ impl NmjitCodeRegistry {
             .map_err(|_| NmjitRegistryError::Poisoned)?;
         let token = guard.0;
         guard.0 = token.wrapping_add(1).max(1);
-        guard.1.push((token, anchor as usize));
+        guard
+            .1
+            .push((token, PinnedAnchorEntry::Direct(anchor as usize)));
+        Ok(PinnedNativeAnchorGuard {
+            registry: self,
+            token,
+            registered: true,
+        })
+    }
+
+    /// Pin an activation's `OwnerRuntimeV2::last_native_frame` head slot ONCE
+    /// per native activation so `reclaim_with_grace` / `reclaim_solo_stopped`
+    /// observes every live anchor chain at stop time without locking per call
+    /// or per poll.
+    ///
+    /// # Safety
+    ///
+    /// `slot` must remain live and pinned on the calling thread's stack until
+    /// the returned [`PinnedNativeAnchorGuard`] is dropped.
+    #[cfg(feature = "jit")]
+    pub(crate) unsafe fn pin_native_anchor_slot(
+        &self,
+        slot: *const AtomicUsize,
+    ) -> Result<PinnedNativeAnchorGuard<'_>, NmjitRegistryError> {
+        if slot.is_null() {
+            return Ok(PinnedNativeAnchorGuard {
+                registry: self,
+                token: 0,
+                registered: false,
+            });
+        }
+        let mut guard = self
+            .core
+            .pinned_anchors
+            .lock()
+            .map_err(|_| NmjitRegistryError::Poisoned)?;
+        let token = guard.0;
+        guard.0 = token.wrapping_add(1).max(1);
+        guard
+            .1
+            .push((token, PinnedAnchorEntry::HeadSlot(slot as usize)));
         Ok(PinnedNativeAnchorGuard {
             registry: self,
             token,
@@ -3777,8 +3843,10 @@ impl NmjitCodeRegistry {
                 .lock()
                 .map_err(|_| NmjitRegistryError::Poisoned)?;
             let mut pinned_live = Vec::new();
-            for &(_, anchor_addr) in &pinned_guard.1 {
-                let mut cur = anchor_addr as *const super::runtime_v2::NativeFrameAnchor;
+            for &(_, entry) in &pinned_guard.1 {
+                // SAFETY: guard holds the entry live until Drop under `pinned_anchors`.
+                let mut cur =
+                    unsafe { entry.resolve_addr() } as *const super::runtime_v2::NativeFrameAnchor;
                 let mut depth = 0usize;
                 while !cur.is_null() && depth < 1024 {
                     depth += 1;
@@ -3846,7 +3914,12 @@ impl NmjitCodeRegistry {
             .lock()
             .map_err(|_| NmjitRegistryError::Poisoned)?
             .1
-            .len();
+            .iter()
+            .filter(|&&(_, entry)| {
+                // SAFETY: `pinned_anchors` lock held; only inspecting non-nullness.
+                unsafe { entry.resolve_addr() != 0 }
+            })
+            .count();
         Ok(NmjitRegistryStats {
             active: state.active.len(),
             retired: state.retired.len(),
@@ -3988,6 +4061,8 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
         return false;
     }
     let mut has_call = false;
+    let mut call_count: usize = 0;
+    let mut compute_count: usize = 0;
     let mut has_heavy_compute = false;
     let mut has_sqrt_call = false;
     let consts = bc.constants();
@@ -4075,6 +4150,11 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             Op::VarSet(_) => {
                 let _ = pop(&sqrt_stack, &mut sp);
             }
+            Op::Add1 | Op::Sub1 | Op::Negate => {
+                compute_count += 1;
+                let _ = pop(&sqrt_stack, &mut sp);
+                push(&mut sqrt_stack, &mut sp, false);
+            }
             Op::Null
             | Op::Not
             | Op::Consp
@@ -4087,17 +4167,13 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             | Op::Cdr
             | Op::CarSafe
             | Op::CdrSafe
-            | Op::Add1
-            | Op::Sub1
-            | Op::Negate
             | Op::Length
             | Op::SymbolFunction
             | Op::SymbolValue => {
                 let _ = pop(&sqrt_stack, &mut sp);
                 push(&mut sqrt_stack, &mut sp, false);
             }
-            Op::Eq
-            | Op::Add
+            Op::Add
             | Op::Sub
             | Op::Eqlsign
             | Op::Lss
@@ -4105,7 +4181,13 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             | Op::Leq
             | Op::Geq
             | Op::Max
-            | Op::Min
+            | Op::Min => {
+                compute_count += 1;
+                let _ = pop(&sqrt_stack, &mut sp);
+                let _ = pop(&sqrt_stack, &mut sp);
+                push(&mut sqrt_stack, &mut sp, false);
+            }
+            Op::Eq
             | Op::Cons
             | Op::Setcar
             | Op::Setcdr
@@ -4130,12 +4212,14 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             }
             Op::Mul | Op::Div | Op::Rem | Op::Aref => {
                 has_heavy_compute = true;
+                compute_count += 1;
                 let _ = pop(&sqrt_stack, &mut sp);
                 let _ = pop(&sqrt_stack, &mut sp);
                 push(&mut sqrt_stack, &mut sp, false);
             }
             Op::Aset => {
                 has_heavy_compute = true;
+                compute_count += 1;
                 let _ = pop(&sqrt_stack, &mut sp);
                 let _ = pop(&sqrt_stack, &mut sp);
                 let _ = pop(&sqrt_stack, &mut sp);
@@ -4143,6 +4227,7 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             }
             Op::Call(n) if n <= 8 => {
                 has_call = true;
+                call_count += 1;
                 for _ in 0..n {
                     let _ = pop(&sqrt_stack, &mut sp);
                 }
@@ -4154,6 +4239,7 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             }
             Op::CallBuiltin(_, n) | Op::CallBuiltinSym(_, n) if n <= 8 => {
                 has_call = true;
+                call_count += 1;
                 for _ in 0..n {
                     let _ = pop(&sqrt_stack, &mut sp);
                 }
@@ -4162,12 +4248,12 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             _ => return false,
         }
     }
-    // `S4`: Counted loops that merely dispatch `Op::Call` (with `1+`/`<`
-    // loop counters or cons/predicate walkers like Magit helpers) cannot
-    // amortize `CallGeneral` against `run_loop`'s iterative `Bcall`; require
-    // real numeric (`*`, `/`, `%`, or call-position `sqrt`) or vector (`aref`,
-    // `aset`) compute alongside `Op::Call` (e.g. `elb-advance` / `elb-applyforces`).
-    !has_call || has_heavy_compute || has_sqrt_call
+    // `S4`: Counted loops that merely dispatch `Op::Call` / `Op::CallBuiltin*`
+    // (or are call-dominated: `call_count > compute_count`) cannot amortize
+    // `CallGeneral` against `run_loop`'s iterative `Bcall`; require real
+    // numeric (`*`, `/`, `%`, or call-position `sqrt`) or vector (`aref`,
+    // `aset`) compute AND non-call-dominated ratio alongside calls.
+    !has_call || has_sqrt_call || (has_heavy_compute && call_count <= compute_count)
 }
 
 #[cfg(all(test, feature = "jit"))]

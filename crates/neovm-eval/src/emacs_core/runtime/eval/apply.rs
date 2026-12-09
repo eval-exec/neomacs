@@ -3069,50 +3069,48 @@ impl Context {
     ) -> NmjitMainRunResult {
         use super::parallel_entry::driver_core::RingWaiter;
         use crate::emacs_core::jit::parallel::{
-            DeoptReason, DirectCallResolve, DirectCallSpec, MAX_DIRECT_CALL_SLOTS,
-            NativeFrameAnchor, NmjitCallStatus, NmjitCodeRegistry, NmjitDeoptOut,
-            NmjitDirectCallEntry, NmjitExecutionWitness, NmjitLeafId, NmjitPollContext,
-            NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2, WorldBases, itu_invalidation_seq,
-            resolve_deopt_frames_with_float_box,
+            DeoptReason, DirectCallResolve, DirectCallSpec, MAX_DIRECT_CALL_SLOTS, NmjitCallStatus,
+            NmjitCodeRegistry, NmjitDeoptOut, NmjitDirectCallEntry, NmjitExecutionWitness,
+            NmjitLeafId, NmjitPollContext, NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2,
+            WorldBases, itu_invalidation_seq, resolve_deopt_frames_with_float_box,
         };
-        /// RAII root guard pushing Main's active [`NativeFrameAnchor`] into
-        /// `NmjitMainEraCache::active_native_anchors` for the duration of
-        /// `on_poll` so `Context::trace_roots` traces Main's compiled
-        /// `UserStackMap` roots on EVERY GC (both nested Lisp inside
-        /// `maybe_quit_slow` and keeper-driven GCs during `green_yield`; `F1`).
+        /// RAII root guard pushing Main's activation-level
+        /// `OwnerRuntimeV2::last_native_frame` slot pointer into
+        /// `NmjitMainEraCache::active_native_anchors` ONCE per activation so
+        /// `Context::trace_roots` traces Main's compiled `UserStackMap` roots on
+        /// EVERY GC with ZERO per-call / per-poll mutex overhead (`F1`).
         ///
-        /// Holds an owned `Arc` to the anchor vector and removes by exact
-        /// address on drop so out-of-order drops or era teardown inside
-        /// `on_poll` never pop an unrelated frame or touch a replaced cache
-        /// (`N-b`).
+        /// Holds an owned `Arc` to the anchor-slot vector and removes by exact
+        /// address on drop so out-of-order drops or era teardown inside a
+        /// transition never pop an unrelated frame or touch a replaced cache (`N-b`).
         struct MainNativeAnchorRootGuard {
             anchors: Option<std::sync::Arc<std::sync::Mutex<Vec<usize>>>>,
-            anchor_addr: usize,
+            slot_addr: usize,
         }
         impl MainNativeAnchorRootGuard {
             /// # Safety
             ///
-            /// `anchor` must stay pinned on Main's stack until the returned
-            /// guard drops.
+            /// `slot` must point to a pinned `OwnerRuntimeV2::last_native_frame`
+            /// on Main's stack that outlives the returned guard.
             #[inline]
             unsafe fn push(
                 anchors: &std::sync::Arc<std::sync::Mutex<Vec<usize>>>,
-                anchor: *const NativeFrameAnchor,
+                slot: *const std::sync::atomic::AtomicUsize,
             ) -> Self {
-                if anchor.is_null() {
+                if slot.is_null() {
                     return Self {
                         anchors: None,
-                        anchor_addr: 0,
+                        slot_addr: 0,
                     };
                 }
-                let anchor_addr = anchor as usize;
+                let slot_addr = slot as usize;
                 anchors
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .push(anchor_addr);
+                    .push(slot_addr);
                 Self {
                     anchors: Some(std::sync::Arc::clone(anchors)),
-                    anchor_addr,
+                    slot_addr,
                 }
             }
         }
@@ -3120,9 +3118,36 @@ impl Context {
             fn drop(&mut self) {
                 if let Some(anchors) = self.anchors.take() {
                     let mut list = anchors.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(pos) = list.iter().rposition(|&addr| addr == self.anchor_addr) {
+                    if let Some(pos) = list.iter().rposition(|&addr| addr == self.slot_addr) {
                         list.remove(pos);
                     }
+                }
+            }
+        }
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        struct DirectCallCacheKey {
+            fn_epoch: u64,
+            dispatch_epoch: u32,
+            gc_collections: usize,
+            depth: usize,
+            max_depth: usize,
+            bc_stack_pos: usize,
+            flags: u8,
+        }
+        impl DirectCallCacheKey {
+            #[inline(always)]
+            fn capture(ctx: &Context, reg: &NmjitCodeRegistry) -> Self {
+                let flags = u8::from(ctx.compiler_function_overrides_active())
+                    | (u8::from(ctx.obarray.debug_on_next_call_armed_fast()) << 1)
+                    | (u8::from(ctx.maybe_quit_hot_ok()) << 2);
+                Self {
+                    fn_epoch: ctx.obarray.canonical_function_epoch(),
+                    dispatch_epoch: reg.dispatch_epoch(),
+                    gc_collections: ctx.tagged_heap.gc_collections(),
+                    depth: ctx.depth,
+                    max_depth: ctx.max_depth,
+                    bc_stack_pos: ctx.bytecode_stack_position,
+                    flags,
                 }
             }
         }
@@ -3296,6 +3321,8 @@ impl Context {
         let direct_entries_uninit_ptr: *mut std::mem::MaybeUninit<NmjitDirectCallEntry> =
             direct_entries.as_mut_ptr().cast();
         let direct_entries_ptr: *mut NmjitDirectCallEntry = direct_entries.as_mut_ptr().cast();
+        let last_direct_key: std::cell::Cell<Option<DirectCallCacheKey>> =
+            std::cell::Cell::new(None);
         if !direct_specs.is_empty() {
             // SAFETY: `direct_specs.len() <= MAX_DIRECT_CALL_SLOTS`; `populate_direct_calls`
             // initializes every slot in `0..direct_specs.len()`.
@@ -3309,6 +3336,7 @@ impl Context {
                 uninit_slice,
                 DirectCallResolve::CompileAtEntry,
             );
+            last_direct_key.set(Some(DirectCallCacheKey::capture(self, &registry)));
             // SAFETY: `direct_entries[..direct_specs.len()]` was just initialized
             // and stays pinned on this stack frame for the entire native call.
             let init_slice =
@@ -3333,21 +3361,25 @@ impl Context {
                     neovm_value::quit::ASYNC_ATTENTION.main_poll_word_ptr()
                 };
                 if !direct_specs.is_empty() {
-                    // SAFETY: native code is suspended inside this synchronous
-                    // callback on Main, so `direct_entries` has exclusive access.
-                    let entries = unsafe {
-                        std::slice::from_raw_parts_mut(
-                            direct_entries_uninit_ptr,
-                            direct_specs.len(),
-                        )
-                    };
-                    populate_direct_calls(
-                        ctx,
-                        reg,
-                        direct_specs,
-                        entries,
-                        DirectCallResolve::BindOnly,
-                    );
+                    let cur_key = DirectCallCacheKey::capture(ctx, reg);
+                    if last_direct_key.get() != Some(cur_key) {
+                        // SAFETY: native code is suspended inside this synchronous
+                        // callback on Main, so `direct_entries` has exclusive access.
+                        let entries = unsafe {
+                            std::slice::from_raw_parts_mut(
+                                direct_entries_uninit_ptr,
+                                direct_specs.len(),
+                            )
+                        };
+                        populate_direct_calls(
+                            ctx,
+                            reg,
+                            direct_specs,
+                            entries,
+                            DirectCallResolve::BindOnly,
+                        );
+                        last_direct_key.set(Some(cur_key));
+                    }
                 }
                 // SAFETY: Main exclusively holds `BatonWorldTurn`.
                 unsafe {
@@ -3361,7 +3393,6 @@ impl Context {
         let registry_ref = &*registry;
         let waiter_ref = waiter.as_deref();
         let turn_stats_ref = &*turn_stats;
-        let active_native_anchors_ref = &active_native_anchors;
         let ctx_ptr: *mut Context = std::ptr::from_mut(self);
         // SAFETY: Main exclusively holds `BatonWorldTurn` and `ctx_ptr` is the
         // sole provenance for `Context` across the native call; cleared before
@@ -3382,26 +3413,12 @@ impl Context {
             turn_stats_ref
                 .nmjit_poll_hits
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            // Unified live-code + root accounting (`F1`): pin Main's active
-            // `NativeFrameAnchor` chain in BOTH `NmjitCodeRegistry::pinned_anchors`
-            // (re-scanned by `reclaim_with_grace` on EVERY keeper stop) AND
-            // `NmjitMainEraCache::active_native_anchors` (traced by
-            // `Context::trace_roots` via `push_native_roots` on EVERY GC) BEFORE
-            // any Lisp hook in `maybe_quit()` or any `green_yield()` park!
-            let anchor = rt_ref.last_anchor();
-            // SAFETY: `anchor` was linked by `nmjit_poll_slow_rust` on Main and
-            // remains pinned on the stack until after `on_poll` returns (before
-            // `NativeAnchorScope::drop` unlinks it).
-            let Ok(_code_pin) = (unsafe { registry_ref.pin_native_anchor(anchor) }) else {
-                return NmjitPollStatus::Deopt;
-            };
-            // SAFETY: `anchor` remains pinned until after `_root_pin` drops.
-            let _root_pin =
-                unsafe { MainNativeAnchorRootGuard::push(active_native_anchors_ref, anchor) };
 
             // SAFETY: `on_poll` executes synchronously on Main while
             // `run_nmjit_dispatch_on_main` holds exclusive `&mut self` and no
             // other reference to `Context` exists during the native call.
+            // `rt.last_native_frame` is already pinned once at activation entry
+            // in BOTH `registry.pinned_anchors` and `active_native_anchors`.
             let ctx = unsafe { &mut *ctx_ptr };
             rt_ref.clear_world_heap();
             // 1. Honor C-g / triple-C-g / `ProfilerTick` / handled `OsSignal` /
@@ -3512,19 +3529,9 @@ impl Context {
                     );
                 }
             }
-            let anchor = rt_ref.last_anchor();
-            // SAFETY: `anchor` was linked by `nmjit_call_general_rust` on Main.
-            let Ok(_code_pin) = (unsafe { registry_ref.pin_native_anchor(anchor) }) else {
-                transition_state.borrow_mut().0 = Some(signal(
-                    "error",
-                    vec![Value::string("nmjit: failed to pin native anchor for call")],
-                ));
-                return NmjitCallStatus::Error;
-            };
-            // SAFETY: `anchor` stays pinned until `_root_pin` drops.
-            let _root_pin =
-                unsafe { MainNativeAnchorRootGuard::push(active_native_anchors_ref, anchor) };
             // SAFETY: synchronous Main callback; exclusive `&mut Context`.
+            // `rt.last_native_frame` is already pinned once at activation entry
+            // in BOTH `registry.pinned_anchors` and `active_native_anchors`.
             let ctx = unsafe { &mut *ctx_ptr };
             rt_ref.clear_world_heap();
             // Charge the site's bound leaf for its `Fallback`: only a
@@ -3631,21 +3638,9 @@ impl Context {
                                           out_result: &mut Value|
          -> NmjitCallStatus {
             transition_state.borrow_mut().2 = true;
-            let anchor = rt_ref.last_anchor();
-            // SAFETY: `anchor` was linked by `nmjit_resume_callee_deopt_rust` on Main.
-            let Ok(_code_pin) = (unsafe { registry_ref.pin_native_anchor(anchor) }) else {
-                transition_state.borrow_mut().0 = Some(signal(
-                    "error",
-                    vec![Value::string(
-                        "nmjit: failed to pin native anchor for callee deopt resume",
-                    )],
-                ));
-                return NmjitCallStatus::Error;
-            };
-            // SAFETY: `anchor` stays pinned until `_root_pin` drops.
-            let _root_pin =
-                unsafe { MainNativeAnchorRootGuard::push(active_native_anchors_ref, anchor) };
             // SAFETY: synchronous Main callback; exclusive `&mut Context`.
+            // `rt.last_native_frame` is already pinned once at activation entry
+            // in BOTH `registry.pinned_anchors` and `active_native_anchors`.
             let ctx = unsafe { &mut *ctx_ptr };
             rt_ref.clear_world_heap();
             if slot_idx >= direct_specs.len() {
@@ -3761,6 +3756,34 @@ impl Context {
         #[cfg(test)]
         TEST_MAIN_NMJIT_ENTERED.fetch_add(1, std::sync::atomic::Ordering::Release);
 
+        // Unified live-code + root accounting (`F1`): pin `rt.last_native_frame`
+        // ONCE per activation (skipped for poll-free, call-free leaves) instead
+        // of locking on every `on_call` / `on_poll` transition.
+        let last_frame_slot_ptr: *const std::sync::atomic::AtomicUsize =
+            std::ptr::from_ref(&rt.last_native_frame);
+        let code_slot_pin = if dispatch.is_direct_call_leaf() {
+            None
+        } else {
+            let Ok(pin) = (unsafe { registry.pin_native_anchor_slot(last_frame_slot_ptr) }) else {
+                rt.clear_world_heap();
+                drop(rt);
+                drop(poll_ctx);
+                let _ = (on_resume_callee_deopt, on_call, on_poll);
+                *func_value = self.bc_buf[saved_bc_buf];
+                args.copy_from_slice(&self.bc_buf[saved_bc_buf + 1..saved_bc_buf + 1 + args.len()]);
+                self.bc_buf.truncate(saved_bc_buf);
+                return NmjitMainRunResult::EntryFallback;
+            };
+            Some(pin)
+        };
+        let root_slot_pin = if dispatch.is_direct_call_leaf() {
+            None
+        } else {
+            Some(unsafe {
+                MainNativeAnchorRootGuard::push(&active_native_anchors, last_frame_slot_ptr)
+            })
+        };
+
         // SAFETY: `dispatch` came from `registry` in the live open era, Main
         // holds `BatonWorldTurn`, `rt` + `poll_ctx` + `world_bases` + `waiter`
         // stay pinned for the entire call, and `func_value`/`args` are rooted
@@ -3774,6 +3797,8 @@ impl Context {
                 args,
             )
         };
+        drop(root_slot_pin);
+        drop(code_slot_pin);
         rt.clear_world_heap();
         let direct_call_executed = rt.direct_call_executed != 0;
         let osr_progress = rt.osr_progress != 0;
