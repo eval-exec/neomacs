@@ -42,6 +42,89 @@ fn gc_rows_symbols_count_neo_seed_and_runtime_births_after_sweep() {
     restore_scratch_gc_roots(saved);
 }
 
+/// The issue's reproducer: GNU `sweep_symbols` frees the uninterned symbols
+/// nothing references, so the `garbage-collect` symbols row returns to its
+/// level, and the next round reuses the freed ids instead of growing (#955).
+const MAKE_SYMBOL_CHURN: &str = r#"
+(let ((row (lambda () (nth 2 (assq 'symbols (garbage-collect)))))
+      (i 0))
+  (let ((before (funcall row)))
+    (while (< i 100000)
+      (make-symbol (format "g%d" i))
+      (setq i (1+ i)))
+    (- (funcall row) before)))"#;
+
+#[test]
+fn gc_rows_symbols_drop_unreachable_make_symbol_and_reuse_their_ids() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    let delta = ctx.eval_str(MAKE_SYMBOL_CHURN).expect("first churn");
+    assert_eq!(
+        delta.as_fixnum(),
+        Some(0),
+        "100k unreachable make-symbol leave the symbols row where it was"
+    );
+    let span = neovm_value::intern::symbol_span_total();
+    let delta = ctx.eval_str(MAKE_SYMBOL_CHURN).expect("second churn");
+    assert_eq!(delta.as_fixnum(), Some(0));
+    let growth = neovm_value::intern::symbol_span_total() - span;
+    assert!(
+        growth < 1_000,
+        "the second round reuses the first round's ids, grew by {growth}"
+    );
+}
+
+/// GNU `mark_specpdl` marks a dynamically bound symbol: unwinding writes
+/// its cell, so its id must not be reused while the binding is live.
+#[test]
+fn a_symbol_bound_only_on_the_specpdl_survives_collection() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    let bound = ctx
+        .eval_str(r#"(make-symbol "reclaim-specbound")"#)
+        .expect("make-symbol")
+        .as_bare_symbol_id()
+        .expect("a bare symbol");
+    let depth = ctx.specpdl.len();
+    ctx.try_specbind(bound, Value::fixnum(1))
+        .expect("an uninterned symbol binds");
+    ctx.gc_collect_exact();
+    assert!(
+        neovm_value::intern::is_collectable_for_test(bound),
+        "the specpdl entry marked the symbol"
+    );
+    ctx.unbind_to(depth);
+    ctx.gc_collect_exact();
+    assert!(
+        !neovm_value::intern::is_collectable_for_test(bound),
+        "unbound, nothing reaches it"
+    );
+}
+
+/// GNU marks a varalias target (alloc.c, SYMBOL_VARALIAS): an uninterned
+/// target reached only through its alias stays allocated.
+#[test]
+fn an_uninterned_varalias_target_survives_collection() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    let target = ctx
+        .eval_str(
+            r#"
+(let ((target (make-symbol "reclaim-alias-target")))
+  (defvaralias 'reclaim-test-alias target)
+  target)"#,
+        )
+        .expect("defvaralias to an uninterned symbol")
+        .as_bare_symbol_id()
+        .expect("a bare symbol");
+    ctx.gc_collect_exact();
+    assert!(
+        neovm_value::intern::is_collectable_for_test(target),
+        "the alias cell marked its target"
+    );
+    let value = ctx
+        .eval_str("(progn (setq reclaim-test-alias 2) reclaim-test-alias)")
+        .expect("the alias still reaches its target");
+    assert_eq!(value.as_fixnum(), Some(2));
+}
+
 #[test]
 fn gc_rows_symbols_rebaseline_each_world_after_activation() {
     {
