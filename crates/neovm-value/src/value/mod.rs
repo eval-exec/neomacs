@@ -286,9 +286,33 @@ impl OrderedRuntimeBindingMap {
 // Allocation statistics counters
 // ---------------------------------------------------------------------------
 
+struct LocalAllocationCounts {
+    allocated: Cell<[u64; MEMORY_USE_COUNT_LEN]>,
+    interval_retirements: Cell<u64>,
+}
+
+impl LocalAllocationCounts {
+    const fn new() -> Self {
+        Self {
+            allocated: Cell::new([0; MEMORY_USE_COUNT_LEN]),
+            interval_retirements: Cell::new(0),
+        }
+    }
+
+    fn flush_interval_retirements(&self) {
+        text_props::publish_interval_retirements(self.interval_retirements.replace(0));
+    }
+}
+
+impl Drop for LocalAllocationCounts {
+    fn drop(&mut self) {
+        self.flush_interval_retirements();
+    }
+}
+
 thread_local! {
-    static THREAD_LOCAL_ALLOCATION_COUNTS: Cell<[u64; MEMORY_USE_COUNT_LEN]> =
-        const { Cell::new([0; MEMORY_USE_COUNT_LEN]) };
+    static THREAD_LOCAL_ALLOCATION_COUNTS: LocalAllocationCounts =
+        const { LocalAllocationCounts::new() };
 
     #[cfg(any(test, feature = "test-support"))]
     static BYTECODE_DATA_ACCESS_COUNT: Cell<usize> = const { Cell::new(0) };
@@ -330,10 +354,10 @@ pub fn note_bytecode_data_access() {
 #[inline(always)]
 pub(crate) fn add_wrapping(counter: MemoryUseCountSlot, delta: u64) {
     THREAD_LOCAL_ALLOCATION_COUNTS.with(|counts| {
-        let mut values = counts.get();
+        let mut values = counts.allocated.get();
         let slot = counter.index();
         values[slot] = values[slot].wrapping_add(delta);
-        counts.set(values);
+        counts.allocated.set(values);
     });
 }
 
@@ -342,7 +366,24 @@ pub(crate) fn add_wrapping(counter: MemoryUseCountSlot, delta: u64) {
 /// and cannot take [`Value::memory_use_counts_snapshot`]'s `with_tagged_heap`.
 #[inline]
 pub(crate) fn thread_local_allocation_counts() -> [u64; MEMORY_USE_COUNT_LEN] {
-    THREAD_LOCAL_ALLOCATION_COUNTS.with(|counts| counts.get())
+    THREAD_LOCAL_ALLOCATION_COUNTS.with(|counts| counts.allocated.get())
+}
+
+#[inline]
+pub(crate) fn retire_intervals(count: u64) {
+    let result = THREAD_LOCAL_ALLOCATION_COUNTS.try_with(|counts| {
+        let retired = &counts.interval_retirements;
+        retired.set(retired.get().wrapping_add(count));
+    });
+    if result.is_err() {
+        // A different thread-local can drop interval trees at OS thread exit.
+        text_props::publish_interval_retirements(count);
+    }
+}
+
+pub(crate) fn flush_interval_retirements() {
+    let _ =
+        THREAD_LOCAL_ALLOCATION_COUNTS.try_with(LocalAllocationCounts::flush_interval_retirements);
 }
 
 fn as_neovm_int(value: u64) -> i64 {
@@ -5337,7 +5378,8 @@ impl TaggedValue {
         // re-enters `with_tagged_heap`, mints capability tokens, or mutates
         // any Lisp payload.
         let mut counts = unsafe { with_tagged_heap(|heap| heap.memory_use_counts_snapshot()) };
-        let thread_local_counts = THREAD_LOCAL_ALLOCATION_COUNTS.with(|counts| counts.get());
+        flush_interval_retirements();
+        let thread_local_counts = thread_local_allocation_counts();
         for (count, extra) in counts.iter_mut().zip(thread_local_counts) {
             *count = count.wrapping_add(extra);
         }
@@ -6903,7 +6945,10 @@ pub fn swap_world_state(slot: &mut dyn std::any::Any) {
     let slot = slot
         .downcast_mut::<[u64; MEMORY_USE_COUNT_LEN]>()
         .expect("carried World state");
-    THREAD_LOCAL_ALLOCATION_COUNTS.with(|counts| *slot = counts.replace(*slot));
+    THREAD_LOCAL_ALLOCATION_COUNTS.with(|counts| {
+        counts.flush_interval_retirements();
+        *slot = counts.allocated.replace(*slot);
+    });
 }
 
 #[cfg(test)]
