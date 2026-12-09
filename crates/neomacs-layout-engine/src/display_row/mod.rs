@@ -1271,6 +1271,7 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                     // resolution beside it (issue #556).
                     frame_foreground: context.face_resolver.default_face().fg,
                     frame_background: context.face_resolver.default_face().bg,
+                    platform_colors: context.face_resolver.platform_colors_arc(),
                     pending_sync_images: context.pending_sync_images.cloned(),
                 });
         let mut row_layout = geometry.to_layout(

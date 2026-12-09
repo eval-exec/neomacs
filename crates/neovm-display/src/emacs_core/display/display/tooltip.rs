@@ -185,6 +185,7 @@ pub fn builtin_x_show_tip_eval(ctx: &mut Context, args: Vec<Value>) -> EvalResul
                 .map_err(|_| signal("error", vec![Value::string("Tooltip offset out of range")]))?;
         }
     }
+    let platform_colors = ctx.live_platform_colors_arc();
     let mut params = args.get(2).copied().unwrap_or(Value::NIL);
     while params.is_cons() {
         let entry = params.cons_car();
@@ -194,7 +195,7 @@ pub fn builtin_x_show_tip_eval(ctx: &mut Context, args: Vec<Value>) -> EvalResul
                 .as_symbol_name(symbol_mode)
                 .and_then(|name| name.parse::<TooltipParameter>().ok())
         {
-            parameter.apply(entry.cons_cdr(), ctx.platform_colors(), &mut request)?;
+            parameter.apply(entry.cons_cdr(), &platform_colors, &mut request)?;
         }
         params = params.cons_cdr();
     }

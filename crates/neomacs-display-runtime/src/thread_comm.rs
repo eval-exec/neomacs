@@ -603,6 +603,9 @@ pub enum AssetCommand {
         font: ImageFontContext,
         /// XPM `:color-symbols` alist (`src/image.c:6432, 6488-6502`).
         color_symbols: neomacs_display_protocol::ImageColorSymbols,
+        /// Backend color-resolution authority for XPM color names and
+        /// `:color-symbols` (`src/image.c:6496, 6507`).
+        platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
         mask: ImageMaskPolicy,
         /// Whether the renderer may materialize animation this source
         /// computes itself (SVG SMIL). The disabled default is GNU's
@@ -634,6 +637,9 @@ pub enum AssetCommand {
         font: ImageFontContext,
         /// XPM `:color-symbols` alist (`src/image.c:6432, 6488-6502`).
         color_symbols: neomacs_display_protocol::ImageColorSymbols,
+        /// Backend color-resolution authority for XPM color names and
+        /// `:color-symbols` (`src/image.c:6496, 6507`).
+        platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
         mask: ImageMaskPolicy,
         /// See [`AssetCommand::ImageLoadFile::animation`].
         animation: neomacs_display_protocol::ImageAnimationPolicy,

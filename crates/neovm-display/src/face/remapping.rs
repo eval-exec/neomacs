@@ -68,6 +68,16 @@ impl FaceRemapping {
     /// - A plist `(:attr val ...)`
     /// - A list of specs `(face1 face2 (:attr val ...) ...)`
     pub fn from_lisp(value: &Value) -> Self {
+        Self::from_lisp_with_colors(value, &neomacs_display_protocol::PlatformColorMap::empty())
+    }
+
+    /// Parse `face-remapping-alist` from its Lisp value, resolving inline plist
+    /// color names through `platform_colors` (GNU `merge_face_ref` /
+    /// `load_color`, `src/xfaces.c`).
+    pub fn from_lisp_with_colors(
+        value: &Value,
+        platform_colors: &neomacs_display_protocol::PlatformColorMap,
+    ) -> Self {
         use neovm_value::value::list_to_vec;
 
         let mut remapping = Self::new();
@@ -99,7 +109,7 @@ impl FaceRemapping {
                 remapping.raw.entry(face_name).or_insert(cell_cdr);
             }
 
-            let entries = Self::parse_remap_spec(&cell_cdr);
+            let entries = Self::parse_remap_spec(&cell_cdr, platform_colors);
             if !entries.is_empty() {
                 remapping.map.entry(face_name).or_insert(entries);
             }
@@ -109,7 +119,10 @@ impl FaceRemapping {
     }
 
     /// Parse a single remapping spec (the CDR of an alist entry).
-    fn parse_remap_spec(spec: &Value) -> Vec<FaceRemapEntry> {
+    fn parse_remap_spec(
+        spec: &Value,
+        platform_colors: &neomacs_display_protocol::PlatformColorMap,
+    ) -> Vec<FaceRemapEntry> {
         use neovm_value::value::list_to_vec;
 
         match spec.kind() {
@@ -134,7 +147,12 @@ impl FaceRemapping {
 
                 // Check if it's a plist (starts with keyword)
                 if items[0].as_bare_keyword_id().is_some() {
-                    let face = Face::from_plist("--remap--", &items);
+                    let face = Face::from_plist_realized_with_platform(
+                        "--remap--",
+                        &items,
+                        None,
+                        platform_colors,
+                    );
                     return vec![FaceRemapEntry::RemapAttrs(face)];
                 }
 
@@ -153,7 +171,12 @@ impl FaceRemapping {
                             if let Some(sub_items) = list_to_vec(item)
                                 && sub_items.first().is_some_and(|v| v.is_bare_keyword())
                             {
-                                let face = Face::from_plist("--remap--", &sub_items);
+                                let face = Face::from_plist_realized_with_platform(
+                                    "--remap--",
+                                    &sub_items,
+                                    None,
+                                    platform_colors,
+                                );
                                 entries.push(FaceRemapEntry::RemapAttrs(face));
                             }
                         }

@@ -265,6 +265,7 @@ impl WindowParams {
             default_bg: self.default_bg,
             frame_foreground: self.frame_foreground,
             frame_background: self.frame_background,
+            platform_colors: std::sync::Arc::clone(&self.platform_colors),
             pending_sync_images: self.pending_sync_images.clone(),
         }
     }
@@ -466,6 +467,10 @@ pub struct WindowParams {
     /// `(space :width/:align-to …)` expressions before layout arithmetic runs.
     /// `None` on frames without a catalog — GNU's `FRAME_WINDOW_P` guard.
     pub space_image_catalog: Option<SharedImageCatalog>,
+    /// Active backend color-resolution policy and logical colors (e.g. Win32
+    /// `Control Panel\Colors`), used by inline image `:foreground`/`:background`
+    /// and forwarded to XPM decoding.
+    pub platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
     /// Nonblocking queue populated during explicit synchronous Lisp queries
     /// (`window-text-pixel-size`, `string-pixel-width`, `posn-at-point`,
     /// `window-end`, `vertical-motion`) when a cold `Pending` image is seen.

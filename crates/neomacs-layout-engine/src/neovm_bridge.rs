@@ -2830,6 +2830,7 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
         // Filled in by `resolve_window_display_source_params`, the one place
         // every window's params pass through that also holds the evaluator.
         space_image_catalog: None,
+        platform_colors: face_table.platform_colors_arc(),
         pending_sync_images: None,
         window_id: win_id.0 as i64,
         buffer_id: buffer.id().0,
@@ -6976,6 +6977,12 @@ impl FaceResolver {
     /// Return a reference to the resolved default face.
     pub fn default_face(&self) -> &ResolvedFace {
         &self.default_face
+    }
+
+    pub(crate) fn platform_colors_arc(
+        &self,
+    ) -> std::sync::Arc<neomacs_display_protocol::PlatformColorMap> {
+        self.face_table.platform_colors_arc()
     }
 
     /// Resolve a named face from the face table, assigning a stable

@@ -368,6 +368,7 @@ mod tests {
                 "bg".to_owned(),
                 "#ffffff".to_owned(),
             )]),
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             mask: ImageMaskPolicy::Preserve,
             frame: ImageFrameIndex::new(2),
             animation: ImageAnimationPolicy::enabled(Some(30)),

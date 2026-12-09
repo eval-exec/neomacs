@@ -27,6 +27,7 @@ fn line_number_modes_declare_their_point_motion_body_dependency() {
 fn window_params_construction() {
     let params = WindowParams {
         space_image_catalog: None,
+        platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
         pending_sync_images: None,
         window_id: 12345,
         buffer_id: 67890,
@@ -147,6 +148,7 @@ fn window_params_construction() {
 fn window_params_minibuffer() {
     let params = WindowParams {
         space_image_catalog: None,
+        platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
         pending_sync_images: None,
         window_id: 1,
         buffer_id: 1,
@@ -245,6 +247,7 @@ fn window_params_minibuffer() {
 fn window_params_clone() {
     let params = WindowParams {
         space_image_catalog: None,
+        platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
         pending_sync_images: None,
         window_id: 1,
         buffer_id: 1,

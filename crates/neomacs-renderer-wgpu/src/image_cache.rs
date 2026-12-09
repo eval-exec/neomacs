@@ -781,6 +781,7 @@ struct DecodeRequest {
     colors: ImageColorContext,
     font: ImageFontContext,
     color_symbols: neomacs_display_protocol::ImageColorSymbols,
+    platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
     mask: ImageMaskPolicy,
     animation: ImageAnimationPolicy,
     frame: ImageFrameIndex,
@@ -1080,6 +1081,7 @@ impl ImageCache {
                         colors,
                         font,
                         color_symbols,
+                        platform_colors,
                         mask,
                         animation,
                         frame,
@@ -1132,6 +1134,7 @@ impl ImageCache {
                                 colors,
                                 &font,
                                 &color_symbols,
+                                &platform_colors,
                                 realization,
                                 mask,
                                 animation,
@@ -1151,6 +1154,7 @@ impl ImageCache {
                                 colors,
                                 &font,
                                 &color_symbols,
+                                &platform_colors,
                                 realization,
                                 mask,
                                 animation,
@@ -1232,6 +1236,7 @@ impl ImageCache {
         colors: ImageColorContext,
         font: &ImageFontContext,
         color_symbols: &neomacs_display_protocol::ImageColorSymbols,
+        platform_colors: &neomacs_display_protocol::PlatformColorMap,
         realization: ImageRealization,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
@@ -1329,10 +1334,11 @@ impl ImageCache {
         // foreground this decode carries — and XBM takes both face colors.
         let fg = colors.foreground().rgba8();
         let bg = colors.background_rgba8();
-        if let Some(result) = crate::xpm::decode_xpm_file_with_symbols(
+        if let Some(result) = crate::xpm::decode_xpm_file_with_colors(
             Path::new(path),
             colors.frame_foreground().rgb8(),
             color_symbols,
+            platform_colors,
         ) {
             return NativePixels::from_raster_tuple(result).realize_bitmap(
                 size,
@@ -1372,6 +1378,7 @@ impl ImageCache {
         colors: ImageColorContext,
         font: &ImageFontContext,
         color_symbols: &neomacs_display_protocol::ImageColorSymbols,
+        platform_colors: &neomacs_display_protocol::PlatformColorMap,
         realization: ImageRealization,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
@@ -1441,10 +1448,11 @@ impl ImageCache {
         // file arm for why XPM takes the frame foreground.
         let fg = colors.foreground().rgba8();
         let bg = colors.background_rgba8();
-        if let Some(result) = crate::xpm::decode_xpm_data_with_symbols(
+        if let Some(result) = crate::xpm::decode_xpm_data_with_colors(
             &data,
             colors.frame_foreground().rgb8(),
             color_symbols,
+            platform_colors,
         ) {
             return NativePixels::from_raster_tuple(result).realize_bitmap(
                 size,
@@ -1691,6 +1699,7 @@ impl ImageCache {
             ImageColorContext::default(),
             &neomacs_display_protocol::ImageFontContext::Standalone,
             &neomacs_display_protocol::ImageColorSymbols::empty(),
+            &neomacs_display_protocol::PlatformColorMap::empty(),
             ImageRealization::default(),
             ImageMaskPolicy::Preserve,
             ImageAnimationPolicy::disabled(),
@@ -1761,6 +1770,7 @@ impl ImageCache {
             ImageColorContext::from_pixels(fg_bg.0, fg_bg.1),
             &neomacs_display_protocol::ImageFontContext::Standalone,
             &neomacs_display_protocol::ImageColorSymbols::empty(),
+            &neomacs_display_protocol::PlatformColorMap::empty(),
             realization,
             ImageMaskPolicy::Preserve,
             ImageAnimationPolicy::disabled(),
@@ -2096,6 +2106,7 @@ impl ImageCache {
             // required ImageFaceFont path; GTK toolbar face lookup is separate.
             ImageFontContext::Standalone,
             neomacs_display_protocol::ImageColorSymbols::empty(),
+            neomacs_display_protocol::PlatformColorMap::empty_arc(),
             ImageMaskPolicy::default(),
             ImageAnimationPolicy::disabled(),
             ImageFrameIndex::default(),
@@ -2124,6 +2135,7 @@ impl ImageCache {
         colors: ImageColorContext,
         font: ImageFontContext,
         color_symbols: neomacs_display_protocol::ImageColorSymbols,
+        platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
         frame: ImageFrameIndex,
@@ -2162,6 +2174,7 @@ impl ImageCache {
             colors,
             font,
             color_symbols,
+            platform_colors,
             mask,
             animation,
             frame,
@@ -2183,6 +2196,7 @@ impl ImageCache {
         colors: ImageColorContext,
         font: ImageFontContext,
         color_symbols: neomacs_display_protocol::ImageColorSymbols,
+        platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
         frame: ImageFrameIndex,
@@ -2199,6 +2213,7 @@ impl ImageCache {
             colors,
             font,
             color_symbols,
+            platform_colors,
             mask,
             animation,
             frame,
@@ -2220,6 +2235,7 @@ impl ImageCache {
         colors: ImageColorContext,
         font: ImageFontContext,
         color_symbols: neomacs_display_protocol::ImageColorSymbols,
+        platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
         frame: ImageFrameIndex,
@@ -2256,6 +2272,7 @@ impl ImageCache {
             colors,
             font,
             color_symbols,
+            platform_colors,
             mask,
             animation,
             frame,
@@ -2332,6 +2349,7 @@ impl ImageCache {
             colors,
             font: ImageFontContext::Standalone,
             color_symbols: Default::default(),
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             mask: ImageMaskPolicy::Preserve,
             animation: ImageAnimationPolicy::disabled(),
             frame: ImageFrameIndex::default(),
@@ -2382,6 +2400,7 @@ impl ImageCache {
             colors: ImageColorContext::default(),
             font: ImageFontContext::Standalone,
             color_symbols: Default::default(),
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             mask: ImageMaskPolicy::default(),
             animation: ImageAnimationPolicy::disabled(),
             frame: ImageFrameIndex::default(),
@@ -2432,6 +2451,7 @@ impl ImageCache {
             colors: ImageColorContext::default(),
             font: ImageFontContext::Standalone,
             color_symbols: Default::default(),
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             mask: ImageMaskPolicy::default(),
             animation: ImageAnimationPolicy::disabled(),
             frame: ImageFrameIndex::default(),
@@ -2473,6 +2493,7 @@ impl ImageCache {
             colors: ImageColorContext::default(),
             font: ImageFontContext::Standalone,
             color_symbols: Default::default(),
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             mask: ImageMaskPolicy::default(),
             animation: ImageAnimationPolicy::disabled(),
             frame: ImageFrameIndex::default(),
@@ -2512,6 +2533,7 @@ impl ImageCache {
             colors: ImageColorContext::default(),
             font: ImageFontContext::Standalone,
             color_symbols: Default::default(),
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             mask: ImageMaskPolicy::default(),
             animation: ImageAnimationPolicy::disabled(),
             frame: ImageFrameIndex::default(),

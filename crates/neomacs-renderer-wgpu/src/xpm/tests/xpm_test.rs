@@ -342,3 +342,42 @@ static char *c[] = {
         decode_xpm_data_with_symbols(case_xpm, fallback, &wrong_case).expect("decodes");
     assert_eq!(&case_rgba[..4], &[0xff, 0x00, 0x00, 255]);
 }
+
+#[test]
+fn xpm_resolves_platform_logical_colors_and_color_symbols() {
+    let xpm = br#"/* XPM */
+static char *win[] = {
+"3 1 3 1",
+"a c SystemWindow",
+"b s sym c #010203",
+"c c SystemWindowText",
+"abc"
+};"#;
+    let symbols = ImageColorSymbols::from_entries(vec![("sym".into(), "SystemHighlight2".into())]);
+    let fallback = [0xaa, 0xbb, 0xcc];
+
+    // Under Win32, XPM color-table names and `:color-symbols` resolve through
+    // `PlatformColorMap` (including trailing-digit stripping, GNU
+    // `xpm_load_image`, `src/image.c:6496, 6507`, UNATTESTED on Windows).
+    let win32 = neomacs_display_protocol::PlatformColorMap::win32(vec![
+        ("SystemWindow".into(), (240, 241, 242)),
+        ("SystemWindowText".into(), (10, 20, 30)),
+        ("SystemHighlight".into(), (0, 120, 215)),
+    ]);
+    let (w, h, rgba) =
+        decode_xpm_data_with_colors(xpm, fallback, &symbols, &win32).expect("Win32 XPM decodes");
+    assert_eq!((w, h), (3, 1));
+    assert_eq!(&rgba[0..4], &[240, 241, 242, 255]);
+    assert_eq!(&rgba[4..8], &[0, 120, 215, 255]);
+    assert_eq!(&rgba[8..12], &[10, 20, 30, 255]);
+
+    // Under X11 (empty platform map), `SystemWindow` / `SystemWindowText` are
+    // unresolved -> frame foreground fallback, while `:color-symbols`
+    // unresolvable `"SystemHighlight2"` falls through to `c #010203`.
+    let x11 = neomacs_display_protocol::PlatformColorMap::empty();
+    let (_, _, x11_rgba) =
+        decode_xpm_data_with_colors(xpm, fallback, &symbols, &x11).expect("X11 XPM decodes");
+    assert_eq!(&x11_rgba[0..4], &[0xaa, 0xbb, 0xcc, 255]);
+    assert_eq!(&x11_rgba[4..8], &[0x01, 0x02, 0x03, 255]);
+    assert_eq!(&x11_rgba[8..12], &[0xaa, 0xbb, 0xcc, 255]);
+}

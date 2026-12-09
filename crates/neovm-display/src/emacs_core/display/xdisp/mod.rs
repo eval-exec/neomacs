@@ -3509,7 +3509,7 @@ fn image_element_extent(
             environment,
             colors,
             font,
-            eval.platform_colors(),
+            &eval.live_platform_colors_arc(),
         ) else {
             return Ok(None);
         };
@@ -11775,7 +11775,8 @@ fn line_number_faces_are_remapped(
     if value.is_nil() {
         return false;
     }
-    let remapping = crate::face::FaceRemapping::from_lisp(&value);
+    let platform_colors = eval.live_platform_colors_arc();
+    let remapping = crate::face::FaceRemapping::from_lisp_with_colors(&value, &platform_colors);
     remapping.get("line-number").is_some() || remapping.get("line-number-current-line").is_some()
 }
 
