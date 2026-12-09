@@ -37,6 +37,8 @@
              (opened-20 (and entity (open-font entity 20)))
              (opened-0 (and entity (open-font entity 0)))
              (opened-float (and entity (open-font entity 12.0)))
+             (opened-float-9-4 (and entity (open-font entity 9.4)))
+             (opened-float-20 (and entity (open-font entity 20.0)))
              (opened-float0 (and entity (open-font entity 0.0)))
              (opened-float-tiny (and entity (open-font entity 0.1)))
              (opened-float-neg5 (and entity (open-font entity -5.0)))
@@ -48,6 +50,8 @@
              (query-nil (and opened (query-font opened)))
              (query-0 (and opened-0 (query-font opened-0)))
              (query-float (and opened-float (query-font opened-float)))
+             (query-float-9-4 (and opened-float-9-4 (query-font opened-float-9-4)))
+             (query-float-20 (and opened-float-20 (query-font opened-float-20)))
              (query-float0 (and opened-float0 (query-font opened-float0)))
              (query-float-tiny (and opened-float-tiny (query-font opened-float-tiny)))
              (query-float-neg5 (and opened-float-neg5 (query-font opened-float-neg5)))
@@ -62,6 +66,7 @@
         (unless (and (display-graphic-p)
                      entity
                      opened opened-20 opened-0 opened-float
+                     opened-float-9-4 opened-float-20
                      opened-float0 opened-float-tiny opened-float-neg5
                      opened-neg5 (null opened-neg16)
                      (equal (type-of opened-20) 'font-object)
@@ -113,6 +118,10 @@
            (open-0-get-size . ,(font-get opened-0 :size))
            (open-float-size . ,(aref query-float 2))
            (open-float-get-size . ,(font-get opened-float :size))
+           (open-float-9-4-size . ,(aref query-float-9-4 2))
+           (open-float-9-4-get-size . ,(font-get opened-float-9-4 :size))
+           (open-float-20-size . ,(aref query-float-20 2))
+           (open-float-20-get-size . ,(font-get opened-float-20 :size))
            (open-float0-size . ,(aref query-float0 2))
            (open-float0-get-size . ,(font-get opened-float0 :size))
            (open-float-tiny-size . ,(aref query-float-tiny 2))
