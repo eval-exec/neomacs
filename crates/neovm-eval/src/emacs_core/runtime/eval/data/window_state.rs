@@ -5156,10 +5156,40 @@ impl WindowDisplaySnapshot {
                 .or_else(|| run.first())
                 .cloned()
         };
-        if exact.is_some() {
-            return exact;
+        if let Some(point) = exact {
+            // An overlay `before-string` at `pos` precedes any buffer character
+            // at `pos`. When `pos` itself drew no glyph (e.g. `\r -> []`), GNU
+            // `pos_visible_p` overshoots the `before-string` and zero-glyph
+            // character to the next visible glyph on the same row.
+            if point.role == DisplayPointRole::OverlayString
+                && let Some(next) = self
+                    .iter_row_points(point.row)
+                    .find(|candidate| candidate.buffer_pos > pos && candidate.role.is_position())
+            {
+                return Some(next);
+            }
+            return Some(point);
         }
-        let row = self.row_for_buffer_pos(pos)?;
+        let Some(row) = self.row_for_buffer_pos(pos) else {
+            // A zero-glyph character (such as `\r -> []`) skipped right before
+            // a wrapped continuation row falls between two contiguous rows
+            // (`prev.end_buffer_pos < pos < next.start_buffer_pos`) with
+            // `prev.truncated_end_buffer_pos` absent. GNU `pos_visible_p`
+            // overshoots it to the continuation row's first visible glyph.
+            // Requiring contiguous `(row, y + height)` ensures a snapshot
+            // missing an entire visible row still returns `None`.
+            let next_row = self.rows.windows(2).find_map(|pair| {
+                let prev = &pair[0];
+                let next = &pair[1];
+                (prev.truncated_end_buffer_pos.is_none()
+                    && prev.row.saturating_add(1) == next.row
+                    && prev.y.saturating_add(prev.height) == next.y
+                    && prev.end_buffer_pos.is_some_and(|end| end < pos)
+                    && next.start_buffer_pos.is_some_and(|start| pos < start))
+                .then_some(next)
+            })?;
+            return self.iter_row_points(next_row.row).next();
+        };
         if Self::pos_in_truncated_tail(row, pos) {
             return self.truncated_tail_point(row);
         }

@@ -9021,6 +9021,72 @@ fn layout_frame_rust_leading_zero_width_glyphless_preserves_row_start_and_point_
         .expect("leading zero-width glyphless pos 11 must resolve");
     assert_eq!(pt11.row, text_rows[3].row);
 }
+
+#[test]
+fn layout_frame_rust_leading_empty_display_string_preserves_row_start_and_point_lookup() {
+    // Structural row-start guarantee (#952 follow-up): deriving `start_buffer_pos`
+    // from `begin.start_charpos` covers ANY zero-glyph leading construct,
+    // including an empty `'display ""` text-property replacement at BOL.
+    let setup = |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, _t: &str| {
+        assert!(buffer.put_text_property(4, 6, Value::symbol("display"), Value::string("")));
+        assert!(buffer.put_text_property(10, 12, Value::symbol("display"), Value::string("")));
+    };
+    let trace = layout_trace_with_buffer_setup("abc\nXYdef\nZW\n", 360, 180, setup);
+    let text_rows: Vec<&DisplayRowSnapshot> = trace
+        .output_rows
+        .iter()
+        .filter(|row| row.start_buffer_pos.is_some())
+        .collect();
+    assert!(
+        text_rows.len() >= 3,
+        "expected at least 3 text rows: {text_rows:?}"
+    );
+    assert_eq!(
+        (
+            text_rows[1].start_buffer_pos,
+            text_rows[1].end_buffer_pos,
+            text_rows[1].leading_skip,
+        ),
+        (
+            Some(LispCharPos1::new(5)),
+            Some(LispCharPos1::new(10)),
+            neovm_core::window::DisplayRowLeadingSkip::Invisible,
+        ),
+        "leading empty 'display \"\" row must start at pos 5"
+    );
+    assert_eq!(
+        (
+            text_rows[2].start_buffer_pos,
+            text_rows[2].end_buffer_pos,
+            text_rows[2].leading_skip,
+        ),
+        (
+            Some(LispCharPos1::new(11)),
+            Some(LispCharPos1::new(13)),
+            neovm_core::window::DisplayRowLeadingSkip::Invisible,
+        ),
+        "blank leading empty 'display \"\" row must start at pos 11"
+    );
+    let snap = neovm_core::window::WindowDisplaySnapshot {
+        rows: trace.output_rows.clone(),
+        points: trace.points.clone(),
+        ..Default::default()
+    };
+    for pos in [5, 6] {
+        let pt = snap
+            .point_for_buffer_pos(LispCharPos1::new(pos))
+            .unwrap_or_else(|| panic!("pos {pos} in leading empty display string must resolve"));
+        assert_eq!(pt.row, text_rows[1].row);
+        assert_eq!(pt.buffer_pos, LispCharPos1::new(7));
+    }
+    for pos in [11, 12] {
+        let pt = snap
+            .point_for_buffer_pos(LispCharPos1::new(pos))
+            .unwrap_or_else(|| panic!("pos {pos} in leading empty display string must resolve"));
+        assert_eq!(pt.row, text_rows[2].row);
+        assert_eq!(pt.buffer_pos, LispCharPos1::new(13));
+    }
+}
 #[test]
 fn layout_frame_rust_display_table_decodes_cons_glyph_code() {
     // A glyph code can be a `(char . face-id)` cons (GNU `make-glyph-code` when

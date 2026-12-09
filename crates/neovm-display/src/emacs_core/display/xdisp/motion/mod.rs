@@ -46,6 +46,9 @@ enum RowMotion {
     /// and a mixed display-string row needs points before the target row can
     /// be determined.
     NeedsPoints,
+    /// Origin fell in an unannotated inter-row gap (no `truncated_end_buffer_pos`)
+    /// and the caller did not resolve the window's `LineWrap` policy yet.
+    NeedsWrapInfo,
     /// Snapshot omitted per-character display points (`RowGeometryOnly`),
     /// but the target row, `moved` count, and optional `source_floor` are
     /// already known — only the goal-column point lookup on that single row
@@ -63,7 +66,10 @@ impl RowMotion {
     fn settled(self) -> Option<MeasuredMotion> {
         match self {
             Self::Complete(motion) | Self::AccessibleBoundary(motion) => Some(motion),
-            Self::NeedsMoreRows | Self::NeedsPoints | Self::NeedsGoalColumnRow { .. } => None,
+            Self::NeedsMoreRows
+            | Self::NeedsPoints
+            | Self::NeedsWrapInfo
+            | Self::NeedsGoalColumnRow { .. } => None,
         }
     }
 }
@@ -432,6 +438,125 @@ fn snapshot_row_index_for_pos_or_truncated_line(
     snapshot_row_index_for_pos_or_truncated_line_ref(rows.as_ref(), pos, end_lisp)
 }
 
+enum OriginRowLookup {
+    Found(usize),
+    NeedsWrapInfo,
+    Missing,
+}
+
+/// Resolve the display row owning `pos`, distinguishing right-truncated tails
+/// (GNU `src/indent.c:2439`, `it.line_wrap == TRUNCATE`) from zero-glyph
+/// characters skipped at a wrapped continuation boundary (which GNU overshoots
+/// to the following continuation row).
+fn snapshot_row_index_for_origin(
+    rows: &SnapshotTextRows<'_>,
+    pos: LispCharPos1,
+    end_lisp: LispCharPos1,
+    wrap: Option<LineWrap>,
+) -> OriginRowLookup {
+    let rows_ref = rows.as_ref();
+    if let Some(index) = snapshot_row_index_for_pos_ref(rows_ref, pos) {
+        return OriginRowLookup::Found(index);
+    }
+    for (index, row) in rows_ref.iter().enumerate().rev() {
+        if row.start_buffer_pos.is_none_or(|start| start > pos) {
+            continue;
+        }
+        if let Some(next_start) = rows_ref
+            .get(index + 1)
+            .and_then(|next| next.start_buffer_pos)
+        {
+            if pos < next_start {
+                if row.truncated_end_buffer_pos.is_some() {
+                    return OriginRowLookup::Found(index);
+                }
+                return match wrap {
+                    Some(LineWrap::Truncate) => OriginRowLookup::Found(index),
+                    Some(LineWrap::WindowWrap | LineWrap::WordWrap) => {
+                        OriginRowLookup::Found(index + 1)
+                    }
+                    None => OriginRowLookup::NeedsWrapInfo,
+                };
+            }
+        } else if row
+            .truncated_end_buffer_pos
+            .is_some_and(|end| pos <= end.min(end_lisp))
+        {
+            return OriginRowLookup::Found(index);
+        }
+    }
+    OriginRowLookup::Missing
+}
+
+/// Last-resort non-signalling fallback when a motion origin is somehow absent
+/// from complete source coverage (GNU `Fvertical_motion` never signals an
+/// internal coverage error). Picks the nearest covered row at or after
+/// `request.origin`, falling back to the final row.
+pub(super) fn degraded_motion_from_rows(
+    snapshot: &WindowDisplaySnapshot,
+    rows: &SnapshotTextRows<'_>,
+    request: MotionRequest,
+    accessible: AccessibleCharRange,
+    wrap: LineWrap,
+) -> MeasuredMotion {
+    let Some(origin_idx) = rows
+        .iter()
+        .position(|row| row.start_buffer_pos.is_some_and(|s| s >= request.origin))
+        .or_else(|| rows.len().checked_sub(1))
+    else {
+        return MeasuredMotion {
+            target: request
+                .origin
+                .clamp(accessible.start_lisp(), accessible.end_lisp()),
+            moved: 0,
+        };
+    };
+    let last_idx = rows.len() - 1;
+    let target_idx = (origin_idx as i64)
+        .saturating_add(request.rows)
+        .clamp(0, last_idx as i64) as usize;
+    let target =
+        snapshot_target_pos_on_row(snapshot, rows.at(target_idx), request.goal_column, wrap)
+            .unwrap_or_else(|| {
+                request
+                    .origin
+                    .clamp(accessible.start_lisp(), accessible.end_lisp())
+            });
+    let moved = if request.rows == 0 {
+        0
+    } else {
+        target_idx as i64 - origin_idx as i64
+    };
+    MeasuredMotion { target, moved }
+}
+
+fn resolve_window_line_wrap(eval: &mut Context, request: MotionRequest) -> LineWrap {
+    crate::emacs_core::window_cmds::window_line_wrap(
+        eval,
+        request.window.map(|id| Value::make_window(id.0)),
+        request.buffer,
+        MotionEngine::DisplayIterator,
+    )
+}
+
+fn vertical_motion_on_rows_with_lazy_wrap(
+    eval: &mut Context,
+    snapshot: &WindowDisplaySnapshot,
+    request: MotionRequest,
+    accessible: AccessibleCharRange,
+    wrap: Option<LineWrap>,
+) -> (RowMotion, LineWrap) {
+    let motion = vertical_motion_on_rows_opt_wrap(snapshot, request, accessible, wrap);
+    if matches!(motion, RowMotion::NeedsWrapInfo) {
+        let resolved_wrap = resolve_window_line_wrap(eval, request);
+        let retried =
+            vertical_motion_on_rows_opt_wrap(snapshot, request, accessible, Some(resolved_wrap));
+        (retried, resolved_wrap)
+    } else {
+        (motion, wrap.unwrap_or(LineWrap::Truncate))
+    }
+}
+
 /// The pixel height of the screen line holding POS.
 ///
 /// GNU's `Fline_pixel_height` runs `start_display` at point and then
@@ -621,10 +746,22 @@ fn snapshot_target_pos_on_row(
     else {
         return row.start_buffer_pos;
     };
-    row_goal_stops(snapshot, row, wrap)
-        .max_by_key(|stop| stop.reach_key(target_col))
-        .map(|stop| stop.pos)
-        .or(row.start_buffer_pos)
+    let best = row_goal_stops(snapshot, row, wrap).max_by_key(|stop| stop.reach_key(target_col));
+    // If a leading non-gutter prefix (`line-prefix` / `wrap-prefix`) already
+    // pushed the first drawn stop strictly past `target_col` on a row with an
+    // invisible/zero-glyph leading skip, GNU `move_it_in_display_line_to(...,
+    // MOVE_TO_X)` stops on the prefix at `row.start_buffer_pos` before skipping
+    // the leading zero-glyph character. Gate on `DisplayRowLeadingSkip::Invisible`
+    // so GUI hscrolled rows (`Hscroll`) whose first visible glyph begins past
+    // `target_col` do not jump back to the hscrolled-off line start.
+    if row.leading_skip == crate::window::DisplayRowLeadingSkip::Invisible
+        && let Some(best) = best
+        && best.col > target_col
+        && let Some(row_start) = row.start_buffer_pos
+    {
+        return Some(row_start);
+    }
+    best.map(|stop| stop.pos).or(row.start_buffer_pos)
 }
 
 /// Resolve motion from fresh retained rows or the canonical row producer.
@@ -643,8 +780,10 @@ pub(crate) fn resolve_on_snapshot(
     snapshot: &WindowDisplaySnapshot,
     request: MotionRequest,
 ) -> Option<MeasuredMotion> {
-    let (accessible, wrap) = motion_parameters(eval, request)?;
-    vertical_motion_on_rows(snapshot, request, accessible, wrap).settled()
+    let (accessible, wrap) = motion_parameters_opt_wrap(eval, request)?;
+    vertical_motion_on_rows_with_lazy_wrap(eval, snapshot, request, accessible, wrap)
+        .0
+        .settled()
 }
 
 /// Resolve motion and return the offscreen measurement snapshot when the
@@ -676,7 +815,7 @@ pub(crate) fn resolve_with_snapshot_min_rows(
         window: Some(window_id),
         ..request
     };
-    let Some((accessible, wrap)) = motion_parameters(eval, request) else {
+    let Some((accessible, wrap)) = motion_parameters_opt_wrap(eval, request) else {
         return Ok(None);
     };
     // Use the window buffer's live point (not `request.origin`, which scroll
@@ -690,10 +829,32 @@ pub(crate) fn resolve_with_snapshot_min_rows(
     {
         if let Some(snapshot) =
             eval.fresh_window_display_snapshot_for(frame_id, window_id, &current)
-            && let Some(motion) =
-                vertical_motion_on_rows(snapshot, request, accessible, wrap).settled()
         {
-            return Ok(Some((motion, None)));
+            let needs_wrap =
+                match vertical_motion_on_rows_opt_wrap(snapshot, request, accessible, wrap) {
+                    RowMotion::NeedsWrapInfo => true,
+                    other => {
+                        if let Some(settled) = other.settled() {
+                            return Ok(Some((settled, None)));
+                        }
+                        false
+                    }
+                };
+            if needs_wrap {
+                let resolved_wrap = resolve_window_line_wrap(eval, request);
+                if let Some(snapshot) =
+                    eval.fresh_window_display_snapshot_for(frame_id, window_id, &current)
+                    && let Some(settled) = vertical_motion_on_rows_opt_wrap(
+                        snapshot,
+                        request,
+                        accessible,
+                        Some(resolved_wrap),
+                    )
+                    .settled()
+                {
+                    return Ok(Some((settled, None)));
+                }
+            }
         }
         if let Some(snapshot) = eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(
             frame_id,
@@ -701,7 +862,9 @@ pub(crate) fn resolve_with_snapshot_min_rows(
             request.buffer,
             &current,
         ) {
-            match vertical_motion_on_rows(&snapshot, request, accessible, wrap) {
+            let (motion, resolved_wrap) =
+                vertical_motion_on_rows_with_lazy_wrap(eval, &snapshot, request, accessible, wrap);
+            match motion {
                 RowMotion::Complete(motion) | RowMotion::AccessibleBoundary(motion) => {
                     return Ok(Some((motion, None)));
                 }
@@ -722,14 +885,14 @@ pub(crate) fn resolve_with_snapshot_min_rows(
                         target_row_index,
                         snapshot.line_number_cols,
                         accessible,
-                        wrap,
+                        resolved_wrap,
                         moved,
                         source_floor,
                     )? {
                         return Ok(Some((motion, None)));
                     }
                 }
-                RowMotion::NeedsMoreRows | RowMotion::NeedsPoints => {}
+                RowMotion::NeedsMoreRows | RowMotion::NeedsPoints | RowMotion::NeedsWrapInfo => {}
             }
         }
     }
@@ -933,21 +1096,16 @@ pub(crate) fn point_visible_in_fresh_or_carried_viewport(
     snapshot_row_index_for_pos_or_truncated_line(&rows, point, accessible.end_lisp()).is_some()
 }
 
-fn motion_parameters(
+fn motion_parameters_opt_wrap(
     eval: &mut Context,
     request: MotionRequest,
-) -> Option<(AccessibleCharRange, LineWrap)> {
+) -> Option<(AccessibleCharRange, Option<LineWrap>)> {
     // Read wrapping after a query's Lisp callbacks, not before them. A plain
-    // row request has no goal-column walk and needs no wrapping lookup.
-    let wrap = match request.goal_column {
-        Some(_) => crate::emacs_core::window_cmds::window_line_wrap(
-            eval,
-            request.window.map(|id| Value::make_window(id.0)),
-            request.buffer,
-            MotionEngine::DisplayIterator,
-        ),
-        None => LineWrap::Truncate,
-    };
+    // row request has no goal-column walk and only resolves wrapping lazily if
+    // the origin falls in an unannotated inter-row gap.
+    let wrap = request
+        .goal_column
+        .map(|_| resolve_window_line_wrap(eval, request));
     Some((
         eval.edit
             .buffers
@@ -955,6 +1113,14 @@ fn motion_parameters(
             .accessible_char_region(),
         wrap,
     ))
+}
+
+fn motion_parameters(
+    eval: &mut Context,
+    request: MotionRequest,
+) -> Option<(AccessibleCharRange, LineWrap)> {
+    let (accessible, wrap) = motion_parameters_opt_wrap(eval, request)?;
+    Some((accessible, wrap.unwrap_or(LineWrap::Truncate)))
 }
 
 /// Integer motion leaves an EOB overlay before returning a valid buffer point.
@@ -1030,8 +1196,18 @@ fn vertical_motion_on_rows(
     accessible: AccessibleCharRange,
     wrap: LineWrap,
 ) -> RowMotion {
+    vertical_motion_on_rows_opt_wrap(snapshot, request, accessible, Some(wrap))
+}
+
+fn vertical_motion_on_rows_opt_wrap(
+    snapshot: &WindowDisplaySnapshot,
+    request: MotionRequest,
+    accessible: AccessibleCharRange,
+    wrap_opt: Option<LineWrap>,
+) -> RowMotion {
     use crate::window::DisplayRowEndSource;
 
+    let wrap = wrap_opt.unwrap_or(LineWrap::Truncate);
     let mut rows = snapshot_text_rows(snapshot);
     // Further EOB overlay rows carry the same anchor, so they are not distinct
     // source landings. Keep their physical distance in the producer's extent
@@ -1048,11 +1224,13 @@ fn vertical_motion_on_rows(
         }
         rows.pop();
     }
-    let Some(mut current_idx) =
-        snapshot_row_index_for_pos_or_truncated_line(&rows, request.origin, accessible.end_lisp())
-    else {
-        return RowMotion::NeedsMoreRows;
-    };
+    let mut current_idx =
+        match snapshot_row_index_for_origin(&rows, request.origin, accessible.end_lisp(), wrap_opt)
+        {
+            OriginRowLookup::Found(idx) => idx,
+            OriginRowLookup::NeedsWrapInfo => return RowMotion::NeedsWrapInfo,
+            OriginRowLookup::Missing => return RowMotion::NeedsMoreRows,
+        };
     // At an interior after-string anchor, start where the source
     // character resumes, after the inserted rows.
     if request.origin < accessible.end_lisp() {

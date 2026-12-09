@@ -24,6 +24,11 @@ struct CurrentRowProgress {
     x: i64,
     start_col: i64,
     start_x: i64,
+    /// Buffer position where this row's walk began (GNU `row->start = it->start`,
+    /// `src/xdisp.c:25875`), recorded at row birth without marking
+    /// `current_row_has_output` true so speculative empty rows can still be
+    /// abandoned.
+    walk_start: Option<LispCharPos1>,
 }
 
 /// Emitter lookup precedes publication's canonical sort. A fresh closed row
@@ -474,6 +479,18 @@ impl WindowRowGeometry {
         y: i64,
         x: i64,
     ) {
+        self.begin_current_row_progress_with_walk_start(display_row_index, row, col, y, x, None);
+    }
+
+    pub(super) fn begin_current_row_progress_with_walk_start(
+        &mut self,
+        display_row_index: Option<usize>,
+        row: i64,
+        col: i64,
+        y: i64,
+        x: i64,
+        walk_start: Option<LispCharPos1>,
+    ) {
         self.current_row_line_number_cols = 0;
         self.current_row_leading_skip = neovm_core::window::DisplayRowLeadingSkip::None;
         self.current_row_progress = Some(CurrentRowProgress {
@@ -484,6 +501,7 @@ impl WindowRowGeometry {
             x,
             start_col: col,
             start_x: x,
+            walk_start,
         });
     }
 
@@ -955,6 +973,29 @@ impl WindowRowGeometry {
         self.truncated_end_buffer_pos = Some(end);
     }
 
+    /// Whether the current or a previously emitted row has reached or passed
+    /// `target` (including a right-truncated tail). Returns `false` when
+    /// `target` was a zero-glyph character skipped right at a wrap boundary so
+    /// both `Position` queries and `RowsUntil`/`PixelsUntil` stops allow the
+    /// following continuation row to render and own `target`.
+    pub(super) fn has_covered_target(&self, target: LispCharPos1) -> bool {
+        self.current_row_last_display_pos
+            .is_some_and(|end| end >= target)
+            || self
+                .truncated_end_buffer_pos
+                .is_some_and(|end| end >= target)
+            || self
+                .current_row_progress
+                .and_then(|progress| progress.walk_start)
+                .is_some_and(|start| start > target)
+            || self.rows.last().is_some_and(|row| {
+                row.truncated_end_buffer_pos
+                    .or(row.end_buffer_pos)
+                    .is_some_and(|end| end >= target)
+                    || row.start_buffer_pos.is_some_and(|start| start > target)
+            })
+    }
+
     pub(super) fn push_text_row(
         &mut self,
         metrics: DisplayTextRowMetrics,
@@ -991,6 +1032,18 @@ impl WindowRowGeometry {
                     .push(PointLookupGroup::FreshRow { index });
             }
         }
+        let first_display_pos = self.current_row_first_display_pos.take();
+        let last_display_pos = self.current_row_last_display_pos.take();
+        let mut leading_skip = std::mem::take(&mut self.current_row_leading_skip);
+        let start_buffer_pos = match (first_display_pos, row_progress.walk_start) {
+            (Some(first), Some(walk_start)) if walk_start < first => {
+                if leading_skip == neovm_core::window::DisplayRowLeadingSkip::None {
+                    leading_skip = neovm_core::window::DisplayRowLeadingSkip::Invisible;
+                }
+                Some(walk_start)
+            }
+            (first, _) => first,
+        };
         self.rows.push(DisplayRowSnapshot {
             row: row_progress.row,
             y: row_progress.y,
@@ -1000,10 +1053,10 @@ impl WindowRowGeometry {
             start_col: row_progress.start_col,
             end_x: row_progress.x,
             end_col: row_progress.col,
-            start_buffer_pos: self.current_row_first_display_pos.take(),
-            end_buffer_pos: self.current_row_last_display_pos.take(),
+            start_buffer_pos,
+            end_buffer_pos: last_display_pos,
             end_source: std::mem::take(&mut self.current_row_end_source),
-            leading_skip: std::mem::take(&mut self.current_row_leading_skip),
+            leading_skip,
             truncated_end_buffer_pos: self.truncated_end_buffer_pos.take(),
             // Fringe bitmaps are stamped onto the matrix row after the walk
             // that pushes this snapshot row, so they are filled in later from

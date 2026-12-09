@@ -336,6 +336,8 @@ pub(super) fn resolve_with_snapshot_min_rows(
     };
     let mut count = NonZeroUsize::new(initial_rows).expect("nonzero initial row budget");
     let mut needs_points = request.goal_column.is_some();
+    let mut prev_progress: Option<(LispCharPos1, usize, Option<LispCharPos1>)> = None;
+    let mut widened_to_begv = false;
     loop {
         let Some(snapshot) = (if request.rows < 0 {
             if needs_points {
@@ -366,9 +368,11 @@ pub(super) fn resolve_with_snapshot_min_rows(
         }) else {
             return Ok(None);
         };
-        let (accessible, wrap) = motion_parameters(eval, request)
+        let (accessible, wrap_opt) = motion_parameters_opt_wrap(eval, request)
             .ok_or_else(|| failed("Buffer changed during display motion"))?;
-        match vertical_motion_on_rows(&snapshot, request, accessible, wrap) {
+        let (motion, resolved_wrap) =
+            vertical_motion_on_rows_with_lazy_wrap(eval, &snapshot, request, accessible, wrap_opt);
+        match motion {
             RowMotion::Complete(motion) | RowMotion::AccessibleBoundary(motion) => {
                 return Ok(Some((motion, snapshot)));
             }
@@ -378,14 +382,35 @@ pub(super) fn resolve_with_snapshot_min_rows(
             }
             RowMotion::NeedsPoints
             | RowMotion::NeedsGoalColumnRow { .. }
-            | RowMotion::NeedsMoreRows => {}
+            | RowMotion::NeedsMoreRows
+            | RowMotion::NeedsWrapInfo => {}
         }
         // GNU backs up through source lines and measures forward. Expand
         // geometrically only when the measured rows prove the region too short.
         let rows = snapshot_text_rows(&snapshot);
         if rows.is_empty() {
-            return Err(failed("Display motion measurement has no source rows"));
+            debug_assert!(false, "Display motion measurement produced no source rows");
+            tracing::error!(
+                "Display motion measurement produced no source rows for origin {:?}",
+                request.origin
+            );
+            let motion = MeasuredMotion {
+                target: request
+                    .origin
+                    .clamp(accessible.start_lisp(), accessible.end_lisp()),
+                moved: 0,
+            };
+            return Ok(Some((motion, snapshot)));
         }
+        let origin_idx = match snapshot_row_index_for_origin(
+            &rows,
+            request.origin,
+            accessible.end_lisp(),
+            Some(resolved_wrap),
+        ) {
+            OriginRowLookup::Found(idx) => Some(idx),
+            OriginRowLookup::NeedsWrapInfo | OriginRowLookup::Missing => None,
+        };
         let incomplete_eob_tail = request.rows > 0
             && request.goal_column.is_none()
             && matches!(
@@ -393,18 +418,16 @@ pub(super) fn resolve_with_snapshot_min_rows(
                 crate::window::EobOverlayMotionCoverage::Incomplete { anchor }
                     if anchor == accessible.end_lisp()
             )
-            && snapshot_row_index_for_pos_or_truncated_line(
-                &rows,
-                request.origin,
-                accessible.end_lisp(),
-            )
-            .is_some();
+            && origin_idx.is_some();
+        let last_end = rows.last().and_then(|row| row.end_buffer_pos);
+        let cur_progress = (start, rows.len(), last_end);
+        let stopped_without_exhausting_budget =
+            request.rows < 0 && rows.len() < count.get() && !incomplete_eob_tail;
+        let made_no_progress = prev_progress == Some(cur_progress) && !incomplete_eob_tail;
+        prev_progress = Some(cur_progress);
+
         if request.rows < 0
-            && let Some(origin_idx) = snapshot_row_index_for_pos_or_truncated_line(
-                &rows,
-                request.origin,
-                accessible.end_lisp(),
-            )
+            && let Some(origin_idx) = origin_idx
             && start > accessible.start_lisp()
         {
             let covered_rows = origin_idx.max(1);
@@ -420,21 +443,57 @@ pub(super) fn resolve_with_snapshot_min_rows(
                 .expect("validated source buffer");
             start = backtrack(buffer, start, extra_lines);
             backtrack_lines = backtrack_lines.saturating_add(extra_lines);
-        } else if rows.last().and_then(|row| row.end_buffer_pos) == Some(accessible.end_lisp())
-            && !incomplete_eob_tail
+        } else if (last_end == Some(accessible.end_lisp()) && !incomplete_eob_tail)
+            || stopped_without_exhausting_budget
+            || made_no_progress
         {
             // More rows cannot expose an origin missing from complete source
-            // coverage. An observed, unfinished EOB overlay is different: its
-            // source anchor is covered, but its physical traversal still needs
-            // rows. Do not terminate that query just because it reached ZV.
-            return Err(failed(
-                "Display motion origin is outside measured source coverage",
-            ));
+            // coverage, or after `RowsUntil`/`RowGeometryUntil` already stopped
+            // before exhausting `count`. Widen to BEGV once before degrading
+            // without signalling an internal Lisp error.
+            // Note: on forward queries (`request.rows >= 0`) in huge buffers,
+            // widening to BEGV and geometrically doubling `count` can lay out
+            // up to ~2x the buffer before settling; this path is only entered
+            // on unexpected coverage gaps (e.g. a backtrack landing inside a
+            // newline-spanning display replacement).
+            if !widened_to_begv && start > accessible.start_lisp() {
+                start = accessible.start_lisp();
+                widened_to_begv = true;
+                prev_progress = None;
+                continue;
+            }
+            debug_assert!(
+                false,
+                "Display motion origin {:?} is outside measured source coverage (start={:?}, rows={}, last_end={:?})",
+                request.origin,
+                start,
+                rows.len(),
+                last_end,
+            );
+            tracing::error!(
+                "Display motion origin {:?} is outside measured source coverage (start={:?}, rows={}, last_end={:?}); degrading without signalling",
+                request.origin,
+                start,
+                rows.len(),
+                last_end,
+            );
+            let motion =
+                degraded_motion_from_rows(&snapshot, &rows, request, accessible, resolved_wrap);
+            return Ok(Some((motion, snapshot)));
         }
         let Some(next_count) = count.get().checked_mul(2).and_then(NonZeroUsize::new) else {
-            return Err(failed(
-                "Display motion measurement exceeds the row address space",
-            ));
+            debug_assert!(
+                false,
+                "Display motion measurement exceeded row address space for origin {:?}",
+                request.origin
+            );
+            tracing::error!(
+                "Display motion measurement exceeded row address space for origin {:?}; degrading without signalling",
+                request.origin
+            );
+            let motion =
+                degraded_motion_from_rows(&snapshot, &rows, request, accessible, resolved_wrap);
+            return Ok(Some((motion, snapshot)));
         };
         count = next_count;
     }
