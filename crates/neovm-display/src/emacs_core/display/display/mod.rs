@@ -3760,6 +3760,7 @@ pub fn builtin_x_open_connection(
         };
         if let Some(backend) = admitted_backend {
             publish_gui_window_identity(eval, backend)?;
+            load_platform_logical_colors(eval, backend)?;
             if let Some(resources) = resources {
                 eval.frame_host(FrameHostRequest::SetResourceDatabase(resources))?;
             }
@@ -3830,6 +3831,7 @@ pub(crate) fn ensure_daemon_graphical_connection(
         eval.set_variable("baud-rate", Value::fixnum(19200));
         eval.sync_keyboard_terminal_owner();
         publish_gui_window_identity(eval, backend)?;
+        load_platform_logical_colors(eval, backend)?;
     }
     Ok(())
 }
@@ -3918,6 +3920,35 @@ fn publish_gui_window_identity(
     {
         eval.frame_host(FrameHostRequest::SetWindowIdentity { name, class })?;
     }
+    Ok(())
+}
+
+/// Query platform logical colors once per graphical connection open (GNU
+/// `src/w32fns.c:7191-7197`: load `rgb.txt`, then prepend
+/// `add_system_logical_colors_to_map` onto `Vw32_color_map`).
+fn load_platform_logical_colors(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    backend: neomacs_display_protocol::GraphicalBackend,
+) -> Result<(), Flow> {
+    let entries = eval.platform_logical_colors()?;
+    if backend == neomacs_display_protocol::GraphicalBackend::Windows {
+        // GNU `w32-color-map` stores `(NAME . COLORREF)` with Win32
+        // `RGB(r, g, b) = (b << 16) | (g << 8) | r`, with `"System*"` logical
+        // entries prepended ahead of the standard `etc/rgb.txt` colors so
+        // `xw-defined-colors` (`lisp/term/common-win.el:399-400`) reports both.
+        let colorref = |(r, g, b): (u8, u8, u8)| -> Value {
+            Value::fixnum((i64::from(b) << 16) | (i64::from(g) << 8) | i64::from(r))
+        };
+        let mut alist = Value::NIL;
+        for &(name, rgb) in neomacs_display_protocol::X11_COLOR_ENTRIES.iter().rev() {
+            alist = Value::cons(Value::cons(Value::string(name), colorref(rgb)), alist);
+        }
+        for (name, rgb) in entries.iter().rev() {
+            alist = Value::cons(Value::cons(Value::string(name), colorref(*rgb)), alist);
+        }
+        eval.assign("w32-color-map", alist);
+    }
+    eval.set_platform_colors(neomacs_display_protocol::PlatformColorMap::new(entries));
     Ok(())
 }
 

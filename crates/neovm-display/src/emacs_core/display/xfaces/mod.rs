@@ -2314,16 +2314,29 @@ pub(crate) type TtyColorMap = rustc_hash::FxHashMap<String, crate::face::Color>;
 /// gives every conversion site one `resolve` choke point and makes it
 /// impossible to consult the palette without saying which policy is in
 /// force.
+static EMPTY_PLATFORM_COLORS: neomacs_display_protocol::PlatformColorMap =
+    neomacs_display_protocol::PlatformColorMap::empty();
+
 #[derive(Clone, Copy)]
 pub(crate) enum FaceColorResolver<'a> {
-    /// GUI frames and Lisp-query table builds: context-free X11/hex parse.
-    Standard,
+    /// GUI frames and Lisp-query table builds: numeric spec -> platform logical
+    /// colors -> X11 `rgb.txt`.
+    Standard(&'a neomacs_display_protocol::PlatformColorMap),
     /// TTY frames: the terminal's registered palette wins, then the
     /// standard parse as GNU's failed-tty_lookup_color fallback.
-    TtyPalette(&'a TtyColorMap),
+    TtyPalette {
+        tty: &'a TtyColorMap,
+        platform: &'a neomacs_display_protocol::PlatformColorMap,
+    },
 }
 
-impl FaceColorResolver<'_> {
+impl<'a> FaceColorResolver<'a> {
+    fn platform(self) -> &'a neomacs_display_protocol::PlatformColorMap {
+        match self {
+            Self::Standard(platform) | Self::TtyPalette { platform, .. } => platform,
+        }
+    }
+
     /// Realize a color SPEC into render-layer pixels under this frame-class
     /// policy — the sole bridge from [`crate::face::SpecifiedColor`] to
     /// [`crate::face::RealizedColor`], mirroring GNU's realize_*_face step.
@@ -2331,10 +2344,10 @@ impl FaceColorResolver<'_> {
         use crate::face::{Color, SpecifiedColor};
         match spec {
             SpecifiedColor::Named(s) => {
-                let standard = || Color::from_name(s).or_else(|| Color::from_hex(s));
+                let standard = || Color::parse_with_platform(s, self.platform());
                 match self {
-                    Self::Standard => standard(),
-                    Self::TtyPalette(palette) => palette.get(s.as_str()).copied().or_else(standard),
+                    Self::Standard(_) => standard(),
+                    Self::TtyPalette { tty, .. } => tty.get(s.as_str()).copied().or_else(standard),
                 }
             }
             SpecifiedColor::Rgb(r, g, b) => Some(Color::rgb(*r, *g, *b)),
@@ -2521,7 +2534,11 @@ fn snapshot_tty_color_alist(
 }
 
 pub(crate) fn runtime_face_from_lisp_face_vector(face_name: &str, vector: Value) -> RuntimeFace {
-    runtime_face_from_lisp_face_vector_resolved(face_name, vector, FaceColorResolver::Standard)
+    runtime_face_from_lisp_face_vector_resolved(
+        face_name,
+        vector,
+        FaceColorResolver::Standard(&EMPTY_PLATFORM_COLORS),
+    )
 }
 
 pub(crate) fn runtime_face_from_lisp_face_vector_resolved(
@@ -2608,7 +2625,7 @@ pub(crate) fn runtime_face_table_from_frame_lisp_faces(
         eval,
         frame_id,
         preserve_default_baseline,
-        FaceColorResolver::Standard,
+        FaceColorResolver::Standard(eval.platform_colors()),
     )
 }
 
@@ -2627,6 +2644,7 @@ pub(crate) fn runtime_face_table_from_frame_lisp_faces_resolved(
     } else {
         crate::face::FaceTable::new()
     };
+    table.set_platform_colors(eval.platform_colors_arc());
     for (face_name, lisp_face_id, vector) in frame_lisp_face_table_entries(eval, frame_id) {
         if preserve_default_baseline && face_name == "default" {
             continue;
@@ -2658,6 +2676,7 @@ pub(crate) fn runtime_face_table_from_frame_lisp_faces_incremental(
     dirty: &rustc_hash::FxHashSet<Box<str>>,
 ) -> crate::face::FaceTable {
     let mut table = previous.clone();
+    table.set_platform_colors(eval.platform_colors_arc());
     let Some(frame_table) = eval
         .frame_manager()
         .get(frame_id)
@@ -2696,7 +2715,7 @@ pub(crate) fn runtime_face_table_from_frame_lisp_faces_incremental(
         let runtime_face = runtime_face_from_lisp_face_vector_resolved(
             face_name,
             vector,
-            FaceColorResolver::Standard,
+            FaceColorResolver::Standard(eval.platform_colors()),
         );
         if let Some(lisp_face_id) = lisp_face_id {
             table.define_lisp_face(lisp_face_id, face_name, runtime_face);
@@ -2867,7 +2886,7 @@ impl<'a> FrameFaceView<'a> {
                     return Some(runtime_face_from_lisp_face_vector_resolved(
                         name,
                         vector,
-                        FaceColorResolver::Standard,
+                        FaceColorResolver::Standard(self.eval.platform_colors()),
                     ));
                 }
                 if unseeded_placeholder {
@@ -2994,10 +3013,11 @@ impl<'a> FrameFaceView<'a> {
         if face_id_eq(first, WellKnown::ForegroundColor.id(), symbol_mode) {
             let color_val = face_ref.cons_cdr();
             if color_val.is_string() {
-                let inline = RuntimeFace::from_plist_realized(
+                let inline = RuntimeFace::from_plist_realized_with_platform(
                     "--inline--",
                     &[Value::keyword("foreground-color"), color_val],
                     self.tty_palette(),
+                    self.eval.platform_colors(),
                 );
                 *target = target.merge(&inline);
             }
@@ -3006,10 +3026,11 @@ impl<'a> FrameFaceView<'a> {
         if face_id_eq(first, WellKnown::BackgroundColor.id(), symbol_mode) {
             let color_val = face_ref.cons_cdr();
             if color_val.is_string() {
-                let inline = RuntimeFace::from_plist_realized(
+                let inline = RuntimeFace::from_plist_realized_with_platform(
                     "--inline--",
                     &[Value::keyword("background-color"), color_val],
                     self.tty_palette(),
+                    self.eval.platform_colors(),
                 );
                 *target = target.merge(&inline);
             }
@@ -3021,8 +3042,12 @@ impl<'a> FrameFaceView<'a> {
             .is_some_and(|name| name.starts_with(':'))
         {
             if let Some(items) = list_to_vec(&face_ref) {
-                let mut inline =
-                    RuntimeFace::from_plist_realized("--inline--", &items, self.tty_palette());
+                let mut inline = RuntimeFace::from_plist_realized_with_platform(
+                    "--inline--",
+                    &items,
+                    self.tty_palette(),
+                    self.eval.platform_colors(),
+                );
                 let inherit_ref = inline.inherit.take();
                 if let Some(inherit_ref) = inherit_ref {
                     self.merge_face_ref(inherit_ref, target, remapping, stack);
@@ -3062,8 +3087,11 @@ pub fn sync_runtime_face_table_from_frame_lisp_faces(
         .is_some_and(|f| f.window_system.is_none());
     let tty_palette = tty.then(|| build_tty_color_map(eval, frame_id));
     let resolver = match &tty_palette {
-        Some(palette) => FaceColorResolver::TtyPalette(palette),
-        None => FaceColorResolver::Standard,
+        Some(palette) => FaceColorResolver::TtyPalette {
+            tty: palette,
+            platform: eval.platform_colors(),
+        },
+        None => FaceColorResolver::Standard(eval.platform_colors()),
     };
     *eval.face_table_mut() =
         runtime_face_table_from_frame_lisp_faces_resolved(eval, frame_id, false, resolver);
@@ -4804,8 +4832,9 @@ fn lisp_value_to_face_attr_resolved(
             }
             if let Some(s) = value.as_utf8_str() {
                 // GNU map_tty_color covers only fg/bg/underline; overline
-                // and strike-through colors keep the context-free parse.
-                let c = FaceColorResolver::Standard.realize(&SpecifiedColor::parse(s))?;
+                // and strike-through colors keep the non-TTY color lookup.
+                let c = FaceColorResolver::Standard(resolver.platform())
+                    .realize(&SpecifiedColor::parse(s))?;
                 return Some(FaceAttrValue::Color(c));
             }
             Some(FaceAttrValue::Bool(value.is_truthy()))
@@ -4817,7 +4846,7 @@ fn lisp_value_to_face_attr_resolved(
             // `Face::set_attribute` records `FaceDecoration::Disabled` and
             // overrides an inherited box; invalid values (`0`, floats, unknown
             // symbols) return `None` instead of fabricating a box.
-            match crate::face::parse_box_value(&value) {
+            match crate::face::parse_box_value_with_platform(&value, resolver.platform()) {
                 crate::face::FaceDecoration::Enabled(border) => Some(FaceAttrValue::Box(border)),
                 crate::face::FaceDecoration::Disabled => Some(FaceAttrValue::Bool(false)),
                 crate::face::FaceDecoration::Unspecified => None,
@@ -5348,11 +5377,13 @@ fn graphic_color_target_frame_id(
         .map(|_| frame_id))
 }
 
-fn parse_color_16bit_any(color_name: &str) -> Option<(i64, i64, i64)> {
-    let lower = color_name.trim().to_lowercase();
-    // GNU resolves a numeric spec first (`parse_color_spec`: #hex, rgb:, rgbi:)
-    // and only then looks the name up as a terminal color.
-    parse_color_spec(lower.as_bytes()).or_else(|| parse_named_color_16bit(&lower))
+fn parse_color_16bit_any(
+    color_name: &str,
+    platform: &neomacs_display_protocol::PlatformColorMap,
+) -> Option<(i64, i64, i64)> {
+    platform
+        .resolve_16bit(color_name)
+        .map(|(r, g, b)| (i64::from(r), i64::from(g), i64::from(b)))
 }
 
 /// `(color-defined-p COLOR &optional FRAME)` -- nil if unknown; otherwise truthy
@@ -5391,7 +5422,7 @@ pub fn builtin_xw_color_defined_p_ctx(
         }
     };
     Ok(Value::bool_val(
-        parse_color_16bit_any(&color_name).is_some(),
+        parse_color_16bit_any(&color_name, ctx.platform_colors()).is_some(),
     ))
 }
 
@@ -5441,7 +5472,7 @@ pub fn builtin_xw_color_values_ctx(
             ));
         }
     };
-    let Some((r, g, b)) = parse_color_16bit_any(&color_name) else {
+    let Some((r, g, b)) = parse_color_16bit_any(&color_name, ctx.platform_colors()) else {
         return Ok(Value::NIL);
     };
     Ok(Value::list(vec![
@@ -5505,13 +5536,18 @@ fn color_is_gray(r: i64, g: i64, b: i64) -> bool {
 /// `(color-supported-p COLOR &optional FRAME BACKGROUND-P)` -- t if COLOR
 /// resolves on this build's color parser.
 #[doc(hidden)]
-pub fn builtin_color_supported_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_color_supported_p(
+    ctx: &neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
     expect_min_args("color-supported-p", &args, 1)?;
     expect_max_args("color-supported-p", &args, 3)?;
     let color = expect_color_string(&args[0])?;
     expect_optional_color_frame_arg(&args, 1)?;
     let _ = args.get(2);
-    Ok(Value::bool_val(parse_color_16bit_any(&color).is_some()))
+    Ok(Value::bool_val(
+        parse_color_16bit_any(&color, ctx.platform_colors()).is_some(),
+    ))
 }
 
 fn expect_optional_color_distance_frame_arg(
@@ -5571,7 +5607,8 @@ fn resolve_color_distance_rgb(
     }
     let color = font_string_text(value).expect("checked string");
     if graphic {
-        return parse_color_16bit_any(&color).ok_or_else(|| invalid_color_error(value));
+        return parse_color_16bit_any(&color, ctx.platform_colors())
+            .ok_or_else(|| invalid_color_error(value));
     }
     // TTY frame: resolve via `tty-color-desc' -> (NAME INDEX R G B), exactly as
     // GNU's `tty_lookup_color' does. GNU guards this with `Ffboundp
@@ -5597,7 +5634,7 @@ fn resolve_color_distance_rgb(
     if let Some(default) = TtyDefaultColor::from_name(&color) {
         return Ok(default.rgb());
     }
-    parse_color_16bit_any(&color)
+    parse_color_16bit_any(&color, ctx.platform_colors())
         .map(approximate_tty_color)
         .ok_or_else(|| invalid_color_error(value))
 }
