@@ -100,7 +100,14 @@ impl RenderApp {
 
         let instance_descriptor =
             crate::wgpu_instance_descriptor_with_display(event_loop.owned_display_handle());
-        let (instance, adapters) = super::gpu_startup::open_startup_instance(instance_descriptor);
+        let (instance, adapters) =
+            match super::gpu_startup::open_startup_instance(instance_descriptor) {
+                Ok(ready) => ready,
+                Err(e) => {
+                    tracing::error!("Failed to initialize wgpu startup instance: {e}");
+                    return;
+                }
+            };
 
         let surface = match instance.create_surface(window.clone()) {
             Ok(s) => s,

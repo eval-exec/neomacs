@@ -232,7 +232,7 @@ impl PendingGpu {
         started: EventTime,
     ) -> Result<Self, String> {
         let reply = spawn("gpu-adapters", proxy, move || {
-            Ok(open_startup_instance(descriptor))
+            open_startup_instance(descriptor)
         })?;
         Ok(Self::Adapters {
             window,
@@ -638,6 +638,9 @@ pub(super) fn select_adapter(
         (StartupOs::Windows, StartupBackendPolicy::Limited(_)) => {
             "Windows rank inside WGPU_BACKEND is DX12, then Vulkan, then GL".to_string()
         }
+        (StartupOs::Other, StartupBackendPolicy::Default) => {
+            "Linux/Unix default instance is Vulkan; GL is a later fallback instance".to_string()
+        }
         _ => "device-type rank".to_string(),
     };
     tracing::info!(
@@ -760,10 +763,12 @@ pub(super) struct StartupAdapterPick {
     pub warning: Option<String>,
 }
 
-/// Host used to rank backends. Tests pass `Windows` on Linux.
+/// Host used to stage and rank backends. Tests pass `Windows`, `MacOs`, or
+/// `Other` (Linux and other Unix) on Linux.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StartupOs {
     Windows,
+    MacOs,
     Other,
 }
 
@@ -905,6 +910,8 @@ pub(super) fn startup_backend_policy() -> StartupBackendPolicy {
 fn host_startup_os() -> StartupOs {
     if cfg!(target_os = "windows") {
         StartupOs::Windows
+    } else if cfg!(target_os = "macos") {
+        StartupOs::MacOs
     } else {
         StartupOs::Other
     }
@@ -926,9 +933,25 @@ pub(super) enum StartupDisplaySlot {
     Omit,
 }
 
-/// Windows default opens DX12 only. GL, then Vulkan, are later instances.
-/// `WGPU_BACKEND` is that set alone. Other hosts keep `descriptor_backends`,
-/// which already includes `Backends::with_env`.
+/// Adapter quality tier produced by one staged startup backend attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StartupAttemptTier {
+    /// At least one non-CPU adapter (discrete, integrated, virtual, other).
+    Hardware,
+    /// Only CPU/software adapters, at least one usable for presentation.
+    Software,
+    /// Only software Vulkan lavapipe < Mesa 24.0.2 on X11, which drops frames
+    /// without DRI3; a later GL software adapter should win over this.
+    DegradedSoftware,
+    /// No adapters enumerated (or the backend probe panicked).
+    Empty,
+}
+
+/// Windows default opens DX12 only; GL, then Vulkan, are later instances.
+/// Linux/other Unix default opens Vulkan only; GL is a later fallback instance
+/// so broken EGL vendors never run when Vulkan enumerates a hardware adapter.
+/// Explicit `WGPU_BACKEND` opens that set alone. macOS keeps
+/// `descriptor_backends` (Metal).
 pub(super) fn instance_backend_plan(
     os: StartupOs,
     policy: StartupBackendPolicy,
@@ -949,19 +972,29 @@ pub(super) fn instance_backend_plan(
                 fallback: true,
             },
         ],
-        (StartupOs::Windows, StartupBackendPolicy::Explicit(backend)) => {
+        (StartupOs::Other, StartupBackendPolicy::Default) => vec![
+            InstanceBackendAttempt {
+                backends: wgpu::Backends::VULKAN,
+                fallback: false,
+            },
+            InstanceBackendAttempt {
+                backends: wgpu::Backends::GL,
+                fallback: true,
+            },
+        ],
+        (StartupOs::Windows | StartupOs::Other, StartupBackendPolicy::Explicit(backend)) => {
             vec![InstanceBackendAttempt {
                 backends: wgpu::Backends::from(backend),
                 fallback: false,
             }]
         }
-        (StartupOs::Windows, StartupBackendPolicy::Limited(backends)) => {
+        (StartupOs::Windows | StartupOs::Other, StartupBackendPolicy::Limited(backends)) => {
             vec![InstanceBackendAttempt {
                 backends,
                 fallback: false,
             }]
         }
-        (StartupOs::Other, _) => vec![InstanceBackendAttempt {
+        (StartupOs::MacOs, _) => vec![InstanceBackendAttempt {
             backends: descriptor_backends,
             fallback: false,
         }],
@@ -976,41 +1009,100 @@ pub(super) fn startup_display_slot(backends: wgpu::Backends) -> StartupDisplaySl
     }
 }
 
-/// First attempt that enumerated something other than `DeviceType::Cpu`.
-/// CPU-only (Microsoft Basic Render) is not usable, so a later attempt can
-/// still win. When every attempt is empty or CPU-only, the first CPU-only
-/// attempt remains so the software last resort still runs.
-pub(super) fn choose_startup_instance(attempts: &[Vec<wgpu::DeviceType>]) -> Option<usize> {
-    if let Some(index) = attempts
-        .iter()
-        .position(|types| types.iter().any(|kind| *kind != wgpu::DeviceType::Cpu))
-    {
-        return Some(index);
+/// Classify a staged attempt's enumerated adapters into a selection tier.
+pub(super) fn classify_startup_attempt(
+    adapters: &[wgpu::Adapter],
+    display_is_x11: bool,
+) -> StartupAttemptTier {
+    if adapters.is_empty() {
+        return StartupAttemptTier::Empty;
     }
-    attempts
-        .iter()
-        .position(|types| types.iter().any(|kind| *kind == wgpu::DeviceType::Cpu))
+    let mut has_usable_software = false;
+    let mut has_degraded_software = false;
+    for adapter in adapters {
+        let info = adapter.get_info();
+        if info.device_type != wgpu::DeviceType::Cpu {
+            return StartupAttemptTier::Hardware;
+        }
+        if display_is_x11 && lavapipe_drops_x11_frames(&info) {
+            has_degraded_software = true;
+        } else {
+            has_usable_software = true;
+        }
+    }
+    if has_usable_software {
+        StartupAttemptTier::Software
+    } else if has_degraded_software {
+        StartupAttemptTier::DegradedSoftware
+    } else {
+        StartupAttemptTier::Empty
+    }
 }
 
-/// Open the startup instance plan. Enumerate only each attempt's backends.
-/// A single attempt keeps the display handle. A multi-attempt plan attaches
-/// it to the GL instance, because DX12 and Vulkan do not use it.
-pub(super) fn open_startup_instance(
-    descriptor: wgpu::InstanceDescriptor,
-) -> (wgpu::Instance, Vec<wgpu::Adapter>) {
-    let plan = instance_backend_plan(
-        host_startup_os(),
-        startup_backend_policy(),
-        descriptor.backends,
-    );
-    tracing::info!(
-        attempts = ?plan.iter().map(|attempt| attempt.backends).collect::<Vec<_>>(),
-        "startup instance backend plan"
-    );
+/// Pick the best staged attempt by tier: first `Hardware`, else first usable
+/// `Software`, else first `DegradedSoftware`.
+pub(super) fn choose_startup_instance_tier(tiers: &[StartupAttemptTier]) -> Option<usize> {
+    for wanted in [
+        StartupAttemptTier::Hardware,
+        StartupAttemptTier::Software,
+        StartupAttemptTier::DegradedSoftware,
+    ] {
+        if let Some(index) = tiers.iter().position(|tier| *tier == wanted) {
+            return Some(index);
+        }
+    }
+    None
+}
+
+/// First attempt that enumerated something other than `DeviceType::Cpu`.
+/// CPU-only (Microsoft Basic Render or Vulkan llvmpipe) allows a later stage
+/// to win if that stage has hardware. When every attempt is empty or CPU-only,
+/// the first CPU-only attempt remains so the software last resort still runs.
+#[cfg(test)]
+pub(super) fn choose_startup_instance(attempts: &[Vec<wgpu::DeviceType>]) -> Option<usize> {
+    let tiers: Vec<StartupAttemptTier> = attempts
+        .iter()
+        .map(|types| {
+            if types.iter().any(|kind| *kind != wgpu::DeviceType::Cpu) {
+                StartupAttemptTier::Hardware
+            } else if types.iter().any(|kind| *kind == wgpu::DeviceType::Cpu) {
+                StartupAttemptTier::Software
+            } else {
+                StartupAttemptTier::Empty
+            }
+        })
+        .collect();
+    choose_startup_instance_tier(&tiers)
+}
+
+fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unknown panic payload".to_string()
+    }
+}
+
+/// Execute a staged backend plan, containing any panic inside a backend probe
+/// so a broken driver (e.g. a panicking EGL vendor) degrades to a logged
+/// failure and the next stage still runs.
+pub(super) fn run_startup_backend_plan<I, A, D, Probe, Classify>(
+    plan: Vec<InstanceBackendAttempt>,
+    mut display: Option<D>,
+    mut probe: Probe,
+    mut classify: Classify,
+) -> Result<(I, Vec<A>), String>
+where
+    Probe: FnMut(wgpu::Backends, Option<D>) -> (I, Vec<A>),
+    Classify: FnMut(&[A]) -> StartupAttemptTier,
+{
     let plan_len = plan.len();
-    let mut display = descriptor.display;
-    let mut opened = Vec::with_capacity(plan_len);
-    let mut device_types = Vec::with_capacity(plan_len);
+    let mut opened: Vec<Option<(I, Vec<A>)>> = Vec::with_capacity(plan_len);
+    let mut tiers: Vec<StartupAttemptTier> = Vec::with_capacity(plan_len);
+    let mut panic_messages: Vec<String> = Vec::new();
+
     for attempt in plan {
         if attempt.fallback {
             tracing::warn!(
@@ -1023,50 +1115,116 @@ pub(super) fn open_startup_instance(
                 startup_display_slot(attempt.backends),
                 StartupDisplaySlot::Attach
             );
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: attempt.backends,
-            flags: descriptor.flags,
-            memory_budget_thresholds: descriptor.memory_budget_thresholds,
-            backend_options: descriptor.backend_options.clone(),
-            display: if attach_display { display.take() } else { None },
-        });
-        let adapters = pollster::block_on(instance.enumerate_adapters(attempt.backends));
-        let types = adapters
-            .iter()
-            .map(|adapter| adapter.get_info().device_type)
-            .collect::<Vec<_>>();
-        let hardware = types.iter().any(|kind| *kind != wgpu::DeviceType::Cpu);
-        if hardware {
-            tracing::info!(
-                backends = ?attempt.backends,
-                adapters = adapters.len(),
-                "startup instance has a hardware adapter"
-            );
-        } else if types.iter().any(|kind| *kind == wgpu::DeviceType::Cpu) {
-            tracing::info!(
-                backends = ?attempt.backends,
-                "startup instance enumerated only a software adapter"
-            );
-        }
-        device_types.push(types);
-        opened.push((instance, adapters));
-        if hardware {
-            break;
+        let attempt_display = if attach_display { display.take() } else { None };
+        let probed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            probe(attempt.backends, attempt_display)
+        }));
+        match probed {
+            Ok((instance, adapters)) => {
+                let tier = classify(&adapters);
+                match tier {
+                    StartupAttemptTier::Hardware => {
+                        tracing::info!(
+                            backends = ?attempt.backends,
+                            adapters = adapters.len(),
+                            "startup instance has a hardware adapter"
+                        );
+                    }
+                    StartupAttemptTier::Software | StartupAttemptTier::DegradedSoftware => {
+                        tracing::info!(
+                            backends = ?attempt.backends,
+                            "startup instance enumerated only a software adapter"
+                        );
+                    }
+                    StartupAttemptTier::Empty => {}
+                }
+                tiers.push(tier);
+                opened.push(Some((instance, adapters)));
+                if tier == StartupAttemptTier::Hardware {
+                    break;
+                }
+            }
+            Err(payload) => {
+                let message = panic_payload_message(payload.as_ref());
+                tracing::warn!(
+                    backends = ?attempt.backends,
+                    panic = %message,
+                    "startup GPU backend probe panicked; skipping backend"
+                );
+                panic_messages.push(format!("{:?}: {message}", attempt.backends));
+                tiers.push(StartupAttemptTier::Empty);
+                opened.push(None);
+            }
         }
     }
-    let Some(index) = choose_startup_instance(&device_types) else {
+
+    let Some(index) = choose_startup_instance_tier(&tiers) else {
         tracing::error!("no adapter enumerated on any startup instance");
-        return opened
-            .pop()
-            .expect("instance backend plan opens one instance");
+        if let Some(last) = opened.into_iter().rev().flatten().next() {
+            return Ok(last);
+        }
+        return Err(if panic_messages.is_empty() {
+            "no startup GPU backend attempt succeeded".to_string()
+        } else {
+            format!(
+                "all startup GPU backend probes panicked ({})",
+                panic_messages.join("; ")
+            )
+        });
     };
-    if device_types[index]
-        .iter()
-        .all(|kind| *kind == wgpu::DeviceType::Cpu)
-    {
+    if matches!(
+        tiers[index],
+        StartupAttemptTier::Software | StartupAttemptTier::DegradedSoftware
+    ) {
         tracing::warn!("no hardware adapter on any startup instance; keeping the software adapter");
     }
-    opened.swap_remove(index)
+    Ok(opened
+        .swap_remove(index)
+        .expect("chosen startup instance slot must be populated"))
+}
+
+/// Open the startup instance plan. Enumerate only each attempt's backends.
+/// A single attempt keeps the display handle. A multi-attempt plan attaches
+/// it to the GL instance, because DX12 and Vulkan do not use it.
+pub(super) fn open_startup_instance(
+    descriptor: wgpu::InstanceDescriptor,
+) -> Result<(wgpu::Instance, Vec<wgpu::Adapter>), String> {
+    let plan = instance_backend_plan(
+        host_startup_os(),
+        startup_backend_policy(),
+        descriptor.backends,
+    );
+    tracing::info!(
+        attempts = ?plan.iter().map(|attempt| attempt.backends).collect::<Vec<_>>(),
+        "startup instance backend plan"
+    );
+    let display_is_x11 = descriptor.display.as_ref().is_some_and(|handle| {
+        handle.display_handle().is_ok_and(|raw| {
+            matches!(
+                raw.as_raw(),
+                RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_)
+            )
+        })
+    });
+    let flags = descriptor.flags;
+    let memory_budget_thresholds = descriptor.memory_budget_thresholds;
+    let backend_options = descriptor.backend_options;
+    run_startup_backend_plan(
+        plan,
+        descriptor.display,
+        move |backends, attempt_display| {
+            let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends,
+                flags,
+                memory_budget_thresholds,
+                backend_options: backend_options.clone(),
+                display: attempt_display,
+            });
+            let adapters = pollster::block_on(instance.enumerate_adapters(backends));
+            (instance, adapters)
+        },
+        move |adapters| classify_startup_attempt(adapters, display_is_x11),
+    )
 }
 
 /// Where the 10s startup budget is waiting. Enumeration has no adapter yet.

@@ -135,6 +135,7 @@ pkgs.mkShell {
     export GST_PLUGIN_SCANNER_1_0="${gstreamerRuntime.pluginScanner}"
 
     export VK_DRIVER_FILES="$(echo ${pkgs.mesa}/share/vulkan/icd.d/*.json | tr ' ' ':')"
+    export __EGL_VENDOR_LIBRARY_DIRS="${pkgs.mesa}/share/glvnd/egl_vendor.d"
 
     export WPE_BACKEND_LIBRARY="${pkgs.libwpe-fdo}/lib/libWPEBackend-fdo-1.0.so"
     export GIO_MODULE_DIR="${pkgs.glib-networking}/lib/gio/modules"
