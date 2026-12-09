@@ -462,7 +462,7 @@ impl Context {
         // stop / collection never observes `ImageError::RegionsOpen`.
         self.tagged_heap.close_alloc_regions();
         // SAFETY: `self` has parked its owner bindings and stowed carried
-        // World state under `AbortOnPanic`; no TLS heap loan is live, and
+        // World state under `AbortOnUnwind`; no TLS heap loan is live, and
         // `reattach_serial_owner` calls `reset_carrier_tls_for_resume()` before
         // returning.
         unsafe { park_carrier_tls() };
@@ -487,7 +487,7 @@ impl Context {
 
     /// Take this owner off its OS thread for a mid-turn keeper collection
     /// (L6.7c (c)): mirrors `green_park_impl` / `park_world_seat_with_roots`
-    /// ordering under one `AbortOnPanic` so every World object held only by
+    /// ordering under one `AbortOnUnwind` so every World object held only by
     /// this parked `SerialTurn`'s private execution state (`specpdl`,
     /// `vm_frames`, `lexenv`, `catch_stack`, TLS scratch, JIT pins) is rooted
     /// in the heap's `TransportRootTable` before the keeper's collecting stop.
@@ -581,7 +581,7 @@ impl Context {
             DetachedWorldCarriers::NotStowed
         };
         // SAFETY: owner bindings are parked and World state stowed under
-        // `AbortOnPanic`; `reattach_serial_owner` resets carrier TLS before reuse.
+        // `AbortOnUnwind`; `reattach_serial_owner` resets carrier TLS before reuse.
         unsafe { park_carrier_tls() };
         if shared_world {
             self.arm_fast_reattach_marker();

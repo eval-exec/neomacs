@@ -2291,31 +2291,47 @@ fn green_main_deadlock_verdict_when_last_runnable_worker_exits_diverges_from_gnu
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn neomacs binary");
+    // Drain stdout/stderr concurrently while polling so >64 KiB pipe output
+    // cannot deadlock the child process before exit.
+    let mut stdout_pipe = child.stdout.take().expect("piped stdout");
+    let mut stderr_pipe = child.stderr.take().expect("piped stderr");
+    let stdout_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut stdout_pipe, &mut buf);
+        buf
+    });
+    let stderr_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut stderr_pipe, &mut buf);
+        buf
+    });
     let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        if child.try_wait().expect("poll neomacs child").is_some() {
-            break;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("poll neomacs child") {
+            break status;
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
-            let out = child.wait_with_output().expect("collect timed-out output");
+            let _ = child.wait();
+            let out_bytes = stdout_thread.join().unwrap_or_default();
+            let err_bytes = stderr_thread.join().unwrap_or_default();
             panic!(
                 "neomacs timed out (15s) on main deadlock divergence form\nstdout={}\nstderr={}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr),
+                String::from_utf8_lossy(&out_bytes),
+                String::from_utf8_lossy(&err_bytes),
             );
         }
         std::thread::sleep(Duration::from_millis(20));
-    }
-    let out = child.wait_with_output().expect("collect neomacs output");
+    };
+    let out_bytes = stdout_thread.join().expect("join stdout reader");
+    let err_bytes = stderr_thread.join().expect("join stderr reader");
     assert!(
-        out.status.success(),
-        "neomacs failed: status={:?}\nstdout={}\nstderr={}",
-        out.status,
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+        status.success(),
+        "neomacs failed: status={status:?}\nstdout={}\nstderr={}",
+        String::from_utf8_lossy(&out_bytes),
+        String::from_utf8_lossy(&err_bytes)
     );
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stdout = String::from_utf8_lossy(&out_bytes);
     let all_blocked = "\"All threads are blocked: this one would wait forever (GNU Emacs hangs here; neomacs signals)\"";
     let expected = format!(
         "(({all_blocked} unlocked after-cv) ({all_blocked} t t woke) ({all_blocked} t t owner-done after-mx))"

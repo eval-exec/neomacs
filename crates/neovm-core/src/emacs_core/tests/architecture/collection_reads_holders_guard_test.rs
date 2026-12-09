@@ -28,7 +28,7 @@
 //! Known inherent AST-level limits (L2):
 //! - Type erasure via `dyn Trait` / `impl Trait` (for example `Box<dyn Any>`):
 //!   erased trait objects do not carry nominal type paths in the AST.
-//! - `static` items and `thread_local!` bodies are not visited (for example,
+//! - `static` items and thread-local macro bodies are not visited (for example,
 //!   `cursor_source_dependencies.rs`'s `ACTIVE` thread-local is a scoped
 //!   capture, not a retained cache).
 //! - Unimported non-unique type aliases across distinct files in the same crate
