@@ -175,13 +175,16 @@ struct CellAssertionPin {
 /// After adding the two `issue_952_empty_display_vector_motion_oracle.rs` motion oracles
 /// (`LispOracleOrProperty`):
 /// `min_total = 1212, min_text_and_cells = 1004, text_and_face = 2, text_only = 206, blocked_chrome_divergence = 0`.
+/// After adding `mode_line_buffer_default_oracle.rs::format_mode_line_omitted_buffer_defaults_to_window_buffer_like_gnu`
+/// (`LispOracleOrProperty`):
+/// `min_total = 1213, min_text_and_cells = 1004, text_and_face = 2, text_only = 207, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1212,
+        min_total: 1213,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 206,
+        text_only: 207,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -195,6 +198,12 @@ struct NonCellAllowance {
 }
 
 const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
+    NonCellAllowance {
+        file: "tests/mode_line_buffer_default_oracle.rs",
+        test: "format_mode_line_omitted_buffer_defaults_to_window_buffer_like_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp format-mode-line value oracle: omitted BUFFER defaults to WINDOW's buffer (#954)",
+    },
     NonCellAllowance {
         file: "tests/issue_952_empty_display_vector_motion_oracle.rs",
         test: "empty_display_vector_dos_eol_motion_and_previous_line_match_gnu",

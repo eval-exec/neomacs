@@ -39,6 +39,10 @@ mod tty_emergency_escape;
 mod tty_window_resize_remainder_oracle;
 
 #[cfg(test)]
+#[path = "mode_line_buffer_default_oracle.rs"]
+mod mode_line_buffer_default_oracle;
+
+#[cfg(test)]
 #[path = "mode_line_min_width_boundary_oracle.rs"]
 mod mode_line_min_width_boundary_oracle;
 
