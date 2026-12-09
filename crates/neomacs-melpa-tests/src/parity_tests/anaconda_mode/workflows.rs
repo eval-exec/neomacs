@@ -418,7 +418,7 @@ fn a_python_that_cannot_start_the_server_leaves_its_traceback_and_answers_nothin
                           "python-without-jedi" ana-test-failing-interpreter-script)
                          python-shell-interpreter pythonic-interpreter)
                    (ana-test-goto 36 8)
-                   (ana-test-invoke "M-." (lambda () (not (anaconda-mode-running-p))))
+                   (ana-test-invoke-until-exit "M-.")
                    (list :here (ana-test-here)
                          :bound (anaconda-mode-bound-p)
                          :port (anaconda-mode-port)
@@ -438,7 +438,7 @@ fn a_python_that_cannot_start_the_server_leaves_its_traceback_and_answers_nothin
                    (ana-test-goto 36 8)
                    (condition-case error
                        (progn
-                         (ana-test-invoke "M-." (lambda () (not (anaconda-mode-running-p))) 10)
+                         (ana-test-invoke-until-exit "M-." 10)
                          (list :here (ana-test-here)
                                :bound (anaconda-mode-bound-p)
                                :status (process-status anaconda-mode-process)
@@ -455,8 +455,58 @@ fn a_python_that_cannot_start_the_server_leaves_its_traceback_and_answers_nothin
     .fresh_process()
 }
 
+fn terminal_status_before_notification_still_preserves_the_traceback() -> ParityBatchCase {
+    ParityBatchCase::value(
+        "terminal_status_before_notification_still_preserves_the_traceback",
+        r##"
+(let ((buffer nil)
+      (hold-start
+       (lambda (process)
+         ;; Return the real child only once its exit is observable, without
+         ;; pumping filters or sentinels. The fixture must await notification.
+         (let ((deadline (+ (float-time) 5)))
+           (while (and (process-live-p process) (< (float-time) deadline)))
+           (when (process-live-p process)
+             (error "Failing interpreter did not reach terminal status")))
+         process)))
+  (unwind-protect
+      (progn
+        (ana-test-setup)
+        (setq buffer (ana-test-visit))
+        (setq pythonic-interpreter
+              (ana-test-install-interpreter
+               "python-without-jedi" ana-test-failing-interpreter-script)
+              python-shell-interpreter pythonic-interpreter)
+        (ana-test-goto 36 8)
+        (advice-add 'pythonic-start-process :filter-return hold-start)
+        (ana-test-invoke-until-exit "M-.")
+        (list :status (process-status anaconda-mode-process)
+              :exit (process-exit-status anaconda-mode-process)
+              :removed (not (memq anaconda-mode-process (process-list)))
+              :traceback
+              (with-current-buffer anaconda-mode-process-buffer
+                (and (string-match-p "ModuleNotFoundError: No module named 'jedi'"
+                                     (buffer-string))
+                     t))
+              :error-face
+              (with-current-buffer anaconda-mode-process-buffer
+                (goto-char (point-min))
+                (when (search-forward "ERROR:" nil t)
+                  (get-text-property (- (point) 6) 'font-lock-face)))))
+    (advice-remove 'pythonic-start-process hold-start)
+    (when (buffer-live-p buffer) (kill-buffer buffer))
+    (ana-test-teardown)))
+"##,
+        expect![[
+            r#"OK (:status exit :exit 1 :removed t :traceback t :error-face (:foreground "red3"))"#
+        ]],
+    )
+    .fresh_process()
+}
+
 pub(super) fn workflows_public_surface_batch_cases() -> Vec<ParityBatchCase> {
     vec![
+        terminal_status_before_notification_still_preserves_the_traceback(),
         starting_the_server_builds_the_documented_command_line_and_binds_its_port(),
         moving_the_server_to_another_address_and_virtualenv_restarts_it(),
         completing_an_attribute_posts_the_whole_buffer_and_inserts_the_candidate(),

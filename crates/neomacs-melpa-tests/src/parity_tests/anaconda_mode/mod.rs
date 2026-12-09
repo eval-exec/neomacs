@@ -394,6 +394,36 @@ normaliser cannot see."
     (execute-kbd-macro (kbd keys))
     (ana-test-wait predicate seconds)))
 
+(defun ana-test-record-exit-sentinel (sentinel process event)
+  "Delegate to SENTINEL, then record terminal notification completion."
+  (prog1 (when sentinel (funcall sentinel process event))
+    (when (memq (process-status process) '(exit signal))
+      (process-put process 'ana-test-exit-notified t))))
+
+(defun ana-test-observe-start-sentinel (arguments)
+  "Observe the package's sentinel before its process can produce events."
+  (plist-put arguments :sentinel
+             (apply-partially #'ana-test-record-exit-sentinel
+                              (plist-get arguments :sentinel))))
+
+(defun ana-test-process-exit-complete-p ()
+  "Return non-nil after the interpreter's sentinel and process-list removal."
+  (and (processp anaconda-mode-process)
+       (process-get anaconda-mode-process 'ana-test-exit-notified)
+       (not (memq anaconda-mode-process (process-list)))))
+
+(defun ana-test-invoke-until-exit (keys &optional seconds)
+  "Type KEYS and wait for the interpreter's complete exit notification."
+  ;; `process-live-p' can observe exit before output filters and the sentinel
+  ;; run. Observe the original sentinel and keep pumping until notification
+  ;; removes the process, so the package's process buffer is complete.
+  (advice-add 'pythonic-start-process :filter-args
+              #'ana-test-observe-start-sentinel)
+  (unwind-protect
+      (unless (ana-test-invoke keys #'ana-test-process-exit-complete-p seconds)
+        (error "Timed out waiting for the interpreter sentinel and process removal"))
+    (advice-remove 'pythonic-start-process #'ana-test-observe-start-sentinel)))
+
 (defun ana-test-start-server ()
   "Start the package's server and wait until its port is bound."
   (let ((started nil))

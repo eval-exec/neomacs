@@ -61,10 +61,7 @@ fn mode_starts_the_real_ruby_server_and_stops_with_its_console() -> ParityBatchC
                          (buffer-substring-no-properties
                           (point-min) (point-max))))
                       :requests (neomacs-robe-test-access-paths console)))
-                    (_ (process-send-eof process)))
-               (neomacs-robe-test-wait-until
-                (lambda () (not (process-live-p process)))
-                "the Robe console to exit after EOF")
+                    (_ (neomacs-robe-test-send-eof-and-wait process)))
                (let ((stopped
                       (list :status (process-status process)
                             :live (process-live-p process)
@@ -640,8 +637,47 @@ fn missing_method_definition_preserves_the_live_editing_session() -> ParityBatch
     )
 }
 
+fn terminal_status_before_notification_still_finishes_the_console() -> ParityBatchCase {
+    ParityBatchCase::value(
+        "terminal_status_before_notification_still_finishes_the_console",
+        r####"
+(let* ((root (neomacs-robe-test-root "exit-boundary"))
+       (project (neomacs-robe-test-write-project root))
+       (definition (cadr project)))
+  (neomacs-robe-test-with-console
+   root definition
+   (lambda (console process)
+     (robe-start)
+     (let ((hold-eof
+            (lambda (child)
+              ;; Force the legal terminal-before-notification schedule. Do not
+              ;; pump events here: the completion helper must drain and notify.
+              (let ((deadline (+ (float-time) 5)))
+                (while (and (process-live-p child) (< (float-time) deadline)))
+                (when (process-live-p child)
+                  (error "Robe console did not reach terminal status"))))))
+       (advice-add 'process-send-eof :after hold-eof)
+       (unwind-protect
+           (progn
+             (neomacs-robe-test-send-eof-and-wait process)
+             (list :status (process-status process)
+                   :removed (not (memq process (process-list)))
+                   :discovered (and (get-buffer-process console) t)
+                   :running-p (robe-running-p)
+                   :output-kept
+                   (with-current-buffer console
+                     (and (string-match-p "NEOMACS-ROBE-CONSOLE:ready" (buffer-string))
+                          (string-match-p "robe on [0-9]+" (buffer-string))
+                          t))))
+         (advice-remove 'process-send-eof hold-eof))))))
+"####,
+        expect![[r#"OK (:status exit :removed t :discovered nil :running-p nil :output-kept t)"#]],
+    )
+}
+
 pub(super) fn workflow_batch_cases() -> Vec<ParityBatchCase> {
     vec![
+        terminal_status_before_notification_still_finishes_the_console(),
         mode_starts_the_real_ruby_server_and_stops_with_its_console(),
         method_and_constant_completion_edit_a_real_release_client(),
         direct_eldoc_renders_signature_and_the_installed_provider_surfaces_its_failure(),

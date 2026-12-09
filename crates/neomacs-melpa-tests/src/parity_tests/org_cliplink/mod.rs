@@ -130,6 +130,36 @@ timeout remains the outer bound, so a real hang still fails here."
     (unless (funcall predicate)
       (error "Timed out waiting for %s" description))))
 
+(defun neomacs-org-cliplink-test-note-url-callback (&rest _arguments)
+  ;; This observer runs only after url.el's real package callback returns.
+  (process-put url-http-process 'neomacs-org-cliplink-callback-complete t))
+
+(defun neomacs-org-cliplink-test-note-url-sentinel (process _event)
+  ;; url.el can finish its callback while the request process still has a
+  ;; terminal notification pending.  Observe the real sentinel's return.
+  (when (memq (process-status process) '(closed exit signal failed))
+    (process-put process 'neomacs-org-cliplink-sentinel-complete t)))
+
+(defmacro neomacs-org-cliplink-test-with-url-completion (&rest body)
+  (declare (indent 0) (debug t))
+  `(unwind-protect
+       (progn
+         (advice-add 'url-http-activate-callback :after
+                     #'neomacs-org-cliplink-test-note-url-callback)
+         (dolist (sentinel '(url-http-async-sentinel
+                             url-http-end-of-document-sentinel
+                             url-http-idle-sentinel))
+           (advice-add sentinel :after
+                       #'neomacs-org-cliplink-test-note-url-sentinel))
+         ,@body)
+     (advice-remove 'url-http-activate-callback
+                    #'neomacs-org-cliplink-test-note-url-callback)
+     (dolist (sentinel '(url-http-async-sentinel
+                         url-http-end-of-document-sentinel
+                         url-http-idle-sentinel))
+       (advice-remove sentinel
+                      #'neomacs-org-cliplink-test-note-url-sentinel))))
+
 (defun neomacs-org-cliplink-test-normalize-origin (text base-url)
   (let* ((url (url-generic-parse-url base-url))
          (endpoint (format "%s:%d" (url-host url) (url-port url)))
@@ -297,6 +327,7 @@ timeout remains the outer bound, so a real hang still fails here."
 (defmacro neomacs-org-cliplink-test-with-environment (&rest body)
   (declare (indent 1) (debug t))
   `(let* ((buffers-before (buffer-list))
+          (processes-before (process-list))
           (kill-ring nil)
           (kill-ring-yank-pointer nil)
           (interprogram-cut-function nil)
@@ -311,12 +342,24 @@ timeout remains the outer bound, so a real hang still fails here."
                              (getenv "NEOMACS_TEST_SANDBOX_ROOT"))))
      (unwind-protect
          (progn ,@body)
+       ;; Silence every process owned by this fixture before stopping its
+       ;; origins or buffers.  A failed request may still have an empty HTTP
+       ;; buffer; GNU delete-process would synchronously run its parser and
+       ;; replace the original failure.  Include terminal-but-listed requests
+       ;; and requests detached from their response buffers by url.el.
+       (let ((owned-processes
+              (seq-remove (lambda (process) (memq process processes-before))
+                          (process-list))))
+         ;; Deleting one process can dispatch other processes' queued filters
+         ;; and sentinels.  Neutralize all owned callbacks before any deletion.
+         (dolist (process owned-processes)
+           (set-process-sentinel process #'ignore)
+           (set-process-filter process #'ignore))
+         (dolist (process owned-processes)
+           (delete-process process)))
        (neomacs-org-cliplink-test-stop-server)
        (dolist (buffer (buffer-list))
          (unless (memq buffer buffers-before)
-           (let ((process (get-buffer-process buffer)))
-             (when (process-live-p process)
-               (delete-process process)))
            (with-current-buffer buffer
              (set-buffer-modified-p nil))
            (kill-buffer buffer))))))

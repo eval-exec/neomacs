@@ -495,6 +495,32 @@ const ROBE_TEST_PRELUDE: &str = r####"
     (unless (funcall predicate)
       (error "Timed out waiting for %s" description))))
 
+(defun neomacs-robe-test-record-exit-sentinel (process _event)
+  "Record completion after Robe's terminal sentinel returns."
+  (when (memq (process-status process) '(exit signal))
+    (process-put process 'neomacs-robe-test-exit-notified t)))
+
+(defun neomacs-robe-test-exit-complete-p (process)
+  "Return non-nil after PROCESS's sentinel and process-list removal."
+  (and (process-get process 'neomacs-robe-test-exit-notified)
+       (not (memq process (process-list)))))
+
+(defun neomacs-robe-test-send-eof-and-wait (process)
+  "Send EOF and wait for Robe's sentinel and process-list removal."
+  ;; Exit status can become visible before notification removes the console
+  ;; from `get-buffer-process', which `robe-running-p' uses to find it.
+  ;; Advise the named sentinel so `process-sentinel' keeps its identity.
+  (advice-add 'robe-process-sentinel :after
+              #'neomacs-robe-test-record-exit-sentinel)
+  (unwind-protect
+      (progn
+        (process-send-eof process)
+        (neomacs-robe-test-wait-until
+         (lambda () (neomacs-robe-test-exit-complete-p process))
+         "the Robe console sentinel and process removal after EOF"))
+    (advice-remove 'robe-process-sentinel
+                   #'neomacs-robe-test-record-exit-sentinel)))
+
 (defun neomacs-robe-test-close-process (process)
   "Gracefully close PROCESS, with bounded forced cleanup as a fallback."
   (when (and (processp process) (process-live-p process))

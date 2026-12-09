@@ -165,6 +165,89 @@ fn page_without_a_title_falls_back_to_a_valid_bare_org_link() -> ParityBatchCase
     )
 }
 
+fn failed_url_request_cleanup_preserves_the_original_condition() -> ParityBatchCase {
+    let elisp_form = r####"
+(let ((debug-on-error t))
+  (condition-case failure
+      (neomacs-org-cliplink-test-with-site nil
+        (with-temp-buffer
+          (org-mode)
+          (kill-new (concat base-url "/held-response"))
+          (call-interactively #'org-cliplink)
+          ;; A failed wait must keep its own condition during teardown,
+          ;; rather than invoking the parser on the unfinished response.
+          (neomacs-org-cliplink-test-wait-for
+           (lambda ()
+             (error "org-cliplink-boundary-probe-original-request-failure"))
+           "the unfinished response")))
+    (error
+     (list :condition (car failure)
+           :original-preserved
+           (equal failure
+                  '(error "org-cliplink-boundary-probe-original-request-failure"))))))
+"####;
+    let expect = expect![[r####"OK (:condition error :original-preserved t)"####]];
+    ParityBatchCase::value(
+        "failed_url_request_cleanup_preserves_the_original_condition",
+        elisp_form,
+        expect,
+    )
+    .fresh_process()
+}
+
+fn queued_curl_failure_cleanup_preserves_the_original_condition() -> ParityBatchCase {
+    let elisp_form = r####"
+(let ((debug-on-error t))
+  (condition-case failure
+      (neomacs-org-cliplink-test-with-tls-site
+          "503 Service Unavailable"
+          "<html><title>Maintenance must not be inserted</title></html>"
+        (neomacs-org-cliplink-test-with-curl-wrapper
+          (let ((org-cliplink-transport-implementation 'curl)
+                (org-cliplink-curl-transport-arguments
+                 '("--insecure" "--fail" "--location" "--max-time" "5")))
+            (with-temp-buffer
+              (org-mode)
+              (kill-new (concat base-url "/maintenance/queued-curl"))
+              (call-interactively #'org-cliplink)
+              (let ((curl-process (get-process "curl"))
+                    (deadline (+ (float-time) 10)))
+                ;; The real external TLS origin and curl complete while Emacs
+                ;; has not yet dispatched the package's terminal sentinel.
+                (while (and (process-live-p curl-process)
+                            (< (float-time) deadline)))
+                (unless (eq (process-status curl-process) 'exit)
+                  (error "Real curl did not exit before the probe deadline"))
+                (unless (= (process-exit-status curl-process) 22)
+                  (error "Expected the real curl HTTP failure, got %S"
+                         (process-exit-status curl-process)))
+                ;; This newest owned process is deleted first.  GNU deletion
+                ;; may also dispatch the older curl process's queued sentinel.
+                (make-network-process
+                 :name "org-cliplink-cleanup-trigger" :server t
+                 :host "127.0.0.1" :service t :family 'ipv4 :noquery t)
+                (neomacs-org-cliplink-test-wait-for
+                 (lambda ()
+                   (error "org-cliplink-queued-probe-original-request-failure"))
+                 "the unfinished response"))))))
+    (error
+     (list :condition (car failure)
+           :data (cdr failure)
+           :original-preserved
+           (equal failure
+                  '(error "org-cliplink-queued-probe-original-request-failure"))))))
+"####;
+    let expect = expect![[
+        r####"OK (:condition error :data ("org-cliplink-queued-probe-original-request-failure") :original-preserved t)"####
+    ]];
+    ParityBatchCase::value(
+        "queued_curl_failure_cleanup_preserves_the_original_condition",
+        elisp_form,
+        expect,
+    )
+    .fresh_process()
+}
+
 fn https_url_el_auth_uses_the_exact_entry_after_a_wildcard_entry() -> ParityBatchCase {
     let elisp_form = r####"
 (neomacs-org-cliplink-test-with-tls-site
@@ -189,62 +272,47 @@ fn https_url_el_auth_uses_the_exact_entry_after_a_wildcard_entry() -> ParityBatc
                     :password "correct-horse"))))))
          (org-cliplink-secrets-path secrets-path))
     (unwind-protect
-        (with-temp-buffer
-          (let ((processes-before (process-list))
-                (transport-error nil))
-            (org-mode)
-            (insert "* Protected operations\n- Console: ")
-            (kill-new url)
-            (call-interactively #'org-cliplink)
-            (let ((url-process
-                   (seq-find
-                    (lambda (process) (not (memq process processes-before)))
-                    (process-list))))
-              (unless url-process
-                (error "url.el did not create its request process"))
-              ;; Do NOT replace url.el's process sentinel here.  A non-blocking
-              ;; url.el process stays `connect' until the sentinel it installed
-              ;; observes the connection opening and sends the HTTP request;
-              ;; installing a wrapper in that window races the hand-off, and
-              ;; under load GNU was observed with the TLS handshake complete
-              ;; (server trace: accepted/handshake) but no request ever sent,
-              ;; plus a later "Args out of range" inside the delegated sentinel.
-              ;; The success contract is the rendered Org link, which the real
-              ;; sentinel produces; request completion is a process-state wait.
-              (neomacs-org-cliplink-test-wait-for
-               (lambda ()
-                 (or (string-match-p
-                      "Private Deployment" (buffer-string))
-                     (not (process-live-p url-process))))
-               "the authenticated HTTPS Org link or request completion")
-              (unless (string-match-p "Private Deployment" (buffer-string))
-                (setq transport-error
-                      (format "request process %s"
-                              (process-status url-process))))
-              ;; Drop the request process before the probe returns.  url.el can
-              ;; leave a sentinel event queued behind the rendered result; under
-              ;; load it was delivered after the harness had torn the probe down
-              ;; and GNU signalled "Args out of range" inside
-              ;; url-http-sentinel (exit 255 during RestartProbe).  Deleting the
-              ;; process discards a pending status event; the response text is
-              ;; already in the buffer.
-              ;; Silence the sentinel first: delete-process would otherwise run
-              ;; url.el's sentinel with a "deleted" event on the teardown buffer.
-              (when url-process
-                (set-process-sentinel url-process #'ignore)
-                (ignore-errors (delete-process url-process)))
-              (goto-char (point-max))
-              (list
-               :transport-error transport-error
-               :buffer
-               (neomacs-org-cliplink-test-normalize-origin
-                (buffer-string) base-url)
-               :link
-               (when (string-match-p "\\[\\[" (buffer-string))
-                 (neomacs-org-cliplink-test-link-state base-url))
-               :request
-               (list (neomacs-org-cliplink-test-recorded-request request-file))
-               :secret-still-on-disk (file-exists-p secrets-path)))))
+        (neomacs-org-cliplink-test-with-url-completion
+          (with-temp-buffer
+            (let ((processes-before (process-list))
+                  (transport-error nil))
+              (org-mode)
+              (insert "* Protected operations\n- Console: ")
+              (kill-new url)
+              (call-interactively #'org-cliplink)
+              (let ((url-process
+                     (seq-find
+                      (lambda (process) (not (memq process processes-before)))
+                      (process-list))))
+                (unless url-process
+                  (error "url.el did not create its request process"))
+                ;; Observe url.el's real callback and terminal sentinel without
+                ;; replacing the asynchronous connection sentinel it installed.
+                ;; The rendered link alone can precede the final status event.
+                (neomacs-org-cliplink-test-wait-for
+                 (lambda ()
+                   (and (process-get
+                         url-process 'neomacs-org-cliplink-callback-complete)
+                        (process-get
+                         url-process 'neomacs-org-cliplink-sentinel-complete)
+                        (not (memq url-process (process-list)))))
+                 "the authenticated HTTPS callback and terminal sentinel")
+                (unless (string-match-p "Private Deployment" (buffer-string))
+                  (setq transport-error
+                        (format "request process %s"
+                                (process-status url-process))))
+                (goto-char (point-max))
+                (list
+                 :transport-error transport-error
+                 :buffer
+                 (neomacs-org-cliplink-test-normalize-origin
+                  (buffer-string) base-url)
+                 :link
+                 (when (string-match-p "\\[\\[" (buffer-string))
+                   (neomacs-org-cliplink-test-link-state base-url))
+                 :request
+                 (list (neomacs-org-cliplink-test-recorded-request request-file))
+                 :secret-still-on-disk (file-exists-p secrets-path))))))
       (when (file-exists-p secrets-path)
         (delete-file secrets-path)))))
 "####;
@@ -608,6 +676,8 @@ pub(super) fn workflow_batch_cases() -> Vec<ParityBatchCase> {
         capture_returns_a_truncated_link_without_editing_the_capture_buffer(),
         configured_tracker_title_replacement_produces_a_concise_operational_link(),
         page_without_a_title_falls_back_to_a_valid_bare_org_link(),
+        failed_url_request_cleanup_preserves_the_original_condition(),
+        queued_curl_failure_cleanup_preserves_the_original_condition(),
         https_url_el_auth_uses_the_exact_entry_after_a_wildcard_entry(),
         duplicate_url_el_completion_inserts_one_link_and_runs_one_transformer(),
         gzip_encoded_page_is_decompressed_through_url_el_before_link_insertion(),
