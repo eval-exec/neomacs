@@ -40,6 +40,12 @@ pub(crate) fn build(input: BuildInput<'_>) -> Result<Func, CompileError> {
     Builder::new(input)?.finish()
 }
 
+/// Variant of [`build`] permitting OSR entries inside dynamic `let` scopes
+/// (`entry_binds > 0`) for `nmjit`, which tracks `BindStack` live across OSR.
+pub(crate) fn build_allowing_osr_binds(input: BuildInput<'_>) -> Result<Func, CompileError> {
+    Builder::new_inner(input, true)?.finish()
+}
+
 /// Compile-local SSA state, never shared with a running mutator. Pending
 /// parameters are resolved before the function escapes the builder.
 struct Builder<'a> {
@@ -59,6 +65,10 @@ struct Builder<'a> {
 impl<'a> Builder<'a> {
     #[doc(hidden)]
     pub fn new(input: BuildInput<'a>) -> Result<Self, CompileError> {
+        Self::new_inner(input, false)
+    }
+
+    fn new_inner(input: BuildInput<'a>, allow_osr_binds: bool) -> Result<Self, CompileError> {
         if input.ops.is_empty() {
             return Err(CompileError::NoReturn);
         }
@@ -114,7 +124,7 @@ impl<'a> Builder<'a> {
             if osr.depth != root_depth {
                 return Err(CompileError::UnsupportedOp("opt-build:osr-depth"));
             }
-            if input.cfg.entry_binds.get(&root_pc).copied().unwrap_or(0) != 0 {
+            if !allow_osr_binds && input.cfg.entry_binds.get(&root_pc).copied().unwrap_or(0) != 0 {
                 return Err(CompileError::UnsupportedOp("opt-build:osr-binds"));
             }
         } else if root_depth != input.params.native_arity() {

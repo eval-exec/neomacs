@@ -456,6 +456,64 @@ impl NmjitDeoptOut {
             spill_words: [0; MAX_DEOPT_SPILL_WORDS],
         }
     }
+
+    /// Initialize ONLY the 16-byte header (`deopt_id`, `reason`, `spill_len`,
+    /// `_pad`) of a stack `MaybeUninit<NmjitDeoptOut>`, avoiding a 512-byte
+    /// zero-memset of `spill_words` on every hot native call.
+    ///
+    /// Native code always writes `spill_words[0..spill_len]` before updating
+    /// `spill_len`, and `resolve_deopt_frames*` bounds-checks every read
+    /// against `spill_len`.
+    #[inline(always)]
+    pub(crate) fn init_header(slot: &mut std::mem::MaybeUninit<Self>) -> *mut Self {
+        let ptr = slot.as_mut_ptr();
+        // SAFETY: `ptr` points to a valid uninitialized `NmjitDeoptOut`; writing
+        // the 4 header fields leaves `spill_words` uninitialized until native
+        // code populates `spill_words[..spill_len]`.
+        unsafe {
+            std::ptr::addr_of_mut!((*ptr).deopt_id).write(0);
+            std::ptr::addr_of_mut!((*ptr).reason).write(DeoptReason::Fallback as u32);
+            std::ptr::addr_of_mut!((*ptr).spill_len).write(0);
+            std::ptr::addr_of_mut!((*ptr)._pad).write(0);
+        }
+        ptr
+    }
+
+    /// Read `(deopt_id, reason)` from a header-initialized `MaybeUninit<Self>`.
+    ///
+    /// # Safety
+    /// `Self::init_header` must have been called on `slot`.
+    #[inline(always)]
+    pub(crate) unsafe fn read_header(slot: &std::mem::MaybeUninit<Self>) -> (u32, u32) {
+        let ptr = slot.as_ptr();
+        unsafe {
+            (
+                std::ptr::addr_of!((*ptr).deopt_id).read(),
+                std::ptr::addr_of!((*ptr).reason).read(),
+            )
+        }
+    }
+
+    /// Materialize a safe `NmjitDeoptOut` snapshot on the cold `Deopt` exit path
+    /// by zeroing only `spill_words[spill_len..]` before creating `&Self`.
+    ///
+    /// # Safety
+    /// `Self::init_header` must have been called on `slot`, and native code
+    /// must have initialized `spill_words[0..spill_len]`.
+    #[cold]
+    #[inline(never)]
+    pub(crate) unsafe fn assume_init_after_deopt(slot: &mut std::mem::MaybeUninit<Self>) -> &Self {
+        let ptr = slot.as_mut_ptr();
+        unsafe {
+            let len =
+                (std::ptr::addr_of!((*ptr).spill_len).read() as usize).min(MAX_DEOPT_SPILL_WORDS);
+            let words_ptr = std::ptr::addr_of_mut!((*ptr).spill_words).cast::<usize>();
+            for i in len..MAX_DEOPT_SPILL_WORDS {
+                words_ptr.add(i).write(0);
+            }
+            slot.assume_init_ref()
+        }
+    }
 }
 
 /// Type-erased callback context invoked by `nmjit_poll_slow_rust` and
@@ -599,6 +657,9 @@ pub(crate) struct OwnerRuntimeV2 {
     /// etc.) right before returning `0` (or `1` for switch hit). Loaded
     /// immediately into an SSA register before any safepoint.
     pub(crate) helper_out: u64,
+    /// Offset 152: pointer to the active bytecode frame's `BindStack` on Main
+    /// (`*mut BindStack`, null on parallel owners / call-free leaves).
+    pub(crate) bind_stack_ptr: *mut (),
 }
 
 impl OwnerRuntimeV2 {
@@ -625,6 +686,7 @@ impl OwnerRuntimeV2 {
     pub(crate) const OFF_PURE_SUBR_GUARD_OK: i32 = offset_of!(Self, pure_subr_guard_ok) as i32;
     pub(crate) const OFF_WORLD_CTX: i32 = offset_of!(Self, world_ctx) as i32;
     pub(crate) const OFF_HELPER_OUT: i32 = offset_of!(Self, helper_out) as i32;
+    pub(crate) const OFF_BIND_STACK_PTR: i32 = offset_of!(Self, bind_stack_ptr) as i32;
 
     /// Construct a pinned runtime header for one `nmjit` activation.
     ///
@@ -632,11 +694,31 @@ impl OwnerRuntimeV2 {
     /// `poll_word_ptr`, `world_bases`, `registry`, `deopt_out`, and any
     /// installed `poll_ctx` must remain live and properly aligned for the entire
     /// native call.
+    #[inline(always)]
     pub(crate) fn new(
         poll_word_ptr: *const u64,
         world_bases: &WorldBases,
         registry: &NmjitCodeRegistry,
         deopt_out: &mut NmjitDeoptOut,
+        depth_limit: u32,
+    ) -> Self {
+        Self::new_with_deopt_ptr(
+            poll_word_ptr,
+            world_bases,
+            registry,
+            std::ptr::from_mut(deopt_out),
+            depth_limit,
+        )
+    }
+
+    /// Variant of [`Self::new`] taking a header-initialized raw `*mut NmjitDeoptOut`
+    /// from [`NmjitDeoptOut::init_header`] so hot calls avoid zeroing 512 bytes.
+    #[inline(always)]
+    pub(crate) fn new_with_deopt_ptr(
+        poll_word_ptr: *const u64,
+        world_bases: &WorldBases,
+        registry: &NmjitCodeRegistry,
+        deopt_out: *mut NmjitDeoptOut,
         depth_limit: u32,
     ) -> Self {
         Self {
@@ -647,7 +729,7 @@ impl OwnerRuntimeV2 {
             depth_limit,
             poll_ctx: std::ptr::null_mut(),
             registry: std::ptr::from_ref(registry),
-            deopt_out: std::ptr::from_mut(deopt_out),
+            deopt_out,
             leaf_depth: AtomicU32::new(0),
             osr_progress: 0,
             last_poll_status: NmjitPollStatus::Continue as i64,
@@ -664,7 +746,21 @@ impl OwnerRuntimeV2 {
             pure_subr_guard_ok: 0,
             world_ctx: std::ptr::null_mut(),
             helper_out: Value::NIL.bits() as u64,
+            bind_stack_ptr: std::ptr::null_mut(),
         }
+    }
+
+    /// Install the active frame's `BindStack` pointer for `nmjit_varbind` /
+    /// `nmjit_unbind` / `nmjit_save_*`.
+    ///
+    /// # Safety
+    /// `bind_stack` must remain live and exclusively owned for the activation.
+    #[inline(always)]
+    pub(crate) unsafe fn set_bind_stack(
+        &mut self,
+        bind_stack: *mut crate::emacs_core::bytecode::vm::BindStack,
+    ) {
+        self.bind_stack_ptr = bind_stack.cast::<()>();
     }
 
     /// Record whether Main's ITU registry has any compiled code watching cons
@@ -762,6 +858,7 @@ const _: () = {
     assert!(OwnerRuntimeV2::OFF_PURE_SUBR_GUARD_OK == 131);
     assert!(OwnerRuntimeV2::OFF_WORLD_CTX == 136);
     assert!(OwnerRuntimeV2::OFF_HELPER_OUT == 144);
+    assert!(OwnerRuntimeV2::OFF_BIND_STACK_PTR == 152);
     assert!(NmjitDirectCallEntry::SIZE == 32);
     assert!(NmjitDirectCallEntry::OFF_ENTRY == 0);
     assert!(NmjitDirectCallEntry::OFF_FUNC_BITS == 8);
@@ -1340,6 +1437,161 @@ pub(crate) unsafe extern "C" fn nmjit_plist_get(
         prop,
         Value::NIL,
     ) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `Op::VarBind` helper (`0` = ok, `1` = deopt before mutating).
+///
+/// Handles untrapped plain and cached buffer-local/forwarded dynamic bindings;
+/// deopts cleanly on watched, constant, aliased, projected, or uncached symbols.
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`] with live `world_ctx`
+/// and `bind_stack_ptr`; `sym_bits` and `val_bits` must be valid tagged `Value`s.
+pub(crate) unsafe extern "C" fn nmjit_varbind(
+    rt: *mut OwnerRuntimeV2,
+    sym_bits: u64,
+    val_bits: u64,
+) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    let bs_ptr = unsafe { (*rt).bind_stack_ptr };
+    if ctx_ptr.is_null() || bs_ptr.is_null() {
+        return 1;
+    }
+    let sym = unsafe { Value::from_bits(sym_bits as usize) };
+    let Some(sym_id) = sym.as_bare_symbol_id() else {
+        return 1;
+    };
+    let val = unsafe { Value::from_bits(val_bits as usize) };
+    let ctx = unsafe { &mut *ctx_ptr };
+    let bind_depth = ctx.specpdl.len();
+    if ctx.specbind_plain_untrapped_fast(sym_id, val) || ctx.specbind_cached(sym_id, val) {
+        let bs = unsafe { &mut *bs_ptr.cast::<crate::emacs_core::bytecode::vm::BindStack>() };
+        bs.push(bind_depth);
+        0
+    } else {
+        1
+    }
+}
+
+/// Zero-safepoint `Op::Unbind` helper (`0` = ok, `1` = deopt before mutating).
+///
+/// Pre-checks that every binding to unwind is pure storage (no watchers,
+/// `unwind-protect`, or Lisp cleanup); deopts cleanly before popping anything
+/// if any binding requires Lisp cleanup.
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`] with live `world_ctx`
+/// and `bind_stack_ptr`.
+#[cfg(feature = "jit")]
+pub(crate) unsafe extern "C" fn nmjit_unbind(rt: *mut OwnerRuntimeV2, count: u64) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    let bs_ptr = unsafe { (*rt).bind_stack_ptr };
+    if ctx_ptr.is_null() || bs_ptr.is_null() {
+        return 1;
+    }
+    let n = count as usize;
+    if n == 0 {
+        return 0;
+    }
+    let ctx = unsafe { &mut *ctx_ptr };
+    let bs = unsafe { &mut *bs_ptr.cast::<crate::emacs_core::bytecode::vm::BindStack>() };
+    let Some((keep, target)) = bs.peek_target(n, ctx.specpdl.len()) else {
+        return 1;
+    };
+    if ctx.try_unbind_pure_storage_to(target) {
+        bs.truncate(keep);
+        0
+    } else {
+        1
+    }
+}
+
+/// Zero-safepoint `Op::SaveCurrentBuffer` helper (`0` = ok, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`].
+pub(crate) unsafe extern "C" fn nmjit_save_current_buffer(rt: *mut OwnerRuntimeV2) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    let bs_ptr = unsafe { (*rt).bind_stack_ptr };
+    if ctx_ptr.is_null() || bs_ptr.is_null() {
+        return 1;
+    }
+    let ctx = unsafe { &mut *ctx_ptr };
+    let bs = unsafe { &mut *bs_ptr.cast::<crate::emacs_core::bytecode::vm::BindStack>() };
+    if let Some(buffer_id) = ctx.edit.buffers.current_buffer().map(|b| b.id()) {
+        bs.push(ctx.specpdl.len());
+        ctx.specpdl
+            .push(crate::emacs_core::eval::SpecBinding::SaveCurrentBuffer { buffer_id });
+    }
+    0
+}
+
+/// Zero-safepoint `Op::SaveExcursion` helper (`0` = ok, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`].
+pub(crate) unsafe extern "C" fn nmjit_save_excursion(rt: *mut OwnerRuntimeV2) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    let bs_ptr = unsafe { (*rt).bind_stack_ptr };
+    if ctx_ptr.is_null() || bs_ptr.is_null() {
+        return 1;
+    }
+    let ctx = unsafe { &mut *ctx_ptr };
+    let bs = unsafe { &mut *bs_ptr.cast::<crate::emacs_core::bytecode::vm::BindStack>() };
+    if let Some(count) = ctx.record_save_excursion() {
+        bs.push(count);
+    }
+    0
+}
+
+/// Zero-safepoint `Op::SaveRestriction` helper (`0` = ok, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`].
+pub(crate) unsafe extern "C" fn nmjit_save_restriction(rt: *mut OwnerRuntimeV2) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    let bs_ptr = unsafe { (*rt).bind_stack_ptr };
+    if ctx_ptr.is_null() || bs_ptr.is_null() {
+        return 1;
+    }
+    let ctx = unsafe { &mut *ctx_ptr };
+    let bs = unsafe { &mut *bs_ptr.cast::<crate::emacs_core::bytecode::vm::BindStack>() };
+    if let Some(saved) = ctx.edit.buffers.save_current_restriction_state() {
+        bs.push(ctx.specpdl.len());
+        ctx.specpdl
+            .push(crate::emacs_core::eval::SpecBinding::save_restriction(
+                saved,
+            ));
+    }
+    0
+}
+
+/// Zero-safepoint `Op::Concat(n)` helper (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; `args_ptr` must
+/// address `nargs` valid tagged `Value` words.
+pub(crate) unsafe extern "C" fn nmjit_concat(
+    rt: *mut OwnerRuntimeV2,
+    args_ptr: *const u64,
+    nargs: u64,
+) -> i32 {
+    if unsafe { (*rt).world_heap }.is_null() {
+        return 1;
+    }
+    let n = nargs as usize;
+    let slice: &[Value] = if n == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(args_ptr.cast::<Value>(), n) }
+    };
+    match crate::emacs_core::builtins::builtin_concat_slice(slice) {
         Ok(val) => {
             unsafe { (*rt).helper_out = val.bits() as u64 };
             0

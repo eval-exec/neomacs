@@ -3110,6 +3110,7 @@ impl Context {
         args: &mut [Value],
         func_value: &mut Value,
         is_osr: bool,
+        bind_stack: &mut super::super::bytecode::vm::BindStack,
     ) -> NmjitMainRunResult {
         use super::parallel_entry::driver_core::RingWaiter;
         use crate::emacs_core::jit::parallel::{
@@ -3232,15 +3233,19 @@ impl Context {
             self.obarray.function_epoch_word_ptr(),
             itu_invalidation_seq(),
         );
-        let mut deopt_out = NmjitDeoptOut::empty();
+        let mut deopt_out_buf = std::mem::MaybeUninit::<NmjitDeoptOut>::uninit();
+        let deopt_out_ptr = NmjitDeoptOut::init_header(&mut deopt_out_buf);
         let depth_limit = u32::try_from(self.lisp_eval_depth_room()).unwrap_or(u32::MAX);
-        let mut rt = OwnerRuntimeV2::new(
+        let mut rt = OwnerRuntimeV2::new_with_deopt_ptr(
             poll_word_ptr,
             &world_bases,
-            &registry,
-            &mut deopt_out,
+            registry,
+            deopt_out_ptr,
             depth_limit,
         );
+        // SAFETY: `bind_stack` lives for this entire activation and is accessed
+        // synchronously on Main only inside `nmjit_varbind`/`nmjit_unbind`/`nmjit_save_*`.
+        unsafe { rt.set_bind_stack(std::ptr::from_mut(bind_stack)) };
         rt.native_depth = 1;
         // Link this activation's native frame anchor chain onto any enclosing
         // Main `nmjit` activation so GC / code-liveness walks the entire stack
@@ -3590,8 +3595,8 @@ impl Context {
                 let saved_callee = rt_ref.callee_func;
                 let saved_consts = rt_ref.callee_constants_ptr;
                 let saved_deopt_out = rt_ref.deopt_out;
-                let mut leaf_deopt = NmjitDeoptOut::empty();
-                rt_ref.deopt_out = std::ptr::from_mut(&mut leaf_deopt);
+                let mut leaf_deopt_buf = std::mem::MaybeUninit::<NmjitDeoptOut>::uninit();
+                rt_ref.deopt_out = NmjitDeoptOut::init_header(&mut leaf_deopt_buf);
                 rt_ref.set_callee(callee_val, callee_bc.constants().as_slice());
                 let mut leaf_out_bits: usize = Value::NIL.bits();
                 let leaf_status = unsafe {
@@ -3622,9 +3627,13 @@ impl Context {
                         return NmjitCallStatus::Ok;
                     }
                     Some(NmjitLoopExit::Deopt)
-                        if leaf_deopt.deopt_id != 0
-                            && leaf_deopt.reason != DeoptReason::Fallback as u32 =>
+                        if {
+                            let (did, rsn) = unsafe { NmjitDeoptOut::read_header(&leaf_deopt_buf) };
+                            did != 0 && rsn != DeoptReason::Fallback as u32
+                        } =>
                     {
+                        let leaf_deopt =
+                            unsafe { NmjitDeoptOut::assume_init_after_deopt(&mut leaf_deopt_buf) };
                         // Mid-body leaf deopt after potential mutation: resume
                         // at exact deopt PC without re-running pc 0.
                         rt_ref.clear_world_heap();
@@ -3646,7 +3655,7 @@ impl Context {
                                 resolve_deopt_frames_with_float_box(
                                     &desc,
                                     0,
-                                    &leaf_deopt,
+                                    leaf_deopt,
                                     callee_val,
                                     |f| Ok(Value::make_float(f)),
                                 )
@@ -3989,7 +3998,8 @@ impl Context {
             let osr_executed = match outcome {
                 Ok(NmjitRunOutcome::Returned(_) | NmjitRunOutcome::ReturnedF64(_)) => true,
                 Ok(NmjitRunOutcome::Deopt) => {
-                    deopt_out.reason != DeoptReason::OsrEntryRejected as u32
+                    let (_, deopt_reason) = unsafe { NmjitDeoptOut::read_header(&deopt_out_buf) };
+                    deopt_reason != DeoptReason::OsrEntryRejected as u32
                         && (osr_progress || local_poll_hits > 0 || any_call_occurred)
                 }
                 Ok(NmjitRunOutcome::Signal | NmjitRunOutcome::Error) => {
@@ -4018,6 +4028,8 @@ impl Context {
                 NmjitMainRunResult::Returned(Value::make_float(f))
             }
             Ok(NmjitRunOutcome::Deopt) => {
+                let deopt_out =
+                    unsafe { NmjitDeoptOut::assume_init_after_deopt(&mut deopt_out_buf) };
                 if is_osr && deopt_out.reason == DeoptReason::OsrEntryRejected as u32 {
                     // OSR prologue rejected before executing any loop
                     // instruction (zero side effects).
@@ -4046,13 +4058,9 @@ impl Context {
                     // `nmjit` frame; Main holds BatonWorldTurn and may box any
                     // `UnboxedF64SpillSlot` via `Value::make_float`.
                     if let Ok(mut frames) = unsafe {
-                        resolve_deopt_frames_with_float_box(
-                            &desc,
-                            0,
-                            &deopt_out,
-                            *func_value,
-                            |f| Ok(Value::make_float(f)),
-                        )
+                        resolve_deopt_frames_with_float_box(&desc, 0, deopt_out, *func_value, |f| {
+                            Ok(Value::make_float(f))
+                        })
                     } && frames.len() == 1
                     {
                         let frame = frames.remove(0);
@@ -4143,7 +4151,8 @@ impl Context {
             self.obarray.function_epoch_word_ptr(),
             itu_invalidation_seq(),
         );
-        let mut deopt_out = NmjitDeoptOut::empty();
+        let mut deopt_out_buf = std::mem::MaybeUninit::<NmjitDeoptOut>::uninit();
+        let deopt_out_ptr = NmjitDeoptOut::init_header(&mut deopt_out_buf);
         let depth_limit = u32::try_from(self.lisp_eval_depth_room()).unwrap_or(u32::MAX);
         let itu_has_compiled = self.itu.has_compiled();
         let symbols_with_pos_enabled = self.symbols_with_pos_enabled;
@@ -4157,11 +4166,11 @@ impl Context {
             };
             std::ptr::from_ref(&*era_cache.registry)
         };
-        let mut rt = OwnerRuntimeV2::new(
+        let mut rt = OwnerRuntimeV2::new_with_deopt_ptr(
             neovm_value::quit::ASYNC_ATTENTION.main_poll_word_ptr(),
             &world_bases,
             unsafe { &*registry_ptr },
-            &mut deopt_out,
+            deopt_out_ptr,
             depth_limit,
         );
         rt.native_depth = 1;
@@ -4207,6 +4216,8 @@ impl Context {
                 Some(Ok(Value::make_float(f64::from_bits(out_bits as u64))))
             }
             Some(NmjitLoopExit::Deopt) => {
+                let deopt_out =
+                    unsafe { NmjitDeoptOut::assume_init_after_deopt(&mut deopt_out_buf) };
                 let registry = self
                     .cached_nmjit_era
                     .as_deref()
@@ -4228,7 +4239,7 @@ impl Context {
                             resolve_deopt_frames_with_float_box(
                                 &desc,
                                 0,
-                                &deopt_out,
+                                deopt_out,
                                 *func_value,
                                 |f| Ok(Value::make_float(f)),
                             )
@@ -4286,17 +4297,37 @@ impl Context {
             self.bytecode_stack_position = saved_bc_stack_pos;
             return out;
         }
-        let result = self.execute_nmjit_main_dispatch(dispatch, bc_data, args, func_value, false);
+        let entry_specpdl_base = self.specpdl.len();
+        let mut bind_stack = super::super::bytecode::vm::BindStack::new();
+        let result = self.execute_nmjit_main_dispatch(
+            dispatch,
+            bc_data,
+            args,
+            func_value,
+            false,
+            &mut bind_stack,
+        );
         let out = match result {
-            NmjitMainRunResult::Returned(val) => Some(Ok(val)),
-            NmjitMainRunResult::Flow(flow) => Some(Err(flow)),
+            NmjitMainRunResult::Returned(val) => {
+                if self.specpdl.len() > entry_specpdl_base {
+                    Some(self.unbind_to_with_result(entry_specpdl_base, Ok(val)))
+                } else {
+                    Some(Ok(val))
+                }
+            }
+            NmjitMainRunResult::Flow(flow) => {
+                if self.specpdl.len() > entry_specpdl_base {
+                    Some(self.unbind_to_with_result(entry_specpdl_base, Err(flow)))
+                } else {
+                    Some(Err(flow))
+                }
+            }
             NmjitMainRunResult::DeoptAt {
                 pc,
                 operands,
                 handler_depth,
             } => {
                 let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
-                let specpdl_base = self.specpdl.len();
                 let condition_stack_base = self.condition_stack.len();
                 let mut vm = super::super::bytecode::Vm::from_context(self);
                 let resumed = vm.run_resumed_frame_latched(
@@ -4305,8 +4336,8 @@ impl Context {
                     pc,
                     &operands,
                     handler_depth,
-                    &[],
-                    specpdl_base,
+                    bind_stack.as_slice(),
+                    entry_specpdl_base,
                     condition_stack_base,
                     true,
                 );
@@ -4333,6 +4364,7 @@ impl Context {
         target_pc: usize,
         frame_base: usize,
         func_value: &mut Value,
+        bind_stack: &mut super::super::bytecode::vm::BindStack,
     ) -> NmjitOsrMainRun {
         use crate::emacs_core::jit::parallel::NmjitOsrProbe;
 
@@ -4365,7 +4397,14 @@ impl Context {
             return NmjitOsrMainRun::NoTransfer;
         }
         let mut snapshot: Vec<Value> = self.bc_buf[frame_base..].to_vec();
-        match self.execute_nmjit_main_dispatch(dispatch, bc_data, &mut snapshot, func_value, true) {
+        match self.execute_nmjit_main_dispatch(
+            dispatch,
+            bc_data,
+            &mut snapshot,
+            func_value,
+            true,
+            bind_stack,
+        ) {
             NmjitMainRunResult::Returned(val) => NmjitOsrMainRun::Returned(val),
             NmjitMainRunResult::Flow(flow) => NmjitOsrMainRun::Flow(flow),
             NmjitMainRunResult::RetryAfterQuit => NmjitOsrMainRun::Pending,

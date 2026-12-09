@@ -4325,21 +4325,21 @@ fn nmjit_ssa_open_era_bcall_caches_non_candidates_with_zero_heat_bumps() {
     let (tiny_val, _) = make_bc_fn(1, 0, vec![Op::StackRef(0), Op::Add1, Op::Return], vec![], 4);
     ctx.obarray.set_symbol_function("s32b-tiny-inc", tiny_val);
 
-    // Non-candidate helper containing `Op::SaveRestriction` (unsupported in SSA):
-    // (lambda (x y) (save-restriction (+ x y))) — 6 ops rejected on Call 1 by
-    // the quick eligibility filter.
+    // Non-candidate helper containing `Op::PushCatch` (unsupported in SSA):
+    // (lambda (x y) (catch 'tag (+ x y))) rejected on Call 1 by the quick filter.
     let (cons_val, _) = make_bc_fn(
         2,
         0,
         vec![
-            Op::SaveRestriction, // 0: unsupported op
-            Op::StackRef(1),     // 1: x
-            Op::StackRef(1),     // 2: y
-            Op::Add,             // 3: (+ x y)
-            Op::Unbind(1),       // 4: restore restriction
-            Op::Return,          // 5
+            Op::Constant(0),  // 0: 'tag
+            Op::PushCatch(5), // 1: unsupported op
+            Op::StackRef(1),  // 2: x
+            Op::StackRef(1),  // 3: y
+            Op::Add,          // 4: (+ x y)
+            Op::PopHandler,   // 5
+            Op::Return,       // 6
         ],
-        vec![],
+        vec![Value::symbol("tag")],
         8,
     );
     ctx.obarray
@@ -7387,15 +7387,14 @@ fn nmjit_osr_rejects_nonempty_bind_stack_and_active_handlers() {
 
     let expected: i64 = (0..50_000i64).sum();
 
-    // (a) Dynamic `let` binding around loop (`Op::Varbind` -> non-empty `bind_stack`).
-    //     Asserting `osr_ineligible_len_for_test` stays unchanged proves the
-    //     `aux_stack.current_is_empty()` edge guard rejected BEFORE invoking
-    //     `lookup_or_compile_osr_on_main` (RED if `current_is_empty()` is removed).
+    // (a) Dynamic `let` binding around loop (`Op::Varbind` -> non-empty `bind_stack`):
+    //     Step 12a-7 supports dynamic `bind_stack` in `nmjit` OSR, so this hot loop
+    //     NOW transfers into `nmjit` OSR (`osr_after_dyn > osr_before_dyn`), computes
+    //     the exact sum + dynamic binding, and unbinds cleanly on return!
     let osr_before_dyn = ctx
         .parallel_turn_stats_snapshot()
         .unwrap()
         .nmjit_osr_transfers;
-    let inelig_before_dyn = registry.osr_ineligible_len_for_test();
     let dyn_out = eval_printed(
         &mut ctx,
         r#"(progn
@@ -7410,14 +7409,14 @@ fn nmjit_osr_rejects_nonempty_bind_stack_and_active_handlers() {
         .unwrap()
         .nmjit_osr_transfers;
     assert_eq!(dyn_out, (expected + 2).to_string());
-    assert_eq!(
-        osr_after_dyn, osr_before_dyn,
-        "dynamic bind_stack loop must NOT transfer into nmjit OSR"
+    assert!(
+        osr_after_dyn > osr_before_dyn,
+        "dynamic bind_stack loop should transfer into nmjit OSR (before={osr_before_dyn}, after={osr_after_dyn})"
     );
     assert_eq!(
-        registry.osr_ineligible_len_for_test(),
-        inelig_before_dyn,
-        "aux_stack.current_is_empty() must reject dynamic bind_stack BEFORE probing OSR compiler"
+        eval_printed(&mut ctx, "s33-dyn"),
+        "1",
+        "outer dynamic binding must be restored after OSR unbind"
     );
 
     // (b) Active `condition-case` handler around loop (`Op::PushConditionCase` -> non-empty `handlers`).
@@ -8887,37 +8886,41 @@ fn solo_main_nmjit_inlined_pure_subr_fset_override_entry_and_mid_activation() {
                      nil)))"#,
     )
     .unwrap();
-    // (lambda (hijack pl)
-    //   (nmjit-mid-mutator hijack)
-    //   (let ((r (plist-get pl 'k)))
-    //     (if (recordp pl) nil (if (vectorp pl) nil r))))
-    // 16 ops >= 14 so `call_count == 1` straight-line policy compiles it.
+    // 1-iteration loop with heavy compute (`*`) + general call BEFORE `(plist-get pl 'k)`
+    // so S4 compiles it natively and mid-activation `fset 'plist-get` triggers
+    // `pure_subr_guard_ok == 0` mid-body deopt.
     let (mid_fn, _) = make_bc_fn(
         2,
         0,
         vec![
-            Op::Constant(0),   // 0: 'nmjit-mid-mutator
-            Op::StackRef(2),   // 1: hijack
-            Op::Call(1),       // 2: (nmjit-mid-mutator hijack)
-            Op::Pop,           // 3
-            Op::Constant(1),   // 4: 'plist-get
-            Op::StackRef(1),   // 5: pl
-            Op::Constant(2),   // 6: 'k
-            Op::Call(2),       // 7: r = (plist-get pl 'k)
-            Op::Constant(3),   // 8: 'recordp
-            Op::StackRef(2),   // 9: pl
-            Op::Call(1),       // 10: (recordp pl)
-            Op::GotoIfNil(14), // 11
-            Op::Nil,           // 12
-            Op::Return,        // 13
-            Op::StackRef(0),   // 14: r
-            Op::Return,        // 15
+            Op::Constant(4),   // 0: i = 0
+            Op::StackRef(0),   // 1: i
+            Op::Constant(5),   // 2: 1
+            Op::Lss,           // 3: (< i 1)
+            Op::GotoIfNil(15), // 4: exit loop
+            Op::Constant(0),   // 5: 'nmjit-mid-mutator
+            Op::StackRef(3),   // 6: hijack
+            Op::Call(1),       // 7: (nmjit-mid-mutator hijack)
+            Op::Pop,           // 8
+            Op::StackRef(0),   // 9: i
+            Op::Constant(5),   // 10: 1
+            Op::Mul,           // 11: (* i 1) -- heavy compute for S4
+            Op::Add1,          // 12: i + 1
+            Op::StackSet(1),   // 13: i = i + 1
+            Op::Goto(1),       // 14: loop backedge
+            Op::Constant(1),   // 15: 'plist-get
+            Op::StackRef(2),   // 16: pl
+            Op::Constant(2),   // 17: 'k
+            Op::Call(2),       // 18: (plist-get pl 'k)
+            Op::Return,        // 19
         ],
         vec![
             Value::symbol("nmjit-mid-mutator"),
             Value::symbol("plist-get"),
             Value::symbol("k"),
             Value::symbol("recordp"),
+            Value::fixnum(0),
+            Value::fixnum(1),
         ],
         8,
     );
@@ -8965,33 +8968,47 @@ fn solo_main_nmjit_straight_line_cold_call_lazy_pin_and_gc_rooting() {
                    (cons 'cold x)))"#,
     )
     .unwrap();
-    // `org-element-type`-like straight-line function with a hot non-call branch
-    // and a cold call branch that triggers GC while a fresh cons is live:
-    // (lambda (x)
-    //   (let ((tag (cons 'live x)))
-    //     (if (consp x) (car x) (cons (nmjit-cold-gc-helper x) tag))))
+    // Function with a hot non-call branch and a cold call branch that triggers
+    // GC while a fresh cons is live (exercising zero-mutex `MainAnchorPublishGuard`
+    // and GC root tracing across `on_call`).
     let (sl_fn, _) = make_bc_fn(
         1,
         0,
         vec![
-            Op::Constant(0),  // 0: 'live
-            Op::StackRef(1),  // 1: x
-            Op::Cons,         // 2: tag = (cons 'live x)
-            Op::StackRef(1),  // 3: x
-            Op::Consp,        // 4: (consp x)
-            Op::GotoIfNil(9), // 5: cold branch
-            Op::StackRef(1),  // 6: x
-            Op::Car,          // 7: (car x)
-            Op::Return,       // 8: hot return (0 calls, 0 pins!)
-            Op::Constant(1),  // 9: 'nmjit-cold-gc-helper
-            Op::StackRef(2),  // 10: x
-            Op::Call(1),      // 11: cold call triggering GC
-            Op::StackRef(1),  // 12: tag (must survive GC!)
-            Op::Cons,         // 13: (cons cold_res tag)
-            Op::Return,       // 14
+            Op::Constant(2),   // 0: i = 0
+            Op::StackRef(0),   // 1: i
+            Op::Constant(3),   // 2: 1
+            Op::Lss,           // 3: (< i 1)
+            Op::GotoIfNil(11), // 4: exit 1-iter loop
+            Op::StackRef(0),   // 5: i
+            Op::Constant(3),   // 6: 1
+            Op::Mul,           // 7: heavy compute for S4
+            Op::Add1,          // 8: i + 1
+            Op::StackSet(1),   // 9: i = i + 1
+            Op::Goto(1),       // 10: loop backedge
+            Op::Constant(0),   // 11: 'live
+            Op::StackRef(2),   // 12: x
+            Op::Cons,          // 13: tag = (cons 'live x)
+            Op::StackRef(2),   // 14: x
+            Op::Consp,         // 15: (consp x)
+            Op::GotoIfNil(20), // 16: cold branch
+            Op::StackRef(2),   // 17: x
+            Op::Car,           // 18: (car x)
+            Op::Return,        // 19: hot return (0 calls!)
+            Op::Constant(1),   // 20: 'nmjit-cold-gc-helper
+            Op::StackRef(3),   // 21: x
+            Op::Call(1),       // 22: cold call triggering GC
+            Op::StackRef(1),   // 23: tag (must survive GC!)
+            Op::Cons,          // 24: (cons cold_res tag)
+            Op::Return,        // 25
         ],
-        vec![Value::symbol("live"), Value::symbol("nmjit-cold-gc-helper")],
-        8,
+        vec![
+            Value::symbol("live"),
+            Value::symbol("nmjit-cold-gc-helper"),
+            Value::fixnum(0),
+            Value::fixnum(1),
+        ],
+        10,
     );
     let sym = neovm_value::intern::intern("solo-nmjit-straight-line-cold");
     ctx.obarray.set_symbol_function_id(sym, sl_fn);
@@ -9019,4 +9036,121 @@ fn solo_main_nmjit_straight_line_cold_call_lazy_pin_and_gc_rooting() {
     );
     assert_eq!(s_hot, "section");
     assert_eq!(s_cold, "((cold . \"payload\") live . \"payload\")");
+}
+
+#[test]
+fn solo_main_nmjit_varbind_unbind_save_buffer_concat_and_watcher_deopt() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.enable_solo_nmjit_for_test();
+
+    ctx.eval_str(
+        r#"(progn
+             (defvar nmjit-dyn-x 100)
+             (defvar nmjit-watch-log nil))"#,
+    )
+    .unwrap();
+
+    // (lambda (n)
+    //   (let ((nmjit-dyn-x 10) (acc 0) (i 0))
+    //     (while (< i n)
+    //       (setq acc (+ acc nmjit-dyn-x))
+    //       (setq nmjit-dyn-x (+ nmjit-dyn-x 1))
+    //       (setq i (1+ i)))
+    //     (save-current-buffer
+    //       (save-restriction
+    //         (cons acc (concat "v=" "ok"))))))
+    let (dyn_fn, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Constant(1),       // 0: 10
+            Op::VarBind(0),        // 1: bind nmjit-dyn-x = 10
+            Op::Constant(2),       // 2: acc = 0
+            Op::Constant(2),       // 3: i = 0
+            Op::StackRef(0),       // 4: i
+            Op::StackRef(3),       // 5: n
+            Op::Lss,               // 6: (< i n)
+            Op::GotoIfNil(19),     // 7: exit loop
+            Op::StackRef(1),       // 8: acc
+            Op::VarRef(0),         // 9: nmjit-dyn-x
+            Op::Add,               // 10: (+ acc nmjit-dyn-x)
+            Op::StackSet(2),       // 11: acc = ...
+            Op::VarRef(0),         // 12: nmjit-dyn-x
+            Op::Add1,              // 13: (1+ nmjit-dyn-x)
+            Op::VarSet(0),         // 14: nmjit-dyn-x = ...
+            Op::StackRef(0),       // 15: i
+            Op::Add1,              // 16: (1+ i)
+            Op::StackSet(1),       // 17: i = ...
+            Op::Goto(4),           // 18: loop
+            Op::SaveCurrentBuffer, // 19
+            Op::SaveRestriction,   // 20
+            Op::StackRef(1),       // 21: acc
+            Op::Constant(3),       // 22: "v="
+            Op::Constant(4),       // 23: "ok"
+            Op::Concat(2),         // 24: "v=ok"
+            Op::Cons,              // 25: (cons acc "v=ok")
+            Op::Unbind(3),         // 26: unbind save-restriction, save-current-buffer, nmjit-dyn-x
+            Op::Return,            // 27
+        ],
+        vec![
+            Value::symbol("nmjit-dyn-x"),
+            Value::fixnum(10),
+            Value::fixnum(0),
+            Value::string("v="),
+            Value::string("ok"),
+        ],
+        10,
+    );
+    let _ = dyn_fn;
+    let sym = neovm_value::intern::intern("solo-nmjit-varbind-loop");
+    ctx.obarray.set_symbol_function_id(sym, dyn_fn);
+    dyn_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    let entered_before = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    let r1 = ctx
+        .apply(Value::symbol(sym), vec![Value::fixnum(5)])
+        .expect("native varbind/unbind/concat loop");
+    let s1 = crate::emacs_core::print::print_value(&r1);
+    let entered_after = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    assert!(
+        entered_after > entered_before,
+        "expected solo Main nmjit execution for varbind/unbind/concat loop"
+    );
+    // 10 + 11 + 12 + 13 + 14 = 60
+    assert_eq!(s1, "(60 . \"v=ok\")");
+    assert_eq!(
+        eval_printed(&mut ctx, "nmjit-dyn-x"),
+        "100",
+        "outer dynamic variable must be restored after native Unbind"
+    );
+
+    // Attach a variable watcher to `nmjit-dyn-x`: `nmjit_varbind` MUST deopt
+    // cleanly at the `VarBind` PC and run the watcher via the bytecode VM!
+    ctx.eval_str(
+        r#"(add-variable-watcher 'nmjit-dyn-x
+             (lambda (_sym newval op _where)
+               (setq nmjit-watch-log (cons (cons op newval) nmjit-watch-log))))"#,
+    )
+    .unwrap();
+    let r2 = ctx
+        .apply(Value::symbol(sym), vec![Value::fixnum(3)])
+        .expect("watched varbind deopt");
+    let s2 = crate::emacs_core::print::print_value(&r2);
+    // 10 + 11 + 12 = 33
+    assert_eq!(s2, "(33 . \"v=ok\")");
+    assert_eq!(
+        eval_printed(&mut ctx, "nmjit-dyn-x"),
+        "100",
+        "outer dynamic variable must be restored after watched deopt"
+    );
+    assert_eq!(
+        eval_printed(&mut ctx, "(reverse nmjit-watch-log)"),
+        "((let . 10) (set . 11) (set . 12) (set . 13) (unlet . 100))"
+    );
 }

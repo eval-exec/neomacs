@@ -49,10 +49,12 @@ use super::runtime_v2::{
     PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P, PURE_SUBR_BIT_FBOUNDP, PURE_SUBR_BIT_PLIST_GET,
     PURE_SUBR_BIT_RECORDP, PURE_SUBR_BIT_SQRT, PURE_SUBR_BIT_SYMBOL_WITH_POS_P,
     PURE_SUBR_BIT_TYPE_OF, PURE_SUBR_BIT_VECTORP, SafepointEntry, WorldBases, itu_invalidation_seq,
-    nmjit_alloc_cons, nmjit_alloc_float, nmjit_aset_vector, nmjit_assq, nmjit_equal, nmjit_fboundp,
-    nmjit_get, nmjit_length, nmjit_memq, nmjit_nconc, nmjit_nth, nmjit_nthcdr, nmjit_plist_get,
+    nmjit_alloc_cons, nmjit_alloc_float, nmjit_aset_vector, nmjit_assq, nmjit_concat, nmjit_equal,
+    nmjit_fboundp, nmjit_get, nmjit_length, nmjit_memq, nmjit_nconc, nmjit_nth, nmjit_nthcdr,
+    nmjit_plist_get, nmjit_save_current_buffer, nmjit_save_excursion, nmjit_save_restriction,
     nmjit_setcar, nmjit_setcdr, nmjit_string_equal, nmjit_string_lessp, nmjit_switch_lookup,
-    nmjit_symbol_function, nmjit_symbol_value, nmjit_type_of, nmjit_varref, nmjit_varset,
+    nmjit_symbol_function, nmjit_symbol_value, nmjit_type_of, nmjit_unbind, nmjit_varbind,
+    nmjit_varref, nmjit_varset,
 };
 use super::trampoline::{append_perf_map_entry, call_transition_trampolines, poll_trampoline};
 use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
@@ -430,7 +432,7 @@ impl SsaBuildSnapshot {
             .copied()
             .map(ir::ValueBits::from_value)
             .collect();
-        let func = build::build(build::BuildInput {
+        let func = build::build_allowing_osr_binds(build::BuildInput {
             ops,
             constants: &bits,
             cfg: &cfg,
@@ -620,17 +622,19 @@ fn compile_opt_ssa_with_direct_calls(
     let needs_ctx_helpers = validation.needs_ctx_helpers;
     let has_polls = validation.has_polls;
     let has_calls = validation.has_calls;
+    let has_binds = validation.has_binds;
     let inlined_pure_subrs = validation.inlined_pure_subrs
         | if options.inlines_sqrt {
             PURE_SUBR_BIT_SQRT
         } else {
             0
         };
-    // If any pure subr was inlined or this is a Main-only OSR entry, require Main's
-    // `world_heap != null` (parallel owners pass `world_heap == null` and
-    // reject cleanly before executing any iteration).
+    // If any pure subr was inlined, dynamic binds exist, or this is a Main-only
+    // OSR entry, require Main's `world_heap != null` (parallel owners pass
+    // `world_heap == null` and reject cleanly before executing any iteration).
     needs_world_heap |= inlined_pure_subrs != 0
         || needs_ctx_helpers
+        || has_binds
         || matches!(entry_kind, CompiledEntryKind::OsrEntry { .. });
     let poll_roots = compute_poll_roots(func);
     let max_poll_roots = poll_roots.values().map(Vec::len).max().unwrap_or(0);
@@ -670,6 +674,7 @@ fn compile_opt_ssa_with_direct_calls(
         jit_builder.symbol("nmjit_setcar", nmjit_setcar as *const u8);
         jit_builder.symbol("nmjit_setcdr", nmjit_setcdr as *const u8);
         jit_builder.symbol("nmjit_nconc", nmjit_nconc as *const u8);
+        jit_builder.symbol("nmjit_concat", nmjit_concat as *const u8);
     }
     if needs_pure_helpers {
         jit_builder.symbol("nmjit_length", nmjit_length as *const u8);
@@ -691,6 +696,17 @@ fn compile_opt_ssa_with_direct_calls(
         jit_builder.symbol("nmjit_symbol_value", nmjit_symbol_value as *const u8);
         jit_builder.symbol("nmjit_fboundp", nmjit_fboundp as *const u8);
         jit_builder.symbol("nmjit_plist_get", nmjit_plist_get as *const u8);
+        jit_builder.symbol("nmjit_varbind", nmjit_varbind as *const u8);
+        jit_builder.symbol("nmjit_unbind", nmjit_unbind as *const u8);
+        jit_builder.symbol(
+            "nmjit_save_current_buffer",
+            nmjit_save_current_buffer as *const u8,
+        );
+        jit_builder.symbol("nmjit_save_excursion", nmjit_save_excursion as *const u8);
+        jit_builder.symbol(
+            "nmjit_save_restriction",
+            nmjit_save_restriction as *const u8,
+        );
     }
     if let Some(ct) = call_tramps {
         jit_builder.symbol(
@@ -775,6 +791,11 @@ fn compile_opt_ssa_with_direct_calls(
         helper_ids.nconc = Some(
             module
                 .declare_function("nmjit_nconc", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.concat = Some(
+            module
+                .declare_function("nmjit_concat", Linkage::Import, &sig_rt_2i64_to_i32)
                 .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
         );
     }
@@ -864,6 +885,34 @@ fn compile_opt_ssa_with_direct_calls(
         helper_ids.plist_get = Some(
             module
                 .declare_function("nmjit_plist_get", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        let mut sig_rt_to_i32 = Signature::new(c_conv);
+        sig_rt_to_i32.params.push(AbiParam::new(types::I64));
+        sig_rt_to_i32.returns.push(AbiParam::new(types::I32));
+        helper_ids.varbind = Some(
+            module
+                .declare_function("nmjit_varbind", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.unbind = Some(
+            module
+                .declare_function("nmjit_unbind", Linkage::Import, &sig_rt_i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.save_current_buffer = Some(
+            module
+                .declare_function("nmjit_save_current_buffer", Linkage::Import, &sig_rt_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.save_excursion = Some(
+            module
+                .declare_function("nmjit_save_excursion", Linkage::Import, &sig_rt_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.save_restriction = Some(
+            module
+                .declare_function("nmjit_save_restriction", Linkage::Import, &sig_rt_to_i32)
                 .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
         );
     }
@@ -1033,7 +1082,7 @@ fn compile_opt_ssa_with_direct_calls(
         true,
         inlined_pure_subrs,
         has_polls && options.emit_polls,
-        has_calls,
+        has_calls || has_binds,
         osr_entry,
         if has_calls {
             direct_call_specs
@@ -1087,6 +1136,12 @@ struct NmjitHelperIds {
     type_of: Option<FuncId>,
     fboundp: Option<FuncId>,
     plist_get: Option<FuncId>,
+    concat: Option<FuncId>,
+    varbind: Option<FuncId>,
+    unbind: Option<FuncId>,
+    save_current_buffer: Option<FuncId>,
+    save_excursion: Option<FuncId>,
+    save_restriction: Option<FuncId>,
 }
 
 impl NmjitHelperIds {
@@ -1120,6 +1175,12 @@ impl NmjitHelperIds {
             type_of: decl(self.type_of),
             fboundp: decl(self.fboundp),
             plist_get: decl(self.plist_get),
+            concat: decl(self.concat),
+            varbind: decl(self.varbind),
+            unbind: decl(self.unbind),
+            save_current_buffer: decl(self.save_current_buffer),
+            save_excursion: decl(self.save_excursion),
+            save_restriction: decl(self.save_restriction),
         }
     }
 }
@@ -1149,6 +1210,12 @@ struct NmjitHelperRefs {
     type_of: Option<cranelift_codegen::ir::FuncRef>,
     fboundp: Option<cranelift_codegen::ir::FuncRef>,
     plist_get: Option<cranelift_codegen::ir::FuncRef>,
+    concat: Option<cranelift_codegen::ir::FuncRef>,
+    varbind: Option<cranelift_codegen::ir::FuncRef>,
+    unbind: Option<cranelift_codegen::ir::FuncRef>,
+    save_current_buffer: Option<cranelift_codegen::ir::FuncRef>,
+    save_excursion: Option<cranelift_codegen::ir::FuncRef>,
+    save_restriction: Option<cranelift_codegen::ir::FuncRef>,
 }
 
 struct SsaValidationSummary {
@@ -1158,6 +1225,7 @@ struct SsaValidationSummary {
     needs_ctx_helpers: bool,
     has_polls: bool,
     has_calls: bool,
+    has_binds: bool,
     inlined_pure_subrs: u8,
 }
 
@@ -1178,12 +1246,15 @@ fn validate_ssa_func(
             clif_type_for_rep(val.rep)?;
         }
     }
+    let mut has_binds = false;
     for frame in &func.frames {
-        if frame.handlers != 0 || frame.binds != 0 {
+        if frame.handlers != 0 {
             return Err(ParallelCompileError::Define(
-                "frames with active handlers or dynamic binds are not supported in Slice 3.2c"
-                    .into(),
+                "frames with active handlers are not supported in Slice 3.2c".into(),
             ));
+        }
+        if frame.binds != 0 {
+            has_binds = true;
         }
         if frame.stack.len() > MAX_DEOPT_SPILL_WORDS {
             return Err(ParallelCompileError::Define(format!(
@@ -1486,6 +1557,18 @@ fn validate_ssa_func(
                                     min_constants_len = min_constants_len.max(idx as usize + 1);
                                     needs_ctx_helpers = true;
                                 }
+                                Op::VarBind(idx) => {
+                                    min_constants_len = min_constants_len.max(idx as usize + 1);
+                                    needs_ctx_helpers = true;
+                                    has_binds = true;
+                                }
+                                Op::Unbind(_)
+                                | Op::SaveCurrentBuffer
+                                | Op::SaveExcursion
+                                | Op::SaveRestriction => {
+                                    needs_ctx_helpers = true;
+                                    has_binds = true;
+                                }
                                 _ => {}
                             }
                             needs_world_heap = true;
@@ -1507,6 +1590,7 @@ fn validate_ssa_func(
         needs_ctx_helpers,
         has_polls,
         has_calls,
+        has_binds,
         inlined_pure_subrs,
     })
 }
@@ -1567,11 +1651,19 @@ fn classify_opaque_op(op: &Op, array_offsets_ok: bool) -> OpaqueOpSupport {
                 OpaqueOpSupport::Unsupported
             }
         }
-        Op::Aset | Op::Cons | Op::Setcar | Op::Setcdr | Op::Nconc | Op::VarSet(_) => {
-            OpaqueOpSupport::SideEffecting
-        }
+        Op::Aset
+        | Op::Cons
+        | Op::Setcar
+        | Op::Setcdr
+        | Op::Nconc
+        | Op::VarSet(_)
+        | Op::VarBind(_)
+        | Op::Unbind(_)
+        | Op::SaveCurrentBuffer
+        | Op::SaveExcursion
+        | Op::SaveRestriction => OpaqueOpSupport::SideEffecting,
         Op::List(0) => OpaqueOpSupport::Pure,
-        Op::List(n) => {
+        Op::List(n) | Op::Concat(n) => {
             if *n <= MAX_NMJIT_LIST_ARGS {
                 OpaqueOpSupport::SideEffecting
             } else {
@@ -4000,6 +4092,86 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let h = self.helpers.varset.expect("varset helper declared");
                 self.emit_varset_words(h, sym_bits, val, frame)?;
                 return Ok(None);
+            }
+            Op::VarBind(idx) => {
+                let sym_bits = self.emit_load_const_slot(*idx);
+                let val = self.emit_as_tagged(args[0])?;
+                let h = self.helpers.varbind.expect("varbind helper declared");
+                self.emit_varset_words(h, sym_bits, val, frame)?;
+                return Ok(None);
+            }
+            Op::Unbind(n) => {
+                let rt = self.fb.use_var(self.v_rt);
+                let count = self.fb.ins().iconst(types::I64, i64::from(*n));
+                let h = self.helpers.unbind.expect("unbind helper declared");
+                let call = self.fb.ins().call(h, &[rt, count]);
+                let status = self.fb.inst_results(call)[0];
+                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
+                self.emit_mark_osr_progress();
+                return Ok(None);
+            }
+            Op::SaveCurrentBuffer => {
+                let rt = self.fb.use_var(self.v_rt);
+                let h = self
+                    .helpers
+                    .save_current_buffer
+                    .expect("save_current_buffer helper declared");
+                let call = self.fb.ins().call(h, &[rt]);
+                let status = self.fb.inst_results(call)[0];
+                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
+                self.emit_mark_osr_progress();
+                return Ok(None);
+            }
+            Op::SaveExcursion => {
+                let rt = self.fb.use_var(self.v_rt);
+                let h = self
+                    .helpers
+                    .save_excursion
+                    .expect("save_excursion helper declared");
+                let call = self.fb.ins().call(h, &[rt]);
+                let status = self.fb.inst_results(call)[0];
+                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
+                self.emit_mark_osr_progress();
+                return Ok(None);
+            }
+            Op::SaveRestriction => {
+                let rt = self.fb.use_var(self.v_rt);
+                let h = self
+                    .helpers
+                    .save_restriction
+                    .expect("save_restriction helper declared");
+                let call = self.fb.ins().call(h, &[rt]);
+                let status = self.fb.inst_results(call)[0];
+                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
+                self.emit_mark_osr_progress();
+                return Ok(None);
+            }
+            Op::Concat(n) => {
+                let nargs = *n as usize;
+                let args_ptr = if nargs == 0 {
+                    self.fb.ins().iconst(types::I64, 0)
+                } else {
+                    let slot = self.fb.create_sized_stack_slot(StackSlotData::new(
+                        StackSlotKind::ExplicitSlot,
+                        (nargs * 8) as u32,
+                        3,
+                    ));
+                    for (i, &arg) in args.iter().take(nargs).enumerate() {
+                        let v = self.emit_as_tagged(arg)?;
+                        self.fb
+                            .ins()
+                            .stack_store(types::I64, v, slot, (i * 8) as i32);
+                    }
+                    self.fb.ins().stack_addr(types::I64, slot, 0)
+                };
+                let n_val = self.fb.ins().iconst(types::I64, nargs as i64);
+                let h = self.helpers.concat.expect("concat helper declared");
+                let v = self.emit_helper_call_2(h, args_ptr, n_val, frame)?;
+                self.emit_tagged_for_rep(v, out)
             }
             other => {
                 return Err(ParallelCompileError::Define(format!(

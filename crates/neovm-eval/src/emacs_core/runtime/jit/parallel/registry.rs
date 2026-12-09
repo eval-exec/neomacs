@@ -4127,6 +4127,7 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
     }
     let has_backedge = bytecode_has_backward_branch(bc);
     let mut has_call = false;
+    let mut has_bind = false;
     let mut call_count: usize = 0;
     let mut compute_count: usize = 0;
     let mut has_heavy_compute = false;
@@ -4235,6 +4236,13 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             Op::VarSet(_) => {
                 let _ = pop(&callee_stack, &mut sp);
             }
+            Op::VarBind(_) => {
+                has_bind = true;
+                let _ = pop(&callee_stack, &mut sp);
+            }
+            Op::Unbind(_) | Op::SaveCurrentBuffer | Op::SaveExcursion | Op::SaveRestriction => {
+                has_bind = true;
+            }
             Op::Add1 | Op::Sub1 | Op::Negate => {
                 compute_count += 1;
                 let _ = pop(&callee_stack, &mut sp);
@@ -4289,7 +4297,7 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
                 let _ = pop(&callee_stack, &mut sp);
                 push(&mut callee_stack, &mut sp, 0);
             }
-            Op::List(n) if n <= super::ssa_compiler::MAX_NMJIT_LIST_ARGS => {
+            Op::List(n) | Op::Concat(n) if n <= super::ssa_compiler::MAX_NMJIT_LIST_ARGS => {
                 for _ in 0..n {
                     let _ = pop(&callee_stack, &mut sp);
                 }
@@ -4341,19 +4349,15 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
     }
     if !has_backedge {
         // Straight-line functions:
-        // - Call-free leaves (`!has_call`) take the zero-lock fast leaf entry
-        //   (`run_nmjit_leaf_fast_on_main`) and qualify at >= 8 ops (or >= 4 ops
-        //   with an inlined pure subr, e.g. `org-element--property-idx`,
-        //   `eieio-object-p`, `class-p`).
-        // - Straight-line functions with 1 cold/fallback call (e.g.
-        //   `org-element-type`, `eieio-barf-if-slot-unbound`,
-        //   `eieio-slot-descriptor-name`) qualify at >= 14 ops.
-        // - Straight-line dispatchers with 2+ calls stay on iterative
-        //   `Vm::run_loop` so hot calls avoid bouncing out to Rust.
-        if !has_call {
-            return ops.len() >= 8 || has_inlined_pure_subr;
-        }
-        return call_count == 1 && ops.len() >= 14;
+        // - Only compile call-free leaves (`!has_call`), which enter via the
+        //   zero-lock, zero-Arc, zero-bc_buf `run_nmjit_leaf_fast_on_main`
+        //   path (`>= 8` ops or `>= 4` ops with an inlined pure subr).
+        // - Straight-line functions with calls (e.g. `org-element-type`,
+        //   `eieio-oref`) stay on iterative `Vm::run_loop` so calls from
+        //   interpreted callers never break out to `dispatch_bytecode_call_from_stack`.
+        return !has_bind
+            && ((has_sqrt_call && ops.len() >= 32)
+                || (!has_call && (ops.len() >= 8 || has_inlined_pure_subr)));
     }
     // `S4`: Counted loops that merely dispatch `Op::Call` / `Op::CallBuiltin*`
     // (or are call-dominated: `call_count > compute_count`) cannot amortize

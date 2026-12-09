@@ -10,7 +10,7 @@ use smallvec::SmallVec;
 /// never a caller's prefix or a prologue entry outside this mirror.
 #[repr(transparent)]
 #[derive(Default, Debug)]
-pub(super) struct BindStack(SmallVec<[usize; 8]>);
+pub(crate) struct BindStack(SmallVec<[usize; 8]>);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub(super) enum FrameUnbindError {
@@ -113,6 +113,22 @@ impl BindStack {
         }
         self.truncate(keep);
         Ok(Some(FrameUnbindTarget(depth)))
+    }
+
+    /// Non-mutating check returning `(keep_len, target_specpdl_depth)` when
+    /// `count > 0` validly addresses a live mark below `specpdl_len`.
+    #[cfg(feature = "jit")]
+    #[inline]
+    pub(crate) fn peek_target(&self, count: usize, specpdl_len: usize) -> Option<(usize, usize)> {
+        if count == 0 {
+            return Some((self.len(), specpdl_len));
+        }
+        let keep = self.len().checked_sub(count)?;
+        let depth = self.0[keep];
+        if depth >= specpdl_len {
+            return None;
+        }
+        Some((keep, depth))
     }
 }
 

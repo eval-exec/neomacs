@@ -1936,6 +1936,51 @@ impl Context {
         Ok(())
     }
 
+    /// Zero-safepoint pure-storage unbind down to `target` for `nmjit`
+    /// `Op::Unbind`.
+    ///
+    /// Pre-checks every binding in `self.specpdl[target..]` BEFORE mutating
+    /// anything; returns `false` if any entry requires Lisp cleanup (variable
+    /// watchers, `unwind-protect`, non-plain `Let` fallback, `LetDefault`,
+    /// native unwind actions) so compiled code can deopt cleanly at the
+    /// `Op::Unbind` PC with zero side effects.
+    #[cfg(feature = "jit")]
+    pub(crate) fn try_unbind_pure_storage_to(&mut self, target: usize) -> bool {
+        if target > self.specpdl.len() {
+            return false;
+        }
+        for binding in &self.specpdl[target..] {
+            let pure = match binding {
+                SpecBinding::Let { sym_id, .. } => {
+                    !self.watchers.has_watchers(*sym_id)
+                        && self.obarray.get_by_id(*sym_id).is_some_and(|s| {
+                            s.redirect() == neovm_value::symbol::SymbolRedirect::Plainval
+                        })
+                }
+                SpecBinding::LetLocal { sym_id, .. } => !self.watchers.has_watchers(*sym_id),
+                SpecBinding::SaveCurrentBuffer { .. }
+                | SpecBinding::SaveExcursion { .. }
+                | SpecBinding::SaveRestriction { .. }
+                | SpecBinding::Nop => true,
+                _ => false,
+            };
+            if !pure {
+                return false;
+            }
+        }
+        while self.specpdl.len() > target {
+            let Some(binding) = self.specpdl.pop() else {
+                break;
+            };
+            let res = self.unbind_popped_binding(binding, PoppedBindingPolicy::PureStorage);
+            debug_assert!(
+                res.is_ok(),
+                "pure-storage pre-checked specpdl unbind must not fail: {res:?}"
+            );
+        }
+        true
+    }
+
     #[inline]
     #[deny(clippy::wildcard_enum_match_arm)]
     #[doc(hidden)]

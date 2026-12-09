@@ -16,7 +16,7 @@ use smallvec::SmallVec;
 
 #[path = "frame_bindings.rs"]
 mod frame_bindings;
-use frame_bindings::BindStack;
+pub(crate) use frame_bindings::BindStack;
 
 use super::arith_kind::ArithGenericKind;
 use super::chunk::ByteCodeFunction;
@@ -6056,12 +6056,12 @@ impl<'a> Vm<'a> {
         func: &ByteCodeFunction,
         frame_base: usize,
         target: usize,
-        aux_stack: &InterpreterFrameAuxStack,
+        aux_stack: &mut InterpreterFrameAuxStack,
         callers: &InterpreterCallerStack,
     ) -> OsrOutcome {
         use super::super::eval::NmjitOsrMainRun;
 
-        if !aux_stack.current_is_empty() {
+        if !aux_stack.current_mut().handlers.is_empty() {
             return OsrOutcome::Interpret {
                 pc: target,
                 retry: OsrRetry::Latch,
@@ -6088,34 +6088,36 @@ impl<'a> Vm<'a> {
         }
         let entry_spec_depth = self.ctx.specpdl.len();
         let entry_cond_depth = self.ctx.condition_stack_len();
-        let (pc, operands, handler_depth, retry_allowed) =
-            match self
-                .ctx
-                .run_nmjit_osr_on_main(func, target, frame_base, &mut func_value)
-            {
-                NmjitOsrMainRun::Pending => {
-                    return OsrOutcome::Interpret {
-                        pc: target,
-                        retry: OsrRetry::Allowed,
-                    };
-                }
-                NmjitOsrMainRun::NoTransfer => {
-                    return OsrOutcome::Interpret {
-                        pc: target,
-                        retry: OsrRetry::Latch,
-                    };
-                }
-                NmjitOsrMainRun::Returned(val) => return OsrOutcome::Returned(val),
-                NmjitOsrMainRun::Flow(flow) => return OsrOutcome::Flow(flow),
-                NmjitOsrMainRun::DeoptAt {
-                    pc,
-                    operands,
-                    handler_depth,
-                    retry_allowed,
-                } => (pc, operands, handler_depth, retry_allowed),
-            };
+        let bind_stack = &mut aux_stack.current_mut().bind_stack;
+        let (pc, operands, handler_depth, retry_allowed) = match self.ctx.run_nmjit_osr_on_main(
+            func,
+            target,
+            frame_base,
+            &mut func_value,
+            bind_stack,
+        ) {
+            NmjitOsrMainRun::Pending => {
+                return OsrOutcome::Interpret {
+                    pc: target,
+                    retry: OsrRetry::Allowed,
+                };
+            }
+            NmjitOsrMainRun::NoTransfer => {
+                return OsrOutcome::Interpret {
+                    pc: target,
+                    retry: OsrRetry::Latch,
+                };
+            }
+            NmjitOsrMainRun::Returned(val) => return OsrOutcome::Returned(val),
+            NmjitOsrMainRun::Flow(flow) => return OsrOutcome::Flow(flow),
+            NmjitOsrMainRun::DeoptAt {
+                pc,
+                operands,
+                handler_depth,
+                retry_allowed,
+            } => (pc, operands, handler_depth, retry_allowed),
+        };
         let handler_shape_matches = handler_depth == 0
-            && self.ctx.specpdl.len() == entry_spec_depth
             && self.ctx.condition_stack_len() == entry_cond_depth
             && operands.len() <= func.max_stack().get();
         let depth_matches =
@@ -6132,6 +6134,8 @@ impl<'a> Vm<'a> {
                 },
             };
         }
+        let resume_binds: Vec<usize> = bind_stack.as_slice().to_vec();
+        let resume_spec_base = resume_binds.first().copied().unwrap_or(entry_spec_depth);
         match self.ctx.grow_eval_stack(|ctx| {
             Vm::from_context(ctx).run_resumed_frame_latched(
                 func,
@@ -6139,8 +6143,8 @@ impl<'a> Vm<'a> {
                 pc,
                 &operands,
                 handler_depth,
-                &[],
-                entry_spec_depth,
+                &resume_binds,
+                resume_spec_base,
                 entry_cond_depth,
                 !retry_allowed,
             )
