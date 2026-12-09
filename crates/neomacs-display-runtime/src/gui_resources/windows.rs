@@ -36,10 +36,13 @@ pub(super) fn query(query: &GuiResourceQuery) -> Option<String> {
 }
 
 /// Read Win32 logical system colors from `Control Panel\Colors`, matching GNU
-/// `add_system_logical_colors_to_map` (`src/w32fns.c:883-927`):
+/// `add_system_logical_colors_to_map` (`src/w32fns.c:883-927` at `a360712c9d`,
+/// **UNATTESTED** against a Windows GNU Emacs 31.1 binary):
 /// - Open `HKCU\Control Panel\Colors`, falling back to `HKLM\Control Panel\Colors`
 ///   only when opening `HKCU` fails; never calls `GetSysColor`.
-/// - Stop enumeration at the first non-success error (matching `while (RegEnumValueA(...) == ERROR_SUCCESS)`).
+/// - Stop enumeration at the first non-success error or any value >= 64 bytes
+///   (matching `while (RegEnumValueA(..., color_buffer[64], ...) == ERROR_SUCCESS)`,
+///   where `winreg::enum_values` would otherwise grow its buffer on `ERROR_MORE_DATA`).
 /// - Do not filter out `REG_EXPAND_SZ` (GNU passes `NULL` for `lpType`).
 pub(super) fn read_system_logical_colors() -> Vec<(String, (u8, u8, u8))> {
     let key = HKCU
@@ -56,6 +59,9 @@ pub(super) fn read_system_logical_colors() -> Vec<(String, (u8, u8, u8))> {
         let Some(text) = decode_reg_string(&raw_value, true) else {
             continue;
         };
+        if text.len() >= 64 {
+            break;
+        }
         if let Some(entry) = super::windows_contract::system_logical_color_entry(&name, &text) {
             entries.push(entry);
         }

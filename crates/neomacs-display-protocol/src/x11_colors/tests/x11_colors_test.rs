@@ -152,19 +152,75 @@ fn compiled_table_matches_every_rgb_txt_entry() {
 }
 
 #[test]
-fn platform_color_map_resolves_standard_and_win32_policies_matching_gnu_contracts() {
-    let standard = PlatformColorMap::empty();
-    // Standard (Linux X11 `x_parse_color` / `XParseColor`): no whitespace trimming,
-    // case-insensitive `rgb:` prefix, full 16-bit numeric precision, no digit strip.
-    assert_eq!(standard.resolve_16bit("rgb:ff/00/00"), Some((65535, 0, 0)));
-    assert_eq!(standard.resolve_16bit("RGB:ff/00/00"), Some((65535, 0, 0)));
-    assert_eq!(standard.resolve_16bit("Red"), Some((65535, 0, 0)));
-    assert_eq!(standard.resolve_16bit(" red"), None);
-    assert_eq!(standard.resolve_16bit("red "), None);
-    assert_eq!(standard.resolve_16bit("#000100020003"), Some((1, 2, 3)));
-    assert_eq!(standard.resolve_16bit("red7"), None);
+fn platform_color_map_resolves_x11_ns_and_win32_policies_matching_gnu_contracts() {
+    let x11 = PlatformColorMap::empty();
+    // X11 (Linux `x_parse_color` / `XParseColor` / Xcms): no whitespace trimming,
+    // case-insensitive `rgb:` and `rgbi:` prefixes, full 16-bit numeric precision,
+    // no decimal triples, no trailing-digit approximation.
+    assert_eq!(x11.policy(), ColorResolutionPolicy::X11);
+    assert_eq!(x11.resolve_16bit("rgb:ff/00/00"), Some((65535, 0, 0)));
+    assert_eq!(x11.resolve_16bit("RGB:ff/00/00"), Some((65535, 0, 0)));
+    assert_eq!(x11.resolve_16bit("rgbi:1/0/0"), Some((65535, 0, 0)));
+    assert_eq!(x11.resolve_16bit("RGBI:1/0/0"), Some((65535, 0, 0)));
+    assert_eq!(x11.resolve_16bit("Rgbi:0/1/0"), Some((0, 65535, 0)));
+    assert_eq!(x11.resolve_16bit("Red"), Some((65535, 0, 0)));
+    assert_eq!(x11.resolve_16bit(" red"), None);
+    assert_eq!(x11.resolve_16bit("red "), None);
+    assert_eq!(x11.resolve_16bit("#000100020003"), Some((1, 2, 3)));
+    assert_eq!(x11.resolve_16bit("#fff"), Some((65535, 65535, 65535)));
+    assert_eq!(x11.resolve_16bit(""), None);
+    assert_eq!(x11.resolve_16bit("Grey50"), Some((32639, 32639, 32639)));
+    assert_eq!(x11.resolve_16bit("light blue"), Some((44461, 55512, 59110)));
+    assert_eq!(x11.resolve_16bit("LightBlue"), Some((44461, 55512, 59110)));
+    assert_eq!(x11.resolve_16bit("1 0 0"), None);
+    assert_eq!(x11.resolve_16bit(".5 .5 .5"), None);
+    assert_eq!(x11.resolve_16bit("red7"), None);
 
-    // Win32 (`x_to_w32_color` / `Fxw_color_values`, `src/w32fns.c:931-973, 6726-6729`):
+    // Ns (macOS `ns_get_color`, `src/nsterm.m:2191-2297`): strict lowercase
+    // `parse_color_spec` prefixes, decimal `[0, 1]` triples starting with
+    // `'0' | '1' | '.'`, and `etc/rgb.txt` fallback.
+    let ns = PlatformColorMap::ns();
+    assert_eq!(ns.policy(), ColorResolutionPolicy::Ns);
+    assert_eq!(ns.resolve_16bit("rgb:ff/00/00"), Some((65535, 0, 0)));
+    assert_eq!(ns.resolve_16bit("RGB:ff/00/00"), None);
+    assert_eq!(ns.resolve_16bit("rgbi:1/0/0"), Some((65535, 0, 0)));
+    assert_eq!(ns.resolve_16bit("RGBI:1/0/0"), None);
+    assert_eq!(ns.resolve_16bit("Rgbi:0/1/0"), None);
+    assert_eq!(ns.resolve_16bit("#000100020003"), Some((1, 2, 3)));
+    assert_eq!(ns.resolve_16bit("#fff"), Some((65535, 65535, 65535)));
+    assert_eq!(ns.resolve_16bit(""), None);
+    assert_eq!(ns.resolve_16bit("1 0 0"), Some((65535, 0, 0)));
+    assert_eq!(ns.resolve_16bit(".5 .5 .5"), Some((32768, 32768, 32768)));
+    assert_eq!(ns.resolve_16bit("0 0.5 1"), Some((0, 32768, 65535)));
+    assert_eq!(ns.resolve_16bit("1 0 0 extra"), Some((65535, 0, 0)));
+    assert_eq!(
+        ns.resolve_16bit("0.25 0.5 0.75"),
+        Some((16384, 32768, 49151))
+    );
+    assert_eq!(
+        ns.resolve_16bit("0.5e0 0.5 0.5"),
+        Some((32768, 32768, 32768))
+    );
+    assert_eq!(
+        ns.resolve_16bit("0.5 0.5 0.5e-1"),
+        Some((32768, 32768, 3277))
+    );
+    assert_eq!(ns.resolve_16bit("00 01 .5"), Some((0, 65535, 32768)));
+    assert_eq!(ns.resolve_16bit("1. 0. 0."), Some((65535, 0, 0)));
+    assert_eq!(ns.resolve_16bit("1\t0\n0"), Some((65535, 0, 0)));
+    assert_eq!(ns.resolve_16bit("1 0"), None);
+    assert_eq!(ns.resolve_16bit("2 0 0"), None);
+    assert_eq!(ns.resolve_16bit("-0.5 0 0"), None);
+    assert_eq!(ns.resolve_16bit(" 1 0 0"), None);
+    assert_eq!(ns.resolve_16bit("0.5,0.5,0.5"), None);
+    assert_eq!(ns.resolve_16bit(". . ."), None);
+    assert_eq!(ns.resolve_16bit("0.5abc 0 0"), None);
+    assert_eq!(ns.resolve_16bit("Grey50"), Some((32639, 32639, 32639)));
+    assert_eq!(ns.resolve_16bit("light blue"), Some((44461, 55512, 59110)));
+    assert_eq!(ns.resolve_16bit("LightBlue"), Some((44461, 55512, 59110)));
+
+    // Win32 (`x_to_w32_color` / `Fxw_color_values`, `src/w32fns.c:931-973, 6726-6729`,
+    // UNATTESTED against a Windows GNU Emacs 31.1 binary):
     // logical entries searched in reverse enumeration order (GNU conses onto front),
     // 8-bit truncation of numeric specs, trailing-digit stripping, no trimming.
     let win32 = PlatformColorMap::win32(vec![
@@ -194,6 +250,8 @@ fn platform_color_map_resolves_standard_and_win32_policies_matching_gnu_contract
     assert_eq!(win32.resolve_16bit("#000100020003"), Some((0, 0, 0)));
     assert_eq!(win32.resolve_16bit("rgb:ff/00/00"), Some((65535, 0, 0)));
     assert_eq!(win32.resolve_16bit("RGB:ff/00/00"), None);
+    assert_eq!(win32.resolve_16bit("RGBI:1/0/0"), None);
+    assert_eq!(win32.resolve_16bit("1 0 0"), None);
     // Trailing-digit stripping fallback (`src/w32fns.c:954-969`), exact match still wins.
     assert_eq!(win32.resolve_rgb8("red7"), Some((1, 2, 3)));
     assert_eq!(win32.resolve_rgb8("SystemWindow2"), Some((255, 250, 240)));

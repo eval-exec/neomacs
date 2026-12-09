@@ -268,9 +268,33 @@ fn windows_logical_system_colors_feed_all_color_queries_and_face_realization() {
     );
 
     // Second `x-open-connection` returns early without re-reading registry or
-    // clobbering user edits to `w32-color-map` (GNU `src/w32fns.c:7173`).
-    eval.eval_str(r#"(setq w32-color-map (cons '("UserCustom" . 123456) w32-color-map))"#)
+    // clobbering user edits to `w32-color-map` (GNU `src/w32fns.c:7173`, UNATTESTED).
+    // Live edits to `w32-color-map` are visible immediately to color queries
+    // and face realization (GNU `w32_color_map_lookup`, `src/w32fns.c:858`, UNATTESTED).
+    eval.eval_str(r#"(setq w32-color-map (cons '("UserCustom" . 255) w32-color-map))"#)
         .unwrap();
+    assert_eq!(
+        crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(
+            &eval,
+            vec![Value::string("UserCustom")],
+        )
+        .unwrap(),
+        Value::T,
+        "live edit to w32-color-map must be visible to xw-color-defined-p"
+    );
+    assert_eq!(
+        crate::emacs_core::xfaces::builtin_xw_color_values_ctx(
+            &eval,
+            vec![Value::string("usercustom2")],
+        )
+        .unwrap(),
+        Value::list(vec![
+            Value::fixnum(65535),
+            Value::fixnum(0),
+            Value::fixnum(0),
+        ]),
+        "live edit to w32-color-map must support case-insensitive + trailing-digit lookup"
+    );
     assert_eq!(
         builtin_x_open_connection(&mut eval, vec![Value::string("w32")]).unwrap(),
         Value::NIL
@@ -283,7 +307,7 @@ fn windows_logical_system_colors_feed_all_color_queries_and_face_realization() {
     assert_eq!(
         eval.eval_str(r#"(cdr (assoc "UserCustom" w32-color-map))"#)
             .unwrap(),
-        Value::fixnum(123456),
+        Value::fixnum(255),
         "second x-open-connection must not overwrite user edits to w32-color-map"
     );
 
@@ -482,4 +506,119 @@ fn x11_open_connection_skips_platform_logical_color_host_roundtrip_and_invalidat
 
     reset_terminal_runtime();
     reset_terminal_thread_locals();
+}
+
+#[test]
+fn cocoa_open_connection_selects_ns_color_policy_without_logical_color_roundtrip() {
+    use crate::emacs_core::terminal::pure::{
+        TerminalRuntimeConfig, configure_terminal_runtime, reset_terminal_runtime,
+        reset_terminal_thread_locals,
+    };
+
+    struct CountingCocoaHost {
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl DisplayHost for CountingCocoaHost {
+        fn graphical_connection_identity(
+            &self,
+            display: Option<&str>,
+        ) -> Result<Option<neomacs_display_protocol::GraphicalDisplayIdentity>, String> {
+            let identity = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+                neomacs_display_protocol::GraphicalBackend::Cocoa,
+                "macmini.local",
+            )
+            .unwrap();
+            match display {
+                None | Some("macmini.local") => Ok(Some(identity)),
+                Some(other) => Err(format!("unexpected display {other}")),
+            }
+        }
+
+        fn platform_logical_colors(&self) -> Vec<(String, (u8, u8, u8))> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Vec::new()
+        }
+
+        fn realize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    crate::test_utils::init_test_tracing();
+    reset_terminal_thread_locals();
+    reset_terminal_runtime();
+
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let identity = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+        neomacs_display_protocol::GraphicalBackend::Cocoa,
+        "macmini.local",
+    )
+    .unwrap();
+    configure_terminal_runtime(TerminalRuntimeConfig::window_system(identity));
+    eval.set_variable("initial-window-system", Value::symbol("neo"));
+    eval.set_variable("window-system", Value::symbol("neo"));
+    let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("selected frame")
+        .set_window_system(Some(Value::symbol("neo")));
+
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    eval.set_display_host(Box::new(CountingCocoaHost {
+        calls: Arc::clone(&calls),
+    }));
+
+    assert_eq!(
+        builtin_x_open_connection(&mut eval, vec![Value::string("macmini.local")]).unwrap(),
+        Value::NIL
+    );
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(
+        eval.platform_colors().policy(),
+        neomacs_display_protocol::ColorResolutionPolicy::Ns
+    );
+    assert_eq!(
+        crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(
+            &eval,
+            vec![Value::string("RGB:ff/00/00")],
+        )
+        .unwrap(),
+        Value::NIL,
+        "macOS Ns policy must reject uppercase RGB: prefix (GNU ns_get_color)"
+    );
+    assert_eq!(
+        crate::emacs_core::xfaces::builtin_xw_color_values_ctx(
+            &eval,
+            vec![Value::string(".5 .5 .5")],
+        )
+        .unwrap(),
+        Value::list(vec![
+            Value::fixnum(32768),
+            Value::fixnum(32768),
+            Value::fixnum(32768),
+        ]),
+        "macOS Ns policy must accept GNU ns_get_color decimal triples"
+    );
+
+    reset_terminal_runtime();
+    reset_terminal_thread_locals();
+}
+
+#[test]
+fn parse_w32_rgb_txt_file_matches_gnu_x_load_color_file_format() {
+    let parsed = parse_w32_rgb_txt_file(
+        "! comment\n# hash comment\n\n  173 216 230\tlight blue\r\n256 1 255 wrapped\n",
+    );
+    assert_eq!(
+        parsed,
+        vec![
+            ("light blue".to_string(), (173, 216, 230)),
+            ("wrapped".to_string(), (0, 1, 255)),
+        ]
+    );
 }
