@@ -4349,22 +4349,26 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
     }
     if !has_backedge {
         // Straight-line functions:
-        // - Only compile call-free leaves (`!has_call`), which enter via the
-        //   zero-lock, zero-Arc, zero-bc_buf `run_nmjit_leaf_fast_on_main`
-        //   path (`>= 8` ops or `>= 4` ops with an inlined pure subr).
-        // - Straight-line functions with calls (e.g. `org-element-type`,
-        //   `eieio-oref`) stay on iterative `Vm::run_loop` so calls from
-        //   interpreted callers never break out to `dispatch_bytecode_call_from_stack`.
-        return !has_bind
-            && ((has_sqrt_call && ops.len() >= 32)
-                || (!has_call && (ops.len() >= 8 || has_inlined_pure_subr)));
+        // - Call-free, bind-free leaves enter via the zero-lock, zero-`Arc`,
+        //   zero-`bc_buf` `run_nmjit_leaf_fast_on_main` path (`>= 8` ops or an
+        //   inlined pure subr).
+        // - Larger straight-line Elisp functions (`>= 24` ops, including
+        //   call-bearing / `let`-binding helpers such as `eieio-oref`,
+        //   `eieio-oset`, `org-element-type`, `avl-tree--do-enter`) compile on
+        //   the fast tier and chain native-to-native through `on_call`.
+        return (!has_bind && !has_call && (ops.len() >= 8 || has_inlined_pure_subr))
+            || (has_sqrt_call && ops.len() >= 32)
+            || ops.len() >= 24;
     }
-    // `S4`: Counted loops that merely dispatch `Op::Call` / `Op::CallBuiltin*`
-    // (or are call-dominated: `call_count > compute_count`) cannot amortize
-    // `CallGeneral` against `run_loop`'s iterative `Bcall`; require real
-    // numeric (`*`, `/`, `%`, or call-position `sqrt`) or vector (`aref`,
-    // `aset`) compute AND non-call-dominated ratio alongside calls.
-    !has_call || has_sqrt_call || (has_heavy_compute && call_count <= compute_count)
+    // `S4`: Tiny counted loops that merely dispatch `Op::Call` / `Op::CallBuiltin*`
+    // (such as `bytecode-call-loop` = 11 ops or 12–14 op unit fixtures) cannot
+    // amortize `CallGeneral` against `run_loop`'s iterative `Bcall`. Real
+    // call-bearing loops (`ops.len() >= 24`) and numeric/vector/sqrt loops
+    // amortize native dispatch and stay native-to-native via `on_call`.
+    !has_call
+        || has_sqrt_call
+        || (has_heavy_compute && call_count <= compute_count)
+        || ops.len() >= 24
 }
 
 #[cfg(all(test, feature = "jit"))]

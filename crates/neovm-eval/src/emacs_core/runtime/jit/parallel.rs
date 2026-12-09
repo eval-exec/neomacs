@@ -137,6 +137,8 @@ pub(crate) use runtime_v2::{
     itu_invalidation_seq, push_deopt_frames_to_context, push_native_roots, resolve_deopt_frames,
     resolve_deopt_frames_with_float_box, visit_native_root_slots_mut,
 };
+#[cfg(feature = "jit")]
+pub(crate) use runtime_v2::{MainNmjitFastState, MainNmjitRuntimeBox};
 
 #[cfg(feature = "jit")]
 enum EntryPlan {

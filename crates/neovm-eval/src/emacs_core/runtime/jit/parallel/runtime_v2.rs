@@ -546,6 +546,100 @@ pub(crate) struct NmjitPollContext<'a> {
     pub(crate) last_error: Option<RendezvousError>,
 }
 
+/// Persistent Main-thread fast-dispatch state paired with [`MainNmjitRuntimeBox`]
+/// so Main calls to compiled `nmjit` functions without `DirectCall` tables avoid
+/// per-call `OwnerRuntimeV2`, `WorldBases`, `NmjitPollContext`, and closure setup.
+#[cfg(feature = "jit")]
+pub(crate) struct MainNmjitFastState {
+    /// Active `Context::bc_buf` slot holding the active frame's GC-rooted
+    /// `ByteCode` `Value` (used to refresh `callee_constants_ptr` after GC).
+    pub(crate) func_root_slot: usize,
+    /// Active frame's `inlined_pure_subrs` bitmask.
+    pub(crate) pure_mask: u8,
+    /// Monotonic counter bumped on every `on_call` / `on_poll` transition so a
+    /// deopting frame knows in O(1) whether any transition occurred.
+    pub(crate) transition_seq: u64,
+    /// Monotonic counter bumped on every `on_poll` hit.
+    pub(crate) poll_hits: u64,
+    /// Active `Flow` raised during `on_call` / `on_poll`, consumed by the frame
+    /// that observes `Signal` / `Interrupt`.
+    pub(crate) pending_flow: Option<neovm_value::error::Flow>,
+    /// Pointer to the owning `NmjitMainEraCache` (`*const ()` to avoid module
+    /// cycles) kept alive by the outermost `run_nmjit_fast_on_main` `Arc` pin.
+    pub(crate) era_cache_ptr: *const (),
+}
+
+/// Era-scoped persistent Main-thread [`OwnerRuntimeV2`] + [`WorldBases`] +
+/// [`MainNmjitFastState`] allocated ONCE inside `NmjitMainEraCache`.
+///
+/// # Safety
+/// Accessed exclusively on Main while holding `&mut Context` (`BatonWorldTurn`).
+#[cfg(feature = "jit")]
+pub(crate) struct MainNmjitRuntimeBox {
+    rt: std::cell::UnsafeCell<Box<OwnerRuntimeV2>>,
+    bases: std::cell::UnsafeCell<Box<WorldBases>>,
+    state: std::cell::UnsafeCell<Box<MainNmjitFastState>>,
+}
+
+#[cfg(feature = "jit")]
+// SAFETY: Owned by `NmjitMainEraCache` and accessed exclusively from Main under
+// `&mut Context` (`BatonWorldTurn`). Never shared concurrently across threads.
+unsafe impl Send for MainNmjitRuntimeBox {}
+#[cfg(feature = "jit")]
+unsafe impl Sync for MainNmjitRuntimeBox {}
+
+#[cfg(feature = "jit")]
+impl MainNmjitRuntimeBox {
+    pub(crate) fn new(registry: &NmjitCodeRegistry) -> Self {
+        let bases = Box::new(WorldBases::new(std::ptr::null(), itu_invalidation_seq()));
+        let mut state = Box::new(MainNmjitFastState {
+            func_root_slot: 0,
+            pure_mask: 0,
+            transition_seq: 0,
+            poll_hits: 0,
+            pending_flow: None,
+            era_cache_ptr: std::ptr::null(),
+        });
+        let mut rt = Box::new(OwnerRuntimeV2::new_with_deopt_ptr(
+            neovm_value::quit::ASYNC_ATTENTION.main_poll_word_ptr(),
+            &bases,
+            registry,
+            std::ptr::null_mut(),
+            u32::MAX,
+        ));
+        rt.poll_ctx = std::ptr::from_mut(&mut *state).cast::<()>();
+        rt.poll_ctx_is_main_fast = 1;
+        rt.native_depth = 1;
+        Self {
+            rt: std::cell::UnsafeCell::new(rt),
+            bases: std::cell::UnsafeCell::new(bases),
+            state: std::cell::UnsafeCell::new(state),
+        }
+    }
+
+    /// Borrow mutable raw pointers to the persistent `(rt, bases, state)`.
+    ///
+    /// # Safety
+    /// Caller must hold exclusive Main-thread `&mut Context` (`BatonWorldTurn`).
+    #[inline(always)]
+    pub(crate) unsafe fn parts_ptr(
+        &self,
+    ) -> (
+        *mut OwnerRuntimeV2,
+        *mut WorldBases,
+        *mut MainNmjitFastState,
+    ) {
+        // SAFETY: `Box` heap addresses are stable; exclusive Main access upheld by caller.
+        unsafe {
+            (
+                std::ptr::from_mut(&mut **self.rt.get()),
+                std::ptr::from_mut(&mut **self.bases.get()),
+                std::ptr::from_mut(&mut **self.state.get()),
+            )
+        }
+    }
+}
+
 /// Bitmask of pure primitive subrs inlined by an `nmjit` compiled leaf
 /// (`NmjitLoopDispatch::inlined_pure_subrs`). Every set bit must remain bound
 /// to its canonical primitive subr (with no compiler overrides or
@@ -648,6 +742,10 @@ pub(crate) struct OwnerRuntimeV2 {
     /// and after every `on_call`/`on_poll` transition so mid-activation `fset`
     /// deopts cleanly before the next inlined pure subr.
     pub(crate) pure_subr_guard_ok: u8,
+    /// Offset 132 (in existing alignment pad before `world_ctx`): `1` when
+    /// `poll_ctx` points to Main's persistent [`MainNmjitFastState`] instead of
+    /// a per-call closure-backed [`NmjitPollContext`].
+    pub(crate) poll_ctx_is_main_fast: u8,
     /// Offset 136: raw pointer to Main's [`Context`] while Main exclusively
     /// holds `BatonWorldTurn` (null on turn-free parallel owner threads and
     /// cleared across every native -> Rust transition).
@@ -744,6 +842,7 @@ impl OwnerRuntimeV2 {
             symbols_with_pos_enabled: 0,
             call_is_direct_builtin: 0,
             pure_subr_guard_ok: 0,
+            poll_ctx_is_main_fast: 0,
             world_ctx: std::ptr::null_mut(),
             helper_out: Value::NIL.bits() as u64,
             bind_stack_ptr: std::ptr::null_mut(),

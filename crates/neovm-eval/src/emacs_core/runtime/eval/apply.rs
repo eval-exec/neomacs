@@ -3112,6 +3112,28 @@ impl Context {
         is_osr: bool,
         bind_stack: &mut super::super::bytecode::vm::BindStack,
     ) -> NmjitMainRunResult {
+        // Single `Arc::clone` keeps `registry`, `turn_stats`, `ring_waiter`,
+        // and the pre-pinned `main_anchor_head` alive across any era change.
+        let Some(era_cache) = self.cached_nmjit_era.as_ref().map(std::sync::Arc::clone) else {
+            return NmjitMainRunResult::EntryFallback;
+        };
+        self.execute_nmjit_main_dispatch_with_era(
+            &era_cache, dispatch, bc_data, args, func_value, is_osr, bind_stack,
+        )
+    }
+
+    #[cfg(feature = "jit")]
+    #[inline(never)]
+    fn execute_nmjit_main_dispatch_with_era(
+        &mut self,
+        era_cache: &std::sync::Arc<super::NmjitMainEraCache>,
+        dispatch: crate::emacs_core::jit::parallel::NmjitLoopDispatch,
+        bc_data: &super::super::bytecode::ByteCodeFunction,
+        args: &mut [Value],
+        func_value: &mut Value,
+        is_osr: bool,
+        bind_stack: &mut super::super::bytecode::vm::BindStack,
+    ) -> NmjitMainRunResult {
         use super::parallel_entry::driver_core::RingWaiter;
         use crate::emacs_core::jit::parallel::{
             DeoptReason, DirectCallResolve, DirectCallSpec, MAX_DIRECT_CALL_SLOTS, NmjitCallStatus,
@@ -3186,11 +3208,6 @@ impl Context {
         if pure_mask != 0 && (!self.pure_subrs_active(pure_mask) || self.depth >= self.max_depth) {
             return NmjitMainRunResult::EntryFallback;
         }
-        // Single `Arc::clone` keeps `registry`, `turn_stats`, `ring_waiter`,
-        // and the pre-pinned `main_anchor_head` alive across any era change.
-        let Some(era_cache) = self.cached_nmjit_era.as_ref().map(std::sync::Arc::clone) else {
-            return NmjitMainRunResult::EntryFallback;
-        };
         let registry: &NmjitCodeRegistry = &era_cache.registry;
         let turn_stats = &era_cache.turn_stats;
         // Cold `maybe_quit()` safety boundary: `maybe_quit()` can invoke
@@ -3575,9 +3592,14 @@ impl Context {
                 && !ctx.obarray.debug_on_next_call_armed_fast()
                 && ctx.maybe_quit_hot_ok()
                 && ctx.depth < ctx.max_depth
-                && let Some(sym_id) = callee.as_bare_symbol_id()
-                && let Some(callee_val) = ctx.obarray.symbol_function_id(sym_id)
-                && callee_val.veclike_type() == Some(VecLikeType::ByteCode)
+                && let Some(callee_val) = if callee.veclike_type() == Some(VecLikeType::ByteCode) {
+                    Some(callee)
+                } else {
+                    callee
+                        .as_bare_symbol_id()
+                        .and_then(|sym_id| ctx.obarray.symbol_function_id(sym_id))
+                        .filter(|v| v.veclike_type() == Some(VecLikeType::ByteCode))
+                }
                 && let Some(callee_bc) = callee_val.get_bytecode_data()
                 && let Some(cd) = registry_ref.probe_compiled_dispatch_lockfree(callee_bc)
                 && cd.is_direct_call_leaf()
@@ -3748,20 +3770,23 @@ impl Context {
             // `S2`: Root `callee` and `call_args_slice` in `ctx.bc_buf` BEFORE
             // `maybe_quit()` / depth / `ctx.apply` (which can trigger GC before
             // `push_backtrace_frame` runs).
+            let nargs = call_args_slice.len();
             let call_roots_base = ctx.bc_buf.len();
             ctx.bc_buf.push(callee);
             ctx.bc_buf.extend_from_slice(call_args_slice);
             let res = if is_direct_builtin {
                 let rooted_callee = ctx.bc_buf[call_roots_base];
-                let call_args = LispArgVec::from_slice(&ctx.bc_buf[call_roots_base + 1..]);
                 if let Some(sym) = rooted_callee.as_bare_symbol_id().or_else(|| {
                     rooted_callee
                         .as_symbol_with_pos_sym()
                         .and_then(|s| s.as_bare_symbol_id())
                 }) {
                     let mut vm = super::super::bytecode::Vm::from_context(ctx);
-                    vm.callbuiltinsym_for_jit(sym, call_args)
+                    // SAFETY: `ctx.bc_buf[call_roots_base + 1..call_roots_base + 1 + nargs]`
+                    // was just staged above and stays rooted for the entire call.
+                    unsafe { vm.callbuiltinsym_from_stack_for_jit(sym, call_roots_base + 1, nargs) }
                 } else {
+                    let call_args = LispArgVec::from_slice(&ctx.bc_buf[call_roots_base + 1..]);
                     ctx.apply(rooted_callee, call_args)
                 }
             } else {
@@ -3803,8 +3828,164 @@ impl Context {
                 // Re-read GC-rooted (potentially moved during `maybe_quit`) callee
                 // and arguments from `ctx.bc_buf`.
                 let rooted_callee = ctx.bc_buf[call_roots_base];
-                let call_args = LispArgVec::from_slice(&ctx.bc_buf[call_roots_base + 1..]);
-                ctx.apply(rooted_callee, call_args)
+                let fast_target = if !ctx.obarray.debug_on_next_call_armed_fast()
+                    && !ctx.compiler_function_overrides_active()
+                {
+                    if matches!(
+                        rooted_callee.kind(),
+                        ValueKind::Subr(_)
+                            | ValueKind::Veclike(VecLikeType::Subr | VecLikeType::ByteCode)
+                    ) {
+                        Some(rooted_callee)
+                    } else {
+                        rooted_callee
+                            .as_bare_symbol_id()
+                            .and_then(|sym_id| ctx.obarray.symbol_function_id(sym_id))
+                    }
+                } else {
+                    None
+                };
+                if let Some(cell) = fast_target
+                    && matches!(
+                        cell.kind(),
+                        ValueKind::Subr(_) | ValueKind::Veclike(VecLikeType::Subr)
+                    )
+                    && let Some(resolved) =
+                        super::super::bytecode::vm::ResolvedBuiltinCallee::from_subr_value(cell)
+                {
+                    // Fast Sub-case 3: direct Rust built-in subr dispatch on
+                    // the staged `bc_buf` span (zero `LispArgVec`, zero `ctx.apply`).
+                    // SAFETY: `bc_buf[call_roots_base + 1..call_roots_base + 1 + nargs]`
+                    // is staged and rooted for the duration of the call.
+                    unsafe {
+                        super::super::bytecode::Vm::call_resolved_builtin_symbol_for_jit(
+                            ctx,
+                            rooted_callee,
+                            call_roots_base + 1,
+                            nargs,
+                            resolved,
+                        )
+                    }
+                } else if nargs <= 8
+                    && let Some(callee_val) = fast_target
+                    && callee_val.veclike_type() == Some(VecLikeType::ByteCode)
+                    && let Some(callee_bc) = callee_val.get_bytecode_data()
+                    && let Some(cd) = registry_ref.probe_compiled_dispatch_lockfree(callee_bc)
+                    && nargs >= cd.nargs()
+                    && nargs <= cd.max_args()
+                    && callee_bc.constants().len() >= cd.min_constants_len()
+                    && (cd.inlined_pure_subrs() == 0
+                        || (ctx.pure_subrs_active(cd.inlined_pure_subrs())
+                            && ctx.depth + 1 < ctx.max_depth))
+                    && let Some(saved_bc_stack) = super::super::bytecode::vm::charge_bytecode_frame(
+                        ctx,
+                        callee_bc.max_stack().get(),
+                    )
+                {
+                    // Fast Sub-case 2: direct native-to-native `nmjit` call
+                    // (uses `run_nmjit_fast_on_main` when `!cd.has_direct_calls()`,
+                    // or reuses `era_cache` in `execute_nmjit_main_dispatch_with_era`).
+                    let mut local_args = [Value::NIL; 8];
+                    local_args[..nargs].copy_from_slice(
+                        &ctx.bc_buf[call_roots_base + 1..call_roots_base + 1 + nargs],
+                    );
+                    let bt = ctx.push_backtrace_frame_from_bc_stack(
+                        rooted_callee,
+                        call_roots_base + 1,
+                        nargs,
+                    );
+                    ctx.depth += 1;
+                    let mut callee_func_val = callee_val;
+                    let call_res = if !cd.has_direct_calls() && ctx.maybe_quit_hot_ok() {
+                        if let Some(res) = ctx.run_nmjit_fast_on_main(
+                            cd,
+                            callee_bc,
+                            &mut local_args[..nargs],
+                            &mut callee_func_val,
+                        ) {
+                            res
+                        } else {
+                            ctx.bytecode_stack_position = saved_bc_stack;
+                            let callee_bc =
+                                callee_func_val.get_bytecode_data().unwrap_or(callee_bc);
+                            let fallback_args = LispArgVec::from_slice(
+                                &ctx.bc_buf[call_roots_base + 1..call_roots_base + 1 + nargs],
+                            );
+                            let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                            vm.execute_with_func_value(callee_bc, fallback_args, callee_func_val)
+                        }
+                    } else {
+                        let entry_specpdl_base = ctx.specpdl.len();
+                        let mut child_bind_stack = super::super::bytecode::vm::BindStack::new();
+                        let run_res = ctx.execute_nmjit_main_dispatch_with_era(
+                            era_cache,
+                            cd,
+                            callee_bc,
+                            &mut local_args[..nargs],
+                            &mut callee_func_val,
+                            false,
+                            &mut child_bind_stack,
+                        );
+                        match run_res {
+                            NmjitMainRunResult::Returned(val) => {
+                                if ctx.specpdl.len() > entry_specpdl_base {
+                                    ctx.unbind_to_with_result(entry_specpdl_base, Ok(val))
+                                } else {
+                                    Ok(val)
+                                }
+                            }
+                            NmjitMainRunResult::Flow(flow) => {
+                                if ctx.specpdl.len() > entry_specpdl_base {
+                                    ctx.unbind_to_with_result(entry_specpdl_base, Err(flow))
+                                } else {
+                                    Err(flow)
+                                }
+                            }
+                            NmjitMainRunResult::DeoptAt {
+                                pc,
+                                operands,
+                                handler_depth,
+                            } => {
+                                let callee_bc =
+                                    callee_func_val.get_bytecode_data().unwrap_or(callee_bc);
+                                let condition_stack_base = ctx.condition_stack.len();
+                                let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                                vm.run_resumed_frame_latched(
+                                    callee_bc,
+                                    callee_func_val,
+                                    pc,
+                                    &operands,
+                                    handler_depth,
+                                    child_bind_stack.as_slice(),
+                                    entry_specpdl_base,
+                                    condition_stack_base,
+                                    true,
+                                )
+                            }
+                            NmjitMainRunResult::EntryFallback
+                            | NmjitMainRunResult::RetryAfterQuit => {
+                                ctx.bytecode_stack_position = saved_bc_stack;
+                                let callee_bc =
+                                    callee_func_val.get_bytecode_data().unwrap_or(callee_bc);
+                                let fallback_args = LispArgVec::from_slice(
+                                    &ctx.bc_buf[call_roots_base + 1..call_roots_base + 1 + nargs],
+                                );
+                                let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                                vm.execute_with_func_value(
+                                    callee_bc,
+                                    fallback_args,
+                                    callee_func_val,
+                                )
+                            }
+                        }
+                    };
+                    ctx.bytecode_stack_position = saved_bc_stack;
+                    ctx.depth -= 1;
+                    ctx.finish_traced_builtin_call(bt, call_res)
+                } else {
+                    let call_args = LispArgVec::from_slice(&ctx.bc_buf[call_roots_base + 1..]);
+                    ctx.apply(rooted_callee, call_args)
+                }
             };
             ctx.bc_buf.truncate(call_roots_base);
             refresh_after_transition(ctx, registry_ref, rt_ref);
@@ -3971,12 +4152,16 @@ impl Context {
         let (poll_flow, local_poll_hits, transition_call_occurred) = transition_state.into_inner();
         let any_call_occurred = transition_call_occurred || direct_call_executed;
         // Write back GC-traced (potentially relocated) copies of `func_value`
-        // and `args` BEFORE truncating `bc_buf` so any pc-0 fallback rerun or
-        // mid-body resume after a moving GC during `on_poll` sees live post-GC
-        // words (`R5` / `S5`). Re-derive `bc_data` from the written-back
-        // `func_value` for all post-call uses.
-        *func_value = self.bc_buf[saved_bc_buf];
-        args.copy_from_slice(&self.bc_buf[saved_bc_buf + 1..saved_bc_buf + 1 + args.len()]);
+        // and `args` BEFORE truncating `bc_buf` whenever a poll, transition
+        // call, or deopt occurred so any pc-0 fallback rerun or mid-body
+        // resume after a moving GC sees live post-GC words (`R5` / `S5`).
+        if local_poll_hits > 0
+            || transition_call_occurred
+            || matches!(outcome, Ok(NmjitRunOutcome::Deopt))
+        {
+            *func_value = self.bc_buf[saved_bc_buf];
+            args.copy_from_slice(&self.bc_buf[saved_bc_buf + 1..saved_bc_buf + 1 + args.len()]);
+        }
         self.bc_buf.truncate(saved_bc_buf);
         let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
 
@@ -4153,7 +4338,6 @@ impl Context {
         );
         let mut deopt_out_buf = std::mem::MaybeUninit::<NmjitDeoptOut>::uninit();
         let deopt_out_ptr = NmjitDeoptOut::init_header(&mut deopt_out_buf);
-        let depth_limit = u32::try_from(self.lisp_eval_depth_room()).unwrap_or(u32::MAX);
         let itu_has_compiled = self.itu.has_compiled();
         let symbols_with_pos_enabled = self.symbols_with_pos_enabled;
         let ctx_ptr: *mut Context = std::ptr::from_mut(self);
@@ -4171,7 +4355,7 @@ impl Context {
             &world_bases,
             unsafe { &*registry_ptr },
             deopt_out_ptr,
-            depth_limit,
+            u32::MAX,
         );
         rt.native_depth = 1;
         rt.set_callee(*func_value, constants);
@@ -4199,7 +4383,9 @@ impl Context {
         drop(rt);
         match NmjitLoopExit::checked(status) {
             Some(NmjitLoopExit::Returned) => {
-                if let Some(era) = self.cached_nmjit_era.as_deref() {
+                if let Some(era) = self.cached_nmjit_era.as_deref()
+                    && era.ring_waiter.is_some()
+                {
                     era.turn_stats
                         .nmjit_dispatches
                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -4208,7 +4394,9 @@ impl Context {
                 Some(Ok(unsafe { Value::from_bits(out_bits) }))
             }
             Some(NmjitLoopExit::ReturnedF64) => {
-                if let Some(era) = self.cached_nmjit_era.as_deref() {
+                if let Some(era) = self.cached_nmjit_era.as_deref()
+                    && era.ring_waiter.is_some()
+                {
                     era.turn_stats
                         .nmjit_dispatches
                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -4272,6 +4460,1033 @@ impl Context {
         }
     }
 
+    /// Persistent-runtime fast entry on Main for compiled `nmjit` functions
+    /// without `DirectCall` tables (`!dispatch.has_direct_calls()`).
+    ///
+    /// Reuses `NmjitMainEraCache::main_fast_rt` in place (zero per-call
+    /// `OwnerRuntimeV2::new`, `WorldBases::new`, `NmjitPollContext`, closure
+    /// captures, `RefCell`, or `MainAnchorPublishGuard` on native-to-native
+    /// calls).
+    #[cfg(feature = "jit")]
+    #[inline]
+    fn run_nmjit_fast_on_main(
+        &mut self,
+        dispatch: crate::emacs_core::jit::parallel::NmjitLoopDispatch,
+        bc_data: &super::super::bytecode::ByteCodeFunction,
+        args: &mut [Value],
+        func_value: &mut Value,
+    ) -> Option<EvalResult> {
+        use crate::emacs_core::jit::parallel::{
+            DeoptReason, NmjitDeoptOut, NmjitLoopExit, resolve_deopt_frames_with_float_box,
+        };
+        static ALWAYS_POLL_ONE: u64 = 1;
+
+        let pure_mask = dispatch.inlined_pure_subrs();
+        if pure_mask != 0 && (!self.pure_subrs_active(pure_mask) || self.depth >= self.max_depth) {
+            return None;
+        }
+        let constants = bc_data.constants().as_slice();
+        if args.len() < dispatch.nargs()
+            || args.len() > dispatch.max_args()
+            || constants.len() < dispatch.min_constants_len()
+        {
+            return None;
+        }
+        let Some(era_cache) = self.cached_nmjit_era.as_ref().map(std::sync::Arc::clone) else {
+            return None;
+        };
+        let (rt_ptr, bases_ptr, state_ptr) = unsafe { era_cache.main_fast_rt.parts_ptr() };
+        unsafe {
+            if (*bases_ptr).function_epoch_ptr.is_null() {
+                (*bases_ptr).function_epoch_ptr = self.obarray.function_epoch_word_ptr();
+            }
+        }
+        let func_root_slot = self.bc_buf.len();
+        self.bc_buf.push(*func_value);
+
+        let entry_specpdl_base = self.specpdl.len();
+        let mut bind_stack = super::super::bytecode::vm::BindStack::new();
+        let mut deopt_out_buf = std::mem::MaybeUninit::<NmjitDeoptOut>::uninit();
+        let deopt_out_ptr = NmjitDeoptOut::init_header(&mut deopt_out_buf);
+        let poll_word_ptr = if self.throw_on_input_bound() {
+            std::ptr::from_ref(&ALWAYS_POLL_ONE)
+        } else {
+            neovm_value::quit::ASYNC_ATTENTION.main_poll_word_ptr()
+        };
+        let itu_has_compiled = self.itu.has_compiled();
+        let symbols_with_pos_enabled = self.symbols_with_pos_enabled;
+        let ctx_ptr: *mut Context = std::ptr::from_mut(self);
+
+        let (
+            prev_callee_func,
+            prev_callee_consts,
+            prev_deopt_out,
+            prev_bind_stack,
+            prev_poll_word,
+            prev_world_heap,
+            prev_world_ctx,
+            prev_last_anchor,
+            prev_func_root_slot,
+            prev_pure_mask,
+            prev_era_cache_ptr,
+            seq_before,
+            polls_before,
+        ) = unsafe {
+            let rt = &mut *rt_ptr;
+            let state = &mut *state_ptr;
+            let saved = (
+                rt.callee_func,
+                rt.callee_constants_ptr,
+                rt.deopt_out,
+                rt.bind_stack_ptr,
+                rt.poll_word_ptr,
+                rt.world_heap,
+                rt.world_ctx,
+                rt.last_native_frame
+                    .load(std::sync::atomic::Ordering::Relaxed),
+                state.func_root_slot,
+                state.pure_mask,
+                state.era_cache_ptr,
+                state.transition_seq,
+                state.poll_hits,
+            );
+            rt.callee_func = func_value.bits() as u64;
+            rt.callee_constants_ptr = constants.as_ptr().cast::<u64>();
+            rt.deopt_out = deopt_out_ptr;
+            rt.bind_stack_ptr = std::ptr::from_mut(&mut bind_stack).cast::<()>();
+            rt.poll_word_ptr = poll_word_ptr;
+            rt.itu_has_compiled = u8::from(itu_has_compiled);
+            rt.symbols_with_pos_enabled = u8::from(symbols_with_pos_enabled);
+            rt.pure_subr_guard_ok = 1;
+            rt.direct_calls_ptr = std::ptr::null();
+            rt.direct_calls_len = 0;
+            rt.last_native_frame.store(
+                era_cache
+                    .main_anchor_head
+                    .load(std::sync::atomic::Ordering::Relaxed),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            rt.set_world_heap(std::ptr::from_mut(&mut *(*ctx_ptr).tagged_heap));
+            rt.set_world_ctx(ctx_ptr);
+            state.func_root_slot = func_root_slot;
+            state.pure_mask = pure_mask;
+            state.era_cache_ptr = std::ptr::from_ref(&*era_cache).cast::<()>();
+            saved
+        };
+
+        #[cfg(test)]
+        TEST_MAIN_NMJIT_ENTERED.fetch_add(1, std::sync::atomic::Ordering::Release);
+
+        let mut out_bits: usize = Value::NIL.bits();
+        let status = unsafe {
+            dispatch.invoke_leaf_raw(
+                &mut *rt_ptr,
+                args.as_ptr().cast::<usize>(),
+                args.len(),
+                &mut out_bits,
+            )
+        };
+
+        let (any_transition, any_poll, pending_flow) = unsafe {
+            let rt = &mut *rt_ptr;
+            let state = &mut *state_ptr;
+            rt.callee_func = prev_callee_func;
+            rt.callee_constants_ptr = prev_callee_consts;
+            rt.deopt_out = prev_deopt_out;
+            rt.bind_stack_ptr = prev_bind_stack;
+            rt.poll_word_ptr = prev_poll_word;
+            rt.world_heap = prev_world_heap;
+            rt.world_ctx = prev_world_ctx;
+            rt.last_native_frame
+                .store(prev_last_anchor, std::sync::atomic::Ordering::Relaxed);
+            state.func_root_slot = prev_func_root_slot;
+            state.pure_mask = prev_pure_mask;
+            state.era_cache_ptr = prev_era_cache_ptr;
+            (
+                state.transition_seq != seq_before,
+                state.poll_hits != polls_before,
+                state.pending_flow.take(),
+            )
+        };
+
+        if any_transition || status == NmjitLoopExit::Deopt as i32 {
+            *func_value = self.bc_buf[func_root_slot];
+        }
+        self.bc_buf.truncate(func_root_slot);
+
+        if status == NmjitLoopExit::Returned as i32 && pending_flow.is_none() {
+            if era_cache.ring_waiter.is_some() {
+                era_cache
+                    .turn_stats
+                    .nmjit_dispatches
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            let val = unsafe { Value::from_bits(out_bits) };
+            return if self.specpdl.len() > entry_specpdl_base {
+                Some(self.unbind_to_with_result(entry_specpdl_base, Ok(val)))
+            } else {
+                Some(Ok(val))
+            };
+        }
+
+        if (any_poll || status == NmjitLoopExit::ReturnedF64 as i32)
+            && era_cache.ring_waiter.is_some()
+        {
+            era_cache
+                .turn_stats
+                .nmjit_dispatches
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        if let Some(flow) = pending_flow {
+            return if self.specpdl.len() > entry_specpdl_base {
+                Some(self.unbind_to_with_result(entry_specpdl_base, Err(flow)))
+            } else {
+                Some(Err(flow))
+            };
+        }
+        match NmjitLoopExit::checked(status) {
+            Some(NmjitLoopExit::ReturnedF64) => {
+                let val = Value::make_float(f64::from_bits(out_bits as u64));
+                if self.specpdl.len() > entry_specpdl_base {
+                    Some(self.unbind_to_with_result(entry_specpdl_base, Ok(val)))
+                } else {
+                    Some(Ok(val))
+                }
+            }
+            Some(NmjitLoopExit::Deopt) => {
+                let deopt_out =
+                    unsafe { NmjitDeoptOut::assume_init_after_deopt(&mut deopt_out_buf) };
+                let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
+                if deopt_out.reason != DeoptReason::InterruptOrClosing as u32
+                    && deopt_out.reason != DeoptReason::Fallback as u32
+                {
+                    let _ = era_cache
+                        .registry
+                        .record_deopt_and_maybe_retire(dispatch.id(), bc_data);
+                }
+                if dispatch.supports_mid_body_deopt()
+                    && deopt_out.deopt_id != 0
+                    && deopt_out.reason != DeoptReason::Fallback as u32
+                    && let Some(desc) = era_cache
+                        .registry
+                        .deopt_desc_for_leaf(dispatch.id(), deopt_out.deopt_id)
+                    && desc.resumable
+                    && !desc.frames.is_empty()
+                    && let Ok(mut frames) = unsafe {
+                        resolve_deopt_frames_with_float_box(&desc, 0, deopt_out, *func_value, |f| {
+                            Ok(Value::make_float(f))
+                        })
+                    }
+                    && frames.len() == 1
+                {
+                    let frame = frames.remove(0);
+                    let condition_stack_base = self.condition_stack.len();
+                    let mut vm = super::super::bytecode::Vm::from_context(self);
+                    return Some(vm.run_resumed_frame_latched(
+                        bc_data,
+                        *func_value,
+                        frame.bytecode_pc,
+                        &frame.operands,
+                        frame.handler_depth as usize,
+                        bind_stack.as_slice(),
+                        entry_specpdl_base,
+                        condition_stack_base,
+                        true,
+                    ));
+                }
+                if any_transition {
+                    let err = signal(
+                        "error",
+                        vec![Value::string(
+                            "nmjit: mid-body deopt resume unavailable after call",
+                        )],
+                    );
+                    return if self.specpdl.len() > entry_specpdl_base {
+                        Some(self.unbind_to_with_result(entry_specpdl_base, Err(err)))
+                    } else {
+                        Some(Err(err))
+                    };
+                }
+                None
+            }
+            Some(NmjitLoopExit::Returned) => unreachable!(),
+            Some(NmjitLoopExit::Error | NmjitLoopExit::Signal) | None => {
+                let err = signal(
+                    "error",
+                    vec![Value::string("nmjit: unrecoverable native execution error")],
+                );
+                if self.specpdl.len() > entry_specpdl_base {
+                    Some(self.unbind_to_with_result(entry_specpdl_base, Err(err)))
+                } else {
+                    Some(Err(err))
+                }
+            }
+        }
+    }
+
+    /// Direct static Main-thread safepoint poll handler for persistent
+    /// `MainNmjitRuntimeBox` frames (zero closure / `NmjitPollContext`).
+    ///
+    /// # Safety
+    /// Invoked synchronously from `nmjit_poll_slow_rust` on Main while
+    /// `rt_ref.world_ctx` points to the exclusively borrowed `Context` and
+    /// `rt_ref.poll_ctx` points to `MainNmjitFastState`.
+    #[cfg(feature = "jit")]
+    pub(crate) unsafe fn nmjit_main_fast_on_poll(
+        rt_ref: &mut crate::emacs_core::jit::parallel::OwnerRuntimeV2,
+        _ret_pc: usize,
+    ) -> crate::emacs_core::jit::parallel::NmjitPollStatus {
+        use super::parallel_entry::driver_core::RingWaiter;
+        use crate::emacs_core::jit::parallel::{MainNmjitFastState, NmjitPollStatus};
+        static ALWAYS_POLL_ONE: u64 = 1;
+
+        struct AnchorPub<'a> {
+            head: &'a std::sync::atomic::AtomicUsize,
+            prev: usize,
+        }
+        impl Drop for AnchorPub<'_> {
+            #[inline(always)]
+            fn drop(&mut self) {
+                self.head
+                    .store(self.prev, std::sync::atomic::Ordering::Release);
+            }
+        }
+
+        let state = unsafe { &mut *rt_ref.poll_ctx.cast::<MainNmjitFastState>() };
+        state.transition_seq = state.transition_seq.saturating_add(1);
+        state.poll_hits = state.poll_hits.saturating_add(1);
+        let era_cache = unsafe { &*state.era_cache_ptr.cast::<super::NmjitMainEraCache>() };
+        era_cache
+            .turn_stats
+            .nmjit_poll_hits
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+        let ctx_ptr = rt_ref.world_ctx;
+        let ctx = unsafe { &mut *ctx_ptr };
+        let saved_gc = ctx.tagged_heap.gc_collections();
+        rt_ref.clear_world_heap();
+        let prev_anchor = era_cache.main_anchor_head.swap(
+            rt_ref
+                .last_native_frame
+                .load(std::sync::atomic::Ordering::Relaxed),
+            std::sync::atomic::Ordering::Release,
+        );
+        let _anchor_pub = AnchorPub {
+            head: &era_cache.main_anchor_head,
+            prev: prev_anchor,
+        };
+
+        let mut status = NmjitPollStatus::Continue;
+        if let Err(flow) = ctx.maybe_quit() {
+            state.pending_flow = Some(flow);
+            status = NmjitPollStatus::Deopt;
+        } else if !ctx.maybe_quit_hot_ok()
+            && let Err(flow) = ctx.maybe_quit()
+        {
+            state.pending_flow = Some(flow);
+            status = NmjitPollStatus::Deopt;
+        } else if let Some(w) = era_cache.ring_waiter.as_deref() {
+            let bits = w.load_bits();
+            if bits & RingWaiter::CLOSING_BIT != 0 {
+                status = NmjitPollStatus::Deopt;
+            } else if bits & RingWaiter::RING_WAITER_BIT != 0
+                && let Err(flow) = ctx.green_yield()
+            {
+                state.pending_flow = Some(flow);
+                status = NmjitPollStatus::Deopt;
+            }
+        }
+        if matches!(status, NmjitPollStatus::Continue)
+            && state.pure_mask != 0
+            && (!ctx.pure_subrs_active(state.pure_mask) || ctx.depth >= ctx.max_depth)
+        {
+            status = NmjitPollStatus::Deopt;
+        }
+
+        if ctx.tagged_heap.gc_collections() != saved_gc
+            && let Some(cur_bc) = ctx.bc_buf[state.func_root_slot].get_bytecode_data()
+        {
+            rt_ref.callee_constants_ptr = cur_bc.constants().as_ptr().cast::<u64>();
+        }
+        rt_ref.poll_word_ptr = if ctx.throw_on_input_bound() || !ctx.maybe_quit_hot_ok() {
+            std::ptr::from_ref(&ALWAYS_POLL_ONE)
+        } else {
+            neovm_value::quit::ASYNC_ATTENTION.main_poll_word_ptr()
+        };
+        rt_ref.set_itu_has_compiled(ctx.itu.has_compiled());
+        rt_ref.set_symbols_with_pos_enabled(ctx.symbols_with_pos_enabled);
+        rt_ref.set_pure_subr_guard_ok(
+            state.pure_mask == 0
+                || (ctx.pure_subrs_active(state.pure_mask) && ctx.depth < ctx.max_depth),
+        );
+        unsafe {
+            rt_ref.set_world_heap(std::ptr::from_mut(&mut *(*ctx_ptr).tagged_heap));
+            rt_ref.set_world_ctx(ctx_ptr);
+        }
+        status
+    }
+
+    /// Direct static Main-thread general-call handler for persistent
+    /// `MainNmjitRuntimeBox` frames (zero closure / `NmjitPollContext`, and
+    /// zero `OwnerRuntimeV2::new` / `Arc::clone` / `MainAnchorPublishGuard` on
+    /// native-to-native calls).
+    ///
+    /// # Safety
+    /// Invoked synchronously from `nmjit_call_general_rust` on Main while
+    /// `rt_ref.world_ctx` points to the exclusively borrowed `Context` and
+    /// `rt_ref.poll_ctx` points to `MainNmjitFastState`.
+    #[cfg(feature = "jit")]
+    pub(crate) unsafe fn nmjit_main_fast_on_call(
+        rt_ref: &mut crate::emacs_core::jit::parallel::OwnerRuntimeV2,
+        _ret_pc: usize,
+        callee: Value,
+        call_args_slice: &[Value],
+        out_result: &mut Value,
+    ) -> crate::emacs_core::jit::parallel::NmjitCallStatus {
+        use crate::emacs_core::jit::parallel::{
+            DeoptReason, MainNmjitFastState, NmjitCallStatus, NmjitDeoptOut, NmjitLoopExit,
+            resolve_deopt_frames_with_float_box,
+        };
+        static ALWAYS_POLL_ONE: u64 = 1;
+
+        struct AnchorPub<'a> {
+            head: &'a std::sync::atomic::AtomicUsize,
+            prev: usize,
+        }
+        impl Drop for AnchorPub<'_> {
+            #[inline(always)]
+            fn drop(&mut self) {
+                self.head
+                    .store(self.prev, std::sync::atomic::Ordering::Release);
+            }
+        }
+
+        let is_direct_builtin = std::mem::replace(&mut rt_ref.call_is_direct_builtin, 0) != 0;
+        let state_ptr = rt_ref.poll_ctx.cast::<MainNmjitFastState>();
+        let state = unsafe { &mut *state_ptr };
+        state.transition_seq = state.transition_seq.saturating_add(1);
+        let era_cache = unsafe { &*state.era_cache_ptr.cast::<super::NmjitMainEraCache>() };
+        if era_cache.ring_waiter.is_some() {
+            era_cache
+                .turn_stats
+                .nmjit_call_transitions
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+
+        #[cfg(test)]
+        {
+            let rem = TEST_NMJIT_FORCE_CALL_ERROR_AFTER.load(std::sync::atomic::Ordering::Acquire);
+            if rem > 0 {
+                if rem == 1 {
+                    TEST_NMJIT_FORCE_CALL_ERROR_AFTER
+                        .store(0, std::sync::atomic::Ordering::Release);
+                    return NmjitCallStatus::Error;
+                }
+                let _ = TEST_NMJIT_FORCE_CALL_ERROR_AFTER.compare_exchange(
+                    rem,
+                    rem - 1,
+                    std::sync::atomic::Ordering::AcqRel,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            }
+        }
+
+        let ctx_ptr = rt_ref.world_ctx;
+        let ctx = unsafe { &mut *ctx_ptr };
+        let nargs = call_args_slice.len();
+        let registry_ref = &*era_cache.registry;
+
+        // Fast Sub-cases 1 & 2: compiled `nmjit` callee (`ByteCode` directly or
+        // via symbol function cell) without `DirectCall` tables — reuses
+        // `rt_ref` directly with zero `OwnerRuntimeV2::new`, zero `Arc::clone`,
+        // zero `LispArgVec`, and zero `MainAnchorPublishGuard`.
+        #[cfg(test)]
+        let force_gc_pending =
+            TEST_NMJIT_FORCE_GC_BEFORE_CALL.load(std::sync::atomic::Ordering::Relaxed) != 0;
+        #[cfg(not(test))]
+        let force_gc_pending = false;
+
+        if !is_direct_builtin
+            && !force_gc_pending
+            && !ctx.compiler_function_overrides_active()
+            && !ctx.obarray.debug_on_next_call_armed_fast()
+            && ctx.maybe_quit_hot_ok()
+            && ctx.depth < ctx.max_depth
+            && let Some(callee_val) = if callee.veclike_type() == Some(VecLikeType::ByteCode) {
+                Some(callee)
+            } else {
+                callee
+                    .as_bare_symbol_id()
+                    .and_then(|sym_id| ctx.obarray.symbol_function_id(sym_id))
+                    .filter(|v| v.veclike_type() == Some(VecLikeType::ByteCode))
+            }
+            && let Some(callee_bc) = callee_val.get_bytecode_data()
+            && let Some(cd) = registry_ref.probe_compiled_dispatch_lockfree(callee_bc)
+            && !cd.has_direct_calls()
+            && (cd.inlined_pure_subrs() == 0
+                || (ctx.pure_subrs_active(cd.inlined_pure_subrs())
+                    && ctx.depth + 1 < ctx.max_depth))
+            && nargs >= cd.nargs()
+            && nargs <= cd.max_args()
+            && callee_bc.constants().len() >= cd.min_constants_len()
+            && let Some(saved_bc_stack) =
+                super::super::bytecode::vm::charge_bytecode_frame(ctx, callee_bc.max_stack().get())
+        {
+            if cd.is_direct_call_leaf() {
+                // Fast Sub-case 1: poll-free, call-free leaf callee.
+                let saved_callee = rt_ref.callee_func;
+                let saved_consts = rt_ref.callee_constants_ptr;
+                let saved_deopt_out = rt_ref.deopt_out;
+                let mut leaf_deopt_buf = std::mem::MaybeUninit::<NmjitDeoptOut>::uninit();
+                rt_ref.deopt_out = NmjitDeoptOut::init_header(&mut leaf_deopt_buf);
+                rt_ref.set_callee(callee_val, callee_bc.constants().as_slice());
+                let mut leaf_out_bits: usize = Value::NIL.bits();
+                let leaf_status = unsafe {
+                    cd.invoke_leaf_raw(
+                        rt_ref,
+                        call_args_slice.as_ptr().cast::<usize>(),
+                        nargs,
+                        &mut leaf_out_bits,
+                    )
+                };
+                rt_ref.callee_func = saved_callee;
+                rt_ref.callee_constants_ptr = saved_consts;
+                rt_ref.deopt_out = saved_deopt_out;
+                ctx.bytecode_stack_position = saved_bc_stack;
+                if leaf_status == NmjitLoopExit::Returned as i32 {
+                    if era_cache.ring_waiter.is_some() {
+                        era_cache
+                            .turn_stats
+                            .nmjit_dispatches
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    *out_result = unsafe { Value::from_bits(leaf_out_bits) };
+                    return NmjitCallStatus::Ok;
+                }
+                if leaf_status == NmjitLoopExit::ReturnedF64 as i32 {
+                    if era_cache.ring_waiter.is_some() {
+                        era_cache
+                            .turn_stats
+                            .nmjit_dispatches
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    *out_result = Value::make_float(f64::from_bits(leaf_out_bits as u64));
+                    return NmjitCallStatus::Ok;
+                }
+                if leaf_status == NmjitLoopExit::Deopt as i32 && {
+                    let (did, rsn) = unsafe { NmjitDeoptOut::read_header(&leaf_deopt_buf) };
+                    did != 0 && rsn != DeoptReason::Fallback as u32
+                } {
+                    let saved_gc = ctx.tagged_heap.gc_collections();
+                    let leaf_deopt =
+                        unsafe { NmjitDeoptOut::assume_init_after_deopt(&mut leaf_deopt_buf) };
+                    rt_ref.clear_world_heap();
+                    let prev_anchor = era_cache.main_anchor_head.swap(
+                        rt_ref
+                            .last_native_frame
+                            .load(std::sync::atomic::Ordering::Relaxed),
+                        std::sync::atomic::Ordering::Release,
+                    );
+                    let _anchor_pub = AnchorPub {
+                        head: &era_cache.main_anchor_head,
+                        prev: prev_anchor,
+                    };
+                    let resume_base = ctx.bc_buf.len();
+                    ctx.bc_buf.push(callee_val);
+                    ctx.bc_buf.extend_from_slice(call_args_slice);
+                    let res = if cd.supports_mid_body_deopt()
+                        && let Some(desc) =
+                            registry_ref.deopt_desc_for_leaf(cd.id(), leaf_deopt.deopt_id)
+                        && desc.resumable
+                        && !desc.frames.is_empty()
+                        && let Ok(frames) = unsafe {
+                            resolve_deopt_frames_with_float_box(
+                                &desc,
+                                0,
+                                leaf_deopt,
+                                callee_val,
+                                |f| Ok(Value::make_float(f)),
+                            )
+                        }
+                        && frames.len() == 1
+                    {
+                        let callee_val = ctx.bc_buf[resume_base];
+                        let callee_bc = callee_val.get_bytecode_data().unwrap_or(callee_bc);
+                        let _ = registry_ref.record_deopt_and_maybe_retire(cd.id(), callee_bc);
+                        let frame = &frames[0];
+                        let bt =
+                            ctx.push_backtrace_frame_from_bc_stack(callee, resume_base + 1, nargs);
+                        ctx.depth += 1;
+                        let specpdl_base = ctx.specpdl.len();
+                        let condition_stack_base = ctx.condition_stack.len();
+                        let resumed = {
+                            let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                            vm.run_resumed_frame_latched(
+                                callee_bc,
+                                callee_val,
+                                frame.bytecode_pc,
+                                &frame.operands,
+                                frame.handler_depth as usize,
+                                &[],
+                                specpdl_base,
+                                condition_stack_base,
+                                true,
+                            )
+                        };
+                        ctx.depth -= 1;
+                        ctx.finish_traced_builtin_call(bt, resumed)
+                    } else {
+                        Err(signal(
+                            "error",
+                            vec![Value::string(
+                                "nmjit: mid-body leaf callee deopt resume unavailable",
+                            )],
+                        ))
+                    };
+                    ctx.bc_buf.truncate(resume_base);
+                    let state = unsafe { &mut *state_ptr };
+                    if ctx.tagged_heap.gc_collections() != saved_gc
+                        && let Some(cur_bc) = ctx.bc_buf[state.func_root_slot].get_bytecode_data()
+                    {
+                        rt_ref.callee_constants_ptr = cur_bc.constants().as_ptr().cast::<u64>();
+                    }
+                    rt_ref.poll_word_ptr = if ctx.throw_on_input_bound() || !ctx.maybe_quit_hot_ok()
+                    {
+                        std::ptr::from_ref(&ALWAYS_POLL_ONE)
+                    } else {
+                        neovm_value::quit::ASYNC_ATTENTION.main_poll_word_ptr()
+                    };
+                    rt_ref.set_itu_has_compiled(ctx.itu.has_compiled());
+                    rt_ref.set_symbols_with_pos_enabled(ctx.symbols_with_pos_enabled);
+                    rt_ref.set_pure_subr_guard_ok(
+                        state.pure_mask == 0
+                            || (ctx.pure_subrs_active(state.pure_mask)
+                                && ctx.depth < ctx.max_depth),
+                    );
+                    unsafe {
+                        rt_ref.set_world_heap(std::ptr::from_mut(&mut *(*ctx_ptr).tagged_heap));
+                        rt_ref.set_world_ctx(ctx_ptr);
+                    }
+                    return match res {
+                        Ok(val) => {
+                            *out_result = val;
+                            NmjitCallStatus::Ok
+                        }
+                        Err(flow) => {
+                            state.pending_flow = Some(flow);
+                            NmjitCallStatus::Signal
+                        }
+                    };
+                }
+                // Pure pc-0 deopt: fall through to general path below.
+            } else {
+                // Fast Sub-case 2: compiled non-leaf `nmjit` callee reusing
+                // `rt_ref` in place!
+                let saved_gc = ctx.tagged_heap.gc_collections();
+                let call_roots_base = ctx.bc_buf.len();
+                ctx.bc_buf.push(callee_val);
+                ctx.bc_buf.extend_from_slice(call_args_slice);
+                let bt = ctx.push_backtrace_frame_from_bc_stack(callee, call_roots_base + 1, nargs);
+                ctx.depth += 1;
+                let entry_specpdl_base = ctx.specpdl.len();
+                let mut child_bind_stack = super::super::bytecode::vm::BindStack::new();
+                let mut child_deopt_buf = std::mem::MaybeUninit::<NmjitDeoptOut>::uninit();
+                let child_deopt_ptr = NmjitDeoptOut::init_header(&mut child_deopt_buf);
+
+                let (
+                    saved_callee,
+                    saved_consts,
+                    saved_deopt_out,
+                    saved_bind_stack,
+                    saved_func_slot,
+                    saved_pure_mask,
+                    child_seq_before,
+                ) = unsafe {
+                    let st = &mut *state_ptr;
+                    let saved = (
+                        rt_ref.callee_func,
+                        rt_ref.callee_constants_ptr,
+                        rt_ref.deopt_out,
+                        rt_ref.bind_stack_ptr,
+                        st.func_root_slot,
+                        st.pure_mask,
+                        st.transition_seq,
+                    );
+                    rt_ref.callee_func = callee_val.bits() as u64;
+                    rt_ref.callee_constants_ptr = callee_bc.constants().as_ptr().cast::<u64>();
+                    rt_ref.deopt_out = child_deopt_ptr;
+                    rt_ref.bind_stack_ptr = std::ptr::from_mut(&mut child_bind_stack).cast::<()>();
+                    rt_ref.pure_subr_guard_ok = 1;
+                    st.func_root_slot = call_roots_base;
+                    st.pure_mask = cd.inlined_pure_subrs();
+                    saved
+                };
+
+                let mut child_out_bits: usize = Value::NIL.bits();
+                let child_status = unsafe {
+                    cd.invoke_leaf_raw(
+                        rt_ref,
+                        call_args_slice.as_ptr().cast::<usize>(),
+                        nargs,
+                        &mut child_out_bits,
+                    )
+                };
+
+                let (child_did_transition, child_pending_flow) = unsafe {
+                    let st = &mut *state_ptr;
+                    rt_ref.callee_func = saved_callee;
+                    rt_ref.callee_constants_ptr = saved_consts;
+                    rt_ref.deopt_out = saved_deopt_out;
+                    rt_ref.bind_stack_ptr = saved_bind_stack;
+                    st.func_root_slot = saved_func_slot;
+                    st.pure_mask = saved_pure_mask;
+                    (
+                        st.transition_seq != child_seq_before,
+                        st.pending_flow.take(),
+                    )
+                };
+
+                ctx.bytecode_stack_position = saved_bc_stack;
+                ctx.depth -= 1;
+
+                // Ultra-fast clean return path (no pending flow, no lingering
+                // specpdl bindings, no debug-on-exit).
+                if child_status == NmjitLoopExit::Returned as i32
+                    && child_pending_flow.is_none()
+                    && ctx.specpdl.len() == bt.base() + 1
+                    && !ctx.backtrace_frame_wants_debug_on_exit(bt.base())
+                {
+                    if era_cache.ring_waiter.is_some() {
+                        era_cache
+                            .turn_stats
+                            .nmjit_dispatches
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    ctx.pop_fast_bytecode_backtrace_frame_unchecked(bt);
+                    ctx.bc_buf.truncate(call_roots_base);
+                    if child_did_transition {
+                        if ctx.tagged_heap.gc_collections() != saved_gc
+                            && let Some(cur_bc) = ctx.bc_buf[saved_func_slot].get_bytecode_data()
+                        {
+                            rt_ref.callee_constants_ptr = cur_bc.constants().as_ptr().cast::<u64>();
+                        }
+                        if saved_pure_mask != 0 {
+                            rt_ref.set_pure_subr_guard_ok(
+                                ctx.pure_subrs_active(saved_pure_mask) && ctx.depth < ctx.max_depth,
+                            );
+                        }
+                    }
+                    *out_result = unsafe { Value::from_bits(child_out_bits) };
+                    return NmjitCallStatus::Ok;
+                }
+
+                // Cold child exit: ReturnedF64, specpdl unwind, Flow, Deopt, or
+                // debug-on-exit.
+                rt_ref.clear_world_heap();
+                let prev_anchor = era_cache.main_anchor_head.swap(
+                    rt_ref
+                        .last_native_frame
+                        .load(std::sync::atomic::Ordering::Relaxed),
+                    std::sync::atomic::Ordering::Release,
+                );
+                let _anchor_pub = AnchorPub {
+                    head: &era_cache.main_anchor_head,
+                    prev: prev_anchor,
+                };
+                let child_res: EvalResult = if let Some(flow) = child_pending_flow {
+                    if ctx.specpdl.len() > entry_specpdl_base {
+                        ctx.unbind_to_with_result(entry_specpdl_base, Err(flow))
+                    } else {
+                        Err(flow)
+                    }
+                } else {
+                    match NmjitLoopExit::checked(child_status) {
+                        Some(NmjitLoopExit::Returned) => {
+                            era_cache
+                                .turn_stats
+                                .nmjit_dispatches
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let val = unsafe { Value::from_bits(child_out_bits) };
+                            if ctx.specpdl.len() > entry_specpdl_base {
+                                ctx.unbind_to_with_result(entry_specpdl_base, Ok(val))
+                            } else {
+                                Ok(val)
+                            }
+                        }
+                        Some(NmjitLoopExit::ReturnedF64) => {
+                            era_cache
+                                .turn_stats
+                                .nmjit_dispatches
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let val = Value::make_float(f64::from_bits(child_out_bits as u64));
+                            if ctx.specpdl.len() > entry_specpdl_base {
+                                ctx.unbind_to_with_result(entry_specpdl_base, Ok(val))
+                            } else {
+                                Ok(val)
+                            }
+                        }
+                        Some(NmjitLoopExit::Deopt) => {
+                            let child_deopt = unsafe {
+                                NmjitDeoptOut::assume_init_after_deopt(&mut child_deopt_buf)
+                            };
+                            let rooted_callee_val = ctx.bc_buf[call_roots_base];
+                            let rooted_callee_bc =
+                                rooted_callee_val.get_bytecode_data().unwrap_or(callee_bc);
+                            if child_deopt.reason != DeoptReason::InterruptOrClosing as u32
+                                && child_deopt.reason != DeoptReason::Fallback as u32
+                            {
+                                let _ = registry_ref
+                                    .record_deopt_and_maybe_retire(cd.id(), rooted_callee_bc);
+                            }
+                            if cd.supports_mid_body_deopt()
+                                && child_deopt.deopt_id != 0
+                                && child_deopt.reason != DeoptReason::Fallback as u32
+                                && let Some(desc) =
+                                    registry_ref.deopt_desc_for_leaf(cd.id(), child_deopt.deopt_id)
+                                && desc.resumable
+                                && !desc.frames.is_empty()
+                                && let Ok(mut frames) = unsafe {
+                                    resolve_deopt_frames_with_float_box(
+                                        &desc,
+                                        0,
+                                        child_deopt,
+                                        rooted_callee_val,
+                                        |f| Ok(Value::make_float(f)),
+                                    )
+                                }
+                                && frames.len() == 1
+                            {
+                                let frame = frames.remove(0);
+                                let condition_stack_base = ctx.condition_stack.len();
+                                ctx.depth += 1;
+                                let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                                let resumed = vm.run_resumed_frame_latched(
+                                    rooted_callee_bc,
+                                    rooted_callee_val,
+                                    frame.bytecode_pc,
+                                    &frame.operands,
+                                    frame.handler_depth as usize,
+                                    child_bind_stack.as_slice(),
+                                    entry_specpdl_base,
+                                    condition_stack_base,
+                                    true,
+                                );
+                                ctx.depth -= 1;
+                                resumed
+                            } else if child_did_transition {
+                                let err = signal(
+                                    "error",
+                                    vec![Value::string(
+                                        "nmjit: mid-body deopt resume unavailable after call",
+                                    )],
+                                );
+                                if ctx.specpdl.len() > entry_specpdl_base {
+                                    ctx.unbind_to_with_result(entry_specpdl_base, Err(err))
+                                } else {
+                                    Err(err)
+                                }
+                            } else {
+                                // Pure pc-0 fallback: execute interpreted inside
+                                // this already-open backtrace frame.
+                                ctx.depth += 1;
+                                let fallback_args = LispArgVec::from_slice(
+                                    &ctx.bc_buf[call_roots_base + 1..call_roots_base + 1 + nargs],
+                                );
+                                let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                                let res = vm.execute_with_func_value(
+                                    rooted_callee_bc,
+                                    fallback_args,
+                                    rooted_callee_val,
+                                );
+                                ctx.depth -= 1;
+                                res
+                            }
+                        }
+                        Some(NmjitLoopExit::Error | NmjitLoopExit::Signal) | None => {
+                            let err = signal(
+                                "error",
+                                vec![Value::string("nmjit: unrecoverable native execution error")],
+                            );
+                            if ctx.specpdl.len() > entry_specpdl_base {
+                                ctx.unbind_to_with_result(entry_specpdl_base, Err(err))
+                            } else {
+                                Err(err)
+                            }
+                        }
+                    }
+                };
+                let final_res = ctx.finish_traced_builtin_call(bt, child_res);
+                ctx.bc_buf.truncate(call_roots_base);
+                if ctx.tagged_heap.gc_collections() != saved_gc
+                    && let Some(cur_bc) = ctx.bc_buf[saved_func_slot].get_bytecode_data()
+                {
+                    rt_ref.callee_constants_ptr = cur_bc.constants().as_ptr().cast::<u64>();
+                }
+                rt_ref.poll_word_ptr = if ctx.throw_on_input_bound() || !ctx.maybe_quit_hot_ok() {
+                    std::ptr::from_ref(&ALWAYS_POLL_ONE)
+                } else {
+                    neovm_value::quit::ASYNC_ATTENTION.main_poll_word_ptr()
+                };
+                rt_ref.set_itu_has_compiled(ctx.itu.has_compiled());
+                rt_ref.set_symbols_with_pos_enabled(ctx.symbols_with_pos_enabled);
+                rt_ref.set_pure_subr_guard_ok(
+                    saved_pure_mask == 0
+                        || (ctx.pure_subrs_active(saved_pure_mask) && ctx.depth < ctx.max_depth),
+                );
+                unsafe {
+                    rt_ref.set_world_heap(std::ptr::from_mut(&mut *(*ctx_ptr).tagged_heap));
+                    rt_ref.set_world_ctx(ctx_ptr);
+                }
+                return match final_res {
+                    Ok(val) => {
+                        *out_result = val;
+                        NmjitCallStatus::Ok
+                    }
+                    Err(flow) => {
+                        unsafe { (*state_ptr).pending_flow = Some(flow) };
+                        NmjitCallStatus::Signal
+                    }
+                };
+            }
+        }
+
+        // Fast Sub-case 3 (`Subr` / `CallBuiltinSym`) + general `ctx.apply`:
+        let saved_gc = ctx.tagged_heap.gc_collections();
+        rt_ref.clear_world_heap();
+        let prev_anchor = era_cache.main_anchor_head.swap(
+            rt_ref
+                .last_native_frame
+                .load(std::sync::atomic::Ordering::Relaxed),
+            std::sync::atomic::Ordering::Release,
+        );
+        let _anchor_pub = AnchorPub {
+            head: &era_cache.main_anchor_head,
+            prev: prev_anchor,
+        };
+        let call_roots_base = ctx.bc_buf.len();
+        ctx.bc_buf.push(callee);
+        ctx.bc_buf.extend_from_slice(call_args_slice);
+
+        let res = if is_direct_builtin {
+            let rooted_callee = ctx.bc_buf[call_roots_base];
+            if let Some(sym) = rooted_callee.as_bare_symbol_id().or_else(|| {
+                rooted_callee
+                    .as_symbol_with_pos_sym()
+                    .and_then(|s| s.as_bare_symbol_id())
+            }) {
+                let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                unsafe { vm.callbuiltinsym_from_stack_for_jit(sym, call_roots_base + 1, nargs) }
+            } else {
+                let call_args = LispArgVec::from_slice(&ctx.bc_buf[call_roots_base + 1..]);
+                ctx.apply(rooted_callee, call_args)
+            }
+        } else {
+            let mut pre_err: Option<Flow> = None;
+            if !ctx.maybe_quit_hot_ok()
+                && let Err(flow) = ctx.maybe_quit()
+            {
+                pre_err = Some(flow);
+            }
+            #[cfg(test)]
+            if pre_err.is_none()
+                && TEST_NMJIT_FORCE_GC_BEFORE_CALL
+                    .fetch_update(
+                        std::sync::atomic::Ordering::AcqRel,
+                        std::sync::atomic::Ordering::Acquire,
+                        |n| n.checked_sub(1),
+                    )
+                    .is_ok()
+            {
+                ctx.gc_collect();
+            }
+            if pre_err.is_none() && ctx.depth + 1 > ctx.max_depth {
+                let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                if let Err(flow) = vm.enter_published_bytecode_call_depth() {
+                    pre_err = Some(flow);
+                } else {
+                    vm.leave_bytecode_call_depth();
+                }
+            }
+            if let Some(flow) = pre_err {
+                Err(flow)
+            } else {
+                let rooted_callee = ctx.bc_buf[call_roots_base];
+                let fast_subr = if !ctx.obarray.debug_on_next_call_armed_fast()
+                    && !ctx.compiler_function_overrides_active()
+                {
+                    let cell = if matches!(
+                        rooted_callee.kind(),
+                        ValueKind::Subr(_) | ValueKind::Veclike(VecLikeType::Subr)
+                    ) {
+                        Some(rooted_callee)
+                    } else {
+                        rooted_callee
+                            .as_bare_symbol_id()
+                            .and_then(|sym_id| ctx.obarray.symbol_function_id(sym_id))
+                            .filter(|c| {
+                                matches!(
+                                    c.kind(),
+                                    ValueKind::Subr(_) | ValueKind::Veclike(VecLikeType::Subr)
+                                )
+                            })
+                    };
+                    cell.and_then(
+                        super::super::bytecode::vm::ResolvedBuiltinCallee::from_subr_value,
+                    )
+                } else {
+                    None
+                };
+                if let Some(resolved) = fast_subr {
+                    unsafe {
+                        super::super::bytecode::Vm::call_resolved_builtin_symbol_for_jit(
+                            ctx,
+                            rooted_callee,
+                            call_roots_base + 1,
+                            nargs,
+                            resolved,
+                        )
+                    }
+                } else {
+                    let call_args = LispArgVec::from_slice(&ctx.bc_buf[call_roots_base + 1..]);
+                    ctx.apply(rooted_callee, call_args)
+                }
+            }
+        };
+
+        ctx.bc_buf.truncate(call_roots_base);
+        let state = unsafe { &mut *state_ptr };
+        if ctx.tagged_heap.gc_collections() != saved_gc
+            && let Some(cur_bc) = ctx.bc_buf[state.func_root_slot].get_bytecode_data()
+        {
+            rt_ref.callee_constants_ptr = cur_bc.constants().as_ptr().cast::<u64>();
+        }
+        rt_ref.poll_word_ptr = if ctx.throw_on_input_bound() || !ctx.maybe_quit_hot_ok() {
+            std::ptr::from_ref(&ALWAYS_POLL_ONE)
+        } else {
+            neovm_value::quit::ASYNC_ATTENTION.main_poll_word_ptr()
+        };
+        rt_ref.set_itu_has_compiled(ctx.itu.has_compiled());
+        rt_ref.set_symbols_with_pos_enabled(ctx.symbols_with_pos_enabled);
+        rt_ref.set_pure_subr_guard_ok(
+            state.pure_mask == 0
+                || (ctx.pure_subrs_active(state.pure_mask) && ctx.depth < ctx.max_depth),
+        );
+        unsafe {
+            rt_ref.set_world_heap(std::ptr::from_mut(&mut *(*ctx_ptr).tagged_heap));
+            rt_ref.set_world_ctx(ctx_ptr);
+        }
+        match res {
+            Ok(val) => {
+                *out_result = val;
+                NmjitCallStatus::Ok
+            }
+            Err(flow) => {
+                state.pending_flow = Some(flow);
+                NmjitCallStatus::Signal
+            }
+        }
+    }
+
     #[cfg(feature = "jit")]
     #[inline(never)]
     fn run_nmjit_dispatch_on_main(
@@ -4294,6 +5509,17 @@ impl Context {
         };
         if dispatch.is_direct_call_leaf() && self.maybe_quit_hot_ok() {
             let out = self.run_nmjit_leaf_fast_on_main(dispatch, bc_data, args, func_value);
+            self.bytecode_stack_position = saved_bc_stack_pos;
+            return out;
+        }
+        #[cfg(test)]
+        let test_poll_reloc_active =
+            TEST_NMJIT_POLL_RELOC_FUNC.load(std::sync::atomic::Ordering::Relaxed) != 0
+                || TEST_NMJIT_POLL_RELOC_ARG0.load(std::sync::atomic::Ordering::Relaxed) != 0;
+        #[cfg(not(test))]
+        let test_poll_reloc_active = false;
+        if !dispatch.has_direct_calls() && !test_poll_reloc_active && self.maybe_quit_hot_ok() {
+            let out = self.run_nmjit_fast_on_main(dispatch, bc_data, args, func_value);
             self.bytecode_stack_position = saved_bc_stack_pos;
             return out;
         }
@@ -5289,10 +6515,10 @@ impl Context {
         #[cfg(feature = "jit")]
         {
             if self.legacy_jit_withdrawn() {
-                if nargs <= 4
+                if nargs <= 8
                     && let Some(dispatch) = self.probe_nmjit_on_main(bc_data)
                 {
-                    let mut staged = [Value::NIL; 4];
+                    let mut staged = [Value::NIL; 8];
                     staged[..nargs].copy_from_slice(&self.bc_buf[args_start..args_start + nargs]);
                     let res = self.run_nmjit_dispatch_on_main(
                         dispatch,

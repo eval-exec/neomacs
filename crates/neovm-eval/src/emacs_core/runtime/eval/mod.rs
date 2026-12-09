@@ -4453,6 +4453,10 @@ pub(crate) struct NmjitMainEraCache {
     /// `on_resume_callee_deopt` — zero mutex locks per activation or per call.
     pub(crate) main_anchor_head: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     pin_token: u64,
+    /// Persistent Main-thread `OwnerRuntimeV2` + `WorldBases` + `MainNmjitFastState`
+    /// allocated ONCE per era so Main calls into non-`DirectCall` compiled `nmjit`
+    /// functions skip per-call runtime/closure/anchor-guard setup.
+    pub(crate) main_fast_rt: crate::emacs_core::jit::parallel::MainNmjitRuntimeBox,
     /// Optional previous era cache retained ONLY when an era transition occurs
     /// while an outer native frame from `prev` is still live on Main's stack so
     /// `Context::trace_roots` continues tracing outer frames with `prev.registry`.
@@ -4468,12 +4472,14 @@ impl NmjitMainEraCache {
     ) -> std::sync::Arc<Self> {
         let main_anchor_head = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let pin_token = registry.pin_shared_anchor_slot(&main_anchor_head);
+        let main_fast_rt = crate::emacs_core::jit::parallel::MainNmjitRuntimeBox::new(&registry);
         std::sync::Arc::new(Self {
             registry,
             ring_waiter,
             turn_stats,
             main_anchor_head,
             pin_token,
+            main_fast_rt,
             prev_era,
         })
     }

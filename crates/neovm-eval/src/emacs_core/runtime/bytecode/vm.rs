@@ -2278,6 +2278,12 @@ enum CachedCalleeMeta {
     Builtin,
     BuiltinLeaf(crate::emacs_core::subr::leaf::LeafId),
     ByteCode,
+    /// Bytecode function proven compiled in `nmjit` (`NmjitBcallProbe::DispatchNmjit`)
+    /// under `OpenEraNmjit`: lets `resolve_interpreter_stack_call_target_miss`
+    /// return `ResolvedStackCallTarget::ByteCode` in one branch without re-running
+    /// `prepare_bytecode` / `can_enter_interpreter_frame_iteratively` /
+    /// `probe_nmjit_bcall_tier` on every call.
+    CompiledNmjit,
     /// Prepared iterative bytecode proven under a non-`nmjit` tier
     /// (`InterpreterOnly`, `NEOVM_JIT=0`, or closed-era `NEOVM_NMJIT=0`), or
     /// when `nmjit_ineligible` is true ALSO proven permanently
@@ -2558,7 +2564,9 @@ impl SymbolByteCodeCallCache {
                 callee: ResolvedBuiltinCallee(entry.callee),
                 leaf,
             }),
-            CachedCalleeMeta::ByteCode | CachedCalleeMeta::PreparedByteCode { .. } => {
+            CachedCalleeMeta::ByteCode
+            | CachedCalleeMeta::CompiledNmjit
+            | CachedCalleeMeta::PreparedByteCode { .. } => {
                 Some(ResolvedStackCallTarget::ByteCode {
                     callee: ResolvedByteCodeCallee(entry.callee),
                 })
@@ -2637,6 +2645,22 @@ impl SymbolByteCodeCallCache {
             function_epoch,
             symbol,
             meta: CachedCalleeMeta::ByteCode,
+            callee: callee.0,
+            ops: ActiveCodeView::EMPTY,
+        };
+    }
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    fn insert_compiled_nmjit(
+        &mut self,
+        symbol: SymId,
+        function_epoch: u64,
+        callee: ResolvedByteCodeCallee,
+    ) {
+        self.entries[Self::index(symbol)] = SymbolByteCodeCallCacheEntry {
+            function_epoch,
+            symbol,
+            meta: CachedCalleeMeta::CompiledNmjit,
             callee: callee.0,
             ops: ActiveCodeView::EMPTY,
         };
@@ -10158,6 +10182,63 @@ impl<'a> Vm<'a> {
         Ok(result)
     }
 
+    /// Zero-copy `Op::CallBuiltinSym` dispatch directly on a caller-staged
+    /// `ctx.bc_buf[args_start..args_start + nargs]` span (no `LispArgVec`
+    /// copy and no second `bc_buf` push).
+    ///
+    /// # Safety
+    /// `self.ctx.bc_buf[args_start..args_start + nargs]` is in range and stays
+    /// rooted for the duration of the call.
+    #[cfg(feature = "jit")]
+    pub(crate) unsafe fn callbuiltinsym_from_stack_for_jit(
+        &mut self,
+        id: SymId,
+        args_start: usize,
+        nargs: usize,
+    ) -> EvalResult {
+        if !Self::vm_special_builtin_ids().contains(&id)
+            && let Some(entry) = lookup_global_subr_entry(id)
+            && entry.dispatch_kind == SubrDispatchKind::Builtin
+            && let Some(function) = entry.function
+        {
+            let result = if nargs < usize::from(entry.min_args)
+                || entry.max_args.is_some_and(|max| nargs > usize::from(max))
+            {
+                Err(signal(
+                    LispCondition::WrongNumberOfArguments,
+                    vec![
+                        <Value as SubrValueExt>::subr_from_sym_id(id),
+                        Value::fixnum(nargs as i64),
+                    ],
+                ))
+            } else {
+                // SAFETY: caller staged and rooted `bc_buf[args_start..args_start + nargs]`.
+                unsafe {
+                    Self::dispatch_builtin_subr_from_stack_args_unchecked(
+                        self.ctx,
+                        function,
+                        entry.max_args,
+                        args_start,
+                        nargs,
+                    )
+                }
+            };
+            let value = match result {
+                Ok(value) => value,
+                Err(flow) => {
+                    let flow = self.ctx.validate_throw(flow);
+                    return self.ctx.dispatch_signal_flow_cold(flow);
+                }
+            };
+            if !self.ctx.maybe_quit_hot_ok() {
+                self.ctx.maybe_quit()?;
+            }
+            return Ok(value);
+        }
+        let args = LispArgVec::from_slice(&self.ctx.bc_buf[args_start..args_start + nargs]);
+        self.callbuiltinsym_for_jit(id, args)
+    }
+
     /// Spread an `Op::Apply` suffix after its caller publishes the cursor.
     /// Explicit arguments stay below the trailing list slot. The callee's
     /// operand stays below `args_start`; the expanded arguments remain rooted
@@ -12167,6 +12248,19 @@ impl<'a> Vm<'a> {
                         leaf,
                     };
                 }
+                CachedCalleeMeta::CompiledNmjit => {
+                    if self.is_open_era_nmjit_fast() || self.is_pre_era_adaptive_fast() {
+                        return ResolvedStackCallTarget::ByteCode {
+                            callee: ResolvedByteCodeCallee(callee_val),
+                        };
+                    }
+                    return self.resolve_interpreter_stack_call_target_bytecode_non_adaptive(
+                        func_val,
+                        sym_id,
+                        nargs,
+                        function_epoch,
+                    );
+                }
                 CachedCalleeMeta::ByteCode | CachedCalleeMeta::PreparedByteCode { .. } => {
                     if self.is_pre_era_adaptive_fast() {
                         return ResolvedStackCallTarget::ByteCode {
@@ -12251,7 +12345,7 @@ impl<'a> Vm<'a> {
                 }
                 ResolvedStackCallTarget::ByteCode { callee }
             }
-            CachedCalleeMeta::ByteCode => self
+            CachedCalleeMeta::ByteCode | CachedCalleeMeta::CompiledNmjit => self
                 .resolve_interpreter_stack_call_target_prepare_bytecode(
                     func_val,
                     Some(sym_id),
@@ -12348,6 +12442,13 @@ impl<'a> Vm<'a> {
                         cacheable = false;
                     }
                     NmjitBcallProbe::DispatchNmjit => {
+                        if !compiler_overrides_active && let Some(sym_id) = sym_id_opt {
+                            self.ctx.symbol_bytecode_call_cache.insert_compiled_nmjit(
+                                sym_id,
+                                function_epoch,
+                                callee,
+                            );
+                        }
                         return target;
                     }
                 }
@@ -12367,6 +12468,13 @@ impl<'a> Vm<'a> {
                         cacheable = false;
                     }
                     NmjitBcallProbe::DispatchNmjit => {
+                        if !compiler_overrides_active && let Some(sym_id) = sym_id_opt {
+                            self.ctx.symbol_bytecode_call_cache.insert_compiled_nmjit(
+                                sym_id,
+                                function_epoch,
+                                callee,
+                            );
+                        }
                         return target;
                     }
                 }

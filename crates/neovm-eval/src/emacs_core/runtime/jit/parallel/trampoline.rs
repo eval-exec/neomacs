@@ -76,14 +76,22 @@ pub(crate) unsafe extern "C" fn nmjit_poll_slow_rust(
         // of `_scope`, and `anchor.prev` is the previous head of `last_native_frame`.
         let _scope = unsafe { NativeAnchorScope::push(rt_ref, &anchor) };
 
-        let poll_ctx_ptr = rt_ref.poll_ctx.cast::<NmjitPollContext<'_>>();
-        let status = if poll_ctx_ptr.is_null() {
-            NmjitPollStatus::Continue
+        let status = if rt_ref.poll_ctx_is_main_fast != 0 {
+            // SAFETY: `rt_ref` is Main's persistent `MainNmjitRuntimeBox` with
+            // exclusive `*mut Context` and `MainNmjitFastState`.
+            unsafe {
+                crate::emacs_core::eval::Context::nmjit_main_fast_on_poll(rt_ref, caller_ret_pc)
+            }
         } else {
-            // SAFETY: `rt_ref.poll_ctx` borrows the active `NmjitPollContext` installed
-            // by the Rust caller for the duration of this native invocation.
-            let poll_ctx = unsafe { &mut *poll_ctx_ptr };
-            (poll_ctx.on_poll)(rt_ref, caller_ret_pc)
+            let poll_ctx_ptr = rt_ref.poll_ctx.cast::<NmjitPollContext<'_>>();
+            if poll_ctx_ptr.is_null() {
+                NmjitPollStatus::Continue
+            } else {
+                // SAFETY: `rt_ref.poll_ctx` borrows the active `NmjitPollContext` installed
+                // by the Rust caller for the duration of this native invocation.
+                let poll_ctx = unsafe { &mut *poll_ctx_ptr };
+                (poll_ctx.on_poll)(rt_ref, caller_ret_pc)
+            }
         };
         rt_ref.last_poll_status = status as i64;
     }));
@@ -331,15 +339,6 @@ pub(crate) unsafe extern "C" fn nmjit_call_general_rust(
         // SAFETY: `anchor` stays pinned on this stack frame for `_scope`.
         let _scope = unsafe { NativeAnchorScope::push(rt_ref, &anchor) };
 
-        let poll_ctx_ptr = rt_ref.poll_ctx.cast::<NmjitPollContext<'_>>();
-        if poll_ctx_ptr.is_null() {
-            return NmjitCallStatus::Error as i64;
-        }
-        // SAFETY: `poll_ctx` borrows the active `NmjitPollContext`.
-        let poll_ctx = unsafe { &mut *poll_ctx_ptr };
-        let Some(on_call) = poll_ctx.on_call.as_deref_mut() else {
-            return NmjitCallStatus::Error as i64;
-        };
         // SAFETY: `callee_bits` is a live tagged `Value` word from native code.
         let callee = unsafe { Value::from_bits(callee_bits) };
         let mut staged = [Value::NIL; super::runtime_v2::MAX_NMJIT_CALL_ARGS];
@@ -356,13 +355,36 @@ pub(crate) unsafe extern "C" fn nmjit_call_general_rust(
             }
         }
         let mut result_val = Value::NIL;
-        let status = on_call(
-            rt_ref,
-            caller_ret_pc,
-            callee,
-            &staged[..nargs],
-            &mut result_val,
-        );
+        let status = if rt_ref.poll_ctx_is_main_fast != 0 {
+            // SAFETY: `rt_ref` is Main's persistent `MainNmjitRuntimeBox` with
+            // exclusive `*mut Context` and `MainNmjitFastState`.
+            unsafe {
+                crate::emacs_core::eval::Context::nmjit_main_fast_on_call(
+                    rt_ref,
+                    caller_ret_pc,
+                    callee,
+                    &staged[..nargs],
+                    &mut result_val,
+                )
+            }
+        } else {
+            let poll_ctx_ptr = rt_ref.poll_ctx.cast::<NmjitPollContext<'_>>();
+            if poll_ctx_ptr.is_null() {
+                return NmjitCallStatus::Error as i64;
+            }
+            // SAFETY: `poll_ctx` borrows the active `NmjitPollContext`.
+            let poll_ctx = unsafe { &mut *poll_ctx_ptr };
+            let Some(on_call) = poll_ctx.on_call.as_deref_mut() else {
+                return NmjitCallStatus::Error as i64;
+            };
+            on_call(
+                rt_ref,
+                caller_ret_pc,
+                callee,
+                &staged[..nargs],
+                &mut result_val,
+            )
+        };
         // SAFETY: `out_result` points to a writable 8-byte slot in the caller frame.
         unsafe { *out_result = result_val.bits() };
         status as i64

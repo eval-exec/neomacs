@@ -344,6 +344,7 @@ pub(crate) struct SsaBuildSnapshot {
     direct_call_specs: Vec<DirectCallSpec>,
     direct_call_by_pc: HashMap<u32, usize>,
     source_constants_len: usize,
+    has_float_const: bool,
     pub(crate) compile_itu_seq: u64,
     pub(crate) dynamic_prefix: usize,
 }
@@ -447,16 +448,17 @@ impl SsaBuildSnapshot {
             .insts
             .iter()
             .any(|inst| matches!(inst.op, ir::Opcode::Poll));
-        // Only populate `DirectCall` tables for functions with loops (`Poll`).
-        // Straight-line helpers (e.g. `org-element-type`, `eieio-barf-if-slot-unbound`)
-        // execute each cold call site at most once, so paying up-front
-        // `populate_direct_calls` obarray lookups on every hot invocation would
-        // hurt far more than going through `on_call` on the rare cold branch.
-        let (direct_call_specs, direct_call_by_pc) = if has_poll {
+        // Only populate `DirectCall` tables for tight functions with loops
+        // (`Poll` and `<= 200` IR insts, e.g. `nbody`'s `elb-advance` ->
+        // `elb-applyforces`). Straight-line helpers and large Elisp loops
+        // (`> 200` IR insts) execute on `run_nmjit_fast_on_main` with zero
+        // up-front `populate_direct_calls` obarray lookups.
+        let (direct_call_specs, direct_call_by_pc) = if has_poll && func.insts.len() <= 200 {
             collect_direct_call_sites(&func, constants, &sqrt_sites)
         } else {
             (Vec::new(), HashMap::new())
         };
+        let has_float_const = constants.iter().any(|c| c.is_float());
         Ok(Self {
             func,
             feedback: feedback.to_vec(),
@@ -464,6 +466,7 @@ impl SsaBuildSnapshot {
             direct_call_specs,
             direct_call_by_pc,
             source_constants_len: constants.len(),
+            has_float_const,
             compile_itu_seq,
             dynamic_prefix,
         })
@@ -491,9 +494,31 @@ impl SsaBuildSnapshot {
             .insts
             .iter()
             .any(|inst| matches!(inst.op, ir::Opcode::Poll));
-        let has_numeric_feedback = !self.sqrt_sites.is_empty() || !self.feedback.is_empty();
-        let fast_straight_line = !has_poll && !has_numeric_feedback;
-        let used_sqrt = if !fast_straight_line {
+        let has_general_call = self.func.insts.iter().any(|inst| match &inst.op {
+            ir::Opcode::Call { .. } => true,
+            ir::Opcode::Opaque(op) | ir::Opcode::OpaqueBool(op) => match op {
+                Op::Call(_) => detect_inlined_pure_subr(&self.func, inst).is_none(),
+                Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _) => true,
+                _ => false,
+            },
+            _ => false,
+        });
+        let has_float_feedback = self.has_float_const
+            || !self.sqrt_sites.is_empty()
+            || self
+                .feedback
+                .iter()
+                .any(|fb| *fb == crate::emacs_core::jit::NumericFeedback::Float);
+        // Non-float straight-line helpers, call-bearing Elisp functions, and
+        // large (>200 IR insts) control-flow functions compile on the fast tier
+        // (skipping SSA optimization passes and their `verify_for_native`
+        // traversals, using `opt_level="none"` + `regalloc_algorithm="single_pass"`),
+        // keeping background compile CPU negligible while reserving full 9-pass
+        // + `speed` + `ion` for tight numeric/vector/data-structure loops and
+        // float/`sqrt` kernels.
+        let use_fast_tier =
+            !has_float_feedback && (!has_poll || has_general_call || self.func.insts.len() > 200);
+        let used_sqrt = if !use_fast_tier {
             let _ = passes::reps_lift::run(&mut self.func, &self.feedback);
             if self.func.osr.is_some() {
                 let _ = passes::osr_entry::run(&mut self.func);
@@ -510,11 +535,9 @@ impl SsaBuildSnapshot {
             let _ = passes::float_lift::unbox_floats(&mut self.func);
             used
         } else {
-            // Non-numeric straight-line helpers skip loop/numeric passes
-            // (`reps_lift`, `float_lift`, `gvn`, `range`, `licm`, `reps`) and
-            // compile with `opt_level="none"` + `regalloc_algorithm="single_pass"`.
-            let _ = passes::fold::run(&mut self.func);
-            let _ = passes::bools::run(&mut self.func);
+            if self.func.osr.is_some() {
+                let _ = passes::osr_entry::run(&mut self.func);
+            }
             false
         };
 
@@ -522,7 +545,7 @@ impl SsaBuildSnapshot {
             .with_inlines_sqrt(used_sqrt)
             .with_cons_read_order(cons_read_order);
         opts.compile_itu_seq = Some(self.compile_itu_seq);
-        opts.fast_compile = fast_straight_line;
+        opts.fast_compile = use_fast_tier;
         compile_opt_ssa_with_direct_calls(
             &self.func,
             opts,
