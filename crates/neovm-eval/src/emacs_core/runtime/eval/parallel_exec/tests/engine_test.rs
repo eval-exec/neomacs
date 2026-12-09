@@ -1089,15 +1089,23 @@ fn every_scalar_primitive_matches_serial_eval_on_the_sample_matrix() {
     let mut rows = vec![Vec::new()];
     rows.extend(samples().into_iter().map(|value| vec![value]));
     rows.push(vec![Value::fixnum(1), Value::T]);
+    for args in &rows {
+        for &value in args {
+            ctx.push_eval_temp_root(value);
+        }
+    }
     for name in scalars {
         for args in &rows {
+            let root_mark = ctx.save_eval_temp_roots();
             let form = quoted_call(name, args);
+            ctx.push_eval_temp_root(form);
             let mut stepper = engine(TestSlots::empty());
             let outcome = stepper.start(&mut ctx, body(&[form]), wide());
             let engine_result = match outcome {
                 StepOutcome::Done { pending, .. } => {
                     let value = stepper.take(pending).expect("done root");
                     assert_clear(&stepper);
+                    ctx.push_eval_temp_root(value);
                     Ok(value)
                 }
                 StepOutcome::Signaled(flow) => {
@@ -1120,6 +1128,7 @@ fn every_scalar_primitive_matches_serial_eval_on_the_sample_matrix() {
                 (Ok(_), Err(right)) => panic!("{name}: engine value, serial signal {right:?}"),
                 (Err(left), Ok(_)) => panic!("{name}: engine signal {left:?}, serial value"),
             }
+            ctx.restore_eval_temp_roots(root_mark);
         }
     }
 }
