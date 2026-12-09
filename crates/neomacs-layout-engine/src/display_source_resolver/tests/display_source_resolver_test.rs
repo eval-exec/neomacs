@@ -481,6 +481,7 @@ fn resolve_display_replacement_returns_direct_xwidget_media() {
         None,
         0,
         0,
+        &neomacs_display_protocol::PlatformColorMap::empty_arc(),
         None,
     );
 
@@ -503,6 +504,7 @@ fn resolve_display_replacement_uses_media_placeholder_without_host() {
         None,
         0,
         0,
+        &neomacs_display_protocol::PlatformColorMap::empty_arc(),
         None,
     );
 
@@ -833,6 +835,7 @@ fn synchronous_query_resolves_cold_pending_image_via_resolve_image_sync() {
         None,
         0,
         0,
+        &neomacs_display_protocol::PlatformColorMap::empty_arc(),
         None,
     )
     .expect("live image replacement");
@@ -862,6 +865,7 @@ fn synchronous_query_resolves_cold_pending_image_via_resolve_image_sync() {
         None,
         0,
         0,
+        &neomacs_display_protocol::PlatformColorMap::empty_arc(),
         Some(&queue),
     )
     .expect("sync image first-pass replacement");

@@ -3700,7 +3700,7 @@ fn face_remapping_for_buffer(
     if value.is_nil() {
         FaceRemapping::new()
     } else {
-        FaceRemapping::from_lisp(&value)
+        FaceRemapping::from_lisp_with_colors(&value, &eval.live_platform_colors_arc())
     }
 }
 
@@ -3740,7 +3740,8 @@ pub(crate) fn resolve_current_buffer_remapped_default_face_font(
         return Ok(None);
     }
 
-    let remapping = FaceRemapping::from_lisp(&remapping_value);
+    let remapping =
+        FaceRemapping::from_lisp_with_colors(&remapping_value, &eval.live_platform_colors_arc());
     let remapped_default = FrameFaceView::new(eval, frame_id, true).resolve_default(&remapping);
     Ok(frame_font_for_request(
         eval,
@@ -3759,7 +3760,7 @@ pub(crate) fn face_remapping_for_current_buffer(
     if value.is_nil() {
         FaceRemapping::new()
     } else {
-        FaceRemapping::from_lisp(&value)
+        FaceRemapping::from_lisp_with_colors(&value, &eval.live_platform_colors_arc())
     }
 }
 

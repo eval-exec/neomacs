@@ -40,6 +40,7 @@ fn install_complete_geometry(
 fn window_params() -> WindowParams {
     WindowParams {
         space_image_catalog: None,
+        platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
         pending_sync_images: None,
         window_id: 41,
         buffer_id: 7,

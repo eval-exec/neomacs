@@ -29,6 +29,7 @@ fn submit(
         ImageColorContext::default(),
         neomacs_display_protocol::ImageFontContext::Standalone,
         neomacs_display_protocol::ImageColorSymbols::empty(),
+        neomacs_display_protocol::PlatformColorMap::empty_arc(),
         ImageMaskPolicy::Preserve,
         ImageAnimationPolicy::disabled(),
         ImageFrameIndex::default(),

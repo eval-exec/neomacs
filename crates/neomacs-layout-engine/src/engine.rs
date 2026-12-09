@@ -3779,17 +3779,17 @@ impl LayoutEngine {
                     border_width: frame.internal_border_width() as f32,
                     border_color: Color::from_pixel(child_frame_border.bg),
                     outer_border_width: frame.outer_border_width() as f32,
-                    outer_border_color: frame
-                        .known_parameter(FrameParam::BorderColor)
-                        .and_then(|value| value.as_utf8_str())
-                        .and_then(|spec| {
-                            neovm_core::face::Color::parse_with_platform(
-                                spec,
-                                evaluator.platform_colors(),
-                            )
-                        })
-                        .map(|color| Color::from_pixel(color.to_pixel()))
-                        .unwrap_or(Color::BLACK),
+                    outer_border_color: {
+                        let platform_colors = evaluator.live_platform_colors_arc();
+                        frame
+                            .known_parameter(FrameParam::BorderColor)
+                            .and_then(|value| value.as_utf8_str())
+                            .and_then(|spec| {
+                                neovm_core::face::Color::parse_with_platform(spec, &platform_colors)
+                            })
+                            .map(|color| Color::from_pixel(color.to_pixel()))
+                            .unwrap_or(Color::BLACK)
+                    },
                     background_alpha: frame.background_alpha,
                     frame_alpha: {
                         let mut alpha = frame.frame_alpha;

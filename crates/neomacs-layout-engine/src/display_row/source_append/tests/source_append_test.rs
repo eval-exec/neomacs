@@ -11853,6 +11853,7 @@ fn display_replacement_stretch_append_item_names_cursor_and_extent_policy() {
 fn test_display_space_window_params() -> WindowParams {
     WindowParams {
         space_image_catalog: None,
+        platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
         pending_sync_images: None,
         window_id: 1,
         buffer_id: 1,
@@ -12229,6 +12230,7 @@ fn display_replacement_media_append_item_resolves_direct_media_property() {
         None,
         0,
         0,
+        &neomacs_display_protocol::PlatformColorMap::empty_arc(),
         None,
     )
     .expect("direct media replacement");
@@ -12260,6 +12262,7 @@ fn display_replacement_media_append_item_resolves_placeholder_item_without_host(
         None,
         0,
         0,
+        &neomacs_display_protocol::PlatformColorMap::empty_arc(),
         None,
     )
     .expect("image placeholder");

@@ -830,3 +830,223 @@ fn windows_empty_home_rgb_txt_falls_back_to_w32_default_color_map() {
     reset_terminal_runtime();
     reset_terminal_thread_locals();
 }
+
+#[test]
+fn windows_display_supports_face_attributes_and_remapping_resolve_platform_colors() {
+    use crate::face::Color as FaceColor;
+    use crate::face::remapping::FaceTableRemappingExt;
+
+    struct ColorCapabilityHost;
+
+    impl DisplayHost for ColorCapabilityHost {
+        fn supports_graphical_face_attribute(
+            &self,
+            attribute: neomacs_display_protocol::GraphicalFaceAttribute,
+        ) -> bool {
+            matches!(
+                attribute,
+                neomacs_display_protocol::GraphicalFaceAttribute::Foreground
+                    | neomacs_display_protocol::GraphicalFaceAttribute::Background
+            )
+        }
+
+        fn realize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    eval.set_display_host(Box::new(ColorCapabilityHost));
+    let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("selected frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    eval.set_platform_colors(neomacs_display_protocol::PlatformColorMap::win32(vec![
+        ("SystemWindowText".to_string(), (10, 20, 30)),
+        ("SystemWindow".to_string(), (240, 241, 242)),
+        ("SystemHighlight".to_string(), (0, 120, 215)),
+    ]));
+
+    assert!(eval.set_face_attribute(
+        "default",
+        crate::face::LFaceAttr::Foreground,
+        crate::face::FaceAttrValue::Color(FaceColor::rgb(10, 20, 30)),
+    ));
+    assert!(eval.set_face_attribute(
+        "default",
+        crate::face::LFaceAttr::Background,
+        crate::face::FaceAttrValue::Color(FaceColor::rgb(240, 241, 242)),
+    ));
+
+    // Site 4: display-supports-face-attributes-p resolves platform logical colors.
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(
+            &mut eval,
+            vec![Value::list(vec![
+                Value::keyword("foreground"),
+                Value::string("SystemHighlight"),
+            ])],
+        )
+        .unwrap(),
+        Value::T,
+        "distinct Win32 logical foreground must be reported as supported"
+    );
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(
+            &mut eval,
+            vec![Value::list(vec![
+                Value::keyword("foreground"),
+                Value::string("SystemWindowText"),
+            ])],
+        )
+        .unwrap(),
+        Value::NIL,
+        "foreground matching default face must return nil"
+    );
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(
+            &mut eval,
+            vec![Value::list(vec![
+                Value::keyword("background"),
+                Value::string("SystemHighlight"),
+            ])],
+        )
+        .unwrap(),
+        Value::T,
+        "distinct Win32 logical background must be reported as supported"
+    );
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(
+            &mut eval,
+            vec![Value::list(vec![
+                Value::keyword("background"),
+                Value::string("SystemWindow"),
+            ])],
+        )
+        .unwrap(),
+        Value::NIL,
+        "background matching default face must return nil"
+    );
+
+    // Site 3: FaceRemapping parses both direct plist and list-of-specs plists
+    // through PlatformColorMap.
+    let remapping_alist = Value::list(vec![
+        Value::cons(
+            Value::symbol("default"),
+            Value::list(vec![
+                Value::keyword("foreground"),
+                Value::string("SystemHighlight"),
+                Value::keyword("background"),
+                Value::string("SystemWindow2"),
+            ]),
+        ),
+        Value::cons(
+            Value::symbol("bold"),
+            Value::list(vec![
+                Value::symbol("italic"),
+                Value::list(vec![
+                    Value::keyword("foreground"),
+                    Value::string("SystemWindowText"),
+                ]),
+            ]),
+        ),
+    ]);
+    eval.set_variable("face-remapping-alist", remapping_alist);
+    let remapping = crate::emacs_core::font::face_remapping_for_current_buffer(&eval);
+    let remapped_default = eval
+        .face_table()
+        .resolve_with_remapping("default", &remapping);
+    assert_eq!(
+        remapped_default.foreground,
+        Some(FaceColor::rgb(0, 120, 215)),
+        "single-plist face-remapping-alist entry must resolve Win32 logical foreground"
+    );
+    assert_eq!(
+        remapped_default.background,
+        Some(FaceColor::rgb(240, 241, 242)),
+        "single-plist face-remapping-alist entry must resolve Win32 trailing-digit logical background"
+    );
+    let remapped_bold = eval.face_table().resolve_with_remapping("bold", &remapping);
+    assert_eq!(
+        remapped_bold.foreground,
+        Some(FaceColor::rgb(10, 20, 30)),
+        "mixed-list face-remapping-alist entry must resolve Win32 logical foreground"
+    );
+
+    // Q4(a): live `w32-color-map` mutation is visible immediately to
+    // `display-supports-face-attributes-p`, `face-remapping-alist`, and
+    // `image_resolve_request_from_spec_with_platform` via `live_platform_colors_arc`.
+    let live_alist = Value::list(vec![
+        Value::cons(
+            Value::string("LiveCustomFg"),
+            Value::fixnum((0x33 << 16) | (0x22 << 8) | 0x11),
+        ),
+        Value::cons(
+            Value::string("LiveCustomBg"),
+            Value::fixnum((0x66 << 16) | (0x55 << 8) | 0x44),
+        ),
+    ]);
+    eval.set_variable("w32-color-map", live_alist);
+    assert_eq!(
+        builtin_display_supports_face_attributes_p(
+            &mut eval,
+            vec![Value::list(vec![
+                Value::keyword("foreground"),
+                Value::string("LiveCustomFg"),
+            ])],
+        )
+        .unwrap(),
+        Value::T
+    );
+    eval.set_variable(
+        "face-remapping-alist",
+        Value::list(vec![Value::cons(
+            Value::symbol("default"),
+            Value::list(vec![
+                Value::keyword("foreground"),
+                Value::string("LiveCustomFg2"),
+            ]),
+        )]),
+    );
+    let live_remapping = crate::emacs_core::font::face_remapping_for_current_buffer(&eval);
+    assert_eq!(
+        eval.face_table()
+            .resolve_with_remapping("default", &live_remapping)
+            .foreground,
+        Some(FaceColor::rgb(0x11, 0x22, 0x33))
+    );
+    let live_colors = eval.live_platform_colors_arc();
+    let img_req = crate::emacs_core::image::image_resolve_request_from_spec_with_platform(
+        &Value::list(vec![
+            Value::symbol("image"),
+            Value::keyword("type"),
+            Value::symbol("xbm"),
+            Value::keyword("width"),
+            Value::fixnum(8),
+            Value::keyword("height"),
+            Value::fixnum(8),
+            Value::keyword("data"),
+            Value::string("\x01\x02\x03\x04\x05\x06\x07\x08"),
+            Value::keyword("foreground"),
+            Value::string("LiveCustomFg"),
+            Value::keyword("background"),
+            Value::string("LiveCustomBg"),
+        ]),
+        crate::emacs_core::image_catalog::ImageScaleEnvironment::default(),
+        (0x000000, 0xffffff),
+        &live_colors,
+    )
+    .expect("valid xbm spec");
+    assert_eq!(img_req.colors.foreground().rgb24(), 0x112233);
+    assert_eq!(img_req.colors.background().rgb24(), 0x445566);
+    assert_eq!(
+        img_req.platform_colors.resolve_rgb8("LiveCustomFg"),
+        Some((0x11, 0x22, 0x33))
+    );
+}

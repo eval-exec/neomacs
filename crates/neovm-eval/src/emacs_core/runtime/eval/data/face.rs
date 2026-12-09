@@ -1888,6 +1888,14 @@ impl FaceTable {
         &self.faces.platform_colors
     }
 
+    /// Cheap shared handle to the platform logical color table.
+    #[must_use]
+    pub fn platform_colors_arc(
+        &self,
+    ) -> std::sync::Arc<neomacs_display_protocol::PlatformColorMap> {
+        std::sync::Arc::clone(&self.faces.platform_colors)
+    }
+
     /// Record the platform logical color table this table was realized against.
     ///
     /// [`FrameManager::platform_colors`] is the sole World-owned authority;
