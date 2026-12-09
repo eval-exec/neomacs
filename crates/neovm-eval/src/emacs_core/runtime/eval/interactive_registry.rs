@@ -356,6 +356,7 @@ impl InteractiveRegistry {
     pub(crate) fn register_interactive(&mut self, symbol: SymId, spec: InteractiveSpec) {
         if spec.spec.is_heap_object()
             || (spec.spec.is_bare_symbol() && !spec.spec.is_nil() && !spec.spec.is_t())
+            || neovm_value::intern::is_collectable_id(symbol)
         {
             self.heap_specs.insert(symbol, spec.spec);
         } else {
@@ -417,7 +418,11 @@ impl InteractiveRegistry {
     pub fn from_dump(specs: HashMap<SymId, InteractiveSpec>) -> Self {
         let heap_specs = specs
             .iter()
-            .filter(|(_, spec)| spec.spec.is_heap_object())
+            .filter(|(symbol, spec)| {
+                spec.spec.is_heap_object()
+                    || (spec.spec.is_bare_symbol() && !spec.spec.is_nil() && !spec.spec.is_t())
+                    || neovm_value::intern::is_collectable_id(**symbol)
+            })
             .map(|(symbol, spec)| (*symbol, spec.spec))
             .collect();
         Self {
@@ -495,11 +500,13 @@ impl InteractiveRegistry {
 
     #[doc(hidden)]
     pub fn trace_roots_with(&self, visit: &mut (impl FnMut(Value) + ?Sized)) {
-        for &sym in self.specs.keys() {
-            visit(Value::from_sym_id(sym));
-        }
+        // Every collectable (uninterned) symbol key in `specs` is mirrored in
+        // `heap_specs` by `register_interactive` / `from_dump`, so permanent
+        // canonical keys in `specs` (~2,300 entries) need no per-GC walk.
         for (&sym, spec) in &self.heap_specs {
-            visit(Value::from_sym_id(sym));
+            if !neovm_value::intern::is_canonical_id(sym) {
+                visit(Value::from_sym_id(sym));
+            }
             visit(*spec);
         }
         if let Some(index) = &self.where_is_reverse_index {

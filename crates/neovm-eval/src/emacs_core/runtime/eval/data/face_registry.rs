@@ -48,20 +48,30 @@ pub type FontRegistryHandle = HeapRegistryHandle<FaceAttrState>;
 pub fn collect_font_registry_gc_roots(registry: &FontRegistryHandle, roots: &mut Vec<Value>) {
     let state = registry.borrow_for_gc("font_registry");
     for &sym in &state.selected_created {
-        roots.push(Value::from_sym_id(sym));
+        if !neovm_value::intern::is_canonical_id(sym) {
+            roots.push(Value::from_sym_id(sym));
+        }
     }
     for (&sym, attrs) in &state.selected_overrides {
-        roots.push(Value::from_sym_id(sym));
+        if !neovm_value::intern::is_canonical_id(sym) {
+            roots.push(Value::from_sym_id(sym));
+        }
         roots.extend(attrs.values().copied());
     }
     for (&sym, attrs) in &state.defaults_overrides {
-        roots.push(Value::from_sym_id(sym));
+        if !neovm_value::intern::is_canonical_id(sym) {
+            roots.push(Value::from_sym_id(sym));
+        }
         roots.extend(attrs.values().copied());
     }
     for &sym in &state.created_lisp_faces {
-        roots.push(Value::from_sym_id(sym));
+        if !neovm_value::intern::is_canonical_id(sym) {
+            roots.push(Value::from_sym_id(sym));
+        }
     }
     for &sym in state.created_face_ids.keys() {
-        roots.push(Value::from_sym_id(sym));
+        if !neovm_value::intern::is_canonical_id(sym) {
+            roots.push(Value::from_sym_id(sym));
+        }
     }
 }

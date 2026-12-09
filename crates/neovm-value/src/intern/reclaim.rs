@@ -324,6 +324,21 @@ impl SymbolRegistry {
     }
 }
 
+/// True iff `id` is a live collectable uninterned symbol (i.e. eligible for
+/// reclamation if unreachable). Returns `false` for all canonical symbols
+/// (fast lock-free TLS hit), permanent/pinned uninterned symbols, and
+/// out-of-range synthetic test ids.
+#[inline]
+pub fn is_collectable_id(id: SymId) -> bool {
+    if is_canonical_id(id) {
+        return false;
+    }
+    let registry = global_symbol_registry().read();
+    registry
+        .slot(id)
+        .is_some_and(|slot| slot.lifetime == SymbolLifetime::Collectable)
+}
+
 /// Fast atomic count of live `HeapOnly` collectable symbols across the process.
 #[inline]
 pub(crate) fn live_heap_only_symbol_count() -> usize {

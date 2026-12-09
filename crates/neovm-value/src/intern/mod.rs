@@ -399,11 +399,11 @@ pub mod parallel;
 #[cfg(not(feature = "test-support"))]
 pub(crate) mod parallel;
 mod reclaim;
-#[doc(hidden)]
-pub use reclaim::SymbolBirth;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use reclaim::is_collectable_for_test;
+#[doc(hidden)]
+pub use reclaim::{SymbolBirth, is_collectable_id};
 pub(crate) use reclaim::{
     condemn_unmarked_symbols, free_symbol_id_count, live_heap_only_symbol_count,
     on_tagged_heap_drop, pin_collectable_symbol, release_unreached_slots,

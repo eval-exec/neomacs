@@ -576,6 +576,10 @@ pub struct CharsetRegistry {
     coding_iso2022_members: rustc_hash::FxHashMap<SymId, Vec<SymId>>,
     /// Next auto-assigned charset ID.
     next_id: i64,
+    /// True once any non-canonical (uninterned) symbol has been stored in this
+    /// registry, allowing GC root collection to skip ~4,300 permanent canonical
+    /// symbol pushes in steady state.
+    has_non_canonical_syms: bool,
 }
 #[cfg(any(test, feature = "test-support"))]
 /// Registry of known charsets, keyed by name.
@@ -642,6 +646,8 @@ pub struct CharsetRegistry {
     coding_iso2022_members: rustc_hash::FxHashMap<SymId, Vec<SymId>>,
     /// Next auto-assigned charset ID.
     next_id: i64,
+    /// See the production-struct comment.
+    has_non_canonical_syms: bool,
 }
 
 /// GNU coding.c:11729-11736 initializes these before charset definitions.
@@ -701,6 +707,7 @@ impl CharsetRegistry {
             coding_iso2022_epochs: rustc_hash::FxHashMap::default(),
             coding_iso2022_members: rustc_hash::FxHashMap::default(),
             next_id: 0,
+            has_non_canonical_syms: false,
         };
         reg.init_standard_charsets(materialize_plists);
         // GNU's dumped Emacs has only `ascii` preferred by default (the locale
@@ -739,7 +746,60 @@ impl CharsetRegistry {
             coding_iso2022_epochs: rustc_hash::FxHashMap::default(),
             coding_iso2022_members: rustc_hash::FxHashMap::default(),
             next_id: 0,
+            has_non_canonical_syms: false,
         }
+    }
+
+    #[inline]
+    fn note_sym_id(&mut self, sym: SymId) {
+        if !neovm_value::intern::is_canonical_id(sym) {
+            self.has_non_canonical_syms = true;
+        }
+    }
+
+    fn note_plist_keys(&mut self, plist: &[(SymId, Value)]) {
+        if self.has_non_canonical_syms {
+            return;
+        }
+        for &(key, _) in plist {
+            if !neovm_value::intern::is_canonical_id(key) {
+                self.has_non_canonical_syms = true;
+                return;
+            }
+        }
+    }
+
+    fn recompute_has_non_canonical_syms(&mut self) {
+        let is_non_canon = |id: SymId| !neovm_value::intern::is_canonical_id(id);
+        self.has_non_canonical_syms = self.charsets.iter().any(|(&name, info)| {
+            is_non_canon(name)
+                || info
+                    .plist
+                    .as_slice()
+                    .iter()
+                    .any(|&(key, _)| is_non_canon(key))
+        }) || self.bindings.keys().any(|&name| is_non_canon(name))
+            || self
+                .aliases
+                .iter()
+                .any(|(&a, &t)| is_non_canon(a) || is_non_canon(t))
+            || self.iso_charset_table.values().any(|&n| is_non_canon(n))
+            || self
+                .published_names
+                .iter()
+                .any(|(&a, &b)| is_non_canon(a) || is_non_canon(b))
+            || self.iso2022_members.iter().any(|&m| is_non_canon(m))
+            || self.coding_iso2022_epochs.keys().any(|&c| is_non_canon(c))
+            || self
+                .coding_iso2022_members
+                .iter()
+                .any(|(&c, ms)| is_non_canon(c) || ms.iter().any(|&m| is_non_canon(m)))
+            || self.plists.iter().any(|slot| {
+                slot.plist
+                    .as_slice()
+                    .iter()
+                    .any(|&(key, _)| is_non_canon(key))
+            });
     }
 
     /// Method identity captured for `name`.
@@ -854,6 +914,8 @@ impl CharsetRegistry {
     /// entry only the first time this identity appears there.
     fn define_charset(&mut self, mut info: CharsetInfo) -> Result<(), Flow> {
         Self::prepare_defined_plist(&mut info);
+        self.note_sym_id(info.name);
+        self.note_plist_keys(info.plist.as_slice());
         let name = info.name;
         let supplementary_p = info.supplementary_p;
         if let Some(binding) = self.bindings.get(&name).copied() {
@@ -1057,6 +1119,8 @@ impl CharsetRegistry {
         // Unmaterialized build plist stays empty until the canonical
         // materialization supplies the full list.
         Self::prepare_defined_plist(&mut info);
+        self.note_sym_id(info.name);
+        self.note_plist_keys(info.plist.as_slice());
         let name = info.name;
         let supplementary_p = info.supplementary_p;
         let iso_final = info.iso_final_char;
@@ -1493,6 +1557,8 @@ impl CharsetRegistry {
     /// TARGET replaces only TARGET's hash slot.
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn define_alias(&mut self, alias: SymId, target: SymId) {
+        self.note_sym_id(alias);
+        self.note_sym_id(target);
         let Some(binding) = self.bindings.get(&target).copied() else {
             return;
         };
@@ -1855,11 +1921,13 @@ impl CharsetRegistry {
             coding_iso2022_epochs: snapshot.iso2022_coding_epochs.into_iter().collect(),
             coding_iso2022_members: snapshot.iso2022_coding_members.into_iter().collect(),
             next_id: snapshot.next_id,
+            has_non_canonical_syms: false,
         };
         match iso_designations {
             Some(winners) => registry.iso_charset_table = winners.into_iter().collect(),
             None => registry.rebuild_iso_charset_table(),
         }
+        registry.recompute_has_non_canonical_syms();
         registry.capture_preferred_identities();
         if legacy_identities {
             // Old snapshots stored public names, including materialized
@@ -1902,6 +1970,8 @@ impl CharsetRegistry {
     }
 
     fn set_plist_keeping(&mut self, name: SymId, plist: Vec<(SymId, Value)>, lisp: Option<Value>) {
+        self.note_sym_id(name);
+        self.note_plist_keys(&plist);
         let Some(binding) = self.bindings.get(&name).copied() else {
             return;
         };
@@ -2157,14 +2227,23 @@ pub fn install_charset_registry_handle(handle: &CharsetRegistryHandle) {
 #[doc(hidden)]
 pub fn collect_charset_registry_gc_roots(handle: &CharsetRegistryHandle, roots: &mut Vec<Value>) {
     let registry = handle.borrow_for_gc("charset_registry");
+    let trace_non_canon = registry.has_non_canonical_syms;
     for (&name, info) in &registry.charsets {
-        roots.push(Value::from_sym_id(name));
+        if trace_non_canon && !neovm_value::intern::is_canonical_id(name) {
+            roots.push(Value::from_sym_id(name));
+        }
         if !info.unify_map.is_nil() {
             roots.push(info.unify_map);
         }
-        for &(key, value) in info.plist.as_slice() {
-            roots.push(Value::from_sym_id(key));
-            roots.push(value);
+        if trace_non_canon {
+            for &(key, value) in info.plist.as_slice() {
+                if !neovm_value::intern::is_canonical_id(key) {
+                    roots.push(Value::from_sym_id(key));
+                }
+                roots.push(value);
+            }
+        } else {
+            roots.extend(info.plist.as_slice().iter().map(|(_, value)| *value));
         }
     }
     // A redefinition detaches the alias's vector from `CharsetInfo`. Root a
@@ -2172,41 +2251,56 @@ pub fn collect_charset_registry_gc_roots(handle: &CharsetRegistryHandle, roots: 
     // cleared in `release_plist_slot` and must not keep those values alive.
     let mut referenced = vec![false; registry.plists.len()];
     for (&name, binding) in &registry.bindings {
-        roots.push(Value::from_sym_id(name));
+        if trace_non_canon && !neovm_value::intern::is_canonical_id(name) {
+            roots.push(Value::from_sym_id(name));
+        }
         if let Some(flag) = referenced.get_mut(binding.plist as usize) {
             *flag = true;
         }
     }
-    for (&alias, &target) in &registry.aliases {
-        roots.push(Value::from_sym_id(alias));
-        roots.push(Value::from_sym_id(target));
-    }
-    for &name in registry.iso_charset_table.values() {
-        roots.push(Value::from_sym_id(name));
-    }
-    for (&name, &published) in &registry.published_names {
-        roots.push(Value::from_sym_id(name));
-        roots.push(Value::from_sym_id(published));
-    }
-    for &member in &registry.iso2022_members {
-        roots.push(Value::from_sym_id(member));
-    }
-    for &coding in registry.coding_iso2022_epochs.keys() {
-        roots.push(Value::from_sym_id(coding));
-    }
-    for (&coding, members) in &registry.coding_iso2022_members {
-        roots.push(Value::from_sym_id(coding));
-        for &member in members {
-            roots.push(Value::from_sym_id(member));
+    if trace_non_canon {
+        let mut push_non_canon = |sym: SymId| {
+            if !neovm_value::intern::is_canonical_id(sym) {
+                roots.push(Value::from_sym_id(sym));
+            }
+        };
+        for (&alias, &target) in &registry.aliases {
+            push_non_canon(alias);
+            push_non_canon(target);
+        }
+        for &name in registry.iso_charset_table.values() {
+            push_non_canon(name);
+        }
+        for (&name, &published) in &registry.published_names {
+            push_non_canon(name);
+            push_non_canon(published);
+        }
+        for &member in &registry.iso2022_members {
+            push_non_canon(member);
+        }
+        for &coding in registry.coding_iso2022_epochs.keys() {
+            push_non_canon(coding);
+        }
+        for (&coding, members) in &registry.coding_iso2022_members {
+            push_non_canon(coding);
+            for &member in members {
+                push_non_canon(member);
+            }
         }
     }
     for (index, slot) in registry.plists.iter().enumerate() {
         if !referenced[index] {
             continue;
         }
-        for &(key, value) in slot.plist.as_slice() {
-            roots.push(Value::from_sym_id(key));
-            roots.push(value);
+        if trace_non_canon {
+            for &(key, value) in slot.plist.as_slice() {
+                if !neovm_value::intern::is_canonical_id(key) {
+                    roots.push(Value::from_sym_id(key));
+                }
+                roots.push(value);
+            }
+        } else {
+            roots.extend(slot.plist.as_slice().iter().map(|(_, value)| *value));
         }
         if let Some(lisp) = slot.lisp {
             roots.push(lisp);
@@ -2916,6 +3010,10 @@ pub(crate) fn iso2022_note_full_support(name: SymId, members: &[SymId]) {
     CHARSET_REGISTRY.with(|slot| {
         let mut reg = slot.borrow_mut();
         let epoch = reg.iso2022_epoch;
+        reg.note_sym_id(name);
+        for &member in members {
+            reg.note_sym_id(member);
+        }
         reg.coding_iso2022_epochs.insert(name, epoch);
         reg.coding_iso2022_members.insert(name, members.to_vec());
     });
@@ -2952,12 +3050,20 @@ pub(crate) fn iso2022_refresh_full_support(name: SymId, stored: &[SymId]) -> Vec
             Some(_) => {
                 let mut live: Vec<SymId> = reg.iso2022_members.iter().copied().collect();
                 live.sort_by_key(|member| resolve_sym(*member));
+                reg.note_sym_id(name);
+                for &member in &live {
+                    reg.note_sym_id(member);
+                }
                 reg.coding_iso2022_epochs.insert(name, current);
                 reg.coding_iso2022_members.insert(name, live.clone());
                 live
             }
             None => {
                 let kept = stored.to_vec();
+                reg.note_sym_id(name);
+                for &member in &kept {
+                    reg.note_sym_id(member);
+                }
                 reg.coding_iso2022_epochs.insert(name, current);
                 reg.coding_iso2022_members.insert(name, kept.clone());
                 kept
