@@ -297,7 +297,7 @@ pub(crate) struct CompiledLoopCode {
     is_cons_listlen: bool,
     has_cons_reads: bool,
     supports_mid_body_deopt: bool,
-    inlines_sqrt: bool,
+    inlined_pure_subrs: u8,
     has_polls: bool,
     has_calls: bool,
     osr_entry: Option<(u32, u16)>,
@@ -392,8 +392,13 @@ impl CompiledLoopCode {
     }
 
     #[inline]
+    pub(crate) fn inlined_pure_subrs(&self) -> u8 {
+        self.inlined_pure_subrs
+    }
+
+    #[inline]
     pub(crate) fn inlines_sqrt(&self) -> bool {
-        self.inlines_sqrt
+        (self.inlined_pure_subrs & super::runtime_v2::PURE_SUBR_BIT_SQRT) != 0
     }
 
     #[inline]
@@ -414,7 +419,7 @@ impl CompiledLoopCode {
         is_cons_listlen: bool,
         has_cons_reads: bool,
         supports_mid_body_deopt: bool,
-        inlines_sqrt: bool,
+        inlined_pure_subrs: u8,
         has_polls: bool,
         has_calls: bool,
         osr_entry: Option<(u32, u16)>,
@@ -435,7 +440,7 @@ impl CompiledLoopCode {
             is_cons_listlen,
             has_cons_reads,
             supports_mid_body_deopt,
-            inlines_sqrt,
+            inlined_pure_subrs,
             has_polls,
             has_calls,
             osr_entry,
@@ -637,7 +642,7 @@ impl CompiledLoopCode {
             is_cons_listlen,
             has_cons_reads: is_cons_listlen,
             supports_mid_body_deopt: false,
-            inlines_sqrt: false,
+            inlined_pure_subrs: 0,
             has_polls: !safepoints.is_empty(),
             has_calls: false,
             osr_entry: None,

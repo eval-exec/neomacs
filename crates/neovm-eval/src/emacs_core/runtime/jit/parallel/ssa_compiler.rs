@@ -45,11 +45,14 @@ use super::loop_compiler::{
 use super::runtime_v2::{
     DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, DirectCallSpec,
     MAX_DEOPT_SPILL_WORDS, MAX_DIRECT_CALL_SLOTS, MAX_NMJIT_CALL_ARGS, NmjitCallStatus,
-    NmjitDeoptOut, NmjitDirectCallEntry, NmjitLoopExit, OwnerRuntimeV2, SafepointEntry, WorldBases,
-    itu_invalidation_seq, nmjit_alloc_cons, nmjit_alloc_float, nmjit_aset_vector, nmjit_assq,
-    nmjit_equal, nmjit_get, nmjit_length, nmjit_memq, nmjit_nconc, nmjit_nth, nmjit_nthcdr,
+    NmjitDeoptOut, NmjitDirectCallEntry, NmjitLoopExit, OwnerRuntimeV2,
+    PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P, PURE_SUBR_BIT_FBOUNDP, PURE_SUBR_BIT_PLIST_GET,
+    PURE_SUBR_BIT_RECORDP, PURE_SUBR_BIT_SQRT, PURE_SUBR_BIT_SYMBOL_WITH_POS_P,
+    PURE_SUBR_BIT_TYPE_OF, PURE_SUBR_BIT_VECTORP, SafepointEntry, WorldBases, itu_invalidation_seq,
+    nmjit_alloc_cons, nmjit_alloc_float, nmjit_aset_vector, nmjit_assq, nmjit_equal, nmjit_fboundp,
+    nmjit_get, nmjit_length, nmjit_memq, nmjit_nconc, nmjit_nth, nmjit_nthcdr, nmjit_plist_get,
     nmjit_setcar, nmjit_setcdr, nmjit_string_equal, nmjit_string_lessp, nmjit_switch_lookup,
-    nmjit_symbol_function, nmjit_symbol_value, nmjit_varref, nmjit_varset,
+    nmjit_symbol_function, nmjit_symbol_value, nmjit_type_of, nmjit_varref, nmjit_varset,
 };
 use super::trampoline::{append_perf_map_entry, call_transition_trampolines, poll_trampoline};
 use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
@@ -129,6 +132,75 @@ impl SsaCompileOptions {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InlinedPureSubr {
+    Recordp,
+    TypeOf,
+    SymbolWithPosP,
+    Fboundp,
+    PlistGet,
+    Vectorp,
+    ByteCodeFunctionP,
+}
+
+impl InlinedPureSubr {
+    #[inline]
+    fn bit(self) -> u8 {
+        match self {
+            Self::Recordp => PURE_SUBR_BIT_RECORDP,
+            Self::TypeOf => PURE_SUBR_BIT_TYPE_OF,
+            Self::SymbolWithPosP => PURE_SUBR_BIT_SYMBOL_WITH_POS_P,
+            Self::Fboundp => PURE_SUBR_BIT_FBOUNDP,
+            Self::PlistGet => PURE_SUBR_BIT_PLIST_GET,
+            Self::Vectorp => PURE_SUBR_BIT_VECTORP,
+            Self::ByteCodeFunctionP => PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P,
+        }
+    }
+}
+
+/// Recognize an `Op::Call(1|2)` targeting a static (non-`EnvConst`) bare
+/// canonical symbol naming one of the zero-safepoint pure primitive subrs
+/// (`recordp`, `type-of`, `symbol-with-pos-p`, `fboundp`, `plist-get`,
+/// `vectorp`, `byte-code-function-p`).
+fn detect_inlined_pure_subr(func: &ir::Func, inst: &ir::InstData) -> Option<InlinedPureSubr> {
+    let nargs = match inst.op {
+        ir::Opcode::Opaque(Op::Call(n)) | ir::Opcode::OpaqueBool(Op::Call(n)) => n,
+        _ => return None,
+    };
+    if inst.args.len() != (nargs as usize) + 1 {
+        return None;
+    }
+    let callee_val = func.resolve(inst.args[0])?;
+    let ir::ValueDef::Inst(def_id) = func.values[callee_val.index()].def else {
+        return None;
+    };
+    let ir::Opcode::Const(cidx) = func.insts[def_id.index()].op else {
+        return None;
+    };
+    let idx = cidx as usize;
+    if idx < func.dynamic_prefix {
+        return None;
+    }
+    let bits = func.consts.get(idx)?.0;
+    // SAFETY: inspecting bare canonical symbol tag bits only (never dereferencing heap).
+    let val = unsafe { Value::from_bits(bits as usize) };
+    let sym_id = val.as_bare_symbol_id()?;
+    if !neovm_value::intern::is_canonical_id(sym_id) {
+        return None;
+    }
+    let name = neovm_value::intern::resolve_sym(sym_id);
+    match (nargs, name) {
+        (1, "recordp") => Some(InlinedPureSubr::Recordp),
+        (1, "type-of") => Some(InlinedPureSubr::TypeOf),
+        (1, "symbol-with-pos-p") => Some(InlinedPureSubr::SymbolWithPosP),
+        (1, "fboundp") => Some(InlinedPureSubr::Fboundp),
+        (2, "plist-get") => Some(InlinedPureSubr::PlistGet),
+        (1, "vectorp") => Some(InlinedPureSubr::Vectorp),
+        (1, "byte-code-function-p") => Some(InlinedPureSubr::ByteCodeFunctionP),
+        _ => None,
+    }
+}
+
 /// Find every `Opcode::Opaque(Op::Call(1))` in `func` whose callee operand
 /// resolves to a source constant equal to symbol `'sqrt`.
 fn collect_sqrt_call_pcs(func: &ir::Func, constants: &[Value]) -> HashSet<u32> {
@@ -166,6 +238,7 @@ fn collect_direct_call_sites(
         if (nargs as usize) > 4
             || inst.args.len() != nargs as usize + 1
             || sqrt_sites.contains(&inst.pc)
+            || detect_inlined_pure_subr(func, inst).is_some()
         {
             continue;
         }
@@ -316,8 +389,20 @@ impl SsaBuildSnapshot {
         })
         .map_err(|e| ParallelCompileError::Define(format!("opt build failed: {e:?}")))?;
         let sqrt_sites = collect_sqrt_call_pcs(&func, constants);
-        let (direct_call_specs, direct_call_by_pc) =
-            collect_direct_call_sites(&func, constants, &sqrt_sites);
+        let has_poll = func
+            .insts
+            .iter()
+            .any(|inst| matches!(inst.op, ir::Opcode::Poll));
+        // Only populate `DirectCall` tables for functions with loops (`Poll`).
+        // Straight-line helpers (e.g. `org-element-type`, `eieio-barf-if-slot-unbound`)
+        // execute each cold call site at most once, so paying up-front
+        // `populate_direct_calls` obarray lookups on every hot invocation would
+        // hurt far more than going through `on_call` on the rare cold branch.
+        let (direct_call_specs, direct_call_by_pc) = if has_poll {
+            collect_direct_call_sites(&func, constants, &sqrt_sites)
+        } else {
+            (Vec::new(), HashMap::new())
+        };
         Ok(Self {
             func,
             feedback: feedback.to_vec(),
@@ -463,10 +548,16 @@ fn compile_opt_ssa_with_direct_calls(
     let needs_ctx_helpers = validation.needs_ctx_helpers;
     let has_polls = validation.has_polls;
     let has_calls = validation.has_calls;
-    // If `sqrt` was inlined or this is a Main-only OSR entry, require Main's
+    let inlined_pure_subrs = validation.inlined_pure_subrs
+        | if options.inlines_sqrt {
+            PURE_SUBR_BIT_SQRT
+        } else {
+            0
+        };
+    // If any pure subr was inlined or this is a Main-only OSR entry, require Main's
     // `world_heap != null` (parallel owners pass `world_heap == null` and
     // reject cleanly before executing any iteration).
-    needs_world_heap |= options.inlines_sqrt
+    needs_world_heap |= inlined_pure_subrs != 0
         || needs_ctx_helpers
         || matches!(entry_kind, CompiledEntryKind::OsrEntry { .. });
     let poll_roots = compute_poll_roots(func);
@@ -525,6 +616,7 @@ fn compile_opt_ssa_with_direct_calls(
         jit_builder.symbol("nmjit_string_equal", nmjit_string_equal as *const u8);
         jit_builder.symbol("nmjit_string_lessp", nmjit_string_lessp as *const u8);
         jit_builder.symbol("nmjit_switch_lookup", nmjit_switch_lookup as *const u8);
+        jit_builder.symbol("nmjit_type_of", nmjit_type_of as *const u8);
     }
     if needs_ctx_helpers {
         jit_builder.symbol("nmjit_varref", nmjit_varref as *const u8);
@@ -532,6 +624,8 @@ fn compile_opt_ssa_with_direct_calls(
         jit_builder.symbol("nmjit_get", nmjit_get as *const u8);
         jit_builder.symbol("nmjit_symbol_function", nmjit_symbol_function as *const u8);
         jit_builder.symbol("nmjit_symbol_value", nmjit_symbol_value as *const u8);
+        jit_builder.symbol("nmjit_fboundp", nmjit_fboundp as *const u8);
+        jit_builder.symbol("nmjit_plist_get", nmjit_plist_get as *const u8);
     }
     if let Some(ct) = call_tramps {
         jit_builder.symbol(
@@ -665,6 +759,11 @@ fn compile_opt_ssa_with_direct_calls(
                 .declare_function("nmjit_switch_lookup", Linkage::Import, &sig_rt_2i64_to_i32)
                 .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
         );
+        helper_ids.type_of = Some(
+            module
+                .declare_function("nmjit_type_of", Linkage::Import, &sig_rt_i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
     }
     if needs_ctx_helpers {
         helper_ids.varref = Some(
@@ -690,6 +789,16 @@ fn compile_opt_ssa_with_direct_calls(
         helper_ids.symbol_value = Some(
             module
                 .declare_function("nmjit_symbol_value", Linkage::Import, &sig_rt_i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.fboundp = Some(
+            module
+                .declare_function("nmjit_fboundp", Linkage::Import, &sig_rt_i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.plist_get = Some(
+            module
+                .declare_function("nmjit_plist_get", Linkage::Import, &sig_rt_2i64_to_i32)
                 .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
         );
     }
@@ -762,6 +871,7 @@ fn compile_opt_ssa_with_direct_calls(
             direct_call_by_pc,
             needs_world_heap,
             has_calls,
+            has_polls || has_calls,
             entry_kind,
             &poll_roots,
             max_poll_roots,
@@ -856,7 +966,7 @@ fn compile_opt_ssa_with_direct_calls(
         false,
         emitted_cons_reads,
         true,
-        options.inlines_sqrt,
+        inlined_pure_subrs,
         has_polls && options.emit_polls,
         has_calls,
         osr_entry,
@@ -909,6 +1019,9 @@ struct NmjitHelperIds {
     get: Option<FuncId>,
     symbol_function: Option<FuncId>,
     symbol_value: Option<FuncId>,
+    type_of: Option<FuncId>,
+    fboundp: Option<FuncId>,
+    plist_get: Option<FuncId>,
 }
 
 impl NmjitHelperIds {
@@ -939,6 +1052,9 @@ impl NmjitHelperIds {
             get: decl(self.get),
             symbol_function: decl(self.symbol_function),
             symbol_value: decl(self.symbol_value),
+            type_of: decl(self.type_of),
+            fboundp: decl(self.fboundp),
+            plist_get: decl(self.plist_get),
         }
     }
 }
@@ -965,6 +1081,9 @@ struct NmjitHelperRefs {
     get: Option<cranelift_codegen::ir::FuncRef>,
     symbol_function: Option<cranelift_codegen::ir::FuncRef>,
     symbol_value: Option<cranelift_codegen::ir::FuncRef>,
+    type_of: Option<cranelift_codegen::ir::FuncRef>,
+    fboundp: Option<cranelift_codegen::ir::FuncRef>,
+    plist_get: Option<cranelift_codegen::ir::FuncRef>,
 }
 
 struct SsaValidationSummary {
@@ -974,6 +1093,7 @@ struct SsaValidationSummary {
     needs_ctx_helpers: bool,
     has_polls: bool,
     has_calls: bool,
+    inlined_pure_subrs: u8,
 }
 
 fn switch_frame_for_block(func: &ir::Func, block: ir::Block) -> Option<ir::FrameId> {
@@ -1014,6 +1134,7 @@ fn validate_ssa_func(
     let mut needs_ctx_helpers = false;
     let mut has_polls = false;
     let mut has_calls = false;
+    let mut inlined_pure_subrs: u8 = 0;
     let array_offsets_ok = jit_layout::heap::plain_array_offsets().is_some();
 
     for (b_idx, block) in func.blocks.iter().enumerate() {
@@ -1245,14 +1366,29 @@ fn validate_ssa_func(
                         OpaqueOpSupport::SideEffecting => {
                             match *op {
                                 Op::Call(n) => {
-                                    if (n as usize) > MAX_NMJIT_CALL_ARGS
-                                        || inst.args.len() != (n as usize) + 1
-                                    {
-                                        return Err(ParallelCompileError::Define(format!(
-                                            "Op::Call({n}) exceeds MAX_NMJIT_CALL_ARGS ({MAX_NMJIT_CALL_ARGS})"
-                                        )));
+                                    if let Some(subr) = detect_inlined_pure_subr(func, inst) {
+                                        inlined_pure_subrs |= subr.bit();
+                                        match subr {
+                                            InlinedPureSubr::TypeOf => needs_pure_helpers = true,
+                                            InlinedPureSubr::Fboundp
+                                            | InlinedPureSubr::PlistGet => {
+                                                needs_ctx_helpers = true;
+                                            }
+                                            InlinedPureSubr::Recordp
+                                            | InlinedPureSubr::SymbolWithPosP
+                                            | InlinedPureSubr::Vectorp
+                                            | InlinedPureSubr::ByteCodeFunctionP => {}
+                                        }
+                                    } else {
+                                        if (n as usize) > MAX_NMJIT_CALL_ARGS
+                                            || inst.args.len() != (n as usize) + 1
+                                        {
+                                            return Err(ParallelCompileError::Define(format!(
+                                                "Op::Call({n}) exceeds MAX_NMJIT_CALL_ARGS ({MAX_NMJIT_CALL_ARGS})"
+                                            )));
+                                        }
+                                        has_calls = true;
                                     }
-                                    has_calls = true;
                                 }
                                 Op::CallBuiltin(idx, n) => {
                                     if (n as usize) > MAX_NMJIT_CALL_ARGS
@@ -1306,6 +1442,7 @@ fn validate_ssa_func(
         needs_ctx_helpers,
         has_polls,
         has_calls,
+        inlined_pure_subrs,
     })
 }
 
@@ -1600,13 +1737,12 @@ fn compute_poll_roots(func: &ir::Func) -> HashMap<ir::Inst, Vec<ir::Value>> {
             let is_safepoint = matches!(
                 inst.op,
                 ir::Opcode::Poll
-                    | ir::Opcode::Opaque(
-                        Op::Call(_) | Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _)
-                    )
-                    | ir::Opcode::OpaqueBool(
-                        Op::Call(_) | Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _)
-                    )
-            );
+                    | ir::Opcode::Opaque(Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _))
+                    | ir::Opcode::OpaqueBool(Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _))
+            ) || (matches!(
+                inst.op,
+                ir::Opcode::Opaque(Op::Call(_)) | ir::Opcode::OpaqueBool(Op::Call(_))
+            ) && detect_inlined_pure_subr(func, inst).is_none());
             if is_safepoint {
                 let mut rooted_set = cur.clone();
                 if inst.op == ir::Opcode::Poll {
@@ -1642,6 +1778,7 @@ struct SsaLowerer<'a, 'b> {
     direct_call_sig_ref: Option<cranelift_codegen::ir::SigRef>,
     direct_call_by_pc: &'a HashMap<u32, usize>,
     needs_world_heap: bool,
+    has_transitions: bool,
     poll_roots: &'a HashMap<ir::Inst, Vec<ir::Value>>,
     /// Pre-allocated `ExplicitSlot`s: slot 0 = `callee_func`, slots `1..=max_poll_roots`
     /// = live heap roots across `Opcode::Poll` and `Op::Call(_)`.
@@ -1691,6 +1828,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         direct_call_by_pc: &'a HashMap<u32, usize>,
         needs_world_heap: bool,
         has_calls: bool,
+        has_transitions: bool,
         entry_kind: CompiledEntryKind,
         poll_roots: &'a HashMap<ir::Inst, Vec<ir::Value>>,
         max_poll_roots: usize,
@@ -1771,6 +1909,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             direct_call_sig_ref,
             direct_call_by_pc,
             needs_world_heap,
+            has_transitions,
             poll_roots,
             root_slots,
             call_args_slot,
@@ -3284,7 +3423,18 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             }
             ir::Opcode::PublishRoot => None,
             ir::Opcode::Opaque(Op::Call(n)) | ir::Opcode::OpaqueBool(Op::Call(n)) => {
-                Some(self.emit_call_op(inst_id, inst.pc, *n as usize, &inst.args, out_rep, None)?)
+                if let Some(subr) = detect_inlined_pure_subr(self.func, &inst) {
+                    Some(self.emit_inlined_pure_subr(subr, &inst.args, out_rep, inst.frame)?)
+                } else {
+                    Some(self.emit_call_op(
+                        inst_id,
+                        inst.pc,
+                        *n as usize,
+                        &inst.args,
+                        out_rep,
+                        None,
+                    )?)
+                }
             }
             ir::Opcode::Opaque(Op::CallBuiltin(idx, n))
             | ir::Opcode::OpaqueBool(Op::CallBuiltin(idx, n)) => {
@@ -3818,6 +3968,70 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             ir::Rep::Tagged | ir::Rep::TaggedFix => tagged,
             ir::Rep::RawInt => self.fb.ins().sshr_imm(tagged, i64::from(FIXNUM_SHIFT)),
             other => unreachable!("unexpected tagged output rep {other:?}"),
+        }
+    }
+
+    fn emit_inlined_pure_subr(
+        &mut self,
+        subr: InlinedPureSubr,
+        args: &[ir::Value],
+        out_rep: Option<ir::Rep>,
+        frame: Option<ir::FrameId>,
+    ) -> Result<ClifValue, ParallelCompileError> {
+        let out = out_rep.unwrap_or(ir::Rep::Tagged);
+        // When this function contains arbitrary calls or polls, re-verify the
+        // pure-subr guard byte on `rt` (updated in `refresh_after_transition`)
+        // so mid-activation `fset`/`advice-add` deopts cleanly before the subr.
+        if self.has_transitions {
+            let rt = self.fb.use_var(self.v_rt);
+            let ok = self.fb.ins().load(
+                types::I8,
+                MemFlagsData::trusted(),
+                rt,
+                OwnerRuntimeV2::OFF_PURE_SUBR_GUARD_OK,
+            );
+            self.guard_require(ok, frame, DeoptReason::TypeOrOverflow)?;
+        }
+        match subr {
+            InlinedPureSubr::Recordp => {
+                let x = self.emit_as_tagged(args[1])?;
+                let flag = self.emit_veclike_tag_eq(x, VecLikeType::Record);
+                Ok(self.emit_bool_for_rep(flag, out))
+            }
+            InlinedPureSubr::SymbolWithPosP => {
+                let x = self.emit_as_tagged(args[1])?;
+                let flag = self.emit_veclike_tag_eq(x, VecLikeType::SymbolWithPos);
+                Ok(self.emit_bool_for_rep(flag, out))
+            }
+            InlinedPureSubr::Vectorp => {
+                let x = self.emit_as_tagged(args[1])?;
+                let flag = self.emit_veclike_tag_eq(x, VecLikeType::Vector);
+                Ok(self.emit_bool_for_rep(flag, out))
+            }
+            InlinedPureSubr::ByteCodeFunctionP => {
+                let x = self.emit_as_tagged(args[1])?;
+                let flag = self.emit_veclike_tag_eq(x, VecLikeType::ByteCode);
+                Ok(self.emit_bool_for_rep(flag, out))
+            }
+            InlinedPureSubr::TypeOf => {
+                let x = self.emit_as_tagged(args[1])?;
+                let h = self.helpers.type_of.expect("type_of helper declared");
+                let v = self.emit_helper_call_1(h, x, frame)?;
+                Ok(self.emit_tagged_for_rep(v, out))
+            }
+            InlinedPureSubr::Fboundp => {
+                let x = self.emit_as_tagged(args[1])?;
+                let h = self.helpers.fboundp.expect("fboundp helper declared");
+                let v = self.emit_helper_call_1(h, x, frame)?;
+                Ok(self.emit_tagged_for_rep(v, out))
+            }
+            InlinedPureSubr::PlistGet => {
+                let plist = self.emit_as_tagged(args[1])?;
+                let prop = self.emit_as_tagged(args[2])?;
+                let h = self.helpers.plist_get.expect("plist_get helper declared");
+                let v = self.emit_helper_call_2(h, plist, prop, frame)?;
+                Ok(self.emit_tagged_for_rep(v, out))
+            }
         }
     }
 

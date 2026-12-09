@@ -130,8 +130,10 @@ pub(crate) use runtime_v2::{
     InterleavedDepthGuard, LeafCallGuard, MAX_DEOPT_SPILL_WORDS, MAX_DIRECT_CALL_SLOTS,
     MaterializedDeoptFrame, NativeAnchorScope, NativeFrameAnchor, NmjitCallKind, NmjitCallStatus,
     NmjitDeoptOut, NmjitDirectCallEntry, NmjitExecutionWitness, NmjitLoopExit, NmjitPollContext,
-    NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2, SafepointEntry, WorldBases,
-    assert_not_in_nmjit_leaf_call, bump_itu_invalidation_seq, count_native_roots,
+    NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2, PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P,
+    PURE_SUBR_BIT_FBOUNDP, PURE_SUBR_BIT_PLIST_GET, PURE_SUBR_BIT_RECORDP, PURE_SUBR_BIT_SQRT,
+    PURE_SUBR_BIT_SYMBOL_WITH_POS_P, PURE_SUBR_BIT_TYPE_OF, PURE_SUBR_BIT_VECTORP, SafepointEntry,
+    WorldBases, assert_not_in_nmjit_leaf_call, bump_itu_invalidation_seq, count_native_roots,
     itu_invalidation_seq, push_deopt_frames_to_context, push_native_roots, resolve_deopt_frames,
     resolve_deopt_frames_with_float_box, visit_native_root_slots_mut,
 };

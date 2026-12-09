@@ -207,7 +207,7 @@ pub(crate) struct NmjitLoopDispatch {
     min_constants_len: usize,
     is_cons_listlen: bool,
     supports_mid_body_deopt: bool,
-    inlines_sqrt: bool,
+    inlined_pure_subrs: u8,
     is_direct_call_leaf: bool,
     direct_call_specs_addr: usize,
     direct_call_specs_len: usize,
@@ -263,8 +263,39 @@ impl NmjitLoopDispatch {
     }
 
     #[inline(always)]
+    pub(crate) fn inlined_pure_subrs(self) -> u8 {
+        self.inlined_pure_subrs
+    }
+
+    #[inline(always)]
     pub(crate) fn inlines_sqrt(self) -> bool {
-        self.inlines_sqrt
+        (self.inlined_pure_subrs & super::runtime_v2::PURE_SUBR_BIT_SQRT) != 0
+    }
+
+    /// Invoke a compiled poll-free, call-free leaf directly on Main without
+    /// constructing `NmjitPollContext` or cloning registry handles.
+    ///
+    /// # Safety
+    /// Caller must hold `BatonWorldTurn` on Main, `self` must come from a live
+    /// registry whose code cannot be reclaimed during this non-GC leaf call,
+    /// `rt` must have valid `callee_func`/`callee_constants_ptr`/`world_heap`/
+    /// `world_ctx`/`deopt_out`, and `args_ptr` must be valid for `nargs` words.
+    #[inline(always)]
+    pub(crate) unsafe fn invoke_leaf_raw(
+        self,
+        rt: &mut OwnerRuntimeV2,
+        args_ptr: *const usize,
+        nargs: usize,
+        out_bits: &mut usize,
+    ) -> i32 {
+        unsafe {
+            (self.entry)(
+                rt as *mut OwnerRuntimeV2,
+                args_ptr,
+                nargs,
+                out_bits as *mut usize,
+            )
+        }
     }
 
     #[inline(always)]
@@ -782,7 +813,7 @@ impl NmjitRegistryCore {
             min_constants_len: compiled.min_constants_len(),
             is_cons_listlen: compiled.is_cons_listlen(),
             supports_mid_body_deopt: compiled.supports_mid_body_deopt(),
-            inlines_sqrt: compiled.inlines_sqrt(),
+            inlined_pure_subrs: compiled.inlined_pure_subrs(),
             is_direct_call_leaf: compiled.is_direct_call_leaf(),
             direct_call_specs_addr,
             direct_call_specs_len,
@@ -1236,7 +1267,7 @@ impl NmjitRegistryCore {
             min_constants_len: compiled.min_constants_len(),
             is_cons_listlen: compiled.is_cons_listlen(),
             supports_mid_body_deopt: compiled.supports_mid_body_deopt(),
-            inlines_sqrt: compiled.inlines_sqrt(),
+            inlined_pure_subrs: compiled.inlined_pure_subrs(),
             is_direct_call_leaf: compiled.is_direct_call_leaf(),
             direct_call_specs_addr,
             direct_call_specs_len,
@@ -3319,7 +3350,7 @@ impl NmjitCodeRegistry {
                         min_constants_len: code.min_constants_len(),
                         is_cons_listlen: code.is_cons_listlen(),
                         supports_mid_body_deopt: code.supports_mid_body_deopt(),
-                        inlines_sqrt: code.inlines_sqrt(),
+                        inlined_pure_subrs: code.inlined_pure_subrs(),
                         is_direct_call_leaf: code.is_direct_call_leaf(),
                         direct_call_specs_addr,
                         direct_call_specs_len,
@@ -4035,22 +4066,19 @@ fn bytecode_ssa_eligible(bc: &ByteCodeFunction) -> bool {
     if bytecode_has_backward_branch(bc) {
         return true;
     }
-    // Straight-line bodies qualify only when large enough (>= 32 ops, e.g.
-    // nbody's ~170-op `elb-applyforces`) to amortize native entry/exit cost;
-    // tiny 8-31 op straight-line helpers (such as Magit's `or`/addition
-    // combinators) stay negative-cached on the fast iterative interpreter path.
-    ops.len() >= 32
+    // With zero-lock fast leaf entry (`run_nmjit_leaf_fast_on_main`) and
+    // lazy first-transition pinning, hot straight-line functions >= 4 ops
+    // (e.g. `org-element-type`, `eieio-object-p`, `class-p`,
+    // `org-element--property-idx`, `eieio-barf-if-slot-unbound`) amortize
+    // native entry cleanly; tiny 1-3 op wrappers stay on the iterative VM.
+    ops.len() >= 4
 }
 
-/// Fast one-pass static eligibility filter for open-era Bcall tiering (`S4`).
+/// Fast one-pass static eligibility filter for Main/open-era Bcall tiering (`S4`).
 ///
 /// Returns `true` when `bc` has not yet decoded its ops (so lazy `.elc`
 /// functions are not prematurely rejected) or when every decoded opcode is in
-/// the Slice 3.2b supported subset AND `bytecode_ssa_eligible(bc)` holds.
-/// Non-candidates (e.g. dynamic bindings, `cons`-allocating helpers, or tiny
-/// `< 32`-op straight-line wrappers) are immediately marked `Ineligible` on
-/// Call 1 and cached in `Vm::recent_interpreter_call` with zero atomic heat
-/// increments.
+/// the supported SSA subset AND profitability holds.
 #[cfg(feature = "jit")]
 fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
     use crate::emacs_core::bytecode::Op;
@@ -4060,79 +4088,99 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
     if !bytecode_ssa_eligible(bc) {
         return false;
     }
+    let has_backedge = bytecode_has_backward_branch(bc);
     let mut has_call = false;
     let mut call_count: usize = 0;
     let mut compute_count: usize = 0;
     let mut has_heavy_compute = false;
     let mut has_sqrt_call = false;
+    let mut has_inlined_pure_subr = false;
     let consts = bc.constants();
-    // Exact zero-allocation basic-block stack simulation (`true` iff that slot
-    // holds literal `'sqrt`) to detect `'sqrt` strictly in `Op::Call(1)` callee
-    // position without false positives when `'sqrt` merely appears in constants
-    // or as a non-callee argument (`S4`).
-    let mut sqrt_stack = [false; 64];
+    // Exact zero-allocation basic-block stack simulation tagging callee
+    // constants: 0 = other, 1 = `sqrt`, 2 = 1-arg inlined pure subr
+    // (`recordp`, `type-of`, `symbol-with-pos-p`, `fboundp`, `vectorp`,
+    // `byte-code-function-p`), 3 = 2-arg inlined pure subr (`plist-get`).
+    let mut callee_stack = [0u8; 64];
     let mut sp: usize = 0;
-    let push = |stack: &mut [bool; 64], sp: &mut usize, val: bool| {
+    let push = |stack: &mut [u8; 64], sp: &mut usize, val: u8| {
         if *sp < stack.len() {
             stack[*sp] = val;
         }
         *sp += 1;
     };
-    let pop = |stack: &[bool; 64], sp: &mut usize| -> bool {
+    let pop = |stack: &[u8; 64], sp: &mut usize| -> u8 {
         if *sp == 0 {
-            return false;
+            return 0;
         }
         *sp -= 1;
-        if *sp < stack.len() { stack[*sp] } else { false }
+        if *sp < stack.len() { stack[*sp] } else { 0 }
     };
+    let dyn_prefix = bc.runtime().as_ref().map_or(0, |r| {
+        r.patched_prefix_ref().load(Ordering::Relaxed) as usize
+    });
     for op in ops {
         match *op {
             Op::Constant(idx) => {
-                let is_sqrt = consts.get(idx as usize).is_some_and(|c| {
-                    c.as_symbol_id(neovm_value::tagged::SymbolMode::Bare)
-                        .is_some_and(|id| neovm_value::intern::resolve_sym(id) == "sqrt")
-                });
-                push(&mut sqrt_stack, &mut sp, is_sqrt);
-            }
-            Op::Nil | Op::True => push(&mut sqrt_stack, &mut sp, false),
-            Op::Dup => {
-                let top = if sp > 0 && sp - 1 < sqrt_stack.len() {
-                    sqrt_stack[sp - 1]
+                let tag = if usize::from(idx) >= dyn_prefix {
+                    consts
+                        .get(idx as usize)
+                        .and_then(|c| c.as_bare_symbol_id())
+                        .filter(|&id| neovm_value::intern::is_canonical_id(id))
+                        .map_or(0, |id| match neovm_value::intern::resolve_sym(id) {
+                            "sqrt" => 1,
+                            "recordp"
+                            | "type-of"
+                            | "symbol-with-pos-p"
+                            | "fboundp"
+                            | "vectorp"
+                            | "byte-code-function-p" => 2,
+                            "plist-get" => 3,
+                            _ => 0,
+                        })
                 } else {
-                    false
+                    0
                 };
-                push(&mut sqrt_stack, &mut sp, top);
+                push(&mut callee_stack, &mut sp, tag);
+            }
+            Op::Nil | Op::True => push(&mut callee_stack, &mut sp, 0),
+            Op::Dup => {
+                let top = if sp > 0 && sp - 1 < callee_stack.len() {
+                    callee_stack[sp - 1]
+                } else {
+                    0
+                };
+                push(&mut callee_stack, &mut sp, top);
             }
             Op::StackRef(n) => {
                 let depth = usize::from(n);
-                let val = if depth < sp && sp - 1 - depth < sqrt_stack.len() {
-                    sqrt_stack[sp - 1 - depth]
+                let val = if depth < sp && sp - 1 - depth < callee_stack.len() {
+                    callee_stack[sp - 1 - depth]
                 } else {
-                    false
+                    0
                 };
-                push(&mut sqrt_stack, &mut sp, val);
+                push(&mut callee_stack, &mut sp, val);
             }
             Op::Pop => {
-                let _ = pop(&sqrt_stack, &mut sp);
+                let _ = pop(&callee_stack, &mut sp);
             }
             Op::StackSet(n) => {
-                let val = pop(&sqrt_stack, &mut sp);
+                let val = pop(&callee_stack, &mut sp);
                 let depth = usize::from(n);
-                if depth > 0 && depth <= sp && sp - depth < sqrt_stack.len() {
-                    sqrt_stack[sp - depth] = val;
+                if depth > 0 && depth <= sp && sp - depth < callee_stack.len() {
+                    callee_stack[sp - depth] = val;
                 }
             }
             Op::DiscardN(n) => {
                 let keep_tos = (n & 0x80) != 0;
                 let count = usize::from(n & 0x7f);
                 let tos = if keep_tos {
-                    pop(&sqrt_stack, &mut sp)
+                    pop(&callee_stack, &mut sp)
                 } else {
-                    false
+                    0
                 };
                 sp = sp.saturating_sub(count);
                 if keep_tos {
-                    push(&mut sqrt_stack, &mut sp, tos);
+                    push(&mut callee_stack, &mut sp, tos);
                 }
             }
             Op::Goto(_)
@@ -4145,15 +4193,15 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
                 sp = 0;
             }
             Op::VarRef(_) => {
-                push(&mut sqrt_stack, &mut sp, false);
+                push(&mut callee_stack, &mut sp, 0);
             }
             Op::VarSet(_) => {
-                let _ = pop(&sqrt_stack, &mut sp);
+                let _ = pop(&callee_stack, &mut sp);
             }
             Op::Add1 | Op::Sub1 | Op::Negate => {
                 compute_count += 1;
-                let _ = pop(&sqrt_stack, &mut sp);
-                push(&mut sqrt_stack, &mut sp, false);
+                let _ = pop(&callee_stack, &mut sp);
+                push(&mut callee_stack, &mut sp, 0);
             }
             Op::Null
             | Op::Not
@@ -4170,8 +4218,8 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             | Op::Length
             | Op::SymbolFunction
             | Op::SymbolValue => {
-                let _ = pop(&sqrt_stack, &mut sp);
-                push(&mut sqrt_stack, &mut sp, false);
+                let _ = pop(&callee_stack, &mut sp);
+                push(&mut callee_stack, &mut sp, 0);
             }
             Op::Add
             | Op::Sub
@@ -4183,9 +4231,9 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             | Op::Max
             | Op::Min => {
                 compute_count += 1;
-                let _ = pop(&sqrt_stack, &mut sp);
-                let _ = pop(&sqrt_stack, &mut sp);
-                push(&mut sqrt_stack, &mut sp, false);
+                let _ = pop(&callee_stack, &mut sp);
+                let _ = pop(&callee_stack, &mut sp);
+                push(&mut callee_stack, &mut sp, 0);
             }
             Op::Eq
             | Op::Cons
@@ -4200,53 +4248,81 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             | Op::StringLessp
             | Op::Nconc
             | Op::Get => {
-                let _ = pop(&sqrt_stack, &mut sp);
-                let _ = pop(&sqrt_stack, &mut sp);
-                push(&mut sqrt_stack, &mut sp, false);
+                let _ = pop(&callee_stack, &mut sp);
+                let _ = pop(&callee_stack, &mut sp);
+                push(&mut callee_stack, &mut sp, 0);
             }
             Op::List(n) if n <= super::ssa_compiler::MAX_NMJIT_LIST_ARGS => {
                 for _ in 0..n {
-                    let _ = pop(&sqrt_stack, &mut sp);
+                    let _ = pop(&callee_stack, &mut sp);
                 }
-                push(&mut sqrt_stack, &mut sp, false);
+                push(&mut callee_stack, &mut sp, 0);
             }
             Op::Mul | Op::Div | Op::Rem | Op::Aref => {
                 has_heavy_compute = true;
                 compute_count += 1;
-                let _ = pop(&sqrt_stack, &mut sp);
-                let _ = pop(&sqrt_stack, &mut sp);
-                push(&mut sqrt_stack, &mut sp, false);
+                let _ = pop(&callee_stack, &mut sp);
+                let _ = pop(&callee_stack, &mut sp);
+                push(&mut callee_stack, &mut sp, 0);
             }
             Op::Aset => {
                 has_heavy_compute = true;
                 compute_count += 1;
-                let _ = pop(&sqrt_stack, &mut sp);
-                let _ = pop(&sqrt_stack, &mut sp);
-                let _ = pop(&sqrt_stack, &mut sp);
-                push(&mut sqrt_stack, &mut sp, false);
+                let _ = pop(&callee_stack, &mut sp);
+                let _ = pop(&callee_stack, &mut sp);
+                let _ = pop(&callee_stack, &mut sp);
+                push(&mut callee_stack, &mut sp, 0);
             }
             Op::Call(n) if n <= 8 => {
-                has_call = true;
-                call_count += 1;
                 for _ in 0..n {
-                    let _ = pop(&sqrt_stack, &mut sp);
+                    let _ = pop(&callee_stack, &mut sp);
                 }
-                let callee_is_sqrt = pop(&sqrt_stack, &mut sp);
-                if n == 1 && callee_is_sqrt {
+                let callee_tag = pop(&callee_stack, &mut sp);
+                if n == 1 && callee_tag == 1 {
+                    has_call = true;
+                    call_count += 1;
                     has_sqrt_call = true;
+                } else if (n == 1 && callee_tag == 2) || (n == 2 && callee_tag == 3) {
+                    has_inlined_pure_subr = true;
+                    compute_count += 1;
+                } else {
+                    has_call = true;
+                    call_count += 1;
                 }
-                push(&mut sqrt_stack, &mut sp, false);
+                push(&mut callee_stack, &mut sp, 0);
             }
             Op::CallBuiltin(_, n) | Op::CallBuiltinSym(_, n) if n <= 8 => {
                 has_call = true;
                 call_count += 1;
                 for _ in 0..n {
-                    let _ = pop(&sqrt_stack, &mut sp);
+                    let _ = pop(&callee_stack, &mut sp);
                 }
-                push(&mut sqrt_stack, &mut sp, false);
+                push(&mut callee_stack, &mut sp, 0);
             }
             _ => return false,
         }
+    }
+    if !has_backedge {
+        // Straight-line functions:
+        // - Call-free leaves (`!has_call`) take the zero-lock fast leaf entry
+        //   (`run_nmjit_leaf_fast_on_main`) and qualify at >= 8 ops (or >= 4 ops
+        //   with an inlined pure subr, e.g. `org-element--property-idx`).
+        // - Straight-line functions with 1 cold/fallback call (e.g.
+        //   `org-element-type`, `eieio-barf-if-slot-unbound`,
+        //   `eieio-slot-descriptor-name`) qualify at >= 14 ops with lazy pinning.
+        // - Larger straight-line dispatchers (e.g. `eieio-oref`, `eieio-oset`)
+        //   qualify when >= 32 ops and have heavy compute (`aref`/`aset`/`*`) or
+        //   inlined pure subrs.
+        if !has_call {
+            return ops.len() >= 8 || has_inlined_pure_subr;
+        }
+        if call_count == 1 && ops.len() >= 14 {
+            return true;
+        }
+        return ops.len() >= 32
+            && (has_sqrt_call
+                || ((has_heavy_compute || has_inlined_pure_subr)
+                    && call_count <= compute_count + 4));
     }
     // `S4`: Counted loops that merely dispatch `Op::Call` / `Op::CallBuiltin*`
     // (or are call-dominated: `call_count > compute_count`) cannot amortize

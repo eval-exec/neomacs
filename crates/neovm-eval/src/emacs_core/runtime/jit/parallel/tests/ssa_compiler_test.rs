@@ -4325,23 +4325,19 @@ fn nmjit_ssa_open_era_bcall_caches_non_candidates_with_zero_heat_bumps() {
     let (tiny_val, _) = make_bc_fn(1, 0, vec![Op::StackRef(0), Op::Add1, Op::Return], vec![], 4);
     ctx.obarray.set_symbol_function("s32b-tiny-inc", tiny_val);
 
-    // Non-candidate helper containing `Op::Cons` (unsupported in Slice 3.2c SSA):
-    // (lambda (x y) (let ((p (cons x y))) (+ (car p) (cdr p)))) — 10 ops
-    // rejected on Call 1 by the quick eligibility filter.
+    // Non-candidate helper containing `Op::SaveRestriction` (unsupported in SSA):
+    // (lambda (x y) (save-restriction (+ x y))) — 6 ops rejected on Call 1 by
+    // the quick eligibility filter.
     let (cons_val, _) = make_bc_fn(
         2,
         0,
         vec![
-            Op::StackRef(1), // 0: x
-            Op::StackRef(1), // 1: y
-            Op::Cons,        // 2: (cons x y)
-            Op::Dup,         // 3
-            Op::Car,         // 4
-            Op::StackRef(1), // 5
-            Op::Cdr,         // 6
-            Op::Add,         // 7
-            Op::StackSet(1), // 8
-            Op::Return,      // 9
+            Op::SaveRestriction, // 0: unsupported op
+            Op::StackRef(1),     // 1: x
+            Op::StackRef(1),     // 2: y
+            Op::Add,             // 3: (+ x y)
+            Op::Unbind(1),       // 4: restore restriction
+            Op::Return,          // 5
         ],
         vec![],
         8,
@@ -8688,4 +8684,339 @@ fn solo_main_nmjit_call_builtin_sym_bypasses_fset_and_roots_across_gc() {
         neovm_value::value::equal_value(&res, &expected, 0),
         "CallBuiltinSym must bypass fset override and preserve rooted cons: {res:?}"
     );
+}
+
+#[test]
+fn solo_main_nmjit_inlined_pure_subrs_compile_as_leaf_and_match_vm() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    use crate::emacs_core::jit::parallel::{
+        PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P, PURE_SUBR_BIT_FBOUNDP, PURE_SUBR_BIT_PLIST_GET,
+        PURE_SUBR_BIT_RECORDP, PURE_SUBR_BIT_SYMBOL_WITH_POS_P, PURE_SUBR_BIT_TYPE_OF,
+        PURE_SUBR_BIT_VECTORP,
+    };
+
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.enable_solo_nmjit_for_test();
+
+    // (lambda (x pl k)
+    //   (list (recordp x)
+    //         (type-of x)
+    //         (symbol-with-pos-p x)
+    //         (fboundp k)
+    //         (plist-get pl k)
+    //         (vectorp x)
+    //         (byte-code-function-p x)))
+    let (leaf_fn, _) = make_bc_fn(
+        3,
+        0,
+        vec![
+            Op::Constant(0), // 0: 'recordp
+            Op::StackRef(3), // 1: x
+            Op::Call(1),     // 2: (recordp x)
+            Op::Constant(1), // 3: 'type-of
+            Op::StackRef(4), // 4: x
+            Op::Call(1),     // 5: (type-of x)
+            Op::Constant(2), // 6: 'symbol-with-pos-p
+            Op::StackRef(5), // 7: x
+            Op::Call(1),     // 8: (symbol-with-pos-p x)
+            Op::Constant(3), // 9: 'fboundp
+            Op::StackRef(4), // 10: k
+            Op::Call(1),     // 11: (fboundp k)
+            Op::Constant(4), // 12: 'plist-get
+            Op::StackRef(6), // 13: pl
+            Op::StackRef(6), // 14: k
+            Op::Call(2),     // 15: (plist-get pl k)
+            Op::Constant(5), // 16: 'vectorp
+            Op::StackRef(8), // 17: x
+            Op::Call(1),     // 18: (vectorp x)
+            Op::Constant(6), // 19: 'byte-code-function-p
+            Op::StackRef(9), // 20: x
+            Op::Call(1),     // 21: (byte-code-function-p x)
+            Op::List(7),     // 22: (list ...)
+            Op::Return,      // 23
+        ],
+        vec![
+            Value::symbol("recordp"),
+            Value::symbol("type-of"),
+            Value::symbol("symbol-with-pos-p"),
+            Value::symbol("fboundp"),
+            Value::symbol("plist-get"),
+            Value::symbol("vectorp"),
+            Value::symbol("byte-code-function-p"),
+        ],
+        16,
+    );
+    let sym = neovm_value::intern::intern("solo-nmjit-pure-subr-leaf");
+    ctx.obarray.set_symbol_function_id(sym, leaf_fn);
+    leaf_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    let rec = ctx.eval_str("(record 'my-rec 1 2)").unwrap();
+    root_test_values(&mut ctx, &[rec]);
+    let vec_v = ctx.eval_str("[10 20]").unwrap();
+    root_test_values(&mut ctx, &[vec_v]);
+    let swp = ctx.eval_str("(position-symbol 'foo 42)").unwrap();
+    root_test_values(&mut ctx, &[swp]);
+    let pl = ctx.eval_str("'(car 111 nmjit-unbound-sym 222)").unwrap();
+    root_test_values(&mut ctx, &[pl]);
+    let bound_k = Value::symbol("car");
+    let unbound_k = Value::symbol("nmjit-unbound-sym");
+
+    let entered_before = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    let r_rec = ctx
+        .apply(Value::symbol(sym), vec![rec, pl, bound_k])
+        .expect("record call");
+    let s_rec = crate::emacs_core::print::print_value(&r_rec);
+    let r_vec = ctx
+        .apply(Value::symbol(sym), vec![vec_v, pl, unbound_k])
+        .expect("vector call");
+    let s_vec = crate::emacs_core::print::print_value(&r_vec);
+    let r_bc = ctx
+        .apply(Value::symbol(sym), vec![leaf_fn, pl, bound_k])
+        .expect("bytecode fn call");
+    let s_bc = crate::emacs_core::print::print_value(&r_bc);
+    ctx.symbols_with_pos_enabled = false;
+    let r_swp_off = ctx
+        .apply(Value::symbol(sym), vec![swp, pl, bound_k])
+        .expect("swp off call");
+    let s_swp_off = crate::emacs_core::print::print_value(&r_swp_off);
+    ctx.symbols_with_pos_enabled = true;
+    let r_swp_on = ctx
+        .apply(Value::symbol(sym), vec![swp, pl, bound_k])
+        .expect("swp on call");
+    let s_swp_on = crate::emacs_core::print::print_value(&r_swp_on);
+    ctx.symbols_with_pos_enabled = false;
+    let entered_after = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    assert!(
+        entered_after >= entered_before + 5,
+        "expected all 5 calls to execute on solo Main nmjit leaf fast path"
+    );
+
+    // Verify compiled dispatch is a true DirectCall leaf with all 7 pure subr bits set.
+    let bc = leaf_fn.get_bytecode_data().unwrap();
+    let disp = ctx
+        .cached_nmjit_era
+        .as_deref()
+        .expect("solo registry")
+        .registry
+        .probe_compiled_dispatch_lockfree(bc)
+        .expect("compiled dispatch");
+    assert!(
+        disp.is_direct_call_leaf(),
+        "inlined pure subrs MUST compile as a poll-free, call-free DirectCall leaf"
+    );
+    let expected_mask = PURE_SUBR_BIT_RECORDP
+        | PURE_SUBR_BIT_TYPE_OF
+        | PURE_SUBR_BIT_SYMBOL_WITH_POS_P
+        | PURE_SUBR_BIT_FBOUNDP
+        | PURE_SUBR_BIT_PLIST_GET
+        | PURE_SUBR_BIT_VECTORP
+        | PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P;
+    assert_eq!(disp.inlined_pure_subrs(), expected_mask);
+
+    assert_eq!(s_rec, "(t my-rec nil t 111 nil nil)");
+    assert_eq!(s_vec, "(nil vector nil nil 222 t nil)");
+    assert_eq!(s_bc, "(nil byte-code-function nil t 111 nil t)");
+    assert_eq!(s_swp_off, "(nil symbol-with-pos t t 111 nil nil)");
+    assert_eq!(s_swp_on, "(nil symbol t t 111 nil nil)");
+}
+
+#[test]
+fn solo_main_nmjit_inlined_pure_subr_fset_override_entry_and_mid_activation() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.enable_solo_nmjit_for_test();
+
+    // Part A: leaf calling `type-of` (4 ops >= straight-line threshold).
+    let (leaf_fn, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Constant(0), // 0: 'type-of
+            Op::StackRef(1), // 1: x
+            Op::Call(1),     // 2: (type-of x)
+            Op::Return,      // 3
+        ],
+        vec![Value::symbol("type-of")],
+        4,
+    );
+    let leaf_sym = neovm_value::intern::intern("solo-nmjit-typeof-leaf");
+    ctx.obarray.set_symbol_function_id(leaf_sym, leaf_fn);
+    leaf_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    let r0 = ctx
+        .apply(Value::symbol(leaf_sym), vec![Value::fixnum(7)])
+        .expect("native type-of");
+    assert_eq!(crate::emacs_core::print::print_value(&r0), "integer");
+
+    // Override `type-of` before entry: entry guard MUST fall back to VM.
+    ctx.eval_str(
+        r#"(progn
+             (fset 'nmjit-saved-type-of (symbol-function 'type-of))
+             (fset 'type-of (lambda (_x) 'hijacked-entry)))"#,
+    )
+    .unwrap();
+    let r_over = ctx
+        .apply(Value::symbol(leaf_sym), vec![Value::fixnum(7)])
+        .expect("overridden type-of");
+    ctx.eval_str("(fset 'type-of (symbol-function 'nmjit-saved-type-of))")
+        .unwrap();
+    assert_eq!(
+        crate::emacs_core::print::print_value(&r_over),
+        "hijacked-entry"
+    );
+
+    // Part B: function with a general call BEFORE `(plist-get pl 'k)` so the
+    // callee redefines `plist-get` mid-activation and triggers `pure_subr_guard_ok == 0`
+    // mid-body deopt!
+    ctx.eval_str(
+        r#"(progn
+             (fset 'nmjit-saved-plist-get (symbol-function 'plist-get))
+             (fset 'nmjit-mid-mutator
+                   (lambda (hijack)
+                     (if hijack
+                         (fset 'plist-get (lambda (_pl _k) 'hijacked-mid)))
+                     nil)))"#,
+    )
+    .unwrap();
+    // (lambda (hijack pl)
+    //   (nmjit-mid-mutator hijack)
+    //   (let ((r (plist-get pl 'k)))
+    //     (if (recordp pl) nil (if (vectorp pl) nil r))))
+    // 16 ops >= 14 so `call_count == 1` straight-line policy compiles it.
+    let (mid_fn, _) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::Constant(0),   // 0: 'nmjit-mid-mutator
+            Op::StackRef(2),   // 1: hijack
+            Op::Call(1),       // 2: (nmjit-mid-mutator hijack)
+            Op::Pop,           // 3
+            Op::Constant(1),   // 4: 'plist-get
+            Op::StackRef(1),   // 5: pl
+            Op::Constant(2),   // 6: 'k
+            Op::Call(2),       // 7: r = (plist-get pl 'k)
+            Op::Constant(3),   // 8: 'recordp
+            Op::StackRef(2),   // 9: pl
+            Op::Call(1),       // 10: (recordp pl)
+            Op::GotoIfNil(14), // 11
+            Op::Nil,           // 12
+            Op::Return,        // 13
+            Op::StackRef(0),   // 14: r
+            Op::Return,        // 15
+        ],
+        vec![
+            Value::symbol("nmjit-mid-mutator"),
+            Value::symbol("plist-get"),
+            Value::symbol("k"),
+            Value::symbol("recordp"),
+        ],
+        8,
+    );
+    let mid_sym = neovm_value::intern::intern("solo-nmjit-mid-plist");
+    ctx.obarray.set_symbol_function_id(mid_sym, mid_fn);
+    mid_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    let pl = ctx.eval_str("'(k orig-val)").unwrap();
+    root_test_values(&mut ctx, &[pl]);
+    let entered_before = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    let r_normal = ctx
+        .apply(Value::symbol(mid_sym), vec![Value::NIL, pl])
+        .expect("normal mid call");
+    let s_normal = crate::emacs_core::print::print_value(&r_normal);
+    let r_hijack = ctx
+        .apply(Value::symbol(mid_sym), vec![Value::T, pl])
+        .expect("mid-activation hijack call");
+    let s_hijack = crate::emacs_core::print::print_value(&r_hijack);
+    let entered_after = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    ctx.eval_str("(fset 'plist-get (symbol-function 'nmjit-saved-plist-get))")
+        .unwrap();
+    assert!(
+        entered_after >= entered_before + 2,
+        "expected both normal and mid-hijack calls to enter solo Main nmjit"
+    );
+    assert_eq!(s_normal, "orig-val");
+    assert_eq!(s_hijack, "hijacked-mid");
+}
+
+#[test]
+fn solo_main_nmjit_straight_line_cold_call_lazy_pin_and_gc_rooting() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.enable_solo_nmjit_for_test();
+
+    ctx.eval_str(
+        r#"(fset 'nmjit-cold-gc-helper
+                 (lambda (x)
+                   (garbage-collect)
+                   (cons 'cold x)))"#,
+    )
+    .unwrap();
+    // `org-element-type`-like straight-line function with a hot non-call branch
+    // and a cold call branch that triggers GC while a fresh cons is live:
+    // (lambda (x)
+    //   (let ((tag (cons 'live x)))
+    //     (if (consp x) (car x) (cons (nmjit-cold-gc-helper x) tag))))
+    let (sl_fn, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Constant(0),  // 0: 'live
+            Op::StackRef(1),  // 1: x
+            Op::Cons,         // 2: tag = (cons 'live x)
+            Op::StackRef(1),  // 3: x
+            Op::Consp,        // 4: (consp x)
+            Op::GotoIfNil(9), // 5: cold branch
+            Op::StackRef(1),  // 6: x
+            Op::Car,          // 7: (car x)
+            Op::Return,       // 8: hot return (0 calls, 0 pins!)
+            Op::Constant(1),  // 9: 'nmjit-cold-gc-helper
+            Op::StackRef(2),  // 10: x
+            Op::Call(1),      // 11: cold call triggering GC
+            Op::StackRef(1),  // 12: tag (must survive GC!)
+            Op::Cons,         // 13: (cons cold_res tag)
+            Op::Return,       // 14
+        ],
+        vec![Value::symbol("live"), Value::symbol("nmjit-cold-gc-helper")],
+        8,
+    );
+    let sym = neovm_value::intern::intern("solo-nmjit-straight-line-cold");
+    ctx.obarray.set_symbol_function_id(sym, sl_fn);
+    sl_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    let pair = Value::cons(Value::symbol("section"), Value::fixnum(1));
+    root_test_values(&mut ctx, &[pair]);
+    let entered_before = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    let hot_res = ctx
+        .apply(Value::symbol(sym), vec![pair])
+        .expect("hot straight-line branch");
+    let s_hot = crate::emacs_core::print::print_value(&hot_res);
+    let cold_res = ctx
+        .apply(Value::symbol(sym), vec![Value::string("payload")])
+        .expect("cold GC branch");
+    let s_cold = crate::emacs_core::print::print_value(&cold_res);
+    let entered_after = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    assert!(
+        entered_after >= entered_before + 2,
+        "expected both hot and cold calls to execute natively via solo Main nmjit"
+    );
+    assert_eq!(s_hot, "section");
+    assert_eq!(s_cold, "((cold . \"payload\") live . \"payload\")");
 }

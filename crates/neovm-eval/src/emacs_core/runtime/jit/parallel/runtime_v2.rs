@@ -488,6 +488,19 @@ pub(crate) struct NmjitPollContext<'a> {
     pub(crate) last_error: Option<RendezvousError>,
 }
 
+/// Bitmask of pure primitive subrs inlined by an `nmjit` compiled leaf
+/// (`NmjitLoopDispatch::inlined_pure_subrs`). Every set bit must remain bound
+/// to its canonical primitive subr (with no compiler overrides or
+/// `debug-on-next-call` armed) before entering or resuming the leaf.
+pub(crate) const PURE_SUBR_BIT_SQRT: u8 = 1 << 0;
+pub(crate) const PURE_SUBR_BIT_RECORDP: u8 = 1 << 1;
+pub(crate) const PURE_SUBR_BIT_TYPE_OF: u8 = 1 << 2;
+pub(crate) const PURE_SUBR_BIT_SYMBOL_WITH_POS_P: u8 = 1 << 3;
+pub(crate) const PURE_SUBR_BIT_FBOUNDP: u8 = 1 << 4;
+pub(crate) const PURE_SUBR_BIT_PLIST_GET: u8 = 1 << 5;
+pub(crate) const PURE_SUBR_BIT_VECTORP: u8 = 1 << 6;
+pub(crate) const PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P: u8 = 1 << 7;
+
 /// Per-owner non-TLS runtime header passed in pinned `rt` (`RDI`/`X0`) to every
 /// Slice 3.1 `nmjit` compiled function (`JIT-MODERN-r1` D5 / Q1 / Q4).
 ///
@@ -571,6 +584,12 @@ pub(crate) struct OwnerRuntimeV2 {
     /// dispatching `Op::CallBuiltin` / `Op::CallBuiltinSym` so `on_call` runs
     /// direct primitive dispatch bypassing advice / function cells.
     pub(crate) call_is_direct_builtin: u8,
+    /// Offset 131: `1` while every bit in this leaf's `inlined_pure_subrs`
+    /// bitmask still maps to its canonical primitive subr (no advice/fset, no
+    /// `debug-on-next-call`, within `max-lisp-eval-depth`). Refreshed on entry
+    /// and after every `on_call`/`on_poll` transition so mid-activation `fset`
+    /// deopts cleanly before the next inlined pure subr.
+    pub(crate) pure_subr_guard_ok: u8,
     /// Offset 136: raw pointer to Main's [`Context`] while Main exclusively
     /// holds `BatonWorldTurn` (null on turn-free parallel owner threads and
     /// cleared across every native -> Rust transition).
@@ -603,6 +622,7 @@ impl OwnerRuntimeV2 {
         offset_of!(Self, symbols_with_pos_enabled) as i32;
     pub(crate) const OFF_CALL_IS_DIRECT_BUILTIN: i32 =
         offset_of!(Self, call_is_direct_builtin) as i32;
+    pub(crate) const OFF_PURE_SUBR_GUARD_OK: i32 = offset_of!(Self, pure_subr_guard_ok) as i32;
     pub(crate) const OFF_WORLD_CTX: i32 = offset_of!(Self, world_ctx) as i32;
     pub(crate) const OFF_HELPER_OUT: i32 = offset_of!(Self, helper_out) as i32;
 
@@ -641,6 +661,7 @@ impl OwnerRuntimeV2 {
             itu_has_compiled: 0,
             symbols_with_pos_enabled: 0,
             call_is_direct_builtin: 0,
+            pure_subr_guard_ok: 0,
             world_ctx: std::ptr::null_mut(),
             helper_out: Value::NIL.bits() as u64,
         }
@@ -657,6 +678,13 @@ impl OwnerRuntimeV2 {
     #[inline(always)]
     pub(crate) fn set_symbols_with_pos_enabled(&mut self, enabled: bool) {
         self.symbols_with_pos_enabled = u8::from(enabled);
+    }
+
+    /// Record whether every bit in the active leaf's `inlined_pure_subrs`
+    /// mask still maps to its canonical primitive subr.
+    #[inline(always)]
+    pub(crate) fn set_pure_subr_guard_ok(&mut self, ok: bool) {
+        self.pure_subr_guard_ok = u8::from(ok);
     }
 
     /// Grant this activation access to Main's `Context` while Main holds
@@ -731,6 +759,7 @@ const _: () = {
     assert!(OwnerRuntimeV2::OFF_ITU_HAS_COMPILED == 128);
     assert!(OwnerRuntimeV2::OFF_SYMBOLS_WITH_POS_ENABLED == 129);
     assert!(OwnerRuntimeV2::OFF_CALL_IS_DIRECT_BUILTIN == 130);
+    assert!(OwnerRuntimeV2::OFF_PURE_SUBR_GUARD_OK == 131);
     assert!(OwnerRuntimeV2::OFF_WORLD_CTX == 136);
     assert!(OwnerRuntimeV2::OFF_HELPER_OUT == 144);
     assert!(NmjitDirectCallEntry::SIZE == 32);
@@ -1243,6 +1272,74 @@ pub(crate) unsafe extern "C" fn nmjit_symbol_value(rt: *mut OwnerRuntimeV2, sym_
     let sym = unsafe { Value::from_bits(sym_bits as usize) };
     let ctx = unsafe { &mut *ctx_ptr };
     match crate::emacs_core::builtins::builtin_symbol_value_1(ctx, sym) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `type-of` helper (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; `obj_bits` must be a valid tagged `Value`.
+pub(crate) unsafe extern "C" fn nmjit_type_of(rt: *mut OwnerRuntimeV2, obj_bits: u64) -> i32 {
+    let swp = unsafe { (*rt).symbols_with_pos_enabled != 0 };
+    let mode = neovm_value::tagged::SymbolMode::from(swp);
+    let obj = unsafe { Value::from_bits(obj_bits as usize) };
+    let args = [obj];
+    match crate::emacs_core::builtins::types::builtin_type_of(&args, mode) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `fboundp` helper on Main (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; `sym_bits` must be a valid tagged `Value`.
+pub(crate) unsafe extern "C" fn nmjit_fboundp(rt: *mut OwnerRuntimeV2, sym_bits: u64) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    if ctx_ptr.is_null() {
+        return 1;
+    }
+    let sym = unsafe { Value::from_bits(sym_bits as usize) };
+    let ctx = unsafe { &mut *ctx_ptr };
+    match crate::emacs_core::builtins::symbols::builtin_fboundp_1(ctx, sym) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint 2-arg `plist-get` helper (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; operands must be valid tagged `Value`s.
+pub(crate) unsafe extern "C" fn nmjit_plist_get(
+    rt: *mut OwnerRuntimeV2,
+    plist_bits: u64,
+    prop_bits: u64,
+) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    if ctx_ptr.is_null() {
+        return 1;
+    }
+    let plist = unsafe { Value::from_bits(plist_bits as usize) };
+    let prop = unsafe { Value::from_bits(prop_bits as usize) };
+    let ctx = unsafe { &mut *ctx_ptr };
+    match crate::emacs_core::builtins::collections::builtin_plist_get_3(
+        ctx,
+        plist,
+        prop,
+        Value::NIL,
+    ) {
         Ok(val) => {
             unsafe { (*rt).helper_out = val.bits() as u64 };
             0

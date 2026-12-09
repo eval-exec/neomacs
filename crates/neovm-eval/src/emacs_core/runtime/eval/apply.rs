@@ -2977,21 +2977,66 @@ impl Context {
     /// calling out of line.
     /// Per-callee check (`S1` / `S2`) verifying `'sqrt` still resolves to the
     /// primitive `sqrt` subr with no compiler overrides or `debug-on-next-call`.
+    /// Check whether every pure primitive subr in `mask` (a bitmask of
+    /// `PURE_SUBR_BIT_*`) still resolves to its canonical built-in subr, with no
+    /// compiler function overrides and no `debug-on-next-call` armed.
+    ///
     /// Unrelated `fset`/`defun`/`defalias`/`advice-add` mutations leave this
-    /// returning `true` without invalidating compiled `sqrt` leaves.
+    /// returning `true` without invalidating compiled leaves.
     #[cfg(feature = "jit")]
     #[inline(always)]
-    fn sqrt_primitive_active(&self) -> bool {
-        static SQRT_SYM: std::sync::OnceLock<neovm_value::intern::SymId> =
+    fn pure_subrs_active(&self, mask: u8) -> bool {
+        use crate::emacs_core::jit::parallel::{
+            PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P, PURE_SUBR_BIT_FBOUNDP, PURE_SUBR_BIT_PLIST_GET,
+            PURE_SUBR_BIT_RECORDP, PURE_SUBR_BIT_SQRT, PURE_SUBR_BIT_SYMBOL_WITH_POS_P,
+            PURE_SUBR_BIT_TYPE_OF, PURE_SUBR_BIT_VECTORP,
+        };
+        const _: () = {
+            assert!(PURE_SUBR_BIT_SQRT == 1 << 0);
+            assert!(PURE_SUBR_BIT_RECORDP == 1 << 1);
+            assert!(PURE_SUBR_BIT_TYPE_OF == 1 << 2);
+            assert!(PURE_SUBR_BIT_SYMBOL_WITH_POS_P == 1 << 3);
+            assert!(PURE_SUBR_BIT_FBOUNDP == 1 << 4);
+            assert!(PURE_SUBR_BIT_PLIST_GET == 1 << 5);
+            assert!(PURE_SUBR_BIT_VECTORP == 1 << 6);
+            assert!(PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P == 1 << 7);
+        };
+        if mask == 0 {
+            return true;
+        }
+        if self.compiler_function_overrides_active() || self.obarray.debug_on_next_call_armed_fast()
+        {
+            return false;
+        }
+        static PURE_SUBR_SYMS: std::sync::OnceLock<[neovm_value::intern::SymId; 8]> =
             std::sync::OnceLock::new();
-        let sqrt_id = *SQRT_SYM.get_or_init(|| neovm_value::intern::intern("sqrt"));
-        !self.compiler_function_overrides_active()
-            && !self.obarray.debug_on_next_call_armed_fast()
-            && self
+        let syms = PURE_SUBR_SYMS.get_or_init(|| {
+            [
+                neovm_value::intern::intern("sqrt"),
+                neovm_value::intern::intern("recordp"),
+                neovm_value::intern::intern("type-of"),
+                neovm_value::intern::intern("symbol-with-pos-p"),
+                neovm_value::intern::intern("fboundp"),
+                neovm_value::intern::intern("plist-get"),
+                neovm_value::intern::intern("vectorp"),
+                neovm_value::intern::intern("byte-code-function-p"),
+            ]
+        });
+        let mut rem = mask;
+        while rem != 0 {
+            let bit = rem.trailing_zeros() as usize;
+            rem &= rem - 1;
+            let id = syms[bit];
+            if self
                 .obarray
-                .symbol_function_id(sqrt_id)
+                .symbol_function_id(id)
                 .and_then(|v| v.as_subr_id())
-                == Some(sqrt_id)
+                != Some(id)
+            {
+                return false;
+            }
+        }
+        true
     }
 
     /// Cold open-era Bcall tier probe (`S4`) for
@@ -3057,7 +3102,6 @@ impl Context {
     /// charges for a fresh call; `run_nmjit_osr_on_main` reuses the active
     /// interpreter frame's charge).
     #[cfg(feature = "jit")]
-    #[cold]
     #[inline(never)]
     fn execute_nmjit_main_dispatch(
         &mut self,
@@ -3157,28 +3201,26 @@ impl Context {
         // the interpreter's 256-iteration cadence (`N4`).
         static ALWAYS_POLL_ONE: u64 = 1;
 
-        // Per-callee `sqrt` primitive guard (`S1` + eval-depth/debugger parity):
+        // Per-callee inlined pure-subr guard (`S1` + eval-depth/debugger parity):
         // check BEFORE rooting `bc_buf` or entering native code. Unrelated
-        // `fset`/`defun`/`defalias`/`advice-add` leave `sqrt_primitive_active()`
-        // true; only redefining/advising `sqrt`, arming `debug-on-next-call`,
-        // or reaching `max-lisp-eval-depth` (where GNU's subr call increments
-        // `lisp_eval_depth`) falls back to the bytecode VM.
-        if dispatch.inlines_sqrt()
-            && (!self.sqrt_primitive_active() || self.depth >= self.max_depth)
-        {
+        // `fset`/`defun`/`defalias`/`advice-add` leave `pure_subrs_active`
+        // true; only redefining/advising an inlined subr, arming
+        // `debug-on-next-call`, or reaching `max-lisp-eval-depth` (where GNU's
+        // subr call increments `lisp_eval_depth`) falls back to the bytecode VM.
+        let pure_mask = dispatch.inlined_pure_subrs();
+        if pure_mask != 0 && (!self.pure_subrs_active(pure_mask) || self.depth >= self.max_depth) {
             return NmjitMainRunResult::EntryFallback;
         }
-        // Read all open-era handles in one cache access BEFORE `maybe_quit()` (`N2`).
-        let Some((registry, waiter, turn_stats, active_native_anchors)) =
-            self.cached_nmjit_era.as_deref().map(|era_cache| {
-                (
-                    std::sync::Arc::clone(&era_cache.registry),
-                    era_cache.ring_waiter.as_ref().map(std::sync::Arc::clone),
-                    std::sync::Arc::clone(&era_cache.turn_stats),
-                    std::sync::Arc::clone(&era_cache.active_native_anchors),
-                )
-            })
-        else {
+        // Clone only `registry` and `turn_stats` eagerly; `ring_waiter` and
+        // `active_native_anchors` are loaded lazily on the first actual
+        // transition callback so straight-line functions with cold calls pay
+        // zero mutexes and minimal refcount traffic on their hot path.
+        let Some((registry, turn_stats)) = self.cached_nmjit_era.as_deref().map(|era_cache| {
+            (
+                std::sync::Arc::clone(&era_cache.registry),
+                std::sync::Arc::clone(&era_cache.turn_stats),
+            )
+        }) else {
             return NmjitMainRunResult::EntryFallback;
         };
         // Cold `maybe_quit()` safety boundary: `maybe_quit()` can invoke
@@ -3187,7 +3229,7 @@ impl Context {
         // native code pins its `NativeFrameAnchor`. Root `*func_value` and
         // `args` in `bc_buf` across `maybe_quit()`, write back any GC-moved
         // values, then verify `dispatch.id()` is still active in `registry`
-        // (and `sqrt` guard still holds) before dereferencing `dispatch`
+        // (and pure-subr guards still hold) before dereferencing `dispatch`
         // (preserving `while-no-input` native execution while closing the UAF
         // window completely).
         let bc_data = if !self.maybe_quit_hot_ok() {
@@ -3202,8 +3244,8 @@ impl Context {
                 return NmjitMainRunResult::Flow(flow);
             }
             if !registry.is_leaf_active(dispatch.id())
-                || (dispatch.inlines_sqrt()
-                    && (!self.sqrt_primitive_active() || self.depth >= self.max_depth))
+                || (pure_mask != 0
+                    && (!self.pure_subrs_active(pure_mask) || self.depth >= self.max_depth))
             {
                 return NmjitMainRunResult::RetryAfterQuit;
             }
@@ -3290,12 +3332,13 @@ impl Context {
                         ctx.obarray.function_cell_snapshot(spec.sym_id)
                         && callee_val.veclike_type() == Some(VecLikeType::ByteCode)
                         && let Some(callee_bc) = callee_val.get_bytecode_data()
-                        && let Some(cd) = reg
-                            .probe_compiled_dispatch_lockfree(callee_bc)
-                            .filter(|cd| cd.is_direct_call_leaf())
-                            .or_else(|| reg.resolve_direct_call_target(callee_bc, resolve))
+                        && let Some(cd) = match reg.probe_compiled_dispatch_lockfree(callee_bc) {
+                            Some(cd) => Some(cd),
+                            None => reg.resolve_direct_call_target(callee_bc, resolve),
+                        }
                         && cd.is_direct_call_leaf()
-                        && (!cd.inlines_sqrt() || ctx.sqrt_primitive_active())
+                        && (cd.inlined_pure_subrs() == 0
+                            || ctx.pure_subrs_active(cd.inlined_pure_subrs()))
                         && (spec.nargs as usize) >= cd.nargs()
                         && (spec.nargs as usize) <= cd.max_args()
                         && callee_bc.constants().len() >= cd.min_constants_len()
@@ -3388,10 +3431,13 @@ impl Context {
                 }
                 rt_ref.set_itu_has_compiled(ctx.itu.has_compiled());
                 rt_ref.set_symbols_with_pos_enabled(ctx.symbols_with_pos_enabled);
+                rt_ref.set_pure_subr_guard_ok(
+                    pure_mask == 0
+                        || (ctx.pure_subrs_active(pure_mask) && ctx.depth < ctx.max_depth),
+                );
             };
 
         let registry_ref = &*registry;
-        let waiter_ref = waiter.as_deref();
         let turn_stats_ref = &*turn_stats;
         let ctx_ptr: *mut Context = std::ptr::from_mut(self);
         // SAFETY: Main exclusively holds `BatonWorldTurn` and `ctx_ptr` is the
@@ -3403,6 +3449,48 @@ impl Context {
         }
         rt.set_itu_has_compiled(unsafe { (*ctx_ptr).itu.has_compiled() });
         rt.set_symbols_with_pos_enabled(unsafe { (*ctx_ptr).symbols_with_pos_enabled });
+        rt.set_pure_subr_guard_ok(true);
+        // Lazy first-transition anchor pinning (`F1`): while native code runs
+        // without hitting any `on_poll`/`on_call`/`on_resume_callee_deopt`,
+        // Main holds `BatonWorldTurn` and neither GC nor code reclamation can
+        // run. On the first actual transition callback, pin `rt.last_native_frame`
+        // ONCE in both `registry.pinned_anchors` and `active_native_anchors`
+        // for the remainder of the activation, dropping both guards right after
+        // `run_loop_dispatch_outcome` returns (while `rt` is still alive).
+        let lazy_pins: std::cell::RefCell<
+            Option<(
+                crate::emacs_core::jit::parallel::PinnedNativeAnchorGuard<'_>,
+                MainNativeAnchorRootGuard,
+            )>,
+        > = std::cell::RefCell::new(None);
+        let ensure_pinned = |ctx: &Context, rt_ref: &OwnerRuntimeV2| -> bool {
+            let mut slot = lazy_pins.borrow_mut();
+            if slot.is_some() {
+                return true;
+            }
+            let last_frame_slot_ptr: *const std::sync::atomic::AtomicUsize =
+                std::ptr::from_ref(&rt_ref.last_native_frame);
+            let Ok(code_pin) =
+                (unsafe { registry_ref.pin_native_anchor_slot(last_frame_slot_ptr) })
+            else {
+                return false;
+            };
+            let root_pin = if let Some(era_cache) = ctx.cached_nmjit_era.as_deref() {
+                unsafe {
+                    MainNativeAnchorRootGuard::push(
+                        &era_cache.active_native_anchors,
+                        last_frame_slot_ptr,
+                    )
+                }
+            } else {
+                MainNativeAnchorRootGuard {
+                    anchors: None,
+                    slot_addr: 0,
+                }
+            };
+            *slot = Some((code_pin, root_pin));
+            true
+        };
         let transition_state: std::cell::RefCell<(Option<Flow>, u64, bool)> =
             std::cell::RefCell::new((None, 0, false));
         let mut on_poll = |rt_ref: &mut OwnerRuntimeV2, _ret_pc: usize| -> NmjitPollStatus {
@@ -3417,10 +3505,12 @@ impl Context {
             // SAFETY: `on_poll` executes synchronously on Main while
             // `run_nmjit_dispatch_on_main` holds exclusive `&mut self` and no
             // other reference to `Context` exists during the native call.
-            // `rt.last_native_frame` is already pinned once at activation entry
-            // in BOTH `registry.pinned_anchors` and `active_native_anchors`.
             let ctx = unsafe { &mut *ctx_ptr };
             rt_ref.clear_world_heap();
+            if !ensure_pinned(ctx, rt_ref) {
+                refresh_after_transition(ctx, registry_ref, rt_ref);
+                return NmjitPollStatus::Deopt;
+            }
             // 1. Honor C-g / triple-C-g / `ProfilerTick` / handled `OsSignal` /
             //    `SIGTERM` (`kill-emacs`) / `throw-on-input` via canonical
             //    `maybe_quit()` (GNU `src/bytecode.c:864`). Continues natively
@@ -3442,7 +3532,12 @@ impl Context {
                 refresh_after_transition(ctx, registry_ref, rt_ref);
                 return NmjitPollStatus::Deopt;
             }
-            if let Some(w) = waiter_ref {
+            let waiter_arc = ctx
+                .cached_nmjit_era
+                .as_deref()
+                .and_then(|e| e.ring_waiter.as_ref())
+                .map(std::sync::Arc::clone);
+            if let Some(w) = waiter_arc.as_deref() {
                 let bits = w.load_bits();
                 if bits & RingWaiter::CLOSING_BIT != 0 {
                     refresh_after_transition(ctx, registry_ref, rt_ref);
@@ -3451,9 +3546,9 @@ impl Context {
                 if bits & RingWaiter::RING_WAITER_BIT != 0 {
                     // Yield Main's Baton turn promptly so waiting parallel
                     // owners / keeper collections never stall behind Main's
-                    // compiled loop (`S1`). `_code_pin` and `_root_pin` keep
-                    // Main's compiled code and native `UserStackMap` roots live
-                    // across ALL stops while Main is parked (`F1`).
+                    // compiled loop (`S1`). `lazy_pins` keeps Main's compiled
+                    // code and native `UserStackMap` roots live across ALL
+                    // stops while Main is parked (`F1`).
                     if let Err(flow) = ctx.green_yield() {
                         transition_state.borrow_mut().0 = Some(flow);
                         refresh_after_transition(ctx, registry_ref, rt_ref);
@@ -3461,12 +3556,11 @@ impl Context {
                     }
                 }
             }
-            // Re-validate inlined `sqrt` after ANY poll (`S2`): another thread
-            // running during `green_yield()` (or Lisp inside `maybe_quit_slow`)
-            // may have redefined `'sqrt` or armed `debug-on-next-call`.
-            if dispatch.inlines_sqrt()
-                && (!ctx.sqrt_primitive_active() || ctx.depth >= ctx.max_depth)
-            {
+            // Re-validate inlined pure subrs after ANY poll (`S2`): another
+            // thread running during `green_yield()` (or Lisp inside
+            // `maybe_quit_slow`) may have redefined an inlined subr or armed
+            // `debug-on-next-call`.
+            if pure_mask != 0 && (!ctx.pure_subrs_active(pure_mask) || ctx.depth >= ctx.max_depth) {
                 refresh_after_transition(ctx, registry_ref, rt_ref);
                 return NmjitPollStatus::Deopt;
             }
@@ -3530,10 +3624,12 @@ impl Context {
                 }
             }
             // SAFETY: synchronous Main callback; exclusive `&mut Context`.
-            // `rt.last_native_frame` is already pinned once at activation entry
-            // in BOTH `registry.pinned_anchors` and `active_native_anchors`.
             let ctx = unsafe { &mut *ctx_ptr };
             rt_ref.clear_world_heap();
+            if !ensure_pinned(ctx, rt_ref) {
+                refresh_after_transition(ctx, registry_ref, rt_ref);
+                return NmjitCallStatus::Error;
+            }
             // Charge the site's bound leaf for its `Fallback`: only a
             // `DirectCall`-only leaf (#45 step 1) retires this way; a loop
             // leaf bound as a `DirectCall` keeps the interpreter-entry rule,
@@ -3639,10 +3735,12 @@ impl Context {
          -> NmjitCallStatus {
             transition_state.borrow_mut().2 = true;
             // SAFETY: synchronous Main callback; exclusive `&mut Context`.
-            // `rt.last_native_frame` is already pinned once at activation entry
-            // in BOTH `registry.pinned_anchors` and `active_native_anchors`.
             let ctx = unsafe { &mut *ctx_ptr };
             rt_ref.clear_world_heap();
+            if !ensure_pinned(ctx, rt_ref) {
+                refresh_after_transition(ctx, registry_ref, rt_ref);
+                return NmjitCallStatus::Error;
+            }
             if slot_idx >= direct_specs.len() {
                 transition_state.borrow_mut().0 = Some(signal(
                     "error",
@@ -3756,38 +3854,9 @@ impl Context {
         #[cfg(test)]
         TEST_MAIN_NMJIT_ENTERED.fetch_add(1, std::sync::atomic::Ordering::Release);
 
-        // Unified live-code + root accounting (`F1`): pin `rt.last_native_frame`
-        // ONCE per activation (skipped for poll-free, call-free leaves) instead
-        // of locking on every `on_call` / `on_poll` transition.
-        let last_frame_slot_ptr: *const std::sync::atomic::AtomicUsize =
-            std::ptr::from_ref(&rt.last_native_frame);
-        let code_slot_pin = if dispatch.is_direct_call_leaf() {
-            None
-        } else {
-            let Ok(pin) = (unsafe { registry.pin_native_anchor_slot(last_frame_slot_ptr) }) else {
-                rt.clear_world_heap();
-                drop(rt);
-                drop(poll_ctx);
-                let _ = (on_resume_callee_deopt, on_call, on_poll);
-                *func_value = self.bc_buf[saved_bc_buf];
-                args.copy_from_slice(&self.bc_buf[saved_bc_buf + 1..saved_bc_buf + 1 + args.len()]);
-                self.bc_buf.truncate(saved_bc_buf);
-                return NmjitMainRunResult::EntryFallback;
-            };
-            Some(pin)
-        };
-        let root_slot_pin = if dispatch.is_direct_call_leaf() {
-            None
-        } else {
-            Some(unsafe {
-                MainNativeAnchorRootGuard::push(&active_native_anchors, last_frame_slot_ptr)
-            })
-        };
-
         // SAFETY: `dispatch` came from `registry` in the live open era, Main
-        // holds `BatonWorldTurn`, `rt` + `poll_ctx` + `world_bases` + `waiter`
-        // stay pinned for the entire call, and `func_value`/`args` are rooted
-        // in `bc_buf`.
+        // holds `BatonWorldTurn`, `rt` + `poll_ctx` + `world_bases` stay pinned
+        // for the entire call, and `func_value`/`args` are rooted in `bc_buf`.
         let outcome = unsafe {
             registry.run_loop_dispatch_outcome(
                 dispatch,
@@ -3797,14 +3866,16 @@ impl Context {
                 args,
             )
         };
-        drop(root_slot_pin);
-        drop(code_slot_pin);
+        rt.poll_ctx = std::ptr::null_mut();
         rt.clear_world_heap();
         let direct_call_executed = rt.direct_call_executed != 0;
         let osr_progress = rt.osr_progress != 0;
-        drop(rt);
         drop(poll_ctx);
         let _ = (on_resume_callee_deopt, on_call, on_poll);
+        // Unpin `rt.last_native_frame` BEFORE dropping `rt` so the pinned slot
+        // address remains live until both guards detach.
+        drop(lazy_pins);
+        drop(rt);
         let (poll_flow, local_poll_hits, transition_call_occurred) = transition_state.into_inner();
         let any_call_occurred = transition_call_occurred || direct_call_executed;
         // Write back GC-traced (potentially relocated) copies of `func_value`
@@ -3953,8 +4024,161 @@ impl Context {
         }
     }
 
+    /// Zero-lock, zero-`Arc`, zero-`bc_buf` fast entry on Main for compiled
+    /// poll-free, call-free `nmjit` leaves (`dispatch.is_direct_call_leaf()`).
+    ///
+    /// Because a `DirectCall` leaf contains no polls, no general Lisp calls,
+    /// and no GC safepoints, neither GC nor code reclamation can run during
+    /// `invoke_leaf_raw`. On the rare `Deopt` exit, mid-body resumable deopts
+    /// reconstruct the bytecode frame and resume via `run_resumed_frame_latched`,
+    /// preserving exact mutation/side-effect semantics.
     #[cfg(feature = "jit")]
-    #[cold]
+    #[inline]
+    fn run_nmjit_leaf_fast_on_main(
+        &mut self,
+        dispatch: crate::emacs_core::jit::parallel::NmjitLoopDispatch,
+        bc_data: &super::super::bytecode::ByteCodeFunction,
+        args: &mut [Value],
+        func_value: &mut Value,
+    ) -> Option<EvalResult> {
+        use crate::emacs_core::jit::parallel::{
+            DeoptReason, NmjitCodeRegistry, NmjitDeoptOut, NmjitLoopExit, OwnerRuntimeV2,
+            WorldBases, itu_invalidation_seq, resolve_deopt_frames_with_float_box,
+        };
+        let pure_mask = dispatch.inlined_pure_subrs();
+        if pure_mask != 0 && (!self.pure_subrs_active(pure_mask) || self.depth >= self.max_depth) {
+            return None;
+        }
+        let constants = bc_data.constants().as_slice();
+        if args.len() < dispatch.nargs()
+            || args.len() > dispatch.max_args()
+            || constants.len() < dispatch.min_constants_len()
+        {
+            return None;
+        }
+        let world_bases = WorldBases::new(
+            self.obarray.function_epoch_word_ptr(),
+            itu_invalidation_seq(),
+        );
+        let mut deopt_out = NmjitDeoptOut::empty();
+        let depth_limit = u32::try_from(self.lisp_eval_depth_room()).unwrap_or(u32::MAX);
+        let itu_has_compiled = self.itu.has_compiled();
+        let symbols_with_pos_enabled = self.symbols_with_pos_enabled;
+        let ctx_ptr: *mut Context = std::ptr::from_mut(self);
+        // SAFETY: Main holds `BatonWorldTurn`; derive `registry_ptr` and
+        // `tagged_heap` from `ctx_ptr` so no overlapping `&Context` exists
+        // while native code holds `world_ctx = ctx_ptr`.
+        let registry_ptr: *const NmjitCodeRegistry = unsafe {
+            let Some(era_cache) = (*ctx_ptr).cached_nmjit_era.as_deref() else {
+                return None;
+            };
+            std::ptr::from_ref(&*era_cache.registry)
+        };
+        let mut rt = OwnerRuntimeV2::new(
+            neovm_value::quit::ASYNC_ATTENTION.main_poll_word_ptr(),
+            &world_bases,
+            unsafe { &*registry_ptr },
+            &mut deopt_out,
+            depth_limit,
+        );
+        rt.native_depth = 1;
+        rt.set_callee(*func_value, constants);
+        rt.set_itu_has_compiled(itu_has_compiled);
+        rt.set_symbols_with_pos_enabled(symbols_with_pos_enabled);
+        rt.set_pure_subr_guard_ok(true);
+        unsafe {
+            rt.set_world_heap(std::ptr::from_mut(&mut *(*ctx_ptr).tagged_heap));
+            rt.set_world_ctx(ctx_ptr);
+        }
+        #[cfg(test)]
+        TEST_MAIN_NMJIT_ENTERED.fetch_add(1, std::sync::atomic::Ordering::Release);
+        let mut out_bits: usize = Value::NIL.bits();
+        // SAFETY: `dispatch` is a poll-free, call-free leaf from this live
+        // registry; no GC or era close can occur during execution.
+        let status = unsafe {
+            dispatch.invoke_leaf_raw(
+                &mut rt,
+                args.as_ptr().cast::<usize>(),
+                args.len(),
+                &mut out_bits,
+            )
+        };
+        rt.clear_world_heap();
+        drop(rt);
+        match NmjitLoopExit::checked(status) {
+            Some(NmjitLoopExit::Returned) => {
+                if let Some(era) = self.cached_nmjit_era.as_deref() {
+                    era.turn_stats
+                        .nmjit_dispatches
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                // SAFETY: compiled kernel wrote a valid tagged `Value` word.
+                Some(Ok(unsafe { Value::from_bits(out_bits) }))
+            }
+            Some(NmjitLoopExit::ReturnedF64) => {
+                if let Some(era) = self.cached_nmjit_era.as_deref() {
+                    era.turn_stats
+                        .nmjit_dispatches
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                Some(Ok(Value::make_float(f64::from_bits(out_bits as u64))))
+            }
+            Some(NmjitLoopExit::Deopt) => {
+                let registry = self
+                    .cached_nmjit_era
+                    .as_deref()
+                    .map(|e| std::sync::Arc::clone(&e.registry));
+                if let Some(reg) = registry.as_deref() {
+                    if deopt_out.reason != DeoptReason::InterruptOrClosing as u32
+                        && deopt_out.reason != DeoptReason::Fallback as u32
+                    {
+                        let _ = reg.record_deopt_and_maybe_retire(dispatch.id(), bc_data);
+                    }
+                    if dispatch.supports_mid_body_deopt()
+                        && deopt_out.deopt_id != 0
+                        && deopt_out.reason != DeoptReason::Fallback as u32
+                        && let Some(desc) =
+                            reg.deopt_desc_for_leaf(dispatch.id(), deopt_out.deopt_id)
+                        && desc.resumable
+                        && !desc.frames.is_empty()
+                        && let Ok(mut frames) = unsafe {
+                            resolve_deopt_frames_with_float_box(
+                                &desc,
+                                0,
+                                &deopt_out,
+                                *func_value,
+                                |f| Ok(Value::make_float(f)),
+                            )
+                        }
+                        && frames.len() == 1
+                    {
+                        let frame = frames.remove(0);
+                        let specpdl_base = self.specpdl.len();
+                        let condition_stack_base = self.condition_stack.len();
+                        let mut vm = super::super::bytecode::Vm::from_context(self);
+                        return Some(vm.run_resumed_frame_latched(
+                            bc_data,
+                            *func_value,
+                            frame.bytecode_pc,
+                            &frame.operands,
+                            frame.handler_depth as usize,
+                            &[],
+                            specpdl_base,
+                            condition_stack_base,
+                            true,
+                        ));
+                    }
+                }
+                None
+            }
+            Some(NmjitLoopExit::Error | NmjitLoopExit::Signal) | None => Some(Err(signal(
+                "error",
+                vec![Value::string("nmjit: unrecoverable native execution error")],
+            ))),
+        }
+    }
+
+    #[cfg(feature = "jit")]
     #[inline(never)]
     fn run_nmjit_dispatch_on_main(
         &mut self,
@@ -3974,6 +4198,11 @@ impl Context {
                 vec![Value::string("Bytecode stack overflow")],
             )));
         };
+        if dispatch.is_direct_call_leaf() && self.maybe_quit_hot_ok() {
+            let out = self.run_nmjit_leaf_fast_on_main(dispatch, bc_data, args, func_value);
+            self.bytecode_stack_position = saved_bc_stack_pos;
+            return out;
+        }
         let result = self.execute_nmjit_main_dispatch(dispatch, bc_data, args, func_value, false);
         let out = match result {
             NmjitMainRunResult::Returned(val) => Some(Ok(val)),
