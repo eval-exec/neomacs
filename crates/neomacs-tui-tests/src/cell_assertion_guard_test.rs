@@ -181,13 +181,16 @@ struct CellAssertionPin {
 /// After adding the 2 `hosted_parallel_opt_in.rs` hosted-TUI parallel-admission
 /// and zero-opt-in lifecycle rows (`EventOrProcessRouting`):
 /// `min_total = 1215, min_text_and_cells = 1004, text_and_face = 2, text_only = 209, blocked_chrome_divergence = 0`.
+/// After adding the two `#952` follow-up motion oracles in
+/// `issue_952_empty_display_vector_motion_oracle.rs` (`LispOracleOrProperty`):
+/// `min_total = 1217, min_text_and_cells = 1004, text_and_face = 2, text_only = 211, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1215,
+        min_total: 1217,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 209,
+        text_only: 211,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -218,6 +221,18 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "zero_width_glyphless_leading_char_motion_matches_gnu",
         kind: NonCellAssertionKind::LispOracleOrProperty,
         reason: "paired GNU 31.1 vertical-motion / posn oracle across a zero-width glyphless leading char (#952)",
+    },
+    NonCellAllowance {
+        file: "tests/issue_952_empty_display_vector_motion_oracle.rs",
+        test: "empty_display_string_at_bol_matches_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "paired GNU 31.1 vertical-motion / posn oracle across empty display string at BOL (#952 follow-up)",
+    },
+    NonCellAllowance {
+        file: "tests/issue_952_empty_display_vector_motion_oracle.rs",
+        test: "hidden_char_wrap_hscroll_prefix_and_before_string_match_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "paired GNU 31.1 vertical-motion / posn oracle across wrap-gap, lnum, hscroll, prefix, and before-string (#952 follow-up)",
     },
     NonCellAllowance {
         file: "tests/after_string_motion_parity.rs",

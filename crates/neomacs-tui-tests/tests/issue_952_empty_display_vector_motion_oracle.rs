@@ -284,33 +284,41 @@ fn hidden_char_wrap_hscroll_prefix_and_before_string_match_gnu() {
     (let ((w (window-text-width))
           (lines nil))
       (cl-labels
-          ((probe (label setup-fn positions-fn &optional row-only-posn split-bare-back)
+          ((probe (label setup-fn positions-fn &optional split-posn-fn split-bare-back)
              (with-current-buffer (get-buffer-create (format "*%s*" label))
                (erase-buffer)
                (funcall setup-fn)
                (set-window-buffer (selected-window) (current-buffer))
                (redisplay t)
-               (dolist (p (funcall positions-fn))
-                 (goto-char p)
-                 (let* ((colrow (posn-col-row (posn-at-point p)))
-                        (posn-val (if row-only-posn (cdr-safe colrow) colrow))
-                        (vm0 (condition-case e (list (vertical-motion 0) (point)) (error (list 'ERR e (point)))))
-                        (vm-1 (progn (goto-char p) (condition-case e (list (vertical-motion -1) (point)) (error (list 'ERR e (point))))))
-                        (vm-2 (progn (goto-char p) (condition-case e (list (vertical-motion -2) (point)) (error (list 'ERR e (point))))))
-                        (vm+1 (progn (goto-char p) (condition-case e (list (vertical-motion 1) (point)) (error (list 'ERR e (point))))))
-                        (vm0-1 (progn (goto-char p) (condition-case e (list (vertical-motion '(0 . -1)) (point)) (error (list 'ERR e (point))))))
-                        (vm0+1 (progn (goto-char p) (condition-case e (list (vertical-motion '(0 . 1)) (point)) (error (list 'ERR e (point)))))))
-                   (if (and split-bare-back (>= p 11))
-                       (progn
-                         (push (format "%s P%02d posn=%S vm0=%S vm+1=%S vm0-1=%S vm0+1=%S"
-                                       label p posn-val vm0 vm+1 vm0-1 vm0+1)
-                               lines)
-                         (push (format "DIVERGE-INVIS-BACK %s P%02d vm-1=%S vm-2=%S"
-                                       label p vm-1 vm-2)
-                               lines))
-                     (push (format "%s P%02d posn=%S vm0=%S vm-1=%S vm-2=%S vm+1=%S vm0-1=%S vm0+1=%S"
-                                   label p posn-val vm0 vm-1 vm-2 vm+1 vm0-1 vm0+1)
-                           lines)))))))
+               (let ((split-posn-pos (and split-posn-fn (funcall split-posn-fn))))
+                 (dolist (p (funcall positions-fn))
+                   (goto-char p)
+                   (let* ((colrow (posn-col-row (posn-at-point p)))
+                          (vm0 (condition-case e (list (vertical-motion 0) (point)) (error (list 'ERR e (point)))))
+                          (vm-1 (progn (goto-char p) (condition-case e (list (vertical-motion -1) (point)) (error (list 'ERR e (point))))))
+                          (vm-2 (progn (goto-char p) (condition-case e (list (vertical-motion -2) (point)) (error (list 'ERR e (point))))))
+                          (vm+1 (progn (goto-char p) (condition-case e (list (vertical-motion 1) (point)) (error (list 'ERR e (point))))))
+                          (vm0-1 (progn (goto-char p) (condition-case e (list (vertical-motion '(0 . -1)) (point)) (error (list 'ERR e (point))))))
+                          (vm0+1 (progn (goto-char p) (condition-case e (list (vertical-motion '(0 . 1)) (point)) (error (list 'ERR e (point)))))))
+                     (cond
+                      ((and split-bare-back (>= p 11))
+                       (push (format "%s P%02d posn=%S vm0=%S vm+1=%S vm0-1=%S vm0+1=%S"
+                                     label p colrow vm0 vm+1 vm0-1 vm0+1)
+                             lines)
+                       (push (format "DIVERGE-INVIS-BACK %s P%02d vm-1=%S vm-2=%S"
+                                     label p vm-1 vm-2)
+                             lines))
+                      ((and split-posn-pos (= p split-posn-pos))
+                       (push (format "%s P%02d vm0=%S vm-1=%S vm-2=%S vm+1=%S vm0-1=%S vm0+1=%S"
+                                     label p vm0 vm-1 vm-2 vm+1 vm0-1 vm0+1)
+                             lines)
+                       (push (format "DIVERGE-LNUM-WRAP-GAP-POSN %s P%02d posn=%S"
+                                     label p colrow)
+                             lines))
+                      (t
+                       (push (format "%s P%02d posn=%S vm0=%S vm-1=%S vm-2=%S vm+1=%S vm0-1=%S vm0+1=%S"
+                                     label p colrow vm0 vm-1 vm-2 vm+1 vm0-1 vm0+1)
+                             lines)))))))))
         (probe "exact-fill-char-wrap"
                (lambda ()
                  (setq-local truncate-lines nil)
@@ -356,7 +364,10 @@ fn hidden_char_wrap_hscroll_prefix_and_before_string_match_gnu() {
                  (let ((ew (- w (car (posn-col-row (posn-at-point 1)))))
                        (b 6))
                    (list 1 b (+ b ew -2) (+ b ew -1) (+ b ew) (+ b ew 1))))
-               t)
+               (lambda ()
+                 (let ((ew (- w (car (posn-col-row (posn-at-point 1)))))
+                       (b 6))
+                   (+ b ew -1))))
         (probe "exact-fill-w-char-wrap-lnum"
                (lambda ()
                  (setq-local truncate-lines nil)
@@ -373,8 +384,7 @@ fn hidden_char_wrap_hscroll_prefix_and_before_string_match_gnu() {
                (lambda ()
                  (let ((ew (- w (car (posn-col-row (posn-at-point 1)))))
                        (b 6))
-                   (list 1 b (+ b ew -1) (+ b ew) (+ b ew 1) (+ b ew 2))))
-               t)
+                   (list 1 b (+ b ew -1) (+ b ew) (+ b ew 1) (+ b ew 2)))))
         (probe "visual-wrap-cr-lnum"
                (lambda ()
                  (visual-line-mode 1)
@@ -391,7 +401,10 @@ fn hidden_char_wrap_hscroll_prefix_and_before_string_match_gnu() {
                  (let ((ew (- w (car (posn-col-row (posn-at-point 1)))))
                        (b 6))
                    (list 1 b (+ b ew -4) (+ b ew -3) (+ b ew -2) (+ b ew -1))))
-               t)
+               (lambda ()
+                 (let ((ew (- w (car (posn-col-row (posn-at-point 1)))))
+                       (b 6))
+                   (+ b ew -3))))
         (probe "hscroll-cr"
                (lambda ()
                  (setq-local truncate-lines t)
@@ -443,15 +456,50 @@ fn hidden_char_wrap_hscroll_prefix_and_before_string_match_gnu() {
         24,
     );
     let neo = run_motion_probe(neomacs_tui_tests::neomacs_binary(), body, 80, 24);
-    fn split_invis_diverge(text: &str) -> (Vec<&str>, Vec<&str>) {
-        text.lines()
-            .partition(|line| !line.starts_with("DIVERGE-INVIS-BACK "))
+    fn split_divergences(text: &str) -> (Vec<&str>, Vec<&str>, Vec<&str>) {
+        let mut parity = Vec::new();
+        let mut invis_back = Vec::new();
+        let mut lnum_wrap_gap_posn = Vec::new();
+        for line in text.lines() {
+            if line.starts_with("DIVERGE-INVIS-BACK ") {
+                invis_back.push(line);
+            } else if line.starts_with("DIVERGE-LNUM-WRAP-GAP-POSN ") {
+                lnum_wrap_gap_posn.push(line);
+            } else {
+                parity.push(line);
+            }
+        }
+        (parity, invis_back, lnum_wrap_gap_posn)
     }
-    let (gnu_parity, gnu_diverge) = split_invis_diverge(&gnu);
-    let (neo_parity, neo_diverge) = split_invis_diverge(&neo);
+    let (gnu_parity, gnu_diverge, gnu_lnum_posn) = split_divergences(&gnu);
+    let (neo_parity, neo_diverge, neo_lnum_posn) = split_divergences(&neo);
     assert_eq!(
         neo_parity, gnu_parity,
         "Wrap, hscroll, prefix, and before-string probes must match GNU Emacs 31.1"
+    );
+    // Attested pre-existing `pos_visible_p` line-number column divergence
+    // (tracked in LOCAL-ISSUES.md): in GNU `src/xdisp.c:1778-1797`,
+    // `pos_visible_p` only adds `it.lnum_pixel_width` when `IT_CHARPOS (it) == charpos`.
+    // When `move_it_to` overshoots a zero-glyph `\r -> []` sitting right on a
+    // wrap boundary onto the continuation row's first glyph (`IT_CHARPOS == charpos + 1`),
+    // GNU skips the gutter adjustment and reports `(0 . 2)`, while Neomacs
+    // resolves `posn-at-point` to the continuation row's first glyph `(4 . 2)`.
+    // Every other `*-lnum` position compares full `(col . row)` directly above.
+    assert_eq!(
+        gnu_lnum_posn,
+        vec![
+            "DIVERGE-LNUM-WRAP-GAP-POSN exact-fill-char-wrap-lnum P81 posn=(0 . 2)",
+            "DIVERGE-LNUM-WRAP-GAP-POSN visual-wrap-cr-lnum P79 posn=(0 . 2)",
+        ],
+        "expected GNU Emacs 31.1 pos_visible_p wrap-gap lnum posn-col-row values"
+    );
+    assert_eq!(
+        neo_lnum_posn,
+        vec![
+            "DIVERGE-LNUM-WRAP-GAP-POSN exact-fill-char-wrap-lnum P81 posn=(4 . 2)",
+            "DIVERGE-LNUM-WRAP-GAP-POSN visual-wrap-cr-lnum P79 posn=(4 . 2)",
+        ],
+        "expected Neomacs continuation-glyph wrap-gap lnum posn-col-row values"
     );
     // Attested pre-existing `handle_stop` divergence (tracked in LOCAL-ISSUES.md):
     // bare `(vertical-motion -1/-2)` onto an invisible-prefix row skips the

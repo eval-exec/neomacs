@@ -529,3 +529,81 @@ fn snapshot_text_rows_falls_back_to_sorted_owned_on_interleaved_or_unsorted_rows
     rows.truncate(1);
     assert_eq!(rows.iter().map(|r| r.row).collect::<Vec<_>>(), vec![1]);
 }
+
+#[test]
+fn snapshot_target_pos_on_row_hscroll_does_not_jump_back_to_row_start() {
+    use crate::window::{DisplayPointRole, DisplayPointSnapshot, DisplayRowLeadingSkip};
+    use neovm_edit::buffer::{CharLen, CharPos0, CharRange};
+
+    let accessible = AccessibleCharRange::new(CharRange::from_start_len(
+        CharPos0::new(0),
+        CharLen::new(15),
+    ));
+    let req = MotionRequest {
+        buffer: BufferId(1),
+        window: None,
+        origin: LispCharPos1::new(12),
+        rows: -1,
+        goal_column: Some(0),
+    };
+    let make_snapshot = |leading_skip: DisplayRowLeadingSkip| {
+        let mut row0 = row(0, 1, 10);
+        row0.leading_skip = leading_skip;
+        row0.end_col = 8;
+        row0.end_x = 64;
+        let mut row1 = row(1, 11, 15);
+        row1.end_col = 5;
+        row1.end_x = 40;
+        WindowDisplaySnapshot {
+            rows: vec![row0, row1],
+            points: vec![
+                DisplayPointSnapshot {
+                    role: DisplayPointRole::Glyph,
+                    buffer_pos: LispCharPos1::new(5),
+                    x: 16,
+                    y: 0,
+                    width: 8,
+                    height: 16,
+                    row: 0,
+                    col: 2,
+                },
+                DisplayPointSnapshot {
+                    role: DisplayPointRole::Glyph,
+                    buffer_pos: LispCharPos1::new(12),
+                    x: 8,
+                    y: 16,
+                    width: 8,
+                    height: 16,
+                    row: 1,
+                    col: 1,
+                },
+            ],
+            ..Default::default()
+        }
+    };
+
+    // GUI hscroll: first visible glyph at pos 5 has col 2 > target_col 0, so
+    // `DisplayRowLeadingSkip::Hscroll` must land on pos 5, NOT jump back to
+    // hscrolled-off row start 1.
+    let hscroll_res = vertical_motion_on_rows(
+        &make_snapshot(DisplayRowLeadingSkip::Hscroll),
+        req,
+        accessible,
+        LineWrap::Truncate,
+    )
+    .settled()
+    .expect("hscroll motion must settle");
+    assert_eq!((hscroll_res.moved, hscroll_res.target.as_i64()), (-1, 5));
+
+    // Leading invisible/zero-glyph prefix with `line-prefix`/`wrap-prefix`:
+    // `DisplayRowLeadingSkip::Invisible` stops on the prefix at row start 1.
+    let invis_res = vertical_motion_on_rows(
+        &make_snapshot(DisplayRowLeadingSkip::Invisible),
+        req,
+        accessible,
+        LineWrap::WindowWrap,
+    )
+    .settled()
+    .expect("invisible-prefix motion must settle");
+    assert_eq!((invis_res.moved, invis_res.target.as_i64()), (-1, 1));
+}

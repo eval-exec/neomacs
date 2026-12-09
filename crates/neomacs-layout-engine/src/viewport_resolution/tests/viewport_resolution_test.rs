@@ -495,3 +495,26 @@ fn continuation_snap_call_site_1_then_call_site_2_sets_force_start_when_visible(
         }
     );
 }
+
+#[test]
+fn continuation_snap_resolves_wrap_boundary_zero_glyph_gap_to_continuation_start() {
+    // Row 0 covers Lisp 1..=79; Lisp 80 (0-based 79) is a zero-glyph `\r -> []`
+    // skipped across the wrap boundary; continuation row 1 starts at Lisp 81 (0-based 80).
+    // With `has_covered_target` admitting row 1 for `probe_stop_charpos() = 79`,
+    // ContinuationSnap snaps cleanly to 80 (Lisp 81) and verifies point on row 1.
+    let rows = vec![sized_row(0, 1, 79, 0, 16), sized_row(1, 81, 84, 16, 16)];
+    let m = ContinuationStartMeasurement::new(
+        pos0(79),
+        pos0(81),
+        pos0(84),
+        pos0(0),
+        ContinuationStartTrigger::ModifiedBeforeStart,
+    );
+    assert_eq!(
+        m.observe(&rows, 320, |p| p > pos0(0)),
+        ContinuationStartOutcome::Resolved {
+            snapped: pos0(80),
+            commit: ContinuationSnapCommit::ForceStart,
+        }
+    );
+}

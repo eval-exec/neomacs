@@ -56,3 +56,65 @@ fn unfinished_row_moves_to_worker_with_rewind_and_terminator_state() {
     assert_eq!(prepared.body_rows[0].body_row, 0);
     assert_eq!(prepared.body_rows[0].body_y, 0);
 }
+
+#[test]
+fn has_covered_target_admits_one_continuation_row_past_wrap_boundary_gap() {
+    let mut geometry = WindowRowGeometry::new(0, 0.0, 0.0);
+    let wrap_gap = LispCharPos1::new(80);
+    let cont_start = LispCharPos1::new(81);
+
+    // Row 0 covers 1..=79 and stops before the zero-glyph wrap-boundary gap at 80.
+    geometry.begin_current_row_progress_with_walk_start(
+        Some(0),
+        0,
+        0,
+        0,
+        0,
+        Some(LispCharPos1::new(1)),
+    );
+    geometry.push_text_display_point(LispCharPos1::new(79), 0.0, 0.0, 8.0, 16.0, 0, 78);
+    assert!(
+        !geometry.has_covered_target(wrap_gap),
+        "live row ending before wrap gap must NOT count as covering target"
+    );
+    geometry.push_text_row(DisplayTextRowMetrics {
+        y: 0.0,
+        height: 16.0,
+        ascent: 12.0,
+        line_spacing: 0.0,
+    });
+    assert!(
+        !geometry.has_covered_target(wrap_gap),
+        "finished row ending at 79 must leave wrap-gap target 80 uncovered so continuation row 1 is admitted"
+    );
+
+    // Continuation row 1 begins at 81 (> 80): `walk_start > target` immediately
+    // marks target 80 covered so the walk stops after row 1 (at most one extra row).
+    geometry.begin_current_row_progress_with_walk_start(Some(1), 1, 0, 16, 0, Some(cont_start));
+    assert!(
+        geometry.has_covered_target(wrap_gap),
+        "continuation row starting past wrap gap must mark target covered even before glyphs"
+    );
+    geometry.push_text_display_point(cont_start, 0.0, 16.0, 8.0, 16.0, 1, 0);
+    geometry.push_text_row(DisplayTextRowMetrics {
+        y: 16.0,
+        height: 16.0,
+        ascent: 12.0,
+        line_spacing: 0.0,
+    });
+    assert!(
+        geometry.has_covered_target(wrap_gap),
+        "finished continuation row starting past wrap gap must keep target covered"
+    );
+
+    // Right-truncated row explicitly covering target via `truncated_end_buffer_pos`.
+    let mut trunc_geometry = WindowRowGeometry::new(0, 0.0, 0.0);
+    trunc_geometry.begin_current_row_progress(Some(0), 0, 0, 0, 0);
+    trunc_geometry.note_row_walk_start(LispCharPos1::new(1));
+    trunc_geometry.push_text_display_point(LispCharPos1::new(79), 0.0, 0.0, 8.0, 16.0, 0, 78);
+    trunc_geometry.note_truncated_end(LispCharPos1::new(90));
+    assert!(
+        trunc_geometry.has_covered_target(wrap_gap),
+        "right-truncated row reaching past target must count as covered"
+    );
+}
