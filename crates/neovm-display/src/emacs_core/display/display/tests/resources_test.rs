@@ -451,6 +451,21 @@ fn x11_open_connection_skips_platform_logical_color_host_roundtrip_and_invalidat
             Vec::new()
         }
 
+        fn ns_color_list_entries(&self) -> Vec<neomacs_display_protocol::NsColorEntry> {
+            vec![
+                neomacs_display_protocol::NsColorEntry {
+                    name: "Red".into(),
+                    xw_rgb16: (65535, 9773, 0),
+                    defined_rgb16: (65535, 9773, 0),
+                },
+                neomacs_display_protocol::NsColorEntry {
+                    name: "light blue".into(),
+                    xw_rgb16: (44461, 55512, 59110),
+                    defined_rgb16: (44460, 55511, 59109),
+                },
+            ]
+        }
+
         fn realize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
             Ok(())
         }
@@ -540,6 +555,21 @@ fn cocoa_open_connection_selects_ns_color_policy_without_logical_color_roundtrip
             Vec::new()
         }
 
+        fn ns_color_list_entries(&self) -> Vec<neomacs_display_protocol::NsColorEntry> {
+            vec![
+                neomacs_display_protocol::NsColorEntry {
+                    name: "Red".into(),
+                    xw_rgb16: (65535, 9773, 0),
+                    defined_rgb16: (65535, 9773, 0),
+                },
+                neomacs_display_protocol::NsColorEntry {
+                    name: "light blue".into(),
+                    xw_rgb16: (44461, 55512, 59110),
+                    defined_rgb16: (44460, 55511, 59109),
+                },
+            ]
+        }
+
         fn realize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
             Ok(())
         }
@@ -604,21 +634,199 @@ fn cocoa_open_connection_selects_ns_color_policy_without_logical_color_roundtrip
         ]),
         "macOS Ns policy must accept GNU ns_get_color decimal triples"
     );
+    // `color-distance` calls `ns_defined_color` -> `ns_query_color` truncation
+    // (`src/nsterm.m:2324-2326`, `(unsigned short)(c * 65535)`), yielding
+    // `(32767, 32767, 32767)` -> distance 147446 (not rounded 147455).
+    assert_eq!(
+        crate::emacs_core::xfaces::builtin_color_distance(
+            &mut eval,
+            vec![Value::string(".5 .5 .5"), Value::string("black")],
+        )
+        .unwrap(),
+        Value::fixnum(147446),
+        "macOS Ns color-distance must truncate like ns_query_color (nsterm.m:2324-2326)"
+    );
+    // `NSColorList` entries take precedence over `etc/rgb.txt` and preserve
+    // distinct `Fxw_color_values` (`lrint`) vs `ns_query_color` (truncation)
+    // 16-bit channels.
+    assert_eq!(
+        crate::emacs_core::xfaces::builtin_xw_color_values_ctx(&eval, vec![Value::string("Red")])
+            .unwrap(),
+        Value::list(vec![
+            Value::fixnum(65535),
+            Value::fixnum(9773),
+            Value::fixnum(0),
+        ])
+    );
+    assert_eq!(
+        crate::emacs_core::xfaces::builtin_color_distance(
+            &mut eval,
+            vec![Value::string("light blue"), Value::string("black")],
+        )
+        .unwrap(),
+        Value::fixnum(400485)
+    );
 
     reset_terminal_runtime();
     reset_terminal_thread_locals();
 }
 
 #[test]
-fn parse_w32_rgb_txt_file_matches_gnu_x_load_color_file_format() {
-    let parsed = parse_w32_rgb_txt_file(
-        "! comment\n# hash comment\n\n  173 216 230\tlight blue\r\n256 1 255 wrapped\n",
+fn parse_w32_rgb_txt_bytes_matches_gnu_x_load_color_file_format() {
+    crate::test_utils::init_test_tracing();
+    let _eval = Context::new(crate::test_utils::unit_runtime());
+    let mut input = Vec::new();
+    input.extend_from_slice(
+        b"! comment\n# hash comment\n\n  173 216 230\tlight blue\r\n256 1 255 wrapped\n",
     );
+    // Empty-name lines are kept by GNU `Fx_load_color_file` (`src/xfaces.c:7277-7288`).
+    input.extend_from_slice(b"10 20 30\n40 50 60   \r\n");
+    // `sscanf("%d %d %d %n")` does not require whitespace after the 3rd `%d`.
+    input.extend_from_slice(b"255 0 0red\n");
+    // Negative channels wrap via `RGB(r, g, b)` `& 0xff`.
+    input.extend_from_slice(b"-1 +2 3 signed\n");
+    // Non-UTF-8 raw bytes are preserved instead of rejecting the file.
+    input.extend_from_slice(b"11 22 33 caf\xe9\n");
+    // NUL terminates the C line buffer as `sscanf`/`strlen` do.
+    input.extend_from_slice(b"7 8 9 cut\0tail\n");
+
+    let parsed = parse_w32_rgb_txt_bytes(&input);
     assert_eq!(
         parsed,
         vec![
-            ("light blue".to_string(), (173, 216, 230)),
-            ("wrapped".to_string(), (0, 1, 255)),
+            (b"light blue".to_vec(), (173, 216, 230)),
+            (b"wrapped".to_vec(), (0, 1, 255)),
+            (b"".to_vec(), (10, 20, 30)),
+            (b"".to_vec(), (40, 50, 60)),
+            (b"red".to_vec(), (255, 0, 0)),
+            (b"signed".to_vec(), (255, 2, 3)),
+            (b"caf\xe9".to_vec(), (11, 22, 33)),
+            (b"cut".to_vec(), (7, 8, 9)),
         ]
     );
+    // Non-UTF-8 name becomes a unibyte Lisp string preserving all bytes
+    // (GNU `make_string`, `src/alloc.c:2209-2223`).
+    let unibyte = make_color_name_lisp_string(b"caf\xe9".to_vec());
+    let ls = unibyte.as_lisp_string().expect("lisp string");
+    assert!(!ls.is_multibyte());
+    assert_eq!(ls.as_bytes(), b"caf\xe9");
+}
+
+#[test]
+fn windows_empty_home_rgb_txt_falls_back_to_w32_default_color_map() {
+    use crate::emacs_core::terminal::pure::{
+        TerminalRuntimeConfig, configure_terminal_runtime, reset_terminal_runtime,
+        reset_terminal_thread_locals,
+    };
+
+    struct StubWinHost;
+    impl DisplayHost for StubWinHost {
+        fn graphical_connection_identity(
+            &self,
+            display: Option<&str>,
+        ) -> Result<Option<neomacs_display_protocol::GraphicalDisplayIdentity>, String> {
+            let identity = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+                neomacs_display_protocol::GraphicalBackend::Windows,
+                "w32",
+            )
+            .unwrap();
+            match display {
+                None | Some("w32") => Ok(Some(identity)),
+                Some(other) => Err(format!("unexpected display {other}")),
+            }
+        }
+        fn platform_logical_colors(&self) -> Vec<(String, (u8, u8, u8))> {
+            vec![("SystemWindow".into(), (1, 2, 3))]
+        }
+        fn realize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+        fn resize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let tmp_home =
+        std::env::temp_dir().join(format!("neomacs-empty-rgb-txt-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_home);
+    std::fs::create_dir_all(&tmp_home).expect("create temp HOME");
+    std::fs::write(tmp_home.join("rgb.txt"), b"").expect("write empty ~/rgb.txt");
+
+    // Serialize access to process-wide HOME? Instead, set HOME only within this
+    // dedicated nextest process (cargo nextest runs every test in its own process).
+    // SAFETY: `cargo nextest` runs each test in an isolated process.
+    unsafe {
+        std::env::set_var("HOME", &tmp_home);
+    }
+
+    crate::test_utils::init_test_tracing();
+    reset_terminal_thread_locals();
+    reset_terminal_runtime();
+
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let identity = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+        neomacs_display_protocol::GraphicalBackend::Windows,
+        "w32",
+    )
+    .unwrap();
+    configure_terminal_runtime(TerminalRuntimeConfig::window_system(identity));
+    eval.set_variable("initial-window-system", Value::symbol("neo"));
+    eval.set_variable("window-system", Value::symbol("neo"));
+    let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("selected frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    eval.set_display_host(Box::new(StubWinHost));
+
+    assert_eq!(
+        builtin_x_open_connection(&mut eval, vec![Value::string("w32")]).unwrap(),
+        Value::NIL
+    );
+
+    let map = eval.visible_variable_value_or_nil("w32-color-map");
+    let entries = neovm_value::value::list_to_vec(&map).expect("proper list");
+    // 240 `w32_default_color_map()` entries + 1 `SystemWindow` = 241 (NOT 752+ from etc/rgb.txt).
+    assert_eq!(
+        entries.len(),
+        neomacs_display_protocol::W32_DEFAULT_COLOR_ENTRIES.len() + 1
+    );
+    // `snow` is in `w32_default_color_map()` with `PALETTERGB(255, 250, 250)` = `0x02_fa_fa_ff`.
+    let snow_entry = entries
+        .iter()
+        .find(|e| e.cons_car().as_utf8_str() == Some("snow"))
+        .expect("snow entry present");
+    assert_eq!(
+        snow_entry.cons_cdr().as_fixnum(),
+        Some(0x0200_0000 | (250 << 16) | (250 << 8) | 255)
+    );
+    // `crimson` is in `etc/rgb.txt` but ABSENT from `w32_default_color_map()`.
+    assert_eq!(
+        crate::emacs_core::xfaces::builtin_xw_color_defined_p_ctx(
+            &eval,
+            vec![Value::string("crimson")],
+        )
+        .unwrap(),
+        Value::NIL,
+        "readable-but-empty ~/rgb.txt must fall back to w32_default_color_map(), not etc/rgb.txt"
+    );
+    // `gray50` is not in `w32_default_color_map()` directly; trailing-digit
+    // stripping resolves it to `gray` (190, 190, 190), NOT `etc/rgb.txt`'s
+    // `gray50` (127, 127, 127).
+    assert_eq!(
+        crate::emacs_core::xfaces::builtin_xw_color_values_ctx(
+            &eval,
+            vec![Value::string("gray50")],
+        )
+        .unwrap(),
+        Value::list(vec![
+            Value::fixnum(190 * 257),
+            Value::fixnum(190 * 257),
+            Value::fixnum(190 * 257),
+        ])
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp_home);
+    reset_terminal_runtime();
+    reset_terminal_thread_locals();
 }

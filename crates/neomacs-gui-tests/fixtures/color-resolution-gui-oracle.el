@@ -13,6 +13,8 @@
                          ("rgb-upper" . "RGB:ff/00/00")
                          ("rgbi-upper" . "RGBI:1/0/0")
                          ("rgbi-mixed" . "Rgbi:0/1/0")
+                         ("rgbi-mid-1" . "RGBI:0.5/0.25/0")
+                         ("rgbi-mid-2" . "Rgbi:0.25/0.5/0.75")
                          ("rgbi-lower" . "rgbi:1/0/0")
                          ("leading-space" . " red")
                          ("capitalized" . "Red")
@@ -56,7 +58,7 @@
                                                  (vconcat (color-values-from-color-spec spec)))
                                             :json-null))
                         (distance . ,(condition-case _
-                                         (color-distance spec "#000000")
+                                         (color-distance spec "black")
                                        (error "invalid")))
                         (face_fg . ,face-fg)))))
                  cases)))

@@ -147,6 +147,8 @@ objc2-app-kit = { workspace = true, features = [
     "NSButton",
     "NSControl",
     "NSColor",
+    "NSColorList",
+    "NSColorSpace",
     "NSFont",
     "NSEvent",
     "NSImage",
