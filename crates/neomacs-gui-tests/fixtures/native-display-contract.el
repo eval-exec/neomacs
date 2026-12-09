@@ -120,7 +120,8 @@
                      (unless (display-supports-face-attributes-p
                               '(:foreground "NeomacsCustomTestColor"))
                        (error "display-supports-face-attributes-p failed for live w32-color-map color"))
-                     (let* ((xbm-spec `(image :type xbm :data [255 0 255 0 255 0 255 0]
+                     (let* ((xbm-spec `(image :type xbm
+                                              :data ,(unibyte-string 255 0 255 0 255 0 255 0)
                                               :width 8 :height 8
                                               :foreground ,fg-res :background ,bg-res))
                             (xpm-spec `(image :type xpm
@@ -137,7 +138,9 @@
                                      '((default (:foreground "NeomacsCustomTestColor"))))
                          (insert (propertize "X" 'display xbm-spec)
                                  (propertize "Y" 'display xpm-spec))
-                         (redisplay t))))
+                         (save-window-excursion
+                           (switch-to-buffer (current-buffer))
+                           (redisplay t)))))
                  (setq w32-color-map saved-map)))
              (unless (integerp (color-distance fg-res bg-res))
                (error "Windows color-distance failed for %S / %S" fg-res bg-res))
