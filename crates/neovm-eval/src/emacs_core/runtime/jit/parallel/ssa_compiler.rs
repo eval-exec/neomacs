@@ -857,10 +857,15 @@ fn validate_ssa_func(
                         min_constants_len = min_constants_len.max(i + 1);
                     } else {
                         // SAFETY: checking immediate tag bits only, never dereferencing.
-                        let is_heap = unsafe { Value::from_bits(bits.0 as usize).is_heap_object() };
-                        if is_heap {
+                        let needs_root = unsafe {
+                            crate::emacs_core::jit::compile::value_needs_jit_gc_root(
+                                Value::from_bits(bits.0 as usize),
+                            )
+                        };
+                        if needs_root {
                             return Err(ParallelCompileError::Define(
-                                "synthetic heap constant outside source pool".into(),
+                                "synthetic heap or uninterned-symbol constant outside source pool"
+                                    .into(),
                             ));
                         }
                     }
@@ -931,10 +936,14 @@ fn validate_ssa_func(
                 }
                 ir::Opcode::CheckEq(bits) => {
                     // SAFETY: inspecting immediate tag bits only, never dereferencing.
-                    let is_heap = unsafe { Value::from_bits(bits.0 as usize).is_heap_object() };
-                    if is_heap {
+                    let needs_root = unsafe {
+                        crate::emacs_core::jit::compile::value_needs_jit_gc_root(Value::from_bits(
+                            bits.0 as usize,
+                        ))
+                    };
+                    if needs_root {
                         return Err(ParallelCompileError::Define(
-                            "CheckEq with heap-object constant is not GC-independent".into(),
+                            "CheckEq with heap-object or uninterned-symbol constant is not GC-independent".into(),
                         ));
                     }
                 }

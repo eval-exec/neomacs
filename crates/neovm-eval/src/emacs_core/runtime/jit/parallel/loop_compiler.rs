@@ -245,8 +245,8 @@ impl NmjitLoopPlan {
 
     pub(crate) fn collect_reloc_roots(&self) -> Vec<Value> {
         let mut roots = Vec::new();
-        let mut push_if_heap = |v: Value| {
-            if v.is_heap_object() && !roots.contains(&v) {
+        let mut push_if_rooted = |v: Value| {
+            if crate::emacs_core::jit::compile::value_needs_jit_gc_root(v) && !roots.contains(&v) {
                 roots.push(v);
             }
         };
@@ -258,10 +258,10 @@ impl NmjitLoopPlan {
                     return_val: ConstSource::Immediate(v),
                 } = *op
                 {
-                    push_if_heap(v);
+                    push_if_rooted(v);
                 }
                 for r in extra_roots {
-                    push_if_heap(*r);
+                    push_if_rooted(*r);
                 }
             }
             Self::UncountedConsListLen { .. } => {}
