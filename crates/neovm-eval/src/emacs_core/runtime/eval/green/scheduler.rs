@@ -1490,6 +1490,16 @@ pub(super) struct ControlState {
     waits: WaitMap,
     ready: ReadyQueue,
     closing: bool,
+    /// A deadlock verdict recorded by an exiting owner (`Control::finish` or
+    /// `Control::finish_era`) for a live `ThreadKey::Main` parked in a wait
+    /// only a running thread could end (`Wait::Join | Wait::Mutex | Wait::Condition`).
+    ///
+    /// Cleared under `Control.state` lock by:
+    /// - any real wake targeting `ThreadKey::Main` (`wake_locked`),
+    /// - Main starting a new park (`transfer` / `transfer_era_idle_window`),
+    /// - Main claiming the verdict on `Wake::Resume` (`claim_main_deadlock` /
+    ///   `take_main_deadlock`).
+    main_deadlock: Option<Result<(), SchedulerIndexInconsistency>>,
     era: EraState,
     /// Monotonic counter bumped on every wait/wake/participant/turn transition
     /// so D8's before-and-after deadlock check rejects ABA races where a
@@ -5980,6 +5990,11 @@ impl Control {
     /// Returns `true` if waking `key` in an open era transitioned `GroupTurn`
     /// from `Idle -> Requested` (so the caller should notify waiters/select).
     pub(crate) fn wake_locked(state: &mut ControlState, key: ThreadKey) -> bool {
+        // Any real wake targeting Main supersedes a pending deadlock verdict
+        // recorded by an exiting worker before Main resumed.
+        if key == ThreadKey::Main {
+            state.main_deadlock = None;
+        }
         match state.participants.get(&key) {
             Some(Participant::Parallel(parallel)) => match state.waits.get(&key) {
                 Some(Wait::Join(_) | Wait::Mutex(_) | Wait::Condition(_)) => {
@@ -7812,6 +7827,51 @@ impl Control {
         state.verify_invariants()
     }
 
+    /// Record a deadlock verdict for a live `ThreadKey::Main` parked in a
+    /// deadlockable wait (`Wait::Join | Wait::Mutex | Wait::Condition`) and
+    /// wake ONLY `ThreadKey::Main` (leaving `closing == false` and all sibling
+    /// blocked threads waiting, as in GNU `src/thread.c:838-863`).
+    pub(super) fn record_main_deadlock_locked(
+        state: &mut ControlState,
+        invariant: Result<(), SchedulerIndexInconsistency>,
+    ) {
+        Self::wake_locked(state, ThreadKey::Main);
+        state.main_deadlock = Some(invariant);
+    }
+
+    /// Claim and clear a pending Main deadlock verdict when Main resumes via a
+    /// plain `Wake::Resume`. Returns `Some(invariant)` at most once.
+    pub(crate) fn take_main_deadlock(&self) -> Option<Result<(), SchedulerIndexInconsistency>> {
+        self.state().main_deadlock.take()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_main_deadlock_for_test(&self) {
+        let mut state = self.state();
+        Self::record_main_deadlock_locked(&mut state, Ok(()));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_main_deadlock_for_test(&self) -> bool {
+        self.state().main_deadlock.is_some()
+    }
+
+    /// Turn the plain `Wake::Resume` sent by `Control::finish` / `finish_era`
+    /// to a deadlocked Main into the `Handoff::NoRunnable` verdict Main's own
+    /// park would have reached.
+    fn claim_main_deadlock(&self, me: ThreadKey, wake: Wake) -> Result<Wake, Handoff> {
+        if me != ThreadKey::Main {
+            return Ok(wake);
+        }
+        match wake {
+            Wake::Resume(baton) => match self.take_main_deadlock() {
+                Some(invariant) => Err(Handoff::NoRunnable { baton, invariant }),
+                None => Ok(Wake::Resume(baton)),
+            },
+            other => Ok(other),
+        }
+    }
+
     /// Hand the Baton on from ME, which waits for WAIT, and block until it
     /// comes back. Returns it at once when ME is the next to run.
     #[doc(hidden)]
@@ -7862,6 +7922,11 @@ impl Control {
                 other => other,
             };
             Self::set_wait(&mut state, me, effective_wait);
+            // A verdict left for an earlier park (one whose wake was not the
+            // plain resume that claims it) must not misread this one.
+            if me == ThreadKey::Main {
+                state.main_deadlock = None;
+            }
             state.physical.insert(me, OwnerLocation::Receiving);
             if effective_wait == Wait::Runnable {
                 Self::enqueue_ready(&mut state, me);
@@ -7876,7 +7941,9 @@ impl Control {
             self.observe_select_park_for_test(me, wait_end);
         }
         if baton.is_era() {
-            return self.transfer_era(me, baton, receiver);
+            return self
+                .transfer_era(me, baton, receiver)
+                .and_then(|wake| self.claim_main_deadlock(me, wake));
         }
         let next = match self.pick_next() {
             PickNext::Owner(next) => next,
@@ -7903,7 +7970,7 @@ impl Control {
                 if matches!(&wake, Wake::Resume(_)) {
                     self.state().physical.insert(me, OwnerLocation::Running);
                 }
-                Ok(wake)
+                self.claim_main_deadlock(me, wake)
             }
             Err(_) => std::process::abort(),
         }
@@ -7952,6 +8019,9 @@ impl Control {
         let released_to_idle = {
             let mut state = self.state();
             Self::note_continuation_release(&mut state, me);
+            if me == ThreadKey::Main {
+                state.main_deadlock = None;
+            }
             Self::set_wait(&mut state, me, Wait::Select { wait_end: deadline });
             state.physical.insert(me, OwnerLocation::Receiving);
             self.sync_pending_host_service(&state);
