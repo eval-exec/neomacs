@@ -8244,3 +8244,448 @@ fn solo_main_nmjit_setcar_deopts_for_itu_cons_invalidation() {
         "ITU must observe mutated cons body instead of stale cached code"
     );
 }
+
+#[test]
+fn solo_main_nmjit_pure_list_string_and_nconc_primitives() {
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.enable_solo_nmjit_for_test();
+
+    // Bytecode loop exercising Length, Nth, Nthcdr, Memq, Assq, Equal,
+    // StringEqual, StringLessp, and Nconc natively on solo Main nmjit.
+    // Args: [xs, alist, s1, s2].
+    let (prim_fn, _) = make_bc_fn(
+        4,
+        0,
+        vec![
+            Op::Constant(0),  // 0: i = 0
+            Op::StackRef(0),  // 1: i
+            Op::Constant(1),  // 2: 2
+            Op::Lss,          // 3: (< i 2)
+            Op::GotoIfNil(8), // 4: loop done
+            Op::Add1,         // 5: i = i + 1
+            Op::Goto(1),      // 6: loop
+            Op::Nil,          // 7: padding
+            Op::Pop,          // 8: pop i; stack: [xs, alist, s1, s2]
+            Op::StackRef(3),  // 9: xs
+            Op::Length,       // 10: (length xs)
+            Op::Constant(1),  // 11: 2
+            Op::StackRef(5),  // 12: xs
+            Op::Nth,          // 13: (nth 2 xs)
+            Op::Constant(2),  // 14: 1
+            Op::StackRef(6),  // 15: xs
+            Op::Nthcdr,       // 16: (nthcdr 1 xs)
+            Op::Constant(3),  // 17: 'b
+            Op::StackRef(7),  // 18: xs
+            Op::Memq,         // 19: (memq 'b xs)
+            Op::Constant(3),  // 20: 'b
+            Op::StackRef(7),  // 21: alist
+            Op::Assq,         // 22: (assq 'b alist)
+            Op::StackRef(6),  // 23: s1
+            Op::StackRef(6),  // 24: s2
+            Op::Equal,        // 25: (equal s1 s2)
+            Op::StackRef(7),  // 26: s1
+            Op::StackRef(7),  // 27: s2
+            Op::StringEqual,  // 28: (string-equal s1 s2)
+            Op::StackRef(8),  // 29: s1
+            Op::StackRef(8),  // 30: s2
+            Op::StringLessp,  // 31: (string-lessp s1 s2)
+            Op::Constant(4),  // 32: 10
+            Op::List(1),      // 33: (list 10)
+            Op::Constant(5),  // 34: 20
+            Op::List(1),      // 35: (list 20)
+            Op::Nconc,        // 36: (nconc (list 10) (list 20))
+            Op::List(9),      // 37: bundle all 9 results
+            Op::Return,       // 38
+        ],
+        vec![
+            Value::fixnum(0),
+            Value::fixnum(2),
+            Value::fixnum(1),
+            Value::symbol("b"),
+            Value::fixnum(10),
+            Value::fixnum(20),
+        ],
+        16,
+    );
+    assert!(
+        crate::emacs_core::jit::parallel::registry::bytecode_ssa_candidate_quick_for_test(
+            prim_fn.get_bytecode_data().unwrap()
+        ),
+        "pure primitives loop must pass quick SSA candidate filter"
+    );
+
+    let sym = neovm_value::intern::intern("solo-nmjit-pure-prims");
+    ctx.obarray.set_symbol_function_id(sym, prim_fn);
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    prim_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    let xs = Value::list(vec![
+        Value::symbol("a"),
+        Value::symbol("b"),
+        Value::symbol("c"),
+    ]);
+    let alist = Value::list(vec![
+        Value::cons(Value::symbol("a"), Value::fixnum(1)),
+        Value::cons(Value::symbol("b"), Value::fixnum(2)),
+    ]);
+    let s1 = Value::string("alpha");
+    let s2 = Value::string("beta");
+
+    let entered_before = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    let res = ctx
+        .apply(Value::symbol(sym), vec![xs, alist, s1, s2])
+        .expect("solo nmjit pure prims call should succeed");
+    let entered_after = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    assert!(
+        entered_after > entered_before,
+        "expected solo Main nmjit execution for pure primitives"
+    );
+
+    let expected = Value::list(vec![
+        Value::fixnum(3),
+        Value::symbol("c"),
+        Value::list(vec![Value::symbol("b"), Value::symbol("c")]),
+        Value::list(vec![Value::symbol("b"), Value::symbol("c")]),
+        Value::cons(Value::symbol("b"), Value::fixnum(2)),
+        Value::NIL,
+        Value::NIL,
+        Value::T,
+        Value::list(vec![Value::fixnum(10), Value::fixnum(20)]),
+    ]);
+    assert!(
+        neovm_value::value::equal_value(&res, &expected, 0),
+        "pure prims result mismatch: {res:?}"
+    );
+
+    // Non-sequence argument to `Op::Length` must deopt cleanly and signal GNU
+    // `(wrong-type-argument sequencep 99)`.
+    let err = ctx
+        .apply(Value::symbol(sym), vec![Value::fixnum(99), alist, s1, s2])
+        .expect_err("length on fixnum must signal wrong-type-argument");
+    let sig = err.as_signal().expect("expected Signal");
+    assert_eq!(sig.symbol_name(), "wrong-type-argument");
+    assert_eq!(sig.data[0], Value::symbol("sequencep"));
+    assert_eq!(sig.data[1], Value::fixnum(99));
+}
+
+#[test]
+fn solo_main_nmjit_varref_varset_get_and_symbol_ops() {
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.enable_solo_nmjit_for_test();
+
+    // Args: [sym_arg, prop_arg, delta].
+    // Loop increments dynamic variable `nmjit-var-counter` via VarRef/VarSet,
+    // then returns `(list (varref nmjit-var-counter) (get sym_arg prop_arg)
+    //                     (symbol-value sym_arg) (symbol-function sym_arg))`.
+    let counter_sym = neovm_value::intern::intern("nmjit-var-counter");
+    let (var_fn, _) = make_bc_fn(
+        3,
+        0,
+        vec![
+            Op::Constant(1),    // 0: i = 0
+            Op::StackRef(0),    // 1: i
+            Op::StackRef(2),    // 2: delta
+            Op::Lss,            // 3: (< i delta)
+            Op::GotoIfNil(12),  // 4: done
+            Op::VarRef(0),      // 5: nmjit-var-counter
+            Op::Add1,           // 6: (+ 1 nmjit-var-counter)
+            Op::VarSet(0),      // 7: (setq nmjit-var-counter ...)
+            Op::Add1,           // 8: i = i + 1
+            Op::Goto(1),        // 9: loop
+            Op::Nil,            // 10: padding
+            Op::Nil,            // 11: padding
+            Op::Pop,            // 12: pop i; stack: [sym_arg, prop_arg, delta]
+            Op::VarRef(0),      // 13
+            Op::StackRef(3),    // 14: sym_arg
+            Op::StackRef(3),    // 15: prop_arg
+            Op::Get,            // 16: (get sym_arg prop_arg)
+            Op::StackRef(4),    // 17: sym_arg
+            Op::SymbolValue,    // 18: (symbol-value sym_arg)
+            Op::StackRef(5),    // 19: sym_arg
+            Op::SymbolFunction, // 20: (symbol-function sym_arg)
+            Op::List(4),        // 21
+            Op::Return,         // 22
+        ],
+        vec![Value::from_sym_id(counter_sym), Value::fixnum(0)],
+        10,
+    );
+    let sym = neovm_value::intern::intern("solo-nmjit-var-ops");
+    ctx.obarray.set_symbol_function_id(sym, var_fn);
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    var_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    ctx.eval_str(
+        r#"(progn
+             (setq nmjit-var-counter 10)
+             (setq nmjit-probe-sym 'probe-val)
+             (fset 'nmjit-probe-sym 'probe-fn)
+             (put 'nmjit-probe-sym 'my-prop 77))"#,
+    )
+    .expect("setup vars should succeed");
+
+    let probe_sym = Value::symbol("nmjit-probe-sym");
+    let prop_sym = Value::symbol("my-prop");
+
+    let entered_before = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    let res = ctx
+        .apply(
+            Value::symbol(sym),
+            vec![probe_sym, prop_sym, Value::fixnum(5)],
+        )
+        .expect("solo nmjit var ops call should succeed");
+    let entered_after = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    assert!(
+        entered_after > entered_before,
+        "expected solo Main nmjit execution for var ops"
+    );
+
+    let expected = Value::list(vec![
+        Value::fixnum(15),
+        Value::fixnum(77),
+        Value::symbol("probe-val"),
+        Value::symbol("probe-fn"),
+    ]);
+    assert!(
+        neovm_value::value::equal_value(&res, &expected, 0),
+        "var ops result mismatch: {res:?}"
+    );
+
+    // Variable watcher on `nmjit-var-counter` must force `nmjit_varset` to
+    // deopt cleanly so the Lisp watcher runs!
+    ctx.eval_str(
+        r#"(progn
+             (setq nmjit-watcher-log nil)
+             (add-variable-watcher
+              'nmjit-var-counter
+              (lambda (_sym newval _op _where)
+                (setq nmjit-watcher-log (cons newval nmjit-watcher-log)))))"#,
+    )
+    .expect("add-variable-watcher should succeed");
+
+    let res_watched = ctx
+        .apply(
+            Value::symbol(sym),
+            vec![probe_sym, prop_sym, Value::fixnum(2)],
+        )
+        .expect("watched varset should succeed via deopt");
+    assert_eq!(res_watched.cons_car(), Value::fixnum(17));
+    let log = ctx
+        .eval_str("nmjit-watcher-log")
+        .expect("reading watcher log should succeed");
+    assert!(
+        neovm_value::value::equal_value(
+            &log,
+            &Value::list(vec![Value::fixnum(17), Value::fixnum(16)]),
+            0
+        ),
+        "watcher must observe every watched VarSet: {log:?}"
+    );
+
+    // Unbound `nmjit-var-counter` must deopt cleanly and signal GNU `void-variable`.
+    ctx.eval_str("(makunbound 'nmjit-var-counter)")
+        .expect("makunbound should succeed");
+    let err = ctx
+        .apply(
+            Value::symbol(sym),
+            vec![probe_sym, prop_sym, Value::fixnum(1)],
+        )
+        .expect_err("varref on unbound variable must signal void-variable");
+    let sig = err.as_signal().expect("expected Signal");
+    assert_eq!(sig.symbol_name(), "void-variable");
+    assert_eq!(sig.data[0], Value::from_sym_id(counter_sym));
+}
+
+#[test]
+fn solo_main_nmjit_term_switch_dispatch_miss_and_mutated_table_deopt() {
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.enable_solo_nmjit_for_test();
+
+    // Jump table mapping 'nmjit-sw-a -> pc 12, 'nmjit-sw-b -> pc 14, default fallthrough -> pc 10.
+    let table = Value::hash_table(neovm_value::value::HashTableTest::Eq);
+    let _ = table.with_hash_table_mut(|ht| {
+        for (sym_name, target_pc) in [("nmjit-sw-a", 12i64), ("nmjit-sw-b", 14i64)] {
+            let sym_val = Value::symbol(sym_name);
+            let key = sym_val.to_hash_key(&ht.test);
+            ht.insert(key, sym_val, Value::fixnum(target_pc));
+        }
+    });
+
+    // Args: [key]. Tiny 1-iter loop then `Op::Switch`.
+    let (sw_fn, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Constant(1),  // 0: i = 0
+            Op::StackRef(0),  // 1: i
+            Op::Constant(2),  // 2: 1
+            Op::Lss,          // 3: (< i 1)
+            Op::GotoIfNil(7), // 4: done
+            Op::Add1,         // 5: i = i + 1
+            Op::Goto(1),      // 6: loop
+            Op::Pop,          // 7: pop i; stack: [key]
+            Op::Constant(0),  // 8: jump table
+            Op::Switch,       // 9: switch on key (fallthrough -> 10)
+            Op::Constant(3),  // 10: default (999)
+            Op::Return,       // 11
+            Op::Constant(4),  // 12: case 'a (111)
+            Op::Return,       // 13
+            Op::Constant(5),  // 14: case 'b (222)
+            Op::Return,       // 15
+            Op::Constant(6),  // 16: extra target (333)
+            Op::Return,       // 17
+        ],
+        vec![
+            table,
+            Value::fixnum(0),
+            Value::fixnum(1),
+            Value::fixnum(999),
+            Value::fixnum(111),
+            Value::fixnum(222),
+            Value::fixnum(333),
+        ],
+        6,
+    );
+
+    let sym = neovm_value::intern::intern("solo-nmjit-switch-test");
+    ctx.obarray.set_symbol_function_id(sym, sw_fn);
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    sw_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    let entered_before = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    assert_eq!(
+        ctx.apply(Value::symbol(sym), vec![Value::symbol("nmjit-sw-a")])
+            .unwrap(),
+        Value::fixnum(111)
+    );
+    assert_eq!(
+        ctx.apply(Value::symbol(sym), vec![Value::symbol("nmjit-sw-b")])
+            .unwrap(),
+        Value::fixnum(222)
+    );
+    assert_eq!(
+        ctx.apply(Value::symbol(sym), vec![Value::symbol("nmjit-sw-miss")])
+            .unwrap(),
+        Value::fixnum(999)
+    );
+    let entered_after = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    assert!(
+        entered_after >= entered_before + 3,
+        "expected solo Main nmjit execution for all 3 Op::Switch calls"
+    );
+
+    // Mutating the table at runtime to point 'c -> non-integer target must
+    // deopt cleanly and signal GNU `(wrong-type-argument integerp bad-target)`.
+    let _ = table.with_hash_table_mut(|ht| {
+        let sym_val = Value::symbol("nmjit-sw-bad");
+        let key = sym_val.to_hash_key(&ht.test);
+        ht.insert(key, sym_val, Value::symbol("bad-target"));
+    });
+    let err = ctx
+        .apply(Value::symbol(sym), vec![Value::symbol("nmjit-sw-bad")])
+        .expect_err("non-integer switch target must signal wrong-type-argument");
+    let sig = err.as_signal().expect("expected Signal");
+    assert_eq!(sig.symbol_name(), "wrong-type-argument");
+    assert_eq!(sig.data[0], Value::symbol("integerp"));
+    assert_eq!(sig.data[1], Value::symbol("bad-target"));
+}
+
+#[test]
+fn solo_main_nmjit_call_builtin_sym_bypasses_fset_and_roots_across_gc() {
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.enable_solo_nmjit_for_test();
+
+    // Redefine `concat` in the obarray to prove `Op::CallBuiltinSym(concat, 2)`
+    // bypasses the function cell just like GNU's inline bytecode primitives!
+    ctx.eval_str(r#"(fset 'nmjit-real-concat (symbol-function 'concat))"#)
+        .expect("saving concat should succeed");
+    ctx.eval_str(r#"(fset 'concat (lambda (&rest _) "hijacked"))"#)
+        .expect("overriding concat should succeed");
+
+    let concat_sym = neovm_value::intern::intern("concat");
+    // Args: [n, s]. Loop computes `acc = (concat acc s)` while holding a live
+    // cons across the CallBuiltinSym safepoint (and includes `*` so S4 passes).
+    // Stack: slot 0 = n, slot 1 = s, slot 2 = i, slot 3 = acc, slot 4 = kept_cons.
+    let (cb_fn, _) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::Constant(0),                   // 0: i = 0
+            Op::Constant(1),                   // 1: acc = ""
+            Op::StackRef(3),                   // 2: n
+            Op::Constant(2),                   // 3: 2
+            Op::Mul,                           // 4: (* n 2)  -- heavy compute for S4
+            Op::Constant(3),                   // 5: 'kept
+            Op::Cons,                          // 6: kept_cons = (cons (* n 2) 'kept)
+            Op::StackRef(2),                   // 7: i
+            Op::StackRef(5),                   // 8: n
+            Op::Lss,                           // 9: (< i n)
+            Op::GotoIfNil(20),                 // 10: done
+            Op::StackRef(1),                   // 11: acc
+            Op::StackRef(4),                   // 12: s
+            Op::CallBuiltinSym(concat_sym, 2), // 13: direct builtin concat
+            Op::StackSet(2),                   // 14: acc = result
+            Op::StackRef(2),                   // 15: i
+            Op::Add1,                          // 16: i + 1
+            Op::StackSet(3),                   // 17: i = i + 1
+            Op::Goto(7),                       // 18: loop
+            Op::Nil,                           // 19: padding
+            Op::StackRef(1),                   // 20: acc
+            Op::StackRef(1),                   // 21: kept_cons
+            Op::Cons,                          // 22: (cons acc kept_cons)
+            Op::Return,                        // 23
+        ],
+        vec![
+            Value::fixnum(0),
+            Value::string(""),
+            Value::fixnum(2),
+            Value::symbol("kept"),
+        ],
+        10,
+    );
+    let sym = neovm_value::intern::intern("solo-nmjit-call-builtin-sym");
+    ctx.obarray.set_symbol_function_id(sym, cb_fn);
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    cb_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    let entered_before = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    let res = ctx
+        .apply(
+            Value::symbol(sym),
+            vec![Value::fixnum(3), Value::string("ab")],
+        )
+        .expect("CallBuiltinSym call should succeed");
+    let entered_after = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    assert!(
+        entered_after > entered_before,
+        "expected solo Main nmjit execution for CallBuiltinSym loop"
+    );
+
+    // Restore concat before assertions.
+    ctx.eval_str(r#"(fset 'concat (symbol-function 'nmjit-real-concat))"#)
+        .expect("restoring concat should succeed");
+
+    let expected = Value::cons(
+        Value::string("ababab"),
+        Value::cons(Value::fixnum(6), Value::symbol("kept")),
+    );
+    assert!(
+        neovm_value::value::equal_value(&res, &expected, 0),
+        "CallBuiltinSym must bypass fset override and preserve rooted cons: {res:?}"
+    );
+}

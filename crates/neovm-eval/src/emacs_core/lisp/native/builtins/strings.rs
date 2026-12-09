@@ -77,6 +77,34 @@ typed_subr! {
     }
 }
 
+#[inline]
+pub(crate) fn string_equal_values(a: Value, b: Value, swp: bool) -> EvalResult {
+    let unwrap = |v: Value| {
+        if swp {
+            v.as_symbol_with_pos_sym().unwrap_or(v)
+        } else {
+            v
+        }
+    };
+    let a = expect_string_comparison_operand(&unwrap(a))?;
+    let b = expect_string_comparison_operand(&unwrap(b))?;
+    string_equal_designators(a.text(), b.text())
+}
+
+#[inline]
+pub(crate) fn string_lessp_values(a: Value, b: Value, swp: bool) -> EvalResult {
+    let unwrap = |v: Value| {
+        if swp {
+            v.as_symbol_with_pos_sym().unwrap_or(v)
+        } else {
+            v
+        }
+    };
+    let a = expect_string_comparison_operand(&unwrap(a))?;
+    let b = expect_string_comparison_operand(&unwrap(b))?;
+    Ok(Value::bool_val(string_ordering(a.text(), b.text()).is_lt()))
+}
+
 /// The two storage modes GNU's `string_cmp` can compare.
 ///
 /// `OneByteChars` covers both unibyte strings and ASCII-only multibyte

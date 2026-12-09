@@ -565,6 +565,21 @@ pub(crate) struct OwnerRuntimeV2 {
     /// forcing `nmjit_setcar`/`nmjit_setcdr` to deopt cleanly at `Op::Setcar`/
     /// `Op::Setcdr` PC so `Context::itu_on_cons_mutated` fires.
     pub(crate) itu_has_compiled: u8,
+    /// Offset 129: `1` when `Context::symbols_with_pos_enabled` is true on Main.
+    pub(crate) symbols_with_pos_enabled: u8,
+    /// Offset 130: set to `1` by native code right before `CallGeneral` when
+    /// dispatching `Op::CallBuiltin` / `Op::CallBuiltinSym` so `on_call` runs
+    /// direct primitive dispatch bypassing advice / function cells.
+    pub(crate) call_is_direct_builtin: u8,
+    /// Offset 136: raw pointer to Main's [`Context`] while Main exclusively
+    /// holds `BatonWorldTurn` (null on turn-free parallel owner threads and
+    /// cleared across every native -> Rust transition).
+    pub(crate) world_ctx: *mut Context,
+    /// Offset 144: single-word result slot populated by zero-safepoint runtime
+    /// helpers (`nmjit_length`, `nmjit_nth`, `nmjit_varref`, `nmjit_switch_lookup`,
+    /// etc.) right before returning `0` (or `1` for switch hit). Loaded
+    /// immediately into an SSA register before any safepoint.
+    pub(crate) helper_out: u64,
 }
 
 impl OwnerRuntimeV2 {
@@ -584,6 +599,12 @@ impl OwnerRuntimeV2 {
     pub(crate) const OFF_DIRECT_CALL_EXECUTED: i32 = offset_of!(Self, direct_call_executed) as i32;
     pub(crate) const OFF_DIRECT_FALLBACK_SLOT: i32 = offset_of!(Self, direct_fallback_slot) as i32;
     pub(crate) const OFF_ITU_HAS_COMPILED: i32 = offset_of!(Self, itu_has_compiled) as i32;
+    pub(crate) const OFF_SYMBOLS_WITH_POS_ENABLED: i32 =
+        offset_of!(Self, symbols_with_pos_enabled) as i32;
+    pub(crate) const OFF_CALL_IS_DIRECT_BUILTIN: i32 =
+        offset_of!(Self, call_is_direct_builtin) as i32;
+    pub(crate) const OFF_WORLD_CTX: i32 = offset_of!(Self, world_ctx) as i32;
+    pub(crate) const OFF_HELPER_OUT: i32 = offset_of!(Self, helper_out) as i32;
 
     /// Construct a pinned runtime header for one `nmjit` activation.
     ///
@@ -618,6 +639,10 @@ impl OwnerRuntimeV2 {
             direct_call_executed: 0,
             direct_fallback_slot: 0,
             itu_has_compiled: 0,
+            symbols_with_pos_enabled: 0,
+            call_is_direct_builtin: 0,
+            world_ctx: std::ptr::null_mut(),
+            helper_out: Value::NIL.bits() as u64,
         }
     }
 
@@ -626,6 +651,24 @@ impl OwnerRuntimeV2 {
     #[inline(always)]
     pub(crate) fn set_itu_has_compiled(&mut self, active: bool) {
         self.itu_has_compiled = u8::from(active);
+    }
+
+    /// Record Main's current `symbols-with-pos-enabled` flag.
+    #[inline(always)]
+    pub(crate) fn set_symbols_with_pos_enabled(&mut self, enabled: bool) {
+        self.symbols_with_pos_enabled = u8::from(enabled);
+    }
+
+    /// Grant this activation access to Main's `Context` while Main holds
+    /// `BatonWorldTurn` (for zero-safepoint helpers like `nmjit_varref`,
+    /// `nmjit_varset`, `nmjit_get`). Cleared by [`Self::clear_world_heap`].
+    ///
+    /// # Safety
+    /// Caller must hold exclusive `BatonWorldTurn` on Main and clear the
+    /// pointer via [`Self::clear_world_heap`] before mutating `Context` directly.
+    #[inline(always)]
+    pub(crate) unsafe fn set_world_ctx(&mut self, ctx: *mut Context) {
+        self.world_ctx = ctx;
     }
 
     /// Install the per-activation resolved direct-call table (`Slice 3.2c`).
@@ -658,10 +701,12 @@ impl OwnerRuntimeV2 {
         self.world_heap = heap;
     }
 
-    /// Revoke heap access at the end of a native activation.
+    /// Revoke heap and context access at the end of a native activation or
+    /// before re-entering Rust transitions.
     #[inline(always)]
     pub(crate) fn clear_world_heap(&mut self) {
         self.world_heap = std::ptr::null_mut();
+        self.world_ctx = std::ptr::null_mut();
     }
 
     /// Current head of the non-TLS [`NativeFrameAnchor`] chain.
@@ -684,6 +729,10 @@ const _: () = {
     assert!(OwnerRuntimeV2::OFF_DIRECT_CALL_EXECUTED == 112);
     assert!(OwnerRuntimeV2::OFF_DIRECT_FALLBACK_SLOT == 120);
     assert!(OwnerRuntimeV2::OFF_ITU_HAS_COMPILED == 128);
+    assert!(OwnerRuntimeV2::OFF_SYMBOLS_WITH_POS_ENABLED == 129);
+    assert!(OwnerRuntimeV2::OFF_CALL_IS_DIRECT_BUILTIN == 130);
+    assert!(OwnerRuntimeV2::OFF_WORLD_CTX == 136);
+    assert!(OwnerRuntimeV2::OFF_HELPER_OUT == 144);
     assert!(NmjitDirectCallEntry::SIZE == 32);
     assert!(NmjitDirectCallEntry::OFF_ENTRY == 0);
     assert!(NmjitDirectCallEntry::OFF_FUNC_BITS == 8);
@@ -843,6 +892,362 @@ pub(crate) unsafe extern "C" fn nmjit_setcdr(
         0
     } else {
         1
+    }
+}
+
+#[inline(always)]
+fn extract_sym_id_for_nmjit(bits: u64) -> Option<neovm_value::intern::SymId> {
+    // SAFETY: caller passes a valid tagged Lisp `Value` word.
+    let v = unsafe { Value::from_bits(bits as usize) };
+    v.as_bare_symbol_id().or_else(|| {
+        v.as_symbol_with_pos_sym()
+            .and_then(|sym| sym.as_bare_symbol_id())
+    })
+}
+
+/// Zero-safepoint `Op::Length` helper (`0` = ok with result in `rt.helper_out`,
+/// `1` = error -> clean deopt at `Op::Length` PC).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`], and `seq_bits` must
+/// be a valid tagged `Value`.
+pub(crate) unsafe extern "C" fn nmjit_length(rt: *mut OwnerRuntimeV2, seq_bits: u64) -> i32 {
+    let seq = unsafe { Value::from_bits(seq_bits as usize) };
+    match crate::emacs_core::builtins::builtin_length_value(seq) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `Op::Nth` helper (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; operands must be valid tagged `Value`s.
+pub(crate) unsafe extern "C" fn nmjit_nth(
+    rt: *mut OwnerRuntimeV2,
+    n_bits: u64,
+    list_bits: u64,
+) -> i32 {
+    let n = unsafe { Value::from_bits(n_bits as usize) };
+    let list = unsafe { Value::from_bits(list_bits as usize) };
+    match crate::emacs_core::builtins::builtin_nth_values(n, list) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `Op::Nthcdr` helper (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; operands must be valid tagged `Value`s.
+pub(crate) unsafe extern "C" fn nmjit_nthcdr(
+    rt: *mut OwnerRuntimeV2,
+    n_bits: u64,
+    list_bits: u64,
+) -> i32 {
+    let n = unsafe { Value::from_bits(n_bits as usize) };
+    let list = unsafe { Value::from_bits(list_bits as usize) };
+    match crate::emacs_core::builtins::builtin_nthcdr_values(n, list) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `Op::Memq` helper (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; operands must be valid tagged `Value`s.
+pub(crate) unsafe extern "C" fn nmjit_memq(
+    rt: *mut OwnerRuntimeV2,
+    elt_bits: u64,
+    list_bits: u64,
+) -> i32 {
+    let swp = unsafe { (*rt).symbols_with_pos_enabled != 0 };
+    let elt = unsafe { Value::from_bits(elt_bits as usize) };
+    let list = unsafe { Value::from_bits(list_bits as usize) };
+    match neovm_value::list_scan::builtin_memq_values(elt, list, swp) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `Op::Assq` helper (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; operands must be valid tagged `Value`s.
+pub(crate) unsafe extern "C" fn nmjit_assq(
+    rt: *mut OwnerRuntimeV2,
+    key_bits: u64,
+    alist_bits: u64,
+) -> i32 {
+    let swp = unsafe { (*rt).symbols_with_pos_enabled != 0 };
+    let key = unsafe { Value::from_bits(key_bits as usize) };
+    let alist = unsafe { Value::from_bits(alist_bits as usize) };
+    match neovm_value::list_scan::builtin_assq_values(key, alist, swp) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `Op::Equal` helper (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; operands must be valid tagged `Value`s.
+pub(crate) unsafe extern "C" fn nmjit_equal(
+    rt: *mut OwnerRuntimeV2,
+    a_bits: u64,
+    b_bits: u64,
+) -> i32 {
+    let swp = unsafe { (*rt).symbols_with_pos_enabled != 0 };
+    let a = unsafe { Value::from_bits(a_bits as usize) };
+    let b = unsafe { Value::from_bits(b_bits as usize) };
+    match neovm_value::value::try_equal_value_swp(&a, &b, 0, swp) {
+        Ok(eq) => {
+            unsafe { (*rt).helper_out = Value::bool_val(eq).bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `Op::StringEqual` helper (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; operands must be valid tagged `Value`s.
+pub(crate) unsafe extern "C" fn nmjit_string_equal(
+    rt: *mut OwnerRuntimeV2,
+    a_bits: u64,
+    b_bits: u64,
+) -> i32 {
+    let swp = unsafe { (*rt).symbols_with_pos_enabled != 0 };
+    let a = unsafe { Value::from_bits(a_bits as usize) };
+    let b = unsafe { Value::from_bits(b_bits as usize) };
+    match crate::emacs_core::builtins::strings::string_equal_values(a, b, swp) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `Op::StringLessp` helper (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; operands must be valid tagged `Value`s.
+pub(crate) unsafe extern "C" fn nmjit_string_lessp(
+    rt: *mut OwnerRuntimeV2,
+    a_bits: u64,
+    b_bits: u64,
+) -> i32 {
+    let swp = unsafe { (*rt).symbols_with_pos_enabled != 0 };
+    let a = unsafe { Value::from_bits(a_bits as usize) };
+    let b = unsafe { Value::from_bits(b_bits as usize) };
+    match crate::emacs_core::builtins::strings::string_lessp_values(a, b, swp) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint 2-arg `Op::Nconc` helper (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// Deopts when `world_heap` is null or ITU has compiled watched conses so
+/// cons mutations never bypass ITU or parallel turn ownership.
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; operands must be valid tagged `Value`s.
+pub(crate) unsafe extern "C" fn nmjit_nconc(
+    rt: *mut OwnerRuntimeV2,
+    a_bits: u64,
+    b_bits: u64,
+) -> i32 {
+    if unsafe { (*rt).world_heap.is_null() || (*rt).itu_has_compiled != 0 } {
+        return 1;
+    }
+    let a = unsafe { Value::from_bits(a_bits as usize) };
+    let b = unsafe { Value::from_bits(b_bits as usize) };
+    match crate::emacs_core::builtins::builtin_nconc_slice_values(&[a, b]) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `Term::Switch` (`Op::Switch`) lookup helper:
+/// - `0`: miss (branch to `default` fallthrough)
+/// - `1`: hit (raw fixnum target address written to `rt.helper_out`)
+/// - `2`: non-hash-table or non-fixnum target value (deopt cleanly at `Op::Switch` PC)
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; operands must be valid tagged `Value`s.
+pub(crate) unsafe extern "C" fn nmjit_switch_lookup(
+    rt: *mut OwnerRuntimeV2,
+    table_bits: u64,
+    dispatch_bits: u64,
+) -> i32 {
+    let table = unsafe { Value::from_bits(table_bits as usize) };
+    let Some(ht) = table.as_hash_table() else {
+        return 2;
+    };
+    let dispatch = unsafe { Value::from_bits(dispatch_bits as usize) };
+    let swp = unsafe { (*rt).symbols_with_pos_enabled != 0 };
+    match ht.switch_target(dispatch, swp) {
+        None => 0,
+        Some(target_val) => match target_val.as_fixnum() {
+            Some(addr) => {
+                unsafe { (*rt).helper_out = addr as u64 };
+                1
+            }
+            None => 2,
+        },
+    }
+}
+
+/// Zero-safepoint `Op::VarRef` / `Opcode::LoadSymValue` helper on Main.
+///
+/// Reads plain, buffer-local, or forwarded variables via `Vm::varref_for_jit`
+/// without collecting or re-entering Lisp. Returns `0` with result in
+/// `rt.helper_out`, or `1` to deopt cleanly (e.g. `void-variable`).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; `sym_bits` must be a valid tagged `Value`.
+#[cfg(feature = "jit")]
+pub(crate) unsafe extern "C" fn nmjit_varref(rt: *mut OwnerRuntimeV2, sym_bits: u64) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    if ctx_ptr.is_null() {
+        return 1;
+    }
+    let Some(sym_id) = extract_sym_id_for_nmjit(sym_bits) else {
+        return 1;
+    };
+    // SAFETY: Main holds exclusive `BatonWorldTurn` and `world_ctx` is cleared across transitions.
+    let ctx = unsafe { &mut *ctx_ptr };
+    let mut vm = crate::emacs_core::bytecode::Vm::from_context(ctx);
+    match vm.varref_for_jit(sym_id) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `Op::VarSet` / `Opcode::StoreSymValue` fast-path helper on Main.
+///
+/// Handles plain untrapped variables and cached buffer-local/forwarded stores
+/// (`try_set_plain_variable || try_set_var_cached`) with zero GC and zero Lisp
+/// re-entry. Watched, constant, aliased, or projected variables return `1` so
+/// native code deopts cleanly at `Op::VarSet` PC and runs `assign_var_id`.
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; operands must be valid tagged `Value`s.
+pub(crate) unsafe extern "C" fn nmjit_varset(
+    rt: *mut OwnerRuntimeV2,
+    sym_bits: u64,
+    val_bits: u64,
+) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    if ctx_ptr.is_null() {
+        return 1;
+    }
+    let Some(sym_id) = extract_sym_id_for_nmjit(sym_bits) else {
+        return 1;
+    };
+    let val = unsafe { Value::from_bits(val_bits as usize) };
+    // SAFETY: Main holds exclusive `BatonWorldTurn` and `world_ctx` is cleared across transitions.
+    let ctx = unsafe { &mut *ctx_ptr };
+    if ctx.try_set_plain_variable(sym_id, val) || ctx.try_set_var_cached(sym_id, val) {
+        0
+    } else {
+        1
+    }
+}
+
+/// Zero-safepoint `Op::Get` helper on Main (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; operands must be valid tagged `Value`s.
+pub(crate) unsafe extern "C" fn nmjit_get(
+    rt: *mut OwnerRuntimeV2,
+    sym_bits: u64,
+    prop_bits: u64,
+) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    if ctx_ptr.is_null() {
+        return 1;
+    }
+    let sym = unsafe { Value::from_bits(sym_bits as usize) };
+    let prop = unsafe { Value::from_bits(prop_bits as usize) };
+    let ctx = unsafe { &mut *ctx_ptr };
+    match crate::emacs_core::builtins::builtin_get_2(ctx, sym, prop) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `Op::SymbolFunction` helper on Main (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; `sym_bits` must be a valid tagged `Value`.
+pub(crate) unsafe extern "C" fn nmjit_symbol_function(
+    rt: *mut OwnerRuntimeV2,
+    sym_bits: u64,
+) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    if ctx_ptr.is_null() {
+        return 1;
+    }
+    let sym = unsafe { Value::from_bits(sym_bits as usize) };
+    let ctx = unsafe { &mut *ctx_ptr };
+    match crate::emacs_core::builtins::builtin_symbol_function_1(ctx, sym) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `Op::SymbolValue` helper on Main (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; `sym_bits` must be a valid tagged `Value`.
+pub(crate) unsafe extern "C" fn nmjit_symbol_value(rt: *mut OwnerRuntimeV2, sym_bits: u64) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    if ctx_ptr.is_null() {
+        return 1;
+    }
+    let sym = unsafe { Value::from_bits(sym_bits as usize) };
+    let ctx = unsafe { &mut *ctx_ptr };
+    match crate::emacs_core::builtins::builtin_symbol_value_1(ctx, sym) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
     }
 }
 

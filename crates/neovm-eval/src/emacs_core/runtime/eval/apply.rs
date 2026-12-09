@@ -3350,8 +3350,12 @@ impl Context {
                     );
                 }
                 // SAFETY: Main exclusively holds `BatonWorldTurn`.
-                unsafe { rt_ref.set_world_heap(std::ptr::from_mut(&mut *ctx.tagged_heap)) };
+                unsafe {
+                    rt_ref.set_world_heap(std::ptr::from_mut(&mut *ctx.tagged_heap));
+                    rt_ref.set_world_ctx(std::ptr::from_mut(ctx));
+                }
                 rt_ref.set_itu_has_compiled(ctx.itu.has_compiled());
+                rt_ref.set_symbols_with_pos_enabled(ctx.symbols_with_pos_enabled);
             };
 
         let registry_ref = &*registry;
@@ -3362,8 +3366,12 @@ impl Context {
         // SAFETY: Main exclusively holds `BatonWorldTurn` and `ctx_ptr` is the
         // sole provenance for `Context` across the native call; cleared before
         // `bc_buf.truncate` below.
-        unsafe { rt.set_world_heap(std::ptr::from_mut(&mut *(*ctx_ptr).tagged_heap)) };
+        unsafe {
+            rt.set_world_heap(std::ptr::from_mut(&mut *(*ctx_ptr).tagged_heap));
+            rt.set_world_ctx(ctx_ptr);
+        }
         rt.set_itu_has_compiled(unsafe { (*ctx_ptr).itu.has_compiled() });
+        rt.set_symbols_with_pos_enabled(unsafe { (*ctx_ptr).symbols_with_pos_enabled });
         let transition_state: std::cell::RefCell<(Option<Flow>, u64, bool)> =
             std::cell::RefCell::new((None, 0, false));
         let mut on_poll = |rt_ref: &mut OwnerRuntimeV2, _ret_pc: usize| -> NmjitPollStatus {
@@ -3481,6 +3489,7 @@ impl Context {
             // call inside `ctx.apply` runs on a fresh one, so the slot read
             // here can only be this call's.
             let fallback_slot = std::mem::replace(&mut rt_ref.direct_fallback_slot, 0);
+            let is_direct_builtin = std::mem::replace(&mut rt_ref.call_is_direct_builtin, 0) != 0;
             transition_state.borrow_mut().2 = true;
             turn_stats_ref
                 .nmjit_call_transitions
@@ -3546,46 +3555,61 @@ impl Context {
             let call_roots_base = ctx.bc_buf.len();
             ctx.bc_buf.push(callee);
             ctx.bc_buf.extend_from_slice(call_args_slice);
-            // `B1`: GNU `src/bytecode.c:781` runs `maybe_quit()` before EVERY
-            // `Bcall`.
-            if !ctx.maybe_quit_hot_ok()
-                && let Err(flow) = ctx.maybe_quit()
-            {
-                ctx.bc_buf.truncate(call_roots_base);
-                transition_state.borrow_mut().0 = Some(flow);
-                refresh_after_transition(ctx, registry_ref, rt_ref);
-                return NmjitCallStatus::Signal;
-            }
-            #[cfg(test)]
-            if TEST_NMJIT_FORCE_GC_BEFORE_CALL
-                .fetch_update(
-                    std::sync::atomic::Ordering::AcqRel,
-                    std::sync::atomic::Ordering::Acquire,
-                    |n| n.checked_sub(1),
-                )
-                .is_ok()
-            {
-                ctx.gc_collect();
-            }
-            // `S1`: GNU `src/bytecode.c:783-788` signals
-            // `(error "Lisp nesting exceeds ‘max-lisp-eval-depth’")` on Bcall
-            // depth overflow (NOT `(excessive-lisp-nesting N)` from
-            // `enter_interpreted_eval_depth`).
-            if ctx.depth + 1 > ctx.max_depth {
-                let mut vm = super::super::bytecode::Vm::from_context(ctx);
-                if let Err(flow) = vm.enter_published_bytecode_call_depth() {
+            let res = if is_direct_builtin {
+                let rooted_callee = ctx.bc_buf[call_roots_base];
+                let call_args = LispArgVec::from_slice(&ctx.bc_buf[call_roots_base + 1..]);
+                if let Some(sym) = rooted_callee.as_bare_symbol_id().or_else(|| {
+                    rooted_callee
+                        .as_symbol_with_pos_sym()
+                        .and_then(|s| s.as_bare_symbol_id())
+                }) {
+                    let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                    vm.callbuiltinsym_for_jit(sym, call_args)
+                } else {
+                    ctx.apply(rooted_callee, call_args)
+                }
+            } else {
+                // `B1`: GNU `src/bytecode.c:781` runs `maybe_quit()` before EVERY
+                // `Bcall`.
+                if !ctx.maybe_quit_hot_ok()
+                    && let Err(flow) = ctx.maybe_quit()
+                {
                     ctx.bc_buf.truncate(call_roots_base);
                     transition_state.borrow_mut().0 = Some(flow);
                     refresh_after_transition(ctx, registry_ref, rt_ref);
                     return NmjitCallStatus::Signal;
                 }
-                vm.leave_bytecode_call_depth();
-            }
-            // Re-read GC-rooted (potentially moved during `maybe_quit`) callee
-            // and arguments from `ctx.bc_buf`.
-            let rooted_callee = ctx.bc_buf[call_roots_base];
-            let call_args = LispArgVec::from_slice(&ctx.bc_buf[call_roots_base + 1..]);
-            let res = ctx.apply(rooted_callee, call_args);
+                #[cfg(test)]
+                if TEST_NMJIT_FORCE_GC_BEFORE_CALL
+                    .fetch_update(
+                        std::sync::atomic::Ordering::AcqRel,
+                        std::sync::atomic::Ordering::Acquire,
+                        |n| n.checked_sub(1),
+                    )
+                    .is_ok()
+                {
+                    ctx.gc_collect();
+                }
+                // `S1`: GNU `src/bytecode.c:783-788` signals
+                // `(error "Lisp nesting exceeds ‘max-lisp-eval-depth’")` on Bcall
+                // depth overflow (NOT `(excessive-lisp-nesting N)` from
+                // `enter_interpreted_eval_depth`).
+                if ctx.depth + 1 > ctx.max_depth {
+                    let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                    if let Err(flow) = vm.enter_published_bytecode_call_depth() {
+                        ctx.bc_buf.truncate(call_roots_base);
+                        transition_state.borrow_mut().0 = Some(flow);
+                        refresh_after_transition(ctx, registry_ref, rt_ref);
+                        return NmjitCallStatus::Signal;
+                    }
+                    vm.leave_bytecode_call_depth();
+                }
+                // Re-read GC-rooted (potentially moved during `maybe_quit`) callee
+                // and arguments from `ctx.bc_buf`.
+                let rooted_callee = ctx.bc_buf[call_roots_base];
+                let call_args = LispArgVec::from_slice(&ctx.bc_buf[call_roots_base + 1..]);
+                ctx.apply(rooted_callee, call_args)
+            };
             ctx.bc_buf.truncate(call_roots_base);
             refresh_after_transition(ctx, registry_ref, rt_ref);
             match res {

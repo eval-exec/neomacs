@@ -34,7 +34,7 @@ use cranelift_codegen::ir::{
 };
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::settings::{self, Configurable};
-use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 
@@ -46,8 +46,10 @@ use super::runtime_v2::{
     DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, DirectCallSpec,
     MAX_DEOPT_SPILL_WORDS, MAX_DIRECT_CALL_SLOTS, MAX_NMJIT_CALL_ARGS, NmjitCallStatus,
     NmjitDeoptOut, NmjitDirectCallEntry, NmjitLoopExit, OwnerRuntimeV2, SafepointEntry, WorldBases,
-    itu_invalidation_seq, nmjit_alloc_cons, nmjit_alloc_float, nmjit_aset_vector, nmjit_setcar,
-    nmjit_setcdr,
+    itu_invalidation_seq, nmjit_alloc_cons, nmjit_alloc_float, nmjit_aset_vector, nmjit_assq,
+    nmjit_equal, nmjit_get, nmjit_length, nmjit_memq, nmjit_nconc, nmjit_nth, nmjit_nthcdr,
+    nmjit_setcar, nmjit_setcdr, nmjit_string_equal, nmjit_string_lessp, nmjit_switch_lookup,
+    nmjit_symbol_function, nmjit_symbol_value, nmjit_varref, nmjit_varset,
 };
 use super::trampoline::{append_perf_map_entry, call_transition_trampolines, poll_trampoline};
 use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
@@ -454,13 +456,19 @@ fn compile_opt_ssa_with_direct_calls(
         ));
     }
 
-    let (min_constants_len, mut needs_world_heap, has_polls, has_calls) =
-        validate_ssa_func(func, options.source_constants_len, entry_kind)?;
+    let validation = validate_ssa_func(func, options.source_constants_len, entry_kind)?;
+    let min_constants_len = validation.min_constants_len;
+    let mut needs_world_heap = validation.needs_world_heap;
+    let needs_pure_helpers = validation.needs_pure_helpers;
+    let needs_ctx_helpers = validation.needs_ctx_helpers;
+    let has_polls = validation.has_polls;
+    let has_calls = validation.has_calls;
     // If `sqrt` was inlined or this is a Main-only OSR entry, require Main's
     // `world_heap != null` (parallel owners pass `world_heap == null` and
     // reject cleanly before executing any iteration).
-    needs_world_heap |=
-        options.inlines_sqrt || matches!(entry_kind, CompiledEntryKind::OsrEntry { .. });
+    needs_world_heap |= options.inlines_sqrt
+        || needs_ctx_helpers
+        || matches!(entry_kind, CompiledEntryKind::OsrEntry { .. });
     let poll_roots = compute_poll_roots(func);
     let max_poll_roots = poll_roots.values().map(Vec::len).max().unwrap_or(0);
     let has_itu_guard = func
@@ -505,6 +513,25 @@ fn compile_opt_ssa_with_direct_calls(
         jit_builder.symbol("nmjit_alloc_cons", nmjit_alloc_cons as *const u8);
         jit_builder.symbol("nmjit_setcar", nmjit_setcar as *const u8);
         jit_builder.symbol("nmjit_setcdr", nmjit_setcdr as *const u8);
+        jit_builder.symbol("nmjit_nconc", nmjit_nconc as *const u8);
+    }
+    if needs_pure_helpers {
+        jit_builder.symbol("nmjit_length", nmjit_length as *const u8);
+        jit_builder.symbol("nmjit_nth", nmjit_nth as *const u8);
+        jit_builder.symbol("nmjit_nthcdr", nmjit_nthcdr as *const u8);
+        jit_builder.symbol("nmjit_memq", nmjit_memq as *const u8);
+        jit_builder.symbol("nmjit_assq", nmjit_assq as *const u8);
+        jit_builder.symbol("nmjit_equal", nmjit_equal as *const u8);
+        jit_builder.symbol("nmjit_string_equal", nmjit_string_equal as *const u8);
+        jit_builder.symbol("nmjit_string_lessp", nmjit_string_lessp as *const u8);
+        jit_builder.symbol("nmjit_switch_lookup", nmjit_switch_lookup as *const u8);
+    }
+    if needs_ctx_helpers {
+        jit_builder.symbol("nmjit_varref", nmjit_varref as *const u8);
+        jit_builder.symbol("nmjit_varset", nmjit_varset as *const u8);
+        jit_builder.symbol("nmjit_get", nmjit_get as *const u8);
+        jit_builder.symbol("nmjit_symbol_function", nmjit_symbol_function as *const u8);
+        jit_builder.symbol("nmjit_symbol_value", nmjit_symbol_value as *const u8);
     }
     if let Some(ct) = call_tramps {
         jit_builder.symbol(
@@ -531,15 +558,28 @@ fn compile_opt_ssa_with_direct_calls(
         .declare_function("nmjit_poll_trampoline", Linkage::Import, &poll_sig)
         .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
 
-    let (alloc_float_id, aset_vector_id, alloc_cons_id, setcar_id, setcdr_id) = if needs_world_heap
-    {
+    let mut helper_ids = NmjitHelperIds::default();
+    let mut sig_rt_i64_to_i32 = Signature::new(c_conv);
+    sig_rt_i64_to_i32.params.push(AbiParam::new(types::I64));
+    sig_rt_i64_to_i32.params.push(AbiParam::new(types::I64));
+    sig_rt_i64_to_i32.returns.push(AbiParam::new(types::I32));
+
+    let mut sig_rt_2i64_to_i32 = Signature::new(c_conv);
+    sig_rt_2i64_to_i32.params.push(AbiParam::new(types::I64));
+    sig_rt_2i64_to_i32.params.push(AbiParam::new(types::I64));
+    sig_rt_2i64_to_i32.params.push(AbiParam::new(types::I64));
+    sig_rt_2i64_to_i32.returns.push(AbiParam::new(types::I32));
+
+    if needs_world_heap {
         let mut af_sig = Signature::new(c_conv);
         af_sig.params.push(AbiParam::new(types::I64));
         af_sig.params.push(AbiParam::new(types::F64));
         af_sig.returns.push(AbiParam::new(types::I64));
-        let af_id = module
-            .declare_function("nmjit_alloc_float", Linkage::Import, &af_sig)
-            .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
+        helper_ids.alloc_float = Some(
+            module
+                .declare_function("nmjit_alloc_float", Linkage::Import, &af_sig)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
 
         let mut av_sig = Signature::new(c_conv);
         av_sig.params.push(AbiParam::new(types::I64));
@@ -547,41 +587,112 @@ fn compile_opt_ssa_with_direct_calls(
         av_sig.params.push(AbiParam::new(types::I64));
         av_sig.params.push(AbiParam::new(types::I64));
         av_sig.returns.push(AbiParam::new(types::I32));
-        let av_id = module
-            .declare_function("nmjit_aset_vector", Linkage::Import, &av_sig)
-            .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
+        helper_ids.aset_vector = Some(
+            module
+                .declare_function("nmjit_aset_vector", Linkage::Import, &av_sig)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
 
         let mut ac_sig = Signature::new(c_conv);
         ac_sig.params.push(AbiParam::new(types::I64));
         ac_sig.params.push(AbiParam::new(types::I64));
         ac_sig.params.push(AbiParam::new(types::I64));
         ac_sig.returns.push(AbiParam::new(types::I64));
-        let ac_id = module
-            .declare_function("nmjit_alloc_cons", Linkage::Import, &ac_sig)
-            .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
-
-        let mut sc_sig = Signature::new(c_conv);
-        sc_sig.params.push(AbiParam::new(types::I64));
-        sc_sig.params.push(AbiParam::new(types::I64));
-        sc_sig.params.push(AbiParam::new(types::I64));
-        sc_sig.returns.push(AbiParam::new(types::I32));
-        let setcar_id = module
-            .declare_function("nmjit_setcar", Linkage::Import, &sc_sig)
-            .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
-        let setcdr_id = module
-            .declare_function("nmjit_setcdr", Linkage::Import, &sc_sig)
-            .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
-
-        (
-            Some(af_id),
-            Some(av_id),
-            Some(ac_id),
-            Some(setcar_id),
-            Some(setcdr_id),
-        )
-    } else {
-        (None, None, None, None, None)
-    };
+        helper_ids.alloc_cons = Some(
+            module
+                .declare_function("nmjit_alloc_cons", Linkage::Import, &ac_sig)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.setcar = Some(
+            module
+                .declare_function("nmjit_setcar", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.setcdr = Some(
+            module
+                .declare_function("nmjit_setcdr", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.nconc = Some(
+            module
+                .declare_function("nmjit_nconc", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+    }
+    if needs_pure_helpers {
+        helper_ids.length = Some(
+            module
+                .declare_function("nmjit_length", Linkage::Import, &sig_rt_i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.nth = Some(
+            module
+                .declare_function("nmjit_nth", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.nthcdr = Some(
+            module
+                .declare_function("nmjit_nthcdr", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.memq = Some(
+            module
+                .declare_function("nmjit_memq", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.assq = Some(
+            module
+                .declare_function("nmjit_assq", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.equal = Some(
+            module
+                .declare_function("nmjit_equal", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.string_equal = Some(
+            module
+                .declare_function("nmjit_string_equal", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.string_lessp = Some(
+            module
+                .declare_function("nmjit_string_lessp", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.switch_lookup = Some(
+            module
+                .declare_function("nmjit_switch_lookup", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+    }
+    if needs_ctx_helpers {
+        helper_ids.varref = Some(
+            module
+                .declare_function("nmjit_varref", Linkage::Import, &sig_rt_i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.varset = Some(
+            module
+                .declare_function("nmjit_varset", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.get = Some(
+            module
+                .declare_function("nmjit_get", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.symbol_function = Some(
+            module
+                .declare_function("nmjit_symbol_function", Linkage::Import, &sig_rt_i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.symbol_value = Some(
+            module
+                .declare_function("nmjit_symbol_value", Linkage::Import, &sig_rt_i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+    }
 
     let (call_general_id, resume_callee_deopt_id) = if has_calls {
         let mut cg_sig = Signature::new(c_conv);
@@ -623,13 +734,7 @@ fn compile_opt_ssa_with_direct_calls(
     let mut context = module.make_context();
     context.func.signature = sig.clone();
     let poll_ref = module.declare_func_in_func(poll_id, &mut context.func);
-    let alloc_float_ref =
-        alloc_float_id.map(|id| module.declare_func_in_func(id, &mut context.func));
-    let aset_vector_ref =
-        aset_vector_id.map(|id| module.declare_func_in_func(id, &mut context.func));
-    let alloc_cons_ref = alloc_cons_id.map(|id| module.declare_func_in_func(id, &mut context.func));
-    let setcar_ref = setcar_id.map(|id| module.declare_func_in_func(id, &mut context.func));
-    let setcdr_ref = setcdr_id.map(|id| module.declare_func_in_func(id, &mut context.func));
+    let helpers = helper_ids.declare_in_func(module, &mut context.func);
     let call_general_ref =
         call_general_id.map(|id| module.declare_func_in_func(id, &mut context.func));
     let resume_callee_deopt_ref =
@@ -650,11 +755,7 @@ fn compile_opt_ssa_with_direct_calls(
             func,
             options,
             poll_ref,
-            alloc_float_ref,
-            aset_vector_ref,
-            alloc_cons_ref,
-            setcar_ref,
-            setcdr_ref,
+            helpers,
             call_general_ref,
             resume_callee_deopt_ref,
             direct_call_sig_ref,
@@ -786,11 +887,107 @@ fn clif_type_for_rep(rep: ir::Rep) -> Result<types::Type, ParallelCompileError> 
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct NmjitHelperIds {
+    alloc_float: Option<FuncId>,
+    aset_vector: Option<FuncId>,
+    alloc_cons: Option<FuncId>,
+    setcar: Option<FuncId>,
+    setcdr: Option<FuncId>,
+    nconc: Option<FuncId>,
+    length: Option<FuncId>,
+    nth: Option<FuncId>,
+    nthcdr: Option<FuncId>,
+    memq: Option<FuncId>,
+    assq: Option<FuncId>,
+    equal: Option<FuncId>,
+    string_equal: Option<FuncId>,
+    string_lessp: Option<FuncId>,
+    switch_lookup: Option<FuncId>,
+    varref: Option<FuncId>,
+    varset: Option<FuncId>,
+    get: Option<FuncId>,
+    symbol_function: Option<FuncId>,
+    symbol_value: Option<FuncId>,
+}
+
+impl NmjitHelperIds {
+    fn declare_in_func(
+        self,
+        module: &mut JITModule,
+        func: &mut cranelift_codegen::ir::Function,
+    ) -> NmjitHelperRefs {
+        let mut decl = |id: Option<FuncId>| id.map(|i| module.declare_func_in_func(i, func));
+        NmjitHelperRefs {
+            alloc_float: decl(self.alloc_float),
+            aset_vector: decl(self.aset_vector),
+            alloc_cons: decl(self.alloc_cons),
+            setcar: decl(self.setcar),
+            setcdr: decl(self.setcdr),
+            nconc: decl(self.nconc),
+            length: decl(self.length),
+            nth: decl(self.nth),
+            nthcdr: decl(self.nthcdr),
+            memq: decl(self.memq),
+            assq: decl(self.assq),
+            equal: decl(self.equal),
+            string_equal: decl(self.string_equal),
+            string_lessp: decl(self.string_lessp),
+            switch_lookup: decl(self.switch_lookup),
+            varref: decl(self.varref),
+            varset: decl(self.varset),
+            get: decl(self.get),
+            symbol_function: decl(self.symbol_function),
+            symbol_value: decl(self.symbol_value),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct NmjitHelperRefs {
+    alloc_float: Option<cranelift_codegen::ir::FuncRef>,
+    aset_vector: Option<cranelift_codegen::ir::FuncRef>,
+    alloc_cons: Option<cranelift_codegen::ir::FuncRef>,
+    setcar: Option<cranelift_codegen::ir::FuncRef>,
+    setcdr: Option<cranelift_codegen::ir::FuncRef>,
+    nconc: Option<cranelift_codegen::ir::FuncRef>,
+    length: Option<cranelift_codegen::ir::FuncRef>,
+    nth: Option<cranelift_codegen::ir::FuncRef>,
+    nthcdr: Option<cranelift_codegen::ir::FuncRef>,
+    memq: Option<cranelift_codegen::ir::FuncRef>,
+    assq: Option<cranelift_codegen::ir::FuncRef>,
+    equal: Option<cranelift_codegen::ir::FuncRef>,
+    string_equal: Option<cranelift_codegen::ir::FuncRef>,
+    string_lessp: Option<cranelift_codegen::ir::FuncRef>,
+    switch_lookup: Option<cranelift_codegen::ir::FuncRef>,
+    varref: Option<cranelift_codegen::ir::FuncRef>,
+    varset: Option<cranelift_codegen::ir::FuncRef>,
+    get: Option<cranelift_codegen::ir::FuncRef>,
+    symbol_function: Option<cranelift_codegen::ir::FuncRef>,
+    symbol_value: Option<cranelift_codegen::ir::FuncRef>,
+}
+
+struct SsaValidationSummary {
+    min_constants_len: usize,
+    needs_world_heap: bool,
+    needs_pure_helpers: bool,
+    needs_ctx_helpers: bool,
+    has_polls: bool,
+    has_calls: bool,
+}
+
+fn switch_frame_for_block(func: &ir::Func, block: ir::Block) -> Option<ir::FrameId> {
+    func.source_states.iter().rev().find_map(|state| {
+        let s = state.as_ref()?;
+        (s.block == block).then_some(s.frame)
+    })
+}
+
 fn validate_ssa_func(
     func: &ir::Func,
     source_constants_len: usize,
     entry_kind: CompiledEntryKind,
-) -> Result<(usize, bool, bool, bool), ParallelCompileError> {
+) -> Result<SsaValidationSummary, ParallelCompileError> {
     for val in &func.values {
         if !matches!(val.def, ir::ValueDef::Alias(_)) {
             clif_type_for_rep(val.rep)?;
@@ -813,6 +1010,8 @@ fn validate_ssa_func(
 
     let mut min_constants_len = 0usize;
     let mut needs_world_heap = false;
+    let mut needs_pure_helpers = false;
+    let mut needs_ctx_helpers = false;
     let mut has_polls = false;
     let mut has_calls = false;
     let array_offsets_ok = jit_layout::heap::plain_array_offsets().is_some();
@@ -830,12 +1029,14 @@ fn validate_ssa_func(
             | ir::Term::Return(_)
             | ir::Term::Deopt(_) => {}
             ir::Term::Switch { .. } => {
-                return Err(ParallelCompileError::Define(
-                    "Term::Switch is not supported in Slice 3.2b".into(),
-                ));
+                if switch_frame_for_block(func, ir::Block(b_idx as u32)).is_none() {
+                    return Err(ParallelCompileError::Define(
+                        "Term::Switch missing source FrameId".into(),
+                    ));
+                }
+                needs_pure_helpers = true;
             }
         }
-        let _ = b_idx;
         for &inst_id in &block.insts {
             let inst = &func.insts[inst_id.index()];
             // R1: Every instruction that may deopt mid-body MUST carry an
@@ -861,6 +1062,8 @@ fn validate_ssa_func(
                         | ir::Opcode::StoreCar
                         | ir::Opcode::StoreCdr
                         | ir::Opcode::StoreVecElem
+                        | ir::Opcode::LoadSymValue(_)
+                        | ir::Opcode::StoreSymValue(_)
                         | ir::Opcode::ItuGuard(_)
                         | ir::Opcode::Poll
                         | ir::Opcode::Opaque(_)
@@ -890,6 +1093,16 @@ fn validate_ssa_func(
                 | ir::Opcode::StoreCar
                 | ir::Opcode::StoreCdr
                 | ir::Opcode::StoreVecElem => {
+                    needs_world_heap = true;
+                }
+                ir::Opcode::LoadSymValue(sym) | ir::Opcode::StoreSymValue(sym) => {
+                    if Value::from_sym_id(*sym).is_heap_object() {
+                        return Err(ParallelCompileError::Define(
+                            "SymValue opcode with uninterned heap symbol is not GC-independent"
+                                .into(),
+                        ));
+                    }
+                    needs_ctx_helpers = true;
                     needs_world_heap = true;
                 }
                 ir::Opcode::Const(idx) => {
@@ -1007,17 +1220,72 @@ fn validate_ssa_func(
                                 "unsupported opaque op {op:?} in Slice 3.2c"
                             )));
                         }
-                        OpaqueOpSupport::Pure => {}
+                        OpaqueOpSupport::Pure => match *op {
+                            Op::Length
+                            | Op::Nth
+                            | Op::Nthcdr
+                            | Op::Memq
+                            | Op::Assq
+                            | Op::Equal
+                            | Op::StringEqual
+                            | Op::StringLessp => {
+                                needs_pure_helpers = true;
+                            }
+                            Op::VarRef(idx) => {
+                                min_constants_len = min_constants_len.max(idx as usize + 1);
+                                needs_ctx_helpers = true;
+                                needs_world_heap = true;
+                            }
+                            Op::Get | Op::SymbolFunction | Op::SymbolValue => {
+                                needs_ctx_helpers = true;
+                                needs_world_heap = true;
+                            }
+                            _ => {}
+                        },
                         OpaqueOpSupport::SideEffecting => {
-                            if let Op::Call(n) = *op {
-                                if (n as usize) > MAX_NMJIT_CALL_ARGS
-                                    || inst.args.len() != (n as usize) + 1
-                                {
-                                    return Err(ParallelCompileError::Define(format!(
-                                        "Op::Call({n}) exceeds MAX_NMJIT_CALL_ARGS ({MAX_NMJIT_CALL_ARGS})"
-                                    )));
+                            match *op {
+                                Op::Call(n) => {
+                                    if (n as usize) > MAX_NMJIT_CALL_ARGS
+                                        || inst.args.len() != (n as usize) + 1
+                                    {
+                                        return Err(ParallelCompileError::Define(format!(
+                                            "Op::Call({n}) exceeds MAX_NMJIT_CALL_ARGS ({MAX_NMJIT_CALL_ARGS})"
+                                        )));
+                                    }
+                                    has_calls = true;
                                 }
-                                has_calls = true;
+                                Op::CallBuiltin(idx, n) => {
+                                    if (n as usize) > MAX_NMJIT_CALL_ARGS
+                                        || inst.args.len() != n as usize
+                                    {
+                                        return Err(ParallelCompileError::Define(format!(
+                                            "Op::CallBuiltin({idx}, {n}) exceeds MAX_NMJIT_CALL_ARGS ({MAX_NMJIT_CALL_ARGS})"
+                                        )));
+                                    }
+                                    min_constants_len = min_constants_len.max(idx as usize + 1);
+                                    has_calls = true;
+                                }
+                                Op::CallBuiltinSym(sym, n) => {
+                                    if (n as usize) > MAX_NMJIT_CALL_ARGS
+                                        || inst.args.len() != n as usize
+                                    {
+                                        return Err(ParallelCompileError::Define(format!(
+                                            "Op::CallBuiltinSym({n}) exceeds MAX_NMJIT_CALL_ARGS ({MAX_NMJIT_CALL_ARGS})"
+                                        )));
+                                    }
+                                    if Value::from_sym_id(sym).is_heap_object() {
+                                        return Err(ParallelCompileError::Define(
+                                            "Op::CallBuiltinSym with uninterned heap symbol is not GC-independent"
+                                                .into(),
+                                        ));
+                                    }
+                                    has_calls = true;
+                                }
+                                Op::VarSet(idx) => {
+                                    min_constants_len = min_constants_len.max(idx as usize + 1);
+                                    needs_ctx_helpers = true;
+                                }
+                                _ => {}
                             }
                             needs_world_heap = true;
                         }
@@ -1031,7 +1299,14 @@ fn validate_ssa_func(
             }
         }
     }
-    Ok((min_constants_len, needs_world_heap, has_polls, has_calls))
+    Ok(SsaValidationSummary {
+        min_constants_len,
+        needs_world_heap,
+        needs_pure_helpers,
+        needs_ctx_helpers,
+        has_polls,
+        has_calls,
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1070,7 +1345,19 @@ fn classify_opaque_op(op: &Op, array_offsets_ok: bool) -> OpaqueOpSupport {
         | Op::Leq
         | Op::Geq
         | Op::Max
-        | Op::Min => OpaqueOpSupport::Pure,
+        | Op::Min
+        | Op::Length
+        | Op::Nth
+        | Op::Nthcdr
+        | Op::Memq
+        | Op::Assq
+        | Op::Equal
+        | Op::StringEqual
+        | Op::StringLessp
+        | Op::Get
+        | Op::SymbolFunction
+        | Op::SymbolValue
+        | Op::VarRef(_) => OpaqueOpSupport::Pure,
         Op::Aref => {
             if array_offsets_ok {
                 OpaqueOpSupport::Pure
@@ -1078,7 +1365,9 @@ fn classify_opaque_op(op: &Op, array_offsets_ok: bool) -> OpaqueOpSupport {
                 OpaqueOpSupport::Unsupported
             }
         }
-        Op::Aset | Op::Cons | Op::Setcar | Op::Setcdr => OpaqueOpSupport::SideEffecting,
+        Op::Aset | Op::Cons | Op::Setcar | Op::Setcdr | Op::Nconc | Op::VarSet(_) => {
+            OpaqueOpSupport::SideEffecting
+        }
         Op::List(0) => OpaqueOpSupport::Pure,
         Op::List(n) => {
             if *n <= MAX_NMJIT_LIST_ARGS {
@@ -1088,6 +1377,13 @@ fn classify_opaque_op(op: &Op, array_offsets_ok: bool) -> OpaqueOpSupport {
             }
         }
         Op::Call(n) => {
+            if (*n as usize) <= MAX_NMJIT_CALL_ARGS {
+                OpaqueOpSupport::SideEffecting
+            } else {
+                OpaqueOpSupport::Unsupported
+            }
+        }
+        Op::CallBuiltin(_, n) | Op::CallBuiltinSym(_, n) => {
             if (*n as usize) <= MAX_NMJIT_CALL_ARGS {
                 OpaqueOpSupport::SideEffecting
             } else {
@@ -1253,6 +1549,10 @@ fn compute_poll_roots(func: &ir::Func) -> HashMap<ir::Inst, Vec<ir::Value>> {
                 ir::Term::Switch { value, table, .. } => {
                     out.insert(resolve(*value));
                     out.insert(resolve(*table));
+                    add_frame(
+                        &mut out,
+                        switch_frame_for_block(func, ir::Block(b_idx as u32)),
+                    );
                 }
                 ir::Term::Deopt(fid) => add_frame(&mut out, Some(*fid)),
                 ir::Term::Jump(_) | ir::Term::Unreachable => {}
@@ -1300,8 +1600,12 @@ fn compute_poll_roots(func: &ir::Func) -> HashMap<ir::Inst, Vec<ir::Value>> {
             let is_safepoint = matches!(
                 inst.op,
                 ir::Opcode::Poll
-                    | ir::Opcode::Opaque(Op::Call(_))
-                    | ir::Opcode::OpaqueBool(Op::Call(_))
+                    | ir::Opcode::Opaque(
+                        Op::Call(_) | Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _)
+                    )
+                    | ir::Opcode::OpaqueBool(
+                        Op::Call(_) | Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _)
+                    )
             );
             if is_safepoint {
                 let mut rooted_set = cur.clone();
@@ -1332,11 +1636,7 @@ struct SsaLowerer<'a, 'b> {
     func: &'a ir::Func,
     options: SsaCompileOptions,
     poll_ref: cranelift_codegen::ir::FuncRef,
-    alloc_float_ref: Option<cranelift_codegen::ir::FuncRef>,
-    aset_vector_ref: Option<cranelift_codegen::ir::FuncRef>,
-    alloc_cons_ref: Option<cranelift_codegen::ir::FuncRef>,
-    setcar_ref: Option<cranelift_codegen::ir::FuncRef>,
-    setcdr_ref: Option<cranelift_codegen::ir::FuncRef>,
+    helpers: NmjitHelperRefs,
     call_general_ref: Option<cranelift_codegen::ir::FuncRef>,
     resume_callee_deopt_ref: Option<cranelift_codegen::ir::FuncRef>,
     direct_call_sig_ref: Option<cranelift_codegen::ir::SigRef>,
@@ -1384,11 +1684,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         func: &'a ir::Func,
         options: SsaCompileOptions,
         poll_ref: cranelift_codegen::ir::FuncRef,
-        alloc_float_ref: Option<cranelift_codegen::ir::FuncRef>,
-        aset_vector_ref: Option<cranelift_codegen::ir::FuncRef>,
-        alloc_cons_ref: Option<cranelift_codegen::ir::FuncRef>,
-        setcar_ref: Option<cranelift_codegen::ir::FuncRef>,
-        setcdr_ref: Option<cranelift_codegen::ir::FuncRef>,
+        helpers: NmjitHelperRefs,
         call_general_ref: Option<cranelift_codegen::ir::FuncRef>,
         resume_callee_deopt_ref: Option<cranelift_codegen::ir::FuncRef>,
         direct_call_sig_ref: Option<cranelift_codegen::ir::SigRef>,
@@ -1469,11 +1765,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             func,
             options,
             poll_ref,
-            alloc_float_ref,
-            aset_vector_ref,
-            alloc_cons_ref,
-            setcar_ref,
-            setcdr_ref,
+            helpers,
             call_general_ref,
             resume_callee_deopt_ref,
             direct_call_sig_ref,
@@ -1735,7 +2027,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             self.emit_inst(inst_id)?;
         }
 
-        self.emit_term(&term)
+        self.emit_term(ir::Block(b_idx as u32), &term)
     }
 
     fn edge_args(&mut self, edge: &ir::Edge) -> Vec<BlockArg> {
@@ -1745,7 +2037,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             .collect()
     }
 
-    fn emit_term(&mut self, term: &ir::Term) -> Result<(), ParallelCompileError> {
+    fn emit_term(&mut self, block: ir::Block, term: &ir::Term) -> Result<(), ParallelCompileError> {
         match term {
             ir::Term::Unreachable => {
                 self.fb.ins().trap(TrapCode::unwrap_user(1));
@@ -1800,10 +2092,75 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             ir::Term::Deopt(fid) => {
                 self.emit_deopt_here(*fid, DeoptReason::TypeOrOverflow)?;
             }
-            ir::Term::Switch { .. } => {
-                return Err(ParallelCompileError::Define(
-                    "Term::Switch unsupported in Slice 3.2a".into(),
-                ));
+            ir::Term::Switch {
+                value,
+                table,
+                cases,
+                default,
+            } => {
+                let switch_frame = switch_frame_for_block(self.func, block).ok_or_else(|| {
+                    ParallelCompileError::Define("Term::Switch missing source FrameId".into())
+                })?;
+                let dispatch = self.emit_as_tagged(*value)?;
+                let table_val = self.emit_as_tagged(*table)?;
+                let rt = self.fb.use_var(self.v_rt);
+                let sw_ref = self
+                    .helpers
+                    .switch_lookup
+                    .expect("switch_lookup helper declared when Term::Switch present");
+                let call = self.fb.ins().call(sw_ref, &[rt, table_val, dispatch]);
+                let status = self.fb.inst_results(call)[0];
+
+                let miss_blk = self.fb.create_block();
+                let non_miss_blk = self.fb.create_block();
+                let hit_blk = self.fb.create_block();
+                let deopt_blk = self.fb.create_block();
+                self.fb.set_cold_block(deopt_blk);
+
+                let is_miss = self.fb.ins().icmp_imm(IntCC::Equal, status, 0);
+                self.fb
+                    .ins()
+                    .brif(is_miss, miss_blk, &[], non_miss_blk, &[]);
+
+                self.fb.switch_to_block(miss_blk);
+                let default_args = self.edge_args(default);
+                let default_target = self.clif_blocks[default.target.index()];
+                self.fb.ins().jump(default_target, &default_args);
+
+                self.fb.switch_to_block(non_miss_blk);
+                let is_hit = self.fb.ins().icmp_imm(IntCC::Equal, status, 1);
+                self.fb.ins().brif(is_hit, hit_blk, &[], deopt_blk, &[]);
+
+                self.fb.switch_to_block(hit_blk);
+                let raw_addr = self.fb.ins().load(
+                    types::I64,
+                    MemFlagsData::trusted(),
+                    rt,
+                    OwnerRuntimeV2::OFF_HELPER_OUT,
+                );
+                let mut switch = Switch::new();
+                let mut landings = Vec::new();
+                for case in cases {
+                    let target = self.clif_blocks[case.edge.target.index()];
+                    let entry_blk = if case.edge.args.is_empty() {
+                        target
+                    } else {
+                        let b = self.fb.create_block();
+                        landings.push((b, target, &case.edge));
+                        b
+                    };
+                    switch.set_entry(case.key as u64 as u128, entry_blk);
+                }
+                switch.emit(self.fb, raw_addr, deopt_blk);
+
+                for (landing_blk, target, edge) in landings {
+                    self.fb.switch_to_block(landing_blk);
+                    let args = self.edge_args(edge);
+                    self.fb.ins().jump(target, &args);
+                }
+
+                self.fb.switch_to_block(deopt_blk);
+                self.emit_deopt_here(switch_frame, DeoptReason::TypeOrOverflow)?;
             }
         }
         Ok(())
@@ -2536,7 +2893,8 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let raw_f = self.use_val(inst.args[0]);
                 let rt = self.fb.use_var(self.v_rt);
                 let af_ref = self
-                    .alloc_float_ref
+                    .helpers
+                    .alloc_float
                     .expect("AllocFloat helper declared when needs_world_heap");
                 let call = self.fb.ins().call(af_ref, &[rt, raw_f]);
                 Some(self.fb.inst_results(call)[0])
@@ -2565,7 +2923,8 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let item = self.emit_as_tagged(inst.args[2])?;
                 let rt = self.fb.use_var(self.v_rt);
                 let av_ref = self
-                    .aset_vector_ref
+                    .helpers
+                    .aset_vector
                     .expect("Aset helper declared when needs_world_heap");
                 let call = self.fb.ins().call(av_ref, &[rt, vec, idx, item]);
                 let status = self.fb.inst_results(call)[0];
@@ -2574,6 +2933,32 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 self.emit_mark_osr_progress();
                 inst.result
                     .map(|_| self.emit_tagged_for_rep(item, out_rep.unwrap_or(ir::Rep::Tagged)))
+            }
+            ir::Opcode::LoadSymValue(sym) => {
+                let sym_bits = self
+                    .fb
+                    .ins()
+                    .iconst(types::I64, Value::from_sym_id(*sym).bits() as i64);
+                let helper = self
+                    .helpers
+                    .varref
+                    .expect("varref helper declared when LoadSymValue present");
+                let val = self.emit_helper_call_1(helper, sym_bits, inst.frame)?;
+                Some(self.emit_tagged_for_rep(val, out_rep.unwrap_or(ir::Rep::Tagged)))
+            }
+            ir::Opcode::StoreSymValue(sym) => {
+                let sym_bits = self
+                    .fb
+                    .ins()
+                    .iconst(types::I64, Value::from_sym_id(*sym).bits() as i64);
+                let val = self.emit_as_tagged(inst.args[0])?;
+                let helper = self
+                    .helpers
+                    .varset
+                    .expect("varset helper declared when StoreSymValue present");
+                self.emit_varset_words(helper, sym_bits, val, inst.frame)?;
+                inst.result
+                    .map(|_| self.emit_tagged_for_rep(val, out_rep.unwrap_or(ir::Rep::Tagged)))
             }
             ir::Opcode::BoolToLisp => {
                 let flag = self.use_val(inst.args[0]);
@@ -2899,7 +3284,34 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             }
             ir::Opcode::PublishRoot => None,
             ir::Opcode::Opaque(Op::Call(n)) | ir::Opcode::OpaqueBool(Op::Call(n)) => {
-                Some(self.emit_call_op(inst_id, inst.pc, *n as usize, &inst.args, out_rep)?)
+                Some(self.emit_call_op(inst_id, inst.pc, *n as usize, &inst.args, out_rep, None)?)
+            }
+            ir::Opcode::Opaque(Op::CallBuiltin(idx, n))
+            | ir::Opcode::OpaqueBool(Op::CallBuiltin(idx, n)) => {
+                let callee = self.emit_load_const_slot(*idx);
+                Some(self.emit_call_op(
+                    inst_id,
+                    inst.pc,
+                    *n as usize,
+                    &inst.args,
+                    out_rep,
+                    Some(callee),
+                )?)
+            }
+            ir::Opcode::Opaque(Op::CallBuiltinSym(sym, n))
+            | ir::Opcode::OpaqueBool(Op::CallBuiltinSym(sym, n)) => {
+                let callee = self
+                    .fb
+                    .ins()
+                    .iconst(types::I64, Value::from_sym_id(*sym).bits() as i64);
+                Some(self.emit_call_op(
+                    inst_id,
+                    inst.pc,
+                    *n as usize,
+                    &inst.args,
+                    out_rep,
+                    Some(callee),
+                )?)
             }
             ir::Opcode::Opaque(op) => self.emit_opaque_op(op, &inst.args, out_rep, inst.frame)?,
             ir::Opcode::OpaqueBool(op) => {
@@ -3234,7 +3646,8 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let item = self.emit_as_tagged(args[2])?;
                 let rt = self.fb.use_var(self.v_rt);
                 let av_ref = self
-                    .aset_vector_ref
+                    .helpers
+                    .aset_vector
                     .expect("Aset helper declared when needs_world_heap");
                 let call = self.fb.ins().call(av_ref, &[rt, vec, idx, item]);
                 let status = self.fb.inst_results(call)[0];
@@ -3265,6 +3678,113 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             Op::Setcdr => {
                 let newcdr = self.emit_setcar_or_setcdr(args[0], args[1], true, frame)?;
                 self.emit_tagged_for_rep(newcdr, out)
+            }
+            Op::Length => {
+                let seq = self.emit_as_tagged(args[0])?;
+                let h = self.helpers.length.expect("length helper declared");
+                let v = self.emit_helper_call_1(h, seq, frame)?;
+                self.emit_tagged_for_rep(v, out)
+            }
+            Op::Nth => {
+                let n = self.emit_as_tagged(args[0])?;
+                let list = self.emit_as_tagged(args[1])?;
+                let h = self.helpers.nth.expect("nth helper declared");
+                let v = self.emit_helper_call_2(h, n, list, frame)?;
+                self.emit_tagged_for_rep(v, out)
+            }
+            Op::Nthcdr => {
+                let n = self.emit_as_tagged(args[0])?;
+                let list = self.emit_as_tagged(args[1])?;
+                let h = self.helpers.nthcdr.expect("nthcdr helper declared");
+                let v = self.emit_helper_call_2(h, n, list, frame)?;
+                self.emit_tagged_for_rep(v, out)
+            }
+            Op::Memq => {
+                let elt = self.emit_as_tagged(args[0])?;
+                let list = self.emit_as_tagged(args[1])?;
+                let h = self.helpers.memq.expect("memq helper declared");
+                let v = self.emit_helper_call_2(h, elt, list, frame)?;
+                self.emit_tagged_for_rep(v, out)
+            }
+            Op::Assq => {
+                let key = self.emit_as_tagged(args[0])?;
+                let alist = self.emit_as_tagged(args[1])?;
+                let h = self.helpers.assq.expect("assq helper declared");
+                let v = self.emit_helper_call_2(h, key, alist, frame)?;
+                self.emit_tagged_for_rep(v, out)
+            }
+            Op::Equal => {
+                let a = self.emit_as_tagged(args[0])?;
+                let b = self.emit_as_tagged(args[1])?;
+                let h = self.helpers.equal.expect("equal helper declared");
+                let v = self.emit_helper_call_2(h, a, b, frame)?;
+                self.emit_tagged_for_rep(v, out)
+            }
+            Op::StringEqual => {
+                let a = self.emit_as_tagged(args[0])?;
+                let b = self.emit_as_tagged(args[1])?;
+                let h = self
+                    .helpers
+                    .string_equal
+                    .expect("string_equal helper declared");
+                let v = self.emit_helper_call_2(h, a, b, frame)?;
+                self.emit_tagged_for_rep(v, out)
+            }
+            Op::StringLessp => {
+                let a = self.emit_as_tagged(args[0])?;
+                let b = self.emit_as_tagged(args[1])?;
+                let h = self
+                    .helpers
+                    .string_lessp
+                    .expect("string_lessp helper declared");
+                let v = self.emit_helper_call_2(h, a, b, frame)?;
+                self.emit_tagged_for_rep(v, out)
+            }
+            Op::Nconc => {
+                let a = self.emit_as_tagged(args[0])?;
+                let b = self.emit_as_tagged(args[1])?;
+                let h = self.helpers.nconc.expect("nconc helper declared");
+                let v = self.emit_helper_call_2(h, a, b, frame)?;
+                self.emit_mark_osr_progress();
+                self.emit_tagged_for_rep(v, out)
+            }
+            Op::Get => {
+                let sym = self.emit_as_tagged(args[0])?;
+                let prop = self.emit_as_tagged(args[1])?;
+                let h = self.helpers.get.expect("get helper declared");
+                let v = self.emit_helper_call_2(h, sym, prop, frame)?;
+                self.emit_tagged_for_rep(v, out)
+            }
+            Op::SymbolFunction => {
+                let sym = self.emit_as_tagged(args[0])?;
+                let h = self
+                    .helpers
+                    .symbol_function
+                    .expect("symbol_function helper declared");
+                let v = self.emit_helper_call_1(h, sym, frame)?;
+                self.emit_tagged_for_rep(v, out)
+            }
+            Op::SymbolValue => {
+                let sym = self.emit_as_tagged(args[0])?;
+                let h = self
+                    .helpers
+                    .symbol_value
+                    .expect("symbol_value helper declared");
+                let v = self.emit_helper_call_1(h, sym, frame)?;
+                self.emit_tagged_for_rep(v, out)
+            }
+            Op::VarRef(idx) => {
+                let sym_bits = self.emit_load_const_slot(*idx);
+                let h = self.helpers.varref.expect("varref helper declared");
+                let v = self.emit_helper_call_1(h, sym_bits, frame)?;
+                self.emit_tagged_for_rep(v, out)
+            }
+            Op::VarSet(idx) => {
+                let sym_bits = self.emit_load_const_slot(*idx);
+                let val = self.emit_as_tagged(args[0])?;
+                let h = self.helpers.varset.expect("varset helper declared");
+                self.emit_varset_words(h, sym_bits, val, frame)?;
+                return Ok(None);
             }
             other => {
                 return Err(ParallelCompileError::Define(format!(
@@ -3301,10 +3821,76 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         }
     }
 
+    fn emit_load_const_slot(&mut self, idx: u16) -> ClifValue {
+        let consts_ptr = self.fb.use_var(self.v_consts_ptr);
+        self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            consts_ptr,
+            i32::from(idx) * 8,
+        )
+    }
+
+    fn emit_helper_call_1(
+        &mut self,
+        helper: cranelift_codegen::ir::FuncRef,
+        arg0: ClifValue,
+        frame: Option<ir::FrameId>,
+    ) -> Result<ClifValue, ParallelCompileError> {
+        let rt = self.fb.use_var(self.v_rt);
+        let call = self.fb.ins().call(helper, &[rt, arg0]);
+        let status = self.fb.inst_results(call)[0];
+        let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+        self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
+        Ok(self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_HELPER_OUT,
+        ))
+    }
+
+    fn emit_helper_call_2(
+        &mut self,
+        helper: cranelift_codegen::ir::FuncRef,
+        arg0: ClifValue,
+        arg1: ClifValue,
+        frame: Option<ir::FrameId>,
+    ) -> Result<ClifValue, ParallelCompileError> {
+        let rt = self.fb.use_var(self.v_rt);
+        let call = self.fb.ins().call(helper, &[rt, arg0, arg1]);
+        let status = self.fb.inst_results(call)[0];
+        let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+        self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
+        Ok(self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_HELPER_OUT,
+        ))
+    }
+
+    fn emit_varset_words(
+        &mut self,
+        helper: cranelift_codegen::ir::FuncRef,
+        sym_bits: ClifValue,
+        val: ClifValue,
+        frame: Option<ir::FrameId>,
+    ) -> Result<(), ParallelCompileError> {
+        let rt = self.fb.use_var(self.v_rt);
+        let call = self.fb.ins().call(helper, &[rt, sym_bits, val]);
+        let status = self.fb.inst_results(call)[0];
+        let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+        self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
+        self.emit_mark_osr_progress();
+        Ok(())
+    }
+
     fn emit_alloc_cons_words(&mut self, car: ClifValue, cdr: ClifValue) -> ClifValue {
         let rt = self.fb.use_var(self.v_rt);
         let ac_ref = self
-            .alloc_cons_ref
+            .helpers
+            .alloc_cons
             .expect("alloc_cons helper declared when needs_world_heap");
         let call = self.fb.ins().call(ac_ref, &[rt, car, cdr]);
         self.fb.inst_results(call)[0]
@@ -3321,10 +3907,12 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         let val = self.emit_as_tagged(val_arg)?;
         let rt = self.fb.use_var(self.v_rt);
         let helper = if is_cdr {
-            self.setcdr_ref
+            self.helpers
+                .setcdr
                 .expect("setcdr helper declared when needs_world_heap")
         } else {
-            self.setcar_ref
+            self.helpers
+                .setcar
                 .expect("setcar helper declared when needs_world_heap")
         };
         let call = self.fb.ins().call(helper, &[rt, cell, val]);
@@ -3348,8 +3936,9 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             ir::Rep::RawF64 => {
                 let rt = self.fb.use_var(self.v_rt);
                 let af_ref = self
-                    .alloc_float_ref
-                    .expect("alloc_float_ref declared when needs_world_heap");
+                    .helpers
+                    .alloc_float
+                    .expect("alloc_float helper declared when needs_world_heap");
                 let call = self.fb.ins().call(af_ref, &[rt, cv]);
                 Ok(self.fb.inst_results(call)[0])
             }
@@ -3376,6 +3965,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         nargs: usize,
         args: &[ir::Value],
         out_rep: Option<ir::Rep>,
+        direct_builtin_callee: Option<ClifValue>,
     ) -> Result<ClifValue, ParallelCompileError> {
         let rt = self.fb.use_var(self.v_rt);
         let call_args_slot = self
@@ -3389,9 +3979,13 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             .expect("call_general_ref declared when has_calls");
 
         // Stage callee and arguments as tagged `Value`s.
-        let callee_tagged = self.emit_as_tagged(args[0])?;
+        let (callee_tagged, arg_slice) = if let Some(callee) = direct_builtin_callee {
+            (callee, &args[..nargs])
+        } else {
+            (self.emit_as_tagged(args[0])?, &args[1..=nargs])
+        };
         let mut staged_args = Vec::with_capacity(nargs);
-        for &a in &args[1..=nargs] {
+        for &a in arg_slice {
             staged_args.push(self.emit_as_tagged(a)?);
         }
         for (i, &av) in staged_args.iter().enumerate() {
@@ -3409,7 +4003,11 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         self.fb.append_block_param(after_call, types::I64);
         let general_blk = self.fb.create_block();
 
-        let direct_slot = self.direct_call_by_pc.get(&call_pc).copied();
+        let direct_slot = if direct_builtin_callee.is_some() {
+            None
+        } else {
+            self.direct_call_by_pc.get(&call_pc).copied()
+        };
         if let (Some(slot_idx), Some(sig_ref), Some(callee_deopt_slot), Some(resume_ref)) = (
             direct_slot,
             self.direct_call_sig_ref,
@@ -3591,8 +4189,9 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 .ins()
                 .stack_load(types::I64, types::F64, call_result_slot, 0);
             let af_ref = self
-                .alloc_float_ref
-                .expect("alloc_float_ref declared when needs_world_heap");
+                .helpers
+                .alloc_float
+                .expect("alloc_float helper declared when needs_world_heap");
             let boxed_call = self.fb.ins().call(af_ref, &[rt, raw_f64]);
             let boxed_val = self.fb.inst_results(boxed_call)[0];
             let boxed_ok = self.fb.ins().icmp_imm(IntCC::NotEqual, boxed_val, 0);
@@ -3745,8 +4344,18 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             self.fb.ins().jump(general_blk, &[]);
         }
 
-        // General `Op::Call(nargs)` transition (`UserStackMap` safepoint).
+        // General `Op::Call(nargs)` / `Op::CallBuiltin*` transition (`UserStackMap` safepoint).
         self.fb.switch_to_block(general_blk);
+        self.emit_mark_osr_progress();
+        if direct_builtin_callee.is_some() {
+            let one_i8 = self.fb.ins().iconst(types::I8, 1);
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                one_i8,
+                rt,
+                OwnerRuntimeV2::OFF_CALL_IS_DIRECT_BUILTIN,
+            );
+        }
         let cur_callee = self.fb.use_var(self.v_callee);
         self.fb
             .ins()

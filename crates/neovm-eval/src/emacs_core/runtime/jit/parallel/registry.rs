@@ -4065,8 +4065,15 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             | Op::GotoIfNotNil(_)
             | Op::GotoIfNilElsePop(_)
             | Op::GotoIfNotNilElsePop(_)
+            | Op::Switch
             | Op::Return => {
                 sp = 0;
+            }
+            Op::VarRef(_) => {
+                push(&mut sqrt_stack, &mut sp, false);
+            }
+            Op::VarSet(_) => {
+                let _ = pop(&sqrt_stack, &mut sp);
             }
             Op::Null
             | Op::Not
@@ -4082,7 +4089,10 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             | Op::CdrSafe
             | Op::Add1
             | Op::Sub1
-            | Op::Negate => {
+            | Op::Negate
+            | Op::Length
+            | Op::SymbolFunction
+            | Op::SymbolValue => {
                 let _ = pop(&sqrt_stack, &mut sp);
                 push(&mut sqrt_stack, &mut sp, false);
             }
@@ -4098,7 +4108,16 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             | Op::Min
             | Op::Cons
             | Op::Setcar
-            | Op::Setcdr => {
+            | Op::Setcdr
+            | Op::Nth
+            | Op::Nthcdr
+            | Op::Memq
+            | Op::Assq
+            | Op::Equal
+            | Op::StringEqual
+            | Op::StringLessp
+            | Op::Nconc
+            | Op::Get => {
                 let _ = pop(&sqrt_stack, &mut sp);
                 let _ = pop(&sqrt_stack, &mut sp);
                 push(&mut sqrt_stack, &mut sp, false);
@@ -4130,6 +4149,13 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
                 let callee_is_sqrt = pop(&sqrt_stack, &mut sp);
                 if n == 1 && callee_is_sqrt {
                     has_sqrt_call = true;
+                }
+                push(&mut sqrt_stack, &mut sp, false);
+            }
+            Op::CallBuiltin(_, n) | Op::CallBuiltinSym(_, n) if n <= 8 => {
+                has_call = true;
+                for _ in 0..n {
+                    let _ = pop(&sqrt_stack, &mut sp);
                 }
                 push(&mut sqrt_stack, &mut sp, false);
             }
