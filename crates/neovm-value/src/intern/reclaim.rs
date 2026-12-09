@@ -257,6 +257,70 @@ impl SymbolRegistry {
         released
     }
 
+    /// Detach every heap-owned symbol name pointer belonging to `heap_id`
+    /// before `TaggedHeap::drop` frees its string arena.
+    ///
+    /// Any still-live `HeapOnly` symbol born on `heap_id` materializes its
+    /// spelling into `self.names` (`AtomOnly`) and becomes permanent so later
+    /// `dump_symbol_table()` or cross-heap `materialize_symbol_name_value()`
+    /// calls never dereference a freed `StringObj`.
+    pub(super) fn on_tagged_heap_drop(&mut self, heap_id: SymbolNameHeapId) {
+        let mut dropped_births = Vec::new();
+        let mut removed_heap_only = 0usize;
+        self.collectable.births.retain(|&id, entry| {
+            if entry.heap == heap_id {
+                if entry.heap_only_name.is_some() {
+                    removed_heap_only += 1;
+                }
+                dropped_births.push(id);
+                false
+            } else {
+                true
+            }
+        });
+        if removed_heap_only > 0 {
+            LIVE_HEAP_ONLY_SYMBOLS.fetch_sub(removed_heap_only, Ordering::Relaxed);
+        }
+        for id in dropped_births {
+            if let Some(slot) = self.symbols.get_mut(id.0 as usize)
+                && slot.state == SymbolSlotState::Live
+            {
+                if slot.name_origin == SymbolNameOrigin::HeapOnly {
+                    if slot.name == NO_NAME_ATOM
+                        && let Some(nv) = self.name_values.get(&id).copied()
+                    {
+                        let name_val = nv.word.value();
+                        if let Some(ls) = name_val.as_lisp_string() {
+                            let atom = self.names.intern_lisp_string(ls);
+                            self.symbols[id.0 as usize].name = atom;
+                        }
+                    }
+                    self.symbols[id.0 as usize].name_origin = SymbolNameOrigin::AtomOnly;
+                }
+                self.symbols[id.0 as usize].lifetime = SymbolLifetime::Permanent;
+            }
+        }
+        let symbols = &mut self.symbols;
+        self.name_values.retain(|&id, nv| {
+            if nv.heap_id == heap_id {
+                if let Some(slot) = symbols.get_mut(id.0 as usize)
+                    && matches!(
+                        slot.name_origin,
+                        SymbolNameOrigin::LispObject | SymbolNameOrigin::HeapOnly
+                    )
+                {
+                    slot.name_origin = SymbolNameOrigin::AtomOnly;
+                }
+                false
+            } else {
+                true
+            }
+        });
+        self.materialized_name_values
+            .retain(|key, _| key.heap_id != heap_id);
+        self.name_value_roots.by_heap.remove(&heap_id);
+    }
+
     fn return_released_ids_to_free_list(&mut self, ids: &[SymId]) {
         self.collectable.free_ids.reserve(ids.len());
         for &id in ids {
@@ -282,6 +346,14 @@ pub(crate) fn live_heap_only_symbol_count() -> usize {
 #[inline]
 pub(crate) fn free_symbol_id_count() -> usize {
     FREE_SYMBOL_ID_COUNT.load(Ordering::Relaxed)
+}
+
+/// Detach every heap-owned symbol name pointer belonging to `heap` before
+/// `TaggedHeap::drop` frees its string arena.
+pub(crate) fn on_tagged_heap_drop(heap: usize) {
+    global_symbol_registry()
+        .write()
+        .on_tagged_heap_drop(SymbolNameHeapId(heap));
 }
 
 /// Pin a collectable uninterned symbol permanent (used by `Obarray` when

@@ -1875,6 +1875,13 @@ fn parking_traces_private_roots_without_world_cells() {
                     | "command_loop"
                     | "retained_frame_pins"
                     | "modes"
+                    | "fringe_bitmaps"
+                    | "abbrevs"
+                    | "minibuffers"
+                    | "bookmarks"
+                    | "rectangle"
+                    | "gstring_shape_cache"
+                    | "watchers"
             ))
         },
         &mut |v| {

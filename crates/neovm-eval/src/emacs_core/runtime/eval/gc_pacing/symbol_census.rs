@@ -103,8 +103,10 @@ impl Context {
         };
         // Only releases of symbols born at or after activation offset
         // post-activation runtime births; releasing a pre-activation symbol
-        // cannot swallow subsequent runtime births.
-        let post_activation_births = births.wrapping_sub(activation_births);
+        // cannot swallow subsequent runtime births. Use `saturating_sub`
+        // because thread-local `MemoryUseCountSlot::Symbols` deltas can be
+        // lower after a Context migrates across OS threads.
+        let post_activation_births = births.saturating_sub(activation_births);
         let runtime =
             usize::try_from(post_activation_births.saturating_sub(released_after_activation))
                 .unwrap_or(usize::MAX);
