@@ -12,6 +12,19 @@ use super::state::WindowChrome;
 use crate::thread_comm::PopupAnchorRect;
 use neomacs_display_protocol::frame_chrome::{ChromeAction, FramePoint, FrameRect};
 
+#[cfg(target_os = "macos")]
+mod macos;
+
+#[cfg(target_os = "macos")]
+pub(super) fn native_editor_keysym(event: &winit::event::KeyEvent) -> Option<u32> {
+    macos::appkit_keysym(event)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn native_editor_keysym(_: &winit::event::KeyEvent) -> Option<u32> {
+    None
+}
+
 pub(super) fn frame_chrome_hit(
     frame: &crate::core::frame_glyphs::FrameGlyphBuffer,
     x: f32,
