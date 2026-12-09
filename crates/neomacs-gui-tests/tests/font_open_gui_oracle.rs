@@ -22,9 +22,28 @@ enum Engine {
 
 #[test]
 fn gnu_and_native_agree_on_open_font() {
+    assert_open_font_matches_gnu(None);
+}
+
+#[test]
+fn gnu_and_native_agree_on_open_font_at_exact_96_dpi() {
+    // Exact 96.0 DPI (960 px / 254 mm): isolates GNU `PT_PER_INCH = 72.27`
+    // (`open-font entity 9.4` -> 12 px, vs 13 px if dividing by 72.0).
+    assert_open_font_matches_gnu(Some((1280, 960, 96)));
+}
+
+#[test]
+fn gnu_and_native_agree_on_open_font_at_fractional_dpi() {
+    // Fractional 95.849 DPI (800 px / 212 mm): isolates GNU `Fopen_font`
+    // passing floating-point `FRAME_RES(f)` to `POINT_TO_PIXEL` without
+    // truncating to integer (`open-font entity 20.0` -> 27 px, vs 26 px).
+    assert_open_font_matches_gnu(Some((1280, 800, 96)));
+}
+
+fn assert_open_font_matches_gnu(xvfb_geometry: Option<(u32, u32, u32)>) {
     let mut run_scratch = Vec::new();
-    let native = run(Engine::Neomacs, &mut run_scratch);
-    let gnu = run(Engine::Gnu, &mut run_scratch);
+    let native = run(Engine::Neomacs, xvfb_geometry, &mut run_scratch);
+    let gnu = run(Engine::Gnu, xvfb_geometry, &mut run_scratch);
     assert_eq!(gnu["passed"], true, "GNU contract failed: {gnu}");
     assert_eq!(native["passed"], true, "Neomacs contract failed: {native}");
     let keys = [
@@ -53,6 +72,10 @@ fn gnu_and_native_agree_on_open_font() {
         "open-0-get-size",
         "open-float-size",
         "open-float-get-size",
+        "open-float-9-4-size",
+        "open-float-9-4-get-size",
+        "open-float-20-size",
+        "open-float-20-get-size",
         "open-float0-size",
         "open-float0-get-size",
         "open-float-tiny-size",
@@ -76,7 +99,11 @@ fn gnu_and_native_agree_on_open_font() {
     }
 }
 
-fn run(engine: Engine, run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>) -> Value {
+fn run(
+    engine: Engine,
+    xvfb_geometry: Option<(u32, u32, u32)>,
+    run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
+) -> Value {
     let root = neomacs_infra::workspace_root();
     let (name, binary) = match engine {
         Engine::Neomacs => {
@@ -137,7 +164,12 @@ fn run(engine: Engine, run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>) 
         ),
     )
     .unwrap();
-    let session = DisplayHarness::Xvfb.start_session(&artifacts).unwrap();
+    let session = match xvfb_geometry {
+        Some((width, height, dpi)) => {
+            neomacs_infra::display::start_xvfb_with_dpi(&artifacts, width, height, dpi).unwrap()
+        }
+        None => DisplayHarness::Xvfb.start_session(&artifacts).unwrap(),
+    };
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         &root,

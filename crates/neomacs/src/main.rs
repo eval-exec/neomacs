@@ -3252,18 +3252,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     }
 
     fn font_open_point_pixels(&mut self, points: f64) -> Result<Option<i64>, String> {
-        // GNU Fopen_font: POINT_TO_PIXEL (round-half-up, then C truncation
-        // toward zero) with the frame's integer resolution.  The zero -> 120
-        // rule is applied by the caller after this conversion.
-        if !points.is_finite() {
-            return Ok(None);
-        }
-        let dpi = f64::from(self.font_sizing.layout_dpi().trunc());
-        let pixels = (points * dpi / 72.0 + 0.5).trunc();
-        if !pixels.is_finite() || pixels < i64::MIN as f64 || pixels > i64::MAX as f64 {
-            return Ok(None);
-        }
-        Ok(Some(pixels as i64))
+        Ok(self.font_sizing.open_font_point_pixels(points))
     }
 
     fn probe_font_entity_metrics(

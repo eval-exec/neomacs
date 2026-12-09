@@ -41,17 +41,23 @@ pub enum LogicalFontScale {
 }
 
 impl LogicalFontScale {
-    fn layout_dpi(self) -> f32 {
+    fn layout_dpi_f64(self) -> f64 {
         let dpi = match self {
-            Self::GnuCocoaPoint => GNU_POINTS_PER_INCH as f32,
+            Self::GnuCocoaPoint => GNU_POINTS_PER_INCH,
             Self::WindowsDip | Self::WaylandLogical => 96.0,
-            Self::X11 { effective_dpi } | Self::ExplicitDpi(effective_dpi) => effective_dpi,
+            Self::X11 { effective_dpi } | Self::ExplicitDpi(effective_dpi) => {
+                f64::from(effective_dpi)
+            }
         };
         if dpi.is_finite() && dpi > 0.0 {
             dpi
         } else {
             96.0
         }
+    }
+
+    fn layout_dpi(self) -> f32 {
+        self.layout_dpi_f64() as f32
     }
 }
 
@@ -280,6 +286,23 @@ impl FontSizing {
             ) as u32,
         };
         std::num::NonZeroU32::new(pixels).unwrap_or(std::num::NonZeroU32::MIN)
+    }
+
+    /// GNU `Fopen_font` (`src/font.c:5257`): `POINT_TO_PIXEL(XFLOAT_DATA(size),
+    /// FRAME_RES(f))` with `PT_PER_INCH = 72.27` (`src/font.h:563,572`), keeping
+    /// the frame's floating-point `FRAME_RES(f)` (unlike `font_pixel_size`,
+    /// which truncates `dpi` to `int` first) and C truncation toward zero before
+    /// the caller's zero-to-120 rule.
+    pub fn open_font_point_pixels(self, points: f64) -> Option<i64> {
+        if !points.is_finite() {
+            return None;
+        }
+        let dpi = self.scale.layout_dpi_f64();
+        let pixels = (points * dpi / GNU_POINTS_PER_INCH + 0.5).trunc();
+        if !pixels.is_finite() || pixels < i64::MIN as f64 || pixels > i64::MAX as f64 {
+            return None;
+        }
+        Some(pixels as i64)
     }
 
     /// GNU `PIXEL_TO_POINT(pixel_size * 10, FRAME_RES(frame))` for one
