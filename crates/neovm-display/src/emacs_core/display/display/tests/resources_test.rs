@@ -746,17 +746,14 @@ fn windows_empty_home_rgb_txt_falls_back_to_w32_default_color_map() {
         }
     }
 
-    let tmp_home =
-        std::env::temp_dir().join(format!("neomacs-empty-rgb-txt-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp_home);
-    std::fs::create_dir_all(&tmp_home).expect("create temp HOME");
-    std::fs::write(tmp_home.join("rgb.txt"), b"").expect("write empty ~/rgb.txt");
+    let tmp_home = tempfile::tempdir().expect("create temp HOME");
+    std::fs::write(tmp_home.path().join("rgb.txt"), b"").expect("write empty ~/rgb.txt");
 
     // Serialize access to process-wide HOME? Instead, set HOME only within this
     // dedicated nextest process (cargo nextest runs every test in its own process).
     // SAFETY: `cargo nextest` runs each test in an isolated process.
     unsafe {
-        std::env::set_var("HOME", &tmp_home);
+        std::env::set_var("HOME", tmp_home.path());
     }
 
     crate::test_utils::init_test_tracing();
@@ -826,7 +823,7 @@ fn windows_empty_home_rgb_txt_falls_back_to_w32_default_color_map() {
         ])
     );
 
-    let _ = std::fs::remove_dir_all(&tmp_home);
+    drop(tmp_home);
     reset_terminal_runtime();
     reset_terminal_thread_locals();
 }
@@ -1040,6 +1037,11 @@ fn windows_display_supports_face_attributes_and_remapping_resolve_platform_color
         ]),
         crate::emacs_core::image_catalog::ImageScaleEnvironment::default(),
         (0x000000, 0xffffff),
+        neomacs_display_protocol::ImageFaceFont::from_opened_pixels(
+            std::num::NonZeroU32::new(16).expect("non-zero test pixel size"),
+            "monospace",
+        )
+        .expect("valid test face font"),
         &live_colors,
     )
     .expect("valid xbm spec");
