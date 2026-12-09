@@ -35,3 +35,15 @@ rustflags = [
     "-Clink-arg=-Wl,-z,max-page-size=0x200000",
     "-Clink-arg=-Wl,-z,common-page-size=0x200000",
 ]
+
+# Link the MSVC C/C++ runtime statically on Windows (`libcmt.lib`,
+# `libcpmt.lib`, `libvcruntime.lib`, `libucrt.lib`) so packaged Windows
+# executables (`neomacs.exe`, `neomacsclient.exe`, `runneomacs.exe`,
+# `cmdproxy.exe`) run on clean Windows 10/11 installations without the Visual
+# C++ Redistributable (`MSVCP140.dll`, `VCRUNTIME140*.dll`). `cc`-compiled
+# C/C++ dependencies (including C++ deps `simdutf` and `libmimalloc-sys`) read
+# `CARGO_CFG_TARGET_FEATURE` and switch from `/MD` to `/MT` automatically.
+# Cargo joins these flags with the `x86_64` block above; a RUSTFLAGS
+# environment variable still replaces them.
+[target.'cfg(all(target_os = "windows", target_env = "msvc"))']
+rustflags = ["-Ctarget-feature=+crt-static"]
