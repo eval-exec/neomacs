@@ -293,7 +293,7 @@ impl ParkedWorldSeat {
             "verified World carrier holder must stow into GreenRuntime"
         );
         // SAFETY: `ctx` parked its seat/roots and stowed carried World state
-        // under `AbortOnPanic`, no TLS heap loan is live, and the caller of
+        // under `AbortOnUnwind`, no TLS heap loan is live, and the caller of
         // `park_seated` / `park_seated_with_retention` upholds the dormancy and
         // deferred `reset_carrier_tls()` obligations.
         unsafe {
@@ -454,7 +454,7 @@ impl ParkedWorldSeat {
         let stowed = ctx.stow_serial_world_state();
         assert!(stowed, "teardown must stow World carriers back to Stowed");
         // SAFETY: test teardown parked `ctx` and stowed World carriers under
-        // `AbortOnPanic`, no TLS heap loan is live, and caller upholds the
+        // `AbortOnUnwind`, no TLS heap loan is live, and caller upholds the
         // teardown dormancy/deferred-reset contract above.
         unsafe {
             park_carrier_tls();
@@ -553,7 +553,7 @@ impl ActiveWorldSeat {
     ///
     /// Fallible intra-interval Baton-group handoff: returns
     /// `Err((self, WorldSeatRefusal::MainJobActive))` if a `MainJob` body is
-    /// active instead of panicking inside `AbortOnPanic` (D8).
+    /// active instead of panicking inside `AbortOnUnwind` (D8).
     #[cold]
     #[inline(never)]
     #[allow(unsafe_code)]
@@ -598,7 +598,7 @@ impl ActiveWorldSeat {
                 .expect("active World seat is seated")
                 .clear_unbridged_world_seat();
             // SAFETY: active World seat parked its roots and stowed carried
-            // World state under `AbortOnPanic`, no TLS heap loan is live, and
+            // World state under `AbortOnUnwind`, no TLS heap loan is live, and
             // caller of `switch_out` upholds the dormancy and deferred
             // `reset_carrier_tls()` obligations.
             unsafe {

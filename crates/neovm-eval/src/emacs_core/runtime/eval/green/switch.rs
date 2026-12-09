@@ -4535,7 +4535,7 @@ impl Context {
         //    so sibling wakes join FIFO without emitting a duplicate request.
         //
         //    Fail-closed policy (LOW-2, matching b4.3's poisoned-era abort in
-        //    `Control::await_era_world_with_port` / `EraTransitionAbortOnPanic`):
+        //    `Control::await_era_world_with_port` / `AbortOnUnwind`):
         //    once `WorldReturn` is in flight (`GroupPort::collect` cleared
         //    `lend.armed`), carrier TLS is parked and `parked` holds a retained
         //    `RootBatchLease` in `GreenRuntime::parked`. Unwinding a Baton

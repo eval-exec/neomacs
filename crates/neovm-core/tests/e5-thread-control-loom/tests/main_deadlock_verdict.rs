@@ -1,7 +1,15 @@
-//! Model (e) (MEDIUM 1): Loom concurrency verification driving the REAL
-//! product `green/scheduler/main_deadlock_core.rs` copied read-only by
-//! `build.rs` into `OUT_DIR`, plus three anchored one-edge mutations of that
-//! production file for negative controls:
+//! Model (e) (MEDIUM 1 / LOW A): Loom concurrency model that drives the
+//! `build.rs`-copied product state-machine primitives from
+//! `green/scheduler/main_deadlock_core.rs` (`MainDeadlockSlot`,
+//! `MainWaitKind`, `classify_exit_no_runnable`) plus three anchored one-edge
+//! mutations of that production file for negative controls.
+//!
+//! Scope note (LOW A(c)): `build.rs` copies and mutates the product
+//! `main_deadlock_core.rs` slot/classifier bodies, while the surrounding
+//! `Control.state` mutex + waiter-index protocol (`State::wake_main_locked`,
+//! exit/park orchestration) is modeled here. The three production call sites
+//! (`wake_locked`, `transfer`, `transfer_era_idle_window`) are directly pinned
+//! by unit tests in `green_switch_test.rs` and `green_era_switch_test.rs`.
 //!
 //! 1. `main_deadlock_core.rs` (real):
 //!    - `model_e_finish_main_deadlock_wakes_only_main_and_real_wake_races_cleanly`:

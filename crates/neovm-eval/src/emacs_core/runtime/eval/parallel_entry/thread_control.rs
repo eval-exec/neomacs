@@ -1563,7 +1563,7 @@ pub(super) fn finish_live_turn_for_retire<G: LendGuard>(
     // G5 Step 3a: final detach (`park_owner`, stow World carriers, close
     // alloc regions, `park_carrier_tls`). After `prepare_thread_completion`
     // no rollback is valid; a detach refusal fails closed like Baton's
-    // `AbortOnPanic` / `CompletionError::fail_stop`.
+    // `AbortOnUnwind` / `CompletionError::fail_stop`.
     let local = match turn.end() {
         Ok(local) => local,
         Err((_turn, refusal)) => {
