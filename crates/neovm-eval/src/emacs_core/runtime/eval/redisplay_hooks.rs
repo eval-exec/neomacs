@@ -2024,54 +2024,167 @@ impl Context {
         result
     }
 
+    /// GNU `redisplay_window` `force_start` invisible-text skip
+    /// (`src/xdisp.c:20778-20799`): when point did not appear on a forced
+    /// window start, inspect `(get-char-property PT 'invisible buffer)` against
+    /// `buffer`'s `buffer-invisibility-spec`. If `TEXT_PROP_MEANS_INVISIBLE` is
+    /// non-zero, return `(next-single-char-property-change PT 'invisible
+    /// buffer)` (or `ZV` when that returns `nil`).
+    #[doc(hidden)]
+    pub fn gnu_force_start_invisible_skip_alt_pt(
+        &self,
+        buffer: BufferId,
+        point_lisp: LispCharPos1,
+    ) -> Option<LispCharPos1> {
+        let buf = self.edit.buffers.get(buffer)?;
+        let begv = buf.point_min_lisp_char_pos();
+        let zv = buf.point_max_lisp_char_pos();
+        if point_lisp < begv || point_lisp >= zv {
+            return None;
+        }
+        let invisible_sym = Value::symbol(WellKnown::Invisible.id());
+        let buffer_val = Value::make_buffer(buffer);
+        let pos_val = Value::fixnum(point_lisp.as_i64());
+        // Pass the buffer object (NOT a window), matching GNU's
+        // `get_char_property_and_overlay (make_fixnum (PT), Qinvisible, Qnil, NULL)`
+        // with `current_buffer = w->contents` (`w = NULL`).
+        let get_args = [pos_val, invisible_sym, buffer_val];
+        let invprop =
+            neovm_edit::emacs_core::textprop::builtin_get_char_property_with_window_lookup(
+                self.variables(),
+                &self.edit.buffers,
+                crate::emacs_core::eval::data::window_state::char_property_window_lookup(Some(
+                    &self.frames,
+                )),
+                &get_args,
+            )
+            .ok()?;
+        let spec = self
+            .variable_value_in_buffer(Some(buf), WellKnown::BufferInvisibilitySpec.id())
+            .unwrap_or(Value::T);
+        if !neovm_value::display_vocab::text_prop_means_invisible(invprop, spec).hides_source() {
+            return None;
+        }
+        let next_args = [pos_val, invisible_sym, buffer_val, Value::NIL];
+        let next_pos = neovm_edit::emacs_core::textprop::builtin_next_single_char_property_change_in_buffers_with_symbols(
+            self.variables(),
+            crate::emacs_core::eval::data::window_state::char_property_window_lookup(Some(
+                &self.frames,
+            )),
+            &self.edit.buffers,
+            &next_args,
+            self.symbol_mode(),
+        )
+        .ok()
+        .and_then(|value| value.as_fixnum())
+        .filter(|&n| n >= 1)
+        .map(LispCharPos1::new)
+        .unwrap_or(zv);
+        Some(next_pos)
+    }
+
     /// Run `pre-redisplay-function` for a single window after `force_start`
-    /// clamped point into the viewport (GNU `src/xdisp.c:20887-20891`).
+    /// clamped point into the viewport (GNU `src/xdisp.c:20555, 20871-20891,
+    /// 21607-21623`).
     ///
-    /// Clears this window's and buffer's dirty marks before invoking
-    /// `dsafe_calln (true, Vpre_redisplay_function, Fcons (window, Qnil))`,
-    /// then reports whether the callback re-dirtied the window, the buffer,
-    /// or all windows (requiring a second layout pass). Any pre-existing
-    /// buffer dirty mark is restored after probing so sibling windows sharing
-    /// the buffer keep their pending demand.
+    /// Switches `current_buffer` to `buffer` (so buffer-local
+    /// `pre-redisplay-function` in `buffer` is consulted and hooks observe
+    /// `(current-buffer) == buffer`), temporarily sets `buffer`'s `PT` to
+    /// `point_lisp` when `restore_buffer_point` is true (non-selected window,
+    /// or selected window redisplayed while another buffer is current), invokes
+    /// `dsafe_calln (true, Vpre_redisplay_function, Fcons (window, Qnil))`, and
+    /// restores `opoint` and the prior `current_buffer` before returning.
     #[doc(hidden)]
     pub fn gnu_run_pre_redisplay_for_force_start_clamp(
         &mut self,
         window: WindowId,
         buffer: BufferId,
+        point_lisp: LispCharPos1,
+        restore_buffer_point: bool,
     ) -> Result<bool, Flow> {
-        let Some(function) = self.special_variable_value_by_id(PRE_REDISPLAY_FUNCTION.id()) else {
-            return Ok(false);
+        let old_buffer = self.edit.buffers.current_buffer_id();
+        let saved_opoint = if restore_buffer_point {
+            self.edit
+                .buffers
+                .get(buffer)
+                .map(|buf| buf.point_lisp_char_pos())
+        } else {
+            None
         };
-        if !builtins::types::value_is_function(self, function) {
+        if old_buffer != Some(buffer) && self.set_current_buffer_unrecorded(buffer).is_err() {
             return Ok(false);
         }
-        // `gnu_mark_buffer_redisplay` keys `redisplay_text` by the shared text
-        // root (so indirect buffers share text-dirty state with their base).
-        let text_root = self
-            .edit
-            .buffers
-            .shared_text_root_id(buffer)
-            .unwrap_or(buffer);
-        self.gnu_redisplay_hooks.redisplay_windows.remove(&window);
-        let had_buffer_dirty = self.gnu_redisplay_hooks.redisplay_text.remove(&text_root);
-        let prev_windows_scope =
-            std::mem::replace(&mut self.gnu_redisplay_hooks.windows, PendingScope::None);
-        let window_val = Value::make_window(window.0);
-        let windows = Value::cons(window_val, Value::NIL);
-        let roots = self.save_specpdl_roots();
-        self.push_specpdl_root(function);
-        self.push_specpdl_root(windows);
-        let result = self.dsafe_call(true, function, vec![windows]);
-        self.restore_specpdl_roots(roots);
-        let dirtied = self.gnu_redisplay_hooks.redisplay_windows.contains(&window)
-            || self.gnu_redisplay_hooks.redisplay_text.contains(&text_root)
-            || self.gnu_redisplay_hooks.windows == PendingScope::All;
-        self.gnu_redisplay_hooks.windows.raise(prev_windows_scope);
-        if had_buffer_dirty {
-            self.gnu_redisplay_hooks.redisplay_text.insert(text_root);
+        if restore_buffer_point {
+            if let Some(byte_pos) = self
+                .edit
+                .buffers
+                .get(buffer)
+                .map(|buf| buf.lisp_pos_to_emacs_byte_pos(point_lisp))
+            {
+                let _ = self
+                    .buffer_manager_view_mut()
+                    .goto_buffer_emacs_byte_pos(buffer, byte_pos);
+            }
         }
-        result?;
-        Ok(dirtied)
+
+        let outcome = (|| -> Result<bool, Flow> {
+            let Some(function) = self.special_variable_value_by_id(PRE_REDISPLAY_FUNCTION.id())
+            else {
+                return Ok(false);
+            };
+            if !builtins::types::value_is_function(self, function) {
+                return Ok(false);
+            }
+            // `gnu_mark_buffer_redisplay` keys `redisplay_text` by the shared
+            // text root (so indirect buffers share text-dirty state with their
+            // base).
+            let text_root = self
+                .edit
+                .buffers
+                .shared_text_root_id(buffer)
+                .unwrap_or(buffer);
+            self.gnu_redisplay_hooks.redisplay_windows.remove(&window);
+            let had_buffer_dirty = self.gnu_redisplay_hooks.redisplay_text.remove(&text_root);
+            let prev_windows_scope =
+                std::mem::replace(&mut self.gnu_redisplay_hooks.windows, PendingScope::None);
+            let window_val = Value::make_window(window.0);
+            let windows = Value::cons(window_val, Value::NIL);
+            let roots = self.save_specpdl_roots();
+            self.push_specpdl_root(function);
+            self.push_specpdl_root(windows);
+            let result = self.dsafe_call(true, function, vec![windows]);
+            self.restore_specpdl_roots(roots);
+            let dirtied = self.gnu_redisplay_hooks.redisplay_windows.contains(&window)
+                || self.gnu_redisplay_hooks.redisplay_text.contains(&text_root)
+                || self.gnu_redisplay_hooks.windows == PendingScope::All;
+            self.gnu_redisplay_hooks.windows.raise(prev_windows_scope);
+            if had_buffer_dirty {
+                self.gnu_redisplay_hooks.redisplay_text.insert(text_root);
+            }
+            result?;
+            Ok(dirtied)
+        })();
+
+        // Restore `opoint` in `buffer` (clamped to BEGV..=ZV per GNU
+        // `src/xdisp.c:21607-21622`) and restore `old_buffer` unconditionally.
+        if let Some(opoint_lisp) = saved_opoint {
+            if let Some(byte_pos) = self.edit.buffers.get(buffer).map(|buf| {
+                let clamped = opoint_lisp
+                    .max(buf.point_min_lisp_char_pos())
+                    .min(buf.point_max_lisp_char_pos());
+                buf.lisp_pos_to_emacs_byte_pos(clamped)
+            }) {
+                let _ = self
+                    .buffer_manager_view_mut()
+                    .goto_buffer_emacs_byte_pos(buffer, byte_pos);
+            }
+        }
+        if let Some(old_id) = old_buffer
+            && self.edit.buffers.current_buffer_id() != Some(old_id)
+        {
+            let _ = self.set_current_buffer_unrecorded(old_id);
+        }
+        outcome
     }
 
     #[doc(hidden)]
