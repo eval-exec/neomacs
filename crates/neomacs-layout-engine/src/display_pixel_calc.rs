@@ -26,7 +26,7 @@
 //! call sites in the codebase yet; this is Step 1 of the display-engine
 //! unification plan. See `docs/plans/2026-04-11-display-engine-unification.md`.
 
-use neomacs_display_protocol::ImageFontContext;
+use neomacs_display_protocol::ImageFaceFont;
 use neovm_core::emacs_core::Value;
 use std::collections::HashMap;
 use strum::{EnumString, IntoStaticStr};
@@ -156,10 +156,14 @@ impl PixelCalcImageSizes {
     /// Resolve every `(image …)` operand reachable in `spec` through the
     /// image catalog — GNU's inline `lookup_image` (xdisp.c:30506).
     /// Empty without a catalog, matching GNU's terminal-frame guard.
-    pub fn resolve_for_space_spec(spec: &Value, inputs: &PixelCalcImageInputs) -> Self {
+    pub fn resolve_for_space_spec(
+        spec: &Value,
+        inputs: &PixelCalcImageInputs,
+        font: &ImageFaceFont,
+    ) -> Self {
         let mut sizes = Self::default();
         if inputs.catalog.is_some() {
-            collect_space_image_operands(spec, inputs, &mut sizes, 0);
+            collect_space_image_operands(spec, inputs, font, &mut sizes, 0);
         }
         sizes
     }
@@ -182,7 +186,6 @@ impl PixelCalcImageSizes {
 /// off `it->f` / `it->face_id`.
 #[derive(Clone, Debug)]
 pub struct PixelCalcImageInputs {
-    pub font: ImageFontContext,
     pub catalog: Option<crate::types::SharedImageCatalog>,
     pub scale: neovm_core::emacs_core::image_catalog::ImageScaleEnvironment,
     pub dimensions: crate::display_spec::DisplayImageDimensionEnvironment,
@@ -206,6 +209,7 @@ pub struct PixelCalcImageInputs {
 fn collect_space_image_operands(
     value: &Value,
     inputs: &PixelCalcImageInputs,
+    font: &ImageFaceFont,
     sizes: &mut PixelCalcImageSizes,
     depth: u32,
 ) {
@@ -224,8 +228,7 @@ fn collect_space_image_operands(
         )
         && let Some(catalog) = inputs.catalog.as_ref()
     {
-        let request =
-            layout.into_resolve_request(inputs.scale, inputs.dimensions, inputs.font.clone());
+        let request = layout.into_resolve_request(inputs.scale, inputs.dimensions, font.clone());
         let limit = inputs.scale.size_limit();
         let lookup = if let Some(queue) = inputs.pending_sync_images.as_ref() {
             let lookup = catalog.lookup(request.clone(), limit);
@@ -247,8 +250,8 @@ fn collect_space_image_operands(
     // Recurse over BOTH halves: in `(0.5 . IMAGE-SPEC)` — GNU's `(NUM . EXPR)`
     // product — the image spec is the CDR, not an element, so a car-only walk
     // would never see it.
-    collect_space_image_operands(&value.cons_car(), inputs, sizes, depth + 1);
-    collect_space_image_operands(&value.cons_cdr(), inputs, sizes, depth + 1);
+    collect_space_image_operands(&value.cons_car(), inputs, font, sizes, depth + 1);
+    collect_space_image_operands(&value.cons_cdr(), inputs, font, sizes, depth + 1);
 }
 
 /// Context equivalent to the fields of GNU's `struct it` that

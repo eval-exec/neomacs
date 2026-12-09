@@ -475,7 +475,7 @@ fn resolve_display_replacement_returns_direct_xwidget_media() {
         &DisplayMediaReplacementProperty::Xwidget(media),
         None,
         resolver.default_face(),
-        neomacs_display_protocol::ImageFontContext::Standalone,
+        None,
         DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
         ImageScaleEnvironment::default(),
         None,
@@ -497,7 +497,7 @@ fn resolve_display_replacement_uses_media_placeholder_without_host() {
         &DisplayMediaReplacementProperty::Image,
         None,
         resolver.default_face(),
-        neomacs_display_protocol::ImageFontContext::Standalone,
+        None,
         DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
         ImageScaleEnvironment::default(),
         None,
@@ -821,7 +821,13 @@ fn synchronous_query_resolves_cold_pending_image_via_resolve_image_sync() {
         &spec,
         Some(&host),
         face_resolver.default_face(),
-        neomacs_display_protocol::ImageFontContext::Standalone,
+        Some(
+            neomacs_display_protocol::ImageFaceFont::from_opened_pixels(
+                std::num::NonZeroU32::new(14).unwrap(),
+                "Mono",
+            )
+            .unwrap(),
+        ),
         fallback,
         ImageScaleEnvironment::default(),
         None,
@@ -844,7 +850,13 @@ fn synchronous_query_resolves_cold_pending_image_via_resolve_image_sync() {
         &spec,
         Some(&host),
         face_resolver.default_face(),
-        neomacs_display_protocol::ImageFontContext::Standalone,
+        Some(
+            neomacs_display_protocol::ImageFaceFont::from_opened_pixels(
+                std::num::NonZeroU32::new(14).unwrap(),
+                "Mono",
+            )
+            .unwrap(),
+        ),
         fallback,
         ImageScaleEnvironment::default(),
         None,

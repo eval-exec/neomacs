@@ -10681,7 +10681,8 @@ fn append_lisp_string_to_text_row_resolves_image_display_property_through_displa
         DisplayTabPolicy::from_origin_and_tab_width(text_bounds.x, 8),
     );
     let end = {
-        let mut font_metrics = None;
+        // Certify the image font without relying on the host font catalog.
+        let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
         let mut source_render = text_row_source_render_state(
             &mut builder,
             &mut output_emitter,
@@ -11849,7 +11850,6 @@ fn display_replacement_stretch_append_item_names_cursor_and_extent_policy() {
 
 fn test_display_space_window_params() -> WindowParams {
     WindowParams {
-        image_font_context: neomacs_display_protocol::ImageFontContext::Standalone,
         space_image_catalog: None,
         pending_sync_images: None,
         window_id: 1,
@@ -12221,7 +12221,7 @@ fn display_replacement_media_append_item_resolves_direct_media_property() {
         &replacement,
         None,
         &active_face,
-        neomacs_display_protocol::ImageFontContext::Standalone,
+        None,
         DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
         neovm_core::emacs_core::image_catalog::ImageScaleEnvironment::default(),
         None,
@@ -12252,7 +12252,7 @@ fn display_replacement_media_append_item_resolves_placeholder_item_without_host(
         &DisplayMediaReplacementProperty::Image,
         None,
         &active_face,
-        neomacs_display_protocol::ImageFontContext::Standalone,
+        None,
         DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
         neovm_core::emacs_core::image_catalog::ImageScaleEnvironment::default(),
         None,

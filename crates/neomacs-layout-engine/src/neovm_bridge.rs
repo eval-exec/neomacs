@@ -2817,15 +2817,6 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
     let bidi_paragraph_directions = layout_paragraph_directions(buffer, vars);
     let glyph_matrix_input = window.display()?.glyph_matrix_row_scale.snapshot();
     Some(WindowParams {
-        image_font_context: neomacs_display_protocol::ImageFontContext::from_face(
-            frame.font_pixel_size,
-            if buffer_default_face.font_family.is_empty() {
-                neomacs_display_protocol::face::default_font_family()
-            } else {
-                buffer_default_face.font_family.clone()
-            },
-        )
-        .unwrap_or_default(),
         // Filled in by `resolve_window_display_source_params`, the one place
         // every window's params pass through that also holds the evaluator.
         space_image_catalog: None,

@@ -1256,7 +1256,6 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
             context
                 .display_host
                 .map(|host| crate::display_pixel_calc::PixelCalcImageInputs {
-                    font: neomacs_display_protocol::ImageFontContext::Standalone,
                     catalog: host
                         .image_catalog_shared()
                         .map(crate::types::SharedImageCatalog),
