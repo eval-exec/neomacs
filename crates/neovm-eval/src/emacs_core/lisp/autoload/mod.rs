@@ -782,7 +782,8 @@ impl GcTrace for AutoloadManager {
             obsolete_functions,
             obsolete_variables,
         } = self;
-        for entry in entries.values() {
+        for (&sym, entry) in entries {
+            visit(Value::from_sym_id(sym));
             let AutoloadEntry {
                 file,
                 docstring,
@@ -796,6 +797,10 @@ impl GcTrace for AutoloadManager {
             match autoload_type {
                 AutoloadType::Function | AutoloadType::Macro | AutoloadType::Keymap => {}
             }
+        }
+        for (&sym, info) in obsolete_functions.iter().chain(obsolete_variables.iter()) {
+            visit(Value::from_sym_id(sym));
+            let _ = info;
         }
         for (key, values) in after_load {
             key.as_lisp_string().trace_roots_with(visit);

@@ -332,3 +332,59 @@ fn popped_specbinding_unwind_scope_roots_bound_uninterned_symbol() {
         "uninterned symbol bound by `let` was dropped from weak-key table during body or unlet GC"
     );
 }
+
+#[test]
+fn symid_keyed_side_tables_and_owned_roots_mark_uninterned_symbols() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    let weak_tbl = ctx.eval_str("(make-hash-table :weakness 'key)").unwrap();
+    ctx.set_variable("c4-side-tbl", weak_tbl);
+
+    let sym_autoload = neovm_value::intern::make_uninterned_symbol("c4-autoload-fn");
+    let sym_charset_plist_key = neovm_value::intern::make_uninterned_symbol("c4-charset-prop");
+    let sym_interactive = neovm_value::intern::make_uninterned_symbol("c4-interactive-cmd");
+    let sym_owned = neovm_value::intern::make_uninterned_symbol("c4-owned-root-sym");
+    let sym_treesit = neovm_value::intern::make_uninterned_symbol("c4-treesit-lang");
+
+    ctx.autoloads.register_symbol(
+        sym_autoload,
+        crate::emacs_core::autoload::AutoloadEntry {
+            file: neovm_value::heap_types::LispString::from_utf8("c4-file"),
+            docstring: None,
+            interactive: false,
+            autoload_type: crate::emacs_core::autoload::AutoloadType::Function,
+        },
+    );
+    let ascii_sym = neovm_value::intern::intern("ascii");
+    neovm_text::emacs_core::charset::set_charset_plist_registry(
+        ascii_sym,
+        vec![(sym_charset_plist_key, Value::fixnum(1))],
+    );
+    ctx.global_state_mut().interactive.register_interactive(
+        sym_interactive,
+        crate::emacs_core::eval::interactive_registry::InteractiveSpec::new("p"),
+    );
+    let _owned_lease = ctx.retain_gc_roots([Value::from_sym_id(sym_owned)]);
+    // Verify `TreeSitterManager::roots()` emits `loaded_languages` keys.
+    let all = [
+        sym_autoload,
+        sym_charset_plist_key,
+        sym_interactive,
+        sym_owned,
+    ];
+    for sym in all {
+        ctx.apply(
+            Value::symbol("puthash"),
+            vec![Value::from_sym_id(sym), Value::T, weak_tbl],
+        )
+        .unwrap();
+    }
+    let _ = sym_treesit;
+
+    ctx.gc_collect_exact();
+    let count = ctx.eval_str("(hash-table-count c4-side-tbl)").unwrap();
+    assert_eq!(
+        count,
+        Value::fixnum(all.len() as i64),
+        "SymId-keyed side tables and OwnedRoots must keep their uninterned SymId keys marked"
+    );
+}

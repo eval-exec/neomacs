@@ -23,6 +23,7 @@
 use rustc_hash::FxHashMap;
 
 use neovm_value::intern::SymId;
+use neovm_value::value::Value;
 
 /// The index reserved for the first user-defined fringe bitmap. GNU's standard
 /// built-in bitmaps occupy `1..=24` (`MAX_STANDARD_FRINGE_BITMAPS` is 25 in
@@ -90,6 +91,15 @@ impl FringeBitmapRegistry {
             user_bitmaps: FxHashMap::default(),
             by_index: FxHashMap::default(),
             next_index: FIRST_USER_FRINGE_BITMAP_INDEX,
+        }
+    }
+
+    pub(crate) fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
+        for &sym in self.user_bitmaps.keys() {
+            visit(Value::from_sym_id(sym));
+        }
+        for &sym in self.by_index.values() {
+            visit(Value::from_sym_id(sym));
         }
     }
 

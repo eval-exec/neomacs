@@ -2157,26 +2157,57 @@ pub fn install_charset_registry_handle(handle: &CharsetRegistryHandle) {
 #[doc(hidden)]
 pub fn collect_charset_registry_gc_roots(handle: &CharsetRegistryHandle, roots: &mut Vec<Value>) {
     let registry = handle.borrow_for_gc("charset_registry");
-    for info in registry.charsets.values() {
+    for (&name, info) in &registry.charsets {
+        roots.push(Value::from_sym_id(name));
         if !info.unify_map.is_nil() {
             roots.push(info.unify_map);
         }
-        roots.extend(info.plist.as_slice().iter().map(|(_, value)| *value));
+        for &(key, value) in info.plist.as_slice() {
+            roots.push(Value::from_sym_id(key));
+            roots.push(value);
+        }
     }
     // A redefinition detaches the alias's vector from `CharsetInfo`. Root a
     // slot only while some binding still holds it. An abandoned slot is
     // cleared in `release_plist_slot` and must not keep those values alive.
     let mut referenced = vec![false; registry.plists.len()];
-    for binding in registry.bindings.values() {
+    for (&name, binding) in &registry.bindings {
+        roots.push(Value::from_sym_id(name));
         if let Some(flag) = referenced.get_mut(binding.plist as usize) {
             *flag = true;
+        }
+    }
+    for (&alias, &target) in &registry.aliases {
+        roots.push(Value::from_sym_id(alias));
+        roots.push(Value::from_sym_id(target));
+    }
+    for &name in registry.iso_charset_table.values() {
+        roots.push(Value::from_sym_id(name));
+    }
+    for (&name, &published) in &registry.published_names {
+        roots.push(Value::from_sym_id(name));
+        roots.push(Value::from_sym_id(published));
+    }
+    for &member in &registry.iso2022_members {
+        roots.push(Value::from_sym_id(member));
+    }
+    for &coding in registry.coding_iso2022_epochs.keys() {
+        roots.push(Value::from_sym_id(coding));
+    }
+    for (&coding, members) in &registry.coding_iso2022_members {
+        roots.push(Value::from_sym_id(coding));
+        for &member in members {
+            roots.push(Value::from_sym_id(member));
         }
     }
     for (index, slot) in registry.plists.iter().enumerate() {
         if !referenced[index] {
             continue;
         }
-        roots.extend(slot.plist.as_slice().iter().map(|(_, value)| *value));
+        for &(key, value) in slot.plist.as_slice() {
+            roots.push(Value::from_sym_id(key));
+            roots.push(value);
+        }
         if let Some(lisp) = slot.lisp {
             roots.push(lisp);
         }

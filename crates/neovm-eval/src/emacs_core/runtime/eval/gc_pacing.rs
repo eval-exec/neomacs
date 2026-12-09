@@ -285,7 +285,9 @@ impl Context {
             }
         }
         for frame in &self.bc_frames {
-            if frame.fun.is_heap_object() {
+            if frame.fun.is_heap_object()
+                || (frame.fun.is_bare_symbol() && !frame.fun.is_nil() && !frame.fun.is_t())
+            {
                 visit(frame.fun);
             }
         }
@@ -558,6 +560,9 @@ impl Context {
             self.global_state().trace_world_manager_roots(group, visit);
             group("watchers");
             self.watchers.trace_roots_with(visit);
+            for &sym in &self.active_variable_watchers {
+                visit(Value::from_sym_id(sym));
+            }
         }
         group("custom");
         self.custom.trace_roots_with(visit);

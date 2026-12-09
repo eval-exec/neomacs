@@ -280,13 +280,18 @@ impl WhereIsReverseIndex {
         for (definition, sequences) in sequences_by_definition {
             definition.trace_roots_with(&mut |root| roots.push(root));
             for event in sequences.iter().flatten() {
-                if event.is_heap_object() {
+                if event.is_heap_object()
+                    || (event.is_bare_symbol() && !event.is_nil() && !event.is_t())
+                {
                     roots.push(*event);
                 }
             }
         }
-        for remapping in remapping_by_command.values() {
-            if remapping.is_heap_object() {
+        for (&sym, remapping) in remapping_by_command {
+            roots.push(Value::from_sym_id(sym));
+            if remapping.is_heap_object()
+                || (remapping.is_bare_symbol() && !remapping.is_nil() && !remapping.is_t())
+            {
                 roots.push(*remapping);
             }
         }
@@ -349,7 +354,9 @@ impl InteractiveRegistry {
     /// Register a function symbol as interactive with the given spec.
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn register_interactive(&mut self, symbol: SymId, spec: InteractiveSpec) {
-        if spec.spec.is_heap_object() {
+        if spec.spec.is_heap_object()
+            || (spec.spec.is_bare_symbol() && !spec.spec.is_nil() && !spec.spec.is_t())
+        {
             self.heap_specs.insert(symbol, spec.spec);
         } else {
             // A re-registration can replace a heap spec with a non-heap one.
@@ -488,7 +495,11 @@ impl InteractiveRegistry {
 
     #[doc(hidden)]
     pub fn trace_roots_with(&self, visit: &mut (impl FnMut(Value) + ?Sized)) {
-        for spec in self.heap_specs.values() {
+        for &sym in self.specs.keys() {
+            visit(Value::from_sym_id(sym));
+        }
+        for (&sym, spec) in &self.heap_specs {
+            visit(Value::from_sym_id(sym));
             visit(*spec);
         }
         if let Some(index) = &self.where_is_reverse_index {

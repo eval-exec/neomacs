@@ -814,7 +814,8 @@ impl GcTrace for ModeRegistry {
             custom_groups,
             fundamental_mode,
         } = self;
-        for mode in major_modes.values() {
+        for (&sym, mode) in major_modes {
+            roots.push(Value::from_sym_id(sym));
             let MajorMode {
                 pretty_name,
                 parent,
@@ -863,7 +864,8 @@ impl GcTrace for ModeRegistry {
                 }
             }
         }
-        for mode in minor_modes.values() {
+        for (&sym, mode) in minor_modes {
+            roots.push(Value::from_sym_id(sym));
             let MinorMode {
                 lighter,
                 keymap_name,
@@ -896,7 +898,8 @@ impl GcTrace for ModeRegistry {
             roots.push(*mode);
         }
         roots.push(*fundamental_mode);
-        for var in custom_variables.values() {
+        for (&sym, var) in custom_variables {
+            roots.push(Value::from_sym_id(sym));
             let CustomVariable {
                 default_value,
                 doc,
@@ -924,7 +927,8 @@ impl GcTrace for ModeRegistry {
                 tag.trace_roots(roots);
             }
         }
-        for group in custom_groups.values() {
+        for (&sym, group) in custom_groups {
+            roots.push(Value::from_sym_id(sym));
             let CustomGroup {
                 doc,
                 parent,

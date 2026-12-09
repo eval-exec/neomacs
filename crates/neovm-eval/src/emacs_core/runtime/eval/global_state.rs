@@ -312,9 +312,7 @@ impl GlobalState {
             // Symbol ids of the features being required (fns.c
             // `require_nesting_list`); untraced, as on the Context before B9.
             require_stack: _,
-            // Holds `SymId`s for defined fringe bitmaps; rooted via the
-            // `fringe-bitmaps` Lisp variable (matching GNU).
-            fringe_bitmaps: _,
+            fringe_bitmaps,
             message_log_need_newline: _,
             noninteractive_need_newline: _,
             message_buf_print: _,
@@ -380,6 +378,8 @@ impl GlobalState {
         native_tool_bar_dispatch.trace_roots_with(visit);
         group("modes");
         modes.trace_roots_with(visit);
+        group("fringe_bitmaps");
+        fringe_bitmaps.trace_roots_with(visit);
     }
 }
 
