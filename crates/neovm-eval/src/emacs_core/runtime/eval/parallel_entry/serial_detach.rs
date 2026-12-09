@@ -415,43 +415,10 @@ static_assertions::assert_not_impl_any!(DetachedHostBindings: Send, Sync, Clone,
 static_assertions::assert_not_impl_any!(DetachedTls: Send, Sync, Clone, Copy);
 static_assertions::assert_not_impl_any!(DetachedOwner: Send, Sync, Clone, Copy);
 
-/// Aborts the process when a panic unwinds out of a detach or reattach. The
-/// owner would be left half-detached (bindings out with the TLS up, or the
-/// TLS reset with the bindings still out), which nothing can repair.
-///
-/// Uses an explicit `armed` flag rather than `std::thread::panicking()` alone
-/// (matching `world_seat.rs` and `green/switch.rs`) so clean detach/reattach
-/// sequences executed during an outer unwind disarm cleanly instead of falsely
-/// aborting the process.
-///
-/// Every normal exit must call `disarm()`; an early `?`/`return` inside the
-/// window aborts.
-struct AbortOnPanic {
-    step: &'static str,
-    armed: bool,
-}
+use crate::emacs_core::eval::AbortOnUnwind;
 
-impl AbortOnPanic {
-    fn new(step: &'static str) -> Self {
-        Self { step, armed: true }
-    }
-
-    fn disarm(mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for AbortOnPanic {
-    fn drop(&mut self) {
-        if self.armed {
-            tracing::error!(
-                step = self.step,
-                "a serial owner panicked between its detach steps; it would stay half-detached, so the process aborts"
-            );
-            std::process::abort();
-        }
-    }
-}
+const SERIAL_DETACH_ABORT_REASON: &str =
+    "a serial owner panicked between its detach steps; it would stay half-detached, so the process aborts";
 
 impl Context {
     /// Take this owner off its OS thread at the end of a serial turn: refuse
@@ -471,7 +438,7 @@ impl Context {
         // is attached again.
         let snapshot = DetachedSnapshot::take(self);
         neovm_value::tagged::mutate::assert_no_heap_mut_closure();
-        let abort = AbortOnPanic::new("detach");
+        let abort = AbortOnUnwind::arm("detach", SERIAL_DETACH_ABORT_REASON);
         let saved_thread_id = self.threads.current_thread_id();
         // Record this owner's current buffer on its thread record before
         // parking (GNU `release_global_lock`, `src/thread.c:105-110`;
@@ -541,7 +508,7 @@ impl Context {
         // is attached again.
         let snapshot = DetachedSnapshot::take(self);
         neovm_value::tagged::mutate::assert_no_heap_mut_closure();
-        let abort = AbortOnPanic::new("serial-collect-detach");
+        let abort = AbortOnUnwind::arm("serial-collect-detach", SERIAL_DETACH_ABORT_REASON);
         let saved_thread_id = self.threads.current_thread_id();
         // Record this owner's current buffer on its thread record before
         // parking (GNU `release_global_lock`, `src/thread.c:105-110`;
@@ -734,7 +701,7 @@ impl Context {
         if self.serial_world_held_elsewhere() {
             return Err((detached, HostRefusal::WorldHeldElsewhere));
         }
-        let abort = AbortOnPanic::new("reattach");
+        let abort = AbortOnUnwind::arm("reattach", SERIAL_DETACH_ABORT_REASON);
         let DetachedOwner {
             host,
             tls: DetachedTls { .. },
