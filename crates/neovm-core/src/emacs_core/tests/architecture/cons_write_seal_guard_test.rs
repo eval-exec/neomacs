@@ -9,7 +9,7 @@
 //!    modules.
 //! 3. `ReclaimedConsSlot::from_raw` and `ConsCell::link_free_list` appear ONLY
 //!    in the audited GC sweep/free-list modules.
-//! 4. `BoundConsWriteSink::from_validated` appears ONLY in `tagged/gc.rs`
+//! 4. `BoundConsWriteSink::from_validated` appears ONLY in `tagged/gc/cons_write_sink.rs`
 //!    (`TaggedHeap::install_cons_write_sink`).
 //! 5. No production JIT file emits a Cranelift `.store(` or `store_word(` with
 //!    an offset derived from `ConsCell::CAR_OFFSET`, `ConsCell::CDR_OFFSET`,
@@ -47,7 +47,8 @@ const ALLOWED_FREE_LIST_FILES: &[&str] = &[
     "tagged/gc/cons_allocator.rs",
 ];
 
-const ALLOWED_BOUND_SINK_FILES: &[&str] = &["tagged/cons_cell/sink.rs", "tagged/gc.rs"];
+const ALLOWED_BOUND_SINK_FILES: &[&str] =
+    &["tagged/cons_cell/sink.rs", "tagged/gc/cons_write_sink.rs"];
 
 /// Production modules allowed to handle raw `*mut ConsCell` / `.cast::<ConsCell>()`.
 /// `runtime/pdump/mapped_heap.rs` and `runtime/pdump/convert.rs` are pre-install
