@@ -1101,7 +1101,9 @@ impl Drop for InitialTerminalFaces<'_> {
             }
             frame.face_realization.invalidate();
         }
-        *self.context.face_table_mut() = self.runtime.clone();
+        let mut restored = self.runtime.clone();
+        restored.set_platform_colors(self.context.platform_colors_arc());
+        *self.context.face_table_mut() = restored;
     }
 }
 

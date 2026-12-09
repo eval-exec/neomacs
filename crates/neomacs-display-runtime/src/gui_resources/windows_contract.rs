@@ -1,12 +1,16 @@
 //! Pure Win32 resource and logical system color rules, shared with the Windows
 //! registry adapter and unit-tested on every host platform.
+//!
+//! All Windows GNU Emacs 31.1 behavioral contracts referenced in this module
+//! (`src/w32reg.c`, `src/w32fns.c` at commit `a360712c9d`) are source contracts
+//! and **UNATTESTED** against a Windows GNU Emacs 31.1 oracle binary.
 
 /// Prefix GNU prepends onto each `Control Panel\Colors` registry value name
-/// (`src/w32fns.c:125` `#define SYSTEM_COLOR_PREFIX "System"`).
+/// (`src/w32fns.c:125` `#define SYSTEM_COLOR_PREFIX "System"`, **UNATTESTED**).
 pub const SYSTEM_COLOR_PREFIX: &str = "System";
 
-/// GNU `SYSTEM_DEFAULT_RESOURCES` (`src/w32reg.c:32-44`), keyed by attribute
-/// suffix after `<instance>.`.
+/// GNU `SYSTEM_DEFAULT_RESOURCES` (`src/w32reg.c:32-44`, **UNATTESTED**), keyed
+/// by attribute suffix after `<instance>.`.
 const SYSTEM_DEFAULT_RESOURCES: &[(&str, &str)] = &[
     ("foreground", "SystemWindowText"),
     ("background", "SystemWindow"),
@@ -24,13 +28,15 @@ const SYSTEM_DEFAULT_RESOURCES: &[(&str, &str)] = &[
 /// Look up a Windows `SYSTEM_DEFAULT_RESOURCES` fallback for a normalized
 /// resource `name` (`<instance>.<attribute>`).
 ///
-/// GNU Emacs (`src/w32reg.c:69, 137`) looks up `name` (never `class`)
-/// case-insensitively against `"emacs.<attr>"` entries, so its default
+/// GNU Emacs (`src/w32reg.c:69, 137`, **UNATTESTED**) looks up `name` (never
+/// `class`) case-insensitively against `"emacs.<attr>"` entries, so its default
 /// `emacs.exe` invocation (`x-resource-name` `"emacs"`) receives Windows system
-/// color defaults while a custom `-name foo` does not. Neomacs ships as
-/// `neomacs.exe` (stripped `x-resource-name` `"neomacs"`), so this deliberate
-/// instance-name mapping accepts both `"emacs."` and `"neomacs."` while
-/// preserving GNU's `None` result for any custom instance name.
+/// color defaults while a custom `-name foo` does not.
+///
+/// **Deliberate deviation (AGENTS.md §7):** Neomacs ships as `neomacs.exe`
+/// (stripped `x-resource-name` `"neomacs"`), so this lookup accepts both
+/// `"emacs."` and `"neomacs."` while preserving GNU's `None` result for any
+/// custom instance name.
 #[must_use]
 pub fn system_default_resource(name: &str) -> Option<&'static str> {
     let (instance, attribute) = name.split_once('.')?;
@@ -45,8 +51,11 @@ pub fn system_default_resource(name: &str) -> Option<&'static str> {
 
 /// Parse one C `sscanf` `%u` field: skip ASCII whitespace (` `, `\t`, `\n`,
 /// `\r`, `\x0b`, `\x0c`), accept an optional `'+'` or `'-'` sign followed by
-/// one or more ASCII decimal digits, wrap modulo `2^32` on `'-'`, and stop at
-/// the first non-digit byte.
+/// one or more ASCII decimal digits, wrap modulo `2^32` on overflow or `'-'`,
+/// and stop at the first non-digit byte.
+///
+/// Note: decimal overflow beyond `u32::MAX` wraps here; in C `sscanf("%u")`,
+/// overflow is undefined behavior / implementation-defined.
 fn scan_c_uint(mut bytes: &[u8]) -> Option<(u32, &[u8])> {
     while let Some(&b) = bytes.first() {
         if matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
