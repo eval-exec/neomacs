@@ -1443,11 +1443,14 @@ impl IntervalTree {
         f(&self.exposed_plists.borrow())
     }
 
-    fn exposed_may_contain_any(&self, names: &[Value]) -> bool {
+    fn exposed_may_contain_any(&self, names: &[Value], require_proper_spines: bool) -> bool {
         self.has_exposed_nodes()
             && self.with_exposed_nodes(|ids| {
-                self.exposed_names
-                    .may_contain_any(names, ids.iter().map(|&id| self.nodes[id].plist))
+                self.exposed_names.may_contain_any(
+                    names,
+                    ids.iter().map(|&id| self.nodes[id].plist),
+                    require_proper_spines,
+                )
             })
     }
 
@@ -3484,7 +3487,11 @@ impl ConservativePropertyNames {
 /// enclosing captures so a point read can observe only its own plist.
 #[derive(Debug)]
 enum ExposedNameSummary {
-    Observed(ConservativePropertyNames, CollectionReads),
+    Observed {
+        names: ConservativePropertyNames,
+        reads: CollectionReads,
+        proper_spines: bool,
+    },
     // A bounded collection capture can run out of room. Keeping a
     // conservative result avoids repeating a large scan on every query.
     Unavailable,
@@ -3504,25 +3511,39 @@ impl ExposedNameCache {
         self.0.borrow_mut().take();
     }
 
-    fn may_contain_any(&self, names: &[Value], plists: impl Iterator<Item = Value>) -> bool {
+    fn may_contain_any(
+        &self,
+        names: &[Value],
+        plists: impl Iterator<Item = Value>,
+        require_proper_spines: bool,
+    ) -> bool {
         // An enclosing capture would have to observe every exposed spine to
         // prove global absence. Leave that query conservative and let callers
         // observe whichever range or plist they actually inspect.
         if collection_reads::is_active() {
             return true;
         }
+        let possibly_present = |known: &ConservativePropertyNames, proper_spines: bool| {
+            (require_proper_spines && !proper_spines)
+                || names
+                    .iter()
+                    .any(|&name| known.presence(name) == PropertyNamePresence::PossiblyPresent)
+        };
         let mut cached = self.0.borrow_mut();
         match cached.as_deref() {
-            Some(ExposedNameSummary::Observed(known, reads)) if reads.unchanged_and_observe() => {
-                return names
-                    .iter()
-                    .any(|&name| known.presence(name) == PropertyNamePresence::PossiblyPresent);
+            Some(ExposedNameSummary::Observed {
+                names,
+                reads,
+                proper_spines,
+            }) if reads.unchanged_and_observe() => {
+                return possibly_present(names, *proper_spines);
             }
             Some(ExposedNameSummary::Unavailable) => return true,
             _ => {}
         }
-        let (known, reads) = collection_reads::capture(|| {
+        let ((known, proper_spines), reads) = collection_reads::capture(|| {
             let mut known = ConservativePropertyNames::default();
+            let mut proper_spines = true;
             for mut tail in plists {
                 // Follow the raw spine conservatively even after a Lisp splice.
                 // The individual cons accessors record the actual reads.
@@ -3538,17 +3559,20 @@ impl ExposedNameCache {
                         break;
                     }
                 }
+                proper_spines &= tail.is_nil();
             }
-            known
+            (known, proper_spines)
         });
         let Some(reads) = reads else {
             *cached = Some(Box::new(ExposedNameSummary::Unavailable));
             return true;
         };
-        let present = names
-            .iter()
-            .any(|&name| known.presence(name) == PropertyNamePresence::PossiblyPresent);
-        *cached = Some(Box::new(ExposedNameSummary::Observed(known, reads)));
+        let present = possibly_present(&known, proper_spines);
+        *cached = Some(Box::new(ExposedNameSummary::Observed {
+            names: known,
+            reads,
+            proper_spines,
+        }));
         present
     }
 }
@@ -3620,9 +3644,11 @@ impl TextPropertyReadView {
             || !self.plist_revisions.typed_writes_are_current()
             || self.property_names.presence(name) == PropertyNamePresence::PossiblyPresent
             || (!self.exposed_plists.is_empty()
-                && self
-                    .exposed_names
-                    .may_contain_any(&[name], self.exposed_plists.iter().copied()))
+                && self.exposed_names.may_contain_any(
+                    &[name],
+                    self.exposed_plists.iter().copied(),
+                    false,
+                ))
         {
             PropertyNamePresence::PossiblyPresent
         } else {
@@ -4243,7 +4269,7 @@ impl TextPropertyTable {
         self.refresh_plist_observations();
         if !self.plist_revisions.typed_writes_are_current()
             || self.property_names.borrow().presence(name) == PropertyNamePresence::PossiblyPresent
-            || self.intervals.exposed_may_contain_any(&[name])
+            || self.intervals.exposed_may_contain_any(&[name], false)
         {
             PropertyNamePresence::PossiblyPresent
         } else {
@@ -4256,7 +4282,7 @@ impl TextPropertyTable {
         self.refresh_plist_observations();
         self.plist_revisions.typed_writes_are_current()
             && self.property_names.borrow().presence(name) == PropertyNamePresence::DefinitelyAbsent
-            && !self.intervals.exposed_may_contain_any(&[name])
+            && !self.intervals.exposed_may_contain_any(&[name], false)
     }
 
     /// Whether the table's revisions cover all spines it still references.
@@ -5399,6 +5425,22 @@ impl TextPropertyTable {
         Ok(())
     }
 
+    /// Whether a scan can ignore both interval syntax keys despite exposed plists.
+    /// Callers must separately rule out aliases and default text properties.
+    #[doc(hidden)]
+    pub fn can_ignore_syntax_properties_with_exposed_plists(&self) -> bool {
+        if collection_reads::is_active() {
+            return false;
+        }
+        self.refresh_plist_observations();
+        self.intervals.has_exposed_nodes()
+            && self.plist_revisions.typed_writes_are_current()
+            && !self.has_any_indexed_syntax_prop_interval()
+            && !self
+                .intervals
+                .exposed_may_contain_any(&syntax_relevant_names(), true)
+    }
+
     /// Whether ANY interval in the table carries a syntax-relevant plist key
     /// (see the `syntax_prop_any` field doc for the lazy memo contract).
     fn has_any_syntax_prop_interval(&self) -> bool {
@@ -5412,7 +5454,7 @@ impl TextPropertyTable {
         self.has_any_indexed_syntax_prop_interval()
             || self
                 .intervals
-                .exposed_may_contain_any(&syntax_relevant_names())
+                .exposed_may_contain_any(&syntax_relevant_names(), false)
     }
 
     fn has_any_indexed_syntax_prop_interval(&self) -> bool {

@@ -3,7 +3,8 @@
 use super::*;
 use crate::display_origin::{DisplayOrigin, OverlayStringKind};
 use crate::display_source::{
-    DisplayItemSource, DisplaySourceContext, LispStringSourceCursor, LispStringSourceOrigin,
+    DisplayItemSource, DisplaySourceContext, LispStringInvisibility, LispStringSourceCursor,
+    LispStringSourceOrigin,
 };
 use crate::display_source_resolver::{
     DisplayDefaultFaceInstallPolicy, DisplaySourcePropertyResolver, DisplaySourceResolveState,
@@ -136,7 +137,11 @@ pub(super) fn capture_insertions<B: LayoutBufferView>(
                 .sequence_member(index, strings.strings().len()),
             string_roots.clone(),
         )
-        .ok_or(RowProgramError::Unsupported)?;
+        .ok_or(RowProgramError::Unsupported)?
+        .with_invisibility(LispStringInvisibility::capture(
+            context.buffer(),
+            string_roots,
+        ));
         let start_index = items.len();
         append_source(
             context,
@@ -289,7 +294,11 @@ pub(super) fn capture_replacement<B: LayoutBufferView>(
     .with_pointer_appearance(descriptor.pointer_appearance().cloned())
     .with_box_boundaries(descriptor.box_boundaries())
     .into_source(base.face_id(), string_roots.clone())
-    .ok_or(RowProgramError::Unsupported)?;
+    .ok_or(RowProgramError::Unsupported)?
+    .with_invisibility(LispStringInvisibility::capture(
+        context.buffer(),
+        string_roots,
+    ));
     let (measurement_face, resolved) =
         context.resolve_routed_position_face(face_ids, descriptor.anchor_charpos());
     faces.push(PendingDisplaySourceFace::new(measurement_face, resolved));

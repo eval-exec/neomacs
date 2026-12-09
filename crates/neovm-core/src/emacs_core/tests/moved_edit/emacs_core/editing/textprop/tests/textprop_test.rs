@@ -423,7 +423,7 @@ fn plain_insert_splits_inserted_nil_interval_like_gnu_graft() {
     let shape: Vec<_> = buffer
         .expose_text_props_object_interval_plist_runs()
         .into_iter()
-        .map(|run| (run.start().get(), run.end().get(), run.plist().is_nil()))
+        .map(|(start, end, plist)| (start.get(), end.get(), plist.is_nil()))
         .collect();
 
     assert_eq!(

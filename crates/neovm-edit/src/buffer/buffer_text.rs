@@ -1944,6 +1944,13 @@ impl BufferText {
             .plist_facts_are_current_in_range(range)
     }
 
+    pub(crate) fn can_ignore_syntax_properties_with_exposed_plists(&self) -> bool {
+        self.storage
+            .borrow()
+            .text_props
+            .can_ignore_syntax_properties_with_exposed_plists()
+    }
+
     /// GNU `buffer_intervals (buffer) != NULL`: the interval tree exists,
     /// even when it currently carries no properties. Sticky across property
     /// removal; cleared only where GNU sets the tree to NULL.

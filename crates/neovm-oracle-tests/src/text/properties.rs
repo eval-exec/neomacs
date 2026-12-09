@@ -421,9 +421,20 @@ fn oracle_prop_live_syntax_table_plist_edits_change_scans() {
      (put-text-property 1 2 'syntax-table (string-to-syntax "w"))
      (put-text-property 2 3 'face (string-to-syntax "."))
      (setcar (text-properties-at 2) 'syntax-table)
-     (list (syntax-class (syntax-after 2)) (scan-sexps 4 -1)))))
+     (list (syntax-class (syntax-after 2)) (scan-sexps 4 -1))))
+ (with-temp-buffer
+   (let ((parse-sexp-lookup-properties t))
+     (insert "x a b c d e f g h i j")
+     (put-text-property 1 2 'face (string-to-syntax "("))
+     (let* ((plist (text-properties-at 1))
+            (warm (car (parse-partial-sexp 1 (point-max)))))
+       (parse-partial-sexp 1 (point-max))
+       (setcar plist 'syntax-table)
+       (let ((changed (car (parse-partial-sexp 1 (point-max)))))
+         (setcar plist 'face)
+         (list warm changed (car (parse-partial-sexp 1 (point-max)))))))))
 "##;
-    let expect = expect_test::expect![[r#""OK ((3 1 2) (1 2) (1 3))""#]];
+    let expect = expect_test::expect![[r#""OK ((3 1 2) (1 2) (1 3) (0 1 0))""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
 

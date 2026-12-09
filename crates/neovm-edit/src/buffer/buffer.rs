@@ -4568,6 +4568,11 @@ impl Buffer {
         self.text.text_props_plist_facts_are_current_in_range(range)
     }
 
+    #[doc(hidden)]
+    pub fn can_ignore_syntax_properties_with_exposed_plists(&self) -> bool {
+        self.text.can_ignore_syntax_properties_with_exposed_plists()
+    }
+
     /// GNU `buffer_intervals (buffer) != NULL`: the interval tree exists,
     /// even if every property has been removed. `current_column` dispatches
     /// on this state (`src/indent.c:365-370`).

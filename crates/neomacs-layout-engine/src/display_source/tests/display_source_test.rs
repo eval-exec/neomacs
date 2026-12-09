@@ -791,14 +791,18 @@ fn nested_boxed_string_uses_distinct_underlying_faces_at_each_boundary() {
     let mut resolver = BoxedFaceResolver;
     let mut context = DisplaySourceContext::with_face_resolver(&mut resolver);
 
-    let LispStringAction::Emit(text) =
-        frame.next_action(&mut context, TtyGlyphlessCharDisplay::default())
-    else {
+    let LispStringAction::Emit(text) = frame.next_action(
+        &mut context,
+        TtyGlyphlessCharDisplay::default(),
+        &LispStringInvisibility::default(),
+    ) else {
         panic!("text item");
     };
-    let LispStringAction::Emit(newline) =
-        frame.next_action(&mut context, TtyGlyphlessCharDisplay::default())
-    else {
+    let LispStringAction::Emit(newline) = frame.next_action(
+        &mut context,
+        TtyGlyphlessCharDisplay::default(),
+        &LispStringInvisibility::default(),
+    ) else {
         panic!("newline item");
     };
 
@@ -1354,6 +1358,120 @@ fn lisp_string_source_cursor_resolves_face_property() {
     assert_eq!(items[0].face, RenderFaceRef::FaceId(FaceId::new(3)));
     assert_eq!(items[1].face, RenderFaceRef::FaceId(FaceId::new(7)));
     assert_eq!(items[2].face, RenderFaceRef::FaceId(FaceId::new(3)));
+}
+
+#[test]
+fn lisp_string_source_cursor_reads_live_invisibility_and_preserves_source_spans() {
+    use neovm_core::emacs_core::value::borrow_string_text_properties_table_for_value;
+
+    let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let scope = StringSourceRootScope::Rooted(eval.owned_root_retainer());
+    let buffer = eval.buffer_manager().current_buffer().unwrap();
+    let value = Value::string_with_text_properties(
+        "aaX\nYzz",
+        vec![StringTextPropertyRun {
+            start: 2,
+            end: 5,
+            plist: Value::list(vec![Value::symbol("probe"), Value::T]),
+        }],
+    );
+    let make_source = || {
+        LispStringSourceCursor::new(
+            14,
+            value,
+            RenderFaceRef::FaceId(FaceId::new(3)),
+            LispStringSourceOrigin::Normal,
+            scope.clone(),
+        )
+        .expect("string source")
+        .with_invisibility(LispStringInvisibility::capture(buffer, &scope))
+    };
+    let warm = collect_items(&mut make_source());
+    assert!(
+        warm.iter()
+            .any(|item| matches!(item.kind, DisplayItemKind::RowBreak(_)))
+    );
+
+    // Keep an existing projected frame as well as checking a fresh cursor.
+    let mut captured = make_source();
+    let table = borrow_string_text_properties_table_for_value(value).unwrap();
+    table
+        .get_properties_plist_value_at_char_pos(CharPos0::new(2))
+        .set_car(Value::symbol("invisible"));
+
+    for items in [
+        collect_items(&mut captured),
+        collect_items(&mut make_source()),
+    ] {
+        assert_eq!(items.len(), 2);
+        assert_eq!(item_texts(&items), ["aa", "zz"]);
+        assert_eq!(
+            items[1].span,
+            SourceSpan::new(
+                DisplaySourcePosition::lisp_string(14, 5, 5),
+                DisplaySourcePosition::lisp_string(14, 7, 7),
+            ),
+        );
+    }
+}
+
+#[test]
+fn lisp_string_source_cursor_groups_invisible_runs_and_draws_one_ellipsis() {
+    let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let scope = StringSourceRootScope::Rooted(eval.owned_root_retainer());
+    let ordinary = Value::symbol("string-hidden");
+    let folded = Value::symbol("string-folded");
+    let value = Value::string_with_text_properties(
+        "AqxyZ",
+        vec![
+            StringTextPropertyRun {
+                start: 1,
+                end: 2,
+                plist: Value::list(vec![
+                    Value::symbol("invisible"),
+                    ordinary,
+                    Value::symbol("display"),
+                    Value::string("R"),
+                ]),
+            },
+            StringTextPropertyRun {
+                start: 2,
+                end: 3,
+                plist: Value::list(vec![Value::symbol("invisible"), ordinary]),
+            },
+            StringTextPropertyRun {
+                start: 3,
+                end: 4,
+                plist: Value::list(vec![
+                    Value::symbol("invisible"),
+                    folded,
+                    Value::symbol("display"),
+                    Value::string("skipped replacement"),
+                ]),
+            },
+        ],
+    );
+    let mut source = LispStringSourceCursor::new(
+        15,
+        value,
+        RenderFaceRef::FaceId(FaceId::new(3)),
+        LispStringSourceOrigin::Normal,
+        scope,
+    )
+    .expect("string source")
+    .with_invisibility(LispStringInvisibility {
+        spec: Value::list(vec![ordinary, Value::cons(folded, Value::T)]),
+        ..Default::default()
+    });
+    let items = collect_items(&mut source);
+    assert_eq!(item_texts(&items), ["A", "R", "...", "Z"]);
+    assert_eq!(
+        items[2].span,
+        SourceSpan::new(
+            DisplaySourcePosition::lisp_string(15, 2, 2),
+            DisplaySourcePosition::lisp_string(15, 4, 4),
+        ),
+    );
 }
 
 #[test]
@@ -4362,7 +4480,11 @@ fn r2_check_display_consumer_intervals(interval_count: usize, cursor: bool) {
         )
         .expect("actual Lisp string source frame");
         r2_consume_alternating_display_items(
-            || match source.next_action(&mut context, TtyGlyphlessCharDisplay::default()) {
+            || match source.next_action(
+                &mut context,
+                TtyGlyphlessCharDisplay::default(),
+                &LispStringInvisibility::default(),
+            ) {
                 LispStringAction::Emit(item) => Some(item),
                 LispStringAction::PopFrame => None,
                 _ => panic!("face-only source must emit text or finish"),
@@ -4562,9 +4684,11 @@ fn rooted_lisp_string_frame_keeps_detached_face_operands_through_callback_gc() {
         // allocations precede the first callback in this face-only fixture.
         let mut context = DisplaySourceContext::with_face_resolver(&mut resolver);
         for (index, text) in ["a", "b"].into_iter().enumerate() {
-            let LispStringAction::Emit(item) =
-                frame.next_action(&mut context, TtyGlyphlessCharDisplay::default())
-            else {
+            let LispStringAction::Emit(item) = frame.next_action(
+                &mut context,
+                TtyGlyphlessCharDisplay::default(),
+                &LispStringInvisibility::default(),
+            ) else {
                 panic!("the captured character must produce a real frame item");
             };
             assert_eq!(
@@ -4585,7 +4709,11 @@ fn rooted_lisp_string_frame_keeps_detached_face_operands_through_callback_gc() {
             assert_eq!(run.text.as_ref(), text);
         }
         assert!(matches!(
-            frame.next_action(&mut context, TtyGlyphlessCharDisplay::default()),
+            frame.next_action(
+                &mut context,
+                TtyGlyphlessCharDisplay::default(),
+                &LispStringInvisibility::default(),
+            ),
             LispStringAction::PopFrame
         ));
         drop(context);

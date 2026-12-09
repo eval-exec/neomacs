@@ -8047,6 +8047,18 @@ pub fn builtin_parse_partial_sexp_6<H: TextHost>(
         eval.buffers(),
         eval.symbol_mode(),
     );
+    // On this scan, proven-absent keys resolve exactly like Ignore. The
+    // cache key then separates this answer from scans that read interval
+    // properties after a Lisp mutation makes either key present.
+    let props = match props {
+        SyntaxProperties::Honor(resolver)
+            if resolver.supports_presence_coalescing()
+                && buf.can_ignore_syntax_properties_with_exposed_plists() =>
+        {
+            SyntaxProperties::Ignore
+        }
+        _ => props,
+    };
     let escape_policy = CommentEndEscapePolicy::for_context(eval);
     let cache_mode = parse_cache::parse_cache_mode();
     // Short misses use the same plain entry point as cache-off queries. Decide

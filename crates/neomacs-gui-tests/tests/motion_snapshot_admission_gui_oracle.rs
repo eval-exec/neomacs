@@ -14,6 +14,9 @@ use std::time::Duration;
 
 const FIXTURE: &str = "crates/neomacs-gui-tests/fixtures/motion-snapshot-admission-oracle.el";
 const SCENARIO: &str = "motion-snapshot-admission-oracle";
+const LIVE_PLIST_FIXTURE: &str =
+    "crates/neomacs-gui-tests/fixtures/cached-vertical-motion-live-plist.el";
+const LIVE_PLIST_CASE_ENV: &str = "NEOMACS_LIVE_PLIST_MOTION_CASE";
 const RESULT_ENV: &str = "NEOMACS_MOTION_SNAPSHOT_ADMISSION_RESULT";
 
 fn gnu_binary() -> PathBuf {
@@ -29,16 +32,61 @@ fn neomacs_binary(root: &Path) -> PathBuf {
 #[test]
 // Prerequisites: requires GNU GUI Emacs and Xvfb.
 fn motion_snapshot_admission_matches_gnu() {
+    check_motion_fixture(
+        SCENARIO,
+        FIXTURE,
+        None,
+        &[
+            "7-overlay-live-plist warm=(2 7) raw=(3 6) forced=(3 6) display=t",
+            "7-overlay-exhausted motion=(2 5)",
+            "8-buffer-live-plist warm=(2 7) raw=(2 10) visible_changed=t posn_changed=t invisible=t",
+            "8-string-live-plist display changed=t",
+            "8-string-live-plist overlay-display changed=t",
+            "8-string-live-plist line-prefix changed=t",
+            "8-string-live-plist wrap-prefix changed=t",
+            "9-overlay-targets before-string motion=((3 6) (3 6) (4 7))",
+            "9-overlay-targets after-string motion=((3 6) (3 6) (4 7))",
+            "9-overlay-exhausted-wrap motion=(2 5)",
+        ],
+    );
+}
+
+#[test]
+fn cached_vertical_motion_observes_a_live_plist_rename() {
+    check_motion_fixture(
+        "cached-vertical-motion-live-plist",
+        LIVE_PLIST_FIXTURE,
+        Some("exact"),
+        &["((2 7) (2 7) (2 10) t)"],
+    );
+}
+
+#[test]
+fn repeated_vertical_motion_observes_a_live_plist_rename() {
+    check_motion_fixture(
+        "repeated-vertical-motion-live-plist",
+        LIVE_PLIST_FIXTURE,
+        Some("dotimes"),
+        &["((2 7) (2 7) (2 10) t)"],
+    );
+}
+
+fn check_motion_fixture(
+    scenario_name: &str,
+    fixture: &str,
+    live_plist_case: Option<&str>,
+    expected_rows: &[&str],
+) {
     let root = neomacs_infra::crate_root!().join("../..");
     let backend = GuiBackend::LinuxX11;
     let artifact_root =
-        neomacs_test_env::TestScratchDir::new(SCENARIO).expect("create owned GUI scratch");
+        neomacs_test_env::TestScratchDir::new(scenario_name).expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifact_root)
         .expect("display session should start");
 
-    let scenario = GuiScenario::new(SCENARIO, root.join(FIXTURE));
-    let artifacts = GuiArtifactSet::new(&artifact_root, backend, SCENARIO);
+    let scenario = GuiScenario::new(scenario_name, root.join(fixture));
+    let artifacts = GuiArtifactSet::new(&artifact_root, backend, scenario_name);
     let gnu_result_path = artifact_root.join("motion-snapshot-admission.gnu-result.el");
     let neo_result_path = artifact_root.join("motion-snapshot-admission.neomacs-result.el");
     let diff_path = artifact_root.join("motion-snapshot-admission.diff");
@@ -54,13 +102,16 @@ fn motion_snapshot_admission_matches_gnu() {
         ("GSETTINGS_BACKEND".to_string(), "memory".to_string()),
         ("NO_AT_BRIDGE".to_string(), "1".to_string()),
     ];
+    if let Some(case) = live_plist_case {
+        gnu_env.push((LIVE_PLIST_CASE_ENV.to_string(), case.to_string()));
+    }
     gnu_env.extend(session.env().iter().cloned());
     let gnu_command = CommandSpec {
         program: gnu_binary(),
         args: vec![
             "-Q".to_string(),
             "-l".to_string(),
-            root.join(FIXTURE).display().to_string(),
+            root.join(fixture).display().to_string(),
         ],
         env: gnu_env,
     };
@@ -88,6 +139,9 @@ fn motion_snapshot_admission_matches_gnu() {
         .with_program(binary)
         .with_env(RESULT_ENV, neo_result_path.display().to_string())
         .with_env("GDK_BACKEND", "x11");
+    if let Some(case) = live_plist_case {
+        plan = plan.with_env(LIVE_PLIST_CASE_ENV, case);
+    }
     for (key, value) in session.env() {
         plan = plan.with_env(key.clone(), value.clone());
     }
@@ -122,27 +176,10 @@ fn motion_snapshot_admission_matches_gnu() {
 
     let gnu_lines = gnu_result.lines().collect::<Vec<_>>();
     let neo_lines = neo_result.lines().collect::<Vec<_>>();
-    assert!(
-        gnu_lines.contains(&"7-overlay-live-plist warm=(2 7) raw=(3 6) forced=(3 6) display=t"),
-        "GNU did not exercise the live overlay string replacement:\n{gnu_result}"
-    );
-    assert!(
-        gnu_lines.contains(&"7-overlay-exhausted motion=(2 5)"),
-        "GNU did not return to the overlay anchor after the child ended:\n{gnu_result}"
-    );
-    for expected in [
-        "8-buffer-live-plist warm=(2 7) raw=(2 10) visible_changed=t posn_changed=t invisible=t",
-        "8-string-live-plist display changed=t",
-        "8-string-live-plist overlay-display changed=t",
-        "8-string-live-plist line-prefix changed=t",
-        "8-string-live-plist wrap-prefix changed=t",
-        "9-overlay-targets before-string motion=((3 6) (3 6) (4 7))",
-        "9-overlay-targets after-string motion=((3 6) (3 6) (4 7))",
-        "9-overlay-exhausted-wrap motion=(2 5)",
-    ] {
+    for expected in expected_rows {
         assert!(
-            gnu_lines.contains(&expected),
-            "GNU did not exercise the recorded geometry change {expected:?}:\n{gnu_result}"
+            gnu_lines.contains(expected),
+            "GNU did not exercise the recorded geometry change {expected:?}\n{gnu_result}"
         );
     }
     assert_eq!(

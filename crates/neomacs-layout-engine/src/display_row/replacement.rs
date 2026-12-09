@@ -31,7 +31,7 @@ use crate::display_source::{
     DisplayPropertyReplacementCursorPolicy, DisplayPropertyReplacementSourceItem,
     DisplayReplacementMediaSourceItem, DisplayReplacementMediaSourceResolution,
     DisplayReplacementSourceMappedTextItem, DisplayReplacementStretchSourceItem,
-    DisplayReplacementStringSourceItem, LispStringSourceCursor,
+    DisplayReplacementStringSourceItem, LispStringInvisibility, LispStringSourceCursor,
 };
 use crate::display_source_append_plan::NaturalDisplayRowAppendRenderPolicy;
 use crate::display_source_resolver::{
@@ -320,7 +320,8 @@ impl DisplayReplacementStringRowSession {
             .into_source(
                 request.replacement_base_face.as_ref()?.face_id(),
                 string_roots,
-            )?;
+            )?
+            .with_invisibility(request.invisibility.clone());
         let item_policy = request.string_item_measurer();
         let base_face = request.replacement_base_face?;
         Some(Self {
@@ -462,6 +463,7 @@ struct DisplayReplacementStringAppendRequest {
     face_scope: crate::display_source_resolver::DisplaySourceFaceScope,
     replacement_base_face: Option<DisplayStringBaseFace>,
     active_face_state: DisplayRowActiveFaceState,
+    invisibility: LispStringInvisibility,
 }
 
 #[cfg(test)]
@@ -534,12 +536,14 @@ impl DisplayReplacementStringAppendRequest {
         item: DisplayReplacementStringSourceItem,
         replacement_base_face: Option<DisplayStringBaseFace>,
         active_face_state: DisplayRowActiveFaceState,
+        string_roots: &crate::string_property_snapshot::StringSourceRootScope,
     ) -> Self {
         Self {
             item,
             face_scope: crate::display_source_resolver::DisplaySourceFaceScope::for_buffer(buffer),
             replacement_base_face,
             active_face_state,
+            invisibility: LispStringInvisibility::capture(buffer, string_roots),
         }
     }
 
@@ -1380,6 +1384,7 @@ impl DisplayPropertyReplacementAppendPlanItemRequest {
                         item,
                         replacement_base_face,
                         active_face_state.clone(),
+                        &state.string_source_root_scope(),
                     ),
                 )
             }

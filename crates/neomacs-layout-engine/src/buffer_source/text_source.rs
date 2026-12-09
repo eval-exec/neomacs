@@ -14,8 +14,8 @@ use crate::display_property::DisplayPropertyClassification;
 use crate::display_source::{
     DisplayItemSource, DisplayPropertySourceCursorAction, DisplayPropertySourceFaces,
     DisplayPropertySourcePlan, DisplaySourceContext, DisplaySourceResumeCursor,
-    LispStringSourceStack, TextSourceCharClassification, classify_text_source_char,
-    display_item_kind_for_text_source_char_with_tty_mapping,
+    LispStringInvisibility, LispStringSourceStack, TextSourceCharClassification,
+    classify_text_source_char, display_item_kind_for_text_source_char_with_tty_mapping,
 };
 use crate::neovm_bridge::{
     LayoutBufferView, LayoutCharPropertyLookup, OverlayDisplayString, RustTextPropAccess,
@@ -288,6 +288,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         let end_byte = buffer.layout_char_pos_to_emacs_byte_pos(end);
         let tty_glyphless_char_display =
             crate::neovm_bridge::TtyGlyphlessCharDisplay::capture(buffer);
+        let string_invisibility = LispStringInvisibility::capture(buffer, &string_roots);
         Self {
             buffer_id,
             buffer,
@@ -305,7 +306,8 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             tty_glyphless_char_display,
             replacement_strings: LispStringSourceStack::empty(1, string_roots)
                 .with_tty_glyphless_char_display(tty_glyphless_char_display)
-                .with_display_when(buffer.layout_display_when_conditions()),
+                .with_display_when(buffer.layout_display_when_conditions())
+                .with_invisibility(string_invisibility),
             display_when: buffer.layout_display_when_conditions(),
             mouse_faces: MouseFaceRuns::new(
                 buffer,
