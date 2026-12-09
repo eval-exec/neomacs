@@ -50,8 +50,8 @@ impl<'a> UnobservedConsProof<'a> {
 
 /// Collection-journal policy enforced at [`store_cons_slot`].
 pub enum ConsJournalPolicy<'a> {
-    /// Ordinary path: records the write in `store`'s collection journal before
-    /// reserving or performing the live store.
+    /// Ordinary path: applies the collection journal policy to each setter
+    /// attempt, including rejected tags, before reserving or performing a store.
     Record,
     /// Compiled observed-mode unobserved path: skips the collection journal
     /// only with a proof minted by [`classify_compiled_unobserved_cons`].
@@ -434,7 +434,7 @@ pub fn store_cons_slot<'a>(
     journal: ConsJournalPolicy<'a>,
 ) -> Result<(), ConsWriteError> {
     if !cell.is_cons() {
-        return Err(ConsWriteError::NotACons);
+        return reject_non_cons_store(store, cell);
     }
     match journal {
         ConsJournalPolicy::Record => {
@@ -467,6 +467,17 @@ pub fn store_cons_slot<'a>(
         return Ok(());
     }
     store_cons_slot_engaged(store, cell, slot, value)
+}
+
+// Rejected setters retain the shared journal's conservative attempted-write
+// history. The failed Cons projection records no pointer dependency and never
+// enters the ITU sink or a GC/store barrier. An unobserved proof cannot match
+// this owner: the classifier mints proofs only for Cons-tagged values.
+#[cold]
+#[inline(never)]
+fn reject_non_cons_store(store: &StoreState, cell: TaggedValue) -> Result<(), ConsWriteError> {
+    let _ = record_projected_write_in_store(store, cell, WriteProjection::Cons);
+    Err(ConsWriteError::NotACons)
 }
 
 #[cold]

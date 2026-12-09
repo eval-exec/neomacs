@@ -249,6 +249,7 @@ always	tagged/mutate.rs	set_cons_car_in_store	run_loop,inline
 always	tagged/mutate.rs	set_cons_cdr_in_store	run_loop,inline
 always	tagged/cons_cell/permit.rs	store_cons_slot	run_loop,inline
 never	tagged/cons_cell/permit.rs	store_cons_slot_engaged	run_loop
+never	tagged/cons_cell/permit.rs	reject_non_cons_store	run_loop
 always	tagged/cons_cell/permit.rs	ConsWritePermit::prepare_in_store	run_loop,inline
 always	tagged/cons_cell/permit.rs	ConsWritePermit::commit	run_loop,inline
 always	tagged/cons_cell/permit.rs	ConsWritePermit::transition_premarked_to_stored	run_loop,inline
