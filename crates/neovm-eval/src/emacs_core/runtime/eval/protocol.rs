@@ -390,6 +390,17 @@ pub struct GuiResourceQuery {
 }
 
 impl GuiResourceQuery {
+    /// GNU `Fx_open_connection` on Windows (`src/w32fns.c:7205-7213`): strip
+    /// from the last `.` onward (`strrchr(basename, '.')`) so an `.exe`
+    /// suffix does not remain in `invocation-name` or turn into `"-exe"` in
+    /// `x-resource-name`.
+    pub fn strip_windows_invocation_extension(name: &str) -> &str {
+        match name.rfind('.') {
+            Some(dot) => &name[..dot],
+            None => name,
+        }
+    }
+
     pub fn normalize_instance_name(name: &str) -> String {
         let valid = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
         if name.bytes().all(valid) {
