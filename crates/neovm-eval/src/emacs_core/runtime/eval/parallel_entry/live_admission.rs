@@ -1732,6 +1732,21 @@ pub(crate) enum TeardownCertificateReleaseOutcome {
     /// still cleared unconditionally.
     DisplayAuthorityBusy(crate::emacs_core::eval::DisplayAuthorityCertificateReleaseError),
 }
+
+/// Fail-closed teardown invariant check (`Step 11 P3 L3`): once every parallel
+/// participant has exited, the display authority must not remain busy with
+/// unreleased observation certificates; otherwise `era.finish()` would fail
+/// with an opaque `LiveCertificates` error.
+pub(crate) fn assert_teardown_certificates_released(outcome: TeardownCertificateReleaseOutcome) {
+    match outcome {
+        TeardownCertificateReleaseOutcome::Released => {}
+        TeardownCertificateReleaseOutcome::DisplayAuthorityBusy(err) => {
+            panic!(
+                "display authority remained busy ({err:?}) during parallel-era teardown after all parallel participants exited; cannot guarantee observation certificates are idle before era.finish()"
+            );
+        }
+    }
+}
 impl Context {
     /// Drop all memoized `CollectionReads` observation certificates held by
     /// the frontend display authority (`RedisplayRuntime`) and buffers
@@ -2135,22 +2150,19 @@ impl Context {
             control.live_parallel_participant_count()
         );
 
-        // Step 11 P3 r3 N3: drop era-minted observation certificates AFTER
+        // Step 11 P3 r3 N3 / L3: drop era-minted observation certificates AFTER
         // every parallel participant has exited (so exiting owners'
         // `unwind-protect` cleanups cannot mint new certificates after release)
         // and BEFORE `group_port.exit()` -> `era.finish()` inspects
         // `CertificateAvailability::Idle`. Dropping `CollectionReads` /
         // `OwnedRoots` / `Rc<CachedWordWrapPolicy>` is pure refcount release
-        // with no TLS heap access or Lisp evaluation.
-        match self.release_observation_certificates_for_era_teardown() {
-            TeardownCertificateReleaseOutcome::Released => {}
-            TeardownCertificateReleaseOutcome::DisplayAuthorityBusy(err) => {
-                tracing::error!(
-                    ?err,
-                    "display authority remained busy during parallel-era teardown after all participants exited; buffer word-wrap caches cleared"
-                );
-            }
-        }
+        // with no TLS heap access or Lisp evaluation. If the display authority
+        // somehow remained busy here, panic with an explicit invariant message
+        // naming the display authority instead of letting `era.finish()` fail
+        // obscurely with `LiveCertificates`.
+        assert_teardown_certificates_released(
+            self.release_observation_certificates_for_era_teardown(),
+        );
 
         // Every Baton worker is idle and every opt-in parallel owner has now
         // finished stowing and exited. Drop any `Rc<ObservationWorld>` clone in
