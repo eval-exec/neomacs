@@ -21,6 +21,8 @@ use std::path::{Path, PathBuf};
 
 const WAIT_CORE: &str =
     "../../../neovm-eval/src/emacs_core/runtime/eval/green/scheduler/wait_core.rs";
+const MAIN_DEADLOCK_CORE: &str =
+    "../../../neovm-eval/src/emacs_core/runtime/eval/green/scheduler/main_deadlock_core.rs";
 const CONDITION_WAIT: &str =
     "../../../neovm-eval/src/emacs_core/runtime/eval/green/condition_wait.rs";
 const DRIVER_CORE: &str =
@@ -30,6 +32,7 @@ const CONTROL: &str =
 
 fn main() {
     println!("cargo:rerun-if-changed={WAIT_CORE}");
+    println!("cargo:rerun-if-changed={MAIN_DEADLOCK_CORE}");
     println!("cargo:rerun-if-changed={CONDITION_WAIT}");
     println!("cargo:rerun-if-changed={DRIVER_CORE}");
     println!("cargo:rerun-if-changed={CONTROL}");
@@ -181,6 +184,62 @@ fn main() {
         );
     }
     write(&out, "control.rs", &control);
+
+    // 5. green/scheduler/main_deadlock_core.rs (Model (e), MEDIUM 1)
+    let main_deadlock_core = strip_header(
+        &fs::read_to_string(MAIN_DEADLOCK_CORE).expect("read main_deadlock_core.rs"),
+    );
+    for forbidden in ["crate::", "super::super", "std::sync", "std::thread"] {
+        assert!(
+            !main_deadlock_core.contains(forbidden),
+            "main_deadlock_core.rs names `{forbidden}`: must remain self-contained for Loom"
+        );
+    }
+    for expected in [
+        "pub(crate) enum MainWaitKind",
+        "pub(crate) enum ExitNoRunnableAction",
+        "pub(crate) fn classify_exit_no_runnable(",
+        "pub(crate) struct MainDeadlockSlot<V>",
+        "pub(crate) fn clear_on_real_wake(&mut self, prev_wait: MainWaitKind)",
+        "pub(crate) fn clear_on_fresh_park(&mut self)",
+    ] {
+        assert!(
+            main_deadlock_core.contains(expected),
+            "main_deadlock_core.rs lost `{expected}`"
+        );
+    }
+    write(&out, "main_deadlock_core.rs", &main_deadlock_core);
+    // Negative (e)-1: omit the clear inside `MainDeadlockSlot::clear_on_real_wake`.
+    write(
+        &out,
+        "main_deadlock_core_drop_wake_clear.rs",
+        &mutate(
+            &main_deadlock_core,
+            "    pub(crate) fn clear_on_real_wake(&mut self, prev_wait: MainWaitKind) {\n        if prev_wait == MainWaitKind::Deadlockable {\n            self.pending = None;\n        }\n    }\n",
+            "    pub(crate) fn clear_on_real_wake(&mut self, prev_wait: MainWaitKind) {\n        let _ = prev_wait;\n    }\n",
+        ),
+    );
+    // Negative (e)-2: omit the clear inside `MainDeadlockSlot::clear_on_fresh_park`.
+    write(
+        &out,
+        "main_deadlock_core_drop_fresh_park_clear.rs",
+        &mutate(
+            &main_deadlock_core,
+            "    pub(crate) fn clear_on_fresh_park(&mut self) {\n        self.pending = None;\n    }\n",
+            "    pub(crate) fn clear_on_fresh_park(&mut self) {}\n",
+        ),
+    );
+    // Negative (e)-3: legacy shutdown path — `classify_exit_no_runnable` always
+    // returns `ShutdownAll`, leaking `closing = true` and killing sibling waits.
+    write(
+        &out,
+        "main_deadlock_core_always_shutdown.rs",
+        &mutate(
+            &main_deadlock_core,
+            "    if !closing && !main_excluded && main_wait == Some(MainWaitKind::Deadlockable) {\n        ExitNoRunnableAction::DeliverMainDeadlock\n    } else {\n        ExitNoRunnableAction::ShutdownAll\n    }\n",
+            "    let _ = (closing, main_excluded, main_wait);\n    ExitNoRunnableAction::ShutdownAll\n",
+        ),
+    );
 }
 
 fn write(out: &Path, name: &str, text: &str) {

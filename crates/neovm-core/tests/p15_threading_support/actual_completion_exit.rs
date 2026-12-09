@@ -182,6 +182,21 @@ impl Control {
         unreachable!("compile-only wake under scheduler lock")
     }
 
+    fn verify_invariants(_: &SchedulerState) -> Result<(), SchedulerIndexInconsistency> {
+        unreachable!("compile-only invariant check")
+    }
+
+    fn should_deliver_main_deadlock_on_exit_locked(_: &SchedulerState) -> bool {
+        unreachable!("compile-only main deadlock exit classification")
+    }
+
+    fn record_main_deadlock_locked(
+        _: &mut SchedulerState,
+        _: Result<(), SchedulerIndexInconsistency>,
+    ) {
+        unreachable!("compile-only main deadlock record")
+    }
+
     fn pick(_: &mut SchedulerState) -> Option<(ThreadKey, Option<Instant>)> {
         unreachable!("compile-only native ready queue selection")
     }
