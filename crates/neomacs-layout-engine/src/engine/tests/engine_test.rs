@@ -1953,7 +1953,6 @@ fn visual_text_window_cursor_publish_context_publishes_decorative_cursor_from_di
 
 fn test_window_params() -> WindowParams {
     WindowParams {
-        image_font_context: neomacs_display_protocol::ImageFontContext::Standalone,
         space_image_catalog: None,
         resolve_images_sync: false,
         window_id: 1,
@@ -17894,12 +17893,14 @@ fn layout_frame_rust_resolves_telega_cell_sized_images_before_catalog_lookup() {
 
     {
         let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        // The bundled Noto Sans Mono at 13px realizes these 8x18 cells.
+        frame.font_pixel_size = 13.0;
         frame.char_width = 8.0;
         frame.char_height = 18.0;
     }
 
-    // Keep the fixture's declared pixel cells independent of installed fonts.
-    let mut engine = LayoutEngine::new_without_font_metrics();
+    // Use the immutable bundled font catalog to certify the image font.
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
     engine.layout_frame_rust(&mut eval, frame_id);
 
     let requests = requests.lock().expect("requests lock");
@@ -18027,8 +18028,9 @@ fn layout_frame_rust_renders_display_image_fallback_placeholder_through_row_buil
         .expect("frame")
         .set_window_system(Some(Value::symbol("neo")));
 
-    // Keep the fixture's declared pixel cells independent of installed fonts.
-    let mut engine = LayoutEngine::new_without_font_metrics();
+    // The missing image catalog exercises the placeholder; its face still
+    // needs an opened font from the immutable fixture catalog.
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
     engine.layout_frame_rust(&mut eval, frame_id);
 
     let state = engine
@@ -20472,8 +20474,28 @@ fn issue_204_align_to_centers_image_by_its_resolved_width() {
         ]),
     ]);
 
+    let table = neovm_core::face::FaceTable::new();
+    let resolver = crate::neovm_bridge::FaceResolver::new(
+        &table,
+        params.default_fg,
+        params.default_bg,
+        16.0,
+        Some("neo".to_owned()),
+    );
+    let mut metrics = crate::font::metrics::test_catalog::metrics_service();
+    let font = metrics
+        .image_font_context_for_selection(resolver.default_face().font_selection())
+        .expect("bundled default image font");
     let geometry = DisplaySpaceGeometry::from_display_space_spec(
-        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params, None,
+        &spec,
+        0.0,
+        0.0,
+        8.0,
+        8.0,
+        10.0,
+        7.0,
+        &params,
+        Some(&font),
     );
 
     // The 800px-wide text area centres at 400; half the 400px image is 200.
@@ -20655,8 +20677,21 @@ fn space_image_operand_keys_the_catalog_with_the_frame_foreground() {
     ]);
     let spec = Value::list(vec![Value::symbol("space"), Value::keyword("width"), image]);
 
+    let font = neomacs_display_protocol::ImageFaceFont::from_opened_pixels(
+        std::num::NonZeroU32::new(16).unwrap(),
+        "Mono",
+    )
+    .unwrap();
     let _geometry = DisplaySpaceGeometry::from_display_space_spec(
-        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params, None,
+        &spec,
+        0.0,
+        0.0,
+        8.0,
+        8.0,
+        10.0,
+        7.0,
+        &params,
+        Some(&font),
     );
 
     let requests = requests.borrow();

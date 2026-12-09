@@ -5,7 +5,7 @@
 //! WebKit convenience spec.  Keep symbol/plist parsing in this module so layout
 //! code consumes typed requests instead of open-coding display-spec shapes.
 
-use neomacs_display_protocol::ImageFontContext;
+use neomacs_display_protocol::{ImageFaceFont, ImageFontContext};
 use neovm_core::emacs_core::Value;
 use neovm_core::emacs_core::eval::{
     ShaderSurfaceLanguage, SurfaceResolveRequest, WebKitResolveRequest, WebKitResolveSource,
@@ -252,6 +252,25 @@ pub(crate) fn parse_display_image_slice(value: Value) -> Option<DisplayImageSlic
 
 impl DisplayImageLayout {
     pub(crate) fn into_resolve_request(
+        self,
+        environment: ImageScaleEnvironment,
+        dimensions: DisplayImageDimensionEnvironment,
+        font: ImageFaceFont,
+    ) -> ImageResolveRequest {
+        self.into_request_with_context(environment, dimensions, ImageFontContext::Face(font))
+    }
+
+    /// Unit parsing fixtures have no editor face or font service.
+    #[cfg(test)]
+    pub(crate) fn into_standalone_resolve_request(
+        self,
+        environment: ImageScaleEnvironment,
+        dimensions: DisplayImageDimensionEnvironment,
+    ) -> ImageResolveRequest {
+        self.into_request_with_context(environment, dimensions, ImageFontContext::Standalone)
+    }
+
+    fn into_request_with_context(
         self,
         environment: ImageScaleEnvironment,
         dimensions: DisplayImageDimensionEnvironment,

@@ -2430,7 +2430,7 @@ impl DisplaySpaceGeometry {
         default_height: f32,
         default_ascent: f32,
         params: &WindowParams,
-        image_font: Option<&neomacs_display_protocol::ImageFontContext>,
+        image_font: Option<&neomacs_display_protocol::ImageFaceFont>,
     ) -> Self {
         use crate::display_pixel_calc::PixelCalcContext;
 
@@ -2490,14 +2490,14 @@ impl DisplaySpaceGeometry {
             scroll_bar_on_left: false,
             line_number_pixel_width: line_number_pixel_width as f64,
             symbol_values: std::collections::HashMap::new(),
-            image_sizes: crate::display_pixel_calc::PixelCalcImageSizes::resolve_for_space_spec(
-                spec,
-                &{
-                    let mut inputs = params.space_image_inputs();
-                    if let Some(font) = image_font {
-                        inputs.font = font.clone();
-                    }
-                    inputs
+            image_sizes: image_font.map_or_else(
+                crate::display_pixel_calc::PixelCalcImageSizes::default,
+                |font| {
+                    crate::display_pixel_calc::PixelCalcImageSizes::resolve_for_space_spec(
+                        spec,
+                        &params.space_image_inputs(),
+                        font,
+                    )
                 },
             ),
         };
@@ -2558,7 +2558,7 @@ impl DisplayReplacementStretchSourceItem {
         default_ascent: f32,
         fallback_cursor_width_px: f32,
         params: &WindowParams,
-        image_font: Option<&neomacs_display_protocol::ImageFontContext>,
+        image_font: Option<&neomacs_display_protocol::ImageFaceFont>,
     ) -> Self {
         let geometry = DisplaySpaceGeometry::from_display_space_spec(
             spec,
@@ -2789,7 +2789,7 @@ impl DisplayPropertyReplacementSourceItem {
 pub(crate) struct DisplayPropertyReplacementSourceInputs {
     string_cursor_slot_width_px: Option<f32>,
     stretch_display_char_width_px: Option<f32>,
-    image_font: Option<neomacs_display_protocol::ImageFontContext>,
+    image_font: Option<neomacs_display_protocol::ImageFaceFont>,
     media: Option<DisplayReplacementMediaSourceResolution>,
 }
 
@@ -2815,7 +2815,7 @@ impl DisplayPropertyReplacementSourceInputs {
 
     pub(crate) fn with_image_font(
         mut self,
-        font: Option<neomacs_display_protocol::ImageFontContext>,
+        font: Option<neomacs_display_protocol::ImageFaceFont>,
     ) -> Self {
         self.image_font = font;
         self

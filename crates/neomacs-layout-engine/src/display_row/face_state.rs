@@ -1011,13 +1011,15 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
     fn face_image_font_context(
         &mut self,
         face_id: FaceId,
-    ) -> Option<neomacs_display_protocol::ImageFontContext> {
-        let face = self.face(face_id)?;
-        Some(
-            self.font_metrics
-                .as_mut()?
-                .image_font_context_for_selection(face.font_selection()),
-        )
+    ) -> Result<neomacs_display_protocol::ImageFaceFont, crate::font::metrics::ImageFontUnavailable>
+    {
+        let face = self
+            .face(face_id)
+            .ok_or(crate::font::metrics::ImageFontUnavailable::MissingFace)?;
+        self.font_metrics
+            .as_mut()
+            .ok_or(crate::font::metrics::ImageFontUnavailable::MissingService)?
+            .image_font_context_for_selection(face.font_selection())
     }
 
     fn fixed_terminal_cell_advances(

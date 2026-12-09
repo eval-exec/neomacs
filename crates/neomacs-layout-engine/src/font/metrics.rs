@@ -11,7 +11,7 @@ use super::instance::{FontInstanceInterner, FontInstanceProperties};
 use crate::font::frame_metrics::{FrameFontDomain, GraphicFontSizePx};
 use cosmic_text::{Attrs, AttrsOwned, Buffer, Family, FontSystem, Style, Weight};
 use neomacs_display_protocol::GraphicalDisplayIdentity;
-use neomacs_display_protocol::ImageFontContext;
+use neomacs_display_protocol::ImageFaceFont;
 use neomacs_display_protocol::types::FaceId;
 use neomacs_font_materializer::FontFileCache;
 
@@ -211,7 +211,56 @@ struct FontVerticalObservation {
     /// Complete advances when the same backend probe supplied them.
     advances: Option<FontAdvanceMetrics>,
     effective_size: Option<GraphicFontSizePx>,
+    image_pixel_size: Option<std::num::NonZeroU32>,
     source: FontMetricSource,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ImageFontUnavailable {
+    MissingService,
+    MissingFace,
+    NoOpenedFont,
+    InvalidFamily,
+}
+
+impl std::fmt::Display for ImageFontUnavailable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::MissingService => "image font measurement service is unavailable",
+            Self::MissingFace => "image display face is unavailable",
+            Self::NoOpenedFont => "image display face has no opened primary-font size",
+            Self::InvalidFamily => "image display face has no font family",
+        })
+    }
+}
+
+/// Emit an explicit layout diagnostic; never decode an editor image at SVG defaults.
+pub(crate) fn image_font_or_diagnose<T>(result: Result<T, ImageFontUnavailable>) -> Option<T> {
+    result
+        .map_err(|error| tracing::warn!(target: "neomacs::image", %error, "image lookup skipped"))
+        .ok()
+}
+
+pub(crate) fn image_font_for_face(
+    service: Option<&mut FontMetricsService>,
+    face: &crate::neovm_bridge::ResolvedFace,
+) -> Result<ImageFaceFont, ImageFontUnavailable> {
+    service
+        .ok_or(ImageFontUnavailable::MissingService)?
+        .image_font_context_for_selection(face.font_selection())
+}
+
+/// Non-image media do not consult fonts; image operands require certification.
+pub(crate) fn image_font_for_spec(
+    spec: &neovm_core::emacs_core::Value,
+    service: Option<&mut FontMetricsService>,
+    face: &crate::neovm_bridge::ResolvedFace,
+) -> Result<Option<ImageFaceFont>, ImageFontUnavailable> {
+    if crate::display_pixel_calc::PixelCalcImageSizes::contains_image_operand(spec) {
+        image_font_for_face(service, face).map(Some)
+    } else {
+        Ok(None)
+    }
 }
 
 /// A single selection-and-measurement result cached as one unit.
@@ -219,6 +268,7 @@ struct FontVerticalObservation {
 struct FontMetricObservation {
     metrics: FontMetrics,
     effective_size: Option<GraphicFontSizePx>,
+    image_pixel_size: Option<std::num::NonZeroU32>,
     source: FontMetricSource,
 }
 
@@ -3523,6 +3573,7 @@ impl FontMetricsService {
                     },
                     advances: Some(FontAdvanceMetrics::from_font_probe(metrics)),
                     effective_size: GraphicFontSizePx::new(metrics.pixel_size as f32),
+                    image_pixel_size: std::num::NonZeroU32::new(metrics.pixel_size),
                     source: FontMetricSource::SelectedFontProbe,
                 });
             }
@@ -3565,6 +3616,15 @@ impl FontMetricsService {
                     },
                     advances: None,
                     effective_size: GraphicFontSizePx::new(font_size),
+                    // The same selected outline supplies the canonical integer
+                    // opening metric; keep generic fractional geometry intact.
+                    image_pixel_size: font_px_metrics_from_outline_bytes(
+                        font_data,
+                        face_index,
+                        font_size,
+                        &[],
+                    )
+                    .and_then(|metrics| std::num::NonZeroU32::new(metrics.pixel_size)),
                     source: FontMetricSource::SelectedFontTables,
                 })
             })
@@ -5536,24 +5596,23 @@ impl FontMetricsService {
         self.observe_font_metrics_for_selection(selection).metrics
     }
 
-    /// Capture GNU image-cache font fields from the same observation as row metrics.
+    /// Capture image identity only from a certified primary-font observation.
     pub(crate) fn image_font_context_for_selection(
         &mut self,
         selection: RealizedFaceFontSelection<'_>,
-    ) -> ImageFontContext {
+    ) -> Result<ImageFaceFont, ImageFontUnavailable> {
         let observation = self.observe_font_metrics_for_selection(selection);
-        let Some(opened) = observation.effective_size else {
-            return ImageFontContext::Standalone;
-        };
-        // Actual probes retain integer pixel_size; portable fallback observations
-        // use the same integer opening conversion, never raw requested-float bits.
-        let pixel_size = opened.get().round().max(1.0);
+        let pixel_size = observation
+            .image_pixel_size
+            .ok_or(ImageFontUnavailable::NoOpenedFont)?;
+        // Empty family has the same explicit primary-family policy as row fonts.
         let family = if selection.family.is_empty() {
             neomacs_display_protocol::face::default_font_family()
         } else {
             std::sync::Arc::from(selection.family)
         };
-        ImageFontContext::from_face(pixel_size, family).unwrap_or_default()
+        ImageFaceFont::from_opened_pixels(pixel_size, family)
+            .ok_or(ImageFontUnavailable::InvalidFamily)
     }
 
     fn observe_font_metrics(
@@ -5618,45 +5677,49 @@ impl FontMetricsService {
                 selection.font_size,
             )
             .and_then(|font| font.px_metrics);
-        let (vertical, advances, effective_size, source) = if let Some(observed) = primary_override
-        {
-            let probe = observed.metrics();
-            (
-                FontVerticalMetrics {
-                    ascent: probe.ascent.max(0) as f32,
-                    descent: probe.descent.max(0) as f32,
-                    line_height: probe.height.max(1) as f32,
-                },
-                observed.advances(),
-                GraphicFontSizePx::new(probe.pixel_size as f32),
-                observed.source(),
-            )
-        } else {
-            let (selected_font_id, measured_space_width) =
-                self.selected_font_id_and_space_width(family, weight, italic, font_size);
-            let vertical = if let Some(font_id) = selected_font_id {
-                self.observe_selected_face_vertical_metrics(font_id, font_size)
+        let (vertical, advances, effective_size, image_pixel_size, source) =
+            if let Some(observed) = primary_override {
+                let probe = observed.metrics();
+                (
+                    FontVerticalMetrics {
+                        ascent: probe.ascent.max(0) as f32,
+                        descent: probe.descent.max(0) as f32,
+                        line_height: probe.height.max(1) as f32,
+                    },
+                    observed.advances(),
+                    GraphicFontSizePx::new(probe.pixel_size as f32),
+                    std::num::NonZeroU32::new(probe.pixel_size),
+                    observed.source(),
+                )
             } else {
-                None
+                let (selected_font_id, measured_space_width) =
+                    self.selected_font_id_and_space_width(family, weight, italic, font_size);
+                let vertical = if let Some(font_id) = selected_font_id {
+                    self.observe_selected_face_vertical_metrics(font_id, font_size)
+                } else {
+                    None
+                };
+                let vertical = vertical.unwrap_or_else(|| FontVerticalObservation {
+                    metrics: self
+                        .glyph_box_fallback_vertical_metrics(family, weight, italic, font_size),
+                    advances: None,
+                    effective_size: GraphicFontSizePx::new(font_size),
+                    // A glyph box does not certify an opened primary-font size.
+                    image_pixel_size: None,
+                    source: FontMetricSource::GlyphBoxFallback,
+                });
+                let advances = vertical.advances.unwrap_or_else(|| {
+                    let ascii_widths = self.fill_ascii_widths(family, weight, italic, font_size);
+                    FontAdvanceMetrics::from_ascii_widths(measured_space_width, &ascii_widths)
+                });
+                (
+                    vertical.metrics,
+                    advances,
+                    vertical.effective_size,
+                    vertical.image_pixel_size,
+                    vertical.source,
+                )
             };
-            let vertical = vertical.unwrap_or_else(|| FontVerticalObservation {
-                metrics: self
-                    .glyph_box_fallback_vertical_metrics(family, weight, italic, font_size),
-                advances: None,
-                effective_size: GraphicFontSizePx::new(font_size),
-                source: FontMetricSource::GlyphBoxFallback,
-            });
-            let advances = vertical.advances.unwrap_or_else(|| {
-                let ascii_widths = self.fill_ascii_widths(family, weight, italic, font_size);
-                FontAdvanceMetrics::from_ascii_widths(measured_space_width, &ascii_widths)
-            });
-            (
-                vertical.metrics,
-                advances,
-                vertical.effective_size,
-                vertical.source,
-            )
-        };
         let frame_cell = derive_observed_frame_cell_metrics(
             self.font_resolver.family_prefers_monospace(family),
             font_size,
@@ -5678,6 +5741,7 @@ impl FontMetricsService {
                 space_width: advances.space_width,
             },
             effective_size,
+            image_pixel_size,
             source,
         };
 

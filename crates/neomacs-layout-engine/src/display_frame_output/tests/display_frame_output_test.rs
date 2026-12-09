@@ -39,7 +39,6 @@ fn install_complete_geometry(
 
 fn window_params() -> WindowParams {
     WindowParams {
-        image_font_context: neomacs_display_protocol::ImageFontContext::Standalone,
         space_image_catalog: None,
         resolve_images_sync: false,
         window_id: 41,

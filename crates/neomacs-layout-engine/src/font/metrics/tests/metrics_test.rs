@@ -696,6 +696,15 @@ fn frame_cell_geometry_reuses_the_effective_size_from_its_metric_observation() {
     };
 
     assert_eq!(geometry.font_size.get(), effective_size);
+    let image_font = service
+        .image_font_context_for_selection(RealizedFaceFontSelection::new(
+            "monospace",
+            400,
+            false,
+            requested_size,
+        ))
+        .expect("the cached opened font must remain available to images");
+    assert_eq!(image_font.pixel_size().get(), effective_size as u32);
 }
 
 #[cfg(target_os = "linux")]
@@ -7399,4 +7408,24 @@ fn realize_frame_fonts_caches_steady_state_char_glyphs_without_re_encoding() {
     );
     assert_eq!(frame_after_clear.char_fonts, frame1.char_fonts);
     assert_eq!(frame_after_clear.fonts, frame1.fonts);
+}
+
+#[test]
+fn image_font_absence_is_explicit_and_non_image_specs_need_no_font_service() {
+    let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let face = crate::neovm_bridge::ResolvedFace::default();
+    let image =
+        neovm_core::emacs_core::Value::list(vec![neovm_core::emacs_core::Value::symbol("image")]);
+    assert_eq!(
+        image_font_for_face(None, &face),
+        Err(ImageFontUnavailable::MissingService)
+    );
+    assert_eq!(
+        image_font_for_spec(&image, None, &face),
+        Err(ImageFontUnavailable::MissingService)
+    );
+    assert_eq!(
+        image_font_for_spec(&neovm_core::emacs_core::Value::NIL, None, &face),
+        Ok(None)
+    );
 }

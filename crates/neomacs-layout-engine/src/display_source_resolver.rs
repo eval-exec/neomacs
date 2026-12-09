@@ -24,14 +24,16 @@ use crate::display_spec::{
     DisplaySpecHead, DisplayVideoReference, parse_display_image_layout,
     parse_display_surface_source_layout, parse_display_video_layout, parse_display_webkit_layout,
 };
-use crate::font::metrics::FontMetricsService;
+use crate::font::metrics::{
+    FontMetricsService, image_font_for_face, image_font_for_spec, image_font_or_diagnose,
+};
 use crate::frame_face_arena::FrameFaceAttempt;
 use crate::neovm_bridge::{
     BufferFaceRemapping, FaceResolver, LayoutBufferView, OrderedFaceSources, ResolvedFace,
 };
 use crate::types::WindowParams;
 use crate::unicode::decode_utf8;
-use neomacs_display_protocol::ImageFontContext;
+use neomacs_display_protocol::ImageFaceFont;
 use neomacs_display_protocol::face::BasicFaceId;
 use neomacs_display_protocol::types::FaceId;
 use neovm_core::buffer::CharPos0;
@@ -514,7 +516,7 @@ pub(crate) fn resolve_display_replacement(
     replacement: &DisplayMediaReplacementProperty,
     display_host: Option<&dyn DisplayHost>,
     resolved_face: &ResolvedFace,
-    font: ImageFontContext,
+    font: Option<ImageFaceFont>,
     fallback_metrics: DisplayRowFallbackMetrics,
     image_scale_environment: ImageScaleEnvironment,
     image_slice: Option<DisplayImageSliceSpec>,
@@ -555,7 +557,7 @@ impl DisplayReplacementMediaSourceItem {
         replacement: &DisplayMediaReplacementProperty,
         display_host: Option<&dyn DisplayHost>,
         active_face_state: &DisplayRowActiveFaceState,
-        font: ImageFontContext,
+        font: Option<ImageFaceFont>,
         fallback_metrics: DisplayRowFallbackMetrics,
         image_scale_environment: ImageScaleEnvironment,
         image_slice: Option<DisplayImageSliceSpec>,
@@ -663,14 +665,11 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
                         replacement,
                         self.display_host,
                         self.active_face_state,
-                        self.font_metrics
-                            .as_mut()
-                            .map(|service| {
-                                service.image_font_context_for_selection(
-                                    self.active_face_state.resolved_face().font_selection(),
-                                )
-                            })
-                            .unwrap_or_default(),
+                        image_font_or_diagnose(image_font_for_spec(
+                            spec,
+                            self.font_metrics.as_mut(),
+                            self.active_face_state.resolved_face(),
+                        ))?,
                         fallback_metrics,
                         self.params.image_scale_environment,
                         *image_slice,
@@ -711,22 +710,15 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
                     .display_replacement_stretch_source_char_width(self.font_metrics, display_ch);
                 DisplayPropertyReplacementSourceInputs::empty()
                     .with_stretch_display_char_width_px(display_char_width)
-                    .with_image_font(
-                        (self.params.space_image_catalog.is_some()
-                            && crate::display_pixel_calc::PixelCalcImageSizes::contains_image_operand(
-                                &replacement_value,
-                            ))
-                        .then(|| {
-                            self.font_metrics
-                                .as_mut()
-                                .map(|service| {
-                                    service.image_font_context_for_selection(
-                                        self.active_face_state.resolved_face().font_selection(),
-                                    )
-                                })
-                                .unwrap_or_default()
-                        }),
-                    )
+                    .with_image_font(if self.params.space_image_catalog.is_some()
+                        && crate::display_pixel_calc::PixelCalcImageSizes::contains_image_operand(&replacement_value) {
+                        Some(image_font_or_diagnose(image_font_for_face(
+                            self.font_metrics.as_mut(), self.active_face_state.resolved_face(),
+                        ))?)
+                    } else {
+                        // Numeric and non-window stretches never require an image font.
+                        None
+                    })
             }
             DisplayReplacementProperty::Media(media_replacement) => {
                 let media = DisplayReplacementMediaSourceItem::resolve_display_property(
@@ -734,14 +726,11 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
                     media_replacement,
                     self.display_host,
                     self.active_face_state,
-                    self.font_metrics
-                        .as_mut()
-                        .map(|service| {
-                            service.image_font_context_for_selection(
-                                self.active_face_state.resolved_face().font_selection(),
-                            )
-                        })
-                        .unwrap_or_default(),
+                    image_font_or_diagnose(image_font_for_spec(
+                        &replacement_value,
+                        self.font_metrics.as_mut(),
+                        self.active_face_state.resolved_face(),
+                    ))?,
                     fallback_metrics,
                     self.params.image_scale_environment,
                     display_property.image_slice(),
@@ -1197,11 +1186,11 @@ impl DisplayItemFaceResolver for DisplaySourcePropertyResolver<'_> {
         let face_basis = self.params.face_basis();
         let fallback = face_basis.fallback_metrics();
         let resolved_face = self.state.resolved_face_for(face, face_basis.base_face());
-        let font = self
-            .font_metrics
-            .as_deref_mut()
-            .map(|service| service.image_font_context_for_selection(resolved_face.font_selection()))
-            .unwrap_or_default();
+        let font = image_font_or_diagnose(image_font_for_spec(
+            &display_prop,
+            self.font_metrics.as_deref_mut(),
+            &resolved_face,
+        ))?;
         // The basis's canonical face is the frame's `default` face: its
         // foreground/background are GNU's FRAME_FOREGROUND_PIXEL and
         // FRAME_BACKGROUND_PIXEL, while `resolved_face` is the face this image
@@ -1300,7 +1289,7 @@ pub(crate) struct DisplayMediaResolveParams<'a> {
     pub(crate) fallback_metrics: DisplayRowFallbackMetrics,
     pub(crate) image_scale_environment: ImageScaleEnvironment,
     pub(crate) image_dimension_environment: DisplayImageDimensionEnvironment,
-    pub(crate) font: ImageFontContext,
+    pub(crate) font: Option<ImageFaceFont>,
     pub(crate) image_slice: Option<DisplayImageSliceSpec>,
     pub(crate) resolve_images_sync: bool,
 }
@@ -1326,12 +1315,18 @@ fn resolve_image_display_property(
         params.frame_foreground,
         params.frame_background,
     )?;
+    // An editor image without a certified face font is unavailable, never standalone.
+    let font = image_font_or_diagnose(
+        params
+            .font
+            .ok_or(crate::font::metrics::ImageFontUnavailable::NoOpenedFont),
+    )?;
     let ascent = spec.ascent;
     let margin = spec.margin;
     let request = spec.into_resolve_request(
         params.image_scale_environment,
         params.image_dimension_environment,
-        params.font.clone(),
+        font,
     );
     let limit = params.image_scale_environment.size_limit();
     let catalog = params.display_host.image_catalog()?;
@@ -1549,10 +1544,16 @@ fn resolve_surface_channel(
             params.frame_foreground,
             params.frame_background,
         )?;
+        let font = image_font_or_diagnose(
+            params
+                .font
+                .clone()
+                .ok_or(crate::font::metrics::ImageFontUnavailable::NoOpenedFont),
+        )?;
         let request = spec.into_resolve_request(
             params.image_scale_environment,
             params.image_dimension_environment,
-            params.font.clone(),
+            font,
         );
         let lookup = params
             .display_host
@@ -1590,7 +1591,7 @@ pub(crate) fn resolve_display_property_media(
     display_prop: &Value,
     display_host: Option<&dyn DisplayHost>,
     resolved_face: &ResolvedFace,
-    font: ImageFontContext,
+    font: Option<ImageFaceFont>,
     fallback_metrics: DisplayRowFallbackMetrics,
     image_scale_environment: ImageScaleEnvironment,
     image_slice: Option<DisplayImageSliceSpec>,

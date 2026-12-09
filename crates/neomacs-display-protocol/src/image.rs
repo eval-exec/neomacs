@@ -477,6 +477,28 @@ impl TryFrom<ImageFaceFontWire> for ImageFaceFont {
     }
 }
 
+impl ImageFaceFont {
+    /// Construct from the pixel size reported by the opened face font.
+    #[must_use]
+    pub fn from_opened_pixels(
+        pixel_size: std::num::NonZeroU32,
+        family: impl Into<Arc<str>>,
+    ) -> Option<Self> {
+        let family = family.into();
+        (!family.is_empty()).then_some(Self { pixel_size, family })
+    }
+
+    #[must_use]
+    pub const fn pixel_size(&self) -> std::num::NonZeroU32 {
+        self.pixel_size
+    }
+
+    #[must_use]
+    pub fn family(&self) -> &str {
+        &self.family
+    }
+}
+
 impl ImageFontContext {
     /// Accept an actual opened pixel size, never an unrounded face request.
     #[must_use]
