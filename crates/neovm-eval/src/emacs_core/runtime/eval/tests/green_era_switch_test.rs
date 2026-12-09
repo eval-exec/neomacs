@@ -1824,3 +1824,33 @@ fn l67b_b44_era_lisp_collect_preserves_rooted_cons_and_reclaims_garbage() {
         },
     );
 }
+
+/// Isolated fresh-park clear regression for `Control::transfer_era_idle_window`
+/// (review #23124 LOW A(a)):
+/// Inject a stale `main_deadlock` while Main holds `TurnRight::Era` and invoke
+/// `green_fairness_slice` -> `green_idle_window(IdleWindow::BetweenCommands)`
+/// -> `Control::transfer_era_idle_window`. Deleting `clear_on_fresh_park()` in
+/// `transfer_era_idle_window` leaves the stale verdict pending, so
+/// `green_park_impl` claims it via `take_main_deadlock()` and returns
+/// `Err("All threads are blocked...")`.
+#[test]
+fn main_deadlock_fresh_park_in_transfer_era_idle_window_clears_stale_verdict() {
+    run_in_live_green_era(
+        "idle-window-dl-clear",
+        |_| {},
+        false,
+        |_state, _port, _home, _idle_receipt| {},
+        move |main, control| {
+            control.record_main_deadlock_for_test();
+            assert!(control.has_main_deadlock_for_test());
+            main.green_fairness_slice(std::time::Duration::from_millis(1))
+                .expect(
+                    "LOW A(a): transfer_era_idle_window fresh-park clear must discard stale main_deadlock before Main resumes",
+                );
+            assert!(
+                !control.has_main_deadlock_for_test(),
+                "transfer_era_idle_window must leave main_deadlock cleared"
+            );
+        },
+    );
+}
