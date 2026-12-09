@@ -98,13 +98,32 @@ jobs:
         if: ${{ !cancelled() && (runner.os == 'macOS' || matrix.label == 'windows-msvc-x86_64') }}
         uses: ./.github/actions/setup-font-fixtures
 
+      # Build all four Windows build-gate lib-test binaries once in a single
+      # unified Cargo graph so shared crates (neovm-core, neovm-eval,
+      # neovm-display, neomacs-layout-engine) are not recompiled per step under
+      # divergent dev-dependency feature sets. neomacs-webview/webview is
+      # package-qualified so it enables webview only on neomacs-webview.
+      - name: Build Windows build-gate test archive
+        if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo nextest archive --locked \
+            --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
+            -p neomacs-layout-engine \
+            -p neomacs-renderer-wgpu \
+            -p neovm-core \
+            -p neomacs-webview \
+            --features neomacs-webview/webview \
+            --lib
+
       - name: Test DirectWrite native font replay
         if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
         shell: bash
         run: |
           set -euo pipefail
           export CARGO_TERM_COLOR=never
-          cargo nextest run -p neomacs-layout-engine --lib \
+          cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
             -E 'test(font_backend::windows::tests::) | test(font::metrics::directwrite_glyph_metrics_tests::)' \
             --no-tests=fail 2>&1 | tee nextest-directwrite.txt
           grep -E 'Summary \[.*\] 9 tests run:' nextest-directwrite.txt
@@ -117,7 +136,7 @@ jobs:
         run: |
           set -euo pipefail
           export CARGO_TERM_COLOR=never
-          cargo nextest run -p neomacs-renderer-wgpu --lib \
+          cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
             -E 'test(glyph_atlas::windows::tests::) | test(glyph_atlas::windows_mask::tests::)' \
             --no-tests=fail 2>&1 | tee nextest-dwrite-rasterizer.txt
           grep -E 'Summary \[.*\] 8 tests run:' nextest-dwrite-rasterizer.txt
@@ -128,7 +147,7 @@ jobs:
         run: |
           set -euo pipefail
           export CARGO_TERM_COLOR=never
-          cargo nextest run -p neovm-core --lib \
+          cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
             -E 'test(/windows_attribute_watch_observes_readonly_clear_before_delete|platform_w32_tests_w32_test_rs::/)' \
             --no-tests=fail 2>&1 | tee nextest-w32-rows.txt
           grep -E 'Summary \[.*\] 7 tests run:' nextest-w32-rows.txt
@@ -143,7 +162,7 @@ jobs:
         run: |
           set -euo pipefail
           export CARGO_TERM_COLOR=never
-          cargo nextest run -p neovm-core --lib \
+          cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
             -E 'test(process_tests_w32_serial_test_rs::)' \
             --no-tests=fail 2>&1 | tee nextest-w32-serial.txt
           grep -E 'Summary \[.*\] 3 tests run:' nextest-w32-serial.txt
@@ -157,7 +176,7 @@ jobs:
         run: |
           set -euo pipefail
           export CARGO_TERM_COLOR=never
-          cargo nextest run -p neovm-core --lib \
+          cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
             -E 'test(process_tests_w32_network_test_rs::windows_network_) | test(windows_forced_local_family) | test(make_network_process_tcp_server_works_without_explicit_reuseaddr) | test(make_network_process_validates_connection_type_before_name) | test(process_finite_domains_match_gnu_symbols)' \
             --no-tests=fail 2>&1 | tee nextest-w32-network.txt
           grep -E 'Summary \[.*\] 7 tests run:' nextest-w32-network.txt
@@ -172,7 +191,7 @@ jobs:
         run: |
           set -euo pipefail
           export CARGO_TERM_COLOR=never
-          cargo nextest run -p neovm-core --lib \
+          cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
             -E 'test(windows_missing_parent_dir_file_ops_map_error_path_not_found_to_enoent) | test(metadata_errors_preserve_gnu_error_categories_and_entry_name) | test(windows_rename_file_cross_device_error_not_same_device_takes_copy_fallback)' \
             --no-tests=fail 2>&1 | tee nextest-w32-missing-parent.txt
           grep -E 'Summary \[.*\] 3 tests run:' nextest-w32-missing-parent.txt
@@ -185,7 +204,7 @@ jobs:
         run: |
           set -euo pipefail
           export CARGO_TERM_COLOR=never
-          cargo nextest run -p neovm-core --lib \
+          cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
             -E 'test(windows_make_temp_name_preserves_invalid_filename_prefixes)' \
             --no-tests=fail --success-output final 2>&1 | tee nextest-windows-temp-name.txt
           grep -E 'Summary \[.*\] 1 tests? run:' nextest-windows-temp-name.txt
@@ -200,7 +219,7 @@ jobs:
         run: |
           set -euo pipefail
           export CARGO_TERM_COLOR=never
-          cargo nextest run -p neovm-core --lib \
+          cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
             -E 'test(process_tests_w32_signal_test_rs::)' \
             --no-tests=fail 2>&1 | tee nextest-w32-signal.txt
           grep -E 'Summary \[.*\] 4 tests run:' nextest-w32-signal.txt
@@ -213,7 +232,7 @@ jobs:
         run: |
           set -euo pipefail
           export CARGO_TERM_COLOR=never
-          cargo nextest run --locked -p neomacs-webview --features webview --lib \
+          cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
             -E 'test(windows_raw_pixel_) | test(windows_webview2_presented_viewport_and_input_follow_logical_extent_at_scale_two)' \
             --no-tests=fail --success-output final 2>&1 | tee nextest-webview2-geometry.txt
           grep -E 'Summary \[.*\] 3 tests run:' nextest-webview2-geometry.txt
