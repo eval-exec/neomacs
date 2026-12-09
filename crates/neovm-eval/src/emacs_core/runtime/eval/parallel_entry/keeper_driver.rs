@@ -793,8 +793,8 @@ impl<'era> ChannelPort<'era> {
     ///
     /// `roots` is the owner's native-stopped root set. An owner that runs
     /// owner-local code between tickets (phase 4) keeps its live Values in its
-    /// `FrameArena`; it passes that arena's scan here so a stop that lends a
-    /// ticket traces them. The slice is reused by the Republish retry; the
+    /// detached `Context`; it passes their scan (`OwnerRoots`) here so a stop
+    /// that lends a ticket traces them. The slice is reused by the Republish retry; the
     /// ticket path publishes an empty set.
     fn with_published_receipt_roots<R>(
         &mut self,
@@ -903,8 +903,8 @@ impl<'era> ChannelPort<'era> {
         ))
     }
 
-    /// [`KeeperPort::request_turn`] publishing `roots` (the owner's
-    /// `FrameArena` scan) as the native-stopped root set for the stop that
+    /// [`KeeperPort::request_turn`] publishing `roots` (the owner's root
+    /// scan) as the native-stopped root set for the stop that
     /// lends the ticket.
     pub(crate) fn request_turn_with_roots(
         &mut self,

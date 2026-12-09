@@ -58,7 +58,7 @@ use super::runtime_v2::{
 use super::trampoline::{append_perf_map_entry, poll_trampoline};
 use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
 use crate::emacs_core::bytecode::{ByteCodeFunction, ByteCodeFunctionExt as _, FunctionParams, Op};
-use crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops;
+use crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops;
 use crate::emacs_core::jit::RuntimeStateTieringExt as _;
 use neovm_value::tagged::header::ConsCell;
 use neovm_value::tagged::value::{

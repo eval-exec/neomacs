@@ -3,12 +3,14 @@
 
 use super::dispatch::*;
 use crate::emacs_core::bytecode::Op;
+use crate::emacs_core::bytecode::arith_kind::ArithGenericKind;
 use crate::emacs_core::subr::effect_catalog::inventory;
 use crate::emacs_core::subr::effect_schema::{
     ArithOperands, CatalogKind, FastPathReentry, INLINED_NATIVE_OPS, ParallelArm, PlainVarAccess,
     ReturnDisposition, SealedAuthority, WorldSplit,
 };
 use crate::emacs_core::subr::leaf::LeafId;
+use neovm_value::intern::NIL_SYM_ID;
 
 #[test]
 fn generated_dispatch_is_dense_and_equals_the_catalog_projection() {
@@ -194,4 +196,200 @@ fn owner_local_admission_is_typed() {
         primitive_slot_by_name("sleep-for").expect("sleep-for"),
         AdmissionContext::Primitive
     ));
+}
+
+/// Every `Op` variant with one concrete payload, from two lists.
+///
+/// The lists feed an exhaustive `match` on `Op` with no wildcard arm, so an
+/// `Op` variant without a row here fails the test build; the same lists
+/// yield the samples the rows below run.
+macro_rules! op_samples {
+    (
+        unit { $($unit:ident),* $(,)? }
+        tuple { $($tuple:ident ($($payload:expr),*)),* $(,)? }
+    ) => {
+        // Exhaustive by construction: one arm per listed variant, no `_`.
+        fn every_variant_is_listed(op: &Op) -> bool {
+            match op {
+                $(Op::$unit => true,)*
+                $(Op::$tuple { .. } => true,)*
+            }
+        }
+
+        fn op_samples() -> Vec<(&'static str, Op)> {
+            vec![
+                $((stringify!($unit), Op::$unit),)*
+                $((stringify!($tuple), Op::$tuple($($payload),*))),*
+            ]
+        }
+    };
+}
+
+op_samples! {
+    unit {
+        Nil,
+        True,
+        Pop,
+        Dup,
+        Switch,
+        Return,
+        Add,
+        Sub,
+        Mul,
+        Div,
+        Rem,
+        Add1,
+        Sub1,
+        Negate,
+        Eqlsign,
+        Gtr,
+        Lss,
+        Leq,
+        Geq,
+        Max,
+        Min,
+        Car,
+        Cdr,
+        Cons,
+        Length,
+        Nth,
+        Nthcdr,
+        Setcar,
+        Setcdr,
+        CarSafe,
+        CdrSafe,
+        Elt,
+        Nconc,
+        Nreverse,
+        Member,
+        Memq,
+        Assq,
+        Symbolp,
+        Consp,
+        Stringp,
+        Listp,
+        Integerp,
+        Numberp,
+        Null,
+        Not,
+        Eq,
+        Equal,
+        Substring,
+        StringEqual,
+        StringLessp,
+        Aref,
+        Aset,
+        SymbolValue,
+        SymbolFunction,
+        Set,
+        Fset,
+        Get,
+        Put,
+        PopHandler,
+        UnwindProtectPop,
+        Throw,
+        SaveCurrentBuffer,
+        SaveExcursion,
+        SaveRestriction,
+        SaveWindowExcursion,
+    }
+    tuple {
+        Constant(0u16),
+        TrapOutOfRangeConstant(0u16),
+        StackRef(1u16),
+        StackSet(1u16),
+        DiscardN(2u8),
+        VarRef(0u16),
+        VarSet(0u16),
+        VarBind(0u16),
+        Unbind(1u16),
+        Call(2u16),
+        Apply(2u16),
+        Goto(3u32),
+        GotoIfNil(3u32),
+        GotoIfNotNil(3u32),
+        GotoIfNilElsePop(3u32),
+        GotoIfNotNilElsePop(3u32),
+        List(2u16),
+        Concat(2u16),
+        PushConditionCase(3u32),
+        PushConditionCaseRaw(3u32),
+        PushCatch(3u32),
+        MakeClosure(0u16),
+        CallBuiltin(0u16, 2u8),
+        CallBuiltinSym(NIL_SYM_ID, 2u8),
+    }
+}
+
+/// The opcode dispatch table, the catalog inventory and the owner-local
+/// admission agree on every opcode (ported from the deleted VmExec suite,
+/// whose stepper dispatched on these rows; the serial owner admits by the
+/// same `admits_owner_slot`).
+#[test]
+fn the_opcode_dispatch_table_and_the_inventory_agree_on_all_89_opcodes() {
+    let (mut scalar, mut sealed, mut escape) = (0, 0, 0);
+    let (mut plain_var, mut ret, mut arith) = (0, 0, 0);
+    let mut authorities = Vec::new();
+    for (name, op) in op_samples() {
+        assert!(every_variant_is_listed(&op), "{name}: listed");
+        let slot = opcode_slot(&op);
+        // The Arith arm is exactly the fifteen kinds.
+        assert_eq!(
+            ArithGenericKind::from_op(&op).is_some(),
+            matches!(slot.arm, ParallelArm::World(WorldSplit::Arith(_))),
+            "{name}: the Arith arm is exactly the kinds"
+        );
+        // The PlainVar arm is exactly the four variable opcodes (V2).
+        assert_eq!(
+            matches!(
+                op,
+                Op::VarRef(_) | Op::VarSet(_) | Op::VarBind(_) | Op::Unbind(_)
+            ),
+            matches!(slot.arm, ParallelArm::World(WorldSplit::PlainVar(_))),
+            "{name}: the PlainVar arm is exactly the variable opcodes"
+        );
+        match slot.arm {
+            ParallelArm::Scalar => scalar += 1,
+            ParallelArm::Sealed(authority) => {
+                sealed += 1;
+                authorities.push((name, authority));
+            }
+            ParallelArm::World(WorldSplit::Escape) => escape += 1,
+            ParallelArm::World(WorldSplit::PlainVar(_)) => plain_var += 1,
+            ParallelArm::World(WorldSplit::Return(_)) => ret += 1,
+            ParallelArm::World(WorldSplit::Arith(_)) => arith += 1,
+        }
+        // The unified `admits_owner_slot(..., AdmissionContext::Opcode)` admits
+        // Scalar, ConsFieldRead (A1/A3), ConsAllocation (ALLOCATION A3),
+        // Arith, and Return, and refuses ConsFieldWrite, PlainVar, and Escape
+        // (A4).
+        let expected_admitted = matches!(
+            slot.arm,
+            ParallelArm::Scalar
+                | ParallelArm::Sealed(
+                    SealedAuthority::ConsFieldRead | SealedAuthority::ConsAllocation
+                )
+                | ParallelArm::World(WorldSplit::Arith(_) | WorldSplit::Return(_))
+        );
+        assert_eq!(
+            admits_owner_slot(slot, AdmissionContext::Opcode),
+            expected_admitted,
+            "{name}: admits_owner_slot(Opcode)"
+        );
+    }
+    assert_eq!(
+        (scalar, sealed, escape, plain_var, ret, arith),
+        (19, 8, 42, 4, 1, 15),
+        "inventory partition"
+    );
+    let count = |authority| {
+        authorities
+            .iter()
+            .filter(|(_, seen)| *seen == authority)
+            .count()
+    };
+    assert_eq!(count(SealedAuthority::ConsFieldRead), 4);
+    assert_eq!(count(SealedAuthority::ConsAllocation), 2);
+    assert_eq!(count(SealedAuthority::ConsFieldWrite), 2);
+    assert_eq!(op_samples().len(), 89, "one sample per Op variant");
 }

@@ -50,6 +50,9 @@ mod green_era_switch_tests;
 #[path = "tests/legacy_jit_withdrawal_test.rs"]
 mod legacy_jit_withdrawal_tests;
 #[cfg(test)]
+#[path = "tests/owner_fixed_width_route_test.rs"]
+mod owner_fixed_width_route_tests;
+#[cfg(test)]
 #[path = "tests/owner_local_test.rs"]
 mod owner_local_tests;
 #[cfg(test)]

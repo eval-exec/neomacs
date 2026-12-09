@@ -1,13 +1,13 @@
-//! Source gate for the dormant E4-S0 executor substrate.
+//! Source gate for the parallel owner's shared execution pieces
+//! (`eval/parallel_exec`).
 //!
-//! Rule: every detachable frame struct in `parallel_exec/frames.rs` is named
-//! by `FrameKind::ALL`, and each kind publishes only canonical E3 root groups.
-//! The root walk itself is compile-checked (the `Self` destructure in each
-//! `FrameRoots` impl has no `..`), so this gate enumerates the set and pins
-//! the group vocabulary; the substrate must also stay dormant (no TLS and no
-//! mutable statics).
+//! Rule: the owner publishes its values under the canonical E3 root-group
+//! roster only, and the module stays free of TLS and mutable statics. PVM
+//! step 4 deleted the frame arena whose detachable frame kinds this gate
+//! also enumerated (`FrameKind`); the serial owner's frames are its
+//! `Context`.
 
-use crate::emacs_core::eval::parallel_exec::frames::{FrameKind, RootGroup};
+use crate::emacs_core::eval::parallel_exec::frames::RootGroup;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -28,62 +28,13 @@ fn source_files(directory: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every `pub(crate) struct <Name>Frame` declared in the substrate source.
-fn declared_frame_structs() -> BTreeSet<String> {
-    let source = std::fs::read_to_string(module_dir().join("frames.rs"))
-        .expect("read the frame substrate source");
-    let mut declared = BTreeSet::new();
-    for line in source.lines() {
-        let Some(rest) = line.trim_start().strip_prefix("pub(crate) struct ") else {
-            continue;
-        };
-        let name = rest
-            .split(|character: char| !(character.is_alphanumeric() || character == '_'))
-            .next()
-            .unwrap_or_default();
-        if name.ends_with("Frame") {
-            assert!(declared.insert(name.to_string()), "duplicate frame {name}");
-        }
-    }
-    declared
-}
-
 #[test]
-fn architecture_every_detachable_frame_is_enumerated() {
-    let declared = declared_frame_structs();
-    let enumerated = FrameKind::ALL
-        .iter()
-        .map(|kind| kind.struct_name().to_string())
-        .collect::<BTreeSet<_>>();
-    assert_eq!(
-        declared, enumerated,
-        "a frame struct and FrameKind::ALL must name the same set"
-    );
-    assert_eq!(declared.len(), FrameKind::ALL.len());
-}
-
-#[test]
-fn architecture_frame_kinds_publish_only_canonical_root_groups() {
+fn architecture_root_groups_are_the_canonical_roster() {
     let canonical = RootGroup::ALL
         .iter()
         .map(|group| group.name())
         .collect::<BTreeSet<_>>();
     assert_eq!(canonical.len(), RootGroup::ALL.len(), "unique group names");
-    for kind in FrameKind::ALL {
-        assert!(
-            !kind.root_groups().is_empty(),
-            "{} must publish a root group",
-            kind.struct_name()
-        );
-        for group in kind.root_groups() {
-            assert!(
-                canonical.contains(group.name()),
-                "{} publishes non-canonical group {}",
-                kind.struct_name(),
-                group.name()
-            );
-        }
-    }
 }
 
 #[test]

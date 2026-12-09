@@ -5,12 +5,12 @@
 
 use super::driver_core::{EscapeAttribution, TicketEscapeClass};
 use crate::emacs_core::bytecode::chunk::ByteCodeFunction;
+use crate::emacs_core::bytecode::owner_mode::CallEscape;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::parallel_exec::dispatch::{
-    AdmissionContext, admits_owner_slot, opcode_slot, primitive_slot,
+    AdmissionContext, admits_owner_slot, opcode_slot, primitive_slot, ready_bytecode_ops,
 };
-use crate::emacs_core::eval::parallel_exec::vm::{CallEscape, ready_bytecode_ops};
 use crate::emacs_core::subr::effect_catalog::inventory;
 use crate::emacs_core::subr::effect_schema::{
     CatalogKind, ParallelArm, SealedAuthority, WorldSplit,
@@ -476,11 +476,8 @@ pub(crate) fn classify_callee_escape(
         Some(
             CallEscape::Depth
                 | CallEscape::WrongNargs
-                | CallEscape::StackBudget
-                | CallEscape::DebugOnNextCall
                 | CallEscape::ColdAdmission
                 | CallEscape::CompilerOverrides
-                | CallEscape::FunctionEpoch
                 | CallEscape::PrimitiveSignaled
         )
     );

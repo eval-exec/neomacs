@@ -8,7 +8,7 @@
 //! rows do not depend on `bytecomp` being loaded in the unit runtime.
 
 use super::driver_core::OwnerEntryRefusal;
-use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
+use crate::emacs_core::bytecode::owner_mode::CallEscape;
 use crate::emacs_core::eval::{Context, ThreadingMode};
 use crate::emacs_core::print::print_value;
 
@@ -5505,7 +5505,7 @@ fn an_undecoded_lazy_leaf_is_decoded_and_bound_by_a_native_caller() {
     let leaf = tl_bytecode(&mut ctx, "p4-lz-leaf");
     let leaf_bc = leaf.get_bytecode_data().expect("byte-code");
     assert!(
-        crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(leaf_bc).is_none(),
+        crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(leaf_bc).is_none(),
         "the leaf is still undecoded"
     );
     assert_eq!(

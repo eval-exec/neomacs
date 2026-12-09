@@ -1,12 +1,10 @@
 //! Product polls: Continue on an admissible phase word, Resumed only after restore.
 
-use super::frames::{FrameArena, OwnerScanJoin, RootGroup};
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::world::WorldProofEra;
 use crate::emacs_core::eval::world::poll::PollOutcome;
 use crate::emacs_core::eval::world::poll::{
-    poll_interp_back_edge, poll_interp_call_entry, poll_region_refill, poll_serial_request,
-    poll_vm_back_edge, poll_vm_call,
+    poll_interp_back_edge, poll_interp_call_entry, poll_region_refill, poll_vm_back_edge,
 };
 use crate::emacs_core::eval::world::serial_gate::{
     SerialEndError, SerialTicket, end_serial_for_test, lend_serial_for_test, serial_gc_for_test,
@@ -15,7 +13,8 @@ use crate::emacs_core::eval::world::serial_gate::{
 use neovm_value::tagged::gc::mutator_registration::a8_probes;
 use neovm_value::tagged::gc::{
     AllStopped, ClosedConsReserve, HeapIdentity, MeasuredInterval, Mutator, MutatorPermit,
-    OwnerEraReserve, RegistrationError, Rendezvous, RendezvousError, Request, ReserveError,
+    OwnerAllocRegion, OwnerEraReserve, OwnerRegionRefund, RegistrationError, Rendezvous,
+    RendezvousError, Request, ReserveError, TaggedHeap,
 };
 use neovm_value::tagged::header::ConsCell;
 use neovm_value::tagged::transport::SharedRoot;
@@ -27,6 +26,67 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub(super) const OWNER: u64 = 7501;
+
+/// The owner side these rows publish at a poll: the values it keeps rooted
+/// and its cons allocation book. A publication refuses while the book is
+/// open, as an owner's stop publication must (ALLOCATION A1). It stands in
+/// for the frame arena of the deleted VmExec engine; the serial owner
+/// publishes its `Context` through `OwnerRoots`.
+struct OwnerRootsDouble {
+    roots: Vec<Value>,
+    region: OwnerAllocRegion,
+}
+
+impl OwnerRootsDouble {
+    fn new() -> Self {
+        Self {
+            roots: Vec::new(),
+            region: OwnerAllocRegion::new(),
+        }
+    }
+
+    fn root(&mut self, value: Value) {
+        self.roots.push(value);
+    }
+
+    fn take_cons_cell(&self) -> Option<usize> {
+        self.region.take_cons_cell()
+    }
+
+    fn carve_granted_cons(
+        &mut self,
+        heap: &mut TaggedHeap,
+        reserve: &mut OwnerEraReserve,
+    ) -> Result<(), ReserveError> {
+        reserve.carve_cons(heap, &mut self.region)
+    }
+
+    fn close_granted_reserve(
+        &mut self,
+        heap: &mut TaggedHeap,
+        reserve: &mut OwnerEraReserve,
+    ) -> Result<OwnerRegionRefund, ReserveError> {
+        reserve.close_for_stop(heap, &mut self.region)
+    }
+
+    fn publish_scan(
+        &self,
+        heap: &TaggedHeap,
+        out: &mut Vec<SharedRoot>,
+    ) -> Result<(), RendezvousError> {
+        if !self.region.is_closed() {
+            return Err(RendezvousError::Publication);
+        }
+        out.try_reserve(self.roots.len())
+            .map_err(|_| RendezvousError::Capacity)?;
+        for value in &self.roots {
+            // SAFETY: the caller is this heap's mutator, and the double holds
+            // every rooted value until the publication is registered.
+            out.push(unsafe { SharedRoot::in_heap_identity(heap.heap_identity(), *value) });
+        }
+        Ok(())
+    }
+}
 const KEEPER_OWNER: u64 = 7502;
 const DEADLINE: Duration = Duration::from_secs(30);
 
@@ -281,16 +341,6 @@ fn poll_fast_path_does_not_call_the_closure() {
                         Ok(Vec::new())
                     });
                     assert_eq!(outcome.expect("vm back edge"), PollOutcome::Continue);
-                    let outcome = poll_vm_call(&mut owner, || {
-                        total += 1;
-                        Ok(Vec::new())
-                    });
-                    assert_eq!(outcome.expect("vm call"), PollOutcome::Continue);
-                    let outcome = poll_serial_request(&mut owner, || {
-                        total += 1;
-                        Ok(Vec::new())
-                    });
-                    assert_eq!(outcome.expect("serial request"), PollOutcome::Continue);
                     tx.send(total).expect("report");
                     retire(owner);
                 });
@@ -315,11 +365,8 @@ fn poll_resumed_after_restore_keeps_the_published_root() {
         thread::scope(|scope| {
             scope.spawn(move || {
                 let mut owner = activate(permit, heap_id, OWNER);
-                let mut arena = FrameArena::new(1);
-                arena
-                    .roots_mut()
-                    .push(RootGroup::Misc, value_from_bits(bits))
-                    .expect("root");
+                let mut arena = OwnerRootsDouble::new();
+                arena.root(value_from_bits(bits));
                 ready_tx.send(()).expect("ready");
                 recv(&go_rx);
                 let outcome = poll_interp_back_edge(&mut owner, || {
@@ -369,7 +416,7 @@ fn poll_region_refill_on_reserve_miss_then_grant() {
         thread::scope(|scope| {
             scope.spawn(move || {
                 let mut owner = activate(permit, heap_id, OWNER);
-                let mut arena = FrameArena::new(1);
+                let mut arena = OwnerRootsDouble::new();
                 let mut reserve = OwnerEraReserve::new();
                 // Complete the failed carve and end its mutable book borrow
                 // before publication, owned handoff, and parking.
@@ -401,10 +448,7 @@ fn poll_region_refill_on_reserve_miss_then_grant() {
                 arena
                     .close_granted_reserve(heap_mut(heap_addr), &mut reserve)
                     .expect("close the carved book");
-                arena
-                    .roots_mut()
-                    .push(RootGroup::Misc, kept)
-                    .expect("root the new cons");
+                arena.root(kept);
                 keeper_tx
                     .send(reserve.into_closed().expect("closed return book"))
                     .expect("hand the book back for return");
@@ -879,13 +923,16 @@ fn poll_in_native_stopped_mode_refuses_busy_without_spinning() {
 enum C2InterpPollWrapper {
     CallEntry,
     BackEdge,
+    /// `poll_vm_back_edge`: the serial VM owner mode's back-edge poll
+    /// (`SerialOwnerPort::stop_or_interrupt`).
+    VmBackEdge,
 }
 
 /// E8-P.2 (C2): Run a real `serial_gc_for_test` across an interpreter poll
 /// wrapper (`poll_interp_call_entry` or `poll_interp_back_edge`) with NO
 /// serial `SharedRoot` keeping the cons cell alive.
 ///
-/// - `publish_roots = true`: owner publishes via `FrameArena::publish_scan`;
+/// - `publish_roots = true`: owner publishes its roots (`OwnerRootsDouble`);
 ///   the cons cell MUST remain owned after GC and retain `(31 . 37)`.
 /// - `publish_roots = false` (falsification control): owner omits the root
 ///   (`Ok(Vec::new())`); real GC MUST reclaim the cell, proving positive
@@ -914,11 +961,8 @@ fn run_c2_interp_poll_gc_check(wrapper: C2InterpPollWrapper, publish_roots: bool
             thread::scope(|scope| {
                 scope.spawn(move || {
                     let mut owner = activate(permit, heap_id, OWNER);
-                    let mut arena = FrameArena::new(1);
-                    arena
-                        .roots_mut()
-                        .push(RootGroup::Misc, value_from_bits(bits))
-                        .expect("root");
+                    let mut arena = OwnerRootsDouble::new();
+                    arena.root(value_from_bits(bits));
                     ready_tx.send(()).expect("ready");
                     recv(&go_rx);
                     let mut build = || {
@@ -936,6 +980,9 @@ fn run_c2_interp_poll_gc_check(wrapper: C2InterpPollWrapper, publish_roots: bool
                         }
                         C2InterpPollWrapper::BackEdge => {
                             poll_interp_back_edge(&mut owner, &mut build)
+                        }
+                        C2InterpPollWrapper::VmBackEdge => {
+                            poll_vm_back_edge(&mut owner, &mut build)
                         }
                     }
                     .expect("poll");
@@ -986,6 +1033,16 @@ fn run_c2_interp_poll_gc_check(wrapper: C2InterpPollWrapper, publish_roots: bool
     );
 }
 
+/// Ported from the deleted VmExec suite (its `poll_vm_back_edge` row ran the
+/// wrapper under VmExec's stepper): the wrapper the serial owner's back edge
+/// takes keeps a published root across a real collection and loses an
+/// omitted one.
+#[test]
+fn e8p2_c2_poll_vm_back_edge_preserves_published_root_and_falsifies_omitted_root() {
+    run_c2_interp_poll_gc_check(C2InterpPollWrapper::VmBackEdge, true);
+    run_c2_interp_poll_gc_check(C2InterpPollWrapper::VmBackEdge, false);
+}
+
 #[test]
 fn e8p2_c2_poll_interp_call_entry_preserves_published_root_and_falsifies_omitted_root() {
     run_c2_interp_poll_gc_check(C2InterpPollWrapper::CallEntry, true);
@@ -1017,7 +1074,7 @@ fn e8p2_c2_poll_interp_back_edge_preserves_published_root_and_falsifies_omitted_
 /// one detached carve interleaved between successive stop epochs.
 #[test]
 fn poll_detached_carve_races_concurrent_keeper_stop_grant_and_collect() {
-    use neovm_value::tagged::gc::{ClosedBook, MemoryUseCountSlot, OwnerAllocRegion};
+    use neovm_value::tagged::gc::{ClosedBook, MemoryUseCountSlot};
     use std::sync::Mutex;
 
     const ROUNDS: usize = 6;
@@ -1072,7 +1129,7 @@ fn poll_detached_carve_races_concurrent_keeper_stop_grant_and_collect() {
                     let mut owner = activate(permit, heap_id, OWNER);
                     let mut reserve = initial_grant.into_active();
                     let mut region = OwnerAllocRegion::new();
-                    let mut arena = FrameArena::new(1);
+                    let mut arena = OwnerRootsDouble::new();
                     let mut roots: Vec<(Value, i64)> = Vec::new();
                     let mut seq: i64 = 1;
 
@@ -1095,10 +1152,7 @@ fn poll_detached_carve_races_concurrent_keeper_stop_grant_and_collect() {
                                         )
                                     };
                                     if roots.len() < KEPT_ROOTS_CAP {
-                                        arena
-                                            .roots_mut()
-                                            .push(RootGroup::Misc, val)
-                                            .expect("root detached cons");
+                                        arena.root(val);
                                         roots.push((val, seq));
                                     }
                                     seq += 1;
