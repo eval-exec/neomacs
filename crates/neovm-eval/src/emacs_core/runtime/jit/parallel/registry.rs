@@ -209,6 +209,7 @@ pub(crate) struct NmjitLoopDispatch {
     supports_mid_body_deopt: bool,
     inlined_pure_subrs: u8,
     is_direct_call_leaf: bool,
+    is_speculative_direct_call_leaf: bool,
     direct_call_specs_addr: usize,
     direct_call_specs_len: usize,
     cons_read_order: ConsReadOrder,
@@ -301,6 +302,11 @@ impl NmjitLoopDispatch {
     #[inline(always)]
     pub(crate) fn is_direct_call_leaf(self) -> bool {
         self.is_direct_call_leaf
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_speculative_direct_call_leaf(self) -> bool {
+        self.is_speculative_direct_call_leaf
     }
 
     #[inline(always)]
@@ -707,6 +713,13 @@ struct NmjitRegistryCore {
     /// [`DIRECT_CALL_TARGET_LIVE_CAP`].
     #[cfg(feature = "jit")]
     direct_call_target_evictions: AtomicUsize,
+    /// Fast-path count of speculative `DirectCall` leaves disabled after
+    /// repeated `DirectCallSpeculation` cold-call deopts (0 = lock-free skip).
+    #[cfg(feature = "jit")]
+    speculative_dc_disabled_count: AtomicUsize,
+    /// Per-leaf `DirectCallSpeculation` miss counts and disabled set.
+    #[cfg(feature = "jit")]
+    speculative_dc_state: Mutex<(HashMap<NmjitLeafId, u8>, HashSet<NmjitLeafId>)>,
     #[cfg(feature = "jit")]
     bg_completed: AtomicUsize,
     #[cfg(feature = "jit")]
@@ -821,6 +834,7 @@ impl NmjitRegistryCore {
             supports_mid_body_deopt: compiled.supports_mid_body_deopt(),
             inlined_pure_subrs: compiled.inlined_pure_subrs(),
             is_direct_call_leaf: compiled.is_direct_call_leaf(),
+            is_speculative_direct_call_leaf: compiled.is_speculative_direct_call_leaf(),
             direct_call_specs_addr,
             direct_call_specs_len,
             cons_read_order,
@@ -1275,6 +1289,7 @@ impl NmjitRegistryCore {
             supports_mid_body_deopt: compiled.supports_mid_body_deopt(),
             inlined_pure_subrs: compiled.inlined_pure_subrs(),
             is_direct_call_leaf: compiled.is_direct_call_leaf(),
+            is_speculative_direct_call_leaf: compiled.is_speculative_direct_call_leaf(),
             direct_call_specs_addr,
             direct_call_specs_len,
             cons_read_order: ConsReadOrder::MainPlain,
@@ -1592,6 +1607,10 @@ impl NmjitCodeRegistry {
                 #[cfg(feature = "jit")]
                 direct_call_target_evictions: AtomicUsize::new(0),
                 #[cfg(feature = "jit")]
+                speculative_dc_disabled_count: AtomicUsize::new(0),
+                #[cfg(feature = "jit")]
+                speculative_dc_state: Mutex::new((HashMap::new(), HashSet::new())),
+                #[cfg(feature = "jit")]
                 bg_completed: AtomicUsize::new(0),
                 #[cfg(feature = "jit")]
                 bg_dropped: AtomicUsize::new(0),
@@ -1737,6 +1756,58 @@ impl NmjitCodeRegistry {
     #[inline(always)]
     pub(crate) fn dispatch_epoch(&self) -> u32 {
         self.core.dispatch_epoch.load(Ordering::Acquire)
+    }
+
+    /// True iff `leaf_id` has been disqualified from speculative `DirectCall`
+    /// binding after repeated `DirectCallSpeculation` deopts. Lock-free when
+    /// no leaf has been disqualified (`speculative_dc_disabled_count == 0`).
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    pub(crate) fn is_speculative_dc_disabled(&self, leaf_id: NmjitLeafId) -> bool {
+        if self
+            .core
+            .speculative_dc_disabled_count
+            .load(Ordering::Relaxed)
+            == 0
+        {
+            return false;
+        }
+        self.core
+            .speculative_dc_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .1
+            .contains(&leaf_id)
+    }
+
+    /// Record a `DirectCallSpeculation` deopt (a speculative `DirectCall` leaf
+    /// reached a cold `Op::Call*` while `in_direct_call_leaf != 0`). After 2
+    /// misses, disqualifies `leaf_id` from speculative `DirectCall` binding
+    /// (without retiring the leaf for normal calls) and bumps `dispatch_epoch`.
+    #[cfg(feature = "jit")]
+    #[cold]
+    pub(crate) fn record_speculative_dc_miss(&self, leaf_id: NmjitLeafId) {
+        let mut st = self
+            .core
+            .speculative_dc_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if st.1.contains(&leaf_id) {
+            return;
+        }
+        let misses = st.0.entry(leaf_id).or_insert(0);
+        *misses = misses.saturating_add(1);
+        if *misses >= 2 {
+            st.1.insert(leaf_id);
+            self.core
+                .speculative_dc_disabled_count
+                .fetch_add(1, Ordering::Release);
+            drop(st);
+            let next = alloc_nmjit_dispatch_epoch();
+            if next != 0 {
+                self.core.dispatch_epoch.store(next, Ordering::Release);
+            }
+        }
     }
 
     /// Lock-free check for whether any retired `nmjit` code awaits stop-bound
@@ -3358,6 +3429,7 @@ impl NmjitCodeRegistry {
                         supports_mid_body_deopt: code.supports_mid_body_deopt(),
                         inlined_pure_subrs: code.inlined_pure_subrs(),
                         is_direct_call_leaf: code.is_direct_call_leaf(),
+                        is_speculative_direct_call_leaf: code.is_speculative_direct_call_leaf(),
                         direct_call_specs_addr,
                         direct_call_specs_len,
                         cons_read_order: ConsReadOrder::MainPlain,

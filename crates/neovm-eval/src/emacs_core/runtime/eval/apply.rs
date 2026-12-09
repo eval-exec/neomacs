@@ -3336,7 +3336,9 @@ impl Context {
                             Some(cd) => Some(cd),
                             None => reg.resolve_direct_call_target(callee_bc, resolve),
                         }
-                        && cd.is_direct_call_leaf()
+                        && (cd.is_direct_call_leaf()
+                            || (cd.is_speculative_direct_call_leaf()
+                                && !reg.is_speculative_dc_disabled(cd.id())))
                         && (cd.inlined_pure_subrs() == 0
                             || ctx.pure_subrs_active(cd.inlined_pure_subrs()))
                         && (spec.nargs as usize) >= cd.nargs()
@@ -3602,7 +3604,9 @@ impl Context {
                 }
                 && let Some(callee_bc) = callee_val.get_bytecode_data()
                 && let Some(cd) = registry_ref.probe_compiled_dispatch_lockfree(callee_bc)
-                && cd.is_direct_call_leaf()
+                && (cd.is_direct_call_leaf()
+                    || (cd.is_speculative_direct_call_leaf()
+                        && !registry_ref.is_speculative_dc_disabled(cd.id())))
                 && (cd.inlined_pure_subrs() == 0
                     || (ctx.pure_subrs_active(cd.inlined_pure_subrs())
                         && ctx.depth + 1 < ctx.max_depth))
@@ -3621,6 +3625,8 @@ impl Context {
                 rt_ref.deopt_out = NmjitDeoptOut::init_header(&mut leaf_deopt_buf);
                 rt_ref.set_callee(callee_val, callee_bc.constants().as_slice());
                 let mut leaf_out_bits: usize = Value::NIL.bits();
+                let saved_in_dc = rt_ref.in_direct_call_leaf;
+                rt_ref.in_direct_call_leaf = 1;
                 let leaf_status = unsafe {
                     cd.invoke_leaf_raw(
                         rt_ref,
@@ -3629,6 +3635,7 @@ impl Context {
                         &mut leaf_out_bits,
                     )
                 };
+                rt_ref.in_direct_call_leaf = saved_in_dc;
                 rt_ref.callee_func = saved_callee;
                 rt_ref.callee_constants_ptr = saved_consts;
                 rt_ref.deopt_out = saved_deopt_out;
@@ -3686,7 +3693,12 @@ impl Context {
                         {
                             let callee_val = ctx.bc_buf[resume_base];
                             let callee_bc = callee_val.get_bytecode_data().unwrap_or(callee_bc);
-                            let _ = registry_ref.record_deopt_and_maybe_retire(cd.id(), callee_bc);
+                            if leaf_deopt.reason == DeoptReason::DirectCallSpeculation as u32 {
+                                registry_ref.record_speculative_dc_miss(cd.id());
+                            } else {
+                                let _ =
+                                    registry_ref.record_deopt_and_maybe_retire(cd.id(), callee_bc);
+                            }
                             let frame = &frames[0];
                             let bt_count = ctx.specpdl.len();
                             let rooted_args =
@@ -4054,8 +4066,12 @@ impl Context {
                 // Re-read post-GC rooted callee + args after float boxing.
                 let callee_func_val = ctx.bc_buf[direct_roots_base + slot_idx];
                 let callee_bc = callee_func_val.get_bytecode_data().unwrap_or(callee_bc);
-                let _ = registry_ref
-                    .record_deopt_and_maybe_retire(NmjitLeafId::from_non_zero(nz), callee_bc);
+                let leaf_id = NmjitLeafId::from_non_zero(nz);
+                if callee_deopt_out.reason == DeoptReason::DirectCallSpeculation as u32 {
+                    registry_ref.record_speculative_dc_miss(leaf_id);
+                } else {
+                    let _ = registry_ref.record_deopt_and_maybe_retire(leaf_id, callee_bc);
+                }
                 let frame = &frames[0];
                 let bt_count = ctx.specpdl.len();
                 let callee_sym = Value::from_sym_id(direct_specs[slot_idx].sym_id);
@@ -4932,14 +4948,19 @@ impl Context {
             && let Some(saved_bc_stack) =
                 super::super::bytecode::vm::charge_bytecode_frame(ctx, callee_bc.max_stack().get())
         {
-            if cd.is_direct_call_leaf() {
-                // Fast Sub-case 1: poll-free, call-free leaf callee.
+            if cd.is_direct_call_leaf()
+                || (cd.is_speculative_direct_call_leaf()
+                    && !registry_ref.is_speculative_dc_disabled(cd.id()))
+            {
+                // Fast Sub-case 1: poll-free, call-free (or speculative) leaf callee.
                 let saved_callee = rt_ref.callee_func;
                 let saved_consts = rt_ref.callee_constants_ptr;
                 let saved_deopt_out = rt_ref.deopt_out;
+                let saved_in_dc = rt_ref.in_direct_call_leaf;
                 let mut leaf_deopt_buf = std::mem::MaybeUninit::<NmjitDeoptOut>::uninit();
                 rt_ref.deopt_out = NmjitDeoptOut::init_header(&mut leaf_deopt_buf);
                 rt_ref.set_callee(callee_val, callee_bc.constants().as_slice());
+                rt_ref.in_direct_call_leaf = 1;
                 let mut leaf_out_bits: usize = Value::NIL.bits();
                 let leaf_status = unsafe {
                     cd.invoke_leaf_raw(
@@ -4949,6 +4970,7 @@ impl Context {
                         &mut leaf_out_bits,
                     )
                 };
+                rt_ref.in_direct_call_leaf = saved_in_dc;
                 rt_ref.callee_func = saved_callee;
                 rt_ref.callee_constants_ptr = saved_consts;
                 rt_ref.deopt_out = saved_deopt_out;
@@ -5012,7 +5034,11 @@ impl Context {
                     {
                         let callee_val = ctx.bc_buf[resume_base];
                         let callee_bc = callee_val.get_bytecode_data().unwrap_or(callee_bc);
-                        let _ = registry_ref.record_deopt_and_maybe_retire(cd.id(), callee_bc);
+                        if leaf_deopt.reason == DeoptReason::DirectCallSpeculation as u32 {
+                            registry_ref.record_speculative_dc_miss(cd.id());
+                        } else {
+                            let _ = registry_ref.record_deopt_and_maybe_retire(cd.id(), callee_bc);
+                        }
                         let frame = &frames[0];
                         let bt =
                             ctx.push_backtrace_frame_from_bc_stack(callee, resume_base + 1, nargs);

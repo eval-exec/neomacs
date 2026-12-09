@@ -300,6 +300,7 @@ pub(crate) struct CompiledLoopCode {
     inlined_pure_subrs: u8,
     has_polls: bool,
     has_calls: bool,
+    is_speculative_direct_call_leaf: bool,
     osr_entry: Option<(u32, u16)>,
     direct_call_specs: Box<[DirectCallSpec]>,
     deopt_count: std::sync::atomic::AtomicU32,
@@ -374,6 +375,14 @@ impl CompiledLoopCode {
         !self.has_polls && !self.has_calls && self.osr_entry.is_none()
     }
 
+    /// True iff this compiled straight-line bind-free function has calls only
+    /// on cold branches guarded by `in_direct_call_leaf` mid-body deopt, so
+    /// callers may speculatively invoke it via `DirectCall`.
+    #[inline]
+    pub(crate) fn is_speculative_direct_call_leaf(&self) -> bool {
+        self.is_speculative_direct_call_leaf
+    }
+
     #[inline]
     pub(crate) fn osr_entry(&self) -> Option<(u32, u16)> {
         self.osr_entry
@@ -422,6 +431,7 @@ impl CompiledLoopCode {
         inlined_pure_subrs: u8,
         has_polls: bool,
         has_calls: bool,
+        is_speculative_direct_call_leaf: bool,
         osr_entry: Option<(u32, u16)>,
         direct_call_specs: Vec<DirectCallSpec>,
         safepoints: Vec<SafepointEntry>,
@@ -443,6 +453,7 @@ impl CompiledLoopCode {
             inlined_pure_subrs,
             has_polls,
             has_calls,
+            is_speculative_direct_call_leaf,
             osr_entry,
             direct_call_specs: direct_call_specs.into_boxed_slice(),
             deopt_count: std::sync::atomic::AtomicU32::new(0),
@@ -655,6 +666,7 @@ impl CompiledLoopCode {
             inlined_pure_subrs: 0,
             has_polls: !safepoints.is_empty(),
             has_calls: false,
+            is_speculative_direct_call_leaf: false,
             osr_entry: None,
             direct_call_specs: Box::new([]),
             deopt_count: std::sync::atomic::AtomicU32::new(0),

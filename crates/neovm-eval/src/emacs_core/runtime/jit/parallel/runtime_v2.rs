@@ -334,6 +334,11 @@ pub(crate) enum DeoptReason {
     /// `world_heap == null`) BEFORE any loop iteration ran; caller resumes
     /// interpreting cleanly at `target_pc` without replaying from `pc = 0`.
     OsrEntryRejected = 4,
+    /// Speculative `DirectCall` leaf reached a cold `Op::Call*` while invoked
+    /// with `OwnerRuntimeV2::in_direct_call_leaf != 0`: caller's
+    /// `on_resume_callee_deopt` pushes the callee's backtrace frame and resumes
+    /// at the exact call PC without retiring the leaf for normal calls.
+    DirectCallSpeculation = 5,
 }
 
 /// Where a bytecode operand or local value lives at a deopt point.
@@ -746,6 +751,11 @@ pub(crate) struct OwnerRuntimeV2 {
     /// `poll_ctx` points to Main's persistent [`MainNmjitFastState`] instead of
     /// a per-call closure-backed [`NmjitPollContext`].
     pub(crate) poll_ctx_is_main_fast: u8,
+    /// Offset 133 (in existing alignment pad before `world_ctx`): `1` while
+    /// inside a `DirectCall` (or speculative leaf) invocation with no pushed
+    /// callee backtrace frame; speculative leaves bail via
+    /// [`DeoptReason::DirectCallSpeculation`] before any `CallGeneral`.
+    pub(crate) in_direct_call_leaf: u8,
     /// Offset 136: raw pointer to Main's [`Context`] while Main exclusively
     /// holds `BatonWorldTurn` (null on turn-free parallel owner threads and
     /// cleared across every native -> Rust transition).
@@ -782,6 +792,7 @@ impl OwnerRuntimeV2 {
     pub(crate) const OFF_CALL_IS_DIRECT_BUILTIN: i32 =
         offset_of!(Self, call_is_direct_builtin) as i32;
     pub(crate) const OFF_PURE_SUBR_GUARD_OK: i32 = offset_of!(Self, pure_subr_guard_ok) as i32;
+    pub(crate) const OFF_IN_DIRECT_CALL_LEAF: i32 = offset_of!(Self, in_direct_call_leaf) as i32;
     pub(crate) const OFF_WORLD_CTX: i32 = offset_of!(Self, world_ctx) as i32;
     pub(crate) const OFF_HELPER_OUT: i32 = offset_of!(Self, helper_out) as i32;
     pub(crate) const OFF_BIND_STACK_PTR: i32 = offset_of!(Self, bind_stack_ptr) as i32;
@@ -843,6 +854,7 @@ impl OwnerRuntimeV2 {
             call_is_direct_builtin: 0,
             pure_subr_guard_ok: 0,
             poll_ctx_is_main_fast: 0,
+            in_direct_call_leaf: 0,
             world_ctx: std::ptr::null_mut(),
             helper_out: Value::NIL.bits() as u64,
             bind_stack_ptr: std::ptr::null_mut(),

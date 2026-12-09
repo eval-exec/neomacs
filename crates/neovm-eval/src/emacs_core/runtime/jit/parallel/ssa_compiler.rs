@@ -448,12 +448,11 @@ impl SsaBuildSnapshot {
             .insts
             .iter()
             .any(|inst| matches!(inst.op, ir::Opcode::Poll));
-        // Only populate `DirectCall` tables for tight functions with loops
-        // (`Poll` and `<= 200` IR insts, e.g. `nbody`'s `elb-advance` ->
-        // `elb-applyforces`). Straight-line helpers and large Elisp loops
-        // (`> 200` IR insts) execute on `run_nmjit_fast_on_main` with zero
-        // up-front `populate_direct_calls` obarray lookups.
-        let (direct_call_specs, direct_call_by_pc) = if has_poll && func.insts.len() <= 200 {
+        // Populate `DirectCall` tables for functions with loops (`Poll`) so
+        // hot loop bodies (including large Elisp loops like
+        // `org-element--cache-sync`) invoke pure and speculative `DirectCall`
+        // leaves directly in ~25 instructions without `on_call` transitions.
+        let (direct_call_specs, direct_call_by_pc) = if has_poll {
             collect_direct_call_sites(&func, constants, &sqrt_sites)
         } else {
             (Vec::new(), HashMap::new())
@@ -509,16 +508,15 @@ impl SsaBuildSnapshot {
                 .feedback
                 .iter()
                 .any(|fb| *fb == crate::emacs_core::jit::NumericFeedback::Float);
-        // Non-float straight-line helpers, call-bearing Elisp functions, and
-        // large (>200 IR insts) control-flow functions compile on the fast tier
-        // (skipping SSA optimization passes and their `verify_for_native`
-        // traversals, using `opt_level="none"` + `regalloc_algorithm="single_pass"`),
-        // keeping background compile CPU negligible while reserving full 9-pass
-        // + `speed` + `ion` for tight numeric/vector/data-structure loops and
-        // float/`sqrt` kernels.
-        let use_fast_tier =
-            !has_float_feedback && (!has_poll || has_general_call || self.func.insts.len() > 200);
-        let used_sqrt = if !use_fast_tier {
+        let run_full_ssa_passes =
+            has_float_feedback || (has_poll && !has_general_call && self.func.insts.len() <= 200);
+        // Small functions (`<= 100` IR insts, e.g. `org-element-type`,
+        // `eieio-barf-if-slot-unbound`, `eieio--slot-name-index`) compile with
+        // Cranelift `opt_level="speed"` + `ion` (~80us, zero `verify_for_native`,
+        // ~5x tighter hot-path code); larger non-numeric functions use
+        // `opt_level="none"` + `single_pass`.
+        let fast_cranelift = !run_full_ssa_passes && self.func.insts.len() > 100;
+        let used_sqrt = if run_full_ssa_passes {
             let _ = passes::reps_lift::run(&mut self.func, &self.feedback);
             if self.func.osr.is_some() {
                 let _ = passes::osr_entry::run(&mut self.func);
@@ -545,7 +543,7 @@ impl SsaBuildSnapshot {
             .with_inlines_sqrt(used_sqrt)
             .with_cons_read_order(cons_read_order);
         opts.compile_itu_seq = Some(self.compile_itu_seq);
-        opts.fast_compile = use_fast_tier;
+        opts.fast_compile = fast_cranelift;
         compile_opt_ssa_with_direct_calls(
             &self.func,
             opts,
@@ -646,6 +644,19 @@ fn compile_opt_ssa_with_direct_calls(
     let has_polls = validation.has_polls;
     let has_calls = validation.has_calls;
     let has_binds = validation.has_binds;
+    let all_calls_have_frames = func.insts.iter().all(|inst| match &inst.op {
+        ir::Opcode::Opaque(op) | ir::Opcode::OpaqueBool(op) => match op {
+            Op::Call(_) if detect_inlined_pure_subr(func, inst).is_some() => true,
+            Op::Call(_) | Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _) => inst.frame.is_some(),
+            _ => true,
+        },
+        _ => true,
+    });
+    let is_speculative_direct_call_leaf = !has_polls
+        && !has_binds
+        && has_calls
+        && all_calls_have_frames
+        && matches!(entry_kind, CompiledEntryKind::FunctionEntry);
     let inlined_pure_subrs = validation.inlined_pure_subrs
         | if options.inlines_sqrt {
             PURE_SUBR_BIT_SQRT
@@ -1009,6 +1020,7 @@ fn compile_opt_ssa_with_direct_calls(
             needs_world_heap,
             has_calls,
             has_polls || has_calls,
+            is_speculative_direct_call_leaf,
             entry_kind,
             &poll_roots,
             max_poll_roots,
@@ -1106,6 +1118,7 @@ fn compile_opt_ssa_with_direct_calls(
         inlined_pure_subrs,
         has_polls && options.emit_polls,
         has_calls || has_binds,
+        is_speculative_direct_call_leaf,
         osr_entry,
         if has_calls {
             direct_call_specs
@@ -1959,6 +1972,7 @@ struct SsaLowerer<'a, 'b> {
     direct_call_by_pc: &'a HashMap<u32, usize>,
     needs_world_heap: bool,
     has_transitions: bool,
+    is_speculative_direct_call_leaf: bool,
     poll_roots: &'a HashMap<ir::Inst, Vec<ir::Value>>,
     /// Pre-allocated `ExplicitSlot`s: slot 0 = `callee_func`, slots `1..=max_poll_roots`
     /// = live heap roots across `Opcode::Poll` and `Op::Call(_)`.
@@ -2009,6 +2023,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         needs_world_heap: bool,
         has_calls: bool,
         has_transitions: bool,
+        is_speculative_direct_call_leaf: bool,
         entry_kind: CompiledEntryKind,
         poll_roots: &'a HashMap<ir::Inst, Vec<ir::Value>>,
         max_poll_roots: usize,
@@ -2090,6 +2105,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             direct_call_by_pc,
             needs_world_heap,
             has_transitions,
+            is_speculative_direct_call_leaf,
             poll_roots,
             root_slots,
             call_args_slot,
@@ -4597,10 +4613,24 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 rt,
                 OwnerRuntimeV2::OFF_DEOPT_OUT,
             );
+            let one_i8 = self.fb.ins().iconst(types::I8, 1);
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                one_i8,
+                rt,
+                OwnerRuntimeV2::OFF_IN_DIRECT_CALL_LEAF,
+            );
             let call = self.fb.ins().call_indirect(
                 sig_ref,
                 callee_entry,
                 &[rt, call_args_ptr, nargs_val, call_result_ptr],
+            );
+            let zero_i8 = self.fb.ins().iconst(types::I8, 0);
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                zero_i8,
+                rt,
+                OwnerRuntimeV2::OFF_IN_DIRECT_CALL_LEAF,
             );
             let exit_code = self.fb.inst_results(call)[0];
             // Immediately restore caller's `rt` callee/constants/deopt_out.
@@ -4820,6 +4850,27 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
 
         // General `Op::Call(nargs)` / `Op::CallBuiltin*` transition (`UserStackMap` safepoint).
         self.fb.switch_to_block(general_blk);
+        if self.is_speculative_direct_call_leaf
+            && let Some(frame_id) = self.func.insts[inst_id.index()].frame
+        {
+            // When entered speculatively via `DirectCall` (`in_direct_call_leaf != 0`),
+            // bail via mid-body deopt BEFORE executing any `CallGeneral` so the
+            // caller's `on_resume_callee_deopt` pushes our backtrace frame,
+            // bumps `ctx.depth`, and resumes at this exact call PC.
+            let in_dc = self.fb.ins().load(
+                types::I8,
+                MemFlagsData::trusted(),
+                rt,
+                OwnerRuntimeV2::OFF_IN_DIRECT_CALL_LEAF,
+            );
+            let dc_bail = self.fb.create_block();
+            let dc_cont = self.fb.create_block();
+            self.fb.set_cold_block(dc_bail);
+            self.fb.ins().brif(in_dc, dc_bail, &[], dc_cont, &[]);
+            self.fb.switch_to_block(dc_bail);
+            self.emit_deopt_here(frame_id, DeoptReason::DirectCallSpeculation)?;
+            self.fb.switch_to_block(dc_cont);
+        }
         self.emit_mark_osr_progress();
         if direct_builtin_callee.is_some() {
             let one_i8 = self.fb.ins().iconst(types::I8, 1);
