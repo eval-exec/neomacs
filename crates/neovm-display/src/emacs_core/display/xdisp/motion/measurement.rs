@@ -28,16 +28,35 @@ pub(super) fn source_line_start(buffer: &Buffer, pos: EmacsBytePos) -> EmacsByte
     static DISPLAY_PROPERTY: WellKnown = WellKnown::Display;
     static INVISIBLE_PROPERTY: WellKnown = WellKnown::Invisible;
     let properties = [
-        Value::symbol(&DISPLAY_PROPERTY),
-        Value::symbol(&INVISIBLE_PROPERTY),
+        (
+            Value::symbol(DISPLAY_PROPERTY),
+            buffer.text_props_has_property_anywhere(Value::symbol(DISPLAY_PROPERTY)),
+            buffer
+                .overlays()
+                .may_contain_property(Value::symbol(DISPLAY_PROPERTY)),
+        ),
+        (
+            Value::symbol(INVISIBLE_PROPERTY),
+            buffer.text_props_has_property_anywhere(Value::symbol(INVISIBLE_PROPERTY)),
+            buffer
+                .overlays()
+                .may_contain_property(Value::symbol(INVISIBLE_PROPERTY)),
+        ),
     ];
+    if properties
+        .iter()
+        .all(|&(_, has_text, has_overlay)| !has_text && !has_overlay)
+    {
+        return start;
+    }
     while start > region.start() {
         let newline = start.saturating_sub_len(EmacsByteLen::new(1));
         let mut owner_start = start;
-        for property in properties {
-            if buffer
-                .text_props_get_property_at_emacs_byte_pos(newline, property)
-                .is_some_and(|value| value.is_truthy())
+        for &(property, has_text, has_overlay) in &properties {
+            if has_text
+                && buffer
+                    .text_props_get_property_at_emacs_byte_pos(newline, property)
+                    .is_some_and(|value| value.is_truthy())
             {
                 owner_start = owner_start.min(
                     buffer
@@ -45,18 +64,20 @@ pub(super) fn source_line_start(buffer: &Buffer, pos: EmacsBytePos) -> EmacsByte
                         .unwrap_or(region.start()),
                 );
             }
-            for overlay in buffer.overlays().iter_overlays_at_emacs_byte_pos(newline) {
-                if buffer
-                    .overlays()
-                    .overlay_get_named(overlay, property)
-                    .is_some_and(|value| value.is_truthy())
-                {
-                    owner_start = owner_start.min(
-                        buffer
-                            .overlays()
-                            .overlay_start_emacs_byte_pos(overlay)
-                            .unwrap_or(start),
-                    );
+            if has_overlay {
+                for overlay in buffer.overlays().iter_overlays_at_emacs_byte_pos(newline) {
+                    if buffer
+                        .overlays()
+                        .overlay_get_named(overlay, property)
+                        .is_some_and(|value| value.is_truthy())
+                    {
+                        owner_start = owner_start.min(
+                            buffer
+                                .overlays()
+                                .overlay_start_emacs_byte_pos(overlay)
+                                .unwrap_or(start),
+                        );
+                    }
                 }
             }
         }
@@ -412,5 +433,69 @@ pub(super) fn resolve_with_snapshot_min_rows(
             ));
         };
         count = next_count;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neovm_edit::buffer::EmacsByteRange;
+
+    /// Equivalence parity pin for `source_line_start`'s presence-gated branches
+    /// (all-absent fast return, overlay-only, and text-only). Passes on the
+    /// parent commit too, pinning behavioral equivalence across the RC4c gate.
+    #[test]
+    fn source_line_start_skips_unrelated_overlays_and_retreats_for_display_and_invisible_914() {
+        let mut eval = crate::test_utils::unit_context();
+        let buf_id = eval.edit.buffers.create_buffer("src-line-start-914");
+        let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
+        buf.insert("line0\nline1\nline2\n");
+        // Face-only overlay covering the newline between line1 and line2 must
+        // not cause retreat past line2's start (byte 12).
+        let face_ov = Value::make_overlay(neovm_value::heap_types::OverlayDataInit {
+            serial: neovm_value::heap_types::OverlaySerialSource::Preserved(
+                neovm_value::heap_types::OverlaySerial::from_u64(1).unwrap(),
+            ),
+            plist: Value::list(vec![Value::symbol("face"), Value::symbol("bold")]),
+            buffer: Some(buf_id),
+            start: 6,
+            end: 14,
+            front_advance: false,
+            rear_advance: false,
+        });
+        buf.overlays_mut().insert_overlay(face_ov);
+        assert_eq!(
+            source_line_start(buf, EmacsBytePos::new(14)),
+            EmacsBytePos::new(12)
+        );
+
+        // Overlay carrying `invisible` across byte 11 (line1's newline) retreats to line1's start (byte 6).
+        let inv_ov = Value::make_overlay(neovm_value::heap_types::OverlayDataInit {
+            serial: neovm_value::heap_types::OverlaySerialSource::Preserved(
+                neovm_value::heap_types::OverlaySerial::from_u64(2).unwrap(),
+            ),
+            plist: Value::list(vec![Value::symbol("invisible"), Value::T]),
+            buffer: Some(buf_id),
+            start: 8,
+            end: 14,
+            front_advance: false,
+            rear_advance: false,
+        });
+        buf.overlays_mut().insert_overlay(inv_ov);
+        assert_eq!(
+            source_line_start(buf, EmacsBytePos::new(14)),
+            EmacsBytePos::new(6)
+        );
+
+        // Text property `display` across byte 5 (line0's newline) retreats all the way to byte 0.
+        buf.text_props_put_property_in_emacs_byte_range(
+            EmacsByteRange::new(EmacsBytePos::new(3), EmacsBytePos::new(8)),
+            Value::symbol("display"),
+            Value::string("X"),
+        );
+        assert_eq!(
+            source_line_start(buf, EmacsBytePos::new(14)),
+            EmacsBytePos::new(0)
+        );
     }
 }

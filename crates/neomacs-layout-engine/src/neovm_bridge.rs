@@ -496,6 +496,7 @@ pub(crate) trait LayoutBufferView {
     fn layout_category_symbol_plist(&self, _category: Value) -> Option<Value> {
         None
     }
+    #[cfg(test)]
     fn layout_next_text_prop_change_after_emacs_byte_pos(
         &self,
         pos: EmacsBytePos,
@@ -772,6 +773,25 @@ fn layout_var_info(var: LayoutVar) -> &'static LayoutVarInfo {
     })[var as usize]
 }
 
+#[cfg(test)]
+static NEXT_TEXT_PROP_CHANGE_CALLS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn record_next_text_prop_change_call_for_test() {
+    NEXT_TEXT_PROP_CHANGE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(test)]
+pub(crate) fn reset_next_text_prop_change_calls_for_test() {
+    NEXT_TEXT_PROP_CHANGE_CALLS.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(test)]
+pub(crate) fn next_text_prop_change_calls_for_test() -> usize {
+    NEXT_TEXT_PROP_CHANGE_CALLS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 impl LayoutBufferView for Buffer {
     fn layout_is_multibyte(&self) -> bool {
         self.get_multibyte()
@@ -856,10 +876,12 @@ impl LayoutBufferView for Buffer {
         self.text_props_get_property_at_emacs_byte_pos(pos, name)
     }
 
+    #[cfg(test)]
     fn layout_next_text_prop_change_after_emacs_byte_pos(
         &self,
         pos: EmacsBytePos,
     ) -> Option<EmacsBytePos> {
+        record_next_text_prop_change_call_for_test();
         self.text_props_next_change_after_emacs_byte_pos(pos)
     }
 

@@ -315,7 +315,7 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
         if routed_composition_prop_replaces(buffer, probe) {
             return Err(RouteRefusal::HazardProp);
         }
-        let Some(change) = buffer.layout_next_text_prop_change_after_emacs_byte_pos(probe) else {
+        let Some(change) = buffer.layout_next_text_prop_boundary_after_emacs_byte_pos(probe) else {
             break;
         };
         let change = change.get();

@@ -3576,3 +3576,132 @@ fn classifier_refuses_every_gnu_display_affecting_overlay_property_guard() {
         );
     }
 }
+
+#[test]
+fn routed_row_plan_and_replacement_scan_avoid_next_text_prop_change_914() {
+    use crate::neovm_bridge::{
+        next_text_prop_change_calls_for_test, reset_next_text_prop_change_calls_for_test,
+    };
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let text = "hello world line!\n".repeat(40);
+    let buf_id = buffer_with_text(&mut eval, &text);
+    eval.buffer_manager_mut().set_current(buf_id);
+    eval.eval_str(
+        "(let ((sec (vector 'hunk 0))
+               (i 0))
+           (while (< i 40)
+             (let ((s (+ 1 (* i 18)))
+                   (e (+ 19 (* i 18))))
+               (add-text-properties s e (list 'magit-section sec 'face 'bold)))
+             (setq i (1+ i))))",
+    )
+    .expect("40 equal-plist lines");
+
+    let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
+    let view = crate::neovm_bridge::BorrowedLayoutBuffer::for_window(
+        buffer,
+        eval.variables(),
+        CharPos0::new(0),
+        128,
+        crate::display_property::DisplayPropertyTarget::for_window_system(false),
+    );
+    reset_next_text_prop_change_calls_for_test();
+    let plan = plan_plain_row_classified(
+        &view,
+        row_start(b"hello world line!\n", 0, 0),
+        wide_fit(),
+        plain_policy(),
+    )
+    .expect("plain equal-plist row must route");
+    assert_eq!(
+        next_text_prop_change_calls_for_test(),
+        0,
+        "routed_row_plan and routed_row_replacement_scan must use raw interval boundaries"
+    );
+    assert!(plan.face_boundaries().is_empty());
+
+    // Also test with an interior display string replacement on the line.
+    eval.eval_str("(put-text-property 3 6 'display \"XYZ\")")
+        .expect("interior display string");
+    let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
+    let view = crate::neovm_bridge::BorrowedLayoutBuffer::for_window(
+        buffer,
+        eval.variables(),
+        CharPos0::new(0),
+        128,
+        crate::display_property::DisplayPropertyTarget::for_window_system(false),
+    );
+    reset_next_text_prop_change_calls_for_test();
+    let plan_disp = plan_plain_row_classified(
+        &view,
+        row_start(b"hello world line!\n", 0, 0),
+        wide_fit(),
+        plain_policy(),
+    )
+    .expect("interior display string replacement must still route");
+    assert_eq!(
+        next_text_prop_change_calls_for_test(),
+        0,
+        "routed_row_replacement_scan with display prop must also use raw interval boundaries"
+    );
+    assert_eq!(plan_disp.replacements().len(), 1);
+}
+
+#[test]
+fn routed_interior_eq_display_string_spanning_uncoalesced_intervals_renders_once_914() {
+    use crate::neovm_bridge::{
+        next_text_prop_change_calls_for_test, reset_next_text_prop_change_calls_for_test,
+    };
+
+    // GNU `display_prop_end` (`src/xdisp.c:6078-6092`) merges adjacent
+    // uncoalesced intervals carrying the same `eq` display string into a
+    // single replacement. Exercise the routed-row path directly (interior
+    // anchor at 1-based pos 3 -> 0-based char 2, spanning [3, 5) and [5, 7)).
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let line = "hello world line!\n";
+    let buf_id = buffer_with_text(&mut eval, line);
+    eval.buffer_manager_mut().set_current(buf_id);
+    eval.eval_str(
+        "(let ((s (copy-sequence \"XY\")))
+           (set-text-properties 3 5 (list 'display s 'foo 1))
+           (set-text-properties 5 7 (list 'foo 1 'display s)))",
+    )
+    .expect("two uncoalesced eq display intervals");
+
+    let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
+    let view = crate::neovm_bridge::BorrowedLayoutBuffer::for_window(
+        buffer,
+        eval.variables(),
+        CharPos0::new(0),
+        128,
+        crate::display_property::DisplayPropertyTarget::for_window_system(false),
+    );
+    reset_next_text_prop_change_calls_for_test();
+    let plan = plan_plain_row_classified(
+        &view,
+        row_start(line.as_bytes(), 0, 0),
+        wide_fit(),
+        plain_policy(),
+    )
+    .expect("interior eq display string across two uncoalesced intervals must route");
+    assert_eq!(
+        next_text_prop_change_calls_for_test(),
+        0,
+        "routed interior eq display scan must step via raw interval boundaries"
+    );
+    assert_eq!(
+        plan.replacements().len(),
+        1,
+        "eq display string across [3,5) and [5,7) must produce exactly one replacement"
+    );
+    let rep = &plan.replacements()[0];
+    assert_eq!(rep.covered.start(), CharPos0::new(2));
+    assert_eq!(rep.covered.resume(), CharPos0::new(6));
+    assert_eq!(rep.start, 2);
+    assert_eq!(rep.end(), 6);
+    assert_eq!(
+        rep.content,
+        RoutedReplacementContent::String { text: "XY".into() }
+    );
+}

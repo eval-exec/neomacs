@@ -236,7 +236,7 @@ pub(crate) fn capture_source_fragment<B: LayoutBufferView>(
             return Err(RowProgramError::Unsupported);
         }
         pos = buffer
-            .layout_next_text_prop_change_after_emacs_byte_pos(pos)
+            .layout_next_text_prop_boundary_after_emacs_byte_pos(pos)
             .filter(|next| *next > pos)
             .unwrap_or(end_byte)
             .min(end_byte);

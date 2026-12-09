@@ -149,10 +149,12 @@ impl LayoutBufferView for BorrowedLayoutBuffer<'_> {
             .text_props_get_property_at_emacs_byte_pos(pos, name)
     }
 
+    #[cfg(test)]
     fn layout_next_text_prop_change_after_emacs_byte_pos(
         &self,
         pos: EmacsBytePos,
     ) -> Option<EmacsBytePos> {
+        super::record_next_text_prop_change_call_for_test();
         self.buffer.text_props_next_change_after_emacs_byte_pos(pos)
     }
 

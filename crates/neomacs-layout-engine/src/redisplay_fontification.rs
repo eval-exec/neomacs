@@ -211,7 +211,7 @@ impl VisibleFontificationCoverage {
                         .layout_text_prop_at_emacs_byte_pos(bytepos, fontified)
                         .is_some_and(|value| !value.is_nil());
                     let next_char = buffer
-                        .layout_next_text_prop_change_after_emacs_byte_pos(bytepos)
+                        .layout_next_text_prop_boundary_after_emacs_byte_pos(bytepos)
                         .map(|b| buffer.layout_emacs_byte_pos_to_char_pos(b))
                         .unwrap_or(accessible_end)
                         .min(CharPos0::new(stop_char.get().saturating_add(1)));

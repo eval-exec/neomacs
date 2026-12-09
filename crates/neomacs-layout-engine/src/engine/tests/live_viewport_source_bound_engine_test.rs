@@ -918,3 +918,118 @@ fn gui_pixels_until_caps_read_via_production_viewport_char_horizon_and_retries_c
         "pre-start stop_after GUI PixelsUntil end must match 1-row reference"
     );
 }
+
+#[test]
+fn rows_until_and_row_geometry_until_skip_collection_capture_and_next_prop_change_914() {
+    use crate::neovm_bridge::{
+        next_text_prop_change_calls_for_test, reset_next_text_prop_change_calls_for_test,
+    };
+    use neovm_core::buffer::LispCharPos1;
+    use neovm_core::window::WindowLayoutQueryScope;
+    use std::num::NonZeroUsize;
+
+    let short_line = format!("{}\n", "x".repeat(39)); // 40 bytes/line
+    let text = short_line.repeat(60); // 2,400 bytes
+    let (mut eval, frame_id, buf_id, window_id) = incr_editing_frame(&text, 1600, 800);
+    // Give each line its own fresh equal-plist interval (Magit topology) so
+    // any call to `next_text_prop_change` would scan across all 60 lines.
+    eval.buffer_manager_mut().set_current(buf_id);
+    eval.eval_str(
+        "(let ((sec (vector 'hunk 0))
+               (i 0))
+           (while (< i 60)
+             (let ((s (+ 1 (* i 40)))
+                   (e (+ 41 (* i 40))))
+               (add-text-properties s e (list 'magit-section sec 'face 'bold 'fontified t)))
+             (setq i (1+ i)))
+           (put-text-property 161 201 'fontified nil))",
+    )
+    .expect("per-line equal-plist intervals");
+    if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
+        frame.window_system = None;
+        frame.char_width = 1.0;
+        frame.char_height = 1.0;
+    }
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+
+    let ref_geom = engine
+        .query_window_layout(
+            &mut eval,
+            frame_id,
+            window_id,
+            WindowLayoutQueryScope::RowGeometry {
+                start: LispCharPos1::new(1),
+                count: NonZeroUsize::new(10).unwrap(),
+            },
+        )
+        .expect("reference 10-row geometry query");
+    let ref_rows = engine
+        .query_window_layout(
+            &mut eval,
+            frame_id,
+            window_id,
+            WindowLayoutQueryScope::Rows {
+                start: LispCharPos1::new(1),
+                count: NonZeroUsize::new(10).unwrap(),
+            },
+        )
+        .expect("reference 10-row query");
+
+    let row_geom_scope = WindowLayoutQueryScope::RowGeometryUntil {
+        start: LispCharPos1::new(1),
+        count: NonZeroUsize::new(40).unwrap(),
+        stop_after: LispCharPos1::new(400),
+    };
+    reset_next_text_prop_change_calls_for_test();
+    let row_geom = engine
+        .query_window_layout(&mut eval, frame_id, window_id, row_geom_scope)
+        .expect("RowGeometryUntil query");
+    // Assert RC4a cache non-retention FIRST so a RED run on the parent
+    // observes the cache assertion directly before the RC4b counter check.
+    assert!(
+        engine
+            .query_cache
+            .get(&eval, frame_id, window_id, row_geom_scope)
+            .is_none(),
+        "single-use RowGeometryUntil must skip collection capture and query_cache retention"
+    );
+    assert_eq!(
+        next_text_prop_change_calls_for_test(),
+        0,
+        "RowGeometryUntil + fontification inspection must not call next_text_prop_change"
+    );
+    assert_eq!(row_geom.end(), ref_geom.end());
+    assert_eq!(
+        row_geom.geometry().expect("RowGeometryUntil snapshot").rows,
+        ref_geom.geometry().expect("RowGeometry ref snapshot").rows,
+        "RowGeometryUntil full row geometry must match RowGeometry reference"
+    );
+
+    let rows_until_scope = WindowLayoutQueryScope::RowsUntil {
+        start: LispCharPos1::new(1),
+        count: NonZeroUsize::new(40).unwrap(),
+        stop_after: LispCharPos1::new(400),
+    };
+    reset_next_text_prop_change_calls_for_test();
+    let rows_until = engine
+        .query_window_layout(&mut eval, frame_id, window_id, rows_until_scope)
+        .expect("RowsUntil query");
+    assert!(
+        engine
+            .query_cache
+            .get(&eval, frame_id, window_id, rows_until_scope)
+            .is_none(),
+        "single-use RowsUntil must skip collection capture and query_cache retention"
+    );
+    assert_eq!(
+        next_text_prop_change_calls_for_test(),
+        0,
+        "RowsUntil must not call next_text_prop_change"
+    );
+    assert_eq!(rows_until.end(), ref_rows.end());
+    assert_eq!(
+        rows_until.geometry().expect("RowsUntil snapshot").rows,
+        ref_rows.geometry().expect("Rows ref snapshot").rows,
+        "RowsUntil full row geometry must match Rows reference"
+    );
+}
