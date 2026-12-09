@@ -2108,6 +2108,7 @@ impl TaggedHeap {
             self.mark_or_push_child(function, "doomed-finalizer-function");
         }
         self.mark_all();
+        self.symbol_reclaim.invalidate_heap_only_scan();
         self.doomed_finalizer_functions.extend(doomed);
     }
 
@@ -2240,9 +2241,16 @@ impl TaggedHeap {
             marked |= self.mark_reached_killed_buffers();
             marked |= self.mark_reached_deleted_frames();
             marked |= self.mark_reached_deleted_windows();
-            marked |= self.mark_reached_heap_only_symbol_names();
-            // Drain whatever those surviving entries reached, then re-check.
-            self.mark_all();
+            // Drain whatever those surviving entries reached so newly marked
+            // `HeapOnly` symbols are visible before scanning their names.
+            if marked {
+                self.mark_all();
+                self.symbol_reclaim.invalidate_heap_only_scan();
+            }
+            if self.mark_reached_heap_only_symbol_names() {
+                self.mark_all();
+                marked = true;
+            }
             if !marked {
                 break;
             }
@@ -2280,11 +2288,18 @@ impl TaggedHeap {
             let buffers = self.mark_reached_killed_buffers();
             let frames = self.mark_reached_deleted_frames();
             let windows = self.mark_reached_deleted_windows();
+            let ephemerons = processes || buffers || frames || windows;
+            if ephemerons {
+                self.mark_all();
+                self.symbol_reclaim.invalidate_heap_only_scan();
+            }
             let symbol_names = self.mark_reached_heap_only_symbol_names();
-            if !(processes || buffers || frames || windows || symbol_names) {
+            if symbol_names {
+                self.mark_all();
+            }
+            if !(ephemerons || symbol_names) {
                 break;
             }
-            self.mark_all();
         }
     }
 

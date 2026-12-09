@@ -17,7 +17,7 @@ struct PreparedData {
     metadata: ExistingCanonicalSymbol,
     exact: SymbolNameValue,
     atom: Option<PreparedAtom>,
-    root_bucket: FxHashMap<SymbolNameObjectId, RootedNameObject>,
+    root_bucket: FxHashMap<SymbolNameObjectId, u32>,
     next_epoch: RegistryEpoch,
 }
 
@@ -319,8 +319,8 @@ impl PreparedFreshCanonical<'_, '_> {
             .entry(data.exact.heap_id)
             .or_insert(data.root_bucket)
             .entry(SymbolNameObjectId::of(data.exact.word))
-            .and_modify(|rooted| rooted.retain(data.exact.word))
-            .or_insert_with(|| RootedNameObject::new(data.exact.word));
+            .and_modify(|holders| *holders = holders.saturating_add(1))
+            .or_insert(1);
         registry
             .canonical_by_name
             .insert(data.metadata.name, data.metadata.id);

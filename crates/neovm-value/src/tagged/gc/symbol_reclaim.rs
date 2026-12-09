@@ -26,12 +26,26 @@ pub(super) struct SymbolReclaim {
     /// Symbols born at or after `activation_birth_watermark` that this heap
     /// has released.
     released_after_activation: u64,
+    /// True once `mark_reached_heap_only_symbol_names` has scanned this cycle's
+    /// live `HeapOnly` symbols and pushed no interval children (so leaf strings
+    /// cannot transitively mark any new symbols). Reset at cycle start and
+    /// whenever ephemerons, doomed finalizers, or weak tables mark new objects.
+    heap_only_scan_done: bool,
 }
 
 impl SymbolReclaim {
     /// Record the start-of-cycle birth sequence, with the symbol marks cleared.
     pub(super) fn begin_cycle(&mut self) {
         self.cycle_start = crate::intern::symbol_birth_watermark();
+        self.heap_only_scan_done = false;
+    }
+
+    /// Force a re-scan of live `HeapOnly` symbol names after additional marking
+    /// (ephemerons, doomed finalizers, or weak hash tables) may have reached
+    /// new uninterned symbols.
+    #[inline]
+    pub(super) fn invalidate_heap_only_scan(&mut self) {
+        self.heap_only_scan_done = false;
     }
 }
 
@@ -43,28 +57,35 @@ impl TaggedHeap {
     /// before sweep so reachable uninterned symbols keep their name strings
     /// (and any text-property intervals attached to those strings) alive,
     /// while unreachable uninterned symbols free their name strings in the
-    /// same GC cycle. Returns `true` when new gray work was pushed.
+    /// same GC cycle.
+    ///
+    /// Plain strings without text-property intervals are marked directly in
+    /// place without gray-queue traffic; when zero interval children are
+    /// pushed, `heap_only_scan_done` latches `true` so subsequent fixpoint
+    /// checks in the same cycle skip the registry scan in O(1). Returns `true`
+    /// only when new child work was pushed onto the gray queue.
     pub(super) fn mark_reached_heap_only_symbol_names(&mut self) -> bool {
-        if crate::intern::live_heap_only_symbol_count() == 0 {
+        if self.symbol_reclaim.heap_only_scan_done
+            || crate::intern::live_heap_only_symbol_count() == 0
+        {
             return false;
         }
         let heap_id = self.tagged_heap_identity();
         let cycle_start = self.symbol_reclaim.cycle_start;
         let keep_all = self.is_minor_collection() || self.is_partition_first_cycle();
-        let to_mark = crate::intern::collect_unmarked_live_heap_only_symbol_names(
-            heap_id,
-            cycle_start,
-            keep_all,
-            |id| self.marked_symbols.contains(id),
-            |val| self.is_value_marked(val),
-        );
-        if to_mark.is_empty() {
-            return false;
+        let mut pushed_children = false;
+        crate::intern::visit_heap_only_symbol_names(heap_id, |id, birth, name_val| {
+            if keep_all || birth >= cycle_start || self.marked_symbols.contains(id) {
+                self.debug_assert_heap_tag_matches_header(name_val, "heap-only-symbol-name");
+                if self.mark_string_value(name_val) {
+                    pushed_children = true;
+                }
+            }
+        });
+        if !pushed_children {
+            self.symbol_reclaim.heap_only_scan_done = true;
         }
-        for name_val in to_mark {
-            self.mark_or_push_child(name_val, "heap-only-symbol-name");
-        }
-        true
+        pushed_children
     }
 
     /// Condemn the collectable uninterned symbols this cycle left unmarked.

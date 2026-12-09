@@ -134,30 +134,18 @@ impl SymbolRegistry {
         }
     }
 
-    fn collect_unmarked_live_heap_only_names(
+    fn visit_heap_only_names(
         &self,
         heap: SymbolNameHeapId,
-        cycle_start: SymbolBirth,
-        keep_all: bool,
-        mut is_sym_marked: impl FnMut(SymId) -> bool,
-        mut is_val_marked: impl FnMut(TaggedValue) -> bool,
-    ) -> Vec<TaggedValue> {
-        let mut to_mark = Vec::new();
+        mut visit: impl FnMut(SymId, SymbolBirth, TaggedValue),
+    ) {
         for (&id, collectable) in &self.collectable.births {
-            if collectable.heap != heap {
-                continue;
-            }
-            let Some(word) = collectable.heap_only_name else {
-                continue;
-            };
-            if keep_all || collectable.birth >= cycle_start || is_sym_marked(id) {
-                let value = word.value();
-                if !is_val_marked(value) {
-                    to_mark.push(value);
-                }
+            if collectable.heap == heap
+                && let Some(word) = collectable.heap_only_name
+            {
+                visit(id, collectable.birth, word.value());
             }
         }
-        to_mark
     }
 
     fn condemn_unmarked(
@@ -367,28 +355,19 @@ pub(crate) fn pin_collectable_symbol(id: SymId) {
     global_symbol_registry().write().pin_collectable_symbol(id);
 }
 
-/// Collect unmarked `StringObj` names of live `HeapOnly` collectable symbols
-/// belonging to `heap` so the stopped-world mark fixpoint keeps them (and
-/// their text-property intervals) alive while unmarked dead symbols free their
-/// `StringObj` names in the same GC cycle.
-pub(crate) fn collect_unmarked_live_heap_only_symbol_names(
+/// Visit every live `HeapOnly` collectable symbol born on `heap` so the
+/// stopped-world mark fixpoint can directly mark reached name strings (and
+/// push any text-property interval roots) without allocating an intermediate
+/// buffer.
+pub(crate) fn visit_heap_only_symbol_names(
     heap: usize,
-    cycle_start: SymbolBirth,
-    keep_all: bool,
-    is_sym_marked: impl FnMut(SymId) -> bool,
-    is_val_marked: impl FnMut(TaggedValue) -> bool,
-) -> Vec<TaggedValue> {
+    visit: impl FnMut(SymId, SymbolBirth, TaggedValue),
+) {
     if live_heap_only_symbol_count() == 0 {
-        return Vec::new();
+        return;
     }
     let registry = global_symbol_registry().read();
-    registry.collect_unmarked_live_heap_only_names(
-        SymbolNameHeapId(heap),
-        cycle_start,
-        keep_all,
-        is_sym_marked,
-        is_val_marked,
-    )
+    registry.visit_heap_only_names(SymbolNameHeapId(heap), visit);
 }
 
 /// The birth sequence a collection starting now records: every collectable

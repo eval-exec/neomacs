@@ -405,9 +405,9 @@ pub use reclaim::SymbolBirth;
 #[doc(hidden)]
 pub use reclaim::is_collectable_for_test;
 pub(crate) use reclaim::{
-    collect_unmarked_live_heap_only_symbol_names, condemn_unmarked_symbols, free_symbol_id_count,
-    live_heap_only_symbol_count, on_tagged_heap_drop, pin_collectable_symbol,
-    release_unreached_slots, return_released_ids_to_free_list, symbol_birth_watermark,
+    condemn_unmarked_symbols, free_symbol_id_count, live_heap_only_symbol_count,
+    on_tagged_heap_drop, pin_collectable_symbol, release_unreached_slots,
+    return_released_ids_to_free_list, symbol_birth_watermark, visit_heap_only_symbol_names,
 };
 pub(crate) mod shared;
 #[cfg(not(feature = "test-support"))]
@@ -1113,6 +1113,10 @@ impl SymbolNameObjectId {
     fn of(word: HeapNameWord) -> Self {
         Self(word.0)
     }
+
+    fn word(self) -> HeapNameWord {
+        HeapNameWord(self.0)
+    }
 }
 
 /// The word of one heap's Lisp-visible symbol name object, as the
@@ -1172,32 +1176,11 @@ struct MaterializedSymbolNameKey {
 /// follows name-object identity, not symbol cardinality.
 #[derive(Debug, Default)]
 struct SymbolNameRootIndex {
-    by_heap: FxHashMap<SymbolNameHeapId, FxHashMap<SymbolNameObjectId, RootedNameObject>>,
-}
-
-/// One rooted name object and the number of symbol names that use it.
-///
-/// A reclaimed uninterned symbol releases its name; the object stops being a
-/// root once no remaining symbol names it, as GNU's sweep frees a dead
-/// symbol's name string with it.
-#[derive(Clone, Copy, Debug)]
-struct RootedNameObject {
-    word: HeapNameWord,
-    holders: u32,
-}
-
-impl RootedNameObject {
-    fn new(word: HeapNameWord) -> Self {
-        Self { word, holders: 1 }
-    }
-
-    fn retain(&mut self, word: HeapNameWord) {
-        debug_assert_eq!(
-            self.word, word,
-            "one symbol-name object identity mapped to different values"
-        );
-        self.holders = self.holders.saturating_add(1);
-    }
+    /// Per-heap map from symbol-name object identity (`HeapNameWord` bits) to
+    /// holder count. A reclaimed symbol decrements the count and unroots the
+    /// object once no remaining symbol names it, while keeping each bucket
+    /// 16 bytes (`(SymbolNameObjectId, u32)`) for cache-dense GC root walks.
+    by_heap: FxHashMap<SymbolNameHeapId, FxHashMap<SymbolNameObjectId, u32>>,
 }
 
 impl SymbolNameRootIndex {
@@ -1206,8 +1189,8 @@ impl SymbolNameRootIndex {
             .entry(name.heap_id)
             .or_default()
             .entry(SymbolNameObjectId::of(name.word))
-            .and_modify(|rooted| rooted.retain(name.word))
-            .or_insert_with(|| RootedNameObject::new(name.word));
+            .and_modify(|holders| *holders = holders.saturating_add(1))
+            .or_insert(1);
     }
 
     /// Drop one symbol's use of NAME; the last use unroots the object.
@@ -1217,12 +1200,12 @@ impl SymbolNameRootIndex {
             return;
         };
         let object_id = SymbolNameObjectId::of(name.word);
-        let Some(rooted) = by_object.get_mut(&object_id) else {
+        let Some(holders) = by_object.get_mut(&object_id) else {
             debug_assert!(false, "released an unrooted symbol-name object");
             return;
         };
-        rooted.holders -= 1;
-        if rooted.holders == 0 {
+        *holders -= 1;
+        if *holders == 0 {
             by_object.remove(&object_id);
             if by_object.is_empty() {
                 self.by_heap.remove(&name.heap_id);
@@ -1232,7 +1215,7 @@ impl SymbolNameRootIndex {
 
     fn extend_roots(&self, roots: &mut Vec<TaggedValue>, heap_id: SymbolNameHeapId) {
         if let Some(by_object) = self.by_heap.get(&heap_id) {
-            roots.extend(by_object.values().map(|rooted| rooted.word.value()));
+            roots.extend(by_object.keys().map(|object_id| object_id.word().value()));
         }
     }
 
