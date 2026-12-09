@@ -3351,6 +3351,7 @@ impl Context {
                 }
                 // SAFETY: Main exclusively holds `BatonWorldTurn`.
                 unsafe { rt_ref.set_world_heap(std::ptr::from_mut(&mut *ctx.tagged_heap)) };
+                rt_ref.set_itu_has_compiled(ctx.itu.has_compiled());
             };
 
         let registry_ref = &*registry;
@@ -3362,6 +3363,7 @@ impl Context {
         // sole provenance for `Context` across the native call; cleared before
         // `bc_buf.truncate` below.
         unsafe { rt.set_world_heap(std::ptr::from_mut(&mut *(*ctx_ptr).tagged_heap)) };
+        rt.set_itu_has_compiled(unsafe { (*ctx_ptr).itu.has_compiled() });
         let transition_state: std::cell::RefCell<(Option<Flow>, u64, bool)> =
             std::cell::RefCell::new((None, 0, false));
         let mut on_poll = |rt_ref: &mut OwnerRuntimeV2, _ret_pc: usize| -> NmjitPollStatus {

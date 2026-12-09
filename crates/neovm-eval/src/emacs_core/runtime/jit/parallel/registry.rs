@@ -4095,9 +4095,18 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             | Op::Leq
             | Op::Geq
             | Op::Max
-            | Op::Min => {
+            | Op::Min
+            | Op::Cons
+            | Op::Setcar
+            | Op::Setcdr => {
                 let _ = pop(&sqrt_stack, &mut sp);
                 let _ = pop(&sqrt_stack, &mut sp);
+                push(&mut sqrt_stack, &mut sp, false);
+            }
+            Op::List(n) if n <= super::ssa_compiler::MAX_NMJIT_LIST_ARGS => {
+                for _ in 0..n {
+                    let _ = pop(&sqrt_stack, &mut sp);
+                }
                 push(&mut sqrt_stack, &mut sp, false);
             }
             Op::Mul | Op::Div | Op::Rem | Op::Aref => {

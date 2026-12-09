@@ -561,6 +561,10 @@ pub(crate) struct OwnerRuntimeV2 {
     /// not a fallback. Lets `on_call` charge exactly that site's leaf instead
     /// of inferring it from the callee's identity.
     pub(crate) direct_fallback_slot: u64,
+    /// Offset 128: `1` when `Context::itu.has_compiled()` is true on Main,
+    /// forcing `nmjit_setcar`/`nmjit_setcdr` to deopt cleanly at `Op::Setcar`/
+    /// `Op::Setcdr` PC so `Context::itu_on_cons_mutated` fires.
+    pub(crate) itu_has_compiled: u8,
 }
 
 impl OwnerRuntimeV2 {
@@ -579,6 +583,7 @@ impl OwnerRuntimeV2 {
     pub(crate) const OFF_DIRECT_CALLS_LEN: i32 = offset_of!(Self, direct_calls_len) as i32;
     pub(crate) const OFF_DIRECT_CALL_EXECUTED: i32 = offset_of!(Self, direct_call_executed) as i32;
     pub(crate) const OFF_DIRECT_FALLBACK_SLOT: i32 = offset_of!(Self, direct_fallback_slot) as i32;
+    pub(crate) const OFF_ITU_HAS_COMPILED: i32 = offset_of!(Self, itu_has_compiled) as i32;
 
     /// Construct a pinned runtime header for one `nmjit` activation.
     ///
@@ -612,7 +617,15 @@ impl OwnerRuntimeV2 {
             direct_calls_len: 0,
             direct_call_executed: 0,
             direct_fallback_slot: 0,
+            itu_has_compiled: 0,
         }
+    }
+
+    /// Record whether Main's ITU registry has any compiled code watching cons
+    /// mutations (`setcar`/`setcdr`).
+    #[inline(always)]
+    pub(crate) fn set_itu_has_compiled(&mut self, active: bool) {
+        self.itu_has_compiled = u8::from(active);
     }
 
     /// Install the per-activation resolved direct-call table (`Slice 3.2c`).
@@ -670,6 +683,7 @@ const _: () = {
     assert!(OwnerRuntimeV2::OFF_DIRECT_CALLS_LEN == 104);
     assert!(OwnerRuntimeV2::OFF_DIRECT_CALL_EXECUTED == 112);
     assert!(OwnerRuntimeV2::OFF_DIRECT_FALLBACK_SLOT == 120);
+    assert!(OwnerRuntimeV2::OFF_ITU_HAS_COMPILED == 128);
     assert!(NmjitDirectCallEntry::SIZE == 32);
     assert!(NmjitDirectCallEntry::OFF_ENTRY == 0);
     assert!(NmjitDirectCallEntry::OFF_FUNC_BITS == 8);
@@ -738,6 +752,98 @@ pub(crate) unsafe extern "C" fn nmjit_aset_vector(
     }
     let item = unsafe { Value::from_bits(item_bits as usize) };
     if vec.set_vector_slot(idx, item) { 0 } else { 1 }
+}
+
+/// Fast non-GC-triggering cons allocation helper for `nmjit` SSA kernels
+/// (`Opcode::AllocCons` / `Op::Cons` / `Op::List`).
+///
+/// Allocates directly from `(*rt).world_heap`'s open cons region with zero TLS
+/// reads and zero GC safepoints (just like GNU `Fcons` / `TaggedHeap::alloc_cons`).
+/// Returns `Value::NIL.bits()` if `world_heap` is null (caller guards
+/// `world_heap != null` in the function prologue).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`] for this call, and
+/// `car_bits`/`cdr_bits` must be valid tagged Lisp `Value` bit patterns.
+pub(crate) unsafe extern "C" fn nmjit_alloc_cons(
+    rt: *mut OwnerRuntimeV2,
+    car_bits: u64,
+    cdr_bits: u64,
+) -> u64 {
+    // SAFETY: `rt` is pinned for the duration of the native activation.
+    let heap = unsafe { (*rt).world_heap };
+    if heap.is_null() {
+        return Value::NIL.bits() as u64;
+    }
+    // SAFETY: caller passes valid tagged Lisp value words under `BatonWorldTurn`.
+    let car = unsafe { Value::from_bits(car_bits as usize) };
+    let cdr = unsafe { Value::from_bits(cdr_bits as usize) };
+    // SAFETY: `world_heap` is exclusively owned by Main under `BatonWorldTurn`.
+    unsafe { (*heap).alloc_cons(car, cdr).bits() as u64 }
+}
+
+/// Cons `setcar` helper for `nmjit` SSA kernels (`Opcode::StoreCar` /
+/// `Opcode::Opaque(Op::Setcar)`), firing the exact GC write barrier and
+/// collection revision bump via [`neovm_value::tagged::mutate::set_cons_car`].
+///
+/// Returns `0` on success (Lisp result is `newcar_bits`), or `1` if
+/// `world_heap` is null, ITU has compiled watched conses (`itu_has_compiled != 0`),
+/// or `cell_bits` is not a cons (caller deopts cleanly at `Op::Setcar` PC).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`] for this call, and
+/// `cell_bits`/`newcar_bits` must be valid tagged Lisp `Value` bit patterns.
+pub(crate) unsafe extern "C" fn nmjit_setcar(
+    rt: *mut OwnerRuntimeV2,
+    cell_bits: u64,
+    newcar_bits: u64,
+) -> i32 {
+    if unsafe { (*rt).world_heap.is_null() || (*rt).itu_has_compiled != 0 } {
+        return 1;
+    }
+    // SAFETY: caller passes valid tagged Lisp value words under `BatonWorldTurn`.
+    let cell = unsafe { Value::from_bits(cell_bits as usize) };
+    if !cell.is_cons() {
+        return 1;
+    }
+    let newcar = unsafe { Value::from_bits(newcar_bits as usize) };
+    if neovm_value::tagged::mutate::set_cons_car(cell, newcar) {
+        0
+    } else {
+        1
+    }
+}
+
+/// Cons `setcdr` helper for `nmjit` SSA kernels (`Opcode::StoreCdr` /
+/// `Opcode::Opaque(Op::Setcdr)`), firing the exact GC write barrier and
+/// collection revision bump via [`neovm_value::tagged::mutate::set_cons_cdr`].
+///
+/// Returns `0` on success (Lisp result is `newcdr_bits`), or `1` if
+/// `world_heap` is null, ITU has compiled watched conses (`itu_has_compiled != 0`),
+/// or `cell_bits` is not a cons (caller deopts cleanly at `Op::Setcdr` PC).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`] for this call, and
+/// `cell_bits`/`newcdr_bits` must be valid tagged Lisp `Value` bit patterns.
+pub(crate) unsafe extern "C" fn nmjit_setcdr(
+    rt: *mut OwnerRuntimeV2,
+    cell_bits: u64,
+    newcdr_bits: u64,
+) -> i32 {
+    if unsafe { (*rt).world_heap.is_null() || (*rt).itu_has_compiled != 0 } {
+        return 1;
+    }
+    // SAFETY: caller passes valid tagged Lisp value words under `BatonWorldTurn`.
+    let cell = unsafe { Value::from_bits(cell_bits as usize) };
+    if !cell.is_cons() {
+        return 1;
+    }
+    let newcdr = unsafe { Value::from_bits(newcdr_bits as usize) };
+    if neovm_value::tagged::mutate::set_cons_cdr(cell, newcdr) {
+        0
+    } else {
+        1
+    }
 }
 
 /// RAII scope pushing a [`NativeFrameAnchor`] onto `last_native_frame` and

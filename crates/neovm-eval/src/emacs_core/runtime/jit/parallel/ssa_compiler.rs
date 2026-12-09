@@ -46,7 +46,8 @@ use super::runtime_v2::{
     DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, DirectCallSpec,
     MAX_DEOPT_SPILL_WORDS, MAX_DIRECT_CALL_SLOTS, MAX_NMJIT_CALL_ARGS, NmjitCallStatus,
     NmjitDeoptOut, NmjitDirectCallEntry, NmjitLoopExit, OwnerRuntimeV2, SafepointEntry, WorldBases,
-    itu_invalidation_seq, nmjit_alloc_float, nmjit_aset_vector,
+    itu_invalidation_seq, nmjit_alloc_cons, nmjit_alloc_float, nmjit_aset_vector, nmjit_setcar,
+    nmjit_setcdr,
 };
 use super::trampoline::{append_perf_map_entry, call_transition_trampolines, poll_trampoline};
 use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
@@ -65,6 +66,7 @@ use neovm_value::value::Value;
 const CONS_CAR_OFFSET: i32 = ConsCell::CAR_OFFSET as i32;
 const CONS_CDR_OFFSET: i32 = ConsCell::CDR_OFFSET as i32;
 const VECLIKE_TYPE_TAG_OFFSET: i32 = offset_of!(VecLikeHeader, type_tag) as i32;
+pub(super) const MAX_NMJIT_LIST_ARGS: u16 = 32;
 
 /// Compilation options for [`compile_opt_ssa`].
 #[derive(Clone, Copy, Debug)]
@@ -500,6 +502,9 @@ fn compile_opt_ssa_with_direct_calls(
     if needs_world_heap {
         jit_builder.symbol("nmjit_alloc_float", nmjit_alloc_float as *const u8);
         jit_builder.symbol("nmjit_aset_vector", nmjit_aset_vector as *const u8);
+        jit_builder.symbol("nmjit_alloc_cons", nmjit_alloc_cons as *const u8);
+        jit_builder.symbol("nmjit_setcar", nmjit_setcar as *const u8);
+        jit_builder.symbol("nmjit_setcdr", nmjit_setcdr as *const u8);
     }
     if let Some(ct) = call_tramps {
         jit_builder.symbol(
@@ -526,7 +531,8 @@ fn compile_opt_ssa_with_direct_calls(
         .declare_function("nmjit_poll_trampoline", Linkage::Import, &poll_sig)
         .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
 
-    let (alloc_float_id, aset_vector_id) = if needs_world_heap {
+    let (alloc_float_id, aset_vector_id, alloc_cons_id, setcar_id, setcdr_id) = if needs_world_heap
+    {
         let mut af_sig = Signature::new(c_conv);
         af_sig.params.push(AbiParam::new(types::I64));
         af_sig.params.push(AbiParam::new(types::F64));
@@ -544,9 +550,37 @@ fn compile_opt_ssa_with_direct_calls(
         let av_id = module
             .declare_function("nmjit_aset_vector", Linkage::Import, &av_sig)
             .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
-        (Some(af_id), Some(av_id))
+
+        let mut ac_sig = Signature::new(c_conv);
+        ac_sig.params.push(AbiParam::new(types::I64));
+        ac_sig.params.push(AbiParam::new(types::I64));
+        ac_sig.params.push(AbiParam::new(types::I64));
+        ac_sig.returns.push(AbiParam::new(types::I64));
+        let ac_id = module
+            .declare_function("nmjit_alloc_cons", Linkage::Import, &ac_sig)
+            .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
+
+        let mut sc_sig = Signature::new(c_conv);
+        sc_sig.params.push(AbiParam::new(types::I64));
+        sc_sig.params.push(AbiParam::new(types::I64));
+        sc_sig.params.push(AbiParam::new(types::I64));
+        sc_sig.returns.push(AbiParam::new(types::I32));
+        let setcar_id = module
+            .declare_function("nmjit_setcar", Linkage::Import, &sc_sig)
+            .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
+        let setcdr_id = module
+            .declare_function("nmjit_setcdr", Linkage::Import, &sc_sig)
+            .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
+
+        (
+            Some(af_id),
+            Some(av_id),
+            Some(ac_id),
+            Some(setcar_id),
+            Some(setcdr_id),
+        )
     } else {
-        (None, None)
+        (None, None, None, None, None)
     };
 
     let (call_general_id, resume_callee_deopt_id) = if has_calls {
@@ -593,6 +627,9 @@ fn compile_opt_ssa_with_direct_calls(
         alloc_float_id.map(|id| module.declare_func_in_func(id, &mut context.func));
     let aset_vector_ref =
         aset_vector_id.map(|id| module.declare_func_in_func(id, &mut context.func));
+    let alloc_cons_ref = alloc_cons_id.map(|id| module.declare_func_in_func(id, &mut context.func));
+    let setcar_ref = setcar_id.map(|id| module.declare_func_in_func(id, &mut context.func));
+    let setcdr_ref = setcdr_id.map(|id| module.declare_func_in_func(id, &mut context.func));
     let call_general_ref =
         call_general_id.map(|id| module.declare_func_in_func(id, &mut context.func));
     let resume_callee_deopt_ref =
@@ -615,6 +652,9 @@ fn compile_opt_ssa_with_direct_calls(
             poll_ref,
             alloc_float_ref,
             aset_vector_ref,
+            alloc_cons_ref,
+            setcar_ref,
+            setcdr_ref,
             call_general_ref,
             resume_callee_deopt_ref,
             direct_call_sig_ref,
@@ -818,6 +858,8 @@ fn validate_ssa_func(
                         | ir::Opcode::CheckEq(_)
                         | ir::Opcode::CheckNoOverflow
                         | ir::Opcode::UnboxF64
+                        | ir::Opcode::StoreCar
+                        | ir::Opcode::StoreCdr
                         | ir::Opcode::StoreVecElem
                         | ir::Opcode::ItuGuard(_)
                         | ir::Opcode::Poll
@@ -844,7 +886,10 @@ fn validate_ssa_func(
                         needs_world_heap = true;
                     }
                 }
-                ir::Opcode::StoreVecElem => {
+                ir::Opcode::AllocCons
+                | ir::Opcode::StoreCar
+                | ir::Opcode::StoreCdr
+                | ir::Opcode::StoreVecElem => {
                     needs_world_heap = true;
                 }
                 ir::Opcode::Const(idx) => {
@@ -1033,7 +1078,15 @@ fn classify_opaque_op(op: &Op, array_offsets_ok: bool) -> OpaqueOpSupport {
                 OpaqueOpSupport::Unsupported
             }
         }
-        Op::Aset => OpaqueOpSupport::SideEffecting,
+        Op::Aset | Op::Cons | Op::Setcar | Op::Setcdr => OpaqueOpSupport::SideEffecting,
+        Op::List(0) => OpaqueOpSupport::Pure,
+        Op::List(n) => {
+            if *n <= MAX_NMJIT_LIST_ARGS {
+                OpaqueOpSupport::SideEffecting
+            } else {
+                OpaqueOpSupport::Unsupported
+            }
+        }
         Op::Call(n) => {
             if (*n as usize) <= MAX_NMJIT_CALL_ARGS {
                 OpaqueOpSupport::SideEffecting
@@ -1281,6 +1334,9 @@ struct SsaLowerer<'a, 'b> {
     poll_ref: cranelift_codegen::ir::FuncRef,
     alloc_float_ref: Option<cranelift_codegen::ir::FuncRef>,
     aset_vector_ref: Option<cranelift_codegen::ir::FuncRef>,
+    alloc_cons_ref: Option<cranelift_codegen::ir::FuncRef>,
+    setcar_ref: Option<cranelift_codegen::ir::FuncRef>,
+    setcdr_ref: Option<cranelift_codegen::ir::FuncRef>,
     call_general_ref: Option<cranelift_codegen::ir::FuncRef>,
     resume_callee_deopt_ref: Option<cranelift_codegen::ir::FuncRef>,
     direct_call_sig_ref: Option<cranelift_codegen::ir::SigRef>,
@@ -1330,6 +1386,9 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         poll_ref: cranelift_codegen::ir::FuncRef,
         alloc_float_ref: Option<cranelift_codegen::ir::FuncRef>,
         aset_vector_ref: Option<cranelift_codegen::ir::FuncRef>,
+        alloc_cons_ref: Option<cranelift_codegen::ir::FuncRef>,
+        setcar_ref: Option<cranelift_codegen::ir::FuncRef>,
+        setcdr_ref: Option<cranelift_codegen::ir::FuncRef>,
         call_general_ref: Option<cranelift_codegen::ir::FuncRef>,
         resume_callee_deopt_ref: Option<cranelift_codegen::ir::FuncRef>,
         direct_call_sig_ref: Option<cranelift_codegen::ir::SigRef>,
@@ -1412,6 +1471,9 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             poll_ref,
             alloc_float_ref,
             aset_vector_ref,
+            alloc_cons_ref,
+            setcar_ref,
+            setcdr_ref,
             call_general_ref,
             resume_callee_deopt_ref,
             direct_call_sig_ref,
@@ -2479,10 +2541,28 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let call = self.fb.ins().call(af_ref, &[rt, raw_f]);
                 Some(self.fb.inst_results(call)[0])
             }
+            ir::Opcode::AllocCons => {
+                let car = self.emit_as_tagged(inst.args[0])?;
+                let cdr = self.emit_as_tagged(inst.args[1])?;
+                let cons = self.emit_alloc_cons_words(car, cdr);
+                Some(self.emit_tagged_for_rep(cons, out_rep.unwrap_or(ir::Rep::Tagged)))
+            }
+            ir::Opcode::StoreCar => {
+                let newcar =
+                    self.emit_setcar_or_setcdr(inst.args[0], inst.args[1], false, inst.frame)?;
+                inst.result
+                    .map(|_| self.emit_tagged_for_rep(newcar, out_rep.unwrap_or(ir::Rep::Tagged)))
+            }
+            ir::Opcode::StoreCdr => {
+                let newcdr =
+                    self.emit_setcar_or_setcdr(inst.args[0], inst.args[1], true, inst.frame)?;
+                inst.result
+                    .map(|_| self.emit_tagged_for_rep(newcdr, out_rep.unwrap_or(ir::Rep::Tagged)))
+            }
             ir::Opcode::StoreVecElem => {
                 let vec = self.use_val(inst.args[0]);
                 let idx = self.require_fixnum_raw(inst.args[1], inst.frame)?;
-                let item = self.use_val(inst.args[2]);
+                let item = self.emit_as_tagged(inst.args[2])?;
                 let rt = self.fb.use_var(self.v_rt);
                 let av_ref = self
                     .aset_vector_ref
@@ -2491,17 +2571,9 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let status = self.fb.inst_results(call)[0];
                 let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
                 self.guard_deopt_if(failed, inst.frame, DeoptReason::TypeOrOverflow)?;
-                if matches!(self.entry_kind, CompiledEntryKind::OsrEntry { .. }) {
-                    let rt_ptr = self.fb.use_var(self.v_rt);
-                    let one = self.fb.ins().iconst(types::I32, 1);
-                    self.fb.ins().store(
-                        MemFlagsData::trusted(),
-                        one,
-                        rt_ptr,
-                        OwnerRuntimeV2::OFF_OSR_PROGRESS,
-                    );
-                }
-                inst.result.map(|_| item)
+                self.emit_mark_osr_progress();
+                inst.result
+                    .map(|_| self.emit_tagged_for_rep(item, out_rep.unwrap_or(ir::Rep::Tagged)))
             }
             ir::Opcode::BoolToLisp => {
                 let flag = self.use_val(inst.args[0]);
@@ -2819,16 +2891,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 None
             }
             ir::Opcode::Poll => {
-                if matches!(self.entry_kind, CompiledEntryKind::OsrEntry { .. }) {
-                    let rt_ptr = self.fb.use_var(self.v_rt);
-                    let one = self.fb.ins().iconst(types::I32, 1);
-                    self.fb.ins().store(
-                        MemFlagsData::trusted(),
-                        one,
-                        rt_ptr,
-                        OwnerRuntimeV2::OFF_OSR_PROGRESS,
-                    );
-                }
+                self.emit_mark_osr_progress();
                 if self.options.emit_polls {
                     self.emit_poll_safepoint(inst_id, inst.frame)?;
                 }
@@ -3168,7 +3231,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             Op::Aset => {
                 let vec = self.use_val(args[0]);
                 let idx = self.require_fixnum_raw(args[1], frame)?;
-                let item = self.use_val(args[2]);
+                let item = self.emit_as_tagged(args[2])?;
                 let rt = self.fb.use_var(self.v_rt);
                 let av_ref = self
                     .aset_vector_ref
@@ -3177,7 +3240,31 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let status = self.fb.inst_results(call)[0];
                 let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
                 self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
-                item
+                self.emit_mark_osr_progress();
+                self.emit_tagged_for_rep(item, out)
+            }
+            Op::Cons => {
+                let car = self.emit_as_tagged(args[0])?;
+                let cdr = self.emit_as_tagged(args[1])?;
+                let cons = self.emit_alloc_cons_words(car, cdr);
+                self.emit_tagged_for_rep(cons, out)
+            }
+            Op::List(n) => {
+                let count = usize::from(*n);
+                let mut acc = self.fb.ins().iconst(types::I64, Value::NIL.bits() as i64);
+                for &arg in args[..count].iter().rev() {
+                    let car = self.emit_as_tagged(arg)?;
+                    acc = self.emit_alloc_cons_words(car, acc);
+                }
+                self.emit_tagged_for_rep(acc, out)
+            }
+            Op::Setcar => {
+                let newcar = self.emit_setcar_or_setcdr(args[0], args[1], false, frame)?;
+                self.emit_tagged_for_rep(newcar, out)
+            }
+            Op::Setcdr => {
+                let newcdr = self.emit_setcar_or_setcdr(args[0], args[1], true, frame)?;
+                self.emit_tagged_for_rep(newcdr, out)
             }
             other => {
                 return Err(ParallelCompileError::Define(format!(
@@ -3186,6 +3273,66 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             }
         };
         Ok(Some(val))
+    }
+
+    fn emit_mark_osr_progress(&mut self) {
+        if matches!(self.entry_kind, CompiledEntryKind::OsrEntry { .. }) {
+            let rt_ptr = self.fb.use_var(self.v_rt);
+            let one = self.fb.ins().iconst(types::I32, 1);
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                one,
+                rt_ptr,
+                OwnerRuntimeV2::OFF_OSR_PROGRESS,
+            );
+        }
+    }
+
+    fn emit_tagged_for_rep(&mut self, tagged: ClifValue, rep: ir::Rep) -> ClifValue {
+        match rep {
+            ir::Rep::Bool => {
+                self.fb
+                    .ins()
+                    .icmp_imm(IntCC::NotEqual, tagged, Value::NIL.bits() as i64)
+            }
+            ir::Rep::Tagged | ir::Rep::TaggedFix => tagged,
+            ir::Rep::RawInt => self.fb.ins().sshr_imm(tagged, i64::from(FIXNUM_SHIFT)),
+            other => unreachable!("unexpected tagged output rep {other:?}"),
+        }
+    }
+
+    fn emit_alloc_cons_words(&mut self, car: ClifValue, cdr: ClifValue) -> ClifValue {
+        let rt = self.fb.use_var(self.v_rt);
+        let ac_ref = self
+            .alloc_cons_ref
+            .expect("alloc_cons helper declared when needs_world_heap");
+        let call = self.fb.ins().call(ac_ref, &[rt, car, cdr]);
+        self.fb.inst_results(call)[0]
+    }
+
+    fn emit_setcar_or_setcdr(
+        &mut self,
+        cell_arg: ir::Value,
+        val_arg: ir::Value,
+        is_cdr: bool,
+        frame: Option<ir::FrameId>,
+    ) -> Result<ClifValue, ParallelCompileError> {
+        let cell = self.emit_as_tagged(cell_arg)?;
+        let val = self.emit_as_tagged(val_arg)?;
+        let rt = self.fb.use_var(self.v_rt);
+        let helper = if is_cdr {
+            self.setcdr_ref
+                .expect("setcdr helper declared when needs_world_heap")
+        } else {
+            self.setcar_ref
+                .expect("setcar helper declared when needs_world_heap")
+        };
+        let call = self.fb.ins().call(helper, &[rt, cell, val]);
+        let status = self.fb.inst_results(call)[0];
+        let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+        self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
+        self.emit_mark_osr_progress();
+        Ok(val)
     }
 
     fn emit_as_tagged(&mut self, arg: ir::Value) -> Result<ClifValue, ParallelCompileError> {

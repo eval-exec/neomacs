@@ -7968,3 +7968,279 @@ fn solo_main_nmjit_compiles_executes_and_reclaims_without_open_era() {
         "solo STW GC must reclaim retired solo nmjit mappings"
     );
 }
+
+#[test]
+fn solo_main_nmjit_cons_and_list_native_execution() {
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.enable_solo_nmjit_for_test();
+
+    // Build `(let ((acc nil) (i n))
+    //          (while (> i 0) (setq acc (cons i acc) i (1- i)))
+    //          (list acc (list) (list n) (list n 99)))`
+    // Stack layout: slot 0 = n, slot 1 = i, slot 2 = acc.
+    let (build_fn, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::StackRef(0),   // 0: i = n
+            Op::Nil,           // 1: acc = nil
+            Op::StackRef(1),   // 2: i
+            Op::Constant(0),   // 3: 0
+            Op::Gtr,           // 4: (> i 0)
+            Op::GotoIfNil(14), // 5: done
+            Op::StackRef(1),   // 6: i
+            Op::StackRef(1),   // 7: acc
+            Op::Cons,          // 8: (cons i acc)
+            Op::StackSet(1),   // 9: acc = (cons i acc)
+            Op::StackRef(1),   // 10: i
+            Op::Sub1,          // 11: (1- i)
+            Op::StackSet(2),   // 12: i = (1- i)
+            Op::Goto(2),       // 13: loop
+            Op::StackRef(0),   // 14: acc
+            Op::List(0),       // 15: ()
+            Op::StackRef(4),   // 16: n
+            Op::List(1),       // 17: (list n)
+            Op::StackRef(5),   // 18: n
+            Op::Constant(1),   // 19: 99
+            Op::List(2),       // 20: (list n 99)
+            Op::List(4),       // 21: (list acc () (list n) (list n 99))
+            Op::Return,        // 22
+        ],
+        vec![Value::fixnum(0), Value::fixnum(99)],
+        8,
+    );
+    assert!(
+        crate::emacs_core::jit::parallel::registry::bytecode_ssa_candidate_quick_for_test(
+            build_fn.get_bytecode_data().unwrap()
+        ),
+        "cons/list loop must pass quick SSA candidate filter"
+    );
+
+    let sym = neovm_value::intern::intern("solo-nmjit-cons-list-test");
+    ctx.obarray.set_symbol_function_id(sym, build_fn);
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    build_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    let entered_before = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    let res = ctx
+        .apply(Value::symbol(sym), vec![Value::fixnum(5)])
+        .expect("solo nmjit cons/list call should succeed");
+    let entered_after = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    assert!(
+        entered_after > entered_before,
+        "expected solo Main nmjit execution for cons/list loop"
+    );
+
+    // Expected: ((1 2 3 4 5) nil (5) (5 99))
+    let expected = Value::list(vec![
+        Value::list(vec![
+            Value::fixnum(1),
+            Value::fixnum(2),
+            Value::fixnum(3),
+            Value::fixnum(4),
+            Value::fixnum(5),
+        ]),
+        Value::NIL,
+        Value::list(vec![Value::fixnum(5)]),
+        Value::list(vec![Value::fixnum(5), Value::fixnum(99)]),
+    ]);
+    assert!(
+        neovm_value::value::equal_value(&res, &expected, 0),
+        "unexpected cons/list result: {res:?}"
+    );
+}
+
+#[test]
+fn solo_main_nmjit_setcar_setcdr_write_barrier_and_non_cons_deopt() {
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.enable_solo_nmjit_for_test();
+
+    // Mutate `cell` in a counted loop with freshly allocated conses via
+    // `Op::Setcar` and `Op::Setcdr`, returning `(cons (car cell) (cdr cell))`.
+    // Args: [cell, n]. Stack: slot 0 = cell, slot 1 = n, slot 2 = i.
+    let (mut_fn, _) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::Constant(0),   // 0: i = 0
+            Op::StackRef(0),   // 1: i
+            Op::StackRef(2),   // 2: n
+            Op::Lss,           // 3: (< i n)
+            Op::GotoIfNil(22), // 4: done
+            Op::StackRef(2),   // 5: cell
+            Op::StackRef(1),   // 6: i
+            Op::Constant(1),   // 7: 100
+            Op::Cons,          // 8: (cons i 100)
+            Op::Setcar,        // 9: (setcar cell (cons i 100))
+            Op::Pop,           // 10
+            Op::StackRef(2),   // 11: cell
+            Op::StackRef(1),   // 12: i
+            Op::Constant(2),   // 13: 200
+            Op::Cons,          // 14: (cons i 200)
+            Op::Setcdr,        // 15: (setcdr cell (cons i 200))
+            Op::Pop,           // 16
+            Op::StackRef(0),   // 17: i
+            Op::Add1,          // 18: (1+ i)
+            Op::StackSet(1),   // 19: i = (1+ i)
+            Op::Goto(1),       // 20: loop
+            Op::Nil,           // 21: unreachable padding
+            Op::StackRef(2),   // 22: cell
+            Op::Return,        // 23
+        ],
+        vec![Value::fixnum(0), Value::fixnum(100), Value::fixnum(200)],
+        6,
+    );
+    assert!(
+        crate::emacs_core::jit::parallel::registry::bytecode_ssa_candidate_quick_for_test(
+            mut_fn.get_bytecode_data().unwrap()
+        ),
+        "setcar/setcdr loop must pass quick SSA candidate filter"
+    );
+
+    let sym = neovm_value::intern::intern("solo-nmjit-setcar-setcdr-test");
+    ctx.obarray.set_symbol_function_id(sym, mut_fn);
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    mut_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    // Allocate cell, root it in a global symbol, and tenure it via GC before
+    // native setcar/setcdr stores fresh young conses into it.
+    let cell = Value::cons(Value::fixnum(0), Value::fixnum(0));
+    let cell_sym = neovm_value::intern::intern("solo-nmjit-tenured-cell");
+    ctx.obarray.set_symbol_value_id(cell_sym, cell);
+    ctx.gc_collect_exact();
+
+    let entered_before = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    let res = ctx
+        .apply(Value::symbol(sym), vec![cell, Value::fixnum(4)])
+        .expect("solo nmjit setcar/setcdr call should succeed");
+    let entered_after = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    assert!(
+        entered_after > entered_before,
+        "expected solo Main nmjit execution for setcar/setcdr loop"
+    );
+
+    // Run GC to prove write barriers preserved the freshly allocated young conses.
+    ctx.gc_collect_exact();
+    let after_gc = ctx
+        .eval_str("solo-nmjit-tenured-cell")
+        .expect("reading tenured cell symbol after GC should succeed");
+    assert_eq!(after_gc, res);
+    let expected = Value::cons(
+        Value::cons(Value::fixnum(3), Value::fixnum(100)),
+        Value::cons(Value::fixnum(3), Value::fixnum(200)),
+    );
+    assert!(
+        neovm_value::value::equal_value(&after_gc, &expected, 0),
+        "post-GC mutated cell mismatch: {after_gc:?}"
+    );
+
+    // Non-cons argument must deopt cleanly at Op::Setcar PC and signal GNU
+    // `(wrong-type-argument consp 42)`.
+    let err = ctx
+        .apply(
+            Value::symbol(sym),
+            vec![Value::fixnum(42), Value::fixnum(1)],
+        )
+        .expect_err("setcar on fixnum must signal wrong-type-argument");
+    let sig = err
+        .as_signal()
+        .expect("expected Signal(wrong-type-argument)");
+    assert_eq!(sig.symbol_name(), "wrong-type-argument");
+    assert_eq!(sig.data.len(), 2);
+    assert_eq!(sig.data[0], Value::symbol("consp"));
+    assert_eq!(sig.data[1], Value::fixnum(42));
+}
+
+#[test]
+fn solo_main_nmjit_setcar_deopts_for_itu_cons_invalidation() {
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.enable_solo_nmjit_for_test();
+    ctx.set_itu_mode_for_test(Some(crate::emacs_core::eval::ItuMode::Verify));
+    ctx.set_itu_trigger_for_test(Some(crate::emacs_core::eval::ItuTrigger::Call1));
+
+    // Compile an interpreted lambda into ITU so `ctx.itu.has_compiled() == true`
+    // and its body cons cells are watched by ITU's Option A live mutation guard.
+    let setup = ctx
+        .eval_str(
+            r#"(progn
+                 (fset 'nmjit-itu-smc
+                       (eval '(function (lambda () (let ((x 1)) (+ x 10)))) t))
+                 (list (nmjit-itu-smc)
+                       (cdr (cdr (nth 2 (car (aref (symbol-function 'nmjit-itu-smc) 1)))))))"#,
+        )
+        .expect("ITU setup eval should succeed");
+    assert!(
+        ctx.itu.has_compiled(),
+        "expected ITU to have compiled nmjit-itu-smc"
+    );
+    let s1 = setup.cons_car();
+    assert_eq!(s1, Value::fixnum(11));
+    let watched_cell = setup.cons_cdr().cons_car();
+    assert!(watched_cell.is_cons());
+
+    // Compiled solo-Main nmjit function with a loop executing `Op::Setcar` on `watched_cell`.
+    // Args: [cell, newcar]. Stack: slot 0 = cell, slot 1 = newcar, slot 2 = i.
+    let (setcar_fn, _) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::Constant(0),   // 0: i = 0
+            Op::StackRef(0),   // 1: i
+            Op::Constant(1),   // 2: 1
+            Op::Lss,           // 3: (< i 1)
+            Op::GotoIfNil(12), // 4: done
+            Op::StackRef(2),   // 5: cell
+            Op::StackRef(2),   // 6: newcar
+            Op::Setcar,        // 7: (setcar cell newcar)
+            Op::Pop,           // 8
+            Op::Add1,          // 9: i = i + 1
+            Op::Goto(1),       // 10: loop
+            Op::Nil,           // 11: unreachable padding
+            Op::StackRef(1),   // 12: newcar
+            Op::Return,        // 13
+        ],
+        vec![Value::fixnum(0), Value::fixnum(1)],
+        6,
+    );
+    let sym = neovm_value::intern::intern("solo-nmjit-itu-setcar");
+    ctx.obarray.set_symbol_function_id(sym, setcar_fn);
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    setcar_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    let inv_before = ctx.itu_stats_for_test().cons_invalidations;
+    let entered_before = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    let res = ctx
+        .apply(Value::symbol(sym), vec![watched_cell, Value::fixnum(100)])
+        .expect("setcar via nmjit should succeed via ITU deopt");
+    assert_eq!(res, Value::fixnum(100));
+    let entered_after = crate::emacs_core::eval::Context::main_nmjit_entered_for_test();
+    assert!(
+        entered_after > entered_before,
+        "expected solo Main nmjit entry before ITU setcar deopt"
+    );
+    assert!(
+        ctx.itu_stats_for_test().cons_invalidations > inv_before,
+        "nmjit setcar must deopt when ITU is active so itu_on_cons_mutated fires"
+    );
+
+    let s2 = ctx
+        .eval_str("(nmjit-itu-smc)")
+        .expect("nmjit-itu-smc after setcar should succeed");
+    assert_eq!(
+        s2,
+        Value::fixnum(101),
+        "ITU must observe mutated cons body instead of stale cached code"
+    );
+}
