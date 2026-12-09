@@ -573,7 +573,11 @@ fn run_preserving_change_start<H: crate::emacs_core::edit_host::EditHost>(
                 .and(position)
         },
     );
-    crate::emacs_core::marker::unchain_marker(&mut host.edit_and_vars().0.buffers, &marker);
+    // GNU detaches the marker only on normal completion (insdel.c 2364-2368);
+    // after a non-local exit it stays chained.
+    if result.is_ok() {
+        crate::emacs_core::marker::unchain_marker(&mut host.edit_and_vars().0.buffers, &marker);
+    }
     host.restore_specpdl_roots(roots);
     result?;
     preserved
@@ -744,7 +748,6 @@ fn run_before_change_hooks<H: crate::emacs_core::edit_host::EditHost>(
     let lisp_beg = range.char_start().to_lisp().as_i64();
     let lisp_end = range.char_end().to_lisp().as_i64();
 
-    let hook_args = vec![Value::fixnum(lisp_beg), Value::fixnum(lisp_end)];
     let run_first_change = host
         .edit_and_vars()
         .0
@@ -762,23 +765,24 @@ fn run_before_change_hooks<H: crate::emacs_core::edit_host::EditHost>(
         // deletion the callbacks make over the range records
         // `(MARKER . ADJUSTMENT)` undo entries for them (ERT
         // `delete-region-undo-markers-2`); they are unchained once the
-        // callbacks return, so the change's own deletion records none.
+        // callbacks return normally, so the change's own deletion records
+        // none. On a non-local exit GNU keeps them chained (insdel.c
+        // 2363-2380), so a caught error leaves them in the buffer.
         let mut preserve_start_end = |host: &mut H| {
             if start_end_markers.is_none() {
-                let buffers = &mut host.edit_and_vars().0.buffers;
                 let start = crate::emacs_core::marker::make_registered_buffer_marker(
-                    buffers,
+                    &mut host.edit_and_vars().0.buffers,
                     current_id,
                     range.char_start().to_lisp(),
                     false,
                 );
+                host.push_specpdl_root(start);
                 let end = crate::emacs_core::marker::make_registered_buffer_marker(
-                    buffers,
+                    &mut host.edit_and_vars().0.buffers,
                     current_id,
                     range.char_end().to_lisp(),
                     false,
                 );
-                host.push_specpdl_root(start);
                 host.push_specpdl_root(end);
                 start_end_markers = Some((start, end));
             }
@@ -792,6 +796,20 @@ fn run_before_change_hooks<H: crate::emacs_core::edit_host::EditHost>(
         if hook_symbol_value_truthy(host, before_change_functions_symbol()) {
             preserve_start_end(host);
         }
+        // GNU passes FETCH_START/FETCH_END: the markers' positions after
+        // `first-change-hook` ran (insdel.c 2277-2281, 2350-2351).
+        let fetch = |markers: &Option<(Value, Value)>| {
+            markers.and_then(|(start, end)| {
+                let pos = |marker: &Value| {
+                    crate::emacs_core::marker::marker_logical_fields(marker)
+                        .and_then(|(_, position, _)| position)
+                        .map(|position| position.as_i64())
+                };
+                Some((pos(&start)?, pos(&end)?))
+            })
+        };
+        let (hook_beg, hook_end) = fetch(&start_end_markers).unwrap_or((lisp_beg, lisp_end));
+        let hook_args = [Value::fixnum(hook_beg), Value::fixnum(hook_end)];
         run_named_hook_reset_on_error(host, before_change_functions_symbol(), &hook_args)?;
 
         host.edit_and_vars().0.last_overlay_modification_hooks = collect_overlay_change_hooks(
@@ -804,7 +822,7 @@ fn run_before_change_hooks<H: crate::emacs_core::edit_host::EditHost>(
 
         Ok(())
     })();
-    if let Some((start, end)) = start_end_markers {
+    if let (Some((start, end)), Ok(())) = (start_end_markers, &result) {
         let buffers = &mut host.edit_and_vars().0.buffers;
         crate::emacs_core::marker::unchain_marker(buffers, &start);
         crate::emacs_core::marker::unchain_marker(buffers, &end);
