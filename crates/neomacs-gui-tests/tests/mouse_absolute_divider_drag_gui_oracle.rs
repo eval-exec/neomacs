@@ -261,12 +261,15 @@ fn mouse_absolute_pixel_position_drives_divider_drag_like_gnu() {
 
     let scenario = GuiScenario::new(SCENARIO, root.join(FIXTURE));
     let artifacts = GuiArtifactSet::new(&artifact_root, backend, SCENARIO);
-    let gnu_ready = artifact_root.join(format!("{SCENARIO}.gnu.ready"));
-    let gnu_result = artifact_root.join(format!("{SCENARIO}.gnu-result.el"));
-    let gnu_warp = artifact_root.join(format!("{SCENARIO}.gnu.screen-warp"));
-    let neo_ready = artifact_root.join(format!("{SCENARIO}.neomacs.ready"));
-    let neo_result = artifact_root.join(format!("{SCENARIO}.neomacs-result.el"));
-    let neo_warp = artifact_root.join(format!("{SCENARIO}.neomacs.screen-warp"));
+    // Literal children stay inside the scratch root. A `format!` name is not a
+    // proved relative component, so the scratch guard would treat the path as
+    // unowned. The directory name already isolates this scenario.
+    let gnu_ready = artifact_root.join("gnu.ready");
+    let gnu_result = artifact_root.join("gnu-result.el");
+    let gnu_warp = artifact_root.join("gnu.screen-warp");
+    let neo_ready = artifact_root.join("neomacs.ready");
+    let neo_result = artifact_root.join("neomacs-result.el");
+    let neo_warp = artifact_root.join("neomacs.screen-warp");
     for path in [
         &gnu_ready,
         &gnu_result,
@@ -295,22 +298,20 @@ fn mouse_absolute_pixel_position_drives_divider_drag_like_gnu() {
         env: gnu_env,
     };
     let gnu_input_env = session.env().to_vec();
-    let gnu_input_ready = gnu_ready.clone();
-    let gnu_input_warp = gnu_warp.clone();
-    let gnu_input = std::thread::spawn(move || {
-        inject_divider_drag(&gnu_input_env, &gnu_input_ready, &gnu_input_warp, "GNU")
-    });
     let mut runner = ProcessGuiCommandRunner;
-    let gnu_output = runner
-        .run(
-            &gnu_command,
-            &artifacts,
-            &GuiRunOptions::with_timeout(Duration::from_secs(40)),
-        )
-        .expect("GNU divider drag oracle should run");
-    gnu_input
-        .join()
-        .expect("GNU input injection must not panic");
+    // `thread::scope` joins before `artifact_root` drops, and the injector
+    // borrows that owner's paths. A `'static` `thread::spawn` moves those
+    // paths out of the guard's view.
+    let gnu_output = std::thread::scope(|scope| {
+        scope.spawn(|| inject_divider_drag(&gnu_input_env, &gnu_ready, &gnu_warp, "GNU"));
+        runner
+            .run(
+                &gnu_command,
+                &artifacts,
+                &GuiRunOptions::with_timeout(Duration::from_secs(40)),
+            )
+            .expect("GNU divider drag oracle should run")
+    });
     assert_eq!(
         gnu_output.exit_code,
         Some(0),
@@ -335,20 +336,14 @@ fn mouse_absolute_pixel_position_drives_divider_drag_like_gnu() {
         plan = plan.with_env(key.clone(), value.clone());
     }
     let neo_input_env = session.env().to_vec();
-    let neo_input_ready = neo_ready.clone();
-    let neo_input_warp = neo_warp.clone();
-    let neo_input = std::thread::spawn(move || {
-        inject_divider_drag(&neo_input_env, &neo_input_ready, &neo_input_warp, "Neomacs")
-    });
-    let result = plan
-        .run_with(
+    let result = std::thread::scope(|scope| {
+        scope.spawn(|| inject_divider_drag(&neo_input_env, &neo_ready, &neo_warp, "Neomacs"));
+        plan.run_with(
             &mut runner,
             GuiRunOptions::with_timeout(Duration::from_secs(40)),
         )
-        .expect("Neomacs divider drag oracle should run");
-    neo_input
-        .join()
-        .expect("Neomacs input injection must not panic");
+        .expect("Neomacs divider drag oracle should run")
+    });
     assert_eq!(
         result.exit_code,
         Some(0),
