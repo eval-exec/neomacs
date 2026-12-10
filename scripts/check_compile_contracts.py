@@ -36,7 +36,7 @@ EXPECTED = {
     # `buffer_manager_view_compile_contracts` (BufferManagerMut/EditRuntimeMut);
     # 20 since gcfix E4-P2 Slice 1 (C1) added
     # `e4p2_slab_lease_contracts::e4p2_slab_lease_compile_contracts` (OwnerSlabLease).
-    "thread_safety_contracts": 20,
+    "thread_safety_contracts": 21,
     "chartable_write_contracts": 1,
     "mint_seal_contracts": 1,
     "heap_capability_contracts": 1,
