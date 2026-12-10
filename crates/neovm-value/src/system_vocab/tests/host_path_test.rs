@@ -76,6 +76,26 @@ fn preserves_verbatim_when_plain_win32_path_would_change_meaning() {
 }
 
 #[test]
+fn rootless_verbatim_drive_stays_verbatim() {
+    // `\\?\C:` is not `C:`. Bare `C:` means the process cwd on that drive.
+    assert_eq!(simplify_windows_verbatim_units(&wide(r"\\?\C:")), None);
+    assert_eq!(simplify_windows_verbatim_units(&wide(r"\\?\d:")), None);
+}
+
+#[test]
+fn component_longer_than_255_utf16_units_stays_verbatim() {
+    // `C:\` + 256 units is 259, under MAX_PATH (260). The component rule is
+    // what rejects it. 255 units still simplifies.
+    let over = format!(r"\\?\C:\{}", "a".repeat(256));
+    assert_eq!(simplify_windows_verbatim_units(&wide(&over)), None);
+
+    let ok = format!(r"\\?\C:\{}", "a".repeat(255));
+    let simplified =
+        simplify_windows_verbatim_units(&wide(&ok)).expect("255-unit component simplifies");
+    assert_eq!(from_wide(&simplified), format!(r"C:\{}", "a".repeat(255)));
+}
+
+#[test]
 fn preserves_unpaired_wtf8_surrogates_losslessly() {
     let mut input = wide(r"\\?\C:\dir\");
     input.push(0xD800); // lone high surrogate
