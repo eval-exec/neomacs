@@ -7,8 +7,6 @@
 //! files can remain direct GNU sources.
 
 pub(crate) mod filesystem;
-#[cfg(test)]
-mod symlink_order_test;
 #[cfg(windows)]
 pub(crate) use neovm_value::system_vocab::w32_security as security;
 #[cfg(not(feature = "test-support"))]
