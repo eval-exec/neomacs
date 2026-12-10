@@ -781,6 +781,12 @@ fn releasing_gensym_with_swept_bytecode_function_does_not_pin_freed_bytecode() {
     ctx.gc_collect_exact();
     assert_eq!(ctx.tagged_heap.released_symbol_count(), released_before + 1);
     assert!(!neovm_value::intern::is_collectable_for_test(sym));
+    assert!(
+        crate::emacs_core::jit::cache::redefined_pins_for_test()
+            .iter()
+            .all(|pin| pin.sym != sym),
+        "releasing a condemned symbol must not pin its swept bytecode"
+    );
 
     // Churn bytecode objects and reuse the released SymId, then run a follow-up
     // GC to verify no dangling bytecode pointer was left in `REDEFINED_PINS`.
