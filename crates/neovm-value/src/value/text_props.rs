@@ -3461,14 +3461,13 @@ pub enum PropertyNamePresence {
 #[must_use]
 pub enum SyntaxPropertyRunEnd {
     Private(CharPos0),
-    NeutralExposures(CharPos0),
     Untracked(CharPos0),
 }
 
 impl SyntaxPropertyRunEnd {
     pub fn position(self) -> CharPos0 {
         match self {
-            Self::Private(end) | Self::NeutralExposures(end) | Self::Untracked(end) => end,
+            Self::Private(end) | Self::Untracked(end) => end,
         }
     }
 }

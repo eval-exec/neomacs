@@ -22,7 +22,7 @@ use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 use std::sync::OnceLock;
 
-use super::buffer_text::BufferText;
+use super::buffer_text::{BufferText, NeutralSyntaxRuns, SyntaxScanAdmission};
 use super::manager_view::BufferManagerMut;
 use super::marker_data::{marker_data_anchor, positioned_marker_data, set_marker_data_anchor};
 use super::position::{
@@ -44,8 +44,7 @@ pub use super::text::{BufferTextBackendKind, ImplementedBufferTextBackendKind};
 use super::overlay::{OverlayList, OverlaySnapshot};
 use super::shared::{SavedPointBeforeCommand, SharedUndoState};
 use super::text_props::{
-    BorrowedIntervalPlist, SyntaxNeutralPlists, SyntaxNeutralRun, SyntaxPropertyRunEnd,
-    SyntaxScanPlists, TextPropertyTable,
+    BorrowedIntervalPlist, SyntaxNeutralRun, SyntaxPropertyRunEnd, TextPropertyTable,
 };
 use super::undo;
 #[cfg(any(test, feature = "test-support"))]
@@ -2450,7 +2449,7 @@ pub struct DirectSyntaxScan<'a> {
     buffer: &'a Buffer,
     resolver: &'a CharPropertyResolver<'a>,
     range: CharRange,
-    plists: SyntaxScanPlists<'a>,
+    plists: SyntaxScanAdmission<'a>,
 }
 
 impl DirectSyntaxScan<'_> {
@@ -2458,12 +2457,15 @@ impl DirectSyntaxScan<'_> {
     pub fn resolve_at(&self, pos: usize) -> (usize, usize, Option<Value>) {
         let position = CharPos0::new(pos);
         if self.range.start() <= position && position < self.range.end() {
-            let neutral = match &self.plists {
-                SyntaxScanPlists::Private => None,
-                SyntaxScanPlists::NeutralExposures(plists) => Some(plists),
-            };
-            self.buffer
-                .resolve_syntax_char_run_with_memo(pos, self.resolver, true, neutral)
+            match &self.plists {
+                SyntaxScanAdmission::Private => {
+                    self.buffer
+                        .resolve_syntax_char_run_with_memo(pos, self.resolver, true)
+                }
+                SyntaxScanAdmission::NeutralExposures(neutral) => self
+                    .buffer
+                    .resolve_neutral_syntax_char_run(pos, self.resolver, neutral),
+            }
         } else {
             self.buffer.resolve_syntax_char_run(pos, self.resolver)
         }
@@ -4345,7 +4347,7 @@ impl Buffer {
         resolver: &crate::emacs_core::textprop::CharPropertyResolver<'_>,
     ) -> (usize, usize, Option<Value>) {
         let memo_ok = self.syntax_run_memo_eligible(resolver);
-        self.resolve_syntax_char_run_with_memo(pos, resolver, memo_ok, None)
+        self.resolve_syntax_char_run_with_memo(pos, resolver, memo_ok)
     }
 
     fn resolve_syntax_char_run_with_memo(
@@ -4353,50 +4355,48 @@ impl Buffer {
         pos: usize,
         resolver: &CharPropertyResolver<'_>,
         memo_ok: bool,
-        neutral: Option<&SyntaxNeutralPlists<'_>>,
     ) -> (usize, usize, Option<Value>) {
-        if memo_ok
-            && let Some((start, end, value)) = self.text.syntax_char_run_memo_lookup(pos, neutral)
-        {
-            return (start as usize, end as usize, value);
+        if memo_ok && let Some(run) = self.text.syntax_char_run_memo_lookup(pos) {
+            return run;
         }
         let char_pos = CharPos0::new(pos);
-        let (value, start, run) = match neutral
-            .map(|plists| plists.run(char_pos, self.syntax_run_cap(char_pos)))
-        {
-            Some(SyntaxNeutralRun::PropertyFree(range)) => (
-                None,
-                range.start(),
-                SyntaxPropertyRunEnd::NeutralExposures(range.end()),
-            ),
-            Some(SyntaxNeutralRun::ReadPlist { plist, start, end }) => {
-                let value = plist.and_then(|plist| resolver.resolve_borrowed_interval_plist(plist));
-                let run = if end > char_pos {
-                    SyntaxPropertyRunEnd::NeutralExposures(end)
-                } else {
-                    SyntaxPropertyRunEnd::Untracked(CharPos0::new(pos + 1))
-                };
-                (value, start, run)
-            }
-            None => {
-                let (value, start) =
-                    self.with_interval_plist_run_at_char_pos(char_pos, |plist, start, _| {
-                        (
-                            plist.and_then(|plist| resolver.resolve_borrowed_interval_plist(plist)),
-                            start,
-                        )
-                    });
+        let (value, start) =
+            self.with_interval_plist_run_at_char_pos(char_pos, |plist, start, _| {
                 (
-                    value,
+                    plist.and_then(|plist| resolver.resolve_borrowed_interval_plist(plist)),
                     start,
-                    self.coalesced_syntax_run_end(char_pos, resolver),
                 )
-            }
-        };
-        let end = run.position();
-        if memo_ok {
-            self.text.syntax_char_run_memo_store(start, run, value);
+            });
+        let run = self.coalesced_syntax_run_end(char_pos, resolver);
+        if memo_ok && let SyntaxPropertyRunEnd::Private(end) = run {
+            self.text.syntax_char_run_memo_store(start, end, value);
         }
+        (start.get(), run.position().get(), value)
+    }
+
+    fn resolve_neutral_syntax_char_run(
+        &self,
+        pos: usize,
+        resolver: &CharPropertyResolver<'_>,
+        neutral: &NeutralSyntaxRuns<'_>,
+    ) -> (usize, usize, Option<Value>) {
+        if let Some(run) = neutral.memo_lookup(pos) {
+            return run;
+        }
+        let char_pos = CharPos0::new(pos);
+        let (start, end, value) = match neutral.plists.run(char_pos, self.syntax_run_cap(char_pos))
+        {
+            SyntaxNeutralRun::PropertyFree(range) => (range.start(), range.end(), None),
+            SyntaxNeutralRun::ReadPlist { plist, start, end } => (
+                start,
+                end,
+                plist.and_then(|plist| resolver.resolve_borrowed_interval_plist(plist)),
+            ),
+        };
+        if end <= char_pos {
+            return (start.get(), pos + 1, value);
+        }
+        neutral.memo_store(start, end, value);
         (start.get(), end.get(), value)
     }
 

@@ -5,7 +5,7 @@
 //! Lisp-visible text semantics while the concrete byte storage backend remains
 //! hidden behind a private enum.
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::rc::{Rc, Weak};
@@ -96,6 +96,7 @@ thread_local! {
     /// scans in place instead of copying, without interference from parallel
     /// tests on other threads.
     static TEXT_BYTES_COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static SYNTAX_CHAR_RUN_MEMO_KEY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -184,6 +185,39 @@ struct SyntaxCharRunMemoEntry {
     end: u64,
     value: Option<Value>,
     requires_neutral_exposures: bool,
+}
+
+pub(super) enum SyntaxScanAdmission<'a> {
+    Private,
+    NeutralExposures(NeutralSyntaxRuns<'a>),
+}
+
+/// An admitted view and the storage it came from. The first refill captures
+/// the memo key. The shared storage borrow keeps it stable for the scan.
+pub(super) struct NeutralSyntaxRuns<'a> {
+    pub(super) plists: SyntaxNeutralPlists<'a>,
+    storage: Ref<'a, BufferTextStorage>,
+    key: OnceCell<(u64, u64)>,
+}
+
+impl NeutralSyntaxRuns<'_> {
+    fn memo_key(&self) -> (u64, u64) {
+        *self
+            .key
+            .get_or_init(|| self.storage.syntax_char_run_memo_key())
+    }
+
+    pub(super) fn memo_lookup(&self, pos: usize) -> Option<(usize, usize, Option<Value>)> {
+        self.storage
+            .find_syntax_char_run(self.memo_key(), pos, true)
+    }
+
+    pub(super) fn memo_store(&self, start: CharPos0, end: CharPos0, value: Option<Value>) {
+        if start < end {
+            self.storage
+                .store_syntax_char_run(self.memo_key(), start, end, value, true);
+        }
+    }
 }
 
 /// One content mutation, in the terms the char<->byte position anchors need to
@@ -586,6 +620,53 @@ pub struct SyntaxSafePositions {
 }
 
 impl BufferTextStorage {
+    fn syntax_char_run_memo_key(&self) -> (u64, u64) {
+        #[cfg(test)]
+        SYNTAX_CHAR_RUN_MEMO_KEY_READS.with(|reads| reads.set(reads.get() + 1));
+        (self.content_epoch, self.text_props.syntax_prop_tick())
+    }
+
+    fn find_syntax_char_run(
+        &self,
+        (epoch, tick): (u64, u64),
+        pos: usize,
+        admits_exposures: bool,
+    ) -> Option<(usize, usize, Option<Value>)> {
+        let pos = pos as u64;
+        for entry in self.syntax_char_run_memo.borrow().iter() {
+            if entry.epoch == epoch
+                && entry.tick == tick
+                && pos >= entry.start
+                && pos < entry.end
+                && (!entry.requires_neutral_exposures || admits_exposures)
+            {
+                return Some((entry.start as usize, entry.end as usize, entry.value));
+            }
+        }
+        None
+    }
+
+    fn store_syntax_char_run(
+        &self,
+        (epoch, tick): (u64, u64),
+        start: CharPos0,
+        end: CharPos0,
+        value: Option<Value>,
+        requires_neutral_exposures: bool,
+    ) {
+        let mut memo = self.syntax_char_run_memo.borrow_mut();
+        let slot = self.syntax_char_run_memo_cursor.get() % memo.len();
+        memo[slot] = SyntaxCharRunMemoEntry {
+            epoch,
+            tick,
+            start: start.get() as u64,
+            end: end.get() as u64,
+            value,
+            requires_neutral_exposures,
+        };
+        self.syntax_char_run_memo_cursor.set(slot + 1);
+    }
+
     fn gap_compat_state(&self) -> GapCompatState {
         self.backend
             .real_gap_compat_state()
@@ -2520,10 +2601,20 @@ impl BufferText {
         run
     }
 
-    pub(crate) fn syntax_scan_plists(&self, range: CharRange) -> Option<SyntaxScanPlists<'_>> {
-        let table =
-            std::cell::Ref::map(self.storage.borrow(), |storage| storage.text_props.as_ref());
-        TextPropertyTable::syntax_scan_plists(table, range)
+    pub(super) fn syntax_scan_plists(&self, range: CharRange) -> Option<SyntaxScanAdmission<'_>> {
+        let storage = self.storage.borrow();
+        let table = Ref::map(Ref::clone(&storage), |storage| storage.text_props.as_ref());
+        match TextPropertyTable::syntax_scan_plists(table, range)? {
+            SyntaxScanPlists::Private => Some(SyntaxScanAdmission::Private),
+            SyntaxScanPlists::NeutralExposures(plists) => {
+                debug_assert!(plists.describes_table(&storage.text_props));
+                Some(SyntaxScanAdmission::NeutralExposures(NeutralSyntaxRuns {
+                    plists,
+                    storage,
+                    key: OnceCell::new(),
+                }))
+            }
+        }
     }
 
     /// Byte-run memo lookup for `Buffer::resolve_syntax_byte_run`: on a hit
@@ -2574,58 +2665,30 @@ impl BufferText {
     pub(crate) fn syntax_char_run_memo_lookup(
         &self,
         pos: usize,
-        neutral: Option<&SyntaxNeutralPlists<'_>>,
-    ) -> Option<(u64, u64, Option<Value>)> {
+    ) -> Option<(usize, usize, Option<Value>)> {
         let storage = self.storage.borrow();
-        let epoch = storage.content_epoch;
-        let tick = storage.text_props.syntax_prop_tick();
-        let pos = pos as u64;
-        let admits_exposures =
-            neutral.is_some_and(|scope| scope.describes_table(&storage.text_props));
-        for entry in storage.syntax_char_run_memo.borrow().iter() {
-            if entry.epoch == epoch
-                && entry.tick == tick
-                && pos >= entry.start
-                && pos < entry.end
-                && (!entry.requires_neutral_exposures || admits_exposures)
-            {
-                return Some((entry.start, entry.end, entry.value));
-            }
-        }
-        None
+        storage.find_syntax_char_run(storage.syntax_char_run_memo_key(), pos, false)
     }
 
     /// Store a computed char run (see [`Self::syntax_char_run_memo_lookup`]).
-    /// A run crossing exposed spines remains usable only under a fresh
-    /// neutrality proof, since raw Lisp edits need not advance the syntax tick.
+    /// Ordinary scans can only publish private runs. Exposed runs can only
+    /// be published through the admitted view carrying their neutrality proof.
     pub(crate) fn syntax_char_run_memo_store(
         &self,
         start: CharPos0,
-        run: SyntaxPropertyRunEnd,
+        end: CharPos0,
         value: Option<Value>,
     ) {
-        let (end, requires_neutral_exposures) = match run {
-            SyntaxPropertyRunEnd::Private(end) => (end, false),
-            SyntaxPropertyRunEnd::NeutralExposures(end) => (end, true),
-            SyntaxPropertyRunEnd::Untracked(_) => return,
-        };
-        if end <= start {
-            return;
+        if start < end {
+            let storage = self.storage.borrow();
+            storage.store_syntax_char_run(
+                storage.syntax_char_run_memo_key(),
+                start,
+                end,
+                value,
+                false,
+            );
         }
-        let storage = self.storage.borrow();
-        let epoch = storage.content_epoch;
-        let tick = storage.text_props.syntax_prop_tick();
-        let mut memo = storage.syntax_char_run_memo.borrow_mut();
-        let slot = storage.syntax_char_run_memo_cursor.get() % memo.len();
-        memo[slot] = SyntaxCharRunMemoEntry {
-            epoch,
-            tick,
-            start: start.get() as u64,
-            end: end.get() as u64,
-            value,
-            requires_neutral_exposures,
-        };
-        storage.syntax_char_run_memo_cursor.set(slot + 1);
     }
 
     /// See [`text_props::TextPropertyTable::has_any_non_nil_property_in_char_range`].

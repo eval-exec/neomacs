@@ -8,7 +8,7 @@ use crate::buffer::{
 };
 use neovm_value::value::Value;
 
-use super::BufferText;
+use super::{BufferText, SYNTAX_CHAR_RUN_MEMO_KEY_READS};
 
 #[path = "reverse_scan_test.rs"]
 mod reverse_scan_test;
@@ -116,12 +116,28 @@ fn exposed_syntax_run_memo_reuses_the_free_span_between_indexed_fences() {
             .get()
     };
 
+    SYNTAX_CHAR_RUN_MEMO_KEY_READS.with(|reads| reads.set(0));
+    {
+        let scan = buffer
+            .direct_syntax_scan(&resolver, CharRange::from_usize(1, 9))
+            .unwrap();
+        assert_eq!(scan.resolve_at(3), (1, 7, None));
+        assert_eq!(scan.resolve_at(1), (1, 7, None));
+        assert_eq!(scan.resolve_at(7), (7, 9, Some(Value::T)));
+    }
+    assert_eq!(memo_cursor(), 2);
+    assert_eq!(
+        SYNTAX_CHAR_RUN_MEMO_KEY_READS.with(std::cell::Cell::get),
+        1,
+        "one neutral scan should read the memo key once"
+    );
+
     for position in [3, 1] {
         let scan = buffer.direct_syntax_scan(&resolver, range).unwrap();
         assert_eq!(scan.resolve_at(position), (1, 7, None));
         assert_eq!(
             memo_cursor(),
-            1,
+            2,
             "a fresh neutral scan should reuse the run"
         );
     }
@@ -136,7 +152,7 @@ fn exposed_syntax_run_memo_reuses_the_free_span_between_indexed_fences() {
     live.set_car(face);
     let scan = buffer.direct_syntax_scan(&resolver, range).unwrap();
     assert_eq!(scan.resolve_at(3), (1, 7, None));
-    assert_eq!(memo_cursor(), 1);
+    assert_eq!(memo_cursor(), 2);
 
     let left_fence = buffer
         .direct_syntax_scan(&resolver, CharRange::from_usize(0, 1))
