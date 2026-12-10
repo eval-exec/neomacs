@@ -4118,11 +4118,28 @@ pub(crate) fn builtin_make_symbolic_link(eval: &mut Context, args: Vec<Value>) -
         }
         let target_str = neovm_value::emacs_char::to_utf8_lossy(target.as_bytes());
         crate::emacs_core::w32::filesystem::symlink(&target_str, &link_path).map_err(|errno| {
-            get_file_errno_data_from_errno(
-                crate::emacs_core::errno::Errno::new(errno),
-                "Making symbolic link",
-                vec![Value::heap_string(target), Value::heap_string(linkname)],
-            )
+            if errno == libc::EEXIST {
+                // GNU `Fmake_symbolic_link` does not `report_file_error` on
+                // `EEXIST`. It calls `barf_or_query_if_file_exists(linkname,
+                // true, ...)` (`src/fileio.c:2951-2956`), which noninteractively
+                // signals `(file-already-exists "File already exists" LINKNAME)`
+                // (`src/fileio.c:2210-2212`). Windows produces that errno when
+                // `CreateSymbolicLinkW` fails and privilege restore leaves
+                // `ERROR_SUCCESS` (`src/w32.c:1240-1242`, then `6188-6196`).
+                signal(
+                    LispCondition::FileAlreadyExists,
+                    vec![
+                        Value::string("File already exists"),
+                        Value::heap_string(linkname),
+                    ],
+                )
+            } else {
+                get_file_errno_data_from_errno(
+                    crate::emacs_core::errno::Errno::new(errno),
+                    "Making symbolic link",
+                    vec![Value::heap_string(target), Value::heap_string(linkname)],
+                )
+            }
         })?;
         Ok(Value::NIL)
     }
