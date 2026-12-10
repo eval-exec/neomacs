@@ -25,9 +25,9 @@ mod native_policy;
 mod rescale;
 pub(crate) use native_policy::publish_charset_preference;
 pub use native_policy::{
-    CapturedFontsetChain, CapturedFontsetStageGroups, FontSelectionRevision, FontsetCaptureError,
-    FontsetRenderingEntry, FontsetRenderingSpec, capture_default_fontset_chain,
-    capture_fontset_chain, native_font_name,
+    AsciiFontProbe, CapturedFontsetChain, CapturedFontsetStageGroups, FontSelectionRevision,
+    FontsetCaptureError, FontsetRenderingEntry, FontsetRenderingSpec, capture_default_fontset_chain,
+    capture_fontset_chain, native_font_name, stored_spec_matches_ascii_font,
 };
 use native_policy::{SharedFontsetEntries, StoredFontsetEntry};
 pub use rescale::{
@@ -280,6 +280,15 @@ impl FontsetRegistry {
         fontset: Option<&str>,
         ch: char,
     ) -> FontsetRenderingGroups {
+        self.rendering_groups_for_fontset_char_matching(fontset, ch, &|_| false)
+    }
+
+    fn rendering_groups_for_fontset_char_matching(
+        &self,
+        fontset: Option<&str>,
+        ch: char,
+        matches: &dyn Fn(&StoredFontSpec) -> bool,
+    ) -> FontsetRenderingGroups {
         let code = ch as u32;
         let default_name = fontset_name_spelling(DEFAULT_FONTSET_NAME);
         let default_data = self.fontsets.get(&default_name);
@@ -287,9 +296,11 @@ impl FontsetRegistry {
             && let Some(base_data) = self.fontsets.get(&base_name)
         {
             let (base_specific, base_fallback) =
-                base_data.groups_for_char(code, FontsetLookupPurpose::Rendering);
+                base_data.groups_for_char_matching(code, FontsetLookupPurpose::Rendering, matches);
             let (default_specific, default_fallback) = default_data
-                .map(|data| data.groups_for_char(code, FontsetLookupPurpose::Rendering))
+                .map(|data| {
+                    data.groups_for_char_matching(code, FontsetLookupPurpose::Rendering, matches)
+                })
                 .unwrap_or_default();
             return FontsetRenderingGroups {
                 base_specific,
@@ -300,7 +311,9 @@ impl FontsetRegistry {
             };
         }
         let (base_specific, base_fallback) = default_data
-            .map(|data| data.groups_for_char(code, FontsetLookupPurpose::Rendering))
+            .map(|data| {
+                data.groups_for_char_matching(code, FontsetLookupPurpose::Rendering, matches)
+            })
             .unwrap_or_default();
         FontsetRenderingGroups {
             base_specific,
@@ -361,16 +374,31 @@ impl FontsetRegistry {
 impl FontsetData {
     /// The entries rendering tries for `code`, in GNU's charset-priority order.
     fn specific_in_charset_order(&self, code: u32) -> SharedFontsetEntries {
+        self.specific_in_charset_order_matching(code, &|_| false)
+    }
+
+    fn specific_in_charset_order_matching(
+        &self,
+        code: u32,
+        matches: &dyn Fn(&StoredFontSpec) -> bool,
+    ) -> SharedFontsetEntries {
         self.find_range(code)
-            .map(|range| range.entries.in_charset_order())
+            .map(|range| range.entries.in_charset_order_matching(matches))
             .unwrap_or_default()
     }
 
     /// The fallback entries in GNU's charset-priority order.
     fn fallback_in_charset_order(&self) -> SharedFontsetEntries {
+        self.fallback_in_charset_order_matching(&|_| false)
+    }
+
+    fn fallback_in_charset_order_matching(
+        &self,
+        matches: &dyn Fn(&StoredFontSpec) -> bool,
+    ) -> SharedFontsetEntries {
         self.fallback
             .as_ref()
-            .map(SharedFontsetEntries::in_charset_order)
+            .map(|entries| entries.in_charset_order_matching(matches))
             .unwrap_or_default()
     }
 
@@ -391,8 +419,32 @@ impl FontsetData {
     ) -> (Vec<FontSpecEntry>, Vec<FontSpecEntry>) {
         let (specific, fallback) = match purpose {
             FontsetLookupPurpose::Rendering => (
-                self.specific_in_charset_order(code),
-                self.fallback_in_charset_order(),
+                self.specific_in_charset_order_matching(code, &|_| false),
+                self.fallback_in_charset_order_matching(&|_| false),
+            ),
+            FontsetLookupPurpose::Patterns => (
+                self.find_range(code)
+                    .map(|range| range.entries.clone())
+                    .unwrap_or_default(),
+                self.fallback.clone().unwrap_or_default(),
+            ),
+        };
+        (
+            lookup_group(&specific, code, purpose),
+            lookup_group(&fallback, code, purpose),
+        )
+    }
+
+    fn groups_for_char_matching(
+        &self,
+        code: u32,
+        purpose: FontsetLookupPurpose,
+        matches: &dyn Fn(&StoredFontSpec) -> bool,
+    ) -> (Vec<FontSpecEntry>, Vec<FontSpecEntry>) {
+        let (specific, fallback) = match purpose {
+            FontsetLookupPurpose::Rendering => (
+                self.specific_in_charset_order_matching(code, matches),
+                self.fallback_in_charset_order_matching(matches),
             ),
             FontsetLookupPurpose::Patterns => (
                 self.find_range(code)
@@ -702,7 +754,7 @@ impl StoredFontSpecExt for StoredFontSpec {
             otf: self.otf.clone(),
             size: self.size,
             definition: None,
-            ascii_match: Default::default(),
+            ascii_match: self.ascii_match.clone(),
         }
     }
 
@@ -1154,6 +1206,19 @@ pub fn rendering_groups_for_fontset_char(
     registry()
         .read()
         .map(|slot| slot.rendering_groups_for_fontset_char(fontset, ch))
+        .unwrap_or_default()
+}
+
+/// [`rendering_groups_for_fontset_char`] after GNU's ASCII-font exemption:
+/// a penalized spec moves to rank 0 when `matches` is `font_match_p`.
+pub fn rendering_groups_for_fontset_char_matching(
+    fontset: Option<&str>,
+    ch: char,
+    matches: &dyn Fn(&StoredFontSpec) -> bool,
+) -> FontsetRenderingGroups {
+    registry()
+        .read()
+        .map(|slot| slot.rendering_groups_for_fontset_char_matching(fontset, ch, matches))
         .unwrap_or_default()
 }
 
