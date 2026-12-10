@@ -7,9 +7,7 @@ use std::{fs, time::Duration};
 fn japanese_process_string_and_region_sends_match_gnu_bytes() {
     let root = neomacs_infra::workspace_root();
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/process-send-encoding.el");
-    let neo = std::env::var_os("NEOMACS_TUI_NEOMACS_BIN")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
+    let neo = neomacs_tui_tests::neomacs_binary();
     for (name, program) in [
         ("GNU", neomacs_tui_tests::oracle::gnu_oracle_program()),
         ("NEO", neo),

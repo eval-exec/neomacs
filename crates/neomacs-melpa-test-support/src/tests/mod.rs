@@ -14,17 +14,27 @@ fn neomacs_binary_prefers_neomacs_bin_then_neovm_binary_path() {
         resolve_neomacs_binary(
             Some(OsStr::new("/explicit/neomacs")),
             Some(OsStr::new("/oracle/neomacs")),
+            None,
             workspace,
         ),
         Path::new("/explicit/neomacs")
     );
     assert_eq!(
-        resolve_neomacs_binary(None, Some(OsStr::new("/oracle/neomacs")), workspace),
+        resolve_neomacs_binary(None, Some(OsStr::new("/oracle/neomacs")), None, workspace),
         Path::new("/oracle/neomacs")
     );
     assert_eq!(
-        resolve_neomacs_binary(None, None, workspace),
-        Path::new("/workspace/target/release-fast/neomacs")
+        resolve_neomacs_binary(None, None, None, workspace),
+        Path::new("/workspace")
+            .join("target")
+            .join("release-fast")
+            .join(format!("neomacs{}", std::env::consts::EXE_SUFFIX))
+    );
+    assert_eq!(
+        resolve_neomacs_binary(None, None, Some(OsStr::new("/custom-target")), workspace),
+        Path::new("/custom-target")
+            .join("release-fast")
+            .join(format!("neomacs{}", std::env::consts::EXE_SUFFIX))
     );
 }
 

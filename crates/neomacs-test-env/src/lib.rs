@@ -1094,6 +1094,7 @@ fn lisp_string_quote(value: &str) -> String {
 }
 
 pub mod fresh_build_stamp;
+pub use fresh_build_stamp::{default_neomacs_binary, default_neomacs_binary_in};
 
 mod scratch;
 pub use scratch::{DiagnosticScratchDir, TestScratchDir};

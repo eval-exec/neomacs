@@ -318,8 +318,11 @@ fn structured_launch_removes_harness_owned_directories() {
 #[test]
 fn neomacs_binary_path_prefers_explicit_override() {
     let workspace = Path::new("/repo");
-    let path =
-        neomacs_binary_path_from_override(workspace, Some(OsString::from("/tmp/custom-neomacs")));
+    let path = neomacs_binary_path_from_override(
+        workspace,
+        Some(OsString::from("/tmp/custom-neomacs")),
+        None,
+    );
 
     assert_eq!(path, PathBuf::from("/tmp/custom-neomacs"));
 }
@@ -327,14 +330,23 @@ fn neomacs_binary_path_prefers_explicit_override() {
 #[test]
 fn neomacs_binary_path_defaults_to_release_fast_binary() {
     let workspace = Path::new("/repo");
-    let path = neomacs_binary_path_from_override(workspace, None);
+    let path = neomacs_binary_path_from_override(workspace, None, None);
 
     assert_eq!(
         path,
         PathBuf::from("/repo")
             .join("target")
             .join("release-fast")
-            .join("neomacs")
+            .join(format!("neomacs{}", std::env::consts::EXE_SUFFIX))
+    );
+
+    let custom_target =
+        neomacs_binary_path_from_override(workspace, None, Some(OsString::from("/tmp/alt-target")));
+    assert_eq!(
+        custom_target,
+        PathBuf::from("/tmp/alt-target")
+            .join("release-fast")
+            .join(format!("neomacs{}", std::env::consts::EXE_SUFFIX))
     );
 }
 

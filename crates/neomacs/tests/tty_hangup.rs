@@ -38,7 +38,9 @@ impl SecondaryFrames {
 fn neomacs_binary() -> PathBuf {
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| neomacs_infra::crate_root!().join("../../target/release-fast/neomacs"));
+        .unwrap_or_else(|| {
+            neomacs_test_env::default_neomacs_binary(&neomacs_infra::crate_root!().join("../.."))
+        });
     assert!(
         binary.is_file(),
         "release-pdump-tests needs a release binary at {}; run cargo xtask fresh-build --profile release-fast or set NEOMACS_GUI_TEST_BINARY",

@@ -21,7 +21,7 @@ fn root() -> PathBuf {
 fn binary() -> PathBuf {
     let path = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root().join("target/release-fast/neomacs"));
+        .unwrap_or_else(|| neomacs_test_env::default_neomacs_binary(&root()));
     assert!(
         path.is_file(),
         "release-pdump-tests needs a release neomacs at {}; build it with \

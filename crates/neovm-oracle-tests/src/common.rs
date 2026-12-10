@@ -456,8 +456,7 @@ fn oracle_emacs_available() -> bool {
 
 pub(crate) fn neomacs_binary_path() -> String {
     let path = std::env::var("NEOVM_BINARY_PATH").unwrap_or_else(|_| {
-        oracle_sandbox::project_root()
-            .join("target/release-fast/neomacs")
+        neomacs_test_env::default_neomacs_binary(&oracle_sandbox::project_root())
             .to_string_lossy()
             .into_owned()
     });

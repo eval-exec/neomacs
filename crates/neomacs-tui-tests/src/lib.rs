@@ -1112,7 +1112,11 @@ fn tui_recording_root() -> PathBuf {
 }
 
 fn neomacs_binary_path(workspace: &Path) -> PathBuf {
-    neomacs_binary_path_from_override(workspace, std::env::var_os(NEOMACS_TUI_NEOMACS_BIN))
+    neomacs_binary_path_from_override(
+        workspace,
+        std::env::var_os(NEOMACS_TUI_NEOMACS_BIN),
+        std::env::var_os("CARGO_TARGET_DIR"),
+    )
 }
 
 /// The neomacs binary this test run drives, for suites that spawn the editor
@@ -1131,6 +1135,7 @@ fn workspace_root() -> PathBuf {
 fn neomacs_binary_path_from_override(
     workspace: &Path,
     override_path: Option<std::ffi::OsString>,
+    cargo_target_dir: Option<std::ffi::OsString>,
 ) -> PathBuf {
     if let Some(path) = override_path
         && !path.as_os_str().is_empty()
@@ -1138,10 +1143,11 @@ fn neomacs_binary_path_from_override(
         return PathBuf::from(path);
     }
 
-    workspace
-        .join("target")
-        .join("release-fast")
-        .join("neomacs")
+    neomacs_test_env::default_neomacs_binary_in(
+        workspace,
+        cargo_target_dir.as_deref(),
+        std::env::consts::EXE_SUFFIX,
+    )
 }
 
 fn exit_status_code(status: ExitStatus) -> RecordingExitStatus {

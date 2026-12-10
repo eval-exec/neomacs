@@ -793,9 +793,11 @@ pub use neomacs_infra::packages::install::{
 pub fn neomacs_binary() -> PathBuf {
     let neomacs_bin = std::env::var_os("NEOMACS_BIN");
     let neovm_binary_path = std::env::var_os("NEOVM_BINARY_PATH");
+    let cargo_target_dir = std::env::var_os("CARGO_TARGET_DIR");
     let binary = resolve_neomacs_binary(
         neomacs_bin.as_deref(),
         neovm_binary_path.as_deref(),
+        cargo_target_dir.as_deref(),
         &workspace_root(),
     );
     attested_neomacs_binary(binary)
@@ -808,12 +810,19 @@ pub fn neomacs_binary() -> PathBuf {
 pub(crate) fn resolve_neomacs_binary(
     neomacs_bin: Option<&OsStr>,
     neovm_binary_path: Option<&OsStr>,
+    cargo_target_dir: Option<&OsStr>,
     workspace: &Path,
 ) -> PathBuf {
     neomacs_bin
         .map(PathBuf::from)
         .or_else(|| neovm_binary_path.map(PathBuf::from))
-        .unwrap_or_else(|| workspace.join("target/release-fast/neomacs"))
+        .unwrap_or_else(|| {
+            neomacs_test_env::default_neomacs_binary_in(
+                workspace,
+                cargo_target_dir,
+                std::env::consts::EXE_SUFFIX,
+            )
+        })
 }
 
 /// [`neomacs_binary`]'s attestation half, split out so the pinning test can

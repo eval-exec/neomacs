@@ -79,6 +79,45 @@ mod compile_main_rule;
 /// Suffix appended to the binary path to name its stamp.
 pub const STAMP_SUFFIX: &str = ".fresh-build-stamp";
 
+/// Resolve the default `release-fast` Neomacs executable path for a test
+/// harness, honoring `CARGO_TARGET_DIR` (relative or absolute) and the host's
+/// [`std::env::consts::EXE_SUFFIX`] (`".exe"` on Windows, `""` on Unix).
+///
+/// Using this single helper prevents Windows test harnesses from looking for a
+/// suffix-less `target/release-fast/neomacs` binary and its missing
+/// `neomacs.fresh-build-stamp` when Cargo built `neomacs.exe` and
+/// `cargo xtask fresh-build` wrote `neomacs.exe.fresh-build-stamp`.
+pub fn default_neomacs_binary(workspace_root: &Path) -> PathBuf {
+    default_neomacs_binary_in(
+        workspace_root,
+        std::env::var_os("CARGO_TARGET_DIR").as_deref(),
+        std::env::consts::EXE_SUFFIX,
+    )
+}
+
+/// Pure form of [`default_neomacs_binary`] with explicit `CARGO_TARGET_DIR`
+/// and executable suffix for cross-platform unit testing.
+pub fn default_neomacs_binary_in(
+    workspace_root: &Path,
+    cargo_target_dir: Option<&std::ffi::OsStr>,
+    exe_suffix: &str,
+) -> PathBuf {
+    let target_dir = match cargo_target_dir {
+        Some(dir) if !dir.is_empty() => {
+            let path = PathBuf::from(dir);
+            if path.is_absolute() {
+                path
+            } else {
+                workspace_root.join(path)
+            }
+        }
+        _ => workspace_root.join("target"),
+    };
+    target_dir
+        .join("release-fast")
+        .join(format!("neomacs{exe_suffix}"))
+}
+
 /// First line of a fresh-build stamp file: the binary + generated-Lisp manifest
 /// plus the bootstrap-sensitive input fingerprint used for automatic
 /// incremental-vs-bootstrap escalation.
@@ -1168,5 +1207,52 @@ mod tests {
         );
         let err = parse_stamp(&missing).expect_err("missing bootstrap section must be rejected");
         assert!(err.contains("bootstrap_inputs_sha256"), "{err}");
+    }
+
+    #[test]
+    fn default_neomacs_binary_honors_exe_suffix_and_cargo_target_dir() {
+        let workspace = Path::new("/workspace");
+        assert_eq!(
+            default_neomacs_binary_in(workspace, None, ""),
+            PathBuf::from("/workspace")
+                .join("target")
+                .join("release-fast")
+                .join("neomacs")
+        );
+        let win_default = default_neomacs_binary_in(workspace, None, ".exe");
+        assert_eq!(
+            win_default,
+            PathBuf::from("/workspace")
+                .join("target")
+                .join("release-fast")
+                .join("neomacs.exe")
+        );
+        assert_eq!(
+            stamp_path(&win_default),
+            PathBuf::from("/workspace")
+                .join("target")
+                .join("release-fast")
+                .join("neomacs.exe.fresh-build-stamp")
+        );
+        assert_eq!(
+            default_neomacs_binary_in(workspace, Some(std::ffi::OsStr::new("")), ".exe"),
+            win_default
+        );
+        assert_eq!(
+            default_neomacs_binary_in(
+                workspace,
+                Some(std::ffi::OsStr::new("custom-target")),
+                ".exe"
+            ),
+            PathBuf::from("/workspace")
+                .join("custom-target")
+                .join("release-fast")
+                .join("neomacs.exe")
+        );
+        let abs_target = std::env::temp_dir().join("neomacs-target-abs");
+        assert_eq!(
+            default_neomacs_binary_in(workspace, Some(abs_target.as_os_str()), ".exe"),
+            abs_target.join("release-fast").join("neomacs.exe")
+        );
     }
 }
