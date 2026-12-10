@@ -1029,6 +1029,53 @@ pub struct FileAttributes {
     pub modes: u32,
 }
 
+/// Platform-neutral lstat identity fields (`st_nlink`, `st_ino`, `st_dev`)
+/// for `file-attributes` (GNU `src/dired.c` + `src/w32.c:5427-5481, 5726-5735`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LstatFileIdentity {
+    pub nlinks: u64,
+    pub inode: u64,
+    pub device: u64,
+}
+
+/// Query lstat identity (`nlinks`, `inode`, `device`) without following symlinks.
+pub fn lstat_file_identity(path: &Path, sym_meta: &fs::Metadata) -> LstatFileIdentity {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let _ = path;
+        LstatFileIdentity {
+            nlinks: sym_meta.nlink(),
+            inode: sym_meta.ino(),
+            device: sym_meta.dev(),
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = sym_meta;
+        crate::emacs_core::w32::filesystem::lstat_identity(path)
+            .map(|id| LstatFileIdentity {
+                nlinks: id.nlinks,
+                inode: id.inode,
+                device: id.device,
+            })
+            .unwrap_or(LstatFileIdentity {
+                nlinks: 1,
+                inode: 0,
+                device: 0,
+            })
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (path, sym_meta);
+        LstatFileIdentity {
+            nlinks: 1,
+            inode: 0,
+            device: 0,
+        }
+    }
+}
+
 /// Return file attributes for FILENAME, or None if the file doesn't exist.
 pub fn file_attributes(filename: &str) -> Option<FileAttributes> {
     let meta = fs::metadata(filename).ok()?;
@@ -4052,7 +4099,35 @@ pub(crate) fn builtin_make_symbolic_link(eval: &mut Context, args: Vec<Value>) -
         Ok(Value::NIL)
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        if fs::symlink_metadata(&link_path).is_ok() {
+            if !ok_if_exists {
+                return Err(signal_existing_path_value(
+                    &link_path,
+                    Value::heap_string(linkname.clone()),
+                ));
+            }
+            unlink_file_path(&link_path).map_err(|err| {
+                signal_file_action_error_value(
+                    err,
+                    "Removing old name",
+                    Value::heap_string(linkname.clone()),
+                )
+            })?;
+        }
+        let target_str = neovm_value::emacs_char::to_utf8_lossy(target.as_bytes());
+        crate::emacs_core::w32::filesystem::symlink(&target_str, &link_path).map_err(|errno| {
+            get_file_errno_data_from_errno(
+                crate::emacs_core::errno::Errno::new(errno),
+                "Making symbolic link",
+                vec![Value::heap_string(target), Value::heap_string(linkname)],
+            )
+        })?;
+        Ok(Value::NIL)
+    }
+
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = (target, linkname, ok_if_exists);
         Err(signal(
