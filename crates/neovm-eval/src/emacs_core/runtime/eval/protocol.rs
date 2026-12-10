@@ -290,6 +290,7 @@ pub struct SymbolFontPolicyInputs {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CharFontQuery {
     pub frame_id: FrameId,
+    pub device_scale_factor: f64,
     pub character: EmacsChar,
     pub family: Option<String>,
     pub foundry: Option<String>,
@@ -306,6 +307,7 @@ impl CharFontQuery {
     pub fn from_request(request: &FontResolveRequest) -> Self {
         Self {
             frame_id: request.frame_id,
+            device_scale_factor: request.device_scale_factor,
             character: request.character,
             family: request.face.family_runtime_string_owned(),
             foundry: request.face.foundry_runtime_string_owned(),
@@ -324,6 +326,7 @@ impl CharFontQuery {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FrameFontQuery {
     pub frame_id: FrameId,
+    pub device_scale_factor: f64,
     pub family: Option<String>,
     pub foundry: Option<String>,
     pub weight: Option<neovm_value::display_vocab::FontWeight>,
@@ -339,6 +342,7 @@ impl FrameFontQuery {
         let face = request.face();
         Self {
             frame_id,
+            device_scale_factor: request.device_scale_factor(),
             family: face.family_runtime_string_owned(),
             foundry: face.foundry_runtime_string_owned(),
             weight: face.weight,
@@ -421,6 +425,9 @@ impl GuiResourceQuery {
 #[derive(Clone, Debug)]
 pub struct FontResolveRequest {
     pub frame_id: FrameId,
+    /// Backing-store scale factor (`frame.device_scale_factor`) so the display
+    /// host selects the same bitmap/HiDPI strike as layout.
+    pub device_scale_factor: f64,
     /// Full GNU Emacs character domain, including raw-byte and non-Unicode
     /// codes. Backends explicitly decide which subset they can encode.
     pub character: EmacsChar,
@@ -1164,6 +1171,7 @@ pub struct FrameFontRequest {
     face: Face,
     size: FrameFontSize,
     selection: FrameFontSelection,
+    device_scale_factor: f64,
 }
 
 /// Face attributes are preferences; an explicit font specification constrains
@@ -1186,6 +1194,7 @@ impl FrameFontRequest {
             face,
             size,
             selection: FrameFontSelection::FacePreferences,
+            device_scale_factor: 1.0,
         }
     }
 
@@ -1195,7 +1204,21 @@ impl FrameFontRequest {
             face,
             size,
             selection: FrameFontSelection::FacePreferences,
+            device_scale_factor: 1.0,
         }
+    }
+
+    pub fn with_device_scale_factor(mut self, device_scale_factor: f64) -> Self {
+        self.device_scale_factor = if device_scale_factor.is_finite() && device_scale_factor > 0.0 {
+            device_scale_factor
+        } else {
+            1.0
+        };
+        self
+    }
+
+    pub const fn device_scale_factor(&self) -> f64 {
+        self.device_scale_factor
     }
 
     pub fn for_font_specification(mut self) -> Self {

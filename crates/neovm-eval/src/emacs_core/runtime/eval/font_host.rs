@@ -791,6 +791,7 @@ pub struct CharFontRequestWire {
     char_script_table_generation: u64,
     symbol_ranges: Vec<(u32, u32)>,
     frame: u64,
+    device_scale_bits: u64,
     character: u32,
     family: Option<String>,
     foundry: Option<String>,
@@ -812,6 +813,7 @@ impl CharFontRequestWire {
             char_script_table_generation: policy.char_script_table_generation,
             symbol_ranges: policy.symbol_ranges.clone(),
             frame: query.frame_id.0,
+            device_scale_bits: query.device_scale_factor.to_bits(),
             character: query.character.code(),
             family: query.family.clone(),
             foundry: query.foundry.clone(),
@@ -844,6 +846,7 @@ impl CharFontRequestWire {
             },
             super::CharFontQuery {
                 frame_id: FrameId(self.frame),
+                device_scale_factor: f64::from_bits(self.device_scale_bits),
                 character: neovm_value::emacs_char::EmacsChar::from_code(self.character)?,
                 family: self.family,
                 foundry: self.foundry,
@@ -972,6 +975,7 @@ enum FrameFontSizeWire {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FrameFontRequestWire {
     frame: u64,
+    device_scale_bits: u64,
     family: Option<String>,
     foundry: Option<String>,
     weight: Option<u16>,
@@ -986,6 +990,7 @@ impl FrameFontRequestWire {
         use super::protocol::FrameFontSize;
         Self {
             frame: query.frame_id.0,
+            device_scale_bits: query.device_scale_factor.to_bits(),
             family: query.family.clone(),
             foundry: query.foundry.clone(),
             weight: weight_code(query.weight),
@@ -1007,6 +1012,7 @@ impl FrameFontRequestWire {
         use super::protocol::FrameFontSize;
         Some(super::FrameFontQuery {
             frame_id: FrameId(self.frame),
+            device_scale_factor: f64::from_bits(self.device_scale_bits),
             family: self.family,
             foundry: self.foundry,
             weight: weight_from(self.weight),

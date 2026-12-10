@@ -456,7 +456,22 @@ impl FontResolver {
         Option<(FontSpecEntry, crate::font::fallback_order::OrderGeneration)>,
     ) {
         let prefer_monospace = self.family_prefers_monospace(&key.family);
-        let (specific, fallback) = query.chain.rendering_groups();
+        let (specific, fallback) = if query.chain.needs_ascii_font_for_reordering() {
+            let ascii_font = self.resolve_face_policy_cached(
+                &key.family,
+                &CapturedFontFamilyPolicy::Inherited(query.inherited.clone()),
+                key.foundry.as_deref(),
+                key.weight,
+                style.slant,
+                style.width,
+                key.size,
+                key.fontset_generation,
+            );
+            let ascii_ref = ascii_font.as_ref().map(ascii_font_match_ref);
+            query.chain.rendering_groups_for_ascii_font(ascii_ref)
+        } else {
+            query.chain.rendering_groups()
+        };
         for (_, entry) in specific {
             match entry {
                 FontsetRenderingEntry::ExplicitNone => return (None, None),

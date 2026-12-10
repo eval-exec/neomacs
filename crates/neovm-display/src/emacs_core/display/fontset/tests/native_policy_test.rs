@@ -409,3 +409,238 @@ fn shared_capture_reorders_a_range_once_for_all_its_characters() {
     assert_eq!(family(first.iter().next().unwrap()), Some("jis"));
     assert!(Arc::ptr_eq(&first.specific.0, &second.specific.0));
 }
+
+#[test]
+fn reorder_font_vector_promotes_ascii_matching_unicode_spec_ahead_of_fixed() {
+    let mut data = FontsetData::default();
+    let unicode = intern("unicode");
+    let ksc = intern("ksc5601");
+    let iso10646 = intern("iso10646-1");
+    let ksc_reg = intern("ksc5601.1987-0");
+    for entry in [
+        FontSpecEntry::Font(StoredFontSpec {
+            family: Some(intern("fixed")),
+            registry: Some(iso10646),
+            lang: None,
+            weight: None,
+            slant: None,
+            width: None,
+            otf: None,
+            definition: Some(FontDefinitionMetadata {
+                encoding: unicode,
+                repertory: None,
+            }),
+        }),
+        FontSpecEntry::Font(StoredFontSpec {
+            family: Some(intern("Symbola")),
+            registry: Some(iso10646),
+            lang: None,
+            weight: None,
+            slant: None,
+            width: None,
+            otf: None,
+            definition: Some(FontDefinitionMetadata {
+                encoding: unicode,
+                repertory: None,
+            }),
+        }),
+        FontSpecEntry::Font(StoredFontSpec {
+            family: None,
+            registry: Some(iso10646),
+            lang: None,
+            weight: None,
+            slant: None,
+            width: None,
+            otf: None,
+            definition: Some(FontDefinitionMetadata {
+                encoding: unicode,
+                repertory: None,
+            }),
+        }),
+        FontSpecEntry::Font(StoredFontSpec {
+            family: None,
+            registry: Some(ksc_reg),
+            lang: None,
+            weight: None,
+            slant: None,
+            width: None,
+            otf: None,
+            definition: Some(FontDefinitionMetadata {
+                encoding: ksc,
+                repertory: None,
+            }),
+        }),
+        FontSpecEntry::ExplicitNone,
+        encoded_entry("after-stop", "ascii"),
+    ] {
+        data.update_target(
+            FontsetTarget::Range('▶' as u32, '▶' as u32),
+            entry,
+            FontsetAddMode::Append,
+        );
+    }
+    publish_charset_preference(vec![intern("ascii"), intern("iso-8859-1"), unicode]);
+
+    let dejavu = AsciiFontMatchRef {
+        family: "DejaVu Sans Mono",
+        weight: Some(400),
+        slant: FontSlant::Normal,
+        width: Some(FontWidth::Normal),
+    };
+    let chain = CapturedFontsetChain::from_data(revision(), &data, '▶');
+    let (worker_specific, _) = chain.rendering_groups_for_ascii_font(Some(dejavu));
+    let (live_specific, _) = data.rendering_groups_for_ascii_font('▶' as u32, Some(dejavu));
+
+    let label = |entry: &FontSpecEntry| match entry {
+        FontSpecEntry::ExplicitNone => "STOP".to_owned(),
+        FontSpecEntry::Font(spec) => format!(
+            "{}:{}",
+            spec.family
+                .map(|s| native_font_name(s).into_owned())
+                .unwrap_or_else(|| "nil".to_owned()),
+            spec.registry
+                .map(|s| native_font_name(s).into_owned())
+                .unwrap_or_else(|| "nil".to_owned()),
+        ),
+    };
+    let worker_labels: Vec<_> = worker_specific
+        .iter()
+        .map(|(spec, _)| label(spec))
+        .collect();
+    let live_labels: Vec<_> = live_specific.iter().map(label).collect();
+    let expected = vec![
+        "nil:iso10646-1",
+        "fixed:iso10646-1",
+        "Symbola:iso10646-1",
+        "nil:ksc5601.1987-0",
+        "STOP",
+        "after-stop:nil",
+    ];
+    assert_eq!(worker_labels, expected);
+    assert_eq!(live_labels, expected);
+
+    // When the face's ASCII font actually IS "Fixed", ("fixed" . "iso10646-1")
+    // matches too and stays ahead of (nil . "iso10646-1") by definition order.
+    let fixed_ascii = AsciiFontMatchRef {
+        family: "Fixed",
+        weight: Some(400),
+        slant: FontSlant::Normal,
+        width: Some(FontWidth::Normal),
+    };
+    let (fixed_specific, _) = chain.rendering_groups_for_ascii_font(Some(fixed_ascii));
+    let fixed_labels: Vec<_> = fixed_specific.iter().map(|(spec, _)| label(spec)).collect();
+    assert_eq!(
+        fixed_labels,
+        vec![
+            "fixed:iso10646-1",
+            "nil:iso10646-1",
+            "Symbola:iso10646-1",
+            "nil:ksc5601.1987-0",
+            "STOP",
+            "after-stop:nil",
+        ]
+    );
+}
+
+#[test]
+fn reorder_font_vector_respects_explicit_user_override_and_style_mismatch() {
+    let mut data = FontsetData::default();
+    let ascii = intern("ascii");
+    let unicode = intern("unicode");
+    let iso10646 = intern("iso10646-1");
+    for entry in [
+        // User `(set-fontset-font t ?▶ (font-spec :family "UserSym"))`:
+        // no registry => encoding defaults to `ascii` (rank 0) => stays first.
+        FontSpecEntry::Font(StoredFontSpec {
+            family: Some(intern("UserSym")),
+            registry: None,
+            lang: None,
+            weight: None,
+            slant: None,
+            width: None,
+            otf: None,
+            definition: Some(FontDefinitionMetadata {
+                encoding: ascii,
+                repertory: None,
+            }),
+        }),
+        // Style-mismatched spec (:weight bold vs regular ASCII font) does NOT
+        // get the font_match_p exemption.
+        FontSpecEntry::Font(StoredFontSpec {
+            family: None,
+            registry: Some(iso10646),
+            lang: None,
+            weight: Some(FontWeight::Bold),
+            slant: None,
+            width: None,
+            otf: None,
+            definition: Some(FontDefinitionMetadata {
+                encoding: unicode,
+                repertory: None,
+            }),
+        }),
+        // :lang spec does NOT match an opened ASCII font.
+        FontSpecEntry::Font(StoredFontSpec {
+            family: None,
+            registry: Some(iso10646),
+            lang: Some(intern("ja")),
+            weight: None,
+            slant: None,
+            width: None,
+            otf: None,
+            definition: Some(FontDefinitionMetadata {
+                encoding: unicode,
+                repertory: None,
+            }),
+        }),
+        // Matching (nil . "iso10646-1") gets rank 0, after UserSym (def order).
+        FontSpecEntry::Font(StoredFontSpec {
+            family: None,
+            registry: Some(iso10646),
+            lang: None,
+            weight: None,
+            slant: None,
+            width: None,
+            otf: None,
+            definition: Some(FontDefinitionMetadata {
+                encoding: unicode,
+                repertory: None,
+            }),
+        }),
+    ] {
+        data.update_target(
+            FontsetTarget::Range('▶' as u32, '▶' as u32),
+            entry,
+            FontsetAddMode::Append,
+        );
+    }
+    publish_charset_preference(vec![ascii, intern("iso-8859-1"), unicode]);
+
+    let dejavu = AsciiFontMatchRef {
+        family: "DejaVu Sans Mono",
+        weight: Some(400),
+        slant: FontSlant::Normal,
+        width: Some(FontWidth::Normal),
+    };
+    let chain = CapturedFontsetChain::from_data(revision(), &data, '▶');
+    let (specific, _) = chain.rendering_groups_for_ascii_font(Some(dejavu));
+    let tags: Vec<&str> = specific
+        .iter()
+        .map(|(spec, _)| match spec {
+            FontSpecEntry::Font(s) if s.family.is_some() => "user-override",
+            FontSpecEntry::Font(s) if s.weight.is_some() => "bold-mismatch",
+            FontSpecEntry::Font(s) if s.lang.is_some() => "lang-mismatch",
+            FontSpecEntry::Font(_) => "ascii-match",
+            FontSpecEntry::ExplicitNone => "stop",
+        })
+        .collect();
+    assert_eq!(
+        tags,
+        vec![
+            "user-override",
+            "ascii-match",
+            "bold-mismatch",
+            "lang-mismatch"
+        ]
+    );
+}

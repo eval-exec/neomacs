@@ -137,6 +137,9 @@ mod scroll_paging_914_gui_oracle;
 #[path = "desktop_font_pins.rs"]
 mod desktop_font_pins;
 
+#[path = "issue_964_fontset_reorder_gui_oracle.rs"]
+mod issue_964_fontset_reorder_gui_oracle;
+
 #[path = "display_line_numbers.rs"]
 mod display_line_numbers;
 

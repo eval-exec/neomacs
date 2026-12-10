@@ -684,6 +684,12 @@ pub(crate) fn frame_font_for_request(
     use neovm_eval::emacs_core::eval::font_host::{
         FontHostReply, FontHostRequest, FrameFontRequestWire,
     };
+    let device_scale_factor = eval
+        .frame_manager()
+        .get(frame_id)
+        .map(|frame| frame.device_scale_factor)
+        .unwrap_or(1.0);
+    let request = request.with_device_scale_factor(device_scale_factor);
     match eval.host_route_tier() {
         neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {
             return Ok(eval
@@ -4632,8 +4638,14 @@ pub(crate) fn resolve_font_match(
         Some((face_id, epoch)) => (Some(face_id), Some(epoch)),
         None => (None, None),
     };
+    let device_scale_factor = eval
+        .frame_manager()
+        .get(frame_id)
+        .map(|frame| frame.device_scale_factor)
+        .unwrap_or(1.0);
     let request = super::display_host::FontResolveRequest {
         frame_id,
+        device_scale_factor,
         character,
         face: face.clone(),
         realized_face_id,

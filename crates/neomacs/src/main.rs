@@ -2944,23 +2944,26 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         let font_size = self
             .font_sizing
             .font_size_px_for_face_height(query.height.as_ref());
-        let selected = self
-            .synchronized_font_metrics()
-            .select_font_for_realized_face_char(
-                character,
-                neomacs_layout_engine::font::metrics::selection_for_realized_fontset(
-                    requested_family,
-                    requested_weight,
-                    requested_italic,
-                    font_size,
-                    query.frame_id.0,
-                    query.realized_face_id,
-                    query.realized_face_epoch,
-                )
-                .with_foundry(requested_foundry)
-                .with_slant(requested_slant)
-                .with_width(requested_width),
-            );
+        let device_scale =
+            neomacs_display_protocol::geometry::DeviceScale::new(query.device_scale_factor as f32)
+                .unwrap_or(neomacs_display_protocol::geometry::DeviceScale::ONE);
+        let metrics = self.synchronized_font_metrics();
+        metrics.set_device_scale(device_scale);
+        let selected = metrics.select_font_for_realized_face_char(
+            character,
+            neomacs_layout_engine::font::metrics::selection_for_realized_fontset(
+                requested_family,
+                requested_weight,
+                requested_italic,
+                font_size,
+                query.frame_id.0,
+                query.realized_face_id,
+                query.realized_face_epoch,
+            )
+            .with_foundry(requested_foundry)
+            .with_slant(requested_slant)
+            .with_width(requested_width),
+        );
         tracing::debug!(
             target: "neomacs::font_at",
             character = query.character.code(),
@@ -3012,7 +3015,11 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             return Ok(None);
         };
         let pixel_size = (font_size.get().round() as u32).max(1);
+        let device_scale =
+            neomacs_display_protocol::geometry::DeviceScale::new(query.device_scale_factor as f32)
+                .unwrap_or(neomacs_display_protocol::geometry::DeviceScale::ONE);
         let metrics = self.synchronized_font_metrics();
+        metrics.set_device_scale(device_scale);
         let selected = if query.selection == FrameFontSelection::FontSpecification {
             // An absent family retains this host's existing Monospace default;
             // the request does not yet carry the old lface's inherited context.

@@ -29,7 +29,8 @@ use crate::font_backend::{
 use neomacs_display_protocol::font::{FontBackendKind, FontFileAsset, ResolvedFontIdentity};
 use neovm_core::emacs_core::eval::FontSpecSelection;
 use neovm_core::emacs_core::fontset::{
-    FontSpecEntry, StoredFontSpec, StoredOtfSpec, fontset_generation, rendering_groups_for_char,
+    AsciiFontMatchRef, CharFontsetOrder, FontSpecEntry, StoredFontSpec, StoredOtfSpec,
+    fontset_generation, rendering_groups_for_char_and_ascii_font, rendering_groups_for_char_order,
 };
 use neovm_core::emacs_core::intern::intern;
 use neovm_core::face::{FontSlant, FontWeight, FontWidth};
@@ -330,6 +331,26 @@ enum IdentityMetricsProbeKind {
     StandaloneFile,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+struct FaceFontCacheKey {
+    family: String,
+    foundry: Option<String>,
+    weight: u16,
+    slant: u16,
+    width: u16,
+    size: FontSelectionSize,
+    fontset_generation: u64,
+}
+
+fn ascii_font_match_ref(matched: &PlatformFontMatch) -> AsciiFontMatchRef<'_> {
+    AsciiFontMatchRef {
+        family: &matched.metadata.family,
+        weight: matched.metadata.weight,
+        slant: matched.metadata.slant,
+        width: matched.metadata.width,
+    }
+}
+
 /// Platform-neutral owner of fontset policy and candidate scoring.
 pub struct FontResolver {
     worker_policy: Option<worker_policy::WorkerPolicy>,
@@ -358,6 +379,7 @@ pub struct FontResolver {
         >,
     >,
     primary_cache: Mutex<HashMap<PrimaryCacheKey, Option<PlatformFontMatch>>>,
+    face_font_cache: Mutex<HashMap<FaceFontCacheKey, Option<PlatformFontMatch>>>,
     char_cache: Mutex<HashMap<CharCacheKey, CachedCharResolution>>,
     exact_cache: Mutex<HashMap<ResolvedFontIdentity, Option<PlatformFontMatch>>>,
     /// Bounded LRU of resolved font entities per `FontEntityQuery` (covering
@@ -409,6 +431,7 @@ impl FontResolver {
             #[cfg(target_os = "linux")]
             render_options_cache: Mutex::new(HashMap::default()),
             primary_cache: Mutex::new(HashMap::default()),
+            face_font_cache: Mutex::new(HashMap::default()),
             char_cache: Mutex::new(HashMap::default()),
             exact_cache: Mutex::new(HashMap::default()),
             entity_cache: Mutex::new(BoundedLruCache::new(ENTITY_CACHE_CAP)),
@@ -1122,8 +1145,43 @@ impl FontResolver {
         width: FontWidth,
         size: FontSelectionSize,
     ) -> Option<PlatformFontMatch> {
-        let (families, _generation) = self.capture_face_family_policy(family)?;
-        self.resolve_face_policy(&families, foundry, weight, slant, width, size)
+        let (families, generation) = self.capture_face_family_policy(family)?;
+        self.resolve_face_policy_cached(
+            family, &families, foundry, weight, slant, width, size, generation,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn resolve_face_policy_cached(
+        &self,
+        family: &str,
+        families: &CapturedFontFamilyPolicy,
+        foundry: Option<&str>,
+        weight: u16,
+        slant: FontSlant,
+        width: FontWidth,
+        size: FontSelectionSize,
+        fontset_generation: u64,
+    ) -> Option<PlatformFontMatch> {
+        let key = FaceFontCacheKey {
+            family: family.to_string(),
+            foundry: foundry.filter(|v| !v.is_empty()).map(str::to_owned),
+            weight,
+            slant: slant.gnu_numeric(),
+            width: width.gnu_numeric(),
+            size,
+            fontset_generation,
+        };
+        if let Ok(cache) = self.face_font_cache.lock()
+            && let Some(cached) = cache.get(&key)
+        {
+            return cached.clone();
+        }
+        let resolved = self.resolve_face_policy(families, foundry, weight, slant, width, size);
+        if let Ok(mut cache) = self.face_font_cache.lock() {
+            cache.insert(key, resolved.clone());
+        }
+        resolved
     }
 
     /// Capture a face family's alternative search policy together with its
@@ -1388,7 +1446,21 @@ impl FontResolver {
         let prefer_monospace = self.family_prefers_monospace(family);
         let mut resolution = None;
         let mut allow_generic_fallback = true;
-        let (specific, fallback) = rendering_groups_for_char(ch);
+        let (specific, fallback) = match rendering_groups_for_char_order(ch) {
+            CharFontsetOrder::Static(specific, fallback) => (specific, fallback),
+            CharFontsetOrder::NeedsAsciiFont => {
+                let ascii_font = self.resolve_face_font(
+                    family,
+                    foundry,
+                    requested_weight,
+                    requested_slant,
+                    requested_width,
+                    size,
+                );
+                let ascii_ref = ascii_font.as_ref().map(ascii_font_match_ref);
+                rendering_groups_for_char_and_ascii_font(ch, ascii_ref)
+            }
+        };
         let mut selected = None;
         let mut fallback_winner = None;
         let mut fallback_generation = None;
@@ -1770,6 +1842,10 @@ impl FontResolver {
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clear();
+        self.face_font_cache
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
         self.char_cache
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -2092,6 +2168,10 @@ impl FontResolver {
             .unwrap_or_else(|p| p.into_inner())
             .clear();
         self.primary_cache
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        self.face_font_cache
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clear();

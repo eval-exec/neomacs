@@ -22,8 +22,8 @@ use std::sync::{OnceLock, RwLock};
 mod native_policy;
 pub(crate) use native_policy::publish_charset_preference;
 pub use native_policy::{
-    CapturedFontsetChain, FontSelectionRevision, FontsetCaptureError, FontsetRenderingEntry,
-    FontsetRenderingSpec, capture_default_fontset_chain, native_font_name,
+    AsciiFontMatchRef, CapturedFontsetChain, FontSelectionRevision, FontsetCaptureError,
+    FontsetRenderingEntry, FontsetRenderingSpec, capture_default_fontset_chain, native_font_name,
 };
 use native_policy::{SharedFontsetEntries, StoredFontsetEntry};
 use strum::{EnumString, IntoStaticStr};
@@ -235,6 +235,81 @@ impl FontsetData {
             .as_ref()
             .map(SharedFontsetEntries::in_charset_order)
             .unwrap_or_default()
+    }
+
+    /// Charset-ordered entries plus optional original-order entries (when
+    /// reordering changed the chain) and base ranks for GNU `reorder_font_vector`
+    /// with an ASCII font.
+    fn specific_charset_order_and_ranks(
+        &self,
+        code: u32,
+    ) -> (
+        SharedFontsetEntries,
+        Option<SharedFontsetEntries>,
+        std::sync::Arc<[usize]>,
+    ) {
+        if let Some(range) = self.find_range(code) {
+            range.entries.charset_order_and_ranks()
+        } else {
+            (
+                SharedFontsetEntries::default(),
+                None,
+                std::sync::Arc::from([]),
+            )
+        }
+    }
+
+    fn fallback_charset_order_and_ranks(
+        &self,
+    ) -> (
+        SharedFontsetEntries,
+        Option<SharedFontsetEntries>,
+        std::sync::Arc<[usize]>,
+    ) {
+        if let Some(fallback) = &self.fallback {
+            fallback.charset_order_and_ranks()
+        } else {
+            (
+                SharedFontsetEntries::default(),
+                None,
+                std::sync::Arc::from([]),
+            )
+        }
+    }
+
+    fn rendering_groups_order(&self, code: u32) -> CharFontsetOrder {
+        let (specific, _, specific_ranks) = self.specific_charset_order_and_ranks(code);
+        let (fallback, _, fallback_ranks) = self.fallback_charset_order_and_ranks();
+        if native_policy::ranks_can_reorder_for_ascii(&specific_ranks)
+            || native_policy::ranks_can_reorder_for_ascii(&fallback_ranks)
+        {
+            CharFontsetOrder::NeedsAsciiFont
+        } else {
+            CharFontsetOrder::Static(
+                lookup_group(&specific, code, FontsetLookupPurpose::Rendering),
+                lookup_group(&fallback, code, FontsetLookupPurpose::Rendering),
+            )
+        }
+    }
+
+    fn rendering_groups_for_ascii_font(
+        &self,
+        code: u32,
+        ascii: Option<AsciiFontMatchRef<'_>>,
+    ) -> (Vec<FontSpecEntry>, Vec<FontSpecEntry>) {
+        let specific = self
+            .find_range(code)
+            .map(|range| range.entries.reordered_for_ascii_font(ascii))
+            .unwrap_or_default();
+        let fallback = self
+            .fallback
+            .as_ref()
+            .map(|entries| entries.reordered_for_ascii_font(ascii))
+            .unwrap_or_default();
+        (
+            lookup_group_slice(&specific, code, FontsetLookupPurpose::Rendering),
+            lookup_group_slice(&fallback, code, FontsetLookupPurpose::Rendering),
+        )
     }
 
     fn entries_for_char(&self, code: u32, purpose: FontsetLookupPurpose) -> Vec<FontSpecEntry> {
@@ -978,13 +1053,45 @@ pub fn matching_entries_for_char(ch: char) -> Vec<FontSpecEntry> {
 /// group and the fallback group. Each group is in charset order. Callers that
 /// move a found fallback keep that permutation themselves.
 pub fn rendering_groups_for_char(ch: char) -> (Vec<FontSpecEntry>, Vec<FontSpecEntry>) {
+    rendering_groups_for_char_and_ascii_font(ch, None)
+}
+
+/// Whether the default fontset's rendering order for a character can be
+/// computed statically or requires `face->ascii_face->font` for GNU
+/// `reorder_font_vector` (`src/fontset.c:387-465`).
+pub enum CharFontsetOrder {
+    Static(Vec<FontSpecEntry>, Vec<FontSpecEntry>),
+    NeedsAsciiFont,
+}
+
+/// Inspect the default fontset's rendering groups for `ch`, returning them
+/// directly when no entry can be reordered by `face->ascii_face->font`.
+pub fn rendering_groups_for_char_order(ch: char) -> CharFontsetOrder {
     let name = fontset_name_spelling(DEFAULT_FONTSET_NAME);
     registry()
         .read()
         .map(|slot| {
             slot.fontsets
                 .get(&name)
-                .map(|data| data.groups_for_char(ch as u32, FontsetLookupPurpose::Rendering))
+                .map(|data| data.rendering_groups_order(ch as u32))
+                .unwrap_or_else(|| CharFontsetOrder::Static(Vec::new(), Vec::new()))
+        })
+        .unwrap_or_else(|_| CharFontsetOrder::Static(Vec::new(), Vec::new()))
+}
+
+/// The default fontset's rendering chain reordered by GNU `reorder_font_vector`
+/// (`src/fontset.c:387-465`) against `ascii` (`face->ascii_face->font`).
+pub fn rendering_groups_for_char_and_ascii_font(
+    ch: char,
+    ascii: Option<AsciiFontMatchRef<'_>>,
+) -> (Vec<FontSpecEntry>, Vec<FontSpecEntry>) {
+    let name = fontset_name_spelling(DEFAULT_FONTSET_NAME);
+    registry()
+        .read()
+        .map(|slot| {
+            slot.fontsets
+                .get(&name)
+                .map(|data| data.rendering_groups_for_ascii_font(ch as u32, ascii))
                 .unwrap_or_default()
         })
         .unwrap_or_default()
@@ -992,6 +1099,14 @@ pub fn rendering_groups_for_char(ch: char) -> (Vec<FontSpecEntry>, Vec<FontSpecE
 
 fn lookup_group(
     entries: &SharedFontsetEntries,
+    code: u32,
+    purpose: FontsetLookupPurpose,
+) -> Vec<FontSpecEntry> {
+    lookup_group_slice(entries.as_slice(), code, purpose)
+}
+
+fn lookup_group_slice(
+    entries: &[StoredFontsetEntry],
     code: u32,
     purpose: FontsetLookupPurpose,
 ) -> Vec<FontSpecEntry> {
