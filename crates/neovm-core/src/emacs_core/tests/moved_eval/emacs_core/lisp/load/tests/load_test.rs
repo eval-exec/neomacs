@@ -15949,12 +15949,13 @@ fn exec_path_dirs_split_on_semicolon_and_normalize_separators() {
         r"C:\Windows\system32;C:\Program Files\Git\cmd;",
     )));
     // Split on ';' (not ':' — drive letters must survive), backslashes
-    // normalized to '/' (dostounix_filename), trailing empty -> ".".
+    // normalized to '/' and drive letter lowercased (dostounix_filename,
+    // src/w32.c:2496-2526), trailing empty -> ".".
     assert_eq!(
         dirs,
         vec![
-            "C:/Windows/system32".to_string(),
-            "C:/Program Files/Git/cmd".to_string(),
+            "c:/Windows/system32".to_string(),
+            "c:/Program Files/Git/cmd".to_string(),
             ".".to_string(),
         ]
     );
