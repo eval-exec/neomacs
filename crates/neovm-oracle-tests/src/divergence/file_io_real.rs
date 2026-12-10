@@ -169,7 +169,7 @@ fn divergence_file_symlink() {
     crate::common::assert_oracle_parity_expect(
         "(let ((tmp1 (make-temp-file \"test-link-target-\")))
   (write-region \"data\" nil tmp1 nil 'silent)
-  (let ((tmp2 (make-temp-name \"/tmp/test-link-\")))
+  (let ((tmp2 (make-temp-name (expand-file-name \"test-link-\" temporary-file-directory))))
     (make-symbolic-link tmp1 tmp2)
     (let ((result (list (and (file-symlink-p tmp2) t)
                         (file-exists-p tmp2)
