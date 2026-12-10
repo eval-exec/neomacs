@@ -197,6 +197,11 @@ pub struct RuntimeState {
     /// hung tiering state on the object `make-closure` copies, so the patch
     /// width must be visible to the code that shares that state.
     pub(crate) patched_prefix: AtomicU32,
+    /// Monotone counter incremented when `fset`/`defalias`/`fmakunbound`
+    /// overwrites a symbol function cell holding this `ByteCodeFunction`.
+    /// Lets `nmjit`'s background worker discard a superseded compile without
+    /// discarding unrelated functions on global `Obarray::function_epoch` bumps.
+    pub(crate) redefined_count: AtomicU32,
     /// Deopt-driven invalidations of this source (saturating): the backoff
     /// input of `jit::reopt`.
     #[cfg_attr(not(feature = "jit"), allow(dead_code))]
@@ -302,6 +307,7 @@ impl RuntimeState {
                 AtomicU64::new(nmjit_slot_protocol::NmjitLoopSlot::META_UNCLASSIFIED),
             ),
             patched_prefix: AtomicU32::new(0),
+            redefined_count: AtomicU32::new(0),
             reopt_count: std::sync::atomic::AtomicU8::new(0),
             t2_reopts: std::sync::atomic::AtomicU8::new(0),
             aot_retiered: std::sync::atomic::AtomicBool::new(false),
@@ -322,6 +328,20 @@ impl RuntimeState {
     #[doc(hidden)]
     pub fn compiled_id_word(&self) -> u64 {
         self.compiled_id.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn redefined_count(&self) -> u32 {
+        self.redefined_count
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn note_redefined_by_fset(&self) {
+        self.redefined_count
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
     }
 
     /// The armed leaf word when `epoch` is the arm epoch. The word is opaque

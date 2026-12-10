@@ -4655,6 +4655,8 @@ impl Obarray {
             .store(epoch, Ordering::Release);
         note_function_epoch_move(why, Some(id));
         #[cfg(feature = "jit")]
+        previous.note_bytecode_redefined_by_fset();
+        #[cfg(feature = "jit")]
         if let Some(observer) = function_cell_observer() {
             (observer.epoch_bump)(why, Some(id));
             (observer.evict_inline_dependents)(id);

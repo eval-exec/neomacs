@@ -626,16 +626,16 @@ impl SsaBuildSnapshot {
                 .feedback
                 .iter()
                 .any(|fb| *fb == crate::emacs_core::jit::NumericFeedback::Float);
-        let run_full_ssa_passes = has_float_feedback
-            || (has_poll && !has_general_call && !has_handlers && self.func.insts.len() <= 200);
-        // Small low-call-count functions (`<= 100` IR insts and `<= 4` general
-        // calls, e.g. `org-element-type`, `eieio-object-p`, `eieio--slot-name-index`,
-        // `eieio-barf-if-slot-unbound`, `eieio-oref`) compile with Cranelift
-        // `opt_level="speed"` + `ion` (~80us, ~5x tighter hot-path code).
-        // Larger or call-heavy functions use `opt_level="none"` + `single_pass`
-        // so `EgraphPass` / `regalloc2::ion` never dominate background compile CPU.
-        let fast_cranelift =
-            !run_full_ssa_passes && (self.func.insts.len() > 100 || general_call_count > 4);
+        // Run full SSA optimization passes + Cranelift `opt_level="speed"` (`ion`)
+        // ONLY on compact numeric/float loops (`<= 120` insts, handler-free) and
+        // tiny call-free leaves (`<= 60` insts). Larger or call-bearing functions
+        // (even if they mention a float literal like `0.5`) use `opt_level="none"`
+        // + `single_pass` so `EgraphPass` / `regalloc2::ion` never stall `nmjit-bg`.
+        let run_full_ssa_passes = self.func.insts.len() <= 120
+            && !has_handlers
+            && (has_float_feedback || (has_poll && !has_general_call));
+        let fast_cranelift = !run_full_ssa_passes
+            && !(self.func.insts.len() <= 60 && general_call_count == 0 && !has_handlers);
         let used_sqrt = if run_full_ssa_passes {
             let _ = passes::reps_lift::run(&mut self.func, &self.feedback);
             if self.func.osr.is_some() {

@@ -4125,6 +4125,28 @@ impl TaggedValue {
         })
     }
 
+    /// Increment `RuntimeState::redefined_count` on a live bytecode function
+    /// without materializing a pdump stub. Called when a symbol's function
+    /// cell overwrites `self` (`Obarray::note_function_redefined`).
+    ///
+    /// The `runtime` field exists only with the `jit` feature, so this bump
+    /// is absent from a non-JIT build.
+    #[cfg(feature = "jit")]
+    #[inline]
+    pub(crate) fn note_bytecode_redefined_by_fset(self) {
+        if self.veclike_type() != Some(VecLikeType::ByteCode) {
+            return;
+        }
+        let ptr = (self.bits() & !TAG_MASK) as *const ByteCodeObj;
+        // SAFETY: `self` is a live `ByteCodeObj` (checked above). Reading
+        // `(*ptr).data.runtime` via `addr_of!` avoids forming a reference to
+        // `(*ptr).data` (which may be a pdump stub where `runtime` is `None`).
+        let runtime = unsafe { &*std::ptr::addr_of!((*ptr).data.runtime) };
+        if let Some(rt) = runtime.as_deref() {
+            rt.note_redefined_by_fset();
+        }
+    }
+
     /// Get the buffer ID from a buffer value.
     pub fn as_buffer_id(self) -> Option<BufferId> {
         if self.is_buffer() {

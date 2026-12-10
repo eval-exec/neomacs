@@ -6125,6 +6125,62 @@ fn nmjit_ssa_bg_discards_stale_fset_and_store_vec_leaf_has_no_frameless_body_fal
         "N1: superseded bytecode MUST NOT be installed in active loop slots"
     );
 
+    // Unrelated `fset` on another symbol MUST NOT discard an in-flight compile
+    // (otherwise `autoload`/`require` storms re-compile hot functions forever!).
+    let (sum2_val, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Constant(0),
+            Op::Constant(0),
+            Op::StackRef(1),
+            Op::StackRef(3),
+            Op::Lss,
+            Op::GotoIfNil(12),
+            Op::StackRef(1),
+            Op::Add,
+            Op::StackRef(1),
+            Op::Add1,
+            Op::StackSet(2),
+            Op::Goto(2),
+            Op::Return,
+        ],
+        vec![Value::fixnum(0)],
+        8,
+    );
+    ctx.obarray.set_symbol_function("s32c-n1-keep", sum2_val);
+    sum2_val
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_hot_for_test();
+    let entered2 = Arc::new(Barrier::new(2));
+    let release2 = Arc::new(Barrier::new(2));
+    {
+        let entered = Arc::clone(&entered2);
+        let release = Arc::clone(&release2);
+        registry.set_test_compile_hook(Some(Box::new(move |_sid| {
+            entered.wait();
+            release.wait();
+        })));
+    }
+    let r2 = ctx
+        .funcall_general_untraced(sum2_val, vec![Value::fixnum(10)])
+        .expect("enqueue unrelated-fset job");
+    assert_eq!(r2.as_fixnum(), Some(45));
+    entered2.wait();
+    let _ = ctx
+        .eval_str("(fset 's32c-n1-unrelated (lambda (n) (+ n 2)))")
+        .unwrap();
+    release2.wait();
+    registry.drain_bg_queue();
+    assert!(
+        registry
+            .probe_compiled_dispatch_lockfree(sum2_val.get_bytecode_data().unwrap())
+            .is_some(),
+        "unrelated fset MUST NOT discard an in-flight background compile"
+    );
+
     // N4: verify `elb-applyforces` (which contains 6 `StoreVecElem` ops)
     // compiles with zero frameless body fallbacks (every body deopt descriptor
     // is resumable with `deopt_id != 0` and non-empty frames).

@@ -137,12 +137,12 @@ struct NmjitBgJob {
     source_id: u64,
     cons_read_order: ConsReadOrder,
     rt_arc: Option<neovm_value::value::jit_runtime::Runtime>,
-    /// Optional `(function_epoch_word_ptr, enqueued_function_epoch)` snapshot
+    /// Per-function `RuntimeState::redefined_count` snapshot at enqueue time
     /// (`N1`): before installing a background-compiled leaf, the worker checks
-    /// that the era's `Obarray::function_epoch` has not advanced (e.g. due to
-    /// `fset` while the job was queued), avoiding wasting a `MAX_COMPILED_LOOPS`
-    /// slot on superseded bytecode.
-    enqueued_function_epoch: Option<(usize, u64)>,
+    /// that THIS bytecode object was not overwritten by `fset`/`defalias`/
+    /// `fmakunbound` while queued, without discarding unrelated functions on
+    /// global `Obarray::function_epoch` bumps (e.g. `autoload`/`require`).
+    enqueued_redefined_count: u32,
     payload: NmjitBgPayload,
 }
 
@@ -1483,29 +1483,18 @@ impl NmjitRegistryCore {
                     if core.bg_closing.load(Ordering::Acquire) {
                         continue;
                     }
-                    // `N1`: if `fset` / `defalias` bumped `Obarray::function_epoch`
-                    // while this compile was queued, discard the stale leaf
-                    // without installing it into a `MAX_COMPILED_LOOPS` slot.
-                    if let Some((epoch_ptr, enqueued_epoch)) = job.enqueued_function_epoch {
-                        // SAFETY: `epoch_ptr` points to `World`'s pinned
-                        // `CanonicalDispatchCells::function_epoch` (`AtomicU64`),
-                        // which stays alive until `shutdown_bg_worker()` joins
-                        // this thread before `Context`/`Obarray` drops.
-                        let current_epoch = unsafe {
-                            std::sync::atomic::AtomicU64::from_ptr(epoch_ptr as *mut u64)
+                    // `N1`: if `fset` / `defalias` / `fmakunbound` overwrote THIS
+                    // bytecode function's symbol cell while this compile was
+                    // queued, discard the stale leaf without installing it into
+                    // a `MAX_COMPILED_LOOPS` slot. Unrelated `autoload`/`defun`/
+                    // `fset` on other symbols never discard this compile.
+                    if let Some(rt) = job.rt_arc.as_deref()
+                        && rt.redefined_count() != job.enqueued_redefined_count
+                    {
+                        if osr_key.is_some() {
+                            rt.heat_ref().store(0, Ordering::Relaxed);
                         }
-                        .load(Ordering::Acquire);
-                        if current_epoch != enqueued_epoch {
-                            // Back off heat on epoch discard so a still-running
-                            // OSR loop waits a full warm window instead of
-                            // re-capturing SSA on every 256 back-edges.
-                            if osr_key.is_some()
-                                && let Some(rt) = job.rt_arc.as_deref()
-                            {
-                                rt.heat_ref().store(0, Ordering::Relaxed);
-                            }
-                            continue;
-                        }
+                        continue;
                     }
                     if mark_feedback_consumed && let Some(rt) = job.rt_arc.as_deref() {
                         rt.note_numeric_feedback_consumed();
@@ -2068,11 +2057,12 @@ impl NmjitCodeRegistry {
         if self.effective_bg_mode() == NmjitBgMode::Background
             && !self.core.bg_closing.load(Ordering::Acquire)
         {
+            let enqueued_redefined_count = rt_arc.as_deref().map_or(0, |rt| rt.redefined_count());
             let job = NmjitBgJob {
                 source_id,
                 cons_read_order: ConsReadOrder::MainPlain,
                 rt_arc: rt_arc.clone(),
-                enqueued_function_epoch,
+                enqueued_redefined_count,
                 payload: NmjitBgPayload::Osr {
                     key,
                     snap: snapshot,
@@ -2569,11 +2559,12 @@ impl NmjitCodeRegistry {
                     }
                 }
             };
+            let enqueued_redefined_count = rt_arc.as_deref().map_or(0, |rt| rt.redefined_count());
             let job = NmjitBgJob {
                 source_id,
                 cons_read_order,
                 rt_arc: rt_arc.clone(),
-                enqueued_function_epoch,
+                enqueued_redefined_count,
                 payload,
             };
             if self.submit_bg_job(job) {
@@ -3302,7 +3293,7 @@ impl NmjitCodeRegistry {
                 source_id: source.0,
                 cons_read_order: ConsReadOrder::MainPlain,
                 rt_arc: Some(rt_arc.clone()),
-                enqueued_function_epoch: None,
+                enqueued_redefined_count: 0,
                 payload: NmjitBgPayload::DirectCall { snap: snapshot },
             };
             if !self.submit_bg_job(job) {
