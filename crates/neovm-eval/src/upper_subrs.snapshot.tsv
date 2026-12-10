@@ -671,6 +671,11 @@ w32-get-console-output-codepage	0	0	system	windows
 w32-set-console-output-codepage	1	1	system	windows
 w32-get-codepage-charset	1	1	system	windows
 w32-shell-execute	2	4	system	windows
+w32-set-clipboard-data	1	2	system	windows
+w32-get-clipboard-data	0	1	system	windows
+w32-selection-exists-p	0	2	system	windows
+w32-selection-targets	0	2	system	windows
+w32--get-clipboard-data-media	3	3	system	windows
 neomacs-terminal-create	3	4	display	always
 neomacs-terminal-write	2	2	display	always
 neomacs-terminal-resize	3	3	display	always
