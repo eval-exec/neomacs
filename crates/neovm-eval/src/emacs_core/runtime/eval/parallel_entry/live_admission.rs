@@ -2354,6 +2354,10 @@ impl Context {
             }
             return Err(SpawnParallelError::Refused(err));
         }
+        // PVM step 5a: publish the owner-read table for the World's current
+        // variable shape before the owner can run. Main holds the World, so
+        // this is a stop for every owner; a current table is kept as is.
+        self.publish_plain_admission_if_stale();
 
         // Create the ordinary Lisp thread object.
         let current = self.edit.buffers.current_buffer_id();

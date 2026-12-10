@@ -82,6 +82,10 @@ always	emacs_core/runtime/bytecode/vm.rs	Vm::owner_has_nmjit	run_loop,inline	# I
 never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_try_nmjit	run_loop	# INTERPRETER step (3) S3b: the owner port's compiled-loop call, owner mode with a jit owner only; #[inline(never)]
 never	emacs_core/runtime/bytecode/vm.rs	owner_nmjit_refused	run_loop	# INTERPRETER step (3) S3b: #[cold] #[inline(never)] -> ! fail-closed exit when the owner port refuses the compiled call
 always	emacs_core/runtime/bytecode/vm.rs	Vm::owner_alloc_cons	run_loop,inline	# ALLOCATION A1: owner mode only (`if OWNER && owner_mode_active()`, folded away on Main): an Option test and the port's book bump on the Cons/List arms; #[inline(always)]
+always	emacs_core/runtime/bytecode/vm.rs	Vm::owner_plain_ref	run_loop,inline	# PVM step 5a: owner mode only (`if OWNER && !owner_attached`, folded away on Main): an Option test and the port's owner read of a plain special on the VarRef arm; #[inline(always)]
+never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_var_ref_under_ticket	run_loop	# PVM step 5a: owner mode only, inside the VarRef's ticket bracket: republish a stale read table, then the serial read; #[cold] #[inline(never)]
+never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_note_plain_set	run_loop	# PVM step 5a: owner mode only (`if OWNER`): count a VarSet's typed refusal before its ticket; #[cold] #[inline(never)]
+never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_note_plain_refusal	run_loop	# PVM step 5a: owner mode only (`if OWNER`): count a VarBind/Unbind refusal before its ticket; #[cold] #[inline(never)]
 never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_ticket_begin	run_loop	# INTERPRETER-r0 step 1: owner mode only (`if OWNER`), #[cold] #[inline(never)]: the ticket bracket's request
 never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_ticket_begin_retry	run_loop	# Step 8a: owner mode only (`if OWNER`), #[cold] #[inline(never)]: cold-admission warm ticket without subtracting retried dispatch
 never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_ticket_begin_for_op	run_loop	# Step 8a: owner mode only (`if OWNER`), #[cold] #[inline(never)]: opcode-attributed ticket bracket request

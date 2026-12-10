@@ -86,6 +86,26 @@ fn eval_lexical(context: &mut Context, form: &str) -> String {
     }
 }
 
+/// Yield Main until COUNT parallel owners are parked in `Wait::ParallelSelect`:
+/// each has registered its `accept-process-output` wait and, in the same step,
+/// claimed its descriptors (`begin_parallel_select_wait`, claim-before-poll).
+/// Fails the row after 10 s instead of hanging.
+fn yield_until_parallel_selects_parked(ev: &mut Context, count: usize, what: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let parked = ev.parked_parallel_select_count_for_test();
+        if parked >= count {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{what}: {count} parallel owner(s) not parked in Wait::ParallelSelect after 10 s \
+             ({parked} parked)"
+        );
+        eval_lexical(ev, "(thread-yield)");
+    }
+}
+
 /// A main-locked subprocess: a waiting worker neither reads it nor runs its
 /// filter; main reads it afterwards.
 #[test]
@@ -1791,6 +1811,16 @@ fn p2b_r6_low2_filter_contended_mutex_lock_withholds_ready_fd_without_spin() {
 /// (`Wait::ParallelSelect`), complementing the Baton `NEOVM_THREADS=green`
 /// live GNU Emacs 31.1 oracle suite (R1B1 & R1C parallel owners are already
 /// covered in `p2b_e2e_row4d`, `p2b_e2e_row4e`, and `p2b_r11`).
+///
+/// Main acts only once each owner is parked in its `accept-process-output`
+/// wait: [`yield_until_parallel_selects_parked`] yields until the owner has
+/// registered `Wait::ParallelSelect`, which claims its descriptors in the same
+/// step (claim-before-poll), with a deadline that fails the row. A GNU thread
+/// runs `(setq ready t)` and enters `accept-process-output` with no switch
+/// point between them, so a flag seen set meant a thread already waiting.
+/// A parallel owner is not atomic between switch points (PARALLEL-DEFAULT
+/// §2): since PVM step 5a these thread functions run on the owner, the `setq`
+/// and the call as two tickets, so the flag no longer says the owner waits.
 #[test]
 fn p2b_r11_e2e_parallel_owners_cover_r1a_r1b2_b1_and_b2() {
     let mut ev = green_context();
@@ -1799,15 +1829,13 @@ fn p2b_r11_e2e_parallel_owners_cover_r1a_r1b2_b1_and_b2() {
     // 1. R1A on parallel owner S: nested JTO #1 clears T's claim on p,
     //    "chunk2\n" arrives while S is parked in Wait::ParallelSelect -> S
     //    stays asleep, T re-claims and reads "chunk2\n".
-    let out_r1a = eval_lexical(
+    eval_lexical(
         &mut ev,
         r#"(progn
              (setq pr1a-log nil pr1a-s-ready nil pr1a-t-ready nil
                    pr1a-s-res nil pr1a-t-res nil pr1a-in-filter nil
                    pr1a-p nil pr1a-q nil pr1a-s nil pr1a-t nil)
-             (unwind-protect
-                 (progn
-                   (setq pr1a-p (make-process :name "pr1a-p" :command '("cat") :connection-type 'pipe
+             (setq pr1a-p (make-process :name "pr1a-p" :command '("cat") :connection-type 'pipe
                                               :filter (lambda (_p s)
                                                         (push (cons (thread-name (current-thread)) s) pr1a-log)
                                                         (when (and (equal s "chunk1\n") (not pr1a-in-filter))
@@ -1826,16 +1854,25 @@ fn p2b_r11_e2e_parallel_owners_cover_r1a_r1b2_b1_and_b2() {
                                     (setq pr1a-t-res (accept-process-output nil 0.8))
                                     (accept-process-output nil 0.3)))
                                  "pr1a-T"))
-                   (while (null pr1a-t-ready) (thread-yield))
-                   (sleep-for 0.05)
+             t)"#,
+    );
+    yield_until_parallel_selects_parked(&mut ev, 1, "R1A: pr1a-T");
+    eval_lexical(
+        &mut ev,
+        r#"(progn
                    (setq pr1a-s (neomacs-make-parallel-thread
                                  (byte-compile
                                   (lambda ()
                                     (setq pr1a-s-ready t)
                                     (setq pr1a-s-res (accept-process-output nil 0.5))))
                                  "pr1a-S"))
-                   (while (null pr1a-s-ready) (thread-yield))
-                   (sleep-for 0.05)
+             t)"#,
+    );
+    yield_until_parallel_selects_parked(&mut ev, 2, "R1A: pr1a-T and pr1a-S");
+    let out_r1a = eval_lexical(
+        &mut ev,
+        r#"(unwind-protect
+                 (progn
                    (process-send-string pr1a-p "chunk1\n")
                    (thread-join pr1a-t)
                    (thread-join pr1a-s)
@@ -1845,7 +1882,7 @@ fn p2b_r11_e2e_parallel_owners_cover_r1a_r1b2_b1_and_b2() {
                          pr1a-s-res
                          (nreverse pr1a-log)))
                (when pr1a-p (delete-process pr1a-p))
-               (when pr1a-q (delete-process pr1a-q))))"#,
+               (when pr1a-q (delete-process pr1a-q)))"#,
     );
     assert_eq!(
         out_r1a,
@@ -1855,13 +1892,11 @@ fn p2b_r11_e2e_parallel_owners_cover_r1a_r1b2_b1_and_b2() {
     // 2. R1B2 on parallel owner T: T claims unlocked p and parks in
     //    Wait::ParallelSelect; Main moves lock to Main and sends "evict-test\n"
     //    -> T is NOT evicted mid-select and reads "evict-test\n".
-    let out_r1b2 = eval_lexical(
+    eval_lexical(
         &mut ev,
         r#"(progn
              (setq pr1b2-got nil pr1b2-ready nil pr1b2-res nil pr1b2-elapsed nil
                    pr1b2-p nil pr1b2-t nil)
-             (unwind-protect
-                 (progn
                    (setq pr1b2-p (make-process :name "pr1b2-p" :command '("cat") :connection-type 'pipe
                                                :filter (lambda (_p s)
                                                          (push (cons (thread-name (current-thread)) s) pr1b2-got))))
@@ -1874,8 +1909,13 @@ fn p2b_r11_e2e_parallel_owners_cover_r1a_r1b2_b1_and_b2() {
                                        (setq pr1b2-res (accept-process-output nil 0.6))
                                        (setq pr1b2-elapsed (- (float-time) t0)))))
                                   "pr1b2-T"))
-                   (while (null pr1b2-ready) (thread-yield))
-                   (sleep-for 0.05)
+             t)"#,
+    );
+    yield_until_parallel_selects_parked(&mut ev, 1, "R1B2: pr1b2-T");
+    let out_r1b2 = eval_lexical(
+        &mut ev,
+        r#"(unwind-protect
+                 (progn
                    (set-process-thread pr1b2-p (current-thread))
                    (process-send-string pr1b2-p "evict-test\n")
                    (thread-join pr1b2-t)
@@ -1883,7 +1923,7 @@ fn p2b_r11_e2e_parallel_owners_cover_r1a_r1b2_b1_and_b2() {
                          pr1b2-res
                          (< pr1b2-elapsed 0.4)
                          pr1b2-got))
-               (when pr1b2-p (delete-process pr1b2-p))))"#,
+               (when pr1b2-p (delete-process pr1b2-p)))"#,
     );
     assert_eq!(out_r1b2, "(t t t ((\"pr1b2-T\" . \"evict-test\n\")))");
 
@@ -1955,12 +1995,10 @@ fn p2b_r11_e2e_parallel_owners_cover_r1a_r1b2_b1_and_b2() {
     //    unlocked p and q -> Main moves p to Main and sends "c1\n" (read by T
     //    on in-flight iter 1), waits 0.25s and sends "c2\n" (dropped from T's
     //    iter 2 mask, read by Main after T exits).
-    let out_b2 = eval_lexical(
+    eval_lexical(
         &mut ev,
         r#"(progn
              (setq pb2-log nil pb2-ready nil pb2-p nil pb2-q nil pb2-t nil)
-             (unwind-protect
-                 (progn
                    (setq pb2-p (make-process :name "pb2-p" :command '("cat") :connection-type 'pipe
                                              :filter (lambda (_p s)
                                                        (push (cons (or (thread-name (current-thread)) "main") s)
@@ -1975,8 +2013,13 @@ fn p2b_r11_e2e_parallel_owners_cover_r1a_r1b2_b1_and_b2() {
                                    (setq pb2-ready t)
                                    (accept-process-output pb2-q 0.8)))
                                 "pb2-T"))
-                   (while (null pb2-ready) (thread-yield))
-                   (sleep-for 0.05)
+             t)"#,
+    );
+    yield_until_parallel_selects_parked(&mut ev, 1, "B2: pb2-T");
+    let out_b2 = eval_lexical(
+        &mut ev,
+        r#"(unwind-protect
+                 (progn
                    (set-process-thread pb2-p (current-thread))
                    (process-send-string pb2-p "c1\n")
                    (sleep-for 0.25)
@@ -1985,7 +2028,7 @@ fn p2b_r11_e2e_parallel_owners_cover_r1a_r1b2_b1_and_b2() {
                    (accept-process-output pb2-p 0.3)
                    (list (neomacs-thread-parallel-p pb2-t) (nreverse pb2-log)))
                (when pb2-p (delete-process pb2-p))
-               (when pb2-q (delete-process pb2-q))))"#,
+               (when pb2-q (delete-process pb2-q)))"#,
     );
     assert_eq!(out_b2, "(t ((\"pb2-T\" . \"c1\n\") (\"main\" . \"c2\n\")))");
 

@@ -95,9 +95,16 @@ pub(crate) enum AdmissionContext {
 ///   opcodes only (ALLOCATION A3, policy generation 3). The serial VM bumps
 ///   from the owner's book. The `cons`/`list` primitives reached through a
 ///   call stay ticketed (A3b).
+/// - `ParallelArm::World(PlainVar(_))`: admitted for the four variable
+///   opcodes (`VarRef`, `VarSet`, `VarBind`, `Unbind`; PVM step 5a, policy
+///   generation 4), so a function that uses specials runs on the owner. Per
+///   operation, the serial VM's owner mode reads an admitted plain special
+///   without a ticket (`plain_reads::owner_plain_read`) and takes a per-op
+///   ticket for every other variable operation. No primitive has this arm;
+///   the Primitive context refuses it all the same.
 /// - Every other `Sealed(_)` (`ConsFieldWrite`, `HashRead`,
-///   `CanonicalSymbol`) and `World(PlainVar(_) | Escape)` is refused, so an
-///   owner never stores into an existing object owner-locally.
+///   `CanonicalSymbol`) and `World(Escape)` is refused, so an owner never
+///   stores into an existing object owner-locally.
 pub(crate) const fn admits_owner_slot(slot: DispatchSlot, ctx: AdmissionContext) -> bool {
     match (slot.arm, ctx) {
         (ParallelArm::Scalar, _) => true,
@@ -124,7 +131,9 @@ pub(crate) const fn admits_owner_slot(slot: DispatchSlot, ctx: AdmissionContext)
             ParallelArm::World(WorldSplit::Arith(_) | WorldSplit::Return(_)),
             AdmissionContext::Primitive,
         ) => false,
-        (ParallelArm::World(WorldSplit::PlainVar(_) | WorldSplit::Escape), _) => false,
+        (ParallelArm::World(WorldSplit::PlainVar(_)), AdmissionContext::Opcode) => true,
+        (ParallelArm::World(WorldSplit::PlainVar(_)), AdmissionContext::Primitive) => false,
+        (ParallelArm::World(WorldSplit::Escape), _) => false,
     }
 }
 

@@ -3338,6 +3338,16 @@ impl Context {
             .is_some_and(|c| c.parallel_select_state_for_test().0)
     }
 
+    /// How many parallel owners are parked in `Wait::ParallelSelect` now:
+    /// each has registered its wait and claimed its descriptors
+    /// (`Control::begin_parallel_select_wait`, claim-before-poll).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn parked_parallel_select_count_for_test(&self) -> usize {
+        self.green_control_if_started()
+            .map_or(0, |c| c.parked_parallel_select_count_for_test())
+    }
+
     /// Count of transitions into `Wait::ParallelSelect` (Ruling 11 park proof).
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]

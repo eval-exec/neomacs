@@ -140,8 +140,10 @@ fn ops_admit_owner_local(ops: &[Op]) -> bool {
 /// under the old rule.
 ///
 /// Generation 3: ALLOCATION A3 admits the `Cons`/`List` opcodes.
+/// Generation 4: PVM step 5a admits the variable opcodes (`VarRef`,
+/// `VarSet`, `VarBind`, `Unbind`).
 pub(crate) const OWNER_ADMISSION_POLICY: OwnerAdmissionGeneration =
-    OwnerAdmissionGeneration::new(3);
+    OwnerAdmissionGeneration::new(4);
 
 /// Test-only override of [`OWNER_ADMISSION_POLICY`]: `0` means the const.
 /// A process-wide static, not TLS: nextest runs each test in its own process.

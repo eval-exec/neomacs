@@ -5442,6 +5442,21 @@ impl Control {
             .store(0, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// How many registered parallel owners are parked in
+    /// `Wait::ParallelSelect` now.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn parked_parallel_select_count_for_test(&self) -> usize {
+        let state = self.state();
+        state
+            .participants
+            .iter()
+            .filter(|(key, participant)| {
+                participant.is_parallel()
+                    && matches!(state.waits.get(key), Some(Wait::ParallelSelect { .. }))
+            })
+            .count()
+    }
+
     /// Count of transitions into `Wait::ParallelSelect` (Ruling 11 park proof).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn parallel_select_parks_for_test(&self) -> usize {

@@ -6566,8 +6566,12 @@ fn escape_attribution_classifies_per_op_and_unadmitted_callees_and_exposes_plist
            (defvar attr-dyn 42)
            (defvar attr-ht (make-hash-table :test 'eql))
            ;; Unadmitted bytecode callees for each domain:
-           ;; (lambda () attr-dyn) => VarRef(0), Return
-           (fset 'attr-bc-specials (p4-bc 0 '(8 135) [attr-dyn] 2))
+           ;; (lambda () (symbol-value 'attr-dyn)) => Const0, SymbolValue(74), Return.
+           ;; PVM step 5a admits the variable opcodes, so a `varref` body
+           ;; (`(lambda () attr-dyn)`) runs on the owner; `symbol-value` is
+           ;; still outside the owner-local set and keeps this row's
+           ;; unadmitted Specials callee.
+           (fset 'attr-bc-specials (p4-bc 0 '(192 74 135) [attr-dyn] 2))
            ;; (lambda () (save-current-buffer (point))) => SaveCurrentBuffer(114), Bpoint(96), Unbind(1)=41, Return(135)
            (fset 'attr-bc-buffer (p4-bc 0 '(114 96 41 135) [] 2))
            ;; (lambda () (cons 1 2)) => Const0, Const1, Cons(66), Return
@@ -6590,8 +6594,10 @@ fn escape_attribution_classifies_per_op_and_unadmitted_callees_and_exposes_plist
            (fset 'attr-call0 (lambda (fn) (p4-bc 0 '(192 32 135) (vector fn) 2)))
            ;; Fresh cold admitted 1-arg callee (identity) for ColdAdmission/Retry check:
            (fset 'attr-cold-callee (p4-bc 257 '(0 135) [] 2))
-           ;; Fresh unadmitted 2-arg callee (VarRef) + admitted 50-iter loop for O(1) cache proof:
-           (fset 'attr-cached-unadmitted (p4-bc 514 '(8 135) [attr-dyn] 3))
+           ;; Fresh unadmitted 2-arg callee (SymbolValue; a VarRef body is
+           ;; admitted since PVM step 5a) + admitted 50-iter loop for O(1)
+           ;; cache proof:
+           (fset 'attr-cached-unadmitted (p4-bc 514 '(192 74 135) [attr-dyn] 3))
            (fset 'attr-loop-unadmitted
                  (p4-bc 257 '(192 137 137 3 87 131 20 0 1 193 2 194 34 92 178 2 84 130 2 0 1 135)
                         [0 attr-cached-unadmitted 0] 7)))",

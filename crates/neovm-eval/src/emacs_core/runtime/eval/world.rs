@@ -209,6 +209,11 @@ struct World {
     /// owner's store of the variable writes this cell and the renderer
     /// reads it when it applies alpha. No host call, no parking.
     frame_alpha_lower_limit: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    /// The owner-read classification of this World's variables (PVM step
+    /// 5a), published at a stop and read by every parallel owner. A `Mutex`,
+    /// not a `RefCell`: a detached owner refreshes its copy without the
+    /// Baton.
+    plain_admission: super::parallel_exec::plain_reads::PlainAdmissionSlot,
 }
 
 impl Drop for World {
@@ -431,6 +436,14 @@ impl WorldLease {
         // World under a parallel owner's ticket).
         debug_assert!(self.world_held_here());
         &self.0.frontend_seams
+    }
+
+    /// The World's published owner-read table slot (PVM step 5a).
+    #[inline(always)]
+    pub(in crate::emacs_core::eval) fn plain_admission(
+        &self,
+    ) -> &super::parallel_exec::plain_reads::PlainAdmissionSlot {
+        &self.0.plain_admission
     }
 
     /// The `frame-alpha-lower-limit` cell the display reads (S3b.1).
@@ -806,6 +819,14 @@ impl ObarrayView {
     #[inline(always)]
     pub(in crate::emacs_core::eval) fn itu_write_state(&self) -> &super::itu::WorldItuWriteState {
         self.lease.itu_write_state()
+    }
+
+    /// This World's published owner-read table slot (PVM step 5a).
+    #[inline(always)]
+    pub(in crate::emacs_core::eval) fn plain_admission(
+        &self,
+    ) -> &super::parallel_exec::plain_reads::PlainAdmissionSlot {
+        self.lease.plain_admission()
     }
 
     /// Read-only raw pointer to the canonical atomic `function_epoch` word for
@@ -1815,6 +1836,7 @@ impl WorldStorageBuilder {
             frame_alpha_lower_limit: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(
                 0.2f32.to_bits(),
             )),
+            plain_admission: Default::default(),
         }));
         // Reinstall the upstream TLS slot from the finalized heap's root
         // before any allocation-capable Context setup resumes. The root (not

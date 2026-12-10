@@ -749,6 +749,10 @@ pub(crate) struct TurnStats {
     /// [`OwnerEntryRefusal`]. Each is also one entry-refusal event in
     /// `escape_class_count`.
     pub(crate) entry_refusals: [sync::atomic::AtomicU64; OwnerEntryRefusal::COUNT],
+    /// Variable opcodes (`varref`, `varset`, `varbind`, `unbind`) an owner
+    /// ran under a ticket, by [`PlainRefusal`] (PVM step 5a). Each is also
+    /// one `Specials` escape in `escape_class_count`.
+    pub(crate) plain_refusals: [sync::atomic::AtomicU64; PlainRefusal::COUNT],
     /// Sum of parallel owner thread monotonic run durations, in nanoseconds.
     pub(crate) owner_run_ns_total: sync::atomic::AtomicU64,
     /// Owner-side time in each phase of a ticket taken from owner-local code
@@ -833,11 +837,13 @@ impl TicketEscapeClass {
     }
 }
 
-/// Declares [`OwnerEntryRefusal`], its `COUNT`, its `ALL` and its keywords
-/// from ONE list, so a variant cannot be added without its place in `ALL`
-/// (the counters index by discriminant) or its plist keyword.
-macro_rules! owner_entry_refusals {
-    ($(#[$enum_attr:meta])* enum $name:ident {
+/// Declares a counted reason enum ([`OwnerEntryRefusal`],
+/// [`PlainRefusal`]), its `COUNT`, its `ALL` and its keywords from ONE list,
+/// so a variant cannot be added without its place in `ALL` (the counters
+/// index by discriminant) or its keyword in the named
+/// `neomacs-parallel-stats` plist.
+macro_rules! stats_reasons {
+    ($(#[$enum_attr:meta])* enum $name:ident in $plist:literal {
         $($(#[$attr:meta])* $variant:ident => $keyword:literal,)+
     }) => {
         $(#[$enum_attr])*
@@ -852,8 +858,11 @@ macro_rules! owner_entry_refusals {
 
             pub(crate) const COUNT: usize = Self::ALL.len();
 
-            /// The reason's key in `neomacs-parallel-stats`' `:entry-refusals`
-            /// plist.
+            #[doc = concat!(
+                "The reason's key in `neomacs-parallel-stats`' `",
+                $plist,
+                "` plist."
+            )]
             pub(crate) const fn keyword_name(self) -> &'static str {
                 match self {
                     $(Self::$variant => $keyword,)+
@@ -873,13 +882,13 @@ macro_rules! owner_entry_refusals {
     };
 }
 
-owner_entry_refusals! {
+stats_reasons! {
     /// Why a parallel owner's thread function ran whole under its serial
     /// ticket instead of on the serial byte-code VM's owner mode, the one
     /// owner engine. The first three are the entry admission's answers; the
     /// rest are the owner path's own refusals, decided under the entry
     /// ticket.
-    enum OwnerEntryRefusal {
+    enum OwnerEntryRefusal in ":entry-refusals" {
         /// The function is not materialized byte-code.
         NotByteCode => ":not-byte-code",
         /// The iterative frame admission refused the function's frame.
@@ -902,6 +911,50 @@ owner_entry_refusals! {
         /// frame (`src/eval.c:3208-3209`); the body runs under the ticket so
         /// the funcall path does that in GNU's order.
         DebugOnNextCall => ":debug-on-next-call",
+    }
+}
+
+stats_reasons! {
+    /// Why a parallel owner's variable operation took a ticket instead of
+    /// running owner-locally (PVM step 5a). The read refusals come first; the
+    /// last four are the operations step 5a never runs owner-locally. The
+    /// classifier and the read live in `parallel_exec::plain_reads`.
+    enum PlainRefusal in ":plain-refusals" {
+        /// The World's variable shape moved since the owner's published table
+        /// was built: the ticket republishes and the next read revalidates.
+        StaleGeneration => ":stale-generation",
+        /// Void: no value (the shared VOID descriptor, an unbound canonical
+        /// word, or the owner's binding made void). The serial path signals
+        /// `void-variable`.
+        Void => ":void",
+        /// `SymbolTrappedWrite::NoWrite` (`nil`, `t`, keywords, C constants).
+        Constant => ":constant",
+        /// `SymbolTrappedWrite::Trapped`: the variable has a watcher.
+        Watched => ":watched",
+        /// `ValueCell::Alias` (`defvaralias`): the base variable is read on the
+        /// serial path.
+        Alias => ":alias",
+        /// A buffer-local variable (a `Localized` arm, projected or not, or
+        /// the dedicated `buffer-undo-list` local): the value depends on the
+        /// owner's current buffer.
+        BufferLocal => ":buffer-local",
+        /// A C `DEFVAR` (a `Forwarded` arm, projected or not, `quit-flag`
+        /// included).
+        Forwarded => ":forwarded",
+        /// A host-projected variable (the host mirrors it).
+        HostProjected => ":host-projected",
+        /// A shape the classifier does not admit (an unprojected, valued,
+        /// non-constant plain cell, which an admitted World does not make).
+        Unadmitted => ":unadmitted",
+        /// `varbind`: owner-local binding lands in PVM step 5b.
+        Bind => ":bind",
+        /// `unbind`: owner-local unbinding lands in PVM step 5b.
+        Unbind => ":unbind",
+        /// `setq` of a variable this owner binds: owner-local in PVM step 5c.
+        BindingLocalSet => ":binding-local-set",
+        /// `setq` of the canonical (global) value: keeps its ticket until PVM
+        /// step 10, where canonical writes may run while owners read.
+        GlobalWrite => ":global-write",
     }
 }
 
@@ -1070,6 +1123,7 @@ pub(crate) struct TurnStatsSnapshot {
     pub(crate) escape_class_hold_ns_total: [u64; TicketEscapeClass::COUNT],
     pub(crate) unadmitted_callee_escapes: u64,
     pub(crate) entry_refusals: [u64; OwnerEntryRefusal::COUNT],
+    pub(crate) plain_refusals: [u64; PlainRefusal::COUNT],
     pub(crate) owner_run_ns_total: u64,
     pub(crate) escape_phase_ns_total: [u64; 5],
     pub(crate) escape_phase_ns_max: [u64; 5],
@@ -1134,6 +1188,18 @@ impl TurnStats {
         self.entry_refusals[reason as usize].fetch_add(1, sync::atomic::Ordering::Relaxed);
     }
 
+    /// Record the variable-opcode refusals one owner counted since its last
+    /// flush (PVM step 5a).
+    pub(crate) fn record_plain_refusals(&self, counts: &[u64; PlainRefusal::COUNT]) {
+        for reason in PlainRefusal::ALL {
+            let count = counts[reason as usize];
+            if count != 0 {
+                self.plain_refusals[reason as usize]
+                    .fetch_add(count, sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+
     /// Record one parallel owner thread's total monotonic run duration.
     pub(crate) fn record_owner_run(&self, took: Duration) {
         use sync::atomic::Ordering::Relaxed;
@@ -1188,6 +1254,8 @@ impl TurnStats {
             unadmitted_callee_escapes: self.unadmitted_callee_escapes.load(Relaxed),
             entry_refusals: OwnerEntryRefusal::ALL
                 .map(|reason| self.entry_refusals[reason as usize].load(Relaxed)),
+            plain_refusals: PlainRefusal::ALL
+                .map(|reason| self.plain_refusals[reason as usize].load(Relaxed)),
             owner_run_ns_total: self.owner_run_ns_total.load(Relaxed),
             escape_phase_ns_total: EscapePhase::ALL
                 .map(|phase| self.escape_phase_ns_total[phase as usize].load(Relaxed)),

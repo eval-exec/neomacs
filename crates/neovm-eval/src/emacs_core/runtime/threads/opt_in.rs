@@ -149,7 +149,7 @@ pub fn builtin_neomacs_thread_parallel_p(eval: &mut Context, args: Vec<Value>) -
 /// `:turn-free-share` (a float, or nil when nothing was dispatched),
 /// `:owner-run-ns-total`, `:escape-class-counts`, `:escape-class-ns-total`,
 /// `:escape-class-wait-ns-total`, `:escape-class-hold-ns-total`,
-/// `:unadmitted-callee-escapes`, and `:entry-refusals`.
+/// `:unadmitted-callee-escapes`, `:entry-refusals`, and `:plain-refusals`.
 ///
 /// Notes on escape-attribution fields:
 /// - `:escape-class-wait-ns-total` is keeper ticket wait-to-grant time
@@ -168,6 +168,14 @@ pub fn builtin_neomacs_thread_parallel_p(eval: &mut Context, args: Vec<Value>) -
 ///   `:section-refused`, `:proof-mismatch`, `:debug-on-next-call` (the owner
 ///   path refused an admitted body). Each is also one entry refusal in
 ///   `:escape-class-*`.
+/// - `:plain-refusals` is a plist counting the variable opcodes (`varref`,
+///   `varset`, `varbind`, `unbind`) an owner ran under a ticket instead of
+///   owner-locally (PVM step 5a), by reason: `:stale-generation`, `:void`,
+///   `:constant`, `:watched`, `:alias`, `:buffer-local`, `:forwarded`,
+///   `:host-projected`, `:unadmitted` (a `varref` the shape table refused),
+///   and `:bind`, `:unbind`, `:binding-local-set`, `:global-write` (the
+///   operations step 5a never runs owner-locally). Each is also one
+///   `:specials` escape in `:escape-class-*`.
 /// - Counters use lock-free `Relaxed` atomics: mid-run snapshots across active
 ///   owners are approximate; post-`thread-join` snapshots are exact.
 /// Neomacs-only; GNU has no parallel era.
@@ -234,6 +242,15 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
         }
         Value::list(items)
     };
+    let plain_refusals = {
+        use crate::emacs_core::eval::parallel_entry::driver_core::PlainRefusal;
+        let mut items = Vec::with_capacity(PlainRefusal::COUNT * 2);
+        for reason in PlainRefusal::ALL {
+            items.push(Value::keyword_by_name(reason.keyword_name()));
+            items.push(count(stats.plain_refusals[reason as usize]));
+        }
+        Value::list(items)
+    };
     Ok(Value::list(vec![
         Value::keyword_by_name(":tickets-granted"),
         count(stats.tickets_granted),
@@ -289,6 +306,8 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
         count(stats.unadmitted_callee_escapes),
         Value::keyword_by_name(":entry-refusals"),
         entry_refusals,
+        Value::keyword_by_name(":plain-refusals"),
+        plain_refusals,
     ]))
 }
 

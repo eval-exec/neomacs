@@ -33,8 +33,9 @@ use super::super::parallel_exec::owner_ports::{
     CalleeAdmission, OwnerCode, OwnerNmjitDispatch, OwnerPoll, OwnerSerial, admits_owner_local,
     peek_callee_admission,
 };
+use super::super::parallel_exec::plain_reads::{OwnerPlainReads, owner_plain_set_refusal};
 use super::driver_core::{
-    EscapeAttribution, EscapePhase, LocalEscapeStats, OwnerEntryRefusal, TurnStats,
+    EscapeAttribution, EscapePhase, LocalEscapeStats, OwnerEntryRefusal, PlainRefusal, TurnStats,
 };
 use super::escape_class::classify_entry_refusal;
 use super::keeper_custody::CarriedRoots;
@@ -910,6 +911,9 @@ struct SerialOwnerPort<'f, 'g, 'p, 'era, A> {
     /// `MutexKernel` runs with zero `RefCell` borrow.
     owner_thread_id: u64,
     code: OwnerCode,
+    /// The published owner-read table this owner reads specials through, and
+    /// its uncounted refusals (PVM step 5a).
+    plain: OwnerPlainReads,
     /// The section's [`DetachedSnapshot`], copied after every port call that
     /// can detach, so the driver's per-`Call` read borrows nothing.
     detached: DetachedSnapshot,
@@ -958,6 +962,7 @@ impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
             heap_identity,
             owner_thread_id,
             code: OwnerCode::new(),
+            plain: OwnerPlainReads::default(),
             detached,
             stats,
             active_escape: None,
@@ -1010,10 +1015,21 @@ impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
     }
 }
 
+impl<A> SerialOwnerPort<'_, '_, '_, '_, A> {
+    /// Flush the variable-opcode refusals counted since the last flush.
+    fn flush_plain_refusals(&mut self) {
+        let refusals = self.plain.take_refusals();
+        if let Some(stats) = &self.stats {
+            stats.record_plain_refusals(&refusals);
+        }
+    }
+}
+
 impl<A> Drop for SerialOwnerPort<'_, '_, '_, '_, A> {
     fn drop(&mut self) {
         self.finish_active_escape();
         self.section.borrow_mut().flush_local_stats();
+        self.flush_plain_refusals();
     }
 }
 
@@ -1150,6 +1166,28 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         self.section.borrow().control.lifecycle() == Lifecycle::Closing
     }
 
+    #[inline]
+    fn plain_ref(&mut self, ctx: &Context, sym: SymId) -> Result<Value, PlainRefusal> {
+        self.plain.read(
+            ctx.obarray.plain_admission(),
+            &ctx.obarray,
+            ctx.owner.slab(),
+            sym,
+        )
+    }
+
+    fn note_plain_set(&mut self, ctx: &Context, sym: SymId) {
+        let table = self
+            .plain
+            .current_table(ctx.obarray.plain_admission(), &ctx.obarray);
+        let refusal = owner_plain_set_refusal(table, &ctx.obarray, ctx.owner.slab(), sym);
+        self.plain.note_refusal(refusal);
+    }
+
+    fn note_plain_refusal(&mut self, refusal: PlainRefusal) {
+        self.plain.note_refusal(refusal);
+    }
+
     fn note_call_escape(&mut self, escape: CallEscape) {
         #[cfg(test)]
         self.call_escapes.push(escape);
@@ -1160,6 +1198,7 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
     fn note_run(&mut self, dispatches: u64, escapes: u64) {
         self.finish_active_escape();
         self.section.borrow_mut().flush_local_stats();
+        self.flush_plain_refusals();
         #[cfg(feature = "jit")]
         let nmjit_dispatches = std::mem::take(&mut self.nmjit_dispatches);
         if let Some(stats) = &self.stats {

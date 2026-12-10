@@ -35,14 +35,16 @@
 //! resting on the standing stop until 1b), `debug-on-next-call` through the
 //! port's snapshot taken under the last ticket (never the World's forwarded
 //! Boolean), the callee's admission cell
-//! (peeked, never written), the Context's own `bc_buf`, `bc_frames`,
+//! (peeked, never written), an admitted plain special's canonical word and
+//! the World's variable-shape clock (PVM step 5a, `plain_reads`: atomic
+//! loads resting on the same stop), the Context's own `bc_buf`, `bc_frames`,
 //! specpdl, backtrace and `symbol_bytecode_call_cache` (owner-private), and
 //! the arguments of an admitted subr (immediates, or a header word / cons
 //! field of a rooted object). The audit per arm is in the step (1) READY.
 
 use super::chunk::ByteCodeFunction;
 use crate::emacs_core::eval::Context;
-use crate::emacs_core::eval::parallel_entry::driver_core::EscapeAttribution;
+use crate::emacs_core::eval::parallel_entry::driver_core::{EscapeAttribution, PlainRefusal};
 use crate::emacs_core::eval::parallel_exec::fixnum_kernel::PrimitiveArm;
 use crate::emacs_core::eval::parallel_exec::owner_ports::CalleeAdmission;
 use neovm_value::error::Flow;
@@ -256,6 +258,20 @@ pub(crate) trait OwnerVmPort {
         callee: Value,
         args: &[Value],
     ) -> Option<Result<Value, neovm_value::tagged::gc::RendezvousError>>;
+
+    /// PVM step 5a: SYM's value for this owner, read between tickets
+    /// through the one owner read accessor
+    /// (`parallel_exec::plain_reads::owner_plain_read`), or why the `varref`
+    /// takes a ticket. A refusal is counted.
+    fn plain_ref(&mut self, ctx: &Context, sym: SymId) -> Result<Value, PlainRefusal>;
+
+    /// PVM step 5a: count why a `setq` of SYM takes its ticket (never
+    /// owner-local in 5a).
+    fn note_plain_set(&mut self, ctx: &Context, sym: SymId);
+
+    /// PVM step 5a: count a variable operation that takes its ticket
+    /// (`varbind`, `unbind`).
+    fn note_plain_refusal(&mut self, refusal: PlainRefusal);
 
     /// A `Call` took the ticket path, for this reason.
     fn note_call_escape(&mut self, escape: CallEscape);

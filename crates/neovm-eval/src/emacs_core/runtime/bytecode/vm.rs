@@ -3375,6 +3375,64 @@ impl<'a> Vm<'a> {
         self.owner.as_mut()?.alloc_cons(car, cdr)
     }
 
+    /// Owner mode, between tickets (PVM step 5a): SYM's value through the
+    /// one owner read accessor, or why the read takes a ticket (counted by
+    /// the port).
+    #[inline(always)]
+    fn owner_plain_ref(
+        &mut self,
+        sym: SymId,
+    ) -> Result<Value, crate::emacs_core::eval::parallel_entry::driver_core::PlainRefusal> {
+        let ctx: &crate::emacs_core::eval::Context = self.ctx;
+        match self.owner.as_mut() {
+            Some(port) => port.plain_ref(ctx, sym),
+            None => {
+                Err(crate::emacs_core::eval::parallel_entry::driver_core::PlainRefusal::Unadmitted)
+            }
+        }
+    }
+
+    /// Owner mode, under the `VarRef`'s ticket (PVM step 5a): the serial
+    /// read. A stale shape table is republished first, at this stop, so the
+    /// owner's next read revalidates against the World's current shape.
+    #[cold]
+    #[inline(never)]
+    fn owner_var_ref_under_ticket(
+        &mut self,
+        sym: SymId,
+        refusal: crate::emacs_core::eval::parallel_entry::driver_core::PlainRefusal,
+    ) -> EvalResult {
+        if refusal
+            == crate::emacs_core::eval::parallel_entry::driver_core::PlainRefusal::StaleGeneration
+        {
+            self.ctx.publish_plain_admission_if_stale();
+        }
+        self.fast_path_var_ref(sym)
+    }
+
+    /// Owner mode (PVM step 5a): count why a `setq` of SYM takes its ticket.
+    #[cold]
+    #[inline(never)]
+    fn owner_note_plain_set(&mut self, sym: SymId) {
+        let ctx: &crate::emacs_core::eval::Context = self.ctx;
+        if let Some(port) = self.owner.as_mut() {
+            port.note_plain_set(ctx, sym);
+        }
+    }
+
+    /// Owner mode (PVM step 5a): count a variable operation that always
+    /// takes its ticket in step 5a.
+    #[cold]
+    #[inline(never)]
+    fn owner_note_plain_refusal(
+        &mut self,
+        refusal: crate::emacs_core::eval::parallel_entry::driver_core::PlainRefusal,
+    ) {
+        if let Some(port) = self.owner.as_mut() {
+            port.note_plain_refusal(refusal);
+        }
+    }
+
     /// Owner mode: take a ticket before a World arm (the serial path runs
     /// attached), carrying the values CARRIED holds outside the published
     /// operand prefix across the request. The owner stays detached until the
@@ -7322,17 +7380,48 @@ impl<'a> Vm<'a> {
                             let (class, via_alias) = self.vm_profile_classify_varref(name_id);
                             vm_profile::bump_varref(name_id, class, via_alias);
                         }
-                        let val = vm_try!(self.fast_path_var_ref(name_id));
+                        // Owner mode (PVM step 5a): an admitted plain
+                        // special is read between tickets through the one
+                        // owner accessor (`parallel_exec::plain_reads`); any
+                        // other shape, a void value or a stale shape table
+                        // is the serial read under a ticket.
+                        let val = if OWNER && !self.owner_attached {
+                            match self.owner_plain_ref(name_id) {
+                                Ok(value) => value,
+                                Err(refusal) => {
+                                    vm_try!(self.owner_var_ref_under_ticket(name_id, refusal))
+                                }
+                            }
+                        } else {
+                            vm_try!(self.fast_path_var_ref(name_id))
+                        };
                         stk_push!(val);
                     }
                     Op::VarSet(idx) => {
                         let name_id = sym_id_at(constants, *idx);
                         let val = stk!().pop().unwrap_or(Value::NIL);
+                        // Owner mode (PVM step 5a): a `setq` is never
+                        // owner-local (`PlainRefusal::GlobalWrite` until step
+                        // 10, `BindingLocalSet` until 5c). The ticket comes
+                        // first and carries VAL, which is off the published
+                        // prefix now; the general store below runs attached.
+                        if OWNER {
+                            self.owner_note_plain_set(name_id);
+                            publish_phase!();
+                            self.owner_ticket_begin_for_op(
+                                &val,
+                                ops.get(pc_local.saturating_sub(1)),
+                                func.constants().as_slice(),
+                                owner_dispatches,
+                            );
+                            rejoin_phase_raw!();
+                        }
                         // A plain cell is one store that cannot reach a safe
                         // point, so it needs none of the frame rooting below;
                         // nor does a cached buffer-local or forwarded store.
-                        if !self.ctx.try_set_plain_variable(name_id, val)
-                            && !self.ctx.try_set_var_cached(name_id, val)
+                        if OWNER
+                            || (!self.ctx.try_set_plain_variable(name_id, val)
+                                && !self.ctx.try_set_var_cached(name_id, val))
                         {
                             // The general store notifies variable watchers,
                             // which run arbitrary Lisp: publish the active
@@ -7372,6 +7461,22 @@ impl<'a> Vm<'a> {
                         // active frame's bytecode-stack position for the same
                         // reason.
                         release_bytecode_frame(self.ctx, bc_position);
+                        // Owner mode (PVM step 5a): a bind is never
+                        // owner-local yet (5b). The ticket comes first and
+                        // carries VAL, which is off the published prefix.
+                        if OWNER {
+                            self.owner_note_plain_refusal(
+                                crate::emacs_core::eval::parallel_entry::driver_core::PlainRefusal::Bind,
+                            );
+                            publish_phase!();
+                            self.owner_ticket_begin_for_op(
+                                &val,
+                                ops.get(pc_local.saturating_sub(1)),
+                                func.constants().as_slice(),
+                                owner_dispatches,
+                            );
+                            rejoin_phase_raw!();
+                        }
                         vm_try!(self.ctx.try_specbind(name_id, val));
                         aux_stack.current_mut().bind_stack.push(bind_depth);
                     }
@@ -7389,6 +7494,13 @@ impl<'a> Vm<'a> {
                         // arbitrary Lisp that re-enters bytecode through the
                         // mirror: publish the active frame's position first.
                         release_bytecode_frame(self.ctx, bc_position);
+                        // Owner mode (PVM step 5a): an unbind is never
+                        // owner-local yet (5b); `vm_try!` takes its ticket.
+                        if OWNER {
+                            self.owner_note_plain_refusal(
+                                crate::emacs_core::eval::parallel_entry::driver_core::PlainRefusal::Unbind,
+                            );
+                        }
                         let _ = vm_try!(self.unbind_frame_target(target));
                     }
 

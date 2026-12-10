@@ -9,13 +9,16 @@
 //! - [`fixnum_kernel`]: the owner-local arms of the admitted subrs;
 //! - [`frames`]: the root vocabulary and the `nmjit` root sources;
 //! - [`owner_ports`]: the owner-local admission memo, the subr arm cache and
-//!   the `nmjit` runner's poll over the owner's `Mutator`.
+//!   the `nmjit` runner's poll over the owner's `Mutator`;
+//! - [`plain_reads`]: the owner-local reads of plain special variables (PVM
+//!   step 5a): the published shape table and the one read accessor.
 
 pub(crate) mod dispatch;
 pub(crate) mod fixnum_kernel;
 #[doc(hidden)]
 pub mod frames;
 pub(crate) mod owner_ports;
+pub(crate) mod plain_reads;
 
 #[cfg(test)]
 #[path = "tests/dispatch_test.rs"]

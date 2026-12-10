@@ -112,9 +112,9 @@ fn reentry_axis_is_folded_into_the_same_generated_rows() {
 
 #[test]
 fn owner_local_admission_is_typed() {
-    // Opcodes (A3 + A4, ALLOCATION A3): Scalar, ConsFieldRead,
-    // ConsAllocation, Arith, and Return are admitted; ConsFieldWrite,
-    // PlainVar, and Escape are refused.
+    // Opcodes (A3 + A4, ALLOCATION A3, PVM step 5a): Scalar, ConsFieldRead,
+    // ConsAllocation, Arith, Return, and PlainVar are admitted;
+    // ConsFieldWrite and Escape are refused.
     assert!(admits_owner_slot(
         opcode_slot(&Op::Car),
         AdmissionContext::Opcode
@@ -156,10 +156,20 @@ fn owner_local_admission_is_typed() {
         primitive_slot_by_name("cons").expect("cons"),
         AdmissionContext::Primitive
     ));
-    assert!(!admits_owner_slot(
-        opcode_slot(&Op::VarRef(0)),
-        AdmissionContext::Opcode
-    ));
+    // PVM step 5a: the four variable opcodes are admitted, so a body that
+    // uses specials runs on the owner; per operation, only a `VarRef` of an
+    // admitted plain special runs without a ticket (`plain_reads`).
+    for op in [Op::VarRef(0), Op::VarSet(0), Op::VarBind(0), Op::Unbind(1)] {
+        assert!(
+            admits_owner_slot(opcode_slot(&op), AdmissionContext::Opcode),
+            "{op:?}"
+        );
+        // The Primitive context refuses the arm (no primitive carries it).
+        assert!(
+            !admits_owner_slot(opcode_slot(&op), AdmissionContext::Primitive),
+            "{op:?}"
+        );
+    }
     assert!(!admits_owner_slot(
         opcode_slot(&Op::Call(0)),
         AdmissionContext::Opcode
@@ -361,15 +371,17 @@ fn the_opcode_dispatch_table_and_the_inventory_agree_on_all_89_opcodes() {
         }
         // The unified `admits_owner_slot(..., AdmissionContext::Opcode)` admits
         // Scalar, ConsFieldRead (A1/A3), ConsAllocation (ALLOCATION A3),
-        // Arith, and Return, and refuses ConsFieldWrite, PlainVar, and Escape
-        // (A4).
+        // Arith, Return, and PlainVar (PVM step 5a), and refuses
+        // ConsFieldWrite and Escape (A4).
         let expected_admitted = matches!(
             slot.arm,
             ParallelArm::Scalar
                 | ParallelArm::Sealed(
                     SealedAuthority::ConsFieldRead | SealedAuthority::ConsAllocation
                 )
-                | ParallelArm::World(WorldSplit::Arith(_) | WorldSplit::Return(_))
+                | ParallelArm::World(
+                    WorldSplit::Arith(_) | WorldSplit::Return(_) | WorldSplit::PlainVar(_)
+                )
         );
         assert_eq!(
             admits_owner_slot(slot, AdmissionContext::Opcode),

@@ -1041,6 +1041,15 @@ fn classify_opaque_op(op: &Op, array_offsets_ok: bool) -> OpaqueOpSupport {
                 OpaqueOpSupport::Unsupported
             }
         }
+        // PVM step 5a admits the variable opcodes to the owner-local set, so
+        // a body that uses specials now reaches this compiler from an owner.
+        // An owner reads a special only through the one accessor
+        // (`parallel_exec::plain_reads::owner_plain_read`) in the serial VM;
+        // native code has no copy of that rule, so such a body never
+        // compiles and the owner interprets it.
+        Op::VarRef(_) | Op::VarSet(_) | Op::VarBind(_) | Op::Unbind(_) => {
+            OpaqueOpSupport::Unsupported
+        }
         _ => OpaqueOpSupport::Unsupported,
     }
 }
