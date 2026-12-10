@@ -88,10 +88,23 @@ fn isolated_clipboard_env_enabled() -> bool {
         .is_some_and(|value| !value.is_empty() && value != "0")
 }
 
+/// `0` is the explicit real-clipboard opt-out (`clipboard_windows.rs`).
+/// Any other set value, and every `test` / `test-support` build, uses the
+/// in-memory backend. Spawned production editors are not `test-support`;
+/// `CanonicalEnvironment` sets the variable to `1` for them. A Lisp
+/// `setenv` does not retarget this process: the choice is read once, here,
+/// from the process environment.
+fn use_in_memory_clipboard() -> bool {
+    if std::env::var_os("NEOMACS_W32_ISOLATED_CLIPBOARD").is_some_and(|value| value == "0") {
+        return false;
+    }
+    isolated_clipboard_env_enabled() || cfg!(any(test, feature = "test-support"))
+}
+
 fn default_backend() -> Box<dyn W32ClipboardBackend> {
     #[cfg(windows)]
     {
-        if isolated_clipboard_env_enabled() {
+        if use_in_memory_clipboard() {
             Box::new(InMemoryW32Clipboard::new())
         } else {
             Box::new(Win32ClipboardBackend::new())
@@ -99,7 +112,7 @@ fn default_backend() -> Box<dyn W32ClipboardBackend> {
     }
     #[cfg(not(windows))]
     {
-        let _ = isolated_clipboard_env_enabled();
+        let _ = use_in_memory_clipboard();
         Box::new(InMemoryW32Clipboard::new())
     }
 }
@@ -171,7 +184,7 @@ pub(crate) fn extract_cstr_bytes_before_nul(raw: &[u8]) -> &[u8] {
 /// `CF_UNICODETEXT`, `u8` NUL for `CF_TEXT`/`CF_OEMTEXT`).
 fn nul_terminate_format(format: u32, mut bytes: Vec<u8>) -> Vec<u8> {
     if format == CF_UNICODETEXT {
-        if bytes.len() % 2 != 0 {
+        if !bytes.len().is_multiple_of(2) {
             bytes.push(0);
         }
         bytes.push(0);
@@ -198,21 +211,14 @@ pub(crate) fn parse_w32_coding_config(coding_name: &str, ansicp: u32, oemcp: u32
         return (CF_UNICODETEXT, ansicp);
     }
 
-    let tail = if let Some(rest) = coding_name.strip_prefix("cp") {
-        if coding_name.len() >= 4 {
-            Some(rest)
-        } else {
-            None
-        }
-    } else if let Some(rest) = coding_name.strip_prefix("windows-") {
-        if coding_name.len() >= 10 {
-            Some(rest)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
+    let tail = coding_name
+        .strip_prefix("cp")
+        .filter(|_| coding_name.len() >= 4)
+        .or_else(|| {
+            coding_name
+                .strip_prefix("windows-")
+                .filter(|_| coding_name.len() >= 10)
+        });
 
     if let Some(digits_start) = tail {
         let digit_len = digits_start
@@ -368,23 +374,35 @@ pub(crate) fn w32_set_clipboard_data(ctx: &mut Context, args: Vec<Value>) -> Eva
         ];
         (Value::symbol("raw-text"), entries)
     } else {
-        let mut entries = Vec::with_capacity(2);
+        let mut entries = Vec::with_capacity(3);
         let primary_bytes = encode_string_bytes_with_coding(ctx, string, cfg.dos_coding_system)?;
         entries.push((
             cfg.clipboard_type,
             nul_terminate_format(cfg.clipboard_type, primary_bytes),
         ));
-        // When the configured format is CF_TEXT or CF_OEMTEXT, Windows
-        // synthesizes CF_UNICODETEXT using CP_ACP; when CF_UNICODETEXT is
-        // primary, Windows synthesizes CF_TEXT/CF_OEMTEXT automatically.
+        // GNU advertises CF_UNICODETEXT for delayed rendering
+        // (`src/w32select.c:765`) and `render` encodes that request with
+        // `utf-16le-dos` when it is not the primary format
+        // (`src/w32select.c:268-270`). An eager writer has to store those
+        // bytes itself. Leaving the format absent lets Windows synthesize
+        // CF_UNICODETEXT from CF_TEXT with CP_ACP, so a `utf-8-dos` "café"
+        // pastes as "cafÃ©".
+        if cfg.clipboard_type != CF_UNICODETEXT {
+            let utf16 =
+                encode_string_bytes_with_coding(ctx, string, Value::symbol("utf-16le-dos"))?;
+            entries.push((CF_UNICODETEXT, nul_terminate_format(CF_UNICODETEXT, utf16)));
+        }
         (cfg.dos_coding_system, entries)
     };
 
     let ok = with_backend(|b| b.set_formats(&format_entries));
     if ok {
         ctx.set_variable("last-coding-system-used", effective_coding);
+        // GNU clears `next-selection-coding-system` only after OpenClipboard
+        // succeeds (`src/w32select.c:784`). The `goto error` at line 737
+        // skips that reset.
+        ctx.set_variable("next-selection-coding-system", Value::NIL);
     }
-    ctx.set_variable("next-selection-coding-system", Value::NIL);
     Ok(if ok { string } else { Value::NIL })
 }
 
@@ -404,12 +422,13 @@ pub(crate) fn w32_get_clipboard_data(ctx: &mut Context, _args: Vec<Value>) -> Ev
 
     let (raw_opt, locale_opt, default_lcid) = with_backend(|b| {
         let mut data = b.get_text_format(actual_type);
-        if data.is_none() && actual_type == CF_UNICODETEXT {
-            if let Some(fallback) = b.get_text_format(CF_TEXT) {
-                actual_type = CF_TEXT;
-                use_configured_coding_system = false;
-                data = Some(fallback);
-            }
+        if data.is_none()
+            && actual_type == CF_UNICODETEXT
+            && let Some(fallback) = b.get_text_format(CF_TEXT)
+        {
+            actual_type = CF_TEXT;
+            use_configured_coding_system = false;
+            data = Some(fallback);
         }
         let locale = if actual_type != CF_UNICODETEXT && data.is_some() {
             b.get_locale()
@@ -591,9 +610,36 @@ pub(crate) fn w32_get_clipboard_data_media(ctx: &mut Context, args: Vec<Value>) 
     if is_textual.is_nil() {
         Ok(Value::heap_string(LispString::from_unibyte(data)))
     } else {
-        Ok(Value::heap_string(LispString::from_utf8(
-            &String::from_utf8_lossy(&data),
-        )))
+        // GNU `make_string` (`src/alloc.c:2214-2219`): valid multibyte stays
+        // multibyte; a byte sequence that is not valid multibyte becomes a
+        // unibyte string, so the original bytes survive. `from_utf8_lossy`
+        // would replace them with U+FFFD.
+        Ok(Value::heap_string(lisp_string_like_make_string(data)))
+    }
+}
+
+/// Mirror GNU `make_string` (`src/alloc.c:2209-2222`).
+fn lisp_string_like_make_string(data: Vec<u8>) -> LispString {
+    let mut nchars = 0usize;
+    let mut multibyte_nbytes = 0usize;
+    let mut index = 0usize;
+    while index < data.len() {
+        let (input_bytes, output_bytes) =
+            neovm_value::emacs_char::str_as_multibyte_span(&data[index..]);
+        index += input_bytes;
+        multibyte_nbytes += output_bytes;
+        nchars += 1;
+    }
+    if data.len() == nchars || data.len() != multibyte_nbytes {
+        LispString::from_unibyte(data)
+    } else {
+        match String::from_utf8(data) {
+            Ok(text) => LispString::from_utf8(&text),
+            // The metric said the bytes were valid multibyte. If they are
+            // not UTF-8, keep them as eight-bit characters rather than
+            // substituting U+FFFD.
+            Err(err) => LispString::from_unibyte(err.into_bytes()),
+        }
     }
 }
 
@@ -624,8 +670,11 @@ impl Win32ClipboardBackend {
     ///    window message loop.
     /// 2. Ownership expiration (GNU's `WM_DESTROYCLIPBOARD` clearing
     ///    `current_text`) is tracked by recording `GetClipboardSequenceNumber()`
-    ///    **while the clipboard is still open** (before `CloseClipboard()`),
-    ///    eliminating any race window between close and sequence sampling.
+    ///    **after** `CloseClipboard()`. Windows 11 bumps the sequence number
+    ///    while synthesizing formats during close, so a sample taken while the
+    ///    clipboard is still open misses our own finalized number. A second
+    ///    NULL-owner writer that runs between `drop(guard)` and that sample
+    ///    can be recorded as ours; the window is one query wide.
     /// 3. Yields briefly on contention if another process momentarily holds
     ///    the clipboard lock (never calls blocking `thread::sleep` while a
     ///    QSBR mutator is registered, matching GNU `src/w32select.c:735-741`
@@ -1017,7 +1066,7 @@ impl W32ClipboardBackend for InMemoryW32Clipboard {
 }
 
 #[cfg(feature = "test-support")]
-pub fn reset_in_memory_clipboard_for_test(
+pub(crate) fn reset_in_memory_clipboard_for_test(
     entries: Vec<(u32, Option<String>, Vec<u8>)>,
     locale: Option<u32>,
     synthesize: bool,
