@@ -10,9 +10,11 @@
 //! GNU 31.1 reads the host pointer in display coordinates
 //! (`x_query_pointer` on the root window, src/xfns.c:7205-7228;
 //! `GetCursorPos`, src/w32fns.c:9697-9712).  Two rows are checked:
-//! - `:warp-relative`: after `(set-mouse-pixel-position FRAME 40 50)`, the
-//!   absolute position minus the frame's `native-edges` origin is `(40 . 50)`
-//!   in both editors.
+//! - `:abs`: after `(set-frame-position FRAME 120 90)` the host warps the
+//!   pointer to screen point `(401, 301)`. Both editors must return that
+//!   cons from `mouse-absolute-pixel-position` itself. Subtracting
+//!   `native-edges` is not the check: Neomacs adds that origin and the
+//!   old fixture subtracted it again.
 //! - `:drag`: a real XTest drag of the right divider by 80 pixels grows the
 //!   left window by 80 pixels rounded to whole columns (`mouse-drag-line` is
 //!   charwise when `window-resize-pixelwise` is nil).  Absolute pixel widths
@@ -33,6 +35,9 @@ const FIXTURE: &str = "crates/neomacs-gui-tests/fixtures/mouse-absolute-divider-
 const SCENARIO: &str = "mouse-absolute-divider-drag-oracle";
 const READY_ENV: &str = "NEOMACS_MOUSE_ABS_READY";
 const RESULT_ENV: &str = "NEOMACS_MOUSE_ABS_RESULT";
+const WARP_ENV: &str = "NEOMACS_MOUSE_ABS_SCREEN_WARP";
+const SCREEN_X: i64 = 401;
+const SCREEN_Y: i64 = 301;
 const DRAG_PX: i64 = 80;
 const DRAG_STEPS: i64 = 8;
 
@@ -125,7 +130,7 @@ fn parse_point(label: &str, raw: &str) -> (i64, i64) {
     (number("x"), number("y"))
 }
 
-fn inject_divider_drag(env: &[(String, String)], ready: &Path, label: &str) {
+fn inject_divider_drag(env: &[(String, String)], ready: &Path, warped: &Path, label: &str) {
     let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(20));
     let payload = loop {
         if let Ok(text) = std::fs::read_to_string(ready)
@@ -154,14 +159,21 @@ fn inject_divider_drag(env: &[(String, String)], ready: &Path, label: &str) {
     xdotool_allow_failure(env, &["windowfocus", window]);
     xdotool_allow_failure(env, &["windowraise", window]);
     std::thread::sleep(Duration::from_millis(500));
+    let (screen_x, screen_y) = (SCREEN_X.to_string(), SCREEN_Y.to_string());
+    xdotool(env, &["mousemove", "--sync", &screen_x, &screen_y]);
+    std::fs::write(warped, "1")
+        .unwrap_or_else(|error| panic!("{label} could not publish the screen warp stamp: {error}"));
+    // The fixture samples the absolute position on its next 50ms poll.
+    // Leave that sample in place before the divider drag moves the pointer.
+    std::thread::sleep(Duration::from_millis(400));
     let (sx, sy) = (x.to_string(), y.to_string());
-    xdotool(env, &["mousemove", "--sync", "--window", window, &sx, &sy]);
+    xdotool(env, &["mousemove", "--sync", &sx, &sy]);
     std::thread::sleep(Duration::from_millis(200));
     xdotool(env, &["mousedown", "1"]);
     std::thread::sleep(Duration::from_millis(200));
     for step in 1..=DRAG_STEPS {
         let nx = (x + DRAG_PX * step / DRAG_STEPS).to_string();
-        xdotool(env, &["mousemove", "--sync", "--window", window, &nx, &sy]);
+        xdotool(env, &["mousemove", "--sync", &nx, &sy]);
         std::thread::sleep(Duration::from_millis(60));
     }
     std::thread::sleep(Duration::from_millis(200));
@@ -170,7 +182,7 @@ fn inject_divider_drag(env: &[(String, String)], ready: &Path, label: &str) {
 
 #[derive(Debug)]
 struct OracleRows {
-    warp_relative: String,
+    absolute: String,
     drag_command: String,
     growth_px: i64,
     column_px: i64,
@@ -182,13 +194,13 @@ impl OracleRows {
         assert_eq!(
             lines.len(),
             2,
-            "{label} did not record the warp row and the drag row: {raw:?}"
+            "{label} did not record the absolute row and the drag row: {raw:?}"
         );
-        let warp = lines[0]
+        let absolute = lines[0]
             .trim()
-            .strip_prefix("(:warp-relative ")
+            .strip_prefix("(:abs ")
             .and_then(|rest| rest.strip_suffix(')'))
-            .unwrap_or_else(|| panic!("{label} warp row is malformed: {:?}", lines[0]))
+            .unwrap_or_else(|| panic!("{label} absolute row is malformed: {:?}", lines[0]))
             .to_string();
         let tokens: Vec<&str> = lines[1]
             .trim()
@@ -208,7 +220,7 @@ impl OracleRows {
                 .unwrap_or_else(|_| panic!("{label} {field} is not a number: {:?}", lines[1]))
         };
         Self {
-            warp_relative: warp,
+            absolute,
             drag_command: tokens[1].to_string(),
             growth_px: number(3, "growth"),
             column_px: number(5, "column width"),
@@ -251,15 +263,25 @@ fn mouse_absolute_pixel_position_drives_divider_drag_like_gnu() {
     let artifacts = GuiArtifactSet::new(&artifact_root, backend, SCENARIO);
     let gnu_ready = artifact_root.join(format!("{SCENARIO}.gnu.ready"));
     let gnu_result = artifact_root.join(format!("{SCENARIO}.gnu-result.el"));
+    let gnu_warp = artifact_root.join(format!("{SCENARIO}.gnu.screen-warp"));
     let neo_ready = artifact_root.join(format!("{SCENARIO}.neomacs.ready"));
     let neo_result = artifact_root.join(format!("{SCENARIO}.neomacs-result.el"));
-    for path in [&gnu_ready, &gnu_result, &neo_ready, &neo_result] {
+    let neo_warp = artifact_root.join(format!("{SCENARIO}.neomacs.screen-warp"));
+    for path in [
+        &gnu_ready,
+        &gnu_result,
+        &gnu_warp,
+        &neo_ready,
+        &neo_result,
+        &neo_warp,
+    ] {
         let _ = std::fs::remove_file(path);
     }
 
     let mut gnu_env = vec![
         (READY_ENV.to_string(), gnu_ready.display().to_string()),
         (RESULT_ENV.to_string(), gnu_result.display().to_string()),
+        (WARP_ENV.to_string(), gnu_warp.display().to_string()),
         ("GDK_BACKEND".to_string(), "x11".to_string()),
     ];
     gnu_env.extend(session.env().iter().cloned());
@@ -274,8 +296,10 @@ fn mouse_absolute_pixel_position_drives_divider_drag_like_gnu() {
     };
     let gnu_input_env = session.env().to_vec();
     let gnu_input_ready = gnu_ready.clone();
-    let gnu_input =
-        std::thread::spawn(move || inject_divider_drag(&gnu_input_env, &gnu_input_ready, "GNU"));
+    let gnu_input_warp = gnu_warp.clone();
+    let gnu_input = std::thread::spawn(move || {
+        inject_divider_drag(&gnu_input_env, &gnu_input_ready, &gnu_input_warp, "GNU")
+    });
     let mut runner = ProcessGuiCommandRunner;
     let gnu_output = runner
         .run(
@@ -290,8 +314,10 @@ fn mouse_absolute_pixel_position_drives_divider_drag_like_gnu() {
     assert_eq!(
         gnu_output.exit_code,
         Some(0),
-        "GNU divider drag oracle failed; stderr:\n{}",
-        gnu_output.stderr
+        "GNU divider drag oracle failed; stderr:\n{}\nresult:\n{}",
+        gnu_output.stderr,
+        std::fs::read_to_string(&gnu_result)
+            .unwrap_or_else(|error| format!("<no result: {error}>"))
     );
 
     let binary = neomacs_binary(&root);
@@ -303,14 +329,16 @@ fn mouse_absolute_pixel_position_drives_divider_drag_like_gnu() {
         .with_program(binary)
         .with_env(READY_ENV, neo_ready.display().to_string())
         .with_env(RESULT_ENV, neo_result.display().to_string())
+        .with_env(WARP_ENV, neo_warp.display().to_string())
         .with_env("GDK_BACKEND", "x11");
     for (key, value) in session.env() {
         plan = plan.with_env(key.clone(), value.clone());
     }
     let neo_input_env = session.env().to_vec();
     let neo_input_ready = neo_ready.clone();
+    let neo_input_warp = neo_warp.clone();
     let neo_input = std::thread::spawn(move || {
-        inject_divider_drag(&neo_input_env, &neo_input_ready, "Neomacs")
+        inject_divider_drag(&neo_input_env, &neo_input_ready, &neo_input_warp, "Neomacs")
     });
     let result = plan
         .run_with(
@@ -336,15 +364,22 @@ fn mouse_absolute_pixel_position_drives_divider_drag_like_gnu() {
 
     let gnu = OracleRows::parse("GNU", &gnu_raw);
     let neo = OracleRows::parse("Neomacs", &neo_raw);
+    let screen = format!("({SCREEN_X} . {SCREEN_Y})");
     assert_eq!(
-        gnu.warp_relative, "(40 . 50)",
-        "GNU warp row must land at native origin + (40 . 50): {gnu_raw}"
+        gnu.absolute, screen,
+        "GNU absolute pointer must be the screen warp point: {gnu_raw}"
     );
     assert_eq!(
-        neo.warp_relative, gnu.warp_relative,
-        "mouse-absolute-pixel-position diverged from GNU after \
-         set-mouse-pixel-position\nGNU:\n{gnu_raw}\nNeomacs:\n{neo_raw}"
+        neo.absolute, gnu.absolute,
+        "mouse-absolute-pixel-position diverged from GNU after a screen warp\n\
+         GNU:\n{gnu_raw}\nNeomacs:\n{neo_raw}"
     );
     gnu.assert_gnu_drag("GNU", &gnu_raw);
     neo.assert_gnu_drag("Neomacs", &neo_raw);
+    if gnu.column_px == neo.column_px {
+        assert_eq!(
+            neo.growth_px, gnu.growth_px,
+            "divider growth diverged from GNU\nGNU:\n{gnu_raw}\nNeomacs:\n{neo_raw}"
+        );
+    }
 }
