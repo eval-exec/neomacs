@@ -9,9 +9,10 @@
 //! - `w32-selection-targets`
 //! - `w32--get-clipboard-data-media`
 //!
-//! Runtime startup calls [`globals_of_w32select`] (via `post_image_init`),
-//! seeding `selection-coding-system` to `utf-16le-dos` on Windows NT regardless
-//! of frontend (`src/emacs.c:2516`, `src/w32select.c:1349-1363`).
+//! Dumped startup calls [`globals_of_w32select`] from `new_context` and again
+//! from `post_image_init` after a pdump restore, seeding
+//! `selection-coding-system` to `utf-16le-dos` on Windows NT regardless of
+//! frontend (`src/emacs.c:2516`, `src/w32select.c:1349-1363`).
 
 use std::sync::{Mutex, OnceLock};
 
