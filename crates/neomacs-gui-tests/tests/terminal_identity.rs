@@ -391,10 +391,13 @@ fn explicit_x11_display_flag_overrides_wayland_environment() {
     );
     let mut command = gui_command(&neomacs_binary(), &artifacts, &form);
     command.arg("-d").arg(x11_display);
-    // Provide BOTH a live Wayland compositor AND a live X11 server in the
-    // environment (mirroring WSLg and dual-protocol Linux sessions).
+    // Provide BOTH a live Wayland compositor AND a dead ambient DISPLAY
+    // (`:99999`), while passing `-d <live Xvfb>`. Without the native
+    // `DISPLAY` update in `apply_explicit_display_before_threads`, winit's
+    // `XOpenDisplay(NULL)` would connect to `:99999` and fail.
     apply_session_environment(&mut command, x11.env());
     command
+        .env("DISPLAY", ":99999")
         .env(
             "XDG_RUNTIME_DIR",
             session_value(wayland.env(), "XDG_RUNTIME_DIR"),

@@ -69,16 +69,14 @@ impl LinuxDisplayEnv {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LinuxEventLoopPlan {
     /// Explicit `-d`/`--display` target: force this backend with no cross-backend fallback.
-    Forced {
-        backend: LinuxDisplayBackend,
-        display: String,
-    },
-    /// Automatic environment selection: try `primary`, falling back to `fallback`
-    /// ONLY if `primary` connection/startup fails.
-    Auto {
-        primary: LinuxDisplayBackend,
-        fallback: Option<LinuxDisplayBackend>,
-    },
+    Forced(ExplicitDisplayRequest),
+    /// Both Wayland and X11 are configured in the environment: try Wayland
+    /// first, falling back to X11 ONLY if Wayland connection/startup fails.
+    WaylandThenX11,
+    /// Only Wayland is configured in the environment.
+    WaylandOnly,
+    /// Only X11 is configured in the environment.
+    X11Only,
     /// Neither Wayland nor X11 display is configured.
     NoneConfigured,
 }
@@ -143,24 +141,12 @@ pub fn plan_linux_event_loop(
     env: &LinuxDisplayEnv,
 ) -> LinuxEventLoopPlan {
     if let Some(req) = explicit {
-        return LinuxEventLoopPlan::Forced {
-            backend: req.backend,
-            display: req.display.clone(),
-        };
+        return LinuxEventLoopPlan::Forced(req.clone());
     }
     match (env.has_wayland(), env.has_x11()) {
-        (true, true) => LinuxEventLoopPlan::Auto {
-            primary: LinuxDisplayBackend::Wayland,
-            fallback: Some(LinuxDisplayBackend::X11),
-        },
-        (true, false) => LinuxEventLoopPlan::Auto {
-            primary: LinuxDisplayBackend::Wayland,
-            fallback: None,
-        },
-        (false, true) => LinuxEventLoopPlan::Auto {
-            primary: LinuxDisplayBackend::X11,
-            fallback: None,
-        },
+        (true, true) => LinuxEventLoopPlan::WaylandThenX11,
+        (true, false) => LinuxEventLoopPlan::WaylandOnly,
+        (false, true) => LinuxEventLoopPlan::X11Only,
         (false, false) => LinuxEventLoopPlan::NoneConfigured,
     }
 }
@@ -183,27 +169,25 @@ where
     FX: FnOnce(&str) -> Result<(), String>,
 {
     match plan {
-        LinuxEventLoopPlan::Forced {
+        LinuxEventLoopPlan::Forced(ExplicitDisplayRequest {
             backend: LinuxDisplayBackend::Wayland,
             ..
-        } => Ok(ResolvedLinuxBackend {
+        })
+        | LinuxEventLoopPlan::WaylandOnly => Ok(ResolvedLinuxBackend {
             backend: LinuxDisplayBackend::Wayland,
             fallback_from_wayland: None,
         }),
-        LinuxEventLoopPlan::Forced {
+        LinuxEventLoopPlan::Forced(ExplicitDisplayRequest {
             backend: LinuxDisplayBackend::X11,
             display,
-        } => {
+        }) => {
             probe_x11(display)?;
             Ok(ResolvedLinuxBackend {
                 backend: LinuxDisplayBackend::X11,
                 fallback_from_wayland: None,
             })
         }
-        LinuxEventLoopPlan::Auto {
-            primary: LinuxDisplayBackend::Wayland,
-            fallback: Some(LinuxDisplayBackend::X11),
-        } => match probe_wayland() {
+        LinuxEventLoopPlan::WaylandThenX11 => match probe_wayland() {
             Ok(()) => Ok(ResolvedLinuxBackend {
                 backend: LinuxDisplayBackend::Wayland,
                 fallback_from_wayland: None,
@@ -221,54 +205,13 @@ where
                 })
             }
         },
-        LinuxEventLoopPlan::Auto {
-            primary: LinuxDisplayBackend::Wayland,
-            fallback: None,
-        }
-        | LinuxEventLoopPlan::Auto {
-            primary: LinuxDisplayBackend::Wayland,
-            fallback: Some(LinuxDisplayBackend::Wayland),
-        } => Ok(ResolvedLinuxBackend {
-            backend: LinuxDisplayBackend::Wayland,
-            fallback_from_wayland: None,
-        }),
-        LinuxEventLoopPlan::Auto {
-            primary: LinuxDisplayBackend::X11,
-            fallback: None,
-        }
-        | LinuxEventLoopPlan::Auto {
-            primary: LinuxDisplayBackend::X11,
-            fallback: Some(LinuxDisplayBackend::X11),
-        } => {
+        LinuxEventLoopPlan::X11Only => {
             let x11_display = env.x11_display.as_deref().unwrap_or("");
             probe_x11(x11_display)?;
             Ok(ResolvedLinuxBackend {
                 backend: LinuxDisplayBackend::X11,
                 fallback_from_wayland: None,
             })
-        }
-        LinuxEventLoopPlan::Auto {
-            primary: LinuxDisplayBackend::X11,
-            fallback: Some(LinuxDisplayBackend::Wayland),
-        } => {
-            let x11_display = env.x11_display.as_deref().unwrap_or("");
-            match probe_x11(x11_display) {
-                Ok(()) => Ok(ResolvedLinuxBackend {
-                    backend: LinuxDisplayBackend::X11,
-                    fallback_from_wayland: None,
-                }),
-                Err(x11_err) => {
-                    probe_wayland().map_err(|wayland_err| {
-                        format!(
-                            "X11 connection failed ({x11_err}); Wayland fallback failed ({wayland_err})"
-                        )
-                    })?;
-                    Ok(ResolvedLinuxBackend {
-                        backend: LinuxDisplayBackend::Wayland,
-                        fallback_from_wayland: None,
-                    })
-                }
-            }
         }
         LinuxEventLoopPlan::NoneConfigured => Err(
             "No graphical display configured (neither WAYLAND_DISPLAY, WAYLAND_SOCKET, nor DISPLAY is set); pass --display DISPLAY or use -nw for terminal mode"
@@ -290,6 +233,24 @@ pub(crate) fn is_valid_wayland_socket_fd(socket: &str) -> bool {
                 && metadata.assume_init().st_mode & libc::S_IFMT == libc::S_IFSOCK
         }
     })
+}
+
+/// Mark a valid inherited `WAYLAND_SOCKET` descriptor `FD_CLOEXEC` so child
+/// processes never inherit it after we drop the `WAYLAND_SOCKET` env var.
+#[cfg(target_os = "linux")]
+pub(crate) fn mark_wayland_socket_cloexec(socket: &str) -> bool {
+    if !is_valid_wayland_socket_fd(socket) {
+        return false;
+    }
+    let Ok(fd) = socket.parse::<i32>() else {
+        return false;
+    };
+    // SAFETY: `fd` was verified to be an open socket descriptor by `fstat`, and
+    // `F_GETFD`/`F_SETFD` only update the descriptor's own close-on-exec flag.
+    unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFD);
+        flags != -1 && libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) != -1
+    }
 }
 
 /// Apply an explicit CLI `-d` / `--display` target to the process environment
@@ -318,7 +279,11 @@ pub unsafe fn apply_explicit_display_before_threads(
         }
         LinuxDisplayBackend::Wayland => {
             // Clear `WAYLAND_SOCKET` so an inherited socket descriptor cannot
-            // shadow the explicitly named Wayland display.
+            // shadow the explicitly named Wayland display, and mark any valid
+            // socket fd `FD_CLOEXEC` so child processes do not inherit it.
+            if let Ok(socket) = std::env::var("WAYLAND_SOCKET") {
+                let _ = mark_wayland_socket_cloexec(&socket);
+            }
             unsafe {
                 std::env::set_var("WAYLAND_DISPLAY", &request.display);
                 std::env::remove_var("WAYLAND_SOCKET");

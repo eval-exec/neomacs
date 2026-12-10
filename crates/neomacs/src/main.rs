@@ -5995,7 +5995,10 @@ pub unsafe fn run(mode: RuntimeMode) {
     #[cfg(not(target_os = "linux"))]
     let explicit_display_request: Option<
         neomacs_display_runtime::display_identity::ExplicitDisplayRequest,
-    > = None;
+    > = {
+        let _ = &startup.explicit_display;
+        None
+    };
 
     // Fork before tracing, display, evaluator, or worker threads exist. The
     // original invocation exits only when Lisp calls daemon-initialized.
