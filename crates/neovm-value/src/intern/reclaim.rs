@@ -415,6 +415,10 @@ impl SymbolRegistry {
                     // `mark_pending_pinned_symbols_for_cycle` already marked
                     // `id` in `marked_symbols`, keeping both its obarray cell
                     // and any `HeapOnly` name string live across sweep. Drain.
+                    debug_assert!(
+                        is_marked(id),
+                        "pending pin drained unmarked; mark_pending_pinned_symbols_for_cycle was skipped"
+                    );
                     drained_pinned += 1;
                     if collectable.heap_only_name.is_some() {
                         drained_pinned_heap_only += 1;
