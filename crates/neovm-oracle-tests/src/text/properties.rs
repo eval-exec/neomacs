@@ -439,6 +439,35 @@ fn oracle_prop_live_syntax_table_plist_edits_change_scans() {
 }
 
 #[test]
+fn oracle_prop_live_renamed_category_after_cached_prefix_is_rechecked() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r##"
+(with-temp-buffer
+  (insert "header\n")
+  (let ((begin (point))
+        (category (make-symbol "l1-scope-category")))
+    (insert "(a)" (make-string 512 ?\s) "=b\n")
+    (let ((end (point))
+          (boundary (+ begin 515))
+          (parse-sexp-lookup-properties t))
+      (insert "footer")
+      (narrow-to-region begin end)
+      (put category 'syntax-table (string-to-syntax "("))
+      (put-text-property (1+ begin) (+ begin 2) 'syntax-table (string-to-syntax "w"))
+      (put-text-property boundary (1+ boundary) 'marker category)
+      (let* ((live (text-properties-at boundary))
+             (prefix (car (parse-partial-sexp begin boundary)))
+             (first (car (parse-partial-sexp begin end))))
+        (setcar live 'category)
+        (let ((extended (car (parse-partial-sexp begin end))))
+          (setcar live 'marker)
+          (list first prefix extended (car (parse-partial-sexp begin end))))))))
+"##;
+    let expect = expect_test::expect![[r#""OK (0 0 1 0)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
 fn oracle_prop_propertize_preserves_string() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 

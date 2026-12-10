@@ -49,6 +49,7 @@ use super::undo;
 use super::visited_file_modtime::BaseVisitedFileModtime;
 use super::visited_file_modtime::{FirstChangeModtime, VisitedFileModtime, VisitedFileModtimeSlot};
 use crate::emacs_core::display_metrics::WindowId;
+use crate::emacs_core::textprop::CharPropertyResolver;
 use neovm_value::cold_retained::ColdWorldLease;
 use neovm_value::gc_trace::GcTrace;
 use neovm_value::intern::{SymId, WellKnown, intern};
@@ -2439,6 +2440,28 @@ pub struct BufferDumpParts {
 // Buffer
 // ---------------------------------------------------------------------------
 
+/// Category-independent syntax resolution for one synchronous parse scan.
+/// The caller must discard this before running Lisp or changing the buffer.
+#[doc(hidden)]
+pub struct DirectSyntaxScan<'a> {
+    buffer: &'a Buffer,
+    resolver: &'a CharPropertyResolver<'a>,
+    range: CharRange,
+}
+
+impl DirectSyntaxScan<'_> {
+    /// Resolve a run using the scan's eligibility check at positions it covers.
+    pub fn resolve_at(&self, pos: usize) -> (usize, usize, Option<Value>) {
+        let position = CharPos0::new(pos);
+        if self.range.start() <= position && position < self.range.end() {
+            self.buffer
+                .resolve_syntax_char_run_with_memo(pos, self.resolver, true)
+        } else {
+            self.buffer.resolve_syntax_char_run(pos, self.resolver)
+        }
+    }
+}
+
 #[cfg(not(any(test, feature = "test-support")))]
 /// A single text buffer with point, mark, narrowing, markers, and local vars.
 #[derive(Clone)]
@@ -4212,6 +4235,22 @@ impl Buffer {
                 == crate::buffer::text_props::PropertyNamePresence::DefinitelyAbsent
     }
 
+    /// Admit a synchronous syntax scan whose property resolver uses no Lisp
+    /// category, alias, or default fallback.
+    #[doc(hidden)]
+    pub fn direct_syntax_scan<'a>(
+        &'a self,
+        resolver: &'a CharPropertyResolver<'a>,
+        range: CharRange,
+    ) -> Option<DirectSyntaxScan<'a>> {
+        self.syntax_run_memo_eligible(resolver)
+            .then_some(DirectSyntaxScan {
+                buffer: self,
+                resolver,
+                range,
+            })
+    }
+
     fn coalesced_syntax_run_end(
         &self,
         char_pos: CharPos0,
@@ -4291,6 +4330,15 @@ impl Buffer {
         resolver: &crate::emacs_core::textprop::CharPropertyResolver<'_>,
     ) -> (usize, usize, Option<Value>) {
         let memo_ok = self.syntax_run_memo_eligible(resolver);
+        self.resolve_syntax_char_run_with_memo(pos, resolver, memo_ok)
+    }
+
+    fn resolve_syntax_char_run_with_memo(
+        &self,
+        pos: usize,
+        resolver: &CharPropertyResolver<'_>,
+        memo_ok: bool,
+    ) -> (usize, usize, Option<Value>) {
         if memo_ok && let Some((start, end, value)) = self.text.syntax_char_run_memo_lookup(pos) {
             return (start as usize, end as usize, value);
         }

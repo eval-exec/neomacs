@@ -93,6 +93,7 @@
 
 use super::parse_loop::{
     Entry, LoopState, LoopTop, Plain, ScanEnd, ScanFinish, ScanMode, TopAction, run_parse_loop,
+    run_parse_loop_with_direct_syntax,
 };
 use super::*;
 use neovm_edit::buffer::{CharPos0, CharRange};
@@ -1372,8 +1373,15 @@ pub(super) fn parse_partial_sexp_cached(
         return (finish.state, finish.stop);
     }
     count(|stats| stats.queries += 1);
+    let direct_scan = match &props {
+        SyntaxProperties::Honor(resolver) => buf.direct_syntax_scan(
+            resolver,
+            CharRange::new(CharPos0::new(from_char), CharPos0::new(to_char)),
+        ),
+        _ => None,
+    };
     if props.symbol_mode() == neovm_value::tagged::SymbolMode::Positioned
-        || resolves_through_lisp(buf, props)
+        || (matches!(props, SyntaxProperties::Honor(_)) && direct_scan.is_none())
         || has_untracked_interval_syntax(buf, props, from_char, to_char)
     {
         count(|stats| stats.bypassed += 1);
@@ -1543,7 +1551,7 @@ pub(super) fn parse_partial_sexp_cached(
                 stats.skipped_chars += (at.char_pos - from_char) as u64;
             });
             let mut record = Record::new(at.char_pos, grid_frontier, to_char);
-            let finish = finished(run_parse_loop(
+            let finish = finished(run_parse_loop_with_direct_syntax(
                 buf,
                 table,
                 Entry::Resume {
@@ -1556,6 +1564,7 @@ pub(super) fn parse_partial_sexp_cached(
                 commentstop,
                 props,
                 escape_policy,
+                direct_scan.as_ref(),
                 &mut record,
             ));
             let result = ExactResult::of(&finish, to_char);
@@ -1574,7 +1583,7 @@ pub(super) fn parse_partial_sexp_cached(
             }
             count(|stats| stats.recorded += 1);
             let mut record = Record::new(from_char, grid_frontier, to_char);
-            let finish = finished(run_parse_loop(
+            let finish = finished(run_parse_loop_with_direct_syntax(
                 buf,
                 table,
                 Entry::Fresh {
@@ -1588,6 +1597,7 @@ pub(super) fn parse_partial_sexp_cached(
                 commentstop,
                 props,
                 escape_policy,
+                direct_scan.as_ref(),
                 &mut record,
             ));
             let result = ExactResult::of(&finish, to_char);

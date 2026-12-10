@@ -16,6 +16,7 @@ use self::forwarded_var::GnuForwardedVariable;
 use super::text_host::TextHost;
 // The variable view is EditHost::Vars; its read methods live on
 // EditVariableRead, so method resolution on the projection needs it in scope.
+use neovm_edit::buffer::buffer::DirectSyntaxScan;
 use neovm_edit::buffer::{
     Buffer, BufferManager, CharLen, CharPos0, CharRange, EmacsByteLen, EmacsBytePos, LispCharPos1,
     TextPropertyTable,
@@ -4642,6 +4643,7 @@ struct SyntaxPropRange<'a> {
     /// above, which every scanned character reads, keep the front of the
     /// struct.
     props: SyntaxProperties<'a>,
+    direct_scan: Option<&'a DirectSyntaxScan<'a>>,
     /// The property values this scan read, for a scan the parse cache
     /// records (its validation dictionary); `None` for every other scan.
     /// Written once per property run, never per character.
@@ -4737,6 +4739,7 @@ pub struct SyntaxPropRange<'a> {
     /// above, which every scanned character reads, keep the front of the
     /// struct.
     props: SyntaxProperties<'a>,
+    direct_scan: Option<&'a DirectSyntaxScan<'a>>,
     /// The property values this scan read, for a scan the parse cache
     /// records (its validation dictionary); `None` for every other scan.
     /// Written once per property run, never per character.
@@ -4807,13 +4810,18 @@ impl<'a> SyntaxPropRange<'a> {
             ascii: std::array::from_fn(|_| Cell::new(None)),
             ascii_table: Cell::new(0),
             props,
+            direct_scan: None,
             descriptors: None,
         }
     }
 
     /// A property cache that logs the values it reads ([`DescriptorLog`]).
-    fn recording(props: SyntaxProperties<'a>) -> Self {
+    fn recording(
+        props: SyntaxProperties<'a>,
+        direct_scan: Option<&'a DirectSyntaxScan<'a>>,
+    ) -> Self {
         Self {
+            direct_scan,
             descriptors: Some(RefCell::new(DescriptorLog::default())),
             ..Self::new(props)
         }
@@ -4941,7 +4949,10 @@ impl<'a> SyntaxPropRange<'a> {
         pos: usize,
         resolver: CharPropertyResolver<'_>,
     ) -> Option<Value> {
-        let (start, end, value) = buf.resolve_syntax_char_run(pos, &resolver);
+        let (start, end, value) = match self.direct_scan {
+            Some(scan) => scan.resolve_at(pos),
+            None => buf.resolve_syntax_char_run(pos, &resolver),
+        };
         self.run.set(start, end, value);
         self.note_descriptor(pos, value);
         value
