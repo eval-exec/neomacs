@@ -284,6 +284,83 @@ fn test_delete_records_marker_adjustments_for_primitive_undo() {
 }
 
 #[test]
+fn delete_records_before_change_range_markers_like_gnu() {
+    crate::test_utils::init_test_tracing();
+
+    // GNU test/src/editfns-tests.el `delete-region-undo-markers-2`:
+    // `signal_before_change` keeps the change range in a PRESERVE_VALUE marker
+    // plus start and end markers, and a delete from the hook records an undo
+    // adjustment for each of the three.
+    let result = crate::test_utils::runtime_startup_eval_one(
+        r#"(with-temp-buffer
+  (insert "1234567890")
+  (setq buffer-undo-list nil)
+  (let ((before-change-functions
+         (list (lambda (beg end) (delete-region (1- beg) (1+ end))))))
+    (delete-region 2 5))
+  (mapcar (lambda (e) (if (markerp (car-safe e)) (list 'marker (cdr e) (and (marker-buffer (car e)) t)) e))
+          buffer-undo-list))"#,
+    );
+
+    // Same form on GNU Emacs 31.1 (oracle build): three marker entries, all unchained again.
+    assert_eq!(
+        result,
+        r#"OK (("678" . 1) ("12345" . 1) (marker -1 nil) (marker -1 nil) (marker -4 nil))"#
+    );
+}
+
+#[test]
+fn before_change_hook_error_leaves_range_markers_chained_like_gnu() {
+    crate::test_utils::init_test_tracing();
+
+    // A hook that deletes over the range and then signals: GNU leaves the three markers chained
+    // (insdel.c 2363-2380), so a caught error still sees `marker-buffer` non-nil.
+    let result = crate::test_utils::runtime_startup_eval_one(
+        r#"(let (results)
+ (with-temp-buffer
+   (insert "1234567890")
+   (setq buffer-undo-list nil)
+   (let ((before-change-functions
+          (list (lambda (_b _e) (delete-region 1 6) (error "boom")))))
+     (condition-case nil (delete-region 2 5) (error nil)))
+   (mapcar (lambda (e)
+             (if (markerp (car-safe e)) (list 'marker (cdr e) (and (marker-buffer (car e)) t)) e))
+           buffer-undo-list)))"#,
+    );
+
+    // Same form on GNU Emacs 31.1 (oracle build).
+    assert_eq!(
+        result,
+        r#"OK (("12345" . 1) (marker -1 t) (marker -1 t) (marker -4 t))"#
+    );
+}
+
+#[test]
+fn before_change_functions_gets_marker_positions_after_first_change_hook_like_gnu() {
+    crate::test_utils::init_test_tracing();
+
+    // GNU passes FETCH_START/FETCH_END to before-change-functions: first-change-hook inserted "ab"
+    // at 1, so (2 5) arrives as (4 7).
+    let result = crate::test_utils::runtime_startup_eval_one(
+        r#"(with-temp-buffer
+   (insert "1234567890")
+   (set-buffer-modified-p nil)
+   (setq buffer-undo-list nil)
+   (let* (args
+          (first-change-hook (list (lambda () (goto-char 1) (insert "ab"))))
+          (before-change-functions (list (lambda (b e) (push (list b e) args)))))
+     (delete-region 2 5)
+     (list args (buffer-string) buffer-undo-list)))"#,
+    );
+
+    // Same form on GNU Emacs 31.1 (oracle build).
+    assert_eq!(
+        result,
+        r#"OK (((4 7)) "ab1567890" (("234" . 4) (1 . 3) (t . 0)))"#
+    );
+}
+
+#[test]
 fn replace_match_undo_keeps_overlay_endpoint_like_gnu() {
     crate::test_utils::init_test_tracing();
 
