@@ -70,6 +70,7 @@ impl Context {
                 if !named_call_cache.is_empty() {
                     named_call_cache.remove(&id);
                 }
+                #[cfg(feature = "jit")]
                 crate::emacs_core::jit::cache::evict_released_symbol(id);
                 neovm_value::symbol::SymbolPropertyRevision::evict(id);
                 true
