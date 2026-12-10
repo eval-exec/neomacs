@@ -5159,12 +5159,12 @@ pub(crate) fn plan_require_in_state(
         }
         None => name.clone(),
     };
-    let filename = super::load::expand_tilde(&filename);
-
     // GNU `Frequire` loads with MUST-SUFFIX = t unless the caller passed an
     // explicit FILENAME (src/fns.c), so a `require`d feature is never satisfied
     // by an extensionless file — e.g. Doom's `bin/org-capture` shell script,
     // which otherwise shadowed org's `org-capture.el` and was read as Lisp.
+    // `resolve_load_path_file_in_state` handles `~` expansion via Lisp
+    // `process-environment` and the platform home fallback (GNU `openp`).
     let requirement = super::load::LoadSuffixRequirement::for_require(filename_given);
     let filename = neovm_value::heap_types::LispString::from_utf8(&filename);
     match super::load::resolve_load_path_file_in_state(vars, buf, &filename, requirement)? {

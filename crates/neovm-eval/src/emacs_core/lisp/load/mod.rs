@@ -97,6 +97,7 @@ pub(crate) fn load_name_equal(left: &LispString, right: &LispString) -> bool {
 }
 
 #[cfg(not(unix))]
+#[allow(dead_code)]
 fn load_runtime_string(value: &LispString) -> String {
     // Issue #131: only used for tilde-expanding a load path into a Rust string;
     // a lossy UTF-8 rendering is correct here and avoids the storage-string
@@ -903,29 +904,51 @@ fn find_for_base(
         .find(|compiled| compiled.exists())
 }
 
-fn expand_tilde_path_buf(path: &LispString) -> PathBuf {
-    #[cfg(unix)]
+/// Resolve `HOME` for `load` / `openp` candidate expansion from Lisp's
+/// dynamic `process-environment` (GNU `egetenv("HOME")` in `src/fileio.c:1947`),
+/// falling back to `current_user_home_bytes()` (passwd on Unix; Windows
+/// `APPDATA` / `USERPROFILE` / `"C:/"` per GNU `src/w32.c` `init_environment`).
+fn home_directory_from_vars(vars: VariableView<'_>) -> Option<Vec<u8>> {
+    if let Some(env_list) = vars.value_by_name("process-environment")
+        && let Some(entries) = neovm_value::value::list_to_vec(&env_list)
     {
-        let bytes = path.as_bytes();
-        if bytes == b"~" {
-            if let Some(home) = std::env::var_os("HOME") {
-                return PathBuf::from(home);
+        for entry in entries {
+            let Some(string) = entry.as_lisp_string() else {
+                continue;
+            };
+            let bytes = string.as_bytes();
+            let (key, val) = match bytes.iter().position(|&b| b == b'=') {
+                Some(eq) => (&bytes[..eq], Some(&bytes[eq + 1..])),
+                None => (bytes, None),
+            };
+            let matched = if cfg!(windows) {
+                key.eq_ignore_ascii_case(b"HOME")
+            } else {
+                key == b"HOME"
+            };
+            if matched {
+                return match val {
+                    Some(home) => Some(home.to_vec()),
+                    None => {
+                        crate::emacs_core::eval::data::file_name_expand::current_user_home_bytes()
+                    }
+                };
             }
-        } else if bytes.starts_with(b"~/")
-            && let Some(home) = std::env::var_os("HOME")
-        {
-            let mut expanded = PathBuf::from(home);
-            expanded.push(std::ffi::OsString::from_vec(bytes[2..].to_vec()));
-            return expanded;
         }
-
-        load_path_buf(path)
     }
+    crate::emacs_core::eval::data::file_name_expand::current_user_home_bytes()
+}
 
-    #[cfg(not(unix))]
-    {
-        PathBuf::from(expand_tilde(&load_runtime_string(path)))
-    }
+fn default_directory_for_load(
+    vars: VariableView<'_>,
+    buf: Option<&neovm_edit::buffer::Buffer>,
+) -> LispString {
+    vars.value_in_buffer_by_name(buf, "default-directory")
+        .and_then(|v| {
+            v.is_string()
+                .then(|| v.as_lisp_string().expect("checked string").clone())
+        })
+        .unwrap_or_else(|| LispString::from_unibyte(b".".to_vec()))
 }
 
 /// Which candidates a load-path search may accept — GNU `Fload`'s NOSUFFIX and
@@ -1033,8 +1056,17 @@ pub(crate) fn find_file_in_load_path_with_flags(
     if !must_suffix {
         suffixes.push(Vec::new());
     }
-    find_lisp_file_in_load_path_with_flags(&name, load_path, no_suffix, prefer_newer, &suffixes)
-        .map(|found| load_path_buf(&found))
+    let default_dir = LispString::from_unibyte(b".".to_vec());
+    find_lisp_file_in_load_path_with_flags(
+        &name,
+        load_path,
+        &default_dir,
+        None,
+        no_suffix,
+        prefer_newer,
+        &suffixes,
+    )
+    .map(|found| load_path_buf(&found))
 }
 
 /// Resolve FILE against the evaluator's live load state.
@@ -1058,10 +1090,14 @@ pub(crate) fn resolve_load_path_file_in_state(
         .value_by_name("load-prefer-newer")
         .is_some_and(|value| value.is_truthy());
     let load_path = get_load_path(vars, buf);
+    let default_dir = default_directory_for_load(vars, buf);
+    let home_dir = home_directory_from_vars(vars);
 
     Ok(find_lisp_file_in_load_path_with_flags(
         file,
         &load_path,
+        &default_dir,
+        home_dir.as_deref(),
         exact_name_only,
         prefer_newer,
         &suffixes,
@@ -1071,12 +1107,23 @@ pub(crate) fn resolve_load_path_file_in_state(
 fn find_lisp_file_in_load_path_with_flags(
     name: &LispString,
     load_path: &[LispString],
+    default_dir: &LispString,
+    home_dir: Option<&[u8]>,
     no_suffix: bool,
     prefer_newer: bool,
     suffixes: &[Vec<u8>],
 ) -> Option<LispString> {
-    let path = expand_tilde_path_buf(name);
-    if path.is_absolute() {
+    // GNU `openp` (`src/lread.c:1794-1820`): expand candidates through
+    // `Fexpand_file_name`, which resolves `~` from Lisp `process-environment`
+    // (and Windows `APPDATA` fallback) and normalizes Windows separators.
+    if neovm_value::system_vocab::file_names::file_name_absolute_bytes_p(name.as_bytes()) {
+        let expanded =
+            crate::emacs_core::eval::data::file_name_expand::expand_file_name_lisp_with_home(
+                name,
+                Some(default_dir),
+                home_dir,
+            );
+        let path = load_path_buf(&expanded);
         return find_for_base(&path, no_suffix, prefer_newer, suffixes)
             .map(|found| load_path_lisp_string(&found));
     }
@@ -1084,7 +1131,19 @@ fn find_lisp_file_in_load_path_with_flags(
     // Emacs searches load-path directory-by-directory; suffix preference
     // is evaluated within each directory.
     for dir in load_path {
-        let full = expand_tilde_path_buf(dir).join(load_path_buf(name));
+        let expanded_dir =
+            crate::emacs_core::eval::data::file_name_expand::expand_file_name_lisp_with_home(
+                dir,
+                Some(default_dir),
+                home_dir,
+            );
+        let expanded =
+            crate::emacs_core::eval::data::file_name_expand::expand_file_name_lisp_with_home(
+                name,
+                Some(&expanded_dir),
+                home_dir,
+            );
+        let full = load_path_buf(&expanded);
         if let Some(found) = find_for_base(&full, no_suffix, prefer_newer, suffixes) {
             return Some(load_path_lisp_string(&found));
         }
@@ -2439,13 +2498,33 @@ pub(crate) fn load_file_with_options(
     path: &Path,
     options: LoadOptions,
 ) -> Result<Value, EvalError> {
-    let expanded = expand_tilde(&path.to_string_lossy());
-    let path = std::path::Path::new(&expanded);
-    tracing::info!("load {}", path.display());
-    let requested = load_path_lisp_string(path);
+    let raw = load_path_lisp_string(path);
+    let expanded_lisp = if raw.as_bytes() == b"~"
+        || raw.as_bytes().starts_with(b"~/")
+        || (cfg!(windows) && raw.as_bytes().starts_with(b"~\\"))
+    {
+        let default_dir =
+            default_directory_for_load(eval.variables(), eval.edit.buffers.current_buffer());
+        let home_dir = home_directory_from_vars(eval.variables());
+        crate::emacs_core::eval::data::file_name_expand::expand_file_name_lisp_with_home(
+            &raw,
+            Some(&default_dir),
+            home_dir.as_deref(),
+        )
+    } else {
+        raw
+    };
+    let expanded_path = load_path_buf(&expanded_lisp);
+    tracing::info!("load {}", expanded_path.display());
+    let requested = load_path_lisp_string(&expanded_path);
     eval.with_load_turn(|eval, turn| {
         load_file_with_requested_and_found_options(
-            eval, turn, path, &requested, &requested, options,
+            eval,
+            turn,
+            &expanded_path,
+            &requested,
+            &requested,
+            options,
         )
     })
 }
@@ -7394,12 +7473,13 @@ pub(crate) fn reload_written_bootstrap_dump(
 }
 
 /// Expand `~/` prefix to the HOME directory, matching GNU Emacs's
-/// `Fsubstitute_in_file_name` (lread.c:1155).
+/// `get_homedir` fallback on Windows when `HOME` is unset.
+#[allow(dead_code)]
 pub(crate) fn expand_tilde(path: &str) -> String {
-    if path.starts_with("~/")
-        && let Some(home) = std::env::var_os("HOME")
+    if (path.starts_with("~/") || (cfg!(windows) && path.starts_with(r"~\")))
+        && let Some(home) = crate::emacs_core::eval::data::file_name_expand::home_env_bytes()
     {
-        return format!("{}{}", home.to_string_lossy(), &path[1..]);
+        return format!("{}{}", String::from_utf8_lossy(&home), &path[1..]);
     }
     path.to_string()
 }
