@@ -3431,19 +3431,20 @@ impl LayoutEngine {
                     };
                     request_frame_relayout!('frame_layout, request);
                 }
-            } else {
+            } else if layout_coordinator.retry_count() > 0 {
                 // A mid-pass hook (e.g. `pre-redisplay-function` during a
                 // `force_start` clamp) may mutate face definitions on a GUI
-                // frame and trigger a converging relayout. Refresh the GUI
-                // resolver, metrics, epoch, and arena before re-laying out
-                // earlier windows so they pick up the updated definitions.
-                let refreshed = evaluator.sync_runtime_faces_for_frame(frame_id);
+                // frame and trigger a converging relayout. Check the cheap
+                // face epoch first so attempt 0 and non-face retries do zero
+                // extra work on the GUI hot path, and only sync/realize faces
+                // when `face_change_count` actually moved or a refresh was
+                // explicitly requested.
                 let live_face_epoch = FaceEpoch::new(evaluator.face_change_count());
-                if refreshed
-                    || live_face_epoch != frame_face_epoch
+                if live_face_epoch != frame_face_epoch
                     || resolver_face_change_count != live_face_epoch.get()
                     || matches!(resolver_refresh, FaceResolverRefresh::Required)
                 {
+                    evaluator.sync_runtime_faces_for_frame(frame_id);
                     let Some(fresh_font_inputs) =
                         self.prepare_frame_font_inputs(evaluator, frame_id)
                     else {
