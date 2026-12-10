@@ -852,3 +852,7 @@ pub use define_subrs;
 #[cfg(test)]
 #[path = "tests/subr_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/stub_display_name_guard.rs"]
+mod stub_display_name_guard;
