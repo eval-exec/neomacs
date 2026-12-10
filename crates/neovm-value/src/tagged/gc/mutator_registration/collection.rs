@@ -134,7 +134,25 @@ impl CollectionReport {
     }
 }
 
+/// Whether `supported_at` is running during era admission (where an in-flight
+/// hash-table custom `:test` callback or authority borrow is transient and
+/// retryable) or during an active stop in `collect_stopped_kind` (where all
+/// mutators are already stopped and `b14a2` guarantees `test_depth == 0` and
+/// `authority == 0`, so any non-zero value cannot clear by retrying).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::tagged::gc) enum SupportedPhase {
+    Admission,
+    Stopped,
+}
+
 pub(in crate::tagged::gc) fn supported(heap: &TaggedHeap) -> Result<(), CollectionError> {
+    supported_at(heap, SupportedPhase::Admission)
+}
+
+pub(in crate::tagged::gc) fn supported_at(
+    heap: &TaggedHeap,
+    phase: SupportedPhase,
+) -> Result<(), CollectionError> {
     // B14c: `gc-memory-telemetry` builds are now admitted directly;
     // `StoppedCollectorJob::run` installs a RAII `StoppedTelemetryGuard`
     // aggregating all peer `PublishedGcImage` + `CollectionWork` buffers so
@@ -209,28 +227,55 @@ pub(in crate::tagged::gc) fn supported(heap: &TaggedHeap) -> Result<(), Collecti
                         ptr.cast_mut().cast(),
                         |ht| (ht.weakness, ht.data.pending_entries().is_none()),
                     );
-                    let eligible = pending_clear && depth == 0 && authority == 0;
                     let permanently_black = (*header).generation.permanent()
                         || (!(*header).flags.boxed() && heap.partition_dump && heap.dump_blackened);
                     let registered_if_permanent = !permanently_black
                         || heap
                             .always_swept_weak_tables_set
                             .contains(&object.cast_mut());
-                    let admitted = eligible && registered_if_permanent;
-                    if weakness.is_some() && !admitted {
-                        tracing::error!(
-                            ?weakness,
-                            pending_clear,
-                            depth,
-                            authority,
-                            permanently_black,
-                            registered_if_permanent,
-                            "A5 unsupported weak hash payload"
-                        );
-                        Err(RendezvousError::Publication)
-                    } else {
-                        Ok(())
+                    if weakness.is_some() {
+                        // B14a residual (Lead Condition 4): weak tables are
+                        // hydrated at pdump load and permanent/post-partition
+                        // weak tables are registered in
+                        // `always_swept_weak_tables_set` at promotion/load.
+                        // Violating either is a structural collector invariant
+                        // failure (`Poisoned`), never a user-reachable refusal.
+                        if !pending_clear || !registered_if_permanent {
+                            tracing::error!(
+                                ?weakness,
+                                pending_clear,
+                                permanently_black,
+                                registered_if_permanent,
+                                "B14a structural weak-hash invariant violated"
+                            );
+                            return Err(RendezvousError::Poisoned);
+                        }
+                        // Active custom `:test` callback (`depth != 0`) or
+                        // table authority borrow (`authority != 0`):
+                        // - At `Admission` (e.g. mid-command opt-in called
+                        //   inside a custom `:test`), this is transient ->
+                        //   `RendezvousError::Busy` so the caller retries once
+                        //   the callback unwinds instead of latching permanent
+                        //   `Refused`.
+                        // - At `Stopped` (`collect_stopped_kind`), all mutators
+                        //   are already stopped (`b14a2` forbids parking with
+                        //   `test_depth > 0`), so retrying cannot clear it ->
+                        //   non-retryable `RendezvousError::Publication`.
+                        if depth != 0 || authority != 0 {
+                            tracing::debug!(
+                                ?phase,
+                                ?weakness,
+                                depth,
+                                authority,
+                                "weak hash table busy during preflight"
+                            );
+                            return match phase {
+                                SupportedPhase::Admission => Err(RendezvousError::Busy),
+                                SupportedPhase::Stopped => Err(RendezvousError::Publication),
+                            };
+                        }
                     }
+                    Ok(())
                 }
                 // These own mutable Lisp edges, not just native identities.
                 // The keeper job retains its real AllStopped scope across
@@ -292,6 +337,15 @@ pub(super) fn supported_for_test(heap: &TaggedHeap) -> Result<(), CollectionErro
     supported(heap)
 }
 
+fn map_supported_to_registration(error: CollectionError) -> RegistrationError {
+    match error {
+        RendezvousError::Busy => RegistrationError::Busy,
+        RendezvousError::Poisoned => RegistrationError::Poisoned,
+        RendezvousError::Registration(reg) => reg,
+        _ => RegistrationError::Publication,
+    }
+}
+
 impl<'heap, K: EraKeeper> EraCore<'heap, K> {
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn admit_rooted_with_weak_tables_for_test<
@@ -317,9 +371,9 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
         } else {
             WeakSweepPermit::mint(collector.registration_heap_mut(), keeper, tables).and_then(
                 |permit| {
-                    supported(collector.registration_heap_mut())
+                    supported_at(collector.registration_heap_mut(), SupportedPhase::Admission)
                         .map(|()| permit)
-                        .map_err(|_| RegistrationError::Publication)
+                        .map_err(map_supported_to_registration)
                 },
             )
         };
@@ -369,7 +423,8 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
         let validation = if roots.heap_identity() != collector.heap_identity() {
             Err(RegistrationError::WrongHeap)
         } else {
-            supported(collector.registration_heap_mut()).map_err(|_| RegistrationError::Publication)
+            supported_at(collector.registration_heap_mut(), SupportedPhase::Admission)
+                .map_err(map_supported_to_registration)
         };
         if let Err(reason) = validation {
             return Err(checked.refuse(reason));
@@ -1046,7 +1101,9 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
                     self.registry.as_ref().expect("live era registry"),
                 )?;
             }
-            collector_tables::with_stopped_tables(heap, stopped, |heap| supported(heap))??;
+            collector_tables::with_stopped_tables(heap, stopped, |heap| {
+                supported_at(heap, SupportedPhase::Stopped)
+            })??;
             facade_mark::CollectorQuiescence::check(heap).map_err(|_| RendezvousError::Busy)?;
             crate::tagged::transport::collect_shared_root_gc_roots(heap, &mut roots);
         }
@@ -1807,6 +1864,76 @@ mod post_swap_tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn b14a_supported_at_classifies_transient_busy_vs_stopped_vs_structural_poisoned() {
+        use crate::tagged::header::{HashTableObj, ImageResident};
+        use crate::value::{HashTableTest, HashTableWeakness, LispHashTable};
+
+        let mut heap = TaggedHeap::new();
+        let table = heap.alloc_hash_table(LispHashTable::new_with_options(
+            HashTableTest::Eq,
+            4,
+            Some(HashTableWeakness::Key),
+            1.5,
+            0.8125,
+        ));
+        let ptr = table
+            .as_veclike_ptr()
+            .unwrap()
+            .cast::<HashTableObj>()
+            .cast_mut();
+
+        assert_eq!(supported_at(&heap, SupportedPhase::Admission), Ok(()));
+        assert_eq!(supported_at(&heap, SupportedPhase::Stopped), Ok(()));
+
+        // Transient test_depth / authority holds: Busy at Admission, non-retryable
+        // Publication at Stopped (all mutators already stopped).
+        // SAFETY: sole owner of `heap` and rooted `ptr` in unit test.
+        unsafe {
+            (*ptr).test_depth.store(1, Ordering::Release);
+            assert_eq!(
+                supported_at(&heap, SupportedPhase::Admission),
+                Err(RendezvousError::Busy)
+            );
+            assert_eq!(
+                supported_at(&heap, SupportedPhase::Stopped),
+                Err(RendezvousError::Publication)
+            );
+            (*ptr).test_depth.store(0, Ordering::Release);
+
+            (*ptr).authority.store(1, Ordering::Release);
+            assert_eq!(
+                supported_at(&heap, SupportedPhase::Admission),
+                Err(RendezvousError::Busy)
+            );
+            assert_eq!(
+                supported_at(&heap, SupportedPhase::Stopped),
+                Err(RendezvousError::Publication)
+            );
+            (*ptr).authority.store(0, Ordering::Release);
+
+            // Structural invariant violation (unhydrated weak table) -> Poisoned.
+            (*ptr).table.set_pending_dump_entries(Vec::new());
+            assert_eq!(
+                supported_at(&heap, SupportedPhase::Admission),
+                Err(RendezvousError::Poisoned)
+            );
+            (*ptr).table.hydrate_pending();
+
+            // Structural invariant violation (unregistered permanent weak table) -> Poisoned.
+            let saved_gen = (*ptr).header.gc.generation;
+            let saved_tenured = (*ptr).header.gc.tenured;
+            (*ptr).header.gc.make_permanent(&ImageResident::for_test());
+            assert_eq!(
+                supported_at(&heap, SupportedPhase::Admission),
+                Err(RendezvousError::Poisoned)
+            );
+            (*ptr).header.gc.generation = saved_gen;
+            (*ptr).header.gc.tenured = saved_tenured;
+        }
+        assert_eq!(supported_at(&heap, SupportedPhase::Admission), Ok(()));
     }
 
     #[cfg(feature = "gc-memory-telemetry")]

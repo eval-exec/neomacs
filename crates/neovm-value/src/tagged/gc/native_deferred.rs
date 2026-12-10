@@ -121,9 +121,14 @@ impl Drop for PendingNativeDestroys {
                         // a teardown hook; the box is inert.
                         unsafe { drop(Box::from_raw(object)) };
                     }
-                    // With the feature the explicit destructor borrows runtime
-                    // registries; retain the box during automatic teardown,
-                    // matching `ReclamationMode::DropFallback`.
+                    // With the feature the explicit destructor locks the shared
+                    // `SQLITE_REGISTRY` (matching `ReclamationMode::Explicit`).
+                    // Retain the box during automatic `DropFallback` so bare
+                    // `drop(heap)` never touches `SQLITE_REGISTRY` (pinned by
+                    // `heap_drop_retains_sqlite_resources_without_registry_borrow`);
+                    // `World::drop` purges all remaining handles for the World
+                    // via `retire_sqlite_world(heap_identity)` after all
+                    // Contexts and keeper leases have dropped.
                 }
             }
         }

@@ -88,7 +88,6 @@ pub(crate) enum LiveEraOpenError {
     Closing,
     SeatPark,
     DrainFailed,
-    HeapUnsupported,
     DisplayAuthorityBusy,
     ObservationCertificatesHeld,
     TransferFailed,
@@ -1860,14 +1859,31 @@ impl Context {
             .map_err(|_| LiveEraOpenError::DrainFailed)?;
         let mut admission = Gen1Admission::check(collector);
         if let Err(err) = admission.preflight_era_supported() {
-            tracing::warn!(?err, "E6-P.4 heap stopped-collection preflight refused");
             drop(admission);
-            return Err(LiveEraOpenError::HeapUnsupported);
+            return match err {
+                RendezvousError::Busy => {
+                    tracing::debug!(
+                        "E6-P.4 heap preflight transiently busy (active weak hash-table test/authority)"
+                    );
+                    Err(LiveEraOpenError::GcBusy)
+                }
+                other => {
+                    tracing::error!(
+                        ?other,
+                        "E6-P.4 structural heap preflight invariant violated"
+                    );
+                    debug_assert!(
+                        false,
+                        "B14a/b/c structural heap preflight invariant violated: {other:?}"
+                    );
+                    Err(LiveEraOpenError::DrainFailed)
+                }
+            };
         }
 
         // Step 11 P3 M2 / N4: drop memoized `CollectionReads` observation
         // certificates ONLY after every fallible preflight (`DrainFailed`,
-        // `SeatPark`, `NotSolo`, `KeeperStartFailed` spawn, `HeapUnsupported`,
+        // `SeatPark`, `NotSolo`, `KeeperStartFailed` spawn, `GcBusy`,
         // `InjectedFault`) has succeeded, and BEFORE bumping `function_epoch`
         // (`invalidate_function_bindings_for_era_open`) so a
         // `DisplayAuthorityBusy` retry leaves `function_epoch` untouched.
