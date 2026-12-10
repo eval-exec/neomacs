@@ -4472,10 +4472,24 @@ impl TextPropertyTable {
     }
 
     /// Query historical native names and the current keys in exposed spines.
+    #[inline]
     pub fn property_name_presence(&self, name: Value) -> PropertyNamePresence {
         if self.intervals.is_empty() {
             return PropertyNamePresence::DefinitelyAbsent;
         }
+        let indexed = self.property_names.borrow().presence(name);
+        // Reconciliation can add names to the conservative index. A possible
+        // hit already gives the final answer.
+        if indexed == PropertyNamePresence::PossiblyPresent
+            || self.indexed_property_names_cover_all_plists()
+        {
+            return indexed;
+        }
+        self.property_name_presence_with_plist_observations(name)
+    }
+
+    #[cold]
+    fn property_name_presence_with_plist_observations(&self, name: Value) -> PropertyNamePresence {
         self.refresh_plist_observations();
         if !self.plist_revisions.typed_writes_are_current()
             || self.property_names.borrow().presence(name) == PropertyNamePresence::PossiblyPresent

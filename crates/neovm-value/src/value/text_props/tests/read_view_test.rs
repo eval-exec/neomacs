@@ -646,6 +646,40 @@ fn bounded_name_queries_see_a_detached_copy_before_reconciliation() {
 }
 
 #[test]
+fn property_name_presence_keeps_indexed_answers_on_the_native_index() {
+    let indexed = Value::symbol("indexed-name");
+    let renamed = Value::symbol("renamed-outside-native-index");
+    let table = make_table(&[(0, 1, Value::list(vec![indexed, Value::T]))]);
+    PLIST_OBSERVATION_REFRESHES.with(|refreshes| refreshes.set(0));
+
+    assert_eq!(
+        table.property_name_presence(indexed),
+        PropertyNamePresence::PossiblyPresent
+    );
+    assert_eq!(
+        table.property_name_presence(renamed),
+        PropertyNamePresence::DefinitelyAbsent
+    );
+    assert_eq!(PLIST_OBSERVATION_REFRESHES.with(Cell::get), 0);
+
+    let sibling = table.clone();
+    sibling
+        .expose_properties_plist_at_char_pos(CharPos0::ZERO)
+        .set_car(renamed);
+    PLIST_OBSERVATION_REFRESHES.with(|refreshes| refreshes.set(0));
+    assert_eq!(
+        table.property_name_presence(indexed),
+        PropertyNamePresence::PossiblyPresent
+    );
+    assert_eq!(PLIST_OBSERVATION_REFRESHES.with(Cell::get), 0);
+    assert_eq!(
+        table.property_name_presence(renamed),
+        PropertyNamePresence::PossiblyPresent
+    );
+    assert_ne!(PLIST_OBSERVATION_REFRESHES.with(Cell::get), 0);
+}
+
+#[test]
 fn exposed_name_cache_observes_mutation_and_scopes_outer_dependency() {
     let historical = Value::symbol("exposed-name-historical");
     let renamed = Value::symbol("exposed-name-renamed");
