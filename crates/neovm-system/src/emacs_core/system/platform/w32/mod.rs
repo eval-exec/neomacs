@@ -10,6 +10,17 @@
 pub(crate) mod filesystem;
 #[cfg(windows)]
 pub(crate) use neovm_value::system_vocab::w32_security as security;
+#[cfg(all(windows, not(feature = "test-support")))]
+pub(crate) mod select;
+// TEST-SUPPORT-VIS: core's re-homed w32 tests exercise the full
+// `Context`-backed clipboard subrs on all platforms via the in-memory backend.
+#[cfg(feature = "test-support")]
+pub mod select;
+#[cfg(windows)]
+pub(crate) use select::{
+    w32_get_clipboard_data, w32_get_clipboard_data_media, w32_selection_exists_p,
+    w32_selection_targets, w32_set_clipboard_data,
+};
 #[cfg(not(feature = "test-support"))]
 mod shell;
 // TEST-SUPPORT-VIS: core's re-homed w32 tests call the pure URL-rewrite
@@ -53,7 +64,18 @@ pub fn register_bootstrap_symbols(obarray: &mut Obarray) {
     register_w32font_symbols(obarray);
     register_w32dwrite_symbols(obarray);
     register_w32console_symbols(obarray);
+    register_w32select_symbols(obarray);
     register_windows_dynamic_library_versions(obarray);
+}
+
+fn register_w32select_symbols(obarray: &mut Obarray) {
+    // GNU `syms_of_w32select` (`src/w32select.c:1316-1343`): runtime startup
+    // (`globals_of_w32select` via `post_image_init`) upgrades
+    // `selection-coding-system` to `utf-16le-dos` on Windows NT.
+    defsym(obarray, "CLIPBOARD");
+    defsym(obarray, "utf-16le-dos");
+    defvar_lisp(obarray, "selection-coding-system", Value::NIL);
+    defvar_lisp(obarray, "next-selection-coding-system", Value::NIL);
 }
 
 #[cfg(windows)]
