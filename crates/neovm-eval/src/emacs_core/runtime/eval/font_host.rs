@@ -421,6 +421,7 @@ fn wire_text(text: &Option<neovm_value::heap_types::LispString>) -> Option<WireT
 pub struct FontSpecRequestWire {
     selection: u8,
     frame: u64,
+    driver: Option<neovm_value::intern::SymId>,
     family: Option<WireText>,
     registry: Option<WireText>,
     lang: Option<WireText>,
@@ -439,6 +440,7 @@ impl FontSpecRequestWire {
                 super::FontSpecSelection::OpenBySpec => 2,
             },
             frame: request.frame_id.0,
+            driver: request.driver,
             family: wire_text(&request.family),
             registry: wire_text(&request.registry),
             lang: wire_text(&request.lang),
@@ -458,6 +460,7 @@ impl FontSpecRequestWire {
                 _ => return None,
             },
             frame_id: FrameId(self.frame),
+            driver: self.driver,
             family: self.family.map(WireText::into_lisp),
             registry: self.registry.map(WireText::into_lisp),
             lang: self.lang.map(WireText::into_lisp),
@@ -485,6 +488,7 @@ impl FontSpecRequestWire {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FontSpecMatchWire {
     coverage_handle: Option<u32>,
+    driver: Option<neovm_value::intern::SymId>,
     family: WireText,
     foundry: Option<WireText>,
     registry: Option<WireText>,
@@ -500,6 +504,7 @@ impl FontSpecMatchWire {
     fn from_match(matched: &super::ResolvedFontSpecMatch) -> Self {
         Self {
             coverage_handle: matched.coverage_handle.map(|handle| handle.get()),
+            driver: matched.driver,
             family: WireText::from_lisp(&matched.family),
             foundry: wire_text(&matched.foundry),
             registry: wire_text(&matched.registry),
@@ -519,6 +524,7 @@ impl FontSpecMatchWire {
                 Some(raw) => Some(neovm_value::display_vocab::FontEntityHandle::new(raw)?),
                 None => None,
             },
+            driver: self.driver,
             family: self.family.into_lisp(),
             foundry: self.foundry.map(WireText::into_lisp),
             registry: self.registry.map(WireText::into_lisp),

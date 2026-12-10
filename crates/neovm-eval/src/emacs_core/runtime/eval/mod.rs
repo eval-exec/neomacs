@@ -2804,6 +2804,9 @@ pub struct GuiFrameHostSize {
 pub struct FontSpecResolveRequest {
     pub selection: FontSpecSelection,
     pub frame_id: neovm_value::display_vocab::FrameId,
+    /// GNU `:type` (`FONT_TYPE_INDEX`). Compared by symbol identity, including
+    /// uninterned symbols (`src/font.c:2834, 2903`).
+    pub driver: Option<SymId>,
     pub family: Option<neovm_value::heap_types::LispString>,
     pub registry: Option<neovm_value::heap_types::LispString>,
     pub lang: Option<neovm_value::heap_types::LispString>,
@@ -3042,6 +3045,8 @@ impl ResolvedFrameFont {
 pub struct ResolvedFontSpecMatch {
     /// Exact host selection, retained independently of public font properties.
     pub coverage_handle: Option<neovm_value::display_vocab::FontEntityHandle>,
+    /// GNU `FONT_TYPE_INDEX` driver symbol for the owning platform backend.
+    pub driver: Option<SymId>,
     pub family: neovm_value::heap_types::LispString,
     pub foundry: Option<neovm_value::heap_types::LispString>,
     pub registry: Option<neovm_value::heap_types::LispString>,

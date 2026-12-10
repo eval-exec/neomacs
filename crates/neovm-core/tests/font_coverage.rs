@@ -21,6 +21,7 @@ impl DisplayHost for CoverageHost {
     ) -> Result<Option<ResolvedFontSpecMatch>, String> {
         Ok(Some(ResolvedFontSpecMatch {
             coverage_handle: FontEntityHandle::new(1),
+            driver: None,
             family: LispString::from_utf8("Coverage Fixture"),
             foundry: None,
             registry: None,

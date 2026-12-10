@@ -7,6 +7,7 @@
 ;; font-object's public properties and metrics, the per-entity same-size
 ;; identity, and the error data for bad entity/size/frame arguments.
 
+(require 'descr-text)
 (require 'json)
 (setq inhibit-startup-screen t initial-scratch-message nil create-lockfiles nil)
 (menu-bar-mode -1)
@@ -32,7 +33,32 @@
 
 (defun font-open-probe ()
   (condition-case err
-      (let* ((entity (find-font (font-spec :family "DejaVu Sans Mono")))
+      (let* ((probe-buf (get-buffer-create "*font-open-probe*"))
+             (_ (with-current-buffer probe-buf
+                  (erase-buffer)
+                  (insert "a")
+                  (goto-char (point-min))))
+             (_ (progn
+                  (switch-to-buffer probe-buf)
+                  (redisplay t)))
+             (font-at-1 (font-at 1))
+             (icf-1 (car (internal-char-font 1 ?a)))
+             (dcd-1 (describe-char-display 1 ?a))
+             (dcd-prefix (and (stringp dcd-1) (car (split-string dcd-1 ":"))))
+             (entity (find-font (font-spec :family "DejaVu Sans Mono")))
+             (listed-entity (car (list-fonts (font-spec :family "DejaVu Sans Mono"))))
+             (active-type (and entity (font-get entity :type)))
+             (entity-matching-type
+              (and active-type
+                   (find-font (font-spec :family "DejaVu Sans Mono" :type active-type))))
+             (entity-bogus-type
+              (find-font (font-spec :family "DejaVu Sans Mono" :type 'neomacs-bogus-backend)))
+             (entity-uninterned-type
+              (and active-type
+                   (find-font (font-spec :family "DejaVu Sans Mono"
+                                         :type (make-symbol (symbol-name active-type))))))
+             (info-bogus-type
+              (font-info (font-spec :family "DejaVu Sans Mono" :type 'neomacs-bogus-backend)))
              (opened (and entity (open-font entity)))
              (opened-20 (and entity (open-font entity 20)))
              (opened-0 (and entity (open-font entity 0)))
@@ -95,7 +121,10 @@
            (graphic . t)
            (entity-family . ,(font-open-symbol-name (font-get entity :family)))
            (entity-weight . ,(font-open-symbol-name (font-get entity :weight)))
+           (entity-type . ,(font-open-symbol-name (font-get entity :type)))
+           (list-entity-type . ,(font-open-symbol-name (and listed-entity (font-get listed-entity :type))))
            (open-nil-type . ,(font-open-symbol-name (type-of opened)))
+           (open-nil-font-type . ,(font-open-symbol-name (font-get opened :type)))
            (open-nil-size . ,(aref query-nil 2))
            (open-nil-get-size . ,(font-get opened :size))
            (open-20-size . ,(aref query 2))
@@ -106,6 +135,15 @@
            (open-20-average-width . ,(aref query 7))
            (open-20-family . ,(font-open-symbol-name (font-get opened-20 :family)))
            (open-20-weight . ,(font-open-symbol-name (font-get opened-20 :weight)))
+           (open-20-font-type . ,(font-open-symbol-name (font-get opened-20 :type)))
+           (font-at-type . ,(font-open-symbol-name (and font-at-1 (font-get font-at-1 :type))))
+           (icf-type . ,(font-open-symbol-name (and icf-1 (font-get icf-1 :type))))
+           (describe-char-display-prefix . ,dcd-prefix)
+           (find-matching-type . ,(font-open-symbol-name (and entity-matching-type (font-get entity-matching-type :type))))
+           (find-bogus-type-nil . ,(if (null entity-bogus-type) t :json-false))
+           (find-uninterned-type-nil . ,(if (null entity-uninterned-type) t :json-false))
+           (font-info-bogus-type-nil . ,(if (null info-bogus-type) t :json-false))
+           (font-spec-default-type . ,(font-open-symbol-name (font-get (font-spec) :type)))
            (open-20-get-size . ,(font-get opened-20 :size))
            (open-20-info-pixel . ,(aref info 2))
            (open-20-info-space . ,(aref info 10))

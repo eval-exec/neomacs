@@ -1380,6 +1380,72 @@ fn entity_listing_restricts_the_driver_before_enumeration() {
 }
 
 #[test]
+fn resolve_entity_enforces_driver_identity_and_reports_gnu_driver_per_backend() {
+    struct KindBackend {
+        kind: FontBackendKind,
+        candidates: Vec<FontCandidate>,
+    }
+
+    impl FontBackend for KindBackend {
+        fn kind(&self) -> FontBackendKind {
+            self.kind
+        }
+        fn list_families(&self) -> Vec<FontFamilyName> {
+            Vec::new()
+        }
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+        fn family_prefers_monospace(&self, _: &str) -> bool {
+            false
+        }
+        fn list_candidates(&self, _: &FontCandidateQuery) -> Vec<FontCandidate> {
+            self.candidates.clone()
+        }
+        fn advance_catalog_generation(&mut self) {}
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    for (kind, expected_name, wrong_name) in [
+        (FontBackendKind::Fontconfig, "ftcrhb", "mac-ct"),
+        (FontBackendKind::CoreText, "mac-ct", "ns"),
+        (FontBackendKind::DirectWrite, "harfbuzz", "directwrite"),
+    ] {
+        let resolver = FontResolver::new(Box::new(KindBackend {
+            kind,
+            candidates: vec![candidate("Fixture Sans", 400, FontSlant::Normal, 100)],
+        }));
+        let base_query = FontEntityQuery::new(FontFamilyName::new("Fixture Sans"));
+        let unrestricted = resolver
+            .resolve_entity(&base_query)
+            .expect("unrestricted query resolves");
+        assert_eq!(unrestricted.driver, Some(intern(expected_name)));
+
+        let matching = resolver
+            .resolve_entity(&base_query.clone().with_driver(intern(expected_name)))
+            .expect("matching driver resolves");
+        assert_eq!(matching.driver, Some(intern(expected_name)));
+
+        assert!(
+            resolver
+                .resolve_entity(&base_query.clone().with_driver(intern(wrong_name)))
+                .is_none(),
+            "{kind:?} must reject foreign driver {wrong_name}"
+        );
+        assert!(
+            resolver
+                .resolve_entity(&base_query.clone().with_driver(
+                    neovm_core::emacs_core::intern::make_uninterned_symbol(expected_name,)
+                ))
+                .is_none(),
+            "{kind:?} must compare driver symbols by identity (EQ)"
+        );
+    }
+}
+
+#[test]
 fn entity_listing_spacing_constraint_accepts_absent_catalog_spacing() {
     let mut proportional = candidate("Fixture Sans", 400, FontSlant::Normal, 0);
     proportional.matched.metadata.spacing = None;
