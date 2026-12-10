@@ -116,6 +116,11 @@ pub(super) struct OwnerLocalSection<'f, 'g, 'p, 'era, A> {
     /// The owner's allocation book (ALLOCATION A1). Closed, and the close
     /// verified, before every publication of the owner's roots.
     book: OwnerAlloc,
+    /// The owner's Mutator registry entry, taken from the port's Mutator in
+    /// [`Self::enter`]. The entry is the same in every Mutator mode, so a
+    /// section that exists carries what [`SerialOwnerPort`] polls through:
+    /// building the port cannot fail.
+    entry: Arc<MutatorEntry>,
 }
 
 impl<A> Drop for OwnerLocalSection<'_, '_, '_, '_, A> {
@@ -188,6 +193,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         let state = frame.take_state().ok_or(PreDetachParkError::RebindBusy)?;
         let heap = state.home.heap;
         let owner_key = state.port.mutator_view().key();
+        let entry = state.port.mutator_view().entry();
         let mut section = Self {
             frame,
             phase: Phase::Serial,
@@ -204,6 +210,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             stats,
             local_stats: LocalEscapeStats::default(),
             book: new_owner_book(owner_key, owner_reserves, ev.gc_stress),
+            entry,
         };
         // The owner's first detach: no ticketed work has run, nothing is
         // held outside the Context.
@@ -238,7 +245,10 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             Err(error) => return Err((state, PreDetachParkError::OwnerBook(error))),
         };
         let roots = OwnerRoots::new(ev, heap, carried, &closed).into_vec();
-        let Some(epoch) = state.port.collect_root_epoch() else {
+        let epoch = state.port.collect_root_epoch();
+        #[cfg(test)]
+        let epoch = epoch.filter(|_| !FORCE_SECTION_REFUSED_FOR_TEST.load(Ordering::Relaxed));
+        let Some(epoch) = epoch else {
             return Err((state, PreDetachParkError::MissingEpoch));
         };
         // The detach mints what the owner may read of the World until its
@@ -748,7 +758,10 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
 
 /// Test-only: report the next admitted thread functions as not executing
 /// verified ops, so the owner path takes its [`OwnerEntryRefusal::ProofMismatch`]
-/// refusal (admission rules that out in production).
+/// refusal. Production reaches it only through a lazy cell whose published
+/// admission range and live frame disagree (see
+/// [`entry_executes_verified_ops`]); no known writer builds one, so this
+/// hook stands in for it.
 #[cfg(test)]
 static FORCE_PROOF_MISMATCH_FOR_TEST: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -772,35 +785,88 @@ impl Drop for ForceProofMismatchForTest {
     }
 }
 
-/// Test-only: build no serial owner port for the next entered sections, so
-/// the owner path takes its [`OwnerEntryRefusal::NoSerialPort`] refusal (an
-/// entered section always has a running mutator in production).
+/// Test-only: report no collect-root epoch to the next detaches, so
+/// [`OwnerLocalSection::enter`] refuses with
+/// [`PreDetachParkError::MissingEpoch`] through its real recovery path (the
+/// book already closed, the rebind state put back) and the owner path takes
+/// its [`OwnerEntryRefusal::SectionRefused`] refusal. Production reaches
+/// that refusal when `ChannelPort::collect_root_epoch` or the host's detach
+/// refuses; no row can make either refuse on demand.
 #[cfg(test)]
-static FORCE_NO_SERIAL_PORT_FOR_TEST: std::sync::atomic::AtomicBool =
+static FORCE_SECTION_REFUSED_FOR_TEST: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// RAII scope of [`FORCE_NO_SERIAL_PORT_FOR_TEST`].
+/// RAII scope of [`FORCE_SECTION_REFUSED_FOR_TEST`].
 #[cfg(test)]
-pub(super) struct ForceNoSerialPortForTest(());
+pub(super) struct ForceSectionRefusedForTest(());
 
 #[cfg(test)]
-impl ForceNoSerialPortForTest {
+impl ForceSectionRefusedForTest {
     pub(super) fn arm() -> Self {
-        FORCE_NO_SERIAL_PORT_FOR_TEST.store(true, Ordering::Relaxed);
+        FORCE_SECTION_REFUSED_FOR_TEST.store(true, Ordering::Relaxed);
         Self(())
     }
 }
 
 #[cfg(test)]
-impl Drop for ForceNoSerialPortForTest {
+impl Drop for ForceSectionRefusedForTest {
     fn drop(&mut self) {
-        FORCE_NO_SERIAL_PORT_FOR_TEST.store(false, Ordering::Relaxed);
+        FORCE_SECTION_REFUSED_FOR_TEST.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Test-only: arm `debug-on-next-call` once, from the owner's own thread,
+/// under its entry ticket, just before the owner reads it
+/// ([`OwnerEntryRefusal::DebugOnNextCall`]). It writes the variable's
+/// `DEFVAR_BOOL` cell ([`Context::debug_on_next_call_cell`]), as Lisp's
+/// `setq` would, and arms no frame. Arming from Lisp cannot reach the
+/// owner's entry: Main's next call (the `thread-join` that would wait for
+/// the owner) consumes it first. GNU has the same race between Main and a
+/// new thread; this hook fixes the order where the owner wins it.
+#[cfg(test)]
+static ARM_DEBUG_ON_NEXT_CALL_AT_ENTRY_FOR_TEST: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// RAII scope of [`ARM_DEBUG_ON_NEXT_CALL_AT_ENTRY_FOR_TEST`]: the next
+/// admitted owner entry consumes the arm; dropping the scope withdraws an
+/// arm no entry consumed.
+#[cfg(test)]
+pub(super) struct ArmDebugOnNextCallAtEntryForTest(());
+
+#[cfg(test)]
+impl ArmDebugOnNextCallAtEntryForTest {
+    pub(super) fn arm() -> Self {
+        ARM_DEBUG_ON_NEXT_CALL_AT_ENTRY_FOR_TEST.store(true, Ordering::Relaxed);
+        Self(())
+    }
+
+    /// Whether an owner entry consumed the arm.
+    pub(super) fn consumed(&self) -> bool {
+        !ARM_DEBUG_ON_NEXT_CALL_AT_ENTRY_FOR_TEST.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+impl Drop for ArmDebugOnNextCallAtEntryForTest {
+    fn drop(&mut self) {
+        ARM_DEBUG_ON_NEXT_CALL_AT_ENTRY_FOR_TEST.store(false, Ordering::Relaxed);
     }
 }
 
 /// Whether the admitted entry BC runs on the serial VM's verified owner
-/// monomorph. Admission requires verified ops on both the lazy and the eager
-/// path, so `false` here is a proof or cache mismatch.
+/// monomorph. A fail-safe that admission does not rule out by construction:
+/// a lazy GNU function's admission, once its range is published, reads that
+/// range (`peek_lazy_iterative_admission`), which re-checks only the env and
+/// `max_stack`, while `executes_verified_ops` re-derives the live frame's
+/// entry depth from its parameters and checks it against the proof. A cell
+/// whose published range and live entry depth disagree at the same
+/// `max_stack` is admitted and lands here as `false`. The setters keep the
+/// two in step today (`set_params`, `set_arglist`, `set_lexical`, `set_ops`
+/// and `set_constants` reinstall the cell; `set_env` keeps it, but the peek
+/// refuses a function with an env, and the initializer refuses to publish
+/// over a proof the live frame does not match), so no known path reaches
+/// it. A future writer that broke that step would run the body under the
+/// ticket here instead of on an unverified monomorph.
 fn entry_executes_verified_ops(bc: &ByteCodeFunction) -> bool {
     #[cfg(test)]
     if FORCE_PROOF_MISMATCH_FOR_TEST.load(Ordering::Relaxed) {
@@ -867,24 +933,23 @@ struct SerialOwnerPort<'f, 'g, 'p, 'era, A> {
 }
 
 impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
-    /// `None` when the section is not between tickets (no running Mutator
-    /// to poll), which the caller treats as "run under the ticket".
+    /// The port over an entered section. Infallible: the section carries the
+    /// owner's registry entry from [`OwnerLocalSection::enter`].
     fn new(
         section: Rc<RefCell<OwnerLocalSection<'f, 'g, 'p, 'era, A>>>,
         stats: Option<Arc<TurnStats>>,
-    ) -> Option<Self> {
-        let (entry, hint, heap_identity, owner_thread_id) = {
-            let mut guard = section.borrow_mut();
-            let entry = guard.read_running_mutator(|mutator| mutator.entry()).ok()?;
+    ) -> Self {
+        let (entry, hint, heap_identity, owner_thread_id, detached) = {
+            let guard = section.borrow();
             (
-                entry,
+                Arc::clone(&guard.entry),
                 guard.hint.pending_word(),
                 guard.heap(),
                 guard.key.id(),
+                guard.detached,
             )
         };
-        let detached = section.borrow().detached;
-        Some(Self {
+        Self {
             #[cfg(feature = "jit")]
             nmjit_poll: OwnerPoll::new(Rc::clone(&section)),
             section,
@@ -902,7 +967,7 @@ impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
             nmjit_dispatches: 0,
             #[cfg(test)]
             call_escapes: Vec::new(),
-        })
+        }
     }
 
     /// Attach the era's `nmjit` runner (the era runs `nmjit` for its owners).
@@ -1910,6 +1975,29 @@ pub(super) fn run_owner_thread_function<A>(
             stats,
         );
     }
+    #[cfg(test)]
+    if ARM_DEBUG_ON_NEXT_CALL_AT_ENTRY_FOR_TEST.swap(false, Ordering::Relaxed)
+        && let Some(cell) = ev.debug_on_next_call_cell()
+    {
+        cell.set(true);
+    }
+    // GNU `Ffuncall` records the thread function's frame and then, when
+    // `debug-on-next-call` is armed, enters the debugger with `(lambda)` and
+    // flags that frame for `(exit VAL)` (`src/eval.c:3204-3209`;
+    // `do_debug_on_call`, `src/eval.c:336-341`). `invoke_thread_function`
+    // calls the thread function through `Ffuncall` (`src/thread.c:743-749`).
+    // The owner still holds its entry ticket, so it reads the real flag
+    // here. Armed, the body runs whole under the ticket, whose funcall path
+    // takes the arm in GNU's order: frame, disarm, debugger, body.
+    if ev.debug_on_next_call_is_armed() {
+        return run_entry_under_ticket(
+            ev,
+            frame,
+            function,
+            OwnerEntryRefusal::DebugOnNextCall,
+            stats,
+        );
+    }
     #[cfg(feature = "jit")]
     let function_epoch_ptr: *const u64 = ev.obarray.function_epoch_word_ptr();
     let section = match OwnerLocalSection::enter(
@@ -1932,23 +2020,7 @@ pub(super) fn run_owner_thread_function<A>(
             );
         }
     };
-    #[cfg(test)]
-    let forced_no_port = FORCE_NO_SERIAL_PORT_FOR_TEST.load(Ordering::Relaxed);
-    #[cfg(not(test))]
-    let forced_no_port = false;
-    let port = if forced_no_port {
-        None
-    } else {
-        SerialOwnerPort::new(Rc::clone(&section), stats.cloned())
-    };
-    let Some(mut port) = port else {
-        // Detached with no running mutator to poll: return to the ticket
-        // first (nothing ran, so nothing is carried), then run the body
-        // whole under it.
-        section.borrow_mut().leave_owner(ev, &());
-        drop(section);
-        return run_entry_under_ticket(ev, frame, function, OwnerEntryRefusal::NoSerialPort, stats);
-    };
+    let mut port = SerialOwnerPort::new(Rc::clone(&section), stats.cloned());
     #[cfg(test)]
     SERIAL_OWNER_RUNS_FOR_TEST.fetch_add(1, Ordering::Relaxed);
     // INTERPRETER step (3) S3b: the era's `nmjit` runner, entered from the

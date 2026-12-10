@@ -1849,38 +1849,56 @@ fn owner_engine_for_an_admitted_loop_is_the_serial_vm_in_every_build() {
     ctx.green_teardown();
 }
 
-/// Run one admitted owner whose thread function the owner path refuses for
-/// REASON (armed by the caller's test hook), and check that the body ran
-/// whole under the owner's ticket instead of on the serial VM: the value is
-/// Main's and the body ran once (`p4-ref-runs`), the refusal is counted under
-/// REASON's keyword in `neomacs-parallel-stats`' `:entry-refusals` and as one
-/// entry-refusal escape, the serial VM ran nothing, and the thread is still a
-/// parallel owner (`neomacs-thread-parallel-p` reads the era's admitted set,
-/// written when the thread was created, not the engine its body ran on).
-fn assert_admitted_owner_runs_whole_under_its_ticket(ctx: &mut Context, reason: OwnerEntryRefusal) {
+/// `p4-ref-count`: `p4-loop-rem` that counts its runs in `p4-ref-runs`, so a
+/// row sees the body ran exactly once.
+const REF_COUNT_PRELUDE: &str = "(progn (defvar p4-ref-runs 0) (setq p4-ref-runs 0)
+         (fset 'p4-ref-count (lambda (n) (setq p4-ref-runs (1+ p4-ref-runs)) (p4-loop-rem n)))
+         (defvar p4-ref-fn nil)
+         t)";
+
+/// The admission's answer for each reason: the first three are the entry
+/// admission's own; the owner path refuses the rest after admission took
+/// the function.
+fn admission_answer(reason: OwnerEntryRefusal) -> Option<OwnerEntryRefusal> {
+    match reason {
+        OwnerEntryRefusal::NotByteCode
+        | OwnerEntryRefusal::FrameNotAdmitted
+        | OwnerEntryRefusal::OutsideOwnerLocalSet => Some(reason),
+        OwnerEntryRefusal::SectionRefused
+        | OwnerEntryRefusal::ProofMismatch
+        | OwnerEntryRefusal::DebugOnNextCall => None,
+    }
+}
+
+/// Run one owner whose thread function, the value of FUNCTION_FORM, is
+/// refused for REASON (by the admission, or by the owner path under the
+/// caller's test hook), and check that the body ran whole under the owner's
+/// ticket instead of on the serial VM: the value is Main's and the body ran
+/// once (`p4-ref-runs`), the refusal is counted under REASON's keyword in
+/// `neomacs-parallel-stats`' `:entry-refusals` and as one entry-refusal
+/// escape, the serial VM ran nothing, and the thread is still a parallel
+/// owner (`neomacs-thread-parallel-p` reads the era's admitted set, written
+/// when the thread was created, not the engine its body ran on).
+fn assert_owner_runs_whole_under_its_ticket(
+    ctx: &mut Context,
+    function_form: &str,
+    reason: OwnerEntryRefusal,
+) {
+    assert_eq!(eval_printed(ctx, REF_COUNT_PRELUDE), "t");
+    let function = ctx
+        .eval_str(&format!("(setq p4-ref-fn {function_form})"))
+        .expect("thread function");
     assert_eq!(
-        eval_printed(
-            ctx,
-            "(progn (defvar p4-ref-runs 0) (setq p4-ref-runs 0)
-                    (fset 'p4-ref-count (lambda (n) (setq p4-ref-runs (1+ p4-ref-runs)) (p4-loop-rem n)))
-                    t)",
-        ),
-        "t"
-    );
-    let thunk = ctx
-        .eval_str("(p4-thunk 'p4-ref-count 1000)")
-        .expect("thunk");
-    assert_eq!(
-        super::owner_local::entry_refusal_for_test(thunk),
-        None,
-        "the entry admission takes the thunk"
+        super::owner_local::entry_refusal_for_test(function),
+        admission_answer(reason),
+        "{reason:?}: the entry admission's answer for {function_form}"
     );
     ctx.ensure_live_parallel_era().unwrap();
     let before = ctx.parallel_turn_stats_snapshot().expect("an open era");
     let runs_before = super::owner_local::serial_owner_runs_for_test();
     let out = eval_printed(
         ctx,
-        "(let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-ref-count 1000) \"p4-refused\")))
+        "(let ((th (neomacs-make-parallel-thread p4-ref-fn \"p4-refused\")))
            (list (thread-join th) (thread-last-error t) p4-ref-runs (neomacs-thread-parallel-p th)))",
     );
     assert_eq!(out, "(124716 nil 1 t)", "{reason:?}");
@@ -1918,40 +1936,295 @@ fn assert_admitted_owner_runs_whole_under_its_ticket(ctx: &mut Context, reason: 
     let _ = super::owner_local::take_call_escapes_for_test();
 }
 
+/// The admitted thunk the owner-path refusal rows run: `(lambda ()
+/// (p4-ref-count 1000))` as byte-code.
+const ADMITTED_REF_THUNK: &str = "(p4-thunk 'p4-ref-count 1000)";
+
+/// After an owner-path refusal row disarms its hook, the same body runs on
+/// the serial VM again.
+fn assert_disarmed_thunk_runs_on_the_serial_vm(ctx: &mut Context) {
+    let before = super::owner_local::serial_owner_runs_for_test();
+    assert_eq!(
+        eval_printed(ctx, "(p4-run 'p4-ref-count 1000)"),
+        "(124716 t)"
+    );
+    assert_eq!(super::owner_local::serial_owner_runs_for_test() - before, 1);
+}
+
+/// PVM step 4: an interpreted thread function is not byte-code, so the entry
+/// admission refuses it and it runs whole under the owner's ticket.
+#[test]
+fn owner_entry_refusal_not_byte_code_runs_whole_under_the_ticket() {
+    let mut ctx = with_prelude();
+    assert_owner_runs_whole_under_its_ticket(
+        &mut ctx,
+        "(lambda () (p4-ref-count 1000))",
+        OwnerEntryRefusal::NotByteCode,
+    );
+    ctx.green_teardown();
+}
+
+/// PVM step 4: a byte-code thread function with a `&rest` parameter
+/// (arglist 128: no required, no optional, `&rest`) is a frame the
+/// iterative admission refuses, so it runs whole under the owner's ticket.
+/// `(lambda (&rest _) (p4-ref-count 1000))`, hand-assembled.
+#[test]
+fn owner_entry_refusal_frame_not_admitted_runs_whole_under_the_ticket() {
+    let mut ctx = with_prelude();
+    assert_owner_runs_whole_under_its_ticket(
+        &mut ctx,
+        "(p4-bc 128 '(192 193 33 135) [p4-ref-count 1000] 3)",
+        OwnerEntryRefusal::FrameNotAdmitted,
+    );
+    ctx.green_teardown();
+}
+
+/// PVM step 4: a byte-code thread function that runs the `current-buffer`
+/// opcode (`Bcurrent_buffer`, 112) is outside the owner-local set, so it runs
+/// whole under the owner's ticket. `(lambda () (prog1 (p4-ref-count 1000)
+/// (current-buffer)))`, hand-assembled.
+#[test]
+fn owner_entry_refusal_outside_owner_local_set_runs_whole_under_the_ticket() {
+    let mut ctx = with_prelude();
+    assert_owner_runs_whole_under_its_ticket(
+        &mut ctx,
+        "(p4-bc 0 '(192 193 33 112 136 135) [p4-ref-count 1000] 2)",
+        OwnerEntryRefusal::OutsideOwnerLocalSet,
+    );
+    ctx.green_teardown();
+}
+
+/// PVM step 4: an admitted owner whose section cannot be entered (its detach
+/// found no collect-root epoch, the real `MissingEpoch` refusal and its
+/// recovery, forced by the test hook) runs whole under its ticket.
+#[test]
+fn owner_entry_refusal_section_refused_runs_whole_under_the_ticket() {
+    let mut ctx = with_prelude();
+    let armed = super::owner_local::ForceSectionRefusedForTest::arm();
+    assert_owner_runs_whole_under_its_ticket(
+        &mut ctx,
+        ADMITTED_REF_THUNK,
+        OwnerEntryRefusal::SectionRefused,
+    );
+    drop(armed);
+    assert_disarmed_thunk_runs_on_the_serial_vm(&mut ctx);
+    ctx.green_teardown();
+}
+
 /// PVM step 4: an admitted body that does not execute verified ops (a proof
-/// or cache mismatch: admission requires verified ops) is refused before the
-/// owner leaves its ticket and runs whole under it.
+/// or cache mismatch, forced by the test hook) is refused before the owner
+/// leaves its ticket and runs whole under it.
 #[test]
 fn an_admitted_owner_with_a_proof_mismatch_runs_whole_under_its_ticket() {
     let mut ctx = with_prelude();
     let armed = super::owner_local::ForceProofMismatchForTest::arm();
-    assert_admitted_owner_runs_whole_under_its_ticket(&mut ctx, OwnerEntryRefusal::ProofMismatch);
-    drop(armed);
-    // Disarmed, the same body runs on the serial VM again.
-    let before = super::owner_local::serial_owner_runs_for_test();
-    assert_eq!(
-        eval_printed(&mut ctx, "(p4-run 'p4-ref-count 1000)"),
-        "(124716 t)"
+    assert_owner_runs_whole_under_its_ticket(
+        &mut ctx,
+        ADMITTED_REF_THUNK,
+        OwnerEntryRefusal::ProofMismatch,
     );
-    assert_eq!(super::owner_local::serial_owner_runs_for_test() - before, 1);
+    drop(armed);
+    assert_disarmed_thunk_runs_on_the_serial_vm(&mut ctx);
     ctx.green_teardown();
 }
 
-/// PVM step 4: an entered section with no serial owner port (no running
-/// mutator to poll) returns the owner to its ticket first, then runs the
-/// body whole under it.
+/// A `debugger` that logs its arguments in `p4-dbg-log` and, called on exit,
+/// returns `(exited . VAL)`, so the row sees GNU's `val = call_debugger
+/// (list2 (Qexit, val))` (`src/eval.c:3214-3215`) replace the value.
+const LOGGING_DEBUGGER: &str = "(progn (defvar p4-dbg-log nil) (setq p4-dbg-log nil)
+         (setq debugger (lambda (&rest args)
+                          (setq p4-dbg-log (cons args p4-dbg-log))
+                          (if (eq (car args) 'exit) (cons 'exited (car (cdr args))))))
+         t)";
+
+/// The debug rows' thread function, `(lambda () (1+ (p4-ref-count 1000)))`
+/// as admitted byte-code. The `1+` after the call tells the thread
+/// function's own frame from its callee's: flagged on the thread function,
+/// the exit debugger sees `(exit 124717)`; flagged on `p4-ref-count`, it
+/// would see `(exit 124716)` and `1+` would then signal on its cons.
+const DEBUG_ROW_THUNK: &str = "(p4-bc 0 '(192 193 33 84 135) [p4-ref-count 1000] 2)";
+
+/// Run `p4-ref-fn` on a parallel owner and report the join value, the last
+/// error, the runs, the parallel hint, the debugger's calls in order and
+/// `debug-on-next-call` afterwards.
+const DEBUG_ROW_RUN: &str = "(let ((th (neomacs-make-parallel-thread p4-ref-fn \"p4-dbg\")))
+     (list (thread-join th) (thread-last-error t) p4-ref-runs (neomacs-thread-parallel-p th)
+           (reverse p4-dbg-log) debug-on-next-call))";
+
+/// LOW-1: GNU's `Ffuncall` records the thread function's frame, then, with
+/// `debug-on-next-call` armed, runs `do_debug_on_call (Qlambda, count)`
+/// (`src/eval.c:3204-3209`): it disarms the flag, flags the frame for the
+/// exit debugger and calls `debugger` with `(lambda)` (`src/eval.c:336-341`;
+/// `call_debugger`'s `apply1 (Vdebugger, arg)`, `src/eval.c:321`). On return
+/// the flagged frame calls `debugger` with `(exit VAL)` and returns what the
+/// debugger returned (`src/eval.c:3214-3215`). An owner whose entry sees the
+/// flag armed runs its body whole under its ticket, so the funcall path does
+/// all of that, once, for the thread function's own frame.
+///
+/// The arm comes from Rust, under the owner's entry ticket, just before the
+/// owner reads it (`ArmDebugOnNextCallAtEntryForTest`): arming it from Lisp
+/// on Main would be consumed by Main's own next call.
 #[test]
-fn an_admitted_owner_with_no_serial_port_returns_to_its_ticket_and_runs_whole() {
+fn owner_entry_refusal_debug_on_next_call_enters_the_debugger_for_the_thread_function() {
     let mut ctx = with_prelude();
-    let armed = super::owner_local::ForceNoSerialPortForTest::arm();
-    assert_admitted_owner_runs_whole_under_its_ticket(&mut ctx, OwnerEntryRefusal::NoSerialPort);
-    drop(armed);
-    let before = super::owner_local::serial_owner_runs_for_test();
+    assert_eq!(eval_printed(&mut ctx, REF_COUNT_PRELUDE), "t");
+    assert_eq!(eval_printed(&mut ctx, LOGGING_DEBUGGER), "t");
+    let function = ctx
+        .eval_str(&format!("(setq p4-ref-fn {DEBUG_ROW_THUNK})"))
+        .expect("thread function");
     assert_eq!(
-        eval_printed(&mut ctx, "(p4-run 'p4-ref-count 1000)"),
-        "(124716 t)"
+        super::owner_local::entry_refusal_for_test(function),
+        None,
+        "the entry admission takes the thunk"
     );
-    assert_eq!(super::owner_local::serial_owner_runs_for_test() - before, 1);
+    ctx.ensure_live_parallel_era().unwrap();
+    let before = ctx.parallel_turn_stats_snapshot().expect("an open era");
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    let armed = super::owner_local::ArmDebugOnNextCallAtEntryForTest::arm();
+    let out = eval_printed(&mut ctx, DEBUG_ROW_RUN);
+    assert!(armed.consumed(), "the owner's entry consumed the arm");
+    drop(armed);
+    assert_eq!(
+        out, "((exited . 124717) nil 1 t ((lambda) (exit 124717)) nil)",
+        "one entry debugger call with `(lambda)`, one exit call with `(exit VAL)` \
+         whose value is the thread's, and the flag disarmed"
+    );
+    assert_eq!(
+        ctx.debug_on_next_call_cell().map(|cell| cell.get()),
+        Some(false),
+        "the DEFVAR_BOOL cell is disarmed"
+    );
+    assert_eq!(
+        super::owner_local::serial_owner_runs_for_test(),
+        runs_before,
+        "the body ran under the ticket, not on the serial VM"
+    );
+    let after = ctx.parallel_turn_stats_snapshot().expect("an open era");
+    for reason in OwnerEntryRefusal::ALL {
+        assert_eq!(
+            after.entry_refusals[reason as usize] - before.entry_refusals[reason as usize],
+            u64::from(reason == OwnerEntryRefusal::DebugOnNextCall),
+            "entry refusals by {reason:?}"
+        );
+    }
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(plist-get (plist-get (neomacs-parallel-stats) :entry-refusals) :debug-on-next-call)"
+        ),
+        (before.entry_refusals[OwnerEntryRefusal::DebugOnNextCall as usize] + 1).to_string()
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// LOW-1 control: the same form with `debug-on-next-call` unarmed calls no
+/// debugger and runs on the serial VM's owner mode.
+#[test]
+fn owner_entry_debug_on_next_call_unarmed_runs_on_the_serial_vm() {
+    let mut ctx = with_prelude();
+    assert_eq!(eval_printed(&mut ctx, REF_COUNT_PRELUDE), "t");
+    assert_eq!(eval_printed(&mut ctx, LOGGING_DEBUGGER), "t");
+    ctx.eval_str(&format!("(setq p4-ref-fn {DEBUG_ROW_THUNK})"))
+        .expect("thread function");
+    ctx.ensure_live_parallel_era().unwrap();
+    let before = ctx.parallel_turn_stats_snapshot().expect("an open era");
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    let out = eval_printed(&mut ctx, DEBUG_ROW_RUN);
+    assert_eq!(out, "(124717 nil 1 t nil nil)");
+    assert_eq!(
+        super::owner_local::serial_owner_runs_for_test() - runs_before,
+        1,
+        "the serial VM ran the owner"
+    );
+    let after = ctx.parallel_turn_stats_snapshot().expect("an open era");
+    assert_eq!(
+        after.entry_refusals, before.entry_refusals,
+        "no entry refusal"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// LOW-1 with a Lisp stimulus and no hook: the one interleaving in which a
+/// new thread's own `Ffuncall` is the first call to see `debug-on-next-call`.
+/// Main waits on a condition variable (not runnable); thread A creates the
+/// owner B, arms the flag with a `setq` and returns, with no call after it;
+/// B, the only thread left to run, enters its thread function. B's function
+/// (`dnc-target`: `(mutex-lock M) (set 'dnc-done t) (condition-notify CV)
+/// (mutex-unlock M) 124716`, hand-assembled with GNU's opcodes, the mutex
+/// and the condition variable in its constants: `varref`/`varset` are
+/// outside the owner-local set, and this row needs an admitted body)
+/// notifies Main.
+///
+/// GNU 31.1 (the pinned oracle, `scripts/ci/check-gnu-oracle.sh` profile
+/// `linux-gtk3`), the same interleaving with `make-thread` for B and
+/// `byte-compile`d functions (B's body reads the globals and `setq`s
+/// `dnc-done`), `-Q --batch`, five runs: `(t (exited . 124716) ((lambda)
+/// (exit 124716)) nil t)`. There is no oracle-test row: GNU has no
+/// `neomacs-make-parallel-thread`, and with `make-thread` Neomacs runs B as a
+/// Baton thread, not on the owner path this row is about.
+#[test]
+fn owner_entry_refusal_debug_on_next_call_armed_by_an_exiting_creator_matches_gnu() {
+    let mut ctx = with_prelude();
+    assert_eq!(eval_printed(&mut ctx, LOGGING_DEBUGGER), "t");
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (defvar dnc-m (make-mutex)) (defvar dnc-cv (make-condition-variable dnc-m))
+               (defvar dnc-done nil) (defvar dnc-b nil) (defvar dnc-a nil)
+               (fset 'dnc-target
+                     (p4-bc 0 '(192 193 33 136 194 195 196 34 136 197 198 33 136 199 193 33 136 200 135)
+                            (vector 'mutex-lock dnc-m 'set 'dnc-done t 'condition-notify dnc-cv
+                                    'mutex-unlock 124716)
+                            3))
+               t)"
+        ),
+        "t"
+    );
+    let target = ctx
+        .eval_str("(symbol-function 'dnc-target)")
+        .expect("dnc-target");
+    assert_eq!(
+        super::owner_local::entry_refusal_for_test(target),
+        None,
+        "the entry admission takes dnc-target"
+    );
+    ctx.ensure_live_parallel_era().unwrap();
+    let before = ctx.parallel_turn_stats_snapshot().expect("an open era");
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    let out = eval_printed(
+        &mut ctx,
+        "(progn
+           (mutex-lock dnc-m)
+           (setq dnc-a (make-thread
+                        (lambda ()
+                          (setq dnc-b (neomacs-make-parallel-thread (symbol-function 'dnc-target) \"dnc-b\"))
+                          (setq debug-on-next-call t))
+                        \"dnc-a\"))
+           (condition-wait dnc-cv)
+           (mutex-unlock dnc-m)
+           (list dnc-done (thread-join dnc-b) (reverse p4-dbg-log) debug-on-next-call
+                 (thread-join dnc-a) (neomacs-thread-parallel-p dnc-b)))",
+    );
+    assert_eq!(
+        out, "(t (exited . 124716) ((lambda) (exit 124716)) nil t t)",
+        "GNU's answer, from a parallel owner B"
+    );
+    assert_eq!(
+        super::owner_local::serial_owner_runs_for_test(),
+        runs_before,
+        "B ran under its ticket, not on the serial VM"
+    );
+    let after = ctx.parallel_turn_stats_snapshot().expect("an open era");
+    assert_eq!(
+        after.entry_refusals[OwnerEntryRefusal::DebugOnNextCall as usize]
+            - before.entry_refusals[OwnerEntryRefusal::DebugOnNextCall as usize],
+        1,
+        "B's entry saw the flag armed"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
 }
 

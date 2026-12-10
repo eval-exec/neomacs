@@ -165,8 +165,8 @@ pub fn builtin_neomacs_thread_parallel_p(eval: &mut Context, args: Vec<Value>) -
 ///   under their owner's serial ticket instead of on the serial VM's owner
 ///   mode, by reason: `:not-byte-code`, `:frame-not-admitted`,
 ///   `:outside-owner-local-set` (the entry admission refused), and
-///   `:section-refused`, `:proof-mismatch`, `:no-serial-port` (the owner path
-///   refused an admitted body). Each is also one entry refusal in
+///   `:section-refused`, `:proof-mismatch`, `:debug-on-next-call` (the owner
+///   path refused an admitted body). Each is also one entry refusal in
 ///   `:escape-class-*`.
 /// - Counters use lock-free `Relaxed` atomics: mid-run snapshots across active
 ///   owners are approximate; post-`thread-join` snapshots are exact.

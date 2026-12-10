@@ -833,54 +833,75 @@ impl TicketEscapeClass {
     }
 }
 
-/// Why a parallel owner's thread function ran whole under its serial ticket
-/// instead of on the serial byte-code VM's owner mode, the one owner engine.
-/// The first three are the entry admission's answers; the last three are the
-/// owner path's own refusals, each of which admission should rule out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub(crate) enum OwnerEntryRefusal {
-    /// The function is not materialized byte-code.
-    NotByteCode = 0,
-    /// The iterative frame admission refused the function's frame.
-    FrameNotAdmitted = 1,
-    /// An opcode or the captured environment is outside the owner-local set.
-    OutsideOwnerLocalSet = 2,
-    /// The owner-local section could not be entered (the owner could not
-    /// detach from its ticket).
-    SectionRefused = 3,
-    /// Admitted, but the body does not execute verified ops, so the serial
-    /// VM's verified owner monomorph cannot run it. Admission requires
-    /// verified ops, so this is a proof or cache mismatch.
-    ProofMismatch = 4,
-    /// The section was entered but had no running mutator to poll, so no
-    /// serial owner port could be built. The owner returns under its ticket
-    /// first.
-    NoSerialPort = 5,
+/// Declares [`OwnerEntryRefusal`], its `COUNT`, its `ALL` and its keywords
+/// from ONE list, so a variant cannot be added without its place in `ALL`
+/// (the counters index by discriminant) or its plist keyword.
+macro_rules! owner_entry_refusals {
+    ($(#[$enum_attr:meta])* enum $name:ident {
+        $($(#[$attr:meta])* $variant:ident => $keyword:literal,)+
+    }) => {
+        $(#[$enum_attr])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[repr(u8)]
+        pub(crate) enum $name {
+            $($(#[$attr])* $variant,)+
+        }
+
+        impl $name {
+            pub(crate) const ALL: [Self; [$(Self::$variant),+].len()] = [$(Self::$variant),+];
+
+            pub(crate) const COUNT: usize = Self::ALL.len();
+
+            /// The reason's key in `neomacs-parallel-stats`' `:entry-refusals`
+            /// plist.
+            pub(crate) const fn keyword_name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $keyword,)+
+                }
+            }
+        }
+
+        // The counters index by `reason as usize`: `ALL` lists the variants
+        // in discriminant order, from 0.
+        const _: () = {
+            let mut index = 0;
+            while index < $name::COUNT {
+                assert!($name::ALL[index] as usize == index);
+                index += 1;
+            }
+        };
+    };
 }
 
-impl OwnerEntryRefusal {
-    pub(crate) const COUNT: usize = 6;
-
-    pub(crate) const ALL: [Self; Self::COUNT] = [
-        Self::NotByteCode,
-        Self::FrameNotAdmitted,
-        Self::OutsideOwnerLocalSet,
-        Self::SectionRefused,
-        Self::ProofMismatch,
-        Self::NoSerialPort,
-    ];
-
-    /// The reason's key in `neomacs-parallel-stats`' `:entry-refusals` plist.
-    pub(crate) const fn keyword_name(self) -> &'static str {
-        match self {
-            Self::NotByteCode => ":not-byte-code",
-            Self::FrameNotAdmitted => ":frame-not-admitted",
-            Self::OutsideOwnerLocalSet => ":outside-owner-local-set",
-            Self::SectionRefused => ":section-refused",
-            Self::ProofMismatch => ":proof-mismatch",
-            Self::NoSerialPort => ":no-serial-port",
-        }
+owner_entry_refusals! {
+    /// Why a parallel owner's thread function ran whole under its serial
+    /// ticket instead of on the serial byte-code VM's owner mode, the one
+    /// owner engine. The first three are the entry admission's answers; the
+    /// rest are the owner path's own refusals, decided under the entry
+    /// ticket.
+    enum OwnerEntryRefusal {
+        /// The function is not materialized byte-code.
+        NotByteCode => ":not-byte-code",
+        /// The iterative frame admission refused the function's frame.
+        FrameNotAdmitted => ":frame-not-admitted",
+        /// An opcode or the captured environment is outside the owner-local
+        /// set.
+        OutsideOwnerLocalSet => ":outside-owner-local-set",
+        /// The owner-local section could not be entered (the owner could not
+        /// detach from its ticket).
+        SectionRefused => ":section-refused",
+        /// Admitted, but the body does not execute verified ops, so the
+        /// serial VM's verified owner monomorph cannot run it. A fail-safe:
+        /// admission's cached range re-checks only the env and `max_stack`,
+        /// this check also the live entry depth, so a lazy cell whose range
+        /// and live frame disagree reaches it (`entry_executes_verified_ops`
+        /// in `owner_local.rs`).
+        ProofMismatch => ":proof-mismatch",
+        /// `debug-on-next-call` was armed at the owner's entry. GNU's
+        /// `Ffuncall` enters the debugger for the thread function's own
+        /// frame (`src/eval.c:3208-3209`); the body runs under the ticket so
+        /// the funcall path does that in GNU's order.
+        DebugOnNextCall => ":debug-on-next-call",
     }
 }
 

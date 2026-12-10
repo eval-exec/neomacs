@@ -14,28 +14,6 @@ use neovm_value::tagged::transport::SharedRoot;
 
 pub(crate) use neovm_value::tagged::gc::PollOutcome;
 
-/// The compound-form entry poll of an owner-local tree walker. PVM step 4
-/// deleted the E4 tree-walk stepper that called it; the poll rows still drive
-/// it as a plain `Mutator::poll` wrapper, so the compiler sees it as dead.
-#[cfg_attr(not(test), expect(dead_code, reason = "only the poll rows call this"))]
-pub(crate) fn poll_interp_call_entry(
-    owner: &mut Mutator<'_>,
-    roots: impl FnOnce() -> Result<Vec<SharedRoot>, RendezvousError>,
-) -> Result<PollOutcome, RendezvousError> {
-    owner.poll(roots)
-}
-
-/// The body-step poll of an owner-local tree walker. PVM step 4 deleted the
-/// E4 tree-walk stepper that called it; the poll rows still drive it as a
-/// plain `Mutator::poll` wrapper, so the compiler sees it as dead.
-#[cfg_attr(not(test), expect(dead_code, reason = "only the poll rows call this"))]
-pub(crate) fn poll_interp_back_edge(
-    owner: &mut Mutator<'_>,
-    roots: impl FnOnce() -> Result<Vec<SharedRoot>, RendezvousError>,
-) -> Result<PollOutcome, RendezvousError> {
-    owner.poll(roots)
-}
-
 /// Called at a parallel owner's poll edge: the serial VM's owner mode takes
 /// it in its slow path (`SerialOwnerPort::stop_or_interrupt`), at a backward
 /// branch or a `Call` whose poll words were set.
