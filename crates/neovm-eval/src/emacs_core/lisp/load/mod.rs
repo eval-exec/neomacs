@@ -3957,7 +3957,11 @@ pub fn fingerprinted_runtime_image_path_for_executable(
 pub(crate) fn default_runtime_image_path(role: RuntimeImageRole) -> PathBuf {
     let executable = std::env::current_exe()
         .ok()
-        .and_then(|path| path.canonicalize().ok().or(Some(path)))
+        .and_then(|path| {
+            neovm_value::system_vocab::host_path::canonicalize_host_path(&path)
+                .ok()
+                .or(Some(path))
+        })
         .unwrap_or_else(|| PathBuf::from(role.image_file_name()));
     runtime_image_path_for_executable(&executable, role)
 }
@@ -3965,7 +3969,11 @@ pub(crate) fn default_runtime_image_path(role: RuntimeImageRole) -> PathBuf {
 fn default_fingerprinted_runtime_image_path(role: RuntimeImageRole) -> PathBuf {
     let executable = std::env::current_exe()
         .ok()
-        .and_then(|path| path.canonicalize().ok().or(Some(path)))
+        .and_then(|path| {
+            neovm_value::system_vocab::host_path::canonicalize_host_path(&path)
+                .ok()
+                .or(Some(path))
+        })
         .unwrap_or_else(|| PathBuf::from(role.image_file_name()));
     fingerprinted_runtime_image_path_for_executable(&executable, role)
 }
@@ -7001,7 +7009,11 @@ pub fn load_unactivated_runtime_image(
 fn runtime_image_executable(role: RuntimeImageRole, dump_path: Option<&Path>) -> PathBuf {
     std::env::current_exe()
         .ok()
-        .and_then(|path| path.canonicalize().ok().or(Some(path)))
+        .and_then(|path| {
+            neovm_value::system_vocab::host_path::canonicalize_host_path(&path)
+                .ok()
+                .or(Some(path))
+        })
         .unwrap_or_else(|| {
             if dump_path.is_some() {
                 PathBuf::from(role.image_file_name())

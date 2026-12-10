@@ -68,3 +68,33 @@ fn windows_treats_an_empty_shell_as_missing_but_posix_preserves_it() {
     assert!(matches!(posix, ResolvedShellFileName::Environment(_)));
     assert_eq!(posix.lisp_name(), "");
 }
+
+#[test]
+fn windows_strips_verbatim_prefix_from_path_exec_but_keeps_inherited_shell_unstripped() {
+    let drive = resolve_for(
+        ShellPlatform::Windows,
+        None,
+        Some(Path::new(r"\\?\C:\Users\eval\neomacs\target")),
+    );
+    assert_eq!(
+        drive.lisp_name(),
+        "C:/Users/eval/neomacs/target/cmdproxy.exe"
+    );
+
+    let unc = resolve_for(
+        ShellPlatform::Windows,
+        None,
+        Some(Path::new(r"\\?\UNC\server\share\neomacs")),
+    );
+    assert_eq!(unc.lisp_name(), "//server/share/neomacs/cmdproxy.exe");
+
+    // GNU `init_callproc` (`src/callproc.c:2038-2043`) does not strip `\\?\`
+    // from an inherited `SHELL` environment variable.
+    let inherited = resolve_for(
+        ShellPlatform::Windows,
+        Some(OsString::from(r"\\?\C:\Users\eval\custom\sh.exe")),
+        None,
+    );
+    assert!(matches!(inherited, ResolvedShellFileName::Environment(_)));
+    assert_eq!(inherited.lisp_name(), "//?/C:/Users/eval/custom/sh.exe");
+}
