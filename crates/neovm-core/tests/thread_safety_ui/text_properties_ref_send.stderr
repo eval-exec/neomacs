@@ -15,7 +15,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
   ::: $RUST/core/src/cell.rs
    |
    | pub struct Cell<T: ?Sized> {
-   | -------------------------- doesn't satisfy `Cell<bool>: std::marker::Sync`, `Cell<u64>: std::marker::Sync` or `_: Sync`
+   | -------------------------- doesn't satisfy `Cell<bool>: std::marker::Sync`, `Cell<u64>: std::marker::Sync`, `Cell<usize>: std::marker::Sync` or `_: Sync`
 ...
    | pub struct RefCell<T: ?Sized> {
    | ----------------------------- doesn't satisfy `_: Sync`
@@ -29,6 +29,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `RefCell<neovm_core::emacs_core::builtins::text_props::ConservativePropertyNames>: std::marker::Sync`
            which is required by `TextPropertiesRef<'static>: Send`
            `Cell<u64>: std::marker::Sync`
+           which is required by `TextPropertiesRef<'static>: Send`
+           `Cell<usize>: std::marker::Sync`
            which is required by `TextPropertiesRef<'static>: Send`
            `RefCell<HashSet<neovm_core::emacs_core::builtins::text_props::IntervalId, rustc_hash::FxBuildHasher>>: std::marker::Sync`
            which is required by `TextPropertiesRef<'static>: Send`

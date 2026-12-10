@@ -3394,11 +3394,29 @@ fn syntax_ignore_rejects_current_indexed_presence_without_refreshing_plists() {
     assert!(with_stale_presence.can_ignore_syntax_properties_with_exposed_plists());
 
     PLIST_OBSERVATION_REFRESHES.with(|refreshes| refreshes.set(0));
+    SYNTAX_IGNORE_CAPTURE_CHECKS.set(0);
     assert!(!with_syntax.can_ignore_syntax_properties_with_exposed_plists());
     assert_eq!(
         PLIST_OBSERVATION_REFRESHES.with(Cell::get),
         0,
         "current indexed presence already rules out the syntax Ignore shortcut"
+    );
+
+    let table = RefCell::new(with_syntax);
+    let range = CharRange::from_usize(0, 12);
+    assert!(matches!(
+        TextPropertyTable::syntax_scan_plists(table.borrow(), range),
+        Some(SyntaxScanPlists::NeutralExposures(_))
+    ));
+    EXPOSED_ID_LOANS.set(0);
+    assert!(matches!(
+        TextPropertyTable::syntax_scan_plists(table.borrow(), range),
+        Some(SyntaxScanPlists::NeutralExposures(_))
+    ));
+    assert_eq!(
+        [SYNTAX_IGNORE_CAPTURE_CHECKS.get(), EXPOSED_ID_LOANS.get()],
+        [0, 0],
+        "a warm rejection and a current synopsis need neither of these cold-path checks"
     );
 }
 

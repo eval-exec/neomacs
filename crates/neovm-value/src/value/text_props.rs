@@ -37,6 +37,8 @@ thread_local! {
     static INTERVAL_POINT_LOOKUPS: Cell<usize> = const { Cell::new(0) };
     static SYNTAX_RANGE_BINARY_SEARCHES: Cell<usize> = const { Cell::new(0) };
     static PLIST_OBSERVATION_REFRESHES: Cell<usize> = const { Cell::new(0) };
+    static SYNTAX_IGNORE_CAPTURE_CHECKS: Cell<usize> = const { Cell::new(0) };
+    static EXPOSED_ID_LOANS: Cell<usize> = const { Cell::new(0) };
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1448,47 +1450,54 @@ impl IntervalTree {
     /// Allocation-free sparse access. Reconcile foreign publication first.
     /// The callback must not publish, assign, recycle, or compact tree nodes.
     fn with_exposed_nodes<R>(&self, f: impl FnOnce(&FxHashSet<IntervalId>) -> R) -> R {
+        #[cfg(test)]
+        EXPOSED_ID_LOANS.with(|loans| loans.set(loans.get() + 1));
         f(&self.exposed_plists.borrow())
     }
 
     fn exposed_may_contain_any(&self, names: &[Value]) -> bool {
         self.has_exposed_nodes()
-            && self.with_exposed_nodes(|ids| {
-                self.exposed_names
-                    .may_contain_any(names, ids.iter().map(|&id| self.exposed_plist_state(id)))
-            })
+            && self
+                .exposed_names
+                .may_contain_any(names, || self.summarize_exposed_plists())
     }
 
-    fn exposed_plist_state(&self, id: IntervalId) -> (Value, bool) {
-        let node = &self.nodes[id];
-        (node.plist, node.has_syntax_prop)
+    fn inspect_exposed_names<R>(
+        &self,
+        query: impl FnOnce(&ConservativePropertyNames, bool) -> R,
+    ) -> Option<R> {
+        self.exposed_names
+            .inspect(|| self.summarize_exposed_plists(), query)
+    }
+
+    #[cold]
+    fn summarize_exposed_plists(&self) -> (ConservativePropertyNames, bool) {
+        self.with_exposed_nodes(|ids| {
+            ExposedNameCache::summarize(ids.iter().map(|&id| {
+                let node = &self.nodes[id];
+                (node.plist, node.has_syntax_prop)
+            }))
+        })
     }
 
     /// Whether both the live plists and the indexed facts agree that exposed
     /// intervals carry neither syntax key. Private intervals may carry them.
     fn exposed_plists_are_syntax_neutral(&self) -> bool {
         !self.has_exposed_nodes()
-            || self.with_exposed_nodes(|ids| {
-                self.exposed_names
-                    .inspect(
-                        ids.iter().map(|&id| self.exposed_plist_state(id)),
-                        |_, neutral| neutral,
-                    )
-                    .unwrap_or(false)
-            })
+            || self
+                .inspect_exposed_names(|_, neutral| neutral)
+                .unwrap_or(false)
     }
 
     /// Read category absence and syntax neutrality from the same synopsis.
     /// Missing evidence cannot admit a category-independent scan.
-    fn exposed_syntax_neutrality_without(&self, category: Value) -> Option<bool> {
-        self.with_exposed_nodes(|ids| {
-            self.exposed_names.inspect(
-                ids.iter().map(|&id| self.exposed_plist_state(id)),
-                |names, neutral| {
-                    (names.presence(category) == PropertyNamePresence::DefinitelyAbsent)
-                        .then_some(neutral)
-                },
-            )
+    fn exposed_syntax_neutrality_without_category(&self) -> Option<bool> {
+        self.inspect_exposed_names(|names, neutral| {
+            if neutral {
+                return Some(true);
+            }
+            let [_, category] = syntax_relevant_names();
+            (names.presence(category) == PropertyNamePresence::DefinitelyAbsent).then_some(false)
         })
         .flatten()
     }
@@ -3657,9 +3666,9 @@ impl ExposedNameCache {
     fn may_contain_any(
         &self,
         names: &[Value],
-        plists: impl Iterator<Item = (Value, bool)>,
+        summarize: impl FnOnce() -> (ConservativePropertyNames, bool),
     ) -> bool {
-        self.inspect(plists, |known, _| {
+        self.inspect(summarize, |known, _| {
             names
                 .iter()
                 .any(|&name| known.presence(name) == PropertyNamePresence::PossiblyPresent)
@@ -3667,9 +3676,36 @@ impl ExposedNameCache {
         .unwrap_or(true)
     }
 
+    #[cold]
+    fn summarize(plists: impl Iterator<Item = (Value, bool)>) -> (ConservativePropertyNames, bool) {
+        let mut names = ConservativePropertyNames::default();
+        let mut syntax_neutral = true;
+        for (mut tail, indexed_syntax) in plists {
+            // Walk the live spine even after a Lisp splice. The cons
+            // accessors record the values read by the synopsis.
+            let mut guard = crate::symbol::plist_core::SafeTailGuard::new(tail);
+            while tail.is_cons() {
+                let rest = tail.cons_cdr();
+                if !rest.is_cons() {
+                    break;
+                }
+                names.observe(tail.cons_car());
+                tail = rest.cons_cdr();
+                if guard.found_cycle_after_advance(tail) {
+                    break;
+                }
+            }
+            syntax_neutral &= !indexed_syntax && tail.is_nil();
+        }
+        syntax_neutral &= syntax_relevant_names()
+            .iter()
+            .all(|&name| names.presence(name) == PropertyNamePresence::DefinitelyAbsent);
+        (names, syntax_neutral)
+    }
+
     fn inspect<R>(
         &self,
-        plists: impl Iterator<Item = (Value, bool)>,
+        summarize: impl FnOnce() -> (ConservativePropertyNames, bool),
         query: impl FnOnce(&ConservativePropertyNames, bool) -> R,
     ) -> Option<R> {
         // An enclosing capture would have to observe every exposed spine to
@@ -3694,31 +3730,7 @@ impl ExposedNameCache {
             Some(ExposedNameSummary::Unavailable) => return None,
             None => {}
         }
-        let ((known, syntax_neutral), journal) = collection_reads::capture_live_plist(|| {
-            let mut known = ConservativePropertyNames::default();
-            let mut syntax_neutral = true;
-            for (mut tail, indexed_syntax) in plists {
-                // Follow the raw spine conservatively even after a Lisp splice.
-                // The individual cons accessors record the actual reads.
-                let mut guard = crate::symbol::plist_core::SafeTailGuard::new(tail);
-                while tail.is_cons() {
-                    let rest = tail.cons_cdr();
-                    if !rest.is_cons() {
-                        break;
-                    }
-                    known.observe(tail.cons_car());
-                    tail = rest.cons_cdr();
-                    if guard.found_cycle_after_advance(tail) {
-                        break;
-                    }
-                }
-                syntax_neutral &= !indexed_syntax && tail.is_nil();
-            }
-            syntax_neutral &= syntax_relevant_names()
-                .iter()
-                .all(|&name| known.presence(name) == PropertyNamePresence::DefinitelyAbsent);
-            (known, syntax_neutral)
-        });
+        let ((known, syntax_neutral), journal) = collection_reads::capture_live_plist(summarize);
         let Some(journal) = journal else {
             *cached = Some(Box::new(ExposedNameSummary::Unavailable));
             return None;
@@ -3800,10 +3812,11 @@ impl TextPropertyReadView {
             || !self.plist_revisions.typed_writes_are_current()
             || self.property_names.presence(name) == PropertyNamePresence::PossiblyPresent
             || (!self.exposed_plists.is_empty()
-                && self.exposed_names.may_contain_any(
-                    &[name],
-                    self.exposed_plists.iter().map(|&plist| (plist, false)),
-                ))
+                && self.exposed_names.may_contain_any(&[name], || {
+                    ExposedNameCache::summarize(
+                        self.exposed_plists.iter().map(|&plist| (plist, false)),
+                    )
+                }))
         {
             PropertyNamePresence::PossiblyPresent
         } else {
@@ -4554,7 +4567,9 @@ impl TextPropertyTable {
         if !self.intervals.has_exposed_nodes() {
             return Some(SyntaxPlistCoverage::Private);
         }
-        let neutral = self.intervals.exposed_syntax_neutrality_without(category)?;
+        let neutral = self
+            .intervals
+            .exposed_syntax_neutrality_without_category()?;
         self.classify_syntax_plist_range(range, neutral)
     }
 
@@ -5792,14 +5807,23 @@ impl TextPropertyTable {
     /// Whether a scan can ignore both interval syntax keys despite exposed plists.
     /// Callers must separately rule out aliases and default text properties.
     #[doc(hidden)]
+    #[inline]
     pub fn can_ignore_syntax_properties_with_exposed_plists(&self) -> bool {
-        if collection_reads::is_active() {
-            return false;
-        }
         // Current native coverage is enough to decline this absence shortcut.
         // An absence proof still needs current observations of the live plists.
         let packed = self.syntax_prop_any.load(Ordering::Relaxed);
         if packed >> 1 == self.syntax_prop_tick + 1 && packed & 1 != 0 {
+            return false;
+        }
+        self.prove_ignorable_syntax_properties()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn prove_ignorable_syntax_properties(&self) -> bool {
+        #[cfg(test)]
+        SYNTAX_IGNORE_CAPTURE_CHECKS.with(|checks| checks.set(checks.get() + 1));
+        if collection_reads::is_active() {
             return false;
         }
         self.refresh_plist_observations();
