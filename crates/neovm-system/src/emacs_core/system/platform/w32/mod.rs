@@ -6,7 +6,6 @@
 //! platform variables are registered only for Windows builds, while the Lisp
 //! files can remain direct GNU sources.
 
-#[cfg(windows)]
 pub(crate) mod filesystem;
 #[cfg(windows)]
 pub(crate) use neovm_value::system_vocab::w32_security as security;

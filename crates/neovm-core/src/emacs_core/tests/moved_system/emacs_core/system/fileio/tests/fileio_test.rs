@@ -1439,7 +1439,7 @@ fn builtin_make_directory_internal_handles_raw_unibyte_paths() {
     let _ = fs::remove_dir_all(&path);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn test_builtin_make_symbolic_link_core_semantics() {
     let fileio_scratch =
@@ -1492,7 +1492,93 @@ fn test_builtin_make_symbolic_link_core_semantics() {
     let _ = fs::remove_dir_all(base);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
+#[test]
+fn builtin_make_symbolic_link_directory_symlink_replace_and_delete() {
+    let fileio_scratch =
+        neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
+    crate::test_utils::init_test_tracing();
+    let base = fileio_scratch.path().join("neovm-dir-symlink-test");
+    let _ = fs::remove_dir_all(&base);
+    let target_dir = base.join("real-dir");
+    let target_dir2 = base.join("real-dir-2");
+    fs::create_dir_all(&target_dir).unwrap();
+    fs::create_dir_all(&target_dir2).unwrap();
+    fs::write(target_dir.join("inside.txt"), b"ok1").unwrap();
+    fs::write(target_dir2.join("inside.txt"), b"ok2").unwrap();
+
+    let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+    eval.set_variable(
+        "default-directory",
+        Value::string(format!("{}/", base.to_string_lossy().replace('\\', "/"))),
+    );
+
+    builtin_make_symbolic_link(
+        &mut eval,
+        vec![Value::string("real-dir"), Value::string("dlink")],
+    )
+    .expect("create relative directory symlink");
+    let link = base.join("dlink");
+    assert!(file_symlink_p(&link.to_string_lossy()));
+    assert_eq!(fs::read(link.join("inside.txt")).unwrap(), b"ok1");
+
+    // Replacing an existing directory symlink with OK-IF-EXISTS must remove
+    // the old symlink (via RemoveDirectoryW on Windows) without touching real-dir.
+    builtin_make_symbolic_link(
+        &mut eval,
+        vec![
+            Value::string("real-dir-2"),
+            Value::string("dlink"),
+            Value::T,
+        ],
+    )
+    .expect("replace directory symlink with ok-if-exists");
+    assert_eq!(fs::read(link.join("inside.txt")).unwrap(), b"ok2");
+    assert!(target_dir.join("inside.txt").exists());
+
+    // `delete-file` must remove the directory symlink without removing real-dir-2.
+    delete_file(&link.to_string_lossy()).expect("delete directory symlink");
+    assert!(fs::symlink_metadata(&link).is_err());
+    assert!(target_dir2.join("inside.txt").exists());
+
+    // `file-attributes` on a file symlink must report link mode ("l...") and a
+    // distinct inode from its target (GNU src/w32.c:5427-5481, 5512-5515, 5752-5753).
+    let file_target = base.join("attr-target.txt");
+    fs::write(&file_target, b"hello").unwrap();
+    builtin_make_symbolic_link(
+        &mut eval,
+        vec![Value::string("attr-target.txt"), Value::string("attr-link")],
+    )
+    .expect("create file symlink for file-attributes check");
+    let link_attrs = crate::emacs_core::dired::builtin_file_attributes(
+        &mut eval,
+        vec![Value::string("attr-link"), Value::symbol("integer")],
+    )
+    .expect("file-attributes on symlink");
+    let target_attrs = crate::emacs_core::dired::builtin_file_attributes(
+        &mut eval,
+        vec![Value::string("attr-target.txt"), Value::symbol("integer")],
+    )
+    .expect("file-attributes on target");
+    let link_items = crate::emacs_core::value::list_to_vec(&link_attrs).expect("link attrs list");
+    let target_items =
+        crate::emacs_core::value::list_to_vec(&target_attrs).expect("target attrs list");
+    assert_eq!(link_items.len(), 12);
+    assert_eq!(link_items[0].as_utf8_str(), Some("attr-target.txt"));
+    let mode_str = link_items[8].as_utf8_str().expect("mode string");
+    assert!(
+        mode_str.starts_with('l'),
+        "symlink file-attributes mode string should start with 'l', got {mode_str:?}"
+    );
+    assert_ne!(
+        link_items[10], target_items[10],
+        "symlink file-attributes inode (nth 10) must differ from target inode"
+    );
+
+    let _ = fs::remove_dir_all(base);
+}
+
+#[cfg(any(unix, windows))]
 #[test]
 fn test_builtin_make_symbolic_link_eval_uses_default_directory() {
     let fileio_scratch =
@@ -2167,7 +2253,7 @@ fn builtin_add_name_to_file_directory_target_uses_source_basename() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn builtin_make_symbolic_link_directory_target_uses_target_basename() {
     let fileio_scratch =
@@ -2194,10 +2280,7 @@ fn builtin_make_symbolic_link_directory_target_uses_target_basename() {
 
     let link = dst_dir.join("source.txt");
     assert!(link.exists());
-    assert_eq!(
-        fs::read_link(&link).unwrap().as_os_str().as_bytes(),
-        target.as_os_str().as_bytes()
-    );
+    assert_eq!(fs::read_link(&link).unwrap(), target);
 
     let _ = fs::remove_dir_all(&dir);
 }
