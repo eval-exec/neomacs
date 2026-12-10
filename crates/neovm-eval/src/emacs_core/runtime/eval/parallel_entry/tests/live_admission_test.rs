@@ -850,10 +850,18 @@ fn e6p4_row13a_park_only_scope_inhibits_explicit_gc_separately_falsifiable() {
                         grants_rx,
                         publishing_owners,
                     );
+                    let retry_deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(10);
                     let grant = loop {
                         match port.request_turn_rootless(&super::super::serial_park::RootlessTurnWitness::for_test()) {
                             Ok(g) => break g,
-                            Err(PortRefusal::Retry) => std::thread::yield_now(),
+                            Err(PortRefusal::Retry) => {
+                                assert!(
+                                    std::time::Instant::now() < retry_deadline,
+                                    "request_turn_rootless Retry exceeded 10s"
+                                );
+                                std::thread::yield_now();
+                            }
                             Err(e) => panic!("unexpected port refusal: {e:?}"),
                         }
                     };
@@ -1013,10 +1021,18 @@ fn e6p4_row13b_collect_only_scope_refuses_condition_wait_separately_falsifiable(
                         grants_rx,
                         publishing_owners,
                     );
+                    let retry_deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(10);
                     let grant = loop {
                         match port.request_turn_rootless(&super::super::serial_park::RootlessTurnWitness::for_test()) {
                             Ok(g) => break g,
-                            Err(PortRefusal::Retry) => std::thread::yield_now(),
+                            Err(PortRefusal::Retry) => {
+                                assert!(
+                                    std::time::Instant::now() < retry_deadline,
+                                    "request_turn_rootless Retry exceeded 10s"
+                                );
+                                std::thread::yield_now();
+                            }
                             Err(e) => panic!("unexpected port refusal: {e:?}"),
                         }
                     };
@@ -1431,10 +1447,18 @@ fn e6p4_row14_publish_idle_uses_dekker_guard_while_group_holds_world() {
                         publishing_owners,
                     );
                     // First `publish_idle()` enters native mode (`self.native = true`).
+                    let first_idle_deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(10);
                     loop {
                         match port.publish_idle() {
                             Ok(()) => break,
-                            Err(PortRefusal::Retry) => std::thread::yield_now(),
+                            Err(PortRefusal::Retry) => {
+                                assert!(
+                                    std::time::Instant::now() < first_idle_deadline,
+                                    "first publish_idle Retry exceeded 10s"
+                                );
+                                std::thread::yield_now();
+                            }
                             Err(other) => panic!("first publish_idle failed: {other:?}"),
                         }
                     }
@@ -1445,10 +1469,18 @@ fn e6p4_row14_publish_idle_uses_dekker_guard_while_group_holds_world() {
                         .expect("wait for Baton group WorldTurn");
                     // Second `publish_idle()` must execute `leave_native()` under
                     // `PublishingGuard` + `KeeperMsg::Wake` and wake the group.
+                    let second_idle_deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(10);
                     loop {
                         match port.publish_idle() {
                             Ok(()) => break,
-                            Err(PortRefusal::Retry) => std::thread::yield_now(),
+                            Err(PortRefusal::Retry) => {
+                                assert!(
+                                    std::time::Instant::now() < second_idle_deadline,
+                                    "second publish_idle Retry exceeded 10s"
+                                );
+                                std::thread::yield_now();
+                            }
                             Err(other) => panic!("second publish_idle failed: {other:?}"),
                         }
                     }
