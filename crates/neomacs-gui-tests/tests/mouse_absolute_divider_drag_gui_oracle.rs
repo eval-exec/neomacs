@@ -144,7 +144,10 @@ fn inject_divider_drag(env: &[(String, String)], ready: &Path, label: &str) {
         if let Some(window) = find_window(env) {
             break window;
         }
-        assert!(!deadline.is_expired(), "{label} did not map a visible window");
+        assert!(
+            !deadline.is_expired(),
+            "{label} did not map a visible window"
+        );
         std::thread::sleep(Duration::from_millis(100));
     };
     let window = window.as_str();
