@@ -91,6 +91,19 @@ enum GroupTurn {
     Collecting,
 }
 
+/// Compile-only mirror of `era_turn::TurnCell`. `GroupTurn` is stored here so
+/// `completion_exit` can read it with `turn.get()` and cannot assign the enum
+/// directly.
+struct TurnCell {
+    turn: GroupTurn,
+}
+
+impl TurnCell {
+    fn get(&self) -> GroupTurn {
+        self.turn
+    }
+}
+
 #[derive(Clone)]
 struct GroupRequestSender(PhantomData<Rc<()>>);
 
@@ -105,7 +118,7 @@ struct GroupPort(PhantomData<Rc<()>>);
 struct EraLink {
     requester: Option<GroupRequestSender>,
     port: Option<GroupPort>,
-    turn: GroupTurn,
+    turn: TurnCell,
 }
 
 enum EraState {
@@ -152,7 +165,7 @@ impl SchedulerState {
         let EraState::EraOpen(era) = &mut self.era else {
             std::process::abort();
         };
-        era.turn = turn;
+        era.turn = TurnCell { turn };
     }
 }
 
