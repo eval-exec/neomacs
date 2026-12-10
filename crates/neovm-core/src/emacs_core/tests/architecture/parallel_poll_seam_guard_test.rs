@@ -6,8 +6,9 @@
 //! invariants across all production source files:
 //! 1. The `world/poll.rs` safepoint wrappers (`poll_vm_back_edge`,
 //!    `poll_region_refill`, `poll_nmjit_safepoint`) are the sole production
-//!    entry points into `Mutator::poll` (no unapproved production site may call them or add a
-//!    new direct `owner.poll(...)` wrapper outside `world/poll.rs`).
+//!    entry points into `Mutator::poll` (no unapproved production site may
+//!    call them or add a new direct `owner.poll(...)` wrapper outside
+//!    `world/poll.rs`).
 //! 2. Every production call of an engine poll-edge method (`vm_back_edge`,
 //!    `vm_call`, `serial_request`, `vm_refill`, `interp_call_entry`,
 //!    `interp_back_edge`: the seams of the deleted VmExec and E4 tree-walk

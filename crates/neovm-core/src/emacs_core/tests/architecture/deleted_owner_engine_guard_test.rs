@@ -7,14 +7,18 @@
 //! (`FrameArena`) and the choice between the two engines (`OwnerEngine`)
 //! must not come back under those names.
 //!
-//! Scope: every Rust source the `neovm-eval` crate compiles or tests,
-//! production and test alike: the `.rs` files under its `src/` and `tests/`,
-//! the `.inc` files there (pulled in by `include!`, e.g. the generated effect
-//! inventory), its `build.rs` and the `.rs` files under its `build_support/`
-//! (the build script's modules). The scan tokenizes each file and matches
-//! Rust identifiers (including those inside macro bodies). Comments are not
-//! tokens and doc comments are string literals, so history prose ("the
-//! deleted VmExec") is not a match.
+//! Scope: every Rust source every workspace member (the root `Cargo.toml`'s
+//! `members`) compiles or tests, production and test alike: the `.rs` files
+//! under its `src/`, `tests/`, `benches/`, `examples/` and `build_support/`
+//! (the build script's modules), the `.inc` files there (pulled in by
+//! `include!`, e.g. the generated effect inventory), and its `build.rs`.
+//! `target/` directories (a nested test crate's build output) are skipped.
+//! For `neovm-eval`, the engine's former home, each of `src/`, `tests/`,
+//! `build_support/` and `build.rs` must exist, so a moved tree fails the
+//! guard instead of leaving it blind. The scan tokenizes each file and
+//! matches Rust identifiers (including those inside macro bodies). Comments
+//! are not tokens and doc comments are string literals, so history prose
+//! ("the deleted VmExec") is not a match.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -45,6 +49,9 @@ fn source_files(directory: &Path, files: &mut Vec<PathBuf>) {
     entries.sort();
     for path in entries {
         if path.is_dir() {
+            if path.file_name().is_some_and(|name| name == "target") {
+                continue;
+            }
             source_files(&path, files);
         } else if is_scanned(&path) {
             files.push(path);
@@ -101,12 +108,50 @@ fn scan_source(source: &str) -> Result<Vec<(usize, String)>, String> {
     Ok(hits)
 }
 
+/// Every file of the scan's scope in one workspace member: the parts of
+/// the scope it has.
+fn member_source_files(crate_root: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for directory in ["src", "tests", "benches", "examples", "build_support"] {
+        let directory = crate_root.join(directory);
+        if directory.is_dir() {
+            source_files(&directory, &mut files);
+        }
+    }
+    let build_script = crate_root.join("build.rs");
+    if build_script.is_file() {
+        files.push(build_script);
+    }
+    files
+}
+
+/// The workspace members the root `Cargo.toml` lists, as directories.
+fn workspace_members(workspace_root: &Path) -> Vec<PathBuf> {
+    let manifest = std::fs::read_to_string(workspace_root.join("Cargo.toml"))
+        .unwrap_or_else(|error| panic!("read the workspace manifest: {error}"));
+    let start = manifest
+        .find("\nmembers = [")
+        .expect("the workspace manifest lists its members");
+    let list = &manifest[start..];
+    let list = &list[..list.find(']').expect("the members list ends")];
+    list.split('"')
+        .skip(1)
+        .step_by(2)
+        .map(|member| workspace_root.join(member))
+        .collect()
+}
+
 /// The deleted-engine identifiers in every file of the scan's scope under
 /// `crate_root`, as `path:line: name` relative to `crate_root`.
 fn scan_crate(crate_root: &Path) -> (usize, BTreeSet<String>) {
-    let files = crate_source_files(crate_root);
+    scan_files(crate_root, &crate_source_files(crate_root))
+}
+
+/// The deleted-engine identifiers in FILES, as `path:line: name` relative to
+/// `crate_root`.
+fn scan_files(crate_root: &Path, files: &[PathBuf]) -> (usize, BTreeSet<String>) {
     let mut offenders = BTreeSet::new();
-    for path in &files {
+    for path in files {
         let source = std::fs::read_to_string(path)
             .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
         let hits = scan_source(&source)
@@ -149,7 +194,30 @@ fn architecture_no_source_names_the_deleted_owner_engine() {
             .any(|path| path.starts_with(crate_root.join("tests"))),
         "the scan reads the crate's tests/ tree"
     );
-    let (_, offenders) = scan_crate(crate_root);
+    let workspace_root = crate_root
+        .parent()
+        .and_then(Path::parent)
+        .expect("the crate lives in crates/ under the workspace root");
+    let members = workspace_members(workspace_root);
+    assert!(
+        members.len() > 20
+            && members.contains(&crate_root.to_path_buf())
+            && members
+                .iter()
+                .all(|member| member.join("Cargo.toml").is_file()),
+        "the scan reads every workspace member: {members:?}"
+    );
+    let mut files = files;
+    for member in members.iter().filter(|member| *member != crate_root) {
+        files.extend(member_source_files(member));
+    }
+    assert!(
+        files
+            .iter()
+            .any(|path| path.starts_with(workspace_root.join("crates/neovm-core/src"))),
+        "the scan reads the other members' trees"
+    );
+    let (_, offenders) = scan_files(workspace_root, &files);
     assert!(
         offenders.is_empty(),
         "PVM step 4 deleted the second owner engine: a parallel owner runs on the \

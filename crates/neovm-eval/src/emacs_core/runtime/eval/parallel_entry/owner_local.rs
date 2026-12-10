@@ -122,6 +122,11 @@ pub(super) struct OwnerLocalSection<'f, 'g, 'p, 'era, A> {
     /// section that exists carries what [`SerialOwnerPort`] polls through:
     /// building the port cannot fail.
     entry: Arc<MutatorEntry>,
+    /// Test-only: whether [`Self::enter`]'s first detach has run. The
+    /// section-refused hook applies to that detach only, never to a later
+    /// [`Self::detach_again`].
+    #[cfg(test)]
+    entered: bool,
 }
 
 impl<A> Drop for OwnerLocalSection<'_, '_, '_, '_, A> {
@@ -212,10 +217,17 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             local_stats: LocalEscapeStats::default(),
             book: new_owner_book(owner_key, owner_reserves, ev.gc_stress),
             entry,
+            #[cfg(test)]
+            entered: false,
         };
         // The owner's first detach: no ticketed work has run, nothing is
         // held outside the Context.
-        match section.detach_and_give_back(ev, Box::new(state), &[]) {
+        let detached = section.detach_and_give_back(ev, Box::new(state), &[]);
+        #[cfg(test)]
+        {
+            section.entered = true;
+        }
+        match detached {
             Ok(_) => Ok(section),
             Err((state, error)) => {
                 frame.put_state(*state);
@@ -248,7 +260,8 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         let roots = OwnerRoots::new(ev, heap, carried, &closed).into_vec();
         let epoch = state.port.collect_root_epoch();
         #[cfg(test)]
-        let epoch = epoch.filter(|_| !FORCE_SECTION_REFUSED_FOR_TEST.load(Ordering::Relaxed));
+        let epoch = epoch
+            .filter(|_| self.entered || !FORCE_SECTION_REFUSED_FOR_TEST.load(Ordering::Relaxed));
         let Some(epoch) = epoch else {
             return Err((state, PreDetachParkError::MissingEpoch));
         };
@@ -786,13 +799,14 @@ impl Drop for ForceProofMismatchForTest {
     }
 }
 
-/// Test-only: report no collect-root epoch to the next detaches, so
-/// [`OwnerLocalSection::enter`] refuses with
-/// [`PreDetachParkError::MissingEpoch`] through its real recovery path (the
-/// book already closed, the rebind state put back) and the owner path takes
-/// its [`OwnerEntryRefusal::SectionRefused`] refusal. Production reaches
-/// that refusal when `ChannelPort::collect_root_epoch` or the host's detach
-/// refuses; no row can make either refuse on demand.
+/// Test-only: report no collect-root epoch to the first detach of each
+/// [`OwnerLocalSection::enter`] (never to a later detach after a ticket),
+/// so that entry refuses with [`PreDetachParkError::MissingEpoch`] through
+/// its real recovery path (the book already closed, the rebind state put
+/// back) and the owner path takes its [`OwnerEntryRefusal::SectionRefused`]
+/// refusal. Production reaches that refusal when
+/// `ChannelPort::collect_root_epoch` or the host's detach refuses; no row
+/// can make either refuse on demand.
 #[cfg(test)]
 static FORCE_SECTION_REFUSED_FOR_TEST: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);

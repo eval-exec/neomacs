@@ -839,9 +839,11 @@ impl TicketEscapeClass {
 
 /// Declares a counted reason enum ([`OwnerEntryRefusal`],
 /// [`PlainRefusal`]), its `COUNT`, its `ALL` and its keywords from ONE list,
-/// so a variant cannot be added without its place in `ALL` (the counters
-/// index by discriminant) or its keyword in the named
-/// `neomacs-parallel-stats` plist.
+/// so a variant cannot be added without its place in `ALL` or its keyword in
+/// the named `neomacs-parallel-stats` plist. The counters index by
+/// `reason as usize`; that `ALL[i] as usize == i` holds by construction: the
+/// pattern takes no explicit discriminant, so the variants number from 0 in
+/// list order, and `ALL` is the same list in the same order.
 macro_rules! stats_reasons {
     ($(#[$enum_attr:meta])* enum $name:ident in $plist:literal {
         $($(#[$attr:meta])* $variant:ident => $keyword:literal,)+
@@ -869,16 +871,6 @@ macro_rules! stats_reasons {
                 }
             }
         }
-
-        // The counters index by `reason as usize`: `ALL` lists the variants
-        // in discriminant order, from 0.
-        const _: () = {
-            let mut index = 0;
-            while index < $name::COUNT {
-                assert!($name::ALL[index] as usize == index);
-                index += 1;
-            }
-        };
     };
 }
 
