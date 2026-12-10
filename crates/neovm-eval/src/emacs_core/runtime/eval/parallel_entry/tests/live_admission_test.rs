@@ -1112,46 +1112,44 @@ fn e6p4_row13b_collect_only_scope_refuses_condition_wait_separately_falsifiable(
     ctx.green_teardown();
 }
 
-/// **DEFECT #15497 / #15498 Pin Row 1 (`e6p4_row11a`)**:
-/// When `neomacs-make-parallel-thread` refuses era admission (here via a real
-/// unsupported heap payload `alloc_sqlite`, exercising the exact `supported(heap)`
-/// refusal class hit on pdump permanent weak hash tables), the caller's
-/// `TaggedHeap` TLS MUST stay installed and fallback to `make-thread` MUST
-/// return a live Baton thread with `neomacs-thread-parallel-p` = `nil`,
-/// `(thread-join th)` = `42`, and a subsequent `(thread-join (make-thread (lambda () 42)))` = `42`.
+/// **B14b Admission Row (`e6p4_row11a_b14b_sqlite_admitted`)**:
+/// A live `VecLikeType::Sqlite` payload rooted on the heap MUST be admitted by
+/// `prepare_era_from_live_green()` / `neomacs-make-parallel-thread` (no
+/// `HeapUnsupported` refusal), returning a real parallel thread with
+/// `neomacs-thread-parallel-p` = `t` and `(thread-join th)` = `42`.
 #[test]
-fn e6p4_row11a_refused_keeper_start_keeps_heap_tls_and_falls_back_cleanly() {
+fn e6p4_row11a_b14b_sqlite_payload_admitted_in_live_parallel_era() {
     with_parallel_admission_enabled_for_test(|| {
         let mut ctx = green_context(true);
-        // Install a real unsupported payload (`VecLikeType::Sqlite`) rooted in
-        // a Lisp symbol so `supported(heap)` genuinely refuses era admission.
         let sqlite = ctx.tagged_heap.alloc_sqlite(false, 7);
         ctx.set_variable("row11a-sqlite-anchor", sqlite);
 
         let out = eval_printed(
             &mut ctx,
-            "(let ((th (neomacs-make-parallel-thread (lambda () 42) \"row11a-probe\")))
+            "(let ((th (neomacs-make-parallel-thread (lambda () 42) \"row11a-b14b\")))
                (list (neomacs-thread-parallel-p th)
                      (thread-join th)
                      (thread-join (make-thread (lambda () 42)))))",
         );
         assert!(
             neovm_value::tagged::gc::tagged_heap_is_current(&ctx.tagged_heap),
-            "#15497: caller TaggedHeap TLS must remain installed after refused opt-in admission"
+            "caller TaggedHeap TLS must remain installed in live era"
         );
         assert_eq!(
-            out, "(nil 42 42)",
-            "#15497 pin: refused admission must fall back cleanly and join 42"
+            out, "(t 42 42)",
+            "B14b: rooted sqlite payload must admit the parallel era and join 42"
         );
         ctx.green_teardown();
     });
 }
 
-/// **DEFECT #15498 Row 2 (`e6p4_row11b`)**:
-/// After a refused keeper start / unsupported heap preflight, `Control` MUST
-/// return to `SoloActive` and MUST NOT remain stuck in `SoloSurrendered`.
+/// **DEFECT #15497 / #15498 Rollback Pin (`e6p4_row11b`)**:
+/// After a refused era open (`LiveEraOpenFault::FailAfterSurrenderBeforeOpen`),
+/// `TaggedHeap` TLS MUST stay installed and `Control` MUST return to
+/// `SoloActive` (never remain stuck in `SoloSurrendered`), falling back cleanly
+/// to `make-thread`.
 #[test]
-fn e6p4_row11b_refused_keeper_start_does_not_leave_control_solo_surrendered() {
+fn e6p4_row11b_refused_era_open_restores_tls_and_does_not_leave_control_solo_surrendered() {
     with_parallel_admission_enabled_for_test(|| {
         let mut ctx = green_context(true);
         // Seat Main first so we can inspect `Control` before and after refusal.
@@ -1162,9 +1160,7 @@ fn e6p4_row11b_refused_keeper_start_does_not_leave_control_solo_surrendered() {
         let control = ctx.green_control();
         assert!(control.era_state_is_solo_active());
 
-        let sqlite = ctx.tagged_heap.alloc_sqlite(false, 9);
-        ctx.set_variable("row11b-sqlite-anchor", sqlite);
-
+        set_era_open_fault_for_test(Some(LiveEraOpenFault::FailAfterSurrenderBeforeOpen));
         let out = eval_printed(
             &mut ctx,
             "(let ((th (neomacs-make-parallel-thread (lambda () 42) \"row11b-probe\")))
@@ -1177,13 +1173,15 @@ fn e6p4_row11b_refused_keeper_start_does_not_leave_control_solo_surrendered() {
         );
         assert!(
             control.era_state_is_solo_active(),
-            "#15498: Control must return to SoloActive (not remain SoloSurrendered) after keeper-start refusal"
+            "#15498: Control must return to SoloActive (not remain SoloSurrendered) after era-open refusal"
         );
         assert!(!control.era_is_open());
+
+        set_era_open_fault_for_test(Some(LiveEraOpenFault::FailAfterSurrenderBeforeOpen));
         assert_eq!(
             ctx.ensure_live_parallel_era(),
-            Err(LiveEraOpenError::HeapUnsupported),
-            "#15497: unsupported heap payload must refuse with named HeapUnsupported before transfer"
+            Err(LiveEraOpenError::InjectedFault),
+            "#15497: injected refusal must roll back cleanly before transfer"
         );
         assert!(control.era_state_is_solo_active());
         assert!(neovm_value::tagged::gc::tagged_heap_is_current(

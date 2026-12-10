@@ -326,16 +326,20 @@ fn stopped_major_admits_a_module_function_and_drains_its_finalizer() {
 }
 
 #[test]
-fn stopped_major_still_refuses_a_sqlite_payload_alone() {
+fn stopped_major_admits_and_drains_a_sqlite_payload() {
     let mut context = clean_context();
     let heap = unsafe { context.tagged_heap_mut() };
     let _sqlite = heap.alloc_sqlite(false, 0);
 
     let outcome = run_stopped_major(&mut context);
-    let error = outcome.expect_err("a sqlite payload must stay refused");
     assert!(
-        error.contains("Publication"),
-        "admission refuses a sqlite payload: {error}"
+        outcome.is_ok(),
+        "B14b: sqlite payload must be admitted in stopped collection: {outcome:?}"
+    );
+    assert_eq!(
+        unsafe { context.tagged_heap_mut() }.pending_native_destroy_count_for_test(),
+        None,
+        "deferred sqlite batch must be drained before resume"
     );
 }
 

@@ -492,6 +492,7 @@ pub struct LifecycleHooks {
     xfaces: XfacesHooks,
     timefns_reset: fn(),
     sqlite_reset: fn(),
+    sqlite_retire_world: fn(neovm_value::tagged::gc::HeapIdentity),
 }
 
 impl LifecycleHooks {
@@ -511,6 +512,7 @@ impl LifecycleHooks {
         xfaces: XfacesHooks,
         timefns_reset: fn(),
         sqlite_reset: fn(),
+        sqlite_retire_world: fn(neovm_value::tagged::gc::HeapIdentity),
     ) -> Self {
         Self {
             dynamic_module,
@@ -526,6 +528,7 @@ impl LifecycleHooks {
             xfaces,
             timefns_reset,
             sqlite_reset,
+            sqlite_retire_world,
         }
     }
 
@@ -592,6 +595,11 @@ impl LifecycleHooks {
     /// The pdump-reconstruct SQLite thread-local reset.
     pub fn sqlite_reset(&self) -> fn() {
         self.sqlite_reset
+    }
+
+    /// World-teardown cleanup for SQLite handles owned by `world_id`.
+    pub fn sqlite_retire_world(&self) -> fn(neovm_value::tagged::gc::HeapIdentity) {
+        self.sqlite_retire_world
     }
 }
 
@@ -1162,6 +1170,11 @@ pub(crate) fn reset_dbusbind_thread_locals() {
 /// Reset SQLite's thread-local state at pdump reconstruct.
 pub fn reset_sqlite_thread_locals() {
     (lifecycle_hooks().sqlite_reset())()
+}
+
+/// Purge all SQLite handles owned by the retiring World (`world_id`).
+pub(crate) fn retire_sqlite_world(world_id: neovm_value::tagged::gc::HeapIdentity) {
+    (lifecycle_hooks().sqlite_retire_world())(world_id)
 }
 
 /// The `expand-file-name` Lisp entry (handler-aware body stays in core).
