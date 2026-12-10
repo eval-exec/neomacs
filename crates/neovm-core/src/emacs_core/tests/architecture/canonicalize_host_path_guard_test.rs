@@ -87,6 +87,16 @@ impl<'ast> Visit<'ast> for CanonicalizeFinder {
     }
 }
 
+/// Parse `source` and return every raw `canonicalize` hit the finder reports.
+pub(super) fn raw_canonicalize_violations(source: &str) -> syn::Result<Vec<String>> {
+    let parsed = syn::parse_file(source)?;
+    let mut finder = CanonicalizeFinder {
+        violations: Vec::new(),
+    };
+    finder.visit_file(&parsed);
+    Ok(finder.violations)
+}
+
 #[test]
 fn architecture_canonicalize_host_path_guard() {
     let mut saw_seam_owner = false;
@@ -115,14 +125,10 @@ fn architecture_canonicalize_host_path_guard() {
         if !source.contains("canonicalize") {
             continue;
         }
-        let parsed = syn::parse_file(&source).unwrap_or_else(|error| {
+        let hits = raw_canonicalize_violations(&source).unwrap_or_else(|error| {
             panic!("parse {relative}: {error}");
         });
-        let mut finder = CanonicalizeFinder {
-            violations: Vec::new(),
-        };
-        finder.visit_file(&parsed);
-        for hit in finder.violations {
+        for hit in hits {
             unexpected.push(format!("{relative}: {hit}"));
         }
     }
