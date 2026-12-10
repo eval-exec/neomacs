@@ -7,11 +7,14 @@
 //! (`FrameArena`) and the choice between the two engines (`OwnerEngine`)
 //! must not come back under those names.
 //!
-//! Scope: every `.rs` file under `crates/neovm-eval/src`, production and
-//! test alike. The scan tokenizes each file and matches Rust identifiers
-//! (including those inside macro bodies). Comments are not tokens and doc
-//! comments are string literals, so history prose ("the deleted VmExec") is
-//! not a match.
+//! Scope: every Rust source the `neovm-eval` crate compiles or tests,
+//! production and test alike: the `.rs` files under its `src/` and `tests/`,
+//! the `.inc` files there (pulled in by `include!`, e.g. the generated effect
+//! inventory), its `build.rs` and the `.rs` files under its `build_support/`
+//! (the build script's modules). The scan tokenizes each file and matches
+//! Rust identifiers (including those inside macro bodies). Comments are not
+//! tokens and doc comments are string literals, so history prose ("the
+//! deleted VmExec") is not a match.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -24,7 +27,17 @@ use super::architecture_production_source_roots::production_source_root;
 /// The identifiers the deleted engine owned.
 const DELETED_ENGINE_IDENTIFIERS: [&str; 3] = ["VmExec", "FrameArena", "OwnerEngine"];
 
-fn rust_files(directory: &Path, files: &mut Vec<PathBuf>) {
+/// The extensions of the files the scan reads: Rust modules and the
+/// fragments `include!` pastes into them.
+const SCANNED_EXTENSIONS: [&str; 2] = ["rs", "inc"];
+
+fn is_scanned(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| SCANNED_EXTENSIONS.contains(&extension))
+}
+
+fn source_files(directory: &Path, files: &mut Vec<PathBuf>) {
     let mut entries: Vec<_> = std::fs::read_dir(directory)
         .unwrap_or_else(|error| panic!("read {}: {error}", directory.display()))
         .map(|entry| entry.expect("directory entry").path())
@@ -32,11 +45,34 @@ fn rust_files(directory: &Path, files: &mut Vec<PathBuf>) {
     entries.sort();
     for path in entries {
         if path.is_dir() {
-            rust_files(&path, files);
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            source_files(&path, files);
+        } else if is_scanned(&path) {
             files.push(path);
         }
     }
+}
+
+/// Every file of the scan's scope under `crate_root`. Each part of the scope
+/// must exist, so a moved tree fails the guard instead of leaving it blind.
+fn crate_source_files(crate_root: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for directory in ["src", "tests", "build_support"] {
+        let directory = crate_root.join(directory);
+        assert!(
+            directory.is_dir(),
+            "the scan covers {}",
+            directory.display()
+        );
+        source_files(&directory, &mut files);
+    }
+    let build_script = crate_root.join("build.rs");
+    assert!(
+        build_script.is_file(),
+        "the scan covers {}",
+        build_script.display()
+    );
+    files.push(build_script);
+    files
 }
 
 /// Every deleted-engine identifier in `stream`, with its line.
@@ -65,17 +101,10 @@ fn scan_source(source: &str) -> Result<Vec<(usize, String)>, String> {
     Ok(hits)
 }
 
-#[test]
-fn architecture_no_source_names_the_deleted_owner_engine() {
-    let root = production_source_root("neovm-eval").src;
-    let mut files = Vec::new();
-    rust_files(&root, &mut files);
-    assert!(
-        files.len() > 100,
-        "the scan reads the neovm-eval tree: {} files under {}",
-        files.len(),
-        root.display()
-    );
+/// The deleted-engine identifiers in every file of the scan's scope under
+/// `crate_root`, as `path:line: name` relative to `crate_root`.
+fn scan_crate(crate_root: &Path) -> (usize, BTreeSet<String>) {
+    let files = crate_source_files(crate_root);
     let mut offenders = BTreeSet::new();
     for path in &files {
         let source = std::fs::read_to_string(path)
@@ -83,10 +112,44 @@ fn architecture_no_source_names_the_deleted_owner_engine() {
         let hits = scan_source(&source)
             .unwrap_or_else(|error| panic!("tokenize {}: {error}", path.display()));
         for (line, name) in hits {
-            let relative = path.strip_prefix(&root).unwrap_or(path);
-            offenders.insert(format!("{}:{line}: {name}", relative.display()));
+            let relative = path
+                .strip_prefix(crate_root)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            offenders.insert(format!("{relative}:{line}: {name}"));
         }
     }
+    (files.len(), offenders)
+}
+
+#[test]
+fn architecture_no_source_names_the_deleted_owner_engine() {
+    let src = production_source_root("neovm-eval").src;
+    let crate_root = src.parent().expect("src/ lives in the crate directory");
+    let files = crate_source_files(crate_root);
+    assert!(
+        files.len() > 100,
+        "the scan reads the neovm-eval tree: {} files under {}",
+        files.len(),
+        crate_root.display()
+    );
+    for expected in [
+        "src/emacs_core/lisp/native/subr/effect_inventory.inc",
+        "build.rs",
+    ] {
+        assert!(
+            files.contains(&crate_root.join(expected)),
+            "the scan reads {expected}"
+        );
+    }
+    assert!(
+        files
+            .iter()
+            .any(|path| path.starts_with(crate_root.join("tests"))),
+        "the scan reads the crate's tests/ tree"
+    );
+    let (_, offenders) = scan_crate(crate_root);
     assert!(
         offenders.is_empty(),
         "PVM step 4 deleted the second owner engine: a parallel owner runs on the \
@@ -115,4 +178,61 @@ fn the_deleted_engine_scan_matches_identifiers_not_prose() {
     let names: Vec<_> = hits.iter().map(|(_, name)| name.as_str()).collect();
     assert_eq!(names, ["VmExec", "FrameArena", "OwnerEngine"]);
     assert!(scan_source("fn broken() { (").is_err(), "fail closed");
+}
+
+/// The scope reaches past `src/*.rs`: a planted crate whose only offenders
+/// sit in an `include!`d `.inc` fragment, its `build.rs`, a `build_support/`
+/// module and a `tests/` file reports all four, and ignores a file of
+/// another extension.
+#[test]
+fn the_deleted_engine_scan_reads_inc_build_and_tests_files() {
+    let scratch = neomacs_test_env::TestScratchDir::new("deleted_engine_scan_scope")
+        .expect("create the planted crate's scratch directory");
+    let root = scratch.path().to_path_buf();
+    for directory in [
+        root.join("src"),
+        root.join("build_support"),
+        root.join("tests"),
+    ] {
+        std::fs::create_dir_all(&directory)
+            .unwrap_or_else(|error| panic!("create {}: {error}", directory.display()));
+    }
+    let planted = [
+        (
+            root.join("src").join("lib.rs"),
+            "include!(\"table.inc\");\nfn clean() {}\n",
+        ),
+        (
+            root.join("src").join("table.inc"),
+            "static TABLE: &[VmExec] = &[];\n",
+        ),
+        (
+            root.join("src").join("notes.txt"),
+            "VmExec FrameArena OwnerEngine\n",
+        ),
+        (root.join("build.rs"), "fn main() { let _ = FrameArena; }\n"),
+        (
+            root.join("build_support").join("gen.rs"),
+            "enum OwnerEngine {}\n",
+        ),
+        (
+            root.join("tests").join("row.rs"),
+            "#[test]\nfn row() { VmExec::run(); }\n",
+        ),
+    ];
+    for (path, source) in planted {
+        std::fs::write(&path, source)
+            .unwrap_or_else(|error| panic!("write {}: {error}", path.display()));
+    }
+    let (files, offenders) = scan_crate(&root);
+    assert_eq!(files, 5, "two src files, build.rs, build_support/, tests/");
+    assert_eq!(
+        offenders.into_iter().collect::<Vec<_>>(),
+        [
+            "build.rs:1: FrameArena",
+            "build_support/gen.rs:1: OwnerEngine",
+            "src/table.inc:1: VmExec",
+            "tests/row.rs:2: VmExec",
+        ]
+    );
 }

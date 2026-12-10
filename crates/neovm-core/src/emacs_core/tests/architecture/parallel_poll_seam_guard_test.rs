@@ -4,10 +4,9 @@
 //! C2 (E4-VM-EXECUTOR-BRIEF §1-2, E8P-CONTRACT.md §C2): only values visible to
 //! `publish_scan` may be live at a poll. This guard enforces two structural
 //! invariants across all production source files:
-//! 1. The `world/poll.rs` safepoint wrappers (`poll_interp_call_entry`,
-//!    `poll_interp_back_edge`, `poll_vm_back_edge`, `poll_region_refill`,
-//!    `poll_nmjit_safepoint`) are the sole production entry points into
-//!    `Mutator::poll` (no unapproved production site may call them or add a
+//! 1. The `world/poll.rs` safepoint wrappers (`poll_vm_back_edge`,
+//!    `poll_region_refill`, `poll_nmjit_safepoint`) are the sole production
+//!    entry points into `Mutator::poll` (no unapproved production site may call them or add a
 //!    new direct `owner.poll(...)` wrapper outside `world/poll.rs`).
 //! 2. Every production call of an engine poll-edge method (`vm_back_edge`,
 //!    `vm_call`, `serial_request`, `vm_refill`, `interp_call_entry`,
@@ -31,8 +30,6 @@ use syn::visit::{self, Visit};
 use super::architecture_production_source_roots::production_source_files;
 
 const WORLD_POLL_WRAPPERS: &[&str] = &[
-    "poll_interp_call_entry",
-    "poll_interp_back_edge",
     "poll_vm_back_edge",
     "poll_region_refill",
     "poll_nmjit_safepoint",
@@ -642,7 +639,7 @@ fn the_park_signal_scan_sees_a_poll_outside_poll_running() {
                 let _ = section.with_running_mutator(|m| poll_vm_back_edge(m, || Ok(Vec::new())));
             }
             fn forwarded(&mut self, roots: &Roots) {
-                let _ = self.poll_with(roots, |m, roots| poll_interp_back_edge(m, roots));
+                let _ = self.poll_with(roots, |m, roots| poll_region_refill(m, r, roots));
             }
             fn poll_with(&mut self, roots: &Roots, poll: P) {
                 let _ = self.section.poll_running(&closed, poll, || Ok(Vec::new()));
@@ -660,7 +657,7 @@ fn the_park_signal_scan_sees_a_poll_outside_poll_running() {
         [
             ("poll_nmjit_safepoint", true),
             ("poll_vm_back_edge", false),
-            ("poll_interp_back_edge", true)
+            ("poll_region_refill", true)
         ]
     );
 }
@@ -675,7 +672,7 @@ fn the_park_signal_scan_resolves_forwarders_by_definition() {
         r#"
         impl Port {
             fn forwarded(&mut self, roots: &Roots) {
-                let _ = self.poll_with(roots, |m, roots| poll_interp_back_edge(m, roots));
+                let _ = self.poll_with(roots, |m, roots| poll_region_refill(m, r, roots));
             }
             fn poll_with(&mut self, roots: &Roots, poll: P) {
                 let _ = self.section.with_running_mutator(|m| poll(m, &mut || Ok(Vec::new())));
@@ -687,7 +684,7 @@ fn the_park_signal_scan_resolves_forwarders_by_definition() {
     let defined_elsewhere = scan_source_str(
         r#"
         fn forwarded(port: &mut Port, roots: &Roots) {
-            let _ = port.poll_with(roots, |m, roots| poll_interp_back_edge(m, roots));
+            let _ = port.poll_with(roots, |m, roots| poll_region_refill(m, r, roots));
         }
         "#,
     );

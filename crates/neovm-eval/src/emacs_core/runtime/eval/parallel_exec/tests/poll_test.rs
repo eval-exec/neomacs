@@ -3,9 +3,7 @@
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::world::WorldProofEra;
 use crate::emacs_core::eval::world::poll::PollOutcome;
-use crate::emacs_core::eval::world::poll::{
-    poll_interp_back_edge, poll_interp_call_entry, poll_region_refill, poll_vm_back_edge,
-};
+use crate::emacs_core::eval::world::poll::{poll_region_refill, poll_vm_back_edge};
 use crate::emacs_core::eval::world::serial_gate::{
     SerialEndError, SerialTicket, end_serial_for_test, lend_serial_for_test, serial_gc_for_test,
     stop_for_test,
@@ -326,16 +324,6 @@ fn poll_fast_path_does_not_call_the_closure() {
                 scope.spawn(move || {
                     let mut owner = activate(permit, heap, OWNER);
                     let mut total = 0usize;
-                    let outcome = poll_interp_call_entry(&mut owner, || {
-                        total += 1;
-                        Ok(Vec::new())
-                    });
-                    assert_eq!(outcome.expect("call entry"), PollOutcome::Continue);
-                    let outcome = poll_interp_back_edge(&mut owner, || {
-                        total += 1;
-                        Ok(Vec::new())
-                    });
-                    assert_eq!(outcome.expect("back edge"), PollOutcome::Continue);
                     let outcome = poll_vm_back_edge(&mut owner, || {
                         total += 1;
                         Ok(Vec::new())
@@ -369,7 +357,7 @@ fn poll_resumed_after_restore_keeps_the_published_root() {
                 arena.root(value_from_bits(bits));
                 ready_tx.send(()).expect("ready");
                 recv(&go_rx);
-                let outcome = poll_interp_back_edge(&mut owner, || {
+                let outcome = poll_vm_back_edge(&mut owner, || {
                     let mut batch = Vec::new();
                     arena.publish_scan(heap_mut(heap_addr), &mut batch)?;
                     Ok(batch)
@@ -456,7 +444,7 @@ fn poll_region_refill_on_reserve_miss_then_grant() {
                 recv(&go_rx);
                 // Publish the new cons and park so the keeper's collection
                 // traces it before the following ownership check.
-                let outcome = poll_interp_back_edge(&mut owner, || {
+                let outcome = poll_vm_back_edge(&mut owner, || {
                     let mut batch = Vec::new();
                     arena.publish_scan(heap_mut(heap_addr), &mut batch)?;
                     Ok(batch)
@@ -920,24 +908,17 @@ fn poll_in_native_stopped_mode_refuses_busy_without_spinning() {
     );
 }
 
-enum C2InterpPollWrapper {
-    CallEntry,
-    BackEdge,
-    /// `poll_vm_back_edge`: the serial VM owner mode's back-edge poll
-    /// (`SerialOwnerPort::stop_or_interrupt`).
-    VmBackEdge,
-}
-
-/// E8-P.2 (C2): Run a real `serial_gc_for_test` across an interpreter poll
-/// wrapper (`poll_interp_call_entry` or `poll_interp_back_edge`) with NO
-/// serial `SharedRoot` keeping the cons cell alive.
+/// E8-P.2 (C2): Run a real `serial_gc_for_test` across `poll_vm_back_edge`,
+/// the serial VM owner mode's back-edge poll
+/// (`SerialOwnerPort::stop_or_interrupt`), with NO serial `SharedRoot`
+/// keeping the cons cell alive.
 ///
 /// - `publish_roots = true`: owner publishes its roots (`OwnerRootsDouble`);
 ///   the cons cell MUST remain owned after GC and retain `(31 . 37)`.
 /// - `publish_roots = false` (falsification control): owner omits the root
 ///   (`Ok(Vec::new())`); real GC MUST reclaim the cell, proving positive
 ///   survival relied solely on owner-published roots.
-fn run_c2_interp_poll_gc_check(wrapper: C2InterpPollWrapper, publish_roots: bool) {
+fn run_c2_vm_back_edge_poll_gc_check(publish_roots: bool) {
     Context::with_test_collection_era(
         |context| {
             context.set_gc_stress_for_test(false);
@@ -974,18 +955,7 @@ fn run_c2_interp_poll_gc_check(wrapper: C2InterpPollWrapper, publish_roots: bool
                             Ok(Vec::new())
                         }
                     };
-                    let outcome = match wrapper {
-                        C2InterpPollWrapper::CallEntry => {
-                            poll_interp_call_entry(&mut owner, &mut build)
-                        }
-                        C2InterpPollWrapper::BackEdge => {
-                            poll_interp_back_edge(&mut owner, &mut build)
-                        }
-                        C2InterpPollWrapper::VmBackEdge => {
-                            poll_vm_back_edge(&mut owner, &mut build)
-                        }
-                    }
-                    .expect("poll");
+                    let outcome = poll_vm_back_edge(&mut owner, &mut build).expect("poll");
                     let car_cdr = if publish_roots {
                         let v = value_from_bits(bits);
                         Some((v.cons_car().as_fixnum(), v.cons_cdr().as_fixnum()))
@@ -1039,20 +1009,8 @@ fn run_c2_interp_poll_gc_check(wrapper: C2InterpPollWrapper, publish_roots: bool
 /// omitted one.
 #[test]
 fn e8p2_c2_poll_vm_back_edge_preserves_published_root_and_falsifies_omitted_root() {
-    run_c2_interp_poll_gc_check(C2InterpPollWrapper::VmBackEdge, true);
-    run_c2_interp_poll_gc_check(C2InterpPollWrapper::VmBackEdge, false);
-}
-
-#[test]
-fn e8p2_c2_poll_interp_call_entry_preserves_published_root_and_falsifies_omitted_root() {
-    run_c2_interp_poll_gc_check(C2InterpPollWrapper::CallEntry, true);
-    run_c2_interp_poll_gc_check(C2InterpPollWrapper::CallEntry, false);
-}
-
-#[test]
-fn e8p2_c2_poll_interp_back_edge_preserves_published_root_and_falsifies_omitted_root() {
-    run_c2_interp_poll_gc_check(C2InterpPollWrapper::BackEdge, true);
-    run_c2_interp_poll_gc_check(C2InterpPollWrapper::BackEdge, false);
+    run_c2_vm_back_edge_poll_gc_check(true);
+    run_c2_vm_back_edge_poll_gc_check(false);
 }
 
 /// Real concurrent carve-vs-stop race row inside `parallel_exec::poll_tests`
@@ -1067,7 +1025,7 @@ fn e8p2_c2_poll_interp_back_edge_preserves_published_root_and_falsifies_omitted_
 ///
 /// The keeper's stop REQUEST (`rendezvous.request()`) races concurrently with
 /// the worker's detached carve/close loop with zero barrier or channel
-/// serialization. The worker parks at `poll_interp_back_edge` /
+/// serialization. The worker parks at `poll_vm_back_edge` /
 /// `poll_region_refill` only AFTER `close_for_stop_detached` +
 /// `ClosedBook::verify(&owner, &reserve, &region)`, so `collect` and `grant`
 /// always observe a closed run by design. Every round asserts that at least
@@ -1168,7 +1126,7 @@ fn poll_detached_carve_races_concurrent_keeper_stop_grant_and_collect() {
                                     .verify(&owner, &reserve, &region)
                                     .expect("bound ClosedBook verifies");
 
-                                let outcome = poll_interp_back_edge(&mut owner, || {
+                                let outcome = poll_vm_back_edge(&mut owner, || {
                                     let mut batch = Vec::new();
                                     arena.publish_scan(heap_mut(heap_addr), &mut batch)?;
                                     Ok(batch)
