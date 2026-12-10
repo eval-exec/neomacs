@@ -68,6 +68,17 @@ pub fn register_bootstrap_symbols(obarray: &mut Obarray) {
     register_windows_dynamic_library_versions(obarray);
 }
 
+/// Dumped-startup half of `globals_of_w32select` (`src/w32select.c:1349`).
+///
+/// `register_bootstrap_symbols` is the undumped `syms_of_w32select` nil.
+/// GNU calls this on every dumped startup (`src/emacs.c:2516`), including
+/// batch and tty. `apply_post_image_init` repeats it after a pdump restore,
+/// which can put the syms-of nil back.
+#[cfg(windows)]
+pub fn globals_of_w32select(ctx: &mut Context) {
+    select::globals_of_w32select(ctx);
+}
+
 fn register_w32select_symbols(obarray: &mut Obarray) {
     // GNU `syms_of_w32select` (`src/w32select.c:1316-1343`): runtime startup
     // (`globals_of_w32select` via `post_image_init`) upgrades
