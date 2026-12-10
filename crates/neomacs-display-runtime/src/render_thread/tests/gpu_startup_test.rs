@@ -919,7 +919,7 @@ where
                 Ok(()) => {
                     return machine
                         .finish_active()
-                        .map_err(|choice| ("missing active stage".to_string(), choice));
+                        .map_err(|(choice, _)| ("missing active stage".to_string(), choice));
                 }
                 Err(error) => {
                     action = advance_async_device_error(&mut machine, error, ops);
@@ -1011,7 +1011,7 @@ fn vulkan_software_plus_gl_hardware_falls_back_to_lavapipe_when_gl_fails() {
     assert_eq!(preserved.instance, wgpu::Backends::VULKAN);
     assert_eq!(
         preserved.rank,
-        PreservedSoftwareRank::SecondaryAttempt(SoftwareFallbackQuality::Usable)
+        PreservedSoftwareRank::EarlierStage(SoftwareFallbackQuality::Usable)
     );
 
     // Now drive BOTH async (`StagedFallbackMachine`) and sync (`run_sync_staged_startup`)
@@ -1613,6 +1613,66 @@ fn software_vulkan_and_software_gl_falls_back_to_gl_when_vulkan_fails() {
         surface_compatible: true,
     };
 
+    // Case 0: When both Vulkan lavapipe and GL llvmpipe succeed, SecondaryAttempt GL
+    // backup must NOT preempt the chosen Vulkan lavapipe adapter.
+    assert_eq!(
+        decide_stage_fallback(
+            Some((0, StartupAttemptTier::Software)),
+            false,
+            Some(PreservedSoftwareRank::SecondaryAttempt(
+                SoftwareFallbackQuality::Usable,
+            )),
+        ),
+        StageFallbackAction::UseAdapter(0)
+    );
+    for is_async in [true, false] {
+        let mut ops = FakeStageOps {
+            os: StartupOs::Other,
+            display_is_x11: false,
+            fail_surface_backends: vec![],
+        };
+        let open = |stages, choice: &StartupAdapterChoice| {
+            open_fake_stages(stages, choice, false, |backends, _| {
+                if backends == wgpu::Backends::VULKAN {
+                    (backends, vec![vk_sw.clone()])
+                } else {
+                    (backends, vec![gl_sw.clone()])
+                }
+            })
+        };
+        let (active, _choice) = if is_async {
+            run_async_machine_driver(
+                RemainingStartupPlan {
+                    attempts: plan.clone(),
+                    display: Some("display"),
+                },
+                StartupAdapterChoice::Ranked,
+                &mut ops,
+                open,
+                |_| Ok(()),
+            )
+            .expect("async should keep Vulkan lavapipe when both software stages succeed")
+        } else {
+            let (active, (), choice) = run_sync_staged_startup(
+                RemainingStartupPlan {
+                    attempts: plan.clone(),
+                    display: Some("display"),
+                },
+                StartupAdapterChoice::Ranked,
+                &mut ops,
+                open,
+                |_| Ok(()),
+            )
+            .expect("sync should keep Vulkan lavapipe when both software stages succeed");
+            (active, choice)
+        };
+        assert_eq!(
+            active.adapter.info.backend,
+            wgpu::Backend::Vulkan,
+            "SecondaryAttempt GL backup must not preempt healthy Vulkan lavapipe"
+        );
+    }
+
     // Case 1: Vulkan lavapipe fails create_surface; must fall back to preserved GL llvmpipe.
     for is_async in [true, false] {
         let mut ops = FakeStageOps {
@@ -1777,6 +1837,18 @@ fn sync_create_surface_failure_under_skip_failed_remains_retryable() {
         ),
         surface_compatible: true,
     };
+    let gl_hw = FakeAdapter {
+        info: full_adapter_info(
+            "AMD Radeon RX 7900 XTX",
+            0x1002,
+            0x744c,
+            wgpu::DeviceType::DiscreteGpu,
+            wgpu::Backend::Gl,
+            "radeonsi",
+            "Mesa 26.2.2",
+        ),
+        surface_compatible: true,
+    };
     let prior_choice = StartupAdapterChoice::SkipFailed {
         excluded: vec![AdapterIdentity {
             name: "Earlier Failed GPU".to_string(),
@@ -1785,6 +1857,7 @@ fn sync_create_surface_failure_under_skip_failed_remains_retryable() {
             backend: wgpu::Backend::Vulkan,
         }],
     };
+    // Subcase A: both stages fail create_surface.
     let mut ops = FakeStageOps {
         os: StartupOs::Other,
         display_is_x11: false,
@@ -1792,14 +1865,18 @@ fn sync_create_surface_failure_under_skip_failed_remains_retryable() {
     };
     let failure = run_sync_staged_startup::<_, (), _, _>(
         RemainingStartupPlan {
-            attempts: plan,
+            attempts: plan.clone(),
             display: Some("display"),
         },
         prior_choice.clone(),
         &mut ops,
         |stages, choice| {
             open_fake_stages(stages, choice, false, |backends, _| {
-                (backends, vec![vk_hw.clone()])
+                if backends == wgpu::Backends::VULKAN {
+                    (backends, vec![vk_hw.clone()])
+                } else {
+                    (backends, vec![gl_hw.clone()])
+                }
             })
         },
         |_| Ok(()),
@@ -1812,6 +1889,125 @@ fn sync_create_surface_failure_under_skip_failed_remains_retryable() {
         StartupFailureDisposition::Retryable,
         "transient create_surface failure must not mark adapters permanently exhausted"
     );
+
+    // Subcase B: Stage 0 fails create_surface transiently, Stage 1 has no
+    // surface-compatible adapter -> Retryable disposition carries forward.
+    let gl_incompat = FakeAdapter {
+        surface_compatible: false,
+        ..gl_hw
+    };
+    let mut ops_b = FakeStageOps {
+        os: StartupOs::Other,
+        display_is_x11: false,
+        fail_surface_backends: vec![wgpu::Backends::VULKAN],
+    };
+    let failure_b = run_sync_staged_startup::<_, (), _, _>(
+        RemainingStartupPlan {
+            attempts: plan,
+            display: Some("display"),
+        },
+        prior_choice.clone(),
+        &mut ops_b,
+        |stages, choice| {
+            open_fake_stages(stages, choice, false, |backends, _| {
+                if backends == wgpu::Backends::VULKAN {
+                    (backends, vec![vk_hw.clone()])
+                } else {
+                    (backends, vec![gl_incompat.clone()])
+                }
+            })
+        },
+        |_| Ok(()),
+    )
+    .err()
+    .expect("surface failure followed by incompatible fallback must still return Err");
+    assert_eq!(failure_b.choice, prior_choice);
+    assert_eq!(
+        failure_b.disposition,
+        StartupFailureDisposition::Retryable,
+        "earlier transient create_surface failure must remain retryable when fallback stage yields no adapter"
+    );
+}
+
+#[test]
+fn windows_warp_preserved_over_later_vulkan_software_after_gl_hardware_fails() {
+    let plan = instance_backend_plan(
+        StartupOs::Windows,
+        StartupBackendPolicy::Default,
+        wgpu::Backends::all(),
+    );
+    let dx12_warp = FakeAdapter {
+        info: full_adapter_info(
+            "Microsoft Basic Render Driver",
+            0x1414,
+            0x008c,
+            wgpu::DeviceType::Cpu,
+            wgpu::Backend::Dx12,
+            "warp",
+            "10.0",
+        ),
+        surface_compatible: true,
+    };
+    let gl_hw = FakeAdapter {
+        info: full_adapter_info(
+            "Intel UHD Graphics",
+            0x8086,
+            0x46a6,
+            wgpu::DeviceType::IntegratedGpu,
+            wgpu::Backend::Gl,
+            "intel",
+            "31.0",
+        ),
+        surface_compatible: true,
+    };
+    let vk_sw = FakeAdapter {
+        info: full_adapter_info(
+            "llvmpipe",
+            0x10005,
+            0,
+            wgpu::DeviceType::Cpu,
+            wgpu::Backend::Vulkan,
+            "llvmpipe",
+            "Mesa 26.2.2",
+        ),
+        surface_compatible: true,
+    };
+    let mut ops = FakeStageOps {
+        os: StartupOs::Windows,
+        display_is_x11: false,
+        fail_surface_backends: vec![],
+    };
+    let (active, (), _choice) = run_sync_staged_startup(
+        RemainingStartupPlan {
+            attempts: plan,
+            display: Some("display"),
+        },
+        StartupAdapterChoice::Ranked,
+        &mut ops,
+        |stages, choice| {
+            open_fake_stages(stages, choice, false, |backends, _| {
+                if backends == wgpu::Backends::DX12 {
+                    (backends, vec![dx12_warp.clone()])
+                } else if backends == wgpu::Backends::GL {
+                    (backends, vec![gl_hw.clone()])
+                } else {
+                    (backends, vec![vk_sw.clone()])
+                }
+            })
+        },
+        |adapter| {
+            if adapter.info.backend == wgpu::Backend::Gl {
+                Err(SyncDeviceError::PrePresent(
+                    "GL hardware device init failed".to_string(),
+                ))
+            } else {
+                Ok(())
+            }
+        },
+    )
+    .expect("earlier DX12 WARP must beat later Vulkan software after GL hardware fails");
+    assert_eq!(active.adapter.info.backend, wgpu::Backend::Dx12);
+    assert_eq!(active.adapter.info.name, "Microsoft Basic Render Driver");
 }
 
 #[test]
