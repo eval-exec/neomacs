@@ -39,6 +39,7 @@ thread_local! {
     static PLIST_OBSERVATION_REFRESHES: Cell<usize> = const { Cell::new(0) };
     static SYNTAX_IGNORE_CAPTURE_CHECKS: Cell<usize> = const { Cell::new(0) };
     static EXPOSED_ID_LOANS: Cell<usize> = const { Cell::new(0) };
+    static SUBTREE_EXPOSURE_UPDATES: Cell<usize> = const { Cell::new(0) };
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1390,7 +1391,9 @@ impl IntervalTree {
         let unique = Rc::strong_count(exposure) == 1;
         exposure.set(true);
         if unique {
-            self.sync_node_exposure(id);
+            self.exposed_plists.borrow_mut().insert(id);
+            self.exposed_names.clear();
+            self.propagate_subtree_exposure(Some(id));
         } else {
             // A native same-spine move can leave multiple nodes in this tree
             // sharing a head/tail domain. Include every such local alias.
@@ -1507,6 +1510,8 @@ impl IntervalTree {
     }
 
     fn update_subtree_exposure(&self, id: IntervalId) -> bool {
+        #[cfg(test)]
+        SUBTREE_EXPOSURE_UPDATES.with(|updates| updates.set(updates.get() + 1));
         let node = &self.nodes[id];
         let exposed = node.plist_is_exposed()
             || self.subtree_has_exposure(node.left)
@@ -1616,28 +1621,34 @@ impl IntervalTree {
         self.last_exposed_range(node.left, subtree_start, pos)
     }
 
-    fn sync_node_membership(&self, id: IntervalId) {
+    fn sync_node_membership(&mut self, id: IntervalId) -> bool {
         let exposed = self.nodes[id].plist_is_exposed();
-        let mut ids = self.exposed_plists.borrow_mut();
-        if exposed {
-            // An exposed node can change its head even if it keeps membership.
-            ids.insert(id);
-            self.exposed_names.clear();
-        } else if ids.remove(&id) {
+        let ids = self.exposed_plists.get_mut();
+        let changed = if exposed {
+            ids.insert(id)
+        } else {
+            ids.remove(&id)
+        };
+        // An exposed node can change its head even if it keeps membership.
+        if exposed || changed {
             self.exposed_names.clear();
         }
         let pending = self.nodes[id].copied_exposed_plist.get();
-        let mut copies = self.fresh_plist_copies.borrow_mut();
+        let copies = self.fresh_plist_copies.get_mut();
         if pending {
             copies.insert(id);
         } else {
             copies.remove(&id);
         }
+        changed
     }
 
-    fn sync_node_exposure(&self, id: IntervalId) {
-        self.sync_node_membership(id);
-        self.propagate_subtree_exposure(Some(id));
+    fn sync_node_exposure(&mut self, id: IntervalId) {
+        // Plist assignment leaves the interval links in place. Only a local
+        // membership change can alter their cached exposure flags.
+        if self.sync_node_membership(id) {
+            self.propagate_subtree_exposure(Some(id));
+        }
     }
 
     fn refresh_written_plist(&mut self, id: IntervalId, previous: Value) {

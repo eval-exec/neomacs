@@ -509,6 +509,40 @@ fn updating_a_stale_sibling_keeps_its_other_derived_facts_stale() {
 }
 
 #[test]
+fn private_property_replacement_leaves_subtree_exposure_alone() {
+    let private_name = Value::symbol("private-property");
+    let live_name = Value::symbol("published-property");
+    let replacement = Value::symbol("fresh-replacement");
+    let range = CharRange::from_usize(0, 1);
+    let mut table = make_table(&[(0, 1, Value::list(vec![private_name, Value::T]))]);
+
+    SUBTREE_EXPOSURE_UPDATES.with(|updates| updates.set(0));
+    table.set_properties_for_object_char_len(range, CharLen::new(1), vec![(replacement, Value::T)]);
+    assert_eq!(SUBTREE_EXPOSURE_UPDATES.with(Cell::get), 0);
+    assert_eq!(
+        table.get_property_at_char_pos(range.start(), replacement),
+        Some(Value::T)
+    );
+
+    let live = table.expose_properties_plist_at_char_pos(range.start());
+    live.set_car(live_name);
+    assert!(!table.plist_facts_are_current_in_range(range));
+    assert_eq!(
+        table.get_property_at_char_pos(range.start(), live_name),
+        Some(Value::T)
+    );
+
+    SUBTREE_EXPOSURE_UPDATES.with(|updates| updates.set(0));
+    table.set_properties_for_object_char_len(range, CharLen::new(1), vec![(replacement, Value::T)]);
+    assert_ne!(SUBTREE_EXPOSURE_UPDATES.with(Cell::get), 0);
+    assert!(table.plist_facts_are_current_in_range(range));
+    assert_eq!(
+        table.get_property_at_char_pos(range.start(), live_name),
+        None
+    );
+}
+
+#[test]
 fn replacing_an_exposed_spine_recovers_the_known_ranges() {
     let old = Value::symbol("scoped-old-key");
     let new = Value::symbol("scoped-raw-key");
