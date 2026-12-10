@@ -84,7 +84,7 @@ use neovm_value::value::Value;
 const CONS_CAR_OFFSET: i32 = ConsCell::CAR_OFFSET as i32;
 const CONS_CDR_OFFSET: i32 = ConsCell::CDR_OFFSET as i32;
 const VECLIKE_TYPE_TAG_OFFSET: i32 = offset_of!(VecLikeHeader, type_tag) as i32;
-pub(super) const MAX_NMJIT_LIST_ARGS: u16 = 32;
+pub(super) const MAX_NMJIT_LIST_ARGS: u16 = 64;
 
 /// Compilation options for [`compile_opt_ssa`].
 #[derive(Clone, Copy, Debug)]
@@ -482,7 +482,7 @@ impl SsaBuildSnapshot {
         let cfg = analyze_cfg(
             ops,
             constants,
-            bc.gnu_byte_offset_map(),
+            bc.executable_gnu_byte_offset_map(),
             params.native_arity(),
         )
         .map_err(|e| ParallelCompileError::Define(format!("cfg analyze failed: {e:?}")))?;
@@ -788,6 +788,7 @@ fn compile_opt_ssa_with_direct_calls(
     let is_speculative_direct_call_leaf = !has_polls
         && !has_binds
         && !has_handlers
+        && !has_unbind
         && has_calls
         && all_calls_have_frames
         && matches!(entry_kind, CompiledEntryKind::FunctionEntry);
@@ -1277,7 +1278,7 @@ fn compile_opt_ssa_with_direct_calls(
     // Expand full inline `IC_KIND_LEAF` native `call_indirect` fast paths in
     // functions with `<= 24` IC sites; larger functions keep 2-instruction
     // `call_site_slot_ptr` handoff to `on_call` with zero CFG bloat.
-    let inline_ic_leaves = !ic_slot_by_pc.is_empty() && ic_slot_by_pc.len() <= 24;
+    let inline_ic_leaves = !ic_slot_by_pc.is_empty() && ic_slot_by_pc.len() <= 64;
     let direct_call_sig_ref = if has_calls && (!direct_call_specs.is_empty() || inline_ic_leaves) {
         Some(context.func.import_signature(sig))
     } else {
@@ -1406,7 +1407,7 @@ fn compile_opt_ssa_with_direct_calls(
         true,
         inlined_pure_subrs,
         has_polls && options.emit_polls,
-        has_calls || has_binds || has_handlers,
+        has_calls || has_binds || has_handlers || has_unbind,
         is_speculative_direct_call_leaf,
         osr_entry,
         if has_calls {
@@ -6285,7 +6286,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 .ins()
                 .brif(rc_sig, sig_target_blk, &[], self.err_blk, &[]);
         } else if let (Some(ic_ptr), Some(sig_ref), Some(callee_deopt_slot), Some(resume_ref)) = (
-            ic_slot_ptr.filter(|_| self.ic_slot_by_pc.len() <= 24 && self.func.insts.len() <= 240),
+            ic_slot_ptr.filter(|_| self.ic_slot_by_pc.len() <= 64 && self.func.insts.len() <= 800),
             self.direct_call_sig_ref,
             self.callee_deopt_slot,
             self.resume_callee_deopt_ref,

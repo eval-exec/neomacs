@@ -4779,10 +4779,21 @@ impl Context {
         {
             return None;
         }
-        let Some(era_cache) = self.cached_nmjit_era.as_ref().map(std::sync::Arc::clone) else {
+        let Some(era_arc) = self.cached_nmjit_era.as_ref() else {
             return None;
         };
-        let (rt_ptr, bases_ptr, state_ptr) = unsafe { era_cache.main_fast_rt.parts_ptr() };
+        let era_cache_ptr: *const super::NmjitMainEraCache = std::sync::Arc::as_ptr(era_arc);
+        let (rt_ptr, bases_ptr, state_ptr) = unsafe { (*era_cache_ptr).main_fast_rt.parts_ptr() };
+        // Only take an `Arc::clone` on the outermost `run_nmjit_fast_on_main`
+        // activation (`state.era_cache_ptr.is_null()`): nested calls are
+        // already kept alive by the outermost guard (even across recursive
+        // edit), eliminating per-call atomic refcount traffic.
+        let _outer_era_guard = if unsafe { (*state_ptr).era_cache_ptr.is_null() } {
+            Some(std::sync::Arc::clone(era_arc))
+        } else {
+            None
+        };
+        let era_cache = unsafe { &*era_cache_ptr };
         unsafe {
             if (*bases_ptr).function_epoch_ptr.is_null() {
                 (*bases_ptr).function_epoch_ptr = self.obarray.function_epoch_word_ptr();
