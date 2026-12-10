@@ -2191,6 +2191,9 @@ impl Context {
             for &(id, plan) in cells {
                 obarray.project_admitted_cell(id, plan, &mut table);
             }
+            // Every cell's shape is new: one clock move for the whole
+            // admission (PVM step 5a), not one per cell.
+            obarray.note_variable_shape_change();
         });
     }
 

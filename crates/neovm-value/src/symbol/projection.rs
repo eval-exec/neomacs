@@ -319,17 +319,23 @@ impl Obarray {
     #[doc(hidden)]
     pub fn conceal_projection(&mut self, revealed: RevealedProjection) -> ConcealOutcome {
         let RevealedProjection { id, projection } = revealed;
-        {
+        // A logical arm the operation changed (`make-local-variable` on a
+        // plain variable) is a shape change a detached owner must not read
+        // past: the clock moves below. A value write keeps the arm.
+        let arm_before = std::mem::discriminant(&projection.arm());
+        let retired = {
             let mut write = self.cell_write_ensure(id);
             match write.arm() {
                 ArmMut::Plain(plain) => {
                     projection.set_plain_value(plain.value());
                     projection.set_arm(CanonicalArm::Plain);
                     plain.conceal_projection(projection);
+                    false
                 }
                 ArmMut::Localized(local) => {
                     projection.set_arm(CanonicalArm::Localized(CanonicalBlv::new(local.blv())));
                     local.conceal_projection(projection);
+                    false
                 }
                 ArmMut::Forwarded(forwarded) => {
                     let fwd = forwarded.descriptor();
@@ -340,9 +346,17 @@ impl Obarray {
                         projection.set_arm(CanonicalArm::Forwarded(builtin));
                         forwarded.conceal_projection(projection);
                     }
+                    false
                 }
-                ArmMut::Alias(_) => return ConcealOutcome::RetiredToAlias,
+                ArmMut::Alias(_) => true,
             }
+        };
+        if retired {
+            self.note_variable_shape_change();
+            return ConcealOutcome::RetiredToAlias;
+        }
+        if std::mem::discriminant(&projection.arm()) != arm_before {
+            self.note_variable_shape_change();
         }
         self.mark_runtime_projected_id(id);
         ConcealOutcome::Concealed
@@ -372,7 +386,12 @@ impl Obarray {
         let ArmMut::Forwarded(forwarded) = write.arm() else {
             unreachable!("a projected cell is forwarded");
         };
-        materialize_in_place(forwarded, void)
+        let materialized = materialize_in_place(forwarded, void);
+        drop(write);
+        // The variable leaves the shared VOID descriptor for one of its own:
+        // a new projection identity a published read table has not seen.
+        self.note_variable_shape_change();
+        materialized
     }
     /// What admission does with ID's cell: `None` for a cell it leaves alone
     /// (empty, an alias, a constant, already projected).

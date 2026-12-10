@@ -1089,6 +1089,16 @@ pub struct Obarray {
     /// World shares this Obarray; unrelated Worlds and clones do not share it.
     /// Mutations are owner-serialized under the existing ITU thread fence.
     special_var_epoch: AtomicU64,
+    /// The variable-shape clock (PVM step 5a): moved with `Release` by every
+    /// change that can take a variable out of the shape a detached parallel
+    /// owner reads without a ticket (a projection's logical arm changing or
+    /// retiring to an alias, a projection leaving or materializing off the
+    /// World's VOID descriptor, the trapped-write flag flipping, a symbol
+    /// becoming constant). Every such change is a World write, made while no
+    /// parallel owner runs; an owner compares this clock (`Acquire`) with the
+    /// one its published read table was built at, and takes a ticket when
+    /// they differ. A value write (`setq` of a global) does not move it.
+    variable_shape_epoch: AtomicU64,
     /// Bumped whenever global-obarray MEMBERSHIP changes (mark/clear);
     /// keys the completion bucket-order cache below.
     members_epoch: u64,
@@ -1869,6 +1879,7 @@ impl Clone for Obarray {
             // starts unresolved rather than pointing at the source's cell.
             dispatch_cells: CanonicalDispatchCells::new(FunctionEpoch(self.function_epoch())),
             special_var_epoch: AtomicU64::new(self.special_var_epoch()),
+            variable_shape_epoch: AtomicU64::new(self.variable_shape_epoch()),
             members_epoch: self.members_epoch,
             member_order: self.member_order.clone(),
             completion_order_cache: std::sync::Mutex::new(None),
@@ -2234,6 +2245,8 @@ impl Obarray {
             unreachable!("a projected cell is forwarded");
         };
         forwarded.reveal_projection(RevealedCell::Plain(value));
+        drop(write);
+        self.note_variable_shape_change();
         true
     }
 
@@ -2270,14 +2283,19 @@ impl Obarray {
             self.pin_collectable_cell(id);
         }
         let sym = self.ensure_slot(id);
-        match (sym.trapped_write(), has_watchers) {
+        let flipped = match (sym.trapped_write(), has_watchers) {
             (SymbolTrappedWrite::Untrapped, true) => {
                 sym.set_trapped_write(SymbolTrappedWrite::Trapped);
+                true
             }
             (SymbolTrappedWrite::Trapped, false) => {
                 sym.set_trapped_write(SymbolTrappedWrite::Untrapped);
+                true
             }
-            _ => {}
+            _ => false,
+        };
+        if flipped {
+            self.note_variable_shape_change();
         }
     }
 
@@ -2333,6 +2351,7 @@ impl Obarray {
             global_member_count: 0,
             dispatch_cells: CanonicalDispatchCells::new(FunctionEpoch(0)),
             special_var_epoch: AtomicU64::new(1),
+            variable_shape_epoch: AtomicU64::new(1),
             members_epoch: 0,
             member_order: Vec::new(),
             completion_order_cache: std::sync::Mutex::new(None),
@@ -2616,6 +2635,8 @@ impl Obarray {
         if special_changed {
             self.note_special_var_epoch_mutation();
         }
+        // No shape-clock move: a dump is restored before its World admits
+        // threads, so no owner read table can predate it.
         true
     }
 
@@ -4986,6 +5007,32 @@ impl Obarray {
         self.special_var_epoch.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// The variable-shape clock (`Acquire`), PVM step 5a: see the field. A
+    /// reader that loads it, then reads the shape facts it published under
+    /// this value, sees every shape change made before the load.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn variable_shape_epoch(&self) -> u64 {
+        self.variable_shape_epoch.load(Ordering::Acquire)
+    }
+
+    /// Move the variable-shape clock after a shape change (`Release`, after
+    /// the change is stored). Cold: shape changes are rare World writes.
+    #[cold]
+    #[inline(never)]
+    #[doc(hidden)]
+    pub fn note_variable_shape_change(&self) {
+        self.variable_shape_epoch.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Move the variable-shape clock with no shape change, as a shape change
+    /// the read table has not seen would (the stale-table rows).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn note_variable_shape_change_for_test(&self) {
+        self.note_variable_shape_change();
+    }
+
     fn set_declared_special_id(&mut self, id: SymId, declared_special: bool) {
         if self.ensure_slot(id).set_declared_special(declared_special) {
             self.note_special_var_epoch_mutation();
@@ -5129,6 +5176,7 @@ impl Obarray {
         // projection it may have been born on goes (constants are never
         // projected).
         self.leave_void_projection(id, Value::UNBOUND);
+        self.note_variable_shape_change();
     }
 
     // ------------------------------------------------------------------
@@ -5677,6 +5725,7 @@ impl Obarray {
             global_member_count: 0,
             dispatch_cells: CanonicalDispatchCells::new(FunctionEpoch(function_epoch)),
             special_var_epoch: AtomicU64::new(1),
+            variable_shape_epoch: AtomicU64::new(1),
             members_epoch: 0,
             member_order: Vec::new(),
             completion_order_cache: std::sync::Mutex::new(None),

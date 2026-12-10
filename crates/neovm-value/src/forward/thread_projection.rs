@@ -230,6 +230,17 @@ impl ThreadProjectionDescriptor {
         self.plain.get()
     }
 
+    /// The canonical plain word as a detached parallel owner reads it (PVM
+    /// step 5a): one `Acquire` load of the atomic slot, nothing else. No
+    /// `quit-flag` projection (an owner reads only `Plain`-arm projections,
+    /// never `quit-flag`'s forwarded one), no thread-local, no root note.
+    /// [`Value::UNBOUND`] when void.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn owner_plain_word(&self) -> Value {
+        self.plain.get_raw()
+    }
+
     /// Store the canonical plain word; the overwritten word is noted for a
     /// running mark first.
     #[inline]
@@ -250,15 +261,15 @@ impl ThreadProjectionDescriptor {
     /// no write changes -- a bind or a canonical write materializes the cell
     /// onto its own descriptor first ([`ThreadProjectionTable::issue`]).
     #[inline]
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn is_void(&self) -> bool {
+    #[doc(hidden)]
+    pub fn is_void(&self) -> bool {
         self.index == TlsIndex::VOID
     }
 
     /// Whether the logical cell carries the host-projection bit.
     #[inline]
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn host_projected(&self) -> bool {
+    #[doc(hidden)]
+    pub fn host_projected(&self) -> bool {
         self.host_projected
     }
 
