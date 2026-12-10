@@ -2193,14 +2193,17 @@ impl NmjitCodeRegistry {
                 }
                 NmjitLoopSlotProbe::Compiled(_) => return NmjitBcallProbe::DispatchNmjit,
                 NmjitLoopSlotProbe::Stale => {
-                    if rt.heat_ref().load(Ordering::Relaxed)
-                        < crate::emacs_core::jit::hot_threshold()
-                    {
+                    let Some(thresh) = nmjit_effective_tier_threshold(bc, rt) else {
+                        bc.mark_nmjit_ssa_ineligible_memo();
+                        rt.mark_nmjit_loop_ineligible();
+                        return NmjitBcallProbe::Ineligible;
+                    };
+                    if rt.heat_ref().load(Ordering::Relaxed) < thresh {
                         let next = rt
                             .heat_ref()
                             .fetch_add(1, Ordering::Relaxed)
                             .saturating_add(1);
-                        if next < crate::emacs_core::jit::hot_threshold() {
+                        if next < thresh {
                             return NmjitBcallProbe::Warming;
                         }
                     }
@@ -2219,6 +2222,11 @@ impl NmjitCodeRegistry {
                 bc.mark_nmjit_ssa_candidate_memo();
             }
         }
+        let Some(thresh) = nmjit_effective_tier_threshold(bc, rt) else {
+            bc.mark_nmjit_ssa_ineligible_memo();
+            rt.mark_nmjit_loop_ineligible();
+            return NmjitBcallProbe::Ineligible;
+        };
         let prev = rt.heat_ref().load(Ordering::Relaxed);
         let next = if prev < u32::MAX {
             rt.heat_ref()
@@ -2227,7 +2235,7 @@ impl NmjitCodeRegistry {
         } else {
             u32::MAX
         };
-        if next < crate::emacs_core::jit::hot_threshold() {
+        if next < thresh {
             NmjitBcallProbe::Warming
         } else {
             NmjitBcallProbe::DispatchNmjit
@@ -2296,6 +2304,11 @@ impl NmjitCodeRegistry {
                             bc.mark_nmjit_ssa_candidate_memo();
                         }
                     }
+                    let Some(thresh) = nmjit_effective_tier_threshold(bc, rt) else {
+                        bc.mark_nmjit_ssa_ineligible_memo();
+                        rt.mark_nmjit_loop_ineligible();
+                        return Ok(None);
+                    };
                     let prev = rt.heat_ref().load(Ordering::Relaxed);
                     let next = if prev < u32::MAX {
                         rt.heat_ref()
@@ -2304,7 +2317,7 @@ impl NmjitCodeRegistry {
                     } else {
                         u32::MAX
                     };
-                    if next < crate::emacs_core::jit::hot_threshold() {
+                    if next < thresh {
                         return Ok(None);
                     }
                 }
@@ -2351,11 +2364,16 @@ impl NmjitCodeRegistry {
             }
         }
 
-        // Respect Q6 heat threshold even when `bc.runtime()` was previously
-        // `Stale` (e.g. after `retire()`) or when `dispatch_epoch == 0`.
+        // Respect Q6 heat threshold (size-scaled & deferred) even when
+        // `bc.runtime()` was previously `Stale` or when `dispatch_epoch == 0`.
         if let Some(rt) = bc.runtime().as_deref() {
+            let Some(thresh) = nmjit_effective_tier_threshold(bc, rt) else {
+                bc.mark_nmjit_ssa_ineligible_memo();
+                rt.mark_nmjit_loop_ineligible();
+                return Ok(None);
+            };
             let cur_heat = rt.heat_ref().load(Ordering::Relaxed);
-            if cur_heat < crate::emacs_core::jit::hot_threshold() {
+            if cur_heat < thresh {
                 return Ok(None);
             }
             // `S4`: If a background compile is already in flight for this
@@ -2400,6 +2418,35 @@ impl NmjitCodeRegistry {
                 rt.mark_nmjit_loop_ineligible();
             }
             return Ok(None);
+        }
+        // Now that lazy `.elc` ops are decoded, enforce size-scaled and
+        // call-heavy deferred tier-up thresholds (matching legacy JIT's
+        // `SIZE_UNIT`, `MAX_TIER_OPS`, and `PROFIT_DEFER_FACTOR`) so huge
+        // Org/Magit bodies don't saturate `neomacs-nmjit-bg` on cold sessions.
+        if plan_opt.is_none()
+            && let Some(rt) = bc.runtime().as_deref()
+            && let Some(ops) = crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc)
+        {
+            let Some(base_thresh) = nmjit_size_tier_threshold(ops.len()) else {
+                bc.mark_nmjit_ssa_ineligible_memo();
+                rt.mark_nmjit_loop_ineligible();
+                return Ok(None);
+            };
+            let mut required = base_thresh;
+            let defer_factor = crate::emacs_core::jit::profit_defer_factor();
+            if crate::emacs_core::jit::hot_threshold() > 4
+                && defer_factor > 1
+                && ops.len() > 160
+                && bytecode_ssa_is_call_heavy_large(ops)
+            {
+                required = base_thresh.saturating_mul(defer_factor);
+            }
+            let cur_heat = rt.heat_ref().load(Ordering::Relaxed);
+            if cur_heat < required {
+                rt.profit_deferred_heat_ref()
+                    .store(required, Ordering::Relaxed);
+                return Ok(None);
+            }
         }
         if allow_decode && let Some(ref plan) = plan_opt {
             let _ = bc.lazy_iterative_admission(plan.nargs());
@@ -4156,6 +4203,58 @@ fn bytecode_direct_call_target_candidate(bc: &ByteCodeFunction) -> bool {
 /// True if `bc` has decoded executable ops containing at least one backward jump
 /// (loop back-edge). Straight-line helpers stay interpreted until Slice 3.3
 /// inlining, matching `Q6` and Slice 3.1's loop-profitability discipline.
+#[cfg(feature = "jit")]
+#[inline(always)]
+fn nmjit_size_tier_threshold(ops_len: usize) -> Option<u32> {
+    let cap = crate::emacs_core::jit::max_tier_ops();
+    if cap != 0 && ops_len > cap as usize {
+        return None;
+    }
+    let base = crate::emacs_core::jit::hot_threshold();
+    let unit = crate::emacs_core::jit::size_unit() as usize;
+    let factor = if unit == 0 || ops_len <= unit {
+        1
+    } else {
+        u32::try_from(ops_len / unit).unwrap_or(u32::MAX).max(1)
+    };
+    Some(base.saturating_mul(factor))
+}
+
+#[cfg(feature = "jit")]
+#[inline(always)]
+fn nmjit_effective_tier_threshold(
+    bc: &ByteCodeFunction,
+    rt: &neovm_value::value::jit_runtime::RuntimeState,
+) -> Option<u32> {
+    let ops_len =
+        crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc).map_or(0, |o| o.len());
+    let base = nmjit_size_tier_threshold(ops_len)?;
+    let defer = rt.profit_deferred_heat_ref().load(Ordering::Relaxed);
+    Some(base.max(defer))
+}
+
+#[cfg(feature = "jit")]
+fn bytecode_ssa_is_call_heavy_large(ops: &[crate::emacs_core::bytecode::Op]) -> bool {
+    use crate::emacs_core::bytecode::Op;
+    let mut calls: usize = 0;
+    let mut handlers: usize = 0;
+    for op in ops {
+        match op {
+            Op::Call(_)
+            | Op::CallBuiltin(_, _)
+            | Op::CallBuiltinSym(_, _)
+            | Op::Apply(_)
+            | Op::Fset => calls += 1,
+            Op::PushCatch(_)
+            | Op::PushConditionCase(_)
+            | Op::PushConditionCaseRaw(_)
+            | Op::UnwindProtectPop => handlers += 1,
+            _ => {}
+        }
+    }
+    handlers > 0 || calls * 8 >= ops.len()
+}
+
 #[cfg(feature = "jit")]
 fn bytecode_ssa_eligible(bc: &ByteCodeFunction) -> bool {
     let Some(ops) = crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc) else {

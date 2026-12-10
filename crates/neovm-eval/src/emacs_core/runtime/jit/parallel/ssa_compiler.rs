@@ -2122,82 +2122,161 @@ fn orig_float_source(func: &ir::Func, val: ir::Value) -> Option<ir::Value> {
 }
 
 /// Exact backward dataflow liveness analysis computing the set of canonical
-/// heap-possible `Rep::Tagged` SSA values live across each `Opcode::Poll`.
+/// heap-possible `Rep::Tagged` SSA values live across each safepoint
+/// (`Opcode::Poll` and call ops), using dense `u64` bitsets over rootable
+/// values so compilation stays linear even on large functions.
 fn compute_poll_roots(func: &ir::Func) -> HashMap<ir::Inst, Vec<ir::Value>> {
     let nblocks = func.blocks.len();
-    let mut live_in: Vec<HashSet<ir::Value>> = vec![HashSet::new(); nblocks];
-    let mut live_out: Vec<HashSet<ir::Value>> = vec![HashSet::new(); nblocks];
+    let nvals = func.values.len();
+    let resolved: Vec<u32> = (0..nvals)
+        .map(|i| {
+            let v = ir::Value(i as u32);
+            func.resolve(v).unwrap_or(v).index() as u32
+        })
+        .collect();
+    let has_any_raw_f64 = func.values.iter().any(|vd| vd.rep == ir::Rep::RawF64);
+    let orig_float: Vec<u32> = if has_any_raw_f64 {
+        (0..nvals)
+            .map(|i| {
+                orig_float_source(func, ir::Value(i as u32))
+                    .map_or(u32::MAX, |orig| resolved[orig.index()])
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
 
-    let resolve = |v: ir::Value| func.resolve(v).unwrap_or(v);
+    // Map only heap-possible `Rep::Tagged` canonical values to dense bit indices.
+    let mut root_bit = vec![u32::MAX; nvals];
+    let mut bit_to_val: Vec<ir::Value> = Vec::new();
+    for (i, vd) in func.values.iter().enumerate() {
+        let rv = resolved[i] as usize;
+        if rv == i && vd.rep == ir::Rep::Tagged && vd.ty.may_need_root() {
+            root_bit[i] = bit_to_val.len() as u32;
+            bit_to_val.push(ir::Value(i as u32));
+        }
+    }
+    let num_bits = bit_to_val.len();
+    if num_bits == 0 {
+        // Still populate empty vectors for every safepoint so callers can
+        // index `poll_roots.get(&inst_id)` uniformly.
+        let mut empty = HashMap::new();
+        for block in &func.blocks {
+            for &inst_id in &block.insts {
+                let inst = &func.insts[inst_id.index()];
+                if is_poll_root_safepoint(func, inst) {
+                    empty.insert(inst_id, Vec::new());
+                }
+            }
+        }
+        return empty;
+    }
+    let words = num_bits.div_ceil(64);
 
-    let add_frame = |set: &mut HashSet<ir::Value>, mut frame: Option<ir::FrameId>| {
+    #[inline(always)]
+    fn set_bit(bits: &mut [u64], idx: u32) {
+        if idx != u32::MAX {
+            let i = idx as usize;
+            bits[i >> 6] |= 1u64 << (i & 63);
+        }
+    }
+    #[inline(always)]
+    fn clear_bit(bits: &mut [u64], idx: u32) {
+        if idx != u32::MAX {
+            let i = idx as usize;
+            bits[i >> 6] &= !(1u64 << (i & 63));
+        }
+    }
+
+    let add_frame_bits = |bits: &mut [u64], mut frame: Option<ir::FrameId>| {
         while let Some(fid) = frame {
             let f = &func.frames[fid.index()];
             for &v in &f.stack {
-                let rv = resolve(v);
-                set.insert(rv);
-                if let Some(orig) = orig_float_source(func, rv) {
-                    set.insert(orig);
-                }
-                if let Some(&orig_phi) = func.raw_f64_orig_tagged.get(&rv) {
-                    set.insert(resolve(orig_phi));
+                let rv = resolved[v.index()] as usize;
+                set_bit(bits, root_bit[rv]);
+                if has_any_raw_f64 {
+                    let orig = orig_float[rv];
+                    if orig != u32::MAX {
+                        set_bit(bits, root_bit[orig as usize]);
+                    }
+                    if let Some(&orig_phi) = func.raw_f64_orig_tagged.get(&ir::Value(rv as u32)) {
+                        let rp = resolved[orig_phi.index()] as usize;
+                        set_bit(bits, root_bit[rp]);
+                    }
                 }
             }
             frame = f.parent;
         }
     };
 
+    // Precompute per-block `gen`, `kill`, `term_uses`, and `succs` once.
+    let mut gen_bits = vec![0u64; nblocks * words];
+    let mut kill_bits = vec![0u64; nblocks * words];
+    let mut term_uses = vec![0u64; nblocks * words];
+    let mut succs: Vec<smallvec::SmallVec<[usize; 2]>> = Vec::with_capacity(nblocks);
+
+    for (b_idx, block) in func.blocks.iter().enumerate() {
+        let base = b_idx * words;
+        let tu = &mut term_uses[base..base + words];
+        let mut s = smallvec::SmallVec::<[usize; 2]>::new();
+        for edge in block.term.edges() {
+            s.push(edge.target.index());
+            for &arg in &edge.args {
+                set_bit(tu, root_bit[resolved[arg.index()] as usize]);
+            }
+        }
+        match &block.term {
+            ir::Term::Return(v) | ir::Term::Branch { flag: v, .. } => {
+                set_bit(tu, root_bit[resolved[v.index()] as usize]);
+            }
+            ir::Term::Switch { value, table, .. } => {
+                set_bit(tu, root_bit[resolved[value.index()] as usize]);
+                set_bit(tu, root_bit[resolved[table.index()] as usize]);
+                add_frame_bits(tu, switch_frame_for_block(func, ir::Block(b_idx as u32)));
+            }
+            ir::Term::Deopt(fid) => add_frame_bits(tu, Some(*fid)),
+            ir::Term::Jump(_) | ir::Term::Unreachable => {}
+        }
+        succs.push(s);
+
+        let g = &mut gen_bits[base..base + words];
+        let k = &mut kill_bits[base..base + words];
+        for &inst_id in block.insts.iter().rev() {
+            let inst = &func.insts[inst_id.index()];
+            if let Some(res) = inst.result {
+                let rb = root_bit[resolved[res.index()] as usize];
+                clear_bit(g, rb);
+                set_bit(k, rb);
+            }
+            for &arg in &inst.args {
+                set_bit(g, root_bit[resolved[arg.index()] as usize]);
+            }
+            add_frame_bits(g, inst.frame);
+        }
+        for &param in &block.params {
+            let rb = root_bit[resolved[param.index()] as usize];
+            clear_bit(g, rb);
+            set_bit(k, rb);
+        }
+    }
+
+    let mut live_in = vec![0u64; nblocks * words];
+    let mut live_out = vec![0u64; nblocks * words];
     loop {
         let mut changed = false;
         for b_idx in (0..nblocks).rev() {
-            let block = &func.blocks[b_idx];
-            let mut out = HashSet::new();
-            for edge in block.term.edges() {
-                let succ = &func.blocks[edge.target.index()];
-                for &v in &live_in[edge.target.index()] {
-                    if !succ.params.contains(&v) {
-                        out.insert(v);
-                    }
+            let base = b_idx * words;
+            for w in 0..words {
+                let mut out_w = term_uses[base + w];
+                for &succ_idx in &succs[b_idx] {
+                    out_w |= live_in[succ_idx * words + w];
                 }
-                for &arg in &edge.args {
-                    out.insert(resolve(arg));
+                let in_w = gen_bits[base + w] | (out_w & !kill_bits[base + w]);
+                if out_w != live_out[base + w] || in_w != live_in[base + w] {
+                    live_out[base + w] = out_w;
+                    live_in[base + w] = in_w;
+                    changed = true;
                 }
-            }
-            match &block.term {
-                ir::Term::Return(v) | ir::Term::Branch { flag: v, .. } => {
-                    out.insert(resolve(*v));
-                }
-                ir::Term::Switch { value, table, .. } => {
-                    out.insert(resolve(*value));
-                    out.insert(resolve(*table));
-                    add_frame(
-                        &mut out,
-                        switch_frame_for_block(func, ir::Block(b_idx as u32)),
-                    );
-                }
-                ir::Term::Deopt(fid) => add_frame(&mut out, Some(*fid)),
-                ir::Term::Jump(_) | ir::Term::Unreachable => {}
-            }
-
-            let mut cur = out.clone();
-            for &inst_id in block.insts.iter().rev() {
-                let inst = &func.insts[inst_id.index()];
-                if let Some(res) = inst.result {
-                    cur.remove(&resolve(res));
-                }
-                for &arg in &inst.args {
-                    cur.insert(resolve(arg));
-                }
-                add_frame(&mut cur, inst.frame);
-            }
-            for &param in &block.params {
-                cur.remove(&resolve(param));
-            }
-
-            if out != live_out[b_idx] || cur != live_in[b_idx] {
-                live_out[b_idx] = out;
-                live_in[b_idx] = cur;
-                changed = true;
             }
         }
         if !changed {
@@ -2206,57 +2285,95 @@ fn compute_poll_roots(func: &ir::Func) -> HashMap<ir::Inst, Vec<ir::Value>> {
     }
 
     // Second pass: walk each block backwards to record the exact rooted set at
-    // every safepoint (`Opcode::Poll` and `Opcode::Opaque(Op::Call(_))`).
+    // every safepoint (`Opcode::Poll` and call ops).
     let mut poll_roots = HashMap::new();
+    let mut cur = vec![0u64; words];
+    let mut rooted_tmp = vec![0u64; words];
     for (b_idx, block) in func.blocks.iter().enumerate() {
-        let mut cur = live_out[b_idx].clone();
+        let base = b_idx * words;
+        cur.copy_from_slice(&live_out[base..base + words]);
         for &inst_id in block.insts.iter().rev() {
             let inst = &func.insts[inst_id.index()];
-            // Remove `inst.result` BEFORE capturing the safepoint's live-across
-            // set: a call produces its result AFTER the safepoint, so it is not
-            // defined or live before the call.
             if let Some(res) = inst.result {
-                cur.remove(&resolve(res));
+                clear_bit(&mut cur, root_bit[resolved[res.index()] as usize]);
             }
-            let is_safepoint = matches!(
-                inst.op,
-                ir::Opcode::Poll
-                    | ir::Opcode::Opaque(
-                        Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _) | Op::Apply(_) | Op::Fset
-                    )
-                    | ir::Opcode::OpaqueBool(
-                        Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _) | Op::Apply(_) | Op::Fset
-                    )
-            ) || (matches!(
-                inst.op,
-                ir::Opcode::Opaque(Op::Call(_)) | ir::Opcode::OpaqueBool(Op::Call(_))
-            ) && detect_inlined_pure_subr(func, inst).is_none());
-            if is_safepoint {
-                let mut rooted_set = cur.clone();
-                if inst.op == ir::Opcode::Poll
+            if is_poll_root_safepoint(func, inst) {
+                let need_frame = inst.op == ir::Opcode::Poll
                     || inst
                         .frame
-                        .is_some_and(|fid| func.frames[fid.index()].handlers > 0)
-                {
-                    add_frame(&mut rooted_set, inst.frame);
+                        .is_some_and(|fid| func.frames[fid.index()].handlers > 0);
+                let src: &[u64] = if need_frame {
+                    rooted_tmp.copy_from_slice(&cur);
+                    add_frame_bits(&mut rooted_tmp, inst.frame);
+                    &rooted_tmp
+                } else {
+                    &cur
+                };
+                let mut roots: Vec<ir::Value> = Vec::new();
+                for (w, &bits_w) in src.iter().enumerate() {
+                    let mut m = bits_w;
+                    while m != 0 {
+                        let tz = m.trailing_zeros() as usize;
+                        roots.push(bit_to_val[(w << 6) + tz]);
+                        m &= m - 1;
+                    }
                 }
-                let mut roots: Vec<ir::Value> = rooted_set
-                    .into_iter()
-                    .filter(|&v| {
-                        let vd = &func.values[v.index()];
-                        vd.rep == ir::Rep::Tagged && vd.ty.may_need_root()
-                    })
-                    .collect();
-                roots.sort_unstable();
                 poll_roots.insert(inst_id, roots);
             }
             for &arg in &inst.args {
-                cur.insert(resolve(arg));
+                set_bit(&mut cur, root_bit[resolved[arg.index()] as usize]);
             }
-            add_frame(&mut cur, inst.frame);
+            add_frame_bits(&mut cur, inst.frame);
         }
     }
     poll_roots
+}
+
+#[inline]
+fn is_poll_root_safepoint(func: &ir::Func, inst: &ir::InstData) -> bool {
+    matches!(
+        inst.op,
+        ir::Opcode::Poll
+            | ir::Opcode::Opaque(
+                Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _) | Op::Apply(_) | Op::Fset
+            )
+            | ir::Opcode::OpaqueBool(
+                Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _) | Op::Apply(_) | Op::Fset
+            )
+    ) || (matches!(
+        inst.op,
+        ir::Opcode::Opaque(Op::Call(_)) | ir::Opcode::OpaqueBool(Op::Call(_))
+    ) && detect_inlined_pure_subr(func, inst).is_none())
+}
+
+/// Compute Reverse Post-Order (RPO) of reachable blocks from `func.entry`.
+/// In valid SSA, every dominator strictly precedes every dominated block in RPO.
+fn compute_rpo_blocks(func: &ir::Func) -> Vec<usize> {
+    let nblocks = func.blocks.len();
+    let mut visited = vec![false; nblocks];
+    let mut postorder = Vec::with_capacity(nblocks);
+    let entry = func.entry.index();
+    let mut stack: Vec<(usize, bool)> = Vec::with_capacity(nblocks);
+    stack.push((entry, false));
+    while let Some((b_idx, expanded)) = stack.pop() {
+        if expanded {
+            postorder.push(b_idx);
+            continue;
+        }
+        if visited[b_idx] {
+            continue;
+        }
+        visited[b_idx] = true;
+        stack.push((b_idx, true));
+        for edge in func.blocks[b_idx].term.edges() {
+            let target = edge.target.index();
+            if !visited[target] {
+                stack.push((target, false));
+            }
+        }
+    }
+    postorder.reverse();
+    postorder
 }
 
 struct SsaLowerer<'a, 'b> {
@@ -2281,17 +2398,20 @@ struct SsaLowerer<'a, 'b> {
     call_result_slot: Option<StackSlot>,
     callee_deopt_slot: Option<StackSlot>,
     vars: Vec<Option<Variable>>,
-    clif_blocks: Vec<ClifBlock>,
+    clif_vals: Vec<Option<ClifValue>>,
+    clif_blocks: Vec<Option<ClifBlock>>,
+    rpo_blocks: Vec<usize>,
     deopt_descs: &'a mut Vec<DeoptDesc>,
     next_deopt_id: u32,
-    v_rt: Variable,
-    v_args_ptr: Variable,
-    v_nargs: Variable,
-    v_out_result: Variable,
+    c_rt: Option<ClifValue>,
+    c_args_ptr: Option<ClifValue>,
+    c_nargs: Option<ClifValue>,
+    c_out_result: Option<ClifValue>,
     v_callee: Variable,
     v_consts_ptr: Variable,
     v_poll_ptr: Variable,
-    v_itu_ptr: Option<Variable>,
+    c_itu_ptr: Option<ClifValue>,
+    has_itu_ptr: bool,
     compile_itu_seq: Option<u64>,
     err_blk: ClifBlock,
     signal_blk: ClifBlock,
@@ -2355,17 +2475,29 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             ))
         });
 
+        // Only SSA values reloaded across GC safepoints need a Cranelift
+        // `Variable`; all other SSA values are defined once in RPO order and
+        // bypass `SSABuilder` completely.
+        let mut is_poll_rooted = vec![false; func.values.len()];
+        for roots in poll_roots.values() {
+            for &r in roots {
+                is_poll_rooted[r.index()] = true;
+            }
+        }
         let mut vars = vec![None; func.values.len()];
+        let mut clif_vals = vec![None; func.values.len()];
         for (i, vd) in func.values.iter().enumerate() {
-            if matches!(vd.def, ir::ValueDef::Alias(_)) {
+            if matches!(vd.def, ir::ValueDef::Alias(_)) || !is_poll_rooted[i] {
                 continue;
             }
             let ty = clif_type_for_rep(vd.rep)?;
             vars[i] = Some(fb.declare_var(ty));
         }
 
-        let mut clif_blocks = Vec::with_capacity(func.blocks.len());
-        for block in &func.blocks {
+        let rpo_blocks = compute_rpo_blocks(func);
+        let mut clif_blocks = vec![None; func.blocks.len()];
+        for &b_idx in &rpo_blocks {
+            let block = &func.blocks[b_idx];
             let cb = fb.create_block();
             if block.cold {
                 fb.set_cold_block(cb);
@@ -2373,19 +2505,18 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             for &param in &block.params {
                 let p = func.resolve(param).unwrap_or(param);
                 let ty = clif_type_for_rep(func.values[p.index()].rep)?;
-                fb.append_block_param(cb, ty);
+                let cp = fb.append_block_param(cb, ty);
+                if vars[p.index()].is_none() {
+                    clif_vals[p.index()] = Some(cp);
+                }
             }
-            clif_blocks.push(cb);
+            clif_blocks[b_idx] = Some(cb);
         }
 
-        let v_rt = fb.declare_var(types::I64);
-        let v_args_ptr = fb.declare_var(types::I64);
-        let v_nargs = fb.declare_var(types::I64);
-        let v_out_result = fb.declare_var(types::I64);
         let v_callee = fb.declare_var(types::I64);
         let v_consts_ptr = fb.declare_var(types::I64);
         let v_poll_ptr = fb.declare_var(types::I64);
-        let v_itu_ptr = compile_itu_seq.map(|_| fb.declare_var(types::I64));
+        let has_itu_ptr = compile_itu_seq.is_some();
 
         let err_blk = fb.create_block();
         fb.set_cold_block(err_blk);
@@ -2414,17 +2545,20 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             call_result_slot,
             callee_deopt_slot,
             vars,
+            clif_vals,
             clif_blocks,
+            rpo_blocks,
             deopt_descs,
             next_deopt_id: 1,
-            v_rt,
-            v_args_ptr,
-            v_nargs,
-            v_out_result,
+            c_rt: None,
+            c_args_ptr: None,
+            c_nargs: None,
+            c_out_result: None,
             v_callee,
             v_consts_ptr,
             v_poll_ptr,
-            v_itu_ptr,
+            c_itu_ptr: None,
+            has_itu_ptr,
             compile_itu_seq,
             err_blk,
             signal_blk,
@@ -2438,23 +2572,47 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         })
     }
 
+    #[inline(always)]
+    fn rt_val(&self) -> ClifValue {
+        self.c_rt.expect("rt initialized in prologue")
+    }
+
+    #[inline(always)]
+    fn args_ptr_val(&self) -> ClifValue {
+        self.c_args_ptr.expect("args_ptr initialized in prologue")
+    }
+
+    #[inline(always)]
+    fn nargs_val(&self) -> ClifValue {
+        self.c_nargs.expect("nargs initialized in prologue")
+    }
+
+    #[inline(always)]
+    fn out_result_val(&self) -> ClifValue {
+        self.c_out_result
+            .expect("out_result initialized in prologue")
+    }
+
     fn resolve(&self, v: ir::Value) -> ir::Value {
         self.func.resolve(v).unwrap_or(v)
     }
 
-    fn var_of(&self, v: ir::Value) -> Variable {
-        let r = self.resolve(v);
-        self.vars[r.index()].expect("canonical SSA value has declared CLIF variable")
-    }
-
     fn use_val(&mut self, v: ir::Value) -> ClifValue {
-        let var = self.var_of(v);
-        self.fb.use_var(var)
+        let r = self.resolve(v);
+        if let Some(var) = self.vars[r.index()] {
+            self.fb.use_var(var)
+        } else {
+            self.clif_vals[r.index()].expect("canonical SSA value defined in dominating block")
+        }
     }
 
     fn def_val(&mut self, v: ir::Value, cv: ClifValue) {
-        let var = self.var_of(v);
-        self.fb.def_var(var, cv);
+        let r = self.resolve(v);
+        if let Some(var) = self.vars[r.index()] {
+            self.fb.def_var(var, cv);
+        } else {
+            self.clif_vals[r.index()] = Some(cv);
+        }
     }
 
     fn val_rep(&self, v: ir::Value) -> ir::Rep {
@@ -2480,10 +2638,10 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         let args_ptr = self.fb.block_params(prologue)[1];
         let nargs = self.fb.block_params(prologue)[2];
         let out_result = self.fb.block_params(prologue)[3];
-        self.fb.def_var(self.v_rt, rt);
-        self.fb.def_var(self.v_args_ptr, args_ptr);
-        self.fb.def_var(self.v_nargs, nargs);
-        self.fb.def_var(self.v_out_result, out_result);
+        self.c_rt = Some(rt);
+        self.c_args_ptr = Some(args_ptr);
+        self.c_nargs = Some(nargs);
+        self.c_out_result = Some(out_result);
 
         // Prologue entry check:
         // - `FunctionEntry`: `required <= nargs <= required + optional`
@@ -2559,7 +2717,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         );
         self.fb.def_var(self.v_poll_ptr, poll_ptr);
 
-        if let Some(v_itu_ptr) = self.v_itu_ptr {
+        if self.has_itu_ptr {
             let wb_ptr = self.fb.ins().load(
                 types::I64,
                 MemFlagsData::trusted(),
@@ -2572,14 +2730,17 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 wb_ptr,
                 WorldBases::OFF_ITU_INVALIDATION_SEQ_PTR,
             );
-            self.fb.def_var(v_itu_ptr, itu_ptr);
+            self.c_itu_ptr = Some(itu_ptr);
         }
 
-        let entry_cb = self.clif_blocks[self.func.entry.index()];
+        let entry_cb = self.clif_blocks[self.func.entry.index()].expect("entry block reachable");
         self.fb.ins().jump(entry_cb, &[]);
 
-        // Emit every SSA block in IR order.
-        for b_idx in 0..self.func.blocks.len() {
+        // Emit every reachable SSA block in Reverse Post-Order (RPO) so every
+        // dominating definition precedes all its uses for direct `ClifValue`
+        // lookup without `SSABuilder` phis.
+        let rpo = self.rpo_blocks.clone();
+        for b_idx in rpo {
             self.emit_block(b_idx)?;
         }
 
@@ -2615,7 +2776,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             frames: Vec::new(),
         });
         self.fb.switch_to_block(self.arity_deopt_blk);
-        let rt_val = self.fb.use_var(self.v_rt);
+        let rt_val = self.rt_val();
         emit_deopt_return(self.fb, rt_val, arity_deopt_id, prologue_reason, &[]);
 
         self.fb.seal_all_blocks();
@@ -2623,7 +2784,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
     }
 
     fn emit_block(&mut self, b_idx: usize) -> Result<(), ParallelCompileError> {
-        let cb = self.clif_blocks[b_idx];
+        let cb = self.clif_blocks[b_idx].expect("reachable block");
         self.fb.switch_to_block(cb);
 
         // Bind IR block parameters from Cranelift block params.
@@ -2647,7 +2808,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 for &inst_id in &inst_ids[..inst_ids.len() - 1] {
                     self.emit_inst(inst_id)?;
                 }
-                let out_ptr = self.fb.use_var(self.v_out_result);
+                let out_ptr = self.out_result_val();
                 let f_val = self.use_val(raw_arg);
                 let bits = self
                     .fb
@@ -2685,7 +2846,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             }
             ir::Term::Jump(edge) => {
                 let args = self.edge_args(edge);
-                let target = self.clif_blocks[edge.target.index()];
+                let target = self.clif_blocks[edge.target.index()].expect("reachable jump target");
                 self.fb.ins().jump(target, &args);
             }
             ir::Term::Branch {
@@ -2696,12 +2857,13 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let cond = self.use_val(*flag);
                 let t_args = self.edge_args(if_true);
                 let f_args = self.edge_args(if_false);
-                let t_cb = self.clif_blocks[if_true.target.index()];
-                let f_cb = self.clif_blocks[if_false.target.index()];
+                let t_cb = self.clif_blocks[if_true.target.index()].expect("reachable true target");
+                let f_cb =
+                    self.clif_blocks[if_false.target.index()].expect("reachable false target");
                 self.fb.ins().brif(cond, t_cb, &t_args, f_cb, &f_args);
             }
             ir::Term::Return(val) => {
-                let out_ptr = self.fb.use_var(self.v_out_result);
+                let out_ptr = self.out_result_val();
                 let cv = self.use_val(*val);
                 let (word, exit_code) = match self.val_rep(*val) {
                     ir::Rep::Tagged | ir::Rep::TaggedFix => (cv, NmjitLoopExit::Returned),
@@ -2744,7 +2906,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 })?;
                 let dispatch = self.emit_as_tagged(*value)?;
                 let table_val = self.emit_as_tagged(*table)?;
-                let rt = self.fb.use_var(self.v_rt);
+                let rt = self.rt_val();
                 let sw_ref = self
                     .helpers
                     .switch_lookup
@@ -2765,7 +2927,8 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
 
                 self.fb.switch_to_block(miss_blk);
                 let default_args = self.edge_args(default);
-                let default_target = self.clif_blocks[default.target.index()];
+                let default_target =
+                    self.clif_blocks[default.target.index()].expect("reachable switch default");
                 self.fb.ins().jump(default_target, &default_args);
 
                 self.fb.switch_to_block(non_miss_blk);
@@ -2782,7 +2945,8 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let mut switch = Switch::new();
                 let mut landings = Vec::new();
                 for case in cases {
-                    let target = self.clif_blocks[case.edge.target.index()];
+                    let target =
+                        self.clif_blocks[case.edge.target.index()].expect("reachable switch case");
                     let entry_blk = if case.edge.args.is_empty() {
                         target
                     } else {
@@ -2850,7 +3014,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 // R1: Frameless deopts MUST NEVER emit a resumable descriptor or
                 // resume mid-body with an empty operand stack — emit a clean
                 // `DeoptReason::Fallback` (`deopt_id = 0`) so Main re-runs from pc 0.
-                let rt_val = self.fb.use_var(self.v_rt);
+                let rt_val = self.rt_val();
                 emit_deopt_return(self.fb, rt_val, 0, DeoptReason::Fallback, &[]);
             }
         }
@@ -3006,7 +3170,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             resumable: true,
             frames: frame_descs,
         });
-        let rt_val = self.fb.use_var(self.v_rt);
+        let rt_val = self.rt_val();
         emit_deopt_return(self.fb, rt_val, deopt_id, reason, &spill_vals);
         Ok(())
     }
@@ -3416,7 +3580,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 Some(word)
             }
             ir::Opcode::OsrSlot(idx) => {
-                let args_ptr = self.fb.use_var(self.v_args_ptr);
+                let args_ptr = self.args_ptr_val();
                 let word = self.fb.ins().load(
                     types::I64,
                     MemFlagsData::trusted(),
@@ -3427,10 +3591,10 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             }
             ir::Opcode::Arg(idx) => {
                 let i = *idx as usize;
-                let args_ptr = self.fb.use_var(self.v_args_ptr);
+                let args_ptr = self.args_ptr_val();
                 let nonrest = self.func.arity.required + self.func.arity.optional;
                 let word = if self.func.arity.has_rest && i == nonrest {
-                    let nargs = self.fb.use_var(self.v_nargs);
+                    let nargs = self.nargs_val();
                     let present =
                         self.fb
                             .ins()
@@ -3447,7 +3611,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                         &[BlockArg::Value(nil_val)],
                     );
                     self.fb.switch_to_block(cons_blk);
-                    let rt = self.fb.use_var(self.v_rt);
+                    let rt = self.rt_val();
                     let start_val = self.fb.ins().iconst(types::I64, i as i64);
                     let h = self
                         .helpers
@@ -3466,7 +3630,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                         (i as i32) * 8,
                     )
                 } else {
-                    let nargs = self.fb.use_var(self.v_nargs);
+                    let nargs = self.nargs_val();
                     let present =
                         self.fb
                             .ins()
@@ -3562,7 +3726,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             }
             ir::Opcode::AllocFloat => {
                 let raw_f = self.use_val(inst.args[0]);
-                let rt = self.fb.use_var(self.v_rt);
+                let rt = self.rt_val();
                 let af_ref = self
                     .helpers
                     .alloc_float
@@ -3592,7 +3756,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let vec = self.use_val(inst.args[0]);
                 let idx = self.require_fixnum_raw(inst.args[1], inst.frame)?;
                 let item = self.emit_as_tagged(inst.args[2])?;
-                let rt = self.fb.use_var(self.v_rt);
+                let rt = self.rt_val();
                 let av_ref = self
                     .helpers
                     .aset_vector
@@ -3927,7 +4091,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 )
             }
             ir::Opcode::ItuGuard(_) => {
-                let itu_ptr = self.fb.use_var(self.v_itu_ptr.expect("itu_ptr declared"));
+                let itu_ptr = self.c_itu_ptr.expect("itu_ptr initialized in prologue");
                 let compile_seq = self
                     .compile_itu_seq
                     .expect("compile_itu_seq captured when ItuGuard present");
@@ -4097,7 +4261,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         // 1-to-1 to its exact `DeoptDesc` (`R3`).
         let poll_deopt_id = frame.map(|_| self.alloc_deopt_id());
 
-        let rt = self.fb.use_var(self.v_rt);
+        let rt = self.rt_val();
         let sp = self.fb.ins().get_stack_pointer(types::I64);
         let call_inst = self.fb.ins().call(self.poll_ref, &[rt, sp]);
         if let Some(id) = poll_deopt_id {
@@ -4176,7 +4340,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     "frameless poll Fallback deopt forbidden in side-effecting function".into(),
                 ));
             }
-            let rt_val = self.fb.use_var(self.v_rt);
+            let rt_val = self.rt_val();
             emit_deopt_return(self.fb, rt_val, 0, DeoptReason::Fallback, &[]);
         }
 
@@ -4355,7 +4519,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let vec = self.use_val(args[0]);
                 let idx = self.require_fixnum_raw(args[1], frame)?;
                 let item = self.emit_as_tagged(args[2])?;
-                let rt = self.fb.use_var(self.v_rt);
+                let rt = self.rt_val();
                 let av_ref = self
                     .helpers
                     .aset_vector
@@ -4505,7 +4669,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 return Ok(None);
             }
             Op::Unbind(n) => {
-                let rt = self.fb.use_var(self.v_rt);
+                let rt = self.rt_val();
                 let count = self.fb.ins().iconst(types::I64, i64::from(*n));
                 let h = self.helpers.unbind.expect("unbind helper declared");
                 let call = self.fb.ins().call(h, &[rt, count]);
@@ -4516,7 +4680,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 return Ok(None);
             }
             Op::SaveCurrentBuffer => {
-                let rt = self.fb.use_var(self.v_rt);
+                let rt = self.rt_val();
                 let h = self
                     .helpers
                     .save_current_buffer
@@ -4529,7 +4693,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 return Ok(None);
             }
             Op::SaveExcursion => {
-                let rt = self.fb.use_var(self.v_rt);
+                let rt = self.rt_val();
                 let h = self
                     .helpers
                     .save_excursion
@@ -4542,7 +4706,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 return Ok(None);
             }
             Op::SaveRestriction => {
-                let rt = self.fb.use_var(self.v_rt);
+                let rt = self.rt_val();
                 let h = self
                     .helpers
                     .save_restriction
@@ -4556,7 +4720,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             }
             Op::UnwindProtectPop => {
                 let cleanup = self.emit_as_tagged(args[0])?;
-                let rt = self.fb.use_var(self.v_rt);
+                let rt = self.rt_val();
                 let h = self
                     .helpers
                     .unwind_protect_pop
@@ -4573,7 +4737,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let stack_len = frame.map_or(0, |fid| {
                     self.func.frames[fid.index()].stack.len().saturating_sub(1)
                 });
-                let rt = self.fb.use_var(self.v_rt);
+                let rt = self.rt_val();
                 let target_val = self.fb.ins().iconst(types::I64, i64::from(*target));
                 let sl_val = self.fb.ins().iconst(types::I64, stack_len as i64);
                 let h = self.helpers.push_catch.expect("push_catch helper declared");
@@ -4590,7 +4754,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     .ins()
                     .iconst(types::I64, Value::symbol("error").bits() as i64);
                 let stack_len = frame.map_or(0, |fid| self.func.frames[fid.index()].stack.len());
-                let rt = self.fb.use_var(self.v_rt);
+                let rt = self.rt_val();
                 let target_val = self.fb.ins().iconst(types::I64, i64::from(*target));
                 let sl_val = self.fb.ins().iconst(types::I64, stack_len as i64);
                 let h = self
@@ -4609,7 +4773,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let stack_len = frame.map_or(0, |fid| {
                     self.func.frames[fid.index()].stack.len().saturating_sub(1)
                 });
-                let rt = self.fb.use_var(self.v_rt);
+                let rt = self.rt_val();
                 let target_val = self.fb.ins().iconst(types::I64, i64::from(*target));
                 let sl_val = self.fb.ins().iconst(types::I64, stack_len as i64);
                 let h = self
@@ -4624,7 +4788,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 return Ok(None);
             }
             Op::PopHandler => {
-                let rt = self.fb.use_var(self.v_rt);
+                let rt = self.rt_val();
                 let h = self
                     .helpers
                     .pop_handler
@@ -4725,7 +4889,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
 
     fn emit_mark_osr_progress(&mut self) {
         if matches!(self.entry_kind, CompiledEntryKind::OsrEntry { .. }) {
-            let rt_ptr = self.fb.use_var(self.v_rt);
+            let rt_ptr = self.rt_val();
             let one = self.fb.ins().iconst(types::I32, 1);
             self.fb.ins().store(
                 MemFlagsData::trusted(),
@@ -4761,7 +4925,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         // pure-subr guard byte on `rt` (updated in `refresh_after_transition`)
         // so mid-activation `fset`/`advice-add` deopts cleanly before the subr.
         if self.has_transitions {
-            let rt = self.fb.use_var(self.v_rt);
+            let rt = self.rt_val();
             let ok = self.fb.ins().load(
                 types::I8,
                 MemFlagsData::trusted(),
@@ -4847,7 +5011,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         arg0: ClifValue,
         frame: Option<ir::FrameId>,
     ) -> Result<ClifValue, ParallelCompileError> {
-        let rt = self.fb.use_var(self.v_rt);
+        let rt = self.rt_val();
         let call = self.fb.ins().call(helper, &[rt, arg0]);
         let status = self.fb.inst_results(call)[0];
         let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
@@ -4867,7 +5031,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         arg1: ClifValue,
         frame: Option<ir::FrameId>,
     ) -> Result<ClifValue, ParallelCompileError> {
-        let rt = self.fb.use_var(self.v_rt);
+        let rt = self.rt_val();
         let call = self.fb.ins().call(helper, &[rt, arg0, arg1]);
         let status = self.fb.inst_results(call)[0];
         let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
@@ -4888,7 +5052,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         arg2: ClifValue,
         frame: Option<ir::FrameId>,
     ) -> Result<ClifValue, ParallelCompileError> {
-        let rt = self.fb.use_var(self.v_rt);
+        let rt = self.rt_val();
         let call = self.fb.ins().call(helper, &[rt, arg0, arg1, arg2]);
         let status = self.fb.inst_results(call)[0];
         let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
@@ -4908,7 +5072,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         val: ClifValue,
         frame: Option<ir::FrameId>,
     ) -> Result<(), ParallelCompileError> {
-        let rt = self.fb.use_var(self.v_rt);
+        let rt = self.rt_val();
         let call = self.fb.ins().call(helper, &[rt, sym_bits, val]);
         let status = self.fb.inst_results(call)[0];
         let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
@@ -4918,7 +5082,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
     }
 
     fn emit_alloc_cons_words(&mut self, car: ClifValue, cdr: ClifValue) -> ClifValue {
-        let rt = self.fb.use_var(self.v_rt);
+        let rt = self.rt_val();
         let ac_ref = self
             .helpers
             .alloc_cons
@@ -4936,7 +5100,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
     ) -> Result<ClifValue, ParallelCompileError> {
         let cell = self.emit_as_tagged(cell_arg)?;
         let val = self.emit_as_tagged(val_arg)?;
-        let rt = self.fb.use_var(self.v_rt);
+        let rt = self.rt_val();
         let helper = if is_cdr {
             self.helpers
                 .setcdr
@@ -4965,7 +5129,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 Ok(self.fb.ins().select(cv, t_val, nil_val))
             }
             ir::Rep::RawF64 => {
-                let rt = self.fb.use_var(self.v_rt);
+                let rt = self.rt_val();
                 let af_ref = self
                     .helpers
                     .alloc_float
@@ -4999,7 +5163,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         call_kind: u8,
         override_callee: Option<ClifValue>,
     ) -> Result<ClifValue, ParallelCompileError> {
-        let rt = self.fb.use_var(self.v_rt);
+        let rt = self.rt_val();
         let call_args_slot = self
             .call_args_slot
             .expect("call_args_slot allocated when has_calls");
@@ -5420,7 +5584,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 .ins()
                 .brif(rc_sig, sig_target_blk, &[], self.err_blk, &[]);
         } else if let (Some(ic_ptr), Some(sig_ref), Some(callee_deopt_slot), Some(resume_ref)) = (
-            ic_slot_ptr.filter(|_| self.ic_slot_by_pc.len() <= 24),
+            ic_slot_ptr.filter(|_| self.ic_slot_by_pc.len() <= 24 && self.func.insts.len() <= 240),
             self.direct_call_sig_ref,
             self.callee_deopt_slot,
             self.resume_callee_deopt_ref,
