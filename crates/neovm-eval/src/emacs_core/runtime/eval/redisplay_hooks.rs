@@ -195,6 +195,22 @@ impl PendingScope {
     }
 }
 
+/// Saved original `PT` of a window's buffer during a `force_start` clamp when
+/// that window is non-selected or redisplayed while another buffer is current
+/// (`GNU src/xdisp.c:20555, 20866-20903, 21607-21622`).
+///
+/// Restored by [`Context::gnu_restore_force_start_buffer_point`] at the end of
+/// the window's redisplay so both dirtying `pre-redisplay-function` retries
+/// and later Lisp in the same window's redisplay (fontification, mode-line
+/// `:eval`, `%l`) observe the temporary clamped `PT` without recentering
+/// `window-start` to `opoint`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct ForceStartSavedBufferPoint {
+    buffer: BufferId,
+    opoint: LispCharPos1,
+}
+
 /// Numeric dimension record stored by one exclusively borrowed Context. Copies
 /// are immutable observations; independent mutators share no mutable record or Lisp state.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2093,7 +2109,14 @@ impl Context {
     /// `point_lisp` when `restore_buffer_point` is true (non-selected window,
     /// or selected window redisplayed while another buffer is current), invokes
     /// `dsafe_calln (true, Vpre_redisplay_function, Fcons (window, Qnil))`, and
-    /// restores `opoint` and the prior `current_buffer` before returning.
+    /// restores the prior `current_buffer`.
+    ///
+    /// When `restore_buffer_point` is true and the hook returns `Ok(dirtied)`,
+    /// `buffer`'s temporary `PT` is intentionally left at the clamped position
+    /// and the caller receives `Some(ForceStartSavedBufferPoint)` to restore at
+    /// the end of this window's redisplay via
+    /// [`Self::gnu_restore_force_start_buffer_point`]. On `Err(flow)`, the
+    /// saved `opoint` is restored immediately before returning.
     #[doc(hidden)]
     pub fn gnu_run_pre_redisplay_for_force_start_clamp(
         &mut self,
@@ -2101,18 +2124,21 @@ impl Context {
         buffer: BufferId,
         point_lisp: LispCharPos1,
         restore_buffer_point: bool,
-    ) -> Result<bool, Flow> {
+    ) -> Result<(bool, Option<ForceStartSavedBufferPoint>), Flow> {
         let old_buffer = self.edit.buffers.current_buffer_id();
         let saved_opoint = if restore_buffer_point {
             self.edit
                 .buffers
                 .get(buffer)
-                .map(|buf| buf.point_lisp_char_pos())
+                .map(|buf| ForceStartSavedBufferPoint {
+                    buffer,
+                    opoint: buf.point_lisp_char_pos(),
+                })
         } else {
             None
         };
         if old_buffer != Some(buffer) && self.set_current_buffer_unrecorded(buffer).is_err() {
-            return Ok(false);
+            return Ok((false, None));
         }
         if restore_buffer_point {
             if let Some(byte_pos) = self
@@ -2165,26 +2191,44 @@ impl Context {
             Ok(dirtied)
         })();
 
-        // Restore `opoint` in `buffer` (clamped to BEGV..=ZV per GNU
-        // `src/xdisp.c:21607-21622`) and restore `old_buffer` unconditionally.
-        if let Some(opoint_lisp) = saved_opoint {
-            if let Some(byte_pos) = self.edit.buffers.get(buffer).map(|buf| {
-                let clamped = opoint_lisp
-                    .max(buf.point_min_lisp_char_pos())
-                    .min(buf.point_max_lisp_char_pos());
-                buf.lisp_pos_to_emacs_byte_pos(clamped)
-            }) {
-                let _ = self
-                    .buffer_manager_view_mut()
-                    .goto_buffer_emacs_byte_pos(buffer, byte_pos);
-            }
-        }
         if let Some(old_id) = old_buffer
             && self.edit.buffers.current_buffer_id() != Some(old_id)
         {
             let _ = self.set_current_buffer_unrecorded(old_id);
         }
-        outcome
+        match outcome {
+            Ok(dirtied) => Ok((dirtied, saved_opoint)),
+            Err(flow) => {
+                if let Some(saved) = saved_opoint {
+                    self.gnu_restore_force_start_buffer_point(saved);
+                }
+                Err(flow)
+            }
+        }
+    }
+
+    /// Restore the saved `opoint` of a window's buffer at the end of that
+    /// window's redisplay (`GNU src/xdisp.c:21607-21622`).
+    #[doc(hidden)]
+    pub fn gnu_restore_force_start_buffer_point(&mut self, saved: ForceStartSavedBufferPoint) {
+        if let Some(byte_pos) = self.edit.buffers.get(saved.buffer).map(|buf| {
+            let begv = buf.point_min_lisp_char_pos();
+            let zv = buf.point_max_lisp_char_pos();
+            if saved.opoint < begv {
+                buf.point_min_emacs_byte_pos()
+            } else if saved.opoint > zv {
+                // GNU `src/xdisp.c:21609-21610`: `else if (CHARPOS (opoint) > ZV)
+                // TEMP_SET_PT_BOTH (Z, Z_BYTE)`. `goto_buffer_emacs_byte_pos`
+                // clamps to the accessible end if the buffer is narrowed.
+                buf.total_emacs_byte_end_pos()
+            } else {
+                buf.lisp_pos_to_emacs_byte_pos(saved.opoint)
+            }
+        }) {
+            let _ = self
+                .buffer_manager_view_mut()
+                .goto_buffer_emacs_byte_pos(saved.buffer, byte_pos);
+        }
     }
 
     #[doc(hidden)]

@@ -614,20 +614,19 @@ impl WindowRowGeometry {
         self.current_row_leading_skip = neovm_core::window::DisplayRowLeadingSkip::Hscroll;
     }
 
-    /// Record where a row's leading non-hscroll zero-glyph prefix began
-    /// (invisible text, empty display-table vector `[]`, or `zero-width`
-    /// glyphless character). Unlike [`Self::note_row_hscroll_start`], these
-    /// skipped characters are NOT hidden by hscroll: GNU `display_line` records
-    /// `row->start = it->start` (`src/xdisp.c:25875`) before skipping them, and
-    /// `pos_visible_p` (`src/xdisp.c:1808-1813`) overshoots to the row's first
-    /// visible glyph.
+    /// Record where a row's leading invisible-text prefix began. Unlike
+    /// [`Self::note_row_hscroll_start`], these skipped characters are NOT
+    /// hidden by hscroll: GNU `display_line` records `row->start = it->start`
+    /// (`src/xdisp.c:25874`) before skipping them, and `pos_visible_p`
+    /// (`src/xdisp.c:1808-1813`) overshoots to the row's first visible glyph.
     pub(super) fn note_row_invisible_prefix_start(&mut self, buffer_pos: LispCharPos1) {
         if self.current_row_first_display_pos.is_none() {
             // If the immediately preceding row ended in an overlay
-            // `before-string` at this exact anchor, GNU's `set_iterator_to_next`
-            // popped the string and skipped the invisible span before opening
-            // this row (`src/xdisp.c:25875`), so this row starts at its first
-            // visible buffer character rather than repeating the anchor.
+            // `before-string` at this exact anchor, GNU's `handle_invisible_prop`
+            // advanced past the stacked position before `display_line` opened
+            // this row with `row->start = it->start` (`src/xdisp.c:25874`), so
+            // this row starts at its first visible buffer character rather than
+            // repeating the anchor.
             let preceded_by_before_string_at_anchor = self.rows.last().is_some_and(|prev| {
                 prev.end_source == DisplayRowEndSource::OverlayBeforeString
                     && prev.end_buffer_pos == Some(buffer_pos)

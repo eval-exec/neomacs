@@ -776,7 +776,8 @@ fn forced_start_invisible_text_skips_to_alt_pt_row_like_gnu() {
     // 4. Two adjacent distinct invisible symbols `'a` on [p2..p5) and `'b` on
     //    [p5..p10): GNU calls `next-single-char-property-change` ONCE, stopping
     //    at p5 (< ws=p6), so `row_containing_pos` is NULL and GNU falls back to
-    //    the middle of the window (> p10).
+    //    the exact middle row of the window (matching an identical viewport
+    //    where `p3` is not invisible and `alt_pt` is absent).
     {
         let (mut eval, frame, _buffer, _window) = incr_editing_frame(&text, 640, 400);
         let mut engine = crate::font::metrics::test_catalog::layout_engine();
@@ -792,10 +793,28 @@ fn forced_start_invisible_text_skips_to_alt_pt_row_like_gnu() {
         .unwrap();
         engine.layout_frame_rust(&mut eval, frame);
         let pt_adj = eval.eval_str("(point)").unwrap().as_fixnum().unwrap();
-        assert!(
-            pt_adj > p10,
-            "adjacent distinct invisible symbols must stop at first change ({p5} < {p6}) and fall back to middle (> {p10}), got {pt_adj}"
+        drop((engine, eval));
+
+        let (mut ctrl_eval, ctrl_frame, _ctrl_buf, _ctrl_win) = incr_editing_frame(&text, 640, 400);
+        let mut ctrl_engine = crate::font::metrics::test_catalog::layout_engine();
+        ctrl_engine.layout_frame_rust(&mut ctrl_eval, ctrl_frame);
+        ctrl_eval
+            .eval_str(&format!(
+                "(progn
+                   (setq buffer-invisibility-spec '(b))
+                   (put-text-property {p2} {p5} 'invisible 'a)
+                   (put-text-property {p5} {p10} 'invisible 'b)
+                   (set-window-start nil {p6})
+                   (goto-char {p3}))"
+            ))
+            .unwrap();
+        ctrl_engine.layout_frame_rust(&mut ctrl_eval, ctrl_frame);
+        let expected_mid = ctrl_eval.eval_str("(point)").unwrap().as_fixnum().unwrap();
+        assert_eq!(
+            pt_adj, expected_mid,
+            "adjacent distinct invisible symbols must stop at first change ({p5} < {p6}) and fall back to exact middle row ({expected_mid}), got {pt_adj}"
         );
+        assert!(expected_mid > p10);
     }
 }
 
@@ -1012,6 +1031,74 @@ fn forced_start_non_selected_window_runs_buffer_local_pre_redisplay_like_gnu() {
         assert!(
             other_log.starts_with("((t t ") && !other_log.contains(&format!(" {p50})")),
             "buf1's pre-redisplay-function must have run in buf1 with clamped temp PT, got {other_log}"
+        );
+    }
+
+    // 4. Selected window redisplayed while another buffer is current, with a
+    //    DIRTYING `pre-redisplay-function` AND mode-line `:eval (point)`:
+    //    GNU `src/xdisp.c:20866-20903, 21607-21622` keeps temporary `PT` at
+    //    the clamped row through the dirty retry and mode-line formatting, so
+    //    `(window-start w1)` stays at `p20`, mode-line `:eval (point)` sees the
+    //    clamped point, and `buf1`'s own `opoint` (`p50`) is restored only when
+    //    `w1`'s redisplay finishes.
+    {
+        let (mut eval, frame, _buf1, _w1) = incr_editing_frame(&text, 640, 400);
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame);
+        eval.eval_str(&format!(
+            "(progn
+               (setq w1 (selected-window))
+               (setq buf1 (current-buffer))
+               (setq other (get-buffer-create \"*other-buf-dirty*\"))
+               (setq c3-did nil)
+               (setq c3-hook-pt nil)
+               (setq c3-ml-log nil)
+               (set (make-local-variable 'mode-line-format)
+                    '(\" \" (:eval (progn (setq c3-ml-log (cons (point) c3-ml-log))
+                                          (format \"MLPT=%d\" (point)))) \" \"))
+               (set (make-local-variable 'pre-redisplay-function)
+                    (lambda (wins)
+                      (if (and (null c3-did) (eq (car wins) w1)
+                               (>= (point) {p20}) (< (point) {p50}))
+                          (progn
+                            (setq c3-did t)
+                            (setq c3-hook-pt (point))
+                            (save-excursion (insert \"C3MARK:\"))))))
+               (set-window-start w1 {p20})
+               (goto-char {p50})
+               (set-buffer other))"
+        ))
+        .unwrap();
+        engine.layout_frame_rust(&mut eval, frame);
+        let w1_start = eval
+            .eval_str("(window-start w1)")
+            .unwrap()
+            .as_fixnum()
+            .unwrap();
+        let buf1_pt = eval
+            .eval_str("(save-current-buffer (set-buffer buf1) (point))")
+            .unwrap()
+            .as_fixnum()
+            .unwrap();
+        let hook_pt = eval.eval_str("c3-hook-pt").unwrap().as_fixnum().unwrap();
+        let ml_log = eval
+            .eval_str("(format \"%S\" (nreverse c3-ml-log))")
+            .unwrap()
+            .as_utf8_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            w1_start, p20,
+            "dirtying Case 3 hook must keep window-start at {p20}, got {w1_start}"
+        );
+        assert_eq!(
+            buf1_pt, p50,
+            "dirtying Case 3 hook must restore buf1 opoint={p50} at end of window redisplay, got {buf1_pt}"
+        );
+        assert_eq!(
+            ml_log,
+            format!("({hook_pt})"),
+            "mode-line :eval (point) must see clamped temp PT={hook_pt}, got {ml_log}"
         );
     }
 }
