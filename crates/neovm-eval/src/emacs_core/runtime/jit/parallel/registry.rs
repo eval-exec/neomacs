@@ -2026,22 +2026,62 @@ impl NmjitCodeRegistry {
                 return Ok(NmjitOsrProbe::Compiled(dispatch));
             }
         }
+        let ops_len = crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc)
+            .map_or(0, |ops| ops.len());
+        if let Some(rt) = rt_arc.as_deref()
+            && let Some(ops) =
+                crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc)
         {
+            let Some(required) = nmjit_required_osr_tier_threshold(
+                ops,
+                bc.constants().as_slice(),
+                cur_patched_prefix,
+            ) else {
+                if let Ok(mut state) = self.write_state_blocking() {
+                    state.osr_ineligible.insert(key);
+                }
+                return Ok(NmjitOsrProbe::Ineligible);
+            };
+            let cur_heat = rt.heat_ref().load(Ordering::Relaxed);
+            if cur_heat < required {
+                rt.profit_deferred_heat_ref()
+                    .fetch_max(required, Ordering::Relaxed);
+                return Ok(NmjitOsrProbe::Pending);
+            }
+        }
+        {
+            let bg_mode = self.effective_bg_mode() == NmjitBgMode::Background
+                && !self.core.bg_closing.load(Ordering::Acquire);
             let mut in_flight = self
                 .core
                 .compiling_osr_keys
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            if !in_flight.insert(key) {
+            if in_flight.contains(&key)
+                || (bg_mode && in_flight.iter().any(|k| k.source_id == source_id))
+            {
                 return Ok(NmjitOsrProbe::Pending);
             }
+            if bg_mode
+                && self.core.bg_pending.load(Ordering::Relaxed) > 0
+                && self
+                    .core
+                    .compiling_sources
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains(&LoopSourceKey {
+                        source_id,
+                        cons_read_order: ConsReadOrder::MainPlain,
+                    })
+            {
+                return Ok(NmjitOsrProbe::Pending);
+            }
+            in_flight.insert(key);
         }
         let in_flight_guard = OsrInFlightGuard {
             set: &self.core.compiling_osr_keys,
             key,
         };
-        let ops_len = crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc)
-            .map_or(0, |ops| ops.len());
         let feedback: Vec<crate::emacs_core::jit::NumericFeedback> = (0..ops_len)
             .map(|pc| bc.jit_runtime().numeric_feedback(pc))
             .collect();
@@ -2411,30 +2451,24 @@ impl NmjitCodeRegistry {
         }
         // Now that lazy `.elc` ops are decoded, enforce size-scaled and
         // call-heavy deferred tier-up thresholds (matching legacy JIT's
-        // `SIZE_UNIT`, `MAX_TIER_OPS`, and `PROFIT_DEFER_FACTOR`) so huge
-        // Org/Magit bodies don't saturate `neomacs-nmjit-bg` on cold sessions.
+        // `SIZE_UNIT`, `MAX_TIER_OPS`, and `PROFIT_DEFER_FACTOR`) so call-heavy
+        // Org/Magit/font-lock bodies don't saturate `neomacs-nmjit-bg`.
         if plan_opt.is_none()
             && let Some(rt) = bc.runtime().as_deref()
             && let Some(ops) = crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc)
         {
-            let Some(base_thresh) = nmjit_size_tier_threshold(ops.len()) else {
+            let dyn_prefix = rt.patched_prefix_ref().load(Ordering::Relaxed) as usize;
+            let Some(required) =
+                nmjit_required_tier_threshold(ops, bc.constants().as_slice(), dyn_prefix)
+            else {
                 bc.mark_nmjit_ssa_ineligible_memo();
                 rt.mark_nmjit_loop_ineligible();
                 return Ok(None);
             };
-            let mut required = base_thresh;
-            let defer_factor = crate::emacs_core::jit::profit_defer_factor();
-            if crate::emacs_core::jit::hot_threshold() > 4
-                && defer_factor > 1
-                && ops.len() > 80
-                && bytecode_ssa_is_call_heavy(ops)
-            {
-                required = base_thresh.saturating_mul(defer_factor);
-            }
             let cur_heat = rt.heat_ref().load(Ordering::Relaxed);
             if cur_heat < required {
                 rt.profit_deferred_heat_ref()
-                    .store(required, Ordering::Relaxed);
+                    .fetch_max(required, Ordering::Relaxed);
                 return Ok(None);
             }
         }
@@ -4225,83 +4259,79 @@ fn nmjit_effective_tier_threshold(
 }
 
 #[cfg(feature = "jit")]
-fn bytecode_ssa_is_call_heavy(ops: &[crate::emacs_core::bytecode::Op]) -> bool {
-    use crate::emacs_core::bytecode::Op;
-    let mut arith: usize = 0;
-    let mut calls: usize = 0;
-    let mut handlers: usize = 0;
-    for op in ops {
-        match op {
-            Op::Add
-            | Op::Sub
-            | Op::Mul
-            | Op::Div
-            | Op::Rem
-            | Op::Add1
-            | Op::Sub1
-            | Op::Negate
-            | Op::Max
-            | Op::Min
-            | Op::Eqlsign
-            | Op::Lss
-            | Op::Gtr
-            | Op::Leq
-            | Op::Geq => arith += 1,
-            Op::Call(_) | Op::CallBuiltin(_, _) | Op::Apply(_) | Op::Fset => calls += 1,
-            Op::CallBuiltinSym(sym, n)
-                if super::ssa_compiler::detect_inlined_cbsym(*sym, *n).is_none() =>
-            {
-                calls += 1;
-            }
-            Op::PushCatch(_)
-            | Op::PushConditionCase(_)
-            | Op::PushConditionCaseRaw(_)
-            | Op::UnwindProtectPop => handlers += 1,
-            _ => {}
+fn nmjit_required_osr_tier_threshold(
+    ops: &[crate::emacs_core::bytecode::Op],
+    constants: &[neovm_value::value::Value],
+    dyn_prefix: usize,
+) -> Option<u32> {
+    let base_thresh = nmjit_size_tier_threshold(ops.len())?;
+    let defer_factor = crate::emacs_core::jit::profit_defer_factor();
+    // Small OSR loops (`<= 120` ops, e.g. `lisp--match-hidden-arg`) compile in
+    // microseconds and pay back immediately; large call-heavy bodies (`> 120`
+    // ops) defer to `profit_defer_factor * base_thresh` so OSR never bypasses
+    // entry deferral with multi-header 50 KB compiles.
+    if ops.len() > 120
+        && crate::emacs_core::jit::hot_threshold() > 4
+        && bytecode_ssa_is_call_heavy(ops, constants, dyn_prefix)
+    {
+        if defer_factor == 0 {
+            return None;
+        }
+        if defer_factor > 1 {
+            return Some(base_thresh.saturating_mul(defer_factor));
         }
     }
-    handlers > 0 || calls > arith
+    Some(base_thresh)
 }
 
 #[cfg(feature = "jit")]
-fn bytecode_ssa_eligible(bc: &ByteCodeFunction) -> bool {
-    let Some(ops) = crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc) else {
-        return false;
-    };
-    if bytecode_has_backward_branch(bc) {
-        return true;
+fn nmjit_required_tier_threshold(
+    ops: &[crate::emacs_core::bytecode::Op],
+    constants: &[neovm_value::value::Value],
+    dyn_prefix: usize,
+) -> Option<u32> {
+    let base_thresh = nmjit_size_tier_threshold(ops.len())?;
+    let defer_factor = crate::emacs_core::jit::profit_defer_factor();
+    if crate::emacs_core::jit::hot_threshold() > 4
+        && bytecode_ssa_is_call_heavy(ops, constants, dyn_prefix)
+    {
+        if defer_factor == 0 {
+            return None;
+        }
+        if defer_factor > 1 {
+            return Some(base_thresh.saturating_mul(defer_factor));
+        }
     }
-    // With zero-lock fast leaf entry (`run_nmjit_leaf_fast_on_main`) and
-    // lazy first-transition pinning, hot straight-line functions >= 4 ops
-    // (e.g. `org-element-type`, `eieio-object-p`, `class-p`,
-    // `org-element--property-idx`, `eieio-barf-if-slot-unbound`) amortize
-    // native entry cleanly; tiny 1-3 op wrappers stay on the iterative VM.
-    ops.len() >= 4
+    Some(base_thresh)
 }
 
-/// Fast one-pass static eligibility filter for Main/open-era Bcall tiering (`S4`).
-///
-/// Returns `true` when `bc` has not yet decoded its ops (so lazy `.elc`
-/// functions are not prematurely rejected) or when every decoded opcode is in
-/// the supported SSA subset AND profitability holds.
 #[cfg(feature = "jit")]
-fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
+struct SsaOpProfile {
+    has_call: bool,
+    has_bind: bool,
+    call_count: usize,
+    compute_count: usize,
+    handler_count: usize,
+    has_heavy_compute: bool,
+    has_sqrt_call: bool,
+    has_inlined_pure_subr: bool,
+}
+
+#[cfg(feature = "jit")]
+fn scan_ssa_op_profile(
+    ops: &[crate::emacs_core::bytecode::Op],
+    consts: &[neovm_value::value::Value],
+    dyn_prefix: usize,
+) -> Option<SsaOpProfile> {
     use crate::emacs_core::bytecode::Op;
-    let Some(ops) = crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc) else {
-        return true;
-    };
-    if !bytecode_ssa_eligible(bc) {
-        return false;
-    }
-    let has_backedge = bytecode_has_backward_branch(bc);
     let mut has_call = false;
     let mut has_bind = false;
     let mut call_count: usize = 0;
     let mut compute_count: usize = 0;
+    let mut handler_count: usize = 0;
     let mut has_heavy_compute = false;
     let mut has_sqrt_call = false;
     let mut has_inlined_pure_subr = false;
-    let consts = bc.constants();
     // Exact zero-allocation basic-block stack simulation tagging callee
     // constants: 0 = other, 1 = `sqrt`, 2 = 1-arg inlined pure subr
     // (`recordp`, `type-of`, `cl-type-of`, `symbol-with-pos-p`, `fboundp`,
@@ -4322,9 +4352,6 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
         *sp -= 1;
         if *sp < stack.len() { stack[*sp] } else { 0 }
     };
-    let dyn_prefix = bc.runtime().as_ref().map_or(0, |r| {
-        r.patched_prefix_ref().load(Ordering::Relaxed) as usize
-    });
     for op in ops {
         match *op {
             Op::Constant(idx) => {
@@ -4407,20 +4434,29 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             Op::VarSet(_) => {
                 let _ = pop(&callee_stack, &mut sp);
             }
-            Op::VarBind(_) | Op::UnwindProtectPop => {
+            Op::VarBind(_) => {
                 has_bind = true;
+                let _ = pop(&callee_stack, &mut sp);
+            }
+            Op::UnwindProtectPop => {
+                has_bind = true;
+                handler_count += 1;
                 let _ = pop(&callee_stack, &mut sp);
             }
             Op::Unbind(_)
             | Op::SaveCurrentBuffer
             | Op::SaveExcursion
             | Op::SaveRestriction
-            | Op::PushConditionCase(_)
             | Op::PopHandler => {
                 has_bind = true;
             }
+            Op::PushConditionCase(_) => {
+                has_bind = true;
+                handler_count += 1;
+            }
             Op::PushConditionCaseRaw(_) | Op::PushCatch(_) => {
                 has_bind = true;
+                handler_count += 1;
                 let _ = pop(&callee_stack, &mut sp);
             }
             Op::Throw => {
@@ -4480,8 +4516,13 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             | Op::StringLessp
             | Op::Nconc
             | Op::Set
-            | Op::Fset
             | Op::Get => {
+                let _ = pop(&callee_stack, &mut sp);
+                let _ = pop(&callee_stack, &mut sp);
+                push(&mut callee_stack, &mut sp, 0);
+            }
+            Op::Fset => {
+                call_count += 1;
                 let _ = pop(&callee_stack, &mut sp);
                 let _ = pop(&callee_stack, &mut sp);
                 push(&mut callee_stack, &mut sp, 0);
@@ -4520,8 +4561,8 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
                 let callee_tag = pop(&callee_stack, &mut sp);
                 if n == 1 && callee_tag == 1 {
                     has_call = true;
-                    call_count += 1;
                     has_sqrt_call = true;
+                    compute_count += 1;
                 } else if (n == 1 && callee_tag == 2)
                     || (n == 2 && callee_tag == 3)
                     || ((n == 2 || n == 3) && callee_tag == 4)
@@ -4566,30 +4607,77 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
                 }
                 push(&mut callee_stack, &mut sp, 0);
             }
-            _ => return false,
+            _ => return None,
         }
     }
-    if !has_backedge {
-        // Straight-line functions:
-        // - Call-free, bind-free leaves enter via the zero-lock, zero-`Arc`,
-        //   zero-`bc_buf` `run_nmjit_leaf_fast_on_main` path (`>= 8` ops or an
-        //   inlined pure subr).
-        // - Larger straight-line Elisp functions (`>= 24` ops, including
-        //   call-bearing / `let`-binding helpers such as `eieio-oref`,
-        //   `eieio-oset`, `org-element-type`, `avl-tree--do-enter`) compile on
-        //   the fast tier and chain native-to-native through `on_call`.
-        return (!has_bind && !has_call && (ops.len() >= 8 || has_inlined_pure_subr))
-            || (has_sqrt_call && ops.len() >= 32)
-            || ops.len() >= 24;
+    Some(SsaOpProfile {
+        has_call,
+        has_bind,
+        call_count,
+        compute_count,
+        handler_count,
+        has_heavy_compute,
+        has_sqrt_call,
+        has_inlined_pure_subr,
+    })
+}
+
+#[cfg(feature = "jit")]
+fn bytecode_ssa_is_call_heavy(
+    ops: &[crate::emacs_core::bytecode::Op],
+    constants: &[neovm_value::value::Value],
+    dyn_prefix: usize,
+) -> bool {
+    match scan_ssa_op_profile(ops, constants, dyn_prefix) {
+        Some(p) => p.call_count > p.compute_count,
+        None => true,
     }
-    // `S4`: Tiny counted loops that merely dispatch `Op::Call` / `Op::CallBuiltin*`
-    // (such as `bytecode-call-loop` = 11 ops or 12–14 op unit fixtures) cannot
-    // amortize `CallGeneral` against `run_loop`'s iterative `Bcall`. Real
-    // call-bearing loops (`ops.len() >= 24`) and numeric/vector/sqrt loops
-    // amortize native dispatch and stay native-to-native via `on_call`.
-    !has_call
-        || has_sqrt_call
-        || (has_heavy_compute && call_count <= compute_count)
+}
+
+#[cfg(feature = "jit")]
+fn bytecode_ssa_eligible(bc: &ByteCodeFunction) -> bool {
+    let Some(ops) = crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc) else {
+        return false;
+    };
+    if bytecode_has_backward_branch(bc) {
+        return true;
+    }
+    // With zero-lock fast leaf entry (`run_nmjit_leaf_fast_on_main`) and
+    // lazy first-transition pinning, hot straight-line functions >= 4 ops
+    // (e.g. `org-element-type`, `eieio-object-p`, `class-p`,
+    // `org-element--property-idx`, `eieio-barf-if-slot-unbound`) amortize
+    // native entry cleanly; tiny 1-3 op wrappers stay on the iterative VM.
+    ops.len() >= 4
+}
+
+/// Fast one-pass static eligibility filter for Main/open-era Bcall tiering (`S4`).
+///
+/// Returns `true` when `bc` has not yet decoded its ops (so lazy `.elc`
+/// functions are not prematurely rejected) or when every decoded opcode is in
+/// the supported SSA subset AND profitability holds.
+#[cfg(feature = "jit")]
+fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
+    let Some(ops) = crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc) else {
+        return true;
+    };
+    if !bytecode_ssa_eligible(bc) {
+        return false;
+    }
+    let dyn_prefix = bc.runtime().as_ref().map_or(0, |r| {
+        r.patched_prefix_ref().load(Ordering::Relaxed) as usize
+    });
+    let Some(p) = scan_ssa_op_profile(ops, bc.constants().as_slice(), dyn_prefix) else {
+        return false;
+    };
+    let has_backedge = bytecode_has_backward_branch(bc);
+    if !has_backedge {
+        return (!p.has_bind && !p.has_call && (ops.len() >= 8 || p.has_inlined_pure_subr))
+            || (p.has_sqrt_call && ops.len() >= 32)
+            || ops.len() >= 12;
+    }
+    !p.has_call
+        || p.has_sqrt_call
+        || (p.has_heavy_compute && p.call_count <= p.compute_count)
         || ops.len() >= 24
 }
 

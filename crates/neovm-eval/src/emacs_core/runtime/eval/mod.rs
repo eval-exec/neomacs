@@ -103,7 +103,7 @@ pub(crate) struct AbortOnUnwind {
 }
 
 impl AbortOnUnwind {
-    #[inline]
+    #[inline(always)]
     pub(crate) fn arm(step: &'static str, reason: &'static str) -> Self {
         Self {
             step,
@@ -112,23 +112,30 @@ impl AbortOnUnwind {
         }
     }
 
-    #[inline]
-    pub(crate) fn disarm(mut self) {
-        self.armed = false;
+    #[inline(always)]
+    pub(crate) fn disarm(self) {
+        std::mem::forget(self);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn abort_armed(&self) -> ! {
+        let thread = std::thread::current();
+        tracing::error!(
+            step = self.step,
+            thread = thread.name().unwrap_or("?"),
+            "{}",
+            self.reason
+        );
+        std::process::abort();
     }
 }
 
 impl Drop for AbortOnUnwind {
+    #[inline(always)]
     fn drop(&mut self) {
         if self.armed {
-            let thread = std::thread::current();
-            tracing::error!(
-                step = self.step,
-                thread = thread.name().unwrap_or("?"),
-                "{}",
-                self.reason
-            );
-            std::process::abort();
+            self.abort_armed();
         }
     }
 }

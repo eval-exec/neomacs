@@ -2286,6 +2286,15 @@ fn nmjit_ssa_r7_stack_charge_prefix_evict_parity_rejections_and_owner_exec() {
     use crate::emacs_core::jit::RuntimeStateTieringExt as _;
     use neovm_value::value::jit_runtime::NmjitLoopSlotProbe;
 
+    struct ProfitDeferGuard;
+    impl Drop for ProfitDeferGuard {
+        fn drop(&mut self) {
+            crate::emacs_core::jit::force_profit_defer_for_test(None);
+        }
+    }
+    crate::emacs_core::jit::force_profit_defer_for_test(Some(1));
+    let _defer_guard = ProfitDeferGuard;
+
     let mut ctx = green_context();
     ctx.ensure_live_parallel_era().unwrap();
 
@@ -9352,6 +9361,15 @@ fn solo_main_nmjit_inlined_gethash_and_cl_type_of_leaf_and_deopts() {
 fn solo_main_nmjit_call_site_ic_leaf_speculative_nonleaf_subr_fset_and_gc() {
     use crate::emacs_core::jit::RuntimeStateTieringExt as _;
 
+    struct ProfitDeferGuard;
+    impl Drop for ProfitDeferGuard {
+        fn drop(&mut self) {
+            crate::emacs_core::jit::force_profit_defer_for_test(None);
+        }
+    }
+    crate::emacs_core::jit::force_profit_defer_for_test(Some(1));
+    let _defer_guard = ProfitDeferGuard;
+
     let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     ctx.enable_solo_nmjit_for_test();
 
@@ -9706,6 +9724,15 @@ fn solo_main_nmjit_rest_params_consing_and_gc_stress() {
 #[test]
 fn solo_main_nmjit_catch_throw_and_condition_case_native_and_nonlocal_resume() {
     use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    struct ProfitDeferGuard;
+    impl Drop for ProfitDeferGuard {
+        fn drop(&mut self) {
+            crate::emacs_core::jit::force_profit_defer_for_test(None);
+        }
+    }
+    crate::emacs_core::jit::force_profit_defer_for_test(Some(1));
+    let _defer_guard = ProfitDeferGuard;
+
     let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     ctx.enable_solo_nmjit_for_test();
     assert!(ctx.live_era_nmjit_registry().is_none());
@@ -9907,6 +9934,15 @@ fn solo_main_nmjit_catch_throw_and_condition_case_native_and_nonlocal_resume() {
 #[test]
 fn solo_main_nmjit_unwind_protect_and_data_ops_and_apply() {
     use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    struct ProfitDeferGuard;
+    impl Drop for ProfitDeferGuard {
+        fn drop(&mut self) {
+            crate::emacs_core::jit::force_profit_defer_for_test(None);
+        }
+    }
+    crate::emacs_core::jit::force_profit_defer_for_test(Some(1));
+    let _defer_guard = ProfitDeferGuard;
+
     let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     ctx.enable_solo_nmjit_for_test();
     assert!(ctx.live_era_nmjit_registry().is_none());

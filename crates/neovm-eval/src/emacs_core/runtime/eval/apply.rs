@@ -5226,6 +5226,9 @@ impl Context {
     #[inline]
     fn screen_fixed_builtin_for_nmjit(target: Value, nargs: usize) -> Option<(usize, u16)> {
         use super::subr_abi::{SubrFn, SubrObj};
+        if let ValueKind::Subr(sym_id) = target.kind() {
+            return Self::screen_direct_builtin_for_nmjit(sym_id, nargs);
+        }
         let ptr = target.as_veclike_ptr()?;
         // SAFETY: `target` is a live tagged veclike; `type_tag` checked before casting.
         let subr = unsafe {
@@ -5647,12 +5650,15 @@ impl Context {
                 {
                     rt_ref.callee_constants_ptr = cur_bc.constants().as_ptr().cast::<u64>();
                 }
-                if saved_pure_mask != 0 {
+                let epoch_unchanged = ctx.obarray.canonical_function_epoch() == slot.fn_epoch;
+                if saved_pure_mask != 0 && (!epoch_unchanged || ctx.depth >= ctx.max_depth) {
                     rt_ref.set_pure_subr_guard_ok(
                         ctx.pure_subrs_active(saved_pure_mask) && ctx.depth < ctx.max_depth,
                     );
                 }
-                rt_ref.main_ic_epoch = ctx.nmjit_main_ic_epoch(registry_ref);
+                if child_ic_epoch != cur_ic_epoch || rt_ref.main_ic_epoch != cur_ic_epoch {
+                    rt_ref.main_ic_epoch = ctx.nmjit_main_ic_epoch(registry_ref);
+                }
             } else {
                 rt_ref.main_ic_epoch = cur_ic_epoch;
             }
@@ -5973,6 +5979,7 @@ impl Context {
     /// `rt_ref.world_ctx` points to the exclusively borrowed `Context` and
     /// `rt_ref.poll_ctx` points to `MainNmjitFastState`.
     #[cfg(feature = "jit")]
+    #[inline(always)]
     pub(crate) unsafe fn nmjit_main_fast_on_call(
         rt_ref: &mut crate::emacs_core::jit::parallel::OwnerRuntimeV2,
         ret_pc: usize,
@@ -6036,7 +6043,7 @@ impl Context {
                     || slot.callee_bits == callee.bits() as u64)
             {
                 if slot.kind == crate::emacs_core::jit::parallel::IC_KIND_SUBR_FIXED
-                    && ctx.maybe_quit_hot_ok()
+                    && ctx.attention_clear(super::AttentionMask::INLINE_ENTRY)
                     && ctx.depth < ctx.max_depth
                 {
                     let saved_gc = ctx.tagged_heap.gc_collections();
@@ -6082,10 +6089,8 @@ impl Context {
                         if ctx.tagged_heap.gc_collections() == saved_gc
                             && ctx.obarray.canonical_function_epoch() == cur_fn_epoch
                             && unsafe { (*state_ptr).transition_seq } == seq_after
-                            && ctx.maybe_quit_hot_ok()
-                            && !ctx.throw_on_input_bound()
+                            && ctx.attention_clear(super::AttentionMask::INLINE_ENTRY)
                             && !ctx.obarray.debug_on_next_call_armed_fast()
-                            && !ctx.compiler_function_overrides_active()
                             && ctx.itu.has_compiled() == (rt_ref.itu_has_compiled != 0)
                             && ctx.symbols_with_pos_enabled
                                 == (rt_ref.symbols_with_pos_enabled != 0)
@@ -6187,7 +6192,7 @@ impl Context {
                     )
                 };
                 if let Ok(val) = raw_res
-                    && ctx.maybe_quit_hot_ok()
+                    && ctx.attention_clear(super::AttentionMask::INLINE_ENTRY)
                 {
                     era_cache
                         .main_anchor_head
@@ -6199,9 +6204,7 @@ impl Context {
                     if ctx.tagged_heap.gc_collections() == saved_gc
                         && ctx.obarray.canonical_function_epoch() == cur_fn_epoch
                         && unsafe { (*state_ptr).transition_seq } == seq_after
-                        && !ctx.throw_on_input_bound()
                         && !ctx.obarray.debug_on_next_call_armed_fast()
-                        && !ctx.compiler_function_overrides_active()
                         && ctx.itu.has_compiled() == (rt_ref.itu_has_compiled != 0)
                         && ctx.symbols_with_pos_enabled == (rt_ref.symbols_with_pos_enabled != 0)
                     {
@@ -8436,18 +8439,27 @@ impl Context {
                 if nargs <= 16
                     && let Some(dispatch) = self.probe_nmjit_on_main(bc_data)
                 {
-                    let mut staged = [Value::NIL; 16];
-                    staged[..nargs].copy_from_slice(&self.bc_buf[args_start..args_start + nargs]);
+                    let mut staged = [std::mem::MaybeUninit::<Value>::uninit(); 16];
+                    for (dst, &src) in staged[..nargs]
+                        .iter_mut()
+                        .zip(&self.bc_buf[args_start..args_start + nargs])
+                    {
+                        dst.write(src);
+                    }
+                    // SAFETY: `staged[..nargs]` was just initialized from `bc_buf`.
+                    let staged_slice = unsafe {
+                        std::slice::from_raw_parts_mut(staged.as_mut_ptr().cast::<Value>(), nargs)
+                    };
                     let res = self.run_nmjit_dispatch_on_main(
                         dispatch,
                         bc_data,
-                        &mut staged[..nargs],
+                        staged_slice,
                         func_value,
                     );
                     if let Some(res) = res {
                         return BytecodeStackCallDispatch::Complete(res);
                     }
-                    self.bc_buf[args_start..args_start + nargs].copy_from_slice(&staged[..nargs]);
+                    self.bc_buf[args_start..args_start + nargs].copy_from_slice(staged_slice);
                     return BytecodeStackCallDispatch::InterpretRelocated;
                 }
                 return BytecodeStackCallDispatch::Interpret;

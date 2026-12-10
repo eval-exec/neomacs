@@ -7040,6 +7040,14 @@ impl<'a> Vm<'a> {
                                     && self.ctx.cached_nmjit_era.is_some()
                                     && self.bytecode_tier_policy
                                         != BytecodeTierPolicy::InterpreterOnly
+                                    && func
+                                        .jit_runtime()
+                                        .profit_deferred_heat_ref()
+                                        .load(std::sync::atomic::Ordering::Relaxed)
+                                        <= func
+                                            .jit_runtime()
+                                            .heat_ref()
+                                            .load(std::sync::atomic::Ordering::Relaxed)
                                     && super::super::eval::parallel_entry::owner_local::nmjit_enabled();
                                 if legacy_ok || nmjit_ok {
                                     publish_phase!();

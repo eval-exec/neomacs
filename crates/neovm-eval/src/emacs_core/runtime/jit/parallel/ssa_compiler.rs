@@ -122,6 +122,9 @@ pub(crate) struct SsaCompileOptions {
     /// Use fast straight-line Cranelift settings (`opt_level="none"`,
     /// `regalloc_algorithm="fast"`) instead of full `speed` + `ion` regalloc.
     pub(crate) fast_compile: bool,
+    /// Diagnostic metadata for `NEOVM_JIT_PERF_MAP=1` (zero cost when unset).
+    pub(crate) perf_source_id: u64,
+    pub(crate) perf_ops_len: usize,
 }
 
 impl SsaCompileOptions {
@@ -133,6 +136,8 @@ impl SsaCompileOptions {
             inlines_sqrt: false,
             cons_read_order: super::loop_compiler::ConsReadOrder::MainPlain,
             fast_compile: false,
+            perf_source_id: 0,
+            perf_ops_len: 0,
         }
     }
 
@@ -600,9 +605,12 @@ pub(crate) struct SsaBuildSnapshot {
     sqrt_sites: HashSet<u32>,
     known_subr_call_pcs: HashSet<u32>,
     inline_switches: HashMap<usize, InlineSwitchData>,
+    inline_varref_syms: HashMap<u16, neovm_value::intern::SymId>,
     direct_call_specs: Vec<DirectCallSpec>,
     direct_call_by_pc: HashMap<u32, usize>,
     source_constants_len: usize,
+    source_id: u64,
+    ops_len: usize,
     has_float_const: bool,
     pub(crate) compile_itu_seq: u64,
     pub(crate) dynamic_prefix: usize,
@@ -705,6 +713,19 @@ impl SsaBuildSnapshot {
         let sqrt_sites = collect_sqrt_call_pcs(&func, constants);
         let known_subr_call_pcs = collect_known_subr_call_pcs(&func, constants);
         let inline_switches = collect_inline_switches(&func, constants);
+        let mut inline_varref_syms = HashMap::new();
+        for inst in &func.insts {
+            if let ir::Opcode::Opaque(Op::VarRef(idx)) | ir::Opcode::OpaqueBool(Op::VarRef(idx)) =
+                &inst.op
+                && usize::from(*idx) >= dynamic_prefix
+                && let Some(sym_id) = constants
+                    .get(usize::from(*idx))
+                    .and_then(|c| c.as_bare_symbol_id())
+                    .filter(|&id| neovm_value::intern::is_canonical_id(id))
+            {
+                inline_varref_syms.insert(*idx, sym_id);
+            }
+        }
         let has_poll = func
             .insts
             .iter()
@@ -747,9 +768,12 @@ impl SsaBuildSnapshot {
             sqrt_sites,
             known_subr_call_pcs,
             inline_switches,
+            inline_varref_syms,
             direct_call_specs,
             direct_call_by_pc,
             source_constants_len: constants.len(),
+            source_id: bc.runtime().as_ref().map_or(0, |rt| rt.compiled_id_word()),
+            ops_len: ops.len(),
             has_float_const,
             compile_itu_seq,
             dynamic_prefix,
@@ -858,6 +882,8 @@ impl SsaBuildSnapshot {
             .with_cons_read_order(cons_read_order);
         opts.compile_itu_seq = Some(self.compile_itu_seq);
         opts.fast_compile = fast_cranelift;
+        opts.perf_source_id = self.source_id;
+        opts.perf_ops_len = self.ops_len;
         compile_opt_ssa_with_direct_calls(
             &self.func,
             opts,
@@ -865,6 +891,7 @@ impl SsaBuildSnapshot {
             &self.direct_call_by_pc,
             &self.known_subr_call_pcs,
             &self.inline_switches,
+            &self.inline_varref_syms,
         )
     }
 }
@@ -900,6 +927,7 @@ pub(crate) fn compile_opt_ssa(
 ) -> Result<CompiledLoopCode, ParallelCompileError> {
     let empty_subr_pcs = HashSet::new();
     let empty_switches = HashMap::new();
+    let empty_varrefs = HashMap::new();
     compile_opt_ssa_with_direct_calls(
         func,
         options,
@@ -907,6 +935,7 @@ pub(crate) fn compile_opt_ssa(
         &HashMap::new(),
         &empty_subr_pcs,
         &empty_switches,
+        &empty_varrefs,
     )
 }
 
@@ -936,6 +965,7 @@ fn compile_opt_ssa_with_direct_calls(
     direct_call_by_pc: &HashMap<u32, usize>,
     known_subr_call_pcs: &HashSet<u32>,
     inline_switches: &HashMap<usize, InlineSwitchData>,
+    inline_varref_syms: &HashMap<u16, neovm_value::intern::SymId>,
 ) -> Result<CompiledLoopCode, ParallelCompileError> {
     #[cfg(debug_assertions)]
     func.verify()
@@ -1484,7 +1514,7 @@ fn compile_opt_ssa_with_direct_calls(
         .filter(|&&(_, flags)| (flags & (IC_FLAG_DIRECT_BUILTIN | IC_FLAG_KNOWN_SUBR)) == 0)
         .count();
     let inline_ic_leaves =
-        normal_ic_site_count > 0 && normal_ic_site_count <= 32 && func.insts.len() <= 512;
+        normal_ic_site_count > 0 && normal_ic_site_count <= 8 && func.insts.len() <= 120;
     let direct_call_sig_ref = if has_calls && (!direct_call_specs.is_empty() || inline_ic_leaves) {
         Some(context.func.import_signature(sig))
     } else {
@@ -1508,6 +1538,7 @@ fn compile_opt_ssa_with_direct_calls(
             direct_call_by_pc,
             &ic_slot_by_pc,
             inline_switches,
+            inline_varref_syms,
             needs_world_heap,
             has_call_general,
             has_polls || has_call_general,
@@ -1569,7 +1600,21 @@ fn compile_opt_ssa_with_direct_calls(
     safepoints.sort_by_key(|s| s.pc);
 
     if std::env::var_os("NEOVM_JIT_PERF_MAP").is_some() {
-        append_perf_map_entry(code_start, code_len, "nmjit_ssa_kernel");
+        let kind = match entry_kind {
+            CompiledEntryKind::FunctionEntry => "entry".to_string(),
+            CompiledEntryKind::OsrEntry { entry_pc, depth } => {
+                format!("osr@{entry_pc}d{depth}")
+            }
+        };
+        let label = format!(
+            "nmjit_ssa_{kind}_id{}_ops{}_insts{}_fast{}_ic{}",
+            options.perf_source_id,
+            options.perf_ops_len,
+            func.insts.len(),
+            u8::from(options.fast_compile),
+            normal_ic_site_count,
+        );
+        append_perf_map_entry(code_start, code_len, &label);
     }
 
     if matches!(entry_kind, CompiledEntryKind::OsrEntry { .. }) {
@@ -2770,6 +2815,7 @@ struct SsaLowerer<'a, 'b> {
     direct_call_by_pc: &'a HashMap<u32, usize>,
     ic_slot_by_pc: &'a HashMap<u32, (usize, u8)>,
     inline_switches: &'a HashMap<usize, InlineSwitchData>,
+    inline_varref_syms: &'a HashMap<u16, neovm_value::intern::SymId>,
     normal_ic_site_count: usize,
     needs_world_heap: bool,
     has_transitions: bool,
@@ -2838,6 +2884,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         direct_call_by_pc: &'a HashMap<u32, usize>,
         ic_slot_by_pc: &'a HashMap<u32, (usize, u8)>,
         inline_switches: &'a HashMap<usize, InlineSwitchData>,
+        inline_varref_syms: &'a HashMap<u16, neovm_value::intern::SymId>,
         needs_world_heap: bool,
         has_calls: bool,
         has_transitions: bool,
@@ -2951,6 +2998,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             direct_call_by_pc,
             ic_slot_by_pc,
             inline_switches,
+            inline_varref_syms,
             normal_ic_site_count,
             needs_world_heap,
             has_transitions,
@@ -4436,11 +4484,15 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     .fb
                     .ins()
                     .iconst(types::I64, Value::from_sym_id(*sym).bits() as i64);
-                let helper = self
-                    .helpers
-                    .varref
-                    .expect("varref helper declared when LoadSymValue present");
-                let val = self.emit_helper_call_1(helper, sym_bits, inst.frame)?;
+                let val = if neovm_value::intern::is_canonical_id(*sym) {
+                    self.emit_inline_varref(*sym, sym_bits, inst.frame)?
+                } else {
+                    let helper = self
+                        .helpers
+                        .varref
+                        .expect("varref helper declared when LoadSymValue present");
+                    self.emit_helper_call_1(helper, sym_bits, inst.frame)?
+                };
                 Some(self.emit_tagged_for_rep(val, out_rep.unwrap_or(ir::Rep::Tagged)))
             }
             ir::Opcode::StoreSymValue(sym) => {
@@ -5705,9 +5757,17 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 self.emit_tagged_for_rep(v, out)
             }
             Op::VarRef(idx) => {
-                let sym_bits = self.emit_load_const_slot(*idx);
-                let h = self.helpers.varref.expect("varref helper declared");
-                let v = self.emit_helper_call_1(h, sym_bits, frame)?;
+                let v = if let Some(&sym_id) = self.inline_varref_syms.get(idx) {
+                    let sym_bits = self
+                        .fb
+                        .ins()
+                        .iconst(types::I64, Value::from_sym_id(sym_id).bits() as i64);
+                    self.emit_inline_varref(sym_id, sym_bits, frame)?
+                } else {
+                    let sym_bits = self.emit_load_const_slot(*idx);
+                    let h = self.helpers.varref.expect("varref helper declared");
+                    self.emit_helper_call_1(h, sym_bits, frame)?
+                };
                 self.emit_tagged_for_rep(v, out)
             }
             Op::VarSet(idx) => {
@@ -6048,6 +6108,126 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             consts_ptr,
             i32::from(idx) * 8,
         )
+    }
+
+    fn emit_inline_varref(
+        &mut self,
+        sym_id: neovm_value::intern::SymId,
+        sym_bits: ClifValue,
+        frame: Option<ir::FrameId>,
+    ) -> Result<ClifValue, ParallelCompileError> {
+        use neovm_value::symbol::{
+            LISP_SYMBOL_FLAGS_OFFSET, LISP_SYMBOL_SIZE, LISP_SYMBOL_VAL_OFFSET,
+            OBARRAY_CHUNK_BITS, OBARRAY_CHUNK_SLOTS, OBARRAY_JIT_LEN_OFFSET,
+            OBARRAY_JIT_SPINE_OFFSET, SYMBOL_FLAGS_REDIRECT_MASK,
+        };
+        let obarray_off = std::mem::offset_of!(crate::emacs_core::eval::Context, obarray) as i64;
+        let sym_raw = sym_id.to_raw() as usize;
+        let chunk_off = ((sym_raw >> OBARRAY_CHUNK_BITS) * 8) as i32;
+        let cell_off = ((sym_raw & (OBARRAY_CHUNK_SLOTS - 1)) * LISP_SYMBOL_SIZE) as i32;
+        let refuse_nil = neovm_edit::buffer::buffer::DedicatedBufferLocal::from_sym_id(sym_id)
+            .is_some()
+            || neovm_value::intern::resolve_sym(sym_id) == "quit-flag";
+
+        let rt = self.rt_val();
+        let saved_cache = self.save_block_cache();
+        let slow_blk = self.fb.create_block();
+        self.fb.set_cold_block(slow_blk);
+        let cont_blk = self.fb.create_block();
+        self.fb.append_block_param(cont_blk, types::I64);
+
+        let ctx_ptr = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_WORLD_CTX,
+        );
+        let has_ctx = self.fb.ins().icmp_imm(IntCC::NotEqual, ctx_ptr, 0);
+        let check_len_blk = self.fb.create_block();
+        self.fb
+            .ins()
+            .brif(has_ctx, check_len_blk, &[], slow_blk, &[]);
+
+        self.fb.switch_to_block(check_len_blk);
+        let obarray = self.fb.ins().iadd_imm(ctx_ptr, obarray_off);
+        let len = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            obarray,
+            OBARRAY_JIT_LEN_OFFSET as i32,
+        );
+        let in_range = self
+            .fb
+            .ins()
+            .icmp_imm(IntCC::UnsignedGreaterThan, len, sym_raw as i64);
+        let cell_blk = self.fb.create_block();
+        self.fb
+            .ins()
+            .brif(in_range, cell_blk, &[], slow_blk, &[]);
+
+        self.fb.switch_to_block(cell_blk);
+        let spine = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            obarray,
+            OBARRAY_JIT_SPINE_OFFSET as i32,
+        );
+        let chunk = self
+            .fb
+            .ins()
+            .load(types::I64, MemFlagsData::trusted(), spine, chunk_off);
+        let flags = self.fb.ins().uload8(
+            types::I64,
+            MemFlagsData::trusted(),
+            chunk,
+            cell_off + LISP_SYMBOL_FLAGS_OFFSET as i32,
+        );
+        let redirect = self
+            .fb
+            .ins()
+            .band_imm(flags, SYMBOL_FLAGS_REDIRECT_MASK as i64);
+        let is_plain = self.fb.ins().icmp_imm(IntCC::Equal, redirect, 0);
+        let val_blk = self.fb.create_block();
+        self.fb.ins().brif(is_plain, val_blk, &[], slow_blk, &[]);
+
+        self.fb.switch_to_block(val_blk);
+        let val = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            chunk,
+            cell_off + LISP_SYMBOL_VAL_OFFSET as i32,
+        );
+        let is_unbound = self
+            .fb
+            .ins()
+            .icmp_imm(IntCC::Equal, val, Value::UNBOUND.bits() as i64);
+        let refused = if refuse_nil {
+            let is_nil = self
+                .fb
+                .ins()
+                .icmp_imm(IntCC::Equal, val, Value::NIL.bits() as i64);
+            self.fb.ins().bor(is_unbound, is_nil)
+        } else {
+            is_unbound
+        };
+        self.fb
+            .ins()
+            .brif(refused, slow_blk, &[], cont_blk, &[BlockArg::Value(val)]);
+
+        self.fb.switch_to_block(slow_blk);
+        self.restore_block_cache(saved_cache);
+        let helper = self
+            .helpers
+            .varref
+            .expect("varref helper declared for inline varref fallback");
+        let slow_val = self.emit_helper_call_1(helper, sym_bits, frame)?;
+        self.fb
+            .ins()
+            .jump(cont_blk, &[BlockArg::Value(slow_val)]);
+
+        self.fb.switch_to_block(cont_blk);
+        self.restore_block_cache(saved_cache);
+        Ok(self.fb.block_params(cont_blk)[0])
     }
 
     fn emit_helper_call_1(
@@ -6596,8 +6776,8 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             ) = (
                 ic_slot_entry.filter(|&(_, flags)| {
                     (flags & (IC_FLAG_DIRECT_BUILTIN | IC_FLAG_KNOWN_SUBR)) == 0
-                        && self.normal_ic_site_count <= 32
-                        && self.func.insts.len() <= 512
+                        && self.normal_ic_site_count <= 8
+                        && self.func.insts.len() <= 120
                 }),
                 self.direct_call_sig_ref,
                 self.callee_deopt_slot,
