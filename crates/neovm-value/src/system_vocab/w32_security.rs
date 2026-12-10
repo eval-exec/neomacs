@@ -16,8 +16,9 @@ use windows_sys::Win32::Security::{
     GetSecurityDescriptorGroup, GetSecurityDescriptorOwner, GetSidSubAuthority,
     GetSidSubAuthorityCount, GetTokenInformation, ImpersonateSelf, IsValidSid, LUID_AND_ATTRIBUTES,
     LookupAccountSidW, LookupPrivilegeValueW, OWNER_SECURITY_INFORMATION, PSID, RevertToSelf,
-    SE_PRIVILEGE_ENABLED, SID_NAME_USE, SecurityImpersonation, TOKEN_ADJUST_PRIVILEGES,
-    TOKEN_PRIMARY_GROUP, TOKEN_PRIVILEGES, TOKEN_QUERY, TOKEN_USER, TokenPrimaryGroup, TokenUser,
+    SE_PRIVILEGE_ENABLED, SE_PRIVILEGE_REMOVED, SID_NAME_USE, SecurityImpersonation,
+    TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIMARY_GROUP, TOKEN_PRIVILEGES, TOKEN_QUERY, TOKEN_USER,
+    TokenPrimaryGroup, TokenUser,
 };
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentThread, OpenProcessToken, OpenThreadToken,
@@ -67,7 +68,7 @@ impl Drop for ImpersonationGuard {
 /// Field drop order is significant: `Drop::drop` restores `previous` through
 /// `token` first, then `token` closes via `OwnedHandle`, then `_impersonation`
 /// (if this guard impersonated self) calls `RevertToSelf()`.
-pub struct ThreadPrivilegeGuard {
+pub(crate) struct ThreadPrivilegeGuard {
     token: OwnedHandle,
     previous: TOKEN_PRIVILEGES,
     _impersonation: Option<ImpersonationGuard>,
@@ -98,7 +99,9 @@ impl Drop for ThreadPrivilegeGuard {
 /// On failure returns the Win32 `GetLastError()` code (e.g.
 /// `ERROR_NOT_ALL_ASSIGNED` = 1300 when the account does not hold the
 /// privilege), matching GNU `src/w32.c:7307-7341`.
-pub fn try_enable_thread_privilege(privilege_name: &str) -> Result<ThreadPrivilegeGuard, u32> {
+pub(crate) fn try_enable_thread_privilege(
+    privilege_name: &str,
+) -> Result<ThreadPrivilegeGuard, u32> {
     if privilege_name.contains('\0') {
         return Err(ERROR_INVALID_PARAMETER);
     }
@@ -192,6 +195,127 @@ pub fn try_enable_thread_privilege(privilege_name: &str) -> Result<ThreadPrivile
         previous,
         _impersonation: impersonation,
     })
+}
+
+/// Enable `privilege_name`, run `op`, restore and revert, then read
+/// `GetLastError` when `op` returned false.
+///
+/// A failed enable returns that Win32 code and builds no guard. After a
+/// successful enable the error is the post-drop read in
+/// [`super::privilege_window::observe_after_privilege_drop`]
+/// (`src/w32.c:1240-1242`, then `6188-6189`). `op` returns only success or
+/// failure, so an in-window last-error value cannot become this `Result`.
+pub fn retry_with_thread_privilege(
+    privilege_name: &str,
+    op: impl FnOnce() -> bool,
+) -> Result<(), u32> {
+    let guard = try_enable_thread_privilege(privilege_name)?;
+    let created = op();
+    super::privilege_window::observe_after_privilege_drop(guard, created, || {
+        // SAFETY: the privilege guard has been dropped. This is the
+        // post-restore last-error slot GNU reads at `w32.c:6188-6189`.
+        unsafe { GetLastError() }
+    })
+}
+
+/// Enable `privilege_name` and restore it before returning.
+///
+/// `true` means this thread's token holds the privilege. The guard is dropped
+/// here, so the privilege is not left enabled.
+pub fn thread_privilege_available(privilege_name: &str) -> bool {
+    try_enable_thread_privilege(privilege_name).is_ok()
+}
+
+/// Thread impersonation with `privilege_name` removed from the token.
+///
+/// Drop reverts the impersonation. While the guard is alive,
+/// [`try_enable_thread_privilege`] finds this thread token (no
+/// `ERROR_NO_TOKEN`) and enabling the removed privilege returns
+/// `ERROR_NOT_ALL_ASSIGNED` (1300).
+pub struct DeniedThreadPrivilege {
+    _impersonation: ImpersonationGuard,
+}
+
+/// `ImpersonateSelf`, then `AdjustTokenPrivileges` with `SE_PRIVILEGE_REMOVED`.
+///
+/// A token that does not list the privilege still counts as success: the
+/// thread token exists, and a later enable fails with `ERROR_NOT_ALL_ASSIGNED`.
+/// `ImpersonateSelf` failure returns that Win32 code.
+pub fn deny_thread_privilege(privilege_name: &str) -> Result<DeniedThreadPrivilege, u32> {
+    if privilege_name.contains('\0') {
+        return Err(ERROR_INVALID_PARAMETER);
+    }
+    // SAFETY: `SecurityImpersonation` is a valid impersonation level.
+    if unsafe { ImpersonateSelf(SecurityImpersonation) } == 0 {
+        // SAFETY: `GetLastError` reads the calling thread's last-error slot.
+        return Err(unsafe { GetLastError() });
+    }
+    let impersonation = ImpersonationGuard;
+    match remove_privilege_from_current_thread_token(privilege_name) {
+        Ok(()) => Ok(DeniedThreadPrivilege {
+            _impersonation: impersonation,
+        }),
+        Err(err) => {
+            drop(impersonation);
+            Err(err)
+        }
+    }
+}
+
+fn remove_privilege_from_current_thread_token(privilege_name: &str) -> Result<(), u32> {
+    let access = TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES;
+    // SAFETY: `GetCurrentThread()` returns a pseudo-handle valid for the
+    // calling thread.
+    let thread = unsafe { GetCurrentThread() };
+    let mut raw_token: HANDLE = std::ptr::null_mut();
+    // SAFETY: `thread` is the current thread pseudo-handle and `raw_token` is
+    // a valid out-pointer. This thread is already impersonating.
+    let opened = unsafe { OpenThreadToken(thread, access, 0, &mut raw_token) };
+    if opened == 0 || raw_token.is_null() {
+        // SAFETY: `GetLastError` reads the calling thread's last-error slot.
+        return Err(unsafe { GetLastError() });
+    }
+    let token = OwnedHandle(raw_token);
+
+    let wide_name: Vec<u16> = privilege_name.encode_utf16().chain(Some(0)).collect();
+    let mut luid = LUID {
+        LowPart: 0,
+        HighPart: 0,
+    };
+    // SAFETY: `wide_name` is NUL-terminated UTF-16 and `luid` is writable.
+    if unsafe { LookupPrivilegeValueW(std::ptr::null(), wide_name.as_ptr(), &mut luid) } == 0 {
+        // SAFETY: `GetLastError` reads the calling thread's last-error slot.
+        return Err(unsafe { GetLastError() });
+    }
+
+    let removal = TOKEN_PRIVILEGES {
+        PrivilegeCount: 1,
+        Privileges: [LUID_AND_ATTRIBUTES {
+            Luid: luid,
+            Attributes: SE_PRIVILEGE_REMOVED,
+        }],
+    };
+    // SAFETY: `token.0` is an open thread token with `TOKEN_QUERY |
+    // TOKEN_ADJUST_PRIVILEGES`, and `removal` is a valid single-entry
+    // `TOKEN_PRIVILEGES`.
+    let ok = unsafe {
+        AdjustTokenPrivileges(
+            token.0,
+            0,
+            &removal,
+            std::mem::size_of::<TOKEN_PRIVILEGES>() as u32,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    // SAFETY: `GetLastError` reads the calling thread's last-error slot.
+    // `ERROR_NOT_ALL_ASSIGNED` means the privilege was not in the token, which
+    // is the denial this helper wants.
+    let last_err = unsafe { GetLastError() };
+    if ok == 0 {
+        return Err(last_err);
+    }
+    Ok(())
 }
 
 fn aligned_words(byte_len: u32) -> Vec<usize> {
