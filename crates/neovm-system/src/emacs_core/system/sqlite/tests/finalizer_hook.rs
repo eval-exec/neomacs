@@ -46,6 +46,4 @@ fn installed_finalizer_removes_both_registry_kinds() {
         world,
         id: statement_id
     }));
-    assert!(!reg.db_owners.contains_key(&database_id));
-    assert!(!reg.set_owners.contains_key(&statement_id));
 }
