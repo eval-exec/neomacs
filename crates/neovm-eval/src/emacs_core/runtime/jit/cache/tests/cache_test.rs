@@ -1045,9 +1045,11 @@ fn unlink_spec_slots_clears_a_cached_callers_slot() {
 fn compiled_leaf_roots_uninterned_constant_symbol_in_reloc_data() {
     let _harness = crate::test_utils::unit_harness();
     crate::emacs_core::jit::compile::force_deopt_for_test(false);
-    let gensym = Value::from_sym_id(neovm_value::intern::make_uninterned_symbol(
-        "jit-reloc-gensym-const",
-    ));
+    let gensym = Value::from_sym_id(
+        neovm_value::intern::make_collectable_uninterned_symbol_with_name_value(Value::string(
+            "jit-reloc-gensym-const",
+        )),
+    );
     // Pure constant return exercises the MIR tier (`lower_mir_pure`).
     let f = nullary_fn(vec![Op::Constant(0), Op::Return], vec![gensym]);
     let f_val = Value::make_bytecode(f.clone());

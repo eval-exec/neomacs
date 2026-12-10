@@ -38,10 +38,11 @@ mod parallel;
 pub(super) use parallel::InitialCell;
 
 use super::{
-    LispBufferLocalValue, SYMBOL_NAME_SENTINEL, SymbolInterned, SymbolRedirect, SymbolTrappedWrite,
+    LispBufferLocalValue, SYMBOL_NAME_COLLECTABLE_BIT, SYMBOL_NAME_HEAP_ONLY_SENTINEL,
+    SYMBOL_NAME_SENTINEL, SymbolInterned, SymbolRedirect, SymbolTrappedWrite,
 };
 use crate::forward::FwdRef;
-use crate::intern::{NameId, SymId, symbol_name_id};
+use crate::intern::{NameId, SymId, symbol_slot_name_word};
 use crate::tagged::header::AtomicTaggedValue;
 use crate::value::Value;
 use std::cell::UnsafeCell;
@@ -752,7 +753,7 @@ impl LispSymbol {
         // Fresh single-threaded construction. The cross-thread PUBLISH (a
         // `Release` store) happens at the obarray slot fill (`publish_fill`),
         // not here, so `Relaxed` is correct for building a detached symbol.
-        sym.name.store(symbol_name_id(id).0, Ordering::Relaxed);
+        sym.name.store(symbol_slot_name_word(id), Ordering::Relaxed);
         sym
     }
 
@@ -797,7 +798,7 @@ impl LispSymbol {
         sym_flags.set_declared_special(flags.declared_special);
         sym_flags.set_redirect(redirect);
         let mut sym = Self {
-            name: AtomicU32::new(symbol_name_id(id).0),
+            name: AtomicU32::new(symbol_slot_name_word(id)),
             flags: sym_flags,
             val: word,
             function: function.into(),
@@ -810,14 +811,54 @@ impl LispSymbol {
         sym
     }
 
-    /// The symbol's name. Write-once, and read here only by the single mutator
-    /// thread, so `Relaxed` is correct (program order orders the construction /
-    /// publish store before any same-thread read). The concurrent GC obarray
-    /// scan is the ONLY cross-thread reader and loads the name atom with
-    /// `Acquire` itself — it does not go through this accessor.
+    /// The symbol's name atom, stripping `SYMBOL_NAME_COLLECTABLE_BIT` when
+    /// present on a non-sentinel collectable slot. Returns
+    /// [`SYMBOL_NAME_HEAP_ONLY_SENTINEL`] for an atom-free `HeapOnly` slot.
     #[inline]
     pub fn name(&self) -> NameId {
-        NameId(self.name.load(Ordering::Relaxed))
+        let raw = self.name.load(Ordering::Relaxed);
+        if raw == SYMBOL_NAME_SENTINEL.0 || raw == SYMBOL_NAME_HEAP_ONLY_SENTINEL.0 {
+            NameId(raw)
+        } else {
+            NameId(raw & !SYMBOL_NAME_COLLECTABLE_BIT)
+        }
+    }
+
+    /// The symbol's real `NameId` atom, or `None` if this slot is empty or an
+    /// atom-free `HeapOnly` collectable symbol.
+    #[inline]
+    pub(crate) fn try_name(&self) -> Option<NameId> {
+        let raw = self.name.load(Ordering::Relaxed);
+        if raw == SYMBOL_NAME_SENTINEL.0 || raw == SYMBOL_NAME_HEAP_ONLY_SENTINEL.0 {
+            None
+        } else {
+            Some(NameId(raw & !SYMBOL_NAME_COLLECTABLE_BIT))
+        }
+    }
+
+    /// True when this slot is a present, collectable uninterned symbol whose
+    /// `(val, function, plist)` cells are traced conditionally as ephemerons
+    /// rather than as unconditional obarray roots.
+    #[inline(always)]
+    pub(crate) fn is_collectable_uninterned(&self) -> bool {
+        let raw = self.name.load(Ordering::Relaxed);
+        raw >= SYMBOL_NAME_COLLECTABLE_BIT && raw != SYMBOL_NAME_SENTINEL.0
+    }
+
+    /// True when this slot is present AND unconditionally rooted by the
+    /// obarray (i.e., permanent / canonical; skips both empty slots and
+    /// collectable uninterned cells in one compare).
+    #[inline(always)]
+    pub(crate) fn is_unconditional_root(&self) -> bool {
+        self.name.load(Ordering::Relaxed) < SYMBOL_NAME_COLLECTABLE_BIT
+    }
+
+    /// Promote a collectable slot to an unconditional permanent root slot by
+    /// clearing `SYMBOL_NAME_COLLECTABLE_BIT` and storing its real `NameId`.
+    #[inline]
+    pub(super) fn promote_to_permanent_name(&self, name: NameId) {
+        debug_assert!(name.0 < SYMBOL_NAME_COLLECTABLE_BIT);
+        self.name.store(name.0, Ordering::Release);
     }
 
     /// The symbol's function cell (`Value::NIL` when unbound).

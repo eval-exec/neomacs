@@ -12,23 +12,52 @@
 //!    started and is unmarked ([`condemn_unmarked_symbols`]). A condemned
 //!    symbol leaves the collectable set, so no later cycle condemns it again.
 //! 3. Release: the World resets the obarray cells of the condemned symbols it
-//!    can release and returns them here ([`release_unreached_symbols`]). The
-//!    registry drops their name objects and puts their ids on the free list.
+//!    can release and returns them here ([`release_unreached_slots`]). The
+//!    registry drops their name objects and puts their ids on the free list
+//!    once G6 QSBR confirms all participants have passed a quiescent epoch.
 //!
-//! Name atoms stay: callers hold them as `&'static LispString`. Atoms are
-//! deduplicated by spelling, so repeated names cost nothing per symbol.
+//! `HeapOnly` (`make-symbol`) and `ReaderAtom` (`#:foo`) uninterned symbols do
+//! not intern a permanent `StringInterner` atom on creation, so repeated unique
+//! uninterned names leak zero process-global atoms. Canonical/interned symbols
+//! and legacy `&'static` name readers use deduplicated process-lifetime atoms.
 
 use super::*;
-use std::sync::atomic::AtomicUsize;
+use rustc_hash::FxHashSet;
+use std::sync::atomic::{AtomicU32, AtomicUsize};
 
 /// Fast global count of live `SymbolNameOrigin::HeapOnly` collectable symbols.
 /// Allows the GC fixpoint adapter to skip acquiring the symbol-registry lock
 /// entirely on workloads with zero live heap-only uninterned symbols.
 static LIVE_HEAP_ONLY_SYMBOLS: AtomicUsize = AtomicUsize::new(0);
 
+/// Lowest `SymId` raw index ever assigned to a [`SymbolLifetime::Collectable`]
+/// symbol in this process (`u32::MAX` while none exist).
+///
+/// Every canonical/bootstrap/permanent symbol with `id.0 < FIRST_COLLECTABLE_SYM_ID`
+/// is guaranteed non-collectable (an `unintern` on a canonical symbol keeps
+/// `SymbolLifetime::Permanent`), so hot paths such as JIT `neovm_jit_gc_push`
+/// can reject them with a single relaxed atomic load + compare instead of
+/// consulting TLS or the global symbol registry.
+static FIRST_COLLECTABLE_SYM_ID: AtomicU32 = AtomicU32::new(u32::MAX);
+
+/// Outcome of [`condemn_unmarked_symbols`] at the end of a full collection.
+#[derive(Debug)]
+pub(crate) enum CondemnOutcome {
+    /// Exclusive registry lock acquired; every unreached collectable symbol
+    /// born before `cycle_start` has been removed from `births` (and any
+    /// `HeapOnly` entries detached from `name_values` before sweep).
+    Condemned(Vec<(SymId, SymbolBirth)>),
+    /// Another thread held the process-global symbol registry lock (for
+    /// example, a stopped mutator holding a read guard), so nothing was
+    /// condemned on this cycle. The caller MUST keep all live `HeapOnly` name
+    /// strings belonging to this heap alive across the imminent sweep.
+    Contended,
+}
+
 /// Fast global count of released `SymId`s currently sitting on
 /// `CollectableSymbols::free_ids`, reported in the `garbage-collect` `symbols`
-/// row's FREE column.
+/// row's FREE column. Note: `SymId`s live in the process-global registry, so
+/// this free-list count is process-global across heaps.
 static FREE_SYMBOL_ID_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 /// Position of a collectable symbol's birth in the process-wide sequence.
@@ -68,6 +97,7 @@ impl CollectableSymbols {
     ) {
         let birth = self.next_birth;
         self.next_birth = SymbolBirth(birth.0 + 1);
+        FIRST_COLLECTABLE_SYM_ID.fetch_min(id.0, Ordering::Release);
         if heap_only_name.is_some() {
             LIVE_HEAP_ONLY_SYMBOLS.fetch_add(1, Ordering::Relaxed);
         }
@@ -322,6 +352,49 @@ impl SymbolRegistry {
         }
         FREE_SYMBOL_ID_COUNT.fetch_add(ids.len(), Ordering::Relaxed);
     }
+
+    /// Restore condemned symbols whose World cell release was refused so they
+    /// never remain in `SymbolSlotState::Condemned` while still referenced by
+    /// an obarray cell (which would make `slot(id)` return `None`).
+    fn restore_refused_condemned(&mut self, ids: &[SymId]) {
+        for &id in ids {
+            let Some(slot) = self.symbols.get_mut(id.0 as usize) else {
+                continue;
+            };
+            if !matches!(
+                slot.state,
+                SymbolSlotState::Condemned | SymbolSlotState::Live
+            ) {
+                continue;
+            }
+            if slot.state == SymbolSlotState::Condemned {
+                slot.state = SymbolSlotState::Live;
+                if slot.name_origin == SymbolNameOrigin::HeapOnly {
+                    // The unreached `HeapOnly` string was detached before sweep;
+                    // materialize an empty fallback atom if no atom existed yet
+                    // so later metadata reads never dereference a swept string.
+                    if slot.name == NO_NAME_ATOM {
+                        slot.name = self.names.intern("");
+                    }
+                    slot.name_origin = SymbolNameOrigin::AtomOnly;
+                }
+            }
+            slot.lifetime = SymbolLifetime::Permanent;
+        }
+    }
+}
+
+/// Fast pre-filter for hot GC rooting paths (such as JIT `neovm_jit_gc_push`):
+/// returns `false` in one relaxed load + compare for every symbol born below
+/// `FIRST_COLLECTABLE_SYM_ID` (including all bootstrap/pdump canonical symbols,
+/// and all symbols before any collectable uninterned symbol has been created).
+/// Above that watermark, falls back to `!is_canonical_id(id)`.
+#[inline(always)]
+pub fn may_be_collectable_id(id: SymId) -> bool {
+    if id.0 < FIRST_COLLECTABLE_SYM_ID.load(Ordering::Relaxed) {
+        return false;
+    }
+    !is_canonical_id(id)
 }
 
 /// True iff `id` is a live collectable uninterned symbol (i.e. eligible for
@@ -385,6 +458,38 @@ pub(crate) fn visit_heap_only_symbol_names(
     registry.visit_heap_only_names(SymbolNameHeapId(heap), visit);
 }
 
+/// Classify a set of `Obarray` collectable symbol cell ids against `heap`
+/// under a single shared registry read lock.
+///
+/// Calls `visit(id, Some(birth))` when `id` is a live collectable symbol born
+/// on `heap` (so its cell should be traced conditionally as an ephemeron),
+/// calls `visit(id, None)` when `id` is live in the registry but pinned or
+/// owned by a foreign heap (so `heap` will not condemn it and must trace its
+/// cell unconditionally), and skips `id` if it is already `Condemned` or
+/// `Released`.
+pub(crate) fn visit_collectable_symbol_births(
+    heap: usize,
+    ids: &FxHashSet<SymId>,
+    mut visit: impl FnMut(SymId, Option<SymbolBirth>),
+) {
+    if ids.is_empty() {
+        return;
+    }
+    let heap_id = SymbolNameHeapId(heap);
+    let registry = global_symbol_registry().read();
+    for &id in ids {
+        if let Some(entry) = registry.collectable.births.get(&id) {
+            if entry.heap == heap_id {
+                visit(id, Some(entry.birth));
+            } else {
+                visit(id, None);
+            }
+        } else if registry.slot(id).is_some() {
+            visit(id, None);
+        }
+    }
+}
+
 /// The birth sequence a collection starting now records: every collectable
 /// symbol born before this point belongs to the cycle's snapshot.
 pub(crate) fn symbol_birth_watermark() -> SymbolBirth {
@@ -395,17 +500,34 @@ pub(crate) fn symbol_birth_watermark() -> SymbolBirth {
 /// CYCLE_START that IS_MARKED rejects, and return their ids.
 ///
 /// Called at the end of a full collection's mark with the world stopped.
-/// Returns nothing when another thread holds the registry: a stopped mutator
-/// may hold a registry guard, and these symbols wait for a later cycle.
+/// Returns [`CondemnOutcome::Contended`] when another thread holds the
+/// registry: a stopped mutator may hold a registry guard, so these symbols
+/// wait for a later cycle and the caller must preserve their `HeapOnly` name
+/// strings across the imminent sweep.
 pub(crate) fn condemn_unmarked_symbols(
     heap: usize,
     cycle_start: SymbolBirth,
     is_marked: impl FnMut(SymId) -> bool,
-) -> Vec<(SymId, SymbolBirth)> {
+) -> CondemnOutcome {
     let Some(mut registry) = global_symbol_registry().try_write() else {
-        return Vec::new();
+        return CondemnOutcome::Contended;
     };
-    registry.condemn_unmarked(SymbolNameHeapId(heap), cycle_start, is_marked)
+    CondemnOutcome::Condemned(registry.condemn_unmarked(
+        SymbolNameHeapId(heap),
+        cycle_start,
+        is_marked,
+    ))
+}
+
+/// Restore condemned symbols whose World obarray cell could not be released so
+/// they return to `SymbolSlotState::Live` + `SymbolLifetime::Permanent`.
+pub(crate) fn restore_refused_condemned_symbols(ids: &[SymId]) {
+    if ids.is_empty() {
+        return;
+    }
+    global_symbol_registry()
+        .write()
+        .restore_refused_condemned(ids);
 }
 
 /// Release the registry slots and name roots of symbols HEAP condemned and its

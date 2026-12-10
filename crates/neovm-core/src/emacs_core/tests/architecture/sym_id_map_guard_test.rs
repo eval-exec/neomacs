@@ -549,6 +549,13 @@ const AUDITED_SYMID_MAPS: &[AuditedSymIdMap] = &[
     },
     AuditedSymIdMap {
         crate_dir: "neovm-value",
+        relative: "symbol/mod.rs",
+        owner: "Obarray",
+        field: "collectable_cell_ids",
+        policy: SymIdTablePolicy::EvictedOnRelease,
+    },
+    AuditedSymIdMap {
+        crate_dir: "neovm-value",
         relative: "symbol/property_revision.rs",
         owner: "thread_local",
         field: "OBSERVED",

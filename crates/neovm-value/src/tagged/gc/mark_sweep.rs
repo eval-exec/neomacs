@@ -2057,11 +2057,13 @@ impl TaggedHeap {
         let weak_t0 = std::time::Instant::now();
         self.mark_and_sweep_weak_tables();
         let weak_us = weak_t0.elapsed().as_micros() as u64;
+        if self.condemn_unreached_uninterned_symbols() {
+            self.mark_reached_ephemeron_records_to_fixpoint();
+        }
         self.reclaim_unreached_retired_processes();
         self.reclaim_unreached_killed_buffers();
         self.reclaim_unreached_deleted_frames();
         self.reclaim_unreached_deleted_windows();
-        self.condemn_unreached_uninterned_symbols();
         (finalizer_us, weak_us)
     }
 
@@ -2241,6 +2243,7 @@ impl TaggedHeap {
             marked |= self.mark_reached_killed_buffers();
             marked |= self.mark_reached_deleted_frames();
             marked |= self.mark_reached_deleted_windows();
+            marked |= self.mark_reached_collectable_symbol_cells();
             // Drain whatever those surviving entries reached so newly marked
             // `HeapOnly` symbols are visible before scanning their names.
             if marked {
@@ -2288,7 +2291,8 @@ impl TaggedHeap {
             let buffers = self.mark_reached_killed_buffers();
             let frames = self.mark_reached_deleted_frames();
             let windows = self.mark_reached_deleted_windows();
-            let ephemerons = processes || buffers || frames || windows;
+            let symbol_cells = self.mark_reached_collectable_symbol_cells();
+            let ephemerons = processes || buffers || frames || windows || symbol_cells;
             if ephemerons {
                 self.mark_all();
                 self.symbol_reclaim.invalidate_heap_only_scan();

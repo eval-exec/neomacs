@@ -154,15 +154,16 @@ fn const_sym_id(constants: &[Value], idx: u16) -> Result<u32, CompileError> {
 }
 
 /// True when `v` requires JIT GC rooting — either a heap object or a
-/// non-canonical (uninterned) symbol that is not kept alive by the global
-/// obarray. Fixnums, `nil`, `t`, and canonical interned symbols return `false`.
-#[inline]
+/// potentially collectable uninterned symbol that is not kept alive by the
+/// global obarray. Fixnums, `nil`, `t`, and bootstrap/canonical symbols return
+/// `false` without touching TLS or the symbol registry (`may_be_collectable_id`).
+#[inline(always)]
 pub(crate) fn value_needs_jit_gc_root(v: Value) -> bool {
     if v.is_heap_object() {
         return true;
     }
     if let Some(id) = v.as_bare_symbol_id() {
-        return !neovm_value::intern::is_canonical_id(id);
+        return neovm_value::intern::may_be_collectable_id(id);
     }
     false
 }

@@ -2696,7 +2696,7 @@ pub mod arena_pages;
 pub use arena_pages::*;
 
 pub(crate) mod gc_thread;
-mod symbol_reclaim;
+pub(crate) mod symbol_reclaim;
 #[cfg(any(test, feature = "test-support"))]
 pub use gc_thread::set_tagged_heap;
 pub use gc_thread::*;

@@ -402,13 +402,14 @@ mod reclaim;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use reclaim::is_collectable_for_test;
-#[doc(hidden)]
-pub use reclaim::{SymbolBirth, is_collectable_id};
 pub(crate) use reclaim::{
-    condemn_unmarked_symbols, free_symbol_id_count, live_heap_only_symbol_count,
+    CondemnOutcome, condemn_unmarked_symbols, free_symbol_id_count, live_heap_only_symbol_count,
     on_tagged_heap_drop, pin_collectable_symbol, release_unreached_slots,
-    return_released_ids_to_free_list, symbol_birth_watermark, visit_heap_only_symbol_names,
+    restore_refused_condemned_symbols, return_released_ids_to_free_list, symbol_birth_watermark,
+    visit_collectable_symbol_births, visit_heap_only_symbol_names,
 };
+#[doc(hidden)]
+pub use reclaim::{SymbolBirth, is_collectable_id, may_be_collectable_id};
 pub(crate) mod shared;
 #[cfg(not(feature = "test-support"))]
 mod well_known;
@@ -999,16 +1000,15 @@ impl StringInterner {
         }
         let normalized = Self::normalize_symbol_name_lisp_string(s);
         let idx = NameId(self.strings.len() as u32);
-        // `NameId(u32::MAX)` is reserved as the obarray empty-slot presence
-        // sentinel (`symbol::SYMBOL_NAME_SENTINEL`): a `LispSymbol` slot is
-        // "empty" iff its atomic `name` equals it. NameIds mint densely from 0,
-        // so reaching `u32::MAX` (4.3B distinct symbol names) means the sentinel
-        // would alias a real name and a live slot could read as empty.
-        debug_assert_ne!(
-            idx,
-            crate::symbol::SYMBOL_NAME_SENTINEL,
+        // Bit 31 (`symbol::SYMBOL_NAME_COLLECTABLE_BIT`) is reserved as the
+        // collectable-uninterned cell tag on `LispSymbol::name`, with
+        // `u32::MAX` (`SYMBOL_NAME_SENTINEL`) marking empty slots and
+        // `u32::MAX - 1` (`SYMBOL_NAME_HEAP_ONLY_SENTINEL`) marking atom-free
+        // `HeapOnly` collectable slots.
+        debug_assert!(
+            idx.0 < crate::symbol::SYMBOL_NAME_COLLECTABLE_BIT,
             "NameId space exhausted: a real symbol name collided with the \
-             obarray empty-slot presence sentinel (u32::MAX)",
+             obarray collectable/sentinel tag bit (1 << 31)",
         );
         let interned = self.strings.push(normalized.into_owned());
         self.map.insert(SymbolNameKey(interned), idx);
@@ -1240,6 +1240,14 @@ impl SymbolNameRootIndex {
 /// uninterned symbols that have not needed a process-lifetime name atom.
 ///
 /// `NameId(u32::MAX)` is already reserved globally (see `SymbolCacheEntry`).
+/// Sentinel `NameId` stored in `SymbolSlot::name` for `HeapOnly` symbols whose
+/// process-lifetime `StringInterner` atom has not been materialized.
+///
+/// Intentionally shares the `u32::MAX` sentinel value with
+/// `symbol::SYMBOL_NAME_SENTINEL` (never a valid `StringInterner` index);
+/// `LispSymbol` cells for `HeapOnly` symbols use `SYMBOL_NAME_HEAP_ONLY_SENTINEL`
+/// (`u32::MAX - 1`) so `LispSymbol::is_present()` remains a single compare
+/// against `SYMBOL_NAME_SENTINEL`.
 const NO_NAME_ATOM: NameId = NameId(u32::MAX);
 
 #[derive(Clone, Copy, Debug)]
@@ -1811,24 +1819,30 @@ impl SymbolRegistry {
     /// Lazily intern a process-lifetime name atom for a `HeapOnly` symbol when
     /// a legacy `&'static` or `NameId` API explicitly requests one.
     fn ensure_name_atom(&mut self, id: SymId) -> NameId {
-        let slot = self
-            .slot(id)
-            .unwrap_or_else(|| panic!("invalid symbol id {:?}", id));
+        let Some(slot) = self.slot(id) else {
+            panic!("invalid symbol id {:?}", id);
+        };
         if slot.name != NO_NAME_ATOM {
             return slot.name;
         }
-        let name_val = self
-            .name_values
-            .get(&id)
-            .copied()
-            .expect("HeapOnly symbol must carry an exact Lisp name value");
-        let name_id = self.names.intern_lisp_string(
-            name_val
-                .word
-                .value()
-                .as_lisp_string()
-                .expect("registered symbol name value remains a string"),
-        );
+        let name_id = if let Some(nv) = self.name_values.get(&id).copied() {
+            let val = nv.word.value();
+            if let Some(ls) = val.as_lisp_string() {
+                self.names.intern_lisp_string(ls)
+            } else {
+                debug_assert!(
+                    false,
+                    "HeapOnly symbol {id:?} name value is not a Lisp string"
+                );
+                self.names.intern("")
+            }
+        } else {
+            debug_assert!(
+                false,
+                "HeapOnly symbol {id:?} missing exact Lisp string name value"
+            );
+            self.names.intern("")
+        };
         self.symbols[id.0 as usize].name = name_id;
         name_id
     }
@@ -1888,9 +1902,15 @@ impl SymbolRegistry {
     }
 
     #[inline]
-    fn resolve_lisp_visible_name(&self, id: SymId) -> LispVisibleSymbolName {
-        self.try_resolve_lisp_visible_name(id)
-            .expect("symbol name must be available in heap or atom table")
+    fn resolve_or_materialize_lisp_visible_name(&mut self, id: SymId) -> LispVisibleSymbolName {
+        if let Some(name) = self.try_resolve_lisp_visible_name(id) {
+            return name;
+        }
+        let atom = self.ensure_name_atom(id);
+        LispVisibleSymbolName::Atom {
+            symbol: id,
+            string: self.names.resolve_lisp_string(atom),
+        }
     }
 
     #[inline]
@@ -2541,6 +2561,39 @@ pub fn is_keyword_id(id: SymId) -> bool {
     is_keyword
 }
 
+/// Return the raw `u32` word to store in `LispSymbol::name` when materializing
+/// an obarray cell for `id`.
+///
+/// - Canonical and permanent symbols store their real `NameId` (`< 1 << 31`).
+/// - Collectable `HeapOnly` uninterned symbols store
+///   [`crate::symbol::SYMBOL_NAME_HEAP_ONLY_SENTINEL`] without interning a
+///   process-lifetime `StringInterner` atom.
+/// - Collectable uninterned symbols that already have a `NameId` store
+///   `name.0 | SYMBOL_NAME_COLLECTABLE_BIT` so unconditional GC root scans
+///   skip them in one compare (`raw < SYMBOL_NAME_COLLECTABLE_BIT`).
+#[inline]
+pub(crate) fn symbol_slot_name_word(id: SymId) -> u32 {
+    if is_canonical_id(id) {
+        return symbol_name_id(id).0;
+    }
+    {
+        let registry = global_symbol_registry().read();
+        if let Some(slot) = registry.slot(id) {
+            if slot.lifetime == SymbolLifetime::Collectable {
+                return if slot.name == NO_NAME_ATOM {
+                    crate::symbol::SYMBOL_NAME_HEAP_ONLY_SENTINEL.0
+                } else {
+                    slot.name.0 | crate::symbol::SYMBOL_NAME_COLLECTABLE_BIT
+                };
+            }
+            if slot.name != NO_NAME_ATOM {
+                return slot.name.0;
+            }
+        }
+    }
+    symbol_name_id(id).0
+}
+
 #[inline]
 #[doc(hidden)]
 pub fn symbol_name_id(id: SymId) -> NameId {
@@ -2798,8 +2851,7 @@ fn resolve_lisp_visible_symbol_name_uncached(
         Some(name) => (name, cacheable, epoch),
         None => {
             let mut registry = global_symbol_registry().write();
-            let _ = registry.ensure_name_atom(id);
-            let name = registry.resolve_lisp_visible_name(id);
+            let name = registry.resolve_or_materialize_lisp_visible_name(id);
             let cacheable = registry.is_tls_cacheable_id(id);
             let epoch = SYMBOL_NAME_MATERIALIZATION_EPOCH.load(Ordering::Acquire);
             (name, cacheable, epoch)
@@ -2901,12 +2953,36 @@ pub fn map_lisp_visible_symbol_names<T>(
     ids: &[SymId],
     mut map: impl FnMut(SymId, LispVisibleSymbolName) -> T,
 ) -> Vec<T> {
-    let registry = global_symbol_registry().read();
-    let mut mapped = Vec::with_capacity(ids.len());
-    for &id in ids {
-        mapped.push(map(id, registry.resolve_lisp_visible_name(id)));
+    let mut resolved = Vec::with_capacity(ids.len());
+    let mut missing = Vec::new();
+    {
+        let registry = global_symbol_registry().read();
+        for (idx, &id) in ids.iter().enumerate() {
+            if let Some(name) = registry.try_resolve_lisp_visible_name(id) {
+                resolved.push(Some(name));
+            } else {
+                resolved.push(None);
+                missing.push((idx, id));
+            }
+        }
     }
-    mapped
+    if !missing.is_empty() {
+        let mut registry = global_symbol_registry().write();
+        for (idx, id) in missing {
+            resolved[idx] = Some(registry.resolve_or_materialize_lisp_visible_name(id));
+        }
+    }
+    ids.iter()
+        .zip(resolved)
+        .map(|(&id, name)| {
+            // SAFETY-INVARIANT: every `None` slot was populated in the `missing` loop above.
+            let name = match name {
+                Some(name) => name,
+                None => unreachable!("all symbol names resolved"),
+            };
+            map(id, name)
+        })
+        .collect()
 }
 
 #[doc(hidden)]

@@ -283,7 +283,7 @@ impl SymbolBacking {
         // SAFETY: matching WRITER covers the retained generation field;
         // ordinary views and restore/delete are excluded for the entire era.
         if unsafe { (*root).generation } != self.generation
-            || metadata.name() == super::super::SYMBOL_NAME_SENTINEL
+            || metadata.name().0 >= super::super::SYMBOL_NAME_COLLECTABLE_BIT
         {
             return Err(RegistrationError::Publication);
         }

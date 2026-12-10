@@ -8,6 +8,20 @@
 use super::*;
 use crate::intern::{SymId, SymbolBirth};
 
+/// Snapshot of one collectable uninterned symbol's obarray cell armed at GC
+/// root-seeding time so its `(value, function, plist)` are traced conditionally
+/// only when the symbol itself is reached (or cannot be condemned on this cycle).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CollectableSymbolCellEphemeron {
+    pub(crate) id: SymId,
+    /// `Some(birth)` when `id` is a live collectable symbol born on this heap;
+    /// `None` when `id` is foreign/pinned so its cell must be traced unconditionally.
+    pub(crate) birth: Option<SymbolBirth>,
+    pub(crate) value: TaggedValue,
+    pub(crate) function: TaggedValue,
+    pub(crate) plist: TaggedValue,
+}
+
 /// Per-heap reclamation state.
 #[derive(Debug, Default)]
 pub(super) struct SymbolReclaim {
@@ -17,6 +31,10 @@ pub(super) struct SymbolReclaim {
     /// birth sequence so post-activation census only subtracts post-activation
     /// releases.
     condemned: Vec<(SymId, SymbolBirth)>,
+    /// Armed obarray cells of collectable uninterned symbols for the current GC
+    /// cycle, drained by `mark_reached_collectable_symbol_cells` inside the
+    /// stopped-world ephemeron/weak fixpoint loops.
+    collectable_cell_ephemerons: Vec<CollectableSymbolCellEphemeron>,
     /// Symbols released so far, the reclaim side of this heap's
     /// `symbols-consed` count.
     released: u64,
@@ -37,6 +55,7 @@ impl SymbolReclaim {
     /// Record the start-of-cycle birth sequence, with the symbol marks cleared.
     pub(super) fn begin_cycle(&mut self) {
         self.cycle_start = crate::intern::symbol_birth_watermark();
+        self.collectable_cell_ephemerons.clear();
         self.heap_only_scan_done = false;
     }
 
@@ -50,6 +69,61 @@ impl SymbolReclaim {
 }
 
 impl TaggedHeap {
+    /// Snapshot the obarray cells of all live collectable uninterned symbols
+    /// as ephemerons for the current GC cycle. O(1) no-op when `obarray` has no
+    /// collectable uninterned symbol cells.
+    #[doc(hidden)]
+    pub fn arm_collectable_symbol_cell_ephemerons(&mut self, obarray: &crate::symbol::Obarray) {
+        self.symbol_reclaim.collectable_cell_ephemerons.clear();
+        if !obarray.has_collectable_cells() {
+            return;
+        }
+        let heap_id = self.tagged_heap_identity();
+        obarray.collect_collectable_cell_ephemerons(
+            heap_id,
+            &self.symbol_reclaim.condemned,
+            &mut self.symbol_reclaim.collectable_cell_ephemerons,
+        );
+    }
+
+    /// Trace `(value, function, plist)` of every armed collectable uninterned
+    /// symbol cell whose `SymId` has been reached (or cannot be condemned on
+    /// this cycle). Removes traced entries so each reached cell is traced once
+    /// and chains `s1 -> closure -> s2` converge in the joint ephemeron
+    /// fixpoint, while unreachable self-referencing gensym cycles stay unmarked
+    /// and are reclaimed in the same GC cycle (GNU `alloc.c:6997`).
+    pub(super) fn mark_reached_collectable_symbol_cells(&mut self) -> bool {
+        if self.symbol_reclaim.collectable_cell_ephemerons.is_empty() {
+            return false;
+        }
+        let cycle_start = self.symbol_reclaim.cycle_start;
+        let keep_all = self.is_minor_collection() || self.is_partition_first_cycle();
+        let mut remaining = std::mem::take(&mut self.symbol_reclaim.collectable_cell_ephemerons);
+        let mut marked = false;
+        remaining.retain(|entry| {
+            let reached = keep_all
+                || entry.birth.is_none_or(|birth| birth >= cycle_start)
+                || self.marked_symbols.contains(entry.id);
+            if reached {
+                if entry.value != TaggedValue::UNBOUND {
+                    self.mark_or_push_child(entry.value, "collectable-symbol-value");
+                }
+                if !entry.function.is_nil() {
+                    self.mark_or_push_child(entry.function, "collectable-symbol-function");
+                }
+                if !entry.plist.is_nil() {
+                    self.mark_or_push_child(entry.plist, "collectable-symbol-plist");
+                }
+                marked = true;
+                false
+            } else {
+                true
+            }
+        });
+        self.symbol_reclaim.collectable_cell_ephemerons = remaining;
+        marked
+    }
+
     /// Mark `StringObj` names of live `SymbolNameOrigin::HeapOnly` collectable
     /// uninterned symbols belonging to this heap.
     ///
@@ -94,17 +168,73 @@ impl TaggedHeap {
     /// keeps all symbols on minors). The first partition cycle does not trace
     /// the image's interior the way later cycles rely on, so it reclaims
     /// nothing; later full cycles re-scan every mutated image owner.
-    pub(super) fn condemn_unreached_uninterned_symbols(&mut self) {
+    ///
+    /// Returns `true` if condemnation contended on the process-global symbol
+    /// registry and had to rescue `HeapOnly` name strings whose interval
+    /// children pushed new work onto the gray queue (so the caller can re-drain
+    /// ephemerons before reclaiming retired records).
+    pub(super) fn condemn_unreached_uninterned_symbols(&mut self) -> bool {
         if self.is_minor_collection() || self.is_partition_first_cycle() {
-            return;
+            self.symbol_reclaim.collectable_cell_ephemerons.clear();
+            return false;
         }
         let marked = &self.marked_symbols;
-        let condemned = crate::intern::condemn_unmarked_symbols(
+        match crate::intern::condemn_unmarked_symbols(
             self.tagged_heap_identity(),
             self.symbol_reclaim.cycle_start,
             |id| marked.contains(id),
-        );
-        self.symbol_reclaim.condemned.extend(condemned);
+        ) {
+            crate::intern::CondemnOutcome::Condemned(condemned) => {
+                self.symbol_reclaim.condemned.extend(condemned);
+                self.symbol_reclaim.collectable_cell_ephemerons.clear();
+                false
+            }
+            crate::intern::CondemnOutcome::Contended => {
+                // Another thread held the symbol registry lock (e.g., a
+                // stopped mutator holding a read guard), so unreached
+                // collectable symbols stay `Live` in `births` / `name_values`
+                // and their obarray cells stay present until a later cycle.
+                // Preserve EVERY remaining collectable cell's `(val, fn, plist)`
+                // AND every live `HeapOnly` name string belonging to this heap
+                // via a shared read lock (never deadlocks with a stopped
+                // reader) so sweep never frees objects still referenced by the
+                // registry or obarray.
+                let mut pushed_children = false;
+                let remaining =
+                    std::mem::take(&mut self.symbol_reclaim.collectable_cell_ephemerons);
+                for entry in remaining {
+                    if entry.value != TaggedValue::UNBOUND {
+                        self.mark_or_push_child(entry.value, "collectable-symbol-value-contended");
+                        pushed_children = true;
+                    }
+                    if !entry.function.is_nil() {
+                        self.mark_or_push_child(
+                            entry.function,
+                            "collectable-symbol-function-contended",
+                        );
+                        pushed_children = true;
+                    }
+                    if !entry.plist.is_nil() {
+                        self.mark_or_push_child(entry.plist, "collectable-symbol-plist-contended");
+                        pushed_children = true;
+                    }
+                }
+                let heap_id = self.tagged_heap_identity();
+                crate::intern::visit_heap_only_symbol_names(heap_id, |_id, _birth, name_val| {
+                    self.debug_assert_heap_tag_matches_header(
+                        name_val,
+                        "heap-only-symbol-name-contended",
+                    );
+                    if self.mark_string_value(name_val) {
+                        pushed_children = true;
+                    }
+                });
+                if pushed_children {
+                    self.mark_all();
+                }
+                pushed_children
+            }
+        }
     }
 
     /// Release the symbols completed cycles condemned, returning how many.
@@ -123,15 +253,16 @@ impl TaggedHeap {
     ///
     /// RELEASE_CELL empties the World's obarray cell and side-table
     /// attachments of one symbol and says whether it could; a symbol it
-    /// refuses stays allocated for the process. Does nothing while a
-    /// concurrent mark runs: its collector thread reads the cells a release
-    /// resets.
+    /// refuses is restored to `Live` + `Permanent` so its obarray cell never
+    /// points at a `Condemned` slot. Does nothing while a concurrent mark runs:
+    /// its collector thread reads the cells a release resets.
     ///
-    /// On the single-owner fast path (`registered_count <= 1` and no active
-    /// concurrent mark), G6 R1a returns the released ids to the registry free
-    /// list inline. When parallel owners or `ExportEpochPin` readers are
-    /// active, G6 defers returning those ids to the free list until every
-    /// registered participant has passed a quiescent epoch.
+    /// With a participant handle (`participant.is_some()`), G6 R1a returns the
+    /// released ids inline when `registered_count <= 1` and no concurrent mark
+    /// is active; without a participant handle (`retire_detached_or_inline`),
+    /// it frees inline when `registered_count == 0` and no concurrent mark is
+    /// active, and otherwise defers return until every registered participant
+    /// passes a quiescent epoch.
     #[doc(hidden)]
     pub fn release_unreached_symbols_with_qsbr(
         &mut self,
@@ -141,18 +272,29 @@ impl TaggedHeap {
         if self.concurrent_mark_running() || self.symbol_reclaim.condemned.is_empty() {
             return 0;
         }
-        let mut condemned = std::mem::take(&mut self.symbol_reclaim.condemned);
-        condemned.retain(|&(id, _)| release_cell(id));
-        let ids: Vec<SymId> = condemned.iter().map(|&(id, _)| id).collect();
+        let condemned = std::mem::take(&mut self.symbol_reclaim.condemned);
+        let mut accepted = Vec::with_capacity(condemned.len());
+        let mut refused = Vec::new();
+        for (id, birth) in condemned {
+            if release_cell(id) {
+                accepted.push((id, birth));
+            } else {
+                refused.push(id);
+            }
+        }
+        if !refused.is_empty() {
+            crate::intern::restore_refused_condemned_symbols(&refused);
+        }
+        let ids: Vec<SymId> = accepted.iter().map(|&(id, _)| id).collect();
         let released = crate::intern::release_unreached_slots(self.tagged_heap_identity(), &ids);
         let count = released.len();
         if count > 0 {
             self.symbol_reclaim.released += count as u64;
             if let Some(wm) = self.symbol_reclaim.activation_birth_watermark {
-                // `released` is an ordered subsequence of `condemned` (O(N)).
+                // `released` is an ordered subsequence of `accepted` (O(N)).
                 let mut post_activation = 0u64;
                 let mut ri = 0usize;
-                for &(id, birth) in &condemned {
+                for &(id, birth) in &accepted {
                     if ri < released.len() && released[ri] == id {
                         ri += 1;
                         if birth >= wm {

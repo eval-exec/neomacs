@@ -86,10 +86,10 @@ fn reachable_permanent_and_late_born_symbols_survive() {
     let cycle_start = symbol_birth_watermark();
     let late = collectable("reclaim-test-late");
     let condemned: Vec<SymId> =
-        condemn_unmarked_symbols(heap.tagged_heap_identity(), cycle_start, |_| false)
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect();
+        match condemn_unmarked_symbols(heap.tagged_heap_identity(), cycle_start, |_| false) {
+            CondemnOutcome::Condemned(list) => list.into_iter().map(|(id, _)| id).collect(),
+            CondemnOutcome::Contended => panic!("expected uncontended condemn"),
+        };
     assert!(!condemned.contains(&late));
     assert!(is_collectable_for_test(late));
     // Nothing references what the direct call condemned; free it.
@@ -116,16 +116,19 @@ fn a_symbol_whose_cell_the_world_keeps_stays_allocated_and_is_not_condemned_agai
 
     // Even if a custom World callback refuses a condemned HeapOnly symbol
     // after sweep, its SymId is never returned to free_ids, never condemned
-    // again, and dump_symbol_table does not dereference its swept name.
+    // again, is restored to Live + Permanent (so `slot(refused)` and
+    // `resolve_sym(refused)` stay valid without panicking), and
+    // `dump_symbol_table` does not dereference its swept name.
     let refused = collectable("reclaim-test-refused-cell");
     heap.collect_rooted(std::iter::empty());
     assert_eq!(heap.release_unreached_symbols(|id| id != refused), 0);
     assert!(!is_free(refused));
     assert!(!is_collectable_for_test(refused));
+    assert!(global_symbol_registry().read().slot(refused).is_some());
+    let _ = resolve_sym(refused);
     let dumped = global_symbol_registry().read().dump_symbol_table();
-    let (_, symbol_names, canonical) = dumped.into_parts();
+    let (_, _, canonical) = dumped.into_parts();
     assert!(!canonical[refused.0 as usize]);
-    assert_eq!(symbol_names[refused.0 as usize], 0);
     heap.collect_rooted(std::iter::empty());
     assert_eq!(heap.release_unreached_symbols(|_| true), 0);
 }
@@ -135,7 +138,10 @@ fn only_the_birth_heap_reclaims_and_a_foreign_name_read_pins() {
     let mut heap = TestHeap::new();
     let symbol = collectable("reclaim-test-foreign");
     let other = heap.tagged_heap_identity() + 1;
-    assert!(condemn_unmarked_symbols(other, symbol_birth_watermark(), |_| false).is_empty());
+    assert!(matches!(
+        condemn_unmarked_symbols(other, symbol_birth_watermark(), |_| false),
+        CondemnOutcome::Condemned(ref list) if list.is_empty()
+    ));
     global_symbol_registry()
         .write()
         .pin_if_foreign(symbol, SymbolNameHeapId(other));
@@ -320,4 +326,70 @@ fn collectable_symbols_bypass_tls_caches_and_release_does_not_bump_epochs() {
     })
     .join()
     .expect("peer thread after reuse");
+}
+
+#[test]
+fn contended_condemn_preserves_heap_only_symbol_name_across_sweep() {
+    use std::sync::{Arc, Barrier};
+
+    let mut heap = TestHeap::new();
+    let name = TaggedValue::string("blocker1-contended-heap-only-name");
+    let sym = make_collectable_uninterned_symbol_with_name_value(name);
+    assert!(is_collectable_for_test(sym));
+
+    // Hold a shared read guard on another thread across the full collection so
+    // `condemn_unmarked_symbols`'s `try_write()` contends. The collector must
+    // preserve the `HeapOnly` name string (never letting sweep free a `StringObj`
+    // that remains live in `births`/`name_values`) and must not deadlock.
+    let acquired = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let acquired_bg = Arc::clone(&acquired);
+    let release_bg = Arc::clone(&release);
+    let reader = std::thread::spawn(move || {
+        let _guard = global_symbol_registry().read();
+        acquired_bg.wait();
+        release_bg.wait();
+    });
+    acquired.wait();
+
+    heap.collect_rooted(std::iter::empty());
+
+    release.wait();
+    reader.join().expect("reader thread");
+
+    // `sym` could not be condemned while contended, so it is still live and its
+    // `HeapOnly` name string MUST still be alive (not swept) and readable.
+    assert!(is_collectable_for_test(sym));
+    // Allocate fresh strings to churn any freed string slots before reading.
+    for i in 0..64 {
+        let _ = TaggedValue::string(&format!("churn-slot-{i}-xxxxxxxxxxxxxxxxxxxxxxxx"));
+    }
+    let vis = resolve_lisp_visible_symbol_name(sym);
+    assert_eq!(vis.text().as_bytes(), b"blocker1-contended-heap-only-name");
+    let dumped = global_symbol_registry().read().dump_symbol_table();
+    let (names, symbol_names, _) = dumped.into_parts();
+    assert_eq!(
+        names[symbol_names[sym.0 as usize] as usize].as_bytes(),
+        b"blocker1-contended-heap-only-name"
+    );
+
+    // On a subsequent uncontended cycle, `sym` is condemned and released cleanly.
+    heap.collect_rooted(std::iter::empty());
+    assert_eq!(heap.release_unreached_symbols(|_| true), 1);
+    assert!(is_free(sym));
+}
+
+#[test]
+fn map_lisp_visible_symbol_names_handles_foreign_heap_only_symbol_without_panic() {
+    let _heap = TestHeap::new();
+    let sym = make_collectable_uninterned_symbol_with_name_value(TaggedValue::string(
+        "foreign-batch-heap-only",
+    ));
+    let names = std::thread::spawn(move || {
+        let _other_heap = TestHeap::new();
+        map_lisp_visible_symbol_names(&[sym], |_, vis| vis.text().as_bytes().to_vec())
+    })
+    .join()
+    .expect("peer heap batch resolve");
+    assert_eq!(names, vec![b"foreign-batch-heap-only".to_vec()]);
 }

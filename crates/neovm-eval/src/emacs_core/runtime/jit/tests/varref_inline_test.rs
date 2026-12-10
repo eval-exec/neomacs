@@ -727,20 +727,31 @@ fn uninterned_symbol_varref_never_bakes_inline_var_cell_and_roots_in_reloc_data(
 fn jit_gc_push_roots_uninterned_symbols_and_skips_canonical() {
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
     let saved = crate::emacs_core::eval::save_scratch_gc_roots();
-    let gensym = Value::from_sym_id(neovm_value::intern::make_uninterned_symbol(
-        "jit-gc-push-gensym",
-    ));
-    let gensym2 = Value::from_sym_id(neovm_value::intern::make_uninterned_symbol(
-        "jit-gc-push-gensym-2",
-    ));
+    let gensym = Value::from_sym_id(
+        neovm_value::intern::make_collectable_uninterned_symbol_with_name_value(Value::string(
+            "jit-gc-push-gensym",
+        )),
+    );
+    let gensym2 = Value::from_sym_id(
+        neovm_value::intern::make_collectable_uninterned_symbol_with_name_value(Value::string(
+            "jit-gc-push-gensym-2",
+        )),
+    );
     let canon = Value::symbol("jit-gc-push-canonical");
+    let boot = Value::symbol("car");
     let fix = Value::fixnum(42);
     unsafe {
         super::shims::neovm_jit_gc_push(fix.bits() as i64);
+        super::shims::neovm_jit_gc_push(Value::NIL.bits() as i64);
+        super::shims::neovm_jit_gc_push(Value::T.bits() as i64);
+        super::shims::neovm_jit_gc_push(boot.bits() as i64);
         super::shims::neovm_jit_gc_push(canon.bits() as i64);
         super::shims::neovm_jit_gc_push(gensym.bits() as i64);
         let batch = [
             fix.bits() as i64,
+            Value::NIL.bits() as i64,
+            Value::T.bits() as i64,
+            boot.bits() as i64,
             canon.bits() as i64,
             gensym2.bits() as i64,
         ];

@@ -92,6 +92,36 @@ fn oracle_gc_read_print_circle_gensym_roundtrip() {
     crate::common::assert_oracle_parity_expect(form, expect);
 }
 
+#[test]
+fn oracle_gc_reclaims_self_referencing_unreachable_gensyms() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    // MEDIUM 1 (#955, GNU alloc.c:6997 sweep_symbols): unreachable gensyms
+    // whose function/value/plist cells reach themselves (e.g. files.el
+    // minibuffer-with-setup-hook) must be reclaimed on GC, while a reachable
+    // gensym chain `s1 -> (lambda () s2)` survives.
+    let form = r#"(eval
+ '(let* ((before (assq 'symbols (garbage-collect)))
+         (i 0))
+    (while (< i 10000)
+      (let ((s (make-symbol "h")))
+        (fset s (lambda () s))
+        (set s (list s))
+        (put s 'self s))
+      (setq i (1+ i)))
+    (let* ((after (assq 'symbols (garbage-collect)))
+           (used-delta (- (nth 2 after) (nth 2 before)))
+           (s1 (make-symbol "chain-1"))
+           (s2 (make-symbol "chain-2")))
+      (fset s1 (let ((target s2)) (lambda () target)))
+      (setq s2 nil)
+      (garbage-collect)
+      (list (<= used-delta 10)
+            (symbol-name (funcall s1)))))
+ t)"#;
+    let expect = expect_test::expect![[r#""OK (t \"chain-2\")""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
 // --- scan-lists ---
 
 #[test]

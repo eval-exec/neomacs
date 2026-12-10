@@ -441,13 +441,17 @@ fn pre_activation_uninterned_release_does_not_swallow_post_activation_births() {
 #[test]
 fn gc_rows_symbols_reports_free_symbol_count_after_reclamation() {
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    // Hold all 500 gensyms in a list first so they cannot be reclaimed and
+    // reused one-by-one during allocation under `NEOVM_GC_STRESS=1`, then
+    // drop the list and collect so all 500 land on `free_ids` together.
     let free = ctx
         .eval_str(
             r#"
-(let ((i 0))
+(let ((i 0) (batch nil))
   (while (< i 500)
-    (make-symbol (format "free-row-g%d" i))
+    (setq batch (cons (make-symbol (format "free-row-g%d" i)) batch))
     (setq i (1+ i)))
+  (setq batch nil)
   (nth 3 (assq 'symbols (garbage-collect))))"#,
         )
         .expect("garbage-collect symbols free count");
@@ -569,5 +573,115 @@ fn c3_read_print_circle_gensym_survives_gc() {
     assert_eq!(
         crate::emacs_core::print::print_value(&res),
         r##"(t "(#1=#:g #1#)")"##
+    );
+}
+
+#[test]
+fn self_referencing_unreachable_gensym_cells_are_reclaimed_and_live_chains_survive() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    // Exact minibuffer-with-setup-hook shape (GNU files.el:1939-1952, lexical-binding: t):
+    // unreachable gensym whose lexical closure function, value, and plist reach itself.
+    let self_ref_form = r#"
+(eval
+ '(let ((first nil) (i 0))
+    (while (< i 500)
+      (let ((s (make-symbol (format "selfref-%d" i))))
+        (if (null first) (setq first s))
+        (fset s (lambda () s))
+        (set s (list s))
+        (put s 'self s))
+      (setq i (1+ i)))
+    first)
+ t)"#;
+
+    // Warm up canonical symbols referenced by the test form itself and settle GC.
+    let _ = ctx.eval_str(self_ref_form).expect("warmup self-ref");
+    let before = collect_symbol_row(&mut ctx);
+
+    let dead_id = ctx
+        .eval_str(self_ref_form)
+        .expect("build self-referencing gensyms")
+        .as_bare_symbol_id()
+        .expect("bare symbol");
+
+    // Once `dead_id` is no longer rooted on the Lisp stack, ALL 500 self-ref
+    // gensyms must be reclaimed on GC.
+    let after = collect_symbol_row(&mut ctx);
+    assert_eq!(
+        after, before,
+        "self-referencing unreachable gensyms (value/function/plist cycles) must be reclaimed"
+    );
+    assert!(
+        !neovm_value::intern::is_collectable_for_test(dead_id),
+        "self-referencing unreachable gensym must be condemned and released"
+    );
+
+    // Transitive live chain under lexical binding:
+    // root -> s1 --(closure function)--> s2 --(value)--> s3 --(plist)--> (cons 42 "ok").
+    let res = ctx
+        .eval_str(
+            r#"
+(eval
+ '(let ((s1 (make-symbol (copy-sequence "chain-s1")))
+        (s2 (make-symbol (copy-sequence "chain-s2")))
+        (s3 (make-symbol (copy-sequence "chain-s3"))))
+    (put s3 'payload (cons 42 (copy-sequence "ok")))
+    (set s2 s3)
+    (fset s1 (let ((target s2)) (lambda () target)))
+    (setq s2 nil s3 nil)
+    (garbage-collect)
+    (garbage-collect)
+    (let* ((got2 (funcall s1))
+           (got3 (symbol-value got2)))
+      (list (symbol-name s1)
+            (symbol-name got2)
+            (symbol-name got3)
+            (get got3 'payload))))
+ t)"#,
+        )
+        .expect("live transitive gensym chain");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&res),
+        r#"("chain-s1" "chain-s2" "chain-s3" (42 . "ok"))"#
+    );
+}
+
+#[test]
+fn gensym_cell_mutation_and_print_leak_zero_string_interner_atoms() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    // Warm up symbol names used by the test form itself (e.g. `prop`, `print-gensym`).
+    let _ = ctx
+        .eval_str(
+            r#"
+(let ((i 0) (print-gensym t) (print-circle t))
+  (let ((s (make-symbol "warm-c5")))
+    (set s i)
+    (fset s (let ((n i)) (lambda () n)))
+    (put s 'prop i)
+    (prin1-to-string (list s s)))
+  (setq i (1+ i))
+  (garbage-collect))"#,
+        )
+        .expect("warmup");
+
+    let atoms_before = neovm_value::intern::name_span_total();
+    ctx.eval_str(
+        r#"
+(let ((i 0) (print-gensym t) (print-circle t))
+  (while (< i 500)
+    (let ((s (make-symbol (format "c5-cell-print-%d" i))))
+      (set s i)
+      (fset s (let ((n i)) (lambda () n)))
+      (put s 'prop i)
+      (prin1-to-string (list s s)))
+    (setq i (1+ i)))
+  (garbage-collect)
+  nil)"#,
+    )
+    .expect("soak set/fset/put/prin1-to-string on gensyms");
+    let atoms_after = neovm_value::intern::name_span_total();
+    assert_eq!(
+        atoms_after, atoms_before,
+        "set/fset/put/prin1-to-string on HeapOnly gensyms must leak 0 StringInterner atoms"
     );
 }
