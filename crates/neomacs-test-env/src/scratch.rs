@@ -25,6 +25,22 @@ fn scratch_prefix(label: &str) -> String {
     format!("nmts-{label}-")
 }
 
+#[cfg(unix)]
+fn dir_identity(path: &Path) -> io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = std::fs::symlink_metadata(path)?;
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(unix)]
+fn root_removed_or_replaced(root: &Path, before: (u64, u64)) -> bool {
+    match dir_identity(root) {
+        Ok(after) => after != before,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+        Err(_) => false,
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Retention {
     Remove,
@@ -257,6 +273,12 @@ impl TestScratchDir {
                 }
                 Err(error) => return Err(error),
             }
+            #[cfg(unix)]
+            let root_before = match dir_identity(&root) {
+                Ok(id) => id,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
             match tempfile::Builder::new()
                 .prefix(&prefix)
                 .rand_bytes(RANDOM_SUFFIX_BYTES)
@@ -276,6 +298,19 @@ impl TestScratchDir {
                     });
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                // On macOS APFS, mkdir inside a parent directory concurrently
+                // unlinked by another owner's remove_dir(&self.root) can fail
+                // with EINVAL (InvalidInput) instead of ENOENT. Only treat it
+                // as the shared-root teardown race when root actually vanished
+                // or was replaced by a different inode, so genuine InvalidInput
+                // errors on an intact root are never hidden.
+                #[cfg(unix)]
+                Err(error)
+                    if error.kind() == io::ErrorKind::InvalidInput
+                        && root_removed_or_replaced(&root, root_before) =>
+                {
+                    continue;
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -563,6 +598,26 @@ mod tests {
         let error = TestScratchDir::new_in(base.path(), "refuse-file").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(std::fs::read_to_string(&root).unwrap(), "existing data");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn root_removed_or_replaced_distinguishes_intact_removed_and_recreated_roots() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join(ROOT_NAME);
+        std::fs::create_dir(&root).unwrap();
+        let before = dir_identity(&root).unwrap();
+        assert!(!root_removed_or_replaced(&root, before));
+
+        std::fs::remove_dir(&root).unwrap();
+        assert!(root_removed_or_replaced(&root, before));
+
+        // Hold an open file on a sibling path or recreate root; on Unix/APFS
+        // recreating after removal yields a distinct inode unless the FS reuses
+        // immediately, so also check a distinct sibling directory directly.
+        let other = base.path().join("other-root");
+        std::fs::create_dir(&other).unwrap();
+        assert!(root_removed_or_replaced(&other, before));
     }
 
     #[test]
