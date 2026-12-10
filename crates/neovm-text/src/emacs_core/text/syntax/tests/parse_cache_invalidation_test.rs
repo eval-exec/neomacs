@@ -63,6 +63,62 @@ fn synchronous_l1_recording_checks_out_the_parse_cache_once() {
 }
 
 #[test]
+fn extending_l1_recording_does_not_search_previous_checkpoints() {
+    use neovm_edit::buffer::{BufferId, SavedPointBeforeCommand};
+
+    crate::test_utils::init_test_tracing();
+    let mut buf = Buffer::new(
+        BufferId(99),
+        Value::string("l1-checkpoints"),
+        SavedPointBeforeCommand::new_editor_global(),
+    );
+    buf.insert(&"a ".repeat(64));
+    buf.widen();
+    let table = SyntaxTable::new_standard();
+    let geometry = GEOMETRY_OVERRIDE.replace(Some((16, 16)));
+    let canon_mode = canon::CANON_MODE_OVERRIDE.replace(Some(CanonMode::Off));
+    let scan = |to| {
+        let (_, stop) = parse_partial_sexp_cached(
+            &buf,
+            &table,
+            1,
+            to,
+            None,
+            false,
+            None,
+            CommentStopMode::None,
+            SyntaxProperties::Ignore,
+            CommentEndEscapePolicy::EnderAlwaysTerminates,
+            ParseCacheMode::On,
+        );
+        assert_eq!(stop, to);
+    };
+    scan(81);
+    buf.with_syntax_parse_cache(|cache, _| {
+        let run = &cache.runs[0];
+        let [.., previous, last] = run.snaps.as_slice() else {
+            panic!("a warmed run should contain at least two checkpoints");
+        };
+        let (previous, last) = (previous.char_pos, last.char_pos);
+        let key = run.key.clone();
+        let Found::Resume { at, .. } = cache.lookup(&key, last) else {
+            panic!("a query on the last checkpoint should resume from its predecessor");
+        };
+        assert_eq!(at.char_pos, previous);
+    });
+
+    L1_RESUME_SEARCHES.set(0);
+    L1_SNAPSHOT_INSERT_SEARCHES.set(0);
+    scan(97);
+    GEOMETRY_OVERRIDE.set(geometry);
+    canon::CANON_MODE_OVERRIDE.set(canon_mode);
+    assert_eq!(
+        [L1_RESUME_SEARCHES.get(), L1_SNAPSHOT_INSERT_SEARCHES.get()],
+        [0, 0]
+    );
+}
+
+#[test]
 fn notes_are_drained_as_the_lowest_changed_position() {
     // The notes are the substrate's plain invalidation account (stage-3 C7);
     // the cache consumes its outcome before answering from its runs.

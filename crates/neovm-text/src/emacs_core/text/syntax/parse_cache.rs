@@ -350,6 +350,12 @@ fn from_filter_bit(from_char: usize) -> u64 {
 static CHUNK: AtomicUsize = AtomicUsize::new(0);
 static MIN_SPAN: AtomicUsize = AtomicUsize::new(0);
 
+#[cfg(test)]
+thread_local! {
+    static L1_RESUME_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static L1_SNAPSHOT_INSERT_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Test override of the chunk and the minimum span.
@@ -1008,7 +1014,15 @@ impl SyntaxParseCache {
                     .expect("validated just now");
                 return Found::Exact(result.state.clone(), result.stop);
             }
-            let below = run.snaps.partition_point(|snap| snap.char_pos < to_char);
+            // An extending query can resume from the tail. A checkpoint at
+            // TO itself still needs the strict predecessor search.
+            let below = if run.snaps.last().is_none_or(|snap| snap.char_pos < to_char) {
+                run.snaps.len()
+            } else {
+                #[cfg(test)]
+                L1_RESUME_SEARCHES.with(|searches| searches.set(searches.get() + 1));
+                run.snaps.partition_point(|snap| snap.char_pos < to_char)
+            };
             if below > 0 {
                 let at = run.snaps[below - 1].char_pos;
                 if !run.validate(at) {
@@ -1105,6 +1119,16 @@ impl SyntaxParseCache {
             if snap.char_pos >= limit {
                 continue;
             }
+            if run
+                .snaps
+                .last()
+                .is_none_or(|known| known.char_pos < snap.char_pos)
+            {
+                run.snaps.push(snap);
+                continue;
+            }
+            #[cfg(test)]
+            L1_SNAPSHOT_INSERT_SEARCHES.with(|searches| searches.set(searches.get() + 1));
             let at = run
                 .snaps
                 .partition_point(|known| known.char_pos < snap.char_pos);
