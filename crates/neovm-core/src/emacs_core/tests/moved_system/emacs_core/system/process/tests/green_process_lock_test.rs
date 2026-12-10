@@ -844,7 +844,7 @@ fn p2b_r4_e2e_parallel_claimer_runs_filter_not_main_sleep_for() {
                        r4-p-started nil
                        r4-p-res nil
                        r4-p (make-process :name "r4-claim"
-                                          :command '("/bin/sh" "-c" "sleep 0.12; printf hi; sleep 0.2")
+                                          :command '("/bin/sh" "-c" "IFS= read -r _go; sleep 0.08; printf hi; sleep 0.2")
                                           :connection-type 'pipe
                                           :filter (lambda (_proc out)
                                                     (push (cons (thread-name (current-thread)) out)
@@ -853,7 +853,7 @@ fn p2b_r4_e2e_parallel_claimer_runs_filter_not_main_sleep_for() {
                  (let ((fp (byte-compile
                             (lambda ()
                               (setq r4-p-started t)
-                              (setq r4-p-res (accept-process-output nil 3))))))
+                              (setq r4-p-res (accept-process-output nil 10))))))
                    (setq r4-tp (neomacs-make-parallel-thread fp "r4-worker-P")))
                  (while (null r4-p-started) (thread-yield))
                  t)"#,
@@ -862,7 +862,8 @@ fn p2b_r4_e2e_parallel_claimer_runs_filter_not_main_sleep_for() {
     );
 
     // Deterministically wait until `r4-tp` has claimed `r4-p` and parked in
-    // `Wait::ParallelSelect` before Main enters `(sleep-for 0.35)`.
+    // `Wait::ParallelSelect` before releasing `r4-p`'s stdin gate and having
+    // Main enter `(sleep-for 0.35)`.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while !ev.has_parked_parallel_select_for_test() && std::time::Instant::now() < deadline {
         let _ = eval_lexical(&mut ev, "(thread-yield)");
@@ -881,6 +882,7 @@ fn p2b_r4_e2e_parallel_claimer_runs_filter_not_main_sleep_for() {
         &mut ev,
         r#"(unwind-protect
                (progn
+                 (process-send-string r4-p "go\n")
                  (sleep-for 0.35)
                  (thread-join r4-tp)
                  (list (neomacs-thread-parallel-p r4-tp) r4-p-res r4-filter-threads))
