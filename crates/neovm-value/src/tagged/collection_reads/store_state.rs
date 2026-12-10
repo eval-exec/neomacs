@@ -215,6 +215,25 @@ impl ObservationWorld {
         })
     }
 
+    /// Cold breakdown of currently live `CollectionReads` certificates by
+    /// holder class (plus whether an active capture is in flight). Fails
+    /// closed with `active_capture: true` if `cold` is currently borrowed.
+    #[cold]
+    pub(in crate::tagged) fn live_certificate_holders(&self) -> super::LiveCertificateHolders {
+        let Some(cold) = self.0.cold.get() else {
+            return super::LiveCertificateHolders::default();
+        };
+        match cold.try_borrow() {
+            Ok(state) => state
+                .certificate_pool
+                .live_holders(!state.captures.is_empty()),
+            Err(_) => super::LiveCertificateHolders {
+                active_capture: true,
+                ..super::LiveCertificateHolders::default()
+            },
+        }
+    }
+
     fn observe_scopes(&self, active: bool) {
         self.store().mutator.observe.set(active);
         if active {

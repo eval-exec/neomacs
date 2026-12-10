@@ -1641,6 +1641,15 @@ fn e7p2_r2_classify_era_open_error_exhaustive_table() {
             EraOpenErrorClass::Permanent(ActivationRefusal::HeapInvariantViolated),
         ),
         (
+            LiveEraOpenError::ObservationCertificateReleaseSurvivor(
+                neovm_value::tagged::collection_reads::LiveCertificateHolders {
+                    layout_memo: 1,
+                    ..neovm_value::tagged::collection_reads::LiveCertificateHolders::default()
+                },
+            ),
+            EraOpenErrorClass::Permanent(ActivationRefusal::ObservationCertificateReleaseSurvivor),
+        ),
+        (
             LiveEraOpenError::ObservationCertificatesHeld,
             EraOpenErrorClass::Transient,
         ),
@@ -1710,6 +1719,7 @@ fn e7p2_r2_classify_era_open_error_exhaustive_table() {
             | LiveEraOpenError::DrainFailed
             | LiveEraOpenError::DisplayAuthorityBusy
             | LiveEraOpenError::ObservationCertificatesHeld
+            | LiveEraOpenError::ObservationCertificateReleaseSurvivor(_)
             | LiveEraOpenError::TransferFailed
             | LiveEraOpenError::KeeperStartFailed
             | LiveEraOpenError::OpenEraFailed
@@ -2304,12 +2314,14 @@ fn b16_activation_refusal_has_no_heap_or_certificate_sticky_variants() {
         ActivationRefusal::NotGreenWorld,
         ActivationRefusal::LegacyJitWithdrawalImpossible,
         ActivationRefusal::HeapInvariantViolated,
+        ActivationRefusal::ObservationCertificateReleaseSurvivor,
     ];
     for refusal in all {
         match refusal {
             ActivationRefusal::NotGreenWorld
             | ActivationRefusal::LegacyJitWithdrawalImpossible
-            | ActivationRefusal::HeapInvariantViolated => {}
+            | ActivationRefusal::HeapInvariantViolated
+            | ActivationRefusal::ObservationCertificateReleaseSurvivor => {}
         }
     }
 }
@@ -2890,6 +2902,129 @@ fn b16_batch_path_latches_heap_invariant_violated_without_reprobe() {
 
         ctx.eval_str("(clrhash b16-batch-bad-wt)")
             .expect("hydrate weak hash table before teardown");
+        ctx.green_teardown();
+    });
+}
+
+#[test]
+fn b16_post_release_releasable_memo_survivor_is_permanent_refusal_with_holder_diagnostic() {
+    use super::super::live_admission::{
+        LiveEraOpenError, era_open_attempts_for_test, era_open_parks_for_test,
+    };
+    use neovm_value::tagged::collection_reads::{self, LiveCertificateHolders, ReleasableMemoKind};
+
+    // Hosted BetweenCommands path: a ReleasableMemo(Layout) certificate not
+    // owned by DisplayAuthority passes the pinned preflight, survives
+    // `release_observation_certificates_for_era_transition()`, surfaces the
+    // typed `ObservationCertificateReleaseSurvivor` diagnostic naming the
+    // holder class, and latches permanent `Refused` so subsequent boundaries
+    // take 0 extra parks/drains/walks.
+    with_parallel_admission_enabled_for_test(|| {
+        let mut ctx = green_gen1_context();
+        let (outer, guard) = enter_simulated_top_level_command_loop(&mut ctx);
+        let ((), leaked_memo) =
+            collection_reads::capture_for_memo(ReleasableMemoKind::Layout, || ());
+        let leaked_memo = leaked_memo.expect("memo capture");
+        assert!(
+            !ctx.tagged_heap.has_live_pinned_observation_certificates(),
+            "a ReleasableMemo lease passes the pre-side-effect pinned check"
+        );
+        assert_eq!(
+            eval_printed(
+                &mut ctx,
+                "(let ((th (neomacs-make-parallel-thread (lambda () 1) \"b16-r3-surv\")))
+                   (list (thread-join th) (neomacs-thread-parallel-p th)))",
+            ),
+            "(1 nil)"
+        );
+
+        let direct_err = ctx
+            .ensure_live_parallel_era()
+            .expect_err("surviving ReleasableMemo must fail post-release check");
+        assert_eq!(
+            direct_err,
+            LiveEraOpenError::ObservationCertificateReleaseSurvivor(LiveCertificateHolders {
+                layout_memo: 1,
+                ..LiveCertificateHolders::default()
+            })
+        );
+        let LiveEraOpenError::ObservationCertificateReleaseSurvivor(survivors) = direct_err else {
+            unreachable!("asserted ObservationCertificateReleaseSurvivor above");
+        };
+        assert_eq!(format!("{survivors}"), "releasable_memo(Layout)=1");
+
+        let parks_before = era_open_parks_for_test();
+        let attempts_before = era_open_attempts_for_test();
+        for _ in 0..6 {
+            ctx.parallel_between_commands_boundary()
+                .expect("between_commands must not fail");
+        }
+        assert_eq!(
+            ctx.parallel_activation_tag_for_test(),
+            ParallelActivationTag::Refused,
+            "a ReleasableMemo certificate surviving release_observation_certificates_for_era_transition() must latch permanent Refused"
+        );
+        assert_eq!(
+            ctx.parallel_activation_refusal_for_test(),
+            Some(ActivationRefusal::ObservationCertificateReleaseSurvivor)
+        );
+        assert!(!ctx.world_lease().parallel_activation_fast());
+        assert_eq!(
+            era_open_parks_for_test() - parks_before,
+            1,
+            "post-release survivor must park once and never re-run park/drain/walk on later boundaries"
+        );
+        assert_eq!(era_open_attempts_for_test() - attempts_before, 1);
+
+        drop(leaked_memo);
+        drop(guard);
+        ctx.unbind_to(outer);
+        ctx.command_loop_mut().recursive_depth = 0;
+        ctx.command_loop_mut().running = false;
+        ctx.green_teardown();
+    });
+
+    // Non-interactive batch path: latches the same permanent refusal on call 1
+    // and never reprobes on call 2.
+    with_parallel_admission_enabled_for_test(|| {
+        let mut ctx = green_gen1_context();
+        let ((), leaked_wrap) =
+            collection_reads::capture_for_memo(ReleasableMemoKind::WordWrap, || ());
+        let leaked_wrap = leaked_wrap.expect("word-wrap memo capture");
+        let parks_before = era_open_parks_for_test();
+        let attempts_before = era_open_attempts_for_test();
+
+        assert_eq!(
+            eval_printed(
+                &mut ctx,
+                "(let ((th (neomacs-make-parallel-thread (lambda () 31) \"b16-r3-batch-1\")))
+                   (list (thread-join th) (neomacs-thread-parallel-p th)))",
+            ),
+            "(31 nil)"
+        );
+        assert_eq!(
+            ctx.parallel_activation_refusal_for_test(),
+            Some(ActivationRefusal::ObservationCertificateReleaseSurvivor)
+        );
+        assert_eq!(era_open_parks_for_test() - parks_before, 1);
+        assert_eq!(era_open_attempts_for_test() - attempts_before, 1);
+
+        assert_eq!(
+            eval_printed(
+                &mut ctx,
+                "(let ((th (neomacs-make-parallel-thread (lambda () 32) \"b16-r3-batch-2\")))
+                   (list (thread-join th) (neomacs-thread-parallel-p th)))",
+            ),
+            "(32 nil)"
+        );
+        assert_eq!(
+            era_open_parks_for_test() - parks_before,
+            1,
+            "batch path must latch ObservationCertificateReleaseSurvivor and never reprobe"
+        );
+        assert_eq!(era_open_attempts_for_test() - attempts_before, 1);
+
+        drop(leaked_wrap);
         ctx.green_teardown();
     });
 }

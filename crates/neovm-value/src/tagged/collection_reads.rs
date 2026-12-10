@@ -489,13 +489,6 @@ struct Capture {
     publication_epoch: Option<u64>,
 }
 
-/// Exact mutable collection reads made by one completed observation.
-///
-/// This grants mutation freshness, not object lifetime. Consumers must retain
-/// the dependency owners, or discard their cached result when its source
-/// lifetime ends. Identities are not roots: a reclaimed address can be reused
-/// for an unrelated, initially unobserved object. Certificates and their
-/// mutation journals remain local to the observing mutator.
 /// Which audited memo subsystem owns a releasable [`CollectionReads`]
 /// certificate that `Context::release_observation_certificates_for_era_transition()`
 /// drops before opening a parallel era.
@@ -523,6 +516,74 @@ pub enum CertificateHolder {
     Pinned,
 }
 
+/// Census of live [`CollectionReads`] certificate holders on an
+/// [`ObservationWorld`], used for structural diagnostics when a certificate
+/// survives `Context::release_observation_certificates_for_era_transition()`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LiveCertificateHolders {
+    pub pinned: usize,
+    pub layout_memo: usize,
+    pub query_memo: usize,
+    pub word_wrap_memo: usize,
+    pub active_capture: bool,
+}
+
+impl LiveCertificateHolders {
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.pinned == 0
+            && self.layout_memo == 0
+            && self.query_memo == 0
+            && self.word_wrap_memo == 0
+            && !self.active_capture
+    }
+}
+
+impl std::fmt::Display for LiveCertificateHolders {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut first = true;
+        let mut sep = |f: &mut std::fmt::Formatter<'_>| -> std::fmt::Result {
+            if first {
+                first = false;
+                Ok(())
+            } else {
+                f.write_str(", ")
+            }
+        };
+        if self.pinned > 0 {
+            sep(f)?;
+            write!(f, "pinned={}", self.pinned)?;
+        }
+        if self.layout_memo > 0 {
+            sep(f)?;
+            write!(f, "releasable_memo(Layout)={}", self.layout_memo)?;
+        }
+        if self.query_memo > 0 {
+            sep(f)?;
+            write!(f, "releasable_memo(Query)={}", self.query_memo)?;
+        }
+        if self.word_wrap_memo > 0 {
+            sep(f)?;
+            write!(f, "releasable_memo(WordWrap)={}", self.word_wrap_memo)?;
+        }
+        if self.active_capture {
+            sep(f)?;
+            f.write_str("active_capture=true")?;
+        }
+        if first {
+            f.write_str("none")?;
+        }
+        Ok(())
+    }
+}
+
+/// Exact mutable collection reads made by one completed observation.
+///
+/// This grants mutation freshness, not object lifetime. Consumers must retain
+/// the dependency owners, or discard their cached result when its source
+/// lifetime ends. Identities are not roots: a reclaimed address can be reused
+/// for an unrelated, initially unobserved object. Certificates and their
+/// mutation journals remain local to the observing mutator.
 #[derive(Debug)]
 pub struct CollectionReads {
     reads: certificate_storage::CertificateLease,
@@ -548,6 +609,8 @@ static_assertions::assert_not_impl_any!(CollectionReads: Send, Sync);
 
 impl CollectionReads {
     /// Ownership class of this certificate (`ReleasableMemo(_)` vs `Pinned`).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn holder(&self) -> CertificateHolder {
         self.reads.holder()
     }
