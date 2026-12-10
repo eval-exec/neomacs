@@ -72,6 +72,8 @@ pub(crate) fn resolve_for(
                 .map(|directory| directory.join(WINDOWS_SHELL_PROXY))
                 .map(|path| {
                     let raw = path.to_string_lossy();
+                    // Unconditional string strip: GNU Lisp spellings never carry `//?/`.
+                    // `host_path` simplifies an OS `PathBuf` only when the plain form round-trips.
                     let stripped = strip_windows_verbatim_prefix_str(&raw);
                     windows_emacs_dir_slashes_str(&stripped)
                 })

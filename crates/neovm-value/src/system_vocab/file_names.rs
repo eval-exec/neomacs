@@ -46,7 +46,10 @@ pub fn dostounix_filename_bytes(bytes: &mut [u8]) {
 /// GNU `unixtodos_filename` -> `normalize_filename(fp, '\\')`
 /// (`src/w32.c:2496-2533`): lower-case a leading ASCII drive letter `A:`..`Z:`
 /// and convert every `/` directory separator to `\`.
-pub fn unixtodos_filename_bytes(bytes: &mut [u8]) {
+///
+/// Crate-visible byte twin of [`unixtodos_filename_units`]. Production spawn
+/// uses the UTF-16 form. This stays for a future `map_w32_filename` byte path.
+pub(crate) fn unixtodos_filename_bytes(bytes: &mut [u8]) {
     normalize_filename_bytes(bytes, b'\\');
 }
 
