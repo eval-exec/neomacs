@@ -3383,6 +3383,25 @@ fn parse_startup_options_records_last_explicit_display_and_clears_for_tty() {
     .expect("-nw with --display should parse");
     assert_eq!(nw.frontend, FrontendKind::Tty);
     assert_eq!(nw.explicit_display, None);
+
+    let batch = parse_startup_options([
+        "neomacs".to_string(),
+        "-d".to_string(),
+        ":0".to_string(),
+        "--batch".to_string(),
+    ])
+    .expect("--batch with -d should parse");
+    assert_eq!(batch.frontend, FrontendKind::Tty);
+    assert_eq!(batch.explicit_display, None);
+
+    let daemon = parse_startup_options([
+        "neomacs".to_string(),
+        "--display=:0".to_string(),
+        "--daemon".to_string(),
+    ])
+    .expect("--daemon with --display should parse");
+    assert_eq!(daemon.frontend, FrontendKind::Tty);
+    assert_eq!(daemon.explicit_display, None);
 }
 
 #[test]

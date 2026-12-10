@@ -71,13 +71,7 @@ fn explicit_x11_display_forces_x11_even_when_wayland_env_is_set() {
     };
     let explicit = classify_explicit_display(":0").unwrap();
     let plan = plan_linux_event_loop(Some(&explicit), &env);
-    assert_eq!(
-        plan,
-        LinuxEventLoopPlan::Forced {
-            backend: LinuxDisplayBackend::X11,
-            display: ":0".to_owned(),
-        }
-    );
+    assert_eq!(plan, LinuxEventLoopPlan::Forced(explicit));
 
     let mut probed_x11 = None;
     let resolved = resolve_linux_event_loop_backend(
@@ -128,13 +122,7 @@ fn explicit_wayland_display_forces_wayland_without_x11_fallback() {
     };
     let explicit = classify_explicit_display("neomacs-infra-weston-42-0").unwrap();
     let plan = plan_linux_event_loop(Some(&explicit), &env);
-    assert_eq!(
-        plan,
-        LinuxEventLoopPlan::Forced {
-            backend: LinuxDisplayBackend::Wayland,
-            display: "neomacs-infra-weston-42-0".to_owned(),
-        }
-    );
+    assert_eq!(plan, LinuxEventLoopPlan::Forced(explicit));
 
     let resolved = resolve_linux_event_loop_backend(
         &plan,
@@ -160,13 +148,7 @@ fn auto_mode_prefers_wayland_when_both_displays_are_healthy() {
         x11_display: Some(":0".to_owned()),
     };
     let plan = plan_linux_event_loop(None, &env);
-    assert_eq!(
-        plan,
-        LinuxEventLoopPlan::Auto {
-            primary: LinuxDisplayBackend::Wayland,
-            fallback: Some(LinuxDisplayBackend::X11),
-        }
-    );
+    assert_eq!(plan, LinuxEventLoopPlan::WaylandThenX11);
 
     let resolved = resolve_linux_event_loop_backend(
         &plan,
@@ -241,10 +223,7 @@ fn auto_mode_handles_wayland_socket_only_and_x11_only_and_none() {
     };
     assert_eq!(
         plan_linux_event_loop(None, &socket_only),
-        LinuxEventLoopPlan::Auto {
-            primary: LinuxDisplayBackend::Wayland,
-            fallback: None,
-        }
+        LinuxEventLoopPlan::WaylandOnly
     );
 
     let x11_only = LinuxDisplayEnv {
@@ -253,13 +232,7 @@ fn auto_mode_handles_wayland_socket_only_and_x11_only_and_none() {
         x11_display: Some(":0".to_owned()),
     };
     let x11_plan = plan_linux_event_loop(None, &x11_only);
-    assert_eq!(
-        x11_plan,
-        LinuxEventLoopPlan::Auto {
-            primary: LinuxDisplayBackend::X11,
-            fallback: None,
-        }
-    );
+    assert_eq!(x11_plan, LinuxEventLoopPlan::X11Only);
     let resolved = resolve_linux_event_loop_backend(
         &x11_plan,
         &x11_only,
@@ -288,4 +261,28 @@ fn auto_mode_handles_wayland_socket_only_and_x11_only_and_none() {
         "error should hint --display: {err}"
     );
     assert!(err.contains("-nw"), "error should hint -nw: {err}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn mark_wayland_socket_cloexec_sets_flag_on_open_unix_socket() {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixStream;
+
+    let (sock, _peer) = UnixStream::pair().expect("create unix socket pair");
+    let fd = sock.as_raw_fd();
+    // Clear FD_CLOEXEC to mirror an inherited WAYLAND_SOCKET descriptor.
+    // SAFETY: `fd` is owned by `sock` for the duration of this test.
+    unsafe {
+        assert_ne!(libc::fcntl(fd, libc::F_SETFD, 0), -1);
+    }
+    assert!(super::mark_wayland_socket_cloexec(&fd.to_string()));
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    assert_ne!(flags, -1);
+    assert_ne!(
+        flags & libc::FD_CLOEXEC,
+        0,
+        "FD_CLOEXEC must be set after dropping WAYLAND_SOCKET"
+    );
+    assert!(!super::mark_wayland_socket_cloexec("not-a-fd"));
 }

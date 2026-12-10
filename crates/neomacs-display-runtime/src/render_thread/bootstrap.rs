@@ -529,11 +529,7 @@ fn build_render_event_loop_impl(
 
         if let Some(wayland_err) = resolved.fallback_from_wayland.as_deref() {
             let x11_display = env.x11_display.as_deref().unwrap_or("<unknown>");
-            tracing::warn!(
-                wayland_error = %wayland_err,
-                x11_display = %x11_display,
-                "Wayland connection failed; falling back to X11"
-            );
+            // Single fallback notice on stderr (mirroring GNU dispnew.c:7258).
             eprintln!(
                 "neomacs: Wayland display unavailable ({wayland_err}); falling back to X11 display {x11_display}"
             );
@@ -596,17 +592,27 @@ fn probe_wayland_connection(env: &crate::display_identity::LinuxDisplayEnv) -> R
         .unwrap_or("<unset>")
         .to_owned();
     let (tx, rx) = std::sync::mpsc::channel();
-    let _ = std::thread::Builder::new()
+    let handle = std::thread::Builder::new()
         .name("wayland-display-probe".to_string())
         .spawn(move || {
             let result = probe_wayland_named_socket();
             let _ = tx.send(result);
-        });
+        })
+        .map_err(|err| format!("Failed to spawn Wayland display probe thread: {err}"))?;
 
+    // 1 s matches `validate_x11_display_before_winit`: far above local Wayland
+    // Unix-socket registry roundtrips (~1 ms) while bounding stalls on hung
+    // compositors.
     match rx.recv_timeout(std::time::Duration::from_secs(1)) {
-        Ok(result) => result,
-        Err(_) => Err(format!(
-            "Cannot open Wayland display {display_label}: connection timed out"
+        Ok(result) => {
+            let _ = handle.join();
+            result
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(format!(
+            "Wayland display {display_label} did not respond within 1s (slow or unresponsive compositor)"
+        )),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(format!(
+            "Wayland display probe for {display_label} exited without a result"
         )),
     }
 }

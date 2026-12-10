@@ -72,18 +72,19 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#why-rust).
 On Linux, NEO Emacs selects the GUI display backend at startup as follows:
 
 1. **Explicit display (`-d` / `--display` / `-display`):**
-   - An X11 display name (such as `:0`, `:0.0`, or `localhost:10.0`) forces the X11 backend and targets that display, matching GNU Emacs's X build.
-   - A Wayland socket name (such as `wayland-0` or an absolute socket path) forces the Wayland backend.
+   - An X11 display name (such as `:0`, `:0.0`, or `localhost:10.0`) forces the X11 backend and targets that display (as in GNU Emacs's X build).
+   - A Wayland socket name (such as `wayland-0` or an absolute socket path) forces the Wayland backend (analogous to GNU Emacs's PGTK `--display`).
 2. **Automatic selection (no `-d`/`--display`):**
-   - When `WAYLAND_DISPLAY` or `WAYLAND_SOCKET` is set, NEO Emacs tries Wayland first and automatically falls back to X11 if the Wayland connection fails and `DISPLAY` is set.
+   - When `WAYLAND_DISPLAY` or `WAYLAND_SOCKET` is set, NEO Emacs tries Wayland first and automatically falls back to X11 **only** if the Wayland connection fails and `DISPLAY` is set.
    - Otherwise, when `DISPLAY` is set, NEO Emacs uses X11.
 
 ### WSLg and buggy Wayland compositors
 
-WSLg exposes both `WAYLAND_DISPLAY` and `DISPLAY`. If you hit windowing or title-bar bugs under WSLg's Wayland compositor (or any other Wayland compositor), force X11 with either:
+WSLg exposes both `WAYLAND_DISPLAY` and `DISPLAY`. Automatic fallback does not trigger on runtime Wayland compositor quirks (such as title-bar or windowing bugs under WSLg), so force X11 explicitly with:
 
 ```bash
 neomacs -d "$DISPLAY"
-# or:
+# or, when WAYLAND_SOCKET is unset:
 env -u WAYLAND_DISPLAY neomacs
+# (if WAYLAND_SOCKET is also set, unset both: env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET neomacs)
 ```
