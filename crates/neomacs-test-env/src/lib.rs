@@ -609,16 +609,33 @@ impl CanonicalEnvironment {
     /// `LANGUAGE` overrides `LC_ALL` for gettext message translations, so a
     /// developer's `LANGUAGE` would translate GNU's messages out from under a
     /// recorded transcript.  `EMACSLOADPATH` redirects GNU's `load-path`
-    /// before any form runs.
+    /// before any form runs.  On Windows, `SHELL` and `ESHELL` (e.g. OpenSSH's
+    /// `SHELL=c:\windows\system32\cmd.exe`) are also stripped so startup
+    /// synthesizes `cmdproxy.exe` instead of triggering
+    /// `w32-check-shell-configuration`'s `*Shell Configuration*` window split
+    /// (`lisp/w32-fns.el:68-125`, `lisp/startup.el:1711`, `src/w32.c:3067`).
     pub fn removed_vars(&self) -> &'static [&'static str] {
-        match self.profile {
+        #[cfg(windows)]
+        {
+            match self.profile {
+                CanonicalProfile::Oracle => &["LANGUAGE", "EMACSLOADPATH", "SHELL", "ESHELL"],
+                CanonicalProfile::Tui => {
+                    &["LANGUAGE", "LC_CTYPE", "EMACSLOADPATH", "SHELL", "ESHELL"]
+                }
+                CanonicalProfile::Package => &["EMACSLOADPATH", "SHELL", "ESHELL"],
+            }
+        }
+        #[cfg(not(windows))]
+        {
             // `LANGUAGE` overrides `LC_ALL` for gettext translations of GNU's
             // messages; `EMACSLOADPATH` redirects GNU's `load-path`.  The TUI
             // grids were recorded with no `LC_CTYPE` in the ambient
             // environment either, and `LC_ALL` decides the category anyway.
-            CanonicalProfile::Oracle => &["LANGUAGE", "EMACSLOADPATH"],
-            CanonicalProfile::Tui => &["LANGUAGE", "LC_CTYPE", "EMACSLOADPATH"],
-            CanonicalProfile::Package => &["EMACSLOADPATH"],
+            match self.profile {
+                CanonicalProfile::Oracle => &["LANGUAGE", "EMACSLOADPATH"],
+                CanonicalProfile::Tui => &["LANGUAGE", "LC_CTYPE", "EMACSLOADPATH"],
+                CanonicalProfile::Package => &["EMACSLOADPATH"],
+            }
         }
     }
 
@@ -666,6 +683,14 @@ impl CanonicalEnvironment {
             ));
         }
         for name in self.removed_vars() {
+            // On Windows, `SHELL` is removed before spawning a child so
+            // `init_environment` synthesizes `cmdproxy.exe` instead of
+            // inheriting ambient `cmd.exe`. An in-process evaluator has already
+            // completed startup, so unsetting `SHELL` here would clear that
+            // synthesized value to nil.
+            if cfg!(windows) && *name == "SHELL" {
+                continue;
+            }
             form.push_str(&format!(" (setenv {} nil)", lisp_string_quote(name)));
         }
         form.push_str(" (setq");
