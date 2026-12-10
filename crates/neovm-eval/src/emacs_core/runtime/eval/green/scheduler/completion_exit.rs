@@ -185,7 +185,7 @@ impl Control {
                         IdleAction::Done
                     } else {
                         let turn = match &state.era {
-                            EraState::EraOpen(era) => era.turn,
+                            EraState::EraOpen(era) => era.turn.get(),
                             _ => return,
                         };
                         match turn {
@@ -202,7 +202,7 @@ impl Control {
                                 to_withhold = withhold;
                                 let now_requested = matches!(
                                     &state.era,
-                                    EraState::EraOpen(era) if era.turn == GroupTurn::Requested
+                                    EraState::EraOpen(era) if era.turn.get() == GroupTurn::Requested
                                 );
                                 if now_requested {
                                     match Self::take_era_port_if_requested(&mut state) {
@@ -253,7 +253,7 @@ impl Control {
                         if state.baton_participants_empty()
                             || !matches!(
                                 &state.era,
-                                EraState::EraOpen(era) if era.turn == GroupTurn::Idle
+                                EraState::EraOpen(era) if era.turn.get() == GroupTurn::Idle
                             )
                         {
                             continue;
@@ -321,7 +321,7 @@ impl Control {
                         if state.baton_participants_empty()
                             || !matches!(
                                 &state.era,
-                                EraState::EraOpen(era) if era.turn == GroupTurn::Idle
+                                EraState::EraOpen(era) if era.turn.get() == GroupTurn::Idle
                             )
                         {
                             continue;
