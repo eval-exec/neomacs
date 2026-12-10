@@ -25,11 +25,13 @@
 //! # Cross-heap ownership contract
 //!
 //! A [`SymbolLifetime::Collectable`] uninterned symbol belongs to its birth
-//! [`TaggedHeap`]. Reading its name from a foreign heap pins it permanent
-//! (keeping its exact `HeapOnly` name alive across any in-flight collection on
-//! the birth heap via [`BirthState::PinnedAwaitingBirthScan`]). Holding a bare
-//! uninterned `SymId` as an immediate on a second `TaggedHeap` without pinning
-//! it (via a name read or explicit `pin_collectable_symbol`) is unsupported
+//! [`TaggedHeap`]. `symbol-name` materialization from a foreign heap pins it
+//! permanent (keeping both its exact `HeapOnly` name string and its obarray
+//! cell alive across any in-flight collection on the birth heap by marking
+//! every [`BirthState::PinnedAwaitingBirthScan`] id at the start of the birth
+//! heap's post-mark adapters). Holding a bare uninterned `SymId` as an
+//! immediate on a second `TaggedHeap` without pinning it (via `symbol-name`
+//! materialization or explicit `pin_collectable_symbol`) is unsupported
 //! because only the birth heap's collector traces its symbols; in the shipped
 //! runtime all green/parallel owners of a World share one `TaggedHeap`.
 
@@ -37,10 +39,18 @@ use super::*;
 use rustc_hash::FxHashSet;
 use std::sync::atomic::{AtomicU32, AtomicUsize};
 
-/// Fast global count of live `SymbolNameOrigin::HeapOnly` collectable symbols.
+/// Fast global count of live `SymbolNameOrigin::HeapOnly` collectable symbols
+/// (including `HeapOnly` symbols in [`BirthState::PinnedAwaitingBirthScan`]
+/// awaiting drain on their birth heap's next locked cycle).
 /// Allows the GC fixpoint adapter to skip acquiring the symbol-registry lock
 /// entirely on workloads with zero live heap-only uninterned symbols.
 static LIVE_HEAP_ONLY_SYMBOLS: AtomicUsize = AtomicUsize::new(0);
+
+/// Fast global count of symbols currently in
+/// [`BirthState::PinnedAwaitingBirthScan`] (both `HeapOnly` and `ReaderAtom`).
+/// Keeps `visit_pending_pinned_for_gc` an O(1) atomic load on the common path
+/// where no collectable symbol was pinned mid-cycle.
+static PENDING_PINNED_BIRTH_SCANS: AtomicUsize = AtomicUsize::new(0);
 
 /// Lowest `SymId` raw index ever assigned to a [`SymbolLifetime::Collectable`]
 /// symbol in this process (`u32::MAX` while none exist).
@@ -125,7 +135,8 @@ enum SymbolReclaimLockInner {
 /// `finish_stopped_mark_adapters` may lock `global_symbol_registry()` directly
 /// (neither `read()`, `read_recursive()`, nor `write()`). All collector-side
 /// queries inside that window MUST route through `&SymbolReclaimLock`. In debug
-/// builds, [`debug_assert_not_holding_reclaim_write_lock`] enforces this rule.
+/// builds, [`debug_assert_not_holding_reclaim_write_lock`] checks this rule at
+/// the collector-side entry points.
 pub(crate) struct SymbolReclaimLock(SymbolReclaimLockInner);
 
 impl SymbolReclaimLock {
@@ -162,17 +173,39 @@ impl SymbolReclaimLock {
         }
     }
 
+    /// Visit every symbol born on `heap` that was pinned permanent while a
+    /// collection on `heap` may have been in flight
+    /// ([`BirthState::PinnedAwaitingBirthScan`]) when `Locked`.
+    ///
+    /// Marking these ids in `TaggedHeap::marked_symbols` before the ephemeron
+    /// and weak-table fixpoints run ensures that BOTH their `HeapOnly` name
+    /// string and their armed obarray cell `(value, function, plist)` are
+    /// traced through the single existing marked-symbol rule. Under `KeepAll`,
+    /// every collectable symbol cell and `HeapOnly` name is already preserved
+    /// unconditionally, so this is a no-op.
+    pub(crate) fn visit_pending_pinned_for_gc(&self, heap: usize, mut visit: impl FnMut(SymId)) {
+        if PENDING_PINNED_BIRTH_SCANS.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        if let SymbolReclaimLockInner::Locked(held) = &self.0 {
+            let heap_id = SymbolNameHeapId(heap);
+            for (&id, collectable) in &held.guard.collectable.births {
+                if collectable.heap == heap_id
+                    && collectable.state == BirthState::PinnedAwaitingBirthScan
+                {
+                    visit(id);
+                }
+            }
+        }
+    }
+
     /// Visit every live `HeapOnly` collectable or pending-pin symbol born on
     /// `heap` without re-locking when `Locked`, or via `read_recursive()` when
     /// `KeepAll`.
-    ///
-    /// Passes `Some(birth)` for still-collectable symbols and `None` for
-    /// symbols pinned mid-cycle ([`BirthState::PinnedAwaitingBirthScan`]) whose
-    /// exact heap name string must be marked unconditionally on this cycle.
     pub(crate) fn visit_heap_only_names(
         &self,
         heap: usize,
-        visit: impl FnMut(SymId, Option<SymbolBirth>, TaggedValue),
+        visit: impl FnMut(SymId, SymbolBirth, TaggedValue),
     ) {
         if live_heap_only_symbol_count() == 0 {
             return;
@@ -230,12 +263,15 @@ enum BirthState {
     /// Normal collectable uninterned symbol eligible for condemnation if
     /// unmarked on its birth heap.
     Collectable,
-    /// A `HeapOnly` symbol that was pinned permanent (e.g. by a foreign heap
-    /// calling `materialize_symbol_name_value`), possibly AFTER the birth heap
-    /// already snapshotted `name_value_roots` for an in-flight collection.
-    /// Retained in `births` (keeping `LIVE_HEAP_ONLY_SYMBOLS` non-zero) until
-    /// the birth heap's `visit_heap_only_names` marks its exact `StringObj`
-    /// unconditionally and its `Locked` `condemn_unmarked` drains the entry.
+    /// A collectable symbol (`HeapOnly` or `ReaderAtom`) that was pinned
+    /// permanent (e.g. by a foreign heap or non-releasable cell attachment),
+    /// possibly AFTER the birth heap already snapshotted `name_value_roots`
+    /// and armed its collectable cell ephemerons for an in-flight collection.
+    /// Retained in `births` (keeping `PENDING_PINNED_BIRTH_SCANS` and, for
+    /// `HeapOnly` symbols, `LIVE_HEAP_ONLY_SYMBOLS` non-zero) until the birth
+    /// heap marks it in `marked_symbols` at the start of
+    /// `finish_stopped_mark_adapters` and drains the entry under `Locked`
+    /// `condemn_unmarked`.
     PinnedAwaitingBirthScan,
 }
 
@@ -316,20 +352,20 @@ impl SymbolRegistry {
             && slot.state == SymbolSlotState::Live
         {
             slot.lifetime = SymbolLifetime::Permanent;
+            // Keep EVERY pinned collectable symbol (`HeapOnly` and `ReaderAtom`)
+            // in `PinnedAwaitingBirthScan` until its birth heap's next locked
+            // cycle marks it in `marked_symbols` (preserving both its armed
+            // obarray cell ephemeron and any `HeapOnly` name string) and drains
+            // the entry under `Locked` `condemn_unmarked`.
+            entry.state = BirthState::PinnedAwaitingBirthScan;
+            PENDING_PINNED_BIRTH_SCANS.fetch_add(1, Ordering::Release);
             if has_heap_only_name {
-                // Keep the birth record in `PinnedAwaitingBirthScan` (without
-                // decrementing `LIVE_HEAP_ONLY_SYMBOLS` yet) so an in-flight
-                // collection on the birth heap that already snapshotted
-                // `name_value_roots` still marks this exact `StringObj` during
-                // `visit_heap_only_names` before sweep, then drains the entry
-                // under `Locked` `condemn_unmarked`.
-                entry.state = BirthState::PinnedAwaitingBirthScan;
                 slot.name_origin = SymbolNameOrigin::LispObject;
                 if let Some(name_value) = self.name_values.get(&id).copied() {
                     self.name_value_roots.insert(name_value);
                 }
-                return;
             }
+            return;
         }
         let removed = self.collectable.births.remove(&id);
         if removed.is_some_and(|e| e.heap_only_name.is_some()) {
@@ -349,17 +385,13 @@ impl SymbolRegistry {
     fn visit_heap_only_names(
         &self,
         heap: SymbolNameHeapId,
-        mut visit: impl FnMut(SymId, Option<SymbolBirth>, TaggedValue),
+        mut visit: impl FnMut(SymId, SymbolBirth, TaggedValue),
     ) {
         for (&id, collectable) in &self.collectable.births {
             if collectable.heap == heap
                 && let Some(word) = collectable.heap_only_name
             {
-                let birth = match collectable.state {
-                    BirthState::Collectable => Some(collectable.birth),
-                    BirthState::PinnedAwaitingBirthScan => None,
-                };
-                visit(id, birth, word.value());
+                visit(id, collectable.birth, word.value());
             }
         }
     }
@@ -372,6 +404,7 @@ impl SymbolRegistry {
     ) -> Vec<(SymId, SymbolBirth)> {
         let mut condemned = Vec::new();
         let mut condemned_heap_only = 0usize;
+        let mut drained_pinned = 0usize;
         let mut drained_pinned_heap_only = 0usize;
         self.collectable.births.retain(|&id, collectable| {
             if collectable.heap != heap {
@@ -379,9 +412,10 @@ impl SymbolRegistry {
             }
             match collectable.state {
                 BirthState::PinnedAwaitingBirthScan => {
-                    // `visit_heap_only_names` already marked this name string
-                    // unconditionally in this cycle's fixpoint, and the next
-                    // cycle will root it via `name_value_roots`. Drain now.
+                    // `mark_pending_pinned_symbols_for_cycle` already marked
+                    // `id` in `marked_symbols`, keeping both its obarray cell
+                    // and any `HeapOnly` name string live across sweep. Drain.
+                    drained_pinned += 1;
                     if collectable.heap_only_name.is_some() {
                         drained_pinned_heap_only += 1;
                     }
@@ -399,6 +433,9 @@ impl SymbolRegistry {
                 }
             }
         });
+        if drained_pinned > 0 {
+            PENDING_PINNED_BIRTH_SCANS.fetch_sub(drained_pinned, Ordering::Release);
+        }
         let total_removed_heap_only = condemned_heap_only + drained_pinned_heap_only;
         if total_removed_heap_only > 0 {
             LIVE_HEAP_ONLY_SYMBOLS.fetch_sub(total_removed_heap_only, Ordering::Relaxed);
@@ -490,10 +527,14 @@ impl SymbolRegistry {
     pub(super) fn on_tagged_heap_drop(&mut self, heap_id: SymbolNameHeapId) {
         let mut dropped_births = Vec::new();
         let mut removed_heap_only = 0usize;
+        let mut removed_pending_pinned = 0usize;
         self.collectable.births.retain(|&id, entry| {
             if entry.heap == heap_id {
                 if entry.heap_only_name.is_some() {
                     removed_heap_only += 1;
+                }
+                if entry.state == BirthState::PinnedAwaitingBirthScan {
+                    removed_pending_pinned += 1;
                 }
                 dropped_births.push(id);
                 false
@@ -501,6 +542,9 @@ impl SymbolRegistry {
                 true
             }
         });
+        if removed_pending_pinned > 0 {
+            PENDING_PINNED_BIRTH_SCANS.fetch_sub(removed_pending_pinned, Ordering::Release);
+        }
         if removed_heap_only > 0 {
             LIVE_HEAP_ONLY_SYMBOLS.fetch_sub(removed_heap_only, Ordering::Relaxed);
         }
@@ -508,25 +552,15 @@ impl SymbolRegistry {
             if let Some(slot) = self.symbols.get_mut(id.0 as usize)
                 && slot.state == SymbolSlotState::Live
             {
-                if matches!(
-                    slot.name_origin,
-                    SymbolNameOrigin::HeapOnly | SymbolNameOrigin::LispObject
-                ) {
-                    if slot.name == NO_NAME_ATOM
-                        && let Some(nv) = self.name_values.get(&id).copied()
-                    {
-                        let name_val = nv.word.value();
-                        if let Some(ls) = name_val.as_lisp_string() {
-                            let atom = self.names.intern_lisp_string(ls);
-                            self.symbols[id.0 as usize].name = atom;
-                        }
-                    }
-                    self.symbols[id.0 as usize].name_origin = SymbolNameOrigin::AtomOnly;
-                }
-                self.symbols[id.0 as usize].lifetime = SymbolLifetime::Permanent;
+                slot.lifetime = SymbolLifetime::Permanent;
             }
         }
+        // Materialize every live atom-less name owned by `heap_id` (including
+        // pinned `HeapOnly` symbols whose birth entry was already drained on a
+        // previous cycle) BEFORE detaching `name_values` and freeing the heap's
+        // string arena.
         let symbols = &mut self.symbols;
+        let names = &mut self.names;
         self.name_values.retain(|&id, nv| {
             if nv.heap_id == heap_id {
                 if let Some(slot) = symbols.get_mut(id.0 as usize)
@@ -535,6 +569,12 @@ impl SymbolRegistry {
                         SymbolNameOrigin::LispObject | SymbolNameOrigin::HeapOnly
                     )
                 {
+                    if slot.state == SymbolSlotState::Live
+                        && slot.name == NO_NAME_ATOM
+                        && let Some(ls) = nv.word.value().as_lisp_string()
+                    {
+                        slot.name = names.intern_lisp_string(ls);
+                    }
                     slot.name_origin = SymbolNameOrigin::AtomOnly;
                 }
                 false
@@ -589,7 +629,7 @@ impl SymbolRegistry {
 /// Above that watermark, falls back to `!is_canonical_id(id)`.
 #[inline(always)]
 pub fn may_be_collectable_id(id: SymId) -> bool {
-    if id.0 < FIRST_COLLECTABLE_SYM_ID.load(Ordering::Relaxed) {
+    if id.0 < FIRST_COLLECTABLE_SYM_ID.load(Ordering::Acquire) {
         return false;
     }
     !is_canonical_id(id)
@@ -614,6 +654,13 @@ pub fn is_collectable_id(id: SymId) -> bool {
 #[inline]
 pub(crate) fn live_heap_only_symbol_count() -> usize {
     LIVE_HEAP_ONLY_SYMBOLS.load(Ordering::Relaxed)
+}
+
+/// Fast atomic count of pinned symbols awaiting birth-heap drain across the process.
+#[cfg(test)]
+#[inline]
+pub(crate) fn pending_pinned_birth_scan_count() -> usize {
+    PENDING_PINNED_BIRTH_SCANS.load(Ordering::Acquire)
 }
 
 /// Number of released `SymId`s currently available on the symbol free list.

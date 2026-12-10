@@ -129,7 +129,9 @@ fn a_symbol_whose_cell_the_world_keeps_stays_allocated_and_is_not_condemned_agai
         ReaderSymbolKind::Uninterned(SymbolLifetime::Collectable),
     );
     let name_span_before_refuse = name_span_total();
-    heap.collect_rooted(std::iter::empty());
+    let mut name_roots = Vec::new();
+    collect_symbol_name_gc_roots(&mut name_roots, heap.tagged_heap_identity());
+    heap.collect_rooted(name_roots.into_iter());
     assert_eq!(
         heap.release_unreached_symbols(|id| id != refused_heap && id != refused_reader),
         0
@@ -152,7 +154,9 @@ fn a_symbol_whose_cell_the_world_keeps_stays_allocated_and_is_not_condemned_agai
     let (_, _, canonical) = dumped.into_parts();
     assert!(!canonical[refused_heap.0 as usize]);
     assert!(!canonical[refused_reader.0 as usize]);
-    heap.collect_rooted(std::iter::empty());
+    let mut name_roots = Vec::new();
+    collect_symbol_name_gc_roots(&mut name_roots, heap.tagged_heap_identity());
+    heap.collect_rooted(name_roots.into_iter());
     assert_eq!(heap.release_unreached_symbols(|_| true), 0);
 }
 
@@ -524,13 +528,15 @@ fn arm_collectable_symbol_cell_ephemerons_preserves_multiple_mutator_obarrays() 
 fn foreign_pin_mid_cycle_preserves_heap_only_symbol_name_across_sweep() {
     let mut heap = TestHeap::new();
     let heap_id = heap.tagged_heap_identity();
+    let live_before = live_heap_only_symbol_count();
+    let pending_before = pending_pinned_birth_scan_count();
     let name = TaggedValue::string("pin-mid-cycle-exact-name");
     let sym = make_collectable_uninterned_symbol_with_name_value(name);
     assert!(is_collectable_for_test(sym));
     assert_eq!(
         live_heap_only_symbol_count(),
-        1,
-        "test exercises the LIVE_HEAP_ONLY_SYMBOLS == 0 early-out path"
+        live_before + 1,
+        "creating one HeapOnly symbol must increment LIVE_HEAP_ONLY_SYMBOLS by 1"
     );
 
     // 1. Start a full STW cycle on heap A and seed A's symbol-name roots
@@ -548,13 +554,38 @@ fn foreign_pin_mid_cycle_preserves_heap_only_symbol_name_across_sweep() {
         .write()
         .pin_if_foreign(sym, SymbolNameHeapId(heap_id + 1));
     assert!(!is_collectable_for_test(sym));
+    assert_eq!(
+        live_heap_only_symbol_count(),
+        live_before + 1,
+        "mid-cycle pin must keep LIVE_HEAP_ONLY_SYMBOLS elevated until birth-heap drain"
+    );
+    assert_eq!(
+        pending_pinned_birth_scan_count(),
+        pending_before + 1,
+        "mid-cycle pin must increment PENDING_PINNED_BIRTH_SCANS until drain"
+    );
 
     // 3. Complete collection (`mark_all` + `finish_stopped_mark_adapters` + sweep):
-    //    `name` MUST have been marked and kept alive across sweep.
+    //    `name` MUST have been marked and kept alive across sweep, and the
+    //    pending birth entry must drain cleanly under the locked cycle.
     heap.complete_collection_for_test();
+    assert_eq!(
+        live_heap_only_symbol_count(),
+        live_before,
+        "locked cycle must drain pending HeapOnly pin from LIVE_HEAP_ONLY_SYMBOLS"
+    );
+    assert_eq!(
+        pending_pinned_birth_scan_count(),
+        pending_before,
+        "locked cycle must drain pending pin from PENDING_PINNED_BIRTH_SCANS"
+    );
     assert!(
-        heap.is_value_marked_for_test(name),
-        "HeapOnly name pinned by foreign heap mid-cycle must be marked before sweep"
+        !global_symbol_registry()
+            .read()
+            .collectable
+            .births
+            .contains_key(&sym),
+        "locked cycle must remove drained PinnedAwaitingBirthScan entry from births"
     );
 
     // Churn string slots to expose any UAF if `name` had been swept.
@@ -589,4 +620,128 @@ fn foreign_pin_mid_cycle_preserves_heap_only_symbol_name_across_sweep() {
 fn reclaim_write_lock_tripwire_catches_same_thread_reentrant_read() {
     let _lock = SymbolReclaimLock::acquire_for_gc(true);
     let _ = symbol_birth_watermark();
+}
+
+#[test]
+fn foreign_pin_mid_cycle_preserves_symbol_cell_value_across_sweep() {
+    let mut heap = TestHeap::new();
+    let heap_id = heap.tagged_heap_identity();
+    let mut ob = crate::symbol::Obarray::new();
+    let name = TaggedValue::string("pin-mid-cycle-cell-heap-only");
+    let sym = make_collectable_uninterned_symbol_with_name_value(name);
+    let cell_val = heap.alloc_cons(TaggedValue::fixnum(111), TaggedValue::fixnum(222));
+    ob.set_symbol_value_id(sym, cell_val);
+    assert!(is_collectable_for_test(sym));
+
+    // 1. Start STW cycle on birth heap A, seed symbol-name roots, and arm the
+    //    collectable cell ephemeron BEFORE the foreign pin occurs.
+    heap.begin_stw_collection_for_test();
+    let mut roots = Vec::new();
+    collect_symbol_name_gc_roots(&mut roots, heap_id);
+    for root in roots {
+        heap.seed_root(root);
+    }
+    heap.arm_collectable_symbol_cell_ephemerons(&ob);
+
+    // 2. Foreign heap B pins `sym` mid-cycle (after cell ephemeron arming,
+    //    before `finish_stopped_mark_adapters`).
+    global_symbol_registry()
+        .write()
+        .pin_if_foreign(sym, SymbolNameHeapId(heap_id + 1));
+    assert!(!is_collectable_for_test(sym));
+
+    // 3. Complete collection and churn cons slots to expose any UAF.
+    heap.complete_collection_for_test();
+    for i in 0..256 {
+        let _ = heap.alloc_cons(TaggedValue::fixnum(-1), TaggedValue::fixnum(i));
+    }
+    let got = ob.find_symbol_value(sym).expect("pinned symbol cell value");
+    assert_eq!(got.cons_car().as_fixnum(), Some(111));
+    assert_eq!(got.cons_cdr().as_fixnum(), Some(222));
+
+    // 4. Follow-up full GC: `sym` is now permanent so its cell is traced
+    //    unconditionally and ownership verification must report 0 problems.
+    heap.begin_stw_collection_for_test();
+    let mut next_roots = Vec::new();
+    collect_symbol_name_gc_roots(&mut next_roots, heap_id);
+    for root in next_roots {
+        heap.seed_root(root);
+    }
+    heap.arm_collectable_symbol_cell_ephemerons(&ob);
+    heap.mark_all_for_test();
+    assert_eq!(heap.verify_marked_objects_owned_for_test(), 0);
+    heap.complete_collection_for_test();
+    let got2 = ob.find_symbol_value(sym).expect("cell survives next GC");
+    assert_eq!(got2.cons_car().as_fixnum(), Some(111));
+    assert_eq!(got2.cons_cdr().as_fixnum(), Some(222));
+}
+
+#[test]
+fn foreign_pin_mid_cycle_preserves_reader_atom_cell_value_across_sweep() {
+    let mut heap = TestHeap::new();
+    let heap_id = heap.tagged_heap_identity();
+    let mut ob = crate::symbol::Obarray::new();
+    let sym = global_symbol_registry().write().intern_reader_name(
+        LispString::from_utf8("pin-mid-cycle-reader-atom"),
+        ReaderSymbolKind::Uninterned(SymbolLifetime::Collectable),
+    );
+    assert_eq!(
+        global_symbol_registry()
+            .read()
+            .slot(sym)
+            .unwrap()
+            .name_origin,
+        SymbolNameOrigin::ReaderAtom
+    );
+    let cell_val = heap.alloc_cons(TaggedValue::fixnum(333), TaggedValue::fixnum(444));
+    ob.set_symbol_value_id(sym, cell_val);
+    assert!(is_collectable_for_test(sym));
+
+    heap.begin_stw_collection_for_test();
+    heap.arm_collectable_symbol_cell_ephemerons(&ob);
+
+    // Foreign pin after ephemeron arming on a non-HeapOnly (`ReaderAtom`) symbol.
+    global_symbol_registry()
+        .write()
+        .pin_if_foreign(sym, SymbolNameHeapId(heap_id + 1));
+    assert!(!is_collectable_for_test(sym));
+
+    heap.complete_collection_for_test();
+    for i in 0..256 {
+        let _ = heap.alloc_cons(TaggedValue::fixnum(-2), TaggedValue::fixnum(i));
+    }
+    let got = ob
+        .find_symbol_value(sym)
+        .expect("pinned reader-atom cell value");
+    assert_eq!(got.cons_car().as_fixnum(), Some(333));
+    assert_eq!(got.cons_cdr().as_fixnum(), Some(444));
+}
+
+#[test]
+fn heap_drop_after_drained_pin_preserves_heap_only_symbol_name() {
+    let sym = {
+        let mut heap = TestHeap::new();
+        let heap_id = heap.tagged_heap_identity();
+        let name = TaggedValue::string("drained-pin-survives-heap-drop");
+        let sym = make_collectable_uninterned_symbol_with_name_value(name);
+        // Pin `sym`, then run one full GC so the pending birth entry drains
+        // while `slot.name` is still `NO_NAME_ATOM`.
+        pin_collectable_symbol(sym);
+        assert!(!is_collectable_for_test(sym));
+        heap.begin_stw_collection_for_test();
+        let mut roots = Vec::new();
+        collect_symbol_name_gc_roots(&mut roots, heap_id);
+        for root in roots {
+            heap.seed_root(root);
+        }
+        heap.complete_collection_for_test();
+        // Dropping `heap` here calls `on_tagged_heap_drop(heap_id)`.
+        sym
+    };
+
+    // Another heap reading `sym`'s visible name must still observe the exact
+    // spelling (never tripping `missing exact Lisp string name value` or `""`).
+    let _heap_b = TestHeap::new();
+    let vis = resolve_lisp_visible_symbol_name(sym);
+    assert_eq!(vis.text().as_bytes(), b"drained-pin-survives-heap-drop");
 }

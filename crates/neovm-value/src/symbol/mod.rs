@@ -2575,7 +2575,7 @@ impl Obarray {
             // untraced cell whose values may have been swept; reset it cleanly
             // while preserving `interned_global` if set so `global_member_count`
             // and `member_order` stay consistent.
-            self.clear_function_silent_id(id);
+            self.clear_function_for_release(id);
             self.collectable_cell_ids.remove(&id);
             if let Some(slot) = self.slot_mut(id) {
                 *slot = LispSymbol::empty();
@@ -2583,7 +2583,7 @@ impl Obarray {
             }
             return false;
         }
-        self.clear_function_silent_id(id);
+        self.clear_function_for_release(id);
         self.collectable_cell_ids.remove(&id);
         if let Some(slot) = self.slot_mut(id) {
             *slot = LispSymbol::empty();
@@ -4730,6 +4730,29 @@ impl Obarray {
     }
 
     /// Remove function cell without marking as explicitly unbound, by identity.
+    /// Clear a condemned, unreachable symbol's function cell during release
+    /// without passing the possibly-swept previous word to `pin_redefined` or
+    /// `note_root_overwrite`.
+    ///
+    /// Because `id` was already condemned as unreachable before sweep, no live
+    /// frame or Lisp reference holds it and any bytecode object it pointed to
+    /// may already have been swept. Passing `Value::NIL` as `previous` still
+    /// stamps `fn_stamps`, bumps `function_epoch`, and evicts inline dependents
+    /// without dereferencing freed memory.
+    fn clear_function_for_release(&mut self, id: SymId) {
+        let had_function = if let Some(sym) = self.slot_mut(id)
+            && !sym.function.get().is_nil()
+        {
+            sym.function.store_atomic(Value::NIL);
+            true
+        } else {
+            false
+        };
+        if had_function {
+            self.note_function_redefined(id, FunctionEpochBump::SilentClear, Value::NIL);
+        }
+    }
+
     pub fn clear_function_silent_id(&mut self, id: SymId) {
         let mut redefined = None;
         if let Some(sym) = self.slot_mut(id)

@@ -759,3 +759,42 @@ fn contended_gc_sweeps_weak_table_reached_through_rescued_gensym_cell() {
         "uncontended follow-up cycle must release the previously rescued gensym slot"
     );
 }
+
+#[test]
+fn releasing_gensym_with_swept_bytecode_function_does_not_pin_freed_bytecode() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    let released_before = ctx.tagged_heap.released_symbol_count();
+    let sym = ctx
+        .eval_str(
+            r#"(let ((g (make-symbol "swept-bc-fn-sym")))
+                 (fset g (make-byte-code 0 "\300\207" [42] 1))
+                 g)"#,
+        )
+        .expect("bind bytecode function on uninterned symbol")
+        .as_bare_symbol_id()
+        .expect("bare symbol");
+    assert!(neovm_value::intern::is_collectable_for_test(sym));
+
+    // Full GC condemns `sym` and sweeps its bytecode function object BEFORE
+    // `release_unreached_symbol` clears the function cell. Releasing MUST NOT
+    // dereference or pin the swept bytecode object in `REDEFINED_PINS`.
+    ctx.gc_collect_exact();
+    assert_eq!(ctx.tagged_heap.released_symbol_count(), released_before + 1);
+    assert!(!neovm_value::intern::is_collectable_for_test(sym));
+
+    // Churn bytecode objects and reuse the released SymId, then run a follow-up
+    // GC to verify no dangling bytecode pointer was left in `REDEFINED_PINS`.
+    let res = ctx
+        .eval_str(
+            r#"(let ((reused (make-symbol "reused-after-bc-release"))
+                     (i 0))
+                 (while (< i 32)
+                   (make-byte-code 0 "\300\207" [99] 1)
+                   (setq i (1+ i)))
+                 (fset reused (make-byte-code 0 "\300\207" [7] 1))
+                 (garbage-collect)
+                 (funcall reused))"#,
+        )
+        .expect("call function on reused symbol after GC");
+    assert_eq!(res.as_fixnum(), Some(7));
+}

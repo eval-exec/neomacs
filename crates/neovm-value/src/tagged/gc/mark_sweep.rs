@@ -2068,6 +2068,7 @@ impl TaggedHeap {
         let mut reclaim_lock = crate::intern::SymbolReclaimLock::acquire_for_gc(
             !(self.is_minor_collection() || self.is_partition_first_cycle()),
         );
+        self.mark_pending_pinned_symbols_for_cycle(&reclaim_lock);
         self.mark_reached_ephemeron_records_to_fixpoint(&reclaim_lock);
         // Queue doomed finalizers before the weak sweep (GNU
         // `queue_doomed_finalizers` runs before

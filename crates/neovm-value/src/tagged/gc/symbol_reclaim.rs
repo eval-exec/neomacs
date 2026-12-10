@@ -113,6 +113,25 @@ impl TaggedHeap {
         );
     }
 
+    /// Mark every collectable symbol born on this heap that was pinned
+    /// permanent while this cycle may have been in flight
+    /// (`BirthState::PinnedAwaitingBirthScan`).
+    ///
+    /// Runs once at the start of `finish_stopped_mark_adapters` under
+    /// `reclaim_lock`, before the ephemeron and weak-table fixpoints run, so
+    /// both `mark_reached_collectable_symbol_cells` and
+    /// `mark_reached_heap_only_symbol_names` preserve the pinned symbol's
+    /// cell and name through the single existing `marked_symbols` rule.
+    pub(super) fn mark_pending_pinned_symbols_for_cycle(
+        &mut self,
+        reclaim_lock: &crate::intern::SymbolReclaimLock,
+    ) {
+        let heap_id = self.tagged_heap_identity();
+        reclaim_lock.visit_pending_pinned_for_gc(heap_id, |id| {
+            self.marked_symbols.insert(id);
+        });
+    }
+
     /// Trace `(value, function, plist)` of every armed collectable uninterned
     /// symbol cell whose `SymId` has been reached (or cannot be condemned on
     /// this cycle, including when symbol condemnation contended on the global
@@ -185,10 +204,7 @@ impl TaggedHeap {
             || self.is_partition_first_cycle();
         let mut pushed_children = false;
         reclaim_lock.visit_heap_only_names(heap_id, |id, birth, name_val| {
-            if keep_all
-                || birth.is_none_or(|b| b >= cycle_start)
-                || self.marked_symbols.contains(id)
-            {
+            if keep_all || birth >= cycle_start || self.marked_symbols.contains(id) {
                 self.debug_assert_heap_tag_matches_header(name_val, "heap-only-symbol-name");
                 if self.mark_string_value(name_val) {
                     pushed_children = true;
