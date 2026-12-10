@@ -1127,11 +1127,17 @@ impl SyntaxParseCache {
                 run.snaps.push(snap);
                 continue;
             }
-            #[cfg(test)]
-            L1_SNAPSHOT_INSERT_SEARCHES.with(|searches| searches.set(searches.get() + 1));
-            let at = run
-                .snaps
-                .partition_point(|known| known.char_pos < snap.char_pos);
+            // The near-end checkpoint is processed after the grid states.
+            // It can precede the last grid state we just appended.
+            let last = run.snaps.len() - 1;
+            let at = if last == 0 || run.snaps[last - 1].char_pos < snap.char_pos {
+                last
+            } else {
+                #[cfg(test)]
+                L1_SNAPSHOT_INSERT_SEARCHES.with(|searches| searches.set(searches.get() + 1));
+                run.snaps
+                    .partition_point(|known| known.char_pos < snap.char_pos)
+            };
             if run
                 .snaps
                 .get(at)
