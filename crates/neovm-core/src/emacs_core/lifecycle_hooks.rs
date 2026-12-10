@@ -227,6 +227,7 @@ static CANONICAL_LIFECYCLE_HOOKS: LifecycleHooks = LifecycleHooks::new(
     ),
     crate::emacs_core::timefns::reset_timefns_thread_locals,
     crate::emacs_core::sqlite::reset_sqlite_thread_locals,
+    crate::emacs_core::sqlite::retire_sqlite_world,
 );
 
 /// The one canonical lifecycle descriptor (its publication is E3a's first

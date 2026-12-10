@@ -1433,6 +1433,7 @@ mod unit_runtime {
         ),
         s::timefns_reset,
         s::sqlite_reset,
+        s::sqlite_retire_world,
     );
 
     /// Exact empty process-table shutdown for the display unit runtime: the

@@ -157,24 +157,18 @@ pub(in crate::tagged::gc) fn supported(heap: &TaggedHeap) -> Result<(), Collecti
             }
             let ptr = header.cast::<VecLikeHeader>();
             match (*ptr).type_tag {
-                // E3.2: the stopped sweep detaches a user-ptr/module-function
-                // payload into the pending-native batch instead of invoking
-                // its finalizer under the stopped heap loan; the stopped
-                // completion drains it after the loan and before owners
-                // resume (the completed-cycle block is the serial backstop),
-                // matching GNU's in-sweep ordering. SQLite stays refused
-                // until the GNU-observable DB-lifecycle row decides its
-                // admission (its explicit drop may close where GNU's
-                // cleanup_vector is a no-op).
-                VecLikeType::UserPtr | VecLikeType::ModuleFunction => Ok(()),
-                VecLikeType::Sqlite => {
-                    #[cfg(any(test, feature = "test-support"))]
-                    eprintln!(
-                        "A5 unsupported callback-bearing payload: {:?}",
-                        (*ptr).type_tag
-                    );
-                    Err(RendezvousError::Publication)
-                }
+                // E3.2 + B14b: the stopped sweep detaches a user-ptr,
+                // module-function, or sqlite payload into the pending-native
+                // batch instead of invoking its finalizer under the stopped
+                // heap loan; the stopped completion drains it on the keeper
+                // thread after the loan and before owners resume (the
+                // completed-cycle block is the serial backstop). SQLite
+                // handles live in the process-shared, World-tagged
+                // `SQLITE_REGISTRY` so keeper-thread deferred drop reclaims
+                // unreachable handles cleanly without touching TLS (deliberate
+                // GNU 31.1 divergence: `src/sqlite.c:229,255` assigns
+                // `sqlite_free`, while `src/alloc.c:3228` is a no-op leak).
+                VecLikeType::UserPtr | VecLikeType::ModuleFunction | VecLikeType::Sqlite => Ok(()),
                 VecLikeType::HashTable => {
                     // Admission has exclusive serial authority; a stopped job
                     // installs its real AllStopped before reaching this visit.
