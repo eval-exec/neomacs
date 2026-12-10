@@ -11868,6 +11868,46 @@ impl<'a> Vm<'a> {
         )
     }
 
+    /// Zero-safepoint arithmetic/comparison subr slow path for `nmjit`:
+    /// handles markers, floats, bignums, and overflow without running
+    /// `dispatch_signal_flow_cold` on errors (returns `None` so native code
+    /// deopts cleanly at the op's PC to signal with full debugger hooks).
+    ///
+    /// # Safety
+    /// `ctx.bc_buf[args_start..args_start + nargs]` must be in range and hold
+    /// the staged operands for `kind`.
+    #[cfg(feature = "jit")]
+    pub(crate) unsafe fn call_arith_builtin_slow_no_signal_on_context(
+        ctx: &mut crate::emacs_core::eval::Context,
+        kind: ArithGenericKind,
+        args_start: usize,
+        nargs: usize,
+    ) -> Option<Value> {
+        let func_val = <Value as SubrValueExt>::subr_from_sym_id(kind.builtin_id());
+        let callee = ResolvedBuiltinCallee::from_subr_value(func_val)?;
+        let (sym_id, function, min_args, max_args) = callee.dispatch_parts();
+        if nargs < min_args as usize || max_args.is_some_and(|max| nargs > max as usize) {
+            return None;
+        }
+        if matches!(function, Some(SubrFn::ManySlice(_)))
+            && crate::emacs_core::eval::subr_abi::fixed_subr_width(max_args).is_none()
+            && let Some(value) = unsafe {
+                Self::try_dispatch_builtin_subr_fast_value_from_stack_args(
+                    ctx, sym_id, args_start, nargs,
+                )
+            }
+        {
+            return Some(value);
+        }
+        let function = function?;
+        unsafe {
+            Self::dispatch_builtin_subr_from_stack_args_unchecked(
+                ctx, function, max_args, args_start, nargs,
+            )
+        }
+        .ok()
+    }
+
     /// [`Self::call_arith_builtin_on_context`] on a static subr with no Rust
     /// entry: `void-function`, through the signal hook as every signal from
     /// that arm.

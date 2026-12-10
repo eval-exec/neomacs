@@ -10167,3 +10167,143 @@ fn solo_main_nmjit_inlined_cbsym_tier_a_buffer_and_match_queries_compile_as_leaf
         "wrong-type-argument"
     );
 }
+
+#[test]
+fn solo_main_nmjit_record_string_aref_aset_marker_arith_and_buflocal_bind_never_retire() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    use neovm_value::value::jit_runtime::NmjitLoopSlotProbe;
+
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.enable_solo_nmjit_for_test();
+
+    // Build a >24-op call-bearing `fast_compile` bytecode function (uses
+    // home-slot lowering with 0 Cranelift SSABuilder variables) that performs:
+    //  - `Op::Aref` on String, Record, CharTable, BoolVector
+    //  - `Op::Aset` on Record and String
+    //  - `Op::Lss`, `Op::Eqlsign`, `Op::Add`, `Op::Add1` on Markers and Floats
+    //  - `Op::VarBind` and `Op::VarSet` on an uncached buffer-local variable
+    //    across fresh buffers.
+    // Run > 20 iterations (> NMJIT_MAX_DEOPTS = 16) and assert it stays
+    // `Compiled(_)` (zero deopt bans!).
+    let bl_sym = Value::from_sym_id(neovm_value::intern::intern("nmjit-s15-buflocal"));
+    let _ = ctx.eval_str("(make-variable-buffer-local 'nmjit-s15-buflocal)");
+    let _ = ctx.eval_str("(setq-default nmjit-s15-buflocal 10)");
+
+    // (lambda (rec str ct bv mk flt)
+    //   (aset rec 1 (+ flt 1.5))
+    //   (aset str 0 (1+ (aref str 0)))
+    //   (let ((nmjit-s15-buflocal (if (< mk 5) (aref ct ?a) 0)))
+    //     (setq nmjit-s15-buflocal (+ nmjit-s15-buflocal (if (= mk 3) 1 0)))
+    //     (list (aref rec 1) (aref str 0) (aref bv 0) nmjit-s15-buflocal)))
+    let ops = vec![
+        // (aset rec 1 (+ flt 1.5))
+        Op::StackRef(5), // rec
+        Op::Constant(0), // 1
+        Op::StackRef(2), // flt
+        Op::Constant(1), // 1.5
+        Op::Add,         // (+ flt 1.5)
+        Op::Aset,        // aset rec 1 ...
+        Op::Pop,
+        // (aset str 0 (1+ (aref str 0)))
+        Op::StackRef(4), // str
+        Op::Constant(2), // 0
+        Op::StackRef(6), // str
+        Op::Constant(2), // 0
+        Op::Aref,        // (aref str 0)
+        Op::Add1,        // 1+
+        Op::Aset,        // aset str 0 ...
+        Op::Pop,
+        // (let ((nmjit-s15-buflocal (if (< mk 5) (aref ct ?a) 0))) ...)
+        Op::StackRef(1),   // 15: mk
+        Op::Constant(3),   // 16: 5
+        Op::Lss,           // 17: (< mk 5)
+        Op::GotoIfNil(23), // 18
+        Op::StackRef(3),   // 19: ct
+        Op::Constant(4),   // 20: ?a (97)
+        Op::Aref,          // 21
+        Op::Goto(24),      // 22
+        Op::Constant(2),   // 23: 0
+        Op::VarBind(5),    // 24: bind nmjit-s15-buflocal
+        // (setq nmjit-s15-buflocal (+ nmjit-s15-buflocal (if (= mk 3) 1 0)))
+        Op::VarRef(5),     // 25
+        Op::StackRef(2),   // 26: mk
+        Op::Constant(6),   // 27: 3
+        Op::Eqlsign,       // 28
+        Op::GotoIfNil(32), // 29
+        Op::Constant(0),   // 30: 1
+        Op::Goto(33),      // 31
+        Op::Constant(2),   // 32: 0
+        Op::Add,           // 33
+        Op::VarSet(5),     // 34
+        // (list (aref rec 1) (aref str 0) (aref bv 0) nmjit-s15-buflocal)
+        Op::StackRef(5), // rec
+        Op::Constant(0), // 1
+        Op::Aref,
+        Op::StackRef(5), // str
+        Op::Constant(2), // 0
+        Op::Aref,
+        Op::StackRef(4), // bv
+        Op::Constant(2), // 0
+        Op::Aref,
+        Op::VarRef(5),
+        Op::List(4),
+        Op::Unbind(1),
+        Op::Return,
+    ];
+    let consts = vec![
+        Value::fixnum(1),
+        ctx.tagged_heap.alloc_float(1.5),
+        Value::fixnum(0),
+        Value::fixnum(5),
+        Value::fixnum(97),
+        bl_sym,
+        Value::fixnum(3),
+    ];
+    let (fn_val, _) = make_bc_fn(6, 0, ops, consts, 20);
+    let sym = neovm_value::intern::intern("nmjit-s15-work");
+    ctx.obarray.set_symbol_function_id(sym, fn_val);
+    let bc_check = fn_val.get_bytecode_data().unwrap();
+    let _ = compile_bytecode_ssa(bc_check, &[]).expect("nmjit-s15-work must compile via SSA");
+    bc_check
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    let out = eval_printed(
+        &mut ctx,
+        r#"(let ((ct (make-char-table 'syntax-table 40))
+                 (bv (make-bool-vector 4 t))
+                 (last nil)
+                 (i 0))
+             (while (< i 25)
+               (let ((buf (get-buffer-create (format " *s15-%d*" i))))
+                 (save-current-buffer
+                   (set-buffer buf)
+                   (insert "hello")
+                   (goto-char 3)
+                   (let ((rec (record 'tag 0))
+                         (s (copy-sequence "ab"))
+                         (m (point-marker)))
+                     (setq last (nmjit-s15-work rec s ct bv m 2.5)))))
+               (setq i (1+ i)))
+             last)"#,
+    );
+    assert_eq!(out, "(4.0 98 t 41)");
+
+    let epoch = ctx
+        .cached_nmjit_era
+        .as_deref()
+        .unwrap()
+        .registry
+        .dispatch_epoch();
+    let probe = fn_val
+        .get_bytecode_data()
+        .unwrap()
+        .runtime()
+        .as_deref()
+        .unwrap()
+        .probe_nmjit_loop_slot(epoch);
+    assert!(
+        matches!(probe, NmjitLoopSlotProbe::Compiled(_)),
+        "record/string/chartable/boolvec aref/aset + marker/float arith + uncached buflocal bind/set must stay Compiled, got {probe:?}"
+    );
+}

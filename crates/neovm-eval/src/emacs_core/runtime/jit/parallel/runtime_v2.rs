@@ -265,6 +265,8 @@ pub(crate) const CALL_KIND_NORMAL: u8 = 0;
 pub(crate) const CALL_KIND_DIRECT_BUILTIN: u8 = 1;
 pub(crate) const CALL_KIND_APPLY: u8 = 2;
 pub(crate) const CALL_KIND_UNBIND: u8 = 3;
+pub(crate) const CALL_KIND_VARBIND: u8 = 4;
+pub(crate) const CALL_KIND_VARSET: u8 = 5;
 
 /// Zero-safepoint Tier-A `Op::CallBuiltinSym` selectors for `nmjit_cbsym_a0` / `nmjit_cbsym_a1`.
 pub(crate) const NMJIT_CBSYM_A_POINT: u64 = 0;
@@ -1193,12 +1195,29 @@ pub(crate) unsafe extern "C" fn nmjit_aset_vector(
     }
     // SAFETY: caller passes valid tagged Lisp value words under `BatonWorldTurn`.
     let vec = unsafe { Value::from_bits(vec_bits as usize) };
+    let item = unsafe { Value::from_bits(item_bits as usize) };
     let idx = index as usize;
-    if vec.as_vector_data().is_none_or(|data| idx >= data.len()) {
+    if vec.as_vector_data().is_some_and(|data| idx < data.len()) {
+        return if vec.set_vector_slot(idx, item) { 0 } else { 1 };
+    }
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    if ctx_ptr.is_null() {
         return 1;
     }
-    let item = unsafe { Value::from_bits(item_bits as usize) };
-    if vec.set_vector_slot(idx, item) { 0 } else { 1 }
+    // SAFETY: Main holds exclusive `BatonWorldTurn` and `builtin_aset_args_in_context`
+    // takes `&Context` (pure Rust array/record/string/char-table/bool-vector store,
+    // zero GC, zero Lisp re-entry).
+    let ctx = unsafe { &*ctx_ptr };
+    if crate::emacs_core::builtins::collections::builtin_aset_args_in_context(
+        ctx,
+        &[vec, Value::fixnum(index), item],
+    )
+    .is_ok()
+    {
+        0
+    } else {
+        1
+    }
 }
 
 /// Fast non-GC-triggering cons allocation helper for `nmjit` SSA kernels
@@ -1293,9 +1312,13 @@ pub(crate) unsafe extern "C" fn nmjit_setcdr(
     }
 }
 
+/// Extract a bare [`SymId`] from a tagged symbol or symbol-with-pos word.
+///
+/// # Safety
+/// `bits` must be the raw bit pattern of a live tagged Lisp [`Value`].
 #[inline(always)]
-fn extract_sym_id_for_nmjit(bits: u64) -> Option<neovm_value::intern::SymId> {
-    // SAFETY: caller passes a valid tagged Lisp `Value` word.
+unsafe fn extract_sym_id_for_nmjit(bits: u64) -> Option<neovm_value::intern::SymId> {
+    // SAFETY: caller upholds that `bits` is a live tagged Lisp `Value` word.
     let v = unsafe { Value::from_bits(bits as usize) };
     v.as_bare_symbol_id().or_else(|| {
         v.as_symbol_with_pos_sym()
@@ -1535,7 +1558,7 @@ pub(crate) unsafe extern "C" fn nmjit_varref(rt: *mut OwnerRuntimeV2, sym_bits: 
     if ctx_ptr.is_null() {
         return 1;
     }
-    let Some(sym_id) = extract_sym_id_for_nmjit(sym_bits) else {
+    let Some(sym_id) = (unsafe { extract_sym_id_for_nmjit(sym_bits) }) else {
         return 1;
     };
     // SAFETY: Main holds exclusive `BatonWorldTurn` and `world_ctx` is cleared across transitions.
@@ -1568,7 +1591,7 @@ pub(crate) unsafe extern "C" fn nmjit_varset(
     if ctx_ptr.is_null() {
         return 1;
     }
-    let Some(sym_id) = extract_sym_id_for_nmjit(sym_bits) else {
+    let Some(sym_id) = (unsafe { extract_sym_id_for_nmjit(sym_bits) }) else {
         return 1;
     };
     let val = unsafe { Value::from_bits(val_bits as usize) };
@@ -2312,6 +2335,92 @@ pub(crate) unsafe extern "C" fn nmjit_cbsym_a1(
     };
     unsafe { (*rt).helper_out = val.bits() as u64 };
     0
+}
+
+/// Zero-safepoint `Op::Aref` slow-path helper (`0` = ok in `rt.helper_out`,
+/// `1` = error -> clean deopt at `Op::Aref` PC).
+///
+/// Handles `String`, `CharTable`, `BoolVector`, `Vector`, and `Record` without
+/// deopting or triggering `NMJIT_MAX_DEOPTS` bans on non-vector arrays.
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; `arr_bits` and
+/// `idx_bits` must be valid tagged Lisp `Value` words.
+pub(crate) unsafe extern "C" fn nmjit_aref_slow(
+    rt: *mut OwnerRuntimeV2,
+    arr_bits: u64,
+    idx_bits: u64,
+) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    if ctx_ptr.is_null() {
+        return 1;
+    }
+    let ctx = unsafe { &*ctx_ptr };
+    let arr = unsafe { Value::from_bits(arr_bits as usize) };
+    let idx = unsafe { Value::from_bits(idx_bits as usize) };
+    match crate::emacs_core::builtins::collections::builtin_aref_values_in_state(ctx, arr, idx) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint generic arithmetic/comparison slow-path helper (`0` = ok in
+/// `rt.helper_out`, `1` = error -> clean deopt at the op's PC).
+///
+/// Handles markers, floats, bignums, and fixnum overflow natively without
+/// deopting or triggering `NMJIT_MAX_DEOPTS` bans. Signals (type error,
+/// division by zero) return `1` without running debugger hooks so native code
+/// deopts cleanly to `Vm::run_loop`.
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; `a_bits` (and
+/// `b_bits` for binary ops) must be valid tagged Lisp `Value` words.
+#[cfg(feature = "jit")]
+pub(crate) unsafe extern "C" fn nmjit_arith_generic(
+    rt: *mut OwnerRuntimeV2,
+    kind_raw: i64,
+    a_bits: u64,
+    b_bits: u64,
+) -> i32 {
+    use crate::emacs_core::bytecode::{ArithGenericKind, Vm};
+
+    let Some(kind) = ArithGenericKind::from_raw(kind_raw) else {
+        return 1;
+    };
+    let nargs = kind.arity();
+    let operands = [unsafe { Value::from_bits(a_bits as usize) }, unsafe {
+        Value::from_bits(b_bits as usize)
+    }];
+    if let Some(val) = Vm::arith_integer_fast(kind, &operands[..nargs]) {
+        unsafe { (*rt).helper_out = val.bits() as u64 };
+        return 0;
+    }
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    if ctx_ptr.is_null() {
+        return 1;
+    }
+    let ctx = unsafe { &mut *ctx_ptr };
+    let args_start = ctx.bc_buf.len();
+    ctx.bc_buf.push(operands[0]);
+    if nargs == 2 {
+        ctx.bc_buf.push(operands[1]);
+    }
+    // SAFETY: `ctx.bc_buf[args_start..args_start + nargs]` holds the staged
+    // operands for this built-in arithmetic/comparison subr, which never
+    // invokes Lisp or triggers GC. Any error returns `None` -> `1` for clean PC deopt.
+    let res =
+        unsafe { Vm::call_arith_builtin_slow_no_signal_on_context(ctx, kind, args_start, nargs) };
+    ctx.bc_buf.truncate(args_start);
+    match res {
+        Some(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        None => 1,
+    }
 }
 
 /// RAII scope pushing a [`NativeFrameAnchor`] onto `last_native_frame` and

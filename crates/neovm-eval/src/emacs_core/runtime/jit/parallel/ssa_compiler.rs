@@ -43,31 +43,33 @@ use super::loop_compiler::{
     CompiledLoopCode, FinalizedLoopEntry, LoopExecutableMemory, emit_deopt_return, emit_tag_fixnum,
 };
 use super::runtime_v2::{
-    CALL_KIND_APPLY, CALL_KIND_DIRECT_BUILTIN, CALL_KIND_NORMAL, CALL_KIND_UNBIND, DeoptDesc,
-    DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, DirectCallSpec, IC_KIND_LEAF,
-    MAX_DEOPT_SPILL_WORDS, MAX_DIRECT_CALL_SLOTS, MAX_NMJIT_CALL_ARGS, NMJIT_CBSYM_A_BOBP,
-    NMJIT_CBSYM_A_BOLP, NMJIT_CBSYM_A_CHAR_AFTER_0, NMJIT_CBSYM_A_CHAR_BEFORE_0,
-    NMJIT_CBSYM_A_CURRENT_BUFFER, NMJIT_CBSYM_A_EOBP, NMJIT_CBSYM_A_EOLP,
-    NMJIT_CBSYM_A_FOLLOWING_CHAR, NMJIT_CBSYM_A_MATCH_BEGINNING, NMJIT_CBSYM_A_MATCH_END,
-    NMJIT_CBSYM_A_POINT, NMJIT_CBSYM_A_POINT_MAX, NMJIT_CBSYM_A_POINT_MIN,
+    CALL_KIND_APPLY, CALL_KIND_DIRECT_BUILTIN, CALL_KIND_NORMAL, CALL_KIND_UNBIND,
+    CALL_KIND_VARBIND, CALL_KIND_VARSET, DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason,
+    DeoptValueLoc, DirectCallSpec, IC_KIND_LEAF, MAX_DEOPT_SPILL_WORDS, MAX_DIRECT_CALL_SLOTS,
+    MAX_NMJIT_CALL_ARGS, NMJIT_CBSYM_A_BOBP, NMJIT_CBSYM_A_BOLP, NMJIT_CBSYM_A_CHAR_AFTER_0,
+    NMJIT_CBSYM_A_CHAR_BEFORE_0, NMJIT_CBSYM_A_CURRENT_BUFFER, NMJIT_CBSYM_A_EOBP,
+    NMJIT_CBSYM_A_EOLP, NMJIT_CBSYM_A_FOLLOWING_CHAR, NMJIT_CBSYM_A_MATCH_BEGINNING,
+    NMJIT_CBSYM_A_MATCH_END, NMJIT_CBSYM_A_POINT, NMJIT_CBSYM_A_POINT_MAX, NMJIT_CBSYM_A_POINT_MIN,
     NMJIT_CBSYM_A_PRECEDING_CHAR, NmjitCallSiteSlot, NmjitCallStatus, NmjitDeoptOut,
     NmjitDirectCallEntry, NmjitLoopExit, OwnerRuntimeV2, PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P,
     PURE_SUBR_BIT_CL_TYPE_OF, PURE_SUBR_BIT_FBOUNDP, PURE_SUBR_BIT_GETHASH,
     PURE_SUBR_BIT_PLIST_GET, PURE_SUBR_BIT_RECORDP, PURE_SUBR_BIT_SQRT,
     PURE_SUBR_BIT_SYMBOL_WITH_POS_P, PURE_SUBR_BIT_TYPE_OF, PURE_SUBR_BIT_VECTORP, SafepointEntry,
-    WorldBases, itu_invalidation_seq, nmjit_alloc_cons, nmjit_alloc_float, nmjit_aset_vector,
-    nmjit_assq, nmjit_cbsym_a0, nmjit_cbsym_a1, nmjit_cl_type_of, nmjit_concat,
-    nmjit_cons_rest_args, nmjit_elt, nmjit_equal, nmjit_fboundp, nmjit_get, nmjit_gethash,
-    nmjit_length, nmjit_member, nmjit_memq, nmjit_nconc, nmjit_nreverse, nmjit_nth, nmjit_nthcdr,
-    nmjit_plist_get, nmjit_pop_handler, nmjit_push_catch, nmjit_push_condition_case, nmjit_put,
-    nmjit_save_current_buffer, nmjit_save_excursion, nmjit_save_restriction, nmjit_setcar,
-    nmjit_setcdr, nmjit_string_equal, nmjit_string_lessp, nmjit_substring, nmjit_switch_lookup,
-    nmjit_symbol_function, nmjit_symbol_value, nmjit_type_of, nmjit_unbind,
-    nmjit_unwind_protect_pop, nmjit_varbind, nmjit_varref, nmjit_varset,
+    WorldBases, itu_invalidation_seq, nmjit_alloc_cons, nmjit_alloc_float, nmjit_aref_slow,
+    nmjit_arith_generic, nmjit_aset_vector, nmjit_assq, nmjit_cbsym_a0, nmjit_cbsym_a1,
+    nmjit_cl_type_of, nmjit_concat, nmjit_cons_rest_args, nmjit_elt, nmjit_equal, nmjit_fboundp,
+    nmjit_get, nmjit_gethash, nmjit_length, nmjit_member, nmjit_memq, nmjit_nconc, nmjit_nreverse,
+    nmjit_nth, nmjit_nthcdr, nmjit_plist_get, nmjit_pop_handler, nmjit_push_catch,
+    nmjit_push_condition_case, nmjit_put, nmjit_save_current_buffer, nmjit_save_excursion,
+    nmjit_save_restriction, nmjit_setcar, nmjit_setcdr, nmjit_string_equal, nmjit_string_lessp,
+    nmjit_substring, nmjit_switch_lookup, nmjit_symbol_function, nmjit_symbol_value, nmjit_type_of,
+    nmjit_unbind, nmjit_unwind_protect_pop, nmjit_varbind, nmjit_varref, nmjit_varset,
 };
 use super::trampoline::{append_perf_map_entry, call_transition_trampolines, poll_trampoline};
 use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
-use crate::emacs_core::bytecode::{ByteCodeFunction, ByteCodeFunctionExt as _, FunctionParams, Op};
+use crate::emacs_core::bytecode::{
+    ArithGenericKind, ByteCodeFunction, ByteCodeFunctionExt as _, FunctionParams, Op,
+};
 use crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops;
 use crate::emacs_core::jit::RuntimeStateTieringExt as _;
 use crate::emacs_core::jit::compile::{analyze_cfg, jit_layout};
@@ -606,11 +608,16 @@ impl SsaBuildSnapshot {
                 _ => false,
             })
             .count();
-        let has_handlers = self.func.insts.iter().any(|inst| {
+        let has_binds_or_handlers = self.func.insts.iter().any(|inst| {
             matches!(
                 inst.op,
                 ir::Opcode::Opaque(
-                    Op::PushCatch(_)
+                    Op::VarBind(_)
+                        | Op::Unbind(_)
+                        | Op::SaveCurrentBuffer
+                        | Op::SaveExcursion
+                        | Op::SaveRestriction
+                        | Op::PushCatch(_)
                         | Op::PushConditionCase(_)
                         | Op::PushConditionCaseRaw(_)
                         | Op::PopHandler
@@ -627,15 +634,17 @@ impl SsaBuildSnapshot {
                 .iter()
                 .any(|fb| *fb == crate::emacs_core::jit::NumericFeedback::Float);
         // Run full SSA optimization passes + Cranelift `opt_level="speed"` (`ion`)
-        // ONLY on compact numeric/float loops (`<= 120` insts, handler-free) and
-        // tiny call-free leaves (`<= 60` insts). Larger or call-bearing functions
-        // (even if they mention a float literal like `0.5`) use `opt_level="none"`
-        // + `single_pass` so `EgraphPass` / `regalloc2::ion` never stall `nmjit-bg`.
+        // ONLY on compact bind/handler-free numeric/float loops (`<= 120` insts)
+        // and tiny call/bind/handler-free float or pure leaves (`<= 60` insts).
+        // Larger, call-bearing, or bind/handler-bearing functions use
+        // `fast_compile` (Zero-SSABuilder home-slot lowering + `single_pass`)
+        // so `EgraphPass`/`regalloc2::ion` never stall `nmjit-bg` and missing
+        // feedback never turns marker/float ops into hard fixnum deopt traps.
         let run_full_ssa_passes = self.func.insts.len() <= 120
-            && !has_handlers
+            && !has_binds_or_handlers
             && (has_float_feedback || (has_poll && !has_general_call));
         let fast_cranelift = !run_full_ssa_passes
-            && !(self.func.insts.len() <= 60 && general_call_count == 0 && !has_handlers);
+            && !(self.func.insts.len() <= 60 && !has_general_call && !has_binds_or_handlers);
         let used_sqrt = if run_full_ssa_passes {
             let _ = passes::reps_lift::run(&mut self.func, &self.feedback);
             if self.func.osr.is_some() {
@@ -755,6 +764,8 @@ fn compile_opt_ssa_with_direct_calls(
     let mut needs_world_heap = validation.needs_world_heap || func.arity.has_rest;
     let needs_pure_helpers = validation.needs_pure_helpers;
     let needs_ctx_helpers = validation.needs_ctx_helpers;
+    let needs_aref_slow = validation.needs_aref_slow;
+    let needs_arith_generic = validation.needs_arith_generic;
     let has_polls = validation.has_polls;
     let has_calls = validation.has_calls;
     let has_unbind = validation.has_unbind;
@@ -853,6 +864,12 @@ fn compile_opt_ssa_with_direct_calls(
         jit_builder.symbol("nmjit_type_of", nmjit_type_of as *const u8);
         jit_builder.symbol("nmjit_cl_type_of", nmjit_cl_type_of as *const u8);
         jit_builder.symbol("nmjit_gethash", nmjit_gethash as *const u8);
+    }
+    if needs_aref_slow {
+        jit_builder.symbol("nmjit_aref_slow", nmjit_aref_slow as *const u8);
+    }
+    if needs_arith_generic {
+        jit_builder.symbol("nmjit_arith_generic", nmjit_arith_generic as *const u8);
     }
     if needs_ctx_helpers {
         jit_builder.symbol("nmjit_varref", nmjit_varref as *const u8);
@@ -1192,6 +1209,25 @@ fn compile_opt_ssa_with_direct_calls(
                 .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
         );
     }
+    if needs_aref_slow {
+        helper_ids.aref_slow = Some(
+            module
+                .declare_function("nmjit_aref_slow", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+    }
+    if needs_arith_generic {
+        let mut sig_arith = Signature::new(c_conv);
+        for _ in 0..4 {
+            sig_arith.params.push(AbiParam::new(types::I64));
+        }
+        sig_arith.returns.push(AbiParam::new(types::I32));
+        helper_ids.arith_generic = Some(
+            module
+                .declare_function("nmjit_arith_generic", Linkage::Import, &sig_arith)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+    }
 
     let (call_general_id, resume_callee_deopt_id) = if has_call_general {
         let mut cg_sig = Signature::new(c_conv);
@@ -1446,6 +1482,8 @@ struct NmjitHelperIds {
     put: Option<FuncId>,
     cbsym_a0: Option<FuncId>,
     cbsym_a1: Option<FuncId>,
+    aref_slow: Option<FuncId>,
+    arith_generic: Option<FuncId>,
 }
 
 impl NmjitHelperIds {
@@ -1499,6 +1537,8 @@ impl NmjitHelperIds {
             put: decl(self.put),
             cbsym_a0: decl(self.cbsym_a0),
             cbsym_a1: decl(self.cbsym_a1),
+            aref_slow: decl(self.aref_slow),
+            arith_generic: decl(self.arith_generic),
         }
     }
 }
@@ -1548,6 +1588,8 @@ struct NmjitHelperRefs {
     put: Option<cranelift_codegen::ir::FuncRef>,
     cbsym_a0: Option<cranelift_codegen::ir::FuncRef>,
     cbsym_a1: Option<cranelift_codegen::ir::FuncRef>,
+    aref_slow: Option<cranelift_codegen::ir::FuncRef>,
+    arith_generic: Option<cranelift_codegen::ir::FuncRef>,
 }
 
 struct SsaValidationSummary {
@@ -1555,6 +1597,8 @@ struct SsaValidationSummary {
     needs_world_heap: bool,
     needs_pure_helpers: bool,
     needs_ctx_helpers: bool,
+    needs_aref_slow: bool,
+    needs_arith_generic: bool,
     has_polls: bool,
     has_calls: bool,
     has_unbind: bool,
@@ -1632,6 +1676,8 @@ fn validate_ssa_func(
     let mut needs_world_heap = false;
     let mut needs_pure_helpers = false;
     let mut needs_ctx_helpers = false;
+    let mut needs_aref_slow = false;
+    let mut needs_arith_generic = false;
     let mut has_polls = false;
     let mut has_calls = false;
     let mut has_unbind = false;
@@ -1717,7 +1763,7 @@ fn validate_ssa_func(
                 | ir::Opcode::StoreVecElem => {
                     needs_world_heap = true;
                 }
-                ir::Opcode::LoadSymValue(sym) | ir::Opcode::StoreSymValue(sym) => {
+                ir::Opcode::LoadSymValue(sym) => {
                     if Value::from_sym_id(*sym).is_heap_object() {
                         return Err(ParallelCompileError::Define(
                             "SymValue opcode with uninterned heap symbol is not GC-independent"
@@ -1726,6 +1772,17 @@ fn validate_ssa_func(
                     }
                     needs_ctx_helpers = true;
                     needs_world_heap = true;
+                }
+                ir::Opcode::StoreSymValue(sym) => {
+                    if Value::from_sym_id(*sym).is_heap_object() {
+                        return Err(ParallelCompileError::Define(
+                            "SymValue opcode with uninterned heap symbol is not GC-independent"
+                                .into(),
+                        ));
+                    }
+                    needs_ctx_helpers = true;
+                    needs_world_heap = true;
+                    has_unbind = true;
                 }
                 ir::Opcode::Const(idx) => {
                     let i = *idx as usize;
@@ -1862,6 +1919,26 @@ fn validate_ssa_func(
                                 needs_ctx_helpers = true;
                                 needs_world_heap = true;
                             }
+                            Op::Aref => {
+                                needs_aref_slow = true;
+                            }
+                            Op::Add
+                            | Op::Sub
+                            | Op::Mul
+                            | Op::Div
+                            | Op::Rem
+                            | Op::Add1
+                            | Op::Sub1
+                            | Op::Negate
+                            | Op::Eqlsign
+                            | Op::Lss
+                            | Op::Gtr
+                            | Op::Leq
+                            | Op::Geq
+                            | Op::Max
+                            | Op::Min => {
+                                needs_arith_generic = true;
+                            }
                             _ => {}
                         },
                         OpaqueOpSupport::SideEffecting => {
@@ -1943,11 +2020,13 @@ fn validate_ssa_func(
                                 Op::VarSet(idx) => {
                                     min_constants_len = min_constants_len.max(idx as usize + 1);
                                     needs_ctx_helpers = true;
+                                    has_unbind = true;
                                 }
                                 Op::VarBind(idx) => {
                                     min_constants_len = min_constants_len.max(idx as usize + 1);
                                     needs_ctx_helpers = true;
                                     has_binds = true;
+                                    has_unbind = true;
                                 }
                                 Op::Unbind(_) => {
                                     needs_ctx_helpers = true;
@@ -1990,6 +2069,8 @@ fn validate_ssa_func(
         needs_world_heap,
         needs_pure_helpers,
         needs_ctx_helpers,
+        needs_aref_slow,
+        needs_arith_generic,
         has_polls,
         has_calls,
         has_unbind,
@@ -2423,11 +2504,16 @@ fn compute_poll_roots(func: &ir::Func) -> HashMap<ir::Inst, Vec<ir::Value>> {
 #[inline]
 fn is_poll_root_safepoint(func: &ir::Func, inst: &ir::InstData) -> bool {
     match &inst.op {
-        ir::Opcode::Poll => true,
+        ir::Opcode::Poll | ir::Opcode::StoreSymValue(_) => true,
         ir::Opcode::Opaque(op) | ir::Opcode::OpaqueBool(op) => match op {
             Op::Call(_) => detect_inlined_pure_subr(func, inst).is_none(),
             Op::CallBuiltinSym(sym, n) => detect_inlined_cbsym(*sym, *n).is_none(),
-            Op::CallBuiltin(_, _) | Op::Apply(_) | Op::Fset | Op::Unbind(_) => true,
+            Op::CallBuiltin(_, _)
+            | Op::Apply(_)
+            | Op::Fset
+            | Op::Unbind(_)
+            | Op::VarBind(_)
+            | Op::VarSet(_) => true,
             _ => false,
         },
         _ => false,
@@ -2479,9 +2565,24 @@ struct SsaLowerer<'a, 'b> {
     has_transitions: bool,
     is_speculative_direct_call_leaf: bool,
     poll_roots: &'a HashMap<ir::Inst, Vec<ir::Value>>,
-    /// Pre-allocated `ExplicitSlot`s: slot 0 = `callee_func`, slots `1..=max_poll_roots`
-    /// = live heap roots across `Opcode::Poll` and `Op::Call(_)`.
+    /// Pre-allocated `ExplicitSlot`s: slot 0 = `callee_func`; when
+    /// `!use_home_slots`, slots `1..=max_poll_roots` hold spilled heap roots
+    /// across `Opcode::Poll` and `Op::Call(_)`.
     root_slots: Vec<StackSlot>,
+    /// When `options.fast_compile` is true, every `is_poll_rooted` SSA value
+    /// gets a dedicated `ExplicitSlot` here (bypassing Cranelift `SSABuilder`
+    /// completely — zero `declare_var`, zero artificial phi nodes, zero
+    /// pre-call root copies, zero post-call reloads, while remaining 100%
+    /// moving-GC writeback safe via `UserStackMap`).
+    use_home_slots: bool,
+    home_slots: Vec<Option<StackSlot>>,
+    /// Per-basic-block cache for `home_slots` values, cleared on every block
+    /// boundary and safepoint via `cached_val_indices` (O(used_in_block)).
+    block_val_cache: Vec<Option<ClifValue>>,
+    cached_val_indices: Vec<usize>,
+    /// Per-basic-block cache for `rt.callee_constants_ptr` (eliminates
+    /// cross-block `SSABuilder` phi nodes for `consts_ptr`).
+    block_consts_ptr: Option<ClifValue>,
     call_args_slot: Option<StackSlot>,
     call_result_slot: Option<StackSlot>,
     callee_deopt_slot: Option<StackSlot>,
@@ -2495,9 +2596,6 @@ struct SsaLowerer<'a, 'b> {
     c_args_ptr: Option<ClifValue>,
     c_nargs: Option<ClifValue>,
     c_out_result: Option<ClifValue>,
-    v_callee: Variable,
-    v_consts_ptr: Variable,
-    v_poll_ptr: Variable,
     c_itu_ptr: Option<ClifValue>,
     has_itu_ptr: bool,
     compile_itu_seq: Option<u64>,
@@ -2539,7 +2637,12 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         compile_itu_seq: Option<u64>,
         deopt_descs: &'a mut Vec<DeoptDesc>,
     ) -> Result<Self, ParallelCompileError> {
-        let total_root_slots = 1 + max_poll_roots;
+        let use_home_slots = options.fast_compile;
+        let total_root_slots = if use_home_slots {
+            1
+        } else {
+            1 + max_poll_roots
+        };
         let root_slots = (0..total_root_slots)
             .map(|_| {
                 fb.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3))
@@ -2563,9 +2666,10 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             ))
         });
 
-        // Only SSA values reloaded across GC safepoints need a Cranelift
-        // `Variable`; all other SSA values are defined once in RPO order and
-        // bypass `SSABuilder` completely.
+        // On `fast_compile`, every `is_poll_rooted` value gets a dedicated
+        // `home_slot` in the `UserStackMap` (0 Cranelift `Variable`s, 0
+        // `SSABuilder` phi nodes). On optimizing `speed` compiles, keep
+        // Cranelift `Variable`s for `regalloc2::ion` register allocation.
         let mut is_poll_rooted = vec![false; func.values.len()];
         for roots in poll_roots.values() {
             for &r in roots {
@@ -2573,13 +2677,22 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             }
         }
         let mut vars = vec![None; func.values.len()];
+        let mut home_slots = vec![None; func.values.len()];
         let mut clif_vals = vec![None; func.values.len()];
         for (i, vd) in func.values.iter().enumerate() {
             if matches!(vd.def, ir::ValueDef::Alias(_)) || !is_poll_rooted[i] {
                 continue;
             }
-            let ty = clif_type_for_rep(vd.rep)?;
-            vars[i] = Some(fb.declare_var(ty));
+            if use_home_slots {
+                home_slots[i] = Some(fb.create_sized_stack_slot(StackSlotData::new(
+                    StackSlotKind::ExplicitSlot,
+                    8,
+                    3,
+                )));
+            } else {
+                let ty = clif_type_for_rep(vd.rep)?;
+                vars[i] = Some(fb.declare_var(ty));
+            }
         }
 
         let rpo_blocks = compute_rpo_blocks(func);
@@ -2594,16 +2707,13 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let p = func.resolve(param).unwrap_or(param);
                 let ty = clif_type_for_rep(func.values[p.index()].rep)?;
                 let cp = fb.append_block_param(cb, ty);
-                if vars[p.index()].is_none() {
+                if vars[p.index()].is_none() && home_slots[p.index()].is_none() {
                     clif_vals[p.index()] = Some(cp);
                 }
             }
             clif_blocks[b_idx] = Some(cb);
         }
 
-        let v_callee = fb.declare_var(types::I64);
-        let v_consts_ptr = fb.declare_var(types::I64);
-        let v_poll_ptr = fb.declare_var(types::I64);
         let has_itu_ptr = compile_itu_seq.is_some();
 
         let err_blk = fb.create_block();
@@ -2629,6 +2739,11 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             is_speculative_direct_call_leaf,
             poll_roots,
             root_slots,
+            use_home_slots,
+            home_slots,
+            block_val_cache: vec![None; func.values.len()],
+            cached_val_indices: Vec::new(),
+            block_consts_ptr: None,
             call_args_slot,
             call_result_slot,
             callee_deopt_slot,
@@ -2642,9 +2757,6 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             c_args_ptr: None,
             c_nargs: None,
             c_out_result: None,
-            v_callee,
-            v_consts_ptr,
-            v_poll_ptr,
             c_itu_ptr: None,
             has_itu_ptr,
             compile_itu_seq,
@@ -2685,21 +2797,183 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         self.func.resolve(v).unwrap_or(v)
     }
 
+    #[inline]
+    fn clear_block_cache(&mut self) {
+        for idx in self.cached_val_indices.drain(..) {
+            self.block_val_cache[idx] = None;
+        }
+        self.block_consts_ptr = None;
+    }
+
+    #[inline]
+    fn save_block_cache(&self) -> (usize, Option<ClifValue>) {
+        (self.cached_val_indices.len(), self.block_consts_ptr)
+    }
+
+    #[inline]
+    fn restore_block_cache(&mut self, saved: (usize, Option<ClifValue>)) {
+        while self.cached_val_indices.len() > saved.0 {
+            if let Some(idx) = self.cached_val_indices.pop() {
+                self.block_val_cache[idx] = None;
+            }
+        }
+        self.block_consts_ptr = saved.1;
+    }
+
+    #[inline]
+    fn consts_ptr_val(&mut self) -> ClifValue {
+        if let Some(p) = self.block_consts_ptr {
+            return p;
+        }
+        let rt = self.rt_val();
+        let p = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
+        );
+        self.block_consts_ptr = Some(p);
+        p
+    }
+
+    #[inline]
+    fn callee_val(&mut self) -> ClifValue {
+        if self.use_home_slots {
+            self.fb
+                .ins()
+                .stack_load(types::I64, types::I64, self.root_slots[0], 0)
+        } else {
+            let rt = self.rt_val();
+            self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                rt,
+                OwnerRuntimeV2::OFF_CALLEE_FUNC,
+            )
+        }
+    }
+
+    #[inline]
+    fn spill_roots_before_safepoint(&mut self, roots: &[ir::Value]) {
+        if self.use_home_slots {
+            return;
+        }
+        let rt = self.rt_val();
+        let callee = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_CALLEE_FUNC,
+        );
+        self.fb
+            .ins()
+            .stack_store(types::I64, callee, self.root_slots[0], 0);
+        for (i, &rv) in roots.iter().enumerate() {
+            let cv = self.use_val(rv);
+            self.fb
+                .ins()
+                .stack_store(types::I64, cv, self.root_slots[1 + i], 0);
+        }
+    }
+
+    #[inline]
+    fn attach_safepoint_stack_map(
+        &mut self,
+        call_inst: cranelift_codegen::ir::Inst,
+        roots: &[ir::Value],
+    ) {
+        self.fb.func.dfg.append_user_stack_map_entry(
+            call_inst,
+            UserStackMapEntry {
+                ty: types::I64,
+                slot: self.root_slots[0],
+                offset: 0,
+            },
+        );
+        if self.use_home_slots {
+            for &rv in roots {
+                let r = self.resolve(rv);
+                let slot = self.home_slots[r.index()].expect("poll-rooted home slot");
+                self.fb.func.dfg.append_user_stack_map_entry(
+                    call_inst,
+                    UserStackMapEntry {
+                        ty: types::I64,
+                        slot,
+                        offset: 0,
+                    },
+                );
+            }
+        } else {
+            for slot_i in 1..=roots.len() {
+                self.fb.func.dfg.append_user_stack_map_entry(
+                    call_inst,
+                    UserStackMapEntry {
+                        ty: types::I64,
+                        slot: self.root_slots[slot_i],
+                        offset: 0,
+                    },
+                );
+            }
+        }
+    }
+
+    #[inline]
+    fn reload_roots_after_safepoint(&mut self, roots: &[ir::Value]) {
+        self.clear_block_cache();
+        if self.use_home_slots {
+            return;
+        }
+        let rt = self.rt_val();
+        let reloaded_callee =
+            self.fb
+                .ins()
+                .stack_load(types::I64, types::I64, self.root_slots[0], 0);
+        self.fb.ins().store(
+            MemFlagsData::trusted(),
+            reloaded_callee,
+            rt,
+            OwnerRuntimeV2::OFF_CALLEE_FUNC,
+        );
+        for (i, &rv) in roots.iter().enumerate() {
+            let reloaded =
+                self.fb
+                    .ins()
+                    .stack_load(types::I64, types::I64, self.root_slots[1 + i], 0);
+            self.def_val(rv, reloaded);
+        }
+    }
+
     fn use_val(&mut self, v: ir::Value) -> ClifValue {
         let r = self.resolve(v);
-        if let Some(var) = self.vars[r.index()] {
+        let idx = r.index();
+        if let Some(slot) = self.home_slots[idx] {
+            if let Some(cv) = self.block_val_cache[idx] {
+                return cv;
+            }
+            let cv = self.fb.ins().stack_load(types::I64, types::I64, slot, 0);
+            self.block_val_cache[idx] = Some(cv);
+            self.cached_val_indices.push(idx);
+            cv
+        } else if let Some(var) = self.vars[idx] {
             self.fb.use_var(var)
         } else {
-            self.clif_vals[r.index()].expect("canonical SSA value defined in dominating block")
+            self.clif_vals[idx].expect("canonical SSA value defined in dominating block")
         }
     }
 
     fn def_val(&mut self, v: ir::Value, cv: ClifValue) {
         let r = self.resolve(v);
-        if let Some(var) = self.vars[r.index()] {
+        let idx = r.index();
+        if let Some(slot) = self.home_slots[idx] {
+            self.fb.ins().stack_store(types::I64, cv, slot, 0);
+            if self.block_val_cache[idx].is_none() {
+                self.cached_val_indices.push(idx);
+            }
+            self.block_val_cache[idx] = Some(cv);
+        } else if let Some(var) = self.vars[idx] {
             self.fb.def_var(var, cv);
         } else {
-            self.clif_vals[r.index()] = Some(cv);
+            self.clif_vals[idx] = Some(cv);
         }
     }
 
@@ -2783,27 +3057,17 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 .brif(no_heap, self.arity_deopt_blk, &[], after_heap, &[]);
             self.fb.switch_to_block(after_heap);
         }
-        let callee = self.fb.ins().load(
-            types::I64,
-            MemFlagsData::trusted(),
-            rt,
-            OwnerRuntimeV2::OFF_CALLEE_FUNC,
-        );
-        self.fb.def_var(self.v_callee, callee);
-        let consts_ptr = self.fb.ins().load(
-            types::I64,
-            MemFlagsData::trusted(),
-            rt,
-            OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
-        );
-        self.fb.def_var(self.v_consts_ptr, consts_ptr);
-        let poll_ptr = self.fb.ins().load(
-            types::I64,
-            MemFlagsData::trusted(),
-            rt,
-            OwnerRuntimeV2::OFF_POLL_WORD_PTR,
-        );
-        self.fb.def_var(self.v_poll_ptr, poll_ptr);
+        if self.use_home_slots {
+            let callee = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                rt,
+                OwnerRuntimeV2::OFF_CALLEE_FUNC,
+            );
+            self.fb
+                .ins()
+                .stack_store(types::I64, callee, self.root_slots[0], 0);
+        }
 
         if self.has_itu_ptr {
             let wb_ptr = self.fb.ins().load(
@@ -2874,6 +3138,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
     fn emit_block(&mut self, b_idx: usize) -> Result<(), ParallelCompileError> {
         let cb = self.clif_blocks[b_idx].expect("reachable block");
         self.fb.switch_to_block(cb);
+        self.clear_block_cache();
 
         // Bind IR block parameters from Cranelift block params.
         let param_count = self.func.blocks[b_idx].params.len();
@@ -3013,11 +3278,13 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     .ins()
                     .brif(is_miss, miss_blk, &[], non_miss_blk, &[]);
 
+                let saved_sw_cache = self.save_block_cache();
                 self.fb.switch_to_block(miss_blk);
                 let default_args = self.edge_args(default);
                 let default_target =
                     self.clif_blocks[default.target.index()].expect("reachable switch default");
                 self.fb.ins().jump(default_target, &default_args);
+                self.restore_block_cache(saved_sw_cache);
 
                 self.fb.switch_to_block(non_miss_blk);
                 let is_hit = self.fb.ins().icmp_imm(IntCC::Equal, status, 1);
@@ -3050,10 +3317,12 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     self.fb.switch_to_block(landing_blk);
                     let args = self.edge_args(edge);
                     self.fb.ins().jump(target, &args);
+                    self.restore_block_cache(saved_sw_cache);
                 }
 
                 self.fb.switch_to_block(deopt_blk);
                 self.emit_deopt_here(switch_frame, DeoptReason::TypeOrOverflow)?;
+                self.restore_block_cache(saved_sw_cache);
             }
         }
         Ok(())
@@ -3090,6 +3359,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
     ) -> Result<ClifBlock, ParallelCompileError> {
         let target = self.resolve_deopt_target(frame)?;
         let saved = self.fb.current_block().expect("active block");
+        let saved_cache = self.save_block_cache();
         let cold = self.fb.create_block();
         self.fb.set_cold_block(cold);
         self.fb.switch_to_block(cold);
@@ -3107,6 +3377,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             }
         }
         self.fb.switch_to_block(saved);
+        self.restore_block_cache(saved_cache);
         Ok(cold)
     }
 
@@ -3639,7 +3910,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             ir::Opcode::Const(idx) => {
                 let i = *idx as usize;
                 let word = if i < self.options.source_constants_len {
-                    let base = self.fb.use_var(self.v_consts_ptr);
+                    let base = self.consts_ptr_val();
                     self.fb
                         .ins()
                         .load(types::I64, MemFlagsData::trusted(), base, (i as i32) * 8)
@@ -3658,7 +3929,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 })
             }
             ir::Opcode::EnvConst(idx) => {
-                let base = self.fb.use_var(self.v_consts_ptr);
+                let base = self.consts_ptr_val();
                 let word = self.fb.ins().load(
                     types::I64,
                     MemFlagsData::trusted(),
@@ -3875,13 +4146,39 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     .ins()
                     .iconst(types::I64, Value::from_sym_id(*sym).bits() as i64);
                 let val = self.emit_as_tagged(inst.args[0])?;
+                let rt = self.rt_val();
                 let helper = self
                     .helpers
                     .varset
                     .expect("varset helper declared when StoreSymValue present");
-                self.emit_varset_words(helper, sym_bits, val, inst.frame)?;
-                inst.result
-                    .map(|_| self.emit_tagged_for_rep(val, out_rep.unwrap_or(ir::Rep::Tagged)))
+                let call = self.fb.ins().call(helper, &[rt, sym_bits, val]);
+                let status = self.fb.inst_results(call)[0];
+                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                let slow_blk = self.fb.create_block();
+                let cont_blk = self.fb.create_block();
+                self.fb.append_block_param(cont_blk, types::I64);
+                self.fb.set_cold_block(slow_blk);
+                self.fb
+                    .ins()
+                    .brif(failed, slow_blk, &[], cont_blk, &[BlockArg::Value(val)]);
+                self.fb.switch_to_block(slow_blk);
+                let slow_val = self.emit_call_op(
+                    inst_id,
+                    inst.pc,
+                    1,
+                    &inst.args[..1],
+                    None,
+                    CALL_KIND_VARSET,
+                    Some(sym_bits),
+                )?;
+                self.fb.ins().jump(cont_blk, &[BlockArg::Value(slow_val)]);
+                self.fb.switch_to_block(cont_blk);
+                self.clear_block_cache();
+                self.emit_mark_osr_progress();
+                let merged_val = self.fb.block_params(cont_blk)[0];
+                inst.result.map(|_| {
+                    self.emit_tagged_for_rep(merged_val, out_rep.unwrap_or(ir::Rep::Tagged))
+                })
             }
             ir::Opcode::BoolToLisp => {
                 let flag = self.use_val(inst.args[0]);
@@ -4317,6 +4614,63 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 )?;
                 self.fb.ins().jump(cont_blk, &[]);
                 self.fb.switch_to_block(cont_blk);
+                self.clear_block_cache();
+                self.emit_mark_osr_progress();
+                None
+            }
+            ir::Opcode::Opaque(Op::VarSet(idx)) => {
+                let sym_bits = self.emit_load_const_slot(*idx);
+                let val = self.emit_as_tagged(inst.args[0])?;
+                let rt = self.rt_val();
+                let h = self.helpers.varset.expect("varset helper declared");
+                let call = self.fb.ins().call(h, &[rt, sym_bits, val]);
+                let status = self.fb.inst_results(call)[0];
+                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                let slow_blk = self.fb.create_block();
+                let cont_blk = self.fb.create_block();
+                self.fb.set_cold_block(slow_blk);
+                self.fb.ins().brif(failed, slow_blk, &[], cont_blk, &[]);
+                self.fb.switch_to_block(slow_blk);
+                let _ = self.emit_call_op(
+                    inst_id,
+                    inst.pc,
+                    1,
+                    &inst.args[..1],
+                    None,
+                    CALL_KIND_VARSET,
+                    Some(sym_bits),
+                )?;
+                self.fb.ins().jump(cont_blk, &[]);
+                self.fb.switch_to_block(cont_blk);
+                self.clear_block_cache();
+                self.emit_mark_osr_progress();
+                None
+            }
+            ir::Opcode::Opaque(Op::VarBind(idx)) => {
+                let sym_bits = self.emit_load_const_slot(*idx);
+                let val = self.emit_as_tagged(inst.args[0])?;
+                let rt = self.rt_val();
+                let h = self.helpers.varbind.expect("varbind helper declared");
+                let call = self.fb.ins().call(h, &[rt, sym_bits, val]);
+                let status = self.fb.inst_results(call)[0];
+                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                let slow_blk = self.fb.create_block();
+                let cont_blk = self.fb.create_block();
+                self.fb.set_cold_block(slow_blk);
+                self.fb.ins().brif(failed, slow_blk, &[], cont_blk, &[]);
+                self.fb.switch_to_block(slow_blk);
+                let _ = self.emit_call_op(
+                    inst_id,
+                    inst.pc,
+                    1,
+                    &inst.args[..1],
+                    None,
+                    CALL_KIND_VARBIND,
+                    Some(sym_bits),
+                )?;
+                self.fb.ins().jump(cont_blk, &[]);
+                self.fb.switch_to_block(cont_blk);
+                self.clear_block_cache();
                 self.emit_mark_osr_progress();
                 None
             }
@@ -4355,7 +4709,13 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         inst_id: ir::Inst,
         frame: Option<ir::FrameId>,
     ) -> Result<(), ParallelCompileError> {
-        let poll_ptr = self.fb.use_var(self.v_poll_ptr);
+        let rt = self.rt_val();
+        let poll_ptr = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_POLL_WORD_PTR,
+        );
         let poll_word = self
             .fb
             .ins()
@@ -4369,79 +4729,31 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
 
         self.fb.ins().brif(poll_word, cold_poll, &[], hot_cont, &[]);
 
-        // Cold poll block: spill `callee_func` (slot 0) + live heap roots ONLY here.
+        // Cold poll block: spill live heap roots (no-op on `use_home_slots`)
+        // and invoke the poll trampoline with `UserStackMap`.
         self.fb.switch_to_block(cold_poll);
         let roots = self
             .poll_roots
             .get(&inst_id)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-
-        let callee = self.fb.use_var(self.v_callee);
-        self.fb
-            .ins()
-            .stack_store(types::I64, callee, self.root_slots[0], 0);
-        for (i, &rv) in roots.iter().enumerate() {
-            let cv = self.use_val(rv);
-            self.fb
-                .ins()
-                .stack_store(types::I64, cv, self.root_slots[1 + i], 0);
-        }
+        self.spill_roots_before_safepoint(roots);
 
         // Pre-allocate this poll's `deopt_id` so we can tag the poll `call`
         // with `SourceLoc::new(poll_deopt_id)` and bind each `SafepointEntry`
         // 1-to-1 to its exact `DeoptDesc` (`R3`).
         let poll_deopt_id = frame.map(|_| self.alloc_deopt_id());
 
-        let rt = self.rt_val();
         let sp = self.fb.ins().get_stack_pointer(types::I64);
         let call_inst = self.fb.ins().call(self.poll_ref, &[rt, sp]);
         if let Some(id) = poll_deopt_id {
             self.fb.func.set_srcloc(call_inst, SourceLoc::new(id));
         }
-        for slot_idx in 0..=roots.len() {
-            self.fb.func.dfg.append_user_stack_map_entry(
-                call_inst,
-                UserStackMapEntry {
-                    ty: types::I64,
-                    slot: self.root_slots[slot_idx],
-                    offset: 0,
-                },
-            );
-        }
+        self.attach_safepoint_stack_map(call_inst, roots);
 
-        // Reload `callee_func`, refreshed `callee_constants_ptr`, and EVERY
-        // spilled root (write-back safe across moving GC!).
-        let reloaded_callee =
-            self.fb
-                .ins()
-                .stack_load(types::I64, types::I64, self.root_slots[0], 0);
-        self.fb.def_var(self.v_callee, reloaded_callee);
-        let reloaded_consts = self.fb.ins().load(
-            types::I64,
-            MemFlagsData::trusted(),
-            rt,
-            OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
-        );
-        self.fb.def_var(self.v_consts_ptr, reloaded_consts);
-        // `B1'`: `on_poll` refreshes `rt.poll_word_ptr` via
-        // `refresh_after_transition`; reload `v_poll_ptr` so subsequent
-        // back-edge polls immediately observe `ALWAYS_POLL_ONE` or restored
-        // `ASYNC_ATTENTION`.
-        let reloaded_poll = self.fb.ins().load(
-            types::I64,
-            MemFlagsData::trusted(),
-            rt,
-            OwnerRuntimeV2::OFF_POLL_WORD_PTR,
-        );
-        self.fb.def_var(self.v_poll_ptr, reloaded_poll);
-        for (i, &rv) in roots.iter().enumerate() {
-            let reloaded =
-                self.fb
-                    .ins()
-                    .stack_load(types::I64, types::I64, self.root_slots[1 + i], 0);
-            self.def_val(rv, reloaded);
-        }
+        // Reload roots (write-back safe across moving GC; on `use_home_slots`
+        // clears the per-block cache so subsequent uses reload lazily).
+        self.reload_roots_after_safepoint(roots);
 
         let poll_status = self.fb.ins().load(
             types::I64,
@@ -4477,6 +4789,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         }
 
         self.fb.switch_to_block(hot_cont);
+        self.clear_block_cache();
         Ok(())
     }
 
@@ -4542,89 +4855,372 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             Op::CarSafe => self.emit_car_cdr(args[0], CONS_CAR_OFFSET, true, frame)?,
             Op::CdrSafe => self.emit_car_cdr(args[0], CONS_CDR_OFFSET, true, frame)?,
             Op::Add1 | Op::Sub1 | Op::Negate => {
-                let a = self.require_fixnum_raw(args[0], frame)?;
-                let raw = match op {
-                    Op::Add1 => self.fb.ins().iadd_imm(a, 1),
-                    Op::Sub1 => self.fb.ins().iadd_imm(a, -1),
-                    Op::Negate => self.fb.ins().ineg(a),
+                let kind = match op {
+                    Op::Add1 => ArithGenericKind::Add1,
+                    Op::Sub1 => ArithGenericKind::Sub1,
+                    Op::Negate => ArithGenericKind::Negate,
                     _ => unreachable!(),
                 };
-                self.emit_fixnum_range_guard(raw, frame)?;
-                self.emit_from_raw_int(raw, out)
+                if matches!(self.entry_kind, CompiledEntryKind::OsrEntry { .. })
+                    || matches!(out, ir::Rep::RawInt | ir::Rep::TaggedFix)
+                {
+                    let a = self.require_fixnum_raw(args[0], frame)?;
+                    let raw = match op {
+                        Op::Add1 => self.fb.ins().iadd_imm(a, 1),
+                        Op::Sub1 => self.fb.ins().iadd_imm(a, -1),
+                        Op::Negate => self.fb.ins().ineg(a),
+                        _ => unreachable!(),
+                    };
+                    self.emit_fixnum_range_guard(raw, frame)?;
+                    self.emit_from_raw_int(raw, out)
+                } else {
+                    let a_val = self.emit_as_tagged(args[0])?;
+                    let is_fix = self.emit_is_fixnum(a_val);
+                    let fast_blk = self.fb.create_block();
+                    let slow_blk = self.fb.create_block();
+                    let merge_blk = self.fb.create_block();
+                    self.fb.set_cold_block(slow_blk);
+                    self.fb.append_block_param(merge_blk, types::I64);
+                    self.fb.ins().brif(is_fix, fast_blk, &[], slow_blk, &[]);
+
+                    let saved_cache = self.save_block_cache();
+                    self.fb.switch_to_block(fast_blk);
+                    let a_raw = self.fb.ins().sshr_imm(a_val, i64::from(FIXNUM_SHIFT));
+                    let raw = match op {
+                        Op::Add1 => self.fb.ins().iadd_imm(a_raw, 1),
+                        Op::Sub1 => self.fb.ins().iadd_imm(a_raw, -1),
+                        Op::Negate => self.fb.ins().ineg(a_raw),
+                        _ => unreachable!(),
+                    };
+                    let too_hi = self.fb.ins().icmp_imm(
+                        IntCC::SignedGreaterThan,
+                        raw,
+                        TaggedValue::MOST_POSITIVE_FIXNUM,
+                    );
+                    let too_lo = self.fb.ins().icmp_imm(
+                        IntCC::SignedLessThan,
+                        raw,
+                        TaggedValue::MOST_NEGATIVE_FIXNUM,
+                    );
+                    let ovf = self.fb.ins().bor(too_hi, too_lo);
+                    let tagged = emit_tag_fixnum(self.fb, raw);
+                    self.fb
+                        .ins()
+                        .brif(ovf, slow_blk, &[], merge_blk, &[BlockArg::Value(tagged)]);
+                    self.restore_block_cache(saved_cache);
+
+                    self.fb.switch_to_block(slow_blk);
+                    let rt = self.rt_val();
+                    let h = self
+                        .helpers
+                        .arith_generic
+                        .expect("arith_generic helper declared");
+                    let k = self.fb.ins().iconst(types::I64, kind as i64);
+                    let zero = self.fb.ins().iconst(types::I64, Value::NIL.bits() as i64);
+                    let call = self.fb.ins().call(h, &[rt, k, a_val, zero]);
+                    let status = self.fb.inst_results(call)[0];
+                    let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                    self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
+                    let slow_res = self.fb.ins().load(
+                        types::I64,
+                        MemFlagsData::trusted(),
+                        rt,
+                        OwnerRuntimeV2::OFF_HELPER_OUT,
+                    );
+                    self.fb.ins().jump(merge_blk, &[BlockArg::Value(slow_res)]);
+                    self.restore_block_cache(saved_cache);
+
+                    self.fb.switch_to_block(merge_blk);
+                    let merged = self.fb.block_params(merge_blk)[0];
+                    self.emit_tagged_for_rep(merged, out)
+                }
             }
             Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem | Op::Max | Op::Min => {
-                let a = self.require_fixnum_raw(args[0], frame)?;
-                let b = self.require_fixnum_raw(args[1], frame)?;
-                let raw = match op {
-                    Op::Add => {
-                        let s = self.fb.ins().iadd(a, b);
-                        self.emit_fixnum_range_guard(s, frame)?;
-                        s
-                    }
-                    Op::Sub => {
-                        let d = self.fb.ins().isub(a, b);
-                        self.emit_fixnum_range_guard(d, frame)?;
-                        d
-                    }
-                    Op::Mul => {
-                        let (lo, ovf) = self.fb.ins().smul_overflow(a, b);
-                        self.guard_deopt_if(ovf, frame, DeoptReason::TypeOrOverflow)?;
-                        self.emit_fixnum_range_guard(lo, frame)?;
-                        lo
-                    }
-                    Op::Div => {
-                        let is_zero = self.fb.ins().icmp_imm(IntCC::Equal, b, 0);
-                        let is_min = self.fb.ins().icmp_imm(
-                            IntCC::Equal,
-                            a,
-                            TaggedValue::MOST_NEGATIVE_FIXNUM,
-                        );
-                        let is_neg1 = self.fb.ins().icmp_imm(IntCC::Equal, b, -1);
-                        let min_neg1 = self.fb.ins().band(is_min, is_neg1);
-                        let bad = self.fb.ins().bor(is_zero, min_neg1);
-                        self.guard_deopt_if(bad, frame, DeoptReason::TypeOrOverflow)?;
-                        self.fb.ins().sdiv(a, b)
-                    }
-                    Op::Rem => {
-                        let is_zero = self.fb.ins().icmp_imm(IntCC::Equal, b, 0);
-                        self.guard_deopt_if(is_zero, frame, DeoptReason::TypeOrOverflow)?;
-                        self.fb.ins().srem(a, b)
-                    }
-                    Op::Max => {
-                        let gt = self.fb.ins().icmp(IntCC::SignedGreaterThan, a, b);
-                        self.fb.ins().select(gt, a, b)
-                    }
-                    Op::Min => {
-                        let lt = self.fb.ins().icmp(IntCC::SignedLessThan, a, b);
-                        self.fb.ins().select(lt, a, b)
-                    }
+                let kind = match op {
+                    Op::Add => ArithGenericKind::Add,
+                    Op::Sub => ArithGenericKind::Sub,
+                    Op::Mul => ArithGenericKind::Mul,
+                    Op::Div => ArithGenericKind::Div,
+                    Op::Rem => ArithGenericKind::Rem,
+                    Op::Max => ArithGenericKind::Max,
+                    Op::Min => ArithGenericKind::Min,
                     _ => unreachable!(),
                 };
-                self.emit_from_raw_int(raw, out)
+                if matches!(self.entry_kind, CompiledEntryKind::OsrEntry { .. })
+                    || matches!(out, ir::Rep::RawInt | ir::Rep::TaggedFix)
+                {
+                    let a = self.require_fixnum_raw(args[0], frame)?;
+                    let b = self.require_fixnum_raw(args[1], frame)?;
+                    let raw = match op {
+                        Op::Add => {
+                            let s = self.fb.ins().iadd(a, b);
+                            self.emit_fixnum_range_guard(s, frame)?;
+                            s
+                        }
+                        Op::Sub => {
+                            let d = self.fb.ins().isub(a, b);
+                            self.emit_fixnum_range_guard(d, frame)?;
+                            d
+                        }
+                        Op::Mul => {
+                            let (lo, ovf) = self.fb.ins().smul_overflow(a, b);
+                            self.guard_deopt_if(ovf, frame, DeoptReason::TypeOrOverflow)?;
+                            self.emit_fixnum_range_guard(lo, frame)?;
+                            lo
+                        }
+                        Op::Div => {
+                            let is_zero = self.fb.ins().icmp_imm(IntCC::Equal, b, 0);
+                            let is_min = self.fb.ins().icmp_imm(
+                                IntCC::Equal,
+                                a,
+                                TaggedValue::MOST_NEGATIVE_FIXNUM,
+                            );
+                            let is_neg1 = self.fb.ins().icmp_imm(IntCC::Equal, b, -1);
+                            let min_neg1 = self.fb.ins().band(is_min, is_neg1);
+                            let bad = self.fb.ins().bor(is_zero, min_neg1);
+                            self.guard_deopt_if(bad, frame, DeoptReason::TypeOrOverflow)?;
+                            self.fb.ins().sdiv(a, b)
+                        }
+                        Op::Rem => {
+                            let is_zero = self.fb.ins().icmp_imm(IntCC::Equal, b, 0);
+                            self.guard_deopt_if(is_zero, frame, DeoptReason::TypeOrOverflow)?;
+                            self.fb.ins().srem(a, b)
+                        }
+                        Op::Max => {
+                            let gt = self.fb.ins().icmp(IntCC::SignedGreaterThan, a, b);
+                            self.fb.ins().select(gt, a, b)
+                        }
+                        Op::Min => {
+                            let lt = self.fb.ins().icmp(IntCC::SignedLessThan, a, b);
+                            self.fb.ins().select(lt, a, b)
+                        }
+                        _ => unreachable!(),
+                    };
+                    self.emit_from_raw_int(raw, out)
+                } else {
+                    let a_val = self.emit_as_tagged(args[0])?;
+                    let b_val = self.emit_as_tagged(args[1])?;
+                    let a_xor = self.fb.ins().bxor_imm(a_val, FIXNUM_CHECK_VALUE as i64);
+                    let b_xor = self.fb.ins().bxor_imm(b_val, FIXNUM_CHECK_VALUE as i64);
+                    let any_bad = self.fb.ins().bor(a_xor, b_xor);
+                    let masked = self.fb.ins().band_imm(any_bad, FIXNUM_CHECK_MASK as i64);
+                    let both_fix = self.fb.ins().icmp_imm(IntCC::Equal, masked, 0);
+
+                    let fast_blk = self.fb.create_block();
+                    let slow_blk = self.fb.create_block();
+                    let merge_blk = self.fb.create_block();
+                    self.fb.set_cold_block(slow_blk);
+                    self.fb.append_block_param(merge_blk, types::I64);
+                    self.fb.ins().brif(both_fix, fast_blk, &[], slow_blk, &[]);
+
+                    let saved_cache = self.save_block_cache();
+                    self.fb.switch_to_block(fast_blk);
+                    let a = self.fb.ins().sshr_imm(a_val, i64::from(FIXNUM_SHIFT));
+                    let b = self.fb.ins().sshr_imm(b_val, i64::from(FIXNUM_SHIFT));
+                    match op {
+                        Op::Add | Op::Sub => {
+                            let r = if *op == Op::Add {
+                                self.fb.ins().iadd(a, b)
+                            } else {
+                                self.fb.ins().isub(a, b)
+                            };
+                            let too_hi = self.fb.ins().icmp_imm(
+                                IntCC::SignedGreaterThan,
+                                r,
+                                TaggedValue::MOST_POSITIVE_FIXNUM,
+                            );
+                            let too_lo = self.fb.ins().icmp_imm(
+                                IntCC::SignedLessThan,
+                                r,
+                                TaggedValue::MOST_NEGATIVE_FIXNUM,
+                            );
+                            let ovf = self.fb.ins().bor(too_hi, too_lo);
+                            let tagged = emit_tag_fixnum(self.fb, r);
+                            self.fb.ins().brif(
+                                ovf,
+                                slow_blk,
+                                &[],
+                                merge_blk,
+                                &[BlockArg::Value(tagged)],
+                            );
+                        }
+                        Op::Mul => {
+                            let (lo, ovf1) = self.fb.ins().smul_overflow(a, b);
+                            let too_hi = self.fb.ins().icmp_imm(
+                                IntCC::SignedGreaterThan,
+                                lo,
+                                TaggedValue::MOST_POSITIVE_FIXNUM,
+                            );
+                            let too_lo = self.fb.ins().icmp_imm(
+                                IntCC::SignedLessThan,
+                                lo,
+                                TaggedValue::MOST_NEGATIVE_FIXNUM,
+                            );
+                            let ovf2 = self.fb.ins().bor(too_hi, too_lo);
+                            let ovf = self.fb.ins().bor(ovf1, ovf2);
+                            let tagged = emit_tag_fixnum(self.fb, lo);
+                            self.fb.ins().brif(
+                                ovf,
+                                slow_blk,
+                                &[],
+                                merge_blk,
+                                &[BlockArg::Value(tagged)],
+                            );
+                        }
+                        Op::Div => {
+                            let is_zero = self.fb.ins().icmp_imm(IntCC::Equal, b, 0);
+                            let is_min = self.fb.ins().icmp_imm(
+                                IntCC::Equal,
+                                a,
+                                TaggedValue::MOST_NEGATIVE_FIXNUM,
+                            );
+                            let is_neg1 = self.fb.ins().icmp_imm(IntCC::Equal, b, -1);
+                            let min_neg1 = self.fb.ins().band(is_min, is_neg1);
+                            let bad = self.fb.ins().bor(is_zero, min_neg1);
+                            let div_blk = self.fb.create_block();
+                            self.fb.ins().brif(bad, slow_blk, &[], div_blk, &[]);
+                            self.fb.switch_to_block(div_blk);
+                            let q = self.fb.ins().sdiv(a, b);
+                            let tagged = emit_tag_fixnum(self.fb, q);
+                            self.fb.ins().jump(merge_blk, &[BlockArg::Value(tagged)]);
+                        }
+                        Op::Rem => {
+                            let is_zero = self.fb.ins().icmp_imm(IntCC::Equal, b, 0);
+                            let rem_blk = self.fb.create_block();
+                            self.fb.ins().brif(is_zero, slow_blk, &[], rem_blk, &[]);
+                            self.fb.switch_to_block(rem_blk);
+                            let r = self.fb.ins().srem(a, b);
+                            let tagged = emit_tag_fixnum(self.fb, r);
+                            self.fb.ins().jump(merge_blk, &[BlockArg::Value(tagged)]);
+                        }
+                        Op::Max => {
+                            let gt = self.fb.ins().icmp(IntCC::SignedGreaterThan, a, b);
+                            let res = self.fb.ins().select(gt, a_val, b_val);
+                            self.fb.ins().jump(merge_blk, &[BlockArg::Value(res)]);
+                        }
+                        Op::Min => {
+                            let lt = self.fb.ins().icmp(IntCC::SignedLessThan, a, b);
+                            let res = self.fb.ins().select(lt, a_val, b_val);
+                            self.fb.ins().jump(merge_blk, &[BlockArg::Value(res)]);
+                        }
+                        _ => unreachable!(),
+                    }
+                    self.restore_block_cache(saved_cache);
+
+                    self.fb.switch_to_block(slow_blk);
+                    let rt = self.rt_val();
+                    let h = self
+                        .helpers
+                        .arith_generic
+                        .expect("arith_generic helper declared");
+                    let k = self.fb.ins().iconst(types::I64, kind as i64);
+                    let call = self.fb.ins().call(h, &[rt, k, a_val, b_val]);
+                    let status = self.fb.inst_results(call)[0];
+                    let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                    self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
+                    let slow_res = self.fb.ins().load(
+                        types::I64,
+                        MemFlagsData::trusted(),
+                        rt,
+                        OwnerRuntimeV2::OFF_HELPER_OUT,
+                    );
+                    self.fb.ins().jump(merge_blk, &[BlockArg::Value(slow_res)]);
+                    self.restore_block_cache(saved_cache);
+
+                    self.fb.switch_to_block(merge_blk);
+                    let merged = self.fb.block_params(merge_blk)[0];
+                    self.emit_tagged_for_rep(merged, out)
+                }
             }
             Op::Eqlsign | Op::Lss | Op::Gtr | Op::Leq | Op::Geq => {
-                let a = self.require_fixnum_raw(args[0], frame)?;
-                let b = self.require_fixnum_raw(args[1], frame)?;
-                let cc = match op {
-                    Op::Eqlsign => IntCC::Equal,
-                    Op::Lss => IntCC::SignedLessThan,
-                    Op::Gtr => IntCC::SignedGreaterThan,
-                    Op::Leq => IntCC::SignedLessThanOrEqual,
-                    Op::Geq => IntCC::SignedGreaterThanOrEqual,
+                let (cc, kind) = match op {
+                    Op::Eqlsign => (IntCC::Equal, ArithGenericKind::NumEq),
+                    Op::Lss => (IntCC::SignedLessThan, ArithGenericKind::Lt),
+                    Op::Gtr => (IntCC::SignedGreaterThan, ArithGenericKind::Gt),
+                    Op::Leq => (IntCC::SignedLessThanOrEqual, ArithGenericKind::Le),
+                    Op::Geq => (IntCC::SignedGreaterThanOrEqual, ArithGenericKind::Ge),
                     _ => unreachable!(),
                 };
-                let flag = self.fb.ins().icmp(cc, a, b);
+                if matches!(self.entry_kind, CompiledEntryKind::OsrEntry { .. }) {
+                    let a = self.require_fixnum_raw(args[0], frame)?;
+                    let b = self.require_fixnum_raw(args[1], frame)?;
+                    let flag = self.fb.ins().icmp(cc, a, b);
+                    return Ok(Some(self.emit_bool_for_rep(flag, out)));
+                }
+                let a_val = self.emit_as_tagged(args[0])?;
+                let b_val = self.emit_as_tagged(args[1])?;
+                let a_xor = self.fb.ins().bxor_imm(a_val, FIXNUM_CHECK_VALUE as i64);
+                let b_xor = self.fb.ins().bxor_imm(b_val, FIXNUM_CHECK_VALUE as i64);
+                let any_bad = self.fb.ins().bor(a_xor, b_xor);
+                let masked = self.fb.ins().band_imm(any_bad, FIXNUM_CHECK_MASK as i64);
+                let both_fix = self.fb.ins().icmp_imm(IntCC::Equal, masked, 0);
+
+                let fast_blk = self.fb.create_block();
+                let slow_blk = self.fb.create_block();
+                let merge_blk = self.fb.create_block();
+                self.fb.set_cold_block(slow_blk);
+                self.fb.append_block_param(merge_blk, types::I8);
+                self.fb.ins().brif(both_fix, fast_blk, &[], slow_blk, &[]);
+
+                let saved_cache = self.save_block_cache();
+                self.fb.switch_to_block(fast_blk);
+                // Signed comparison on tagged fixnums preserves exact numeric
+                // order because fixnums share identical low tag bits (`0b10`)
+                // and occupy the signed upper 62 bits.
+                let fast_flag = self.fb.ins().icmp(cc, a_val, b_val);
+                self.fb.ins().jump(merge_blk, &[BlockArg::Value(fast_flag)]);
+                self.restore_block_cache(saved_cache);
+
+                self.fb.switch_to_block(slow_blk);
+                let rt = self.rt_val();
+                let h = self
+                    .helpers
+                    .arith_generic
+                    .expect("arith_generic helper declared");
+                let k = self.fb.ins().iconst(types::I64, kind as i64);
+                let call = self.fb.ins().call(h, &[rt, k, a_val, b_val]);
+                let status = self.fb.inst_results(call)[0];
+                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
+                let slow_res = self.fb.ins().load(
+                    types::I64,
+                    MemFlagsData::trusted(),
+                    rt,
+                    OwnerRuntimeV2::OFF_HELPER_OUT,
+                );
+                let slow_flag =
+                    self.fb
+                        .ins()
+                        .icmp_imm(IntCC::NotEqual, slow_res, Value::NIL.bits() as i64);
+                self.fb.ins().jump(merge_blk, &[BlockArg::Value(slow_flag)]);
+                self.restore_block_cache(saved_cache);
+
+                self.fb.switch_to_block(merge_blk);
+                let flag = self.fb.block_params(merge_blk)[0];
                 self.emit_bool_for_rep(flag, out)
             }
             Op::Aref => {
                 let offs = jit_layout::heap::plain_array_offsets()
                     .ok_or(ParallelCompileError::AbiLayout)?;
-                let arr = self.use_val(args[0]);
-                let idx = self.require_fixnum_raw(args[1], frame)?;
+                let arr = self.emit_as_tagged(args[0])?;
+                let idx_val = self.emit_as_tagged(args[1])?;
+                let is_fix = self.emit_is_fixnum(idx_val);
                 let is_vec = self.emit_veclike_tag_eq(arr, VecLikeType::Vector);
                 let is_rec = self.emit_veclike_tag_eq(arr, VecLikeType::Record);
                 let is_plain = self.fb.ins().bor(is_vec, is_rec);
-                self.guard_require(is_plain, frame, DeoptReason::TypeOrOverflow)?;
+                let fast_ok = self.fb.ins().band(is_fix, is_plain);
+
+                let fast_blk = self.fb.create_block();
+                let load_blk = self.fb.create_block();
+                let slow_blk = self.fb.create_block();
+                let merge_blk = self.fb.create_block();
+                self.fb.set_cold_block(slow_blk);
+                self.fb.append_block_param(merge_blk, types::I64);
+                self.fb.ins().brif(fast_ok, fast_blk, &[], slow_blk, &[]);
+
+                let saved_cache = self.save_block_cache();
+                self.fb.switch_to_block(fast_blk);
+                let idx = self.fb.ins().sshr_imm(idx_val, i64::from(FIXNUM_SHIFT));
                 let ptr = self.fb.ins().iadd_imm(arr, -(TAG_VECLIKE as i64));
                 let len = self
                     .fb
@@ -4636,16 +5232,41 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     .ins()
                     .icmp(IntCC::SignedGreaterThanOrEqual, idx, len);
                 let bad = self.fb.ins().bor(neg, oob);
-                self.guard_deopt_if(bad, frame, DeoptReason::TypeOrOverflow)?;
+                self.fb.ins().brif(bad, slow_blk, &[], load_blk, &[]);
+
+                self.fb.switch_to_block(load_blk);
                 let slots =
                     self.fb
                         .ins()
                         .load(types::I64, MemFlagsData::trusted(), ptr, offs.slots);
                 let byte_off = self.fb.ins().ishl_imm(idx, offs.element_shift);
                 let elem_ptr = self.fb.ins().iadd(slots, byte_off);
-                self.fb
+                let elem = self
+                    .fb
                     .ins()
-                    .load(types::I64, MemFlagsData::trusted(), elem_ptr, 0)
+                    .load(types::I64, MemFlagsData::trusted(), elem_ptr, 0);
+                self.fb.ins().jump(merge_blk, &[BlockArg::Value(elem)]);
+                self.restore_block_cache(saved_cache);
+
+                self.fb.switch_to_block(slow_blk);
+                let rt = self.rt_val();
+                let h = self.helpers.aref_slow.expect("aref_slow helper declared");
+                let call = self.fb.ins().call(h, &[rt, arr, idx_val]);
+                let status = self.fb.inst_results(call)[0];
+                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
+                let slow_elem = self.fb.ins().load(
+                    types::I64,
+                    MemFlagsData::trusted(),
+                    rt,
+                    OwnerRuntimeV2::OFF_HELPER_OUT,
+                );
+                self.fb.ins().jump(merge_blk, &[BlockArg::Value(slow_elem)]);
+                self.restore_block_cache(saved_cache);
+
+                self.fb.switch_to_block(merge_blk);
+                let res_val = self.fb.block_params(merge_blk)[0];
+                self.emit_tagged_for_rep(res_val, out)
             }
             Op::Aset => {
                 let vec = self.use_val(args[0]);
@@ -5117,7 +5738,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
     }
 
     fn emit_load_const_slot(&mut self, idx: u16) -> ClifValue {
-        let consts_ptr = self.fb.use_var(self.v_consts_ptr);
+        let consts_ptr = self.consts_ptr_val();
         self.fb.ins().load(
             types::I64,
             MemFlagsData::trusted(),
@@ -5329,6 +5950,10 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         });
         let sig_target_blk = signal_deopt.map_or(self.signal_blk, |(blk, _)| blk);
 
+        // Clear per-block cache before entering the call dispatch diamond so
+        // direct-call / IC / general-call sibling blocks never leak non-dominating
+        // `block_val_cache` or `block_consts_ptr` defs into one another.
+        self.clear_block_cache();
         let direct_slot = if call_kind != CALL_KIND_NORMAL {
             None
         } else {
@@ -5434,8 +6059,8 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 entry_base,
                 NmjitDirectCallEntry::OFF_CONSTS_PTR,
             );
-            let orig_callee = self.fb.use_var(self.v_callee);
-            let orig_consts = self.fb.use_var(self.v_consts_ptr);
+            let orig_callee = self.callee_val();
+            let orig_consts = self.consts_ptr_val();
             let orig_deopt_out = self.fb.ins().load(
                 types::I64,
                 MemFlagsData::trusted(),
@@ -5617,16 +6242,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             // Mid-body callee deopt (`deopt_id != 0 && reason != Fallback`):
             // spill caller roots + UserStackMap and resume callee from exact PC!
             self.fb.switch_to_block(resume_callee_blk);
-            let cur_callee = self.fb.use_var(self.v_callee);
-            self.fb
-                .ins()
-                .stack_store(types::I64, cur_callee, self.root_slots[0], 0);
-            for (i, &rv) in roots.iter().enumerate() {
-                let cv = self.use_val(rv);
-                self.fb
-                    .ins()
-                    .stack_store(types::I64, cv, self.root_slots[1 + i], 0);
-            }
+            self.spill_roots_before_safepoint(&roots);
             let sp = self.fb.ins().get_stack_pointer(types::I64);
             let slot_val = self.fb.ins().iconst(types::I64, slot_idx as i64);
             let rc_inst = self.fb.ins().call(
@@ -5641,45 +6257,9 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     call_result_ptr,
                 ],
             );
-            for slot_i in 0..=roots.len() {
-                self.fb.func.dfg.append_user_stack_map_entry(
-                    rc_inst,
-                    UserStackMapEntry {
-                        ty: types::I64,
-                        slot: self.root_slots[slot_i],
-                        offset: 0,
-                    },
-                );
-            }
+            self.attach_safepoint_stack_map(rc_inst, &roots);
             let rc_status = self.fb.inst_results(rc_inst)[0];
-            let rc_reloaded_callee =
-                self.fb
-                    .ins()
-                    .stack_load(types::I64, types::I64, self.root_slots[0], 0);
-            self.fb.def_var(self.v_callee, rc_reloaded_callee);
-            let rc_reloaded_consts = self.fb.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
-                rt,
-                OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
-            );
-            self.fb.def_var(self.v_consts_ptr, rc_reloaded_consts);
-            // `B1'`: reload `v_poll_ptr` after `on_resume_callee_deopt` in case
-            // the resumed callee set `quit-flag` or bound `throw-on-input`.
-            let rc_reloaded_poll = self.fb.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
-                rt,
-                OwnerRuntimeV2::OFF_POLL_WORD_PTR,
-            );
-            self.fb.def_var(self.v_poll_ptr, rc_reloaded_poll);
-            for (i, &rv) in roots.iter().enumerate() {
-                let reloaded =
-                    self.fb
-                        .ins()
-                        .stack_load(types::I64, types::I64, self.root_slots[1 + i], 0);
-                self.def_val(rv, reloaded);
-            }
+            self.reload_roots_after_safepoint(&roots);
             let rc_ok = self
                 .fb
                 .ins()
@@ -5828,8 +6408,8 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 slot_ptr_val,
                 NmjitCallSiteSlot::OFF_CONSTS_PTR,
             );
-            let orig_callee = self.fb.use_var(self.v_callee);
-            let orig_consts = self.fb.use_var(self.v_consts_ptr);
+            let orig_callee = self.callee_val();
+            let orig_consts = self.consts_ptr_val();
             let orig_deopt_out = self.fb.ins().load(
                 types::I64,
                 MemFlagsData::trusted(),
@@ -6020,16 +6600,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             self.fb.ins().jump(general_blk, &[]);
 
             self.fb.switch_to_block(resume_callee_blk);
-            let cur_callee = self.fb.use_var(self.v_callee);
-            self.fb
-                .ins()
-                .stack_store(types::I64, cur_callee, self.root_slots[0], 0);
-            for (i, &rv) in roots.iter().enumerate() {
-                let cv = self.use_val(rv);
-                self.fb
-                    .ins()
-                    .stack_store(types::I64, cv, self.root_slots[1 + i], 0);
-            }
+            self.spill_roots_before_safepoint(&roots);
             let sp = self.fb.ins().get_stack_pointer(types::I64);
             let rc_inst = self.fb.ins().call(
                 resume_ref,
@@ -6043,43 +6614,9 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     call_result_ptr,
                 ],
             );
-            for slot_i in 0..=roots.len() {
-                self.fb.func.dfg.append_user_stack_map_entry(
-                    rc_inst,
-                    UserStackMapEntry {
-                        ty: types::I64,
-                        slot: self.root_slots[slot_i],
-                        offset: 0,
-                    },
-                );
-            }
+            self.attach_safepoint_stack_map(rc_inst, &roots);
             let rc_status = self.fb.inst_results(rc_inst)[0];
-            let rc_reloaded_callee =
-                self.fb
-                    .ins()
-                    .stack_load(types::I64, types::I64, self.root_slots[0], 0);
-            self.fb.def_var(self.v_callee, rc_reloaded_callee);
-            let rc_reloaded_consts = self.fb.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
-                rt,
-                OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
-            );
-            self.fb.def_var(self.v_consts_ptr, rc_reloaded_consts);
-            let rc_reloaded_poll = self.fb.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
-                rt,
-                OwnerRuntimeV2::OFF_POLL_WORD_PTR,
-            );
-            self.fb.def_var(self.v_poll_ptr, rc_reloaded_poll);
-            for (i, &rv) in roots.iter().enumerate() {
-                let reloaded =
-                    self.fb
-                        .ins()
-                        .stack_load(types::I64, types::I64, self.root_slots[1 + i], 0);
-                self.def_val(rv, reloaded);
-            }
+            self.reload_roots_after_safepoint(&roots);
             let rc_ok = self
                 .fb
                 .ins()
@@ -6132,6 +6669,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
 
         // General `Op::Call(nargs)` / `Op::CallBuiltin*` transition (`UserStackMap` safepoint).
         self.fb.switch_to_block(general_blk);
+        self.clear_block_cache();
         if self.is_speculative_direct_call_leaf
             && let Some(frame_id) = self.func.insts[inst_id.index()].frame
         {
@@ -6149,9 +6687,11 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             let dc_cont = self.fb.create_block();
             self.fb.set_cold_block(dc_bail);
             self.fb.ins().brif(in_dc, dc_bail, &[], dc_cont, &[]);
+            let saved_dc_cache = self.save_block_cache();
             self.fb.switch_to_block(dc_bail);
             self.emit_deopt_here(frame_id, DeoptReason::DirectCallSpeculation)?;
             self.fb.switch_to_block(dc_cont);
+            self.restore_block_cache(saved_dc_cache);
         }
         self.emit_mark_osr_progress();
         if call_kind != CALL_KIND_NORMAL {
@@ -6163,16 +6703,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 OwnerRuntimeV2::OFF_CALL_IS_DIRECT_BUILTIN,
             );
         }
-        let cur_callee = self.fb.use_var(self.v_callee);
-        self.fb
-            .ins()
-            .stack_store(types::I64, cur_callee, self.root_slots[0], 0);
-        for (i, &rv) in roots.iter().enumerate() {
-            let cv = self.use_val(rv);
-            self.fb
-                .ins()
-                .stack_store(types::I64, cv, self.root_slots[1 + i], 0);
-        }
+        self.spill_roots_before_safepoint(&roots);
         let sp = self.fb.ins().get_stack_pointer(types::I64);
         let cg_inst = self.fb.ins().call(
             call_general_ref,
@@ -6185,47 +6716,9 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 call_result_ptr,
             ],
         );
-        for slot_i in 0..=roots.len() {
-            self.fb.func.dfg.append_user_stack_map_entry(
-                cg_inst,
-                UserStackMapEntry {
-                    ty: types::I64,
-                    slot: self.root_slots[slot_i],
-                    offset: 0,
-                },
-            );
-        }
+        self.attach_safepoint_stack_map(cg_inst, &roots);
         let cg_status = self.fb.inst_results(cg_inst)[0];
-        let cg_reloaded_callee =
-            self.fb
-                .ins()
-                .stack_load(types::I64, types::I64, self.root_slots[0], 0);
-        self.fb.def_var(self.v_callee, cg_reloaded_callee);
-        let cg_reloaded_consts = self.fb.ins().load(
-            types::I64,
-            MemFlagsData::trusted(),
-            rt,
-            OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
-        );
-        self.fb.def_var(self.v_consts_ptr, cg_reloaded_consts);
-        // `B1'`: reload `v_poll_ptr` after `on_call` so if the callee set
-        // `quit-flag` (or bound `throw-on-input`), the caller's very next
-        // back-edge poll reads `&ALWAYS_POLL_ONE` and exits within 1 iteration
-        // (matching GNU `src/bytecode.c:861-866`).
-        let cg_reloaded_poll = self.fb.ins().load(
-            types::I64,
-            MemFlagsData::trusted(),
-            rt,
-            OwnerRuntimeV2::OFF_POLL_WORD_PTR,
-        );
-        self.fb.def_var(self.v_poll_ptr, cg_reloaded_poll);
-        for (i, &rv) in roots.iter().enumerate() {
-            let reloaded =
-                self.fb
-                    .ins()
-                    .stack_load(types::I64, types::I64, self.root_slots[1 + i], 0);
-            self.def_val(rv, reloaded);
-        }
+        self.reload_roots_after_safepoint(&roots);
         let cg_ok = self
             .fb
             .ins()
@@ -6253,10 +6746,12 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
 
         if let Some((sig_deopt_blk, fid)) = signal_deopt {
             self.fb.switch_to_block(sig_deopt_blk);
+            self.clear_block_cache();
             self.emit_deopt_here(fid, DeoptReason::NonLocalControl)?;
         }
 
         self.fb.switch_to_block(after_call);
+        self.clear_block_cache();
         let raw_res = self.fb.block_params(after_call)[0];
         Ok(match out_rep {
             Some(ir::Rep::Bool) => {

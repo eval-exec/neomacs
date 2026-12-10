@@ -3609,6 +3609,8 @@ impl Context {
                 call_kind == crate::emacs_core::jit::parallel::CALL_KIND_DIRECT_BUILTIN;
             let is_apply_call = call_kind == crate::emacs_core::jit::parallel::CALL_KIND_APPLY;
             let is_unbind_call = call_kind == crate::emacs_core::jit::parallel::CALL_KIND_UNBIND;
+            let is_varbind_call = call_kind == crate::emacs_core::jit::parallel::CALL_KIND_VARBIND;
+            let is_varset_call = call_kind == crate::emacs_core::jit::parallel::CALL_KIND_VARSET;
             let ic_slot_ptr =
                 std::mem::replace(&mut rt_ref.call_site_slot_ptr, std::ptr::null_mut());
             transition_state.borrow_mut().2 = true;
@@ -3640,9 +3642,7 @@ impl Context {
             // and `refresh_after_transition` completely because a `DirectCall`
             // leaf never triggers GC, yields, or mutates function epochs.
             if fallback_slot == 0
-                && !is_direct_builtin
-                && !is_apply_call
-                && !is_unbind_call
+                && call_kind == crate::emacs_core::jit::parallel::CALL_KIND_NORMAL
                 && !ctx.compiler_function_overrides_active()
                 && !ctx.obarray.debug_on_next_call_armed_fast()
                 && ctx.maybe_quit_hot_ok()
@@ -3874,6 +3874,49 @@ impl Context {
                             vec![Value::string("nmjit: unbalanced bind_stack unbind")],
                         ))
                     }
+                }
+            } else if is_varbind_call {
+                let sym_val = ctx.bc_buf[call_roots_base];
+                let val = ctx.bc_buf[call_roots_base + 1];
+                let bs_ptr = rt_ref.bind_stack_ptr;
+                if let Some(sym_id) = sym_val.as_bare_symbol_id().or_else(|| {
+                    sym_val
+                        .as_symbol_with_pos_sym()
+                        .and_then(|s| s.as_bare_symbol_id())
+                }) && !bs_ptr.is_null()
+                {
+                    let bind_depth = ctx.specpdl.len();
+                    match ctx.specbind_uncached(sym_id, val) {
+                        Ok(()) => {
+                            let bs = unsafe {
+                                &mut *bs_ptr.cast::<super::super::bytecode::vm::BindStack>()
+                            };
+                            bs.push(bind_depth);
+                            Ok(Value::NIL)
+                        }
+                        Err(flow) => Err(flow),
+                    }
+                } else {
+                    Err(signal(
+                        "error",
+                        vec![Value::string("nmjit: invalid varbind")],
+                    ))
+                }
+            } else if is_varset_call {
+                let sym_val = ctx.bc_buf[call_roots_base];
+                let val = ctx.bc_buf[call_roots_base + 1];
+                if let Some(sym_id) = sym_val.as_bare_symbol_id().or_else(|| {
+                    sym_val
+                        .as_symbol_with_pos_sym()
+                        .and_then(|s| s.as_bare_symbol_id())
+                }) {
+                    let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                    vm.varset_for_jit(sym_id, val).map(|()| val)
+                } else {
+                    Err(signal(
+                        "error",
+                        vec![Value::string("nmjit: invalid varset")],
+                    ))
                 }
             } else if is_apply_call {
                 let rooted_callee = ctx.bc_buf[call_roots_base];
@@ -5167,6 +5210,8 @@ impl Context {
             call_kind == crate::emacs_core::jit::parallel::CALL_KIND_DIRECT_BUILTIN;
         let is_apply_call = call_kind == crate::emacs_core::jit::parallel::CALL_KIND_APPLY;
         let is_unbind_call = call_kind == crate::emacs_core::jit::parallel::CALL_KIND_UNBIND;
+        let is_varbind_call = call_kind == crate::emacs_core::jit::parallel::CALL_KIND_VARBIND;
+        let is_varset_call = call_kind == crate::emacs_core::jit::parallel::CALL_KIND_VARSET;
         let ic_slot_ptr = std::mem::replace(&mut rt_ref.call_site_slot_ptr, std::ptr::null_mut());
         let state_ptr = rt_ref.poll_ctx.cast::<MainNmjitFastState>();
         let state = unsafe { &mut *state_ptr };
@@ -5218,9 +5263,7 @@ impl Context {
         let cur_ic_epoch = rt_ref.main_ic_epoch;
         let mut ic_subr_hit: Option<Value> = None;
         if fallback_slot == 0
-            && !is_direct_builtin
-            && !is_apply_call
-            && !is_unbind_call
+            && call_kind == crate::emacs_core::jit::parallel::CALL_KIND_NORMAL
             && !force_gc_pending
             && !ic_slot_ptr.is_null()
             && cur_ic_epoch != 0
@@ -5675,9 +5718,7 @@ impl Context {
 
         if ic_subr_hit.is_none()
             && fallback_slot == 0
-            && !is_direct_builtin
-            && !is_apply_call
-            && !is_unbind_call
+            && call_kind == crate::emacs_core::jit::parallel::CALL_KIND_NORMAL
             && !force_gc_pending
             && !ctx.compiler_function_overrides_active()
             && !ctx.obarray.debug_on_next_call_armed_fast()
@@ -6306,6 +6347,48 @@ impl Context {
                         vec![Value::string("nmjit: unbalanced bind_stack unbind")],
                     ))
                 }
+            }
+        } else if is_varbind_call {
+            let sym_val = ctx.bc_buf[call_roots_base];
+            let val = ctx.bc_buf[call_roots_base + 1];
+            let bs_ptr = rt_ref.bind_stack_ptr;
+            if let Some(sym_id) = sym_val.as_bare_symbol_id().or_else(|| {
+                sym_val
+                    .as_symbol_with_pos_sym()
+                    .and_then(|s| s.as_bare_symbol_id())
+            }) && !bs_ptr.is_null()
+            {
+                let bind_depth = ctx.specpdl.len();
+                match ctx.specbind_uncached(sym_id, val) {
+                    Ok(()) => {
+                        let bs =
+                            unsafe { &mut *bs_ptr.cast::<super::super::bytecode::vm::BindStack>() };
+                        bs.push(bind_depth);
+                        Ok(Value::NIL)
+                    }
+                    Err(flow) => Err(flow),
+                }
+            } else {
+                Err(signal(
+                    "error",
+                    vec![Value::string("nmjit: invalid varbind")],
+                ))
+            }
+        } else if is_varset_call {
+            let sym_val = ctx.bc_buf[call_roots_base];
+            let val = ctx.bc_buf[call_roots_base + 1];
+            if let Some(sym_id) = sym_val.as_bare_symbol_id().or_else(|| {
+                sym_val
+                    .as_symbol_with_pos_sym()
+                    .and_then(|s| s.as_bare_symbol_id())
+            }) {
+                let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                vm.varset_for_jit(sym_id, val).map(|()| val)
+            } else {
+                Err(signal(
+                    "error",
+                    vec![Value::string("nmjit: invalid varset")],
+                ))
             }
         } else if is_apply_call {
             let rooted_callee = ctx.bc_buf[call_roots_base];
