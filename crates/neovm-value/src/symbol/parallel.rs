@@ -239,7 +239,10 @@ impl SymbolBacking {
         }
         // Resolve the slot's existing NameId directly. This cold check neither
         // interns a name nor enters a thread-local symbol-name cache.
-        let name = resolve_name_lisp_string(symbol.name()).as_bytes();
+        let Some(name_id) = symbol.try_name() else {
+            return CallbackParameterKind::Unsupported;
+        };
+        let name = resolve_name_lisp_string(name_id).as_bytes();
         if name == b"nil" || name == b"t" || name.starts_with(b":") || name.starts_with(b"&") {
             CallbackParameterKind::Unsupported
         } else {

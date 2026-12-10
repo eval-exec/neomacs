@@ -926,6 +926,12 @@ impl TreeSitterManager {
         self.parsers
             .values()
             .flat_map(|entry| [entry.value, entry.tag])
+            .chain(
+                self.loaded_languages
+                    .keys()
+                    .copied()
+                    .map(Value::from_sym_id),
+            )
             .collect()
     }
 

@@ -198,7 +198,8 @@ impl GcTrace for MinibufferManager {
             }
         }
         let MinibufferHistory { histories } = history;
-        for entries in histories.values() {
+        for (&sym, entries) in histories {
+            visit(Value::from_sym_id(sym));
             for text in entries {
                 text.trace_roots_with(visit);
             }

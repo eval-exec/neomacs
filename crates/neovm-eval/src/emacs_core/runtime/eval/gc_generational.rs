@@ -26,6 +26,7 @@ impl Context {
         &mut self,
         heap_ptr: *mut neovm_value::tagged::gc::TaggedHeap,
     ) -> neovm_value::tagged::gc::RootSeedBreakdown {
+        unsafe { (*heap_ptr).clear_collectable_symbol_cell_ephemerons() };
         let mut registered = self.stopped_mutators_world_stopped();
         let Some(first) = registered.next() else {
             unsafe { (*heap_ptr).note_context_seed_us(0) };

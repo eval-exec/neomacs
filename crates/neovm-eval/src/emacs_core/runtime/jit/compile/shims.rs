@@ -38,7 +38,7 @@ pub(crate) unsafe extern "C" fn neovm_jit_gc_push(bits: i64) {
         /* SAFETY: JIT constant-pool word */
         Value::from_bits(bits as usize)
     };
-    if v.is_heap_object() {
+    if super::value_needs_jit_gc_root(v) {
         push_scratch_gc_root(v);
     }
 }
@@ -63,7 +63,7 @@ pub(crate) unsafe extern "C" fn neovm_jit_gc_push_many(ptr: *const i64, count: i
             /* SAFETY: JIT constant-pool word */
             Value::from_bits(unsafe { *ptr.add(i as usize) } as usize)
         };
-        if v.is_heap_object() {
+        if super::value_needs_jit_gc_root(v) {
             push_scratch_gc_root(v);
         }
     }

@@ -17,12 +17,29 @@ impl SymbolPropertyRevision {
         Self(REVISION.with(Cell::get))
     }
 
-    /// Symbol identities are permanent; remembering a dependency never roots
-    /// a Lisp property value or leaves a dangling object after collection.
+    /// Remember a layout property dependency on `symbol`. Collectable
+    /// uninterned symbols are evicted via [`Self::evict`] when released before
+    /// their `SymId` is reused.
     pub fn observe(symbol: SymId) {
         OBSERVED.with(|observed| {
             observed.borrow_mut().insert(symbol);
         });
+    }
+
+    /// Evict a released uninterned symbol before its `SymId` can be reused.
+    pub fn evict(symbol: SymId) {
+        OBSERVED.with(|observed| {
+            let mut observed = observed.borrow_mut();
+            if !observed.is_empty() {
+                observed.remove(&symbol);
+            }
+        });
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn is_observed_for_test(symbol: SymId) -> bool {
+        OBSERVED.with(|observed| observed.borrow().contains(&symbol))
     }
 
     pub fn observe_category_property(property: Value, value: Value) {

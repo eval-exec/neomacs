@@ -47,10 +47,31 @@ pub type FontRegistryHandle = HeapRegistryHandle<FaceAttrState>;
 /// Collect GC roots from the collecting Context's face attribute overrides.
 pub fn collect_font_registry_gc_roots(registry: &FontRegistryHandle, roots: &mut Vec<Value>) {
     let state = registry.borrow_for_gc("font_registry");
-    for attrs in state.selected_overrides.values() {
+    for &sym in &state.selected_created {
+        if !neovm_value::intern::is_canonical_id(sym) {
+            roots.push(Value::from_sym_id(sym));
+        }
+    }
+    for (&sym, attrs) in &state.selected_overrides {
+        if !neovm_value::intern::is_canonical_id(sym) {
+            roots.push(Value::from_sym_id(sym));
+        }
         roots.extend(attrs.values().copied());
     }
-    for attrs in state.defaults_overrides.values() {
+    for (&sym, attrs) in &state.defaults_overrides {
+        if !neovm_value::intern::is_canonical_id(sym) {
+            roots.push(Value::from_sym_id(sym));
+        }
         roots.extend(attrs.values().copied());
+    }
+    for &sym in &state.created_lisp_faces {
+        if !neovm_value::intern::is_canonical_id(sym) {
+            roots.push(Value::from_sym_id(sym));
+        }
+    }
+    for &sym in state.created_face_ids.keys() {
+        if !neovm_value::intern::is_canonical_id(sym) {
+            roots.push(Value::from_sym_id(sym));
+        }
     }
 }

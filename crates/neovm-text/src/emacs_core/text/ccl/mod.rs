@@ -309,13 +309,14 @@ pub fn park_ccl_registry() {
 #[doc(hidden)]
 pub fn collect_ccl_registry_gc_roots(handle: &CclRegistryHandle, roots: &mut Vec<Value>) {
     let registry = handle.borrow_for_gc("ccl_registry");
-    roots.extend(registry.programs.values().map(|(_, value)| *value));
-    roots.extend(
-        registry
-            .code_conversion_maps
-            .values()
-            .map(|(_, value)| *value),
-    );
+    for (&sym, &(_, value)) in &registry.programs {
+        roots.push(Value::from_sym_id(sym));
+        roots.push(value);
+    }
+    for (&sym, &(_, value)) in &registry.code_conversion_maps {
+        roots.push(Value::from_sym_id(sym));
+        roots.push(value);
+    }
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]

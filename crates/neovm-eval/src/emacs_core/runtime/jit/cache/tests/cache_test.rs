@@ -1040,3 +1040,55 @@ fn unlink_spec_slots_clears_a_cached_callers_slot() {
         "the next call re-resolved the (still current) callee leaf"
     );
 }
+
+#[test]
+fn compiled_leaf_roots_uninterned_constant_symbol_in_reloc_data() {
+    let _harness = crate::test_utils::unit_harness();
+    crate::emacs_core::jit::compile::force_deopt_for_test(false);
+    let gensym = Value::from_sym_id(
+        neovm_value::intern::make_collectable_uninterned_symbol_with_name_value(Value::string(
+            "jit-reloc-gensym-const",
+        )),
+    );
+    // Pure constant return exercises the MIR tier (`lower_mir_pure`).
+    let f = nullary_fn(vec![Op::Constant(0), Op::Return], vec![gensym]);
+    let f_val = Value::make_bytecode(f.clone());
+    f.jit_runtime().set_hot_for_test();
+    let got =
+        crate::emacs_core::jit::test_support::run_compiled(std::ptr::null_mut(), &f, f_val, &[])
+            .expect("runs");
+    assert_eq!(got, Some(gensym.bits()));
+    let id = f.jit_runtime().compiled_id().expect("compiled");
+    let leaf = unsafe { &*compiled_leaf_ptr_for_test(id).expect("cached") };
+    assert!(
+        leaf.reloc_values().contains(&gensym),
+        "MIR leaf returning an uninterned symbol must root it in reloc_data"
+    );
+    evict_compiled(id);
+    let mut roots = Vec::new();
+    collect_jit_reloc_gc_roots(&mut roots);
+    assert!(
+        roots.contains(&gensym),
+        "retired leaf must keep its uninterned symbol rooted in collect_jit_reloc_gc_roots"
+    );
+
+    // Canonical symbol constant stays baked (not needlessly added to reloc_data).
+    let canon = Value::symbol("jit-reloc-canonical-const");
+    let f_canon = nullary_fn(vec![Op::Constant(0), Op::Return], vec![canon]);
+    let f_canon_val = Value::make_bytecode(f_canon.clone());
+    f_canon.jit_runtime().set_hot_for_test();
+    let got_canon = crate::emacs_core::jit::test_support::run_compiled(
+        std::ptr::null_mut(),
+        &f_canon,
+        f_canon_val,
+        &[],
+    )
+    .expect("runs");
+    assert_eq!(got_canon, Some(canon.bits()));
+    let canon_id = f_canon.jit_runtime().compiled_id().expect("compiled");
+    let canon_leaf = unsafe { &*compiled_leaf_ptr_for_test(canon_id).expect("cached") };
+    assert!(
+        !canon_leaf.reloc_values().contains(&canon),
+        "canonical symbol constant should stay baked without entering reloc_data"
+    );
+}

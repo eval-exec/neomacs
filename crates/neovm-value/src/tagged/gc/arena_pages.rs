@@ -2080,6 +2080,7 @@ pub struct GcObjectCounts {
     pub conses_used: usize,
     pub conses_free: usize,
     pub symbols_used: usize,
+    pub symbols_free: usize,
     pub strings_used: usize,
     pub strings_free: usize,
     pub string_bytes: usize,

@@ -1131,6 +1131,10 @@ pub struct TaggedHeap {
     /// pending-lease visibility for `has_owner_cons_reserves()`.
     /// Trailing, so no pinned offset in `store_layout.rs` or `cold_gc.rs` moves.
     era_pool_shared: Option<std::sync::Arc<era_cons_pool::EraPoolShared>>,
+    /// Uninterned symbols this heap's full collections found unreachable,
+    /// waiting for the World to release them (`symbol_reclaim`). Trailing,
+    /// so no pinned offset in `store_layout.rs` or `cold_gc.rs` moves.
+    symbol_reclaim: symbol_reclaim::SymbolReclaim,
     /// Always-on QSBR/epoch reclamation registry (G6). Trailing, so no pinned offset moves.
     reclaim: std::sync::Arc<qsbr_reclaim::ReclaimRegistry>,
     /// Active concurrent mark cycle registered with [`Self::reclaim`], if any.
@@ -1353,6 +1357,7 @@ impl TaggedHeap {
             sweep_bignum_page_end: 0,
             sweep_bool_vector_page_end: 0,
             era_pool_shared: None,
+            symbol_reclaim: symbol_reclaim::SymbolReclaim::default(),
             cons_write_sink: std::sync::OnceLock::new(),
             itu_engaged: Cell::new(0),
             sweep_cons_live_cells: 0,
@@ -2698,6 +2703,7 @@ pub mod arena_pages;
 pub use arena_pages::*;
 
 pub(crate) mod gc_thread;
+pub(crate) mod symbol_reclaim;
 #[cfg(any(test, feature = "test-support"))]
 pub use gc_thread::set_tagged_heap;
 pub use gc_thread::*;

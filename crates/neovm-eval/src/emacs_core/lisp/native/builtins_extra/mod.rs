@@ -772,7 +772,10 @@ pub(crate) fn builtin_garbage_collect_stats() -> EvalResult {
             "conses",
             &[16, gc_count(gc.conses_used), gc_count(gc.conses_free)],
         ),
-        gc_bucket("symbols", &[48, gc_count(gc.symbols_used), 0]),
+        gc_bucket(
+            "symbols",
+            &[48, gc_count(gc.symbols_used), gc_count(gc.symbols_free)],
+        ),
         gc_bucket(
             "strings",
             &[32, gc_count(gc.strings_used), gc_count(gc.strings_free)],

@@ -551,6 +551,23 @@ pub fn note_blv_alist_structural_mutation() {
 /// mint densely from `NameId(strings.len())` (`intern.rs`), and the mint site
 /// carries a `debug_assert` that a real id never reaches `u32::MAX`.
 pub(crate) const SYMBOL_NAME_SENTINEL: NameId = NameId(u32::MAX);
+/// High-bit tag in `LispSymbol::name` marking a present obarray slot whose
+/// symbol has [`crate::intern::SymbolLifetime::Collectable`].
+///
+/// Because every real `StringInterner` `NameId` stays strictly below `1 << 31`
+/// and `SYMBOL_NAME_SENTINEL == u32::MAX` also has bit 31 set, all three
+/// unconditional GC obarray scans (`ObarrayScanSnapshot::scan_range`,
+/// `Obarray::append_symbol_roots`, and `Obarray::trace_new_symbol_cells`) skip
+/// BOTH empty slots AND collectable uninterned cells with one compare
+/// (`raw < SYMBOL_NAME_COLLECTABLE_BIT`). Collectable cells are traced
+/// conditionally as ephemerons once their `SymId` is marked, matching GNU
+/// `sweep_symbols` (`src/alloc.c:6997`).
+pub(crate) const SYMBOL_NAME_COLLECTABLE_BIT: u32 = 1 << 31;
+/// Sentinel stored in `LispSymbol::name` for a present `HeapOnly` collectable
+/// uninterned symbol whose process-lifetime `StringInterner` atom has not been
+/// materialized. Distinct from `SYMBOL_NAME_SENTINEL` so `is_present()` stays
+/// a single compare, and has `SYMBOL_NAME_COLLECTABLE_BIT` set.
+pub(crate) const SYMBOL_NAME_HEAP_ONLY_SENTINEL: NameId = NameId(u32::MAX - 1);
 
 /// What a `Localized` symbol's BLV cache holds when it is loaded for one
 /// buffer at the current structural epoch: GNU `swap_in_symval_forwarding`'s
@@ -1099,6 +1116,11 @@ pub struct Obarray {
     /// which `staticpro` and `mark_kboards` root for the same reason.
     /// Membership is decided by `LispFwd::owned_value`, not by the caller.
     value_fwds: Vec<crate::forward::FwdRef>,
+    /// Live collectable uninterned `SymId`s that currently have a present cell
+    /// in `self.symbols` with `SYMBOL_NAME_COLLECTABLE_BIT` set. Empty on
+    /// sessions that never attach value/function/plist cells to uninterned
+    /// symbols; evicted on `release_unreached_symbol` and `pin_collectable_cell`.
+    collectable_cell_ids: rustc_hash::FxHashSet<SymId>,
     /// Whether `max-lisp-eval-depth` has EVER been made buffer-local in this
     /// obarray. The eval-depth guard on every function call has to know
     /// whether a buffer-local value could undercut the global limit; asking
@@ -1706,7 +1728,7 @@ impl ObarrayScanSnapshot {
                 // slot still reading SENTINEL is never-interned OR a fresh fill
                 // not yet published — skip it; a symbol interned mid-cycle is
                 // allocate-black / SATB-retained and need not be scanned now.
-                if slot.name.load(Ordering::Acquire) != SYMBOL_NAME_SENTINEL.0 {
+                if slot.name.load(Ordering::Acquire) < SYMBOL_NAME_COLLECTABLE_BIT {
                     read_symbol_children::<MAJOR>(seq, slot, &mut push);
                 }
                 global_idx += 1;
@@ -1852,6 +1874,7 @@ impl Clone for Obarray {
             completion_order_cache: std::sync::Mutex::new(None),
             blvs,
             value_fwds,
+            collectable_cell_ids: self.collectable_cell_ids.clone(),
             max_lisp_eval_depth_localized: self.max_lisp_eval_depth_localized,
             host_mirror_alias_mask: self.host_mirror_alias_mask,
             // A deep copy is new storage: every address it holds is new.
@@ -1923,6 +1946,9 @@ impl Obarray {
         let slot = self.symbols.ensure(idx);
         if !slot.is_present() {
             Self::publish_fresh_slot(slot, id, self.generation);
+            if slot.is_collectable_uninterned() {
+                self.collectable_cell_ids.insert(id);
+            }
         }
         slot
     }
@@ -1954,9 +1980,110 @@ impl Obarray {
     fn publish_fresh_slot_admitted(slot: &mut LispSymbol, id: SymId, generation: u64) {
         let fresh = match projection::born_projected(generation) {
             None => LispSymbol::new(id),
-            Some(header) => LispSymbol::new_projected(id, header),
+            Some(header) => {
+                crate::intern::pin_collectable_symbol(id);
+                LispSymbol::new_projected(id, header)
+            }
         };
         slot.publish_fill(fresh);
+    }
+
+    /// True if any collectable uninterned symbol currently holds a cell in
+    /// this obarray that needs ephemeron tracing.
+    #[inline]
+    pub(crate) fn has_collectable_cells(&self) -> bool {
+        !self.collectable_cell_ids.is_empty()
+    }
+
+    /// Collect ephemeron snapshots of all live collectable uninterned symbol
+    /// cells for `heap_id`, skipping ids already condemned on a prior cycle.
+    pub(crate) fn collect_collectable_cell_ephemerons(
+        &self,
+        heap_id: usize,
+        already_condemned: &[(SymId, crate::intern::SymbolBirth)],
+        out: &mut Vec<crate::tagged::gc::symbol_reclaim::CollectableSymbolCellEphemeron>,
+    ) {
+        if self.collectable_cell_ids.is_empty() {
+            return;
+        }
+        let condemned_set: Option<rustc_hash::FxHashSet<SymId>> = if already_condemned.len() > 8 {
+            Some(already_condemned.iter().map(|&(cid, _)| cid).collect())
+        } else {
+            None
+        };
+        crate::intern::visit_collectable_symbol_births(
+            heap_id,
+            &self.collectable_cell_ids,
+            |id, birth| {
+                let is_condemned = match &condemned_set {
+                    Some(set) => set.contains(&id),
+                    None => already_condemned.iter().any(|&(cid, _)| cid == id),
+                };
+                if is_condemned {
+                    return;
+                }
+                let Some(sym) = self.symbols.get(Self::slot_index(id)) else {
+                    return;
+                };
+                if !sym.is_collectable_uninterned() {
+                    return;
+                }
+                let value = match sym.value_cell_acquire() {
+                    ValueCell::Plain(v) => v,
+                    ValueCell::Alias(target) => Value::from_sym_id(target),
+                    ValueCell::Forwarded(_) | ValueCell::Localized(_) => Value::UNBOUND,
+                };
+                let function = sym.function.load_atomic();
+                let plist = sym.plist.load_atomic();
+                if value != Value::UNBOUND || !function.is_nil() || !plist.is_nil() {
+                    out.push(
+                        crate::tagged::gc::symbol_reclaim::CollectableSymbolCellEphemeron {
+                            id,
+                            birth,
+                            value,
+                            function,
+                            plist,
+                        },
+                    );
+                }
+            },
+        );
+    }
+
+    /// Pin a collectable uninterned symbol permanent in both the global
+    /// registry and this obarray cell so unconditional root scans cover it
+    /// (and retain its current cell values via SATB if a concurrent mark is
+    /// already active).
+    pub(super) fn pin_collectable_cell(&mut self, id: SymId) {
+        if is_canonical_id(id) {
+            return;
+        }
+        crate::intern::pin_collectable_symbol(id);
+        if self.collectable_cell_ids.remove(&id)
+            && let Some(slot) = self.symbols.get_mut(Self::slot_index(id))
+            && slot.is_collectable_uninterned()
+        {
+            if crate::tagged::gc::current_heap_concurrent_mark_active() {
+                match slot.value_cell_acquire() {
+                    ValueCell::Plain(v) if v != Value::UNBOUND => {
+                        crate::tagged::gc::note_root_overwrite(v);
+                    }
+                    ValueCell::Alias(target) => {
+                        crate::tagged::gc::note_root_overwrite(Value::from_sym_id(target));
+                    }
+                    _ => {}
+                }
+                let func = slot.function.load_atomic();
+                if !func.is_nil() {
+                    crate::tagged::gc::note_root_overwrite(func);
+                }
+                let plist = slot.plist.load_atomic();
+                if !plist.is_nil() {
+                    crate::tagged::gc::note_root_overwrite(plist);
+                }
+            }
+            slot.promote_to_permanent_name(crate::intern::symbol_name_id(id));
+        }
     }
 
     /// Begin a write of `id`'s value cell, interning the slot if it is
@@ -2015,13 +2142,18 @@ impl Obarray {
             let Some(sym) = self.symbols.get(idx) else {
                 continue;
             };
+            if !sym.is_unconditional_root() {
+                continue;
+            }
             match sym.value_cell_acquire() {
                 ValueCell::Plain(v) => {
                     if v != Value::UNBOUND {
                         push(v);
                     }
                 }
-                ValueCell::Alias(_) | ValueCell::Forwarded(_) | ValueCell::Localized(_) => {}
+                // GNU marks a varalias target (alloc.c, SYMBOL_VARALIAS).
+                ValueCell::Alias(target) => push(Value::from_sym_id(target)),
+                ValueCell::Forwarded(_) | ValueCell::Localized(_) => {}
             }
             push(sym.function.load_atomic());
             push(sym.plist.load_atomic());
@@ -2040,6 +2172,7 @@ impl Obarray {
         if self.slot(id).is_some_and(|s| s.interned_global) {
             return;
         }
+        self.pin_collectable_cell(id);
         let (keyword, special_changed) = {
             let sym = self.ensure_slot(id);
             if sym.interned_global {
@@ -2133,6 +2266,9 @@ impl Obarray {
     /// watched from startup), so every bind and unbind used to hash into it.
     #[doc(hidden)]
     pub fn note_watchers_changed(&mut self, id: SymId, has_watchers: bool) {
+        if has_watchers {
+            self.pin_collectable_cell(id);
+        }
         let sym = self.ensure_slot(id);
         match (sym.trapped_write(), has_watchers) {
             (SymbolTrappedWrite::Untrapped, true) => {
@@ -2202,6 +2338,7 @@ impl Obarray {
             completion_order_cache: std::sync::Mutex::new(None),
             blvs: Vec::new(),
             value_fwds: Vec::new(),
+            collectable_cell_ids: rustc_hash::FxHashSet::default(),
             max_lisp_eval_depth_localized: false,
             host_mirror_alias_mask: HostMirrorMask::EMPTY,
             generation: next_obarray_generation(),
@@ -2399,6 +2536,57 @@ impl Obarray {
         self.slot_mut(id)
     }
 
+    /// Empty the cell of an uninterned symbol the collector found
+    /// unreachable, so its id can name a new symbol (GNU `sweep_symbols`).
+    ///
+    /// Returns `false`, leaving the cell alone, when the cell carries state
+    /// that lives outside the traced Lisp values: a buffer-local, forwarded,
+    /// aliased or thread-projected value cell, variable watchers or constant
+    /// status, display invalidation, or global obarray membership. Such a
+    /// symbol stays allocated. A function binding is cleared through the
+    /// function-epoch path first, so no call cache keyed by the id survives
+    /// into its next use.
+    ///
+    /// Call between collections only: a concurrent mark's collector thread
+    /// reads the cells without the writer protocol a reset would need.
+    #[doc(hidden)]
+    pub fn release_unreached_symbol(&mut self, id: SymId) -> bool {
+        debug_assert!(
+            !crate::tagged::gc::current_heap_concurrent_mark_active(),
+            "released a symbol cell during a concurrent mark"
+        );
+        let Some(sym) = self.slot(id) else {
+            return true;
+        };
+        let flags = sym.flags();
+        if sym.interned_global
+            || sym.display_affecting
+            || flags.redirect() != SymbolRedirect::Plainval
+            || flags.trapped_write() != SymbolTrappedWrite::Untrapped
+            || flags.runtime_projected()
+        {
+            debug_assert!(
+                false,
+                "condemned symbol {id:?} still carried a non-releasable cell flag"
+            );
+            // Every mutator path that sets a non-releasable cell flag already
+            // pins the symbol permanent before condemnation. Never pin an
+            // untraced cell whose values may have been swept; reset it cleanly.
+            self.clear_function_silent_id(id);
+            self.collectable_cell_ids.remove(&id);
+            if let Some(slot) = self.slot_mut(id) {
+                *slot = LispSymbol::empty();
+            }
+            return false;
+        }
+        self.clear_function_silent_id(id);
+        self.collectable_cell_ids.remove(&id);
+        if let Some(slot) = self.slot_mut(id) {
+            *slot = LispSymbol::empty();
+        }
+        true
+    }
+
     /// Restore the dump-carried per-symbol flags without handing out the
     /// symbol cell. This is the ONE cross-crate route for pdump restore, and
     /// it can only set the three flags the image
@@ -2411,6 +2599,10 @@ impl Obarray {
         interned: SymbolInterned,
         declared_special: bool,
     ) -> bool {
+        if trapped_write != SymbolTrappedWrite::Untrapped || interned != SymbolInterned::Uninterned
+        {
+            self.pin_collectable_cell(id);
+        }
         let Some(symbol) = self.get_mut_by_id(id) else {
             return false;
         };
@@ -2984,6 +3176,7 @@ impl Obarray {
     /// construction, not carried by a dump image.
     #[doc(hidden)]
     pub fn mark_runtime_projected_id(&mut self, id: SymId) {
+        self.pin_collectable_cell(id);
         self.ensure_slot(id).set_runtime_projected(true);
     }
 
@@ -2994,6 +3187,7 @@ impl Obarray {
     /// `SymbolFlags::RUNTIME_PROJECTED_BIT` (preserving parallel admission).
     #[doc(hidden)]
     pub fn mark_display_affecting_id(&mut self, id: SymId) {
+        self.pin_collectable_cell(id);
         self.ensure_slot(id).set_display_affecting(true);
     }
 
@@ -3089,6 +3283,7 @@ impl Obarray {
         });
         let record = BlvPtr::leak(blv);
         self.blvs.push(record);
+        self.pin_collectable_cell(target);
         // The cell write notes the plain pre-image during a concurrent mark
         // (it only survives transitively if it equals `default`).
         match self.cell_write_ensure(target).arm() {
@@ -3591,6 +3786,7 @@ impl Obarray {
     /// [`Self::reattach_localized_forwarder`] instead, and replacing the arm
     /// would orphan the alias edge or the buffer-local record.
     fn forward_cell(&mut self, id: SymId, fwd: crate::forward::FwdRef) -> bool {
+        self.pin_collectable_cell(id);
         let mut write = self.cell_write_ensure(id);
         let installed = match write.arm() {
             ArmMut::Plain(plain) => {
@@ -4898,6 +5094,7 @@ impl Obarray {
 
     /// Mark a symbol as a hard constant (like SYMBOL_NOWRITE in GNU Emacs) by identity.
     pub fn set_constant_id(&mut self, id: SymId) {
+        self.pin_collectable_cell(id);
         self.ensure_global_member_if_canonical(id);
         self.ensure_slot(id)
             .set_trapped_write(SymbolTrappedWrite::NoWrite);
@@ -4936,6 +5133,7 @@ impl Obarray {
     /// buffer-local cell is refused with GNU `Fdefvaralias`'s reason
     /// (`src/eval.c:665-679`) and left as it is.
     pub fn make_alias(&mut self, id: SymId, target: SymId) -> Result<(), MakeAliasError> {
+        self.pin_collectable_cell(id);
         if let Some(index) = host_mirror_ids().index_of(id) {
             self.host_mirror_alias_mask.set(index);
         }
@@ -5041,6 +5239,7 @@ impl Obarray {
         base: SymId,
     ) -> Result<(), MakeAliasError> {
         self.check_variable_alias(new_alias, base)?;
+        self.pin_collectable_cell(new_alias);
         // Install the alias edge.
         self.make_alias(new_alias, base)?;
         self.make_special_id(new_alias);
@@ -5456,6 +5655,7 @@ impl Obarray {
             completion_order_cache: std::sync::Mutex::new(None),
             blvs: Vec::new(),
             value_fwds: Vec::new(),
+            collectable_cell_ids: rustc_hash::FxHashSet::default(),
             // Set by `load_obarray`'s second pass, which re-localizes every
             // dumped Localized symbol through `make_symbol_localized`.
             max_lisp_eval_depth_localized: false,

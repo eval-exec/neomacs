@@ -252,7 +252,8 @@ impl GcTrace for AbbrevManager {
             global_table_sym: _,
             abbrev_mode: _,
         } = self;
-        for table in tables.values() {
+        for (&sym, table) in tables {
+            visit(Value::from_sym_id(sym));
             let AbbrevTable {
                 name,
                 abbrevs,

@@ -2288,6 +2288,13 @@ pub fn current_tagged_heap_identity() -> Option<usize> {
     TAGGED_HEAP_ID.with(Cell::get)
 }
 
+/// Whether the heap installed on this thread is running a concurrent mark.
+pub(crate) fn current_heap_concurrent_mark_active() -> bool {
+    TAGGED_HEAP_CONCURRENT_ACTIVE
+        .try_with(Cell::get)
+        .unwrap_or(false)
+}
+
 /// Whether the allocation slot currently names the armed per-thread test
 /// fallback heap, not a Context.
 ///

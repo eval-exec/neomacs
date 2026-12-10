@@ -120,7 +120,10 @@ impl OwnedRootRegistry {
     fn retain_in(leases: &RootLeases, values: impl IntoIterator<Item = Value>) -> OwnedRoots {
         let values: Rc<[Value]> = values
             .into_iter()
-            .filter(|value| value.is_heap_object())
+            .filter(|value| {
+                value.is_heap_object()
+                    || (value.is_bare_symbol() && !value.is_nil() && !value.is_t())
+            })
             .collect();
         if !values.is_empty() {
             let mut leases = leases.values.borrow_mut();
