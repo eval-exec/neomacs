@@ -1382,7 +1382,6 @@ pub(super) fn parse_partial_sexp_cached(
     };
     if props.symbol_mode() == neovm_value::tagged::SymbolMode::Positioned
         || (matches!(props, SyntaxProperties::Honor(_)) && direct_scan.is_none())
-        || has_untracked_interval_syntax(buf, props, from_char, to_char)
     {
         count(|stats| stats.bypassed += 1);
         let finish = plain(start);

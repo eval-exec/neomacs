@@ -63,7 +63,8 @@ use super::text::{
 use super::text::{GapDebugLayout, TextBackendDebugLayout};
 use super::text_index::TextLineIndex;
 use super::text_props::{
-    BorrowedIntervalPlist, PropertyInterval, SyntaxPropertyRunEnd, TextPropertyTable,
+    BorrowedIntervalPlist, PropertyInterval, SyntaxPropertyRunEnd, SyntaxScanPlists,
+    TextPropertyTable,
 };
 
 #[cfg(not(any(test, feature = "test-support")))]
@@ -2516,6 +2517,12 @@ impl BufferText {
             storage.syntax_run_memo_cursor.set(slot + 1);
         }
         run
+    }
+
+    pub(crate) fn syntax_scan_plists(&self, range: CharRange) -> Option<SyntaxScanPlists<'_>> {
+        let table =
+            std::cell::Ref::map(self.storage.borrow(), |storage| storage.text_props.as_ref());
+        TextPropertyTable::syntax_scan_plists(table, range)
     }
 
     /// Byte-run memo lookup for `Buffer::resolve_syntax_byte_run`: on a hit

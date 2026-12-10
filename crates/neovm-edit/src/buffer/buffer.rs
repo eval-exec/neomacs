@@ -43,7 +43,10 @@ pub use super::text::{BufferTextBackendKind, ImplementedBufferTextBackendKind};
 // buffer.h:330-462.
 use super::overlay::{OverlayList, OverlaySnapshot};
 use super::shared::{SavedPointBeforeCommand, SharedUndoState};
-use super::text_props::{BorrowedIntervalPlist, SyntaxPropertyRunEnd, TextPropertyTable};
+use super::text_props::{
+    BorrowedIntervalPlist, SyntaxNeutralPlists, SyntaxPropertyRunEnd, SyntaxScanPlists,
+    TextPropertyTable,
+};
 use super::undo;
 #[cfg(any(test, feature = "test-support"))]
 use super::visited_file_modtime::BaseVisitedFileModtime;
@@ -2447,6 +2450,7 @@ pub struct DirectSyntaxScan<'a> {
     buffer: &'a Buffer,
     resolver: &'a CharPropertyResolver<'a>,
     range: CharRange,
+    plists: SyntaxScanPlists<'a>,
 }
 
 impl DirectSyntaxScan<'_> {
@@ -2454,8 +2458,12 @@ impl DirectSyntaxScan<'_> {
     pub fn resolve_at(&self, pos: usize) -> (usize, usize, Option<Value>) {
         let position = CharPos0::new(pos);
         if self.range.start() <= position && position < self.range.end() {
+            let neutral = match &self.plists {
+                SyntaxScanPlists::Private => None,
+                SyntaxScanPlists::NeutralExposures(plists) => Some(plists),
+            };
             self.buffer
-                .resolve_syntax_char_run_with_memo(pos, self.resolver, true)
+                .resolve_syntax_char_run_with_memo(pos, self.resolver, true, neutral)
         } else {
             self.buffer.resolve_syntax_char_run(pos, self.resolver)
         }
@@ -4243,18 +4251,22 @@ impl Buffer {
         resolver: &'a CharPropertyResolver<'a>,
         range: CharRange,
     ) -> Option<DirectSyntaxScan<'a>> {
-        self.syntax_run_memo_eligible(resolver)
-            .then_some(DirectSyntaxScan {
-                buffer: self,
-                resolver,
-                range,
-            })
+        if !self.syntax_run_memo_eligible(resolver) {
+            return None;
+        }
+        Some(DirectSyntaxScan {
+            buffer: self,
+            resolver,
+            range,
+            plists: self.text.syntax_scan_plists(range)?,
+        })
     }
 
     fn coalesced_syntax_run_end(
         &self,
         char_pos: CharPos0,
         resolver: &crate::emacs_core::textprop::CharPropertyResolver<'_>,
+        neutral: Option<&SyntaxNeutralPlists<'_>>,
     ) -> SyntaxPropertyRunEnd {
         const COALESCE_LOOKAHEAD_CHARS: usize = 4096;
         let total = self.accessible_char_region().end();
@@ -4264,7 +4276,11 @@ impl Buffer {
                 .saturating_add(COALESCE_LOOKAHEAD_CHARS)
                 .min(total.get()),
         );
-        let run = if resolver.supports_presence_coalescing() {
+        let run = if let Some(plists) = neutral {
+            // Neutrality justifies this scan's run. Only private runs may be
+            // published to the buffer memos for later scans.
+            SyntaxPropertyRunEnd::Untracked(plists.run_end(char_pos, cap))
+        } else if resolver.supports_presence_coalescing() {
             self.text.syntax_prop_run_end_at_char_pos(char_pos, cap)
         } else {
             SyntaxPropertyRunEnd::Untracked(
@@ -4301,7 +4317,7 @@ impl Buffer {
                     start,
                 )
             });
-        let run = self.coalesced_syntax_run_end(char_pos, resolver);
+        let run = self.coalesced_syntax_run_end(char_pos, resolver, None);
         let end_byte = self
             .char_pos_to_emacs_byte_pos_clamped(run.position())
             .get();
@@ -4330,7 +4346,7 @@ impl Buffer {
         resolver: &crate::emacs_core::textprop::CharPropertyResolver<'_>,
     ) -> (usize, usize, Option<Value>) {
         let memo_ok = self.syntax_run_memo_eligible(resolver);
-        self.resolve_syntax_char_run_with_memo(pos, resolver, memo_ok)
+        self.resolve_syntax_char_run_with_memo(pos, resolver, memo_ok, None)
     }
 
     fn resolve_syntax_char_run_with_memo(
@@ -4338,6 +4354,7 @@ impl Buffer {
         pos: usize,
         resolver: &CharPropertyResolver<'_>,
         memo_ok: bool,
+        neutral: Option<&SyntaxNeutralPlists<'_>>,
     ) -> (usize, usize, Option<Value>) {
         if memo_ok && let Some((start, end, value)) = self.text.syntax_char_run_memo_lookup(pos) {
             return (start as usize, end as usize, value);
@@ -4350,7 +4367,7 @@ impl Buffer {
                     start,
                 )
             });
-        let run = self.coalesced_syntax_run_end(char_pos, resolver);
+        let run = self.coalesced_syntax_run_end(char_pos, resolver, neutral);
         let end = run.position();
         if memo_ok && matches!(run, SyntaxPropertyRunEnd::Private(_)) {
             self.text

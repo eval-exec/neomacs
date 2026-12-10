@@ -12,7 +12,7 @@
 //! | `NEOMACS_WATCHED_PROP_DEMAND` | `on` | `off`; `on`/`1`/`true`/`yes` | Advance bounded watched-property scans only after another interval is needed; generic cursors remain eager. |
 
 use crate::intern::SymId;
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, Ref, RefCell};
 use std::collections::HashMap;
 use std::num::NonZeroU64;
 use std::rc::Rc;
@@ -3450,6 +3450,32 @@ impl SyntaxPropertyRunEnd {
     }
 }
 
+#[derive(Clone, Copy)]
+enum SyntaxPlistCoverage {
+    Private,
+    NeutralExposures,
+}
+
+/// Plist facts checked for a synchronous syntax scan.
+#[doc(hidden)]
+pub enum SyntaxScanPlists<'a> {
+    Private,
+    NeutralExposures(SyntaxNeutralPlists<'a>),
+}
+
+/// All exposed spines agree with the native index that they carry neither
+/// syntax key. This view must be dropped before Lisp or an edit can run.
+#[doc(hidden)]
+pub struct SyntaxNeutralPlists<'a> {
+    table: Ref<'a, TextPropertyTable>,
+}
+
+impl SyntaxNeutralPlists<'_> {
+    pub fn run_end(&self, pos: CharPos0, cap: CharPos0) -> CharPos0 {
+        self.table.native_syntax_prop_run_end(pos, cap)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct PropertyNameIdentity(usize);
 
@@ -4410,25 +4436,57 @@ impl TextPropertyTable {
 
     /// Whether a cache may reuse facts about this character range.
     pub fn plist_facts_are_current_in_range(&self, range: CharRange) -> bool {
-        self.plist_facts_are_current_for_range(range, false)
+        range.is_empty()
+            || self.intervals.is_empty()
+            || (self.plist_range_revisions_are_current()
+                && self.intervals.exposed_range_in(range).is_none())
     }
 
     /// Whether cached interval syntax can be reused in this range. Callers
     /// must independently account for aliases and other Lisp-based resolution.
     #[doc(hidden)]
     pub fn syntax_plist_facts_are_current_in_range(&self, range: CharRange) -> bool {
-        self.plist_facts_are_current_for_range(range, true)
+        self.syntax_plist_coverage(range).is_some()
     }
 
-    fn plist_facts_are_current_for_range(&self, range: CharRange, syntax_only: bool) -> bool {
-        if range.is_empty() || self.intervals.is_empty() {
-            return true;
+    /// Hold a neutral table only for this scan. A private range does not
+    /// authorize consulting the native index beyond that range.
+    #[doc(hidden)]
+    pub fn syntax_scan_plists<'a>(
+        table: Ref<'a, Self>,
+        range: CharRange,
+    ) -> Option<SyntaxScanPlists<'a>> {
+        match table.syntax_plist_coverage(range)? {
+            SyntaxPlistCoverage::Private => Some(SyntaxScanPlists::Private),
+            SyntaxPlistCoverage::NeutralExposures => {
+                Some(SyntaxScanPlists::NeutralExposures(SyntaxNeutralPlists {
+                    table,
+                }))
+            }
         }
+    }
+
+    fn syntax_plist_coverage(&self, range: CharRange) -> Option<SyntaxPlistCoverage> {
+        if range.is_empty() || self.intervals.is_empty() {
+            return Some(SyntaxPlistCoverage::Private);
+        }
+        if !self.plist_range_revisions_are_current() {
+            return None;
+        }
+        if self.intervals.has_exposed_nodes() && self.intervals.exposed_plists_are_syntax_neutral()
+        {
+            return Some(SyntaxPlistCoverage::NeutralExposures);
+        }
+        self.intervals
+            .exposed_range_in(range)
+            .is_none()
+            .then_some(SyntaxPlistCoverage::Private)
+    }
+
+    fn plist_range_revisions_are_current(&self) -> bool {
         self.refresh_plist_observations();
         self.plist_revisions.typed_writes_are_current()
             && self.plist_revisions.exposures_are_current()
-            && ((syntax_only && self.intervals.exposed_plists_are_syntax_neutral())
-                || self.intervals.exposed_range_in(range).is_none())
     }
 
     /// True when `name` is not provably absent from every interval. Used by

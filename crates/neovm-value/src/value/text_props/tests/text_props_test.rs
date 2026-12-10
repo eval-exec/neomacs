@@ -3240,6 +3240,48 @@ fn exhausted_exposure_revision_prevents_memoizing_a_private_run() {
 }
 
 #[test]
+fn syntax_neutral_scan_coalesces_past_a_live_spine_only_while_it_is_neutral() {
+    let face = Value::symbol("face");
+    let syntax = Value::symbol("syntax-table");
+    let table = RefCell::new(TextPropertyTable::from_interval_runs_preserving_shape(
+        vec![
+            IntervalRun::new_in_char_range(
+                CharRange::from_usize(0, 4),
+                Value::list(vec![face, Value::T]),
+            ),
+            IntervalRun::new_in_char_range(
+                CharRange::from_usize(4, 8),
+                Value::list(vec![face, Value::NIL]),
+            ),
+            IntervalRun::new_in_char_range(
+                CharRange::from_usize(8, 12),
+                Value::list(vec![syntax, Value::T]),
+            ),
+        ],
+    ));
+    let pos = CharPos0::new(1);
+    let cap = CharPos0::new(12);
+    let range = CharRange::new(pos, cap);
+    let live = table.borrow().expose_properties_plist_at_char_pos(pos);
+    {
+        let Some(SyntaxScanPlists::NeutralExposures(plists)) =
+            TextPropertyTable::syntax_scan_plists(table.borrow(), range)
+        else {
+            panic!("a face-only exposure should admit the native syntax index");
+        };
+        assert_eq!(plists.run_end(pos, cap), CharPos0::new(8));
+    }
+
+    live.set_car(syntax);
+    assert!(TextPropertyTable::syntax_scan_plists(table.borrow(), range).is_none());
+    live.set_car(face);
+    assert!(matches!(
+        TextPropertyTable::syntax_scan_plists(table.borrow(), range),
+        Some(SyntaxScanPlists::NeutralExposures(_))
+    ));
+}
+
+#[test]
 fn exposed_ranges_follow_shifts_and_compaction_remaps_sparse_ids() {
     let mut table = TextPropertyTable::new();
     table.put_property_in_char_range(CharRange::from_usize(0, 2), Value::symbol("left"), Value::T);
