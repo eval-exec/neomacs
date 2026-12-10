@@ -1944,6 +1944,13 @@ impl BufferText {
             .plist_facts_are_current_in_range(range)
     }
 
+    pub(crate) fn text_props_syntax_facts_are_current_in_range(&self, range: CharRange) -> bool {
+        self.storage
+            .borrow()
+            .text_props
+            .syntax_plist_facts_are_current_in_range(range)
+    }
+
     pub(crate) fn can_ignore_syntax_properties_with_exposed_plists(&self) -> bool {
         self.storage
             .borrow()
@@ -2066,9 +2073,12 @@ impl BufferText {
         f: impl FnOnce(&mut TextPropertyTable) -> R,
     ) -> R {
         let mut storage = self.storage.borrow_mut();
-        let tick = storage.text_props.syntax_prop_tick();
+        let tick = storage.text_props.native_syntax_prop_tick();
         let out = f(Rc::make_mut(&mut storage.text_props));
-        let moved = storage.text_props.syntax_prop_tick().wrapping_sub(tick);
+        let moved = storage
+            .text_props
+            .native_syntax_prop_tick()
+            .wrapping_sub(tick);
         if moved != 0 {
             storage
                 .syntax_cache

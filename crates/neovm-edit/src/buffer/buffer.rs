@@ -4567,6 +4567,12 @@ impl Buffer {
     }
 
     #[doc(hidden)]
+    pub fn text_props_syntax_facts_are_current_in_range(&self, range: CharRange) -> bool {
+        self.text
+            .text_props_syntax_facts_are_current_in_range(range)
+    }
+
+    #[doc(hidden)]
     pub fn can_ignore_syntax_properties_with_exposed_plists(&self) -> bool {
         self.text.can_ignore_syntax_properties_with_exposed_plists()
     }

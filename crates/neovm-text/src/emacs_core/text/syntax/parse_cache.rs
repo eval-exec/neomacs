@@ -1280,9 +1280,9 @@ fn resolves_through_lisp(buf: &Buffer, props: SyntaxProperties<'_>) -> bool {
     }
 }
 
-/// The parse loop peeks only before TO, so an escaping plist outside
-/// these bounds cannot change a result for this scan.
-fn observes_exposed_plists(
+/// The parse loop peeks only before TO. Reuse needs proof that live
+/// plists in the visited range cannot change interval syntax.
+fn has_untracked_interval_syntax(
     buf: &Buffer,
     props: SyntaxProperties<'_>,
     from_char: usize,
@@ -1291,7 +1291,7 @@ fn observes_exposed_plists(
     match props {
         SyntaxProperties::Ignore | SyntaxProperties::PositionedIgnore => false,
         SyntaxProperties::Honor(_) | SyntaxProperties::PositionedHonor(_) => !buf
-            .text_props_plist_facts_are_current_in_range(CharRange::new(
+            .text_props_syntax_facts_are_current_in_range(CharRange::new(
                 CharPos0::new(from_char),
                 CharPos0::new(to_char),
             )),
@@ -1374,22 +1374,24 @@ pub(super) fn parse_partial_sexp_cached(
     count(|stats| stats.queries += 1);
     if props.symbol_mode() == neovm_value::tagged::SymbolMode::Positioned
         || resolves_through_lisp(buf, props)
-        || observes_exposed_plists(buf, props, from_char, to_char)
+        || has_untracked_interval_syntax(buf, props, from_char, to_char)
     {
         count(|stats| stats.bypassed += 1);
         let finish = plain(start);
         return (finish.state, finish.stop);
     }
     // Canonical states may also depend on text before this query's FROM.
-    let l2_mode = if observes_exposed_plists(
-        buf,
-        props,
-        buf.accessible_char_region().start().get(),
-        to_char,
-    ) {
+    let l2_mode = canon_mode();
+    let l2_mode = if l2_mode != CanonMode::Off
+        && has_untracked_interval_syntax(
+            buf,
+            props,
+            buf.accessible_char_region().start().get(),
+            to_char,
+        ) {
         CanonMode::Off
     } else {
-        canon_mode()
+        l2_mode
     };
     let verify_start =
         (mode == ParseCacheMode::Verify || l2_mode == CanonMode::Verify).then(|| start.clone());
@@ -1654,7 +1656,7 @@ pub(super) fn back_comment_canonical_state(
     };
     if props.symbol_mode() == neovm_value::tagged::SymbolMode::Positioned
         || resolves_through_lisp(buf, props)
-        || observes_exposed_plists(buf, props, from_char, to_char)
+        || has_untracked_interval_syntax(buf, props, from_char, to_char)
     {
         count(|stats| stats.bypassed += 1);
         let state = plain(PartialParseState::new()).state;
