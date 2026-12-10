@@ -10,6 +10,9 @@ use std::mem::{MaybeUninit, align_of, offset_of, size_of};
 use std::ptr::NonNull;
 use std::rc::Rc;
 
+// Journal stamps stored in Lisp objects cannot retain this World or its pool.
+static NEXT_JOURNAL_ID: AtomicU64 = AtomicU64::new(1);
+
 /// Mutator-owned fields stay together so registration can own this block
 /// when several mutators eventually share one heap. Only the Baton holder
 /// writes them today. The retained World owns the out-of-line ring allocation.
@@ -112,6 +115,7 @@ struct WorldObservations {
     dump: Cell<BarrierWindow>,
     cold: OnceCell<RefCell<State>>,
     bound: Cell<bool>,
+    journal_id: Cell<u64>,
     // Per-World monotonic tick bumped (post-mutation) when a category-watched
     // bool-vector or sub-char-table is mutated under the World Baton.
     category_watched_tick: Cell<u64>,
@@ -135,6 +139,7 @@ impl Default for ObservationWorld {
             dump: Cell::new(BarrierWindow::NONE),
             cold: OnceCell::new(),
             bound: Cell::new(false),
+            journal_id: Cell::new(NEXT_JOURNAL_ID.fetch_add(1, Ordering::Relaxed)),
             category_watched_tick: Cell::new(0),
         }))
     }
@@ -151,6 +156,10 @@ impl std::fmt::Debug for ObservationWorld {
 impl ObservationWorld {
     pub(super) fn current() -> Self {
         STATE.with(|slot| slot.owner.borrow().clone())
+    }
+
+    pub(super) fn current_journal_id() -> u64 {
+        STATE.with(|slot| slot.owner.borrow().0.journal_id.get())
     }
 
     pub(super) fn is_current(&self) -> bool {

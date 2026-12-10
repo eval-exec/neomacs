@@ -1728,6 +1728,61 @@ fn capture_with_holder<T>(
     (value, scope.finish_with_holder(holder))
 }
 
+/// A bounded journal stamp for a plist synopsis held with the owning
+/// interval table. It retains neither a World handle nor a certificate lease.
+/// The table must discard it when the live spine membership changes.
+#[derive(Debug)]
+pub(crate) struct LivePlistJournal {
+    reads: FxHashSet<usize>,
+    journal_id: u64,
+    captured: u64,
+    verified: u64,
+}
+
+impl LivePlistJournal {
+    /// Validate only in the producing World's current journal. Callers in an
+    /// enclosing observation must inspect their own bounded plist directly.
+    pub(crate) fn is_current(&mut self) -> bool {
+        if is_active() || self.journal_id != ObservationWorld::current_journal_id() {
+            return false;
+        }
+        with_store(|store| {
+            let sequence = store.sequence();
+            if !self.reads.is_empty() && sequence.wrapping_sub(self.captured) > JOURNAL_SIZE as u64
+            {
+                return false;
+            }
+            if self.verified != sequence
+                && !unchanged_in_range(&self.reads, self.verified, sequence, store).0
+            {
+                return false;
+            }
+            self.verified = sequence;
+            true
+        })
+    }
+}
+
+/// Materialize the read identities of a live plist traversal and release its
+/// temporary lease before returning. The stamp cannot replay the reads into
+/// another observation or participate in a World handoff.
+pub(crate) fn capture_live_plist<T>(read: impl FnOnce() -> T) -> (T, Option<LivePlistJournal>) {
+    let (value, certificate) = capture(read);
+    let stamp = certificate.and_then(|certificate| {
+        if !certificate.owner.is_current() || certificate.reads.has_category_watched_dependency() {
+            return None;
+        }
+        let sequence = certificate.owner.store().sequence();
+        Some(LivePlistJournal {
+            reads: certificate.reads.iter().copied().collect(),
+            journal_id: ObservationWorld::current_journal_id(),
+            captured: sequence,
+            verified: sequence,
+        })
+    });
+    (value, stamp)
+}
+
 /// Normalize derived inputs before observing an output. Dependencies read by
 /// normalization remain live, but its own writes precede the output being
 /// cached. Only this scope is rebased; an enclosing observation still rejects

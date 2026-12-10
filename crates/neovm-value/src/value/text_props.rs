@@ -30,7 +30,7 @@ use super::scratch_bridge::{
 use super::{Value, eq_value, equal_value};
 use crate::error::{Flow, LispCondition, signal};
 use crate::gc_trace::GcTrace;
-use crate::tagged::collection_reads::{self, CollectionReads};
+use crate::tagged::collection_reads::{self, LivePlistJournal};
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -3509,7 +3509,7 @@ impl ConservativePropertyNames {
 enum ExposedNameSummary {
     Observed {
         names: ConservativePropertyNames,
-        reads: CollectionReads,
+        journal: LivePlistJournal,
         syntax_neutral: bool,
     },
     // A bounded collection capture can run out of room. Keeping a
@@ -3556,18 +3556,20 @@ impl ExposedNameCache {
             return None;
         }
         let mut cached = self.0.borrow_mut();
-        match cached.as_deref() {
+        match cached.as_deref_mut() {
             Some(ExposedNameSummary::Observed {
                 names,
-                reads,
+                journal,
                 syntax_neutral,
-            }) if reads.unchanged_and_observe() => {
-                return Some(query(names, *syntax_neutral));
+            }) => {
+                if journal.is_current() {
+                    return Some(query(names, *syntax_neutral));
+                }
             }
             Some(ExposedNameSummary::Unavailable) => return None,
-            _ => {}
+            None => {}
         }
-        let ((known, syntax_neutral), reads) = collection_reads::capture(|| {
+        let ((known, syntax_neutral), journal) = collection_reads::capture_live_plist(|| {
             let mut known = ConservativePropertyNames::default();
             let mut syntax_neutral = true;
             for (mut tail, indexed_syntax) in plists {
@@ -3592,14 +3594,14 @@ impl ExposedNameCache {
                 .all(|&name| known.presence(name) == PropertyNamePresence::DefinitelyAbsent);
             (known, syntax_neutral)
         });
-        let Some(reads) = reads else {
+        let Some(journal) = journal else {
             *cached = Some(Box::new(ExposedNameSummary::Unavailable));
             return None;
         };
         let result = query(&known, syntax_neutral);
         *cached = Some(Box::new(ExposedNameSummary::Observed {
             names: known,
-            reads,
+            journal,
             syntax_neutral,
         }));
         Some(result)
