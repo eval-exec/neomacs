@@ -58,9 +58,40 @@ impl Drop for OpenClipboardGuard {
     }
 }
 
-struct SavedClipboardFormat {
-    format: u32,
-    bytes: Vec<u8>,
+/// One clipboard format from the host snapshot.
+///
+/// `Global` is an `HGLOBAL` memory object (`CF_TEXT`, `CF_DIB`, registered
+/// formats, and the rest). `Skipped` is a GDI handle. `GlobalSize` /
+/// `GlobalLock` on those handles is undefined and would garble a bitmap or
+/// metafile the developer had on the clipboard. Restore writes back only
+/// `Global`.
+enum SavedClipboardFormat {
+    Global { format: u32, bytes: Vec<u8> },
+    Skipped(u32),
+}
+
+/// `WinUser.h` formats whose clipboard handle is a GDI object, not an
+/// `HGLOBAL`. `CF_GDIOBJFIRST..=CF_GDIOBJLAST` is the private GDI range.
+fn clipboard_format_is_gdi_handle(format: u32) -> bool {
+    const CF_BITMAP: u32 = 2;
+    const CF_METAFILEPICT: u32 = 3;
+    const CF_PALETTE: u32 = 9;
+    const CF_ENHMETAFILE: u32 = 14;
+    const CF_DSPBITMAP: u32 = 0x0082;
+    const CF_DSPMETAFILEPICT: u32 = 0x0083;
+    const CF_DSPENHMETAFILE: u32 = 0x008E;
+    const CF_GDIOBJFIRST: u32 = 0x0300;
+    const CF_GDIOBJLAST: u32 = 0x03FF;
+    matches!(
+        format,
+        CF_BITMAP
+            | CF_METAFILEPICT
+            | CF_PALETTE
+            | CF_ENHMETAFILE
+            | CF_DSPBITMAP
+            | CF_DSPMETAFILEPICT
+            | CF_DSPENHMETAFILE
+    ) || (CF_GDIOBJFIRST..=CF_GDIOBJLAST).contains(&format)
 }
 
 /// Put the desktop clipboard back when this live test finishes, including
@@ -74,16 +105,32 @@ impl HostClipboardRestore {
     fn capture() -> Self {
         let _guard = OpenClipboardGuard::open();
         let mut formats = Vec::new();
+        let mut skipped = Vec::new();
         let mut format = 0u32;
         loop {
             format = unsafe { EnumClipboardFormats(format) };
             if format == 0 {
                 break;
             }
+            if clipboard_format_is_gdi_handle(format) {
+                skipped.push(format);
+                formats.push(SavedClipboardFormat::Skipped(format));
+                continue;
+            }
             let Some(bytes) = copy_open_clipboard_format(format) else {
                 continue;
             };
-            formats.push(SavedClipboardFormat { format, bytes });
+            formats.push(SavedClipboardFormat::Global { format, bytes });
+        }
+        if !skipped.is_empty() {
+            println!(
+                "HostClipboardRestore skipped GDI clipboard formats: {}",
+                skipped
+                    .iter()
+                    .map(|format| format!("0x{format:04X}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            );
         }
         Self { formats }
     }
@@ -117,7 +164,10 @@ impl Drop for HostClipboardRestore {
             EmptyClipboard();
         }
         for saved in &self.formats {
-            let hmem = unsafe { GlobalAlloc(GMEM_MOVEABLE, saved.bytes.len()) };
+            let SavedClipboardFormat::Global { format, bytes } = saved else {
+                continue;
+            };
+            let hmem = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len()) };
             if hmem.is_null() {
                 continue;
             }
@@ -129,13 +179,9 @@ impl Drop for HostClipboardRestore {
                 continue;
             }
             unsafe {
-                ptr::copy_nonoverlapping(
-                    saved.bytes.as_ptr(),
-                    locked as *mut u8,
-                    saved.bytes.len(),
-                );
+                ptr::copy_nonoverlapping(bytes.as_ptr(), locked as *mut u8, bytes.len());
                 GlobalUnlock(hmem);
-                let placed = SetClipboardData(saved.format, hmem as HANDLE);
+                let placed = SetClipboardData(*format, hmem as HANDLE);
                 if placed.is_null() {
                     GlobalFree(hmem);
                 }
@@ -460,4 +506,48 @@ fn native_windows_clipboard_normalizes_crlf_and_preserves_lone_cr() {
     let result = run.expect("run windows clipboard contract");
     assert_eq!(result.exit_code, Some(0), "{result:#?}");
     assert!(!result.timed_out, "{result:#?}");
+}
+
+/// Classifier only. It does not open the desktop clipboard, so it does not
+/// race the live row above.
+#[test]
+fn host_clipboard_restore_skips_gdi_handles_and_keeps_hglobal_formats() {
+    const CF_DIB: u32 = 8;
+    const CF_DIBV5: u32 = 17;
+    const CF_HDROP: u32 = 15;
+    const CF_GDIOBJFIRST: u32 = 0x0300;
+    const CF_GDIOBJLAST: u32 = 0x03FF;
+    for format in [
+        2u32,   // CF_BITMAP
+        3,      // CF_METAFILEPICT
+        9,      // CF_PALETTE
+        14,     // CF_ENHMETAFILE
+        0x0082, // CF_DSPBITMAP
+        0x0083, // CF_DSPMETAFILEPICT
+        0x008E, // CF_DSPENHMETAFILE
+        CF_GDIOBJFIRST,
+        CF_GDIOBJFIRST + 1,
+        CF_GDIOBJLAST,
+    ] {
+        assert!(
+            clipboard_format_is_gdi_handle(format),
+            "format {format:#06x} must be skipped"
+        );
+    }
+    for format in [
+        CF_TEXT,
+        CF_UNICODETEXT,
+        7, // CF_OEMTEXT
+        CF_DIB,
+        CF_DIBV5,
+        CF_HDROP,
+        CF_GDIOBJFIRST - 1,
+        CF_GDIOBJLAST + 1,
+        0xC000, // registered formats are HGLOBAL
+    ] {
+        assert!(
+            !clipboard_format_is_gdi_handle(format),
+            "format {format:#06x} must be snapshotted as HGLOBAL"
+        );
+    }
 }
