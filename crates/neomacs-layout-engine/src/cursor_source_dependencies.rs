@@ -271,7 +271,8 @@ impl Capture {
             "layout producer walk started inside a host-service turn \
              (C4b-redisplay R2 invariant I2)"
         );
-        let (_, owner) = collection_reads::capture(|| ());
+        let (_, owner) =
+            collection_reads::capture_for_memo(collection_reads::ReleasableMemoKind::Layout, || ());
         let previous = ACTIVE.with(|active| {
             active.replace(Some(Observation {
                 reads: Vec::new(),
@@ -388,7 +389,8 @@ pub(crate) fn observe_projection<T>(value: Value, project: impl FnOnce() -> T) -
     if rooted.is_none() {
         return project();
     }
-    let (result, reads) = collection_reads::capture(project);
+    let (result, reads) =
+        collection_reads::capture_for_memo(collection_reads::ReleasableMemoKind::Layout, project);
     ACTIVE.with(|active| {
         if let Some(observation) = active.borrow_mut().as_mut() {
             if let Some(reads) = reads {

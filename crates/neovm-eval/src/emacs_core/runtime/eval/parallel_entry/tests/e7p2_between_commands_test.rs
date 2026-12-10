@@ -2114,8 +2114,7 @@ fn b14a_residual_active_weak_table_test_depth_is_transient_busy_not_sticky_refus
         let ht_ptr = ht
             .as_veclike_ptr()
             .expect("weak hash table veclike")
-            .cast::<neovm_value::tagged::header::HashTableObj>()
-            .cast_mut();
+            .cast::<neovm_value::tagged::header::HashTableObj>();
         // SAFETY: sole serial owner on Main before era open; restored below.
         unsafe { (*ht_ptr).test_depth.store(1, Ordering::Release) };
         assert_eq!(
@@ -2420,7 +2419,6 @@ fn b16_medium1_planted_structural_heap_violation_refuses_once_without_reprobe() 
 fn b16_medium2_held_cert_has_zero_keeper_spawns_unchanged_epoch_and_exponential_backoff() {
     use super::super::live_admission::{
         LiveEraOpenError, era_open_attempts_for_test, keeper_spawns_for_test,
-        set_era_open_fault_for_test,
     };
 
     with_parallel_admission_enabled_for_test(|| {
@@ -2538,8 +2536,6 @@ fn b16_medium2_held_cert_has_zero_keeper_spawns_unchanged_epoch_and_exponential_
             epoch_before,
             "MEDIUM-2: post-release stray certificate check must bail BEFORE bumping function_epoch"
         );
-        // Ensure no stale fault is left armed.
-        set_era_open_fault_for_test(None);
 
         // Drop the stray certificate: the VERY NEXT boundary clears backoff
         // immediately and opens the parallel era cleanly (spawning 1 keeper).
@@ -2561,6 +2557,339 @@ fn b16_medium2_held_cert_has_zero_keeper_spawns_unchanged_epoch_and_exponential_
         ctx.unbind_to(outer);
         ctx.command_loop_mut().recursive_depth = 0;
         ctx.command_loop_mut().running = false;
+        ctx.green_teardown();
+    });
+}
+
+/// **B16 / MEDIUM-2 r2 Production-Shape Rows (a), (b), (c)**:
+/// With a fake `DisplayAuthority` holding releasable `Layout` memo certificates
+/// and a buffer holding a releasable `WordWrap` memo certificate (matching
+/// every redisplayed GUI/TTY session where `ensure_display_runtime` installs a
+/// display authority):
+/// - **(a)** memo certificates only: era opens cleanly and memos are dropped
+///   once;
+/// - **(b)** one pinned certificate + live memo certificates across N
+///   boundaries (past threshold into exponential backoff): 0 park/drain
+///   (`era_open_parks_for_test()`), memo caches NOT dropped (display authority
+///   and buffer word-wrap cache entries both survive), 0 keeper spawns, and
+///   unchanged `function_epoch`;
+/// - **(c)** release the pinned certificate while memo certificates are STILL
+///   live and backoff is active: the era opens immediately on the very next
+///   `BetweenCommands` boundary (dropping the releasable memos once).
+#[test]
+fn b16_medium2_r2_production_display_authority_pinned_vs_memo_rows() {
+    use super::super::live_admission::{
+        era_open_attempts_for_test, era_open_parks_for_test, keeper_spawns_for_test,
+    };
+    use crate::emacs_core::eval::{DisplayAuthority, DisplayAuthorityCertificateReleaseError};
+    use neovm_value::tagged::collection_reads::{self, CertificateHolder, ReleasableMemoKind};
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    struct FakeMemoDisplayAuthority {
+        held: RefCell<Option<collection_reads::CollectionReads>>,
+        release_calls: Cell<usize>,
+    }
+
+    impl DisplayAuthority for FakeMemoDisplayAuthority {
+        fn release_observation_certificates(
+            &self,
+        ) -> Result<(), DisplayAuthorityCertificateReleaseError> {
+            self.release_calls.set(self.release_calls.get() + 1);
+            *self.held.borrow_mut() = None;
+            Ok(())
+        }
+    }
+
+    // Row (a): memo certificates only -> era opens cleanly; memos dropped once.
+    with_parallel_admission_enabled_for_test(|| {
+        let mut ctx = green_gen1_context();
+        let (outer, guard) = enter_simulated_top_level_command_loop(&mut ctx);
+
+        let (_, display_memo) =
+            collection_reads::capture_for_memo(ReleasableMemoKind::Layout, || ());
+        let display_memo = display_memo.expect("layout memo");
+        assert_eq!(
+            display_memo.holder(),
+            CertificateHolder::ReleasableMemo(ReleasableMemoKind::Layout)
+        );
+        let (_, wrap_memo) =
+            collection_reads::capture_for_memo(ReleasableMemoKind::WordWrap, || ());
+        let wrap_memo = wrap_memo.expect("word-wrap memo");
+        assert_eq!(
+            wrap_memo.holder(),
+            CertificateHolder::ReleasableMemo(ReleasableMemoKind::WordWrap)
+        );
+
+        let authority = Rc::new(FakeMemoDisplayAuthority {
+            held: RefCell::new(Some(display_memo)),
+            release_calls: Cell::new(0),
+        });
+        let erased: Rc<dyn DisplayAuthority> = authority.clone();
+        ctx.install_display_authority(erased)
+            .expect("install fake display authority");
+
+        let buf_id = ctx.edit.buffers.create_buffer("*b16-r2-row-a*");
+        ctx.edit
+            .buffers
+            .get(buf_id)
+            .expect("live buffer")
+            .store_word_wrap_policy_cache(Some(Rc::new(
+                neovm_edit::emacs_core::word_wrap::CachedWordWrapPolicy::new(
+                    1,
+                    1,
+                    wrap_memo,
+                    neovm_edit::emacs_core::word_wrap::WordWrapPolicy::default(),
+                ),
+            )));
+
+        assert_eq!(
+            eval_printed(
+                &mut ctx,
+                "(let ((th (neomacs-make-parallel-thread (lambda () 1) \"b16-r2-a\")))
+                   (list (thread-join th) (neomacs-thread-parallel-p th)))",
+            ),
+            "(1 nil)"
+        );
+
+        assert!(!ctx.tagged_heap.has_live_pinned_observation_certificates());
+        ctx.parallel_between_commands_boundary()
+            .expect("row (a): memo-only era open succeeds");
+        assert_eq!(
+            ctx.parallel_activation_tag_for_test(),
+            ParallelActivationTag::Active
+        );
+        assert!(ctx.green_control().era_is_open());
+        assert_eq!(
+            authority.release_calls.get(),
+            1,
+            "row (a): releasable display memos must be dropped exactly once"
+        );
+        assert!(authority.held.borrow().is_none());
+        assert!(
+            ctx.edit
+                .buffers
+                .get(buf_id)
+                .expect("live buffer")
+                .cached_word_wrap_policy()
+                .is_none()
+        );
+
+        drop(guard);
+        ctx.unbind_to(outer);
+        ctx.command_loop_mut().recursive_depth = 0;
+        ctx.command_loop_mut().running = false;
+        ctx.green_teardown();
+    });
+
+    // Rows (b) and (c): one pinned cert + live memo certs across N boundaries
+    // (past threshold into backoff), then release pinned cert while memos stay
+    // live -> immediate activation on the very next boundary.
+    with_parallel_admission_enabled_for_test(|| {
+        let mut ctx = green_gen1_context();
+        let (outer, guard) = enter_simulated_top_level_command_loop(&mut ctx);
+
+        let (_, display_memo) =
+            collection_reads::capture_for_memo(ReleasableMemoKind::Layout, || ());
+        let (_, wrap_memo) =
+            collection_reads::capture_for_memo(ReleasableMemoKind::WordWrap, || ());
+        let authority = Rc::new(FakeMemoDisplayAuthority {
+            held: RefCell::new(display_memo),
+            release_calls: Cell::new(0),
+        });
+        let erased: Rc<dyn DisplayAuthority> = authority.clone();
+        ctx.install_display_authority(erased)
+            .expect("install fake display authority");
+
+        let buf_id = ctx.edit.buffers.create_buffer("*b16-r2-row-bc*");
+        ctx.edit
+            .buffers
+            .get(buf_id)
+            .expect("live buffer")
+            .store_word_wrap_policy_cache(Some(Rc::new(
+                neovm_edit::emacs_core::word_wrap::CachedWordWrapPolicy::new(
+                    1,
+                    1,
+                    wrap_memo.expect("wrap memo"),
+                    neovm_edit::emacs_core::word_wrap::WordWrapPolicy::default(),
+                ),
+            )));
+
+        assert_eq!(
+            eval_printed(
+                &mut ctx,
+                "(let ((th (neomacs-make-parallel-thread (lambda () 1) \"b16-r2-bc\")))
+                   (list (thread-join th) (neomacs-thread-parallel-p th)))",
+            ),
+            "(1 nil)"
+        );
+
+        let (_, pinned_cert) = collection_reads::capture(|| ());
+        let pinned_cert = pinned_cert.expect("pinned certificate");
+        assert_eq!(pinned_cert.holder(), CertificateHolder::Pinned);
+        assert!(ctx.tagged_heap.has_live_pinned_observation_certificates());
+
+        let parks_before = era_open_parks_for_test();
+        let spawns_before = keeper_spawns_for_test();
+        let attempts_before = era_open_attempts_for_test();
+        let epoch_before = ctx.obarray.function_epoch();
+
+        // Cross threshold into deep exponential backoff (`obs_cert_skip_remaining > 0`).
+        let total_boundaries = (OBS_CERT_LEAK_WARNING_THRESHOLD as usize) + 16;
+        for _ in 0..total_boundaries {
+            ctx.parallel_between_commands_boundary()
+                .expect("deferred while pinned cert held");
+            assert_eq!(
+                ctx.parallel_activation_tag_for_test(),
+                ParallelActivationTag::PendingUpgrade
+            );
+            assert!(!ctx.green_control().era_is_open());
+        }
+
+        // Row (b) invariants:
+        assert_eq!(
+            era_open_parks_for_test(),
+            parks_before,
+            "row (b): held pinned cert with active display authority must perform 0 park/drain"
+        );
+        assert_eq!(
+            authority.release_calls.get(),
+            0,
+            "row (b): held pinned cert must NOT drop display authority memo caches"
+        );
+        assert!(
+            authority.held.borrow().is_some(),
+            "row (b): display authority memo certificate must survive"
+        );
+        assert!(
+            ctx.edit
+                .buffers
+                .get(buf_id)
+                .expect("live buffer")
+                .cached_word_wrap_policy()
+                .is_some(),
+            "row (b): buffer word-wrap memo cache must survive"
+        );
+        assert_eq!(
+            keeper_spawns_for_test(),
+            spawns_before,
+            "row (b): 0 keeper OS thread spawns while pinned cert held"
+        );
+        assert_eq!(
+            ctx.obarray.function_epoch(),
+            epoch_before,
+            "row (b): function_epoch unchanged while pinned cert held"
+        );
+        let attempts = era_open_attempts_for_test() - attempts_before;
+        assert!(
+            attempts < total_boundaries,
+            "row (b): exponential backoff must skip probes ({attempts} attempts across {total_boundaries} boundaries)"
+        );
+
+        // Row (c): release the pinned certificate while BOTH memo certificates
+        // remain live AND exponential backoff has skips remaining -> the VERY
+        // NEXT BetweenCommands boundary must open the era immediately!
+        drop(pinned_cert);
+        assert!(
+            ctx.tagged_heap.has_live_observation_certificates(),
+            "row (c) precondition: releasable memo certificates are still live"
+        );
+        assert!(
+            !ctx.tagged_heap.has_live_pinned_observation_certificates(),
+            "row (c) precondition: no pinned certificate remains live"
+        );
+
+        ctx.parallel_between_commands_boundary()
+            .expect("row (c): immediate activation on next boundary once pinned cert drops");
+        assert_eq!(
+            ctx.parallel_activation_tag_for_test(),
+            ParallelActivationTag::Active,
+            "row (c): must open immediately without waiting for backoff countdown despite live memos"
+        );
+        assert!(ctx.green_control().era_is_open());
+        assert_eq!(
+            authority.release_calls.get(),
+            1,
+            "row (c): memos dropped exactly once when era actually opens"
+        );
+        assert!(authority.held.borrow().is_none());
+        assert!(
+            ctx.edit
+                .buffers
+                .get(buf_id)
+                .expect("live buffer")
+                .cached_word_wrap_policy()
+                .is_none()
+        );
+        assert_eq!(keeper_spawns_for_test(), spawns_before + 1);
+
+        drop(guard);
+        ctx.unbind_to(outer);
+        ctx.command_loop_mut().recursive_depth = 0;
+        ctx.command_loop_mut().running = false;
+        ctx.green_teardown();
+    });
+}
+
+/// **B16 / Optional Batch-Path Latch**:
+/// On the non-interactive batch path (`spawn_parallel_opt_in_thread`), a
+/// permanent `HeapInvariantViolated` refusal latches `ParallelActivationState::Refused`
+/// so subsequent `neomacs-make-parallel-thread` calls fall back immediately with
+/// 0 extra parks, 0 extra drains, and 0 extra `ensure_live_parallel_era` calls.
+#[test]
+fn b16_batch_path_latches_heap_invariant_violated_without_reprobe() {
+    use super::super::live_admission::{era_open_attempts_for_test, era_open_parks_for_test};
+
+    with_parallel_admission_enabled_for_test(|| {
+        let mut ctx = green_gen1_context();
+        let ht = ctx
+            .eval_str("(setq b16-batch-bad-wt (make-hash-table :weakness 'key))")
+            .expect("create weak hash table");
+        let ht_ptr = ht
+            .as_veclike_ptr()
+            .expect("weak hash table veclike")
+            .cast::<neovm_value::tagged::header::HashTableObj>()
+            .cast_mut();
+        // SAFETY: sole serial owner on Main before era open; hydrated before teardown.
+        unsafe { (*ht_ptr).table.set_pending_dump_entries(Vec::new()) };
+
+        let attempts_before = era_open_attempts_for_test();
+        let parks_before = era_open_parks_for_test();
+
+        assert_eq!(
+            eval_printed(
+                &mut ctx,
+                "(let ((th (neomacs-make-parallel-thread (lambda () 11) \"b16-batch-1\")))
+                   (list (thread-join th) (neomacs-thread-parallel-p th)))",
+            ),
+            "(11 nil)"
+        );
+        assert_eq!(
+            ctx.parallel_activation_refusal_for_test(),
+            Some(ActivationRefusal::HeapInvariantViolated)
+        );
+        assert_eq!(era_open_attempts_for_test(), attempts_before + 1);
+        assert_eq!(era_open_parks_for_test(), parks_before + 1);
+
+        // Second batch opt-in call must hit the latched Refused state without
+        // calling `ensure_live_parallel_era` or parking again.
+        assert_eq!(
+            eval_printed(
+                &mut ctx,
+                "(let ((th (neomacs-make-parallel-thread (lambda () 22) \"b16-batch-2\")))
+                   (list (thread-join th) (neomacs-thread-parallel-p th)))",
+            ),
+            "(22 nil)"
+        );
+        assert_eq!(
+            era_open_attempts_for_test(),
+            attempts_before + 1,
+            "batch path must latch HeapInvariantViolated and never reprobe"
+        );
+        assert_eq!(era_open_parks_for_test(), parks_before + 1);
+
+        ctx.eval_str("(clrhash b16-batch-bad-wt)")
+            .expect("hydrate weak hash table before teardown");
         ctx.green_teardown();
     });
 }

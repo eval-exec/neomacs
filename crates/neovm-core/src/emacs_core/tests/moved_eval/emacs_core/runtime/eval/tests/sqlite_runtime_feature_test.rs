@@ -147,18 +147,22 @@ fn b14b_live_parallel_era_admits_sqlite_handles_and_reclaims_dead_ones_on_stoppe
              (setq b14b-set (sqlite-select b14b-mem-db "select v from m union all select 20 order by 1" nil 'set))
              (let* ((th (neomacs-make-parallel-thread
                           (lambda ()
+                            (sqlite-transaction b14b-mem-db)
                             (sqlite-execute b14b-mem-db "insert into m values (30)")
+                            (sqlite-commit b14b-mem-db)
                             (sqlite-execute b14b-file-db "insert into f values (200)")
-                            (let ((tmp-db (sqlite-open)))
+                            (let* ((tmp-db (sqlite-open))
+                                   (tmp-set (sqlite-select tmp-db "select 7" nil 'set))
+                                   (owner-row (sqlite-next tmp-set)))
                               (sqlite-execute tmp-db "create table dead (k)")
                               (sqlite-select tmp-db "select 1" nil 'set)
-                              'owner-ok))
+                              (list 'owner-ok owner-row)))
                           "b14b-owner"))
                     (par (neomacs-thread-parallel-p th))
                     (joined (thread-join th)))
                (list par joined)))"#
     );
-    assert_eq!(eval(&mut ev, &setup_form), "(t owner-ok)");
+    assert_eq!(eval(&mut ev, &setup_form), "(t (owner-ok (7)))");
 
     // Prove the live parallel era is open and capture the keeper's stop count
     // BEFORE running `(garbage-collect)` so we verify stopped keeper GC (not
