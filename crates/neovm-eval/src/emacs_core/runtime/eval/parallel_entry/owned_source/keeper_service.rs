@@ -220,8 +220,7 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
                 | RendezvousError::Readers
                 | RendezvousError::Capacity
                 | RendezvousError::Root
-                | RendezvousError::Registration(_)
-                | RendezvousError::TelemetryStoppedGcUnavailable),
+                | RendezvousError::Registration(_)),
             ) => {
                 tracing::warn!(?err, "B18 keeper grace receipt mint refused");
                 return;

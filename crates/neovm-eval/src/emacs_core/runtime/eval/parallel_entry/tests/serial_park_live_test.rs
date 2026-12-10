@@ -4882,7 +4882,6 @@ fn l67c_c_channel_port_permanent_publish_error_is_not_transient_retry() {
         RendezvousError::Capacity,
         RendezvousError::Root,
         RendezvousError::Registration(neovm_value::tagged::gc::RegistrationError::WrongThread),
-        RendezvousError::TelemetryStoppedGcUnavailable,
     ] {
         assert_eq!(
             ChannelPort::map_publish_error(permanent),

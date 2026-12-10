@@ -175,15 +175,11 @@ pub(crate) fn prepared_cell_fixture<P>(
         },
     );
     match outcome {
-        Ok(receipt) => {
-            assert!(!cfg!(feature = "gc-memory-telemetry"));
-            receipt
-        }
+        Ok(receipt) => receipt,
         Err(reason) => {
-            assert!(cfg!(feature = "gc-memory-telemetry"));
-            assert_eq!(reason, RegistrationError::Publication);
-            eprintln!("NMJIT_N4_TELEMETRY_EXECUTION_ADMISSION_REFUSED_CLEAN");
-            FixtureReceipt::TelemetryRefused
+            panic!(
+                "B14c: stopped admission must succeed in both default and gc-memory-telemetry builds: {reason:?}"
+            );
         }
     }
 }

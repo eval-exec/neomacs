@@ -213,8 +213,7 @@ fn map_rendezvous(error: RendezvousError) -> OwnedParallelError {
         | RendezvousError::Generation
         | RendezvousError::Readers
         | RendezvousError::Capacity
-        | RendezvousError::Root
-        | RendezvousError::TelemetryStoppedGcUnavailable => OwnedParallelError::Publication,
+        | RendezvousError::Root => OwnedParallelError::Publication,
     }
 }
 
