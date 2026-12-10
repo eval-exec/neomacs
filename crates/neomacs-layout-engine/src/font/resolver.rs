@@ -805,6 +805,7 @@ impl FontResolver {
             width: query.width,
             otf: None,
             definition: None,
+            ascii_match: Default::default(),
         };
         let constraints = GnuFontPolicy::constraints_for_entity(&spec);
         let representative = constraints.representative_char();
@@ -1576,6 +1577,7 @@ impl FontResolver {
                     width: None,
                     otf: None,
                     definition: None,
+                    ascii_match: Default::default(),
                 },
             );
             selected = self.finish_character_resolution(self.resolve_spec(

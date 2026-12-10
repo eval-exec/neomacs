@@ -1,7 +1,8 @@
 use super::font::FontNameSpelling;
 use crate::face::{FontSlant, FontWeight, FontWidth};
 pub use neovm_eval::emacs_core::eval::data::fontset_state::{
-    FontDefinitionMetadata, FontRepertory, FontSpecEntry, StoredFontSpec, StoredOtfFeatures,
+    FontDefinitionMetadata, FontRepertory, FontSpecEntry, ScriptRepresentativeChars,
+    StoredFontMatchProps, StoredFontScript, StoredFontSize, StoredFontSpec, StoredOtfFeatures,
     StoredOtfLangsys, StoredOtfSpec,
 };
 use neovm_eval::emacs_core::eval::data::fontset_state::{
@@ -642,7 +643,8 @@ impl StoredFontSpecExt for StoredFontSpec {
         self.definition.as_ref().is_none_or(|definition| {
             charset_contains_char(resolve_sym(definition.encoding), code).unwrap_or(true)
         })
-    }
+    },
+    ascii_match: Default::default(),
 }
 
 // The default bodies above are the implementation; this binds them to the
@@ -1140,14 +1142,28 @@ pub fn fontset_font(name: &Value, ch: char, all: bool) -> Result<Value, Flow> {
     }
 }
 
+/// The Lisp tables a fontset definition reads, captured by the caller from
+/// the evaluator (`char-script-table`, `charset-script-alist`,
+/// `font-encoding-alist`, `script-representative-chars`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FontsetLispTables<'a> {
+    pub char_script_table: Option<&'a Value>,
+    pub charset_script_alist: Option<&'a Value>,
+    pub font_encoding_alist: Option<&'a Value>,
+    pub script_representative_chars: Option<&'a Value>,
+}
+
 #[doc(hidden)]
 pub fn new_fontset(
     name: &str,
     fontlist: &Value,
-    char_script_table: Option<&Value>,
-    charset_script_alist: Option<&Value>,
-    font_encoding_alist: Option<&Value>,
+    tables: FontsetLispTables<'_>,
 ) -> Result<String, Flow> {
+    let FontsetLispTables {
+        char_script_table,
+        charset_script_alist,
+        ..
+    } = tables;
     let requested_name = normalize_fontset_name(name);
     let canonical_name =
         query_fontset_registry(&requested_name, false).unwrap_or_else(|| requested_name.clone());
@@ -1173,7 +1189,7 @@ pub fn new_fontset(
         let targets = expand_target(&parts[0], char_script_table, charset_script_alist, false)?;
         let mut entries = Vec::new();
         for spec in parts.iter().skip(1) {
-            entries.push(parse_font_spec_entry(spec, font_encoding_alist)?);
+            entries.push(parse_font_spec_entry(spec, tables)?);
         }
         for target in targets {
             rules.push((target, entries.clone()));
@@ -1200,14 +1216,17 @@ pub fn set_fontset_font(
     characters: &Value,
     font_spec: &Value,
     add: Option<&Value>,
-    char_script_table: Option<&Value>,
-    charset_script_alist: Option<&Value>,
-    font_encoding_alist: Option<&Value>,
+    tables: FontsetLispTables<'_>,
 ) -> Result<Value, Flow> {
     let fontset_name = resolve_fontset_name_arg(fontset)?;
     let add_mode = FontsetAddMode::from_lisp_value(add);
-    let entry = parse_font_spec_entry(font_spec, font_encoding_alist)?;
-    let targets = expand_target(characters, char_script_table, charset_script_alist, true)?;
+    let entry = parse_font_spec_entry(font_spec, tables)?;
+    let targets = expand_target(
+        characters,
+        tables.char_script_table,
+        tables.charset_script_alist,
+        true,
+    )?;
 
     let mut slot = registry().write().map_err(|_| {
         signal(
@@ -1222,8 +1241,9 @@ pub fn set_fontset_font(
 
 fn parse_font_spec_entry(
     value: &Value,
-    font_encoding_alist: Option<&Value>,
+    tables: FontsetLispTables<'_>,
 ) -> Result<FontSpecEntry, Flow> {
+    let font_encoding_alist = tables.font_encoding_alist;
     match value.kind() {
         ValueKind::Nil => Ok(FontSpecEntry::ExplicitNone),
         ValueKind::Cons => {
@@ -1239,6 +1259,7 @@ fn parse_font_spec_entry(
                 width: None,
                 otf: None,
                 definition: None,
+                ascii_match: Default::default(),
             };
             spec.definition = Some(resolve_font_definition(&spec, font_encoding_alist));
             Ok(FontSpecEntry::Font(spec))
@@ -1250,7 +1271,7 @@ fn parse_font_spec_entry(
         }
         ValueKind::Veclike(VecLikeType::Vector) => {
             let items = value.as_vector_data().unwrap().clone();
-            let mut spec = parse_font_vector(&items);
+            let mut spec = parse_font_vector(&items, tables.script_representative_chars);
             spec.definition = Some(resolve_font_definition(&spec, font_encoding_alist));
             Ok(FontSpecEntry::Font(spec))
         }
@@ -1261,7 +1282,10 @@ fn parse_font_spec_entry(
     }
 }
 
-fn parse_font_vector(items: &[Value]) -> StoredFontSpec {
+fn parse_font_vector(
+    items: &[Value],
+    script_representative_chars: Option<&Value>,
+) -> StoredFontSpec {
     let family = font_vector_get_flexible(items, "family")
         .and_then(|value| intern_font_name_value(&value))
         .or_else(|| {
@@ -1291,6 +1315,23 @@ fn parse_font_vector(items: &[Value]) -> StoredFontSpec {
         .and_then(|width| FontWidth::from_symbol(&width));
     let otf =
         font_vector_get_flexible(items, "otf").and_then(|value| parse_stored_otf_spec(&value));
+    let ascii_match = StoredFontMatchProps {
+        foundry: font_vector_get_flexible(items, "foundry")
+            .and_then(|value| intern_font_name_value(&value)),
+        adstyle: font_vector_get_flexible(items, "adstyle")
+            .and_then(|value| intern_font_name_value(&value)),
+        size: font_vector_get_flexible(items, "size").and_then(|value| stored_font_size(&value)),
+        script: font_vector_get_flexible(items, "script").and_then(|value| match value.kind() {
+            ValueKind::Symbol(name) if !value.is_nil() => Some(StoredFontScript {
+                name,
+                representative: script_representative_chars_for(
+                    &value,
+                    script_representative_chars,
+                ),
+            }),
+            _ => None,
+        }),
+    };
 
     StoredFontSpec {
         family,
@@ -1301,6 +1342,47 @@ fn parse_font_vector(items: &[Value]) -> StoredFontSpec {
         width,
         otf,
         definition: None,
+        ascii_match,
+    }
+}
+
+/// A font-spec `:size` value: a positive integer is pixels, a float points
+/// (GNU `font_pixel_size`, `src/font.c:339`).
+fn stored_font_size(value: &Value) -> Option<StoredFontSize> {
+    if let Some(pixels) = value.as_fixnum() {
+        return u32::try_from(pixels).ok().map(StoredFontSize::Pixels);
+    }
+    value.as_float().map(StoredFontSize::points)
+}
+
+/// `(assq SCRIPT script-representative-chars)` as GNU `font_match_p` reads it
+/// (`src/font.c:2485-2518`): a list entry needs every character, a vector
+/// entry at least one; non-characters are skipped; any other entry, or none,
+/// does not constrain the match.
+fn script_representative_chars_for(
+    script: &Value,
+    table: Option<&Value>,
+) -> ScriptRepresentativeChars {
+    let Some(entry) = table.into_iter().flat_map(list_to_vec).find(|entry| {
+        entry.is_cons() && entry.cons_car().bits() == script.bits()
+    }) else {
+        return ScriptRepresentativeChars::Unconstrained;
+    };
+    let chars = entry.cons_cdr();
+    let characters = |items: Vec<Value>| -> Vec<u32> {
+        items
+            .into_iter()
+            .filter_map(|item| item.as_fixnum())
+            .filter(|code| (0..=0x3F_FFFF).contains(code))
+            .map(|code| code as u32)
+            .collect()
+    };
+    if chars.is_cons() {
+        ScriptRepresentativeChars::All(characters(list_to_vec(&chars)))
+    } else if let Some(items) = chars.as_vector_data() {
+        ScriptRepresentativeChars::Any(characters(items.to_vec()))
+    } else {
+        ScriptRepresentativeChars::Unconstrained
     }
 }
 
@@ -1440,6 +1522,7 @@ fn parse_font_name_string(name: &neovm_value::heap_types::LispString) -> StoredF
                 width: None,
                 otf: None,
                 definition: None,
+                ascii_match: Default::default(),
             };
         }
     }
@@ -1453,6 +1536,7 @@ fn parse_font_name_string(name: &neovm_value::heap_types::LispString) -> StoredF
         width: None,
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     }
 }
 

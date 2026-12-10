@@ -15,6 +15,7 @@ fn family_entry(family: &str) -> FontSpecEntry {
         width: None,
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     })
 }
 
@@ -298,6 +299,7 @@ fn encoded_entry(family: &str, encoding: &str) -> FontSpecEntry {
             encoding: intern(encoding),
             repertory: None,
         }),
+        ascii_match: Default::default(),
     })
 }
 
@@ -376,6 +378,7 @@ fn shared_capture_keeps_an_otf_spec_ahead_of_a_penalized_encoding() {
                 encoding: intern("chinese-gb2312"),
                 repertory: None,
             }),
+            ascii_match: Default::default(),
         }),
     ] {
         data.update_target(

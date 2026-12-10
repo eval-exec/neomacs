@@ -53,6 +53,7 @@ impl DisplayHost for RecordingTooltipHost {
     fn resolve_frame_font(
         &mut self,
         _frame_id: FrameId,
+        _device_scale: neomacs_display_protocol::geometry::DeviceScale,
         _request: FrameFontRequest,
     ) -> Result<Option<ResolvedFrameFont>, String> {
         self.state

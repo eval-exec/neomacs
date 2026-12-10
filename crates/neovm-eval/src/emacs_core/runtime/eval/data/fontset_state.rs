@@ -24,6 +24,62 @@ pub struct StoredFontSpec {
     /// match the spec, exactly as GNU's `font_check_otf` decides.
     pub otf: Option<StoredOtfSpec>,
     pub definition: Option<FontDefinitionMetadata>,
+    /// Spec properties GNU `font_match_p` also compares (`src/font.c:2439-2518`)
+    /// when `reorder_font_vector` asks whether this entry matches the face's
+    /// ASCII font (`src/fontset.c:419`).
+    pub ascii_match: StoredFontMatchProps,
+}
+
+/// The `font_match_p` inputs of a fontset spec beyond family, registry,
+/// style, `:lang` and `:otf` (which the spec already carries).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StoredFontMatchProps {
+    /// `:foundry`; compared with `EQ` against the font's foundry
+    /// (`src/font.c:2439-2443`).
+    pub foundry: Option<SymId>,
+    /// `:adstyle`; compared like `:foundry`.
+    pub adstyle: Option<SymId>,
+    /// `:size`; scored by `font_score` (`src/font.c:2144-2167`).
+    pub size: Option<StoredFontSize>,
+    /// `:script` with its `script-representative-chars` entry read when the
+    /// spec is defined (`src/font.c:2483-2518`).
+    pub script: Option<StoredFontScript>,
+}
+
+/// A font-spec `:size`: an integer is pixels, a float is points
+/// (`src/font.c` `font_pixel_size`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoredFontSize {
+    Pixels(u32),
+    /// `f64::to_bits` of the point size.
+    PointsBits(u64),
+}
+
+impl StoredFontSize {
+    pub fn points(points: f64) -> Self {
+        Self::PointsBits(points.to_bits())
+    }
+}
+
+/// A `:script` symbol and the characters an ASCII font must cover for the
+/// spec to match it (`src/font.c:2485-2518`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredFontScript {
+    pub name: SymId,
+    pub representative: ScriptRepresentativeChars,
+}
+
+/// `(assq SCRIPT script-representative-chars)`, as `font_match_p` reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScriptRepresentativeChars {
+    /// No entry, or an entry whose cdr is neither a list nor a vector: no
+    /// constraint.
+    Unconstrained,
+    /// A list: every character must be covered (non-characters skipped).
+    All(Vec<u32>),
+    /// A vector: at least one character must be covered; a vector with no
+    /// characters never matches.
+    Any(Vec<u32>),
 }
 
 /// The OpenType script/lang-system/feature requirement of a `:otf` spec.

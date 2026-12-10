@@ -174,6 +174,7 @@ fn unavailable_numeric_font_name_retries_the_literal_family() {
         fn resolve_frame_font(
             &mut self,
             _: FrameId,
+            _device_scale: neomacs_display_protocol::geometry::DeviceScale,
             request: FrameFontRequest,
         ) -> Result<Option<ResolvedFrameFont>, String> {
             let family = request.face().family_runtime_string_owned().unwrap();

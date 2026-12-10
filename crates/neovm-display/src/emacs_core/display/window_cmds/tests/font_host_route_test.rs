@@ -296,10 +296,13 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
     fn resolve_frame_font(
         &mut self,
         frame_id: neovm_value::display_vocab::FrameId,
+        device_scale: neomacs_display_protocol::geometry::DeviceScale,
         request: crate::emacs_core::display_host::FrameFontRequest,
     ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFrameFont>, String> {
         self.resolve_frame_font_query(neovm_eval::emacs_core::eval::FrameFontQuery::from_request(
-            frame_id, &request,
+            frame_id,
+            device_scale,
+            &request,
         ))
     }
     fn resolve_frame_font_query(

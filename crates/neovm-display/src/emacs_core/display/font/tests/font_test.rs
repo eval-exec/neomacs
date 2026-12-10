@@ -3164,10 +3164,11 @@ fn remapped_default_face_font_observes_face_mutation_and_clear_face_cache() {
         fn resolve_frame_font(
             &mut self,
             frame_id: FrameId,
+            device_scale: neomacs_display_protocol::geometry::DeviceScale,
             request: FrameFontRequest,
         ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFrameFont>, String> {
             self.resolve_frame_font_query(
-                neovm_eval::emacs_core::eval::FrameFontQuery::from_request(frame_id, &request),
+                neovm_eval::emacs_core::eval::FrameFontQuery::from_request(frame_id, device_scale, &request),
             )
         }
         fn resolve_frame_font_query(
@@ -4856,6 +4857,7 @@ impl DisplayHost for RecordingFaceQueryHost {
     fn resolve_frame_font(
         &mut self,
         _frame_id: FrameId,
+        _device_scale: neomacs_display_protocol::geometry::DeviceScale,
         request: FrameFontRequest,
     ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFrameFont>, String> {
         *self.last_frame_font_request.borrow_mut() = Some((request.face().clone(), request.size()));

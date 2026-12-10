@@ -121,6 +121,7 @@ impl DisplayHost for ListingFaceMetricsHost {
     fn resolve_frame_font(
         &mut self,
         _: FrameId,
+        _device_scale: neomacs_display_protocol::geometry::DeviceScale,
         request: FrameFontRequest,
     ) -> Result<Option<ResolvedFrameFont>, String> {
         self.0.borrow_mut().push(request.size());

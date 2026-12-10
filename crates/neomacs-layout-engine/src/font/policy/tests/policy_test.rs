@@ -13,6 +13,7 @@ fn registry_constraints_are_platform_neutral_and_typed() {
         width: None,
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     };
 
     let constraints = GnuFontPolicy::constraints_for_spec(&spec, '好');
@@ -36,6 +37,7 @@ fn generic_unicode_registry_does_not_invent_a_charset_filter() {
         width: None,
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     };
 
     let constraints = GnuFontPolicy::constraints_for_spec(&spec, 'λ');

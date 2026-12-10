@@ -551,6 +551,22 @@ fn resolve_live_frame_font_request_in_state(
         })
 }
 
+/// FRAME_ID's backing scale, the one value every frame-font and font-at
+/// dispatch path sends to the display host. A frame that is gone (or a
+/// non-positive stored factor) resolves at scale 1, the host's own default.
+pub(crate) fn frame_device_scale(
+    frames: &FrameManager,
+    frame_id: FrameId,
+) -> neomacs_display_protocol::geometry::DeviceScale {
+    frames
+        .get(frame_id)
+        .and_then(|frame| {
+            neomacs_display_protocol::geometry::DeviceScale::new(frame.device_scale_factor as f32)
+                .ok()
+        })
+        .unwrap_or(neomacs_display_protocol::geometry::DeviceScale::ONE)
+}
+
 fn try_resolve_live_frame_font_request_in_state(
     frames: &FrameManager,
     display_host: Option<&mut (dyn neovm_eval::emacs_core::eval::DisplayHost + 'static)>,
@@ -566,8 +582,12 @@ fn try_resolve_live_frame_font_request_in_state(
             }),
         };
     };
+    let device_scale = frame_device_scale(frames, frame_id);
     match resolve_live_frame_font_with(facts, requested, |request, _| {
-        Ok(host.resolve_frame_font(frame_id, request).ok().flatten())
+        Ok(host
+            .resolve_frame_font(frame_id, device_scale, request)
+            .ok()
+            .flatten())
     }) {
         Ok(result) => result,
         Err(_) => unreachable!("the direct resolver never fails"),
@@ -684,17 +704,21 @@ pub(crate) fn frame_font_for_request(
     use neovm_eval::emacs_core::eval::font_host::{
         FontHostReply, FontHostRequest, FrameFontRequestWire,
     };
+    let device_scale = frame_device_scale(eval.frame_manager(), frame_id);
     match eval.host_route_tier() {
         neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {
             return Ok(eval
-                .with_local_display_host(|_eval, host| host.resolve_frame_font(frame_id, request))
+                .with_local_display_host(|_eval, host| {
+                    host.resolve_frame_font(frame_id, device_scale, request)
+                })
                 .expect("LocalMain has host"));
         }
         neovm_eval::emacs_core::eval::HostRouteTier::NoHost => return Ok(Ok(None)),
         neovm_eval::emacs_core::eval::HostRouteTier::RoutedGreen(_)
         | neovm_eval::emacs_core::eval::HostRouteTier::RoutedParallel(_) => {}
     }
-    let query = neovm_eval::emacs_core::eval::FrameFontQuery::from_request(frame_id, &request);
+    let query =
+        neovm_eval::emacs_core::eval::FrameFontQuery::from_request(frame_id, device_scale, &request);
     let encoded = neovm_eval::host_effect::encoded::encode(&FrameFontRequestWire::new(&query))
         .map_err(|err| signal("error", vec![Value::string(err)]))?;
     match eval.font_host_reply(FontHostRequest::ResolveFrameFont(encoded))? {
@@ -4662,6 +4686,7 @@ pub(crate) fn resolve_font_match(
     };
     let request = super::display_host::FontResolveRequest {
         frame_id,
+        device_scale: frame_device_scale(eval.frame_manager(), frame_id),
         character,
         face: face.clone(),
         realized_face_id,

@@ -119,6 +119,7 @@ fn runtime_managers_section_round_trips_representative_state() {
                                 encoding: DumpSymId(23),
                                 repertory: Some(DumpFontRepertory::CharsetSym(DumpSymId(18))),
                             }),
+                            ascii_match: Default::default(),
                         })],
                     }],
                     fallback: Some(vec![DumpFontSpecEntry::ExplicitNone]),

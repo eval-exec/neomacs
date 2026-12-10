@@ -40,7 +40,8 @@ use crate::emacs_core::eval::data::face::{
 use crate::emacs_core::eval::data::face::{Face, FaceDecoration, FaceTable};
 use crate::emacs_core::eval::data::fontset_state::{
     FontDefinitionMetadata, FontRepertory, FontSpecEntry, FontsetDataSnapshot,
-    FontsetRangeEntrySnapshot, FontsetRegistrySnapshot, StoredFontSpec, StoredOtfFeatures,
+    FontsetRangeEntrySnapshot, FontsetRegistrySnapshot, ScriptRepresentativeChars,
+    StoredFontMatchProps, StoredFontScript, StoredFontSize, StoredFontSpec, StoredOtfFeatures,
     StoredOtfLangsys, StoredOtfSpec,
 };
 use crate::emacs_core::eval::data::register::{RegisterContent, RegisterManager};
@@ -4921,6 +4922,53 @@ fn dump_stored_font_spec(spec: StoredFontSpec) -> DumpStoredFontSpec {
                 encoding: dump_sym_id(definition.encoding),
                 repertory: definition.repertory.map(dump_font_repertory),
             }),
+        ascii_match: dump_stored_font_match_props(spec.ascii_match),
+    }
+}
+
+fn dump_stored_font_match_props(props: StoredFontMatchProps) -> DumpStoredFontMatchProps {
+    DumpStoredFontMatchProps {
+        foundry: props.foundry.map(dump_sym_id),
+        adstyle: props.adstyle.map(dump_sym_id),
+        size: props.size.map(|size| match size {
+            StoredFontSize::Pixels(pixels) => DumpStoredFontSize::Pixels(pixels),
+            StoredFontSize::PointsBits(bits) => DumpStoredFontSize::PointsBits(bits),
+        }),
+        script: props.script.map(|script| DumpStoredFontScript {
+            name: dump_sym_id(script.name),
+            representative: match script.representative {
+                ScriptRepresentativeChars::Unconstrained => {
+                    DumpScriptRepresentativeChars::Unconstrained
+                }
+                ScriptRepresentativeChars::All(chars) => DumpScriptRepresentativeChars::All(chars),
+                ScriptRepresentativeChars::Any(chars) => DumpScriptRepresentativeChars::Any(chars),
+            },
+        }),
+    }
+}
+
+fn load_stored_font_match_props(props: &DumpStoredFontMatchProps) -> StoredFontMatchProps {
+    StoredFontMatchProps {
+        foundry: props.foundry.as_ref().map(load_sym_id),
+        adstyle: props.adstyle.as_ref().map(load_sym_id),
+        size: props.size.map(|size| match size {
+            DumpStoredFontSize::Pixels(pixels) => StoredFontSize::Pixels(pixels),
+            DumpStoredFontSize::PointsBits(bits) => StoredFontSize::PointsBits(bits),
+        }),
+        script: props.script.as_ref().map(|script| StoredFontScript {
+            name: load_sym_id(&script.name),
+            representative: match &script.representative {
+                DumpScriptRepresentativeChars::Unconstrained => {
+                    ScriptRepresentativeChars::Unconstrained
+                }
+                DumpScriptRepresentativeChars::All(chars) => {
+                    ScriptRepresentativeChars::All(chars.clone())
+                }
+                DumpScriptRepresentativeChars::Any(chars) => {
+                    ScriptRepresentativeChars::Any(chars.clone())
+                }
+            },
+        }),
     }
 }
 
@@ -7640,6 +7688,7 @@ fn load_font_spec_entry(entry: &DumpFontSpecEntry) -> FontSpecEntry {
                     encoding: load_sym_id(&definition.encoding),
                     repertory: definition.repertory.as_ref().map(load_font_repertory),
                 }),
+            ascii_match: load_stored_font_match_props(&spec.ascii_match),
         }),
         DumpFontSpecEntry::ExplicitNone => FontSpecEntry::ExplicitNone,
     }

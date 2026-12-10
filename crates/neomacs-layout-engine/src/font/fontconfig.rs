@@ -419,6 +419,7 @@ pub fn find_font_for_spec(
         width,
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     };
     let representative = representative_char_for_spec(&spec);
     let query_charset_ranges = query_charset_ranges(&spec, representative);

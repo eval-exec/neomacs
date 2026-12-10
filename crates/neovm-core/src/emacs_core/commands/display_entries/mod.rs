@@ -1013,16 +1013,8 @@ pub(crate) fn builtin_internal_set_lisp_face_attribute_from_resource(
 pub(crate) fn builtin_new_fontset(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
     expect_args("new-fontset", &args, 2)?;
     let name = expect_string_lossy(&args[0])?;
-    let char_script_table = eval.builtin_var_value_by_name("char-script-table");
-    let charset_script_alist = eval.builtin_var_value_by_name("charset-script-alist");
-    let font_encoding_alist = eval.builtin_var_value_by_name("font-encoding-alist");
-    let registered = crate::emacs_core::fontset::new_fontset(
-        &name,
-        &args[1],
-        char_script_table.as_ref(),
-        charset_script_alist.as_ref(),
-        font_encoding_alist.as_ref(),
-    )?;
+    let tables = FontsetTableValues::read(eval);
+    let registered = crate::emacs_core::fontset::new_fontset(&name, &args[1], tables.borrow())?;
     Ok(Value::string(registered))
 }
 
@@ -1031,18 +1023,43 @@ pub(crate) fn builtin_set_fontset_font(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args_range("set-fontset-font", &args, 3, 5)?;
-    let char_script_table = eval.builtin_var_value_by_name("char-script-table");
-    let charset_script_alist = eval.builtin_var_value_by_name("charset-script-alist");
-    let font_encoding_alist = eval.builtin_var_value_by_name("font-encoding-alist");
+    let tables = FontsetTableValues::read(eval);
     crate::emacs_core::fontset::set_fontset_font(
         &args[0],
         &args[1],
         &args[2],
         args.get(4),
-        char_script_table.as_ref(),
-        charset_script_alist.as_ref(),
-        font_encoding_alist.as_ref(),
+        tables.borrow(),
     )
+}
+
+/// The evaluator's current values of the tables a fontset definition reads.
+struct FontsetTableValues {
+    char_script_table: Option<Value>,
+    charset_script_alist: Option<Value>,
+    font_encoding_alist: Option<Value>,
+    script_representative_chars: Option<Value>,
+}
+
+impl FontsetTableValues {
+    fn read(eval: &super::eval::Context) -> Self {
+        Self {
+            char_script_table: eval.builtin_var_value_by_name("char-script-table"),
+            charset_script_alist: eval.builtin_var_value_by_name("charset-script-alist"),
+            font_encoding_alist: eval.builtin_var_value_by_name("font-encoding-alist"),
+            script_representative_chars: eval
+                .builtin_var_value_by_name("script-representative-chars"),
+        }
+    }
+
+    fn borrow(&self) -> crate::emacs_core::fontset::FontsetLispTables<'_> {
+        crate::emacs_core::fontset::FontsetLispTables {
+            char_script_table: self.char_script_table.as_ref(),
+            charset_script_alist: self.charset_script_alist.as_ref(),
+            font_encoding_alist: self.font_encoding_alist.as_ref(),
+            script_representative_chars: self.script_representative_chars.as_ref(),
+        }
+    }
 }
 
 #[cfg(test)]
