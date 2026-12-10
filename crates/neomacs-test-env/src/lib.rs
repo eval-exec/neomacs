@@ -1119,6 +1119,7 @@ fn lisp_string_quote(value: &str) -> String {
 }
 
 pub mod fresh_build_stamp;
+pub mod gated_sigstop;
 
 mod scratch;
 pub use scratch::{DiagnosticScratchDir, TestScratchDir};

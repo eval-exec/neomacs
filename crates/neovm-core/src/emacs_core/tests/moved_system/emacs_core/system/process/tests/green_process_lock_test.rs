@@ -16,6 +16,46 @@ use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::print::print_value;
 use neovm_value::value::Value;
 
+/// Same stopper as `neomacs_test_env::gated_sigstop::shell`.
+fn gated_sigstop_shell() -> &'static str {
+    neomacs_test_env::gated_sigstop::shell()
+}
+
+fn splice_gated_sigstop(form: &str) -> String {
+    form.replace("GATED_SIGSTOP_SHELL", gated_sigstop_shell())
+}
+
+/// Dup `m2-p`'s stdin and write `go\n` when the pump enters its physical wait.
+///
+/// Lisp cannot send during that wait: Main is inside `MainNativePump::run`.
+/// Sending earlier stops the child before `SIGNAL_KEY` is this wait's to drain.
+#[cfg(unix)]
+fn m2_go_on_pump_enter(ev: &mut Context) -> Box<dyn FnOnce() + Send> {
+    use neovm_system::emacs_core::process::reap::ChildOwnershipIo;
+    use std::os::fd::{AsFd, OwnedFd};
+    let id = ev
+        .eval_str("m2-p")
+        .expect("m2-p bound")
+        .as_process_id()
+        .expect("m2-p is a process");
+    let stdin = ev
+        .processes()
+        .get(id)
+        .and_then(|proc| proc.live_io().child().stdin())
+        .expect("m2 child stdin");
+    let fd: OwnedFd = stdin.as_fd().try_clone_to_owned().expect("dup m2 stdin");
+    Box::new(move || {
+        use std::io::Write;
+        let mut file = std::fs::File::from(fd);
+        let _ = file.write_all(b"go\n");
+    })
+}
+
+#[cfg(not(unix))]
+fn m2_go_on_pump_enter(_ev: &mut Context) -> Box<dyn FnOnce() + Send> {
+    Box::new(|| {})
+}
+
 fn green_context() -> Context {
     crate::test_utils::init_test_tracing();
     #[cfg(feature = "jit")]
@@ -1847,30 +1887,67 @@ fn p2b_r11_e2e_parallel_owners_cover_r1a_r1b2_b1_and_b2() {
     );
     assert_eq!(out_r1b2, "(t t t ((\"pr1b2-T\" . \"evict-test\n\")))");
 
-    // 3. B1 on parallel owner: child stops (SIGSTOP) while parallel owner is
-    //    blocked in `(accept-process-output p 3)` -> SIGCHLD self-pipe wakes
-    //    immediately (< 1.0s) and observes `stop`.
+    // 3. B1 on parallel owner: child stops (SIGSTOP) while the parallel owner
+    //    is blocked in `(accept-process-output p 5)`. Neomacs fans that signal
+    //    out, so this row still requires a wake inside 1.0s and status `stop`.
+    //    GNU does not: one byte on `child_signal_read_fd` (`process.c:7647`)
+    //    is drained by whichever waiter runs `child_signal_read` first
+    //    (`process.c:7603-7610`).
+    let parks_before_b1 = ev.green_parallel_select_parks_for_test();
+    assert_eq!(
+        eval_lexical(
+            &mut ev,
+            &splice_gated_sigstop(
+                r#"(progn
+                     (setq pb1-p nil pb1-t nil pb1-res nil pb1-sh-ready nil pb1-armed nil)
+                     (setq pb1-p (make-process
+                                  :name "pb1-stp"
+                                  :connection-type 'pipe
+                                  :command '("sh" "-c" "GATED_SIGSTOP_SHELL")
+                                  :filter (lambda (_p s)
+                                            (when (string-match-p "READY" s)
+                                              (setq pb1-sh-ready t)))))
+                     (let ((deadline (+ (float-time) 5.0)))
+                       (while (and (null pb1-sh-ready) (< (float-time) deadline))
+                         (accept-process-output pb1-p 0.1)))
+                     (unless pb1-sh-ready
+                       (error "pb1 child shell did not signal READY"))
+                     (set-process-filter pb1-p nil)
+                     (set-process-thread pb1-p nil)
+                     (setq pb1-t (neomacs-make-parallel-thread
+                                  (byte-compile
+                                   (lambda ()
+                                     (setq pb1-armed t)
+                                     (let ((t0 (float-time)))
+                                       (accept-process-output pb1-p 5)
+                                       (setq pb1-res (list (process-status pb1-p)
+                                                           (< (- (float-time) t0) 1.0))))))
+                                  "pb1-par"))
+                     (while (null pb1-armed) (thread-yield))
+                     t)"#,
+            ),
+        ),
+        "t",
+    );
+    let b1_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while ev.green_parallel_select_parks_for_test() <= parks_before_b1
+        && std::time::Instant::now() < b1_deadline
+    {
+        let _ = eval_lexical(&mut ev, "(thread-yield)");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(
+        ev.green_parallel_select_parks_for_test() > parks_before_b1,
+        "B1: parallel owner must park before the gated SIGSTOP"
+    );
     let out_b1 = eval_lexical(
         &mut ev,
-        r#"(progn
-             (setq pb1-p nil pb1-t nil pb1-res nil)
-             (unwind-protect
-                 (progn
-                   (setq pb1-p (make-process
-                                :name "pb1-stp"
-                                :command '("sh" "-c" "sleep 0.2; kill -STOP $$; sleep 30")))
-                   (set-process-thread pb1-p nil)
-                   (setq pb1-t (neomacs-make-parallel-thread
-                                (byte-compile
-                                 (lambda ()
-                                   (let ((t0 (float-time)))
-                                     (accept-process-output pb1-p 3)
-                                     (setq pb1-res (list (process-status pb1-p)
-                                                         (< (- (float-time) t0) 1.0))))))
-                                "pb1-par"))
-                   (thread-join pb1-t)
-                   (cons (neomacs-thread-parallel-p pb1-t) pb1-res))
-               (when pb1-p (delete-process pb1-p))))"#,
+        r#"(unwind-protect
+               (progn
+                 (process-send-string pb1-p "go\n")
+                 (thread-join pb1-t)
+                 (cons (neomacs-thread-parallel-p pb1-t) pb1-res))
+             (when pb1-p (delete-process pb1-p)))"#,
     );
     assert_eq!(out_b1, "(t stop t)");
 
@@ -1936,14 +2013,33 @@ fn p2b_r12_h1_main_native_sit_for_after_sigchld_does_not_spin() {
     let blocks_before = ev.green_main_native_block_entries_for_test();
     let out = eval_lexical(
         &mut ev,
-        r#"(let* ((p (make-process :name "h1-stop"
-                                   :command '("sh" "-c" "sleep 0.08; kill -STOP $$; sleep 30")))
-                  (t0 (float-time)))
-             (unwind-protect
-                 (progn
-                   (sit-for 0.6)
-                   (list (process-status p) (>= (- (float-time) t0) 0.45)))
-               (when p (delete-process p))))"#,
+        &splice_gated_sigstop(
+            r#"(let (p ready timer t0)
+                 (unwind-protect
+                     (progn
+                       (setq p (make-process
+                                :name "h1-stop"
+                                :connection-type 'pipe
+                                :command '("sh" "-c" "GATED_SIGSTOP_SHELL")
+                                :filter (lambda (_proc chunk)
+                                          (when (string-match-p "READY" chunk)
+                                            (setq ready t)))))
+                       (let ((deadline (+ (float-time) 5.0)))
+                         (while (and (null ready) (< (float-time) deadline))
+                           (accept-process-output p 0.1)))
+                       (unless ready
+                         (error "h1 child shell did not signal READY"))
+                       (set-process-filter p nil)
+                       (setq timer
+                             (run-at-time 0.05 nil
+                                          (lambda ()
+                                            (process-send-string p "go\n"))))
+                       (setq t0 (float-time))
+                       (sit-for 0.6)
+                       (list (process-status p) (>= (- (float-time) t0) 0.45)))
+                   (when timer (cancel-timer timer))
+                   (when p (delete-process p))))"#,
+        ),
     );
     let blocks_delta = ev.green_main_native_block_entries_for_test() - blocks_before;
     eprintln!("[p2b_r12_h1] GREEN main_native_blocks_delta={blocks_delta} (bound: <= 16)");
@@ -1955,10 +2051,18 @@ fn p2b_r12_h1_main_native_sit_for_after_sigchld_does_not_spin() {
 }
 
 /// P2b r12 M1 (`#22572`): While Main is blocked in `(sit-for 2)` holding the
-/// `MainNative` poll lease, a parallel owner parked in `(accept-process-output p 3)`
-/// (`Wait::ParallelSelect`) must wake promptly when `p` receives `SIGSTOP`
-/// because Main forwards `SIGNAL_KEY` / child-status activity through
-/// `wake_selects_for_activity(os_signal)`.
+/// `MainNative` poll lease, a parallel owner parked in `(accept-process-output)`
+/// must wake before Main leaves `sit-for` when `p` receives `SIGSTOP`, because
+/// Main forwards `SIGNAL_KEY` through `wake_selects_for_os_signal`.
+///
+/// GNU does not guarantee that prompt wake. Both threads select on one
+/// `child_signal_read_fd` (`src/process.c:7592`), `child_signal_notify` writes
+/// one byte (`src/process.c:7647`), and the first `child_signal_read` drains
+/// it (`src/process.c:7603-7610`). The worker sometimes waits out its timeout.
+/// The r12 note "GNU: (stop t)" described
+/// one outcome of that race. This Neomacs row records `(null m1-sit-done)` at
+/// wake; Main sets `m1-sit-done` only after `(sit-for 2)`. There is no latency
+/// threshold.
 #[test]
 fn p2b_r12_m1_parallel_worker_observes_child_stop_while_main_sits_for() {
     let mut ev = green_context();
@@ -1966,29 +2070,40 @@ fn p2b_r12_m1_parallel_worker_observes_child_stop_while_main_sits_for() {
     assert_eq!(
         eval_lexical(
             &mut ev,
-            r#"(progn
-                 (setq m1-par-ready nil
-                       m1-par-res nil
-                       m1-go-t0 nil
-                       m1-par-p nil
-                       m1-par-w nil)
-                 (setq m1-par-p (make-process
-                                 :name "m1-par-stp"
-                                 :command '("sh" "-c" "IFS= read -r _go; sleep 0.08; kill -STOP $$; sleep 30")
-                                 :connection-type 'pipe))
-                 (set-process-thread m1-par-p nil)
-                 (setq m1-par-w (neomacs-make-parallel-thread
-                                 (byte-compile
-                                  (lambda ()
-                                    (setq m1-par-ready t)
-                                    (accept-process-output m1-par-p 10)
-                                    (setq m1-par-res
-                                          (list (process-status m1-par-p)
-                                                (and m1-go-t0
-                                                     (< (- (float-time) m1-go-t0) 1.2))))))
-                                 "m1-par-W"))
-                 (while (null m1-par-ready) (thread-yield))
-                 t)"#,
+            &splice_gated_sigstop(
+                r#"(progn
+                     (setq m1-par-ready nil
+                           m1-par-res nil
+                           m1-sit-done nil
+                           m1-sh-ready nil
+                           m1-par-p nil
+                           m1-par-w nil)
+                     (setq m1-par-p (make-process
+                                     :name "m1-par-stp"
+                                     :connection-type 'pipe
+                                     :command '("sh" "-c" "GATED_SIGSTOP_SHELL")
+                                     :filter (lambda (_proc chunk)
+                                               (when (string-match-p "READY" chunk)
+                                                 (setq m1-sh-ready t)))))
+                     (let ((deadline (+ (float-time) 5.0)))
+                       (while (and (null m1-sh-ready) (< (float-time) deadline))
+                         (accept-process-output m1-par-p 0.1)))
+                     (unless m1-sh-ready
+                       (error "m1 child shell did not signal READY"))
+                     (set-process-filter m1-par-p nil)
+                     (set-process-thread m1-par-p nil)
+                     (setq m1-par-w (neomacs-make-parallel-thread
+                                     (byte-compile
+                                      (lambda ()
+                                        (setq m1-par-ready t)
+                                        (accept-process-output m1-par-p 10)
+                                        (setq m1-par-res
+                                              (list (process-status m1-par-p)
+                                                    (null m1-sit-done)))))
+                                     "m1-par-W"))
+                     (while (null m1-par-ready) (thread-yield))
+                     t)"#,
+            ),
         ),
         "t",
     );
@@ -2018,9 +2133,9 @@ fn p2b_r12_m1_parallel_worker_observes_child_stop_while_main_sits_for() {
         &mut ev,
         r#"(unwind-protect
                (progn
-                 (setq m1-go-t0 (float-time))
                  (process-send-string m1-par-p "go\n")
                  (sit-for 2)
+                 (setq m1-sit-done t)
                  (thread-join m1-par-w)
                  (cons (neomacs-thread-parallel-p m1-par-w) m1-par-res))
              (when m1-par-p (delete-process m1-par-p)))"#,
@@ -2036,6 +2151,10 @@ fn p2b_r12_m1_parallel_worker_observes_child_stop_while_main_sits_for() {
 /// 1. `MainNativePump` does NOT busy-spin for the remainder of the pump wait,
 /// 2. a parked worker waiting in `(accept-process-output p 3)` wakes promptly
 ///    instead of sleeping the full 3s.
+///
+/// `go\n` is not sent from Lisp. Main cannot run Lisp while it is inside the
+/// pump, and a send before `neomacs-clipboard-get` stops the child before
+/// this wait. The dup'd stdin is written from the pump's physical-block hook.
 #[test]
 fn p2b_r12_m2_host_service_pump_after_sigchld_does_not_spin() {
     let mut ev = green_context();
@@ -2047,36 +2166,57 @@ fn p2b_r12_m2_host_service_pump_after_sigchld_does_not_spin() {
         ),
         "t",
     );
-    ev.green_install_delayed_selection_pump_for_test(std::time::Duration::from_millis(500));
-    let blocks_before = ev.green_main_native_block_entries_for_test();
-    let out = eval_lexical(
+    let setup = eval_lexical(
         &mut ev,
-        r#"(progn
+        &splice_gated_sigstop(
+            r#"(progn
              (setq m2-ready nil
+                   m2-sh-ready nil
                    m2-wait-res nil
                    m2-p nil
                    m2-wait nil)
-             (unwind-protect
-                 (progn
-                   (setq m2-p (make-process
-                               :name "m2-stop"
-                               :command '("sh" "-c" "sleep 0.12; kill -STOP $$; sleep 30")))
-                   (set-process-thread m2-p nil)
-                   (setq m2-wait (make-thread
-                                  (lambda ()
-                                    (setq m2-ready t)
-                                    (let ((t0 (float-time)))
-                                      (accept-process-output m2-p 3)
-                                      (setq m2-wait-res
-                                            (list (process-status m2-p)
-                                                  (< (- (float-time) t0) 1.2)))))
-                                  "m2-wait-W"))
-                   (while (null m2-ready) (thread-yield))
-                   (let* ((w (make-thread (lambda () (neomacs-clipboard-get)) "m2-sel"))
-                          (val (thread-join w)))
-                     (thread-join m2-wait)
-                     (list val m2-wait-res)))
-               (when m2-p (delete-process m2-p))))"#,
+             (setq m2-p (make-process
+                         :name "m2-stop"
+                         :connection-type 'pipe
+                         :command '("sh" "-c" "GATED_SIGSTOP_SHELL")
+                         :filter (lambda (_proc chunk)
+                                   (when (string-match-p "READY" chunk)
+                                     (setq m2-sh-ready t)))))
+             (let ((deadline (+ (float-time) 5.0)))
+               (while (and (null m2-sh-ready) (< (float-time) deadline))
+                 (accept-process-output m2-p 0.1)))
+             (unless m2-sh-ready
+               (error "m2 child shell did not signal READY"))
+             (set-process-filter m2-p nil)
+             (set-process-thread m2-p nil)
+             (setq m2-wait (make-thread
+                            (lambda ()
+                              (setq m2-ready t)
+                              (let ((t0 (float-time)))
+                                (accept-process-output m2-p 3)
+                                (setq m2-wait-res
+                                      (list (process-status m2-p)
+                                            (< (- (float-time) t0) 1.2)))))
+                            "m2-wait-W"))
+             (while (null m2-ready) (thread-yield))
+             t)"#,
+        ),
+    );
+    assert_eq!(setup, "t", "m2 setup failed: {setup}");
+    let on_enter = m2_go_on_pump_enter(&mut ev);
+    ev.green_install_delayed_selection_pump_for_test(
+        std::time::Duration::from_millis(500),
+        Some(on_enter),
+    );
+    let blocks_before = ev.green_main_native_block_entries_for_test();
+    let out = eval_lexical(
+        &mut ev,
+        r#"(unwind-protect
+               (let* ((w (make-thread (lambda () (neomacs-clipboard-get)) "m2-sel"))
+                      (val (thread-join w)))
+                 (thread-join m2-wait)
+                 (list val m2-wait-res))
+             (when m2-p (delete-process m2-p)))"#,
     );
     let blocks_delta = ev.green_main_native_block_entries_for_test() - blocks_before;
     eprintln!("[p2b_r12_m2] GREEN main_native_blocks_delta={blocks_delta} (bound: <= 16)");

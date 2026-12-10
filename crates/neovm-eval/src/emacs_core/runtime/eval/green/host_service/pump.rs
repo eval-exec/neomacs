@@ -1159,6 +1159,10 @@ impl NativeWaitHandoff for PumpHandoff<'_> {
 
     #[cfg(any(test, feature = "test-support"))]
     fn physical_block_entered(&mut self) {
+        // M2: `go` must be written only after this handoff has released Main
+        // into the pump wait and before `poll`. A `MainNative` select records
+        // the same event and does not fire this action.
+        self.control.fire_pump_on_enter_for_test();
         self.control.record_main_native_event_for_test(
             super::super::scheduler::MainNativeWaitEvent::PhysicalBlockEntered,
         );
