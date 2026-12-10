@@ -45,12 +45,12 @@ use super::loop_compiler::{
 use super::runtime_v2::{
     CALL_KIND_APPLY, CALL_KIND_DIRECT_BUILTIN, CALL_KIND_NORMAL, CALL_KIND_UNBIND,
     CALL_KIND_VARBIND, CALL_KIND_VARSET, DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason,
-    DeoptValueLoc, DirectCallSpec, IC_FLAG_DIRECT_BUILTIN, IC_FLAG_DYNAMIC_CALLEE, IC_KIND_LEAF,
-    MAX_DEOPT_SPILL_WORDS, MAX_DIRECT_CALL_SLOTS, MAX_NMJIT_CALL_ARGS, NMJIT_CBSYM_A_BOBP,
-    NMJIT_CBSYM_A_BOLP, NMJIT_CBSYM_A_CHAR_AFTER_0, NMJIT_CBSYM_A_CHAR_BEFORE_0,
-    NMJIT_CBSYM_A_CURRENT_BUFFER, NMJIT_CBSYM_A_EOBP, NMJIT_CBSYM_A_EOLP,
-    NMJIT_CBSYM_A_FOLLOWING_CHAR, NMJIT_CBSYM_A_MATCH_BEGINNING, NMJIT_CBSYM_A_MATCH_END,
-    NMJIT_CBSYM_A_POINT, NMJIT_CBSYM_A_POINT_MAX, NMJIT_CBSYM_A_POINT_MIN,
+    DeoptValueLoc, DirectCallSpec, IC_FLAG_DIRECT_BUILTIN, IC_FLAG_DYNAMIC_CALLEE,
+    IC_FLAG_KNOWN_SUBR, IC_KIND_LEAF, MAX_DEOPT_SPILL_WORDS, MAX_DIRECT_CALL_SLOTS,
+    MAX_NMJIT_CALL_ARGS, NMJIT_CBSYM_A_BOBP, NMJIT_CBSYM_A_BOLP, NMJIT_CBSYM_A_CHAR_AFTER_0,
+    NMJIT_CBSYM_A_CHAR_BEFORE_0, NMJIT_CBSYM_A_CURRENT_BUFFER, NMJIT_CBSYM_A_EOBP,
+    NMJIT_CBSYM_A_EOLP, NMJIT_CBSYM_A_FOLLOWING_CHAR, NMJIT_CBSYM_A_MATCH_BEGINNING,
+    NMJIT_CBSYM_A_MATCH_END, NMJIT_CBSYM_A_POINT, NMJIT_CBSYM_A_POINT_MAX, NMJIT_CBSYM_A_POINT_MIN,
     NMJIT_CBSYM_A_PRECEDING_CHAR, NmjitCallSiteSlot, NmjitCallStatus, NmjitDeoptOut,
     NmjitDirectCallEntry, NmjitLoopExit, OwnerRuntimeV2, PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P,
     PURE_SUBR_BIT_CL_TYPE_OF, PURE_SUBR_BIT_FBOUNDP, PURE_SUBR_BIT_GETHASH,
@@ -274,15 +274,20 @@ fn detect_inlined_pure_subr(func: &ir::Func, inst: &ir::InstData) -> Option<Inli
 }
 
 /// Allocate pinned per-call-site [`NmjitCallSiteSlot`]s for:
-/// - static bare-canonical-symbol `Op::Call(n)` sites (`flags = 0`),
+/// - static bare-canonical-symbol `Op::Call(n)` sites (`flags = 0`, or
+///   `IC_FLAG_KNOWN_SUBR` when the symbol is a canonical built-in Subr so
+///   native code skips emitting the inline `IC_KIND_LEAF` diamond),
 /// - dynamic or constant-`ByteCodeFunction` / `Subr` `Op::Call(n)` sites
 ///   (`flags = IC_FLAG_DYNAMIC_CALLEE`, monomorphic callee-bits check),
 /// - `Op::CallBuiltinSym(sym, n)` and static `Op::CallBuiltin(idx, n)` sites
-///   (`flags = IC_FLAG_DIRECT_BUILTIN`, screened fixed-arity builtin cache).
+///   (`flags = IC_FLAG_DIRECT_BUILTIN`, screened builtin cache).
 ///
 /// Returns the boxed slice (kept alive inside `CompiledLoopCode`) and a
 /// `pc -> (raw slot address, flags)` map.
-fn collect_ic_call_sites(func: &ir::Func) -> (Box<[NmjitCallSiteSlot]>, HashMap<u32, (usize, u8)>) {
+fn collect_ic_call_sites(
+    func: &ir::Func,
+    known_subr_call_pcs: &HashSet<u32>,
+) -> (Box<[NmjitCallSiteSlot]>, HashMap<u32, (usize, u8)>) {
     let mut slots: Vec<NmjitCallSiteSlot> = Vec::new();
     let mut pc_to_idx: HashMap<u32, (usize, u8)> = HashMap::new();
     for inst in &func.insts {
@@ -315,7 +320,14 @@ fn collect_ic_call_sites(func: &ir::Func) -> (Box<[NmjitCallSiteSlot]>, HashMap<
                     neovm_value::intern::is_canonical_id(sym_id).then_some(sym_id)
                 });
                 let (sym_id, flags) = match static_sym {
-                    Some(sym_id) => (sym_id, 0u8),
+                    Some(sym_id) => {
+                        let f = if known_subr_call_pcs.contains(&inst.pc) {
+                            IC_FLAG_KNOWN_SUBR
+                        } else {
+                            0u8
+                        };
+                        (sym_id, f)
+                    }
                     None => (
                         unsafe { neovm_value::intern::SymId::from_raw(u32::MAX) },
                         IC_FLAG_DYNAMIC_CALLEE,
@@ -464,10 +476,130 @@ fn collect_direct_call_sites(
 /// are loaded live from `rt.callee_constants_ptr[idx]` at runtime, and
 /// `Opcode::CheckEq` rejects any heap-object constant so compiled code never
 /// bakes a GC heap address.
+/// Pointer-free POD plan for inlining an immediate-key `Op::Switch` table
+/// directly in Cranelift (captured on Main while the jump-table constant is
+/// live; zero GC pointers baked into generated code).
+#[derive(Clone, Debug)]
+struct InlineSwitchData {
+    const_idx: u32,
+    epoch: u64,
+    /// `(immediate_key_bits, raw_target_byte_addr)` pairs.
+    entries: Vec<(u64, i64)>,
+}
+
+/// Capture `Op::Call(n)` PCs whose static constant callee symbol is a canonical
+/// built-in Subr on the current Main thread (`lookup_global_subr_entry`).
+fn collect_known_subr_call_pcs(func: &ir::Func, constants: &[Value]) -> HashSet<u32> {
+    let mut pcs = HashSet::new();
+    for inst in &func.insts {
+        let (ir::Opcode::Opaque(Op::Call(n)) | ir::Opcode::OpaqueBool(Op::Call(n))) = inst.op
+        else {
+            continue;
+        };
+        if (n as usize) > MAX_NMJIT_CALL_ARGS || inst.args.len() != (n as usize) + 1 {
+            continue;
+        }
+        let Some(callee_val) = func.resolve(inst.args[0]) else {
+            continue;
+        };
+        let ir::ValueDef::Inst(def_id) = func.values[callee_val.index()].def else {
+            continue;
+        };
+        let ir::Opcode::Const(cidx) = func.insts[def_id.index()].op else {
+            continue;
+        };
+        let idx = cidx as usize;
+        if idx < func.dynamic_prefix {
+            continue;
+        }
+        let Some(val) = constants.get(idx).copied() else {
+            continue;
+        };
+        let Some(sym_id) = val.as_bare_symbol_id() else {
+            continue;
+        };
+        if neovm_value::intern::is_canonical_id(sym_id)
+            && crate::emacs_core::eval::lookup_global_subr_entry(sym_id).is_some()
+        {
+            pcs.insert(inst.pc);
+        }
+    }
+    pcs
+}
+
+/// Capture immediate-key `Term::Switch` plans (`block_idx -> InlineSwitchData`)
+/// on Main using `neovm_value::value::switch_plan::switch_inline_plan`.
+fn collect_inline_switches(
+    func: &ir::Func,
+    constants: &[Value],
+) -> HashMap<usize, InlineSwitchData> {
+    use neovm_value::value::switch_plan::InlineKeyNode;
+    const MAX_INLINE_SWITCH_NODES: usize = 64;
+    let mut out = HashMap::new();
+    for (bidx, bdata) in func.blocks.iter().enumerate() {
+        let ir::Term::Switch { table, cases, .. } = &bdata.term else {
+            continue;
+        };
+        let Some(table_v) = func.resolve(*table) else {
+            continue;
+        };
+        let ir::ValueDef::Inst(def_id) = func.values[table_v.index()].def else {
+            continue;
+        };
+        let ir::Opcode::Const(cidx) = func.insts[def_id.index()].op else {
+            continue;
+        };
+        let idx = cidx as usize;
+        if idx < func.dynamic_prefix {
+            continue;
+        }
+        let Some(table_val) = constants.get(idx).copied() else {
+            continue;
+        };
+        let Some(ht) = table_val.as_hash_table() else {
+            continue;
+        };
+        let Some(plan) = ht.switch_inline_plan(MAX_INLINE_SWITCH_NODES) else {
+            continue;
+        };
+        let mut entries = Vec::with_capacity(plan.keys().len());
+        let mut all_imm = true;
+        for key in plan.keys() {
+            if key.program().len() != 1 {
+                all_imm = false;
+                break;
+            }
+            let InlineKeyNode::Imm(bits) = key.program()[0] else {
+                all_imm = false;
+                break;
+            };
+            let target_addr = key.target();
+            if !cases.iter().any(|c| c.key == target_addr) {
+                all_imm = false;
+                break;
+            }
+            entries.push((bits as u64, target_addr));
+        }
+        if all_imm && !entries.is_empty() {
+            out.insert(
+                bidx,
+                InlineSwitchData {
+                    const_idx: cidx,
+                    epoch: plan.epoch(),
+                    entries,
+                },
+            );
+        }
+    }
+    out
+}
+
 pub(crate) struct SsaBuildSnapshot {
     func: ir::Func,
     feedback: Vec<crate::emacs_core::jit::NumericFeedback>,
     sqrt_sites: HashSet<u32>,
+    known_subr_call_pcs: HashSet<u32>,
+    inline_switches: HashMap<usize, InlineSwitchData>,
     direct_call_specs: Vec<DirectCallSpec>,
     direct_call_by_pc: HashMap<u32, usize>,
     source_constants_len: usize,
@@ -571,6 +703,8 @@ impl SsaBuildSnapshot {
         })
         .map_err(|e| ParallelCompileError::Define(format!("opt build failed: {e:?}")))?;
         let sqrt_sites = collect_sqrt_call_pcs(&func, constants);
+        let known_subr_call_pcs = collect_known_subr_call_pcs(&func, constants);
+        let inline_switches = collect_inline_switches(&func, constants);
         let has_poll = func
             .insts
             .iter()
@@ -611,6 +745,8 @@ impl SsaBuildSnapshot {
             func,
             feedback: feedback.to_vec(),
             sqrt_sites,
+            known_subr_call_pcs,
+            inline_switches,
             direct_call_specs,
             direct_call_by_pc,
             source_constants_len: constants.len(),
@@ -727,6 +863,8 @@ impl SsaBuildSnapshot {
             opts,
             self.direct_call_specs,
             &self.direct_call_by_pc,
+            &self.known_subr_call_pcs,
+            &self.inline_switches,
         )
     }
 }
@@ -760,7 +898,16 @@ pub(crate) fn compile_opt_ssa(
     func: &ir::Func,
     options: SsaCompileOptions,
 ) -> Result<CompiledLoopCode, ParallelCompileError> {
-    compile_opt_ssa_with_direct_calls(func, options, Vec::new(), &HashMap::new())
+    let empty_subr_pcs = HashSet::new();
+    let empty_switches = HashMap::new();
+    compile_opt_ssa_with_direct_calls(
+        func,
+        options,
+        Vec::new(),
+        &HashMap::new(),
+        &empty_subr_pcs,
+        &empty_switches,
+    )
 }
 
 /// Entry-point kind for a compiled `nmjit` SSA function (`Slice 3.3b`).
@@ -787,6 +934,8 @@ fn compile_opt_ssa_with_direct_calls(
     options: SsaCompileOptions,
     direct_call_specs: Vec<DirectCallSpec>,
     direct_call_by_pc: &HashMap<u32, usize>,
+    known_subr_call_pcs: &HashSet<u32>,
+    inline_switches: &HashMap<usize, InlineSwitchData>,
 ) -> Result<CompiledLoopCode, ParallelCompileError> {
     #[cfg(debug_assertions)]
     func.verify()
@@ -876,7 +1025,7 @@ fn compile_opt_ssa_with_direct_calls(
         None
     };
     let (call_site_slots, ic_slot_by_pc) = if has_calls {
-        collect_ic_call_sites(func)
+        collect_ic_call_sites(func, known_subr_call_pcs)
     } else {
         (Box::new([]) as Box<[NmjitCallSiteSlot]>, HashMap::new())
     };
@@ -1324,15 +1473,18 @@ fn compile_opt_ssa_with_direct_calls(
         call_general_id.map(|id| module.declare_func_in_func(id, &mut context.func));
     let resume_callee_deopt_ref =
         resume_callee_deopt_id.map(|id| module.declare_func_in_func(id, &mut context.func));
-    // Expand full inline `IC_KIND_LEAF` native `call_indirect` fast paths in
-    // functions with `<= 64` normal `Op::Call` IC sites; larger functions and
-    // `Op::CallBuiltin*` sites keep 2-instruction `call_site_slot_ptr` handoff
-    // to `on_call` with zero CFG bloat.
+    // Expand inline `IC_KIND_LEAF` native `call_indirect` fast paths only for
+    // non-subr `Op::Call` sites in functions with `<= 32` eligible sites and
+    // `<= 512` insts; known built-in Subr sites (`IC_FLAG_KNOWN_SUBR`),
+    // `Op::CallBuiltin*` sites (`IC_FLAG_DIRECT_BUILTIN`), and larger bodies
+    // keep the 2-instruction `call_site_slot_ptr` handoff to `on_call` with
+    // zero CFG bloat.
     let normal_ic_site_count = ic_slot_by_pc
         .values()
-        .filter(|&&(_, flags)| (flags & IC_FLAG_DIRECT_BUILTIN) == 0)
+        .filter(|&&(_, flags)| (flags & (IC_FLAG_DIRECT_BUILTIN | IC_FLAG_KNOWN_SUBR)) == 0)
         .count();
-    let inline_ic_leaves = normal_ic_site_count > 0 && normal_ic_site_count <= 64;
+    let inline_ic_leaves =
+        normal_ic_site_count > 0 && normal_ic_site_count <= 32 && func.insts.len() <= 512;
     let direct_call_sig_ref = if has_calls && (!direct_call_specs.is_empty() || inline_ic_leaves) {
         Some(context.func.import_signature(sig))
     } else {
@@ -1355,6 +1507,7 @@ fn compile_opt_ssa_with_direct_calls(
             direct_call_sig_ref,
             direct_call_by_pc,
             &ic_slot_by_pc,
+            inline_switches,
             needs_world_heap,
             has_call_general,
             has_polls || has_call_general,
@@ -2616,6 +2769,7 @@ struct SsaLowerer<'a, 'b> {
     direct_call_sig_ref: Option<cranelift_codegen::ir::SigRef>,
     direct_call_by_pc: &'a HashMap<u32, usize>,
     ic_slot_by_pc: &'a HashMap<u32, (usize, u8)>,
+    inline_switches: &'a HashMap<usize, InlineSwitchData>,
     normal_ic_site_count: usize,
     needs_world_heap: bool,
     has_transitions: bool,
@@ -2683,6 +2837,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         direct_call_sig_ref: Option<cranelift_codegen::ir::SigRef>,
         direct_call_by_pc: &'a HashMap<u32, usize>,
         ic_slot_by_pc: &'a HashMap<u32, (usize, u8)>,
+        inline_switches: &'a HashMap<usize, InlineSwitchData>,
         needs_world_heap: bool,
         has_calls: bool,
         has_transitions: bool,
@@ -2781,7 +2936,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
 
         let normal_ic_site_count = ic_slot_by_pc
             .values()
-            .filter(|&&(_, flags)| (flags & IC_FLAG_DIRECT_BUILTIN) == 0)
+            .filter(|&&(_, flags)| (flags & (IC_FLAG_DIRECT_BUILTIN | IC_FLAG_KNOWN_SUBR)) == 0)
             .count();
 
         Ok(Self {
@@ -2795,6 +2950,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             direct_call_sig_ref,
             direct_call_by_pc,
             ic_slot_by_pc,
+            inline_switches,
             normal_ic_site_count,
             needs_world_heap,
             has_transitions,
@@ -2976,6 +3132,25 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     },
                 );
             }
+        }
+    }
+
+    #[inline]
+    fn attach_call_args_to_stack_map(
+        &mut self,
+        call_inst: cranelift_codegen::ir::Inst,
+        call_args_slot: StackSlot,
+        nargs: usize,
+    ) {
+        for i in 0..nargs {
+            self.fb.func.dfg.append_user_stack_map_entry(
+                call_inst,
+                UserStackMapEntry {
+                    ty: types::I64,
+                    slot: call_args_slot,
+                    offset: (i * 8) as u32,
+                },
+            );
         }
     }
 
@@ -3326,21 +3501,95 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     .helpers
                     .switch_lookup
                     .expect("switch_lookup helper declared when Term::Switch present");
-                let call = self.fb.ins().call(sw_ref, &[rt, table_val, dispatch]);
-                let status = self.fb.inst_results(call)[0];
 
                 let miss_blk = self.fb.create_block();
                 let non_miss_blk = self.fb.create_block();
                 let hit_blk = self.fb.create_block();
                 let deopt_blk = self.fb.create_block();
                 self.fb.set_cold_block(deopt_blk);
+                let saved_sw_cache = self.save_block_cache();
+
+                // Build shared case landing blocks once so both the inline
+                // immediate switch and the slow helper switch jump directly.
+                let mut landings = Vec::new();
+                let mut case_entry_by_key: HashMap<i64, ClifBlock> =
+                    HashMap::with_capacity(cases.len());
+                for case in cases {
+                    let target =
+                        self.clif_blocks[case.edge.target.index()].expect("reachable switch case");
+                    let entry_blk = if case.edge.args.is_empty() {
+                        target
+                    } else {
+                        let b = self.fb.create_block();
+                        landings.push((b, target, &case.edge));
+                        b
+                    };
+                    case_entry_by_key.insert(case.key, entry_blk);
+                }
+
+                if let Some(inline_sw) = self.inline_switches.get(&block.index()) {
+                    let slow_sw_blk = self.fb.create_block();
+                    self.fb.set_cold_block(slow_sw_blk);
+                    let check_epoch_blk = self.fb.create_block();
+                    let inline_dispatch_blk = self.fb.create_block();
+
+                    let consts_ptr = self.consts_ptr_val();
+                    let expected_table = self.fb.ins().load(
+                        types::I64,
+                        MemFlagsData::trusted(),
+                        consts_ptr,
+                        (inline_sw.const_idx as i32) * 8,
+                    );
+                    let swp_u8 = self.fb.ins().load(
+                        types::I8,
+                        MemFlagsData::trusted(),
+                        rt,
+                        OwnerRuntimeV2::OFF_SYMBOLS_WITH_POS_ENABLED,
+                    );
+                    let swp_i64 = self.fb.ins().uextend(types::I64, swp_u8);
+                    let tbl_diff = self.fb.ins().bxor(table_val, expected_table);
+                    let guard1 = self.fb.ins().bor(tbl_diff, swp_i64);
+                    let guard1_ok = self.fb.ins().icmp_imm(IntCC::Equal, guard1, 0);
+                    self.fb
+                        .ins()
+                        .brif(guard1_ok, check_epoch_blk, &[], slow_sw_blk, &[]);
+
+                    self.fb.switch_to_block(check_epoch_blk);
+                    let table_ptr = self.fb.ins().band_imm(table_val, !(TAG_MASK as i64));
+                    let cur_epoch = self.fb.ins().load(
+                        types::I64,
+                        MemFlagsData::trusted(),
+                        table_ptr,
+                        neovm_value::value::switch_plan::SWITCH_EPOCH_OFFSET as i32,
+                    );
+                    let epoch_ok =
+                        self.fb
+                            .ins()
+                            .icmp_imm(IntCC::Equal, cur_epoch, inline_sw.epoch as i64);
+                    self.fb
+                        .ins()
+                        .brif(epoch_ok, inline_dispatch_blk, &[], slow_sw_blk, &[]);
+
+                    self.fb.switch_to_block(inline_dispatch_blk);
+                    let mut imm_switch = Switch::new();
+                    for &(key_bits, target_addr) in &inline_sw.entries {
+                        if let Some(&entry_blk) = case_entry_by_key.get(&target_addr) {
+                            imm_switch.set_entry(key_bits as u128, entry_blk);
+                        }
+                    }
+                    imm_switch.emit(self.fb, dispatch, miss_blk);
+
+                    self.fb.switch_to_block(slow_sw_blk);
+                }
+
+                let call = self.fb.ins().call(sw_ref, &[rt, table_val, dispatch]);
+                let status = self.fb.inst_results(call)[0];
 
                 let is_miss = self.fb.ins().icmp_imm(IntCC::Equal, status, 0);
                 self.fb
                     .ins()
                     .brif(is_miss, miss_blk, &[], non_miss_blk, &[]);
 
-                let saved_sw_cache = self.save_block_cache();
                 self.fb.switch_to_block(miss_blk);
                 let default_args = self.edge_args(default);
                 let default_target =
@@ -3360,18 +3609,10 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     OwnerRuntimeV2::OFF_HELPER_OUT,
                 );
                 let mut switch = Switch::new();
-                let mut landings = Vec::new();
                 for case in cases {
-                    let target =
-                        self.clif_blocks[case.edge.target.index()].expect("reachable switch case");
-                    let entry_blk = if case.edge.args.is_empty() {
-                        target
-                    } else {
-                        let b = self.fb.create_block();
-                        landings.push((b, target, &case.edge));
-                        b
-                    };
-                    switch.set_entry(case.key as u64 as u128, entry_blk);
+                    if let Some(&entry_blk) = case_entry_by_key.get(&case.key) {
+                        switch.set_entry(case.key as u64 as u128, entry_blk);
+                    }
                 }
                 switch.emit(self.fb, raw_addr, deopt_blk);
 
@@ -6310,6 +6551,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 ],
             );
             self.attach_safepoint_stack_map(rc_inst, &roots);
+            self.attach_call_args_to_stack_map(rc_inst, call_args_slot, nargs);
             let rc_status = self.fb.inst_results(rc_inst)[0];
             self.reload_roots_after_safepoint(&roots);
             let rc_ok = self
@@ -6353,9 +6595,9 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 Some(resume_ref),
             ) = (
                 ic_slot_entry.filter(|&(_, flags)| {
-                    (flags & IC_FLAG_DIRECT_BUILTIN) == 0
-                        && self.normal_ic_site_count <= 64
-                        && self.func.insts.len() <= 800
+                    (flags & (IC_FLAG_DIRECT_BUILTIN | IC_FLAG_KNOWN_SUBR)) == 0
+                        && self.normal_ic_site_count <= 32
+                        && self.func.insts.len() <= 512
                 }),
                 self.direct_call_sig_ref,
                 self.callee_deopt_slot,
@@ -6395,16 +6637,6 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     slot_ptr_val,
                     NmjitCallSiteSlot::OFF_IC_EPOCH,
                 );
-                let epoch_ok = self
-                    .fb
-                    .ins()
-                    .icmp(IntCC::Equal, main_ic_epoch, slot_ic_epoch);
-                let ic_check_fn_blk = self.fb.create_block();
-                self.fb
-                    .ins()
-                    .brif(epoch_ok, ic_check_fn_blk, &[], ic_pass_slot_blk, &[]);
-
-                self.fb.switch_to_block(ic_check_fn_blk);
                 let wb_ptr = self.fb.ins().load(
                     types::I64,
                     MemFlagsData::trusted(),
@@ -6427,51 +6659,33 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     slot_ptr_val,
                     NmjitCallSiteSlot::OFF_FN_EPOCH,
                 );
-                let fn_ok = self
-                    .fb
-                    .ins()
-                    .icmp(IntCC::Equal, cur_fn_epoch, slot_fn_epoch);
-                let ic_check_kind_blk = self.fb.create_block();
-                if (ic_flags & IC_FLAG_DYNAMIC_CALLEE) != 0 {
-                    let ic_check_callee_blk = self.fb.create_block();
-                    self.fb
-                        .ins()
-                        .brif(fn_ok, ic_check_callee_blk, &[], ic_pass_slot_blk, &[]);
-                    self.fb.switch_to_block(ic_check_callee_blk);
-                    let slot_callee_bits = self.fb.ins().load(
-                        types::I64,
-                        MemFlagsData::trusted(),
-                        slot_ptr_val,
-                        NmjitCallSiteSlot::OFF_CALLEE_BITS,
-                    );
-                    let callee_ok =
-                        self.fb
-                            .ins()
-                            .icmp(IntCC::Equal, callee_tagged, slot_callee_bits);
-                    self.fb
-                        .ins()
-                        .brif(callee_ok, ic_check_kind_blk, &[], ic_pass_slot_blk, &[]);
-                } else {
-                    self.fb
-                        .ins()
-                        .brif(fn_ok, ic_check_kind_blk, &[], ic_pass_slot_blk, &[]);
-                }
-
-                self.fb.switch_to_block(ic_check_kind_blk);
                 let slot_kind = self.fb.ins().load(
                     types::I8,
                     MemFlagsData::trusted(),
                     slot_ptr_val,
                     NmjitCallSiteSlot::OFF_KIND,
                 );
-                let is_leaf = self
-                    .fb
-                    .ins()
-                    .icmp_imm(IntCC::Equal, slot_kind, IC_KIND_LEAF as i64);
+                let slot_kind_i64 = self.fb.ins().uextend(types::I64, slot_kind);
+                let diff_ic = self.fb.ins().bxor(main_ic_epoch, slot_ic_epoch);
+                let diff_fn = self.fb.ins().bxor(cur_fn_epoch, slot_fn_epoch);
+                let diff_kind = self.fb.ins().bxor_imm(slot_kind_i64, IC_KIND_LEAF as i64);
+                let mut miss_bits = self.fb.ins().bor(diff_ic, diff_fn);
+                miss_bits = self.fb.ins().bor(miss_bits, diff_kind);
+                if (ic_flags & IC_FLAG_DYNAMIC_CALLEE) != 0 {
+                    let slot_callee_bits = self.fb.ins().load(
+                        types::I64,
+                        MemFlagsData::trusted(),
+                        slot_ptr_val,
+                        NmjitCallSiteSlot::OFF_CALLEE_BITS,
+                    );
+                    let diff_callee = self.fb.ins().bxor(callee_tagged, slot_callee_bits);
+                    miss_bits = self.fb.ins().bor(miss_bits, diff_callee);
+                }
+                let is_leaf_hit = self.fb.ins().icmp_imm(IntCC::Equal, miss_bits, 0);
                 let ic_direct_blk = self.fb.create_block();
                 self.fb
                     .ins()
-                    .brif(is_leaf, ic_direct_blk, &[], ic_pass_slot_blk, &[]);
+                    .brif(is_leaf_hit, ic_direct_blk, &[], ic_pass_slot_blk, &[]);
 
                 // Hot IC leaf path: invoke pure or non-disqualified speculative leaf directly.
                 self.fb.switch_to_block(ic_direct_blk);
@@ -6708,6 +6922,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     ],
                 );
                 self.attach_safepoint_stack_map(rc_inst, &roots);
+                self.attach_call_args_to_stack_map(rc_inst, call_args_slot, nargs);
                 let rc_status = self.fb.inst_results(rc_inst)[0];
                 self.reload_roots_after_safepoint(&roots);
                 let rc_ok =
@@ -6812,6 +7027,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             ],
         );
         self.attach_safepoint_stack_map(cg_inst, &roots);
+        self.attach_call_args_to_stack_map(cg_inst, call_args_slot, nargs);
         let cg_status = self.fb.inst_results(cg_inst)[0];
         self.reload_roots_after_safepoint(&roots);
         let cg_ok = self

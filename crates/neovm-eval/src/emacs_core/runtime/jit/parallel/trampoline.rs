@@ -341,19 +341,27 @@ pub(crate) unsafe extern "C" fn nmjit_call_general_rust(
 
         // SAFETY: `callee_bits` is a live tagged `Value` word from native code.
         let callee = unsafe { Value::from_bits(callee_bits) };
-        let mut staged = [Value::NIL; super::runtime_v2::MAX_NMJIT_CALL_ARGS];
-        if nargs > staged.len() {
+        if nargs > super::runtime_v2::MAX_NMJIT_CALL_ARGS {
             return NmjitCallStatus::Error as i64;
         }
-        if nargs > 0 {
+        // Zero-copy view over caller's staged `call_args_slot` (8-byte aligned
+        // `i64` words rooted in the caller's `UserStackMap`), eliminating a
+        // 128-byte stack zero-init + `memcpy@PLT` on every general call.
+        const _: () = assert!(
+            std::mem::size_of::<Value>() == std::mem::size_of::<usize>()
+                && std::mem::align_of::<Value>() == std::mem::align_of::<usize>()
+        );
+        let args: &[Value] = if nargs == 0 {
+            &[]
+        } else {
             if args_ptr.is_null() {
                 return NmjitCallStatus::Error as i64;
             }
-            for (i, slot) in staged[..nargs].iter_mut().enumerate() {
-                // SAFETY: caller staged `nargs` valid `Value` words at `args_ptr`.
-                *slot = unsafe { Value::from_bits(*args_ptr.add(i)) };
-            }
-        }
+            // SAFETY: caller staged `nargs` valid `Value`-sized words at
+            // 8-byte-aligned `args_ptr`, pinned on the caller's native frame
+            // across this synchronous call.
+            unsafe { std::slice::from_raw_parts(args_ptr.cast::<Value>(), nargs) }
+        };
         let mut result_val = Value::NIL;
         let status = if rt_ref.poll_ctx_is_main_fast != 0 {
             // SAFETY: `rt_ref` is Main's persistent `MainNmjitRuntimeBox` with
@@ -363,7 +371,7 @@ pub(crate) unsafe extern "C" fn nmjit_call_general_rust(
                     rt_ref,
                     caller_ret_pc,
                     callee,
-                    &staged[..nargs],
+                    args,
                     &mut result_val,
                 )
             }
@@ -377,13 +385,7 @@ pub(crate) unsafe extern "C" fn nmjit_call_general_rust(
             let Some(on_call) = poll_ctx.on_call.as_deref_mut() else {
                 return NmjitCallStatus::Error as i64;
             };
-            on_call(
-                rt_ref,
-                caller_ret_pc,
-                callee,
-                &staged[..nargs],
-                &mut result_val,
-            )
+            on_call(rt_ref, caller_ret_pc, callee, args, &mut result_val)
         };
         // SAFETY: `out_result` points to a writable 8-byte slot in the caller frame.
         unsafe { *out_result = result_val.bits() };

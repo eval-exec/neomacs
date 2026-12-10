@@ -701,9 +701,9 @@ pub(crate) const IC_KIND_NONLEAF_BC: u8 = 1;
 pub(crate) const IC_KIND_SUBR: u8 = 2;
 /// Pure or non-disqualified speculative `DirectCall` leaf (`in_direct_call_leaf == 0`).
 pub(crate) const IC_KIND_LEAF: u8 = 3;
-/// Screened fixed-arity (`SubrFn::A0..A5`) builtin called via `Op::Call(n)`.
+/// Screened builtin (`SubrFn::A0..A8`, `ManySlice`, `ManyNoContext`, `Many`) called via `Op::Call(n)`.
 pub(crate) const IC_KIND_SUBR_FIXED: u8 = 4;
-/// Screened fixed-arity (`SubrFn::A0..A5`) builtin called via `Op::CallBuiltinSym` / `Op::CallBuiltin`.
+/// Screened builtin (`SubrFn::A0..A8`, `ManySlice`, `ManyNoContext`, `Many`) called via `Op::CallBuiltinSym` / `Op::CallBuiltin`.
 pub(crate) const IC_KIND_DIRECT_BUILTIN_FIXED: u8 = 5;
 
 /// Flag on [`NmjitCallSiteSlot::flags`]: callee is dynamic or a constant
@@ -713,6 +713,11 @@ pub(crate) const IC_FLAG_DYNAMIC_CALLEE: u8 = 1 << 0;
 /// Flag on [`NmjitCallSiteSlot::flags`]: direct builtin opcode
 /// (`Op::CallBuiltinSym` / `Op::CallBuiltin`, `CALL_KIND_DIRECT_BUILTIN`).
 pub(crate) const IC_FLAG_DIRECT_BUILTIN: u8 = 1 << 1;
+/// Flag on [`NmjitCallSiteSlot::flags`]: static symbol callee is a known
+/// built-in Subr (`lookup_global_subr_entry(sym).is_some()` at snapshot time),
+/// so native code skips emitting the inline `IC_KIND_LEAF` diamond and passes
+/// the IC slot straight to `nmjit_main_fast_on_call` (`IC_KIND_SUBR_FIXED`).
+pub(crate) const IC_FLAG_KNOWN_SUBR: u8 = 1 << 2;
 
 /// Per-call-site epoch-guarded Main-thread inline cache owned in a pinned
 /// `Box<[NmjitCallSiteSlot]>` on `CompiledLoopCode`.

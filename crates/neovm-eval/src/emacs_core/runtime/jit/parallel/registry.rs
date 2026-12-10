@@ -2426,8 +2426,8 @@ impl NmjitCodeRegistry {
             let defer_factor = crate::emacs_core::jit::profit_defer_factor();
             if crate::emacs_core::jit::hot_threshold() > 4
                 && defer_factor > 1
-                && ops.len() > 160
-                && bytecode_ssa_is_call_heavy_large(ops)
+                && ops.len() > 80
+                && bytecode_ssa_is_call_heavy(ops)
             {
                 required = base_thresh.saturating_mul(defer_factor);
             }
@@ -4225,12 +4225,28 @@ fn nmjit_effective_tier_threshold(
 }
 
 #[cfg(feature = "jit")]
-fn bytecode_ssa_is_call_heavy_large(ops: &[crate::emacs_core::bytecode::Op]) -> bool {
+fn bytecode_ssa_is_call_heavy(ops: &[crate::emacs_core::bytecode::Op]) -> bool {
     use crate::emacs_core::bytecode::Op;
+    let mut arith: usize = 0;
     let mut calls: usize = 0;
     let mut handlers: usize = 0;
     for op in ops {
         match op {
+            Op::Add
+            | Op::Sub
+            | Op::Mul
+            | Op::Div
+            | Op::Rem
+            | Op::Add1
+            | Op::Sub1
+            | Op::Negate
+            | Op::Max
+            | Op::Min
+            | Op::Eqlsign
+            | Op::Lss
+            | Op::Gtr
+            | Op::Leq
+            | Op::Geq => arith += 1,
             Op::Call(_) | Op::CallBuiltin(_, _) | Op::Apply(_) | Op::Fset => calls += 1,
             Op::CallBuiltinSym(sym, n)
                 if super::ssa_compiler::detect_inlined_cbsym(*sym, *n).is_none() =>
@@ -4244,7 +4260,7 @@ fn bytecode_ssa_is_call_heavy_large(ops: &[crate::emacs_core::bytecode::Op]) -> 
             _ => {}
         }
     }
-    handlers > 0 || calls * 8 >= ops.len()
+    handlers > 0 || calls > arith
 }
 
 #[cfg(feature = "jit")]
