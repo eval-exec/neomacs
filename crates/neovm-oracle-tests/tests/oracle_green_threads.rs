@@ -2442,3 +2442,127 @@ fn green_thread_signal_to_main_runs_thread_handle_event() {
         expect_test::expect![[r#""OK (thread-handle-event nil t)""#]],
     );
 }
+
+/// PVM step 5a: a parallel owner reads plain specials between tickets
+/// (`parallel_exec::plain_reads`). The creator is chosen with `fboundp`, as
+/// in the debug-on-exit rows: GNU has no `neomacs-make-parallel-thread`, and
+/// the stimulus and the compared answer are the same in both editors. Every
+/// thread function and reader is byte-compiled, so on Neomacs the reads run
+/// on the owner's serial VM owner mode (`plain_reads_test` pins the counts).
+///
+/// GNU contract: a thread does not see its creator's `let`
+/// (`src/thread.c:87-127`, `specpdl_unrewind` at `src/eval.c:4183-4227`);
+/// the global value is shared, so Main's `setq`/`set-default` between two
+/// thread runs is what the next thread reads.
+const P5A_PRELUDE: &str = r#"
+  (require 'bytecomp)
+  (setq byte-compile-warnings nil)
+  (defvar p5a-g 41)
+  (defun p5a-read-g () p5a-g)
+  (byte-compile 'p5a-read-g)
+  (defun p5a-spawn (fn)
+    (funcall (if (fboundp 'neomacs-make-parallel-thread)
+                 #'neomacs-make-parallel-thread #'make-thread)
+             fn "p5a"))
+"#;
+
+#[test]
+fn green_p5a_owner_reads_globals_not_its_creators_let() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        &format!(
+            r##"
+(progn
+  {P5A_PRELUDE}
+  (let ((reader (byte-compile (lambda () (p5a-read-g)))))
+    (list (thread-join (p5a-spawn reader))
+          (let ((p5a-g 7))
+            (list p5a-g (thread-join (p5a-spawn reader)) p5a-g))
+          (progn (setq p5a-g 1) (thread-join (p5a-spawn reader)))
+          (progn (set-default 'p5a-g 2) (thread-join (p5a-spawn reader)))
+          (progn (setq p5a-g 3)
+                 (let ((a (p5a-spawn reader)) (b (p5a-spawn reader)))
+                   (list (thread-join a) (thread-join b))))
+          p5a-g)))
+"##
+        ),
+        expect_test::expect![[r#""OK (41 (7 41 7) 1 2 (3 3) 3)""#]],
+    );
+}
+
+/// PVM step 5a refused shapes: a buffer-local variable (read in the buffer
+/// the thread was created in), a watched variable and a `defvaralias` read
+/// from a thread give GNU's values; on Neomacs each read takes a ticket.
+#[test]
+fn green_p5a_owner_reads_buffer_local_watched_and_aliased_variables() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        &format!(
+            r##"
+(progn
+  {P5A_PRELUDE}
+  (defvar-local p5a-bl 'bl-default)
+  (defvar p5a-w 'w-before)
+  (defvar p5a-watch-log nil)
+  (add-variable-watcher 'p5a-w (lambda (sym new op _where)
+                                 (push (list sym new op) p5a-watch-log)))
+  (defvar p5a-base 'base-value)
+  (defvaralias 'p5a-al 'p5a-base)
+  (defun p5a-read-bl () p5a-bl)
+  (defun p5a-read-w () p5a-w)
+  (defun p5a-read-al () p5a-al)
+  (byte-compile 'p5a-read-bl) (byte-compile 'p5a-read-w) (byte-compile 'p5a-read-al)
+  (list (thread-join (p5a-spawn (byte-compile (lambda () (p5a-read-bl)))))
+        (with-temp-buffer
+          (setq p5a-bl 'bl-local)
+          (thread-join (p5a-spawn (byte-compile (lambda () (p5a-read-bl))))))
+        (thread-join (p5a-spawn (byte-compile (lambda () (p5a-read-w)))))
+        (progn (setq p5a-w 'w-after)
+               (thread-join (p5a-spawn (byte-compile (lambda () (p5a-read-w))))))
+        (reverse p5a-watch-log)
+        (thread-join (p5a-spawn (byte-compile (lambda () (p5a-read-al)))))
+        (progn (setq p5a-al 'via-alias)
+               (thread-join (p5a-spawn (byte-compile (lambda () (list (p5a-read-al) p5a-base))))))))
+"##
+        ),
+        expect_test::expect![[
+            r#""OK (bl-default bl-local w-before w-after ((p5a-w w-after set)) base-value (via-alias via-alias))""#
+        ]],
+    );
+}
+
+/// PVM step 5a K2: a void variable read on a thread signals `void-variable`
+/// in that thread. A `condition-case` in the thread catches it; uncaught, it
+/// is the thread's last error (`record_thread_error`,
+/// `src/thread.c:754-758`) and `thread-join` returns nil, since only
+/// `thread-signal` sets the error a join re-signals (`src/thread.c:989`,
+/// `:1134-1143`).
+#[test]
+fn green_p5a_void_variable_read_on_a_thread() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        &format!(
+            r##"
+(progn
+  {P5A_PRELUDE}
+  (defvar p5a-void)
+  (makunbound 'p5a-void)
+  (defun p5a-read-void () p5a-void)
+  (byte-compile 'p5a-read-void)
+  (thread-last-error t)
+  (let ((caught (p5a-spawn (byte-compile
+                            (lambda ()
+                              (condition-case e (p5a-read-void)
+                                (void-variable (list 'caught e)))))))
+        (uncaught (p5a-spawn (byte-compile (lambda () (p5a-read-void))))))
+    (list (thread-join caught)
+          (condition-case e (thread-join uncaught) (error (list 'join-error e)))
+          (thread-last-error t)
+          (thread-live-p uncaught))))
+"##
+        ),
+        expect_test::expect![[
+            r#""OK ((caught (void-variable p5a-void)) nil (void-variable p5a-void) nil)""#
+        ]],
+    );
+}
