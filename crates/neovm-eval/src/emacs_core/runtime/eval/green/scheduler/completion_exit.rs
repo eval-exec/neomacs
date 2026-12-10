@@ -32,6 +32,7 @@ impl Control {
             let mut state = self.state();
             Self::remove_key(&mut state, me);
         }
+        self.drop_era_signal_receiver(me);
         if baton.is_era() {
             self.finish_era(baton);
             return;
@@ -101,13 +102,16 @@ impl Control {
                 let (eligible_now, to_withhold) = self.has_eligible_owner_now(&mut state);
                 let step = if self.era_ring_waiter(&state) {
                     if eligible_now {
-                        let EraState::EraOpen(era) = &mut state.era else {
-                            std::process::abort();
+                        let (requester, port) = {
+                            let Some(era) = state.era.link_mut() else {
+                                std::process::abort();
+                            };
+                            let Some(requester) = era.requester.clone() else {
+                                std::process::abort();
+                            };
+                            let port = era.port.take();
+                            (requester, port)
                         };
-                        let Some(requester) = era.requester.clone() else {
-                            std::process::abort();
-                        };
-                        let port = era.port.take();
                         state.set_era_turn(GroupTurn::Requested);
                         EraFinishStep::CaseIi {
                             baton,
@@ -184,7 +188,7 @@ impl Control {
                     let action = if state.baton_participants_empty() {
                         IdleAction::Done
                     } else {
-                        let turn = match &state.era {
+                        let turn = match state.era.get() {
                             EraState::EraOpen(era) => era.turn.get(),
                             _ => return,
                         };
@@ -201,7 +205,7 @@ impl Control {
                                     self.has_eligible_owner_now(&mut state);
                                 to_withhold = withhold;
                                 let now_requested = matches!(
-                                    &state.era,
+                                    state.era.get(),
                                     EraState::EraOpen(era) if era.turn.get() == GroupTurn::Requested
                                 );
                                 if now_requested {
@@ -252,7 +256,7 @@ impl Control {
                         let state = self.state();
                         if state.baton_participants_empty()
                             || !matches!(
-                                &state.era,
+                                state.era.get(),
                                 EraState::EraOpen(era) if era.turn.get() == GroupTurn::Idle
                             )
                         {
@@ -320,7 +324,7 @@ impl Control {
                         let state = self.state();
                         if state.baton_participants_empty()
                             || !matches!(
-                                &state.era,
+                                state.era.get(),
                                 EraState::EraOpen(era) if era.turn.get() == GroupTurn::Idle
                             )
                         {
