@@ -21,7 +21,8 @@ use windows_sys::Win32::{
     Foundation::{GetLastError, GlobalFree, HANDLE, HGLOBAL},
     System::{
         DataExchange::{
-            CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+            CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, OpenClipboard,
+            SetClipboardData,
         },
         Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
     },
@@ -53,6 +54,92 @@ impl Drop for OpenClipboardGuard {
     fn drop(&mut self) {
         unsafe {
             CloseClipboard();
+        }
+    }
+}
+
+struct SavedClipboardFormat {
+    format: u32,
+    bytes: Vec<u8>,
+}
+
+/// Put the desktop clipboard back when this live test finishes, including
+/// on panic. Other Windows tests stay on the in-memory backend; this file
+/// is the one that opts into the real clipboard.
+struct HostClipboardRestore {
+    formats: Vec<SavedClipboardFormat>,
+}
+
+impl HostClipboardRestore {
+    fn capture() -> Self {
+        let _guard = OpenClipboardGuard::open();
+        let mut formats = Vec::new();
+        let mut format = 0u32;
+        loop {
+            format = unsafe { EnumClipboardFormats(format) };
+            if format == 0 {
+                break;
+            }
+            let Some(bytes) = copy_open_clipboard_format(format) else {
+                continue;
+            };
+            formats.push(SavedClipboardFormat { format, bytes });
+        }
+        Self { formats }
+    }
+}
+
+fn copy_open_clipboard_format(format: u32) -> Option<Vec<u8>> {
+    let handle = unsafe { GetClipboardData(format) };
+    if handle.is_null() {
+        return None;
+    }
+    let hglobal = handle as HGLOBAL;
+    let size = unsafe { GlobalSize(hglobal) };
+    if size == 0 {
+        return None;
+    }
+    let locked = unsafe { GlobalLock(hglobal) };
+    if locked.is_null() {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(locked as *const u8, size) }.to_vec();
+    unsafe {
+        GlobalUnlock(hglobal);
+    }
+    Some(bytes)
+}
+
+impl Drop for HostClipboardRestore {
+    fn drop(&mut self) {
+        let _guard = OpenClipboardGuard::open();
+        unsafe {
+            EmptyClipboard();
+        }
+        for saved in &self.formats {
+            let hmem = unsafe { GlobalAlloc(GMEM_MOVEABLE, saved.bytes.len()) };
+            if hmem.is_null() {
+                continue;
+            }
+            let locked = unsafe { GlobalLock(hmem) };
+            if locked.is_null() {
+                unsafe {
+                    GlobalFree(hmem);
+                }
+                continue;
+            }
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    saved.bytes.as_ptr(),
+                    locked as *mut u8,
+                    saved.bytes.len(),
+                );
+                GlobalUnlock(hmem);
+                let placed = SetClipboardData(saved.format, hmem as HANDLE);
+                if placed.is_null() {
+                    GlobalFree(hmem);
+                }
+            }
         }
     }
 }
@@ -220,7 +307,7 @@ fn exercise_windows_clipboard(artifacts: &Path) -> Result<(), String> {
     //    - `gui-get-selection' wraps `w32-get-clipboard-data' in
     //      `with-demoted-errors' (`lisp/term/w32-win.el:420') and returns nil.
     //    - Direct `w32-get-clipboard-data' and `gui-set-selection' signal
-    //      `(error "Unsupported coding system" no-conversion)'.
+    //      `(error "Coding system is invalid or doesn't have an eol variant for dos line ends" no-conversion)'.
     set_win32_unicodetext("x\r\ny\rz\n");
     let step5 = eval_step(
         artifacts,
@@ -292,6 +379,7 @@ fn exercise_windows_clipboard(artifacts: &Path) -> Result<(), String> {
 
 #[test]
 fn native_windows_clipboard_normalizes_crlf_and_preserves_lone_cr() {
+    let _host_clipboard = HostClipboardRestore::capture();
     let root = neomacs_infra::workspace_root();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-clipboard-windows")
         .expect("create owned GUI scratch");
@@ -319,6 +407,7 @@ fn native_windows_clipboard_normalizes_crlf_and_preserves_lone_cr() {
                                 (buffer-string))))
                  (princ (prin1-to-string (list cs got yanked))))"#,
         ])
+        .env("NEOMACS_W32_ISOLATED_CLIPBOARD", "0")
         .output()
         .expect("run neomacs --batch w32select check");
     assert!(
@@ -352,7 +441,8 @@ fn native_windows_clipboard_normalizes_crlf_and_preserves_lone_cr() {
     .with_env(
         "NEOMACS_WINDOWS_CLIPBOARD_CONTROL",
         artifacts.to_string_lossy(),
-    );
+    )
+    .with_env("NEOMACS_W32_ISOLATED_CLIPBOARD", "0");
 
     let (run, observation) = thread::scope(|scope| {
         let run = scope.spawn(|| {
