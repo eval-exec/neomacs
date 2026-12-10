@@ -3370,9 +3370,18 @@ impl Context {
     /// Test-only helper for M2 (`#22630`): install a delayed pending selection
     /// adapter on Main's `MainNativePump` so a worker's `(neomacs-clipboard-get)`
     /// parks Main inside `MainNativePump::run`'s native poller wait for `delay`.
+    ///
+    /// `on_enter` runs once on the pump thread, inside the first physical
+    /// block of that wait (scheduler already released, `poll` not yet
+    /// entered). That is the moment a child `SIGSTOP` still lands on this
+    /// wait's `SIGNAL_KEY` drain. `None` arms nothing.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
-    pub fn green_install_delayed_selection_pump_for_test(&mut self, delay: std::time::Duration) {
+    pub fn green_install_delayed_selection_pump_for_test(
+        &mut self,
+        delay: std::time::Duration,
+        on_enter: Option<Box<dyn FnOnce() + Send>>,
+    ) {
         struct NoopPumpDisplayHost;
         impl crate::emacs_core::eval::protocol::DisplayHost for NoopPumpDisplayHost {
             fn realize_gui_frame(
@@ -3423,6 +3432,11 @@ impl Context {
             .as_mut()
             .is_some_and(|receiver| receiver.install_delayed_selection_for_test(delay));
         assert!(installed, "Main receiver must host MainNativePump");
+        if let Some(on_enter) = on_enter {
+            self.green_control_if_started()
+                .expect("delayed selection pump requires a started Green runtime")
+                .arm_pump_on_enter_for_test(on_enter);
+        }
     }
 
     /// Arm the next Main select park for one pending TCP connect.

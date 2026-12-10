@@ -17,6 +17,18 @@ fn with_plock_who(form: &str) -> String {
     format!("(progn {PLOCK_WHO} {form})")
 }
 
+/// One stopper for every SIGSTOP row in this file and in
+/// `green_process_lock_test.rs`. The shell prints `READY`, blocks in `read`
+/// until the test writes `go\n`, then runs `kill -STOP $$` only if `read`
+/// succeeded.
+fn gated_sigstop_shell() -> &'static str {
+    neomacs_test_env::gated_sigstop::shell()
+}
+
+fn with_gated_sigstop(form: &str) -> String {
+    with_plock_who(&form.replace("GATED_SIGSTOP_SHELL", gated_sigstop_shell()))
+}
+
 /// A main-locked subprocess: a waiting worker neither reads it nor runs its
 /// filter; main reads it afterwards.
 #[test]
@@ -1080,26 +1092,44 @@ fn process_lock_thread_death_does_not_wake_already_parked_sibling() {
 }
 
 /// P2b r11 B1 (`#22524`, attested GNU Emacs 31.1 `a360712c9d272d950d8d8255ef74570f7e90b7d9`,
-/// `src/process.c:5629-5636, 7740-7767`):
-/// When a child stops (`SIGSTOP`) while `(accept-process-output p 3)` is
-/// blocked, `SIGCHLD` wakes the wait poller immediately (GNU
-/// `child_signal_notify` / self-pipe) instead of sleeping the full 3s timeout;
-/// `wait_reading_process_output` detects `stop` and returns promptly (`< 1.0s`).
+/// `src/process.c:5629-5636, 7592, 7603-7610, 7647, 7740-7767`):
+/// A child `SIGSTOP` while `(accept-process-output p)` is blocked updates
+/// `(process-status p)` to `stop` by the time the wait returns. Prompt wake is
+/// not part of that guarantee: every waiter selects on the one
+/// `child_signal_read_fd` (`process.c:7592`), `child_signal_notify` writes one
+/// byte (`process.c:7647`), and the first `child_signal_read` drains it
+/// (`process.c:7603-7610`), so a second waiter can sleep until its timeout.
+/// This row asserts only `stop`.
 #[test]
-fn process_lock_b1_child_stop_during_blocking_wait_wakes_immediately() {
+fn process_lock_b1_child_stop_during_blocking_wait_reports_stop() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 
-    let expect = expect_test::expect![[r#""OK (stop t)""#]];
+    let expect = expect_test::expect![[r#""OK stop""#]];
     crate::common::assert_oracle_parity_expect(
-        &with_plock_who(
-            r#"(let* ((p (make-process
-                         :name "b1-stp"
-                         :command '("sh" "-c" "sleep 0.2; kill -STOP $$; sleep 30")))
-                   (t0 (float-time)))
+        &with_gated_sigstop(
+            r#"(let (p ready timer)
                  (unwind-protect
                      (progn
-                       (accept-process-output p 3)
-                       (list (process-status p) (< (- (float-time) t0) 1.0)))
+                       (setq p (make-process
+                                :name "b1-stp"
+                                :connection-type 'pipe
+                                :command '("sh" "-c" "GATED_SIGSTOP_SHELL")
+                                :filter (lambda (_proc chunk)
+                                          (when (string-match-p "READY" chunk)
+                                            (setq ready t)))))
+                       (let ((deadline (+ (float-time) 5.0)))
+                         (while (and (null ready) (< (float-time) deadline))
+                           (accept-process-output p 0.1)))
+                       (unless ready
+                         (error "b1 child shell did not signal READY"))
+                       (set-process-filter p nil)
+                       (setq timer
+                             (run-at-time 0.05 nil
+                                          (lambda ()
+                                            (process-send-string p "go\n"))))
+                       (accept-process-output p 5)
+                       (process-status p))
+                   (when timer (cancel-timer timer))
                    (when p (delete-process p))))"#,
         ),
         expect,
@@ -1168,41 +1198,69 @@ fn process_lock_b2_lock_change_drops_process_from_later_wait_iterations() {
 }
 
 /// P2b r12 M1 (`#22572`, attested GNU Emacs 31.1 `a360712c9d272d950d8d8255ef74570f7e90b7d9`,
-/// `src/process.c:5629-5636, 7740-7767`):
-/// While Main is blocked in `(sit-for 2)` (holding the `MainNative` poll lease),
-/// a worker blocked in `(accept-process-output p 3)` must still wake promptly
-/// (`< 1.2s`) when `p` receives `SIGSTOP`, matching GNU where every thread's
-/// select mask includes `child_signal_read_fd`.
+/// `src/process.c:5629-5636, 7592, 7603-7610, 7647, 7740-7767`):
+/// While Main is in `(sit-for 2)` and a worker is in `(accept-process-output p 5)`,
+/// stopping `p` leaves `(process-status p)` as `stop` once the worker returns.
+/// Prompt wake is one outcome of a GNU scheduler race, not a contract: both
+/// threads select on the single `child_signal_read_fd` (`process.c:7592`),
+/// `child_signal_notify` writes one byte (`process.c:7647`), and the first
+/// `child_signal_read` drains that byte (`process.c:7603-7610`).
+/// When Main drains it, the worker sleeps until its timeout and still observes
+/// `stop`. The Neomacs-only twin
+/// `p2b_r12_m1_parallel_worker_observes_child_stop_while_main_sits_for` checks
+/// that the worker woke before Main left `sit-for`.
+///
+/// The child prints `READY` once `sh` is exec'd and blocks on `read -r _go`.
+/// A timer firing inside `(sit-for 2)` sends `"go\n"` so `kill -STOP $$` (a
+/// shell builtin) runs. Fork/exec latency and the shared-fd race are separate
+/// causes; this row no longer folds either into a latency bound.
 #[test]
 fn process_lock_m1_worker_observes_child_stop_while_main_sits_for() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 
-    let expect = expect_test::expect![[r#""OK (stop t)""#]];
+    let expect = expect_test::expect![[r#""OK stop""#]];
     crate::common::assert_oracle_parity_expect(
-        &with_plock_who(
+        &with_gated_sigstop(
             r#"(progn
-   (setq m1-ready nil
-         m1-res nil
+   (setq m1-sh-ready nil
+         m1-ready nil
          m1-p nil
-         m1-w nil)
+         m1-w nil
+         m1-timer nil)
    (unwind-protect
        (progn
          (setq m1-p (make-process
                      :name "m1-stp"
-                     :command '("sh" "-c" "sleep 0.25; kill -STOP $$; sleep 30")))
+                     :connection-type 'pipe
+                     :command '("sh" "-c" "GATED_SIGSTOP_SHELL")
+                     :filter (lambda (_proc chunk)
+                               (when (string-match-p "READY" chunk)
+                                 (setq m1-sh-ready t)))))
+         (let ((deadline (+ (float-time) 5.0)))
+           (while (and (null m1-sh-ready) (< (float-time) deadline))
+             (accept-process-output m1-p 0.1)))
+         (unless m1-sh-ready
+           (error "m1 child shell did not signal READY"))
+         (set-process-filter m1-p nil)
          (set-process-thread m1-p nil)
          (setq m1-w (make-thread
                      (lambda ()
                        (setq m1-ready t)
-                       (let ((t0 (float-time)))
-                         (accept-process-output m1-p 3)
-                         (setq m1-res (list (process-status m1-p)
-                                            (< (- (float-time) t0) 1.2)))))
+                       (accept-process-output m1-p 5))
                      "m1-W"))
-         (while (null m1-ready) (thread-yield))
+         (let ((deadline (+ (float-time) 5.0)))
+           (while (and (null m1-ready) (< (float-time) deadline))
+             (thread-yield)))
+         (unless m1-ready
+           (error "m1 worker did not park"))
+         (setq m1-timer
+               (run-at-time 0.05 nil
+                            (lambda ()
+                              (process-send-string m1-p "go\n"))))
          (sit-for 2)
          (thread-join m1-w)
-         m1-res)
+         (process-status m1-p))
+     (when m1-timer (cancel-timer m1-timer))
      (when m1-p (delete-process m1-p))))"#,
         ),
         expect,

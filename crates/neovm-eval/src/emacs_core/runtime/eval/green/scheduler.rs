@@ -1798,6 +1798,12 @@ pub(crate) struct Control {
     state: Mutex<ControlState>,
     #[cfg(any(test, feature = "test-support"))]
     main_native_events: Mutex<Vec<MainNativeWaitEvent>>,
+    /// One-shot action for the first `MainNativePump` physical block.
+    ///
+    /// Armed by the M2 test so `go\n` is written only after Main has released
+    /// into that wait. Not fired for `MainNative` select waits.
+    #[cfg(any(test, feature = "test-support"))]
+    pump_on_enter_for_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     metadata_changed: Condvar,
     #[cfg(any(test, feature = "test-support"))]
     after_next_select_park: Mutex<Option<SelectParkGate>>,
@@ -2160,6 +2166,25 @@ impl Control {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn record_main_native_event_for_test(&self, event: MainNativeWaitEvent) {
         self.main_native_events.lock().unwrap().push(event);
+    }
+
+    /// Replace any previously armed pump on-enter action. The pump fires it
+    /// once, from `PumpHandoff::physical_block_entered`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn arm_pump_on_enter_for_test(&self, on_enter: Box<dyn FnOnce() + Send>) {
+        *self.pump_on_enter_for_test.lock().unwrap() = Some(on_enter);
+    }
+
+    /// Take and run the armed pump on-enter action, if any.
+    ///
+    /// The mutex is released before the action runs. The action writes a
+    /// dup'd child stdin and must not re-enter `Control`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn fire_pump_on_enter_for_test(&self) {
+        let on_enter = self.pump_on_enter_for_test.lock().unwrap().take();
+        if let Some(on_enter) = on_enter {
+            on_enter();
+        }
     }
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn main_native_events_for_test(&self) -> Vec<MainNativeWaitEvent> {
