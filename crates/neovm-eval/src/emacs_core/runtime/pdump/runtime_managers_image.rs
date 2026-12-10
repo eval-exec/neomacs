@@ -21,9 +21,14 @@ pub(crate) use super::types::{
     DumpStoredFontSpec, DumpStoredOtfFeatures, DumpStoredOtfSpec, DumpSymId, DumpValue,
     DumpVariableWatcherList,
 };
+use super::types::{
+    DumpScriptRepresentativeChars, DumpStoredFontMatchProps, DumpStoredFontScript,
+};
 
 const RUNTIME_MANAGERS_MAGIC: [u8; 16] = *b"NEORUNTIME\0\0\0\0\0\0";
-// Version 3 appends the font-spec :size tag after the definition flag.
+// Version 3 appends the font-spec :size tag after the definition flag and
+// each fontset spec's `font_match_p` properties (foundry, adstyle, size,
+// script with its representative characters).
 // Version 2 preserves font definition encoding independently of repertory.
 // Version 1 discarded encoding and cannot be reconstructed losslessly.
 const RUNTIME_MANAGERS_FORMAT_VERSION: u32 = 3;
@@ -755,6 +760,7 @@ fn write_stored_font_spec(out: &mut Vec<u8>, spec: &DumpStoredFontSpec) -> Resul
         None => write_bool(out, false),
     }
     write_stored_font_size(out, spec.size)?;
+    write_stored_font_match_props(out, &spec.ascii_match)?;
     Ok(())
 }
 
@@ -809,6 +815,70 @@ fn read_stored_font_size(cursor: &mut Cursor<'_>) -> Result<Option<DumpStoredFon
     })
 }
 
+fn write_stored_font_match_props(
+    out: &mut Vec<u8>,
+    props: &DumpStoredFontMatchProps,
+) -> Result<(), DumpError> {
+    write_opt_sym(out, props.foundry);
+    write_opt_sym(out, props.adstyle);
+    write_stored_font_size(out, props.size)?;
+    match &props.script {
+        None => write_bool(out, false),
+        Some(script) => {
+            write_bool(out, true);
+            write_sym(out, script.name);
+            let (tag, chars): (u8, &[u32]) = match &script.representative {
+                DumpScriptRepresentativeChars::Unconstrained => (0, &[]),
+                DumpScriptRepresentativeChars::All(chars) => (1, chars),
+                DumpScriptRepresentativeChars::Any(chars) => (2, chars),
+            };
+            write_u8(out, tag);
+            write_vec(out, chars, "script representative char count", |out, ch| {
+                write_u32(out, *ch);
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+fn read_stored_font_match_props(
+    cursor: &mut Cursor<'_>,
+) -> Result<DumpStoredFontMatchProps, DumpError> {
+    let foundry = read_opt_sym(cursor)?;
+    let adstyle = read_opt_sym(cursor)?;
+    let size = read_stored_font_size(cursor)?;
+    let script = if cursor.read_bool("font spec script present")? {
+        let name = read_sym(cursor)?;
+        let tag = cursor.read_u8("script representative tag")?;
+        let chars = read_vec(cursor, "script representative char count", |cursor| {
+            cursor.read_u32("script representative char")
+        })?;
+        let representative = match tag {
+            0 => DumpScriptRepresentativeChars::Unconstrained,
+            1 => DumpScriptRepresentativeChars::All(chars),
+            2 => DumpScriptRepresentativeChars::Any(chars),
+            other => {
+                return Err(DumpError::ImageFormatError(format!(
+                    "unknown script representative tag {other}"
+                )));
+            }
+        };
+        Some(DumpStoredFontScript {
+            name,
+            representative,
+        })
+    } else {
+        None
+    };
+    Ok(DumpStoredFontMatchProps {
+        foundry,
+        adstyle,
+        size,
+        script,
+    })
+}
+
 fn read_stored_font_spec(cursor: &mut Cursor<'_>) -> Result<DumpStoredFontSpec, DumpError> {
     Ok(DumpStoredFontSpec {
         family_sym: read_opt_sym(cursor)?,
@@ -830,6 +900,7 @@ fn read_stored_font_spec(cursor: &mut Cursor<'_>) -> Result<DumpStoredFontSpec, 
             None
         },
         size: read_stored_font_size(cursor)?,
+        ascii_match: read_stored_font_match_props(cursor)?,
     })
 }
 

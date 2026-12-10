@@ -1328,6 +1328,30 @@ pub struct DumpStoredFontSpec {
     #[serde(default)]
     pub size: Option<DumpStoredFontSize>,
     pub definition: Option<DumpFontDefinitionMetadata>,
+    /// `font_match_p` properties (`:foundry`, `:adstyle`, `:size`, `:script`).
+    #[serde(default)]
+    pub(crate) ascii_match: DumpStoredFontMatchProps,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct DumpStoredFontMatchProps {
+    pub(crate) foundry: Option<DumpSymId>,
+    pub(crate) adstyle: Option<DumpSymId>,
+    pub(crate) size: Option<DumpStoredFontSize>,
+    pub(crate) script: Option<DumpStoredFontScript>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DumpStoredFontScript {
+    pub(crate) name: DumpSymId,
+    pub(crate) representative: DumpScriptRepresentativeChars,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DumpScriptRepresentativeChars {
+    Unconstrained,
+    All(Vec<u32>),
+    Any(Vec<u32>),
 }
 
 /// Pixel fixnum or point-size bits from `font_pixel_size`'s two arms.

@@ -146,7 +146,14 @@ fn parse_rules(mut tail: Value) -> Vec<FontRescaleRule> {
                     }
                     ValueKind::Veclike(_) if crate::emacs_core::font::is_font_spec(&key) => {
                         key.as_vector_data().map(|items| {
-                            FontRescaleMatcher::Spec(super::parse_font_vector(&items.to_vec()))
+                            // The rule is captured outside set-fontset-font, so
+                            // there is no live `script-representative-chars`
+                            // here; `font_match_p` then needs the spec's own
+                            // `:script` value only.
+                            FontRescaleMatcher::Spec(super::parse_font_vector(
+                                &items.to_vec(),
+                                None,
+                            ))
                         })
                     }
                     _ => None,

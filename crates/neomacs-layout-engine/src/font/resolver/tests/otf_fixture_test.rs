@@ -200,6 +200,7 @@ fn captured_character_policy_adds_the_otf_representative_charset() {
             gpos: None,
         }),
         definition: None,
+        ascii_match: Default::default(),
     };
     let size = FontSelectionSize::new(
         13.0,

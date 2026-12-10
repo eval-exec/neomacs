@@ -133,6 +133,7 @@ fn query_charset_ranges_follow_gnu_registry_uniquifiers_when_registry_is_present
             encoding: font_sym("unicode"),
             repertory: Some(FontRepertory::CharTableRanges(vec![(0x4E00, 0x9FFF)])),
         }),
+        ascii_match: Default::default(),
     };
 
     assert_eq!(
@@ -156,6 +157,7 @@ fn query_charset_ranges_do_not_treat_repertory_metadata_as_glyph_coverage() {
             encoding: font_sym("unicode"),
             repertory: Some(FontRepertory::CharTableRanges(vec![(0x4E00, 0x9FFF)])),
         }),
+        ascii_match: Default::default(),
     };
 
     assert!(query_charset_ranges(&spec, '好').is_empty());
@@ -174,6 +176,7 @@ fn query_charset_ranges_skip_generic_gnu_registries() {
             width: None,
             otf: None,
             definition: None,
+            ascii_match: Default::default(),
         };
         assert!(query_charset_ranges(&spec, '好').is_empty(), "{registry}");
     }
@@ -197,6 +200,7 @@ fn gb2312_registry_pattern() -> (
         width: None,
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     };
     let representative = representative_char_for_spec(&spec);
     let ranges = query_charset_ranges(&spec, representative);
@@ -333,6 +337,7 @@ fn registry_only_fontset_specs_try_requested_family_before_unspecified_fallback(
         width: None,
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     };
     let config = native_fixture();
     let order = family_search_order(
@@ -356,6 +361,7 @@ fn constrained_fontset_specs_without_family_try_requested_family_first() {
         width: None,
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     };
     let config = native_fixture();
     let order = family_search_order(
@@ -589,6 +595,7 @@ fn find_font_candidate_prefers_the_requested_family_over_an_earlier_fallback() {
         width: None,
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     };
 
     let selected = select_find_font_candidate(
@@ -632,6 +639,7 @@ fn find_font_candidate_prefers_requested_width_over_candidate_order() {
         width: Some(FontWidth::Normal),
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     };
 
     let selected = select_find_font_candidate(

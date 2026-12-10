@@ -2086,6 +2086,21 @@ impl FontMetricsService {
         self.device_scale = device_scale;
     }
 
+    /// Run `query` with `device_scale` installed and restore the previous
+    /// scale afterwards. A display host serves many frames from one service;
+    /// a per-request scale must not stay behind for a later request that
+    /// carries none (open-font, font-info) or that belongs to another frame.
+    pub fn with_device_scale<R>(
+        &mut self,
+        device_scale: neomacs_display_protocol::geometry::DeviceScale,
+        query: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let previous = std::mem::replace(&mut self.device_scale, device_scale);
+        let result = query(self);
+        self.device_scale = previous;
+        result
+    }
+
     /// Bind font openings to their graphical connection before using this
     /// service. Display labels can compare equal for independent connections,
     /// so every call replaces the binding.

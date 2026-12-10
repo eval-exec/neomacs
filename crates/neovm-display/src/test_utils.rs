@@ -386,6 +386,7 @@ pub mod window_cmds_host {
         fn resolve_frame_font(
             &mut self,
             frame_id: crate::window::FrameId,
+            _device_scale: neomacs_display_protocol::geometry::DeviceScale,
             request: crate::emacs_core::display_host::FrameFontRequest,
         ) -> Result<Option<ResolvedFrameFont>, String> {
             self.font_requests.borrow_mut().push((frame_id, request));
@@ -2008,6 +2009,7 @@ pub mod xfaces_upper_layer_helpers {
         fn resolve_frame_font(
             &mut self,
             frame_id: FrameId,
+            _device_scale: neomacs_display_protocol::geometry::DeviceScale,
             request: FrameFontRequest,
         ) -> Result<Option<ResolvedFrameFont>, String> {
             assert_eq!(
@@ -2038,6 +2040,7 @@ pub mod xfaces_upper_layer_helpers {
         fn resolve_frame_font(
             &mut self,
             _frame_id: FrameId,
+            _device_scale: neomacs_display_protocol::geometry::DeviceScale,
             request: FrameFontRequest,
         ) -> Result<Option<ResolvedFrameFont>, String> {
             self.requested_size.set(request.size());
@@ -2061,6 +2064,7 @@ pub mod xfaces_upper_layer_helpers {
         fn resolve_frame_font(
             &mut self,
             _frame_id: crate::window::FrameId,
+            _device_scale: neomacs_display_protocol::geometry::DeviceScale,
             _request: crate::emacs_core::display_host::FrameFontRequest,
         ) -> Result<Option<ResolvedFrameFont>, String> {
             Ok(self.realized.clone())
@@ -3104,6 +3108,7 @@ pub mod system_font_test_upper_layer_helpers {
         fn resolve_frame_font(
             &mut self,
             _: FrameId,
+            _device_scale: neomacs_display_protocol::geometry::DeviceScale,
             request: FrameFontRequest,
         ) -> Result<Option<ResolvedFrameFont>, String> {
             let family = request

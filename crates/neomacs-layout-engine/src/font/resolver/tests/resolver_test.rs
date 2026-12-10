@@ -980,6 +980,7 @@ fn captured_character_policy_selects_on_a_thread_without_evaluator_state() {
                 )]),
             ),
         }),
+        ascii_match: Default::default(),
     };
     let policy = CapturedCharacterPolicy::capture(
         "Base Mono",

@@ -2967,24 +2967,30 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         let font_size = self
             .font_sizing
             .font_size_px_for_face_height(query.height.as_ref());
+        // The scale is this query's frame's, installed only for this query so
+        // it cannot leak into a later scale-less host path (open-font,
+        // font-info) or another frame's request.
+        let device_scale = query.device_scale;
         let selected = self
             .synchronized_font_metrics()
-            .select_font_for_realized_face_char(
-                character,
-                neomacs_layout_engine::font::metrics::selection_for_realized_fontset(
-                    requested_family,
-                    requested_weight,
-                    requested_italic,
-                    font_size,
-                    query.frame_id.0,
-                    query.realized_face_id,
-                    query.realized_face_epoch,
+            .with_device_scale(device_scale, |metrics| {
+                metrics.select_font_for_realized_face_char(
+                    character,
+                    neomacs_layout_engine::font::metrics::selection_for_realized_fontset(
+                        requested_family,
+                        requested_weight,
+                        requested_italic,
+                        font_size,
+                        query.frame_id.0,
+                        query.realized_face_id,
+                        query.realized_face_epoch,
+                    )
+                    .with_foundry(requested_foundry)
+                    .with_fontset_name(query.fontset.as_deref())
+                    .with_slant(requested_slant)
+                    .with_width(requested_width),
                 )
-                .with_foundry(requested_foundry)
-                .with_fontset_name(query.fontset.as_deref())
-                .with_slant(requested_slant)
-                .with_width(requested_width),
-            );
+            });
         tracing::debug!(
             target: "neomacs::font_at",
             character = query.character.code(),
@@ -3010,10 +3016,13 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     fn resolve_frame_font(
         &mut self,
         frame_id: FrameId,
+        device_scale: neomacs_display_protocol::geometry::DeviceScale,
         request: FrameFontRequest,
     ) -> Result<Option<ResolvedFrameFont>, String> {
         self.resolve_frame_font_query(neovm_core::emacs_core::eval::FrameFontQuery::from_request(
-            frame_id, &request,
+            frame_id,
+            device_scale,
+            &request,
         ))
     }
 
@@ -3036,31 +3045,38 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             return Ok(None);
         };
         let pixel_size = (font_size.get().round() as u32).max(1);
-        let metrics = self.synchronized_font_metrics();
-        let selected = if query.selection == FrameFontSelection::FontSpecification {
-            // An absent family retains this host's existing Monospace default;
-            // the request does not yet carry the old lface's inherited context.
-            let entity_query = neomacs_layout_engine::font::resolver::FontEntityQuery::new(
-                neomacs_layout_engine::font_backend::FontFamilyName::new(requested_family),
-            )
-            .with_selection(neovm_core::emacs_core::eval::FontSpecSelection::OpenBySpec)
-            .with_weight(requested_weight)
-            .with_slant(requested_slant)
-            .with_width(requested_width)
-            .with_selection_size(metrics.selection_size(font_size.get()));
-            metrics
-                .resolve_font_entity(&entity_query)
-                .and_then(|entity| metrics.open_platform_match_font(&entity.matched, pixel_size))
-        } else {
-            metrics.open_face_font(
-                requested_family,
-                foundry,
-                requested_weight,
-                requested_slant,
-                requested_width,
-                pixel_size,
-            )
-        };
+        let selection = query.selection;
+        // Installed for this query only (see `resolve_font_for_char_query`).
+        let selected = self.synchronized_font_metrics().with_device_scale(
+            query.device_scale,
+            |metrics| {
+                if selection == FrameFontSelection::FontSpecification {
+                    // An absent family retains this host's existing Monospace
+                    // default; the request does not yet carry the old lface's
+                    // inherited context.
+                    let entity_query = neomacs_layout_engine::font::resolver::FontEntityQuery::new(
+                        neomacs_layout_engine::font_backend::FontFamilyName::new(requested_family),
+                    )
+                    .with_selection(neovm_core::emacs_core::eval::FontSpecSelection::OpenBySpec)
+                    .with_weight(requested_weight)
+                    .with_slant(requested_slant)
+                    .with_width(requested_width)
+                    .with_selection_size(metrics.selection_size(font_size.get()));
+                    metrics.resolve_font_entity(&entity_query).and_then(|entity| {
+                        metrics.open_platform_match_font(&entity.matched, pixel_size)
+                    })
+                } else {
+                    metrics.open_face_font(
+                        requested_family,
+                        foundry,
+                        requested_weight,
+                        requested_slant,
+                        requested_width,
+                        pixel_size,
+                    )
+                }
+            },
+        );
         let Some(font) = selected else {
             return Ok(None);
         };

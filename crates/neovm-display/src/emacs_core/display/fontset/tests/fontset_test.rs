@@ -30,6 +30,7 @@ fn registry_spec(name: &str) -> FontSpecEntry {
         width: None,
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     })
 }
 
@@ -159,6 +160,7 @@ fn font_encoding_entry_distinguishes_nil_and_explicit_repertory() {
         width: None,
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     };
 
     let nil_repertory_entry = Value::list(vec![
@@ -618,6 +620,7 @@ fn encoding_charset_filters_informational_patterns() {
                 encoding: intern("iso-8859-1"),
                 repertory: Some(FontRepertory::Charset(intern("iso-8859-1"))),
             }),
+            ascii_match: Default::default(),
         }),
         FontsetAddMode::Append,
     );
@@ -636,6 +639,7 @@ fn encoding_charset_filters_informational_patterns() {
                 encoding: intern("unicode-bmp"),
                 repertory: Some(FontRepertory::Charset(intern("unicode-bmp"))),
             }),
+            ascii_match: Default::default(),
         }),
         FontsetAddMode::Append,
     );
@@ -694,6 +698,7 @@ fn encoding_subset_charset_filters_informational_patterns() {
                 encoding: intern("iso-8859-2-test"),
                 repertory: Some(FontRepertory::Charset(intern("iso-8859-2-test"))),
             }),
+            ascii_match: Default::default(),
         }),
         FontsetAddMode::Append,
     );
@@ -712,6 +717,7 @@ fn encoding_subset_charset_filters_informational_patterns() {
                 encoding: intern("unicode-bmp"),
                 repertory: Some(FontRepertory::Charset(intern("unicode-bmp"))),
             }),
+            ascii_match: Default::default(),
         }),
         FontsetAddMode::Append,
     );
@@ -1040,6 +1046,7 @@ fn fontset_registry_pdump_uses_symbol_identity_for_charset_repertories() {
                             encoding: repertory_sym,
                             repertory: Some(FontRepertory::Charset(repertory_sym)),
                         }),
+                        ascii_match: Default::default(),
                     })],
                 }],
                 fallback: None,

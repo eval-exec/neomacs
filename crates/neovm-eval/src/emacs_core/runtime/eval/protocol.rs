@@ -290,6 +290,8 @@ pub struct SymbolFontPolicyInputs {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CharFontQuery {
     pub frame_id: FrameId,
+    /// The requesting frame's backing scale; the host opens strikes for it.
+    pub device_scale: neomacs_display_protocol::geometry::DeviceScale,
     pub character: EmacsChar,
     pub family: Option<String>,
     pub foundry: Option<String>,
@@ -307,6 +309,7 @@ impl CharFontQuery {
     pub fn from_request(request: &FontResolveRequest) -> Self {
         Self {
             frame_id: request.frame_id,
+            device_scale: request.device_scale,
             character: request.character,
             family: request.face.family_runtime_string_owned(),
             foundry: request.face.foundry_runtime_string_owned(),
@@ -326,6 +329,8 @@ impl CharFontQuery {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FrameFontQuery {
     pub frame_id: FrameId,
+    /// The requesting frame's backing scale; the host opens strikes for it.
+    pub device_scale: neomacs_display_protocol::geometry::DeviceScale,
     pub family: Option<String>,
     pub foundry: Option<String>,
     pub weight: Option<neovm_value::display_vocab::FontWeight>,
@@ -336,11 +341,18 @@ pub struct FrameFontQuery {
 }
 
 impl FrameFontQuery {
-    /// The query REQUEST for FRAME_ID asks.
-    pub fn from_request(frame_id: FrameId, request: &FrameFontRequest) -> Self {
+    /// The query REQUEST for FRAME_ID, whose backing scale is DEVICE_SCALE,
+    /// asks. The scale is required: every dispatch path reads it from the
+    /// frame it resolves for, so routed and direct paths cannot disagree.
+    pub fn from_request(
+        frame_id: FrameId,
+        device_scale: neomacs_display_protocol::geometry::DeviceScale,
+        request: &FrameFontRequest,
+    ) -> Self {
         let face = request.face();
         Self {
             frame_id,
+            device_scale,
             family: face.family_runtime_string_owned(),
             foundry: face.foundry_runtime_string_owned(),
             weight: face.weight,
@@ -423,6 +435,9 @@ impl GuiResourceQuery {
 #[derive(Clone, Debug)]
 pub struct FontResolveRequest {
     pub frame_id: FrameId,
+    /// Backing-store scale of `frame_id` so the display host selects the
+    /// same bitmap/HiDPI strike as layout.
+    pub device_scale: neomacs_display_protocol::geometry::DeviceScale,
     /// Full GNU Emacs character domain, including raw-byte and non-Unicode
     /// codes. Backends explicitly decide which subset they can encode.
     pub character: EmacsChar,
@@ -844,9 +859,12 @@ pub trait DisplayHost {
     ) -> Result<Option<ResolvedFontMatch>, String> {
         Ok(None)
     }
+    /// `device_scale` is FRAME_ID's backing scale, read by the caller from
+    /// the frame it resolves for (there is no default).
     fn resolve_frame_font(
         &mut self,
         _frame_id: FrameId,
+        _device_scale: neomacs_display_protocol::geometry::DeviceScale,
         _request: FrameFontRequest,
     ) -> Result<Option<ResolvedFrameFont>, String> {
         Ok(None)
