@@ -145,6 +145,8 @@ fn explicit_shutdown_unwind_does_not_repeat_foreign_finalizers() {
 
 #[test]
 fn retire_world_isolates_handles_per_world_and_drops_outside_registry_lock() {
+    // `connection_for_db` builds a Lisp error string on rejection, which needs the test heap.
+    crate::test_utils::init_test_tracing();
     let world_a = SqliteWorldId(
         neovm_value::tagged::gc::HeapIdentity::from_legacy_word(0xB14B_0001).unwrap(),
     );
@@ -174,22 +176,27 @@ fn retire_world_isolates_handles_per_world_and_drops_outside_registry_lock() {
     );
     insert_db(world_b, db_b, conn_b);
 
+    // Cross-World lookup must reject foreign handles even while both Worlds are live.
+    assert!(!is_open_db(world_a, db_b));
+    assert!(!is_open_db(world_b, db_a));
+    assert!(connection_for_db(world_a, db_b).is_err());
+
     // Retiring World A removes only World A's statements and connections.
     retire_world(world_a.0);
-    assert!(!is_open_db(db_a));
-    assert!(is_open_db(db_b));
+    assert!(!is_open_db(world_a, db_a));
+    assert!(is_open_db(world_b, db_b));
     assert!(!lock_registry().sets.contains_key(&SqliteHandleKey {
         world: world_a,
         id: stmt_a
     }));
 
     // World B's connection remains usable even while cloned out of the lock.
-    let conn_b_handle = connection_for_db(db_b).expect("World B DB remains live");
+    let conn_b_handle = connection_for_db(world_b, db_b).expect("World B DB remains live");
     {
         let _conn_guard = conn_b_handle.lock().unwrap();
         // Registry lock must be free while a connection mutex is held.
         assert!(SQLITE_REGISTRY.try_lock().is_ok());
     }
     retire_world(world_b.0);
-    assert!(!is_open_db(db_b));
+    assert!(!is_open_db(world_b, db_b));
 }

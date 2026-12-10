@@ -69,8 +69,13 @@ const _: () = {
 };
 
 /// Consecutive quiescent `BetweenCommands` boundaries where an observation
-/// certificate remains held before surfacing a loud leak diagnostic (B16).
+/// certificate remains held before surfacing a loud leak diagnostic and
+/// activating exponential backoff (B16).
 pub(crate) const OBS_CERT_LEAK_WARNING_THRESHOLD: u32 = 8;
+
+/// Upper bound on quiescent `BetweenCommands` boundaries skipped between
+/// probes once a leaked observation certificate triggers exponential backoff.
+pub(crate) const OBS_CERT_BACKOFF_MAX_SKIPS: u32 = 64;
 
 /// Process-wide diagnostic counter incremented whenever
 /// `OBS_CERT_LEAK_WARNING_THRESHOLD` consecutive `ObservationCertificatesHeld`
@@ -95,6 +100,7 @@ pub(crate) fn obs_cert_leak_warnings_for_test() -> usize {
 pub(crate) enum ActivationRefusal {
     NotGreenWorld,
     LegacyJitWithdrawalImpossible,
+    HeapInvariantViolated,
 }
 
 /// Classification of a [`LiveEraOpenError`] at `BetweenCommands`.
@@ -112,6 +118,9 @@ pub(crate) const fn classify_era_open_error(err: LiveEraOpenError) -> EraOpenErr
         // Structural session invariants that cannot heal within a session:
         LiveEraOpenError::LegacyJitWithdrawalFailed => {
             EraOpenErrorClass::Permanent(ActivationRefusal::LegacyJitWithdrawalImpossible)
+        }
+        LiveEraOpenError::HeapInvariantViolated => {
+            EraOpenErrorClass::Permanent(ActivationRefusal::HeapInvariantViolated)
         }
         // Transient / resource-bounded conditions that can heal on a later
         // quiescent `BetweenCommands` boundary (B16: live observation
@@ -159,7 +168,10 @@ pub(crate) struct BetweenCommandsActivation {
 /// activation (E7-P §1.3). No boolean flags.
 pub(crate) enum ParallelActivationState {
     Inactive,
-    PendingUpgrade { obs_cert_deferrals: u32 },
+    PendingUpgrade {
+        obs_cert_deferrals: u32,
+        obs_cert_skip_remaining: u32,
+    },
     Active(BetweenCommandsActivation),
     Refused(ActivationRefusal),
 }
@@ -317,6 +329,7 @@ impl Context {
         if matches!(*state, ParallelActivationState::Inactive) {
             *state = ParallelActivationState::PendingUpgrade {
                 obs_cert_deferrals: 0,
+                obs_cert_skip_remaining: 0,
             };
             self.world_lease()
                 .set_parallel_activation_tag_raw(ParallelActivationTag::PendingUpgrade as u8);
@@ -439,6 +452,26 @@ impl Context {
             return;
         }
 
+        // B16 / MEDIUM-2: honor exponential backoff skips while a leaked
+        // observation certificate remains live. If the certificate has already
+        // been dropped, clear backoff immediately so activation recovers on the
+        // very next quiescent boundary.
+        {
+            let mut state = self.world_lease().lock_parallel_activation();
+            if let ParallelActivationState::PendingUpgrade {
+                obs_cert_skip_remaining,
+                ..
+            } = &mut *state
+                && *obs_cert_skip_remaining > 0
+            {
+                if self.tagged_heap.has_live_observation_certificates() {
+                    *obs_cert_skip_remaining -= 1;
+                    return;
+                }
+                *obs_cert_skip_remaining = 0;
+            }
+        }
+
         // Start Green runtime if Main has not started it yet. Transient startup
         // or resource failures keep `PendingUpgrade` and retry on the next
         // quiescent `BetweenCommands` boundary (E7-P.2 R2).
@@ -488,22 +521,35 @@ impl Context {
                 }
                 EraOpenErrorClass::Transient => {
                     if matches!(err, LiveEraOpenError::ObservationCertificatesHeld) {
-                        let count = {
+                        let (count, backoff_skips) = {
                             let mut state = self.world_lease().lock_parallel_activation();
-                            if let ParallelActivationState::PendingUpgrade { obs_cert_deferrals } =
-                                &mut *state
+                            if let ParallelActivationState::PendingUpgrade {
+                                obs_cert_deferrals,
+                                obs_cert_skip_remaining,
+                            } = &mut *state
                             {
                                 *obs_cert_deferrals = obs_cert_deferrals.saturating_add(1);
-                                *obs_cert_deferrals
+                                let skips =
+                                    if *obs_cert_deferrals >= OBS_CERT_LEAK_WARNING_THRESHOLD {
+                                        let shift = (*obs_cert_deferrals
+                                            - OBS_CERT_LEAK_WARNING_THRESHOLD)
+                                            .min(6);
+                                        (1u32 << shift).min(OBS_CERT_BACKOFF_MAX_SKIPS)
+                                    } else {
+                                        0
+                                    };
+                                *obs_cert_skip_remaining = skips;
+                                (*obs_cert_deferrals, skips)
                             } else {
-                                0
+                                (0, 0)
                             }
                         };
                         if count >= OBS_CERT_LEAK_WARNING_THRESHOLD {
                             OBS_CERT_LEAK_WARNINGS.fetch_add(1, Ordering::Relaxed);
                             tracing::error!(
                                 consecutive_deferrals = count,
-                                "B16: CollectionReads observation certificate held across consecutive BetweenCommands boundaries (probable leaked certificate); keeping PendingUpgrade for retry once released"
+                                backoff_skips,
+                                "B16: CollectionReads observation certificate held across consecutive BetweenCommands boundaries (probable leaked certificate); backing off probes while keeping PendingUpgrade for retry once released"
                             );
                         } else {
                             tracing::debug!(
@@ -512,6 +558,17 @@ impl Context {
                             );
                         }
                     } else {
+                        {
+                            let mut state = self.world_lease().lock_parallel_activation();
+                            if let ParallelActivationState::PendingUpgrade {
+                                obs_cert_deferrals,
+                                obs_cert_skip_remaining,
+                            } = &mut *state
+                            {
+                                *obs_cert_deferrals = 0;
+                                *obs_cert_skip_remaining = 0;
+                            }
+                        }
                         tracing::debug!(
                             ?err,
                             "E7-P.2 BetweenCommands era open transiently deferred; keeping PendingUpgrade"

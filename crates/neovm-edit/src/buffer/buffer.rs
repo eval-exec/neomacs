@@ -8389,6 +8389,16 @@ impl BufferManager {
         }
     }
 
+    /// Whether any live or dead buffer currently holds a cached
+    /// `CachedWordWrapPolicy` (which retains a `CollectionReads` certificate).
+    #[cold]
+    pub fn has_any_word_wrap_policy_cache(&self) -> bool {
+        self.buffers
+            .values()
+            .chain(self.dead_buffers.values())
+            .any(|buffer| buffer.cached_word_wrap_policy().is_some())
+    }
+
     /// List all live buffer ids in buffer-list order, with the most recently
     /// displayed or selected buffers first.
     pub fn buffer_list(&self) -> Vec<BufferId> {

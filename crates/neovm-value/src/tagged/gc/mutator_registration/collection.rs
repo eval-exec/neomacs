@@ -342,7 +342,13 @@ fn map_supported_to_registration(error: CollectionError) -> RegistrationError {
         RendezvousError::Busy => RegistrationError::Busy,
         RendezvousError::Poisoned => RegistrationError::Poisoned,
         RendezvousError::Registration(reg) => reg,
-        _ => RegistrationError::Publication,
+        RendezvousError::Identity
+        | RendezvousError::Loan
+        | RendezvousError::Publication
+        | RendezvousError::Generation
+        | RendezvousError::Readers
+        | RendezvousError::Capacity
+        | RendezvousError::Root => RegistrationError::Publication,
     }
 }
 
