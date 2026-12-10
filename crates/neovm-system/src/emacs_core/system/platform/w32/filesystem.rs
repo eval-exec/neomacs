@@ -13,8 +13,9 @@
 //! - selects `SYMBOLIC_LINK_FLAG_DIRECTORY` when the target is an existing
 //!   directory (probed relative to the link's parent when relative) or ends in
 //!   a directory separator;
-//! - retries once with a thread-scoped `SeCreateSymbolicLinkPrivilege` guard
-//!   (`w32_security::try_enable_thread_privilege`);
+//! - retries once through `w32_security::retry_with_thread_privilege`, which
+//!   enables `SeCreateSymbolicLinkPrivilege`, runs the call, restores, and
+//!   only then reads `GetLastError`;
 //! - maps Win32 `GetLastError()` codes with the exact switch from
 //!   `src/w32.c:6190-6220`, read only after the privilege guard has dropped
 //!   (`src/w32.c:1240-1242`, then `6188-6196`).
@@ -216,11 +217,11 @@ pub(crate) fn symlink(target: &str, link_path: &Path) -> Result<(), i32> {
     };
 
     // GNU reads `GetLastError` only after `restore_privilege` and
-    // `revert_to_self` (`src/w32.c:1240-1242`, then `6188-6196`). The helper
-    // drops the guard before that read. A successful enable whose retry still
-    // fails leaves `ERROR_SUCCESS` (0 -> `EEXIST`). A failed enable returns
-    // the captured `AdjustTokenPrivileges` code (1300 -> `EPERM`). Both
-    // branches are that one rule; there is no per-branch last-error emulation.
+    // `revert_to_self` (`src/w32.c:1240-1242`, then `6188-6196`).
+    // `retry_with_thread_privilege` performs that read. A successful enable
+    // whose retry still fails leaves `ERROR_SUCCESS` (0 -> `EEXIST`). A failed
+    // enable returns the captured `AdjustTokenPrivileges` code (1300 ->
+    // `EPERM`). Both branches are that one rule.
     match create_symbolic_link_after_privilege(&link_w, &target_w, effective_flags) {
         Ok(()) => return Ok(()),
         Err(code) => w32err = code,
@@ -231,40 +232,26 @@ pub(crate) fn symlink(target: &str, link_path: &Path) -> Result<(), i32> {
 
 /// Retry `CreateSymbolicLinkW` with `SeCreateSymbolicLinkPrivilege`.
 ///
-/// `Ok(())` means the retry created the link. `Err` is a Win32 code observed
-/// only after the guard is gone: either the enable-failure code returned by
-/// `try_enable_thread_privilege` (no guard was constructed) or `GetLastError`
-/// after `drop(guard)`. The guard's `Drop` restores the previous privileges
-/// and then reverts impersonation (`src/w32.c:1240-1242`).
+/// The enable, the call, the restore, and the post-restore `GetLastError`
+/// read all live in `retry_with_thread_privilege` (`src/w32.c:1240-1242`,
+/// then `6188-6189`). This function cannot read the last-error slot itself.
 #[cfg(windows)]
 fn create_symbolic_link_after_privilege(
     link_w: &[u16],
     target_w: &[u16],
     flags: u32,
 ) -> Result<(), u32> {
-    use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::Storage::FileSystem::CreateSymbolicLinkW;
 
-    let guard = match neovm_value::system_vocab::w32_security::try_enable_thread_privilege(
+    neovm_value::system_vocab::w32_security::retry_with_thread_privilege(
         "SeCreateSymbolicLinkPrivilege",
-    ) {
-        Ok(guard) => guard,
-        Err(priv_err) => return Err(priv_err),
-    };
-    // SAFETY: both buffers are NUL-terminated UTF-16 with no interior NULs,
-    // and they stay alive for this call.
-    let created = unsafe { CreateSymbolicLinkW(link_w.as_ptr(), target_w.as_ptr(), flags) };
-    // The guard must not be alive across the last-error read. Drop restores
-    // the token (`AdjustTokenPrivileges` leaves `ERROR_SUCCESS` on success)
-    // and reverts impersonation before the read below.
-    drop(guard);
-    if created {
-        Ok(())
-    } else {
-        // SAFETY: the privilege guard has been dropped. This is the
-        // post-restore last-error slot GNU reads at `w32.c:6188-6189`.
-        Err(unsafe { GetLastError() })
-    }
+        || {
+            // SAFETY: both buffers are NUL-terminated UTF-16 with no interior
+            // NULs, and they stay alive for this call. The closure returns
+            // only whether the call succeeded.
+            unsafe { CreateSymbolicLinkW(link_w.as_ptr(), target_w.as_ptr(), flags) }
+        },
+    )
 }
 
 /// Windows lstat identity fields (`st_nlink`, `st_ino`, `st_dev`) obtained
@@ -336,29 +323,27 @@ mod tests {
         assert_eq!(map_symlink_win32_error(9999), libc::EINVAL);
     }
 
-    /// GNU `(make-symbolic-link "x" "C:/.../l")`: the link's parent directory
-    /// does not exist, so `CreateSymbolicLinkW` fails. An elevated token that
-    /// holds `SeCreateSymbolicLinkPrivilege` is the admin row (`ERROR_SUCCESS`
-    /// after restore -> `EEXIST`). A token without the privilege is the
-    /// non-admin row (enable failure 1300 -> `EPERM`).
+    /// GNU `(make-symbolic-link "x" "<temp>/.../l")`: the link's parent
+    /// directory does not exist, so `CreateSymbolicLinkW` fails. An elevated
+    /// token that holds `SeCreateSymbolicLinkPrivilege` is the admin row
+    /// (`ERROR_SUCCESS` after restore -> `EEXIST`). The non-admin row removes
+    /// that privilege from the thread token and expects enable failure 1300
+    /// -> `EPERM`.
     #[cfg(windows)]
     fn missing_parent_link_errno(label: &str) -> i32 {
-        let link = PathBuf::from(format!(
-            r"C:\neomacs-c3-missing-{}-{label}\l",
-            std::process::id()
-        ));
+        let link = std::env::temp_dir()
+            .join(format!("neomacs-c3-missing-{}-{label}", std::process::id()))
+            .join("l");
         // Target first, link path second, matching `make-symbolic-link`.
         symlink("x", &link).expect_err("link create must fail")
     }
 
     #[cfg(windows)]
     #[test]
-    fn windows_symlink_admin_nonexistent_target_is_eexist_after_restore() {
-        let privileged = neovm_value::system_vocab::w32_security::try_enable_thread_privilege(
+    fn windows_symlink_admin_missing_link_parent_is_eexist_after_restore() {
+        if !neovm_value::system_vocab::w32_security::thread_privilege_available(
             "SeCreateSymbolicLinkPrivilege",
-        )
-        .is_ok();
-        if !privileged {
+        ) {
             eprintln!("admin row not taken: SeCreateSymbolicLinkPrivilege is not enabled");
             return;
         }
@@ -367,15 +352,11 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn windows_symlink_non_admin_nonexistent_target_is_eperm() {
-        let privileged = neovm_value::system_vocab::w32_security::try_enable_thread_privilege(
+    fn windows_symlink_non_admin_missing_link_parent_is_eperm() {
+        let _denied = neovm_value::system_vocab::w32_security::deny_thread_privilege(
             "SeCreateSymbolicLinkPrivilege",
         )
-        .is_ok();
-        if privileged {
-            eprintln!("non-admin row not taken: SeCreateSymbolicLinkPrivilege is enabled");
-            return;
-        }
+        .expect("ImpersonateSelf should install a thread token");
         assert_eq!(missing_parent_link_errno("nonadmin"), libc::EPERM);
     }
 
