@@ -1445,6 +1445,15 @@ enum LeafLayoutAttempt {
     /// or window inputs. Re-collect live inputs with `force_start` cleared and
     /// retry this window once (GNU `src/xdisp.c:20891-20903`).
     ForceStartHookDirtied,
+    /// `force_start` clamped point and `pre-redisplay-function` mutated face
+    /// definitions (`face_change_count` changed). Unwind to a whole-frame
+    /// relayout and re-realize frame faces/arena before laying out earlier
+    /// windows again, without disturbing mode-line `(clear-face-cache)` retries
+    /// whose arena epoch stays on the pre-mode-line value.
+    ForceStartFaceInputsChanged {
+        before: u64,
+        after: u64,
+    },
     /// The attempt unwound and asks the window loop to re-enter with these
     /// inputs instead of nesting another `layout_window_rust` frame.  The
     /// visibility retry budget must consume *iterations*, never Rust stack:
@@ -3431,54 +3440,48 @@ impl LayoutEngine {
                     };
                     request_frame_relayout!('frame_layout, request);
                 }
-            } else {
-                // A mid-pass hook (e.g. `pre-redisplay-function` during a
-                // `force_start` clamp) may mutate face definitions on a GUI
-                // frame and trigger a converging relayout. Refresh the GUI
-                // resolver, metrics, epoch, and arena before re-laying out
-                // earlier windows so they pick up the updated definitions.
-                let refreshed = evaluator.sync_runtime_faces_for_frame(frame_id);
-                let live_face_epoch = FaceEpoch::new(evaluator.face_change_count());
-                if refreshed
-                    || live_face_epoch != frame_face_epoch
-                    || resolver_face_change_count != live_face_epoch.get()
-                    || matches!(resolver_refresh, FaceResolverRefresh::Required)
-                {
-                    let Some(fresh_font_inputs) =
-                        self.prepare_frame_font_inputs(evaluator, frame_id)
-                    else {
-                        evaluator.retire_interaction_presentation(presentation_id);
-                        self.last_frame_display_state = None;
-                        self.reset_frame_attempt_state();
-                        return FrameLayoutInnerOutcome::Aborted {
-                            settle_no_safe: purpose == LayoutPurpose::Redisplay,
-                        };
+            } else if matches!(resolver_refresh, FaceResolverRefresh::Required) {
+                // Only refresh the GUI face resolver, metrics, epoch, and arena
+                // when an explicit whole-frame face invalidation requested it
+                // (e.g. `pre-redisplay-function` mutating faces during a
+                // `force_start` clamp, GNU `src/xdisp.c:18051-18067`). Mode-line
+                // `(clear-face-cache)` retries (`ChromeInputsChanged`) do not
+                // set `FaceResolverRefresh::Required`, preserving the sealed
+                // pre-mode-line arena epoch invariant (`fontset_context_test`).
+                evaluator.sync_runtime_faces_for_frame(frame_id);
+                let Some(fresh_font_inputs) = self.prepare_frame_font_inputs(evaluator, frame_id)
+                else {
+                    evaluator.retire_interaction_presentation(presentation_id);
+                    self.last_frame_display_state = None;
+                    self.reset_frame_attempt_state();
+                    return FrameLayoutInnerOutcome::Aborted {
+                        settle_no_safe: purpose == LayoutPurpose::Redisplay,
                     };
-                    let PreparedFrameFonts {
-                        resolver,
-                        default_metrics: fresh_metrics,
-                        face_epoch,
-                    } = self.realize_frame_fonts(evaluator, frame_id, &fresh_font_inputs);
-                    face_resolver = resolver;
-                    default_metrics = fresh_metrics;
-                    resolver_face_change_count = face_epoch.get();
-                    resolver_refresh = FaceResolverRefresh::Current;
-                    frame_face_epoch = FaceEpoch::new(evaluator.face_change_count());
-                    if let Some(service) = self.font_metrics.as_mut() {
-                        service.set_realized_fontset_context(frame_id.0, frame_face_epoch.get());
-                    }
-                    committed_face_arena = match self.frame_face_arenas.get(&frame_id) {
-                        Some(arena) if arena.face_epoch() == frame_face_epoch => arena.clone(),
-                        Some(arena) => {
-                            let invalidated =
-                                arena.invalidate_for_face_definition_change(frame_face_epoch);
-                            self.invalidate_for_font_selection_change();
-                            self.frame_face_arenas.insert(frame_id, invalidated.clone());
-                            invalidated
-                        }
-                        None => FrameFaceArena::default(),
-                    };
+                };
+                let PreparedFrameFonts {
+                    resolver,
+                    default_metrics: fresh_metrics,
+                    face_epoch,
+                } = self.realize_frame_fonts(evaluator, frame_id, &fresh_font_inputs);
+                face_resolver = resolver;
+                default_metrics = fresh_metrics;
+                resolver_face_change_count = face_epoch.get();
+                resolver_refresh = FaceResolverRefresh::Current;
+                frame_face_epoch = FaceEpoch::new(evaluator.face_change_count());
+                if let Some(service) = self.font_metrics.as_mut() {
+                    service.set_realized_fontset_context(frame_id.0, frame_face_epoch.get());
                 }
+                committed_face_arena = match self.frame_face_arenas.get(&frame_id) {
+                    Some(arena) if arena.face_epoch() == frame_face_epoch => arena.clone(),
+                    Some(arena) => {
+                        let invalidated =
+                            arena.invalidate_for_face_definition_change(frame_face_epoch);
+                        self.invalidate_for_font_selection_change();
+                        self.frame_face_arenas.insert(frame_id, invalidated.clone());
+                        invalidated
+                    }
+                    None => FrameFaceArena::default(),
+                };
             }
             // Layout retries are speculative. GNU logs invalid face references
             // observed by the accepted redisplay, not once per discarded
@@ -4910,10 +4913,10 @@ impl LayoutEngine {
                 let window_loop_exit: WindowLoopExit = (|| loop {
                     // A leaf hook/visibility continuation can re-enter this
                     // loop without visiting the outer transaction restart.
-                    // Reject before rendering any stale logical face sources
-                    // on both GUI and TTY realizations.
+                    // Reject before rendering any stale logical face sources.
                     let current_face_change_count = evaluator.face_change_count();
                     if attempt_mode == FrameAttemptMode::Converging
+                        && face_resolver.has_tty_realization()
                         && current_face_change_count != resolver_face_change_count
                     {
                         let request = FrameRelayoutRequest::FaceRealizationInputsChanged {
@@ -5054,6 +5057,22 @@ impl LayoutEngine {
                             visibility_retry_budget = retry.remaining_visibility_retries;
                             viewport_retry_phase = retry.viewport_resolution;
                             is_edit = false;
+                        }
+                        LeafLayoutAttempt::ForceStartFaceInputsChanged { before, after } => {
+                            if evaluator.has_mode_line_display_flow()
+                                || evaluator.redisplay_hook_flow_pending()
+                            {
+                                frame_window_end_attempts.reject_all(evaluator);
+                                evaluator.retire_interaction_presentation(presentation_id);
+                                break WindowLoopExit::Aborted(FrameLayoutInnerOutcome::Aborted {
+                                    settle_no_safe: false,
+                                });
+                            }
+                            let request = FrameRelayoutRequest::FaceRealizationInputsChanged {
+                                before,
+                                after,
+                            };
+                            break WindowLoopExit::Relayout(request);
                         }
                         LeafLayoutAttempt::ForceStartHookDirtied => {
                             if evaluator.has_mode_line_display_flow()
@@ -5477,6 +5496,12 @@ impl LayoutEngine {
                         } => (outcome, produced_key, reused_body_face_ids),
                         WindowLoopExit::Aborted(outcome) => return outcome,
                         WindowLoopExit::Relayout(request) => {
+                            if matches!(
+                                request,
+                                FrameRelayoutRequest::FaceRealizationInputsChanged { .. }
+                            ) {
+                                resolver_refresh = FaceResolverRefresh::Required;
+                            }
                             request_frame_relayout!('frame_layout, request);
                         }
                     };
@@ -9496,6 +9521,7 @@ impl LayoutEngine {
             )
         };
 
+        let face_change_before_leaf = evaluator.face_change_count();
         let scroll_dvpos = scroll_replay
             .as_ref()
             .map(|replay| replay.dvpos)
@@ -10139,10 +10165,18 @@ impl LayoutEngine {
             if matches!(
                 &render_outcome,
                 BufferSourceRenderAttemptOutcome::RetryPointIntoWindow { .. }
-            ) && (evaluator.has_mode_line_display_flow()
-                || evaluator.redisplay_hook_flow_pending())
-            {
-                return LeafLayoutAttempt::AbortedByFlow;
+            ) {
+                if evaluator.has_mode_line_display_flow() || evaluator.redisplay_hook_flow_pending()
+                {
+                    return LeafLayoutAttempt::AbortedByFlow;
+                }
+                let after_face_change = evaluator.face_change_count();
+                if after_face_change != face_change_before_leaf {
+                    return LeafLayoutAttempt::ForceStartFaceInputsChanged {
+                        before: face_change_before_leaf,
+                        after: after_face_change,
+                    };
+                }
             }
             let chrome_may_have_entered = matches!(
                 &render_outcome,
