@@ -746,6 +746,7 @@ impl BufferSourceOutputSetup {
             _,
             mut body_completion,
             chrome_eval_mode,
+            _,
         ) = state.into_parts();
         if !self.remeasure_chrome
             || !self.position_publication.remeasures_chrome()
@@ -946,6 +947,7 @@ impl BufferSourceOutputSetup {
             window_snapshot,
             mut body_completion,
             chrome_eval_mode,
+            saved_force_start_point,
         ) = state.into_parts();
         let retry_checkpoint = output.capture_retry_checkpoint();
         let effective_default_face =
@@ -2250,7 +2252,7 @@ impl BufferSourceOutputSetup {
                         evaluator.set_window_point_for_redisplay(frame_id, window_id, point_lisp);
                     }
                     let restore_buffer_point = !selected_and_current;
-                    let hook_dirtied = {
+                    let (hook_dirtied, newly_saved_point) = {
                         let _cursor_source_pause = crate::cursor_source_dependencies::pause();
                         match evaluator.gnu_run_pre_redisplay_for_force_start_clamp(
                             window_id,
@@ -2258,18 +2260,20 @@ impl BufferSourceOutputSetup {
                             point_lisp,
                             restore_buffer_point,
                         ) {
-                            Ok(dirtied) => dirtied,
+                            Ok(pair) => pair,
                             Err(flow) => {
                                 evaluator.defer_redisplay_hook_flow(flow);
-                                true
+                                (true, None)
                             }
                         }
                     };
-                    let expected_live_window_point = if !window_selected || selected_and_current {
-                        point_lisp
-                    } else {
-                        current_point_lisp
-                    };
+                    if let Some(saved) = newly_saved_point {
+                        saved_force_start_point.get_or_insert(saved);
+                    }
+                    // Temporary `PT` stays at `point_lisp` until the end of this
+                    // window's redisplay (GNU `src/xdisp.c:20866-21622`), so
+                    // live freshness checks expect `point_lisp` in all cases.
+                    let expected_live_window_point = point_lisp;
                     let freshness_matches = !hook_dirtied
                         && evaluator
                             .window_layout_attempt_freshness(frame_id, window_id, buffer_id)

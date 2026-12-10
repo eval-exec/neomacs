@@ -141,6 +141,7 @@ fn measure_then_capture_next_leaf(source: ChromeSource) {
         crate::buffer_source::render_attempt::BodySourceWalk::Canonical,
     );
     let mut pass_records = crate::pass_records::PassRecords::default();
+    let mut saved_force_start_point = None;
     let outcome = setup.measure_chrome_for_empty_body(
         BufferSourceRenderAttemptContext::new(
             TextWindowOutputTarget::from_builder(&mut builder),
@@ -151,6 +152,7 @@ fn measure_then_capture_next_leaf(source: ChromeSource) {
             &mut snapshot,
             body_completion,
             crate::display_status_line::WindowChromeEvalMode::Converging { captured: None },
+            &mut saved_force_start_point,
         ),
         request,
         &params,
