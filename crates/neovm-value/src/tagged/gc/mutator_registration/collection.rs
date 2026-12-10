@@ -135,14 +135,12 @@ impl CollectionReport {
 }
 
 pub(in crate::tagged::gc) fn supported(heap: &TaggedHeap) -> Result<(), CollectionError> {
-    // E3.3 policy: this optional measurement build takes the DESIGN-allowed
-    // explicit serial-only telemetry route. A complete stopped aggregation is
-    // the named follow-up; returning partial data is never an option. The
-    // typed reason routes the heap to the Baton-serial fallback, and a static
-    // test proves gc-memory-telemetry is in no default product feature set.
-    if cfg!(feature = "gc-memory-telemetry") {
-        return Err(RendezvousError::TelemetryStoppedGcUnavailable);
-    }
+    // B14c: `gc-memory-telemetry` builds are now admitted directly;
+    // `StoppedCollectorJob::run` installs a RAII `StoppedTelemetryGuard`
+    // aggregating all peer `PublishedGcImage` + `CollectionWork` buffers so
+    // `memory_inventory::snapshot` produces a complete all-owner inventory at
+    // every stopped phase (zero partial data).
+    //
     // The stopped major runs `finish_stopped_mark_adapters` before the sweep
     // (E3 slice 1), so a nonempty finalizer registry, doomed batch, weak-table
     // list, always-swept list, or pending surface/video drain no longer makes
@@ -1159,6 +1157,18 @@ fn reinstall_legacy_or_poison(
     }
 }
 
+/// RAII guard clearing `TaggedHeap::stopped_telemetry_overlay` unconditionally
+/// on exit (including early `?` or unwind) before `ImageSession::restore`.
+#[cfg(feature = "gc-memory-telemetry")]
+struct StoppedTelemetryGuard<'h>(&'h mut TaggedHeap);
+
+#[cfg(feature = "gc-memory-telemetry")]
+impl Drop for StoppedTelemetryGuard<'_> {
+    fn drop(&mut self) {
+        self.0.stopped_telemetry_overlay = None;
+    }
+}
+
 /// The unique stopped heap reborrow and its nonforgeable epoch authority.
 /// No Deref, raw designator, Send/Sync, cloning, or escaping callback exists.
 struct StoppedCollectorJob<'heap, 'stop, 'era> {
@@ -1246,91 +1256,111 @@ impl<'heap, 'stop, 'era> StoppedCollectorJob<'heap, 'stop, 'era> {
         }
         let bytes_before = heap.live_bytes();
         let started = std::time::Instant::now();
-        // Safe mint: the authority is the borrowed `ParallelStoppedMutatorsProof`
-        // (from `AllStopped`, held by `AllStopped::trace` across this job); the
-        // constructor checks its identity against `heap` and refuses an
-        // unfinished concurrent mark. `collect_stopped_kind` already refused a
-        // busy heap through `CollectorQuiescence::check`.
-        let frozen_root_words = super::super::StoppedWorldProof::with_all_stopped(
-            heap,
-            self._proof,
-            |heap, stopped_proof| {
-                match captured {
-                    // SAFETY: the stopped job holds the heap loan; no marker is
-                    // running (admission refused a busy heap, the mint checked).
-                    YoungCapture::Major => unsafe { heap.begin_stw_collection(stopped_proof) },
-                    YoungCapture::Minor(capture) => heap
-                        .begin_parallel_minor_collection(stopped_proof, capture, self._proof)
-                        .map_err(minor_admission)?,
-                }
-                // SAFETY: the matching Baton produced stable frozen World slots;
-                // all buffer/owner borrows ended before the complete stopped job.
-                unsafe {
-                    heap.set_marker_chain_head_slots(heads);
-                }
-                for root in roots {
-                    heap.seed_root(root);
-                }
-                // Count at the seed site: this is the number of frozen owner root
-                // words the collector actually seeds, not merely the number it read.
-                let mut frozen_root_words = 0usize;
-                for word in words {
-                    heap.seed_root(unsafe {
-                        /* SAFETY: value-internal construction from a real Value */
-                        TaggedValue::from_bits(word)
-                    });
-                    frozen_root_words += 1;
-                }
-                for item in &mut images.work {
-                    heap.trace_collection_work_world_stopped(stopped_proof, item);
-                    #[cfg(any(test, feature = "test-support", debug_assertions))]
-                    item.clear_tracked_remset();
-                }
-                // E3.2: the stopped job must not run a native finalizer or SQLite
-                // teardown while it holds the stopped heap loan. The sweep detaches
-                // such payloads into the heap's pending-native batch; the stopped
-                // completion drains it after the loan and before owners resume (the
-                // evaluator's completed-cycle block is the serial backstop).
-                heap.begin_native_deferral();
-                match self.kind {
-                    GenerationCycle::Major => {
-                        // This scoped keeper job never sends/clones a live heap borrow.
-                        // Existing worker MarkAll remains exclusively on its serial path.
-                        let mark_started = std::time::Instant::now();
-                        heap.mark_all();
-                        // E3 slice 1: the same post-mark adapters the serial stop and
-                        // incremental termination run. Ephemeron fixpoint, F, fixpoint,
-                        // W, then the three explicit reclaims, all before the sweep.
-                        // The test `WeakSweepPermit` no longer gates this call, because
-                        // admission already accepted the registries this job must
-                        // finish. `finish_stopped_mark_adapters` is the one production
-                        // order (see the architecture guard).
-                        let _ = heap.finish_stopped_mark_adapters();
-                        // The weak fixpoint consumes every table it registered; the
-                        // serial stop relies on the same post-condition. A leftover
-                        // list would mean the sweep never reached fixpoint.
-                        debug_assert!(
-                            heap.weak_hash_tables.is_empty(),
-                            "the stopped weak sweep must consume every registered weak table"
-                        );
-                        heap.finalize_collection(
-                            stopped_proof,
-                            mark_started.elapsed().as_micros() as u64,
-                            bytes_before,
-                            started,
-                        );
+        // B14c: under `gc-memory-telemetry`, install a RAII-scoped overlay of
+        // peer `PublishedGcImage` (`images[1..]`) and drained `CollectionWork`
+        // (`work[0..]`) buffer capacities so every stopped `observe()` call
+        // emits a complete all-owner inventory, and clear unconditionally on
+        // drop (including early `?` or unwind) before `images.restore()`.
+        let frozen_root_words = {
+            #[cfg(feature = "gc-memory-telemetry")]
+            let mut telemetry_guard = {
+                heap.stopped_telemetry_overlay = Some(images.telemetry_buffers());
+                StoppedTelemetryGuard(heap)
+            };
+            #[cfg(feature = "gc-memory-telemetry")]
+            let heap: &mut TaggedHeap = telemetry_guard.0;
+            // Safe mint: the authority is the borrowed `ParallelStoppedMutatorsProof`
+            // (from `AllStopped`, held by `AllStopped::trace` across this job); the
+            // constructor checks its identity against `heap` and refuses an
+            // unfinished concurrent mark. `collect_stopped_kind` already refused a
+            // busy heap through `CollectorQuiescence::check`.
+            super::super::StoppedWorldProof::with_all_stopped(
+                heap,
+                self._proof,
+                |heap, stopped_proof| {
+                    match captured {
+                        // SAFETY: the stopped job holds the heap loan; no marker is
+                        // running (admission refused a busy heap, the mint checked).
+                        YoungCapture::Major => unsafe { heap.begin_stw_collection(stopped_proof) },
+                        YoungCapture::Minor(capture) => heap
+                            .begin_parallel_minor_collection(stopped_proof, capture, self._proof)
+                            .map_err(minor_admission)?,
                     }
-                    GenerationCycle::Minor => {
-                        // SAFETY: this stopped job owns the minor cycle it just began.
-                        unsafe {
-                            heap.complete_minor_collection(stopped_proof);
-                            heap.finish_incremental_sweep_now(stopped_proof);
+                    // SAFETY: the matching Baton produced stable frozen World slots;
+                    // all buffer/owner borrows ended before the complete stopped job.
+                    unsafe {
+                        heap.set_marker_chain_head_slots(heads);
+                    }
+                    for root in roots {
+                        heap.seed_root(root);
+                    }
+                    // Count at the seed site: this is the number of frozen owner root
+                    // words the collector actually seeds, not merely the number it read.
+                    let mut frozen_root_words = 0usize;
+                    for word in words {
+                        heap.seed_root(unsafe {
+                            /* SAFETY: value-internal construction from a real Value */
+                            TaggedValue::from_bits(word)
+                        });
+                        frozen_root_words += 1;
+                    }
+                    for item in &mut images.work {
+                        heap.trace_collection_work_world_stopped(stopped_proof, item);
+                        #[cfg(any(test, feature = "test-support", debug_assertions))]
+                        item.clear_tracked_remset();
+                    }
+                    // Refresh overlay after tracing `images.work` so FinalMark and
+                    // SweepComplete reflect exact post-trace work/peer capacities.
+                    #[cfg(feature = "gc-memory-telemetry")]
+                    {
+                        heap.stopped_telemetry_overlay = Some(images.telemetry_buffers());
+                    }
+                    // E3.2: the stopped job must not run a native finalizer or SQLite
+                    // teardown while it holds the stopped heap loan. The sweep detaches
+                    // such payloads into the heap's pending-native batch; the stopped
+                    // completion drains it after the loan and before owners resume (the
+                    // evaluator's completed-cycle block is the serial backstop).
+                    heap.begin_native_deferral();
+                    match self.kind {
+                        GenerationCycle::Major => {
+                            // This scoped keeper job never sends/clones a live heap borrow.
+                            // Existing worker MarkAll remains exclusively on its serial path.
+                            let mark_started = std::time::Instant::now();
+                            heap.mark_all();
+                            // E3 slice 1: the same post-mark adapters the serial stop and
+                            // incremental termination run. Ephemeron fixpoint, F, fixpoint,
+                            // W, then the three explicit reclaims, all before the sweep.
+                            // The test `WeakSweepPermit` no longer gates this call, because
+                            // admission already accepted the registries this job must
+                            // finish. `finish_stopped_mark_adapters` is the one production
+                            // order (see the architecture guard).
+                            let _ = heap.finish_stopped_mark_adapters();
+                            // The weak fixpoint consumes every table it registered; the
+                            // serial stop relies on the same post-condition. A leftover
+                            // list would mean the sweep never reached fixpoint.
+                            debug_assert!(
+                                heap.weak_hash_tables.is_empty(),
+                                "the stopped weak sweep must consume every registered weak table"
+                            );
+                            heap.finalize_collection(
+                                stopped_proof,
+                                mark_started.elapsed().as_micros() as u64,
+                                bytes_before,
+                                started,
+                            );
+                        }
+                        GenerationCycle::Minor => {
+                            // SAFETY: this stopped job owns the minor cycle it just began.
+                            unsafe {
+                                heap.complete_minor_collection(stopped_proof);
+                                heap.finish_incremental_sweep_now(stopped_proof);
+                            }
                         }
                     }
-                }
-                Ok::<usize, RendezvousError>(frozen_root_words)
-            },
-        )?;
+                    Ok::<usize, RendezvousError>(frozen_root_words)
+                },
+            )?
+        };
         facade_mark::CollectorQuiescence::check(heap).map_err(|_| RendezvousError::Publication)?;
         let allocated_count = heap.current_mutator_gc().allocated_count;
         let memory_use_counts = heap.memory_use_counts_snapshot();
@@ -1385,6 +1415,22 @@ struct ImageSession<'a> {
     restored: bool,
 }
 impl<'a> ImageSession<'a> {
+    /// Collect complete peer-owner (`images[1..]`) and drained cycle-work
+    /// (`work[0..]`) private buffer inventories for B14c stopped telemetry.
+    #[cfg(feature = "gc-memory-telemetry")]
+    fn telemetry_buffers(&self) -> Vec<super::super::memory_inventory::BufferInventory> {
+        let mut out = Vec::new();
+        for (_, image) in &self.images[1..] {
+            if let Some(image) = image.as_ref() {
+                image.append_peer_telemetry_buffers(&mut out);
+            }
+        }
+        for work in &self.work {
+            work.append_telemetry_buffers(&mut out);
+        }
+        out
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn hold_for_test(
         registry: &'a Registry,
@@ -1760,6 +1806,78 @@ mod post_swap_tests {
                 GenerationCycle::Major,
             )
             .is_ok()
+        );
+    }
+
+    #[cfg(feature = "gc-memory-telemetry")]
+    #[test]
+    fn b14c_telemetry_overlay_includes_peer_and_work_buffers_and_clears_cleanly() {
+        use crate::tagged::gc::memory_inventory;
+
+        let mut heap = TaggedHeap::new();
+        let id = heap.heap_identity();
+        let peer_young = YoungRegistrationId::issue_parallel(id).unwrap();
+        let mut peer_owner = OwnerGcState::new(
+            id,
+            peer_young,
+            4,
+            heap._satb_layout_reserve.parallel_remembered_tracker(),
+        )
+        .unwrap();
+        peer_owner.push_immediate_root_slot_for_test(TaggedValue::fixnum(99));
+        // SAFETY: unit test owns `peer_owner` with closed regions and immediate root.
+        let mut peer_image = unsafe { peer_owner.publish() }.unwrap();
+        let work = peer_image.take_collection_work();
+
+        let mut overlay = Vec::new();
+        peer_image.append_peer_telemetry_buffers(&mut overlay);
+        work.append_telemetry_buffers(&mut overlay);
+        heap.stopped_telemetry_overlay = Some(overlay);
+
+        let inv_with_overlay = memory_inventory::snapshot(&heap, false);
+        for required_name in [
+            "parallel-owner-remset",
+            "parallel-owner-mapped-remset",
+            "parallel-owner-birth-headers",
+            "parallel-owner-birth-regions",
+            "parallel-owner-symbol-preimages",
+            "parallel-owner-major-cons-writes",
+            "parallel-owner-satb-snapshotted-owners",
+            "parallel-owner-satb-string-preimages",
+            "parallel-owner-roots",
+            "parallel-owner-young-blocks",
+            "stopped-work-roots",
+            "stopped-work-remembered",
+            "stopped-work-mapped",
+            "stopped-work-birth-headers",
+            "stopped-work-birth-regions",
+            "stopped-work-symbol-preimages",
+            "stopped-work-cons-writes",
+            "stopped-work-written-owners",
+        ] {
+            assert!(
+                inv_with_overlay
+                    .buffers
+                    .iter()
+                    .any(|b| b.name == required_name),
+                "B14c overlay missing buffer {required_name}"
+            );
+        }
+        let work_roots = inv_with_overlay
+            .buffers
+            .iter()
+            .find(|b| b.name == "stopped-work-roots")
+            .unwrap();
+        assert_eq!(work_roots.elements, 1);
+        assert!(work_roots.capacity_bytes >= std::mem::size_of::<MarkWord>());
+
+        heap.stopped_telemetry_overlay = None;
+        let inv_cleared = memory_inventory::snapshot(&heap, false);
+        assert!(
+            inv_cleared.buffers.iter().all(|b| {
+                !b.name.starts_with("parallel-owner-") && !b.name.starts_with("stopped-work-")
+            }),
+            "clearing overlay must leave zero stopped-only buffer entries"
         );
     }
 }

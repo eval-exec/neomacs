@@ -273,7 +273,6 @@ fn assert_unreachable_native_fixture_is_admitted_and_drained(
     );
 }
 
-#[cfg(not(feature = "gc-memory-telemetry"))]
 #[test]
 fn a5_admission_admits_a_native_resource_fixture_and_the_stopped_major_drains_it() {
     // No finalizer: admission must not depend on a callback being present.
@@ -285,13 +284,133 @@ fn a5_admission_admits_a_native_resource_fixture_and_the_stopped_major_drains_it
     });
 }
 
-#[cfg(not(feature = "gc-memory-telemetry"))]
 #[test]
 fn a5_admission_admits_a_sqlite_resource_fixture_and_the_stopped_major_drains_it() {
     let mut context = collection_fixture_context();
     assert_unreachable_native_fixture_is_admitted_and_drained(&mut context, |context| {
         context.tagged_heap.alloc_sqlite(false, 7)
     });
+}
+
+/// B14c: stopped major AND stopped minor with an active peer owner emit all 3
+/// JSONL phases (`collection_begin`, `final_mark`, `sweep_complete`) containing
+/// both `parallel-owner-*` and `stopped-work-*` private buffer inventories, and
+/// clear the overlay before returning to serial mode.
+#[cfg(feature = "gc-memory-telemetry")]
+#[test]
+fn b14c_stopped_major_and_minor_with_peer_owner_emit_complete_telemetry() {
+    let mut context = collection_fixture_context();
+    context.setup_thread_locals();
+    let _cell = context
+        .tagged_heap
+        .alloc_cons(TaggedValue::fixnum(1), TaggedValue::NIL);
+    let keeper = context.issue_green_baton().unwrap();
+    let frozen = context.capture_parallel_legacy_roots(&keeper).unwrap();
+    let heap: *mut neovm_value::tagged::gc::TaggedHeap = context.tagged_heap.heap_root().as_ptr();
+    // SAFETY: sole serial Context with frozen legacy roots and Baton keeper.
+    let collector = unsafe {
+        (*heap).drain_to_quiescent(|heap| {
+            context.seed_registered_mutator_roots_world_stopped(heap);
+        })
+    }
+    .unwrap();
+    let era = ParallelHeapEra::admit_rooted(collector, keeper, frozen)
+        .expect("B14c: era admission succeeds under gc-memory-telemetry");
+    let heap_id = era.heap_identity();
+    let permit = era.register(1, 8).expect("register peer owner");
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let (major_records, minor_records) = std::thread::scope(|scope| {
+        let worker = scope.spawn(move || {
+            let mut mutator = permit.activate(heap_id, 1).expect("activate peer mutator");
+            mutator
+                .enter_native(&[])
+                .expect("publish peer image via enter_native");
+            ready_tx.send(()).unwrap();
+            done_rx.recv().unwrap();
+            mutator.leave_native().expect("leave_native");
+            mutator.retire_rooted(&[]).expect("retire peer mutator");
+        });
+        ready_rx.recv().unwrap();
+        let ((), major_records) =
+            neovm_value::tagged::gc::memory_telemetry::capture_records_for_test(|| {
+                let mut stopped = era.stop().expect("stop for major");
+                let report = era
+                    .collect_stopped(&mut stopped, Baton::collect_parallel_world_roots)
+                    .expect("stopped major succeeds under gc-memory-telemetry");
+                assert!(report.major);
+                assert_eq!(report.frozen_owners, 1, "peer owner 1 must be frozen");
+                stopped.complete().expect("complete major stop");
+            });
+        let ((), minor_records) =
+            neovm_value::tagged::gc::memory_telemetry::capture_records_for_test(|| {
+                let mut stopped = era.stop().expect("stop for minor");
+                let report = era
+                    .collect_stopped_minor(&mut stopped, Baton::collect_parallel_world_roots)
+                    .expect("stopped minor succeeds under gc-memory-telemetry");
+                assert!(!report.major);
+                assert_eq!(report.frozen_owners, 1, "peer owner 1 must be frozen");
+                stopped.complete().expect("complete minor stop");
+            });
+        done_tx.send(()).unwrap();
+        worker.join().unwrap();
+        (major_records, minor_records)
+    });
+
+    for (label, expected_kind, records) in [
+        ("major", "\"kind\":\"major\"", &major_records),
+        ("minor", "\"kind\":\"minor\"", &minor_records),
+    ] {
+        assert_eq!(
+            records.len(),
+            3,
+            "B14c {label}: expected 3 phases, got {}",
+            records.len()
+        );
+        for (idx, phase) in ["collection_begin", "final_mark", "sweep_complete"]
+            .into_iter()
+            .enumerate()
+        {
+            let rec = &records[idx];
+            assert!(
+                rec.contains(&format!("\"phase\":\"{phase}\"")),
+                "B14c {label}[{idx}] missing phase {phase}"
+            );
+            assert!(
+                rec.contains(expected_kind),
+                "B14c {label}[{idx}] missing {expected_kind}"
+            );
+            for buf in [
+                "\"name\":\"parallel-owner-remset\"",
+                "\"name\":\"parallel-owner-roots\"",
+                "\"name\":\"parallel-owner-young-blocks\"",
+                "\"name\":\"stopped-work-roots\"",
+                "\"name\":\"stopped-work-remembered\"",
+            ] {
+                assert!(
+                    rec.contains(buf),
+                    "B14c {label}[{idx}] ({phase}) missing {buf}"
+                );
+            }
+        }
+    }
+
+    let (collector, keeper) = era.finish().expect("finish era");
+    drop(collector);
+    drop(keeper);
+    // Subsequent serial collection must have zero stale stopped-era overlay buffers.
+    let ((), serial_records) =
+        neovm_value::tagged::gc::memory_telemetry::capture_records_for_test(|| {
+            context.gc_collect_exact();
+        });
+    assert!(!serial_records.is_empty());
+    for rec in &serial_records {
+        assert!(
+            !rec.contains("\"name\":\"parallel-owner-")
+                && !rec.contains("\"name\":\"stopped-work-"),
+            "serial telemetry after era finish must not carry stale stopped-era overlay buffers"
+        );
+    }
 }
 
 #[test]

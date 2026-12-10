@@ -85,7 +85,7 @@ pub(super) struct BoxInventory {
     pub(super) known_text_property_capacity_bytes: usize,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub(super) struct BufferInventory {
     pub(super) name: &'static str,
     pub(super) elements: usize,
@@ -727,7 +727,7 @@ fn mapped_inventory(heap: &TaggedHeap, marks_final: bool) -> MappedInventory {
     out
 }
 
-fn vector_buffer<T>(name: &'static str, buffer: &Vec<T>) -> BufferInventory {
+pub(super) fn vector_buffer<T>(name: &'static str, buffer: &Vec<T>) -> BufferInventory {
     BufferInventory {
         name,
         elements: buffer.len(),
@@ -739,7 +739,7 @@ fn vector_buffer<T>(name: &'static str, buffer: &Vec<T>) -> BufferInventory {
     }
 }
 
-fn hash_buffer<T>(name: &'static str, buffer: &FxHashSet<T>) -> BufferInventory {
+pub(super) fn hash_buffer<T>(name: &'static str, buffer: &FxHashSet<T>) -> BufferInventory {
     BufferInventory {
         name,
         elements: buffer.len(),
@@ -854,6 +854,9 @@ fn buffer_inventory(heap: &TaggedHeap) -> Vec<BufferInventory> {
             vector_buffer("mutator-major-cons-writes", &mutator.major_cons_writes),
             vector_buffer("mutator-symbol-preimages", &mutator.major_symbol_preimages),
         ]);
+    }
+    if let Some(overlay) = heap.stopped_telemetry_overlay.as_ref() {
+        out.extend(overlay.iter().cloned());
     }
     out
 }

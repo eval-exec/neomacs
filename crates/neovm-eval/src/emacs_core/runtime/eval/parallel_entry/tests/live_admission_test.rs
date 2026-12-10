@@ -1191,6 +1191,72 @@ fn e6p4_row11b_refused_era_open_restores_tls_and_does_not_leave_control_solo_sur
     });
 }
 
+/// **B14c Telemetry Row (`b14c_live_era_emits_complete_stopped_telemetry`)**:
+/// Under `--features gc-memory-telemetry`, a live parallel era opens without
+/// refusing (`TelemetryStoppedGcUnavailable` is gone), runs a real parallel
+/// opt-in owner, performs stopped GC inside the era, emits all 3 JSONL phases
+/// (`collection_begin`, `final_mark`, `sweep_complete`) containing peer-owner
+/// and cycle-work buffer inventories, and clears the stopped overlay before
+/// returning to serial mode.
+#[cfg(feature = "gc-memory-telemetry")]
+#[test]
+fn b14c_live_era_emits_complete_stopped_telemetry() {
+    with_parallel_admission_enabled_for_test(|| {
+        let mut ctx = green_context(true);
+        let (out, records) =
+            neovm_value::tagged::gc::memory_telemetry::capture_records_for_test(|| {
+                eval_printed(
+                    &mut ctx,
+                    "(let* ((th (neomacs-make-parallel-thread
+                                  (lambda ()
+                                    (let ((acc nil) (i 0))
+                                      (while (< i 32)
+                                        (setq acc (cons i acc))
+                                        (setq i (1+ i)))
+                                      (length acc)))
+                                  \"b14c-owner\"))
+                            (par (neomacs-thread-parallel-p th))
+                            (joined (thread-join th)))
+                       (garbage-collect)
+                       (list par joined))",
+                )
+            });
+        assert_eq!(out, "(t 32)");
+        assert!(
+            records.len() >= 3,
+            "expected at least 3 telemetry records (collection_begin/final_mark/sweep_complete), got {}",
+            records.len()
+        );
+        let phases: Vec<&str> = ["collection_begin", "final_mark", "sweep_complete"]
+            .into_iter()
+            .filter(|phase| {
+                let needle = format!("\"phase\":\"{phase}\"");
+                records.iter().any(|r| r.contains(&needle))
+            })
+            .collect();
+        assert_eq!(
+            phases,
+            vec!["collection_begin", "final_mark", "sweep_complete"],
+            "all 3 stopped telemetry phases must be emitted"
+        );
+        // Every stopped phase record must carry the stopped-work buffer
+        // inventory (owner 0's drained work) without partial omission.
+        for phase in ["collection_begin", "final_mark", "sweep_complete"] {
+            let needle = format!("\"phase\":\"{phase}\"");
+            let rec = records
+                .iter()
+                .rev()
+                .find(|r| r.contains(&needle))
+                .expect("phase record");
+            assert!(
+                rec.contains("\"name\":\"stopped-work-roots\""),
+                "B14c: stopped {phase} record must include stopped-work buffer inventory"
+            );
+        }
+        ctx.green_teardown();
+    });
+}
+
 /// **DEFECT #15497 / #15498 + Nit 5 (`e6p4_row11c`)**:
 /// An OS keeper-thread spawn failure (`LiveEraOpenFault::FailKeeperSpawn`)
 /// happens while `Baton` is still non-optionally owned by `LiveEraOpenGuard`
