@@ -3392,6 +3392,9 @@ fn font_spec_resolve_request(
     };
 
     let elems = font_spec.as_vector_data().unwrap().clone();
+    let driver = font_vector_get_flexible(&elems, "type")
+        .filter(|value| !value.is_nil())
+        .and_then(|value| value.as_bare_symbol_id());
     let family = font_vector_get_flexible(&elems, "family")
         .and_then(|value| font_value_text_lisp_string(&value));
     let registry = font_vector_get_flexible(&elems, "registry")
@@ -3410,6 +3413,7 @@ fn font_spec_resolve_request(
     Ok(neovm_eval::emacs_core::eval::FontSpecResolveRequest {
         selection: neovm_eval::emacs_core::eval::FontSpecSelection::Enumerate,
         frame_id: find_font_frame_id(eval, frame)?,
+        driver,
         family,
         registry,
         lang,
@@ -3982,6 +3986,15 @@ fn finish_opened_font(
         .cloned()
         .map(Value::heap_string)
         .unwrap_or_else(|| Value::string(font_full_name(&fields, metrics.pixel_size)));
+    // GNU `font_build_object` (src/font.c:260) stores the owning driver's
+    // FONT_TYPE_INDEX symbol on every opened font object; `describe-char`
+    // formats `(font-get font :type)` as the `<driver>:` prefix.
+    if font_vector_get_flexible(&fields, "type").is_none() {
+        fields.push(Value::keyword("type"));
+        fields.push(Value::from_sym_id(intern(
+            identity.backend.gnu_font_driver_name(),
+        )));
+    }
     fields.push(Value::keyword("name"));
     fields.push(name);
     fields.push(Value::keyword("full-name"));
@@ -4011,6 +4024,9 @@ fn build_font_entity_for_spec_match(
             "neomacs-entity-handle",
             Value::fixnum(i64::from(handle.get())),
         );
+    }
+    if let Some(driver) = matched.driver {
+        push_field("type", Value::from_sym_id(driver));
     }
     // GNU orders entity fields foundry-first (XLFD order); the foundry is
     // a symbol (e.g. GOOG) read from fontconfig FC_FOUNDRY.

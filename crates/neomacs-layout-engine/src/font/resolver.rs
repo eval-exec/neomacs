@@ -44,6 +44,7 @@ use std::sync::Mutex;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct FontEntityQuery {
     selection: FontSpecSelection,
+    driver: Option<neovm_core::emacs_core::intern::SymId>,
     family: Option<FontFamilyName>,
     registry: Option<String>,
     language: Option<String>,
@@ -60,6 +61,11 @@ pub struct FontEntityQuery {
 impl FontEntityQuery {
     pub fn with_selection(mut self, selection: FontSpecSelection) -> Self {
         self.selection = selection;
+        self
+    }
+
+    pub fn with_driver(mut self, driver: neovm_core::emacs_core::intern::SymId) -> Self {
+        self.driver = Some(driver);
         self
     }
 
@@ -116,15 +122,9 @@ fn non_empty_query_text(value: String) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
-// GNU uses these driver symbols for its HarfBuzz/Cairo and Cocoa adapters.
-// DirectWrite is a Neomacs driver, not GNU's GDI or Uniscribe implementation.
+// GNU `FONT_TYPE_INDEX` driver symbol for the active platform backend.
 fn font_driver_symbol(kind: FontBackendKind) -> Option<neovm_core::emacs_core::intern::SymId> {
-    match kind {
-        FontBackendKind::Fontconfig => Some(intern("ftcrhb")),
-        FontBackendKind::CoreText => Some(intern("ns")),
-        FontBackendKind::DirectWrite => Some(intern("directwrite")),
-        _ => None,
-    }
+    Some(intern(kind.gnu_font_driver_name()))
 }
 
 /// One exact entity returned by the active platform backend.
@@ -551,6 +551,12 @@ impl FontResolver {
     /// platform adapter.  Unlike the former binary-side helper this never
     /// assumes Fontconfig on CoreText or DirectWrite builds.
     pub fn resolve_entity(&self, query: &FontEntityQuery) -> Option<ResolvedFontEntity> {
+        if query
+            .driver
+            .is_some_and(|driver| Some(driver) != font_driver_symbol(self.backend.kind()))
+        {
+            return None;
+        }
         if let Ok(mut cache) = self.entity_cache.lock()
             && let Some(cached) = cache.get(query)
         {

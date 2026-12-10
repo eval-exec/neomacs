@@ -22,6 +22,22 @@ pub enum FontBackendKind {
     DirectWrite,
 }
 
+impl FontBackendKind {
+    /// GNU Emacs 31.1 `FONT_TYPE_INDEX` driver symbol name for this backend.
+    ///
+    /// Matches GNU Emacs 31.1 (`a360712c9d272d950d8d8255ef74570f7e90b7d9`):
+    /// - `ftcrhb` on Linux (`src/ftcrfont.c:203,209`)
+    /// - `mac-ct` on macOS Cocoa (`src/macfont.m:953,1775,2698,4228`)
+    /// - `harfbuzz` on Windows (`src/w32uniscribe.c:173-176,1251,1264,1614`)
+    pub const fn gnu_font_driver_name(self) -> &'static str {
+        match self {
+            Self::Fontconfig => "ftcrhb",
+            Self::CoreText => "mac-ct",
+            Self::DirectWrite => "harfbuzz",
+        }
+    }
+}
+
 /// One variation-axis coordinate of a variable font instance.
 ///
 /// The value is stored as raw `f32` bits so the identity stays `Eq + Hash`.
@@ -347,5 +363,20 @@ fn append_variation_key(stable_key: &mut String, variation_coords: &[FontVariati
         stable_key.extend(tag.into_iter().map(char::from));
         stable_key.push('=');
         stable_key.push_str(&format!("{:08x}", coord.value_bits()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FontBackendKind;
+
+    #[test]
+    fn gnu_font_driver_names_match_platform_contracts() {
+        assert_eq!(FontBackendKind::Fontconfig.gnu_font_driver_name(), "ftcrhb");
+        assert_eq!(FontBackendKind::CoreText.gnu_font_driver_name(), "mac-ct");
+        assert_eq!(
+            FontBackendKind::DirectWrite.gnu_font_driver_name(),
+            "harfbuzz"
+        );
     }
 }

@@ -40,6 +40,7 @@ fn font_query_preserves_explicit_empty_family_as_a_restriction() {
     let mut request = FontSpecResolveRequest {
         selection: FontSpecSelection::Enumerate,
         frame_id: neovm_core::window::FrameId(1),
+        driver: None,
         family: None,
         registry: None,
         lang: None,

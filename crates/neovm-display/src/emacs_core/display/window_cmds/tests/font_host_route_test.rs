@@ -237,6 +237,7 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
                     coverage_handle: neovm_value::display_vocab::FontEntityHandle::new(
                         20 + index as u32,
                     ),
+                    driver: Some(neovm_value::intern::intern("neo-driver")),
                     family: LispString::new(family.to_owned(), false),
                     foundry: Some(LispString::new("neo".to_owned(), false)),
                     registry: Some(LispString::new("iso10646-1".to_owned(), false)),
@@ -342,6 +343,7 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
         }
         Ok(Some(neovm_eval::emacs_core::eval::ResolvedFontSpecMatch {
             coverage_handle: neovm_value::display_vocab::FontEntityHandle::new(3),
+            driver: Some(neovm_value::intern::intern("neo-driver")),
             family: LispString::new("Neo Mono".to_owned(), false),
             foundry: Some(LispString::new("neo".to_owned(), false)),
             registry: Some(LispString::new("iso10646-1".to_owned(), false)),

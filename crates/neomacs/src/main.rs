@@ -1331,6 +1331,9 @@ fn font_entity_query(
         .and_then(neomacs_layout_engine::font_backend::FontFamilyName::new);
     let mut query = neomacs_layout_engine::font::resolver::FontEntityQuery::new(family)
         .with_selection(request.selection);
+    if let Some(driver) = request.driver {
+        query = query.with_driver(driver);
+    }
     if let Some(registry) = request.registry.as_ref().and_then(LispString::as_utf8_str) {
         query = query.with_registry(registry);
     }
@@ -1385,10 +1388,12 @@ fn core_font_entity_metadata_match(
     identity: &neomacs_display_protocol::font::ResolvedFontIdentity,
     metadata: &neomacs_layout_engine::font_backend::PlatformFontMetadata,
     registry: Option<&str>,
+    driver: Option<neovm_core::emacs_core::intern::SymId>,
     coverage_handle: Option<FontEntityHandle>,
 ) -> ResolvedFontSpecMatch {
     ResolvedFontSpecMatch {
         coverage_handle,
+        driver,
         family: LispString::from_utf8(&metadata.family),
         foundry: metadata.foundry.as_deref().map(LispString::from_utf8),
         registry: registry.map(LispString::from_utf8),
@@ -1412,6 +1417,7 @@ fn core_font_entity_match(
         &entity.matched.identity,
         &entity.matched.metadata,
         entity.registry.as_deref(),
+        entity.driver,
         catalog.intern(entity.matched.clone()),
     )
 }
@@ -1426,6 +1432,7 @@ fn core_listed_font_entity_preview(
             &entity.candidate.identity,
             &entity.candidate.metadata,
             entity.registry.as_deref(),
+            entity.driver,
             None,
         ),
         driver: entity.driver,
