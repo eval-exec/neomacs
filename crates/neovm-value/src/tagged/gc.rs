@@ -1142,6 +1142,11 @@ pub struct TaggedHeap {
     /// Mirrored as a fast-path hint into `StoreWindows::itu_engaged` (C1).
     /// Trailing, so no pinned offset in `store_layout.rs` or `cold_gc.rs` moves.
     itu_engaged: Cell<u8>,
+    /// B14c: stopped-world peer/work private buffer inventory overlay installed
+    /// only during `StoppedCollectorJob::run` in `gc-memory-telemetry` builds.
+    /// Trailing and feature-gated so default builds keep identical layout/cost.
+    #[cfg(feature = "gc-memory-telemetry")]
+    stopped_telemetry_overlay: Option<Vec<memory_inventory::BufferInventory>>,
 }
 
 impl Default for TaggedHeap {
@@ -1277,6 +1282,8 @@ impl TaggedHeap {
             published_payload_roots: publication_roots::PublishedPayloadRoots::default(),
             pending_native_destroys: None,
             mapped_spans: mapped_spans::MappedAddressRanges::new(),
+            #[cfg(feature = "gc-memory-telemetry")]
+            stopped_telemetry_overlay: None,
             dirty_owner_bits: FxHashSet::default(),
             dirty_writes: Vec::new(),
             gc_collections: 0,

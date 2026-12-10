@@ -124,6 +124,47 @@ struct Session {
 
 static SESSION: OnceLock<Option<Mutex<Session>>> = OnceLock::new();
 
+#[cfg(any(test, feature = "test-support"))]
+static TEST_CAPTURE: Mutex<Option<Vec<String>>> = Mutex::new(None);
+
+/// Test-only helper: capture every JSONL telemetry snapshot emitted by
+/// `observe()` while `body` runs, without depending on process-wide env vars.
+#[cfg(any(test, feature = "test-support"))]
+pub fn capture_records_for_test<R>(body: impl FnOnce() -> R) -> (R, Vec<String>) {
+    static TEST_CAPTURE_LOCK: Mutex<()> = Mutex::new(());
+    let _serial = TEST_CAPTURE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    struct ResetGuard;
+    impl Drop for ResetGuard {
+        fn drop(&mut self) {
+            *TEST_CAPTURE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        }
+    }
+    *TEST_CAPTURE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Vec::new());
+    let guard = ResetGuard;
+    let result = body();
+    let records = TEST_CAPTURE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+        .unwrap_or_default();
+    drop(guard);
+    (result, records)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn test_capture_active() -> bool {
+    TEST_CAPTURE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_some()
+}
+
 fn session() -> Option<&'static Mutex<Session>> {
     SESSION.get_or_init(|| {
         let on = |name| matches!(std::env::var(name).ok().as_deref(), Some("1" | "on" | "true" | "yes"));
@@ -240,9 +281,14 @@ struct Record<'a> {
 /// Call only with closed regions and no concurrent marker. FinalMark must
 /// follow weak/finalizer fixpoints and precede P-all promotion.
 pub(super) fn observe(heap: &TaggedHeap, phase: Phase) {
-    let Some(session) = session() else {
+    let session_opt = session();
+    #[cfg(any(test, feature = "test-support"))]
+    let capturing = test_capture_active();
+    #[cfg(not(any(test, feature = "test-support")))]
+    let capturing = false;
+    if session_opt.is_none() && !capturing {
         return;
-    };
+    }
     let process = ProcessSnapshot::read();
     let allocator = ALLOCATOR_SAMPLER
         .get()
@@ -254,9 +300,15 @@ pub(super) fn observe(heap: &TaggedHeap, phase: Phase) {
     } else {
         heap.gc_collections.saturating_add(1)
     };
-    let mut session = session.lock().unwrap_or_else(|error| error.into_inner());
-    let elapsed_us = session.started.elapsed().as_micros().min(u64::MAX as u128) as u64;
-    let observation = session.heaps.entry(heap.heap_identity().get()).or_default();
+    let mut fallback_observation = HeapObservation::default();
+    let mut session_guard = session_opt.map(|s| s.lock().unwrap_or_else(|e| e.into_inner()));
+    let elapsed_us = session_guard.as_ref().map_or(0, |s| {
+        s.started.elapsed().as_micros().min(u64::MAX as u128) as u64
+    });
+    let observation = match session_guard.as_mut() {
+        Some(s) => s.heaps.entry(heap.heap_identity().get()).or_default(),
+        None => &mut fallback_observation,
+    };
     if let Phase::CollectionBegin { stw_entry } = phase {
         observation.promoted_bytes = 0;
         if stw_entry {
@@ -298,10 +350,20 @@ pub(super) fn observe(heap: &TaggedHeap, phase: Phase) {
     };
     match serde_json::to_string(&record) {
         Ok(json) => {
-            tracing::info!(target: "neovm::gc::memory", snapshot = %json, "gc_memory_snapshot");
-            if let Some(file) = &mut session.file {
-                if let Err(error) = writeln!(file, "{json}") {
-                    tracing::warn!(target: "neovm::gc::memory", %error, "cannot write GC memory telemetry");
+            #[cfg(any(test, feature = "test-support"))]
+            if let Some(captured) = TEST_CAPTURE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_mut()
+            {
+                captured.push(json.clone());
+            }
+            if let Some(session) = session_guard.as_mut() {
+                tracing::info!(target: "neovm::gc::memory", snapshot = %json, "gc_memory_snapshot");
+                if let Some(file) = &mut session.file {
+                    if let Err(error) = writeln!(file, "{json}") {
+                        tracing::warn!(target: "neovm::gc::memory", %error, "cannot write GC memory telemetry");
+                    }
                 }
             }
         }

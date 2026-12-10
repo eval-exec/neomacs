@@ -133,6 +133,14 @@ impl YoungBlockLog {
         self.blocks.capacity() * std::mem::size_of::<ConsBlockBase>()
     }
 
+    #[cfg(feature = "gc-memory-telemetry")]
+    pub(super) fn telemetry_buffer(
+        &self,
+        name: &'static str,
+    ) -> super::memory_inventory::BufferInventory {
+        super::memory_inventory::vector_buffer(name, &self.blocks)
+    }
+
     #[inline]
     pub(super) fn pending_index(&self) -> Option<YoungPendingIndex> {
         self.pending
