@@ -1416,6 +1416,8 @@ fn run_neomacs_binary_eval_with_sandbox(
     let mut cmd = sandbox.pinned_command(&neomacs_bin);
     sandbox.configure(&mut cmd);
     cmd.env(OracleEngine::ENV, OracleEngine::Neomacs.as_env_value());
+    #[cfg(windows)]
+    cmd.env("NEOMACS_W32_ISOLATED_CLIPBOARD", "1");
     eval_program.configure_command(&mut cmd, WindowSystemIdentity::Neovm);
 
     let mem_limit = neomacs_binary_mem_limit_bytes();
@@ -1990,6 +1992,8 @@ fn batch_editor_command(
             apply_virtual_memory_limit(&mut cmd, oracle_mem_limit_bytes_for(sandbox));
         }
         OracleEngine::Neomacs => {
+            #[cfg(windows)]
+            cmd.env("NEOMACS_W32_ISOLATED_CLIPBOARD", "1");
             if let Some(mem_limit) = neomacs_binary_mem_limit_bytes() {
                 apply_virtual_memory_limit(&mut cmd, mem_limit);
             }
