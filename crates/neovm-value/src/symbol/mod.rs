@@ -4729,7 +4729,6 @@ impl Obarray {
         self.clear_function_silent_id(intern(name));
     }
 
-    /// Remove function cell without marking as explicitly unbound, by identity.
     /// Clear a condemned, unreachable symbol's function cell during release
     /// without passing the possibly-swept previous word to `pin_redefined` or
     /// `note_root_overwrite`.
@@ -4753,6 +4752,7 @@ impl Obarray {
         }
     }
 
+    /// Remove function cell without marking as explicitly unbound, by identity.
     pub fn clear_function_silent_id(&mut self, id: SymId) {
         let mut redefined = None;
         if let Some(sym) = self.slot_mut(id)
