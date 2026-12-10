@@ -3361,6 +3361,48 @@ fn neutral_syntax_index_reuses_the_current_and_adjacent_ranges() {
 }
 
 #[test]
+fn syntax_ignore_rejects_current_indexed_presence_without_refreshing_plists() {
+    let face = Value::symbol("face");
+    let syntax = Value::symbol("syntax-table");
+    let face_only = || {
+        let mut table = TextPropertyTable::new();
+        assert!(put_chars(&mut table, 0, 4, face, Value::T));
+        table.expose_properties_plist_at_char_pos(char_pos(1));
+        table
+    };
+    let mut with_syntax = face_only();
+    assert_eq!(with_syntax.syntax_prop_any.load(Ordering::Relaxed), 0);
+    assert!(with_syntax.can_ignore_syntax_properties_with_exposed_plists());
+
+    assert!(put_chars(&mut with_syntax, 8, 12, syntax, Value::T));
+    with_syntax.syntax_prop_any.store(0, Ordering::Relaxed);
+    assert!(!with_syntax.can_ignore_syntax_properties_with_exposed_plists());
+    let current_positive = with_syntax.syntax_prop_any.load(Ordering::Relaxed);
+    assert_eq!(
+        current_positive,
+        ((with_syntax.syntax_prop_tick + 1) << 1) | 1
+    );
+
+    let with_stale_presence = face_only();
+    assert_ne!(
+        current_positive >> 1,
+        with_stale_presence.syntax_prop_tick + 1
+    );
+    with_stale_presence
+        .syntax_prop_any
+        .store(current_positive, Ordering::Relaxed);
+    assert!(with_stale_presence.can_ignore_syntax_properties_with_exposed_plists());
+
+    PLIST_OBSERVATION_REFRESHES.with(|refreshes| refreshes.set(0));
+    assert!(!with_syntax.can_ignore_syntax_properties_with_exposed_plists());
+    assert_eq!(
+        PLIST_OBSERVATION_REFRESHES.with(Cell::get),
+        0,
+        "current indexed presence already rules out the syntax Ignore shortcut"
+    );
+}
+
+#[test]
 fn exposed_ranges_follow_shifts_and_compaction_remaps_sparse_ids() {
     let mut table = TextPropertyTable::new();
     table.put_property_in_char_range(CharRange::from_usize(0, 2), Value::symbol("left"), Value::T);

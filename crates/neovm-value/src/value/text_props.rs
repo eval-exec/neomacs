@@ -36,6 +36,7 @@ use crate::tagged::collection_reads::{self, LivePlistJournal};
 thread_local! {
     static INTERVAL_POINT_LOOKUPS: Cell<usize> = const { Cell::new(0) };
     static SYNTAX_RANGE_BINARY_SEARCHES: Cell<usize> = const { Cell::new(0) };
+    static PLIST_OBSERVATION_REFRESHES: Cell<usize> = const { Cell::new(0) };
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -4422,6 +4423,8 @@ impl TextPropertyTable {
     }
 
     fn refresh_plist_observations(&self) {
+        #[cfg(test)]
+        PLIST_OBSERVATION_REFRESHES.with(|refreshes| refreshes.set(refreshes.get() + 1));
         if !self.plist_revisions.exposures_are_current() {
             self.intervals.refresh_exposed_nodes();
             self.plist_revisions.remember_current_exposures();
@@ -5791,6 +5794,12 @@ impl TextPropertyTable {
     #[doc(hidden)]
     pub fn can_ignore_syntax_properties_with_exposed_plists(&self) -> bool {
         if collection_reads::is_active() {
+            return false;
+        }
+        // Current native coverage is enough to decline this absence shortcut.
+        // An absence proof still needs current observations of the live plists.
+        let packed = self.syntax_prop_any.load(Ordering::Relaxed);
+        if packed >> 1 == self.syntax_prop_tick + 1 && packed & 1 != 0 {
             return false;
         }
         self.refresh_plist_observations();
