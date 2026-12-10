@@ -52,17 +52,31 @@
             (cons (- (car abs) (nth 0 native))
                   (- (cdr abs) (nth 1 native)))))))
 
+(defvar mouse-abs-oracle-drag-command nil)
+
+(defun mouse-abs-oracle-record-drag ()
+  "Record divider growth after `mouse-drag-line' has seen the motion.
+`mouse-drag-vertical-line' returns as soon as it installs the transient
+map (lisp/mouse.el:1037-1069).  The width change arrives with later
+`mouse-movement' events, so the sample has to wait for the host drag."
+  (when mouse-abs-oracle-left
+    (push (list :drag-command (or mouse-abs-oracle-drag-command 'none)
+                :growth-px (- (window-pixel-width mouse-abs-oracle-left)
+                               mouse-abs-oracle-left-width)
+                :column-px (frame-char-width))
+          mouse-abs-oracle-rows))
+  (mouse-abs-oracle-finish 0))
+
 (add-hook 'post-command-hook
           (lambda ()
             (when (and (eq this-command 'mouse-drag-vertical-line)
-                       mouse-abs-oracle-left)
-              (let ((growth (- (window-pixel-width mouse-abs-oracle-left)
-                               mouse-abs-oracle-left-width)))
-                (push (list :drag-command this-command
-                            :growth-px growth
-                            :column-px (frame-char-width))
-                      mouse-abs-oracle-rows)
-                (run-with-timer 0.3 nil #'mouse-abs-oracle-finish 0)))))
+                       mouse-abs-oracle-left
+                       (null mouse-abs-oracle-drag-command))
+              (setq mouse-abs-oracle-drag-command this-command)
+              ;; The host's xdotool drag is about one second of steps
+              ;; after the click.  Two seconds leaves that motion inside
+              ;; the transient map before the width is read.
+              (run-with-timer 2.0 nil #'mouse-abs-oracle-record-drag))))
 
 (run-with-timer
  1.0 nil
