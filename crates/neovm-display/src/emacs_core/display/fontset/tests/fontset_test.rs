@@ -5,6 +5,13 @@ use neovm_value::intern::intern;
 // GNU mule-conf.el:1013-1017 defines this during Lisp loadup, after the
 // five C charsets. Bare display fixtures must install that definition too;
 // the unit runtime does not provide the upper-layer Lisp define-charset.
+fn lisp_tables(font_encoding_alist: Option<&Value>) -> FontsetLispTables<'_> {
+    FontsetLispTables {
+        font_encoding_alist,
+        ..FontsetLispTables::default()
+    }
+}
+
 fn install_loadup_unicode_bmp() {
     let mut args = vec![Value::NIL; 17];
     args[0] = Value::symbol("unicode-bmp");
@@ -100,9 +107,7 @@ fn family_only_cjk_rule_is_a_rendering_candidate_without_a_registry() {
         &Value::cons(Value::fixnum(0x2E80), Value::fixnum(0x9FFF)),
         &Value::string("LXGWWenKai Nerd Font"),
         None,
-        None,
-        None,
-        Some(&Value::NIL),
+        lisp_tables(Some(&Value::NIL)),
     )
     .expect("install the family-only fontset rule");
     let entries = matching_entries_for_fontset(DEFAULT_FONTSET_NAME, '中');
@@ -123,7 +128,7 @@ fn unmatched_family_font_spec_defaults_to_ascii_repertory_like_gnu() {
 
     let entry = parse_font_spec_entry(
         &Value::string("JetBrainsMono Nerd Font"),
-        Some(&empty_encoding_alist),
+        lisp_tables(Some(&empty_encoding_alist)),
     )
     .expect("font spec");
     let FontSpecEntry::Font(spec) = entry else {
@@ -779,7 +784,8 @@ fn parse_font_spec_entry_preserves_raw_unibyte_string_names() {
     let raw = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
         0xFF,
     ]));
-    let entry = parse_font_spec_entry(&raw, None).expect("parse raw font spec");
+    let entry =
+        parse_font_spec_entry(&raw, FontsetLispTables::default()).expect("parse raw font spec");
     match entry {
         FontSpecEntry::Font(spec) => {
             // Issue #131: the family is interned faithfully, so its symbol name
@@ -1156,9 +1162,7 @@ fn rendering_tries_fontset_entries_in_charset_priority_order() {
             &Value::fixnum('é' as i64),
             &Value::cons(Value::NIL, Value::string(registry)),
             Some(&Value::symbol("append")),
-            None,
-            None,
-            Some(&encodings),
+            lisp_tables(Some(&encodings)),
         )
         .expect("install a registry entry");
     }
@@ -1217,9 +1221,7 @@ fn an_encoding_spelled_as_a_charset_alias_ranks_like_its_charset() {
             &Value::fixnum('é' as i64),
             &Value::cons(Value::NIL, Value::string(registry)),
             Some(&Value::symbol("append")),
-            None,
-            None,
-            Some(&encodings),
+            lisp_tables(Some(&encodings)),
         )
         .expect("install a registry entry");
     }
@@ -1268,9 +1270,7 @@ fn resetting_a_charset_registry_keeps_the_published_order() {
             &Value::fixnum('é' as i64),
             &Value::cons(Value::NIL, Value::string(registry)),
             Some(&Value::symbol("append")),
-            None,
-            None,
-            Some(&encodings),
+            lisp_tables(Some(&encodings)),
         )
         .expect("install a registry entry");
     }
@@ -1358,9 +1358,7 @@ fn rendering_groups_for_fontset_char_matches_gnu_four_stage_order() {
     let custom = new_fontset(
         "-*-*-*-*-*-*-*-*-*-*-*-*-fontset-fourstage",
         &Value::NIL,
-        None,
-        None,
-        None,
+        FontsetLispTables::default(),
     )
     .expect("create custom fontset");
     set_fontset_font(
@@ -1368,9 +1366,7 @@ fn rendering_groups_for_fontset_char_matches_gnu_four_stage_order() {
         &Value::fixnum('α' as i64),
         &Value::string("CustomAlpha"),
         None,
-        None,
-        None,
-        None,
+        FontsetLispTables::default(),
     )
     .expect("custom specific alpha");
     set_fontset_font(
@@ -1378,9 +1374,7 @@ fn rendering_groups_for_fontset_char_matches_gnu_four_stage_order() {
         &Value::NIL,
         &Value::string("CustomFallback"),
         None,
-        None,
-        None,
-        None,
+        FontsetLispTables::default(),
     )
     .expect("custom fallback");
     set_fontset_font(
@@ -1388,9 +1382,7 @@ fn rendering_groups_for_fontset_char_matches_gnu_four_stage_order() {
         &Value::fixnum('β' as i64),
         &Value::string("DefaultBeta"),
         None,
-        None,
-        None,
-        None,
+        FontsetLispTables::default(),
     )
     .expect("default specific beta");
     set_fontset_font(
@@ -1398,9 +1390,7 @@ fn rendering_groups_for_fontset_char_matches_gnu_four_stage_order() {
         &Value::NIL,
         &Value::string("DefaultFallback"),
         None,
-        None,
-        None,
-        None,
+        FontsetLispTables::default(),
     )
     .expect("default fallback");
 

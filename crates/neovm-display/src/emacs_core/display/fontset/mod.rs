@@ -26,8 +26,9 @@ mod rescale;
 pub(crate) use native_policy::publish_charset_preference;
 pub use native_policy::{
     AsciiFontProbe, CapturedFontsetChain, CapturedFontsetStageGroups, FontSelectionRevision,
-    FontsetCaptureError, FontsetRenderingEntry, FontsetRenderingSpec, capture_default_fontset_chain,
-    capture_fontset_chain, native_font_name, stored_spec_matches_ascii_font,
+    FontsetCaptureError, FontsetRenderingEntry, FontsetRenderingSpec,
+    capture_default_fontset_chain, capture_fontset_chain, native_font_name,
+    stored_spec_matches_ascii_font,
 };
 use native_policy::{SharedFontsetEntries, StoredFontsetEntry};
 pub use rescale::{
@@ -1504,9 +1505,11 @@ fn script_representative_chars_for(
     script: &Value,
     table: Option<&Value>,
 ) -> ScriptRepresentativeChars {
-    let Some(entry) = table.into_iter().flat_map(list_to_vec).find(|entry| {
-        entry.is_cons() && entry.cons_car().bits() == script.bits()
-    }) else {
+    let Some(entry) = table
+        .into_iter()
+        .flat_map(list_to_vec)
+        .find(|entry| entry.is_cons() && entry.cons_car().bits() == script.bits())
+    else {
         return ScriptRepresentativeChars::Unconstrained;
     };
     let chars = entry.cons_cdr();

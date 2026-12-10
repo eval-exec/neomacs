@@ -917,9 +917,7 @@ fn face_fontset_validation_canonicalization_inheritance_and_reset() {
     let custom_canonical = crate::emacs_core::fontset::new_fontset(
         "-*-*-*-*-*-*-*-*-*-*-*-*-fontset-myunit",
         &Value::NIL,
-        None,
-        None,
-        None,
+        crate::emacs_core::fontset::FontsetLispTables::default(),
     )
     .expect("create custom fontset");
     builtin_internal_set_lisp_face_attribute(

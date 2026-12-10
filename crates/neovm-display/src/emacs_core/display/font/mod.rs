@@ -721,8 +721,11 @@ pub(crate) fn frame_font_for_request(
         neovm_eval::emacs_core::eval::HostRouteTier::RoutedGreen(_)
         | neovm_eval::emacs_core::eval::HostRouteTier::RoutedParallel(_) => {}
     }
-    let query =
-        neovm_eval::emacs_core::eval::FrameFontQuery::from_request(frame_id, device_scale, &request);
+    let query = neovm_eval::emacs_core::eval::FrameFontQuery::from_request(
+        frame_id,
+        device_scale,
+        &request,
+    );
     let encoded = neovm_eval::host_effect::encoded::encode(&FrameFontRequestWire::new(&query))
         .map_err(|err| signal("error", vec![Value::string(err)]))?;
     match eval.font_host_reply(FontHostRequest::ResolveFrameFont(encoded))? {

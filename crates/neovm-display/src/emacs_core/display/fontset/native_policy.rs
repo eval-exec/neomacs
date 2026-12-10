@@ -277,12 +277,14 @@ impl SharedFontsetEntries {
                     // gives it the non-preferred penalty unless `font_match_p`
                     // says it matches the ASCII font (`src/fontset.c:418-439`).
                     FontSpecEntry::Font(spec) => {
-                        spec.definition.as_ref().map_or(preferred.len(), |definition| {
-                            preferred
-                                .iter()
-                                .position(|charset| *charset == definition.encoding)
-                                .unwrap_or(preferred.len())
-                        })
+                        spec.definition
+                            .as_ref()
+                            .map_or(preferred.len(), |definition| {
+                                preferred
+                                    .iter()
+                                    .position(|charset| *charset == definition.encoding)
+                                    .unwrap_or(preferred.len())
+                            })
                     }
                     FontSpecEntry::ExplicitNone => 0,
                 };
@@ -506,7 +508,9 @@ pub fn stored_spec_matches_ascii_font(spec: &StoredFontSpec, ascii: &AsciiFontPr
         .map(|script| &script.representative)
     {
         None | Some(super::ScriptRepresentativeChars::Unconstrained) => true,
-        Some(super::ScriptRepresentativeChars::All(chars)) => chars.iter().all(|ch| (ascii.covers)(*ch)),
+        Some(super::ScriptRepresentativeChars::All(chars)) => {
+            chars.iter().all(|ch| (ascii.covers)(*ch))
+        }
         Some(super::ScriptRepresentativeChars::Any(chars)) => {
             !chars.is_empty() && chars.iter().any(|ch| (ascii.covers)(*ch))
         }

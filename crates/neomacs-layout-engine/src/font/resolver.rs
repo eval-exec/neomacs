@@ -31,8 +31,9 @@ use crate::lru_cache::BoundedLruCache;
 use neomacs_display_protocol::font::{FontBackendKind, FontFileAsset, ResolvedFontIdentity};
 use neovm_core::emacs_core::eval::FontSpecSelection;
 use neovm_core::emacs_core::fontset::{
-    FontSpecEntry, StoredFontSize, StoredFontSpec, StoredOtfSpec, fontset_generation,
-    rendering_groups_for_fontset_char,
+    AsciiFontProbe, FontSpecEntry, StoredFontSize, StoredFontSpec, StoredOtfSpec,
+    fontset_generation, rendering_groups_for_fontset_char,
+    rendering_groups_for_fontset_char_matching, stored_spec_matches_ascii_font,
 };
 use neovm_core::emacs_core::intern::intern;
 use neovm_core::face::{FontSlant, FontWeight, FontWidth};
@@ -1338,7 +1339,43 @@ impl FontResolver {
         let generation = key.fontset_generation;
         let prefer_monospace = self.family_prefers_monospace(family);
         let mut resolution = None;
-        let groups = rendering_groups_for_fontset_char(fontset_name, ch);
+        // GNU `reorder_font_vector` drops the charset penalty when the spec
+        // matches `face->ascii_face->font` (`src/fontset.c:418-439`).
+        let ascii_font = self.resolve_face_font(
+            family,
+            foundry,
+            requested_weight,
+            requested_slant,
+            requested_width,
+            size,
+        );
+        let groups = if let Some(ascii) = ascii_font.as_ref() {
+            let family_name = ascii.family().to_owned();
+            let foundry_name = ascii.metadata.foundry.clone();
+            let weight_css = ascii.weight();
+            let slant = ascii.slant();
+            let width = ascii.metadata.width;
+            let pixel_size = Some(size.rounded_device_px());
+            rendering_groups_for_fontset_char_matching(fontset_name, ch, &|spec| {
+                let covers = |code: u32| {
+                    char::from_u32(code).is_some_and(|ch| self.opened_font_covers(ascii, ch))
+                };
+                stored_spec_matches_ascii_font(
+                    spec,
+                    &AsciiFontProbe {
+                        family: &family_name,
+                        foundry: foundry_name.as_deref(),
+                        weight_css,
+                        slant,
+                        width,
+                        pixel_size,
+                        covers: &covers,
+                    },
+                )
+            })
+        } else {
+            rendering_groups_for_fontset_char(fontset_name, ch)
+        };
         let mut selected = None;
         let mut fallback_stamp = None;
         let mut base_allows_fallback = true;

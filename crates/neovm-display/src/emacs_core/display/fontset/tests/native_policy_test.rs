@@ -1,8 +1,11 @@
 use super::super::{
-    FontDefinitionMetadata, FontRepertory, FontsetAddMode, FontsetTarget, StoredFontSpec,
-    StoredOtfLangsys, StoredOtfSpec, restore_fontset_registry, snapshot_fontset_registry,
+    FontDefinitionMetadata, FontRepertory, FontsetAddMode, FontsetTarget,
+    ScriptRepresentativeChars, StoredFontMatchProps, StoredFontScript, StoredFontSize,
+    StoredFontSpec, StoredOtfLangsys, StoredOtfSpec, restore_fontset_registry,
+    snapshot_fontset_registry,
 };
 use super::*;
+use crate::face::{FontSlant, FontWeight, FontWidth};
 use neovm_value::intern::intern;
 
 fn family_entry(family: &str) -> FontSpecEntry {
@@ -256,9 +259,10 @@ fn raw_unibyte_setter_and_snapshot_restore_keep_exact_informational_names() {
         &Value::fixnum('好' as i64),
         &raw_value,
         None,
-        None,
-        None,
-        Some(&Value::NIL),
+        super::super::FontsetLispTables {
+            font_encoding_alist: Some(&Value::NIL),
+            ..Default::default()
+        },
     )
     .expect("raw-unibyte font names remain valid fontset inputs");
     let captured = capture_default_fontset_chain('好').unwrap();
@@ -287,6 +291,62 @@ fn raw_unibyte_setter_and_snapshot_restore_keep_exact_informational_names() {
     assert_eq!(family(restored.iter().next().unwrap()), Some("A\u{FFFD}B"));
 }
 
+fn script_entry(family: &str, chars: Vec<u32>) -> FontSpecEntry {
+    FontSpecEntry::Font(StoredFontSpec {
+        family: Some(intern(family)),
+        registry: Some(intern("iso10646-1")),
+        lang: None,
+        weight: None,
+        slant: None,
+        width: None,
+        otf: None,
+        definition: None,
+        ascii_match: StoredFontMatchProps {
+            script: Some(StoredFontScript {
+                name: intern("kana"),
+                representative: ScriptRepresentativeChars::Any(chars),
+            }),
+            ..StoredFontMatchProps::default()
+        },
+    })
+}
+
+#[test]
+fn charsetless_script_spec_keeps_the_penalty_until_the_ascii_font_covers_it() {
+    let entries = SharedFontsetEntries::from(vec![
+        encoded_entry("gb", "chinese-gb2312"),
+        script_entry("kana", vec![0x304B]),
+        encoded_entry("jis", "japanese-jisx0208"),
+    ]);
+    publish_charset_preference(vec![intern("japanese-jisx0208")]);
+    let names = |chain: SharedFontsetEntries| -> Vec<Option<String>> {
+        chain
+            .iter()
+            .map(|entry| family(entry.rendering()).map(str::to_owned))
+            .collect()
+    };
+    assert_eq!(
+        names(entries.in_charset_order()),
+        vec![
+            Some("jis".to_owned()),
+            Some("gb".to_owned()),
+            Some("kana".to_owned())
+        ]
+    );
+    let covered = entries.in_charset_order_matching(&|spec| {
+        spec.family
+            .is_some_and(|name| native_font_name(name) == "kana")
+    });
+    assert_eq!(
+        names(covered),
+        vec![
+            Some("kana".to_owned()),
+            Some("jis".to_owned()),
+            Some("gb".to_owned())
+        ]
+    );
+}
+
 fn encoded_entry(family: &str, encoding: &str) -> FontSpecEntry {
     FontSpecEntry::Font(StoredFontSpec {
         size: None,
@@ -303,6 +363,187 @@ fn encoded_entry(family: &str, encoding: &str) -> FontSpecEntry {
         }),
         ascii_match: Default::default(),
     })
+}
+
+fn deja_spec() -> StoredFontSpec {
+    StoredFontSpec {
+        family: Some(intern("DejaVu Sans")),
+        registry: Some(intern("iso10646-1")),
+        lang: None,
+        weight: Some(FontWeight::Normal),
+        slant: Some(FontSlant::Normal),
+        width: Some(FontWidth::Normal),
+        otf: None,
+        definition: None,
+        ascii_match: StoredFontMatchProps::default(),
+    }
+}
+
+fn deja_probe<'a>(covers: &'a dyn Fn(u32) -> bool) -> AsciiFontProbe<'a> {
+    AsciiFontProbe {
+        family: "DejaVu Sans",
+        foundry: Some("outline"),
+        weight_css: Some(400),
+        slant: FontSlant::Normal,
+        width: Some(FontWidth::Normal),
+        pixel_size: Some(16),
+        covers,
+    }
+}
+
+fn chain_names(chain: SharedFontsetEntries) -> Vec<Option<String>> {
+    chain
+        .iter()
+        .map(|entry| family(entry.rendering()).map(str::to_owned))
+        .collect()
+}
+
+/// GNU `font_match_p` (`src/font.c:2439-2518`) for the properties a fontset
+/// spec stores. A mismatch keeps the charset penalty in `reorder_font_vector`.
+#[test]
+fn ascii_font_match_uses_gnu_property_rules() {
+    let covers_kana = |code: u32| code == 0x304B;
+    let spec = deja_spec();
+    assert!(stored_spec_matches_ascii_font(
+        &spec,
+        &deja_probe(&covers_kana)
+    ));
+
+    let mut wrong_case = spec.clone();
+    wrong_case.family = Some(intern("dejavu sans"));
+    assert!(!stored_spec_matches_ascii_font(
+        &wrong_case,
+        &deja_probe(&covers_kana)
+    ));
+
+    let mut upper_registry = spec.clone();
+    upper_registry.registry = Some(intern("ISO10646-1"));
+    assert!(!stored_spec_matches_ascii_font(
+        &upper_registry,
+        &deja_probe(&covers_kana)
+    ));
+
+    let mut book = spec.clone();
+    book.weight = Some(FontWeight::Book);
+    assert!(
+        !stored_spec_matches_ascii_font(&book, &deja_probe(&covers_kana)),
+        "book is GNU weight 75; a CSS 400 font scores as normal 80"
+    );
+
+    let mut lang = spec.clone();
+    lang.lang = Some(intern("ja"));
+    assert!(!stored_spec_matches_ascii_font(
+        &lang,
+        &deja_probe(&covers_kana)
+    ));
+
+    let mut sized = spec.clone();
+    sized.ascii_match.size = Some(StoredFontSize::Pixels(16));
+    assert!(stored_spec_matches_ascii_font(
+        &sized,
+        &deja_probe(&covers_kana)
+    ));
+    sized.ascii_match.size = Some(StoredFontSize::Pixels(17));
+    assert!(!stored_spec_matches_ascii_font(
+        &sized,
+        &deja_probe(&covers_kana)
+    ));
+    sized.ascii_match.size = Some(StoredFontSize::points(12.0));
+    assert!(!stored_spec_matches_ascii_font(
+        &sized,
+        &deja_probe(&covers_kana)
+    ));
+
+    let mut foundry = spec.clone();
+    foundry.ascii_match.foundry = Some(intern("bitstream"));
+    assert!(!stored_spec_matches_ascii_font(
+        &foundry,
+        &deja_probe(&covers_kana)
+    ));
+    foundry.ascii_match.foundry = Some(intern("outline"));
+    assert!(stored_spec_matches_ascii_font(
+        &foundry,
+        &deja_probe(&covers_kana)
+    ));
+
+    let mut kana = spec.clone();
+    kana.ascii_match.script = Some(StoredFontScript {
+        name: intern("kana"),
+        representative: ScriptRepresentativeChars::Any(vec![0x304B]),
+    });
+    assert!(stored_spec_matches_ascii_font(
+        &kana,
+        &deja_probe(&covers_kana)
+    ));
+    assert!(!stored_spec_matches_ascii_font(
+        &kana,
+        &deja_probe(&|_code| false)
+    ));
+    kana.ascii_match.script = Some(StoredFontScript {
+        name: intern("kana"),
+        representative: ScriptRepresentativeChars::Any(Vec::new()),
+    });
+    assert!(!stored_spec_matches_ascii_font(
+        &kana,
+        &deja_probe(&covers_kana)
+    ));
+    kana.ascii_match.script = Some(StoredFontScript {
+        name: intern("kana"),
+        representative: ScriptRepresentativeChars::All(vec![0x304B, 0x30AB]),
+    });
+    assert!(!stored_spec_matches_ascii_font(
+        &kana,
+        &deja_probe(&covers_kana)
+    ));
+    let covers_both = |code: u32| code == 0x304B || code == 0x30AB;
+    assert!(stored_spec_matches_ascii_font(
+        &kana,
+        &deja_probe(&covers_both)
+    ));
+}
+
+/// A charset-less `:script` spec is promoted only when the real ASCII-font
+/// predicate matches, which for kana requires coverage of U+304B.
+#[test]
+fn script_spec_promotes_only_when_ascii_font_match_succeeds() {
+    let entries = SharedFontsetEntries::from(vec![
+        encoded_entry("gb", "chinese-gb2312"),
+        script_entry("DejaVu Sans", vec![0x304B]),
+        encoded_entry("jis", "japanese-jisx0208"),
+    ]);
+    publish_charset_preference(vec![intern("japanese-jisx0208")]);
+    let order = |covers: bool| {
+        chain_names(entries.in_charset_order_matching(&|spec| {
+            stored_spec_matches_ascii_font(
+                spec,
+                &AsciiFontProbe {
+                    family: "DejaVu Sans",
+                    foundry: None,
+                    weight_css: None,
+                    slant: FontSlant::Normal,
+                    width: None,
+                    pixel_size: None,
+                    covers: &|code| covers && code == 0x304B,
+                },
+            )
+        }))
+    };
+    assert_eq!(
+        order(false),
+        vec![
+            Some("jis".to_owned()),
+            Some("gb".to_owned()),
+            Some("DejaVu Sans".to_owned())
+        ]
+    );
+    assert_eq!(
+        order(true),
+        vec![
+            Some("DejaVu Sans".to_owned()),
+            Some("jis".to_owned()),
+            Some("gb".to_owned())
+        ]
+    );
 }
 
 /// Detached workers see the same charset-priority order as the evaluator's
@@ -426,9 +667,7 @@ fn capture_fontset_chain_preserves_custom_and_default_four_stage_groups() {
     let custom = super::super::new_fontset(
         "-*-*-*-*-*-*-*-*-*-*-*-*-fontset-worker4",
         &Value::NIL,
-        None,
-        None,
-        None,
+        super::super::FontsetLispTables::default(),
     )
     .expect("create custom fontset");
     super::super::set_fontset_font(
@@ -436,9 +675,7 @@ fn capture_fontset_chain_preserves_custom_and_default_four_stage_groups() {
         &Value::fixnum('α' as i64),
         &Value::string("CustomAlpha"),
         None,
-        None,
-        None,
-        None,
+        super::super::FontsetLispTables::default(),
     )
     .expect("custom alpha");
     super::super::set_fontset_font(
@@ -446,9 +683,7 @@ fn capture_fontset_chain_preserves_custom_and_default_four_stage_groups() {
         &Value::NIL,
         &Value::string("CustomFallback"),
         None,
-        None,
-        None,
-        None,
+        super::super::FontsetLispTables::default(),
     )
     .expect("custom fallback");
     super::super::set_fontset_font(
@@ -456,9 +691,7 @@ fn capture_fontset_chain_preserves_custom_and_default_four_stage_groups() {
         &Value::fixnum('α' as i64),
         &Value::string("DefaultAlpha"),
         None,
-        None,
-        None,
-        None,
+        super::super::FontsetLispTables::default(),
     )
     .expect("default alpha");
     super::super::set_fontset_font(
@@ -466,9 +699,7 @@ fn capture_fontset_chain_preserves_custom_and_default_four_stage_groups() {
         &Value::NIL,
         &Value::string("DefaultFallback"),
         None,
-        None,
-        None,
-        None,
+        super::super::FontsetLispTables::default(),
     )
     .expect("default fallback");
 

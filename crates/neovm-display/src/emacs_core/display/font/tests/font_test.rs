@@ -3173,7 +3173,11 @@ fn remapped_default_face_font_observes_face_mutation_and_clear_face_cache() {
             request: FrameFontRequest,
         ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFrameFont>, String> {
             self.resolve_frame_font_query(
-                neovm_eval::emacs_core::eval::FrameFontQuery::from_request(frame_id, device_scale, &request),
+                neovm_eval::emacs_core::eval::FrameFontQuery::from_request(
+                    frame_id,
+                    device_scale,
+                    &request,
+                ),
             )
         }
         fn resolve_frame_font_query(
