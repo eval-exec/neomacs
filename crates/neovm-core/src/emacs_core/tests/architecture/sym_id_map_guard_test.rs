@@ -281,20 +281,6 @@ const AUDITED_SYMID_MAPS: &[AuditedSymIdMap] = &[
     },
     AuditedSymIdMap {
         crate_dir: "neovm-eval",
-        relative: "emacs_core/runtime/eval/parallel_exec/canonical_plain.rs",
-        owner: "PlainAdmissionTable",
-        field: "entries",
-        policy: SymIdTablePolicy::CanonicalOnly,
-    },
-    AuditedSymIdMap {
-        crate_dir: "neovm-eval",
-        relative: "emacs_core/runtime/eval/parallel_exec/canonical_plain.rs",
-        owner: "PlainAdmissionTableBuilder",
-        field: "entries",
-        policy: SymIdTablePolicy::CanonicalOnly,
-    },
-    AuditedSymIdMap {
-        crate_dir: "neovm-eval",
         relative: "emacs_core/runtime/eval/parallel_exec/owner_ports.rs",
         owner: "OwnerCode",
         field: "primitive_arms",
