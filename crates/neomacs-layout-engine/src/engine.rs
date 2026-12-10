@@ -4843,9 +4843,19 @@ impl LayoutEngine {
                     && attempt_mode == FrameAttemptMode::Converging;
                 let capture_chrome_for_exhaustion = attempt_mode == FrameAttemptMode::Converging
                     && layout_coordinator.retry_count() > 0;
-                let completed_row_key;
-                let completed_body_face_ids;
-                let window_layout = loop {
+                enum WindowLoopExit {
+                    Completed {
+                        outcome: WindowLayoutOutcome,
+                        produced_key: Option<RetainedWindowKey>,
+                        reused_body_face_ids: Option<std::sync::Arc<[FaceId]>>,
+                    },
+                    Aborted(FrameLayoutInnerOutcome),
+                    Relayout(FrameRelayoutRequest),
+                }
+                let mut saved_force_start_point: Option<
+                    neovm_core::emacs_core::eval::ForceStartSavedBufferPoint,
+                > = None;
+                let window_loop_exit = loop {
                     // A leaf hook/visibility continuation can re-enter this
                     // loop without visiting the outer transaction restart.
                     // Reject before rendering any stale logical face sources.
@@ -4858,7 +4868,7 @@ impl LayoutEngine {
                             before: resolver_face_change_count,
                             after: current_face_change_count,
                         };
-                        request_frame_relayout!('frame_layout, request);
+                        break WindowLoopExit::Relayout(request);
                     }
                     let bound_faces = face_services.bind(&face_resolver);
                     let output_checkpoint =
@@ -4902,6 +4912,7 @@ impl LayoutEngine {
                         capture_chrome_for_exhaustion,
                         &mut prepass_recollect,
                         precomputed_leaf_key.take(),
+                        &mut saved_force_start_point,
                     );
                     // Every in-leaf continuation passes this boundary, including
                     // implicit loop re-entry after Retry/Effect. The closed row
@@ -4930,13 +4941,15 @@ impl LayoutEngine {
                             produced_key,
                             reused_body_face_ids,
                         } => {
-                            completed_row_key = produced_key;
-                            completed_body_face_ids = reused_body_face_ids;
                             if accepted {
                                 self.window_snapshots.extend(snapshot);
                             }
                             frame_window_end_attempts.stage(window_end_attempt);
-                            break outcome;
+                            break WindowLoopExit::Completed {
+                                outcome,
+                                produced_key,
+                                reused_body_face_ids,
+                            };
                         }
                         LeafLayoutAttempt::Retry(retry) => {
                             // Same-inputs continuation: the attempt committed a
@@ -4996,9 +5009,9 @@ impl LayoutEngine {
                             {
                                 frame_window_end_attempts.reject_all(evaluator);
                                 evaluator.retire_interaction_presentation(presentation_id);
-                                return FrameLayoutInnerOutcome::Aborted {
+                                break WindowLoopExit::Aborted(FrameLayoutInnerOutcome::Aborted {
                                     settle_no_safe: false,
-                                };
+                                });
                             }
                             let current_topology_generation =
                                 evaluator.frame_manager().window_topology_generation();
@@ -5007,7 +5020,7 @@ impl LayoutEngine {
                                     before: attempt_topology_generation,
                                     after: current_topology_generation,
                                 };
-                                request_frame_relayout!('frame_layout, request);
+                                break WindowLoopExit::Relayout(request);
                             }
                             let Some(mut current) = collect_live_window_layout_inputs(
                                 evaluator,
@@ -5024,7 +5037,7 @@ impl LayoutEngine {
                                 let request = FrameRelayoutRequest::LogicalInputsChanged {
                                     window_id: DisplayWindowId::new(live_inputs.window.window_id),
                                 };
-                                request_frame_relayout!('frame_layout, request);
+                                break WindowLoopExit::Relayout(request);
                             };
                             // `force_start` has been consumed by this clamp
                             // (GNU `w->force_start = false`, src/xdisp.c:20725).
@@ -5053,9 +5066,19 @@ impl LayoutEngine {
                                 layout_walk_purpose,
                                 live_inputs.source,
                             );
+                            let live_key = RetainedWindowKey::from_params(
+                                &live_inputs.window,
+                                layout_box,
+                                evaluator,
+                            );
+                            retained_keys[window_index] =
+                                (DisplayWindowId::new(live_inputs.window.window_id), live_key);
+                            self.prepared_window_ids
+                                .remove(&DisplayWindowId::new(live_inputs.window.window_id));
                             cursor_only_replay = None;
                             scroll_replay = None;
                             is_edit = false;
+                            prepass_recollect = PrepassRecollectState::Fresh;
                             visibility_retry_budget = visibility_retry_budget.saturating_sub(1);
                             viewport_retry_phase = ViewportResolutionPhase::Resolve;
                             tall_point_row_settled = true;
@@ -5084,9 +5107,11 @@ impl LayoutEngine {
                                 if evaluator.has_mode_line_display_flow() {
                                     frame_window_end_attempts.reject_all(evaluator);
                                     evaluator.retire_interaction_presentation(presentation_id);
-                                    return FrameLayoutInnerOutcome::Aborted {
-                                        settle_no_safe: false,
-                                    };
+                                    break WindowLoopExit::Aborted(
+                                        FrameLayoutInnerOutcome::Aborted {
+                                            settle_no_safe: false,
+                                        },
+                                    );
                                 }
                                 let current_topology_generation =
                                     evaluator.frame_manager().window_topology_generation();
@@ -5095,7 +5120,7 @@ impl LayoutEngine {
                                         before: attempt_topology_generation,
                                         after: current_topology_generation,
                                     };
-                                    request_frame_relayout!('frame_layout, request);
+                                    break WindowLoopExit::Relayout(request);
                                 }
                                 let Some(mut current) = collect_live_window_layout_inputs(
                                     evaluator,
@@ -5114,7 +5139,7 @@ impl LayoutEngine {
                                             live_inputs.window.window_id,
                                         ),
                                     };
-                                    request_frame_relayout!('frame_layout, request);
+                                    break WindowLoopExit::Relayout(request);
                                 };
                                 current.window.force_start |= consumed_force_start;
                                 live_inputs = current;
@@ -5173,9 +5198,9 @@ impl LayoutEngine {
                             evaluator.retire_interaction_presentation(presentation_id);
                             self.last_frame_display_state = None;
                             self.reset_frame_attempt_state();
-                            return FrameLayoutInnerOutcome::Aborted {
+                            break WindowLoopExit::Aborted(FrameLayoutInnerOutcome::Aborted {
                                 settle_no_safe: false,
-                            };
+                            });
                         }
                         LeafLayoutAttempt::Effect(effect) => {
                             lisp_ledger.acknowledge_scroll_hook(&effect);
@@ -5185,9 +5210,9 @@ impl LayoutEngine {
                                 evaluator.retire_interaction_presentation(presentation_id);
                                 self.last_frame_display_state = None;
                                 self.reset_frame_attempt_state();
-                                return FrameLayoutInnerOutcome::Aborted {
+                                break WindowLoopExit::Aborted(FrameLayoutInnerOutcome::Aborted {
                                     settle_no_safe: false,
-                                };
+                                });
                             }
                             lisp_ledger
                                 .acknowledge_live_hook_resume(evaluator, frame_id, window_id);
@@ -5198,7 +5223,7 @@ impl LayoutEngine {
                                     before: attempt_topology_generation,
                                     after: current_topology_generation,
                                 };
-                                request_frame_relayout!('frame_layout, request);
+                                break WindowLoopExit::Relayout(request);
                             }
                             let Some(mut current) = collect_live_window_layout_inputs(
                                 evaluator,
@@ -5215,7 +5240,7 @@ impl LayoutEngine {
                                 let request = FrameRelayoutRequest::LogicalInputsChanged {
                                     window_id: DisplayWindowId::new(live_inputs.window.window_id),
                                 };
-                                request_frame_relayout!('frame_layout, request);
+                                break WindowLoopExit::Relayout(request);
                             };
                             current.window.force_start |= consumed_force_start;
                             live_inputs = current;
@@ -5260,9 +5285,9 @@ impl LayoutEngine {
                             evaluator.retire_interaction_presentation(presentation_id);
                             self.last_frame_display_state = None;
                             self.reset_frame_attempt_state();
-                            return FrameLayoutInnerOutcome::Aborted {
+                            break WindowLoopExit::Aborted(FrameLayoutInnerOutcome::Aborted {
                                 settle_no_safe: purpose == LayoutPurpose::Redisplay,
-                            };
+                            });
                         }
                         LeafLayoutAttempt::PrepassInputsChanged(next_recollect) => {
                             let Some(mut current) = collect_live_window_layout_inputs(
@@ -5280,7 +5305,7 @@ impl LayoutEngine {
                                 let request = FrameRelayoutRequest::LogicalInputsChanged {
                                     window_id: DisplayWindowId::new(live_inputs.window.window_id),
                                 };
-                                request_frame_relayout!('frame_layout, request);
+                                break WindowLoopExit::Relayout(request);
                             };
                             if minibuffer_measurement_needs_begv
                                 && matches!(
@@ -5339,56 +5364,74 @@ impl LayoutEngine {
                             if evaluator.has_mode_line_display_flow() {
                                 frame_window_end_attempts.reject_all(evaluator);
                                 evaluator.retire_interaction_presentation(presentation_id);
-                                return FrameLayoutInnerOutcome::Aborted {
+                                break WindowLoopExit::Aborted(FrameLayoutInnerOutcome::Aborted {
                                     settle_no_safe: false,
-                                };
+                                });
                             }
                             let request = FrameRelayoutRequest::LogicalInputsChanged {
                                 window_id: DisplayWindowId::new(live_inputs.window.window_id),
                             };
-                            request_frame_relayout!('frame_layout, request);
+                            break WindowLoopExit::Relayout(request);
                         }
                         LeafLayoutAttempt::ChromeInputsChanged => {
                             if evaluator.has_mode_line_display_flow() {
                                 frame_window_end_attempts.reject_all(evaluator);
                                 evaluator.retire_interaction_presentation(presentation_id);
-                                return FrameLayoutInnerOutcome::Aborted {
+                                break WindowLoopExit::Aborted(FrameLayoutInnerOutcome::Aborted {
                                     settle_no_safe: false,
-                                };
+                                });
                             }
                             let request = FrameRelayoutRequest::WindowChromeInputsChanged {
                                 window_id: DisplayWindowId::new(live_inputs.window.window_id),
                             };
-                            request_frame_relayout!('frame_layout, request);
+                            break WindowLoopExit::Relayout(request);
                         }
                         LeafLayoutAttempt::PostWalkDisplayWhenInputsChanged => {
                             if evaluator.has_mode_line_display_flow() {
                                 frame_window_end_attempts.reject_all(evaluator);
                                 evaluator.retire_interaction_presentation(presentation_id);
-                                return FrameLayoutInnerOutcome::Aborted {
+                                break WindowLoopExit::Aborted(FrameLayoutInnerOutcome::Aborted {
                                     settle_no_safe: false,
-                                };
+                                });
                             }
                             let request = FrameRelayoutRequest::PostWalkDisplayWhenInputsChanged {
                                 window_id: DisplayWindowId::new(live_inputs.window.window_id),
                             };
-                            request_frame_relayout!('frame_layout, request);
+                            break WindowLoopExit::Relayout(request);
                         }
                         LeafLayoutAttempt::DisplayWhenReplay => {
                             if evaluator.has_mode_line_display_flow() {
                                 frame_window_end_attempts.reject_all(evaluator);
                                 evaluator.retire_interaction_presentation(presentation_id);
-                                return FrameLayoutInnerOutcome::Aborted {
+                                break WindowLoopExit::Aborted(FrameLayoutInnerOutcome::Aborted {
                                     settle_no_safe: false,
-                                };
+                                });
                             }
                             let request = FrameRelayoutRequest::DisplayWhenAnswerChanged {
                                 window_id: DisplayWindowId::new(live_inputs.window.window_id),
                             };
-                            request_frame_relayout!('frame_layout, request);
+                            break WindowLoopExit::Relayout(request);
                         }
                     }
                 };
+                // Restore any temporary `PT` held for this window's `force_start`
+                // clamp unconditionally on every exit from this window's
+                // redisplay loop (`GNU src/xdisp.c:21607-21622`).
+                if let Some(saved) = saved_force_start_point.take() {
+                    evaluator.gnu_restore_force_start_buffer_point(saved);
+                }
+                let (window_layout, completed_row_key, completed_body_face_ids) =
+                    match window_loop_exit {
+                        WindowLoopExit::Completed {
+                            outcome,
+                            produced_key,
+                            reused_body_face_ids,
+                        } => (outcome, produced_key, reused_body_face_ids),
+                        WindowLoopExit::Aborted(outcome) => return outcome,
+                        WindowLoopExit::Relayout(request) => {
+                            request_frame_relayout!('frame_layout, request);
+                        }
+                    };
                 lisp_ledger.finish_hook_resume(window_id);
                 let params = &live_inputs.window;
                 let (accepted_layout_box, effective_default_face) = match window_layout {
@@ -8840,6 +8883,9 @@ impl LayoutEngine {
         capture_chrome_for_exhaustion: bool,
         prepass_recollect: &mut PrepassRecollectState,
         precomputed_key: Option<RetainedWindowKey>,
+        saved_force_start_point: &mut Option<
+            neovm_core::emacs_core::eval::ForceStartSavedBufferPoint,
+        >,
     ) -> LeafLayoutAttempt {
         #[cfg(test)]
         {
@@ -9862,6 +9908,7 @@ impl LayoutEngine {
                 &mut window_snapshot,
                 body_completion,
                 chrome_eval_mode,
+                saved_force_start_point,
             ),
             &mut self.text_buf,
             if is_continuation_snap {
@@ -10019,6 +10066,13 @@ impl LayoutEngine {
                 neovm_core::window::WindowLayoutLispBoundary::WindowChrome,
             ),
             (BufferSourceRenderAttemptOutcome::OverlayViewUnusable(_), Some(_)) => true,
+            // `RetryPointIntoWindow` intentionally updated temporary `PT` (and
+            // optionally ran a dirtying `pre-redisplay-function`) for GNU's
+            // `force_start` point clamp (`src/xdisp.c:20866-20903`). Its own
+            // match arm below handles deferred flow, dirty re-collection
+            // (`ForceStartHookDirtied`), and verified-fresh retries without
+            // unwinding the window loop and prematurely restoring `opoint`.
+            (BufferSourceRenderAttemptOutcome::RetryPointIntoWindow { .. }, Some(_)) => true,
             (_, Some(freshness_after_leaf)) => {
                 freshness_after_leaf.as_ref() == freshness_after_fontification.as_ref()
             }

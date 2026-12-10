@@ -396,3 +396,83 @@ fn force_start_non_selected_window_pre_redisplay_matches_gnu() {
         "Terminal cursor diverged from GNU 31.1"
     );
 }
+
+/// GH #914 / #23186 MEDIUM + LOW oracle test:
+/// Selected window `w1` displaying `buf1` is redisplayed while `other` is the
+/// current buffer, and `buf1`'s buffer-local `pre-redisplay-function` dirties
+/// `buf1` when `force_start` clamps point into the viewport.
+///
+/// GNU `redisplay_window` (`src/xdisp.c:20555, 20866-20903, 21607-21633`):
+/// 1. Retries `try_window(startp)` with temporary `PT` at the clamped row,
+///    so `(window-start w1)` stays at `p20` (NOT recentered to `opoint`).
+/// 2. Keeps temporary `PT` at the clamped row through the rest of `w1`'s
+///    redisplay (so mode-line `:eval (point)` and `%l` see the clamped point).
+/// 3. Restores `buf1`'s `opoint` (`p60`) at the end of `redisplay_window`.
+#[test]
+fn force_start_selected_window_other_buffer_dirty_hook_keeps_window_start_like_gnu() {
+    let body = r#"
+      (let* ((buf1 (current-buffer))
+             (w1 (selected-window))
+             (other (get-buffer-create "*fs-case3-other*"))
+             (did nil)
+             (log nil)
+             (ml-log nil))
+        (erase-buffer)
+        (dotimes (i 80)
+          (insert (format "c3-line-%02d-abcdefghij\n" i)))
+        (goto-char (point-min))
+        (setq-local mode-line-format
+                    '(" " (:eval (progn (push (point) ml-log)
+                                        (format "MLPT=%d" (point)))) " L=%l "))
+        (with-current-buffer other
+          (erase-buffer)
+          (insert "other-buffer\n"))
+        (redisplay t)
+        (setq ml-log nil)
+        (let ((p20 (save-excursion (goto-char (point-min)) (forward-line 20) (point)))
+              (p60 (save-excursion (goto-char (point-min)) (forward-line 60) (point))))
+          (setq-local pre-redisplay-function
+                      (lambda (wins)
+                        (when (eq (car wins) w1)
+                          (push (list (eq (current-buffer) buf1) (point)) log)
+                          (when (and (not did) (>= (point) p20) (< (point) p60))
+                            (setq did t)
+                            (save-excursion (insert "C3MARK:"))))))
+          (set-window-start w1 p20)
+          (goto-char p60)
+          (with-current-buffer other (redisplay t))
+          (setq-local pre-redisplay-function nil)
+          (let ((w1-start (window-start w1))
+                (buf1-pt (with-current-buffer buf1 (point)))
+                (ml-seen (nreverse ml-log)))
+            ;; Keep the clamped viewport visible across the harness's final
+            ;; `(message "RC1-ORACLE-READY")` redisplay so the terminal snapshot
+            ;; also compares the rendered `C3MARK:` line.
+            (goto-char w1-start)
+            (redisplay t)
+            (list :w1-start w1-start
+                  :expected-p20 p20
+                  :buf1-pt buf1-pt
+                  :did did
+                  :log (nreverse log)
+                  :ml-seen ml-seen))))
+    "#;
+    let gnu = run_force_start_case(neomacs_tui_tests::oracle::gnu_oracle_program(), true, body);
+    let neo = run_force_start_case(neomacs_tui_tests::neomacs_binary(), false, body);
+
+    assert!(
+        gnu.rows.iter().any(|r| r.contains("C3MARK:")),
+        "GNU 31.1 must render C3MARK: inserted by dirtying pre-redisplay-function; got:\n{}",
+        gnu.rows.join("\n")
+    );
+    assert_eq!(neo.report, gnu.report, "Elisp state diverged from GNU 31.1");
+    assert_raw_terminal_snapshots_eq(
+        "force-start-selected-other-buffer-dirty-hook",
+        &gnu.snap,
+        &neo.snap,
+    );
+    assert_eq!(
+        neo.cursor, gnu.cursor,
+        "Terminal cursor diverged from GNU 31.1"
+    );
+}

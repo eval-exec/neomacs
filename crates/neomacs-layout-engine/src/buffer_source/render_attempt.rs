@@ -196,6 +196,8 @@ pub(crate) struct BufferSourceRenderAttemptContext<
     window_snapshot: &'a mut Option<WindowPresentationSnapshot>,
     body_completion: BodyCompletionRequest<'a>,
     chrome_eval_mode: crate::display_status_line::WindowChromeEvalMode<'a>,
+    saved_force_start_point:
+        &'a mut Option<neovm_core::emacs_core::eval::ForceStartSavedBufferPoint>,
 }
 
 /// Which live window state may be published by a completed row walk.
@@ -557,6 +559,9 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
         window_snapshot: &'a mut Option<WindowPresentationSnapshot>,
         body_completion: BodyCompletionRequest<'a>,
         chrome_eval_mode: crate::display_status_line::WindowChromeEvalMode<'a>,
+        saved_force_start_point: &'a mut Option<
+            neovm_core::emacs_core::eval::ForceStartSavedBufferPoint,
+        >,
     ) -> Self {
         Self {
             output: BufferSourceOutputState::from_parts(output, evaluator),
@@ -566,6 +571,7 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
             window_snapshot,
             body_completion,
             chrome_eval_mode,
+            saved_force_start_point,
         }
     }
 
@@ -578,6 +584,9 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
         window_snapshot: &'a mut Option<WindowPresentationSnapshot>,
         body_completion: BodyCompletionRequest<'a>,
         chrome_eval_mode: crate::display_status_line::WindowChromeEvalMode<'a>,
+        saved_force_start_point: &'a mut Option<
+            neovm_core::emacs_core::eval::ForceStartSavedBufferPoint,
+        >,
     ) -> Self {
         Self::new(
             frame_output.text_window_output_target(),
@@ -588,6 +597,7 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
             window_snapshot,
             body_completion,
             chrome_eval_mode,
+            saved_force_start_point,
         )
     }
 
@@ -603,6 +613,7 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
             window_snapshot: self.window_snapshot,
             body_completion: self.body_completion.reborrow(),
             chrome_eval_mode: self.chrome_eval_mode.reborrow(),
+            saved_force_start_point: self.saved_force_start_point,
         }
     }
 
@@ -635,6 +646,7 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
         &'a mut Option<WindowPresentationSnapshot>,
         BodyCompletionRequest<'a>,
         crate::display_status_line::WindowChromeEvalMode<'a>,
+        &'a mut Option<neovm_core::emacs_core::eval::ForceStartSavedBufferPoint>,
     ) {
         (
             self.output,
@@ -644,6 +656,7 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
             self.window_snapshot,
             self.body_completion,
             self.chrome_eval_mode,
+            self.saved_force_start_point,
         )
     }
 }
