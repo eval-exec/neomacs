@@ -336,19 +336,19 @@ mod tests {
         assert_eq!(map_symlink_win32_error(9999), libc::EINVAL);
     }
 
-    /// The host's token takes exactly one GNU branch. An elevated token that
+    /// GNU `(make-symbolic-link "x" "C:/.../l")`: the link's parent directory
+    /// does not exist, so `CreateSymbolicLinkW` fails. An elevated token that
     /// holds `SeCreateSymbolicLinkPrivilege` is the admin row (`ERROR_SUCCESS`
     /// after restore -> `EEXIST`). A token without the privilege is the
     /// non-admin row (enable failure 1300 -> `EPERM`).
     #[cfg(windows)]
-    fn nonexistent_target_errno() -> i32 {
-        let dir = std::env::temp_dir().join(format!("neo-c3-symlink-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let link = dir.join("x");
-        let err = symlink("C:/nonexistent-dir/l", &link).expect_err("link create must fail");
-        let _ = fs::remove_dir_all(&dir);
-        err
+    fn missing_parent_link_errno(label: &str) -> i32 {
+        let link = PathBuf::from(format!(
+            r"C:\neomacs-c3-missing-{}-{label}\l",
+            std::process::id()
+        ));
+        // Target first, link path second, matching `make-symbolic-link`.
+        symlink("x", &link).expect_err("link create must fail")
     }
 
     #[cfg(windows)]
@@ -362,7 +362,7 @@ mod tests {
             eprintln!("admin row not taken: SeCreateSymbolicLinkPrivilege is not enabled");
             return;
         }
-        assert_eq!(nonexistent_target_errno(), libc::EEXIST);
+        assert_eq!(missing_parent_link_errno("admin"), libc::EEXIST);
     }
 
     #[cfg(windows)]
@@ -376,7 +376,7 @@ mod tests {
             eprintln!("non-admin row not taken: SeCreateSymbolicLinkPrivilege is enabled");
             return;
         }
-        assert_eq!(nonexistent_target_errno(), libc::EPERM);
+        assert_eq!(missing_parent_link_errno("nonadmin"), libc::EPERM);
     }
 
     #[test]
