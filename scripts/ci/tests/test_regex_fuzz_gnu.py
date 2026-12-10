@@ -37,6 +37,13 @@ class RegexGnuReportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 report.record(invalid)
 
+    def test_record_requires_a_generated_outcome(self):
+        error = b"(error (invalid-regexp) 1 nil)"
+        self.assertEqual(report.record(report.BEGIN + error + report.END), error.decode())
+        for invalid in (b"garbage", b"(other nil)", b"(ok nil 1 nil nil"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                report.record(report.BEGIN + invalid + report.END)
+
 
 if __name__ == "__main__":
     unittest.main()
