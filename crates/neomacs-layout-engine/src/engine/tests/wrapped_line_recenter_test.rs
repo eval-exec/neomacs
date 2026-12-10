@@ -1102,3 +1102,133 @@ fn forced_start_non_selected_window_runs_buffer_local_pre_redisplay_like_gnu() {
         );
     }
 }
+
+#[test]
+fn forced_start_hook_face_change_relayouts_earlier_window_rows() {
+    // Regression test: when `pre-redisplay-function` runs during a `force_start`
+    // clamp in a later window (`w2`) and mutates a frame-global face (e.g.
+    // `set-face-attribute 'mode-line`), the layout must trigger a whole-frame
+    // relayout so earlier windows (`w1`) refresh their rows with the new face
+    // definitions instead of retaining pre-hook rows.
+    let mut text = String::new();
+    for i in 0..60usize {
+        text.push_str(&format!("face-line-{i:02}-abcdefghij\n"));
+    }
+    let line_len = "face-line-00-abcdefghij\n".len() as i64;
+    let p20 = 20 * line_len + 1;
+    let p50 = 50 * line_len + 1;
+
+    let (mut eval, frame, _buf1, w1) = incr_editing_frame(&text, 640, 400);
+    realize_test_gui_frame(&mut eval, frame);
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    let buf2 = eval.buffer_manager_mut().create_buffer("*fs-face-buf2*");
+    let _w2 = eval
+        .frame_manager_mut()
+        .split_window(
+            frame,
+            w1,
+            neovm_core::window::SplitDirection::Vertical,
+            buf2,
+            None,
+            neovm_core::window::SplitPlacement::AfterTarget,
+        )
+        .expect("split vertical window");
+    eval.eval_str(&format!(
+        "(progn
+           (setq w1 (selected-window))
+           (setq w2 (next-window w1))
+           (setq buf2 (window-buffer w2))
+           (internal-set-lisp-face-attribute 'mode-line :inverse-video nil (selected-frame))
+           (internal-set-lisp-face-attribute 'mode-line :background \"#445566\" (selected-frame))
+           (save-current-buffer
+             (set-buffer buf2)
+             (erase-buffer)
+             (insert {text:?})
+             (goto-char (point-min)))
+           (select-window w1))"
+    ))
+    .unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+
+    let mode_line_bg_for = |state: &neomacs_display_protocol::FrameDisplayState,
+                            win_id: neovm_core::window::WindowId|
+     -> neomacs_display_protocol::Color {
+        let matrix = state
+            .window_matrices
+            .iter()
+            .find(|m| m.window_id.get() as u64 == win_id.0)
+            .expect("window matrix must exist");
+        let row = matrix
+            .matrix
+            .rows
+            .iter()
+            .find(|r| r.role == neomacs_display_protocol::GlyphRowRole::ModeLine)
+            .expect("mode-line row must exist");
+        let face_id = row
+            .glyphs
+            .iter()
+            .flatten()
+            .next()
+            .expect("mode-line must have at least one glyph")
+            .face_id;
+        state
+            .faces
+            .get(&face_id)
+            .expect("mode-line face must exist")
+            .background
+    };
+
+    let initial_bg = mode_line_bg_for(
+        engine
+            .last_frame_display_state
+            .as_ref()
+            .expect("display state"),
+        w1,
+    );
+    let old_expected = neomacs_display_protocol::Color::from_pixel(0x445566);
+    assert!(
+        (initial_bg.r - old_expected.r).abs() < 0.02
+            && (initial_bg.g - old_expected.g).abs() < 0.02
+            && (initial_bg.b - old_expected.b).abs() < 0.02,
+        "baseline w1 mode-line background must be #445566 ({old_expected:?}), got {initial_bg:?}"
+    );
+
+    // Arm a buffer-local `pre-redisplay-function` on `buf2` that mutates the
+    // frame-global `mode-line` face AND dirties `buf2` when `w2` clamps.
+    eval.eval_str(&format!(
+        "(progn
+           (setq fs-face-did nil)
+           (save-current-buffer
+             (set-buffer buf2)
+             (set (make-local-variable 'pre-redisplay-function)
+                  (lambda (wins)
+                    (if (and (null fs-face-did) (eq (car wins) w2))
+                        (progn
+                          (setq fs-face-did t)
+                          (internal-set-lisp-face-attribute 'mode-line :background \"#112233\" (selected-frame))
+                          (save-excursion (insert \"FACEMARK:\")))))))
+           (set-window-start w2 {p20})
+           (set-window-point w2 {p50}))"
+    ))
+    .unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+
+    assert!(
+        eval.eval_str("fs-face-did").unwrap().is_truthy(),
+        "pre-redisplay-function must have fired during w2 force_start clamp"
+    );
+    let refreshed_bg = mode_line_bg_for(
+        engine
+            .last_frame_display_state
+            .as_ref()
+            .expect("display state"),
+        w1,
+    );
+    let new_expected = neomacs_display_protocol::Color::from_pixel(0x112233);
+    assert!(
+        (refreshed_bg.r - new_expected.r).abs() < 0.02
+            && (refreshed_bg.g - new_expected.g).abs() < 0.02
+            && (refreshed_bg.b - new_expected.b).abs() < 0.02,
+        "earlier window w1 mode-line background must refresh to #112233 ({new_expected:?}) after w2 clamp hook changed face, got {refreshed_bg:?}"
+    );
+}

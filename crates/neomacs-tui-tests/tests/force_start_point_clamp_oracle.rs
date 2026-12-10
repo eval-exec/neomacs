@@ -397,7 +397,7 @@ fn force_start_non_selected_window_pre_redisplay_matches_gnu() {
     );
 }
 
-/// GH #914 / #23186 MEDIUM + LOW oracle test:
+/// GH #914 oracle test:
 /// Selected window `w1` displaying `buf1` is redisplayed while `other` is the
 /// current buffer, and `buf1`'s buffer-local `pre-redisplay-function` dirties
 /// `buf1` when `force_start` clamps point into the viewport.
