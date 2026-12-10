@@ -176,7 +176,13 @@ jobs:
           test(windows_file_writable_p_accepts_existing_directory_forms) |
           test(windows_copy_file_without_keep_time_refreshes_timestamps) |
           test(copy_file_keep_time_preserves_source_modification_time) |
-          test(backup_buffer_uses_rename_when_copying_is_disabled)'
+          test(backup_buffer_uses_rename_when_copying_is_disabled) |
+          test(windows_dostounix_) |
+          test(test_expand_file_name_accepts_gnu_windows_absolute_paths) |
+          test(builtin_expand_file_name_treats_drive_paths_as_absolute_on_windows) |
+          test(host_paths_are_exposed_to_lisp_with_gnu_windows_separators) |
+          test(exec_path_dirs_split_on_semicolon_and_normalize_separators) |
+          test(load_and_locate_file_expand_tilde_from_lisp_process_environment)'
 
       # GitHub #953: Windows local time zone must read the OS system zone when
       # TZ is unset, honor TZ="CST-8" and DST ("EST5EDT" + Windows OS DST),
@@ -246,6 +252,169 @@ jobs:
       - name: Build fresh release runtime
         shell: bash
         run: cargo xtask fresh-build --profile release-fast
+
+      - name: Test Windows dostounix, startup paths, and ~ load (#968, #969)
+        if: runner.os == 'Windows'
+        shell: python
+        run: |
+          import os
+          import shutil
+          import subprocess
+          import tempfile
+
+          binary = os.path.abspath("target/release-fast/neomacs.exe")
+          pdump = os.path.abspath("target/release-fast/neomacs.pdump")
+          repo_root = os.path.abspath(".")
+
+          def run_batch(exe: str, env: dict[str, str], elisp: str) -> str:
+              proc = subprocess.run(
+                  [exe, "-Q", "--batch", "--eval", elisp],
+                  env=env,
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE,
+                  text=True,
+                  encoding="utf-8",
+                  errors="replace",
+                  timeout=60,
+              )
+              assert proc.returncode == 0, (
+                  f"{exe} exited {proc.returncode}\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+              )
+              return proc.stdout.strip()
+
+          with tempfile.TemporaryDirectory() as td:
+              fake_appdata = os.path.join(td, "AppData", "Roaming")
+              fake_temp = os.path.join(td, "Local", "Temp")
+              os.makedirs(os.path.join(fake_appdata, ".emacs.d"), exist_ok=True)
+              os.makedirs(os.path.join(fake_appdata, "x"), exist_ok=True)
+              os.makedirs(fake_temp, exist_ok=True)
+
+              with open(os.path.join(fake_appdata, ".emacs.d", "custom.el"), "w", encoding="utf-8") as fh:
+                  fh.write(";; -*- lexical-binding: t; -*-\n(setq gh969-custom-file-loaded 'ok)\n")
+              with open(os.path.join(fake_appdata, "x", "custom.el"), "w", encoding="utf-8") as fh:
+                  fh.write(";; -*- lexical-binding: t; -*-\n(setq gh969-x-custom-loaded 'ok)\n")
+
+              env = {
+                  k: v
+                  for k, v in os.environ.items()
+                  if k.upper() not in ("HOME", "TMPDIR", "TMP", "TEMP", "APPDATA", "NEOMACS_RUNTIME_ROOT")
+              }
+              env["APPDATA"] = fake_appdata
+              env["TEMP"] = fake_temp
+
+              # 1. GH #968 + GH #969 Part A & B on the build-tree binary with HOME unset.
+              probe_el = r"""
+              (progn
+                (let* ((tfd temporary-file-directory)
+                       (as-dir (file-name-as-directory (getenv "TEMP")))
+                       (auto-save-file-name-transforms `((".*" ,temporary-file-directory sha1)))
+                       (auto-save-path
+                        (with-temp-buffer
+                          (setq buffer-file-name (expand-file-name "sample.txt" temporary-file-directory))
+                          (make-auto-save-file-name)))
+                       (tilde-home (expand-file-name "~"))
+                       (exists-x (file-exists-p "~/x/custom.el"))
+                       (loc-x-nil (locate-file "~/x/custom.el" nil))
+                       (loc-x-stem (locate-file "~/x/custom" nil load-suffixes))
+                       (load-x (load "~/x/custom.el" nil t))
+                       (custom-file (concat user-emacs-directory "custom.el"))
+                       (load-custom (when (file-exists-p custom-file) (load custom-file nil t)))
+                       (path-vars (list (cons 'data-directory data-directory)
+                                        (cons 'exec-directory exec-directory)
+                                        (cons 'invocation-directory invocation-directory)
+                                        (cons 'doc-directory doc-directory)
+                                        (cons 'installation-directory installation-directory)
+                                        (cons 'source-directory source-directory)
+                                        (cons 'temporary-file-directory temporary-file-directory)))
+                       (bad-vars nil))
+                  (dolist (pair path-vars)
+                    (let ((v (cdr pair)))
+                      (when (and (stringp v)
+                                 (or (string-prefix-p "//?/" v)
+                                     (string-prefix-p "\\\\?\\" v)
+                                     (string-search "\\" v)))
+                        (push pair bad-vars))))
+                  (dolist (entry (append load-path exec-path))
+                    (when (and (stringp entry)
+                               (or (string-prefix-p "//?/" entry)
+                                   (string-prefix-p "\\\\?\\" entry)
+                                   (string-search "\\" entry)))
+                      (push (cons 'path-entry entry) bad-vars)))
+                  (when bad-vars
+                    (error "Bad Windows path vars: %S" bad-vars))
+                  (when (or (string-search "\\" tfd) (not (string-suffix-p "/" tfd)))
+                    (error "Bad temporary-file-directory: %S" tfd))
+                  (unless (string= tfd as-dir)
+                    (error "temporary-file-directory %S != file-name-as-directory(TEMP) %S" tfd as-dir))
+                  (when (string-search "\\" auto-save-path)
+                    (error "Backslash in auto-save path: %S" auto-save-path))
+                  (when (or (string-search "\\" tilde-home)
+                            (not (string-match-p "\\`[a-z]:/" tilde-home)))
+                    (error "Bad (expand-file-name \"~\"): %S" tilde-home))
+                  (unless (and exists-x loc-x-nil loc-x-stem load-x
+                               (eq (bound-and-true-p gh969-x-custom-loaded) 'ok)
+                               load-custom
+                               (eq (bound-and-true-p gh969-custom-file-loaded) 'ok))
+                    (error "GH #969 ~ load/locate failed: %S"
+                           (list exists-x loc-x-nil loc-x-stem load-x
+                                 (bound-and-true-p gh969-x-custom-loaded)
+                                 load-custom
+                                 (bound-and-true-p gh969-custom-file-loaded))))
+                  (princ (prin1-to-string
+                          (list :ok t :tfd tfd :tilde tilde-home :auto-save auto-save-path
+                                :data data-directory :exec exec-directory :inv invocation-directory)))))
+              """
+              out1 = run_batch(binary, env, probe_el)
+              print(f"GH #968/#969 build-tree probe: {out1}", flush=True)
+              assert ":ok t" in out1
+
+              # 2. GH #969 Part A installed-layout guard: exe beside lisp/ and etc/
+              # forces runtime_project_root() through exe.canonicalize() (\\?\C:\...).
+              install_dir = os.path.join(td, "installed-neomacs")
+              os.makedirs(install_dir, exist_ok=True)
+              installed_exe = os.path.join(install_dir, "neomacs.exe")
+              shutil.copy2(binary, installed_exe)
+              shutil.copy2(pdump, os.path.join(install_dir, "neomacs.pdump"))
+              junctions = []
+              try:
+                  for sub in ("lisp", "etc"):
+                      jpath = os.path.join(install_dir, sub)
+                      subprocess.run(
+                          ["cmd", "/c", "mklink", "/J", jpath, os.path.join(repo_root, sub)],
+                          check=True,
+                          stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE,
+                      )
+                      junctions.append(jpath)
+                  install_probe_el = r"""
+                  (progn
+                    (dolist (pair (list (cons 'data-directory data-directory)
+                                        (cons 'exec-directory exec-directory)
+                                        (cons 'invocation-directory invocation-directory)
+                                        (cons 'doc-directory doc-directory)
+                                        (cons 'installation-directory installation-directory)))
+                      (let ((v (cdr pair)))
+                        (when (or (not (stringp v))
+                                  (string-prefix-p "//?/" v)
+                                  (string-prefix-p "\\\\?\\" v)
+                                  (string-search "\\" v))
+                          (error "Installed layout leaked verbatim/backslash path in %S" pair))))
+                    (load-theme 'modus-vivendi-tinted t)
+                    (princ (prin1-to-string
+                            (list :installed-ok t
+                                  :data data-directory
+                                  :exec exec-directory
+                                  :inv invocation-directory
+                                  :themes custom-enabled-themes))))
+                  """
+                  out2 = run_batch(installed_exe, env, install_probe_el)
+                  print(f"GH #969 installed-layout probe: {out2}", flush=True)
+                  assert ":installed-ok t" in out2
+                  assert "modus-vivendi-tinted" in out2
+              finally:
+                  for jpath in junctions:
+                      if os.path.exists(jpath):
+                          os.rmdir(jpath)
 
       - name: Test Windows -nw startup in owned console and ConPTY (#935)
         if: runner.os == 'Windows'
