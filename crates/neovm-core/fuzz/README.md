@@ -47,9 +47,9 @@ The weekly and manually dispatched `regex-fuzz` CI job first builds all three
 targets, then gives each a five-minute budget. An earlier finding does not skip
 the other targets. It restores evolving corpora and uploads crash artifacts,
 build/run logs and a phase-outcome summary. A compile failure explicitly means
-no fuzz coverage ran. The fuzz workspace has its own committed `Cargo.lock`, so
-those campaigns are reproducible without adding nightly-only dependencies to
-the production workspace.
+no fuzz coverage ran. The fuzz workspace's `Cargo.lock` pins dependencies
+without adding them to the production workspace. Exact replay also requires
+the recorded nightly toolchain and input corpus.
 
 The same job also runs an independent, bounded public-Elisp comparison against
 the pinned GNU Emacs 31.1 oracle. This phase runs even after an internal fuzz
