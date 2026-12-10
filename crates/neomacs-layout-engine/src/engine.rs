@@ -3444,7 +3444,9 @@ impl LayoutEngine {
                 // Only refresh the GUI face resolver, metrics, epoch, and arena
                 // when an explicit whole-frame face invalidation requested it
                 // (e.g. `pre-redisplay-function` mutating faces during a
-                // `force_start` clamp, GNU `src/xdisp.c:18051-18067`). Mode-line
+                // `force_start` clamp: GNU's face redefinition calls
+                // `fset_redisplay`, src/xfaces.c:3102-3105, and redisplay
+                // retries the frame, src/xdisp.c:17950-17962). Mode-line
                 // `(clear-face-cache)` retries (`ChromeInputsChanged`) do not
                 // set `FaceResolverRefresh::Required`, preserving the sealed
                 // pre-mode-line arena epoch invariant (`fontset_context_test`).
@@ -4902,6 +4904,16 @@ impl LayoutEngine {
                     },
                     Aborted(FrameLayoutInnerOutcome),
                     Relayout(FrameRelayoutRequest),
+                    /// Whole-frame face invalidation. The only producer is
+                    /// `LeafLayoutAttempt::ForceStartFaceInputsChanged`, and it is
+                    /// the only exit that sets `FaceResolverRefresh::Required`, so
+                    /// the GUI resolver/arena refresh has exactly one entry point.
+                    /// TTY face relayouts use `Relayout` and rebuild their resolver
+                    /// from the count mismatch without needing `Required`.
+                    FaceRelayout {
+                        before: u64,
+                        after: u64,
+                    },
                 }
                 let mut saved_force_start_point: Option<
                     neovm_core::emacs_core::eval::ForceStartSavedBufferPoint,
@@ -5068,11 +5080,7 @@ impl LayoutEngine {
                                     settle_no_safe: false,
                                 });
                             }
-                            let request = FrameRelayoutRequest::FaceRealizationInputsChanged {
-                                before,
-                                after,
-                            };
-                            break WindowLoopExit::Relayout(request);
+                            break WindowLoopExit::FaceRelayout { before, after };
                         }
                         LeafLayoutAttempt::ForceStartHookDirtied => {
                             if evaluator.has_mode_line_display_flow()
@@ -5496,12 +5504,14 @@ impl LayoutEngine {
                         } => (outcome, produced_key, reused_body_face_ids),
                         WindowLoopExit::Aborted(outcome) => return outcome,
                         WindowLoopExit::Relayout(request) => {
-                            if matches!(
-                                request,
-                                FrameRelayoutRequest::FaceRealizationInputsChanged { .. }
-                            ) {
-                                resolver_refresh = FaceResolverRefresh::Required;
-                            }
+                            request_frame_relayout!('frame_layout, request);
+                        }
+                        WindowLoopExit::FaceRelayout { before, after } => {
+                            resolver_refresh = FaceResolverRefresh::Required;
+                            let request = FrameRelayoutRequest::FaceRealizationInputsChanged {
+                                before,
+                                after,
+                            };
                             request_frame_relayout!('frame_layout, request);
                         }
                     };
@@ -9521,6 +9531,12 @@ impl LayoutEngine {
             )
         };
 
+        // Sampled after fontification and before the row walk. Any face bump
+        // by Lisp inside the walk (not only `pre-redisplay-function`) that ends
+        // in `RetryPointIntoWindow` is credited to the force_start hook. That
+        // is conservative: it costs one extra whole-frame relayout and arena
+        // reseal, still bounded by the `FaceRealizationInputsChanged` retry
+        // budget, and output stays correct.
         let face_change_before_leaf = evaluator.face_change_count();
         let scroll_dvpos = scroll_replay
             .as_ref()
