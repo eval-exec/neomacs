@@ -3486,13 +3486,28 @@ pub struct SyntaxNeutralPlists<'a> {
     table: Ref<'a, TextPropertyTable>,
 }
 
+/// What the native index proves about a run under a neutral plist view.
+#[doc(hidden)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SyntaxNeutralRun {
+    PropertyFree(CharRange),
+    ReadPlistUntil(CharPos0),
+}
+
 impl SyntaxNeutralPlists<'_> {
     pub fn describes_table(&self, table: &TextPropertyTable) -> bool {
         std::ptr::eq(&*self.table, table)
     }
 
-    pub fn run_end(&self, pos: CharPos0, cap: CharPos0) -> CharPos0 {
-        self.table.native_syntax_prop_run_end(pos, cap)
+    pub fn run(&self, pos: CharPos0, cap: CharPos0) -> SyntaxNeutralRun {
+        if cap <= pos {
+            return SyntaxNeutralRun::ReadPlistUntil(cap);
+        }
+        if let Some(range) = self.table.indexed_free_syntax_run(pos, cap, CharRange::new) {
+            SyntaxNeutralRun::PropertyFree(range)
+        } else {
+            SyntaxNeutralRun::ReadPlistUntil(self.table.interval_syntax_prop_run_end(pos, cap))
+        }
     }
 }
 
@@ -5373,35 +5388,48 @@ impl TextPropertyTable {
     }
 
     fn native_syntax_prop_run_end(&self, pos: CharPos0, cap: CharPos0) -> CharPos0 {
+        self.indexed_free_syntax_run(pos, cap, |_, end| end)
+            .unwrap_or_else(|| self.interval_syntax_prop_run_end(pos, cap))
+    }
+
+    /// Project a gap in the index. The index can overcover property intervals,
+    /// so a covered position still needs the interval walk.
+    fn indexed_free_syntax_run<R>(
+        &self,
+        pos: CharPos0,
+        cap: CharPos0,
+        project: impl FnOnce(CharPos0, CharPos0) -> R,
+    ) -> Option<R> {
         // Whole-table fast path: no interval anywhere carries a
         // syntax-relevant key (the overwhelmingly common buffer), so every
         // run extends to the cap without walking anything.
         if !self.has_any_indexed_syntax_prop_interval() {
-            return cap;
+            return Some(project(CharPos0::ZERO, cap));
         }
         // Sparse fast path: binary-search the lazily built list of bit-set
         // intervals instead of stepping every face interval up to the cap.
-        if let Ok(mut guard) = self.syntax_prop_ranges.try_lock() {
-            if guard.0 != self.syntax_prop_tick + 1 {
-                let mut ranges = Vec::new();
-                for (start, end, node) in self.intervals.cursor_at(CharPos0::ZERO) {
-                    if node.has_syntax_prop {
-                        ranges.push((start, end));
-                    }
+        let mut guard = self.syntax_prop_ranges.try_lock().ok()?;
+        if guard.0 != self.syntax_prop_tick + 1 {
+            let mut ranges = Vec::new();
+            for (start, end, node) in self.intervals.cursor_at(CharPos0::ZERO) {
+                if node.has_syntax_prop {
+                    ranges.push((start, end));
                 }
-                *guard = (self.syntax_prop_tick + 1, ranges);
             }
-            let ranges = &guard.1;
-            // First range whose end is beyond `pos`.
-            let idx = ranges.partition_point(|&(_, end)| end <= pos);
-            match ranges.get(idx) {
-                // Prop-free until the next covered range.
-                Some(&(start, _)) if start > pos => return start.min(cap),
-                // Inside a covered range: walk the intervals below.
-                Some(_) => {}
-                None => return cap,
-            }
+            *guard = (self.syntax_prop_tick + 1, ranges);
         }
+        let ranges = &guard.1;
+        let idx = ranges.partition_point(|&(_, end)| end <= pos);
+        let end = match ranges.get(idx) {
+            Some(&(start, _)) if start > pos => start.min(cap),
+            Some(_) => return None,
+            None => cap,
+        };
+        let start = idx.checked_sub(1).map_or(CharPos0::ZERO, |i| ranges[i].1);
+        Some(project(start, end))
+    }
+
+    fn interval_syntax_prop_run_end(&self, pos: CharPos0, cap: CharPos0) -> CharPos0 {
         let mut cursor = self.intervals.cursor_at(pos);
         let Some((_, mut boundary, first)) = cursor.next() else {
             return cap; // no intervals at all: implicit-nil to the cap

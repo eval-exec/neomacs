@@ -3271,7 +3271,10 @@ fn syntax_neutral_scan_coalesces_past_a_live_spine_only_while_it_is_neutral() {
         else {
             panic!("a face-only exposure should admit the native syntax index");
         };
-        assert_eq!(plists.run_end(pos, cap), CharPos0::new(8));
+        assert_eq!(
+            plists.run(pos, cap),
+            SyntaxNeutralRun::PropertyFree(CharRange::from_usize(0, 8))
+        );
     }
     EXPOSED_NAME_INSPECTIONS.with(|inspections| assert_eq!(inspections.get(), 1));
 

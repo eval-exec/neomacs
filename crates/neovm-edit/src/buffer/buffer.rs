@@ -44,8 +44,8 @@ pub use super::text::{BufferTextBackendKind, ImplementedBufferTextBackendKind};
 use super::overlay::{OverlayList, OverlaySnapshot};
 use super::shared::{SavedPointBeforeCommand, SharedUndoState};
 use super::text_props::{
-    BorrowedIntervalPlist, SyntaxNeutralPlists, SyntaxPropertyRunEnd, SyntaxScanPlists,
-    TextPropertyTable,
+    BorrowedIntervalPlist, SyntaxNeutralPlists, SyntaxNeutralRun, SyntaxPropertyRunEnd,
+    SyntaxScanPlists, TextPropertyTable,
 };
 use super::undo;
 #[cfg(any(test, feature = "test-support"))]
@@ -4262,24 +4262,25 @@ impl Buffer {
         })
     }
 
-    fn coalesced_syntax_run_end(
-        &self,
-        char_pos: CharPos0,
-        resolver: &crate::emacs_core::textprop::CharPropertyResolver<'_>,
-        neutral: Option<&SyntaxNeutralPlists<'_>>,
-    ) -> SyntaxPropertyRunEnd {
+    fn syntax_run_cap(&self, char_pos: CharPos0) -> CharPos0 {
         const COALESCE_LOOKAHEAD_CHARS: usize = 4096;
         let total = self.accessible_char_region().end();
-        let cap = CharPos0::new(
+        CharPos0::new(
             char_pos
                 .get()
                 .saturating_add(COALESCE_LOOKAHEAD_CHARS)
                 .min(total.get()),
-        );
-        let run = if let Some(plists) = neutral {
-            SyntaxPropertyRunEnd::NeutralExposures(plists.run_end(char_pos, cap))
-        } else if resolver.supports_presence_coalescing() {
-            self.text.syntax_prop_run_end_at_char_pos(char_pos, cap)
+        )
+    }
+
+    fn coalesced_syntax_run_end(
+        &self,
+        char_pos: CharPos0,
+        resolver: &CharPropertyResolver<'_>,
+    ) -> SyntaxPropertyRunEnd {
+        let run = if resolver.supports_presence_coalescing() {
+            self.text
+                .syntax_prop_run_end_at_char_pos(char_pos, self.syntax_run_cap(char_pos))
         } else {
             SyntaxPropertyRunEnd::Untracked(
                 self.with_interval_plist_run_at_char_pos(char_pos, |_, _, end| end),
@@ -4315,7 +4316,7 @@ impl Buffer {
                     start,
                 )
             });
-        let run = self.coalesced_syntax_run_end(char_pos, resolver, None);
+        let run = self.coalesced_syntax_run_end(char_pos, resolver);
         let end_byte = self
             .char_pos_to_emacs_byte_pos_clamped(run.position())
             .get();
@@ -4360,6 +4361,23 @@ impl Buffer {
             return (start as usize, end as usize, value);
         }
         let char_pos = CharPos0::new(pos);
+        let neutral_end =
+            match neutral.map(|plists| plists.run(char_pos, self.syntax_run_cap(char_pos))) {
+                Some(SyntaxNeutralRun::PropertyFree(range)) => {
+                    let start = range.start();
+                    let end = range.end();
+                    if memo_ok {
+                        self.text.syntax_char_run_memo_store(
+                            start,
+                            SyntaxPropertyRunEnd::NeutralExposures(end),
+                            None,
+                        );
+                    }
+                    return (start.get(), end.get(), None);
+                }
+                Some(SyntaxNeutralRun::ReadPlistUntil(end)) => Some(end),
+                None => None,
+            };
         let (value, start) =
             self.with_interval_plist_run_at_char_pos(char_pos, |plist, start, _| {
                 (
@@ -4367,7 +4385,11 @@ impl Buffer {
                     start,
                 )
             });
-        let run = self.coalesced_syntax_run_end(char_pos, resolver, neutral);
+        let run = match neutral_end {
+            Some(end) if end > char_pos => SyntaxPropertyRunEnd::NeutralExposures(end),
+            Some(_) => SyntaxPropertyRunEnd::Untracked(CharPos0::new(pos + 1)),
+            None => self.coalesced_syntax_run_end(char_pos, resolver),
+        };
         let end = run.position();
         if memo_ok {
             self.text.syntax_char_run_memo_store(start, run, value);

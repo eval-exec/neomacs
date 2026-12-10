@@ -58,7 +58,7 @@ fn delete_emacs_byte_range(text: &mut BufferText, range: EmacsByteRange) {
 }
 
 #[test]
-fn exposed_syntax_run_memo_requires_a_fresh_neutral_scan() {
+fn exposed_syntax_run_memo_reuses_the_free_span_between_indexed_fences() {
     use crate::buffer::{Buffer, BufferId, BufferManager, SavedPointBeforeCommand};
     use crate::emacs_core::edit_host::EditVariableRead;
     use crate::emacs_core::textprop::CharPropertyResolver;
@@ -102,10 +102,11 @@ fn exposed_syntax_run_memo_requires_a_fresh_neutral_scan() {
         SavedPointBeforeCommand::new_editor_global(),
     );
     buffer.insert("abcdefghijkl");
-    buffer.text_props_put_property_in_emacs_byte_range(emacs_byte_range(1, 4), face, Value::T);
+    buffer.text_props_put_property_in_emacs_byte_range(emacs_byte_range(0, 1), syntax, Value::T);
+    buffer.text_props_put_property_in_emacs_byte_range(emacs_byte_range(2, 4), face, Value::T);
     buffer.text_props_put_property_in_emacs_byte_range(emacs_byte_range(7, 9), syntax, Value::T);
-    let live = buffer.expose_text_properties_plist_at_emacs_byte_pos(emacs_byte_pos(2));
-    let range = CharRange::from_usize(2, 7);
+    let live = buffer.expose_text_properties_plist_at_emacs_byte_pos(emacs_byte_pos(3));
+    let range = CharRange::from_usize(1, 7);
     let memo_cursor = || {
         buffer
             .text
@@ -115,9 +116,9 @@ fn exposed_syntax_run_memo_requires_a_fresh_neutral_scan() {
             .get()
     };
 
-    for _ in 0..2 {
+    for position in [3, 1] {
         let scan = buffer.direct_syntax_scan(&resolver, range).unwrap();
-        assert_eq!(scan.resolve_at(2), (1, 7, None));
+        assert_eq!(scan.resolve_at(position), (1, 7, None));
         assert_eq!(
             memo_cursor(),
             1,
@@ -128,14 +129,19 @@ fn exposed_syntax_run_memo_requires_a_fresh_neutral_scan() {
     live.set_car(syntax);
     assert!(buffer.direct_syntax_scan(&resolver, range).is_none());
     assert_eq!(
-        buffer.resolve_syntax_char_run(2, &resolver),
-        (1, 4, Some(Value::T))
+        buffer.resolve_syntax_char_run(3, &resolver),
+        (2, 4, Some(Value::T))
     );
 
     live.set_car(face);
     let scan = buffer.direct_syntax_scan(&resolver, range).unwrap();
-    assert_eq!(scan.resolve_at(2), (1, 7, None));
+    assert_eq!(scan.resolve_at(3), (1, 7, None));
     assert_eq!(memo_cursor(), 1);
+
+    let left_fence = buffer
+        .direct_syntax_scan(&resolver, CharRange::from_usize(0, 1))
+        .unwrap();
+    assert_eq!(left_fence.resolve_at(0), (0, 1, Some(Value::T)));
 }
 
 #[test]
