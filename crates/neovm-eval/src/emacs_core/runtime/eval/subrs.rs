@@ -5143,12 +5143,12 @@ crate::emacs_core::subr::define_subrs! {
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "neomacs-mouse-absolute-pixel-position",
-        NativeFn::ContextVec(|_ctx, args| builtin_neomacs_mouse_absolute_pixel_position(args)),
+        NativeFn::ContextVec(builtin_neomacs_mouse_absolute_pixel_position),
         SubrArity::new(0, None),
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "neomacs-set-mouse-absolute-pixel-position",
-        NativeFn::ContextVec(|_ctx, args| builtin_neomacs_set_mouse_absolute_pixel_position(args)),
+        NativeFn::ContextVec(builtin_neomacs_set_mouse_absolute_pixel_position),
         SubrArity::new(0, None),
     )),
     crate::emacs_core::subr::world_subr!(SubrSpec::new(

@@ -2403,6 +2403,115 @@ pub fn builtin_neomacs_frame_edges(
     gui_frame_edges_value(eval, args.first(), args.get(1))
 }
 
+/// Left and top of a native-edge list.
+///
+/// `gui_frame_edges_value` answers nil for an initial or tty frame, and a
+/// four-element list otherwise. Anything else is not an origin.
+fn native_edge_origin(edges: Value) -> Option<(i64, i64)> {
+    if !edges.is_cons() {
+        return None;
+    }
+    let left = edges.cons_car().as_fixnum()?;
+    let rest = edges.cons_cdr();
+    if !rest.is_cons() {
+        return None;
+    }
+    Some((left, rest.cons_car().as_fixnum()?))
+}
+
+/// Display origin of `frame`, or of the selected frame when `frame` is omitted.
+///
+/// A missing or tty frame has no native origin. The pointer read still has to
+/// return a cons: GNU's toolkit query returns nil only for an initial or
+/// non-window frame (`src/xfns.c:7217-7218`), and the `neo` Lisp arm has no
+/// such fallback (`lisp/frame.el:2394-2396`). Callers treat that case as
+/// `(0, 0)`.
+fn frame_native_origin(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame: Option<&Value>,
+) -> (i64, i64) {
+    match gui_frame_edges_value(eval, frame, None) {
+        Ok(edges) => native_edge_origin(edges).unwrap_or((0, 0)),
+        Err(_) => (0, 0),
+    }
+}
+
+fn absolute_from_frame_local(origin_x: i64, origin_y: i64, x: i64, y: i64) -> Value {
+    Value::cons(
+        Value::fixnum(origin_x.saturating_add(x)),
+        Value::fixnum(origin_y.saturating_add(y)),
+    )
+}
+
+/// `(neomacs-mouse-absolute-pixel-position)` -> display coordinates.
+///
+/// GNU reads the host pointer in root coordinates (`src/xfns.c:7205-7228`,
+/// `src/w32fns.c:9697-9712`). This port has one pointer owner, the
+/// frame-local snapshot `mouse-pixel-position` already reads. Display
+/// coordinates are that snapshot plus the same native-edge origin
+/// `frame-edges` reports. No sample answers `(0 . 0)`, which is what the
+/// batch cluster asserts before any pointer event.
+#[doc(hidden)]
+pub fn builtin_neomacs_mouse_absolute_pixel_position(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    expect_args("neomacs-mouse-absolute-pixel-position", &args, 0)?;
+    let Some(state) = eval.command_loop().keyboard.mouse_pixel_position() else {
+        return Ok(Value::cons(Value::fixnum(0), Value::fixnum(0)));
+    };
+    let frame = match state.frame_id {
+        Some(frame_id) => match Value::registered_frame(frame_id.0) {
+            Some(frame) => Some(frame),
+            // The id was reclaimed. Do not borrow another frame's origin.
+            None => return Ok(absolute_from_frame_local(0, 0, state.x, state.y)),
+        },
+        None => None,
+    };
+    let (origin_x, origin_y) = frame_native_origin(eval, frame.as_ref());
+    Ok(absolute_from_frame_local(
+        origin_x, origin_y, state.x, state.y,
+    ))
+}
+
+/// `(neomacs-set-mouse-absolute-pixel-position X Y)` -> nil.
+///
+/// GNU warps the host pointer (`src/xfns.c:7230-7267`, `src/w32fns.c:9714-9739`).
+/// There is no pointer-warp host request, so this stores the frame-local
+/// point on the selected frame: display coordinates minus that frame's
+/// native origin. `set-mouse-pixel-position` (`src/frame.c:3457-3498`) is
+/// the frame-relative warp and writes the same snapshot directly.
+#[doc(hidden)]
+pub fn builtin_neomacs_set_mouse_absolute_pixel_position(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    expect_args("neomacs-set-mouse-absolute-pixel-position", &args, 2)?;
+    let x = expect_fixnum(&args[0])?;
+    let y = expect_fixnum(&args[1])?;
+    let frame_id = resolve_frame_id(eval, None, FrameDomain::Live)?;
+    let frame = Value::make_frame(frame_id.0);
+    let (origin_x, origin_y) = frame_native_origin(eval, Some(&frame));
+    eval.command_loop_mut().keyboard.set_mouse_pixel_position(
+        Some(frame_id),
+        x.saturating_sub(origin_x),
+        y.saturating_sub(origin_y),
+    );
+    Ok(Value::NIL)
+}
+
+/// Install the live absolute-pointer pair over the eval stubs.
+///
+/// Called from the frame-edges display step, which both production
+/// `register_subrs` and the display unit runtime already run. The Lisp
+/// names stay registered in the eval table.
+pub(crate) fn install_neomacs_mouse_absolute_pixel_position() {
+    neovm_eval::emacs_core::builtins::install_mouse_absolute_pixel_position(
+        builtin_neomacs_mouse_absolute_pixel_position,
+        builtin_neomacs_set_mouse_absolute_pixel_position,
+    );
+}
+
 /// `(tty-frame-geometry &optional FRAME)` -> terminal frame geometry alist.
 #[doc(hidden)]
 pub fn builtin_tty_frame_geometry(
