@@ -4361,34 +4361,37 @@ impl Buffer {
             return (start as usize, end as usize, value);
         }
         let char_pos = CharPos0::new(pos);
-        let neutral_end =
-            match neutral.map(|plists| plists.run(char_pos, self.syntax_run_cap(char_pos))) {
-                Some(SyntaxNeutralRun::PropertyFree(range)) => {
-                    let start = range.start();
-                    let end = range.end();
-                    if memo_ok {
-                        self.text.syntax_char_run_memo_store(
+        let (value, start, run) = match neutral
+            .map(|plists| plists.run(char_pos, self.syntax_run_cap(char_pos)))
+        {
+            Some(SyntaxNeutralRun::PropertyFree(range)) => (
+                None,
+                range.start(),
+                SyntaxPropertyRunEnd::NeutralExposures(range.end()),
+            ),
+            Some(SyntaxNeutralRun::ReadPlist { plist, start, end }) => {
+                let value = plist.and_then(|plist| resolver.resolve_borrowed_interval_plist(plist));
+                let run = if end > char_pos {
+                    SyntaxPropertyRunEnd::NeutralExposures(end)
+                } else {
+                    SyntaxPropertyRunEnd::Untracked(CharPos0::new(pos + 1))
+                };
+                (value, start, run)
+            }
+            None => {
+                let (value, start) =
+                    self.with_interval_plist_run_at_char_pos(char_pos, |plist, start, _| {
+                        (
+                            plist.and_then(|plist| resolver.resolve_borrowed_interval_plist(plist)),
                             start,
-                            SyntaxPropertyRunEnd::NeutralExposures(end),
-                            None,
-                        );
-                    }
-                    return (start.get(), end.get(), None);
-                }
-                Some(SyntaxNeutralRun::ReadPlistUntil(end)) => Some(end),
-                None => None,
-            };
-        let (value, start) =
-            self.with_interval_plist_run_at_char_pos(char_pos, |plist, start, _| {
+                        )
+                    });
                 (
-                    plist.and_then(|plist| resolver.resolve_borrowed_interval_plist(plist)),
+                    value,
                     start,
+                    self.coalesced_syntax_run_end(char_pos, resolver),
                 )
-            });
-        let run = match neutral_end {
-            Some(end) if end > char_pos => SyntaxPropertyRunEnd::NeutralExposures(end),
-            Some(_) => SyntaxPropertyRunEnd::Untracked(CharPos0::new(pos + 1)),
-            None => self.coalesced_syntax_run_end(char_pos, resolver),
+            }
         };
         let end = run.position();
         if memo_ok {

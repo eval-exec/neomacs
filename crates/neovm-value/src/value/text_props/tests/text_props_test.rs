@@ -3271,10 +3271,18 @@ fn syntax_neutral_scan_coalesces_past_a_live_spine_only_while_it_is_neutral() {
         else {
             panic!("a face-only exposure should admit the native syntax index");
         };
-        assert_eq!(
+        assert!(matches!(
             plists.run(pos, cap),
-            SyntaxNeutralRun::PropertyFree(CharRange::from_usize(0, 8))
-        );
+            SyntaxNeutralRun::PropertyFree(span) if span == CharRange::from_usize(0, 8)
+        ));
+        INTERVAL_POINT_LOOKUPS.with(|lookups| lookups.set(0));
+        let SyntaxNeutralRun::ReadPlist { plist, start, end } = plists.run(CharPos0::new(9), cap)
+        else {
+            panic!("the typed syntax property must be read");
+        };
+        assert_eq!((start.get(), end.get()), (8, 12));
+        assert_eq!(plist.unwrap().get_eq(syntax), Some(Value::T));
+        INTERVAL_POINT_LOOKUPS.with(|lookups| assert_eq!(lookups.get(), 1));
     }
     EXPOSED_NAME_INSPECTIONS.with(|inspections| assert_eq!(inspections.get(), 1));
 

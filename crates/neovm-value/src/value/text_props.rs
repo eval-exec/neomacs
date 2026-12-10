@@ -32,6 +32,11 @@ use crate::error::{Flow, LispCondition, signal};
 use crate::gc_trace::GcTrace;
 use crate::tagged::collection_reads::{self, LivePlistJournal};
 
+#[cfg(test)]
+thread_local! {
+    static INTERVAL_POINT_LOOKUPS: Cell<usize> = const { Cell::new(0) };
+}
+
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static INTERVAL_BALANCE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -3113,6 +3118,8 @@ impl IntervalTree {
     const FIND_MEMO_WALK_BUDGET: usize = 8;
 
     pub(crate) fn find_id(&self, pos: CharPos0) -> Option<(CharPos0, IntervalId)> {
+        #[cfg(test)]
+        INTERVAL_POINT_LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
         // Positional last-descent memo (see the `version`/`cache_*` fields): a lookup
         // that lands inside the previously located interval, at the same tree
         // version, returns without re-descending.
@@ -3488,10 +3495,13 @@ pub struct SyntaxNeutralPlists<'a> {
 
 /// What the native index proves about a run under a neutral plist view.
 #[doc(hidden)]
-#[derive(Debug, PartialEq, Eq)]
-pub enum SyntaxNeutralRun {
+pub enum SyntaxNeutralRun<'a> {
     PropertyFree(CharRange),
-    ReadPlistUntil(CharPos0),
+    ReadPlist {
+        plist: Option<BorrowedIntervalPlist<'a>>,
+        start: CharPos0,
+        end: CharPos0,
+    },
 }
 
 impl SyntaxNeutralPlists<'_> {
@@ -3499,15 +3509,16 @@ impl SyntaxNeutralPlists<'_> {
         std::ptr::eq(&*self.table, table)
     }
 
-    pub fn run(&self, pos: CharPos0, cap: CharPos0) -> SyntaxNeutralRun {
-        if cap <= pos {
-            return SyntaxNeutralRun::ReadPlistUntil(cap);
+    pub fn run(&self, pos: CharPos0, cap: CharPos0) -> SyntaxNeutralRun<'_> {
+        if pos < cap
+            && let Some(range) = self.table.indexed_free_syntax_run(pos, cap, CharRange::new)
+        {
+            return SyntaxNeutralRun::PropertyFree(range);
         }
-        if let Some(range) = self.table.indexed_free_syntax_run(pos, cap, CharRange::new) {
-            SyntaxNeutralRun::PropertyFree(range)
-        } else {
-            SyntaxNeutralRun::ReadPlistUntil(self.table.interval_syntax_prop_run_end(pos, cap))
-        }
+        self.table
+            .with_interval_syntax_prop_run(pos, cap, |plist, start, end| {
+                SyntaxNeutralRun::ReadPlist { plist, start, end }
+            })
     }
 }
 
@@ -5430,15 +5441,27 @@ impl TextPropertyTable {
     }
 
     fn interval_syntax_prop_run_end(&self, pos: CharPos0, cap: CharPos0) -> CharPos0 {
+        self.with_interval_syntax_prop_run(pos, cap, |_, _, end| end)
+    }
+
+    /// Use the cursor's first interval for the point plist and its successors
+    /// for the coalesced end. A caller interested only in the boundary can
+    /// discard the point value without another lookup.
+    fn with_interval_syntax_prop_run<'a, R>(
+        &'a self,
+        pos: CharPos0,
+        cap: CharPos0,
+        project: impl FnOnce(Option<BorrowedIntervalPlist<'a>>, CharPos0, CharPos0) -> R,
+    ) -> R {
         let mut cursor = self.intervals.cursor_at(pos);
-        let Some((_, mut boundary, first)) = cursor.next() else {
-            return cap; // no intervals at all: implicit-nil to the cap
+        let Some((start, mut boundary, first)) = cursor.next() else {
+            return project(None, pos, cap);
         };
-        if first.has_syntax_prop {
+        let end = if first.has_syntax_prop {
             let keys = syntax_relevant_names();
             loop {
                 if boundary >= cap {
-                    return cap;
+                    break cap;
                 }
                 match cursor.next() {
                     Some((_, end, node))
@@ -5451,24 +5474,30 @@ impl TextPropertyTable {
                     {
                         boundary = end;
                     }
-                    _ => return boundary,
+                    _ => break boundary,
                 }
             }
-        }
-        loop {
-            if boundary >= cap {
-                return cap;
-            }
-            match cursor.next() {
-                Some((_, end, node)) => {
-                    if node.has_syntax_prop {
-                        return boundary;
+        } else {
+            loop {
+                if boundary >= cap {
+                    break cap;
+                }
+                match cursor.next() {
+                    Some((_, end, node)) => {
+                        if node.has_syntax_prop {
+                            break boundary;
+                        }
+                        boundary = end;
                     }
-                    boundary = end;
+                    None => break cap,
                 }
-                None => return cap, // trailing implicit-nil region
             }
-        }
+        };
+        project(
+            Some(BorrowedIntervalPlist::new(self, start, first.plist)),
+            start,
+            end,
+        )
     }
 
     /// Start of the run containing `pos` over which `syntax-table` and
