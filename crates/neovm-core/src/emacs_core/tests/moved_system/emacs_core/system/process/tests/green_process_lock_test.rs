@@ -844,7 +844,7 @@ fn p2b_r4_e2e_parallel_claimer_runs_filter_not_main_sleep_for() {
                        r4-p-started nil
                        r4-p-res nil
                        r4-p (make-process :name "r4-claim"
-                                          :command '("/bin/sh" "-c" "sleep 0.12; printf hi; sleep 0.2")
+                                          :command '("/bin/sh" "-c" "IFS= read -r _go; sleep 0.08; printf hi; sleep 0.2")
                                           :connection-type 'pipe
                                           :filter (lambda (_proc out)
                                                     (push (cons (thread-name (current-thread)) out)
@@ -853,7 +853,7 @@ fn p2b_r4_e2e_parallel_claimer_runs_filter_not_main_sleep_for() {
                  (let ((fp (byte-compile
                             (lambda ()
                               (setq r4-p-started t)
-                              (setq r4-p-res (accept-process-output nil 3))))))
+                              (setq r4-p-res (accept-process-output nil 10))))))
                    (setq r4-tp (neomacs-make-parallel-thread fp "r4-worker-P")))
                  (while (null r4-p-started) (thread-yield))
                  t)"#,
@@ -862,7 +862,8 @@ fn p2b_r4_e2e_parallel_claimer_runs_filter_not_main_sleep_for() {
     );
 
     // Deterministically wait until `r4-tp` has claimed `r4-p` and parked in
-    // `Wait::ParallelSelect` before Main enters `(sleep-for 0.35)`.
+    // `Wait::ParallelSelect` before releasing `r4-p`'s stdin gate and having
+    // Main enter `(sleep-for 0.35)`.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while !ev.has_parked_parallel_select_for_test() && std::time::Instant::now() < deadline {
         let _ = eval_lexical(&mut ev, "(thread-yield)");
@@ -881,6 +882,7 @@ fn p2b_r4_e2e_parallel_claimer_runs_filter_not_main_sleep_for() {
         &mut ev,
         r#"(unwind-protect
                (progn
+                 (process-send-string r4-p "go\n")
                  (sleep-for 0.35)
                  (thread-join r4-tp)
                  (list (neomacs-thread-parallel-p r4-tp) r4-p-res r4-filter-threads))
@@ -1961,40 +1963,69 @@ fn p2b_r12_h1_main_native_sit_for_after_sigchld_does_not_spin() {
 fn p2b_r12_m1_parallel_worker_observes_child_stop_while_main_sits_for() {
     let mut ev = green_context();
     let parks_before = ev.green_parallel_select_parks_for_test();
-    let out = eval_lexical(
-        &mut ev,
-        r#"(progn
-             (setq m1-par-ready nil
-                   m1-par-res nil
-                   m1-par-p nil
-                   m1-par-w nil)
-             (unwind-protect
-                 (progn
-                   (setq m1-par-p (make-process
-                                   :name "m1-par-stp"
-                                   :command '("sh" "-c" "sleep 0.25; kill -STOP $$; sleep 30")))
-                   (set-process-thread m1-par-p nil)
-                   (setq m1-par-w (neomacs-make-parallel-thread
-                                   (byte-compile
-                                    (lambda ()
-                                      (setq m1-par-ready t)
-                                      (let ((t0 (float-time)))
-                                        (accept-process-output m1-par-p 3)
-                                        (setq m1-par-res
-                                              (list (process-status m1-par-p)
-                                                    (< (- (float-time) t0) 1.2))))))
-                                   "m1-par-W"))
-                   (while (null m1-par-ready) (thread-yield))
-                   (sit-for 2)
-                   (thread-join m1-par-w)
-                   (cons (neomacs-thread-parallel-p m1-par-w) m1-par-res))
-               (when m1-par-p (delete-process m1-par-p))))"#,
+    assert_eq!(
+        eval_lexical(
+            &mut ev,
+            r#"(progn
+                 (setq m1-par-ready nil
+                       m1-par-res nil
+                       m1-go-t0 nil
+                       m1-par-p nil
+                       m1-par-w nil)
+                 (setq m1-par-p (make-process
+                                 :name "m1-par-stp"
+                                 :command '("sh" "-c" "IFS= read -r _go; sleep 0.08; kill -STOP $$; sleep 30")
+                                 :connection-type 'pipe))
+                 (set-process-thread m1-par-p nil)
+                 (setq m1-par-w (neomacs-make-parallel-thread
+                                 (byte-compile
+                                  (lambda ()
+                                    (setq m1-par-ready t)
+                                    (accept-process-output m1-par-p 10)
+                                    (setq m1-par-res
+                                          (list (process-status m1-par-p)
+                                                (and m1-go-t0
+                                                     (< (- (float-time) m1-go-t0) 1.2))))))
+                                 "m1-par-W"))
+                 (while (null m1-par-ready) (thread-yield))
+                 t)"#,
+        ),
+        "t",
     );
-    assert_eq!(out, "(t stop t)");
+
+    // Deterministically wait until `m1-par-w` has parked in `Wait::ParallelSelect`
+    // before releasing the child's `kill -STOP $$` and entering Main's `(sit-for 2)`.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !ev.has_parked_parallel_select_for_test() && std::time::Instant::now() < deadline {
+        let _ = eval_lexical(&mut ev, "(thread-yield)");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let parked = ev.has_parked_parallel_select_for_test();
+    let parks_after = ev.green_parallel_select_parks_for_test();
+    if !parked || parks_after <= parks_before {
+        let _ = eval_lexical(&mut ev, "(when m1-par-p (delete-process m1-par-p))");
+    }
     assert!(
-        ev.green_parallel_select_parks_for_test() > parks_before,
+        parked,
+        "M1: parallel worker must observably park in Wait::ParallelSelect before SIGSTOP"
+    );
+    assert!(
+        parks_after > parks_before,
         "M1: parallel worker must have parked in Wait::ParallelSelect"
     );
+
+    let out = eval_lexical(
+        &mut ev,
+        r#"(unwind-protect
+               (progn
+                 (setq m1-go-t0 (float-time))
+                 (process-send-string m1-par-p "go\n")
+                 (sit-for 2)
+                 (thread-join m1-par-w)
+                 (cons (neomacs-thread-parallel-p m1-par-w) m1-par-res))
+             (when m1-par-p (delete-process m1-par-p)))"#,
+    );
+    assert_eq!(out, "(t stop t)");
 }
 
 /// P2b r12 M2 (`#22630`): While Main is blocked inside the host-service

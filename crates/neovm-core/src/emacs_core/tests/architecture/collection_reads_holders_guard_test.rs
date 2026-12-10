@@ -20,8 +20,20 @@
 //!   certificate-bearing type fails closed so aliases/renames cannot bypass the
 //!   guard.
 //! - Any certificate-bearing field added to `LayoutEngine`, `WindowLayoutQueryEngine`,
-//!   `RedisplayRuntime`, `Buffer`, or `BufferManagerStorage` fails the release-site
-//!   AST check unless the corresponding release/kill method clears it.
+//!   `RedisplayRuntime`, `Buffer`, or `BufferStorage` fails the release-site
+//!   AST check unless the corresponding release/kill method semantically clears
+//!   or delegates release of that field (L1: mere field reads such as
+//!   `self.field.len()` or `store_word_wrap_policy_cache(Some(...))` fail).
+//!
+//! Known inherent AST-level limits (L2):
+//! - Type erasure via `dyn Trait` / `impl Trait` (for example `Box<dyn Any>`):
+//!   erased trait objects do not carry nominal type paths in the AST.
+//! - `static` items and thread-local macro bodies are not visited (for example,
+//!   `cursor_source_dependencies.rs`'s `ACTIVE` thread-local is a scoped
+//!   capture, not a retained cache).
+//! - Unimported non-unique type aliases across distinct files in the same crate
+//!   cannot be disambiguated purely syntactically without full rustc name
+//!   resolution.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -106,6 +118,7 @@ fn workspace_crate_reachability(root: &Path) -> BTreeMap<String, BTreeSet<String
         let text = std::fs::read_to_string(&cargo_toml)
             .unwrap_or_else(|err| panic!("read {}: {err}", cargo_toml.display()));
         let mut in_deps = false;
+        let mut active_table_dep: Option<String> = None;
         let deps = direct.entry(crate_name.clone()).or_default();
         deps.insert(crate_name);
         for raw_line in text.lines() {
@@ -114,18 +127,60 @@ fn workspace_crate_reachability(root: &Path) -> BTreeMap<String, BTreeSet<String
                 continue;
             }
             if line.starts_with('[') && line.ends_with(']') {
-                let header = &line[1..line.len() - 1].trim();
-                in_deps = *header == "dependencies"
+                let header = line[1..line.len() - 1].trim();
+                in_deps = header == "dependencies"
                     || (header.starts_with("target.") && header.ends_with(".dependencies"));
+                active_table_dep = if let Some(rest) = header.strip_prefix("dependencies.") {
+                    Some(rest.split('.').next().unwrap_or("").trim().to_string())
+                } else if header.starts_with("target.") {
+                    header
+                        .split_once(".dependencies.")
+                        .map(|(_, rest)| rest.split('.').next().unwrap_or("").trim().to_string())
+                } else {
+                    None
+                };
+                if let Some(dep) = &active_table_dep
+                    && !dep.is_empty()
+                {
+                    deps.insert(dep.clone());
+                }
+                continue;
+            }
+            if active_table_dep.is_some() {
+                if let Some((lhs, rhs)) = line.split_once('=')
+                    && lhs.trim() == "package"
+                {
+                    let pkg = rhs.trim().trim_matches('"').trim_matches('\'');
+                    if !pkg.is_empty() {
+                        deps.insert(pkg.to_string());
+                    }
+                }
                 continue;
             }
             if !in_deps {
                 continue;
             }
-            if let Some((lhs, _)) = line.split_once('=') {
+            if let Some((lhs, rhs)) = line.split_once('=') {
                 let dep = lhs.trim().split('.').next().unwrap_or("").trim();
                 if !dep.is_empty() {
                     deps.insert(dep.to_string());
+                }
+                // Handle inline `foo = { package = "actual-crate", ... }`.
+                if let Some((_, after_pkg)) = rhs.split_once("package") {
+                    let after_eq = after_pkg.trim_start().strip_prefix('=');
+                    if let Some(val) = after_eq {
+                        let pkg = val
+                            .trim_start()
+                            .split([',', '}'])
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .trim_matches('"')
+                            .trim_matches('\'');
+                        if !pkg.is_empty() {
+                            deps.insert(pkg.to_string());
+                        }
+                    }
                 }
             }
         }
@@ -192,6 +247,9 @@ fn collect_owned_type_paths(ty: &syn::Type, out: &mut Vec<Vec<String>>) {
     match ty {
         syn::Type::Reference(_) | syn::Type::Ptr(_) => {}
         syn::Type::Path(type_path) => {
+            if let Some(qself) = &type_path.qself {
+                collect_owned_type_paths(&qself.ty, out);
+            }
             let segs: Vec<String> = type_path
                 .path
                 .segments
@@ -495,6 +553,10 @@ struct ClosureResult {
     holders: BTreeSet<(String, String, String)>,
     aliases: BTreeSet<(String, String)>,
     renames: BTreeSet<(String, String, String)>,
+    cert_types: BTreeSet<CertType>,
+    global_def_counts: BTreeMap<String, usize>,
+    file_imports: BTreeMap<String, BTreeSet<String>>,
+    reach: BTreeMap<String, BTreeSet<String>>,
 }
 
 fn compute_transitive_collection_reads_closure() -> ClosureResult {
@@ -628,6 +690,10 @@ fn compute_transitive_collection_reads_closure() -> ClosureResult {
         holders,
         aliases,
         renames,
+        cert_types,
+        global_def_counts,
+        file_imports,
+        reach,
     }
 }
 
@@ -1086,34 +1152,12 @@ fn production_collection_reads_holders_match_audited_era_release_inventory() {
     }
 }
 
-/// Extract all `self.<field>` field names referenced inside a named method on a
-/// named `impl <TypeName>` block.
-fn method_touched_self_fields(file: &Path, impl_type: &str, method_name: &str) -> BTreeSet<String> {
-    struct FieldCollector {
-        fields: BTreeSet<String>,
-        calls: BTreeSet<String>,
-    }
-    impl<'ast> Visit<'ast> for FieldCollector {
-        fn visit_expr_field(&mut self, node: &'ast syn::ExprField) {
-            if let syn::Expr::Path(p) = &*node.base
-                && p.path.is_ident("self")
-                && let syn::Member::Named(ident) = &node.member
-            {
-                self.fields.insert(ident.to_string());
-            }
-            syn::visit::visit_expr_field(self, node);
-        }
-        fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
-            self.calls.insert(node.method.to_string());
-            syn::visit::visit_expr_method_call(self, node);
-        }
-    }
-
+fn find_impl_method_block(file: &Path, impl_type: &str, method_name: &str) -> syn::Block {
     let text = std::fs::read_to_string(file)
         .unwrap_or_else(|err| panic!("read {}: {err}", file.display()));
     let parsed =
         syn::parse_file(&text).unwrap_or_else(|err| panic!("parse {}: {err}", file.display()));
-    for item in &parsed.items {
+    for item in parsed.items {
         let syn::Item::Impl(item_impl) = item else {
             continue;
         };
@@ -1128,17 +1172,12 @@ fn method_touched_self_fields(file: &Path, impl_type: &str, method_name: &str) -
         {
             continue;
         }
-        for impl_item in &item_impl.items {
+        for impl_item in item_impl.items {
             let syn::ImplItem::Fn(func) = impl_item else {
                 continue;
             };
             if func.sig.ident == method_name {
-                let mut collector = FieldCollector {
-                    fields: BTreeSet::new(),
-                    calls: BTreeSet::new(),
-                };
-                collector.visit_block(&func.block);
-                return collector.fields;
+                return func.block;
             }
         }
     }
@@ -1148,53 +1187,317 @@ fn method_touched_self_fields(file: &Path, impl_type: &str, method_name: &str) -
     );
 }
 
-fn method_called_names(file: &Path, impl_type: &str, method_name: &str) -> BTreeSet<String> {
-    struct CallCollector {
-        calls: BTreeSet<String>,
+fn self_field_name(expr: &syn::Expr) -> Option<String> {
+    match expr {
+        syn::Expr::Field(field) => {
+            if let syn::Expr::Path(p) = &*field.base
+                && p.path.is_ident("self")
+                && let syn::Member::Named(ident) = &field.member
+            {
+                Some(ident.to_string())
+            } else {
+                None
+            }
+        }
+        syn::Expr::Paren(p) => self_field_name(&p.expr),
+        syn::Expr::Group(g) => self_field_name(&g.expr),
+        _ => None,
     }
-    impl<'ast> Visit<'ast> for CallCollector {
+}
+
+fn is_none_expr(expr: &syn::Expr) -> bool {
+    match expr {
+        syn::Expr::Path(p) => p
+            .path
+            .segments
+            .last()
+            .is_some_and(|seg| seg.ident == "None"),
+        syn::Expr::Paren(p) => is_none_expr(&p.expr),
+        syn::Expr::Group(g) => is_none_expr(&g.expr),
+        _ => false,
+    }
+}
+
+/// Whether `rhs` in `self.<field> = <rhs>` is a clearing/reset value:
+/// - `None`
+/// - `Default::default()` / `Type::default()` / `Vec::new()`
+/// - a unit enum variant path (e.g. `QueryRowCoverage::Complete`,
+///   `QueryBodyCacheState::Disabled`) containing at least two path segments.
+fn is_clearing_assign_rhs(expr: &syn::Expr) -> bool {
+    match expr {
+        syn::Expr::Paren(p) => is_clearing_assign_rhs(&p.expr),
+        syn::Expr::Group(g) => is_clearing_assign_rhs(&g.expr),
+        syn::Expr::Path(p) => {
+            let segs = &p.path.segments;
+            is_none_expr(expr) || segs.len() >= 2
+        }
+        syn::Expr::Call(call) => {
+            if !call.args.is_empty() {
+                return false;
+            }
+            if let syn::Expr::Path(p) = &*call.func {
+                p.path
+                    .segments
+                    .last()
+                    .is_some_and(|seg| seg.ident == "default" || seg.ident == "new")
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Extract `self.<field>` names that are semantically CLEARED in `block` (L1):
+/// - `self.<field> = <clearing rhs>` (`None`, `::default()`, `::new()`, unit variant)
+/// - `self.<field>.clear()` / `self.<field>.take()` /
+///   `self.<field>.release_observation_certificates()`
+///
+/// Mere reads (such as `let _ = self.field.len();`) are NOT accepted.
+fn cleared_self_fields_in_block(block: &syn::Block) -> BTreeSet<String> {
+    struct ClearCollector {
+        fields: BTreeSet<String>,
+    }
+    impl<'ast> Visit<'ast> for ClearCollector {
+        fn visit_expr_assign(&mut self, node: &'ast syn::ExprAssign) {
+            if let Some(name) = self_field_name(&node.left)
+                && is_clearing_assign_rhs(&node.right)
+            {
+                self.fields.insert(name);
+            }
+            syn::visit::visit_expr_assign(self, node);
+        }
+
         fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
-            self.calls.insert(node.method.to_string());
+            let method = node.method.to_string();
+            if matches!(
+                method.as_str(),
+                "clear" | "take" | "release_observation_certificates"
+            ) && node.args.is_empty()
+                && let Some(name) = self_field_name(&node.receiver)
+            {
+                self.fields.insert(name);
+            }
             syn::visit::visit_expr_method_call(self, node);
         }
     }
 
-    let text = std::fs::read_to_string(file)
-        .unwrap_or_else(|err| panic!("read {}: {err}", file.display()));
-    let parsed =
-        syn::parse_file(&text).unwrap_or_else(|err| panic!("parse {}: {err}", file.display()));
-    for item in &parsed.items {
-        let syn::Item::Impl(item_impl) = item else {
-            continue;
-        };
-        let syn::Type::Path(tp) = &*item_impl.self_ty else {
-            continue;
-        };
-        if !tp
-            .path
-            .segments
-            .last()
-            .is_some_and(|seg| seg.ident == impl_type)
-        {
-            continue;
-        }
-        for impl_item in &item_impl.items {
-            let syn::ImplItem::Fn(func) = impl_item else {
-                continue;
-            };
-            if func.sig.ident == method_name {
-                let mut collector = CallCollector {
-                    calls: BTreeSet::new(),
-                };
-                collector.visit_block(&func.block);
-                return collector.calls;
+    let mut collector = ClearCollector {
+        fields: BTreeSet::new(),
+    };
+    collector.visit_block(block);
+    collector.fields
+}
+
+/// Extract `self.<field>` names whose `RefCell` is mutably borrowed via
+/// `let mut <local> = self.<field>.try_borrow_mut()...;` (or `.borrow_mut()`)
+/// AND where `<local>` (or a pattern binding unwrapped from `<local>`, such as
+/// `let EngineSlot::Idle(engine) = &mut *slot` or
+/// `if let Some(q) = reentrant.as_mut()`) invokes `.<release_method>()` (L1).
+fn mutably_delegated_self_fields_in_block(
+    block: &syn::Block,
+    release_method: &str,
+) -> BTreeSet<String> {
+    fn collect_pat_idents(pat: &syn::Pat, out: &mut Vec<String>) {
+        match pat {
+            syn::Pat::Ident(pi) => out.push(pi.ident.to_string()),
+            syn::Pat::TupleStruct(ts) => {
+                for elem in &ts.elems {
+                    collect_pat_idents(elem, out);
+                }
             }
+            syn::Pat::Struct(st) => {
+                for f in &st.fields {
+                    collect_pat_idents(&f.pat, out);
+                }
+            }
+            syn::Pat::Tuple(t) => {
+                for elem in &t.elems {
+                    collect_pat_idents(elem, out);
+                }
+            }
+            syn::Pat::Reference(r) => collect_pat_idents(&r.pat, out),
+            syn::Pat::Type(t) => collect_pat_idents(&t.pat, out),
+            syn::Pat::Paren(p) => collect_pat_idents(&p.pat, out),
+            _ => {}
         }
     }
-    panic!(
-        "could not find `impl {impl_type} {{ fn {method_name} }}` in {}",
-        file.display()
-    );
+
+    fn root_ident_of_expr(expr: &syn::Expr) -> Option<String> {
+        match expr {
+            syn::Expr::Path(p) => p.path.get_ident().map(|i| i.to_string()),
+            syn::Expr::Reference(r) => root_ident_of_expr(&r.expr),
+            syn::Expr::Unary(u) => root_ident_of_expr(&u.expr),
+            syn::Expr::Try(t) => root_ident_of_expr(&t.expr),
+            syn::Expr::Paren(p) => root_ident_of_expr(&p.expr),
+            syn::Expr::Group(g) => root_ident_of_expr(&g.expr),
+            syn::Expr::MethodCall(mc) => root_ident_of_expr(&mc.receiver),
+            _ => None,
+        }
+    }
+
+    fn borrowed_self_field(expr: &syn::Expr) -> Option<String> {
+        match expr {
+            syn::Expr::Try(t) => borrowed_self_field(&t.expr),
+            syn::Expr::Paren(p) => borrowed_self_field(&p.expr),
+            syn::Expr::Group(g) => borrowed_self_field(&g.expr),
+            syn::Expr::MethodCall(mc) => {
+                let m = mc.method.to_string();
+                if matches!(m.as_str(), "try_borrow_mut" | "borrow_mut") {
+                    self_field_name(&mc.receiver)
+                } else {
+                    borrowed_self_field(&mc.receiver)
+                }
+            }
+            _ => None,
+        }
+    }
+
+    struct DelegateCollector<'a> {
+        release_method: &'a str,
+        /// Maps each local variable name back to the `self.<field>` it borrows from.
+        var_to_field: BTreeMap<String, String>,
+        released_fields: BTreeSet<String>,
+    }
+
+    impl<'ast> Visit<'ast> for DelegateCollector<'_> {
+        fn visit_local(&mut self, node: &'ast syn::Local) {
+            if let Some(init) = &node.init {
+                let field_opt = borrowed_self_field(&init.expr).or_else(|| {
+                    root_ident_of_expr(&init.expr).and_then(|v| self.var_to_field.get(&v).cloned())
+                });
+                if let Some(field) = field_opt {
+                    let mut idents = Vec::new();
+                    collect_pat_idents(&node.pat, &mut idents);
+                    for id in idents {
+                        self.var_to_field.insert(id, field.clone());
+                    }
+                }
+            }
+            syn::visit::visit_local(self, node);
+        }
+
+        fn visit_expr_let(&mut self, node: &'ast syn::ExprLet) {
+            if let Some(v) = root_ident_of_expr(&node.expr)
+                && let Some(field) = self.var_to_field.get(&v).cloned()
+            {
+                let mut idents = Vec::new();
+                collect_pat_idents(&node.pat, &mut idents);
+                for id in idents {
+                    self.var_to_field.insert(id, field.clone());
+                }
+            }
+            syn::visit::visit_expr_let(self, node);
+        }
+
+        fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+            if node.method == self.release_method
+                && node.args.is_empty()
+                && let Some(v) = root_ident_of_expr(&node.receiver)
+                && let Some(field) = self.var_to_field.get(&v)
+            {
+                self.released_fields.insert(field.clone());
+            }
+            syn::visit::visit_expr_method_call(self, node);
+        }
+    }
+
+    let mut collector = DelegateCollector {
+        release_method,
+        var_to_field: BTreeMap::new(),
+        released_fields: BTreeSet::new(),
+    };
+    collector.visit_block(block);
+    collector.released_fields
+}
+
+/// Whether `block` contains a call `self.<method_name>(None)` (L1: rejects
+/// `Some(x)` or arbitrary arguments).
+fn has_self_call_with_none_arg(block: &syn::Block, method_name: &str) -> bool {
+    struct NoneCallFinder<'a> {
+        method_name: &'a str,
+        found: bool,
+    }
+    impl<'ast> Visit<'ast> for NoneCallFinder<'_> {
+        fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+            if node.method == self.method_name
+                && node.args.len() == 1
+                && let syn::Expr::Path(p) = &*node.receiver
+                && p.path.is_ident("self")
+                && is_none_expr(&node.args[0])
+            {
+                self.found = true;
+            }
+            syn::visit::visit_expr_method_call(self, node);
+        }
+    }
+    let mut finder = NoneCallFinder {
+        method_name,
+        found: false,
+    };
+    finder.visit_block(block);
+    finder.found
+}
+
+/// Extract `self.<field>` names iterated via `for <var> in self.<field>.values()`
+/// (or `.values_mut()` / `.iter()`) where the loop body calls
+/// `<var>.<clear_method>(None)` (L1: rejects mere `self.dead_buffers.len()` or
+/// `Some(x)`).
+fn iterated_none_cleared_self_fields_in_block(
+    block: &syn::Block,
+    clear_method: &str,
+) -> BTreeSet<String> {
+    struct LoopClearFinder<'a> {
+        clear_method: &'a str,
+        cleared_fields: BTreeSet<String>,
+    }
+    impl<'ast> Visit<'ast> for LoopClearFinder<'_> {
+        fn visit_expr_for_loop(&mut self, node: &'ast syn::ExprForLoop) {
+            if let syn::Pat::Ident(loop_var) = &*node.pat
+                && let syn::Expr::MethodCall(iter_call) = &*node.expr
+                && matches!(
+                    iter_call.method.to_string().as_str(),
+                    "values" | "values_mut" | "iter" | "iter_mut"
+                )
+                && let Some(field) = self_field_name(&iter_call.receiver)
+            {
+                struct BodyCheck<'b> {
+                    var: String,
+                    clear_method: &'b str,
+                    ok: bool,
+                }
+                impl<'ast> Visit<'ast> for BodyCheck<'_> {
+                    fn visit_expr_method_call(&mut self, mc: &'ast syn::ExprMethodCall) {
+                        if mc.method == self.clear_method
+                            && mc.args.len() == 1
+                            && let syn::Expr::Path(p) = &*mc.receiver
+                            && p.path.is_ident(&self.var)
+                            && is_none_expr(&mc.args[0])
+                        {
+                            self.ok = true;
+                        }
+                        syn::visit::visit_expr_method_call(self, mc);
+                    }
+                }
+                let mut body_check = BodyCheck {
+                    var: loop_var.ident.to_string(),
+                    clear_method: self.clear_method,
+                    ok: false,
+                };
+                body_check.visit_block(&node.body);
+                if body_check.ok {
+                    self.cleared_fields.insert(field);
+                }
+            }
+            syn::visit::visit_expr_for_loop(self, node);
+        }
+    }
+    let mut finder = LoopClearFinder {
+        clear_method,
+        cleared_fields: BTreeSet::new(),
+    };
+    finder.visit_block(block);
+    finder.cleared_fields
 }
 
 #[test]
@@ -1202,8 +1505,8 @@ fn root_certificate_holders_clear_every_certificate_field_in_release_methods() {
     let root = workspace_root();
     let closure = compute_transitive_collection_reads_closure();
 
-    // 1. Every certificate-bearing field on `LayoutEngine` MUST be cleared in
-    //    `LayoutEngine::release_observation_certificates(&mut self)`.
+    // 1. Every certificate-bearing field on `LayoutEngine` MUST be semantically
+    //    cleared in `LayoutEngine::release_observation_certificates(&mut self)`.
     let engine_rs = root.join("crates/neomacs-layout-engine/src/engine.rs");
     let layout_engine_cert_fields: BTreeSet<String> = closure
         .holders
@@ -1217,40 +1520,53 @@ fn root_certificate_holders_clear_every_certificate_field_in_release_methods() {
         !layout_engine_cert_fields.is_empty(),
         "expected non-empty LayoutEngine certificate-bearing field set"
     );
-    let released_layout_fields = method_touched_self_fields(
+    let layout_block = find_impl_method_block(
         &engine_rs,
         "LayoutEngine",
         "release_observation_certificates",
     );
+    let released_layout_fields = cleared_self_fields_in_block(&layout_block);
     let missing_layout_fields: Vec<_> = layout_engine_cert_fields
         .difference(&released_layout_fields)
         .collect();
     assert!(
         missing_layout_fields.is_empty(),
-        "LayoutEngine::release_observation_certificates omits certificate-bearing fields: {missing_layout_fields:?}"
+        "LayoutEngine::release_observation_certificates omits or fails to clear certificate-bearing fields: {missing_layout_fields:?}"
     );
 
-    // 2. `WindowLayoutQueryEngine::release_observation_certificates` must clear
-    //    every certificate-bearing field on `WindowLayoutQueryEngine` (`inner`).
-    let query_engine_fields = method_touched_self_fields(
-        &engine_rs,
-        "WindowLayoutQueryEngine",
-        "release_observation_certificates",
-    );
-    let query_engine_calls = method_called_names(
-        &engine_rs,
-        "WindowLayoutQueryEngine",
-        "release_observation_certificates",
-    );
+    // 2. Every certificate-bearing field on `WindowLayoutQueryEngine` (derived
+    //    from the closure, L1) MUST be cleared/released in
+    //    `WindowLayoutQueryEngine::release_observation_certificates`.
+    let query_engine_cert_fields: BTreeSet<String> = closure
+        .holders
+        .iter()
+        .filter(|(f, ty, _)| {
+            f == "crates/neomacs-layout-engine/src/engine.rs" && ty == "WindowLayoutQueryEngine"
+        })
+        .map(|(_, _, field)| field.clone())
+        .collect();
     assert!(
-        query_engine_fields.contains("inner")
-            && query_engine_calls.contains("release_observation_certificates"),
-        "WindowLayoutQueryEngine::release_observation_certificates must release `self.inner`"
+        !query_engine_cert_fields.is_empty(),
+        "expected non-empty WindowLayoutQueryEngine certificate-bearing field set"
+    );
+    let query_engine_block = find_impl_method_block(
+        &engine_rs,
+        "WindowLayoutQueryEngine",
+        "release_observation_certificates",
+    );
+    let released_query_fields = cleared_self_fields_in_block(&query_engine_block);
+    let missing_query_fields: Vec<_> = query_engine_cert_fields
+        .difference(&released_query_fields)
+        .collect();
+    assert!(
+        missing_query_fields.is_empty(),
+        "WindowLayoutQueryEngine::release_observation_certificates omits or fails to release certificate-bearing fields: {missing_query_fields:?}"
     );
 
-    // 3. `RedisplayRuntime::release_observation_certificates` must touch every
-    //    certificate-bearing field on `RedisplayRuntime` (`engine`,
-    //    `reentrant_query_engine`) and delegate to `release_observation_certificates`.
+    // 3. Every certificate-bearing field on `RedisplayRuntime` (derived from
+    //    the closure) MUST be mutably borrowed and delegated to
+    //    `.release_observation_certificates()` in
+    //    `RedisplayRuntime::release_observation_certificates`.
     let redisplay_rs = root.join("crates/neomacs-display-runtime/src/redisplay.rs");
     let redisplay_cert_fields: BTreeSet<String> = closure
         .holders
@@ -1260,24 +1576,52 @@ fn root_certificate_holders_clear_every_certificate_field_in_release_methods() {
         })
         .map(|(_, _, field)| field.clone())
         .collect();
-    let released_redisplay_fields = method_touched_self_fields(
+    assert!(
+        !redisplay_cert_fields.is_empty(),
+        "expected non-empty RedisplayRuntime certificate-bearing field set"
+    );
+    let redisplay_block = find_impl_method_block(
         &redisplay_rs,
         "RedisplayRuntime",
         "release_observation_certificates",
     );
+    let mut released_redisplay_fields = cleared_self_fields_in_block(&redisplay_block);
+    released_redisplay_fields.extend(mutably_delegated_self_fields_in_block(
+        &redisplay_block,
+        "release_observation_certificates",
+    ));
     let missing_redisplay: Vec<_> = redisplay_cert_fields
         .difference(&released_redisplay_fields)
         .collect();
     assert!(
         missing_redisplay.is_empty(),
-        "RedisplayRuntime::release_observation_certificates omits certificate-bearing fields: {missing_redisplay:?}"
+        "RedisplayRuntime::release_observation_certificates omits or fails to delegate certificate-bearing fields: {missing_redisplay:?}"
     );
 
-    // 4. `Buffer::mark_killed_after_local_reset` (N1) must clear
-    //    `word_wrap_policy_cache` via `store_word_wrap_policy_cache(None)`, and
-    //    `BufferManager::clear_all_word_wrap_policy_caches` must sweep EVERY
-    //    certificate-bearing field on `BufferStorage` (`buffers` and `dead_buffers`).
+    // 4. `Buffer`'s certificate-bearing fields (derived from the closure, L1)
+    //    must be cleared at kill time (`Buffer::mark_killed_after_local_reset`
+    //    calling `self.store_word_wrap_policy_cache(None)` with literal `None`),
+    //    and `BufferManager::clear_all_word_wrap_policy_caches` must iterate
+    //    EVERY certificate-bearing field on `BufferStorage` (`buffers`,
+    //    `dead_buffers`) and call `.store_word_wrap_policy_cache(None)`.
     let buffer_rs = root.join("crates/neovm-edit/src/buffer/buffer.rs");
+    let buffer_cert_fields: BTreeSet<String> = closure
+        .holders
+        .iter()
+        .filter(|(f, ty, _)| f == "crates/neovm-edit/src/buffer/buffer.rs" && ty == "Buffer")
+        .map(|(_, _, field)| field.clone())
+        .collect();
+    assert_eq!(
+        buffer_cert_fields,
+        BTreeSet::from(["word_wrap_policy_cache".to_string()]),
+        "Buffer gained or lost certificate-bearing fields; update kill-time release audit: {buffer_cert_fields:?}"
+    );
+    let kill_block = find_impl_method_block(&buffer_rs, "Buffer", "mark_killed_after_local_reset");
+    assert!(
+        has_self_call_with_none_arg(&kill_block, "store_word_wrap_policy_cache"),
+        "Buffer::mark_killed_after_local_reset must call `self.store_word_wrap_policy_cache(None)` at kill time (N1/L1)"
+    );
+
     let buffer_storage_cert_fields: BTreeSet<String> = closure
         .holders
         .iter()
@@ -1288,21 +1632,363 @@ fn root_certificate_holders_clear_every_certificate_field_in_release_methods() {
         !buffer_storage_cert_fields.is_empty(),
         "expected non-empty BufferStorage certificate-bearing field set"
     );
-    let kill_calls = method_called_names(&buffer_rs, "Buffer", "mark_killed_after_local_reset");
-    assert!(
-        kill_calls.contains("store_word_wrap_policy_cache"),
-        "Buffer::mark_killed_after_local_reset must clear word_wrap_policy_cache at kill time (N1)"
-    );
-    let mgr_clear_fields = method_touched_self_fields(
+    let mgr_clear_block = find_impl_method_block(
         &buffer_rs,
         "BufferManager",
         "clear_all_word_wrap_policy_caches",
     );
+    let mgr_cleared_fields = iterated_none_cleared_self_fields_in_block(
+        &mgr_clear_block,
+        "store_word_wrap_policy_cache",
+    );
     let missing_buffer_storage_fields: Vec<_> = buffer_storage_cert_fields
-        .difference(&mgr_clear_fields)
+        .difference(&mgr_cleared_fields)
         .collect();
     assert!(
         missing_buffer_storage_fields.is_empty(),
-        "BufferManager::clear_all_word_wrap_policy_caches omits BufferStorage certificate-bearing fields: {missing_buffer_storage_fields:?}"
+        "BufferManager::clear_all_word_wrap_policy_caches fails to clear BufferStorage certificate-bearing fields with None: {missing_buffer_storage_fields:?}"
     );
+}
+
+/// Negative controls for L1: prove that mere field reads, non-None stores, and
+/// non-clearing borrows are rejected by the AST release checkers.
+#[test]
+fn release_site_ast_checkers_reject_reads_and_non_none_stores() {
+    let read_only: syn::Block = syn::parse_quote!({
+        let _ = self.prepared_viewports.len();
+        self.retained_frame = Some(x);
+    });
+    assert!(
+        cleared_self_fields_in_block(&read_only).is_empty(),
+        "mere `.len()` read or `Some(...)` assignment must NOT count as clearing"
+    );
+
+    let real_clear: syn::Block = syn::parse_quote!({
+        self.prepared_viewports = PreparedViewports::default();
+        self.window_snapshots.clear();
+        self.retained_frame = None;
+        self.inner.release_observation_certificates();
+    });
+    assert_eq!(
+        cleared_self_fields_in_block(&real_clear),
+        BTreeSet::from([
+            "prepared_viewports".to_string(),
+            "window_snapshots".to_string(),
+            "retained_frame".to_string(),
+            "inner".to_string(),
+        ])
+    );
+
+    let bad_store: syn::Block = syn::parse_quote!({
+        self.store_word_wrap_policy_cache(Some(policy));
+    });
+    assert!(
+        !has_self_call_with_none_arg(&bad_store, "store_word_wrap_policy_cache"),
+        "`store_word_wrap_policy_cache(Some(...))` must be rejected"
+    );
+
+    let bad_loop: syn::Block = syn::parse_quote!({
+        let _ = self.dead_buffers.len();
+        for buffer in self.buffers.values() {
+            buffer.store_word_wrap_policy_cache(Some(p));
+        }
+    });
+    assert!(
+        iterated_none_cleared_self_fields_in_block(&bad_loop, "store_word_wrap_policy_cache")
+            .is_empty(),
+        "mere `dead_buffers.len()` or `Some(p)` loop must be rejected"
+    );
+
+    let bad_delegate: syn::Block = syn::parse_quote!({
+        let slot = self.engine.try_borrow()?;
+        let _ = slot;
+    });
+    assert!(
+        mutably_delegated_self_fields_in_block(&bad_delegate, "release_observation_certificates")
+            .is_empty(),
+        "non-mut borrow without delegating release must be rejected"
+    );
+}
+
+/// Production sites explicitly allowed to call the fail-closed `Pinned`
+/// `collection_reads::capture` / `collection_reads::capture_normalized` entry
+/// points (currently empty: every production capture must classify its holder
+/// explicitly via `capture_for_memo` / `capture_normalized_for_memo`, or be
+/// audited and added here if a genuinely non-releasable `Pinned` production
+/// holder is ever justified).
+const ALLOWED_PINNED_PRODUCTION_CAPTURE_SITES: &[(&str, &str)] = &[];
+
+struct PinnedCaptureVisitor {
+    file: String,
+    imported_pinned_idents: BTreeSet<String>,
+    violations: BTreeSet<(String, String)>,
+}
+
+impl PinnedCaptureVisitor {
+    fn collect_use_tree(&mut self, prefix: &mut Vec<String>, tree: &syn::UseTree) {
+        match tree {
+            syn::UseTree::Path(path) => {
+                prefix.push(path.ident.to_string());
+                self.collect_use_tree(prefix, &path.tree);
+                prefix.pop();
+            }
+            syn::UseTree::Name(name) => {
+                let ident = name.ident.to_string();
+                if prefix.last().is_some_and(|seg| seg == "collection_reads")
+                    && matches!(ident.as_str(), "capture" | "capture_normalized")
+                {
+                    self.imported_pinned_idents.insert(ident.clone());
+                    self.violations
+                        .insert((self.file.clone(), format!("use collection_reads::{ident}")));
+                }
+            }
+            syn::UseTree::Rename(rename) => {
+                let ident = rename.ident.to_string();
+                let alias = rename.rename.to_string();
+                if prefix.last().is_some_and(|seg| seg == "collection_reads")
+                    && matches!(ident.as_str(), "capture" | "capture_normalized")
+                {
+                    self.imported_pinned_idents.insert(alias.clone());
+                    self.violations.insert((
+                        self.file.clone(),
+                        format!("use collection_reads::{ident} as {alias}"),
+                    ));
+                }
+            }
+            syn::UseTree::Glob(_) => {
+                if prefix.last().is_some_and(|seg| seg == "collection_reads") {
+                    self.violations
+                        .insert((self.file.clone(), "use collection_reads::*".to_string()));
+                }
+            }
+            syn::UseTree::Group(group) => {
+                for item in &group.items {
+                    self.collect_use_tree(prefix, item);
+                }
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for PinnedCaptureVisitor {
+    fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        if is_cfg_test(&item.attrs) {
+            return;
+        }
+        syn::visit::visit_item_mod(self, item);
+    }
+
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        if is_cfg_test(&item.attrs) {
+            return;
+        }
+        syn::visit::visit_item_fn(self, item);
+    }
+
+    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        if is_cfg_test(&item.attrs) {
+            return;
+        }
+        syn::visit::visit_impl_item_fn(self, item);
+    }
+
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        if is_cfg_test(&item.attrs) {
+            return;
+        }
+        syn::visit::visit_item_impl(self, item);
+    }
+
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        if is_cfg_test(&item.attrs) {
+            return;
+        }
+        let mut prefix = Vec::new();
+        self.collect_use_tree(&mut prefix, &item.tree);
+    }
+
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if let syn::Expr::Path(expr_path) = call.func.as_ref() {
+            let segs: Vec<String> = expr_path
+                .path
+                .segments
+                .iter()
+                .map(|s| s.ident.to_string())
+                .collect();
+            let last = segs.last().map(String::as_str);
+            let prev = segs
+                .len()
+                .checked_sub(2)
+                .and_then(|idx| segs.get(idx))
+                .map(String::as_str);
+            if prev == Some("collection_reads")
+                && matches!(last, Some("capture" | "capture_normalized"))
+            {
+                self.violations
+                    .insert((self.file.clone(), format!("{}()", segs.join("::"))));
+            } else if segs.len() == 1
+                && let Some(ident) = last
+                && self.imported_pinned_idents.contains(ident)
+            {
+                self.violations
+                    .insert((self.file.clone(), format!("{ident}()")));
+            }
+        }
+        syn::visit::visit_expr_call(self, call);
+    }
+}
+
+/// LOW-2 classification guard: forbid production calls or imports of the
+/// fail-closed `Pinned` `collection_reads::capture` /
+/// `collection_reads::capture_normalized` entry points outside an explicit
+/// allowlist, so a new released memo cache cannot silently classify itself as
+/// `Pinned` and block parallel era admission in GUI sessions.
+#[test]
+fn architecture_production_collection_reads_captures_classify_holder_explicitly() {
+    let mut violations: BTreeSet<(String, String)> = BTreeSet::new();
+    for (relative, _crate_name, path) in workspace_production_source_files() {
+        if relative == "crates/neovm-value/src/tagged/collection_reads.rs" {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+        let parsed = syn::parse_file(&text).unwrap_or_else(|err| panic!("parse {relative}: {err}"));
+        let mut visitor = PinnedCaptureVisitor {
+            file: relative,
+            imported_pinned_idents: BTreeSet::new(),
+            violations: BTreeSet::new(),
+        };
+        visitor.visit_file(&parsed);
+        violations.extend(visitor.violations);
+    }
+    let expected: BTreeSet<(String, String)> = ALLOWED_PINNED_PRODUCTION_CAPTURE_SITES
+        .iter()
+        .map(|(f, site)| (f.to_string(), site.to_string()))
+        .collect();
+    if violations != expected {
+        let added: Vec<_> = violations.difference(&expected).collect();
+        let removed: Vec<_> = expected.difference(&violations).collect();
+        panic!(
+            "Production `collection_reads::capture` / `capture_normalized` sites diverged from allowlist!\n\
+             Added (use `capture_for_memo` / `capture_normalized_for_memo` for released caches, or audit and allowlist genuinely Pinned holders): {added:#?}\n\
+             Removed (stale allowlist entries): {removed:#?}"
+        );
+    }
+}
+
+/// Exact audited inventory of production `thread_local!` statics whose type
+/// transitively owns a `CollectionReads` certificate.
+///
+/// `cursor_source_dependencies::ACTIVE` is scoped to a `Capture` RAII guard
+/// (cleared on drop and across `Pause` around Lisp callbacks); if a bug ever
+/// leaks it across a redisplay pass, `live_admission` refuses era open with a
+/// permanent `ObservationCertificateReleaseSurvivor` diagnostic.
+const ALLOWED_TLS_COLLECTION_READS_STATICS: &[(&str, &str)] = &[(
+    "crates/neomacs-layout-engine/src/cursor_source_dependencies.rs",
+    "ACTIVE",
+)];
+
+struct TlsStaticVisitor<'a> {
+    file: String,
+    crate_name: String,
+    closure: &'a ClosureResult,
+    found: BTreeSet<(String, String)>,
+}
+
+impl<'ast> Visit<'ast> for TlsStaticVisitor<'_> {
+    fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        if is_cfg_test(&item.attrs) {
+            return;
+        }
+        syn::visit::visit_item_mod(self, item);
+    }
+
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        if is_cfg_test(&item.attrs) {
+            return;
+        }
+        syn::visit::visit_item_fn(self, item);
+    }
+
+    fn visit_item_macro(&mut self, item: &'ast syn::ItemMacro) {
+        if is_cfg_test(&item.attrs) {
+            return;
+        }
+        if item
+            .mac
+            .path
+            .segments
+            .last()
+            .is_some_and(|s| s.ident == "thread_local")
+        {
+            let parser = |input: syn::parse::ParseStream<'_>| -> syn::Result<Vec<syn::ItemStatic>> {
+                let mut statics = Vec::new();
+                while !input.is_empty() {
+                    statics.push(input.parse::<syn::ItemStatic>()?);
+                }
+                Ok(statics)
+            };
+            if let Ok(statics) = syn::parse::Parser::parse2(parser, item.mac.tokens.clone()) {
+                for st in statics {
+                    if is_cfg_test(&st.attrs) {
+                        continue;
+                    }
+                    let mut paths = Vec::new();
+                    collect_owned_type_paths(&st.ty, &mut paths);
+                    let holds_cert = paths.iter().any(|path| {
+                        self.closure.cert_types.iter().any(|cert| {
+                            path_matches_cert_type(
+                                &self.closure.reach,
+                                path,
+                                &self.file,
+                                &self.crate_name,
+                                cert,
+                                &self.closure.global_def_counts,
+                                &self.closure.file_imports,
+                            )
+                        })
+                    });
+                    if holds_cert {
+                        self.found.insert((self.file.clone(), st.ident.to_string()));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// LOW-2 TLS complement to `production_collection_reads_holders_match_audited_era_release_inventory`:
+/// struct/enum field scanning alone does not inspect `thread_local!` statics
+/// such as `cursor_source_dependencies::ACTIVE`. Audit every production
+/// `thread_local!` static whose type transitively contains `CollectionReads`.
+#[test]
+fn architecture_production_thread_local_collection_reads_holders_are_audited() {
+    let closure = compute_transitive_collection_reads_closure();
+    let mut found: BTreeSet<(String, String)> = BTreeSet::new();
+    for (relative, crate_name, path) in workspace_production_source_files() {
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+        let parsed = syn::parse_file(&text).unwrap_or_else(|err| panic!("parse {relative}: {err}"));
+        let mut visitor = TlsStaticVisitor {
+            file: relative,
+            crate_name,
+            closure: &closure,
+            found: BTreeSet::new(),
+        };
+        visitor.visit_file(&parsed);
+        found.extend(visitor.found);
+    }
+    let expected: BTreeSet<(String, String)> = ALLOWED_TLS_COLLECTION_READS_STATICS
+        .iter()
+        .map(|(f, name)| (f.to_string(), name.to_string()))
+        .collect();
+    if found != expected {
+        let added: Vec<_> = found.difference(&expected).collect();
+        let removed: Vec<_> = expected.difference(&found).collect();
+        panic!(
+            "Production `thread_local!` statics holding `CollectionReads` diverged from audited inventory!\n\
+             Added: {added:#?}\n\
+             Removed: {removed:#?}"
+        );
+    }
 }

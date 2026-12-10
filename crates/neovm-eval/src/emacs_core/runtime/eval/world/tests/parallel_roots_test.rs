@@ -273,7 +273,6 @@ fn assert_unreachable_native_fixture_is_admitted_and_drained(
     );
 }
 
-#[cfg(not(feature = "gc-memory-telemetry"))]
 #[test]
 fn a5_admission_admits_a_native_resource_fixture_and_the_stopped_major_drains_it() {
     // No finalizer: admission must not depend on a callback being present.
@@ -286,11 +285,216 @@ fn a5_admission_admits_a_native_resource_fixture_and_the_stopped_major_drains_it
 }
 
 #[test]
-fn a5_admission_still_refuses_a_sqlite_resource_fixture() {
-    // SQLite remains refused until its GNU-observable DB-lifecycle row lands.
-    unsupported_fixture_refuses_before_registration(|context| {
+fn a5_admission_admits_a_sqlite_resource_fixture_and_the_stopped_major_drains_it() {
+    let mut context = collection_fixture_context();
+    assert_unreachable_native_fixture_is_admitted_and_drained(&mut context, |context| {
         context.tagged_heap.alloc_sqlite(false, 7)
     });
+}
+
+/// B14c: stopped major AND stopped minor with an active peer owner emit all 3
+/// JSONL phases (`collection_begin`, `final_mark`, `sweep_complete`) containing
+/// both `parallel-owner-*` and `stopped-work-*` private buffer inventories, and
+/// clear the overlay before returning to serial mode.
+#[cfg(feature = "gc-memory-telemetry")]
+#[test]
+fn b14c_stopped_major_and_minor_with_peer_owner_emit_complete_telemetry() {
+    let mut context = collection_fixture_context();
+    context.setup_thread_locals();
+    let _cell = context
+        .tagged_heap
+        .alloc_cons(TaggedValue::fixnum(1), TaggedValue::NIL);
+    let keeper = context.issue_green_baton().unwrap();
+    let frozen = context.capture_parallel_legacy_roots(&keeper).unwrap();
+    let heap: *mut neovm_value::tagged::gc::TaggedHeap = context.tagged_heap.heap_root().as_ptr();
+    // SAFETY: sole serial Context with frozen legacy roots and Baton keeper.
+    let collector = unsafe {
+        (*heap).drain_to_quiescent(|heap| {
+            context.seed_registered_mutator_roots_world_stopped(heap);
+        })
+    }
+    .unwrap();
+    let era = ParallelHeapEra::admit_rooted(collector, keeper, frozen)
+        .expect("B14c: era admission succeeds under gc-memory-telemetry");
+    let heap_id = era.heap_identity();
+    let permit = era.register(1, 8).expect("register peer owner");
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let (major_records, minor_records) = std::thread::scope(|scope| {
+        let worker = scope.spawn(move || {
+            let mut mutator = permit.activate(heap_id, 1).expect("activate peer mutator");
+            mutator
+                .enter_native(&[])
+                .expect("publish peer image via enter_native");
+            ready_tx.send(()).unwrap();
+            done_rx.recv().unwrap();
+            mutator.leave_native().expect("leave_native");
+            mutator.retire_rooted(&[]).expect("retire peer mutator");
+        });
+        ready_rx.recv().unwrap();
+        let ((), major_records) =
+            neovm_value::tagged::gc::memory_telemetry::capture_records_for_test(|| {
+                let mut stopped = era.stop().expect("stop for major");
+                let report = era
+                    .collect_stopped(&mut stopped, Baton::collect_parallel_world_roots)
+                    .expect("stopped major succeeds under gc-memory-telemetry");
+                assert!(report.major);
+                assert_eq!(report.frozen_owners, 1, "peer owner 1 must be frozen");
+                stopped.complete().expect("complete major stop");
+            });
+        let ((), minor_records) =
+            neovm_value::tagged::gc::memory_telemetry::capture_records_for_test(|| {
+                let mut stopped = era.stop().expect("stop for minor");
+                let report = era
+                    .collect_stopped_minor(&mut stopped, Baton::collect_parallel_world_roots)
+                    .expect("stopped minor succeeds under gc-memory-telemetry");
+                assert!(!report.major);
+                assert_eq!(report.frozen_owners, 1, "peer owner 1 must be frozen");
+                stopped.complete().expect("complete minor stop");
+            });
+        done_tx.send(()).unwrap();
+        worker.join().unwrap();
+        (major_records, minor_records)
+    });
+
+    for (label, expected_kind, records) in [
+        ("major", "\"kind\":\"major\"", &major_records),
+        ("minor", "\"kind\":\"minor\"", &minor_records),
+    ] {
+        assert_eq!(
+            records.len(),
+            3,
+            "B14c {label}: expected 3 phases, got {}",
+            records.len()
+        );
+        for (idx, phase) in ["collection_begin", "final_mark", "sweep_complete"]
+            .into_iter()
+            .enumerate()
+        {
+            let rec = &records[idx];
+            assert!(
+                rec.contains(&format!("\"phase\":\"{phase}\"")),
+                "B14c {label}[{idx}] missing phase {phase}"
+            );
+            assert!(
+                rec.contains(expected_kind),
+                "B14c {label}[{idx}] missing {expected_kind}"
+            );
+            for buf in [
+                "\"name\":\"parallel-owner-remset\"",
+                "\"name\":\"parallel-owner-roots\"",
+                "\"name\":\"parallel-owner-young-blocks\"",
+                "\"name\":\"stopped-work-roots\"",
+                "\"name\":\"stopped-work-remembered\"",
+            ] {
+                assert!(
+                    rec.contains(buf),
+                    "B14c {label}[{idx}] ({phase}) missing {buf}"
+                );
+            }
+        }
+    }
+
+    let (collector, keeper) = era.finish().expect("finish era");
+    drop(collector);
+    drop(keeper);
+    // Subsequent serial collection must have zero stale stopped-era overlay buffers.
+    let ((), serial_records) =
+        neovm_value::tagged::gc::memory_telemetry::capture_records_for_test(|| {
+            context.gc_collect_exact();
+        });
+    assert!(!serial_records.is_empty());
+    for rec in &serial_records {
+        assert!(
+            !rec.contains("\"name\":\"parallel-owner-")
+                && !rec.contains("\"name\":\"stopped-work-"),
+            "serial telemetry after era finish must not carry stale stopped-era overlay buffers"
+        );
+    }
+}
+
+/// B14a residual (#23142 item 3): `admit_rooted` preserves `RegistrationError::Busy`
+/// when a weak hash table has `test_depth > 0`, and `collect_stopped` defers
+/// cleanly without poisoning the era or advancing `gc_collections` when a
+/// weak hash table reports `test_depth > 0`, then succeeds once cleared.
+#[test]
+fn b14a_admit_and_collect_stopped_defer_safely_when_weak_table_busy_and_recover() {
+    use std::sync::atomic::Ordering;
+
+    let mut context = collection_fixture_context();
+    context.setup_thread_locals();
+    let table = context
+        .eval_str("(setq b14a-busy-ht (make-hash-table :test 'eq :weakness 'key))")
+        .expect("make weak hash table");
+    let ht_ptr = table
+        .as_veclike_ptr()
+        .expect("weak hash table veclike")
+        .cast::<neovm_value::tagged::header::HashTableObj>();
+
+    // Part 1: admission with active `test_depth > 0` returns transient
+    // `RegistrationError::Busy` (not `Publication`) and succeeds once cleared.
+    let keeper = context.issue_green_baton().unwrap();
+    let frozen = context.capture_parallel_legacy_roots(&keeper).unwrap();
+    let heap: *mut neovm_value::tagged::gc::TaggedHeap = context.tagged_heap.heap_root().as_ptr();
+    // SAFETY: sole serial Context with frozen legacy roots and Baton keeper.
+    let collector = unsafe {
+        (*heap).drain_to_quiescent(|heap| {
+            context.seed_registered_mutator_roots_world_stopped(heap);
+        })
+    }
+    .unwrap();
+    // SAFETY: sole serial owner before admission; restored below.
+    unsafe { (*ht_ptr).test_depth.store(1, Ordering::Release) };
+    let failure = match ParallelHeapEra::admit_rooted(collector, keeper, frozen) {
+        Ok(_) => panic!("admit_rooted must defer while weak table test_depth > 0"),
+        Err(failure) => failure,
+    };
+    assert_eq!(
+        *failure.reason(),
+        neovm_value::tagged::gc::RegistrationError::Busy,
+        "B14a (#23142): admit_rooted must preserve Busy, not flatten to Publication"
+    );
+    let (_reason, collector, keeper) = failure.into_parts();
+    unsafe { (*ht_ptr).test_depth.store(0, Ordering::Release) };
+
+    // Part 2: once cleared, admission succeeds; inside an open era, a busy
+    // weak table defers `collect_stopped` without poisoning or advancing
+    // `gc_collections`, and the retry after clearing succeeds cleanly.
+    let frozen2 = context.capture_parallel_legacy_roots(&keeper).unwrap();
+    let era = ParallelHeapEra::admit_rooted(collector, keeper, frozen2)
+        .expect("admission succeeds once test_depth clears");
+    let mut stopped = era.stop().expect("stop era");
+    let cycles_before = era
+        .with_stopped_heap_for_test(
+            &stopped,
+            neovm_value::tagged::gc::TaggedHeap::gc_collections,
+        )
+        .expect("read cycles before");
+    unsafe { (*ht_ptr).test_depth.store(1, Ordering::Release) };
+    assert!(
+        era.collect_stopped(&mut stopped, Baton::collect_parallel_world_roots)
+            .is_err(),
+        "collect_stopped must defer while weak table test_depth > 0"
+    );
+    unsafe { (*ht_ptr).test_depth.store(0, Ordering::Release) };
+    let cycles_after_defer = era
+        .with_stopped_heap_for_test(
+            &stopped,
+            neovm_value::tagged::gc::TaggedHeap::gc_collections,
+        )
+        .expect("read cycles after deferral");
+    assert_eq!(
+        cycles_after_defer, cycles_before,
+        "deferred collect_stopped must not advance gc_collections or poison the era"
+    );
+    let report = era
+        .collect_stopped(&mut stopped, Baton::collect_parallel_world_roots)
+        .expect("collect_stopped succeeds once test_depth clears");
+    assert!(report.major);
+    stopped.complete().expect("complete stop");
+    let (collector, keeper) = era.finish().expect("finish era cleanly");
+    drop(collector);
+    drop(keeper);
 }
 
 #[test]

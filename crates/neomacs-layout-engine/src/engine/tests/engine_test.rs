@@ -1954,6 +1954,7 @@ fn visual_text_window_cursor_publish_context_publishes_decorative_cursor_from_di
 fn test_window_params() -> WindowParams {
     WindowParams {
         space_image_catalog: None,
+        platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
         pending_sync_images: None,
         window_id: 1,
         buffer_id: 1,
@@ -17947,6 +17948,135 @@ fn layout_frame_rust_emits_inline_image_glyphs_for_display_image_specs() {
     );
     assert_eq!(requests[0].colors.foreground().rgb24(), 0x112233);
     assert_eq!(requests[0].colors.background().rgb24(), 0xff0000);
+}
+
+#[test]
+fn layout_frame_rust_resolves_platform_logical_colors_in_inline_image_specs() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    eval.set_platform_colors(neomacs_display_protocol::PlatformColorMap::win32(vec![
+        ("SystemWindowText".to_string(), (0x0c, 0x22, 0x38)),
+        ("SystemWindow".to_string(), (0xd2, 0xdc, 0xe6)),
+    ]));
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    eval.set_display_host(Box::new(RecordingImageDisplayHost {
+        requests: Arc::clone(&requests),
+        video_requests: Arc::new(Mutex::new(Vec::new())),
+        webkit_requests: Arc::new(Mutex::new(Vec::new())),
+        surface_requests: Arc::new(Mutex::new(Vec::new())),
+    }));
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    {
+        let buf = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
+        buf.insert("aXb");
+        buf.goto_emacs_byte_pos(neovm_core::buffer::EmacsBytePos::new(1));
+        buf.put_text_property(
+            1,
+            2,
+            Value::symbol("display"),
+            Value::list(vec![
+                Value::symbol("image"),
+                Value::keyword("type"),
+                Value::symbol("xbm"),
+                Value::keyword("width"),
+                Value::fixnum(8),
+                Value::keyword("height"),
+                Value::fixnum(8),
+                Value::keyword("data"),
+                Value::string("\x01\x02\x03\x04\x05\x06\x07\x08"),
+                Value::keyword("foreground"),
+                Value::string("SystemWindowText"),
+                Value::keyword("background"),
+                Value::string("SystemWindow2"),
+            ]),
+        );
+    }
+
+    let frame_id =
+        eval.frame_manager_mut()
+            .create_frame("layout-inline-image-w32-colors", 320, 120, buf_id);
+    bind_minibuffer_buffer(&mut eval, frame_id);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    {
+        let requests = requests.lock().expect("requests lock");
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].colors.foreground().rgb24(), 0x0c2238);
+        assert_eq!(requests[0].colors.background().rgb24(), 0xd2dce6);
+        assert_eq!(
+            requests[0].colors.specified_background().map(|c| c.rgb24()),
+            Some(0xd2dce6)
+        );
+    }
+
+    // Q4(a): live `w32-color-map` edits must be picked up by subsequent
+    // layout (`sync_runtime_faces_for_frame`), updating both inline image specs
+    // and frame parameters (`cursor-color` in `neovm_bridge.rs`).
+    let custom_alist = Value::list(vec![
+        Value::cons(
+            Value::string("SystemWindowText"),
+            Value::fixnum((0x33 << 16) | (0x22 << 8) | 0x11),
+        ),
+        Value::cons(
+            Value::string("SystemWindow"),
+            Value::fixnum((0x66 << 16) | (0x55 << 8) | 0x44),
+        ),
+        Value::cons(
+            Value::string("LiveCursorColor"),
+            Value::fixnum((0x99 << 16) | (0x88 << 8) | 0x77),
+        ),
+    ]);
+    eval.set_variable("w32-color-map", custom_alist);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_parameter(
+            Value::symbol("cursor-color"),
+            Value::string("LiveCursorColor"),
+        );
+    requests.lock().expect("requests lock").clear();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let requests = requests.lock().expect("requests lock");
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].colors.foreground().rgb24(), 0x112233);
+    assert_eq!(requests[0].colors.background().rgb24(), 0x445566);
+    assert_eq!(
+        requests[0].platform_colors.resolve_rgb8("LiveCursorColor"),
+        Some((0x77, 0x88, 0x99))
+    );
+    let cursor_color = engine
+        .last_frame_display_state
+        .as_ref()
+        .expect("display state")
+        .phys_cursor
+        .as_ref()
+        .expect("phys cursor")
+        .color;
+    assert_eq!(
+        (
+            (cursor_color.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (cursor_color.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (cursor_color.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+        ),
+        (
+            // sRGB -> linear check: cursor_color is stored in linear RGB,
+            // verify it resolved from #778899 (not default #000000 or #FFFFFF).
+            (neomacs_display_protocol::types::Color::from_pixel(0x778899).r * 255.0).round() as u8,
+            (neomacs_display_protocol::types::Color::from_pixel(0x778899).g * 255.0).round() as u8,
+            (neomacs_display_protocol::types::Color::from_pixel(0x778899).b * 255.0).round() as u8,
+        ),
+        "live w32-color-map edit must flow into frame cursor-color on redisplay"
+    );
 }
 
 /// Telega sizes inline badges and custom emoji in character-cell units.  GNU

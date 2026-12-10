@@ -35,112 +35,64 @@ impl RenderApp {
         self.startup_adapter_choice.record_failure(identity);
     }
 
-    fn request_startup_device(
-        &mut self,
-        adapters: &[wgpu::Adapter],
-        surface: &wgpu::Surface<'_>,
-        window: &Arc<dyn Window>,
-        adapter: wgpu::Adapter,
-    ) -> Option<(wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
-        let mut adapter = adapter;
-        loop {
-            match pollster::block_on(neomacs_renderer_wgpu::request_renderer_device(
-                &adapter,
-                "Neomacs Render Thread Device",
-            )) {
-                Ok((device, queue)) => return Some((adapter, device, queue)),
-                Err(error) => {
-                    if super::frame_stats::SURFACE_SUBMISSIONS
-                        .load(std::sync::atomic::Ordering::Relaxed)
-                        != 0
-                    {
-                        tracing::error!("Failed to create wgpu device: {error}");
-                        return None;
-                    }
-                    let failed =
-                        super::gpu_startup::AdapterIdentity::from_info(&adapter.get_info());
-                    tracing::error!(
-                        adapter = %failed.name,
-                        %error,
-                        "renderer device request failed before the first present"
-                    );
-                    self.startup_adapter_choice.record_failure(failed.clone());
-                    if self.startup_adapter_choice.exclusion_len() >= adapters.len() {
-                        self.startup_adapter_exhausted = true;
-                        tracing::error!("device request failed and no alternate adapter remains");
-                        return None;
-                    }
-                    let choice = self.startup_adapter_choice.clone();
-                    let Some(next) = super::gpu_startup::select_adapter(
-                        adapters.to_vec(),
-                        surface,
-                        window.as_ref(),
-                        &choice,
-                    ) else {
-                        self.startup_adapter_exhausted = true;
-                        tracing::error!("device request failed and no alternate adapter remains");
-                        return None;
-                    };
-                    if super::gpu_startup::AdapterIdentity::from_info(&next.get_info()) == failed {
-                        self.startup_adapter_exhausted = true;
-                        tracing::error!(
-                            %error,
-                            "device request failed and the same adapter was selected again"
-                        );
-                        return None;
-                    }
-                    adapter = next;
-                }
-            }
-        }
-    }
-
     pub(super) fn init_wgpu(&mut self, event_loop: &dyn ActiveEventLoop, window: Arc<dyn Window>) {
         tracing::info!("Initializing wgpu for render thread");
 
         let instance_descriptor =
             crate::wgpu_instance_descriptor_with_display(event_loop.owned_display_handle());
-        let (instance, adapters) = super::gpu_startup::open_startup_instance(instance_descriptor);
-
-        let surface = match instance.create_surface(window.clone()) {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::error!("Failed to create wgpu surface: {:?}", e);
-                return;
+        let stages = super::gpu_startup::PendingBackendStages::from_descriptor(instance_descriptor);
+        let mut ops = super::gpu_startup::WgpuStageOps::new(window.clone());
+        match super::gpu_startup::run_sync_staged_startup(
+            stages,
+            self.startup_adapter_choice.clone(),
+            &mut ops,
+            |stages, choice| stages.open_next(choice),
+            |adapter| {
+                pollster::block_on(neomacs_renderer_wgpu::request_renderer_device(
+                    adapter,
+                    "Neomacs Render Thread Device",
+                ))
+                .map_err(|error| {
+                    if super::frame_stats::SURFACE_SUBMISSIONS
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                        != 0
+                    {
+                        super::gpu_startup::SyncDeviceError::PostPresent(error.to_string())
+                    } else {
+                        let failed =
+                            super::gpu_startup::AdapterIdentity::from_info(&adapter.get_info());
+                        tracing::error!(
+                            adapter = %failed.name,
+                            %error,
+                            "renderer device request failed before the first present"
+                        );
+                        super::gpu_startup::SyncDeviceError::PrePresent(error.to_string())
+                    }
+                })
+            },
+        ) {
+            Ok((active, (device, queue), choice)) => {
+                self.startup_adapter_choice = choice;
+                self.install_wgpu(super::gpu_startup::PreparedGpu {
+                    window,
+                    instance: active.instance,
+                    surface: active.surface,
+                    adapter: active.adapter,
+                    device,
+                    queue,
+                });
             }
-        };
-        let Some(adapter) = super::gpu_startup::select_adapter(
-            adapters.clone(),
-            &surface,
-            window.as_ref(),
-            &self.startup_adapter_choice,
-        ) else {
-            tracing::error!(
-                "Failed to find suitable GPU adapter: none supports the native surface"
-            );
-            if matches!(
-                self.startup_adapter_choice,
-                super::gpu_startup::StartupAdapterChoice::SkipFailed { .. }
-            ) {
-                self.startup_adapter_exhausted = true;
+            Err(failure) => {
+                self.startup_adapter_choice = failure.choice;
+                if failure.disposition == super::gpu_startup::StartupFailureDisposition::Exhausted {
+                    self.startup_adapter_exhausted = true;
+                }
+                tracing::error!(
+                    error = %failure.error,
+                    "Failed to initialize wgpu render thread"
+                );
             }
-            return;
-        };
-
-        let (adapter, device, queue) =
-            match self.request_startup_device(&adapters, &surface, &window, adapter) {
-                Some(ready) => ready,
-                None => return,
-            };
-
-        self.install_wgpu(super::gpu_startup::PreparedGpu {
-            window,
-            instance,
-            surface,
-            adapter,
-            device,
-            queue,
-        });
+        }
     }
 
     pub(super) fn install_wgpu(&mut self, prepared: super::gpu_startup::PreparedGpu) {
@@ -555,33 +507,65 @@ impl RenderApp {
     }
 }
 
-fn build_render_event_loop_impl(allow_any_thread: bool) -> Result<EventLoop, String> {
+fn build_render_event_loop_impl(
+    allow_any_thread: bool,
+    explicit_display: Option<&crate::display_identity::ExplicitDisplayRequest>,
+) -> Result<EventLoop, String> {
     #[cfg(target_os = "linux")]
     {
-        validate_linux_display_before_winit()?;
+        use crate::display_identity::{
+            LinuxDisplayBackend, LinuxDisplayEnv, plan_linux_event_loop,
+            resolve_linux_event_loop_backend,
+        };
+
+        let env = LinuxDisplayEnv::capture();
+        let plan = plan_linux_event_loop(explicit_display, &env);
+        let resolved = resolve_linux_event_loop_backend(
+            &plan,
+            &env,
+            || probe_wayland_connection(&env),
+            validate_x11_display_before_winit,
+        )?;
+
+        if let Some(wayland_err) = resolved.fallback_from_wayland.as_deref() {
+            let x11_display = env.x11_display.as_deref().unwrap_or("<unknown>");
+            // Single fallback notice on stderr (mirroring GNU dispnew.c:7258).
+            eprintln!(
+                "neomacs: Wayland display unavailable ({wayland_err}); falling back to X11 display {x11_display}"
+            );
+        }
+
         tracing::info!(
-            "Building winit event loop (allow_any_thread={} wayland_display_present={})",
+            "Building winit event loop (allow_any_thread={} backend={:?} explicit={})",
             allow_any_thread,
-            std::env::var("WAYLAND_DISPLAY").is_ok(),
+            resolved.backend,
+            explicit_display.is_some(),
         );
         let mut builder = EventLoop::builder();
-        // Try Wayland first, fall back to X11.
-        if allow_any_thread {
-            if std::env::var("WAYLAND_DISPLAY").is_ok() {
-                EventLoopBuilderExtWayland::with_any_thread(&mut builder, true);
-            } else {
-                EventLoopBuilderExtX11::with_any_thread(&mut builder, true);
+        match resolved.backend {
+            LinuxDisplayBackend::Wayland => {
+                EventLoopBuilderExtWayland::with_wayland(&mut builder);
+                if allow_any_thread {
+                    EventLoopBuilderExtWayland::with_any_thread(&mut builder, true);
+                }
+            }
+            LinuxDisplayBackend::X11 => {
+                EventLoopBuilderExtX11::with_x11(&mut builder);
+                if allow_any_thread {
+                    EventLoopBuilderExtX11::with_any_thread(&mut builder, true);
+                }
             }
         }
         let event_loop = builder
             .build()
-            .map_err(|err| format!("Failed to create event loop: {err}"))?;
-        tracing::info!("Built winit event loop");
+            .map_err(|err| format!("Failed to create {:?} event loop: {err}", resolved.backend))?;
+        tracing::info!("Built winit event loop (backend={:?})", resolved.backend);
         Ok(event_loop)
     }
 
     #[cfg(not(target_os = "linux"))]
     {
+        let _ = (allow_any_thread, explicit_display);
         EventLoop::builder()
             .build()
             .map_err(|err| format!("Failed to create event loop: {err}"))
@@ -589,23 +573,89 @@ fn build_render_event_loop_impl(allow_any_thread: bool) -> Result<EventLoop, Str
 }
 
 #[cfg(target_os = "linux")]
-fn validate_linux_display_before_winit() -> Result<(), String> {
-    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        return Ok(());
+fn probe_wayland_connection(env: &crate::display_identity::LinuxDisplayEnv) -> Result<(), String> {
+    if let Some(socket) = env.wayland_socket.as_deref() {
+        // Never call `Connection::connect_to_env()` when WAYLAND_SOCKET is set:
+        // wayland-client takes ownership of and unsets WAYLAND_SOCKET.
+        return if crate::display_identity::is_valid_wayland_socket_fd(socket) {
+            Ok(())
+        } else {
+            Err(format!(
+                "invalid WAYLAND_SOCKET '{socket}'; expected an open socket descriptor"
+            ))
+        };
     }
-    let Some(display) = std::env::var_os("DISPLAY") else {
-        return Ok(());
-    };
+
+    let display_label = env
+        .wayland_display
+        .as_deref()
+        .unwrap_or("<unset>")
+        .to_owned();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = std::thread::Builder::new()
+        .name("wayland-display-probe".to_string())
+        .spawn(move || {
+            let result = probe_wayland_named_socket();
+            let _ = tx.send(result);
+        })
+        .map_err(|err| format!("Failed to spawn Wayland display probe thread: {err}"))?;
+
+    // 1 s matches `validate_x11_display_before_winit`: far above local Wayland
+    // Unix-socket registry roundtrips (~1 ms) while bounding stalls on hung
+    // compositors.
+    match rx.recv_timeout(std::time::Duration::from_secs(1)) {
+        Ok(result) => {
+            let _ = handle.join();
+            result
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(format!(
+            "Wayland display {display_label} did not respond within 1s (slow or unresponsive compositor)"
+        )),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(format!(
+            "Wayland display probe for {display_label} exited without a result"
+        )),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn probe_wayland_named_socket() -> Result<(), String> {
+    use wayland_client::globals::{GlobalListContents, registry_queue_init};
+    use wayland_client::protocol::wl_registry;
+    use wayland_client::{Connection, Dispatch, QueueHandle};
+
+    struct ProbeState;
+    impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for ProbeState {
+        fn event(
+            _state: &mut Self,
+            _proxy: &wl_registry::WlRegistry,
+            _event: wl_registry::Event,
+            _data: &GlobalListContents,
+            _conn: &Connection,
+            _qh: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    let conn = Connection::connect_to_env()
+        .map_err(|err| format!("Wayland connect_to_env failed: {err}"))?;
+    let _ = registry_queue_init::<ProbeState>(&conn)
+        .map_err(|err| format!("Wayland registry roundtrip failed: {err}"))?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn validate_x11_display_before_winit(display: &str) -> Result<(), String> {
     if display.is_empty() {
         return Ok(());
     }
 
-    let display_for_error = display.to_string_lossy().into_owned();
+    let display_for_error = display.to_owned();
+    let display_for_probe = display.to_owned();
     let (tx, rx) = std::sync::mpsc::channel();
     let _ = std::thread::Builder::new()
         .name("x11-display-probe".to_string())
         .spawn(move || {
-            let result = x11_display_responds();
+            let result = x11_display_responds(&display_for_probe);
             let _ = tx.send(result);
         });
 
@@ -619,11 +669,14 @@ fn validate_linux_display_before_winit() -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-fn x11_display_responds() -> bool {
+fn x11_display_responds(display_name: &str) -> bool {
     let Ok(xlib) = xlib::Xlib::open() else {
         return false;
     };
-    let display = unsafe { (xlib.XOpenDisplay)(std::ptr::null()) };
+    let Ok(c_display) = std::ffi::CString::new(display_name) else {
+        return false;
+    };
+    let display = unsafe { (xlib.XOpenDisplay)(c_display.as_ptr()) };
     if display.is_null() {
         return false;
     }
@@ -635,12 +688,20 @@ fn x11_display_responds() -> bool {
 
 /// Build a render event loop for the current OS thread.
 pub fn build_render_event_loop() -> Result<super::RenderEventLoop, String> {
-    build_render_event_loop_impl(false).map(super::RenderEventLoop)
+    build_render_event_loop_impl(false, None).map(super::RenderEventLoop)
+}
+
+/// Build a render event loop for the current OS thread with an optional
+/// explicit CLI display request.
+pub(crate) fn build_render_event_loop_with_display(
+    explicit_display: Option<&crate::display_identity::ExplicitDisplayRequest>,
+) -> Result<super::RenderEventLoop, String> {
+    build_render_event_loop_impl(false, explicit_display).map(super::RenderEventLoop)
 }
 
 /// Build a render event loop for the legacy render-thread helper.
 pub(crate) fn build_render_event_loop_any_thread() -> Result<super::RenderEventLoop, String> {
-    build_render_event_loop_impl(true).map(super::RenderEventLoop)
+    build_render_event_loop_impl(true, None).map(super::RenderEventLoop)
 }
 
 /// Run the render loop with an already-created event loop.

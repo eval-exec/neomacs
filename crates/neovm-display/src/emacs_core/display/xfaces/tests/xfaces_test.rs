@@ -6,7 +6,7 @@ use super::*;
 fn realize_standard_named_and_hex_specs() {
     crate::test_utils::init_test_tracing();
     use crate::face::{Color, SpecifiedColor};
-    let r = FaceColorResolver::Standard;
+    let r = FaceColorResolver::Standard(&EMPTY_PLATFORM_COLORS);
     assert_eq!(
         r.realize(&SpecifiedColor::parse("red")),
         Some(Color::rgb(255, 0, 0))
@@ -20,6 +20,27 @@ fn realize_standard_named_and_hex_specs() {
         r.realize(&SpecifiedColor::Rgb(9, 8, 7)),
         Some(Color::rgb(9, 8, 7))
     );
+    // Standard (non-Windows) policy matches GNU X11 `x_parse_color`:
+    // `rgb:`/`RGB:` and `Red` resolve, `#000100020003` takes high bytes (0,0,0),
+    // and leading/trailing whitespace is never trimmed.
+    assert_eq!(
+        r.realize(&SpecifiedColor::parse("rgb:ff/00/00")),
+        Some(Color::rgb(255, 0, 0))
+    );
+    assert_eq!(
+        r.realize(&SpecifiedColor::parse("RGB:ff/00/00")),
+        Some(Color::rgb(255, 0, 0))
+    );
+    assert_eq!(
+        r.realize(&SpecifiedColor::parse("Red")),
+        Some(Color::rgb(255, 0, 0))
+    );
+    assert_eq!(
+        r.realize(&SpecifiedColor::parse("#000100020003")),
+        Some(Color::rgb(0, 0, 0))
+    );
+    assert_eq!(r.realize(&SpecifiedColor::parse(" red")), None);
+    assert_eq!(r.realize(&SpecifiedColor::parse("red ")), None);
 }
 
 #[test]
@@ -37,9 +58,16 @@ fn realize_unspecified_and_frame_default_specs_stay_unrealized() {
         SpecifiedColor::FrameForeground,
         SpecifiedColor::FrameBackground,
     ] {
-        assert_eq!(FaceColorResolver::Standard.realize(&spec), None);
         assert_eq!(
-            FaceColorResolver::TtyPalette(&TtyColorMap::default()).realize(&spec),
+            FaceColorResolver::Standard(&EMPTY_PLATFORM_COLORS).realize(&spec),
+            None
+        );
+        assert_eq!(
+            FaceColorResolver::TtyPalette {
+                tty: &TtyColorMap::default(),
+                platform: &EMPTY_PLATFORM_COLORS,
+            }
+            .realize(&spec),
             None
         );
     }
@@ -56,7 +84,10 @@ fn realize_tty_palette_wins_over_standard_parse() {
     // (GNU tty-color-desc -> tty-color-approximate), keyed by the exact
     // lface string.
     palette.insert("#ff0000".to_owned(), Color::rgb(205, 0, 0));
-    let r = FaceColorResolver::TtyPalette(&palette);
+    let r = FaceColorResolver::TtyPalette {
+        tty: &palette,
+        platform: &EMPTY_PLATFORM_COLORS,
+    };
     assert_eq!(
         r.realize(&SpecifiedColor::parse("white")),
         Some(Color::rgb(229, 229, 229))
@@ -80,7 +111,10 @@ fn lisp_value_to_face_attr_realizes_at_the_boundary() {
     use crate::face::{Color, FaceAttrValue};
     let mut palette = TtyColorMap::default();
     palette.insert("white".to_owned(), Color::rgb(229, 229, 229));
-    let tty = FaceColorResolver::TtyPalette(&palette);
+    let tty = FaceColorResolver::TtyPalette {
+        tty: &palette,
+        platform: &EMPTY_PLATFORM_COLORS,
+    };
 
     // fg/bg/distant-fg and underline colors realize through the stated
     // frame-class policy (GNU map_tty_color covers exactly fg, bg, and
@@ -132,7 +166,7 @@ fn lisp_value_to_face_attr_realizes_at_the_boundary() {
         (
             LFaceAttr::Background,
             "unspecified-bg",
-            FaceColorResolver::Standard,
+            FaceColorResolver::Standard(&EMPTY_PLATFORM_COLORS),
         ),
     ] {
         match lisp_value_to_face_attr_resolved(attr, Value::string(token), resolver) {
@@ -164,7 +198,7 @@ fn uninterned_symbol_named_unspecified_is_not_a_color() {
     assert_eq!(fresh.as_bare_symbol_name(), Some("unspecified"));
     assert_eq!(red_symbol.as_bare_symbol_name(), Some("red"));
 
-    let resolver = FaceColorResolver::Standard;
+    let resolver = FaceColorResolver::Standard(&EMPTY_PLATFORM_COLORS);
     for attr in [
         LFaceAttr::Foreground,
         LFaceAttr::Background,
@@ -239,7 +273,7 @@ fn underline_position_t_preserves_gnu_descent_line_semantics() {
     match lisp_value_to_face_attr_resolved(
         LFaceAttr::Underline,
         underline,
-        FaceColorResolver::Standard,
+        FaceColorResolver::Standard(&EMPTY_PLATFORM_COLORS),
     ) {
         Some(FaceAttrValue::SpecifiedUnderline { underline, color }) => {
             assert_eq!(color, Some(crate::face::SpecifiedColor::parse("white")));
@@ -284,7 +318,10 @@ fn realized_tty_colour_keeps_the_index_tty_color_desc_returned() {
         "#afafaf".to_owned(),
         Color::rgb(175, 175, 175).with_terminal(TerminalColor::Indexed(145)),
     );
-    let r = FaceColorResolver::TtyPalette(&palette);
+    let r = FaceColorResolver::TtyPalette {
+        tty: &palette,
+        platform: &EMPTY_PLATFORM_COLORS,
+    };
     assert_eq!(
         r.realize(&SpecifiedColor::parse("white"))
             .and_then(|c| c.terminal),
@@ -307,7 +344,7 @@ fn realized_tty_colour_keeps_the_index_tty_color_desc_returned() {
     );
     // A GUI frame realizes the same spec with no terminal colour at all.
     assert_eq!(
-        FaceColorResolver::Standard
+        FaceColorResolver::Standard(&EMPTY_PLATFORM_COLORS)
             .realize(&SpecifiedColor::parse("white"))
             .and_then(|c| c.terminal),
         None
@@ -455,7 +492,7 @@ fn box_line_width_cons_pair_preserves_gnu_horizontal_line_width() {
     crate::test_utils::init_test_tracing();
     use crate::face::{BoxStyle, FaceAttrValue};
 
-    let resolver = FaceColorResolver::Standard;
+    let resolver = FaceColorResolver::Standard(&EMPTY_PLATFORM_COLORS);
 
     // Exact GNU `help-key-binding` spec (lisp/faces.el:3060):
     // `:box (:line-width (-1 . -1) :color "grey80")`
@@ -546,7 +583,7 @@ fn lisp_value_to_face_attr_box_matches_gnu_nil_zero_invalid_and_improper_plist()
     crate::test_utils::init_test_tracing();
     use crate::face::{BoxBorder, BoxStyle, Face, FaceAttrValue, FaceDecoration};
 
-    let resolver = FaceColorResolver::Standard;
+    let resolver = FaceColorResolver::Standard(&EMPTY_PLATFORM_COLORS);
 
     // Explicit `:box nil` on a named face must become `Bool(false)` so
     // `Face::set_attribute` sets `FaceDecoration::Disabled` and overrides a

@@ -21,16 +21,20 @@ enum TooltipParameter {
 }
 
 impl TooltipParameter {
-    fn apply(self, value: Value, request: &mut TooltipRequest) -> Result<(), Flow> {
-        fn color(value: Value) -> Result<u32, Flow> {
+    fn apply(
+        self,
+        value: Value,
+        platform_colors: &neomacs_display_protocol::PlatformColorMap,
+        request: &mut TooltipRequest,
+    ) -> Result<(), Flow> {
+        let color = |value: Value| -> Result<u32, Flow> {
             let name = value.as_str_owned().ok_or_else(|| {
                 signal(
                     LispCondition::WrongTypeArgument,
                     vec![Value::symbol("stringp"), value],
                 )
             })?;
-            crate::face::Color::from_hex(&name)
-                .or_else(|| crate::face::Color::from_name(&name))
+            crate::face::Color::parse_with_platform(&name, platform_colors)
                 .map(|color| color.to_pixel())
                 .ok_or_else(|| {
                     signal(
@@ -38,7 +42,7 @@ impl TooltipParameter {
                         vec![Value::string(format!("Undefined color: {name}"))],
                     )
                 })
-        }
+        };
         fn width(value: Value) -> Result<u32, Flow> {
             value
                 .as_fixnum()
@@ -181,6 +185,7 @@ pub fn builtin_x_show_tip_eval(ctx: &mut Context, args: Vec<Value>) -> EvalResul
                 .map_err(|_| signal("error", vec![Value::string("Tooltip offset out of range")]))?;
         }
     }
+    let platform_colors = ctx.live_platform_colors_arc();
     let mut params = args.get(2).copied().unwrap_or(Value::NIL);
     while params.is_cons() {
         let entry = params.cons_car();
@@ -190,7 +195,7 @@ pub fn builtin_x_show_tip_eval(ctx: &mut Context, args: Vec<Value>) -> EvalResul
                 .as_symbol_name(symbol_mode)
                 .and_then(|name| name.parse::<TooltipParameter>().ok())
         {
-            parameter.apply(entry.cons_cdr(), &mut request)?;
+            parameter.apply(entry.cons_cdr(), &platform_colors, &mut request)?;
         }
         params = params.cons_cdr();
     }

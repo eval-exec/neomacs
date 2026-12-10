@@ -592,8 +592,8 @@ fn inline_builtin_direct_count() -> usize {
 
 use crate::emacs_core::eval::SpecBinding;
 
-/// GNU's `Invalid byte-code` signal, shared by the serial VM and VmExec's
-/// owner-local stepper (built only by a thread that holds its heap).
+/// GNU's `Invalid byte-code` signal (built only by a thread that holds its
+/// heap).
 #[cold]
 #[inline(never)]
 pub(crate) fn invalid_bytecode_flow() -> Flow {
@@ -2404,7 +2404,7 @@ impl OwnerPlanStamp {
 }
 
 /// The most arguments a serial owner passes to a compiled `nmjit` loop: the
-/// runner's bound, shared with VmExec's `step_call`.
+/// runner's bound.
 #[cfg(feature = "jit")]
 const OWNER_NMJIT_MAX_ARGS: usize =
     crate::emacs_core::eval::parallel_entry::owner_local::OWNER_NMJIT_MAX_ARGS;
@@ -2825,7 +2825,7 @@ pub struct Vm<'a> {
     /// Owner-mode run counters, flushed to the port once per `run_loop`.
     owner_dispatches: u64,
     /// Dispatches that ended up escaping to a ticket (subtracted on flush so
-    /// `owner_local_dispatches` counts only turn-free opcodes, matching `VmExec`).
+    /// `owner_local_dispatches` counts only turn-free opcodes).
     owner_escaped_dispatches: u64,
     /// Local dispatch sequence number of the last opcode charged to
     /// `owner_escaped_dispatches`, so a single dispatched opcode that takes a
@@ -3434,7 +3434,7 @@ impl<'a> Vm<'a> {
 
     /// Cold-admission warm ticket that retries the same `Op::Call` right after
     /// returning to owner mode: counted as an escape, without subtracting the
-    /// retried opcode from `owner_local_dispatches` (matches `VmExec`'s `Retry`).
+    /// retried opcode from `owner_local_dispatches`.
     #[cold]
     #[inline(never)]
     fn owner_ticket_begin_retry<
@@ -3485,7 +3485,7 @@ impl<'a> Vm<'a> {
     fn owner_attribute_call_escape(
         &mut self,
         func_val: Value,
-        escape: crate::emacs_core::eval::parallel_exec::vm::CallEscape,
+        escape: crate::emacs_core::bytecode::owner_mode::CallEscape,
     ) {
         use crate::emacs_core::eval::parallel_entry::escape_class::classify_callee_escape;
         let attribution = classify_callee_escape(self.ctx, func_val, Some(escape));
@@ -3566,7 +3566,7 @@ impl<'a> Vm<'a> {
     #[inline(never)]
     fn owner_note_call_escape(
         &mut self,
-        escape: crate::emacs_core::eval::parallel_exec::vm::CallEscape,
+        escape: crate::emacs_core::bytecode::owner_mode::CallEscape,
     ) {
         if let Some(port) = &mut self.owner {
             port.note_call_escape(escape);
@@ -3632,9 +3632,9 @@ impl<'a> Vm<'a> {
         stamp: OwnerPlanStamp,
     ) -> Result<
         crate::emacs_core::eval::parallel_exec::fixnum_kernel::PrimitiveArm,
-        crate::emacs_core::eval::parallel_exec::vm::CallEscape,
+        crate::emacs_core::bytecode::owner_mode::CallEscape,
     > {
-        use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
+        use crate::emacs_core::bytecode::owner_mode::CallEscape;
         #[cfg(test)]
         self.owner_redefine_between_resolve_and_arm_for_test();
         if let Some(entry) = self.owner_recent_call
@@ -3727,7 +3727,7 @@ impl<'a> Vm<'a> {
         nargs: usize,
     ) -> (
         ResolvedStackCallTarget,
-        Option<crate::emacs_core::eval::parallel_exec::vm::CallEscape>,
+        Option<crate::emacs_core::bytecode::owner_mode::CallEscape>,
         OwnerPlanStamp,
     ) {
         // The stamp is read BEFORE the function cell is read, and every plan
@@ -3765,11 +3765,11 @@ impl<'a> Vm<'a> {
         nargs: usize,
     ) -> (
         ResolvedStackCallTarget,
-        Option<crate::emacs_core::eval::parallel_exec::vm::CallEscape>,
+        Option<crate::emacs_core::bytecode::owner_mode::CallEscape>,
     ) {
         #[cfg(test)]
         OWNER_UNCACHED_RESOLUTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
+        use crate::emacs_core::bytecode::owner_mode::CallEscape;
         let builtin = |value: Value| match ResolvedBuiltinCallee::from_subr_value(value) {
             Some(callee) => (ResolvedStackCallTarget::Builtin { callee }, None),
             None => (
@@ -3847,9 +3847,9 @@ impl<'a> Vm<'a> {
         nargs: usize,
     ) -> (
         ResolvedStackCallTarget,
-        Option<crate::emacs_core::eval::parallel_exec::vm::CallEscape>,
+        Option<crate::emacs_core::bytecode::owner_mode::CallEscape>,
     ) {
-        use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
+        use crate::emacs_core::bytecode::owner_mode::CallEscape;
         let Some(code) = callee.value().bytecode_data_if_materialized() else {
             return (
                 ResolvedStackCallTarget::Generic,
@@ -6419,7 +6419,7 @@ impl<'a> Vm<'a> {
             None
         };
         // Owner mode: `Control::close()` raises no hint, so every 1024th poll
-        // samples the lifecycle (VmExec's `interrupt_pending` cadence).
+        // samples the lifecycle (the section's `interrupt_pending` cadence).
         let mut owner_polls: u32 = 0;
         // Owner mode counts dispatches in this local (a register or a stack slot
         // of the driver, not a read-modify-write through `self` per opcode) and
@@ -7517,16 +7517,15 @@ impl<'a> Vm<'a> {
                         if OWNER
                             && matches!(
                                 owner_escape,
-                                Some(crate::emacs_core::eval::parallel_exec::vm::CallEscape::ColdAdmission)
+                                Some(crate::emacs_core::bytecode::owner_mode::CallEscape::ColdAdmission)
                             )
                         {
                             // A cold admission cell is initialized under a
                             // ticket (it is shared function state), then the
                             // designator is classified again: the callee runs
-                            // owner-locally from its first call (VmExec's
-                            // `Retry`, item 2).
+                            // owner-locally from its first call (item 2).
                             self.owner_note_call_escape(
-                                crate::emacs_core::eval::parallel_exec::vm::CallEscape::ColdAdmission,
+                                crate::emacs_core::bytecode::owner_mode::CallEscape::ColdAdmission,
                             );
                             publish_phase!();
                             self.owner_ticket_begin_retry(&[func_val][..]);
@@ -7542,8 +7541,8 @@ impl<'a> Vm<'a> {
                         }
                         // Owner mode, INTERPRETER step (3) S3b: an admitted
                         // byte-code callee the era's `nmjit` has compiled runs
-                        // natively, as VmExec's `step_call` runs it. Same
-                        // limits: at most `OWNER_NMJIT_MAX_ARGS` arguments, and
+                        // natively. Limits: at most `OWNER_NMJIT_MAX_ARGS`
+                        // arguments, and
                         // room for one more frame below `max-lisp-eval-depth`,
                         // so a call at the ceiling takes the interpreted path
                         // and signals exactly as GNU does. The cursor is
@@ -7759,8 +7758,8 @@ impl<'a> Vm<'a> {
                             // ticket (items 2 and 2b); everything else, and a
                             // signal from an admitted arm, is the serial call
                             // under a ticket.
+                            use crate::emacs_core::bytecode::owner_mode::CallEscape;
                             use crate::emacs_core::eval::parallel_exec::fixnum_kernel::PrimitiveArm;
-                            use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
                             let mut escape = owner_escape.unwrap_or(CallEscape::NotByteCode);
                             let direct = match target {
                                 ResolvedStackCallTarget::Builtin { callee } => {
@@ -7824,8 +7823,7 @@ impl<'a> Vm<'a> {
                                             }
                                         }
                                         PrimitiveArm::Direct => {
-                                            // The UNDISPATCHED builtin call, as
-                                            // VmExec's `call_builtin_subr_on_context`:
+                                            // The UNDISPATCHED builtin call:
                                             // no backtrace frame, and a `Flow`
                                             // is NOT dispatched here (dispatch
                                             // reads `signal-hook-function`,
@@ -11636,36 +11634,6 @@ impl<'a> Vm<'a> {
         }
         /* SAFETY: bc_buf[args_start..args_start + nargs] is the staged span this call passes on. */
         unsafe { Self::call_arith_builtin_slow_on_context(ctx, kind, args_start, nargs) }
-    }
-
-    /// `func` on `args`, through the same dispatcher `Bcall` uses for a subr
-    /// (missing optionals padded with nil, `&rest` as a slice): the
-    /// arguments are staged in `bc_buf` for the call and removed after it.
-    /// For a caller that holds its arguments elsewhere (the owner-local VM's
-    /// arena, phase 4 slice 2) and whose Context is not running the serial
-    /// VM, so `bc_buf` is idle.
-    #[inline(never)]
-    #[doc(hidden)]
-    pub fn call_builtin_subr_on_context(
-        ctx: &mut crate::emacs_core::eval::Context,
-        func: SubrFn,
-        max_args: Option<u16>,
-        args: &[Value],
-    ) -> EvalResult {
-        let start = ctx.bc_buf.len();
-        ctx.bc_buf.extend_from_slice(args);
-        // SAFETY: `bc_buf[start..start + args.len()]` is the span just staged.
-        let result = unsafe {
-            Self::dispatch_builtin_subr_from_stack_args_unchecked(
-                ctx,
-                func,
-                max_args,
-                start,
-                args.len(),
-            )
-        };
-        ctx.bc_buf.truncate(start);
-        result
     }
 
     /// The full builtin for `kind` on the `nargs` operands at

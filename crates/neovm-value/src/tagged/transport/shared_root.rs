@@ -112,7 +112,7 @@ impl SharedRoot {
     }
 
     /// [`Self::new`] for a caller that holds the heap's identity but not a
-    /// reference to the heap: an owner publishing its `FrameArena` between
+    /// reference to the heap: an owner publishing its roots between
     /// serial tickets, whose Context (and heap view) is detached.
     ///
     /// # Safety

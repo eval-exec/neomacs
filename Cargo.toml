@@ -565,8 +565,10 @@ winit = { git = "https://github.com/neomacs-deps/winit", rev = "5a3420e71a9efda7
 # not reject the coalesced state with wl_surface invalid_size at scale 2 (decorated fullscreen).
 sctk-adwaita = { git = "https://github.com/neomacs-deps/sctk-adwaita", rev = "2cf76b09b5c2044305baa493d9929fe8d5a8856c" }
 # `neomacs` branch (based on the upstream v30 line).
-# Native presentation IDs/timestamps; see the Vulkan timing seam in this fork.
-wgpu-hal = { git = "https://github.com/neomacs-deps/wgpu", rev = "9717f9fe277beec2c98df550662a626f8fc0248c" }
+# Native presentation IDs/timestamps (Vulkan timing seam) and checked
+# `eglGetPlatformDisplay` returning `InstanceError` instead of panicking when
+# an EGL driver returns `EGL_NO_DISPLAY` with `EGL_SUCCESS`.
+wgpu-hal = { git = "https://github.com/neomacs-deps/wgpu", rev = "d8bf664393b1b964959d5afe94c6c1c4092e243d" }
 # `neomacs` branch (based on neomacs-variable-weight-match).
 # Scoped font-cache insertion is maintained in the cosmic-text fork.
 cosmic-text = { git = "https://github.com/neomacs-deps/cosmic-text", rev = "5951ae9b0a4c794e594c56f596ba04e5f57416a1" }

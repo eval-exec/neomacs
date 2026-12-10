@@ -1219,16 +1219,19 @@ impl LayoutEngine {
         };
         // Each idle step extends the exact main-thread read certificate.
         // No Lisp values or collection identities are sent to the worker.
-        let (result, reads) = collection_reads::capture(|| {
-            if capture
-                .reads
-                .as_ref()
-                .is_some_and(|reads| !reads.unchanged_and_observe())
-            {
-                return Err(RowProgramError::Cancelled);
-            }
-            self.capture_scroll_row(evaluator, &mut capture)
-        });
+        let (result, reads) = collection_reads::capture_for_memo(
+            collection_reads::ReleasableMemoKind::Layout,
+            || {
+                if capture
+                    .reads
+                    .as_ref()
+                    .is_some_and(|reads| !reads.unchanged_and_observe())
+                {
+                    return Err(RowProgramError::Cancelled);
+                }
+                self.capture_scroll_row(evaluator, &mut capture)
+            },
+        );
         // Unsupported source syntax ends this page, not its already complete
         // prefix. Cancellation and a failed dependency certificate still
         // reject the whole page, including work captured in earlier steps.
@@ -1291,12 +1294,15 @@ impl LayoutEngine {
                     .count()
                     >= 4
             {
-                let (valid, reads) = collection_reads::capture(|| {
-                    capture
-                        .reads
-                        .as_ref()
-                        .is_some_and(CollectionReads::unchanged_and_observe)
-                });
+                let (valid, reads) = collection_reads::capture_for_memo(
+                    collection_reads::ReleasableMemoKind::Layout,
+                    || {
+                        capture
+                            .reads
+                            .as_ref()
+                            .is_some_and(CollectionReads::unchanged_and_observe)
+                    },
+                );
                 if !valid {
                     return Err(RowProgramError::Cancelled);
                 }

@@ -214,11 +214,32 @@ fn the_server_lifecycle_and_the_broken_command_warning() -> ParityBatchCase {
                      (with-current-buffer
                          (get-buffer-create "*Warnings*")
                        (buffer-string)))
-                    (bad-start-error nil))
-               (condition-case err
-                   (jedi:start-server)
-                 (error (setq bad-start-error
-                              (list (car err) (cadr err)))))
+                    (bad-start-error nil)
+                    (orig-accept (symbol-function 'accept-process-output)))
+               ;; `epc:start-server' raises as soon as `accept-process-output'
+               ;; sees non-empty stderr (`exec_failed'), which can return before
+               ;; the child's SIGCHLD/default sentinel writes
+               ;; "Process epc:server:NN exited abnormally with code 127" into
+               ;; the server process buffer. Wait in both runners until the
+               ;; failing server process reaches an exited state before
+               ;; `epc:start-server' reads the buffer and formats `*Warnings*'.
+               (cl-letf (((symbol-function 'accept-process-output)
+                          (lambda (&optional process seconds millisec just-this-one)
+                            (let ((res (funcall orig-accept
+                                                process seconds millisec just-this-one))
+                                  (attempts 0))
+                              (when (processp process)
+                                (while (and (< attempts 100)
+                                            (not (memq (process-status process)
+                                                       '(exit signal))))
+                                  (funcall orig-accept process 0.05 nil t)
+                                  (setq attempts (1+ attempts)))
+                                (funcall orig-accept process 0 1 t))
+                              res))))
+                 (condition-case err
+                     (jedi:start-server)
+                   (error (setq bad-start-error
+                                (list (car err) (cadr err))))))
                (jedi--test-result
                 :stopped-message stopped-message
                 :live-after-start live

@@ -1242,3 +1242,146 @@ fn oracle_prop_lookup_key_composed_keymap_r7_parity_947() {
     ]];
     crate::common::assert_oracle_parity_with_shared_tempdir_expect(form, expect);
 }
+
+#[test]
+fn oracle_prop_lookup_key_inherited_t_default_precedence() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"(progn
+  (defvar km-t-auto-loads 0)
+  (let* ((dir (getenv "NEOVM_ORACLE_TEST_TMPDIR"))
+         (file (expand-file-name "auto-t-parent.el" dir))
+         (parent (make-sparse-keymap))
+         (child (make-sparse-keymap))
+         (child-nil-t (make-sparse-keymap))
+         (parent-nil-a (make-sparse-keymap))
+         (child-over-nil-a (make-sparse-keymap))
+         (other (make-sparse-keymap))
+         (filter-calls 0)
+         (child-filter-t (make-sparse-keymap)))
+    (with-temp-file file
+      (insert ";;; -*- lexical-binding: t; -*-\n"
+              "(setq km-t-auto-loads (1+ km-t-auto-loads))\n"
+              "(fset 'km-t-auto-parent (let ((m (make-sparse-keymap))) (define-key m \"a\" 'auto-parent-a) m))\n"))
+    (define-key parent "a" 'parent-a)
+    (define-key parent [t] 'parent-default)
+    (set-keymap-parent child parent)
+    (define-key child [t] 'child-default)
+    (set-keymap-parent child-nil-t parent)
+    (define-key child-nil-t [t] nil)
+    (define-key parent-nil-a "a" nil)
+    (define-key parent-nil-a [t] 'parent-default)
+    (set-keymap-parent child-over-nil-a parent-nil-a)
+    (define-key child-over-nil-a [t] 'child-default)
+    (define-key other "z" 'other-z)
+    (set-keymap-parent child-filter-t parent)
+    (define-key child-filter-t [t]
+      `(menu-item "def" default-cmd :filter ,(lambda (cmd) (setq filter-calls (1+ filter-calls)) cmd)))
+    ;; Autoloaded dotted-tail parent: lookup "a" finds parent binding after autoload.
+    (setq km-t-auto-loads 0)
+    (fmakunbound 'km-t-auto-parent)
+    (autoload 'km-t-auto-parent file nil nil 'keymap)
+    (let* ((auto-child (cons 'keymap (cons (cons t 'child-default) 'km-t-auto-parent)))
+           (r-auto-a (lookup-key auto-child "a" t))
+           (loads-after-a km-t-auto-loads)
+           (r-auto-z (lookup-key auto-child "z" t)))
+      ;; Fresh autoloaded dotted-tail parent: lookup unbound "z" still autoloads tail
+      ;; before falling back to child's [t] default.
+      (setq km-t-auto-loads 0)
+      (fmakunbound 'km-t-auto-parent)
+      (autoload 'km-t-auto-parent file nil nil 'keymap)
+      (let* ((auto-child2 (cons 'keymap (cons (cons t 'child-default) 'km-t-auto-parent)))
+             (r-auto2-z (lookup-key auto-child2 "z" t))
+             (loads-after-z km-t-auto-loads)
+             (r-filter-a (lookup-key child-filter-t "a" t))
+             (fc-after-a filter-calls)
+             (r-filter-z (lookup-key child-filter-t "z" t))
+             (fc-after-z filter-calls)
+             (comp (make-composed-keymap (list child other)))
+             ;; Meta/ESC + [t]: child [t] + parent M-x
+             (p-meta (make-sparse-keymap))
+             (c-meta (make-sparse-keymap))
+             ;; Meta/ESC + [t]: child ESC map [t] + parent ESC x
+             (p-esc (make-sparse-keymap))
+             (c-esc (make-sparse-keymap))
+             ;; Parents three deep with [t] in the middle
+             (gp3 (make-sparse-keymap))
+             (p3 (make-sparse-keymap))
+             (c3 (make-sparse-keymap))
+             ;; make-keymap (char-table) child with [t]
+             (p-ct (make-sparse-keymap))
+             (c-ct (make-keymap))
+             ;; (keymap (t . outer) SUB-with-[t])
+             (sub-t (make-sparse-keymap))
+             (outer-t nil)
+             ;; Prefix-merge passes updated cur_t_ok into parent lookup (keymap.c:398-412)
+             (ck (make-sparse-keymap))
+             (pk (make-sparse-keymap))
+             (p-pm (make-sparse-keymap))
+             (c-pm (make-sparse-keymap))
+             (c2-pm (make-sparse-keymap))
+             ;; key-binding (accept-default) and read-key-sequence dispatch over parent prefix
+             (p-kb (make-sparse-keymap))
+             (c-kb (make-sparse-keymap)))
+        (define-key p-meta [?\M-x] 'parent-meta-x)
+        (set-keymap-parent c-meta p-meta)
+        (define-key c-meta [t] 'child-meta-default)
+        (define-key p-esc "\ex" 'parent-esc-x)
+        (set-keymap-parent c-esc p-esc)
+        (define-key c-esc [27 t] 'child-esc-default)
+        (define-key gp3 "a" 'gp-a)
+        (set-keymap-parent p3 gp3)
+        (define-key p3 [t] 'mid-default)
+        (set-keymap-parent c3 p3)
+        (define-key c3 "c" 'c3-c)
+        (define-key p-ct "a" 'p-ct-a)
+        (set-keymap-parent c-ct p-ct)
+        (define-key c-ct [t] 'ct-default)
+        (define-key sub-t "a" 'sub-a)
+        (define-key sub-t [t] 'sub-default)
+        (setq outer-t (list 'keymap (cons t 'outer-default) sub-t))
+        (define-key ck "c" 'ck-c)
+        (define-key pk "b" 'pk-b)
+        (define-key p-pm [t] pk)
+        (set-keymap-parent c-pm p-pm)
+        (define-key c-pm [t] 'c-def)
+        (define-key c-pm "a" ck)
+        (set-keymap-parent c2-pm p-pm)
+        (define-key c2-pm "a" ck)
+        (define-key p-kb "a" 'parent-a)
+        (define-key p-kb "\C-ca" 'parent-cc-a)
+        (set-keymap-parent c-kb p-kb)
+        (define-key c-kb [t] 'child-default)
+        (list
+         (list (lookup-key child "a" t) (lookup-key child "z" t))
+         (list (lookup-key child-nil-t "a" t) (lookup-key child-nil-t "z" t))
+         (list (lookup-key child-over-nil-a "a" t) (lookup-key child-over-nil-a "z" t))
+         (list r-auto-a loads-after-a r-auto-z)
+         (list r-auto2-z loads-after-z)
+         (list r-filter-a fc-after-a r-filter-z fc-after-z)
+         (list (lookup-key comp "a" t) (lookup-key comp "z" t))
+         (list (lookup-key c-meta [?\M-x] t) (lookup-key c-meta [?\M-z] t) (lookup-key c-meta "z" t))
+         (list (lookup-key c-esc [?\M-x] t) (lookup-key c-esc "\ex" t) (lookup-key c-esc "\ez" t))
+         (list (lookup-key c3 "a" t) (lookup-key c3 "b" t) (lookup-key c3 "c" t))
+         (list (lookup-key c-ct "a" t) (lookup-key c-ct "z" t))
+         (list (lookup-key outer-t "a" t) (lookup-key outer-t "z" t))
+         (list (lookup-key c-pm "ab" t) (lookup-key c-pm "ac" t)
+               (lookup-key c2-pm "ab" t) (lookup-key c2-pm "ac" t))
+         (with-temp-buffer
+           (use-local-map c-kb)
+           (list (key-binding "a")
+                 (key-binding "a" t)
+                 (key-binding "z")
+                 (key-binding "z" t)
+                 (key-binding "\C-ca")
+                 (key-binding "\C-ca" t)
+                 (key-binding "\C-cz" t)
+                 (let ((unread-command-events (list ?\C-c ?a)))
+                   (key-description (read-key-sequence nil)))
+                 (let ((unread-command-events (list ?z)))
+                   (key-description (read-key-sequence nil))))))))))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((parent-a child-default) (parent-a nil) (nil child-default) (auto-parent-a 1 child-default) (child-default 1) (parent-a 0 default-cmd 1) (parent-a child-default) (parent-meta-x nil child-meta-default) (child-esc-default child-esc-default child-esc-default) (gp-a mid-default c3-c) (p-ct-a ct-default) (sub-a outer-default) (nil ck-c pk-b ck-c) (parent-a parent-a self-insert-command child-default parent-cc-a parent-cc-a nil \"C-c a\" \"z\"))""#
+    ]];
+    crate::common::assert_oracle_parity_with_shared_tempdir_expect(form, expect);
+}

@@ -374,6 +374,8 @@ impl RenderApp {
             }
 
             WindowEvent::KeyboardInput { event, .. } => {
+                let native_key =
+                    super::input::native_editor_keysym(&event).map(FrontendKey::Keysym);
                 let KeyEvent {
                     logical_key,
                     state,
@@ -389,9 +391,9 @@ impl RenderApp {
                 if let Some(target) = self.focused_webview {
                     use winit::platform::scancode::PhysicalKeyExtScancode;
 
-                    // The external WebView API has its own numeric key-value
-                    // contract. Keep this conversion at that boundary; the
-                    // editor transport retains the typed identity below.
+                    // WebView input uses the toolkit's logical key mapping
+                    // and its own numeric key-value contract. The NS keysym
+                    // table applies to Emacs editor events below.
                     let key_value = match Self::translate_key_input(&logical_key) {
                         Some(FrontendKey::Character(character)) => character as u32,
                         Some(FrontendKey::Keysym(keysym)) => keysym,
@@ -445,6 +447,7 @@ impl RenderApp {
                 } else {
                     let mut handled_via_text = false;
                     if state == ElementState::Pressed
+                        && native_key.is_none()
                         && Self::should_use_committed_text(&logical_key)
                         && let Some(ref txt) = text
                     {
@@ -504,9 +507,9 @@ impl RenderApp {
                         // reads for a command chord. macOS is the one window
                         // system that would compose an Option chord into
                         // another character first, and the frame window asks
-                        // it not to (`apply_option_key_policy`), so no
-                        // per-event substitution is needed here.
-                        let key = Self::translate_key_input(&logical_key);
+                        // it not to (`apply_option_key_policy`). For AppKit
+                        // function keys use the native keysym when available.
+                        let key = native_key.or_else(|| Self::translate_key_input(&logical_key));
                         if let Some(key) = key {
                             let key_modifiers = match key {
                                 FrontendKey::Character(_) => {

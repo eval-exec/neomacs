@@ -14,35 +14,9 @@ use neovm_value::tagged::transport::SharedRoot;
 
 pub(crate) use neovm_value::tagged::gc::PollOutcome;
 
-/// Called by the E4 engine's compound-form entry and its form-return
-/// boundary. The engine is test-only until the executor lands, so the compiler
-/// still sees this as dead.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the test-only E4 engine calls this")
-)]
-pub(crate) fn poll_interp_call_entry(
-    owner: &mut Mutator<'_>,
-    roots: impl FnOnce() -> Result<Vec<SharedRoot>, RendezvousError>,
-) -> Result<PollOutcome, RendezvousError> {
-    owner.poll(roots)
-}
-
-/// Called by the E4 engine's `progn` body step. The engine is test-only until
-/// the executor lands, so the compiler still sees this as dead.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the test-only E4 engine calls this")
-)]
-pub(crate) fn poll_interp_back_edge(
-    owner: &mut Mutator<'_>,
-    roots: impl FnOnce() -> Result<Vec<SharedRoot>, RendezvousError>,
-) -> Result<PollOutcome, RendezvousError> {
-    owner.poll(roots)
-}
-
-/// Called by the VM executor at every taken backward branch (`VmExec::jump`
-/// through `OwnerPoll`, the production caller since phase 4 slice 1b).
+/// Called at a parallel owner's poll edge: the serial VM's owner mode takes
+/// it in its slow path (`SerialOwnerPort::stop_or_interrupt`), at a backward
+/// branch or a `Call` whose poll words were set.
 pub(crate) fn poll_vm_back_edge(
     owner: &mut Mutator<'_>,
     roots: impl FnOnce() -> Result<Vec<SharedRoot>, RendezvousError>,
@@ -51,33 +25,10 @@ pub(crate) fn poll_vm_back_edge(
     owner.poll(roots)
 }
 
-/// Called by the VM executor before `Call`, `Apply`, `CallBuiltin` and
-/// `CallBuiltinSym` (GNU `Bcall`'s `maybe_quit`, bytecode.c:781); the
-/// production caller is `VmExec::step_call` through `OwnerPoll`.
-pub(crate) fn poll_vm_call(
-    owner: &mut Mutator<'_>,
-    roots: impl FnOnce() -> Result<Vec<SharedRoot>, RendezvousError>,
-) -> Result<PollOutcome, RendezvousError> {
-    crate::emacs_core::jit::parallel::assert_not_in_nmjit_leaf_call("poll_vm_call");
-    owner.poll(roots)
-}
-
-/// Does not release the witness. The E2 stop protocol does that.
-///
-/// Called before every serial escape: the VM executor's `escape_inner` and
-/// unwind escapes through `OwnerPoll` in production, the E4 engine in tests.
-pub(crate) fn poll_serial_request(
-    owner: &mut Mutator<'_>,
-    roots: impl FnOnce() -> Result<Vec<SharedRoot>, RendezvousError>,
-) -> Result<PollOutcome, RendezvousError> {
-    crate::emacs_core::jit::parallel::assert_not_in_nmjit_leaf_call("poll_serial_request");
-    owner.poll(roots)
-}
-
 /// Called by the `nmjit` `CallConv::PreserveAll` safepoint slow path
 /// (`JIT-MODERN-r1` Q3) after linking `NativeFrameAnchor` into
-/// `OwnerRuntimeV2::last_native_frame`, so `roots` publishes BOTH `FrameArena`
-/// and exact Cranelift `UserStackMap` native roots.
+/// `OwnerRuntimeV2::last_native_frame`, so `roots` publishes BOTH the owner
+/// engine's roots and exact Cranelift `UserStackMap` native roots.
 pub(crate) fn poll_nmjit_safepoint(
     owner: &mut Mutator<'_>,
     roots: impl FnOnce() -> Result<Vec<SharedRoot>, RendezvousError>,

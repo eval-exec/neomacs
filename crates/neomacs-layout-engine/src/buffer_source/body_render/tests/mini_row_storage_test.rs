@@ -13,6 +13,7 @@ use neovm_core::face::FaceTable;
 fn window_params() -> WindowParams {
     WindowParams {
         space_image_catalog: None,
+        platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
         pending_sync_images: None,
         window_id: 1,
         buffer_id: 1,

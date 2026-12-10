@@ -81,6 +81,57 @@ pub mod keyboard;
 pub mod keyboard_input;
 pub(crate) mod print_buffer;
 pub(crate) mod world;
+
+/// Fail-closed RAII guard that aborts the process if dropped while still armed.
+///
+/// Protects non-recoverable carrier-TLS, stow/unstow, era-open, carrier-turn,
+/// and `extern "C"` trampoline windows where unwinding would leave the runtime
+/// half-detached or lose the exclusive `Baton`.
+///
+/// Uses an explicit `armed` flag rather than `std::thread::panicking()` so
+/// clean transitions executed during an outer unwind (such as `Context::drop`
+/// -> `green_teardown()` or `LiveEraOpenGuard::drop`) disarm cleanly instead
+/// of falsely aborting the process.
+///
+/// Every normal exit must call [`Self::disarm`]; an early `?` or `return`
+/// inside the guarded window drops the armed guard and aborts fail-closed.
+#[must_use = "AbortOnUnwind aborts the process if dropped without calling disarm()"]
+pub(crate) struct AbortOnUnwind {
+    step: &'static str,
+    reason: &'static str,
+    armed: bool,
+}
+
+impl AbortOnUnwind {
+    #[inline]
+    pub(crate) fn arm(step: &'static str, reason: &'static str) -> Self {
+        Self {
+            step,
+            reason,
+            armed: true,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn disarm(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for AbortOnUnwind {
+    fn drop(&mut self) {
+        if self.armed {
+            let thread = std::thread::current();
+            tracing::error!(
+                step = self.step,
+                thread = thread.name().unwrap_or("?"),
+                "{}",
+                self.reason
+            );
+            std::process::abort();
+        }
+    }
+}
 #[doc(hidden)]
 pub use world::ObarrayView;
 #[doc(hidden)]
@@ -6416,20 +6467,121 @@ impl Context {
         &mut self.face_table
     }
 
+    /// Active platform logical color map (e.g. Win32 `Control Panel\Colors`).
+    pub fn platform_colors(&self) -> &neomacs_display_protocol::PlatformColorMap {
+        &self.frame_manager().platform_colors
+    }
+
+    /// Shared handle to the active platform logical color map.
+    pub fn platform_colors_arc(
+        &self,
+    ) -> std::sync::Arc<neomacs_display_protocol::PlatformColorMap> {
+        std::sync::Arc::clone(&self.frame_manager().platform_colors)
+    }
+
+    /// Resolve a live `PlatformColorMap` view reflecting any Lisp mutations to
+    /// `w32-color-map` on Win32 (GNU `w32_color_map_lookup`,
+    /// `src/w32fns.c:852-879`, **UNATTESTED** against a Windows GNU Emacs 31.1
+    /// binary).
+    ///
+    /// On non-Win32 backends (`X11`, `Ns`), returns a cheap `Arc::clone` of
+    /// the stored map with zero allocation and no Lisp variable lookup.
+    /// On Win32, when `w32-color-map` is bound, walks the live alist (with
+    /// Floyd cycle detection) into [`PlatformColorMap::win32_live`]; if
+    /// `w32-color-map` is unbound (e.g. unit tests without `x-open-connection`),
+    /// returns the stored `PlatformColorMap` handle.
+    pub fn live_platform_colors_arc(
+        &self,
+    ) -> std::sync::Arc<neomacs_display_protocol::PlatformColorMap> {
+        if !self.frame_manager().platform_colors.is_win32() {
+            return std::sync::Arc::clone(&self.frame_manager().platform_colors);
+        }
+        let Some(map_val) = self.variable_value_in_buffer(
+            self.buffer_manager().current_buffer(),
+            neovm_value::intern::intern("w32-color-map"),
+        ) else {
+            return std::sync::Arc::clone(&self.frame_manager().platform_colors);
+        };
+        let mut entries = Vec::new();
+        let mut cursor = map_val;
+        let mut slow = map_val;
+        let mut advance_slow = false;
+        while cursor.is_cons() {
+            let elt = cursor.cons_car();
+            if elt.is_cons()
+                && let Some(key) = elt.cons_car().as_lisp_string()
+                && let Some(colorref) = elt.cons_cdr().as_fixnum()
+            {
+                let r = (colorref & 0xff) as u8;
+                let g = ((colorref >> 8) & 0xff) as u8;
+                let b = ((colorref >> 16) & 0xff) as u8;
+                entries.push((key.as_bytes().to_vec(), (r, g, b)));
+            }
+            cursor = cursor.cons_cdr();
+            if advance_slow && slow.is_cons() {
+                slow = slow.cons_cdr();
+                if cursor == slow {
+                    break;
+                }
+            }
+            advance_slow = !advance_slow;
+        }
+        std::sync::Arc::new(neomacs_display_protocol::PlatformColorMap::win32_live(
+            entries,
+        ))
+    }
+
+    /// Install the platform logical color map established by `x-open-connection`
+    /// and invalidate cached face realizations so subsequent lookups see it.
+    ///
+    /// When the incoming map equals the current map (for example empty -> empty
+    /// on Linux/macOS), this is a no-op with zero allocation or cache invalidation.
+    pub fn set_platform_colors(&mut self, colors: neomacs_display_protocol::PlatformColorMap) {
+        if *self.frame_manager().platform_colors == colors {
+            debug_assert!(
+                self.face_table
+                    .platform_colors_ptr_eq(&self.frame_manager().platform_colors)
+            );
+            return;
+        }
+        let colors = std::sync::Arc::new(colors);
+        self.frame_manager_mut().platform_colors = std::sync::Arc::clone(&colors);
+        self.face_table.set_platform_colors(colors);
+        *self.materialized_face_table_source = None;
+        self.face_change_count = self.face_change_count.wrapping_add(1);
+    }
+
     /// Refresh the render-facing face table from this frame's Lisp face
     /// vectors before redisplay.
     pub fn sync_runtime_faces_for_frame(
         &mut self,
         frame_id: neovm_value::display_vocab::FrameId,
     ) -> bool {
+        if self.frame_manager().platform_colors.is_win32() {
+            let live = self.live_platform_colors_arc();
+            if *self.frame_manager().platform_colors != *live {
+                self.frame_manager_mut().platform_colors = std::sync::Arc::clone(&live);
+                self.face_table.set_platform_colors(live);
+                *self.materialized_face_table_source = None;
+                self.face_change_count = self.face_change_count.wrapping_add(1);
+            }
+        }
         if crate::emacs_core::eval::data::face::enabled() {
             return crate::emacs_core::eval::lifecycle::prepare_runtime_faces(self, frame_id);
         }
         let source = (frame_id, self.face_change_count);
         if (*self.materialized_face_table_source) == Some(source) {
+            debug_assert!(
+                self.face_table
+                    .platform_colors_ptr_eq(&self.frame_manager().platform_colors)
+            );
             return false;
         }
         crate::emacs_core::eval::lifecycle::sync_runtime_face_table(self, frame_id);
+        debug_assert!(
+            self.face_table
+                .platform_colors_ptr_eq(&self.frame_manager().platform_colors)
+        );
         *self.materialized_face_table_source = Some(source);
         true
     }

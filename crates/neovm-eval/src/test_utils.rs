@@ -737,6 +737,7 @@ mod unit_runtime {
         ),
         s::timefns_reset,
         s::sqlite_reset,
+        s::sqlite_retire_world,
     );
 
     /// Documented no-op process shutdown for the eval unit runtime.

@@ -122,6 +122,8 @@ mod dead_frame_primitives_gui_oracle;
 mod gui_synchronous_bar_resize_oracle;
 #[path = "gui_window_resize_remainder_oracle.rs"]
 mod gui_window_resize_remainder_oracle;
+#[path = "macos_delete_keys_oracle.rs"]
+mod macos_delete_keys_oracle;
 #[path = "macos_frame_geometry_oracle.rs"]
 mod macos_frame_geometry_oracle;
 #[path = "macos_move_frame_functions_oracle.rs"]
@@ -196,6 +198,9 @@ mod font_name_pattern_resize;
 
 #[path = "font_open_gui_oracle.rs"]
 mod font_open_gui_oracle;
+
+#[path = "color_resolution_gui_oracle.rs"]
+mod color_resolution_gui_oracle;
 
 #[path = "font_otf_spec_selection.rs"]
 mod font_otf_spec_selection;

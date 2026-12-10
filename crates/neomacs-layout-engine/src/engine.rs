@@ -3730,12 +3730,17 @@ impl LayoutEngine {
                     border_width: frame.internal_border_width() as f32,
                     border_color: Color::from_pixel(child_frame_border.bg),
                     outer_border_width: frame.outer_border_width() as f32,
-                    outer_border_color: frame
-                        .known_parameter(FrameParam::BorderColor)
-                        .and_then(|value| value.as_utf8_str())
-                        .and_then(neovm_core::face::Color::parse)
-                        .map(|color| Color::from_pixel(color.to_pixel()))
-                        .unwrap_or(Color::BLACK),
+                    outer_border_color: {
+                        let platform_colors = evaluator.live_platform_colors_arc();
+                        frame
+                            .known_parameter(FrameParam::BorderColor)
+                            .and_then(|value| value.as_utf8_str())
+                            .and_then(|spec| {
+                                neovm_core::face::Color::parse_with_platform(spec, &platform_colors)
+                            })
+                            .map(|color| Color::from_pixel(color.to_pixel()))
+                            .unwrap_or(Color::BLACK)
+                    },
                     background_alpha: frame.background_alpha,
                     frame_alpha: {
                         let mut alpha = frame.frame_alpha;
@@ -7456,7 +7461,8 @@ impl LayoutEngine {
                             &mut query_lisp_ledger,
                             request,
                         );
-                        neovm_core::tagged::collection_reads::capture_normalized(
+                        neovm_core::tagged::collection_reads::capture_normalized_for_memo(
+                            neovm_core::tagged::collection_reads::ReleasableMemoKind::Query,
                             &mut run,
                             |run| run.normalize(),
                             |run| run.read(),
@@ -7467,26 +7473,28 @@ impl LayoutEngine {
                             | neovm_core::window::WindowLayoutQueryScope::RowGeometry { .. }
                     ) {
                         let face_services = rows_face_services::RowsFaceServiceFactory::new();
-                        let captured = neovm_core::tagged::collection_reads::capture_normalized(
-                            evaluator,
-                            |evaluator| {
-                                evaluator.sync_runtime_faces_for_frame(frame_id);
-                            },
-                            |evaluator| {
-                                self.layout_frame_rust_with_face_services(
-                                    evaluator,
-                                    frame_id,
-                                    LayoutPurpose::SynchronousQuery { window_id, scope },
-                                    lifetime.as_mut().and_then(|pending| pending.as_mut().ok()),
-                                    #[cfg(test)]
-                                    None,
-                                    &face_services,
-                                    None,
-                                    Some(&mut query_lisp_ledger),
-                                )
-                                .into_query()
-                            },
-                        );
+                        let captured =
+                            neovm_core::tagged::collection_reads::capture_normalized_for_memo(
+                                neovm_core::tagged::collection_reads::ReleasableMemoKind::Query,
+                                evaluator,
+                                |evaluator| {
+                                    evaluator.sync_runtime_faces_for_frame(frame_id);
+                                },
+                                |evaluator| {
+                                    self.layout_frame_rust_with_face_services(
+                                        evaluator,
+                                        frame_id,
+                                        LayoutPurpose::SynchronousQuery { window_id, scope },
+                                        lifetime.as_mut().and_then(|pending| pending.as_mut().ok()),
+                                        #[cfg(test)]
+                                        None,
+                                        &face_services,
+                                        None,
+                                        Some(&mut query_lisp_ledger),
+                                    )
+                                    .into_query()
+                                },
+                            );
                         if let Some(producer) =
                             lifetime.as_mut().and_then(|pending| pending.as_mut().ok())
                         {
@@ -7511,7 +7519,8 @@ impl LayoutEngine {
                             .into_query();
                         (query, None)
                     } else {
-                        neovm_core::tagged::collection_reads::capture_normalized(
+                        neovm_core::tagged::collection_reads::capture_normalized_for_memo(
+                            neovm_core::tagged::collection_reads::ReleasableMemoKind::Query,
                             evaluator,
                             |evaluator| {
                                 evaluator.sync_runtime_faces_for_frame(frame_id);

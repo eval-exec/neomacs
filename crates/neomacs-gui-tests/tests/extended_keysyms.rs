@@ -24,26 +24,135 @@ impl Drop for OwnedChild {
 
 #[test]
 fn extended_native_key_bindings_match_initialized_gnu_on_wayland() {
-    compare(GuiBackend::LinuxWayland);
+    compare(GuiBackend::LinuxWayland, KeyScenario::Extended);
 }
 
 #[test]
 fn extended_native_key_bindings_match_initialized_gnu_on_x11() {
-    compare(GuiBackend::LinuxX11);
+    compare(GuiBackend::LinuxX11, KeyScenario::Extended);
 }
 
-fn compare(backend: GuiBackend) {
+#[test]
+fn linux_delete_and_backspace_match_gnu_on_wayland() {
+    compare(GuiBackend::LinuxWayland, KeyScenario::DeleteAndBackspace);
+}
+
+#[test]
+fn linux_delete_and_backspace_match_gnu_on_x11() {
+    compare(GuiBackend::LinuxX11, KeyScenario::DeleteAndBackspace);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyScenario {
+    Extended,
+    DeleteAndBackspace,
+}
+
+impl KeyScenario {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Extended => "extended-keysyms",
+            Self::DeleteAndBackspace => "delete-and-backspace",
+        }
+    }
+
+    fn keys(self) -> Vec<String> {
+        match self {
+            Self::Extended => native_keysyms(),
+            Self::DeleteAndBackspace => [
+                "Delete",
+                "BackSpace",
+                "Delete",
+                "BackSpace",
+                "Delete",
+                "BackSpace",
+            ]
+            .map(str::to_owned)
+            .into(),
+        }
+    }
+}
+
+// Send both keys with the startup policy, then with each explicit setting.
+const DELETE_PROBE: &str = r#"
+(require 'json)
+(setq inhibit-startup-screen t initial-scratch-message nil)
+(defvar linux-delete-observations nil)
+(defvar linux-delete-ready-timer nil)
+
+(defun linux-delete-prepare ()
+  (erase-buffer)
+  (insert "abcd")
+  (goto-char 3))
+
+(defun linux-delete-record ()
+  (let ((raw (this-single-command-raw-keys)))
+    (when (and (= (length raw) 1)
+               (memq (aref raw 0) '(delete backspace)))
+      (push (vector (prin1-to-string raw)
+                    (prin1-to-string (this-command-keys-vector))
+                    (buffer-string)
+                    (point)
+                    (terminal-parameter nil 'normal-erase-is-backspace))
+            linux-delete-observations)
+      (let ((count (length linux-delete-observations)))
+        (pcase count
+          (2 (normal-erase-is-backspace-mode 1))
+          (4 (normal-erase-is-backspace-mode -1)))
+        (unless (= count 6)
+          (linux-delete-prepare))))))
+
+(defun linux-delete-finish ()
+  (interactive)
+  (with-temp-file (getenv "NEOMACS_GUI_STATE_JSON")
+    (insert (json-encode
+             `((observations . ,(vconcat (reverse linux-delete-observations)))))))
+  (when (and (getenv "NEOMACS_GUI_FRAME_SNAPSHOT_JSON")
+             (fboundp 'neomacs--write-frame-snapshot))
+    (neomacs--write-frame-snapshot
+     (getenv "NEOMACS_GUI_FRAME_SNAPSHOT_JSON") t 'json))
+  (run-at-time 0.3 nil (lambda () (kill-emacs 0))))
+
+(defun linux-delete-publish-ready ()
+  (when (or (not (getenv "NEOMACS_EXTENDED_KEYS_WAIT_FOCUS"))
+            (eq (frame-focus-state) t))
+    (cancel-timer linux-delete-ready-timer)
+    (redisplay t)
+    (let* ((ready (getenv "NEOMACS_EXTENDED_KEYS_READY"))
+           (temporary (concat ready ".tmp")))
+      (with-temp-file temporary
+        (insert (number-to-string (emacs-pid))))
+      (rename-file temporary ready t))))
+
+(switch-to-buffer (get-buffer-create "*delete-and-backspace*"))
+(modify-frame-parameters nil '((name . "extended-keysyms") (title . "extended-keysyms")))
+(linux-delete-prepare)
+(add-hook 'post-command-hook #'linux-delete-record)
+(global-set-key [C-S-f20] #'linux-delete-finish)
+(setq linux-delete-ready-timer (run-with-timer 0.05 0.05 #'linux-delete-publish-ready))
+"#;
+
+fn compare(backend: GuiBackend, scenario: KeyScenario) {
     let root = neomacs_infra::workspace_root();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-extended-keysyms")
         .expect("create owned GUI scratch");
     std::fs::create_dir_all(&artifacts).unwrap();
-    let fixture = root.join("crates/neomacs-gui-tests/fixtures/extended-keysyms.el");
+    let fixture = match scenario {
+        KeyScenario::Extended => root.join("crates/neomacs-gui-tests/fixtures/extended-keysyms.el"),
+        KeyScenario::DeleteAndBackspace => {
+            let probe = artifacts.join("delete-and-backspace.el");
+            std::fs::write(&probe, DELETE_PROBE).expect("write Linux delete probe");
+            probe
+        }
+    };
     let oracle_root = neomacs_test_env::TestScratchDir::new("gui-extended-keysyms-gnu")
         .expect("create owned GNU key-event scratch");
     let oracle_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&oracle_root)
         .unwrap();
-    install_x11_keymap(oracle_session.env(), &oracle_root).unwrap();
+    if scenario == KeyScenario::Extended {
+        install_x11_keymap(oracle_session.env(), &oracle_root).unwrap();
+    }
     let oracle_state = oracle_root.join("state.json");
     let oracle_ready = oracle_root.join("ready");
     let input = inject_after_ready(
@@ -51,6 +160,7 @@ fn compare(backend: GuiBackend) {
         oracle_session.env().to_vec(),
         oracle_ready.clone(),
         oracle_root.clone(),
+        scenario.keys(),
     );
     let mut command = CommandSpec {
         program: neomacs_test_oracle::gnu::gnu_oracle().executable_path(),
@@ -71,7 +181,7 @@ fn compare(backend: GuiBackend) {
     command.env.extend(oracle_session.env().iter().cloned());
     let output = ProcessGuiCommandRunner.run(
         &command,
-        &GuiArtifactSet::new(&oracle_root, GuiBackend::LinuxX11, "extended-keysyms"),
+        &GuiArtifactSet::new(&oracle_root, GuiBackend::LinuxX11, scenario.name()),
         &GuiRunOptions::with_timeout(Duration::from_secs(45)),
     );
     input.join().unwrap().unwrap();
@@ -80,7 +190,21 @@ fn compare(backend: GuiBackend) {
     assert_eq!(output.exit_code, Some(0), "GNU: {output:#?}");
     let expected: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&oracle_state).unwrap()).unwrap();
-    assert_event_names(&expected);
+    match scenario {
+        KeyScenario::Extended => assert_event_names(&expected),
+        KeyScenario::DeleteAndBackspace => assert_eq!(
+            expected["observations"],
+            serde_json::json!([
+                ["[delete]", "[deletechar]", "abd", 3, 1],
+                ["[backspace]", "[127]", "acd", 2, 1],
+                ["[delete]", "[deletechar]", "abd", 3, 1],
+                ["[backspace]", "[127]", "acd", 2, 1],
+                ["[delete]", "[127]", "acd", 2, 0],
+                ["[backspace]", "[127]", "acd", 2, 0],
+            ]),
+            "GNU native keys must exercise startup and both explicit erase-mode settings"
+        ),
+    }
 
     let session = match backend {
         GuiBackend::LinuxWayland => neomacs_infra::display::start_sway(
@@ -107,7 +231,7 @@ fn compare(backend: GuiBackend) {
                 .expect("wtype is required to hold a Wayland virtual keyboard"),
         )
     });
-    if backend == GuiBackend::LinuxX11 {
+    if backend == GuiBackend::LinuxX11 && scenario == KeyScenario::Extended {
         install_x11_keymap(session.env(), &artifacts).unwrap();
     }
     let ready = artifacts.join("ready");
@@ -116,6 +240,7 @@ fn compare(backend: GuiBackend) {
         session.env().to_vec(),
         ready.clone(),
         artifacts.clone(),
+        scenario.keys(),
     );
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
@@ -124,7 +249,7 @@ fn compare(backend: GuiBackend) {
         backend,
         &root,
         &artifacts,
-        GuiScenario::new("extended-keysyms", fixture),
+        GuiScenario::new(scenario.name(), fixture),
     )
     .with_program(binary)
     .with_env("NEOMACS_DEBUG_SURFACE_READBACK", "10000")
@@ -182,6 +307,7 @@ fn inject_after_ready(
     env: Vec<(String, String)>,
     ready: PathBuf,
     artifacts: neomacs_test_env::TestScratchDir,
+    keys: Vec<String>,
 ) -> thread::JoinHandle<Result<(), String>> {
     thread::spawn(move || {
         let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(30));
@@ -196,7 +322,6 @@ fn inject_after_ready(
             }
             thread::sleep(Duration::from_millis(20));
         };
-        let keys = native_keysyms();
         match backend {
             GuiBackend::LinuxX11 => {
                 let window = loop {

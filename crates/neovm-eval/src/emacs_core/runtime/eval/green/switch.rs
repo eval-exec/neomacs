@@ -318,14 +318,7 @@ fn selection_internal_error(message: &str) -> Flow {
     )
 }
 
-/// What the scheduler concluded when no owner could run.
-enum DeadlockVerdict {
-    /// No runnable owner and the wait index agrees: the GNU deadlock signal.
-    Blocked,
-    /// No runnable owner but the wait index disagrees with the wait map: a
-    /// typed internal error instead of the misleading deadlock message.
-    IndexInconsistent(SchedulerIndexInconsistency),
-}
+use super::scheduler::DeadlockVerdict;
 
 /// Waits that gave the Baton up (tests read it).
 #[cfg(any(test, feature = "test-support"))]
@@ -2496,8 +2489,12 @@ impl Context {
             let parked_era_tls = baton.is_era();
             let parked_native_jit = Self::current_parked_native_jit_state();
             {
-                let era_stow_guard =
-                    parked_era_tls.then(|| EraTransitionAbortOnPanic::new("era-park"));
+                let era_stow_guard = parked_era_tls.then(|| {
+                    crate::emacs_core::eval::AbortOnUnwind::arm(
+                        "era-park",
+                        ERA_TRANSITION_ABORT_REASON,
+                    )
+                });
                 stow_owner_state(self, &baton);
                 stow_carried_state(&baton);
                 if parked_era_tls {
@@ -2597,11 +2594,8 @@ impl Context {
                     native_resume = initial_native_resume;
                     match outcome {
                         Ok(wake) => wake,
-                        Err(Handoff::NoRunnable { baton, invariant }) => {
-                            verdict = Some(match invariant {
-                                Ok(()) => DeadlockVerdict::Blocked,
-                                Err(error) => DeadlockVerdict::IndexInconsistent(error),
-                            });
+                        Err(Handoff::NoRunnable { baton, verdict: v }) => {
+                            verdict = Some(v);
                             Wake::Resume(baton)
                         }
                     }
@@ -2656,10 +2650,25 @@ impl Context {
             // Re-pin Main or re-register resumed Green Baton worker (`fence(SeqCst)`)
             // BEFORE restoring carrier state or loading any reclaimable backing pointer.
             self.resume_reclaim_after_green_park(saved_reclaim_pin);
+            // If Main's deadlock verdict arrived on a plain `Wake::Resume`
+            // inside `receive_owner_turn` (after serving a `ServiceTurn`) or
+            // across `ParkDispatch::ReturnMainJob` (neither of which returns
+            // through `Control::transfer`), claim it here before restoring.
+            if matches!(disposition, OwnerRestore::Ordinary)
+                && verdict.is_none()
+                && key == ThreadKey::Main
+                && let Some(v) = control.take_main_deadlock()
+            {
+                verdict = Some(v);
+            }
             let resumed_era = parked_era_tls || baton.is_era();
             let (exit, case_table_changed, moved, case_table) = {
-                let era_resume_guard =
-                    resumed_era.then(|| EraTransitionAbortOnPanic::new("era-resume"));
+                let era_resume_guard = resumed_era.then(|| {
+                    crate::emacs_core::eval::AbortOnUnwind::arm(
+                        "era-resume",
+                        ERA_TRANSITION_ABORT_REASON,
+                    )
+                });
                 if resumed_era {
                     baton.clear_stowed_for_return();
                     if !parked_era_tls {
@@ -4526,7 +4535,7 @@ impl Context {
         //    so sibling wakes join FIFO without emitting a duplicate request.
         //
         //    Fail-closed policy (LOW-2, matching b4.3's poisoned-era abort in
-        //    `Control::await_era_world_with_port` / `EraTransitionAbortOnPanic`):
+        //    `Control::await_era_world_with_port` / `AbortOnUnwind`):
         //    once `WorldReturn` is in flight (`GroupPort::collect` cleared
         //    `lend.armed`), carrier TLS is parked and `parked` holds a retained
         //    `RootBatchLease` in `GreenRuntime::parked`. Unwinding a Baton
@@ -4741,7 +4750,10 @@ fn receive_owner_turn(
     receiver: &mut OwnerReceive,
     host: &mut Option<&mut (dyn crate::emacs_core::eval::protocol::DisplayHost + 'static)>,
 ) -> RestoringTurn {
-    let abort_on_panic = AbortOnPanic::new();
+    let abort_on_panic = crate::emacs_core::eval::AbortOnUnwind::arm(
+        "receive-owner-turn",
+        GREEN_CARRIER_ABORT_REASON,
+    );
     let turn = loop {
         wake = control.intercept_acquire(key, wake, receiver.as_channel());
         let result = match wake {
@@ -4893,7 +4905,8 @@ pub(super) fn run_carrier_job(
     } = job;
     // A panic here would drop the Baton with this thread's owner, and every
     // parked thread would wait for it forever: end the process instead.
-    let abort_on_panic = AbortOnPanic::new();
+    let abort_on_panic =
+        crate::emacs_core::eval::AbortOnUnwind::arm("run-carrier-job", GREEN_CARRIER_ABORT_REASON);
     let mut receiver = OwnerReceive::new(key, receiver);
     let Ok(wake) = receiver.as_channel().recv() else {
         // The runtime went away before this thread ever ran; the pool is
@@ -5194,79 +5207,10 @@ pub(crate) fn carrier_job_threads_for_test() -> Vec<(u64, std::thread::ThreadId)
         .clone()
 }
 
-/// Aborts the process when a panic unwinds midway through `green_park_impl`'s
-/// era stow/TLS-park or TLS-reset/unstow windows (matching `world_seat.rs`).
-///
-/// Uses an explicit `armed` flag rather than `std::thread::panicking()` alone
-/// so callers invoked during an outer unwind (such as `Context::drop` ->
-/// `green_teardown()` parking while an outer test `assert!` is unwinding) abort
-/// ONLY on a nested panic inside the transition, never on a clean completion.
-///
-/// Every normal exit must call `disarm()`; an early `?`/`return` inside the
-/// window aborts.
-struct EraTransitionAbortOnPanic {
-    step: &'static str,
-    armed: bool,
-}
-
-impl EraTransitionAbortOnPanic {
-    fn new(step: &'static str) -> Self {
-        Self { step, armed: true }
-    }
-
-    fn disarm(mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for EraTransitionAbortOnPanic {
-    fn drop(&mut self) {
-        if self.armed {
-            tracing::error!(
-                step = self.step,
-                "a seated Green era transition panicked between stow/TLS steps; aborting"
-            );
-            std::process::abort();
-        }
-    }
-}
-
-/// Aborts the process when dropped by a panic unwinding across a Green
-/// receive/carrier boundary.
-///
-/// Uses an explicit `armed` flag rather than `std::thread::panicking()` alone
-/// so callers invoked during an outer unwind (such as `Context::drop` ->
-/// `green_teardown()` parking through `receive_owner_turn`) disarm cleanly on
-/// normal return instead of falsely aborting the process.
-///
-/// Every normal exit must call `disarm()`; an early `?`/`return` inside the
-/// window aborts.
-struct AbortOnPanic {
-    armed: bool,
-}
-
-impl AbortOnPanic {
-    fn new() -> Self {
-        Self { armed: true }
-    }
-
-    fn disarm(mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for AbortOnPanic {
-    fn drop(&mut self) {
-        if self.armed {
-            let thread = std::thread::current();
-            tracing::error!(
-                thread = thread.name().unwrap_or("?"),
-                "a Green Lisp thread panicked; its Baton would be lost, so the process aborts"
-            );
-            std::process::abort();
-        }
-    }
-}
+const ERA_TRANSITION_ABORT_REASON: &str =
+    "a seated Green era transition panicked between stow/TLS steps; aborting";
+const GREEN_CARRIER_ABORT_REASON: &str =
+    "a Green Lisp thread panicked; its Baton would be lost, so the process aborts";
 
 /// Test hook: the next worker panics as it starts its function.
 #[cfg(test)]

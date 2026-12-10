@@ -45,7 +45,6 @@ use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::parallel_entry::driver_core::EscapeAttribution;
 use crate::emacs_core::eval::parallel_exec::fixnum_kernel::PrimitiveArm;
 use crate::emacs_core::eval::parallel_exec::owner_ports::CalleeAdmission;
-use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
 use neovm_value::error::Flow;
 use neovm_value::intern::SymId;
 use neovm_value::tagged::gc::{HeapIdentity, MutatorEntry};
@@ -128,6 +127,37 @@ impl OwnerPollWords {
     }
 }
 
+/// Why an owner's `Op::Call(n)` ran as the serial call under a ticket
+/// instead of as an owner-local frame or an admitted subr arm. Every variant
+/// is decided read-only, before any mutation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CallEscape {
+    /// Subr without an owner arm, interpreted closure, alias, autoload,
+    /// macro, non-function, unbound symbol, or symbol with position.
+    NotByteCode,
+    /// Unmaterialized pdump stub (`bytecode_data_if_materialized` is `None`).
+    NotMaterialized,
+    /// A lazy GNU decode/proof/admission `OnceLock` is not yet initialized.
+    ColdAdmission,
+    /// The iterative-frame predicate or the owner-local admission refuses
+    /// (`env`, `&rest`, dynamic params, `max_stack > ITERATIVE_FRAME_LIMIT`,
+    /// unsealed/unverified, an opcode outside the owner-local set).
+    Ineligible,
+    /// `nargs` outside `required..=nonrest`: serial signals with exact backtrace.
+    WrongNargs,
+    /// The call would pass `max-lisp-eval-depth`: the serial call raises
+    /// GNU's floor and signals.
+    Depth,
+    /// `internal--compiler-function-overrides` is active (symbol callees).
+    CompilerOverrides,
+    /// An admitted primitive ran owner-locally and signaled (phase 4 slice 2
+    /// item 2): the serial `funcall` re-runs it under the ticket so the
+    /// signal takes GNU's path (`signal_or_quit`, the debugger). Every
+    /// admitted arm is pure or a single-object read, so the re-run is
+    /// unobservable.
+    PrimitiveSignaled,
+}
+
 /// Why the owner poll took its slow path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OwnerPollCause {
@@ -138,9 +168,9 @@ pub(crate) enum OwnerPollCause {
     Closing,
 }
 
-/// The owner side of the serial VM's owner mode: the protocol VmExec
-/// contributed (INTERPRETER-r0 §1 items 1, 3, 4, 5, 6), re-pointed at the
-/// serial VM's hooks. `OwnerLocalSection` implements it.
+/// The owner side of the serial VM's owner mode (INTERPRETER-r0 §1 items 1,
+/// 3, 4, 5, 6; the protocol the deleted VmExec first carried), on the serial
+/// VM's hooks. `OwnerLocalSection` implements it.
 pub(crate) trait OwnerVmPort {
     /// The words the dispatch loop polls (captured once per driver entry).
     fn poll_words(&self) -> OwnerPollWords;
@@ -179,7 +209,7 @@ pub(crate) trait OwnerVmPort {
     fn ticket_end(&mut self, ctx: &mut Context, carried: &[Value]) -> Result<(), Flow>;
 
     /// `debug-on-next-call` as of the owner's last ticket: an owner-private
-    /// snapshot (VmExec's `CallEnv`), never a detached read of the World's
+    /// snapshot, never a detached read of the World's
     /// forwarded Boolean.
     fn debug_on_next_call(&self) -> bool;
 

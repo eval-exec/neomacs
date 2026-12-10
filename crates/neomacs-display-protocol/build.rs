@@ -43,6 +43,7 @@ fn main() {
     // spaced spelling and the spaces-collapsed one are keys: XPM colour values
     // and Lisp colour specs in the wild use either.
     let mut colors: BTreeMap<String, (u8, u8, u8)> = BTreeMap::new();
+    let mut raw_entries: Vec<(String, (u8, u8, u8))> = Vec::new();
     let mut entries = 0;
     for line in content.lines() {
         let line = line.trim();
@@ -63,6 +64,7 @@ fn main() {
             continue;
         }
         entries += 1;
+        raw_entries.push((name.clone(), (red, green, blue)));
         let lower = name.to_lowercase();
         let collapsed = lower.replace(' ', "");
         colors.entry(lower).or_insert((red, green, blue));
@@ -70,6 +72,15 @@ fn main() {
     }
 
     let mut code = String::new();
+    code.push_str("/// All named entries from `etc/rgb.txt` in file order.\n");
+    code.push_str("///\n");
+    code.push_str("/// Generated at build time from `etc/rgb.txt` -- do not edit;\n");
+    code.push_str("/// see `crates/neomacs-display-protocol/build.rs`.\n");
+    code.push_str("pub const X11_COLOR_ENTRIES: &[(&str, (u8, u8, u8))] = &[\n");
+    for (name, (red, green, blue)) in &raw_entries {
+        code.push_str(&format!("    ({name:?}, ({red}, {green}, {blue})),\n"));
+    }
+    code.push_str("];\n\n");
     code.push_str("/// Look up one X11 color name, case-insensitively.\n");
     code.push_str("///\n");
     code.push_str("/// Generated at build time from `etc/rgb.txt` -- do not edit;\n");

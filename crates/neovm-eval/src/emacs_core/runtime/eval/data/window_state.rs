@@ -4422,6 +4422,9 @@ pub struct FrameManager {
     /// are rare and pay the increment; redisplay can then reject a stale leaf
     /// plan in O(1) after arbitrary Lisp callbacks.
     pub window_topology_generation: u64,
+    /// Platform logical color map populated once per graphical connection open
+    /// (e.g. Win32 `Control Panel\Colors` `"System*"` entries).
+    pub platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
 }
 
 // --- E5-FM-6b snapshot/record impls (stage-4 W2/E5) ---
@@ -5908,6 +5911,7 @@ impl Default for FrameManager {
             next_navigation_intent_generation: std::num::NonZeroU64::MIN,
             pending_content_transition_intents: PendingContentTransitionIntents::default(),
             window_topology_generation: 1,
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
         }
     }
 }
@@ -9444,6 +9448,7 @@ impl FrameManager {
             next_navigation_intent_generation: std::num::NonZeroU64::MIN,
             pending_content_transition_intents: PendingContentTransitionIntents::default(),
             window_topology_generation: 1,
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
         }
     }
 

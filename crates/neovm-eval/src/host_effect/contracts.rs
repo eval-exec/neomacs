@@ -942,6 +942,12 @@ pub enum PlatformHostRequest {
         class: String,
         inhibit_native: bool,
     },
+    /// Enumerate platform logical system colors once per display connection open
+    /// (Win32 `Control Panel\Colors` `"System*"` entries, GNU `src/w32fns.c:883-927`).
+    PlatformLogicalColors,
+    /// Enumerate macOS `NSColorList` entries (`[NSColorList availableColorLists]`,
+    /// GNU `src/nsterm.m:2280-2294`) once per Cocoa connection open.
+    NsColorListEntries,
     /// `ns-get-resource` (macOS defaults database read).
     #[cfg(target_os = "macos")]
     NsGetResource { name: String },
@@ -964,6 +970,10 @@ pub enum PlatformHostRequest {
 pub enum PlatformHostReply {
     /// Resource value for `x-get-resource` or `ns-get-resource`.
     Resource(Option<String>),
+    /// Platform logical color entries `(name, (r, g, b))` for `x-open-connection`.
+    LogicalColors(Vec<(String, (u8, u8, u8))>),
+    /// macOS `NSColorList` entries for Cocoa `x-open-connection`.
+    NsColorListEntries(Vec<neomacs_display_protocol::NsColorEntry>),
     /// Selected path (or `None` on cancel) for `ns-read-file-name`.
     #[cfg(target_os = "macos")]
     FileName(Option<String>),

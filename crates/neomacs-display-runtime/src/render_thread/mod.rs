@@ -160,9 +160,18 @@ impl NativeGuiHost {
 /// Open the native connection and resolve its identity. `system_name` is the
 /// caller's hostname; font scale and bootstrap config stay with the caller.
 pub fn open_gui_connection_host(system_name: &str) -> Result<NativeGuiHost, String> {
+    open_gui_connection_host_with_display(system_name, None)
+}
+
+/// Open the native connection with an optional explicit CLI display target
+/// (already applied to the startup environment before worker threads spawned).
+pub fn open_gui_connection_host_with_display(
+    system_name: &str,
+    explicit_display: Option<&crate::display_identity::ExplicitDisplayRequest>,
+) -> Result<NativeGuiHost, String> {
     // Wayland can consume WAYLAND_SOCKET while opening the connection.
     let resolver = crate::display_identity::DisplayIdentityResolver::capture_environment();
-    let event_loop = build_render_event_loop()
+    let event_loop = bootstrap::build_render_event_loop_with_display(explicit_display)
         .map_err(|error| format!("failed to build GUI event loop: {error}"))?;
     let observation = event_loop.display_observation();
     let identity = event_loop

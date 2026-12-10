@@ -3504,9 +3504,13 @@ fn image_element_extent(
             );
             (font, cell)
         };
-        let Some(mut request) =
-            super::image::image_resolve_request_from_spec(&spec, environment, colors, font)
-        else {
+        let Some(mut request) = super::image::image_resolve_request_from_spec_with_platform(
+            &spec,
+            environment,
+            colors,
+            font,
+            &eval.live_platform_colors_arc(),
+        ) else {
             return Ok(None);
         };
         request.colors = request
@@ -11771,7 +11775,8 @@ fn line_number_faces_are_remapped(
     if value.is_nil() {
         return false;
     }
-    let remapping = crate::face::FaceRemapping::from_lisp(&value);
+    let platform_colors = eval.live_platform_colors_arc();
+    let remapping = crate::face::FaceRemapping::from_lisp_with_colors(&value, &platform_colors);
     remapping.get("line-number").is_some() || remapping.get("line-number-current-line").is_some()
 }
 

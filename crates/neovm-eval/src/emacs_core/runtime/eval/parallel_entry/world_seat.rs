@@ -192,39 +192,10 @@ pub(crate) struct ActiveWorldSeat {
 static_assertions::assert_not_impl_any!(ParkedWorldSeat: Send, Sync, Clone, Copy);
 static_assertions::assert_not_impl_any!(ActiveWorldSeat: Send, Sync, Clone, Copy);
 
-/// Aborts the process when a panic unwinds midway through a park/enter/exit
-/// TLS transition (matching `serial_detach.rs` and `green/switch.rs`).
-///
-/// Uses an explicit `armed` flag rather than `std::thread::panicking()` alone
-/// so callers invoked during an outer unwind (such as `LiveEraOpenGuard::drop`
-/// rolling back `resume_with_turn_right` under `E6-P4-I1`) abort ONLY on a
-/// nested panic inside the transition, never on a clean completion.
-struct AbortOnPanic {
-    step: &'static str,
-    armed: bool,
-}
+use crate::emacs_core::eval::AbortOnUnwind;
 
-impl AbortOnPanic {
-    fn new(step: &'static str) -> Self {
-        Self { step, armed: true }
-    }
-
-    fn disarm(mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for AbortOnPanic {
-    fn drop(&mut self) {
-        if self.armed {
-            tracing::error!(
-                step = self.step,
-                "a seated Green World host panicked between carrier-TLS transition steps; aborting"
-            );
-            std::process::abort();
-        }
-    }
-}
+const WORLD_SEAT_ABORT_REASON: &str =
+    "a seated Green World host panicked between carrier-TLS transition steps; aborting";
 
 impl ParkedWorldSeat {
     /// Park a live seated Green `Context` (holding its `Baton` inline on its
@@ -304,7 +275,7 @@ impl ParkedWorldSeat {
         // `park_world_seat_with_roots` and `stow_serial_world_state`; drop to
         // `EPOCH_INACTIVE (0)` only after root census, stow, and carrier TLS
         // park complete.
-        let abort = AbortOnPanic::new("world-seat-park");
+        let abort = AbortOnUnwind::arm("world-seat-park", WORLD_SEAT_ABORT_REASON);
         let (roots, retention) = match ctx.park_world_seat_with_roots(retention) {
             Ok(pair) => pair,
             Err(crate::emacs_core::eval::green::switch::WorldSeatRootError::MainJobActive) => {
@@ -322,7 +293,7 @@ impl ParkedWorldSeat {
             "verified World carrier holder must stow into GreenRuntime"
         );
         // SAFETY: `ctx` parked its seat/roots and stowed carried World state
-        // under `AbortOnPanic`, no TLS heap loan is live, and the caller of
+        // under `AbortOnUnwind`, no TLS heap loan is live, and the caller of
         // `park_seated` / `park_seated_with_retention` upholds the dormancy and
         // deferred `reset_carrier_tls()` obligations.
         unsafe {
@@ -375,7 +346,7 @@ impl ParkedWorldSeat {
         if !ctx.serial_world_is_stowed() {
             return Err((self, turn, lend, WorldSeatRefusal::WorldHeldElsewhere));
         }
-        let abort = AbortOnPanic::new("world-seat-enter");
+        let abort = AbortOnUnwind::arm("world-seat-enter", WORLD_SEAT_ABORT_REASON);
         match ctx.reset_carrier_tls_for_resume() {
             super::super::green::CarrierTlsResume::GreenReinstalled => {}
             super::super::green::CarrierTlsResume::SimNeedsInstall(cleared) => {
@@ -424,7 +395,7 @@ impl ParkedWorldSeat {
         ctx: &mut Context,
         mut right: super::super::world::TurnRight,
     ) {
-        let abort = AbortOnPanic::new("world-seat-resume-turn-right");
+        let abort = AbortOnUnwind::arm("world-seat-resume-turn-right", WORLD_SEAT_ABORT_REASON);
         right.clear_stowed_for_return();
         right.enter();
         match ctx.reset_carrier_tls_for_resume() {
@@ -465,7 +436,7 @@ impl ParkedWorldSeat {
     #[cfg(test)]
     #[allow(unsafe_code)]
     pub(crate) unsafe fn retire_parked_for_teardown_for_test(self, ctx: &mut Context) {
-        let abort = AbortOnPanic::new("world-seat-teardown");
+        let abort = AbortOnUnwind::arm("world-seat-teardown", WORLD_SEAT_ABORT_REASON);
         match ctx.reset_carrier_tls_for_resume() {
             super::super::green::CarrierTlsResume::GreenReinstalled => {}
             super::super::green::CarrierTlsResume::SimNeedsInstall(cleared) => {
@@ -483,7 +454,7 @@ impl ParkedWorldSeat {
         let stowed = ctx.stow_serial_world_state();
         assert!(stowed, "teardown must stow World carriers back to Stowed");
         // SAFETY: test teardown parked `ctx` and stowed World carriers under
-        // `AbortOnPanic`, no TLS heap loan is live, and caller upholds the
+        // `AbortOnUnwind`, no TLS heap loan is live, and caller upholds the
         // teardown dormancy/deferred-reset contract above.
         unsafe {
             park_carrier_tls();
@@ -582,7 +553,7 @@ impl ActiveWorldSeat {
     ///
     /// Fallible intra-interval Baton-group handoff: returns
     /// `Err((self, WorldSeatRefusal::MainJobActive))` if a `MainJob` body is
-    /// active instead of panicking inside `AbortOnPanic` (D8).
+    /// active instead of panicking inside `AbortOnUnwind` (D8).
     #[cold]
     #[inline(never)]
     #[allow(unsafe_code)]
@@ -595,7 +566,7 @@ impl ActiveWorldSeat {
             return Err((self, WorldSeatRefusal::MainJobActive));
         }
         let (roots, retention, saved_reclaim_pin) = {
-            let abort = AbortOnPanic::new("world-seat-switch-out");
+            let abort = AbortOnUnwind::arm("world-seat-switch-out", WORLD_SEAT_ABORT_REASON);
             let current_slab = ctx.owner.slab().map(|s| s as *const _ as usize);
             assert_eq!(
                 current_slab,
@@ -627,7 +598,7 @@ impl ActiveWorldSeat {
                 .expect("active World seat is seated")
                 .clear_unbridged_world_seat();
             // SAFETY: active World seat parked its roots and stowed carried
-            // World state under `AbortOnPanic`, no TLS heap loan is live, and
+            // World state under `AbortOnUnwind`, no TLS heap loan is live, and
             // caller of `switch_out` upholds the dormancy and deferred
             // `reset_carrier_tls()` obligations.
             unsafe {

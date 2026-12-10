@@ -2,7 +2,10 @@
 //!
 //! Free buffers contain no World handle. A live CollectionReads owns its
 //! origin World and returns the buffer there, even after switching Worlds.
-use super::{LispCollectionRevision, capture_storage::CaptureReads};
+use super::{
+    CertificateHolder, LispCollectionRevision, LiveCertificateHolders, ReleasableMemoKind,
+    capture_storage::CaptureReads,
+};
 use rustc_hash::FxHashSet;
 use std::cell::Cell;
 use std::mem::{MaybeUninit, align_of, size_of};
@@ -30,6 +33,7 @@ struct CertificateStorage {
     reads: FxHashSet<usize>,
     revision: LispCollectionRevision,
     category_watched_tick: Option<u64>,
+    holder: CertificateHolder,
     validation: Cell<ValidationState>,
     #[cfg(any(test, feature = "test-support"))]
     full_validation_invocations: Cell<usize>,
@@ -41,6 +45,10 @@ struct CertificateStorage {
 pub(super) struct CertificatePool {
     free: Vec<Box<CertificateStorage>>,
     count: usize,
+    pinned_leased: usize,
+    layout_memo_leased: usize,
+    query_memo_leased: usize,
+    word_wrap_memo_leased: usize,
 }
 
 /// Cold handoff census; no additional counter is maintained by acquisition.
@@ -51,6 +59,49 @@ pub(super) enum CertificateAvailability {
 }
 
 impl CertificatePool {
+    fn holder_counter_mut(&mut self, holder: CertificateHolder) -> &mut usize {
+        match holder {
+            CertificateHolder::Pinned => &mut self.pinned_leased,
+            CertificateHolder::ReleasableMemo(ReleasableMemoKind::Layout) => {
+                &mut self.layout_memo_leased
+            }
+            CertificateHolder::ReleasableMemo(ReleasableMemoKind::Query) => {
+                &mut self.query_memo_leased
+            }
+            CertificateHolder::ReleasableMemo(ReleasableMemoKind::WordWrap) => {
+                &mut self.word_wrap_memo_leased
+            }
+        }
+    }
+
+    fn increment_holder(&mut self, holder: CertificateHolder) {
+        let counter = self.holder_counter_mut(holder);
+        match counter.checked_add(1) {
+            Some(next) => *counter = next,
+            None => {
+                debug_assert!(
+                    false,
+                    "CertificatePool holder count overflow for {holder:?}"
+                );
+                tracing::error!(?holder, "CertificatePool holder count overflow");
+            }
+        }
+    }
+
+    fn decrement_holder(&mut self, holder: CertificateHolder) {
+        let counter = self.holder_counter_mut(holder);
+        match counter.checked_sub(1) {
+            Some(next) => *counter = next,
+            None => {
+                debug_assert!(
+                    false,
+                    "CertificatePool holder count underflow for {holder:?}"
+                );
+                tracing::error!(?holder, "CertificatePool holder count underflow");
+            }
+        }
+    }
+
     #[cold]
     pub(super) fn availability(&self) -> CertificateAvailability {
         if self.count == self.free.len() {
@@ -60,11 +111,48 @@ impl CertificatePool {
         }
     }
 
+    /// Whether any currently leased certificate is owned by a non-memo
+    /// (`CertificateHolder::Pinned`) holder that
+    /// `Context::release_observation_certificates_for_era_transition()` cannot
+    /// drop.
+    #[cold]
+    pub(super) fn has_pinned_leases(&self) -> bool {
+        debug_assert_eq!(
+            self.pinned_leased
+                + self.layout_memo_leased
+                + self.query_memo_leased
+                + self.word_wrap_memo_leased,
+            self.count - self.free.len()
+        );
+        self.pinned_leased > 0
+    }
+
+    /// Snapshot of currently leased certificates by holder class for
+    /// post-release structural diagnostics.
+    #[cold]
+    pub(super) fn live_holders(&self, active_capture: bool) -> LiveCertificateHolders {
+        debug_assert_eq!(
+            self.pinned_leased
+                + self.layout_memo_leased
+                + self.query_memo_leased
+                + self.word_wrap_memo_leased,
+            self.count - self.free.len()
+        );
+        LiveCertificateHolders {
+            pinned: self.pinned_leased,
+            layout_memo: self.layout_memo_leased,
+            query_memo: self.query_memo_leased,
+            word_wrap_memo: self.word_wrap_memo_leased,
+            active_capture,
+        }
+    }
+
     pub(super) fn acquire(
         &mut self,
         reads: &CaptureReads,
         revision: LispCollectionRevision,
         category_watched_tick: Option<u64>,
+        holder: CertificateHolder,
     ) -> CertificateLease {
         let mut storage = self.free.pop().unwrap_or_else(|| {
             self.count += 1;
@@ -75,6 +163,7 @@ impl CertificatePool {
                 reads: FxHashSet::default(),
                 revision,
                 category_watched_tick,
+                holder,
                 validation: Cell::new(ValidationState::Unchecked),
                 #[cfg(any(test, feature = "test-support"))]
                 full_validation_invocations: Cell::new(0),
@@ -85,19 +174,41 @@ impl CertificatePool {
         storage.reads.extend(reads.keys().copied());
         storage.revision = revision;
         storage.category_watched_tick = category_watched_tick;
+        storage.holder = holder;
         storage.validation.set(ValidationState::Unchecked);
         #[cfg(any(test, feature = "test-support"))]
         storage.full_validation_invocations.set(0);
         #[cfg(any(test, feature = "test-support"))]
         storage.journal_slots_scanned.set(0);
+        self.increment_holder(holder);
         CertificateLease {
             storage: Some(storage),
             _reserve: [MaybeUninit::uninit(); LEASE_RESERVE],
         }
     }
 
+    pub(super) fn reclassify(
+        &mut self,
+        lease: &mut CertificateLease,
+        new_holder: CertificateHolder,
+    ) {
+        let Some(storage) = lease.storage.as_mut() else {
+            return;
+        };
+        let old_holder = storage.holder;
+        if old_holder == new_holder {
+            return;
+        }
+        storage.holder = new_holder;
+        self.decrement_holder(old_holder);
+        self.increment_holder(new_holder);
+    }
+
     pub(super) fn recycle(&mut self, lease: &mut CertificateLease) {
         if let Some(mut storage) = lease.storage.take() {
+            let old_holder = storage.holder;
+            self.decrement_holder(old_holder);
+            storage.holder = CertificateHolder::Pinned;
             storage.reads.clear();
             self.free.push(storage);
         }
@@ -123,6 +234,13 @@ const _: () = {
 };
 
 impl CertificateLease {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn holder(&self) -> CertificateHolder {
+        self.storage
+            .as_ref()
+            .map_or(CertificateHolder::Pinned, |storage| storage.holder)
+    }
+
     pub(super) fn has_category_watched_dependency(&self) -> bool {
         self.storage
             .as_ref()
@@ -252,7 +370,7 @@ mod tests {
             for &bits in &expected {
                 assert!(reads.insert_first(bits, revision));
             }
-            let mut lease = pool.acquire(&reads, revision, None);
+            let mut lease = pool.acquire(&reads, revision, None, CertificateHolder::Pinned);
             assert_eq!(lease.dependencies().unwrap().1, revision);
             assert_eq!(lease.iter().count(), count);
             for bits in 0..=((512 << 8) | generation) {
@@ -270,7 +388,7 @@ mod tests {
         let revision = LispCollectionRevision::from_sequence(0);
         assert!(reads.insert_first(7, revision));
         let mut pool = CertificatePool::default();
-        let mut lease = pool.acquire(&reads, revision, None);
+        let mut lease = pool.acquire(&reads, revision, None, CertificateHolder::Pinned);
         assert!(lease.contains(&7));
         assert_eq!(lease.dependencies().unwrap().1, revision);
         pool.recycle(&mut lease);
@@ -289,7 +407,7 @@ mod tests {
         let mut reads = CaptureReads::default();
         let original = LispCollectionRevision::current();
         assert!(reads.insert_first(8, original));
-        let mut lease = pool.acquire(&reads, original, None);
+        let mut lease = pool.acquire(&reads, original, None, CertificateHolder::Pinned);
         super::super::with_store(|store| {
             let revision = store.advance();
             store.record(8, revision);
@@ -301,7 +419,7 @@ mod tests {
             reads.clear();
             let current = LispCollectionRevision::from_sequence(sequence);
             assert!(reads.insert_first(16, current));
-            let mut next = pool.acquire(&reads, current, None);
+            let mut next = pool.acquire(&reads, current, None, CertificateHolder::Pinned);
             assert_eq!(next.full_validation_invocations_for_test(), 0);
             assert_eq!(store.sequence(), sequence);
             assert!(
@@ -312,5 +430,74 @@ mod tests {
             assert_eq!(pool.count, 1, "the same backing allocation must be reused");
             pool.recycle(&mut next);
         });
+    }
+
+    #[test]
+    fn certificate_pool_tracks_pinned_vs_releasable_memo_holders() {
+        use super::super::ReleasableMemoKind;
+
+        let mut pool = CertificatePool::default();
+        let reads = CaptureReads::default();
+        let rev = LispCollectionRevision::from_sequence(0);
+
+        assert_eq!(pool.availability(), CertificateAvailability::Idle);
+        assert!(!pool.has_pinned_leases());
+
+        let mut layout_memo = pool.acquire(
+            &reads,
+            rev,
+            None,
+            CertificateHolder::ReleasableMemo(ReleasableMemoKind::Layout),
+        );
+        assert_eq!(pool.availability(), CertificateAvailability::Leased);
+        assert!(!pool.has_pinned_leases());
+        assert_eq!(
+            pool.live_holders(false),
+            LiveCertificateHolders {
+                layout_memo: 1,
+                ..LiveCertificateHolders::default()
+            }
+        );
+        assert_eq!(
+            format!("{}", pool.live_holders(false)),
+            "releasable_memo(Layout)=1"
+        );
+        assert_eq!(
+            layout_memo.holder(),
+            CertificateHolder::ReleasableMemo(ReleasableMemoKind::Layout)
+        );
+
+        let mut pinned = pool.acquire(&reads, rev, None, CertificateHolder::Pinned);
+        assert!(pool.has_pinned_leases());
+        assert_eq!(
+            format!("{}", pool.live_holders(false)),
+            "pinned=1, releasable_memo(Layout)=1"
+        );
+        assert_eq!(pinned.holder(), CertificateHolder::Pinned);
+
+        pool.reclassify(
+            &mut pinned,
+            CertificateHolder::ReleasableMemo(ReleasableMemoKind::WordWrap),
+        );
+        assert!(!pool.has_pinned_leases());
+        assert_eq!(pool.availability(), CertificateAvailability::Leased);
+        assert_eq!(
+            format!("{}", pool.live_holders(false)),
+            "releasable_memo(Layout)=1, releasable_memo(WordWrap)=1"
+        );
+        assert_eq!(
+            pinned.holder(),
+            CertificateHolder::ReleasableMemo(ReleasableMemoKind::WordWrap)
+        );
+
+        pool.recycle(&mut layout_memo);
+        let mut pinned_reused = pool.acquire(&reads, rev, None, CertificateHolder::Pinned);
+        assert!(pool.has_pinned_leases());
+        pool.recycle(&mut pinned_reused);
+        assert!(!pool.has_pinned_leases());
+        pool.recycle(&mut pinned);
+        assert_eq!(pool.availability(), CertificateAvailability::Idle);
+        assert!(pool.live_holders(false).is_empty());
+        assert_eq!(pool.pinned_leased, 0);
     }
 }

@@ -2149,6 +2149,41 @@ unsafe fn attach_store_protocol(root: std::ptr::NonNull<TaggedHeap>) {
 }
 
 impl TaggedHeap {
+    /// Whether any `CollectionReads` observation certificate (memo or pinned)
+    /// or active capture is currently live against this heap's canonical
+    /// `ObservationWorld`.
+    #[cold]
+    pub fn has_live_observation_certificates(&self) -> bool {
+        self._satb_layout_reserve
+            .existing_observations()
+            .is_some_and(|owner| owner.has_live_certificates())
+    }
+
+    /// Whether any non-memo (`CertificateHolder::Pinned`) `CollectionReads`
+    /// certificate or active capture is currently live against this heap's
+    /// canonical `ObservationWorld`.
+    #[cold]
+    pub fn has_live_pinned_observation_certificates(&self) -> bool {
+        self._satb_layout_reserve
+            .existing_observations()
+            .is_some_and(|owner| owner.has_live_pinned_certificates())
+    }
+
+    /// Breakdown of live `CollectionReads` certificates by holder class against
+    /// this heap's canonical `ObservationWorld` for post-release structural
+    /// diagnostics.
+    #[cold]
+    pub fn live_observation_certificate_holders(
+        &self,
+    ) -> crate::tagged::collection_reads::LiveCertificateHolders {
+        self._satb_layout_reserve
+            .existing_observations()
+            .map_or_else(
+                crate::tagged::collection_reads::LiveCertificateHolders::default,
+                |owner| owner.live_certificate_holders(),
+            )
+    }
+
     /// Called through a legitimate loan before collector admission or Drop.
     /// Displaced heaps also retire their inline home before storage is freed.
     pub(super) fn detach_store_protocol(&self) {

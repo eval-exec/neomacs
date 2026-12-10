@@ -121,93 +121,91 @@ fn p1_a1_function_cell_racing_fset_defalias_fmakunbound_under_concurrent_world_t
     // (never silently bypassing TSan via uninstrumented Cranelift JIT code).
     #[cfg(feature = "jit")]
     let _no_nmjit = super::owner_local::DisableNmjitForTest::arm();
-    for (label, force_serial) in [("vmexec", false), ("serial-vm-owner-mode", true)] {
-        let _serial = force_serial.then(super::owner_local::ForceSerialOwnerForTest::arm);
-        let mut ctx = green_context();
-        assert_eq!(eval_printed(&mut ctx, ATOMICITY_PRELUDE), "t");
-        ctx.ensure_live_parallel_era().unwrap();
+    let label = "serial-vm-owner-mode";
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, ATOMICITY_PRELUDE), "t");
+    ctx.ensure_live_parallel_era().unwrap();
 
-        // Warm owner-mode admission cells for both `p1-fn-a` and `p1-fn-b`
-        // (and `p1-loop-call-target`) once before measuring the zero-escape race.
-        assert_eq!(
-            eval_printed(
-                &mut ctx,
-                r#"(progn
-                     (fset 'p1-target (symbol-function 'p1-fn-a))
-                     (thread-join (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 1) "p1-wa"))
-                     (fset 'p1-target (symbol-function 'p1-fn-b))
-                     (thread-join (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 1) "p1-wb"))
-                     (fset 'p1-target (symbol-function 'p1-fn-a))
-                     t)"#,
-            ),
-            "t"
-        );
-        let _ = super::owner_local::take_call_escapes_for_test();
-        let before = ctx.parallel_turn_stats_snapshot().unwrap();
-        let out = eval_printed(
+    // Warm owner-mode admission cells for both `p1-fn-a` and `p1-fn-b`
+    // (and `p1-loop-call-target`) once before measuring the zero-escape race.
+    assert_eq!(
+        eval_printed(
             &mut ctx,
-            r#"(let ((fn-a (symbol-function 'p1-fn-a))
-                     (fn-b (symbol-function 'p1-fn-b))
-                     (t1 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 50000000) "p1-fn-r1"))
-                     (t2 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 50000000) "p1-fn-r2")))
-                 ;; Deterministic bidirectional handshake: readers spin turn-free
-                 ;; until observing BOTH 101 & 202 (and >= 5000 iterations), and
-                 ;; Main alternates fset/defalias until EVERY reader exits.
-                 (thread-yield)
-                 (let ((i 0))
-                   (while (and (< i 50000000) (or (thread-live-p t1) (thread-live-p t2)))
-                     (if (= (% i 2) 0)
-                         (fset 'p1-target fn-b)
-                       (defalias 'p1-target fn-a))
-                     (if (and (> i 0) (= (% i 128) 0))
-                       (thread-yield))
-                     (setq i (1+ i))))
-                 (list (thread-join t1) (thread-join t2)))"#,
-        );
-        assert_eq!(
-            out, "(11 11)",
-            "{label}: function_cell race must observe zero torn values AND both old & new functions concurrently (got {out})"
-        );
-        let call_escapes = super::owner_local::take_call_escapes_for_test();
-        let after = ctx.parallel_turn_stats_snapshot().unwrap();
-        assert_eq!(
-            after.escapes, before.escapes,
-            "{label}: fset/defalias reader loop must stay purely turn-free (call_escapes={call_escapes:?}, before={before:?}, after={after:?})"
-        );
+            r#"(progn
+                 (fset 'p1-target (symbol-function 'p1-fn-a))
+                 (thread-join (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 1) "p1-wa"))
+                 (fset 'p1-target (symbol-function 'p1-fn-b))
+                 (thread-join (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 1) "p1-wb"))
+                 (fset 'p1-target (symbol-function 'p1-fn-a))
+                 t)"#,
+        ),
+        "t"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    let before = ctx.parallel_turn_stats_snapshot().unwrap();
+    let out = eval_printed(
+        &mut ctx,
+        r#"(let ((fn-a (symbol-function 'p1-fn-a))
+                 (fn-b (symbol-function 'p1-fn-b))
+                 (t1 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 50000000) "p1-fn-r1"))
+                 (t2 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 50000000) "p1-fn-r2")))
+             ;; Deterministic bidirectional handshake: readers spin turn-free
+             ;; until observing BOTH 101 & 202 (and >= 5000 iterations), and
+             ;; Main alternates fset/defalias until EVERY reader exits.
+             (thread-yield)
+             (let ((i 0))
+               (while (and (< i 50000000) (or (thread-live-p t1) (thread-live-p t2)))
+                 (if (= (% i 2) 0)
+                     (fset 'p1-target fn-b)
+                   (defalias 'p1-target fn-a))
+                 (if (and (> i 0) (= (% i 128) 0))
+                   (thread-yield))
+                 (setq i (1+ i))))
+             (list (thread-join t1) (thread-join t2)))"#,
+    );
+    assert_eq!(
+        out, "(11 11)",
+        "{label}: function_cell race must observe zero torn values AND both old & new functions concurrently (got {out})"
+    );
+    let call_escapes = super::owner_local::take_call_escapes_for_test();
+    let after = ctx.parallel_turn_stats_snapshot().unwrap();
+    assert_eq!(
+        after.escapes, before.escapes,
+        "{label}: fset/defalias reader loop must stay purely turn-free (call_escapes={call_escapes:?}, before={before:?}, after={after:?})"
+    );
 
-        // Phase 2: fmakunbound / fset alternation — every call either returns 101
-        // or signals `void-function`, never a torn value or crash.
-        let out_unbind = eval_printed(
-            &mut ctx,
-            r#"(let ((fn-a (symbol-function 'p1-fn-a)))
-                 (fset 'p1-target fn-a)
-                 (let ((t1 (neomacs-make-parallel-thread
-                             (lambda ()
-                               (let ((i 0) (bad 0))
-                                 (while (< i 2000)
-                                   (condition-case nil
-                                       (let ((r (p1-loop-call-target 50)))
-                                         (if (>= r 100) (setq bad 1)))
-                                     (void-function nil))
-                                   (setq i (1+ i)))
-                                 bad))
-                             "p1-fn-unbind")))
-                   (let ((i 0))
-                     (while (and (< i 5000) (thread-live-p t1))
-                       (if (= (% i 64) 0)
-                         (thread-yield))
-                       (if (= (% i 2) 0)
-                           (fmakunbound 'p1-target)
-                         (fset 'p1-target fn-a))
-                       (setq i (1+ i))))
-                   (thread-join t1)))"#,
-        );
-        assert_eq!(
-            out_unbind, "0",
-            "{label}: fmakunbound/fset race observed non-void invalid outcome: {out_unbind}"
-        );
-        ctx.green_teardown();
-    }
+    // Phase 2: fmakunbound / fset alternation — every call either returns 101
+    // or signals `void-function`, never a torn value or crash.
+    let out_unbind = eval_printed(
+        &mut ctx,
+        r#"(let ((fn-a (symbol-function 'p1-fn-a)))
+             (fset 'p1-target fn-a)
+             (let ((t1 (neomacs-make-parallel-thread
+                         (lambda ()
+                           (let ((i 0) (bad 0))
+                             (while (< i 2000)
+                               (condition-case nil
+                                   (let ((r (p1-loop-call-target 50)))
+                                     (if (>= r 100) (setq bad 1)))
+                                 (void-function nil))
+                               (setq i (1+ i)))
+                             bad))
+                         "p1-fn-unbind")))
+               (let ((i 0))
+                 (while (and (< i 5000) (thread-live-p t1))
+                   (if (= (% i 64) 0)
+                     (thread-yield))
+                   (if (= (% i 2) 0)
+                       (fmakunbound 'p1-target)
+                     (fset 'p1-target fn-a))
+                   (setq i (1+ i))))
+               (thread-join t1)))"#,
+    );
+    assert_eq!(
+        out_unbind, "0",
+        "{label}: fmakunbound/fset race observed non-void invalid outcome: {out_unbind}"
+    );
+    ctx.green_teardown();
 }
 
 /// P1 row 3(a)(3) / A1: All 5 turn-free `ConsFieldRead` primitives (`car`,
@@ -435,8 +433,7 @@ fn p1_a2_multibyte_string_p_is_world_and_18_header_word_smoke_rows() {
 /// P1 row 3(a)(3) / A1 + A3: All 4 widened `ConsFieldRead` opcodes (`Op::Car`,
 /// `Op::Cdr`, `Op::CarSafe`, `Op::CdrSafe`) racing concurrent World `setcar` /
 /// `setcdr` under `set_allow_concurrent_world_ticket_for_test` + TSan, tested
-/// on BOTH the serial VM owner mode (`ForceSerialOwnerForTest`) and the
-/// `VmExec` (`OwnerSealed`) path.
+/// on the serial VM owner mode, the one owner engine.
 #[test]
 fn p1_a3_cons_field_read_opcodes_racing_setcar_setcdr_under_concurrent_world_ticket() {
     let _concurrent = ConcurrentWorldTicketGuard::enter();
@@ -455,8 +452,7 @@ fn p1_a3_cons_field_read_opcodes_racing_setcar_setcdr_under_concurrent_world_tic
           (funcall (p1-thunk 'p1-op-cdr-safe 1 c 11 22)))
         t)"#;
 
-    let run_race = |label: &str, force_serial: bool| {
-        let _serial = force_serial.then(super::owner_local::ForceSerialOwnerForTest::arm);
+    let run_race = |label: &str| {
         let mut ctx = green_context();
         assert_eq!(eval_printed(&mut ctx, ATOMICITY_PRELUDE), "t");
         assert_eq!(eval_printed(&mut ctx, opcode_defs), "t");
@@ -508,8 +504,7 @@ fn p1_a3_cons_field_read_opcodes_racing_setcar_setcdr_under_concurrent_world_tic
         ctx.green_teardown();
     };
 
-    run_race("serial-vm-owner-mode", true);
-    run_race("vmexec-owner-sealed", false);
+    run_race("serial-vm-owner-mode");
 }
 
 /// `#20299` Item 1 + Item 3: non-TSan `nmjit` owner-compiled cons-read row
@@ -773,8 +768,8 @@ fn p1_a4_admits_owner_slot_engine_parity_serial_vm_tree_walker_and_nmjit() {
         assert!(admits_owner_slot(slot, AdmissionContext::Opcode));
     }
 
-    // Engine parity across tree-walker (interpreted), serial VM owner-mode,
-    // and VmExec (OwnerSealed) on the same cons + arithmetic workload.
+    // Engine parity across the tree-walker (interpreted) and the serial VM
+    // owner mode on the same cons + arithmetic workload.
     let workload = r#"(let ((cell (cons (cons 10 20) (cons 30 40))))
                         (list (car (car cell))
                               (cdr (car cell))
@@ -786,8 +781,7 @@ fn p1_a4_admits_owner_slot_engine_parity_serial_vm_tree_walker_and_nmjit() {
                               (/ 84 2)
                               (logand 255 42)
                               (ash 21 1)))"#;
-    let run_engine = |force_serial: bool| -> String {
-        let _serial = force_serial.then(super::owner_local::ForceSerialOwnerForTest::arm);
+    let run_engine = || -> String {
         let mut ctx = green_context();
         ctx.ensure_live_parallel_era().unwrap();
         let tree_main = eval_printed(&mut ctx, workload);
@@ -804,6 +798,5 @@ fn p1_a4_admits_owner_slot_engine_parity_serial_vm_tree_walker_and_nmjit() {
         par_res
     };
     let expected = "(10 20 30 40 nil nil 42 42 42 42)";
-    assert_eq!(run_engine(true), expected);
-    assert_eq!(run_engine(false), expected);
+    assert_eq!(run_engine(), expected);
 }

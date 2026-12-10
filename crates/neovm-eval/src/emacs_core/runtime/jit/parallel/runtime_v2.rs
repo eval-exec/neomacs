@@ -215,7 +215,7 @@ pub(crate) enum NmjitLoopExit {
     Returned = 0,
     /// Clean deopt requested (overflow, non-fixnum, `Op::ItuGuard`, interrupt,
     /// or closing). `deopt_out` identifies the safepoint/deopt site and live
-    /// slot values for materialization into `bc_buf`/`bc_frames` or `FrameArena`.
+    /// slot values for materialization into `bc_buf`/`bc_frames`.
     Deopt = 1,
     /// Fatal rendezvous/protocol error captured inside `NmjitPollContext`.
     Error = 2,
@@ -866,7 +866,7 @@ pub(crate) unsafe fn visit_native_root_slots_mut(
 }
 
 /// Snapshot of one materialized frame ready for pushing into `Context::bc_buf`
-/// and `Context::bc_frames` (or `FrameArena`).
+/// and `Context::bc_frames`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MaterializedDeoptFrame {
     pub(crate) fun: Value,

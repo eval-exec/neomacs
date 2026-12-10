@@ -169,6 +169,7 @@ fn retry_load_file_request(
         rotation: Default::default(),
         colors: Default::default(),
         color_symbols: Default::default(),
+        platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
         mask: Default::default(),
         animation: neomacs_display_protocol::ImageAnimationPolicy::disabled(),
         frame: Default::default(),

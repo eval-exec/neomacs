@@ -167,6 +167,17 @@ impl RealizedColor {
     pub fn parse(spec: &str) -> Option<Self> {
         neomacs_display_protocol::x11_color_value(spec).map(|(r, g, b)| Color::rgb(r, g, b))
     }
+
+    /// Parse a color spec through the active platform logical color map
+    /// (numeric spec -> platform logical map -> X11 `rgb.txt`).
+    pub fn parse_with_platform(
+        spec: &str,
+        platform: &neomacs_display_protocol::PlatformColorMap,
+    ) -> Option<Self> {
+        platform
+            .resolve_rgb8(spec)
+            .map(|(r, g, b)| Color::rgb(r, g, b))
+    }
 }
 
 /// A face color SPECIFICATION, the form colors take inside lface vectors
@@ -492,13 +503,26 @@ pub fn realize_color_spec(
     spec: &str,
     palette: Option<&neomacs_display_protocol::TtyPalette>,
 ) -> Option<RealizedColor> {
+    realize_color_spec_with_platform(
+        spec,
+        palette,
+        &neomacs_display_protocol::PlatformColorMap::default(),
+    )
+}
+
+#[doc(hidden)]
+pub fn realize_color_spec_with_platform(
+    spec: &str,
+    palette: Option<&neomacs_display_protocol::TtyPalette>,
+    platform: &neomacs_display_protocol::PlatformColorMap,
+) -> Option<RealizedColor> {
     let Some(palette) = palette.filter(|palette| !palette.is_empty()) else {
-        return RealizedColor::parse(spec);
+        return RealizedColor::parse_with_platform(spec, platform);
     };
     if let Some((terminal, (r, g, b))) = palette.named(spec) {
         return Some(RealizedColor::rgb(r, g, b).with_terminal(terminal));
     }
-    let parsed = RealizedColor::parse(spec)?;
+    let parsed = RealizedColor::parse_with_platform(spec, platform)?;
     match palette.approximate(parsed.r, parsed.g, parsed.b) {
         Some((terminal, (r, g, b))) => Some(RealizedColor::rgb(r, g, b).with_terminal(terminal)),
         // Only an all-gray palette can answer nothing; GNU's callers treat that
@@ -1175,6 +1199,20 @@ impl Face {
         plist: &[Value],
         palette: Option<&neomacs_display_protocol::TtyPalette>,
     ) -> Self {
+        Self::from_plist_realized_with_platform(
+            name,
+            plist,
+            palette,
+            &neomacs_display_protocol::PlatformColorMap::default(),
+        )
+    }
+
+    pub fn from_plist_realized_with_platform(
+        name: &str,
+        plist: &[Value],
+        palette: Option<&neomacs_display_protocol::TtyPalette>,
+        platform: &neomacs_display_protocol::PlatformColorMap,
+    ) -> Self {
         let mut face = Face::new(name);
         let mut i = 0;
 
@@ -1192,14 +1230,14 @@ impl Face {
             match key {
                 "foreground" | "foreground-color" => {
                     if let Some(s) = val.as_utf8_str() {
-                        face.foreground = realize_color_spec(s, palette);
+                        face.foreground = realize_color_spec_with_platform(s, palette, platform);
                         face.color_specifications.foreground =
                             retained_color_specification(SpecifiedColor::parse(s));
                     }
                 }
                 "background" | "background-color" => {
                     if let Some(s) = val.as_utf8_str() {
-                        face.background = realize_color_spec(s, palette);
+                        face.background = realize_color_spec_with_platform(s, palette, platform);
                         face.color_specifications.background =
                             retained_color_specification(SpecifiedColor::parse(s));
                     }
@@ -1225,7 +1263,7 @@ impl Face {
                     }
                 }
                 "underline" => {
-                    face.underline = parse_underline_value(val, palette);
+                    face.underline = parse_underline_value_with_platform(val, palette, platform);
                     let operations = underline_color_operations(val);
                     face.color_specifications.underline =
                         underline_color_specification(val, operations.as_deref())
@@ -1235,7 +1273,7 @@ impl Face {
                 "overline" => {
                     if let Some(s) = val.as_utf8_str() {
                         face.overline = Some(true);
-                        face.overline_color = Color::parse(s);
+                        face.overline_color = Color::parse_with_platform(s, platform);
                     } else {
                         face.overline = Some(val.is_truthy());
                     }
@@ -1243,7 +1281,7 @@ impl Face {
                 "strike-through" => {
                     if let Some(s) = val.as_utf8_str() {
                         face.strike_through = Some(true);
-                        face.strike_through_color = Color::parse(s);
+                        face.strike_through_color = Color::parse_with_platform(s, platform);
                     } else {
                         face.strike_through = Some(val.is_truthy());
                     }
@@ -1269,14 +1307,15 @@ impl Face {
                     // GNU `merge_face_ref` (`src/xfaces.c:2894-2905`) rejects
                     // invalid `:box` values (`0`, floats, unknown symbols) with
                     // `err = true` and leaves `to[LFACE_BOX_INDEX]` unchanged.
-                    let parsed = parse_box_value(val);
+                    let parsed = parse_box_value_with_platform(val, platform);
                     if !matches!(parsed, FaceDecoration::Unspecified) {
                         face.box_border = parsed;
                     }
                 }
                 "distant-foreground" => {
                     if let Some(s) = val.as_utf8_str() {
-                        face.distant_foreground = realize_color_spec(s, palette);
+                        face.distant_foreground =
+                            realize_color_spec_with_platform(s, palette, platform);
                         face.color_specifications.distant_foreground =
                             retained_color_specification(SpecifiedColor::parse(s));
                     }
@@ -1407,6 +1446,19 @@ pub fn parse_underline_value(
     value: &Value,
     palette: Option<&neomacs_display_protocol::TtyPalette>,
 ) -> FaceDecoration<Underline> {
+    parse_underline_value_with_platform(
+        value,
+        palette,
+        &neomacs_display_protocol::PlatformColorMap::default(),
+    )
+}
+
+#[doc(hidden)]
+pub fn parse_underline_value_with_platform(
+    value: &Value,
+    palette: Option<&neomacs_display_protocol::TtyPalette>,
+    platform: &neomacs_display_protocol::PlatformColorMap,
+) -> FaceDecoration<Underline> {
     match value.kind() {
         ValueKind::T => FaceDecoration::Enabled(Underline {
             style: UnderlineStyle::Line,
@@ -1420,7 +1472,7 @@ pub fn parse_underline_value(
             };
             FaceDecoration::Enabled(Underline {
                 style: UnderlineStyle::Line,
-                color: realize_color_spec(&text, palette),
+                color: realize_color_spec_with_platform(&text, palette, platform),
                 position: UnderlinePosition::FontMetric,
             })
         }
@@ -1440,7 +1492,7 @@ pub fn parse_underline_value(
                         if item.is_bare_symbol_named("foreground-color") {
                             color = None;
                         } else if let Some(text) = face_runtime_string(item) {
-                            color = realize_color_spec(&text, palette);
+                            color = realize_color_spec_with_platform(&text, palette, platform);
                         }
                     }
                     Some(DecorationProperty::Style) => {
@@ -1505,6 +1557,17 @@ fn box_style_from_sym_eq(value: Value) -> Option<BoxStyle> {
 /// - Any other value (float, vector, unknown symbol) returns `Unspecified`.
 #[doc(hidden)]
 pub fn parse_box_value(value: &Value) -> FaceDecoration<BoxBorder> {
+    parse_box_value_with_platform(
+        value,
+        &neomacs_display_protocol::PlatformColorMap::default(),
+    )
+}
+
+#[doc(hidden)]
+pub fn parse_box_value_with_platform(
+    value: &Value,
+    platform: &neomacs_display_protocol::PlatformColorMap,
+) -> FaceDecoration<BoxBorder> {
     match value.kind() {
         ValueKind::T => FaceDecoration::Enabled(BoxBorder::uniform(None, 1, BoxStyle::Simple)),
         ValueKind::Nil => FaceDecoration::Disabled,
@@ -1516,7 +1579,11 @@ pub fn parse_box_value(value: &Value) -> FaceDecoration<BoxBorder> {
             let Some(text) = face_runtime_string(value) else {
                 return FaceDecoration::Unspecified;
             };
-            FaceDecoration::Enabled(BoxBorder::uniform(Color::parse(&text), 1, BoxStyle::Simple))
+            FaceDecoration::Enabled(BoxBorder::uniform(
+                Color::parse_with_platform(&text, platform),
+                1,
+                BoxStyle::Simple,
+            ))
         }
         ValueKind::Cons => {
             // Direct `(VWIDTH . HWIDTH)` pair (xfaces.c:6410-6418):
@@ -1568,7 +1635,7 @@ pub fn parse_box_value(value: &Value) -> FaceDecoration<BoxBorder> {
                     // GNU xfaces.c:6453-6461: `:color` is `STRINGP` only;
                     // non-strings (nil, symbols) leave any earlier color intact.
                     if item.is_string() {
-                        border.color = parse_color_value(&item);
+                        border.color = parse_color_value_with_platform(&item, platform);
                     }
                 } else if box_sym_eq(key, WellKnown::KeywordStyle.id())
                     && let Some(specified) = box_style_from_sym_eq(item)
@@ -1602,6 +1669,16 @@ pub fn face_runtime_string(value: &Value) -> Option<String> {
 #[doc(hidden)]
 pub fn parse_color_value(value: &Value) -> Option<Color> {
     face_runtime_string(value).as_deref().and_then(Color::parse)
+}
+
+#[doc(hidden)]
+pub fn parse_color_value_with_platform(
+    value: &Value,
+    platform: &neomacs_display_protocol::PlatformColorMap,
+) -> Option<Color> {
+    face_runtime_string(value)
+        .as_deref()
+        .and_then(|spec| Color::parse_with_platform(spec, platform))
 }
 
 // ---------------------------------------------------------------------------
@@ -1689,6 +1766,7 @@ impl FaceTableIdentity {
 pub struct FaceStorage {
     pub map: HashMap<Value, Face>,
     pub(crate) roots: std::cell::OnceCell<std::rc::Rc<[Value]>>,
+    pub(crate) platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
 }
 
 /// Copied census of an `Rc` control block (test-support only): strong/weak
@@ -1720,6 +1798,7 @@ impl FaceTable {
             faces: std::rc::Rc::new(FaceStorage {
                 map: HashMap::new(),
                 roots: std::cell::OnceCell::new(),
+                platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             }),
             lisp_face_refs: std::rc::Rc::new(HashMap::new()),
             tty_palette: std::rc::Rc::new(neomacs_display_protocol::TtyPalette::default()),
@@ -1801,6 +1880,43 @@ impl FaceTable {
     /// Record the terminal palette this table was realized against.
     pub fn set_tty_palette(&mut self, palette: neomacs_display_protocol::TtyPalette) {
         self.tty_palette = std::rc::Rc::new(palette);
+    }
+
+    /// The platform logical color table this table's faces were realized against.
+    #[must_use]
+    pub fn platform_colors(&self) -> &neomacs_display_protocol::PlatformColorMap {
+        &self.faces.platform_colors
+    }
+
+    /// Cheap shared handle to the platform logical color table.
+    #[must_use]
+    pub fn platform_colors_arc(
+        &self,
+    ) -> std::sync::Arc<neomacs_display_protocol::PlatformColorMap> {
+        std::sync::Arc::clone(&self.faces.platform_colors)
+    }
+
+    /// Record the platform logical color table this table was realized against.
+    ///
+    /// [`FrameManager::platform_colors`] is the sole World-owned authority;
+    /// `FaceStorage::platform_colors` carries a derived `Arc`-shared snapshot
+    /// for layout and face-resolver consumers that hold only `&FaceTable`.
+    pub fn set_platform_colors(
+        &mut self,
+        platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
+    ) {
+        if !std::sync::Arc::ptr_eq(&self.faces.platform_colors, &platform_colors) {
+            std::rc::Rc::make_mut(&mut self.faces).platform_colors = platform_colors;
+        }
+    }
+
+    /// Whether this table's derived platform color snapshot aliases `authority`.
+    #[must_use]
+    pub fn platform_colors_ptr_eq(
+        &self,
+        authority: &std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
+    ) -> bool {
+        std::sync::Arc::ptr_eq(&self.faces.platform_colors, authority)
     }
 
     /// Test-support copied census of the lisp-face-reference map's control
@@ -2333,7 +2449,12 @@ impl FaceTable {
             // Attribute plist. Parse own attributes, then recursively
             // merge its :inherit chain as parent (parent provides
             // defaults; own attributes already take precedence).
-            let own = Face::from_plist("--inline--", &items);
+            let own = Face::from_plist_realized_with_platform(
+                "--inline--",
+                &items,
+                None,
+                self.platform_colors(),
+            );
             let parent = match own.inherit {
                 Some(inherit_ref) => self.resolve_face_ref(inherit_ref, depth + 1),
                 None => Face::default(),
@@ -2412,6 +2533,7 @@ impl FaceTable {
                     .map(|(name, face)| (face_symbol_value(&name), face))
                     .collect(),
                 roots: std::cell::OnceCell::new(),
+                platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             }),
         }
     }
@@ -2427,6 +2549,7 @@ impl FaceTable {
                     .map(|(name, face)| (Value::from_sym_id(name), face))
                     .collect(),
                 roots: std::cell::OnceCell::new(),
+                platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             }),
         }
     }

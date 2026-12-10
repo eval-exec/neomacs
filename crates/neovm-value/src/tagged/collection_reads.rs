@@ -489,6 +489,94 @@ struct Capture {
     publication_epoch: Option<u64>,
 }
 
+/// Which audited memo subsystem owns a releasable [`CollectionReads`]
+/// certificate that `Context::release_observation_certificates_for_era_transition()`
+/// drops before opening a parallel era.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReleasableMemoKind {
+    /// Display layout, scroll coverage, face lookup, and cursor-source memos
+    /// owned by `DisplayAuthority` (`LayoutEngine`).
+    Layout,
+    /// Window-layout query cache memos owned by `DisplayAuthority`
+    /// (`LayoutEngine::query_cache`).
+    Query,
+    /// Per-buffer `CachedWordWrapPolicy` memos owned by `BufferManager`.
+    WordWrap,
+}
+
+/// Ownership class of a leased [`CollectionReads`] certificate.
+///
+/// [`Self::Pinned`] is the fail-closed default for [`capture`] and
+/// [`capture_normalized`]. Only the audited memo caches released by
+/// `Context::release_observation_certificates_for_era_transition()` classify
+/// their leases as [`Self::ReleasableMemo`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CertificateHolder {
+    ReleasableMemo(ReleasableMemoKind),
+    Pinned,
+}
+
+/// Census of live [`CollectionReads`] certificate holders on an
+/// [`ObservationWorld`], used for structural diagnostics when a certificate
+/// survives `Context::release_observation_certificates_for_era_transition()`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LiveCertificateHolders {
+    pub pinned: usize,
+    pub layout_memo: usize,
+    pub query_memo: usize,
+    pub word_wrap_memo: usize,
+    pub active_capture: bool,
+}
+
+impl LiveCertificateHolders {
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.pinned == 0
+            && self.layout_memo == 0
+            && self.query_memo == 0
+            && self.word_wrap_memo == 0
+            && !self.active_capture
+    }
+}
+
+impl std::fmt::Display for LiveCertificateHolders {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut first = true;
+        let mut sep = |f: &mut std::fmt::Formatter<'_>| -> std::fmt::Result {
+            if first {
+                first = false;
+                Ok(())
+            } else {
+                f.write_str(", ")
+            }
+        };
+        if self.pinned > 0 {
+            sep(f)?;
+            write!(f, "pinned={}", self.pinned)?;
+        }
+        if self.layout_memo > 0 {
+            sep(f)?;
+            write!(f, "releasable_memo(Layout)={}", self.layout_memo)?;
+        }
+        if self.query_memo > 0 {
+            sep(f)?;
+            write!(f, "releasable_memo(Query)={}", self.query_memo)?;
+        }
+        if self.word_wrap_memo > 0 {
+            sep(f)?;
+            write!(f, "releasable_memo(WordWrap)={}", self.word_wrap_memo)?;
+        }
+        if self.active_capture {
+            sep(f)?;
+            f.write_str("active_capture=true")?;
+        }
+        if first {
+            f.write_str("none")?;
+        }
+        Ok(())
+    }
+}
+
 /// Exact mutable collection reads made by one completed observation.
 ///
 /// This grants mutation freshness, not object lifetime. Consumers must retain
@@ -520,6 +608,26 @@ const _: () = {
 static_assertions::assert_not_impl_any!(CollectionReads: Send, Sync);
 
 impl CollectionReads {
+    /// Ownership class of this certificate (`ReleasableMemo(_)` vs `Pinned`).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn holder(&self) -> CertificateHolder {
+        self.reads.holder()
+    }
+
+    /// Reclassify this certificate as owned by an audited releasable memo
+    /// subsystem whose entries are dropped by
+    /// `Context::release_observation_certificates_for_era_transition()`.
+    pub fn mark_releasable_memo(&mut self, memo: ReleasableMemoKind) {
+        let reads = &mut self.reads;
+        self.owner.with_state(|state| {
+            state
+                .borrow_mut()
+                .certificate_pool
+                .reclassify(reads, CertificateHolder::ReleasableMemo(memo));
+        });
+    }
+
     /// Numeric identities only; origin/lifetime admission belongs to the caller.
     #[doc(hidden)]
     pub fn all_dependency_bits(&self, mut predicate: impl FnMut(usize) -> bool) -> bool {
@@ -683,19 +791,28 @@ impl CollectionReadScope {
         }
     }
 
-    fn finish(mut self) -> Option<CollectionReads> {
+    #[cfg(test)]
+    fn finish(self) -> Option<CollectionReads> {
+        self.finish_with_holder(CertificateHolder::Pinned)
+    }
+
+    fn finish_with_holder(mut self, holder: CertificateHolder) -> Option<CollectionReads> {
         if !self.active {
             // Unadmitted scopes happen only when `begin()` exceeded MAX_DEPTH.
             CAPTURE_DEPTH_OVERFLOWS.fetch_add(1, Ordering::Relaxed);
             return None;
         }
         let capture = self.take();
-        let result = self.finish_capture(&capture);
+        let result = self.finish_capture(&capture, holder);
         self.recycle(capture);
         result
     }
 
-    fn finish_capture(&self, capture: &Capture) -> Option<CollectionReads> {
+    fn finish_capture(
+        &self,
+        capture: &Capture,
+        holder: CertificateHolder,
+    ) -> Option<CollectionReads> {
         // Guards always retire in their own State, even when a callback
         // activates a different World. A certificate is meaningful only in
         // the World in which its captured projections were made.
@@ -753,6 +870,7 @@ impl CollectionReadScope {
                 &capture.reads,
                 now,
                 capture.category_watched_tick,
+                holder,
             )
         });
         Some(CollectionReads {
@@ -1583,17 +1701,66 @@ pub fn assert_no_observed_reads<R>(body: impl FnOnce() -> R) -> R {
 
 /// Observe reads made by `read`, rejecting reuse if its dependency budget or
 /// coherent mutation history cannot be retained. No Lisp object is rooted.
+///
+/// The resulting certificate defaults to [`CertificateHolder::Pinned`]
+/// (fail-closed): callers that store certificates inside an audited memo cache
+/// dropped by `Context::release_observation_certificates_for_era_transition()`
+/// should use [`capture_for_memo`].
 pub fn capture<T>(read: impl FnOnce() -> T) -> (T, Option<CollectionReads>) {
+    capture_with_holder(CertificateHolder::Pinned, read)
+}
+
+/// Like [`capture`], classifying the leased certificate as owned by an audited
+/// releasable memo cache (`ReleasableMemoKind`).
+pub fn capture_for_memo<T>(
+    memo: ReleasableMemoKind,
+    read: impl FnOnce() -> T,
+) -> (T, Option<CollectionReads>) {
+    capture_with_holder(CertificateHolder::ReleasableMemo(memo), read)
+}
+
+fn capture_with_holder<T>(
+    holder: CertificateHolder,
+    read: impl FnOnce() -> T,
+) -> (T, Option<CollectionReads>) {
     let scope = CollectionReadScope::begin();
     let value = read();
-    (value, scope.finish())
+    (value, scope.finish_with_holder(holder))
 }
 
 /// Normalize derived inputs before observing an output. Dependencies read by
 /// normalization remain live, but its own writes precede the output being
 /// cached. Only this scope is rebased; an enclosing observation still rejects
 /// writes to anything it read before normalization.
+///
+/// Defaults to [`CertificateHolder::Pinned`] (fail-closed); audited memo caches
+/// should use [`capture_normalized_for_memo`].
 pub fn capture_normalized<S, T>(
+    state: &mut S,
+    normalize: impl FnOnce(&mut S),
+    read: impl FnOnce(&mut S) -> T,
+) -> (T, Option<CollectionReads>) {
+    capture_normalized_with_holder(CertificateHolder::Pinned, state, normalize, read)
+}
+
+/// Like [`capture_normalized`], classifying the leased certificate as owned by
+/// an audited releasable memo cache (`ReleasableMemoKind`).
+pub fn capture_normalized_for_memo<S, T>(
+    memo: ReleasableMemoKind,
+    state: &mut S,
+    normalize: impl FnOnce(&mut S),
+    read: impl FnOnce(&mut S) -> T,
+) -> (T, Option<CollectionReads>) {
+    capture_normalized_with_holder(
+        CertificateHolder::ReleasableMemo(memo),
+        state,
+        normalize,
+        read,
+    )
+}
+
+fn capture_normalized_with_holder<S, T>(
+    holder: CertificateHolder,
     state: &mut S,
     normalize: impl FnOnce(&mut S),
     read: impl FnOnce(&mut S) -> T,
@@ -1613,7 +1780,7 @@ pub fn capture_normalized<S, T>(
         });
     }
     let value = read(state);
-    (value, scope.finish())
+    (value, scope.finish_with_holder(holder))
 }
 
 #[cfg(test)]

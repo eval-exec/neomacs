@@ -1289,7 +1289,13 @@ pub fn builtin_display_supports_face_attributes_p(
     // xfaces.c).  Keep font selection behind DisplayHost: core owns GNU face
     // semantics while the GUI host owns the platform font database.
     let default_face = eval.face_table().resolve("default");
-    let requested_attributes = crate::face::Face::from_plist("anonymous", &attributes);
+    let platform_colors = eval.live_platform_colors_arc();
+    let requested_attributes = crate::face::Face::from_plist_realized_with_platform(
+        "anonymous",
+        &attributes,
+        None,
+        &platform_colors,
+    );
     let requested_face = default_face.merge(&requested_attributes);
     let graphical_request = GraphicalFaceRequest::from_faces(&default_face, &requested_attributes);
     match backend {
@@ -3760,6 +3766,7 @@ pub fn builtin_x_open_connection(
         };
         if let Some(backend) = admitted_backend {
             publish_gui_window_identity(eval, backend)?;
+            load_platform_logical_colors(eval, backend)?;
             if let Some(resources) = resources {
                 eval.frame_host(FrameHostRequest::SetResourceDatabase(resources))?;
             }
@@ -3830,6 +3837,7 @@ pub(crate) fn ensure_daemon_graphical_connection(
         eval.set_variable("baud-rate", Value::fixnum(19200));
         eval.sync_keyboard_terminal_owner();
         publish_gui_window_identity(eval, backend)?;
+        load_platform_logical_colors(eval, backend)?;
     }
     Ok(())
 }
@@ -3918,6 +3926,248 @@ fn publish_gui_window_identity(
     {
         eval.frame_host(FrameHostRequest::SetWindowIdentity { name, class })?;
     }
+    Ok(())
+}
+
+/// Scan one C `sscanf("%d")` signed decimal integer from `bytes`, returning
+/// `(value, remaining_bytes)` or `None` if no valid decimal integer starts at
+/// `bytes`.
+///
+/// Mirrors glibc/MSVCRT `sscanf("%d")` used by GNU `Fx_load_color_file`
+/// (`src/xfaces.c:7277`, **UNATTESTED** on Windows): skips leading ASCII
+/// whitespace (`isspace`), reads optional `'+'` or `'-'` followed by one or
+/// more ASCII digits, stopping at the first non-digit without requiring
+/// trailing whitespace.
+fn scan_c_int(mut bytes: &[u8]) -> Option<(i32, &[u8])> {
+    while let Some(&b) = bytes.first() {
+        if matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+            bytes = &bytes[1..];
+        } else {
+            break;
+        }
+    }
+    let mut i = 0;
+    let negative = match bytes.get(i) {
+        Some(b'-') => {
+            i += 1;
+            true
+        }
+        Some(b'+') => {
+            i += 1;
+            false
+        }
+        _ => false,
+    };
+    let digits_start = i;
+    let mut acc: u64 = 0;
+    while let Some(&b) = bytes.get(i) {
+        if b.is_ascii_digit() {
+            acc = acc.wrapping_mul(10).wrapping_add(u64::from(b - b'0'));
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    if i == digits_start {
+        return None;
+    }
+    let signed = if negative {
+        (acc as i64).wrapping_neg()
+    } else {
+        acc as i64
+    };
+    Some((signed as i32, &bytes[i..]))
+}
+
+/// Parse an `rgb.txt`-format file from raw bytes matching GNU
+/// `Fx_load_color_file` (`src/xfaces.c:7268-7292`, **UNATTESTED** on Windows):
+///
+/// - reads 511-byte `fgets(buf, 512, fp)` chunks with text-mode `\r\n` -> `\n`
+///   normalization and C-string NUL termination;
+/// - parses `sscanf(buf, "%d %d %d %n", &red, &green, &blue, &num) == 3`,
+///   where the trailing `" "` skips zero or more ASCII whitespace bytes
+///   (including `\n`) before `%n`;
+/// - strips at most one trailing `\n` from `buf + num` and **keeps**
+///   empty-name entries (`""`), preserving raw non-UTF-8 bytes so the caller
+///   can construct a Lisp string via GNU `make_string` semantics
+///   (`src/alloc.c:2209-2223`);
+/// - reduces each channel to 8 bits via `RGB(red, green, blue)` (`& 0xff`).
+fn parse_w32_rgb_txt_bytes(bytes: &[u8]) -> Vec<(Vec<u8>, (u8, u8, u8))> {
+    let mut out = Vec::new();
+    let mut pos = 0;
+    let mut chunk = Vec::with_capacity(512);
+    while pos < bytes.len() {
+        chunk.clear();
+        while pos < bytes.len() && chunk.len() < 511 {
+            let b = bytes[pos];
+            pos += 1;
+            if b == b'\r' && bytes.get(pos) == Some(&b'\n') {
+                pos += 1;
+                chunk.push(b'\n');
+                break;
+            }
+            chunk.push(b);
+            if b == b'\n' {
+                break;
+            }
+        }
+        // C `sscanf` and `strlen` stop at the first NUL byte in `buf`.
+        let c_len = chunk.iter().position(|&b| b == 0).unwrap_or(chunk.len());
+        let line = &chunk[..c_len];
+        let Some((red, rest)) = scan_c_int(line) else {
+            continue;
+        };
+        let Some((green, rest)) = scan_c_int(rest) else {
+            continue;
+        };
+        let Some((blue, mut rest)) = scan_c_int(rest) else {
+            continue;
+        };
+        // Trailing `" "` in `"%d %d %d %n"` skips zero or more ASCII
+        // whitespace characters (including `\n`) before `%n`.
+        while let Some(&b) = rest.first() {
+            if matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+                rest = &rest[1..];
+            } else {
+                break;
+            }
+        }
+        let name = rest.strip_suffix(b"\n").unwrap_or(rest);
+        out.push((
+            name.to_vec(),
+            (
+                (red & 0xff) as u8,
+                (green & 0xff) as u8,
+                (blue & 0xff) as u8,
+            ),
+        ));
+    }
+    out
+}
+
+/// Convert raw color-name bytes into a Lisp string matching GNU `make_string`
+/// (`src/alloc.c:2209-2223`): valid UTF-8 becomes a normal string, while
+/// invalid UTF-8 bytes become a unibyte string preserving every byte.
+fn make_color_name_lisp_string(bytes: Vec<u8>) -> Value {
+    match String::from_utf8(bytes) {
+        Ok(valid) => Value::string(valid),
+        Err(err) => Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
+            err.into_bytes(),
+        )),
+    }
+}
+
+/// Configure the backend color-resolution policy and query platform color
+/// tables once per graphical connection open.
+///
+/// - `Cocoa` (macOS): queries `[NSColorList availableColorLists]` once per
+///   session and installs [`PlatformColorMap::ns_with_entries`] (GNU
+///   `ns_get_color`, `src/nsterm.m:2191-2297`).
+/// - `Windows` (**UNATTESTED** against a Windows GNU Emacs 31.1 binary; source
+///   contract `src/w32fns.c:7173, 7184-7197` at `a360712c9d`): returns early
+///   if already initialized; otherwise tries `~/rgb.txt` if readable (and if
+///   readable-but-empty falls back to `w32_default_color_map()`, NOT
+///   `etc/rgb.txt`), else `data-directory/rgb.txt` / built-in `etc/rgb.txt`,
+///   and prepends `add_system_logical_colors_to_map` onto `w32-color-map`.
+/// - All other backends (`X11`, `Wayland`, etc.): no-op (keeps the default
+///   [`ColorResolutionPolicy::X11`] empty map without host round-trip or
+///   face-table invalidation).
+fn load_platform_logical_colors(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    backend: neomacs_display_protocol::GraphicalBackend,
+) -> Result<(), Flow> {
+    match backend {
+        neomacs_display_protocol::GraphicalBackend::Cocoa => {
+            if eval.platform_colors().is_ns() {
+                return Ok(());
+            }
+            let ns_entries = eval.platform_ns_color_list_entries()?;
+            eval.set_platform_colors(neomacs_display_protocol::PlatformColorMap::ns_with_entries(
+                ns_entries,
+            ));
+            return Ok(());
+        }
+        neomacs_display_protocol::GraphicalBackend::Windows => {}
+        _ => return Ok(()),
+    }
+    // GNU `src/w32fns.c:7173` (`if (window_system_available (NULL)) return Qnil;`,
+    // **UNATTESTED** on Windows): a second `x-open-connection` on Windows must
+    // not re-read the registry or overwrite user edits to `w32-color-map`.
+    if eval.platform_colors().is_win32() {
+        return Ok(());
+    }
+    let entries = eval.platform_logical_colors()?;
+    // GNU `src/w32fns.c:7184-7197` (**UNATTESTED** on Windows):
+    //   color_file = "~/rgb.txt";
+    //   if (NILP (Ffile_readable_p (color_file)))
+    //     color_file = Fexpand_file_name ("rgb.txt", Vdata_directory);
+    //   Vw32_color_map = Fx_load_color_file (color_file);
+    //   if (NILP (Vw32_color_map))
+    //     Vw32_color_map = w32_default_color_map ();
+    //   add_system_logical_colors_to_map (&Vw32_color_map);
+    let colorref = |(r, g, b): (u8, u8, u8)| -> Value {
+        Value::fixnum((i64::from(b) << 16) | (i64::from(g) << 8) | i64::from(r))
+    };
+    let palettergb = |(r, g, b): (u8, u8, u8)| -> Value {
+        Value::fixnum(0x0200_0000 | (i64::from(b) << 16) | (i64::from(g) << 8) | i64::from(r))
+    };
+    let user_rgb_path =
+        neovm_eval::emacs_core::eval::data::file_name_expand::expand_file_name("~/rgb.txt", None);
+    let mut alist = Value::NIL;
+    if let Ok(raw_bytes) = std::fs::read(&user_rgb_path) {
+        let parsed = parse_w32_rgb_txt_bytes(&raw_bytes);
+        if parsed.is_empty() {
+            // Readable but empty `~/rgb.txt`: GNU falls back to
+            // `w32_default_color_map()` (`src/w32fns.c:586-849, 7193-7194`),
+            // NOT `etc/rgb.txt`.
+            for &(name, rgb) in &neomacs_display_protocol::W32_DEFAULT_COLOR_ENTRIES {
+                alist = Value::cons(Value::cons(Value::string(name), palettergb(rgb)), alist);
+            }
+        } else {
+            for (name_bytes, rgb) in parsed {
+                alist = Value::cons(
+                    Value::cons(make_color_name_lisp_string(name_bytes), colorref(rgb)),
+                    alist,
+                );
+            }
+        }
+    } else {
+        let etc_rgb_bytes = eval
+            .visible_variable_value_or_nil("data-directory")
+            .as_utf8_str()
+            .map(str::to_owned)
+            .and_then(|dir| {
+                let path = neovm_eval::emacs_core::eval::data::file_name_expand::expand_file_name(
+                    "rgb.txt",
+                    Some(&dir),
+                );
+                std::fs::read(&path).ok()
+            });
+        if let Some(raw_bytes) = etc_rgb_bytes {
+            let parsed = parse_w32_rgb_txt_bytes(&raw_bytes);
+            if parsed.is_empty() {
+                for &(name, rgb) in &neomacs_display_protocol::W32_DEFAULT_COLOR_ENTRIES {
+                    alist = Value::cons(Value::cons(Value::string(name), palettergb(rgb)), alist);
+                }
+            } else {
+                for (name_bytes, rgb) in parsed {
+                    alist = Value::cons(
+                        Value::cons(make_color_name_lisp_string(name_bytes), colorref(rgb)),
+                        alist,
+                    );
+                }
+            }
+        } else {
+            for &(name, rgb) in neomacs_display_protocol::X11_COLOR_ENTRIES {
+                alist = Value::cons(Value::cons(Value::string(name), colorref(rgb)), alist);
+            }
+        }
+    }
+    for (name, rgb) in &entries {
+        alist = Value::cons(Value::cons(Value::string(name), colorref(*rgb)), alist);
+    }
+    eval.assign("w32-color-map", alist);
+    eval.set_platform_colors(neomacs_display_protocol::PlatformColorMap::win32(entries));
     Ok(())
 }
 

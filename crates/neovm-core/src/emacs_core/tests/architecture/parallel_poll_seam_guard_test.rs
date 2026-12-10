@@ -4,16 +4,16 @@
 //! C2 (E4-VM-EXECUTOR-BRIEF §1-2, E8P-CONTRACT.md §C2): only values visible to
 //! `publish_scan` may be live at a poll. This guard enforces two structural
 //! invariants across all production source files:
-//! 1. The six `world/poll.rs` safepoint wrappers (`poll_interp_call_entry`,
-//!    `poll_interp_back_edge`, `poll_vm_back_edge`, `poll_vm_call`,
-//!    `poll_serial_request`, `poll_region_refill`) are the sole production
-//!    entry points into `Mutator::poll` (no unapproved production site may call
-//!    them or add a new direct `owner.poll(...)` wrapper outside `world/poll.rs`).
-//! 2. Every production `VmPoll` / `OwnerPoll` edge call (`vm_back_edge`,
+//! 1. The `world/poll.rs` safepoint wrappers (`poll_vm_back_edge`,
+//!    `poll_region_refill`, `poll_nmjit_safepoint`) are the sole production
+//!    entry points into `Mutator::poll` (no unapproved production site may call them or add a
+//!    new direct `owner.poll(...)` wrapper outside `world/poll.rs`).
+//! 2. Every production call of an engine poll-edge method (`vm_back_edge`,
 //!    `vm_call`, `serial_request`, `vm_refill`, `interp_call_entry`,
-//!    `interp_back_edge`) in `parallel_exec/{vm,engine}.rs` is explicitly
-//!    enumerated, so adding a new poll site without auditing its published
-//!    roots fails this guard.
+//!    `interp_back_edge`: the seams of the deleted VmExec and E4 tree-walk
+//!    engines) is explicitly enumerated. Since PVM step 4 there is none, so
+//!    a new poll site of that shape fails this guard until its published
+//!    roots are audited.
 //! 3. Every production wrapper call, in any file, runs inside the arguments
 //!    of an `OwnerSerial::poll_running` call (or of a forwarder: a function
 //!    whose own definition hands its poll parameter to `poll_running`), which
@@ -30,11 +30,7 @@ use syn::visit::{self, Visit};
 use super::architecture_production_source_roots::production_source_files;
 
 const WORLD_POLL_WRAPPERS: &[&str] = &[
-    "poll_interp_call_entry",
-    "poll_interp_back_edge",
     "poll_vm_back_edge",
-    "poll_vm_call",
-    "poll_serial_request",
     "poll_region_refill",
     "poll_nmjit_safepoint",
 ];
@@ -48,94 +44,20 @@ const PARALLEL_POLL_METHODS: &[&str] = &[
     "interp_back_edge",
 ];
 
-/// Enumerated, root-audited production `VmPoll` / `OwnerPoll` call sites.
-/// Each entry is `(file, enclosing_fn, method_name)`.
-const ALLOWED_POLL_METHOD_SITES: &[(&str, &str, &str)] = &[
-    (
-        "emacs_core/runtime/eval/parallel_exec/vm.rs",
-        "run_with_code",
-        "vm_refill",
-    ),
-    (
-        "emacs_core/runtime/eval/parallel_exec/vm.rs",
-        "jump",
-        "vm_back_edge",
-    ),
-    (
-        "emacs_core/runtime/eval/parallel_exec/vm.rs",
-        "step_call",
-        "vm_call",
-    ),
-    (
-        "emacs_core/runtime/eval/parallel_exec/vm.rs",
-        "escape_inner",
-        "vm_call",
-    ),
-    (
-        "emacs_core/runtime/eval/parallel_exec/vm.rs",
-        "escape_inner",
-        "serial_request",
-    ),
-    (
-        "emacs_core/runtime/eval/parallel_exec/vm.rs",
-        "unwind_serial_escape",
-        "serial_request",
-    ),
-    (
-        "emacs_core/runtime/eval/parallel_exec/vm.rs",
-        "unwind_plain_escape",
-        "serial_request",
-    ),
-    (
-        "emacs_core/runtime/eval/parallel_exec/engine.rs",
-        "guard_key",
-        "serial_request",
-    ),
-    (
-        "emacs_core/runtime/eval/parallel_exec/engine.rs",
-        "drive_inner",
-        "interp_back_edge",
-    ),
-    (
-        "emacs_core/runtime/eval/parallel_exec/engine.rs",
-        "after_form",
-        "interp_call_entry",
-    ),
-    (
-        "emacs_core/runtime/eval/parallel_exec/engine.rs",
-        "eval_call",
-        "interp_call_entry",
-    ),
-    (
-        "emacs_core/runtime/eval/parallel_exec/engine.rs",
-        "record",
-        "serial_request",
-    ),
-];
+/// Enumerated, root-audited production poll-edge method call sites. Each
+/// entry is `(file, enclosing_fn, method_name)`. Empty since PVM step 4
+/// deleted VmExec and the E4 tree-walk engine, the only callers.
+const ALLOWED_POLL_METHOD_SITES: &[(&str, &str, &str)] = &[];
 
 /// Enumerated production call sites of the `world/poll.rs` wrappers: the
-/// owner-local VM's poll capability (phase 4 slice 1b). Each entry is
+/// parallel owner's poll capability. Each entry is
 /// `(file, enclosing_fn, wrapper_name)`; every other production call is a
 /// C2 ratchet breach.
 const ALLOWED_WRAPPER_SITES: &[(&str, &str, &str)] = &[
+    // The `nmjit` runner's native safepoint (`OwnerNmjitPoll::safepoint`).
     (
         "emacs_core/runtime/eval/parallel_exec/owner_ports.rs",
-        "vm_back_edge",
-        "poll_vm_back_edge",
-    ),
-    (
-        "emacs_core/runtime/eval/parallel_exec/owner_ports.rs",
-        "vm_call",
-        "poll_vm_call",
-    ),
-    (
-        "emacs_core/runtime/eval/parallel_exec/owner_ports.rs",
-        "serial_request",
-        "poll_serial_request",
-    ),
-    (
-        "emacs_core/runtime/eval/parallel_exec/owner_ports.rs",
-        "nmjit_safepoint",
+        "safepoint",
         "poll_nmjit_safepoint",
     ),
     // INTERPRETER-r0 step 1: the serial VM's owner mode polls at its back
@@ -650,10 +572,6 @@ fn owner_polls_park_only_under_the_park_signal() {
              does not, so a call by that name cannot be counted as signalled: {ambiguous:?}"
         )
     });
-    assert!(
-        forwarders.contains("poll_with"),
-        "the scan resolved VmExec's `OwnerPoll::poll_with` from its definition: {forwarders:?}"
-    );
     let mut unsignalled = Vec::new();
     let mut signalled = 0;
     let mut bare_extents = Vec::new();
@@ -715,15 +633,15 @@ fn the_park_signal_scan_sees_a_poll_outside_poll_running() {
         r#"
         impl Port {
             fn signalled(&mut self, section: &mut S) {
-                let _ = section.poll_running(|m, roots| poll_vm_call(m, roots), || Ok(Vec::new()));
+                let _ = section.poll_running(|m, roots| poll_nmjit_safepoint(m, roots), || Ok(Vec::new()));
             }
             fn bare(&mut self, section: &mut S) {
                 let _ = section.with_running_mutator(|m| poll_vm_back_edge(m, || Ok(Vec::new())));
             }
-            fn forwarded(&mut self, arena: &FrameArena) {
-                let _ = self.poll_with(arena, |m, roots| poll_serial_request(m, roots));
+            fn forwarded(&mut self, roots: &Roots) {
+                let _ = self.poll_with(roots, |m, roots| poll_region_refill(m, r, roots));
             }
-            fn poll_with(&mut self, arena: &FrameArena, poll: P) {
+            fn poll_with(&mut self, roots: &Roots, poll: P) {
                 let _ = self.section.poll_running(&closed, poll, || Ok(Vec::new()));
             }
         }
@@ -737,9 +655,9 @@ fn the_park_signal_scan_sees_a_poll_outside_poll_running() {
     assert_eq!(
         seen,
         [
-            ("poll_vm_call", true),
+            ("poll_nmjit_safepoint", true),
             ("poll_vm_back_edge", false),
-            ("poll_serial_request", true)
+            ("poll_region_refill", true)
         ]
     );
 }
@@ -753,10 +671,10 @@ fn the_park_signal_scan_resolves_forwarders_by_definition() {
     let not_forwarding = scan_source_str(
         r#"
         impl Port {
-            fn forwarded(&mut self, arena: &FrameArena) {
-                let _ = self.poll_with(arena, |m, roots| poll_serial_request(m, roots));
+            fn forwarded(&mut self, roots: &Roots) {
+                let _ = self.poll_with(roots, |m, roots| poll_region_refill(m, r, roots));
             }
-            fn poll_with(&mut self, arena: &FrameArena, poll: P) {
+            fn poll_with(&mut self, roots: &Roots, poll: P) {
                 let _ = self.section.with_running_mutator(|m| poll(m, &mut || Ok(Vec::new())));
             }
         }
@@ -765,8 +683,8 @@ fn the_park_signal_scan_resolves_forwarders_by_definition() {
     assert!(!not_forwarding.wrapper_calls[0].in_park_signal);
     let defined_elsewhere = scan_source_str(
         r#"
-        fn forwarded(port: &mut Port, arena: &FrameArena) {
-            let _ = port.poll_with(arena, |m, roots| poll_serial_request(m, roots));
+        fn forwarded(port: &mut Port, roots: &Roots) {
+            let _ = port.poll_with(roots, |m, roots| poll_region_refill(m, r, roots));
         }
         "#,
     );
@@ -817,10 +735,10 @@ fn the_park_signal_scan_sees_a_native_extent_without_the_signal() {
 fn c2_guard_flags_planted_direct_poll_and_unaudited_poll_site() {
     let planted = scan_source_str(
         r#"
-        fn rogue_poll(owner: &mut Mutator<'_>, poll: &mut impl VmPoll, arena: &FrameArena) {
+        fn rogue_poll(owner: &mut Mutator<'_>, poll: &mut impl EdgePoll, roots: &Roots) {
             let _ = owner.poll(|| Ok(Vec::new()));
-            let _ = poll_vm_call(owner, || Ok(Vec::new()));
-            let _ = poll.vm_back_edge(arena);
+            let _ = poll_vm_back_edge(owner, || Ok(Vec::new()));
+            let _ = poll.vm_back_edge(roots);
         }
         "#,
     );

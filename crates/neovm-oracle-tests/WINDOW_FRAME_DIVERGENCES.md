@@ -50,3 +50,17 @@ common frame parameters (all but display-type), frame-basics/first/root-window.
 ## Files
 `divergence_window_frame.rs` (calibration), `divergence_window_frame2.rs`,
 `divergence_window_frame3.rs`.
+
+## Deliberate startup divergence — Linux `-d`/`--display` mutates the C process environment
+When `-d` / `--display` / `-display` is passed on Linux GUI startup, Neomacs
+updates the real C process environment (`DISPLAY` for X11 display targets;
+`WAYLAND_DISPLAY` plus removing `WAYLAND_SOCKET` and marking any inherited
+socket fd `FD_CLOEXEC` for Wayland targets) single-threaded before worker
+threads spawn (`display_identity::apply_explicit_display_before_threads`).
+`winit 0.30`'s X11 backend calls `XOpenDisplay(NULL)` and its Wayland backend
+calls `wayland_client::Connection::connect_to_env()`, both of which read the C
+process environment rather than accepting an explicit display string. GNU Emacs
+instead passes `--display` to `XOpenDisplay`/`gtk_init` and only updates Lisp's
+`process-environment` inside `x-handle-display` (`lisp/term/common-win.el:150-158`),
+so `initial-environment` and C-level subprocess inheritance observe the `-d`
+value in Neomacs where GNU preserves the pre-`-d` C environment.
