@@ -2257,6 +2257,10 @@ const SPEC_NEOMACS_FRAME_EDGES_00: SubrSpec =
 #[doc(hidden)]
 pub fn register_neomacs_frame_edges(ctx: &mut Context) {
     ctx.register_subr(SPEC_NEOMACS_FRAME_EDGES_00);
+    // The absolute-pointer pair shares this step's native origin. Its Lisp
+    // names stay in the eval table, so this call only publishes the
+    // function pointers.
+    crate::emacs_core::window_cmds::install_neomacs_mouse_absolute_pixel_position();
 }
 
 /// Canonical display step `effects_modifiers_chrome` (8 registrations).

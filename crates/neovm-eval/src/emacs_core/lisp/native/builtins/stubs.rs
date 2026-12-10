@@ -303,14 +303,55 @@ pub fn neomacs_frame_geometry_value(
     ]))
 }
 
+/// Live reader and writer for the `neo` arm of `mouse-absolute-pixel-position`.
+///
+/// The Lisp names stay in the eval subr table so the effect inventory keeps
+/// one source. Display installs these pointers from the frame-edges step,
+/// which is the first place that can add the frame's native origin. Until
+/// that install, a context with no GUI frame answers the constant `(0 . 0)`
+/// and a setter that returns nil.
+type MouseAbsolutePositionFn = fn(&mut crate::emacs_core::eval::Context, Vec<Value>) -> EvalResult;
+
+struct MouseAbsolutePositionFns {
+    read: MouseAbsolutePositionFn,
+    write: MouseAbsolutePositionFn,
+}
+
+static MOUSE_ABSOLUTE_POSITION: std::sync::OnceLock<MouseAbsolutePositionFns> =
+    std::sync::OnceLock::new();
+
+/// Publish the display-owned absolute-pointer pair.
+///
+/// The first publication wins. Later calls from a second context init see
+/// the same function pointers and are ignored.
 #[doc(hidden)]
-pub fn builtin_neomacs_mouse_absolute_pixel_position(args: Vec<Value>) -> EvalResult {
+pub fn install_mouse_absolute_pixel_position(
+    read: MouseAbsolutePositionFn,
+    write: MouseAbsolutePositionFn,
+) {
+    let _ = MOUSE_ABSOLUTE_POSITION.set(MouseAbsolutePositionFns { read, write });
+}
+
+#[doc(hidden)]
+pub fn builtin_neomacs_mouse_absolute_pixel_position(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    if let Some(hooks) = MOUSE_ABSOLUTE_POSITION.get() {
+        return (hooks.read)(ctx, args);
+    }
     expect_args("neomacs-mouse-absolute-pixel-position", &args, 0)?;
     Ok(Value::cons(Value::fixnum(0), Value::fixnum(0)))
 }
 
 #[doc(hidden)]
-pub fn builtin_neomacs_set_mouse_absolute_pixel_position(args: Vec<Value>) -> EvalResult {
+pub fn builtin_neomacs_set_mouse_absolute_pixel_position(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    if let Some(hooks) = MOUSE_ABSOLUTE_POSITION.get() {
+        return (hooks.write)(ctx, args);
+    }
     expect_args("neomacs-set-mouse-absolute-pixel-position", &args, 2)?;
     Ok(Value::NIL)
 }

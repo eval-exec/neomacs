@@ -77,6 +77,59 @@ fn frame_edges_nest_outer_native_and_inner_like_gnu() {
     );
 }
 
+/// The absolute pointer is the frame-local snapshot plus native-edge origin.
+///
+/// GNU `Fx_mouse_absolute_pixel_position` (`src/xfns.c:7205-7228`) returns
+/// root coordinates. `Fset_mouse_pixel_position` (`src/frame.c:3457-3461`)
+/// places the pointer in frame pixels. On this fixture the native origin is
+/// `(0, 51)`, so frame point `(40, 50)` is display point `(40, 101)`.
+#[test]
+fn mouse_absolute_pixel_position_adds_the_native_origin() {
+    let (mut ctx, _frame_id) = gui_frame_context();
+    assert_eq!(
+        answer(&mut ctx, "(neomacs-mouse-absolute-pixel-position)"),
+        "(0 . 0)",
+        "no pointer sample stays at the origin"
+    );
+    // `set-mouse-pixel-position` is a core subr. This display unit runtime
+    // leaves that name as an absent-layer stand-in, so the row writes the
+    // same snapshot the core builtin writes.
+    let frame_id = ctx
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame")
+        .id;
+    ctx.command_loop_mut()
+        .keyboard
+        .set_mouse_pixel_position(Some(frame_id), 40, 50);
+    assert_eq!(
+        answer(&mut ctx, "(neomacs-mouse-absolute-pixel-position)"),
+        "(40 . 101)"
+    );
+    assert_eq!(
+        answer(
+            &mut ctx,
+            "(let ((abs (neomacs-mouse-absolute-pixel-position))
+                   (native (neomacs-frame-edges nil 'native-edges)))
+               (cons (- (car abs) (nth 0 native))
+                     (- (cdr abs) (nth 1 native))))"
+        ),
+        "(40 . 50)"
+    );
+    assert_eq!(
+        answer(
+            &mut ctx,
+            "(neomacs-set-mouse-absolute-pixel-position 10 61)"
+        ),
+        "nil"
+    );
+    assert_eq!(
+        answer(&mut ctx, "(neomacs-mouse-absolute-pixel-position)"),
+        "(10 . 61)",
+        "an absolute write stores display coordinates minus the native origin"
+    );
+}
+
 #[test]
 fn frame_geometry_counts_the_external_bar_band_without_moving_it() {
     let (mut ctx, _frame_id) = gui_frame_context();
