@@ -680,6 +680,10 @@ macro_rules! eval_absent_layer_slots {
                 absent_layer_unlinked("ABSENT-LAYER system::sqlite.reset");
             }
 
+            /// Exact empty no-op for unit runtimes without `neovm-system`: no
+            /// SQLite handle can be opened without the system crate.
+            pub(crate) fn sqlite_retire_world(_world_id: neovm_value::tagged::gc::HeapIdentity) {}
+
             pub(crate) fn process_open_channel(ctx: &mut Context, process: Value) -> Result<std::ffi::c_int, Flow> {
                 absent_layer_panic("ABSENT-LAYER system::process.open_channel (no unit path: system dynamic-module loader only)");
             }

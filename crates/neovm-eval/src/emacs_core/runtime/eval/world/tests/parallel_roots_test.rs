@@ -285,10 +285,11 @@ fn a5_admission_admits_a_native_resource_fixture_and_the_stopped_major_drains_it
     });
 }
 
+#[cfg(not(feature = "gc-memory-telemetry"))]
 #[test]
-fn a5_admission_still_refuses_a_sqlite_resource_fixture() {
-    // SQLite remains refused until its GNU-observable DB-lifecycle row lands.
-    unsupported_fixture_refuses_before_registration(|context| {
+fn a5_admission_admits_a_sqlite_resource_fixture_and_the_stopped_major_drains_it() {
+    let mut context = collection_fixture_context();
+    assert_unreachable_native_fixture_is_admitted_and_drained(&mut context, |context| {
         context.tagged_heap.alloc_sqlite(false, 7)
     });
 }

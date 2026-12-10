@@ -457,12 +457,6 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
     ),
     (BINARY_CENSUS, "CURRENT_PARKER", TlsClass::CarrierIntrinsic),
     (BINARY_CENSUS, "CURRENT_PASS", TlsClass::CarrierIntrinsic),
-    // sqlite/mod.rs:71/80 world_state_placeholder + swap_world_state (both maps).
-    (
-        "neovm-system/src/emacs_core/system/sqlite/mod.rs",
-        "DB_HANDLES",
-        TlsClass::CarrierIntrinsic,
-    ),
     (
         "neovm-eval/src/emacs_core/runtime/jit/bg.rs",
         "DEFERRED",
@@ -1082,12 +1076,6 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         "neovm-eval/src/emacs_core/runtime/jit/compile/lowering.rs",
         "RELEASE_REVALIDATION_EMITTED",
         TlsClass::SourceOnly,
-    ),
-    // sqlite/mod.rs:80/85 swap_world_state swaps the result-set map.
-    (
-        "neovm-system/src/emacs_core/system/sqlite/mod.rs",
-        "RESULT_SETS",
-        TlsClass::CarrierIntrinsic,
     ),
     (
         "neovm-eval/src/emacs_core/runtime/jit/compile/lowering.rs",

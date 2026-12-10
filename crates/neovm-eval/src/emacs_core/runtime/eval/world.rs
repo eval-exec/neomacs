@@ -221,6 +221,10 @@ impl Drop for World {
         // with the World, on the World's own thread.
         let generation = self.obarray.get_mut().generation();
         neovm_value::symbol::leave_projection_scope(generation);
+        // Purge any remaining SQLite handles owned by this World now that every
+        // Context (Main, Baton workers, parallel owners) and keeper lease has
+        // dropped.
+        super::lifecycle::retire_sqlite_world(self.tagged_heap.heap_identity());
     }
 }
 
