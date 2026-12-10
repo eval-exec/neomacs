@@ -101,6 +101,7 @@ pub(crate) enum ActivationRefusal {
     NotGreenWorld,
     LegacyJitWithdrawalImpossible,
     HeapInvariantViolated,
+    ObservationCertificateReleaseSurvivor,
 }
 
 /// Classification of a [`LiveEraOpenError`] at `BetweenCommands`.
@@ -121,6 +122,9 @@ pub(crate) const fn classify_era_open_error(err: LiveEraOpenError) -> EraOpenErr
         }
         LiveEraOpenError::HeapInvariantViolated => {
             EraOpenErrorClass::Permanent(ActivationRefusal::HeapInvariantViolated)
+        }
+        LiveEraOpenError::ObservationCertificateReleaseSurvivor(_) => {
+            EraOpenErrorClass::Permanent(ActivationRefusal::ObservationCertificateReleaseSurvivor)
         }
         // Transient / resource-bounded conditions that can heal on a later
         // quiescent `BetweenCommands` boundary (B16: live observation
