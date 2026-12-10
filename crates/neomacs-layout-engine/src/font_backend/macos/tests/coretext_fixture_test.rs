@@ -260,3 +260,103 @@ fn coretext_does_not_intercept_sans_serif_ahead_of_face_alternatives() {
     assert_eq!(backend.resolve_family("sans"), "sans");
     assert_ne!(backend.resolve_family("monospace"), "monospace");
 }
+
+/// Per-character resolution (`FontResolver::resolve_character`, driven by
+/// `char_width_for_realized_face` on cache misses) asks the backend for the
+/// family's monospace preference and for candidate lists. Both used to
+/// re-enumerate CoreText on every call: `family_fonts` is an XPC round trip
+/// to the font daemon, and an empty family match additionally enumerates
+/// every available family name. Repeated calls in one catalog generation
+/// must collapse to one enumeration each.
+#[test]
+fn repeated_monospace_and_candidate_queries_enumerate_once_per_generation() {
+    use crate::font_backend::{
+        FontBackend, FontCandidateQuery, FontCandidateScope, RequiredFontCoverage, TextDirection,
+    };
+
+    let backend = CoreTextBackend::default();
+    let family = FontFamilyName::new(backend.resolve_family("monospace"))
+        .expect("resolved macOS monospace family");
+
+    super::reset_font_enumerations_for_test();
+    for _ in 0..8 {
+        let _ = backend.family_prefers_monospace("monospace");
+    }
+    assert_eq!(
+        super::family_font_enumerations_for_test(),
+        1,
+        "family_prefers_monospace must enumerate the family once per generation, not per call"
+    );
+
+    let query = FontCandidateQuery {
+        scope: FontCandidateScope::Family(family),
+        required: RequiredFontCoverage::Any,
+        charset_ranges: Vec::new(),
+        languages: Vec::new(),
+        requested_weight: 400,
+        requested_slant: FontSlant::Normal,
+        requested_width: FontWidth::Normal,
+        direction: TextDirection::LeftToRight,
+    };
+    super::reset_font_enumerations_for_test();
+    let mut first = None;
+    for _ in 0..8 {
+        let got = backend.list_candidates(&query);
+        match &first {
+            None => first = Some(got),
+            Some(expected) => assert_eq!(&got, expected, "cached candidates must not change"),
+        }
+    }
+    assert_eq!(
+        super::candidate_enumerations_for_test(),
+        1,
+        "repeated identical candidate queries must enumerate CoreText once per generation"
+    );
+}
+
+/// A font installed (or removed) mid-session advances the catalog
+/// generation; both caches above must drop their entries there, or a family
+/// that just gained a font would keep serving the stale answer until
+/// restart. The next call after the bump re-enumerates.
+#[test]
+fn catalog_generation_advance_invalidates_monospace_and_candidate_caches() {
+    use crate::font_backend::{
+        FontBackend, FontCandidateQuery, FontCandidateScope, RequiredFontCoverage, TextDirection,
+    };
+
+    let mut backend = CoreTextBackend::default();
+    let family = FontFamilyName::new(backend.resolve_family("monospace"))
+        .expect("resolved macOS monospace family");
+    let query = FontCandidateQuery {
+        scope: FontCandidateScope::Family(family),
+        required: RequiredFontCoverage::Any,
+        charset_ranges: Vec::new(),
+        languages: Vec::new(),
+        requested_weight: 400,
+        requested_slant: FontSlant::Normal,
+        requested_width: FontWidth::Normal,
+        direction: TextDirection::LeftToRight,
+    };
+
+    let _ = backend.family_prefers_monospace("monospace");
+    let _ = backend.list_candidates(&query);
+    super::reset_font_enumerations_for_test();
+    let _ = backend.family_prefers_monospace("monospace");
+    let _ = backend.list_candidates(&query);
+    assert_eq!(super::family_font_enumerations_for_test(), 0);
+    assert_eq!(super::candidate_enumerations_for_test(), 0);
+
+    backend.advance_catalog_generation();
+    let _ = backend.family_prefers_monospace("monospace");
+    assert_eq!(
+        super::family_font_enumerations_for_test(),
+        1,
+        "generation advance must invalidate the monospace cache"
+    );
+    let _ = backend.list_candidates(&query);
+    assert_eq!(
+        super::candidate_enumerations_for_test(),
+        1,
+        "generation advance must invalidate the candidate cache"
+    );
+}

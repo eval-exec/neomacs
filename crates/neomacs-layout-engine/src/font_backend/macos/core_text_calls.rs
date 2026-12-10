@@ -113,6 +113,8 @@ pub(super) fn family_prefers_monospace(family: &str) -> bool {
 }
 
 pub(super) fn candidates(query: &FontCandidateQuery) -> Vec<Candidate> {
+    #[cfg(test)]
+    CANDIDATE_ENUMERATIONS.with(|count| count.set(count.get() + 1));
     let Some(coverage) = CoverageFilter::new(query) else {
         return Vec::new();
     };
@@ -141,6 +143,8 @@ pub(super) fn candidates(query: &FontCandidateQuery) -> Vec<Candidate> {
 pub(super) fn candidates_with_coverage(
     query: &FontCandidateQuery,
 ) -> Vec<(Candidate, Option<CoreTextCoverageBitmap>)> {
+    #[cfg(test)]
+    CANDIDATE_ENUMERATIONS.with(|count| count.set(count.get() + 1));
     let Some(coverage) = CoverageFilter::new(query) else {
         return Vec::new();
     };
@@ -267,6 +271,8 @@ fn all_fonts() -> Vec<CFRetained<CTFont>> {
 }
 
 fn family_fonts(family: &str) -> Vec<CFRetained<CTFont>> {
+    #[cfg(test)]
+    FAMILY_FONT_ENUMERATIONS.with(|count| count.set(count.get() + 1));
     let collection = available_collection();
     let requested_family = family;
     let family = CFString::from_str(requested_family);
@@ -601,11 +607,29 @@ const MACFONT_LCD_SMOOTHING_RIGHT_MARGIN: f64 = 0.396;
 #[cfg(test)]
 thread_local! {
     static EXACT_CORETEXT_FACE_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static CANDIDATE_ENUMERATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static FAMILY_FONT_ENUMERATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
 pub(crate) fn exact_coretext_face_opens() -> usize {
     EXACT_CORETEXT_FACE_OPENS.get()
+}
+
+#[cfg(test)]
+pub(crate) fn candidate_enumerations_for_test() -> usize {
+    CANDIDATE_ENUMERATIONS.get()
+}
+
+#[cfg(test)]
+pub(crate) fn family_font_enumerations_for_test() -> usize {
+    FAMILY_FONT_ENUMERATIONS.get()
+}
+
+#[cfg(test)]
+pub(crate) fn reset_font_enumerations_for_test() {
+    CANDIDATE_ENUMERATIONS.with(|count| count.set(0));
+    FAMILY_FONT_ENUMERATIONS.with(|count| count.set(0));
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
