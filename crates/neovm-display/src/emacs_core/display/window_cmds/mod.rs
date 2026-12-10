@@ -1970,6 +1970,37 @@ pub(crate) fn window_body_width_pixels(frames: &FrameManager, fid: FrameId, w: &
     total.saturating_sub(left.saturating_add(right))
 }
 
+/// Body width in pixels for Lisp queries. GNU `window_body_width`
+/// (window.c:1096-1113) reads the live window fields, so a redisplay
+/// publication only counts while it still describes this window: its
+/// outer width must match the live bounds and its margin columns must
+/// match the live margins. Otherwise (e.g. `set-window-margins` ran but
+/// no redisplay has published yet, or the minibuffer activation replaced
+/// the snapshot) fall back to the field-computed width. Mirrors the
+/// height guard in `body_geometry`.
+fn window_body_width_pixels_current(
+    frames: &FrameManager,
+    fid: FrameId,
+    w: &Window,
+) -> Result<i64, Flow> {
+    if let Some(regions) = published_window_regions(frames, fid, w.id())? {
+        let margins_match = match w {
+            Window::Leaf { margins, .. } => {
+                regions.left_margin_columns() == i64::try_from(margins.left()).unwrap_or(i64::MAX)
+                    && regions.right_margin_columns()
+                        == i64::try_from(margins.right()).unwrap_or(i64::MAX)
+            }
+            Window::Internal { .. } => false,
+        };
+        let outer_matches =
+            published_geometry(regions.outer_width_pixels())? == window_width_pixels(w);
+        if margins_match && outer_matches {
+            return published_geometry(regions.text_body_width_pixels());
+        }
+    }
+    Ok(window_body_width_pixels(frames, fid, w))
+}
+
 fn is_minibuffer_window(frames: &FrameManager, fid: FrameId, wid: WindowId) -> bool {
     frames
         .get(fid)
@@ -4860,10 +4891,7 @@ pub fn builtin_window_body_width(
     )?;
     let remapped = remapped_window_body_cell_size(eval, fid, unit)?;
     let window = get_leaf(&eval.frame_manager(), fid, wid)?;
-    let pixels = match published_window_regions(&eval.frame_manager(), fid, wid)? {
-        Some(regions) => published_geometry(regions.text_body_width_pixels())?,
-        None => window_body_width_pixels(&eval.frame_manager(), fid, window),
-    };
+    let pixels = window_body_width_pixels_current(&eval.frame_manager(), fid, window)?;
     Ok(Value::fixnum(unit.measure(
         WindowBodyAxis::Width,
         pixels,
@@ -4918,21 +4946,14 @@ pub fn builtin_window_text_width(
     )?;
     let w = get_leaf(frames, fid, wid)?;
     let pixelwise = args.get(1).is_some_and(|v| v.is_truthy());
+    let width = window_body_width_pixels_current(frames, fid, w)?;
     if pixelwise {
-        let width = match published_window_regions(frames, fid, wid)? {
-            Some(regions) => published_geometry(regions.text_body_width_pixels())?,
-            None => window_body_width_pixels(frames, fid, w),
-        };
         Ok(Value::fixnum(width))
     } else {
         let cw = frames
             .get(fid)
             .map(|f| f.char_width.max(1.0))
             .unwrap_or(8.0);
-        let width = match published_window_regions(frames, fid, wid)? {
-            Some(regions) => published_geometry(regions.text_body_width_pixels())?,
-            None => window_body_width_pixels(frames, fid, w),
-        };
         Ok(Value::fixnum((width as f32 / cw).floor() as i64))
     }
 }

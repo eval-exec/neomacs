@@ -896,6 +896,118 @@ fn gui_window_fringes_and_margins_read_new_values_before_redisplay() {
 }
 
 #[test]
+fn gui_window_body_width_reads_new_margins_before_redisplay() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    let fid = ev.frame_manager_mut().create_frame("F1", 800, 600, buf);
+    ev.frame_manager_mut()
+        .get_mut(fid)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    super::builtin_set_window_fringes(
+        &mut ev,
+        vec![Value::NIL, Value::fixnum(8), Value::fixnum(12)],
+    )
+    .expect("set fringes");
+    super::builtin_set_window_margins(
+        &mut ev,
+        vec![Value::NIL, Value::fixnum(1), Value::fixnum(2)],
+    )
+    .expect("set margins");
+    publish_selected_gui_window_regions(
+        &mut ev,
+        fid,
+        1,
+        crate::window::PresentedWindowRegions {
+            outer: neomacs_display_protocol::types::Rect::new(0.0, 0.0, 800.0, 600.0),
+            text_body: neomacs_display_protocol::types::Rect::new(16.0, 0.0, 748.0, 568.0),
+            left_margin_columns: 1,
+            right_margin_columns: 2,
+            ..Default::default()
+        },
+    );
+    // Fresh publication agrees with the live fields: GNU
+    // `window_body_width` (window.c:1096-1113) = pixel width less divider,
+    // scroll bar area, margins and (on GUI frames) fringes.
+    assert_eq!(
+        super::builtin_window_body_width(&mut ev, &vec![Value::NIL, Value::T])
+            .expect("window-body-width"),
+        Value::fixnum(748)
+    );
+
+    // No redisplay has run since this change, exactly as when
+    // `visual-fill-column` re-derives margins as the minibuffer activates:
+    // GNU reads the window's own margin fields, so the answer must already
+    // reflect 20/20. 800 - 40 cols * 8 px - fringes 20 - scroll bar 16 = 444.
+    super::builtin_set_window_margins(
+        &mut ev,
+        vec![Value::NIL, Value::fixnum(20), Value::fixnum(20)],
+    )
+    .expect("set wide margins");
+    assert_eq!(
+        super::builtin_window_body_width(&mut ev, &[Value::NIL, Value::T])
+            .expect("window-body-width after margins"),
+        Value::fixnum(444)
+    );
+    assert_eq!(
+        super::builtin_window_body_width(&mut ev, &[Value::NIL])
+            .expect("window-body-width canonical"),
+        Value::fixnum(55)
+    );
+    assert_eq!(
+        super::builtin_window_text_width(&mut ev, vec![Value::NIL, Value::T])
+            .expect("window-text-width pixelwise after margins"),
+        Value::fixnum(444)
+    );
+    assert_eq!(
+        super::builtin_window_text_width(&mut ev, vec![Value::NIL])
+            .expect("window-text-width columns after margins"),
+        Value::fixnum(55)
+    );
+    assert_eq!(
+        super::builtin_window_total_width(&mut ev, vec![Value::NIL]).expect("window-total-width"),
+        Value::fixnum(100)
+    );
+
+    // A zeroed publication (outer rect no longer matches the live bounds)
+    // must not drag the answer to 0 either.
+    publish_selected_gui_window_regions(
+        &mut ev,
+        fid,
+        2,
+        crate::window::PresentedWindowRegions {
+            left_margin_columns: 20,
+            right_margin_columns: 20,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        super::builtin_window_body_width(&mut ev, &vec![Value::NIL, Value::T])
+            .expect("window-body-width after zeroed publication"),
+        Value::fixnum(444)
+    );
+
+    // GNU `Fwindow_margins` (window.c:8491-8506) reports a zero margin
+    // width as nil: (0 . 0) reads back as (nil . nil), never (0 . 0).
+    super::builtin_set_window_margins(
+        &mut ev,
+        vec![Value::NIL, Value::fixnum(0), Value::fixnum(0)],
+    )
+    .expect("clear margins");
+    assert_eq!(
+        super::builtin_window_margins(&mut ev, &vec![Value::NIL]).expect("window-margins"),
+        Value::cons(Value::NIL, Value::NIL)
+    );
+    assert_eq!(
+        super::builtin_window_body_width(&mut ev, &vec![Value::NIL, Value::T])
+            .expect("window-body-width cleared margins"),
+        Value::fixnum(764)
+    );
+}
+
+#[test]
 fn gui_window_fringes_default_to_frame_defaults_when_reset() {
     crate::test_utils::init_test_tracing();
     let mut ev = Context::new(crate::test_utils::unit_runtime());
