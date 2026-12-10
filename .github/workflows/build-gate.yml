@@ -113,6 +113,7 @@ jobs:
             -p neomacs-layout-engine \
             -p neomacs-renderer-wgpu \
             -p neovm-core \
+            -p neovm-system \
             -p neomacs-webview \
             --features neomacs-webview/webview \
             --lib
@@ -184,17 +185,19 @@ jobs:
       # GitHub #915 & #917: Win32 ERROR_PATH_NOT_FOUND (3) must translate to
       # POSIX ENOENT (never ESRCH), and Win32 ERROR_NOT_SAME_DEVICE (17) on
       # cross-drive rename-file must translate to EXDEV and take the copy
-      # fallback (never EEXIST / file-already-exists).
-      - name: Test Windows file errno and cross-device rename rows
+      # fallback (never EEXIST / file-already-exists). The forward-slash
+      # cmd.exe row is the neovm-system spawn fix; the archive includes that
+      # crate's lib tests so the filter can see it.
+      - name: Test Windows file errno, cross-device rename, and cmd.exe argv0 rows
         if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
         shell: bash
         run: |
           set -euo pipefail
           export CARGO_TERM_COLOR=never
           cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
-            -E 'test(windows_missing_parent_dir_file_ops_map_error_path_not_found_to_enoent) | test(metadata_errors_preserve_gnu_error_categories_and_entry_name) | test(windows_rename_file_cross_device_error_not_same_device_takes_copy_fallback)' \
+            -E 'test(windows_missing_parent_dir_file_ops_map_error_path_not_found_to_enoent) | test(metadata_errors_preserve_gnu_error_categories_and_entry_name) | test(windows_rename_file_cross_device_error_not_same_device_takes_copy_fallback) | test(windows_forward_slash_cmd_exe_runs_without_argv0_switch_mangling)' \
             --no-tests=fail 2>&1 | tee nextest-w32-missing-parent.txt
-          grep -E 'Summary \[.*\] 3 tests run:' nextest-w32-missing-parent.txt
+          grep -E 'Summary \[.*\] 4 tests run:' nextest-w32-missing-parent.txt
 
       # GitHub #949: name-only generation must preserve prefixes such as
       # *dirvish-batch* despite Win32 ERROR_INVALID_NAME from the existence lookup.
