@@ -70,8 +70,6 @@ pub mod enabled {
     struct SqliteRegistry {
         dbs: HashMap<SqliteHandleKey, Arc<Mutex<Connection>>>,
         sets: HashMap<SqliteHandleKey, Arc<Mutex<ResultSet>>>,
-        db_owners: HashMap<SqliteHandleId, SqliteWorldId>,
-        set_owners: HashMap<SqliteHandleId, SqliteWorldId>,
     }
 
     static SQLITE_REGISTRY: LazyLock<Mutex<SqliteRegistry>> =
@@ -148,42 +146,51 @@ pub mod enabled {
 
     fn insert_db(world: SqliteWorldId, id: SqliteHandleId, connection: Arc<Mutex<Connection>>) {
         let mut reg = lock_registry();
-        reg.db_owners.insert(id, world);
         reg.dbs.insert(SqliteHandleKey { world, id }, connection);
     }
 
     fn insert_set(world: SqliteWorldId, id: SqliteHandleId, result_set: Arc<Mutex<ResultSet>>) {
         let mut reg = lock_registry();
-        reg.set_owners.insert(id, world);
         reg.sets.insert(SqliteHandleKey { world, id }, result_set);
     }
 
-    fn remove_db(id: SqliteHandleId) -> Option<Arc<Mutex<Connection>>> {
-        let removed = {
-            let mut reg = lock_registry();
-            let world = reg.db_owners.remove(&id)?;
-            reg.dbs.remove(&SqliteHandleKey { world, id })
-        };
-        removed
+    fn remove_db_in_world(
+        world: SqliteWorldId,
+        id: SqliteHandleId,
+    ) -> Option<Arc<Mutex<Connection>>> {
+        let mut reg = lock_registry();
+        reg.dbs.remove(&SqliteHandleKey { world, id })
     }
 
-    fn remove_set(id: SqliteHandleId) -> Option<Arc<Mutex<ResultSet>>> {
-        let removed = {
-            let mut reg = lock_registry();
-            let world = reg.set_owners.remove(&id)?;
-            reg.sets.remove(&SqliteHandleKey { world, id })
-        };
-        removed
+    fn remove_set_in_world(
+        world: SqliteWorldId,
+        id: SqliteHandleId,
+    ) -> Option<Arc<Mutex<ResultSet>>> {
+        let mut reg = lock_registry();
+        reg.sets.remove(&SqliteHandleKey { world, id })
     }
 
-    fn result_set_for_stmt(id: SqliteHandleId) -> Result<Arc<Mutex<ResultSet>>, Flow> {
+    /// Reclaim a database handle during GC finalization (runs on keeper or
+    /// serial sweep without a `Context` / heap TLS).
+    fn remove_db_by_id(id: SqliteHandleId) -> Option<Arc<Mutex<Connection>>> {
+        let mut reg = lock_registry();
+        let key = reg.dbs.keys().copied().find(|k| k.id == id)?;
+        reg.dbs.remove(&key)
+    }
+
+    /// Reclaim a statement handle during GC finalization (runs on keeper or
+    /// serial sweep without a `Context` / heap TLS).
+    fn remove_set_by_id(id: SqliteHandleId) -> Option<Arc<Mutex<ResultSet>>> {
+        let mut reg = lock_registry();
+        let key = reg.sets.keys().copied().find(|k| k.id == id)?;
+        reg.sets.remove(&key)
+    }
+
+    fn result_set_for_stmt(
+        world: SqliteWorldId,
+        id: SqliteHandleId,
+    ) -> Result<Arc<Mutex<ResultSet>>, Flow> {
         let reg = lock_registry();
-        let Some(&world) = reg.set_owners.get(&id) else {
-            return Err(signal(
-                LispCondition::SqliteError,
-                vec![Value::string("Statement closed")],
-            ));
-        };
         reg.sets
             .get(&SqliteHandleKey { world, id })
             .cloned()
@@ -211,7 +218,6 @@ pub mod enabled {
                 .collect();
             let mut sets = Vec::with_capacity(set_keys.len());
             for key in set_keys {
-                reg.set_owners.remove(&key.id);
                 if let Some(set) = reg.sets.remove(&key) {
                     sets.push(set);
                 }
@@ -224,7 +230,6 @@ pub mod enabled {
                 .collect();
             let mut dbs = Vec::with_capacity(db_keys.len());
             for key in db_keys {
-                reg.db_owners.remove(&key.id);
                 if let Some(db) = reg.dbs.remove(&key) {
                     dbs.push(db);
                 }
@@ -272,9 +277,9 @@ pub mod enabled {
         }
         let id = SqliteHandleId(obj.id);
         if obj.is_statement {
-            drop(remove_set(id));
+            drop(remove_set_by_id(id));
         } else {
-            drop(remove_db(id));
+            drop(remove_db_by_id(id));
         }
     }
 
@@ -319,12 +324,10 @@ pub mod enabled {
         obj.is_statement.then_some(SqliteHandleId(obj.id))
     }
 
-    /// Check if a DB handle ID refers to an open connection.
-    fn is_open_db(id: SqliteHandleId) -> bool {
+    /// Check if a DB handle ID refers to an open connection owned by `world`.
+    fn is_open_db(world: SqliteWorldId, id: SqliteHandleId) -> bool {
         let reg = lock_registry();
-        reg.db_owners
-            .get(&id)
-            .is_some_and(|&world| reg.dbs.contains_key(&SqliteHandleKey { world, id }))
+        reg.dbs.contains_key(&SqliteHandleKey { world, id })
     }
 
     fn expect_db_object(value: &Value) -> Result<SqliteHandleId, Flow> {
@@ -339,17 +342,17 @@ pub mod enabled {
         })
     }
 
-    /// Expect an open sqlite DB handle, returning the handle ID.
-    fn expect_db(value: &Value) -> Result<SqliteHandleId, Flow> {
+    /// Expect an open sqlite DB handle owned by `world`, returning the handle ID.
+    fn expect_db(world: SqliteWorldId, value: &Value) -> Result<SqliteHandleId, Flow> {
         let id = expect_db_object(value)?;
-        if !is_open_db(id) {
+        if !is_open_db(world, id) {
             return Err(sqlite_err("Database closed"));
         }
         Ok(id)
     }
 
-    /// Expect a sqlite statement handle, returning the handle ID.
-    fn expect_stmt(value: &Value) -> Result<SqliteHandleId, Flow> {
+    /// Expect a sqlite statement handle owned by `world`, returning the handle ID.
+    fn expect_stmt(world: SqliteWorldId, value: &Value) -> Result<SqliteHandleId, Flow> {
         // GNU's sqlite-next etc. accept both DB and statement objects,
         // but reject DB objects with "Invalid set object".
         if sqlite_db_handle_id(value).is_some() {
@@ -366,9 +369,7 @@ pub mod enabled {
         })?;
         let is_open = {
             let reg = lock_registry();
-            reg.set_owners
-                .get(&id)
-                .is_some_and(|&world| reg.sets.contains_key(&SqliteHandleKey { world, id }))
+            reg.sets.contains_key(&SqliteHandleKey { world, id })
         };
         if !is_open {
             return Err(signal(
@@ -409,6 +410,25 @@ pub mod enabled {
 
     fn world_id_for_context(eval: &neovm_eval::emacs_core::eval::Context) -> SqliteWorldId {
         SqliteWorldId(eval.tagged_heap().heap_identity())
+    }
+
+    fn current_world_id() -> Option<SqliteWorldId> {
+        neovm_value::tagged::gc::current_tagged_heap_identity()
+            .and_then(neovm_value::tagged::gc::HeapIdentity::from_legacy_word)
+            .map(SqliteWorldId)
+    }
+
+    fn current_db_world_id() -> Result<SqliteWorldId, Flow> {
+        current_world_id().ok_or_else(|| sqlite_err("Database closed"))
+    }
+
+    fn current_stmt_world_id() -> Result<SqliteWorldId, Flow> {
+        current_world_id().ok_or_else(|| {
+            signal(
+                LispCondition::SqliteError,
+                vec![Value::string("Statement closed")],
+            )
+        })
     }
 
     // ---------------------------------------------------------------------------
@@ -797,11 +817,11 @@ pub mod enabled {
         Value::list(columns)
     }
 
-    fn connection_for_db(id: SqliteHandleId) -> Result<Arc<Mutex<Connection>>, Flow> {
+    fn connection_for_db(
+        world: SqliteWorldId,
+        id: SqliteHandleId,
+    ) -> Result<Arc<Mutex<Connection>>, Flow> {
         let reg = lock_registry();
-        let Some(&world) = reg.db_owners.get(&id) else {
-            return Err(sqlite_err("Database closed"));
-        };
         reg.dbs
             .get(&SqliteHandleKey { world, id })
             .cloned()
@@ -945,7 +965,9 @@ pub mod enabled {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-close", &args, 1)?;
         let id = expect_db_object(&args[0])?;
         // Drop the removed `Arc<Mutex<Connection>>` outside `SQLITE_REGISTRY`.
-        drop(remove_db(id));
+        if let Some(world) = current_world_id() {
+            drop(remove_db_in_world(world, id));
+        }
         Ok(Value::T)
     }
 
@@ -956,10 +978,11 @@ pub mod enabled {
         args: Vec<Value>,
     ) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args_range("sqlite-execute", &args, 2, 3)?;
-        let id = expect_db(&args[0])?;
+        let world = world_id_for_context(eval);
+        let id = expect_db(world, &args[0])?;
         let sql = sqlite_text_bytes(&args[1])?;
         let values = collect_bind_values(eval, &args.get(2).copied().unwrap_or(Value::NIL))?;
-        let connection_arc = connection_for_db(id)?;
+        let connection_arc = connection_for_db(world, id)?;
         let connection = connection_arc
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -990,12 +1013,12 @@ pub mod enabled {
         args: Vec<Value>,
     ) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args_range("sqlite-select", &args, 2, 4)?;
-        let id = expect_db(&args[0])?;
+        let world = world_id_for_context(eval);
+        let id = expect_db(world, &args[0])?;
         let sql = sqlite_text_bytes(&args[1])?;
         let values = collect_bind_values(eval, &args.get(2).copied().unwrap_or(Value::NIL))?;
         let return_type = args.get(3).and_then(SqliteReturnType::from_value);
-        let connection_arc = connection_for_db(id)?;
-        let world = world_id_for_context(eval);
+        let connection_arc = connection_for_db(world, id)?;
         let connection = connection_arc
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1040,8 +1063,9 @@ pub mod enabled {
     #[doc(hidden)]
     pub fn next(args: Vec<Value>) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-next", &args, 1)?;
-        let id = expect_stmt(&args[0])?;
-        let set_arc = result_set_for_stmt(id)?;
+        let world = current_stmt_world_id()?;
+        let id = expect_stmt(world, &args[0])?;
+        let set_arc = result_set_for_stmt(world, id)?;
         let mut set = set_arc
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1068,8 +1092,9 @@ pub mod enabled {
     #[doc(hidden)]
     pub(crate) fn more_p(args: Vec<Value>) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-more-p", &args, 1)?;
-        let id = expect_stmt(&args[0])?;
-        let set_arc = result_set_for_stmt(id)?;
+        let world = current_stmt_world_id()?;
+        let id = expect_stmt(world, &args[0])?;
+        let set_arc = result_set_for_stmt(world, id)?;
         let has_more = !set_arc
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1081,8 +1106,9 @@ pub mod enabled {
     #[doc(hidden)]
     pub fn columns(args: Vec<Value>) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-columns", &args, 1)?;
-        let id = expect_stmt(&args[0])?;
-        let set_arc = result_set_for_stmt(id)?;
+        let world = current_stmt_world_id()?;
+        let id = expect_stmt(world, &args[0])?;
+        let set_arc = result_set_for_stmt(world, id)?;
         let set = set_arc
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1097,22 +1123,24 @@ pub mod enabled {
     #[doc(hidden)]
     pub fn finalize(args: Vec<Value>) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-finalize", &args, 1)?;
-        let id = expect_stmt(&args[0])?;
+        let world = current_stmt_world_id()?;
+        let id = expect_stmt(world, &args[0])?;
         // Drop the removed `Arc<Mutex<ResultSet>>` outside `SQLITE_REGISTRY`.
-        drop(remove_set(id));
+        drop(remove_set_in_world(world, id));
         Ok(Value::T)
     }
 
     /// (sqlite-execute-batch DB STATEMENTS) → t or nil
     #[doc(hidden)]
     pub(crate) fn execute_batch(
-        _eval: &mut neovm_eval::emacs_core::eval::Context,
+        eval: &mut neovm_eval::emacs_core::eval::Context,
         args: Vec<Value>,
     ) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-execute-batch", &args, 2)?;
-        let id = expect_db(&args[0])?;
+        let world = world_id_for_context(eval);
+        let id = expect_db(world, &args[0])?;
         let statements = sqlite_text_bytes(&args[1])?;
-        let connection_arc = connection_for_db(id)?;
+        let connection_arc = connection_for_db(world, id)?;
         let connection = connection_arc
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1123,7 +1151,8 @@ pub mod enabled {
     #[doc(hidden)]
     pub(crate) fn transaction(args: Vec<Value>) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-transaction", &args, 1)?;
-        let connection_arc = connection_for_db(expect_db(&args[0])?)?;
+        let world = current_db_world_id()?;
+        let connection_arc = connection_for_db(world, expect_db(world, &args[0])?)?;
         let connection = connection_arc
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1134,7 +1163,8 @@ pub mod enabled {
     #[doc(hidden)]
     pub fn commit(args: Vec<Value>) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-commit", &args, 1)?;
-        let connection_arc = connection_for_db(expect_db(&args[0])?)?;
+        let world = current_db_world_id()?;
+        let connection_arc = connection_for_db(world, expect_db(world, &args[0])?)?;
         let connection = connection_arc
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1145,7 +1175,8 @@ pub mod enabled {
     #[doc(hidden)]
     pub fn rollback(args: Vec<Value>) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-rollback", &args, 1)?;
-        let connection_arc = connection_for_db(expect_db(&args[0])?)?;
+        let world = current_db_world_id()?;
+        let connection_arc = connection_for_db(world, expect_db(world, &args[0])?)?;
         let connection = connection_arc
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1156,7 +1187,8 @@ pub mod enabled {
     #[doc(hidden)]
     pub(crate) fn pragma(args: Vec<Value>) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-pragma", &args, 2)?;
-        let connection_arc = connection_for_db(expect_db(&args[0])?)?;
+        let world = current_db_world_id()?;
+        let connection_arc = connection_for_db(world, expect_db(world, &args[0])?)?;
         let pragma = sqlite_text_bytes(&args[1])?;
         let mut statement = Vec::with_capacity(b"PRAGMA ".len() + pragma.len());
         statement.extend_from_slice(b"PRAGMA ");
@@ -1176,7 +1208,8 @@ pub mod enabled {
         args: Vec<Value>,
     ) -> EvalResult {
         neovm_eval::emacs_core::builtins::expect_args("sqlite-load-extension", &args, 2)?;
-        let id = expect_db(&args[0])?;
+        let world = world_id_for_context(eval);
+        let id = expect_db(world, &args[0])?;
         let module =
             neovm_value::emacs_char::to_utf8_lossy(expect_strict_lisp_string(&args[1])?.as_bytes());
 
@@ -1239,7 +1272,7 @@ pub mod enabled {
             return Ok(Value::NIL);
         };
 
-        let connection_arc = connection_for_db(id)?;
+        let connection_arc = connection_for_db(world, id)?;
         let connection = connection_arc
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);

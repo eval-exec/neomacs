@@ -88,6 +88,7 @@ pub(crate) enum LiveEraOpenError {
     Closing,
     SeatPark,
     DrainFailed,
+    HeapInvariantViolated,
     DisplayAuthorityBusy,
     ObservationCertificatesHeld,
     TransferFailed,
@@ -121,8 +122,16 @@ static INJECTED_ERA_OPEN_FAULT: Mutex<Option<LiveEraOpenFault>> = Mutex::new(Non
 static ERA_OPEN_ATTEMPTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(test)]
+static KEEPER_SPAWNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
 pub(crate) fn era_open_attempts_for_test() -> usize {
     ERA_OPEN_ATTEMPTS.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+pub(crate) fn keeper_spawns_for_test() -> usize {
+    KEEPER_SPAWNS.load(Ordering::Relaxed)
 }
 
 #[cfg(test)]
@@ -603,15 +612,31 @@ impl<'a> OpenPhaseRollback<'a> for EraOpened {
 }
 
 impl<'a> LiveEraOpenGuard<'a, SoloSurrendered> {
+    fn baton_ref(&self) -> &Baton {
+        &self.inner.1.baton
+    }
+
+    fn heap_ptr(&self) -> *mut neovm_value::tagged::gc::TaggedHeap {
+        self.inner.0.ctx.tagged_heap.heap_root().as_ptr()
+    }
+
     /// Spawn the idle keeper OS thread BEFORE moving `Baton` out of
-    /// `SoloSurrendered`. If OS thread creation fails (or `FailKeeperSpawn`
-    /// is injected), `self` drops as `SoloSurrendered` and cleanly restores
-    /// `Control::SoloActive` and Main's `TAGGED_HEAP` TLS.
-    fn spawn_idle_keeper(
+    /// `SoloSurrendered`, after all cheap and fallible preflights (including
+    /// heap support, display authority release, and live observation
+    /// certificate checks) have passed.
+    ///
+    /// Takes `admission` by value and explicitly drops it BEFORE rolling back
+    /// `self` on any failure so the heap `CollectorLoan` is always released
+    /// before `SoloSurrendered::rollback` restores `Control::SoloActive` and
+    /// Main's `TAGGED_HEAP` TLS.
+    fn spawn_idle_keeper<'b>(
         self,
-    ) -> Result<LiveEraOpenGuard<'a, IdleKeeperSpawned>, LiveEraOpenError> {
+        admission: Gen1Admission<'b>,
+    ) -> Result<(LiveEraOpenGuard<'a, IdleKeeperSpawned>, Gen1Admission<'b>), LiveEraOpenError>
+    {
         #[cfg(test)]
         if take_era_open_fault_matching(LiveEraOpenFault::FailKeeperSpawn) {
+            drop(admission);
             return Err(LiveEraOpenError::KeeperStartFailed);
         }
 
@@ -626,7 +651,10 @@ impl<'a> LiveEraOpenGuard<'a, SoloSurrendered> {
         let (ready_tx, ready_rx) =
             mpsc::sync_channel::<Result<KeeperReadyPayload, KeeperStartNotice>>(1);
 
-        let keeper_join = std::thread::Builder::new()
+        #[cfg(test)]
+        KEEPER_SPAWNS.fetch_add(1, Ordering::Relaxed);
+
+        let keeper_join = match std::thread::Builder::new()
             .name("neomacs-keeper".to_string())
             .spawn(move || {
                 let Ok(prepared) = start_rx.recv() else {
@@ -685,8 +713,13 @@ impl<'a> LiveEraOpenGuard<'a, SoloSurrendered> {
                         Err(notice)
                     }
                 }
-            })
-            .map_err(|_| LiveEraOpenError::KeeperStartFailed)?;
+            }) {
+            Ok(join) => join,
+            Err(_) => {
+                drop(admission);
+                return Err(LiveEraOpenError::KeeperStartFailed);
+            }
+        };
 
         let idle_keeper = SpawnedIdleKeeper {
             start_tx,
@@ -697,13 +730,16 @@ impl<'a> LiveEraOpenGuard<'a, SoloSurrendered> {
             pending_spawns,
         };
         let (open, SoloSurrendered { baton }) = self.into_parts();
-        Ok(LiveEraOpenGuard::new(
-            open,
-            IdleKeeperSpawned {
-                baton,
-                observations_pulled_out: false,
-                idle_keeper,
-            },
+        Ok((
+            LiveEraOpenGuard::new(
+                open,
+                IdleKeeperSpawned {
+                    baton,
+                    observations_pulled_out: false,
+                    idle_keeper,
+                },
+            ),
+            admission,
         ))
     }
 }
@@ -1769,6 +1805,19 @@ impl Context {
             crate::emacs_core::jit::cache::drain_ready_pending(Some(self));
         }
 
+        // B16 / MEDIUM-2 pre-side-effect fast check: if a `CollectionReads`
+        // certificate is currently live and neither display authority nor
+        // buffer word-wrap caches hold releasable memoization certificates,
+        // return `ObservationCertificatesHeld` immediately with zero seat
+        // parking, zero drain, zero keeper OS thread spawn, and zero
+        // `function_epoch` invalidation.
+        if self.tagged_heap.has_live_observation_certificates()
+            && self.world_lease().display_authority().is_none()
+            && !self.edit.buffers.has_any_word_wrap_policy_cache()
+        {
+            return Err(LiveEraOpenError::ObservationCertificatesHeld);
+        }
+
         // B14a: weak hash tables (including GNU's `window-dead-windows-table`,
         // empty or populated) are admitted directly in the era without retiring
         // them or running a spurious serial GC on era open.
@@ -1800,7 +1849,7 @@ impl Context {
         };
 
         // Arm E6-P4-I1 linear typestate guard immediately after surrendering Solo.
-        let guard = LiveEraOpenGuard::new(
+        let mut guard = LiveEraOpenGuard::new(
             OpenContext {
                 ctx: self,
                 control: Arc::clone(&control),
@@ -1819,25 +1868,14 @@ impl Context {
             }
         }
 
-        // Spawn the idle keeper OS thread FIRST while `Baton` is still owned
-        // non-optionally in `LiveEraOpenGuard<SoloSurrendered>`, so OS thread
-        // creation failure rolls back cleanly without moving `Baton`.
-        let mut guard = guard.spawn_idle_keeper()?;
-
-        // Move the heap's canonical `ObservationWorld` back into Main's TLS
-        // `STATE` so `prepare_reference_free_transfer` -> `detach_source_observations`
-        // finds `RefOwners::HeapAndTls` and installs its receipt placeholder.
-        guard.pull_observations_to_tls();
-
-        #[cfg(test)]
-        if take_era_open_fault_matching(LiveEraOpenFault::PanicAfterIdleKeeperSpawn) {
-            panic!("E6-P4-I1 test fault: panic after idle keeper spawn and observation pull");
-        }
-
         // Run all fallible preflights while `Baton` is still non-optionally
-        // owned by `LiveEraOpenGuard<IdleKeeperSpawned>`, so any refusal or
-        // unwind stops the idle keeper, restores observations, returns
-        // `Control` to `SoloActive`, and reinstalls Main's `TAGGED_HEAP` TLS.
+        // owned by `LiveEraOpenGuard<SoloSurrendered>` (BEFORE spawning the
+        // keeper OS thread and BEFORE bumping `function_epoch`), so any refusal
+        // (`GcBusy`, `HeapInvariantViolated`, `DisplayAuthorityBusy`,
+        // `ObservationCertificatesHeld`, `DrainFailed`, `TransferFailed`) or
+        // unwind returns `Control` to `SoloActive` and reinstalls Main's
+        // `TAGGED_HEAP` TLS without spawning an OS thread or invalidating JIT
+        // function bindings.
         let world_handle = guard
             .baton_ref()
             .era_world_handle()
@@ -1870,27 +1908,20 @@ impl Context {
                 other => {
                     tracing::error!(
                         ?other,
-                        "E6-P.4 structural heap preflight invariant violated"
+                        "E6-P.4 structural heap preflight invariant violated; refusing parallel era"
                     );
-                    debug_assert!(
-                        false,
-                        "B14a/b/c structural heap preflight invariant violated: {other:?}"
-                    );
-                    Err(LiveEraOpenError::DrainFailed)
+                    Err(LiveEraOpenError::HeapInvariantViolated)
                 }
             };
         }
 
         // Step 11 P3 M2 / N4: drop memoized `CollectionReads` observation
-        // certificates ONLY after every fallible preflight (`DrainFailed`,
-        // `SeatPark`, `NotSolo`, `KeeperStartFailed` spawn, `GcBusy`,
-        // `InjectedFault`) has succeeded, and BEFORE bumping `function_epoch`
-        // (`invalidate_function_bindings_for_era_open`) so a
-        // `DisplayAuthorityBusy` retry leaves `function_epoch` untouched.
-        // Note: if a later fallible step (`transfer_to_keeper`, `await_ready`,
-        // `open_era_on_control`, `acquire_initial_era_turn`) fails after this
-        // point, the dropped layout/word-wrap memoization caches stay cleared
-        // on retry and are recomputed transparently on the next layout pass.
+        // certificates ONLY after earlier fallible preflights (`DrainFailed`,
+        // `SeatPark`, `NotSolo`, `GcBusy`, `HeapInvariantViolated`,
+        // `InjectedFault`) have succeeded, and BEFORE spawning the keeper OS
+        // thread or bumping `function_epoch` so `DisplayAuthorityBusy` and
+        // `ObservationCertificatesHeld` retries spawn zero OS threads and leave
+        // `function_epoch` untouched.
         if let Err(err) = guard
             .inner
             .0
@@ -1899,6 +1930,33 @@ impl Context {
         {
             drop(admission);
             return Err(err);
+        }
+
+        // B16 / MEDIUM-2 post-release check: if an external/stray
+        // `CollectionReads` certificate is still live after dropping all known
+        // display/word-wrap memoization caches, bail out BEFORE spawning the
+        // keeper OS thread and BEFORE bumping `function_epoch`.
+        // SAFETY: `heap_ptr` is exclusively held under `guard` on this OS thread.
+        if unsafe { (*heap_ptr).has_live_observation_certificates() } {
+            drop(admission);
+            return Err(LiveEraOpenError::ObservationCertificatesHeld);
+        }
+
+        // Spawn the idle keeper OS thread ONLY after every preflight has
+        // succeeded, while `Baton` is still owned non-optionally in
+        // `LiveEraOpenGuard<SoloSurrendered>`, so OS thread creation failure
+        // rolls back cleanly without moving `Baton`.
+        let (mut guard, admission) = guard.spawn_idle_keeper(admission)?;
+
+        // Move the heap's canonical `ObservationWorld` back into Main's TLS
+        // `STATE` so `prepare_reference_free_transfer` -> `detach_source_observations`
+        // finds `RefOwners::HeapAndTls` and installs its receipt placeholder.
+        guard.pull_observations_to_tls();
+
+        #[cfg(test)]
+        if take_era_open_fault_matching(LiveEraOpenFault::PanicAfterIdleKeeperSpawn) {
+            drop(admission);
+            panic!("E6-P4-I1 test fault: panic after idle keeper spawn and observation pull");
         }
 
         // SAFETY: `guard` still exclusively holds `Baton` on this OS thread
@@ -2352,6 +2410,15 @@ impl Context {
                 .as_ref()
                 .map(|era| era.turn_stats.snapshot())
         })
+    }
+
+    /// Test-only observation of the open parallel era's keeper stop count
+    /// (`None` when no live parallel era is open).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn parallel_era_stops_taken_for_test(&self) -> Option<u64> {
+        self.parallel_turn_stats_snapshot()
+            .map(|snapshot| snapshot.stops_taken)
     }
 
     pub(crate) fn parallel_turn_stats(&self) -> Option<Arc<TurnStats>> {

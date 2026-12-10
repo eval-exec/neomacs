@@ -186,6 +186,20 @@ impl ObservationWorld {
             .is_some_and(|cold| !cold.borrow().captures.is_empty())
     }
 
+    /// Cold check for whether any `CollectionReads` observation certificate is
+    /// currently leased from this World's certificate pool.
+    #[cold]
+    pub(in crate::tagged) fn has_live_certificates(&self) -> bool {
+        self.0.cold.get().is_some_and(|cold| {
+            cold.try_borrow().map_or(true, |state| {
+                matches!(
+                    state.certificate_pool.availability(),
+                    certificate_storage::CertificateAvailability::Leased
+                )
+            })
+        })
+    }
+
     fn observe_scopes(&self, active: bool) {
         self.store().mutator.observe.set(active);
         if active {
