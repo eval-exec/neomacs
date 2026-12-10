@@ -3243,6 +3243,7 @@ fn exhausted_exposure_revision_prevents_memoizing_a_private_run() {
 fn syntax_neutral_scan_coalesces_past_a_live_spine_only_while_it_is_neutral() {
     let face = Value::symbol("face");
     let syntax = Value::symbol("syntax-table");
+    let category = Value::symbol("category");
     let table = RefCell::new(TextPropertyTable::from_interval_runs_preserving_shape(
         vec![
             IntervalRun::new_in_char_range(
@@ -3263,6 +3264,7 @@ fn syntax_neutral_scan_coalesces_past_a_live_spine_only_while_it_is_neutral() {
     let cap = CharPos0::new(12);
     let range = CharRange::new(pos, cap);
     let live = table.borrow().expose_properties_plist_at_char_pos(pos);
+    EXPOSED_NAME_INSPECTIONS.with(|inspections| inspections.set(0));
     {
         let Some(SyntaxScanPlists::NeutralExposures(plists)) =
             TextPropertyTable::syntax_scan_plists(table.borrow(), range)
@@ -3271,14 +3273,45 @@ fn syntax_neutral_scan_coalesces_past_a_live_spine_only_while_it_is_neutral() {
         };
         assert_eq!(plists.run_end(pos, cap), CharPos0::new(8));
     }
+    EXPOSED_NAME_INSPECTIONS.with(|inspections| assert_eq!(inspections.get(), 1));
 
     live.set_car(syntax);
     assert!(TextPropertyTable::syntax_scan_plists(table.borrow(), range).is_none());
+    let private_range = CharRange::from_usize(8, 12);
+    assert!(matches!(
+        TextPropertyTable::syntax_scan_plists(table.borrow(), private_range),
+        Some(SyntaxScanPlists::Private)
+    ));
+    live.set_car(category);
+    assert!(TextPropertyTable::syntax_scan_plists(table.borrow(), private_range).is_none());
     live.set_car(face);
     assert!(matches!(
         TextPropertyTable::syntax_scan_plists(table.borrow(), range),
         Some(SyntaxScanPlists::NeutralExposures(_))
     ));
+
+    let _ = collection_reads::capture(|| {
+        assert!(TextPropertyTable::syntax_scan_plists(table.borrow(), private_range).is_none());
+        assert!(
+            table
+                .borrow()
+                .syntax_plist_facts_are_current_in_range(private_range)
+        );
+    });
+
+    {
+        let table = table.borrow();
+        let revision = table.plist_revisions.shared();
+        revision.set(PlistRevisionState {
+            exposures: SharedRevision::Escaped,
+            ..revision.get()
+        });
+    }
+    assert!(matches!(
+        TextPropertyTable::syntax_scan_plists(table.borrow(), CharRange::new(pos, pos)),
+        Some(SyntaxScanPlists::Private)
+    ));
+    assert!(TextPropertyTable::syntax_scan_plists(table.borrow(), private_range).is_none());
 }
 
 #[test]

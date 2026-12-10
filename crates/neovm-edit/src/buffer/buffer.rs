@@ -4251,7 +4251,7 @@ impl Buffer {
         resolver: &'a CharPropertyResolver<'a>,
         range: CharRange,
     ) -> Option<DirectSyntaxScan<'a>> {
-        if !self.syntax_run_memo_eligible(resolver) {
+        if !resolver.supports_presence_coalescing() {
             return None;
         }
         Some(DirectSyntaxScan {

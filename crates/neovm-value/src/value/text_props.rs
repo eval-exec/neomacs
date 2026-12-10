@@ -1471,6 +1471,21 @@ impl IntervalTree {
             })
     }
 
+    /// Read category absence and syntax neutrality from the same synopsis.
+    /// Missing evidence cannot admit a category-independent scan.
+    fn exposed_syntax_neutrality_without(&self, category: Value) -> Option<bool> {
+        self.with_exposed_nodes(|ids| {
+            self.exposed_names.inspect(
+                ids.iter().map(|&id| self.exposed_plist_state(id)),
+                |names, neutral| {
+                    (names.presence(category) == PropertyNamePresence::DefinitelyAbsent)
+                        .then_some(neutral)
+                },
+            )
+        })
+        .flatten()
+    }
+
     fn subtree_has_exposure(&self, id: Option<IntervalId>) -> bool {
         id.is_some_and(|id| self.nodes[id].subtree_exposed.get())
     }
@@ -3591,6 +3606,11 @@ enum ExposedNameSummary {
 #[derive(Debug, Default)]
 struct ExposedNameCache(RefCell<Option<Box<ExposedNameSummary>>>);
 
+#[cfg(test)]
+thread_local! {
+    static EXPOSED_NAME_INSPECTIONS: Cell<usize> = const { Cell::new(0) };
+}
+
 impl Clone for ExposedNameCache {
     fn clone(&self) -> Self {
         Self::default()
@@ -3615,17 +3635,19 @@ impl ExposedNameCache {
         .unwrap_or(true)
     }
 
-    fn inspect(
+    fn inspect<R>(
         &self,
         plists: impl Iterator<Item = (Value, bool)>,
-        query: impl FnOnce(&ConservativePropertyNames, bool) -> bool,
-    ) -> Option<bool> {
+        query: impl FnOnce(&ConservativePropertyNames, bool) -> R,
+    ) -> Option<R> {
         // An enclosing capture would have to observe every exposed spine to
         // prove global absence. Leave that query conservative and let callers
         // observe whichever range or plist they actually inspect.
         if collection_reads::is_active() {
             return None;
         }
+        #[cfg(test)]
+        EXPOSED_NAME_INSPECTIONS.with(|inspections| inspections.set(inspections.get() + 1));
         let mut cached = self.0.borrow_mut();
         match cached.as_deref_mut() {
             Some(ExposedNameSummary::Observed {
@@ -4454,14 +4476,14 @@ impl TextPropertyTable {
         self.syntax_plist_coverage(range).is_some()
     }
 
-    /// Hold a neutral table only for this scan. A private range does not
-    /// authorize consulting the native index beyond that range.
+    /// Admit a category-independent scan. A private range does not authorize
+    /// consulting the native index beyond that range.
     #[doc(hidden)]
     pub fn syntax_scan_plists<'a>(
         table: Ref<'a, Self>,
         range: CharRange,
     ) -> Option<SyntaxScanPlists<'a>> {
-        match table.syntax_plist_coverage(range)? {
+        match table.category_independent_syntax_plist_coverage(range)? {
             SyntaxPlistCoverage::Private => Some(SyntaxScanPlists::Private),
             SyntaxPlistCoverage::NeutralExposures => {
                 Some(SyntaxScanPlists::NeutralExposures(SyntaxNeutralPlists {
@@ -4471,6 +4493,32 @@ impl TextPropertyTable {
         }
     }
 
+    fn category_independent_syntax_plist_coverage(
+        &self,
+        range: CharRange,
+    ) -> Option<SyntaxPlistCoverage> {
+        let [_, category] = syntax_relevant_names();
+        if self.intervals.is_empty() {
+            return Some(SyntaxPlistCoverage::Private);
+        }
+        if range.is_empty() {
+            return (self.property_name_presence(category)
+                == PropertyNamePresence::DefinitelyAbsent)
+                .then_some(SyntaxPlistCoverage::Private);
+        }
+        if !self.plist_range_revisions_are_current()
+            || self.property_names.borrow().presence(category)
+                == PropertyNamePresence::PossiblyPresent
+        {
+            return None;
+        }
+        if !self.intervals.has_exposed_nodes() {
+            return Some(SyntaxPlistCoverage::Private);
+        }
+        let neutral = self.intervals.exposed_syntax_neutrality_without(category)?;
+        self.classify_syntax_plist_range(range, neutral)
+    }
+
     fn syntax_plist_coverage(&self, range: CharRange) -> Option<SyntaxPlistCoverage> {
         if range.is_empty() || self.intervals.is_empty() {
             return Some(SyntaxPlistCoverage::Private);
@@ -4478,8 +4526,17 @@ impl TextPropertyTable {
         if !self.plist_range_revisions_are_current() {
             return None;
         }
-        if self.intervals.has_exposed_nodes() && self.intervals.exposed_plists_are_syntax_neutral()
-        {
+        let neutral = self.intervals.has_exposed_nodes()
+            && self.intervals.exposed_plists_are_syntax_neutral();
+        self.classify_syntax_plist_range(range, neutral)
+    }
+
+    fn classify_syntax_plist_range(
+        &self,
+        range: CharRange,
+        neutral: bool,
+    ) -> Option<SyntaxPlistCoverage> {
+        if neutral {
             return Some(SyntaxPlistCoverage::NeutralExposures);
         }
         self.intervals
