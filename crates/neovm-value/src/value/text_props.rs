@@ -35,6 +35,7 @@ use crate::tagged::collection_reads::{self, LivePlistJournal};
 #[cfg(test)]
 thread_local! {
     static INTERVAL_POINT_LOOKUPS: Cell<usize> = const { Cell::new(0) };
+    static SYNTAX_RANGE_BINARY_SEARCHES: Cell<usize> = const { Cell::new(0) };
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -3510,7 +3511,12 @@ impl SyntaxNeutralPlists<'_> {
 
     pub fn run(&self, pos: CharPos0, cap: CharPos0) -> SyntaxNeutralRun<'_> {
         if pos < cap
-            && let Some(range) = self.table.indexed_free_syntax_run(pos, cap, CharRange::new)
+            && let Some(range) = self.table.indexed_free_syntax_run(
+                pos,
+                cap,
+                Some(&self.table.syntax_prop_range_hint),
+                CharRange::new,
+            )
         {
             return SyntaxNeutralRun::PropertyFree(range);
         }
@@ -4007,6 +4013,9 @@ pub struct TextPropertyTable {
     /// (attribute macros cannot decorate struct fields; see B3 V1 note).
     #[cfg(any(test, feature = "test-support"))]
     syntax_prop_ranges: std::sync::Mutex<(u64, Vec<(CharPos0, CharPos0)>)>,
+    /// Last partition used by an admitted neutral scan. Recheck either side
+    /// against the index before using it, including after range edits.
+    syntax_prop_range_hint: Cell<usize>,
 }
 
 /// Absence of string text properties, with no Lisp values or table storage.
@@ -4202,6 +4211,7 @@ impl Clone for TextPropertyTable {
                     .map(|g| g.clone())
                     .unwrap_or((0, Vec::new())),
             ),
+            syntax_prop_range_hint: Cell::new(0),
         }
     }
 }
@@ -4296,6 +4306,7 @@ impl TextPropertyTable {
             copied_syntax_tick: Cell::new(0),
             syntax_prop_any: std::sync::atomic::AtomicU64::new(0),
             syntax_prop_ranges: std::sync::Mutex::new((0, Vec::new())),
+            syntax_prop_range_hint: Cell::new(0),
         }
     }
 
@@ -4702,6 +4713,7 @@ impl TextPropertyTable {
             copied_syntax_tick: Cell::new(0),
             syntax_prop_any: std::sync::atomic::AtomicU64::new(0),
             syntax_prop_ranges: std::sync::Mutex::new((0, Vec::new())),
+            syntax_prop_range_hint: Cell::new(0),
         }
     }
 
@@ -4728,6 +4740,7 @@ impl TextPropertyTable {
             copied_syntax_tick: Cell::new(0),
             syntax_prop_any: std::sync::atomic::AtomicU64::new(0),
             syntax_prop_ranges: std::sync::Mutex::new((0, Vec::new())),
+            syntax_prop_range_hint: Cell::new(0),
         }
     }
 
@@ -5398,7 +5411,7 @@ impl TextPropertyTable {
     }
 
     fn native_syntax_prop_run_end(&self, pos: CharPos0, cap: CharPos0) -> CharPos0 {
-        self.indexed_free_syntax_run(pos, cap, |_, end| end)
+        self.indexed_free_syntax_run(pos, cap, None, |_, end| end)
             .unwrap_or_else(|| self.interval_syntax_prop_run_end(pos, cap))
     }
 
@@ -5408,6 +5421,7 @@ impl TextPropertyTable {
         &self,
         pos: CharPos0,
         cap: CharPos0,
+        hint: Option<&Cell<usize>>,
         project: impl FnOnce(CharPos0, CharPos0) -> R,
     ) -> Option<R> {
         // Whole-table fast path: no interval anywhere carries a
@@ -5429,7 +5443,16 @@ impl TextPropertyTable {
             *guard = (self.syntax_prop_tick + 1, ranges);
         }
         let ranges = &guard.1;
-        let idx = ranges.partition_point(|&(_, end)| end <= pos);
+        let idx = hint
+            .and_then(|hint| Self::nearby_syntax_range_index(ranges, pos, hint.get()))
+            .unwrap_or_else(|| {
+                #[cfg(test)]
+                SYNTAX_RANGE_BINARY_SEARCHES.with(|searches| searches.set(searches.get() + 1));
+                ranges.partition_point(|&(_, end)| end <= pos)
+            });
+        if let Some(hint) = hint {
+            hint.set(idx);
+        }
         let end = match ranges.get(idx) {
             Some(&(start, _)) if start > pos => start.min(cap),
             Some(_) => return None,
@@ -5437,6 +5460,27 @@ impl TextPropertyTable {
         };
         let start = idx.checked_sub(1).map_or(CharPos0::ZERO, |i| ranges[i].1);
         Some(project(start, end))
+    }
+
+    /// Find the first range ending after `pos` if it is at most one entry away
+    /// from the hint. The two surrounding ends prove the partition regardless
+    /// of any shifts or changes to the ranges since the previous lookup.
+    fn nearby_syntax_range_index(
+        ranges: &[(CharPos0, CharPos0)],
+        pos: CharPos0,
+        hint: usize,
+    ) -> Option<usize> {
+        let hint = hint.min(ranges.len());
+        if let Some(previous) = hint.checked_sub(1)
+            && pos < ranges[previous].1
+        {
+            return (previous == 0 || ranges[previous - 1].1 <= pos).then_some(previous);
+        }
+        if hint == ranges.len() || pos < ranges[hint].1 {
+            return Some(hint);
+        }
+        let next = hint + 1;
+        (next == ranges.len() || pos < ranges[next].1).then_some(next)
     }
 
     fn interval_syntax_prop_run_end(&self, pos: CharPos0, cap: CharPos0) -> CharPos0 {

@@ -3326,6 +3326,41 @@ fn syntax_neutral_scan_coalesces_past_a_live_spine_only_while_it_is_neutral() {
 }
 
 #[test]
+fn neutral_syntax_index_reuses_the_current_and_adjacent_ranges() {
+    let syntax = Value::symbol("syntax-table");
+    let face = Value::symbol("face");
+    let mut table = TextPropertyTable::new();
+    for start in [4, 12, 20, 28] {
+        table.put_property_in_char_range(CharRange::from_usize(start, start + 1), syntax, Value::T);
+    }
+    table.put_property_in_char_range(CharRange::from_usize(0, 1), face, Value::T);
+    table.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    let table = RefCell::new(table);
+    let scope_range = CharRange::from_usize(0, 32);
+    let Some(SyntaxScanPlists::NeutralExposures(plists)) =
+        TextPropertyTable::syntax_scan_plists(table.borrow(), scope_range)
+    else {
+        panic!("the exposed face plist should permit direct syntax reads");
+    };
+    assert!(matches!(
+        plists.run(CharPos0::new(6), scope_range.end()),
+        SyntaxNeutralRun::PropertyFree(span) if span == CharRange::from_usize(5, 12)
+    ));
+    SYNTAX_RANGE_BINARY_SEARCHES.with(|searches| searches.set(0));
+    for (pos, start, end) in [(8, 5, 12), (22, 21, 28), (14, 13, 20), (22, 21, 28)] {
+        assert!(matches!(
+            plists.run(CharPos0::new(pos), scope_range.end()),
+            SyntaxNeutralRun::PropertyFree(span) if span == CharRange::from_usize(start, end)
+        ));
+    }
+    assert_eq!(
+        SYNTAX_RANGE_BINARY_SEARCHES.with(Cell::get),
+        1,
+        "only the jump past an adjacent range should binary-search the index"
+    );
+}
+
+#[test]
 fn exposed_ranges_follow_shifts_and_compaction_remaps_sparse_ids() {
     let mut table = TextPropertyTable::new();
     table.put_property_in_char_range(CharRange::from_usize(0, 2), Value::symbol("left"), Value::T);
