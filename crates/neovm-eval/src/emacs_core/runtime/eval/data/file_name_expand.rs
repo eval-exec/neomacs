@@ -11,33 +11,14 @@ use crate::emacs_core::eval::{Context, VariableView};
 use neovm_value::system_vocab::file_names::file_name_absolute_bytes_p;
 #[cfg(not(unix))]
 use neovm_value::system_vocab::file_names::host_path_to_lisp_file_name_string;
+#[cfg(windows)]
+use neovm_value::system_vocab::file_names::{dostounix_filename_bytes, dostounix_filename_str};
 use neovm_value::value::OrderedRuntimeBindingMap;
 #[cfg(unix)]
 use std::ffi::{CStr, CString};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
-
-/// GNU `dostounix_filename` (`src/w32.c:2496-2526`): lower-case a leading
-/// ASCII drive letter `A:`..`Z:` and convert every `\` separator to `/`.
-#[cfg(any(windows, test))]
-fn dostounix_filename_bytes(bytes: &mut [u8]) {
-    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_uppercase() {
-        bytes[0] = bytes[0].to_ascii_lowercase();
-    }
-    for byte in bytes {
-        if *byte == b'\\' {
-            *byte = b'/';
-        }
-    }
-}
-
-#[cfg(any(windows, test))]
-fn dostounix_filename_string(input: &mut String) {
-    // SAFETY: `dostounix_filename_bytes` only rewrites ASCII bytes
-    // (`A..=Z` -> `a..=z`, `\` -> `/`), preserving UTF-8 validity.
-    unsafe { dostounix_filename_bytes(input.as_bytes_mut()) };
-}
 
 /// Expand FILE relative to DEFAULT_DIR (or the current working directory).
 /// Handles `~` expansion and absolute path detection.
@@ -117,7 +98,7 @@ fn expand_file_name_with_home_inner(
         // DRIVE_LETTER(drive) + dostounix_filename.
         #[cfg(windows)]
         if had_backslash || expanded_tilde || cleaned != expanded {
-            dostounix_filename_string(&mut cleaned);
+            cleaned = dostounix_filename_str(&cleaned);
         }
         return cleaned;
     }
@@ -148,7 +129,9 @@ fn expand_file_name_with_home_inner(
         let mut cleaned = clean_path(&base);
         trim_trailing_slashes_except_roots(&mut cleaned);
         #[cfg(windows)]
-        dostounix_filename_string(&mut cleaned);
+        {
+            cleaned = dostounix_filename_str(&cleaned);
+        }
         return cleaned;
     }
 
@@ -158,7 +141,9 @@ fn expand_file_name_with_home_inner(
         cleaned.push('/');
     }
     #[cfg(windows)]
-    dostounix_filename_string(&mut cleaned);
+    {
+        cleaned = dostounix_filename_str(&cleaned);
+    }
     cleaned
 }
 
@@ -186,6 +171,52 @@ pub(crate) fn home_env_bytes() -> Option<Vec<u8>> {
         if let Some(home) = std::env::var_os("HOME") {
             return Some(home.to_string_lossy().into_owned().into_bytes());
         }
+        current_user_home_bytes()
+    }
+}
+
+/// Resolve `HOME` from Lisp's dynamic `process-environment` following GNU
+/// `get_homedir` (`src/fileio.c:1947`) -> `getenv_internal`
+/// (`src/callproc.c:1716-1736`):
+/// 1. `"HOME=val"` (case-insensitive on Windows) returns `val`.
+/// 2. A lone `"HOME"` (negatively shadowed) skips OS `getenv("HOME")` and
+///    falls back directly to [`current_user_home_bytes`].
+/// 3. When `HOME` is absent from `process-environment`, Windows checks OS
+///    `HOME` before `APPDATA`/`USERPROFILE`/`"C:/"` (`home_env_bytes`), while
+///    Unix goes directly to [`current_user_home_bytes`].
+#[doc(hidden)]
+pub fn home_directory_from_process_environment(vars: VariableView<'_>) -> Option<Vec<u8>> {
+    if let Some(env_list) = vars.value_by_name("process-environment")
+        && let Some(entries) = neovm_value::value::list_to_vec(&env_list)
+    {
+        for entry in entries {
+            let Some(string) = entry.as_lisp_string() else {
+                continue;
+            };
+            let bytes = string.as_bytes();
+            let (key, val) = match bytes.iter().position(|&b| b == b'=') {
+                Some(eq) => (&bytes[..eq], Some(&bytes[eq + 1..])),
+                None => (bytes, None),
+            };
+            let matched = if cfg!(windows) {
+                key.eq_ignore_ascii_case(b"HOME")
+            } else {
+                key == b"HOME"
+            };
+            if matched {
+                return match val {
+                    Some(home) => Some(home.to_vec()),
+                    None => current_user_home_bytes(),
+                };
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        home_env_bytes()
+    }
+    #[cfg(not(windows))]
+    {
         current_user_home_bytes()
     }
 }
@@ -435,7 +466,7 @@ pub fn expand_file_name_bytes_with_home(
     // Handle ~ expansion
     #[cfg(windows)]
     let expanded_tilde = name == b"~" || name.starts_with(b"~/");
-    let mut expanded: Vec<u8> = if name.starts_with(b"~/") {
+    let expanded: Vec<u8> = if name.starts_with(b"~/") {
         let mut out = Vec::new();
         if let Some(home) = home_override {
             out.extend_from_slice(home);
@@ -463,11 +494,15 @@ pub fn expand_file_name_bytes_with_home(
     };
 
     #[cfg(windows)]
-    for byte in &mut expanded {
-        if *byte == b'\\' {
-            *byte = b'/';
+    let expanded = {
+        let mut expanded = expanded;
+        for byte in &mut expanded {
+            if *byte == b'\\' {
+                *byte = b'/';
+            }
         }
-    }
+        expanded
+    };
 
     let preserve_trailing_slash = expanded.last() == Some(&b'/');
 

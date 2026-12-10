@@ -47,8 +47,8 @@ pub use neovm_eval::emacs_core::eval::data::file_coding::{
     WriteCodingFallback, coding_system_value_to_name, coding_system_value_to_symbol,
     decode_file_name_lisp, resolve_write_coding_system_symbol,
 };
-pub(crate) use neovm_eval::emacs_core::eval::data::file_name_expand::current_user_home_bytes;
 pub(crate) use neovm_eval::emacs_core::eval::data::file_name_expand::expand_file_name_lisp_with_home;
+use neovm_eval::emacs_core::eval::data::file_name_expand::home_directory_from_process_environment;
 #[doc(hidden)]
 pub use neovm_eval::emacs_core::eval::data::file_name_expand::{
     default_directory_lisp_in_state, expand_file_name_lisp, resolve_filename_lisp_for_eval,
@@ -61,6 +61,8 @@ use neovm_eval::emacs_core::eval::data::file_name_expand::{
     expand_file_name_bytes_with_home, fallback_root_default_directory, file_name_lisp_from_bytes,
     lisp_file_name_absolute_system_p,
 };
+#[cfg(windows)]
+use neovm_value::system_vocab::file_names::dostounix_filename_bytes;
 
 #[cfg(unix)]
 pub(crate) mod directory_stream;
@@ -1210,21 +1212,6 @@ fn lisp_file_name_directory(
     None
 }
 
-/// GNU `dostounix_filename` -> `normalize_filename(fp, '/')`
-/// (`src/w32.c:2496-2526`): lower-case a leading ASCII drive letter `A:`..`Z:`
-/// and convert every `\` directory separator to `/`.
-#[cfg(any(windows, test))]
-fn dostounix_filename_bytes(bytes: &mut [u8]) {
-    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_uppercase() {
-        bytes[0] = bytes[0].to_ascii_lowercase();
-    }
-    for byte in bytes {
-        if *byte == b'\\' {
-            *byte = b'/';
-        }
-    }
-}
-
 #[cfg(windows)]
 fn lisp_file_name_normalize_directory_separators(
     filename: &neovm_value::heap_types::LispString,
@@ -1316,28 +1303,21 @@ fn lisp_directory_file_name(
             srclen -= 1;
         }
     }
-    let mut out = bytes[..srclen].to_vec();
     #[cfg(windows)]
-    dostounix_filename_bytes(&mut out);
+    let out = {
+        let mut out = bytes[..srclen].to_vec();
+        dostounix_filename_bytes(&mut out);
+        out
+    };
+    #[cfg(not(windows))]
+    let out = bytes[..srclen].to_vec();
     file_name_lisp_from_bytes(out, filename.is_multibyte())
 }
 
 /// HOME for `expand-file-name`, as Emacs-internal-encoding bytes to feed the
 /// byte-native expansion core without a storage-String detour.
 pub(crate) fn home_directory_for_expand_file_name(eval: &Context) -> Option<Vec<u8>> {
-    // GNU `get_homedir`: the HOME environment variable, else the current user's
-    // home directory (passwd entry on Unix, OS-derived on Windows). Without the
-    // fallback, a session with HOME unset -- e.g. a minimal Windows build env,
-    // where GNU relies on `init_environment` having set HOME -- leaves `~`
-    // unexpanded, so `directory-files "~"` fails at startup.
-    let environment = eval.visible_variable_value_or_nil("process-environment");
-    if let super::environment::EnvironmentLookup::Value(value) =
-        super::environment::lookup_environment_list(&LispString::from_utf8("HOME"), environment)
-        && let Some(home) = eval.lisp_string(value)
-    {
-        return Some(home.as_bytes().to_vec());
-    }
-    current_user_home_bytes()
+    home_directory_from_process_environment(eval.variables())
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up

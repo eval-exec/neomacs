@@ -96,15 +96,6 @@ pub(crate) fn load_name_equal(left: &LispString, right: &LispString) -> bool {
         && left.as_bytes() == right.as_bytes()
 }
 
-#[cfg(not(unix))]
-#[allow(dead_code)]
-fn load_runtime_string(value: &LispString) -> String {
-    // Issue #131: only used for tilde-expanding a load path into a Rust string;
-    // a lossy UTF-8 rendering is correct here and avoids the storage-string
-    // sentinel scheme.
-    neovm_value::emacs_char::to_utf8_lossy(value.as_bytes())
-}
-
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn load_path_lisp_string(path: &Path) -> LispString {
     neovm_value::system_vocab::file_names::path_to_lisp_file_name(path)
@@ -904,50 +895,12 @@ fn find_for_base(
         .find(|compiled| compiled.exists())
 }
 
-/// Resolve `HOME` for `load` / `openp` candidate expansion from Lisp's
-/// dynamic `process-environment` (GNU `egetenv("HOME")` in `src/fileio.c:1947`),
-/// falling back to `current_user_home_bytes()` (passwd on Unix; Windows
-/// `APPDATA` / `USERPROFILE` / `"C:/"` per GNU `src/w32.c` `init_environment`).
-fn home_directory_from_vars(vars: VariableView<'_>) -> Option<Vec<u8>> {
-    if let Some(env_list) = vars.value_by_name("process-environment")
-        && let Some(entries) = neovm_value::value::list_to_vec(&env_list)
-    {
-        for entry in entries {
-            let Some(string) = entry.as_lisp_string() else {
-                continue;
-            };
-            let bytes = string.as_bytes();
-            let (key, val) = match bytes.iter().position(|&b| b == b'=') {
-                Some(eq) => (&bytes[..eq], Some(&bytes[eq + 1..])),
-                None => (bytes, None),
-            };
-            let matched = if cfg!(windows) {
-                key.eq_ignore_ascii_case(b"HOME")
-            } else {
-                key == b"HOME"
-            };
-            if matched {
-                return match val {
-                    Some(home) => Some(home.to_vec()),
-                    None => {
-                        crate::emacs_core::eval::data::file_name_expand::current_user_home_bytes()
-                    }
-                };
-            }
-        }
-    }
-    crate::emacs_core::eval::data::file_name_expand::current_user_home_bytes()
-}
-
 fn default_directory_for_load(
     vars: VariableView<'_>,
     buf: Option<&neovm_edit::buffer::Buffer>,
 ) -> LispString {
     vars.value_in_buffer_by_name(buf, "default-directory")
-        .and_then(|v| {
-            v.is_string()
-                .then(|| v.as_lisp_string().expect("checked string").clone())
-        })
+        .and_then(|v| v.as_lisp_string().cloned())
         .unwrap_or_else(|| LispString::from_unibyte(b".".to_vec()))
 }
 
@@ -1091,7 +1044,10 @@ pub(crate) fn resolve_load_path_file_in_state(
         .is_some_and(|value| value.is_truthy());
     let load_path = get_load_path(vars, buf);
     let default_dir = default_directory_for_load(vars, buf);
-    let home_dir = home_directory_from_vars(vars);
+    let home_dir =
+        crate::emacs_core::eval::data::file_name_expand::home_directory_from_process_environment(
+            vars,
+        );
 
     Ok(find_lisp_file_in_load_path_with_flags(
         file,
@@ -1129,20 +1085,50 @@ fn find_lisp_file_in_load_path_with_flags(
     }
 
     // Emacs searches load-path directory-by-directory; suffix preference
-    // is evaluated within each directory.
+    // is evaluated within each directory. Expand `default_dir` once up front
+    // instead of re-expanding it on every load-path element.
+    let expanded_default_dir_bytes =
+        crate::emacs_core::eval::data::file_name_expand::expand_file_name_bytes_with_home(
+            default_dir.as_bytes(),
+            None,
+            home_dir,
+            true,
+        );
+    let expanded_default_dir =
+        crate::emacs_core::eval::data::file_name_expand::file_name_lisp_from_bytes(
+            expanded_default_dir_bytes,
+            default_dir.is_multibyte(),
+        );
     for dir in load_path {
+        let expanded_dir_bytes =
+            crate::emacs_core::eval::data::file_name_expand::expand_file_name_bytes_with_home(
+                dir.as_bytes(),
+                Some(expanded_default_dir.as_bytes()),
+                home_dir,
+                false,
+            );
         let expanded_dir =
-            crate::emacs_core::eval::data::file_name_expand::expand_file_name_lisp_with_home(
-                dir,
-                Some(default_dir),
-                home_dir,
+            crate::emacs_core::eval::data::file_name_expand::file_name_lisp_from_bytes(
+                expanded_dir_bytes,
+                crate::emacs_core::eval::data::file_name_expand::expand_file_name_result_multibyte(
+                    dir,
+                    &expanded_default_dir,
+                ),
             );
-        let expanded =
-            crate::emacs_core::eval::data::file_name_expand::expand_file_name_lisp_with_home(
+        let expanded_bytes =
+            crate::emacs_core::eval::data::file_name_expand::expand_file_name_bytes_with_home(
+                name.as_bytes(),
+                Some(expanded_dir.as_bytes()),
+                home_dir,
+                false,
+            );
+        let expanded = crate::emacs_core::eval::data::file_name_expand::file_name_lisp_from_bytes(
+            expanded_bytes,
+            crate::emacs_core::eval::data::file_name_expand::expand_file_name_result_multibyte(
                 name,
-                Some(&expanded_dir),
-                home_dir,
-            );
+                &expanded_dir,
+            ),
+        );
         let full = load_path_buf(&expanded);
         if let Some(found) = find_for_base(&full, no_suffix, prefer_newer, suffixes) {
             return Some(load_path_lisp_string(&found));
@@ -1185,13 +1171,7 @@ pub fn get_load_path(
     vars: VariableView<'_>,
     buf: Option<&neovm_edit::buffer::Buffer>,
 ) -> Vec<LispString> {
-    let default_directory = vars
-        .value_in_buffer_by_name(buf, "default-directory")
-        .and_then(|v| {
-            v.is_string()
-                .then(|| v.as_lisp_string().expect("checked string").clone())
-        })
-        .unwrap_or_else(|| LispString::from_unibyte(b".".to_vec()));
+    let default_directory = default_directory_for_load(vars, buf);
 
     let val = vars.value_by_name("load-path").unwrap_or(Value::NIL);
     neovm_value::value::list_to_vec(&val)
@@ -2505,7 +2485,10 @@ pub(crate) fn load_file_with_options(
     {
         let default_dir =
             default_directory_for_load(eval.variables(), eval.edit.buffers.current_buffer());
-        let home_dir = home_directory_from_vars(eval.variables());
+        let home_dir =
+            crate::emacs_core::eval::data::file_name_expand::home_directory_from_process_environment(
+                eval.variables(),
+            );
         crate::emacs_core::eval::data::file_name_expand::expand_file_name_lisp_with_home(
             &raw,
             Some(&default_dir),
@@ -5838,6 +5821,24 @@ pub fn exec_path_dirs_from_env() -> Vec<String> {
     exec_path_dirs_from_os(std::env::var_os("PATH"))
 }
 
+/// GNU `decode_env_path` (`src/emacs.c:3346`) runs `dostounix_filename` ONCE on
+/// the joined `PATH` / `EMACSLOADPATH` string before splitting on `SEPCHAR`:
+/// every `\` becomes `/` across all elements, while only a leading drive letter
+/// at byte 0 of the joined string (i.e. the first element when non-empty) is
+/// lowercased.
+fn normalize_env_path_list(path: std::ffi::OsString) -> std::ffi::OsString {
+    #[cfg(windows)]
+    {
+        std::ffi::OsString::from(
+            neovm_value::system_vocab::file_names::dostounix_filename_str(&path.to_string_lossy()),
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        path
+    }
+}
+
 /// Core of [`exec_path_dirs_from_env`], split out so it can be unit-tested
 /// with an explicit `PATH` value instead of mutating the process environment.
 #[doc(hidden)]
@@ -5845,12 +5846,13 @@ pub fn exec_path_dirs_from_os(path: Option<std::ffi::OsString>) -> Vec<String> {
     let Some(path) = path else {
         return Vec::new();
     };
+    let path = normalize_env_path_list(path);
     std::env::split_paths(&path)
         .map(|dir| {
             if dir.as_os_str().is_empty() {
                 ".".to_string()
             } else {
-                neovm_value::system_vocab::file_names::host_path_to_lisp_file_name_string(&dir)
+                dir.to_string_lossy().into_owned()
             }
         })
         .collect()
@@ -6252,6 +6254,7 @@ pub(crate) fn runtime_load_path_entries_from_os(
         return default_load_path;
     };
 
+    let emacs_load_path = normalize_env_path_list(emacs_load_path);
     let mut load_path = Vec::new();
     let mut included_defaults = false;
     for dir in std::env::split_paths(&emacs_load_path) {
@@ -6259,9 +6262,7 @@ pub(crate) fn runtime_load_path_entries_from_os(
             load_path.extend(default_load_path.iter().cloned());
             included_defaults = true;
         } else {
-            load_path.push(Value::string(
-                neovm_value::system_vocab::file_names::host_path_to_lisp_file_name_string(&dir),
-            ));
+            load_path.push(Value::string(dir.to_string_lossy().into_owned()));
         }
     }
     if !included_defaults {
@@ -7470,18 +7471,6 @@ pub(crate) fn reload_written_bootstrap_dump(
             Err((eval, err))
         }
     }
-}
-
-/// Expand `~/` prefix to the HOME directory, matching GNU Emacs's
-/// `get_homedir` fallback on Windows when `HOME` is unset.
-#[allow(dead_code)]
-pub(crate) fn expand_tilde(path: &str) -> String {
-    if (path.starts_with("~/") || (cfg!(windows) && path.starts_with(r"~\")))
-        && let Some(home) = crate::emacs_core::eval::data::file_name_expand::home_env_bytes()
-    {
-        return format!("{}{}", String::from_utf8_lossy(&home), &path[1..]);
-    }
-    path.to_string()
 }
 
 #[cfg(test)]
