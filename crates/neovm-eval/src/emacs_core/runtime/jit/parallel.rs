@@ -128,8 +128,9 @@ pub(crate) use registry::{
 pub(crate) use runtime_v2::{
     CALL_KIND_APPLY, CALL_KIND_DIRECT_BUILTIN, CALL_KIND_NORMAL, CALL_KIND_UNBIND,
     CALL_KIND_VARBIND, CALL_KIND_VARSET, DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason,
-    DeoptValueLoc, DirectCallSpec, IC_EPOCH_EMPTY, IC_KIND_EMPTY, IC_KIND_LEAF, IC_KIND_NONLEAF_BC,
-    IC_KIND_SUBR, InterleavedDepthGuard, LeafCallGuard, MAX_DEOPT_SPILL_WORDS,
+    DeoptValueLoc, DirectCallSpec, IC_EPOCH_EMPTY, IC_FLAG_DIRECT_BUILTIN, IC_FLAG_DYNAMIC_CALLEE,
+    IC_KIND_DIRECT_BUILTIN_FIXED, IC_KIND_EMPTY, IC_KIND_LEAF, IC_KIND_NONLEAF_BC, IC_KIND_SUBR,
+    IC_KIND_SUBR_FIXED, InterleavedDepthGuard, LeafCallGuard, MAX_DEOPT_SPILL_WORDS,
     MAX_DIRECT_CALL_SLOTS, MaterializedDeoptFrame, NativeAnchorScope, NativeFrameAnchor,
     NmjitCallKind, NmjitCallSiteSlot, NmjitCallStatus, NmjitDeoptOut, NmjitDirectCallEntry,
     NmjitExecutionWitness, NmjitLoopExit, NmjitPollContext, NmjitPollStatus, NmjitRunOutcome,

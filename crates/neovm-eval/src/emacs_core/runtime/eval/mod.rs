@@ -4461,6 +4461,11 @@ pub(crate) struct NmjitMainEraCache {
     /// while an outer native frame from `prev` is still live on Main's stack so
     /// `Context::trace_roots` continues tracing outer frames with `prev.registry`.
     pub(crate) prev_era: Option<std::sync::Arc<NmjitMainEraCache>>,
+    /// Main-thread epoch-keyed cache of the 10-bit `pure_subrs_active` bitmask,
+    /// avoiding repeated `Obarray::symbol_function_id` scans on every call return.
+    /// Initialized to `u64::MAX` so the first query populates it.
+    pub(crate) pure_subr_cached_fn_epoch: std::sync::atomic::AtomicU64,
+    pub(crate) pure_subr_cached_active_mask: std::sync::atomic::AtomicU16,
 }
 #[cfg(feature = "jit")]
 impl NmjitMainEraCache {
@@ -4481,6 +4486,8 @@ impl NmjitMainEraCache {
             pin_token,
             main_fast_rt,
             prev_era,
+            pure_subr_cached_fn_epoch: std::sync::atomic::AtomicU64::new(u64::MAX),
+            pure_subr_cached_active_mask: std::sync::atomic::AtomicU16::new(0),
         })
     }
 }

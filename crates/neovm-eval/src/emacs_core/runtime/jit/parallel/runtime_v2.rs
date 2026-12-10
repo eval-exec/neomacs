@@ -701,6 +701,18 @@ pub(crate) const IC_KIND_NONLEAF_BC: u8 = 1;
 pub(crate) const IC_KIND_SUBR: u8 = 2;
 /// Pure or non-disqualified speculative `DirectCall` leaf (`in_direct_call_leaf == 0`).
 pub(crate) const IC_KIND_LEAF: u8 = 3;
+/// Screened fixed-arity (`SubrFn::A0..A5`) builtin called via `Op::Call(n)`.
+pub(crate) const IC_KIND_SUBR_FIXED: u8 = 4;
+/// Screened fixed-arity (`SubrFn::A0..A5`) builtin called via `Op::CallBuiltinSym` / `Op::CallBuiltin`.
+pub(crate) const IC_KIND_DIRECT_BUILTIN_FIXED: u8 = 5;
+
+/// Flag on [`NmjitCallSiteSlot::flags`]: callee is dynamic or a constant
+/// `ByteCodeFunction` / `Subr` (not a static canonical symbol), so IC hits must
+/// additionally verify `slot.callee_bits == callee.bits()`.
+pub(crate) const IC_FLAG_DYNAMIC_CALLEE: u8 = 1 << 0;
+/// Flag on [`NmjitCallSiteSlot::flags`]: direct builtin opcode
+/// (`Op::CallBuiltinSym` / `Op::CallBuiltin`, `CALL_KIND_DIRECT_BUILTIN`).
+pub(crate) const IC_FLAG_DIRECT_BUILTIN: u8 = 1 << 1;
 
 /// Per-call-site epoch-guarded Main-thread inline cache owned in a pinned
 /// `Box<[NmjitCallSiteSlot]>` on `CompiledLoopCode`.
@@ -740,8 +752,10 @@ pub(crate) struct NmjitCallSiteSlot {
     pub(crate) is_speculative_leaf: u8,
     /// Offset 59: static `nargs` of the call site (immutable after compile).
     pub(crate) call_nargs: u8,
-    /// Offset 60: padding to 64 bytes (1 cache line).
-    pub(crate) _pad: u32,
+    /// Offset 60: immutable `IC_FLAG_*` bitmask describing the call site shape.
+    pub(crate) flags: u8,
+    /// Offset 61: padding to 64 bytes (1 cache line).
+    pub(crate) _pad: [u8; 3],
 }
 
 // SAFETY: `NmjitCallSiteSlot` is exclusively read/written on Main under
@@ -759,7 +773,7 @@ impl NmjitCallSiteSlot {
     pub(crate) const OFF_KIND: i32 = offset_of!(Self, kind) as i32;
 
     #[inline]
-    pub(crate) const fn new(sym_id: neovm_value::intern::SymId, call_nargs: u8) -> Self {
+    pub(crate) const fn new(sym_id: neovm_value::intern::SymId, call_nargs: u8, flags: u8) -> Self {
         Self {
             ic_epoch: IC_EPOCH_EMPTY,
             fn_epoch: 0,
@@ -774,7 +788,8 @@ impl NmjitCallSiteSlot {
             supports_mid_body_deopt: 0,
             is_speculative_leaf: 0,
             call_nargs,
-            _pad: 0,
+            flags,
+            _pad: [0; 3],
         }
     }
 
