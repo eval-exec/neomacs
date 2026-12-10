@@ -2073,16 +2073,11 @@ impl BufferText {
         f: impl FnOnce(&mut TextPropertyTable) -> R,
     ) -> R {
         let mut storage = self.storage.borrow_mut();
-        let tick = storage.text_props.native_syntax_prop_tick();
-        let out = f(Rc::make_mut(&mut storage.text_props));
-        let moved = storage
-            .text_props
-            .native_syntax_prop_tick()
-            .wrapping_sub(tick);
-        if moved != 0 {
+        let (out, delta) = TextPropertyTable::mutate_with_syntax_delta(&mut storage.text_props, f);
+        if let Some(delta) = delta {
             storage
                 .syntax_cache
-                .note_prop_change(syntax_from.get(), moved);
+                .note_prop_change(syntax_from.get(), delta.get());
         }
         out
     }

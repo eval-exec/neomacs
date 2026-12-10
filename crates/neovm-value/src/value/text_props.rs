@@ -14,6 +14,7 @@
 use crate::intern::SymId;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
+use std::num::NonZeroU64;
 use std::rc::Rc;
 use std::sync::{
     Arc,
@@ -4250,10 +4251,22 @@ impl TextPropertyTable {
             .wrapping_add(self.copied_syntax_tick.get())
     }
 
-    /// Tick attributable to the usual property mutation notes. Reconciled
-    /// copies can change syntax outside the written range and are unaccounted.
+    /// Mutate an owned table and report the syntax change attributable to
+    /// this write. A copied Lisp plist reconciled during the write can affect
+    /// an earlier range, so its revision belongs only in the cache key.
     #[doc(hidden)]
-    pub fn native_syntax_prop_tick(&self) -> u64 {
+    #[inline]
+    pub fn mutate_with_syntax_delta<R>(
+        table: &mut Rc<Self>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> (R, Option<NonZeroU64>) {
+        let before = table.native_syntax_prop_tick();
+        let result = f(Rc::make_mut(table));
+        let delta = table.native_syntax_prop_tick().wrapping_sub(before);
+        (result, NonZeroU64::new(delta))
+    }
+
+    fn native_syntax_prop_tick(&self) -> u64 {
         // A parser memo can predate publication even after the exposed
         // spine is detached. Its key must include the exposure revision.
         self.syntax_prop_tick
