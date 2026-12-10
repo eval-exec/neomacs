@@ -6,14 +6,16 @@
 //! `pdumper-stats`) they surface as `//?/C:/...`, which GNU Emacs never
 //! produces and which breaks `locate-file`, `load-theme`, and child spawns.
 //!
-//! [`canonicalize_host_path`] is the single production entry point for
-//! `fs::canonicalize` across the core and lower crates (enforced by
-//! `architecture_canonicalize_host_path_guard`). On Windows it simplifies a
-//! verbatim path back to the plain Win32 form **only when the plain form
-//! round-trips identically** under the `dunce` rules (< `MAX_PATH`, no
+//! [`canonicalize_host_path`] is the production entry point for
+//! `fs::canonicalize`. `architecture_canonicalize_host_path_guard` scans
+//! product crate sources for a raw `canonicalize` ident. On Windows the seam
+//! simplifies a verbatim path back to the plain Win32 form only when that
+//! form round-trips (< `MAX_PATH`, no component over 255 UTF-16 units, no
 //! reserved device names, no trailing `.` or `' '`, no `.`/`..` or invalid
 //! characters), using lossless UTF-16 code units so WTF-8 unpaired surrogates
-//! are never mangled.
+//! are never mangled. A rootless `\\?\C:` stays verbatim because bare `C:`
+//! is drive-relative. `\\?\UNC\...` simplifies to `\\server\share\...` under
+//! those checks; dunce 1.0.5 strips only `VerbatimDisk` prefixes.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -75,7 +77,7 @@ fn is_reserved_windows_device_name(component: &[u16]) -> bool {
 
 #[cfg(any(windows, test))]
 fn component_is_safe_plain_win32(component: &[u16]) -> bool {
-    if component.is_empty() {
+    if component.is_empty() || component.len() > 255 {
         return false;
     }
     if component == [b'.' as u16] || component == [b'.' as u16, b'.' as u16] {
@@ -122,9 +124,10 @@ fn components_are_safe_plain_win32(mut tail: &[u16]) -> bool {
 /// Returns `Some(simplified)` only when the plain Win32 path is guaranteed to
 /// refer to the same file as the verbatim input (`\\?\C:\...` -> `C:\...`,
 /// `\\?\UNC\server\share\...` -> `\\server\share\...`). Returns `None` when
-/// the path is not a drive/UNC verbatim path or requires verbatim syntax
-/// (`>= MAX_PATH`, reserved device name, trailing dot/space, `.`/`..`, or
-/// invalid Win32 characters).
+/// the path is not a drive/UNC verbatim path, is a rootless `\\?\C:`, or
+/// requires verbatim syntax (`>= MAX_PATH`, a component over 255 UTF-16
+/// units, reserved device name, trailing dot/space, `.`/`..`, or invalid
+/// Win32 characters).
 #[cfg(any(windows, test))]
 pub(crate) fn simplify_windows_verbatim_units(units: &[u16]) -> Option<Vec<u16>> {
     if let Some(rest) = units.strip_prefix(&VERBATIM_UNC_PREFIX_UNITS) {
@@ -156,13 +159,12 @@ pub(crate) fn simplify_windows_verbatim_units(units: &[u16]) -> Option<Vec<u16>>
     if rest.len() < 2 || !is_ascii_alpha_u16(rest[0]) || rest[1] != b':' as u16 {
         return None;
     }
-    let tail = if rest.len() == 2 {
-        &[][..]
-    } else if rest[2] == b'\\' as u16 {
-        &rest[3..]
-    } else {
+    // `\\?\C:` has no root separator. Bare `C:` is drive-relative (the
+    // process cwd on that drive). Leave the verbatim form alone.
+    if rest.len() == 2 || rest[2] != b'\\' as u16 {
         return None;
-    };
+    }
+    let tail = &rest[3..];
     if rest.len() >= WIN32_MAX_PATH_UNITS || !components_are_safe_plain_win32(tail) {
         return None;
     }
@@ -185,8 +187,8 @@ pub fn simplify_windows_verbatim_path(path: PathBuf) -> PathBuf {
 /// Canonicalize `path` on the host filesystem, stripping the Windows `\\?\`
 /// verbatim prefix when the plain Win32 path round-trips identically.
 ///
-/// This is the single sanctioned production entry point for `fs::canonicalize`
-/// across `neovm-*` crates (guarded by `architecture_canonicalize_host_path_guard`).
+/// This is the sanctioned production entry point for `fs::canonicalize`
+/// (guarded by `architecture_canonicalize_host_path_guard`).
 pub fn canonicalize_host_path(path: &Path) -> io::Result<PathBuf> {
     #[cfg(windows)]
     {
