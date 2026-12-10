@@ -126,6 +126,25 @@ enum EraState {
     EraOpen(EraLink),
 }
 
+/// Compile-only mirror of `era_turn::EraSlot`. `completion_exit` reads the
+/// era through `link_mut` and `get` instead of matching the field.
+struct EraSlot {
+    state: EraState,
+}
+
+impl EraSlot {
+    fn link_mut(&mut self) -> Option<&mut EraLink> {
+        match &mut self.state {
+            EraState::EraOpen(link) => Some(link),
+            EraState::SoloActive => None,
+        }
+    }
+
+    fn get(&self) -> &EraState {
+        &self.state
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NativeWork {
     Ready,
@@ -151,7 +170,7 @@ struct Wake;
 struct SchedulerState {
     closing: bool,
     waits: WaitMap,
-    era: EraState,
+    era: EraSlot,
     senders: BTreeMap<ThreadKey, ()>,
     physical: BTreeMap<ThreadKey, OwnerLocation>,
 }
@@ -162,7 +181,7 @@ impl SchedulerState {
     }
 
     fn set_era_turn(&mut self, turn: GroupTurn) {
-        let EraState::EraOpen(era) = &mut self.era else {
+        let Some(era) = self.era.link_mut() else {
             std::process::abort();
         };
         era.turn = TurnCell { turn };
