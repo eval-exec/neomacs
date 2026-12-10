@@ -2368,7 +2368,10 @@ impl TaggedHeap {
     /// `NEOVM_GC_VERIFY_MARKED=1` or a test turns it on: the walk is O(live
     /// objects) per collection. It was dead code with an `#[allow(dead_code)]`
     /// "delete or wire up" note until ledger 162 wired it up.
-    #[cfg(debug_assertions)]
+    /// Test builds call this through `verify_marked_objects_owned_for_test`,
+    /// including release-fast where `debug_assertions` is off. The production
+    /// call in `mark_sweep` stays behind `debug_assertions`.
+    #[cfg(any(debug_assertions, test))]
     pub(super) fn verify_marked_objects_owned(&self) -> usize {
         let mut problems = 0usize;
         // Build a set of all owned non-cons object addresses
