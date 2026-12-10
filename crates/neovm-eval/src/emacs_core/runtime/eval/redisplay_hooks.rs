@@ -2217,9 +2217,11 @@ impl Context {
             if saved.opoint < begv {
                 buf.point_min_emacs_byte_pos()
             } else if saved.opoint > zv {
-                // GNU `src/xdisp.c:21609-21610`: `else if (CHARPOS (opoint) > ZV)
-                // TEMP_SET_PT_BOTH (Z, Z_BYTE)`. `goto_buffer_emacs_byte_pos`
-                // clamps to the accessible end if the buffer is narrowed.
+                // GNU `src/xdisp.c:21609-21610` writes `TEMP_SET_PT_BOTH (Z, Z_BYTE)`.
+                // `goto_buffer_emacs_byte_pos` clamps to `BEGV..=ZV` to uphold
+                // Neomacs's buffer-point invariant, so passing
+                // `total_emacs_byte_end_pos()` is behaviour-neutral relative to
+                // `ZV` under narrowing and equals `Z` when unnarrowed.
                 buf.total_emacs_byte_end_pos()
             } else {
                 buf.lisp_pos_to_emacs_byte_pos(saved.opoint)
