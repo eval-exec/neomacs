@@ -2006,13 +2006,20 @@ impl Obarray {
         if self.collectable_cell_ids.is_empty() {
             return;
         }
+        let condemned_set: Option<rustc_hash::FxHashSet<SymId>> = if already_condemned.len() > 8 {
+            Some(already_condemned.iter().map(|&(cid, _)| cid).collect())
+        } else {
+            None
+        };
         crate::intern::visit_collectable_symbol_births(
             heap_id,
             &self.collectable_cell_ids,
             |id, birth| {
-                if !already_condemned.is_empty()
-                    && already_condemned.iter().any(|&(cid, _)| cid == id)
-                {
+                let is_condemned = match &condemned_set {
+                    Some(set) => set.contains(&id),
+                    None => already_condemned.iter().any(|&(cid, _)| cid == id),
+                };
+                if is_condemned {
                     return;
                 }
                 let Some(sym) = self.symbols.get(Self::slot_index(id)) else {
@@ -2558,7 +2565,18 @@ impl Obarray {
             || flags.trapped_write() != SymbolTrappedWrite::Untrapped
             || flags.runtime_projected()
         {
-            self.pin_collectable_cell(id);
+            debug_assert!(
+                false,
+                "condemned symbol {id:?} still carried a non-releasable cell flag"
+            );
+            // Every mutator path that sets a non-releasable cell flag already
+            // pins the symbol permanent before condemnation. Never pin an
+            // untraced cell whose values may have been swept; reset it cleanly.
+            self.clear_function_silent_id(id);
+            self.collectable_cell_ids.remove(&id);
+            if let Some(slot) = self.slot_mut(id) {
+                *slot = LispSymbol::empty();
+            }
             return false;
         }
         self.clear_function_silent_id(id);

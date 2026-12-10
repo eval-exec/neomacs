@@ -85,11 +85,14 @@ fn reachable_permanent_and_late_born_symbols_survive() {
     // keeps it even though nothing marked it.
     let cycle_start = symbol_birth_watermark();
     let late = collectable("reclaim-test-late");
-    let condemned: Vec<SymId> =
-        match condemn_unmarked_symbols(heap.tagged_heap_identity(), cycle_start, |_| false) {
-            CondemnOutcome::Condemned(list) => list.into_iter().map(|(id, _)| id).collect(),
-            CondemnOutcome::Contended => panic!("expected uncontended condemn"),
-        };
+    let mut lock = SymbolReclaimLock::acquire_for_gc(true);
+    assert!(!lock.keep_all(), "expected uncontended condemn lock");
+    let condemned: Vec<SymId> = lock
+        .condemn_unmarked(heap.tagged_heap_identity(), cycle_start, |_| false)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    drop(lock);
     assert!(!condemned.contains(&late));
     assert!(is_collectable_for_test(late));
     // Nothing references what the direct call condemned; free it.
@@ -116,19 +119,39 @@ fn a_symbol_whose_cell_the_world_keeps_stays_allocated_and_is_not_condemned_agai
 
     // Even if a custom World callback refuses a condemned HeapOnly symbol
     // after sweep, its SymId is never returned to free_ids, never condemned
-    // again, is restored to Live + Permanent (so `slot(refused)` and
-    // `resolve_sym(refused)` stay valid without panicking), and
-    // `dump_symbol_table` does not dereference its swept name.
-    let refused = collectable("reclaim-test-refused-cell");
+    // again, stays Condemned without inventing an empty "" atom, and
+    // `dump_symbol_table` safely emits a placeholder without dereferencing
+    // its swept name. A refused ReaderAtom symbol (still Live) becomes
+    // Permanent while keeping its exact name.
+    let refused_heap = collectable("reclaim-test-refused-cell");
+    let refused_reader = global_symbol_registry().write().intern_reader_name(
+        LispString::from_utf8("reclaim-test-refused-reader"),
+        ReaderSymbolKind::Uninterned(SymbolLifetime::Collectable),
+    );
+    let name_span_before_refuse = name_span_total();
     heap.collect_rooted(std::iter::empty());
-    assert_eq!(heap.release_unreached_symbols(|id| id != refused), 0);
-    assert!(!is_free(refused));
-    assert!(!is_collectable_for_test(refused));
-    assert!(global_symbol_registry().read().slot(refused).is_some());
-    let _ = resolve_sym(refused);
+    assert_eq!(
+        heap.release_unreached_symbols(|id| id != refused_heap && id != refused_reader),
+        0
+    );
+    assert!(!is_free(refused_heap));
+    assert!(!is_collectable_for_test(refused_heap));
+    assert!(
+        global_symbol_registry().read().slot(refused_heap).is_none(),
+        "refused HeapOnly symbol stays Condemned rather than being renamed to empty string"
+    );
+    assert_eq!(
+        name_span_total(),
+        name_span_before_refuse,
+        "refused HeapOnly symbol must not intern an empty fallback atom"
+    );
+    assert!(!is_free(refused_reader));
+    assert!(!is_collectable_for_test(refused_reader));
+    assert_eq!(resolve_sym(refused_reader), "reclaim-test-refused-reader");
     let dumped = global_symbol_registry().read().dump_symbol_table();
     let (_, _, canonical) = dumped.into_parts();
-    assert!(!canonical[refused.0 as usize]);
+    assert!(!canonical[refused_heap.0 as usize]);
+    assert!(!canonical[refused_reader.0 as usize]);
     heap.collect_rooted(std::iter::empty());
     assert_eq!(heap.release_unreached_symbols(|_| true), 0);
 }
@@ -138,10 +161,14 @@ fn only_the_birth_heap_reclaims_and_a_foreign_name_read_pins() {
     let mut heap = TestHeap::new();
     let symbol = collectable("reclaim-test-foreign");
     let other = heap.tagged_heap_identity() + 1;
-    assert!(matches!(
-        condemn_unmarked_symbols(other, symbol_birth_watermark(), |_| false),
-        CondemnOutcome::Condemned(ref list) if list.is_empty()
-    ));
+    let watermark = symbol_birth_watermark();
+    let mut lock = SymbolReclaimLock::acquire_for_gc(true);
+    assert!(!lock.keep_all());
+    assert!(
+        lock.condemn_unmarked(other, watermark, |_| false)
+            .is_empty()
+    );
+    drop(lock);
     global_symbol_registry()
         .write()
         .pin_if_foreign(symbol, SymbolNameHeapId(other));
@@ -392,4 +419,103 @@ fn map_lisp_visible_symbol_names_handles_foreign_heap_only_symbol_without_panic(
     .join()
     .expect("peer heap batch resolve");
     assert_eq!(names, vec![b"foreign-batch-heap-only".to_vec()]);
+}
+
+#[test]
+fn contended_condemn_sweeps_weak_hash_table_reached_only_through_rescued_gensym_cell() {
+    use std::sync::{Arc, Barrier};
+
+    let mut heap = TestHeap::new();
+    let mut obarray = crate::symbol::Obarray::new();
+    let sym = collectable("medium1-contended-weak-gensym");
+    let dead_key = heap.alloc_cons(TaggedValue::fixnum(1), TaggedValue::fixnum(2));
+    let weak_ht = heap.alloc_hash_table(crate::value::LispHashTable::new_with_options(
+        crate::value::HashTableTest::Eq,
+        8,
+        Some(crate::value::HashTableWeakness::Key),
+        1.5,
+        0.8,
+    ));
+    crate::tagged::mutate::with_hash_table_mut(weak_ht, |ht| {
+        ht.insert(
+            dead_key.to_hash_key(&crate::value::HashTableTest::Eq),
+            dead_key,
+            TaggedValue::fixnum(99),
+        );
+    })
+    .expect("insert dead key into weak hash table");
+    obarray.set_symbol_value_id(sym, weak_ht);
+
+    // Hold a shared registry read lock on a peer thread across collection so
+    // symbol condemnation contends and must rescue `sym`'s obarray cell.
+    let acquired = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let acquired_bg = Arc::clone(&acquired);
+    let release_bg = Arc::clone(&release);
+    let reader = std::thread::spawn(move || {
+        let _guard = global_symbol_registry().read();
+        acquired_bg.wait();
+        release_bg.wait();
+    });
+    acquired.wait();
+
+    // Run a full STW collection with `obarray` armed and NO strong roots to
+    // `sym`, `weak_ht`, or `dead_key`. Because condemnation contends, `sym`'s
+    // cell (and thus `weak_ht`) is rescued — and `weak_ht` MUST be weak-swept
+    // in the same cycle so `dead_key` is dropped rather than left dangling.
+    heap.begin_stw_collection_for_test();
+    heap.arm_collectable_symbol_cell_ephemerons(&obarray);
+    heap.complete_collection_for_test();
+
+    release.wait();
+    reader.join().expect("reader thread");
+
+    assert!(
+        is_collectable_for_test(sym),
+        "contended cycle must leave sym live"
+    );
+    let survived_ht = obarray
+        .find_symbol_value(sym)
+        .expect("rescued gensym value cell holds weak hash table");
+    let count = survived_ht
+        .as_hash_table()
+        .expect("value is still a live hash table")
+        .data
+        .len();
+    assert_eq!(
+        count, 0,
+        "weak hash table reached via contended gensym rescue must be weak-swept before object sweep"
+    );
+}
+
+#[test]
+fn arm_collectable_symbol_cell_ephemerons_preserves_multiple_mutator_obarrays() {
+    let mut heap = TestHeap::new();
+    let mut ob1 = crate::symbol::Obarray::new();
+    let mut ob2 = crate::symbol::Obarray::new();
+    let s1 = collectable("low2-multi-ob1");
+    let s2 = collectable("low2-multi-ob2");
+    let p1 = heap.alloc_cons(TaggedValue::fixnum(111), TaggedValue::fixnum(222));
+    let p2 = heap.alloc_cons(TaggedValue::fixnum(333), TaggedValue::fixnum(444));
+    ob1.set_symbol_value_id(s1, p1);
+    ob2.set_symbol_value_id(s2, p2);
+
+    heap.begin_stw_collection_for_test();
+    heap.seed_root(TaggedValue::from_sym_id(s1));
+    heap.seed_root(TaggedValue::from_sym_id(s2));
+    heap.arm_collectable_symbol_cell_ephemerons(&ob1);
+    heap.arm_collectable_symbol_cell_ephemerons(&ob2);
+    heap.complete_collection_for_test();
+
+    // Churn cons slots to overwrite any wrongly swept cons cell.
+    for i in 0..256 {
+        let _ = heap.alloc_cons(TaggedValue::fixnum(i), TaggedValue::fixnum(-i));
+    }
+
+    let got1 = ob1.find_symbol_value(s1).expect("s1 value");
+    let got2 = ob2.find_symbol_value(s2).expect("s2 value");
+    assert_eq!(got1.cons_car().as_fixnum(), Some(111));
+    assert_eq!(got1.cons_cdr().as_fixnum(), Some(222));
+    assert_eq!(got2.cons_car().as_fixnum(), Some(333));
+    assert_eq!(got2.cons_cdr().as_fixnum(), Some(444));
 }

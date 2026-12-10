@@ -399,17 +399,16 @@ pub mod parallel;
 #[cfg(not(feature = "test-support"))]
 pub(crate) mod parallel;
 mod reclaim;
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
-pub use reclaim::is_collectable_for_test;
-pub(crate) use reclaim::{
-    CondemnOutcome, condemn_unmarked_symbols, free_symbol_id_count, live_heap_only_symbol_count,
-    on_tagged_heap_drop, pin_collectable_symbol, release_unreached_slots,
-    restore_refused_condemned_symbols, return_released_ids_to_free_list, symbol_birth_watermark,
-    visit_collectable_symbol_births, visit_heap_only_symbol_names,
-};
 #[doc(hidden)]
 pub use reclaim::{SymbolBirth, is_collectable_id, may_be_collectable_id};
+pub(crate) use reclaim::{
+    SymbolReclaimLock, free_symbol_id_count, live_heap_only_symbol_count, on_tagged_heap_drop,
+    pin_collectable_symbol, release_unreached_slots, restore_refused_condemned_symbols,
+    return_released_ids_to_free_list, symbol_birth_watermark, visit_collectable_symbol_births,
+};
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub use reclaim::{hold_symbol_registry_read_for_test, is_collectable_for_test};
 pub(crate) mod shared;
 #[cfg(not(feature = "test-support"))]
 mod well_known;
@@ -2524,6 +2523,25 @@ pub fn is_canonical_id(id: SymId) -> bool {
         return is_canonical;
     }
     let registry = global_symbol_registry().read();
+    let is_canonical = registry.is_canonical_id(id);
+    let cacheable = registry.is_tls_cacheable_id(id);
+    drop(registry);
+    if cacheable {
+        thread_local_record_canonical(id, is_canonical);
+    }
+    is_canonical
+}
+
+/// Collector-side [`is_canonical_id`] that acquires a recursive read lock on
+/// TLS cache miss so a stopped collector never blocks behind a parked writer
+/// waiting on a stopped mutator's read guard.
+#[inline]
+pub(crate) fn is_canonical_id_for_gc(id: SymId) -> bool {
+    ensure_thread_local_cache_epoch_current();
+    if let Some(is_canonical) = thread_local_is_canonical(id) {
+        return is_canonical;
+    }
+    let registry = global_symbol_registry().read_recursive();
     let is_canonical = registry.is_canonical_id(id);
     let cacheable = registry.is_tls_cacheable_id(id);
     drop(registry);

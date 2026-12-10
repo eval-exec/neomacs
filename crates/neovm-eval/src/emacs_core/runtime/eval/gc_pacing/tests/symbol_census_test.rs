@@ -685,3 +685,71 @@ fn gensym_cell_mutation_and_print_leak_zero_string_interner_atoms() {
         "set/fset/put/prin1-to-string on HeapOnly gensyms must leak 0 StringInterner atoms"
     );
 }
+
+#[test]
+fn contended_gc_sweeps_weak_table_reached_through_rescued_gensym_cell() {
+    use std::sync::{Arc, Barrier};
+
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    // Settle first-GC lazy symbol initialization (e.g. `standard-case-table-object`
+    // in admission) before holding a shared symbol-registry read guard across GC.
+    ctx.gc_collect_exact();
+    let sym = ctx
+        .eval_str(
+            r#"
+(let ((s (make-symbol (copy-sequence "contended-weak-gensym")))
+      (ht (make-hash-table :test 'eq :weakness 'key)))
+  (puthash (cons 1 2) 'v ht)
+  (set s ht)
+  s)"#,
+        )
+        .expect("setup gensym holding weak hash table")
+        .as_bare_symbol_id()
+        .expect("bare symbol");
+
+    // Hold a shared read guard on a peer thread across `gc_collect_exact` so
+    // `SymbolReclaimLock::acquire_for_gc` contends and keeps `sym` (and its
+    // value cell's weak hash table) alive inside the ordinary fixpoint BEFORE
+    // `mark_and_sweep_weak_tables`.
+    let acquired = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let acquired_bg = Arc::clone(&acquired);
+    let release_bg = Arc::clone(&release);
+    let reader = std::thread::spawn(move || {
+        let _guard = neovm_value::intern::hold_symbol_registry_read_for_test();
+        acquired_bg.wait();
+        release_bg.wait();
+    });
+    acquired.wait();
+
+    ctx.gc_collect_exact();
+
+    release.wait();
+    reader.join().expect("reader thread");
+
+    assert!(
+        neovm_value::intern::is_collectable_for_test(sym),
+        "contended cycle must keep the gensym alive"
+    );
+    let ht = ctx
+        .obarray
+        .find_symbol_value(sym)
+        .expect("rescued gensym value cell still holds the weak hash table");
+    let count = ht
+        .as_hash_table()
+        .expect("rescued value is still a live hash table")
+        .data
+        .len();
+    assert_eq!(
+        count, 0,
+        "weak hash table reached only via contended gensym rescue must be weak-swept before object sweep"
+    );
+
+    // On a subsequent uncontended collection, the unreferenced gensym is
+    // condemned and released cleanly.
+    ctx.gc_collect_exact();
+    assert!(
+        !neovm_value::intern::is_collectable_for_test(sym),
+        "uncontended follow-up cycle must condemn and release the gensym"
+    );
+}
