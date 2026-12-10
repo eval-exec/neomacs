@@ -53,7 +53,46 @@ fn oracle_profile_pins_every_host_keyed_input() {
             "missing canonical pin {name}={value:?}; got {pairs:?}"
         );
     }
+    #[cfg(windows)]
+    assert_eq!(
+        environment.removed_vars(),
+        ["LANGUAGE", "EMACSLOADPATH", "SHELL", "ESHELL"]
+    );
+    #[cfg(not(windows))]
     assert_eq!(environment.removed_vars(), ["LANGUAGE", "EMACSLOADPATH"]);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_oracle_command_removes_ambient_shell_and_eshell() {
+    let environment = CanonicalEnvironment::new(
+        CanonicalProfile::Oracle,
+        r"C:\tmp\nv-home",
+        r"C:\tmp\nv-tmp",
+        r"C:\workspace\checkout",
+    )
+    .expect("Windows oracle environment");
+    assert_eq!(
+        environment.removed_vars(),
+        ["LANGUAGE", "EMACSLOADPATH", "SHELL", "ESHELL"]
+    );
+    let command = environment.command("neomacs.exe");
+    for name in ["SHELL", "ESHELL"] {
+        assert_eq!(
+            command
+                .command
+                .get_envs()
+                .find_map(|(key, value)| (key == name).then_some(value)),
+            Some(None),
+            "Windows canonical command must strip ambient {name}"
+        );
+    }
+    let form = environment.lisp_environment_form();
+    assert!(
+        !form.contains("(setenv \"SHELL\" nil)"),
+        "in-process lisp_environment_form must preserve startup-synthesized SHELL"
+    );
+    assert!(form.contains("(setenv \"ESHELL\" nil)"));
 }
 
 #[test]
