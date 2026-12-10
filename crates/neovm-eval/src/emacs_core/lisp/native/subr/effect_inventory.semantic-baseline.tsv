@@ -1556,11 +1556,16 @@ Primitive	verify-visited-file-modtime	World	World	None	None
 Primitive	vertical-motion	World	World	None	None
 Primitive	visible-frame-list	World	World	None	None
 Primitive	visited-file-modtime	World	World	None	None
+Primitive	w32--get-clipboard-data-media	World	World	None	None
+Primitive	w32-get-clipboard-data	World	World	None	None
 Primitive	w32-get-codepage-charset	World	World	None	None
 Primitive	w32-get-console-codepage	World	World	None	None
 Primitive	w32-get-console-output-codepage	World	World	None	None
 Primitive	w32-get-valid-codepages	World	World	None	None
 Primitive	w32-long-file-name	World	World	None	None
+Primitive	w32-selection-exists-p	World	World	None	None
+Primitive	w32-selection-targets	World	World	None	None
+Primitive	w32-set-clipboard-data	World	World	None	None
 Primitive	w32-set-console-codepage	World	World	None	None
 Primitive	w32-set-console-output-codepage	World	World	None	None
 Primitive	w32-shell-execute	World	World	None	None

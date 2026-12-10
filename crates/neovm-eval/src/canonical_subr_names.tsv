@@ -8,6 +8,11 @@ w32-get-console-output-codepage	0	0	system	windows
 w32-set-console-output-codepage	1	1	system	windows
 w32-get-codepage-charset	1	1	system	windows
 w32-shell-execute	2	4	system	windows
+w32-set-clipboard-data	1	2	system	windows
+w32-get-clipboard-data	0	1	system	windows
+w32-selection-exists-p	0	2	system	windows
+w32-selection-targets	0	2	system	windows
+w32--get-clipboard-data-media	3	3	system	windows
 lcms-cie-de2000	2	5	eval	lcms2
 lcms-xyz->jch	1	3	eval	lcms2
 lcms-jch->xyz	1	3	eval	lcms2
