@@ -2089,9 +2089,30 @@ fn green_b9_g_an_interleaved_unwind_leaves_the_entry_gnu_leaves() {
 /// to 5s for `marker` to arrive (ruling out slow startup), THEN require the
 /// process to stay alive for 500ms after the marker (proving it genuinely
 /// blocked), and then kill & reap it.
+fn canonical_green_oracle_command(
+    binary: impl AsRef<std::ffi::OsStr>,
+) -> (tempfile::TempDir, neomacs_test_env::PinnedCommand) {
+    use neomacs_test_env::{CanonicalEnvironment, CanonicalProfile};
+
+    let dir = tempfile::tempdir().expect("green threads oracle tempdir");
+    let home = dir.path().join("home");
+    let tmpdir = dir.path().join("tmp");
+    std::fs::create_dir_all(&home).expect("create green threads canonical home");
+    std::fs::create_dir_all(&tmpdir).expect("create green threads canonical tmpdir");
+    let environment = CanonicalEnvironment::new(
+        CanonicalProfile::Oracle,
+        home,
+        tmpdir,
+        common::oracle_sandbox::project_root(),
+    )
+    .expect("canonical environment for green threads oracle child");
+    let command = environment.command(binary);
+    (dir, command)
+}
+
 fn assert_gnu_hangs_bounded(label: &str, marker: &str, form: &str) {
     use std::io::{BufRead, BufReader};
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
@@ -2099,7 +2120,8 @@ fn assert_gnu_hangs_bounded(label: &str, marker: &str, form: &str) {
         return;
     }
     let emacs = common::oracle_emacs_path();
-    let mut child = Command::new(&emacs)
+    let (_sandbox_dir, mut cmd) = canonical_green_oracle_command(&emacs);
+    let mut child = cmd
         .args(["-Q", "--batch", "--eval", form])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -2183,7 +2205,7 @@ fn assert_gnu_hangs_bounded(label: &str, marker: &str, form: &str) {
 /// `closing == false` so subsequent `make-thread` bodies still execute.
 #[test]
 fn green_main_deadlock_verdict_when_last_runnable_worker_exits_diverges_from_gnu_hang() {
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     use std::time::{Duration, Instant};
 
     return_if_neovm_enable_oracle_proptest_not_set!();
@@ -2283,7 +2305,9 @@ fn green_main_deadlock_verdict_when_last_runnable_worker_exits_diverges_from_gnu
                    (thread-join (make-thread (lambda () 'after-mx))))))
   (princ (format "%S" (list r1 r2 r3))))"#;
 
-    let mut child = Command::new(common::neomacs_binary_path())
+    let (_neo_sandbox_dir, mut neo_cmd) =
+        canonical_green_oracle_command(common::neomacs_binary_path());
+    let mut child = neo_cmd
         .env("NEOVM_THREADS", "green")
         .args(["-Q", "--batch", "--eval", neo_form])
         .stdin(Stdio::null())
