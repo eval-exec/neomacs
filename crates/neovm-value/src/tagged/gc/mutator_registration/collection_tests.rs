@@ -1350,3 +1350,75 @@ fn should_collect_stopped_skips_activated_starting_stopped_peer_under_stop<K, W>
         drop(keeper);
     });
 }
+
+#[test]
+fn b14a_supported_at_classifies_transient_busy_vs_stopped_vs_structural_poisoned() {
+    use super::collection::{SupportedPhase, supported_at};
+    use crate::tagged::header::{HashTableObj, ImageResident};
+    use crate::value::{HashTableTest, HashTableWeakness, LispHashTable};
+    use std::sync::atomic::Ordering;
+
+    let mut heap = TaggedHeap::new();
+    let table = heap.alloc_hash_table(LispHashTable::new_with_options(
+        HashTableTest::Eq,
+        4,
+        Some(HashTableWeakness::Key),
+        1.5,
+        0.8125,
+    ));
+    let ptr = table
+        .as_veclike_ptr()
+        .unwrap()
+        .cast::<HashTableObj>()
+        .cast_mut();
+
+    assert_eq!(supported_at(&heap, SupportedPhase::Admission), Ok(()));
+    assert_eq!(supported_at(&heap, SupportedPhase::Stopped), Ok(()));
+
+    // Transient test_depth / authority holds: Busy at Admission, non-retryable
+    // Publication at Stopped (all mutators already stopped).
+    // SAFETY: sole owner of `heap` and rooted `ptr` in unit test.
+    unsafe {
+        (*ptr).test_depth.store(1, Ordering::Release);
+        assert_eq!(
+            supported_at(&heap, SupportedPhase::Admission),
+            Err(RendezvousError::Busy)
+        );
+        assert_eq!(
+            supported_at(&heap, SupportedPhase::Stopped),
+            Err(RendezvousError::Publication)
+        );
+        (*ptr).test_depth.store(0, Ordering::Release);
+
+        (*ptr).authority.store(1, Ordering::Release);
+        assert_eq!(
+            supported_at(&heap, SupportedPhase::Admission),
+            Err(RendezvousError::Busy)
+        );
+        assert_eq!(
+            supported_at(&heap, SupportedPhase::Stopped),
+            Err(RendezvousError::Publication)
+        );
+        (*ptr).authority.store(0, Ordering::Release);
+
+        // Structural invariant violation (unhydrated weak table) -> Poisoned.
+        (*ptr).table.set_pending_dump_entries(Vec::new());
+        assert_eq!(
+            supported_at(&heap, SupportedPhase::Admission),
+            Err(RendezvousError::Poisoned)
+        );
+        (*ptr).table.hydrate_pending();
+
+        // Structural invariant violation (unregistered permanent weak table) -> Poisoned.
+        let saved_gen = (*ptr).header.gc.generation;
+        let saved_tenured = (*ptr).header.gc.tenured;
+        (*ptr).header.gc.make_permanent(&ImageResident::for_test());
+        assert_eq!(
+            supported_at(&heap, SupportedPhase::Admission),
+            Err(RendezvousError::Poisoned)
+        );
+        (*ptr).header.gc.generation = saved_gen;
+        (*ptr).header.gc.tenured = saved_tenured;
+    }
+    assert_eq!(supported_at(&heap, SupportedPhase::Admission), Ok(()));
+}
