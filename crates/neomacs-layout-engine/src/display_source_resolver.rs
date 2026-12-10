@@ -246,14 +246,17 @@ impl DisplaySourceResolveState {
             self.structural_face_lookups += 1;
             self.nested_face_captures += 1;
         }
-        let (entry, reads) = neovm_core::tagged::collection_reads::capture(|| {
-            self.face_cache
-                .get_key_value(&DisplayFaceCacheKey {
-                    base_face_id,
-                    face_value: *face_value,
-                })
-                .map(|(key, id)| (key.face_value.bits(), *id))
-        });
+        let (entry, reads) = neovm_core::tagged::collection_reads::capture_for_memo(
+            neovm_core::tagged::collection_reads::ReleasableMemoKind::Layout,
+            || {
+                self.face_cache
+                    .get_key_value(&DisplayFaceCacheKey {
+                        base_face_id,
+                        face_value: *face_value,
+                    })
+                    .map(|(key, id)| (key.face_value.bits(), *id))
+            },
+        );
         // Alternating face spans across a rich viewport commonly revisit a
         // bounded working set of face plists. Retain observed pointer hits
         // (up to `MAX_OBSERVED_FACE_LOOKUPS`) so revisiting another span reuses

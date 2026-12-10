@@ -186,16 +186,31 @@ impl ObservationWorld {
             .is_some_and(|cold| !cold.borrow().captures.is_empty())
     }
 
-    /// Cold check for whether any `CollectionReads` observation certificate is
-    /// currently leased from this World's certificate pool.
+    /// Cold check for whether any `CollectionReads` observation certificate
+    /// (memo or pinned) or active capture is currently live on this World.
     #[cold]
     pub(in crate::tagged) fn has_live_certificates(&self) -> bool {
         self.0.cold.get().is_some_and(|cold| {
             cold.try_borrow().map_or(true, |state| {
-                matches!(
-                    state.certificate_pool.availability(),
-                    certificate_storage::CertificateAvailability::Leased
-                )
+                !state.captures.is_empty()
+                    || matches!(
+                        state.certificate_pool.availability(),
+                        certificate_storage::CertificateAvailability::Leased
+                    )
+            })
+        })
+    }
+
+    /// Cold check for whether any non-memo (`CertificateHolder::Pinned`)
+    /// `CollectionReads` certificate or active capture is currently live on
+    /// this World. Releasable memo certificates owned by `DisplayAuthority` /
+    /// `BufferManager` are excluded so era-open preflight can fail fast on
+    /// real pinned holders without evicting memo caches.
+    #[cold]
+    pub(in crate::tagged) fn has_live_pinned_certificates(&self) -> bool {
+        self.0.cold.get().is_some_and(|cold| {
+            cold.try_borrow().map_or(true, |state| {
+                !state.captures.is_empty() || state.certificate_pool.has_pinned_leases()
             })
         })
     }
