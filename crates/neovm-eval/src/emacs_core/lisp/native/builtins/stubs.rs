@@ -978,30 +978,6 @@ pub fn builtin_handle_save_session(args: Vec<Value>) -> EvalResult {
     Ok(Value::NIL)
 }
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_describe_buffer_bindings(args: Vec<Value>) -> EvalResult {
-    expect_args_range("describe-buffer-bindings", &args, 1, 3)?;
-    if !args[0].is_buffer() {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("bufferp"), args[0]],
-        ));
-    }
-    if let Some(prefixes) = args.get(1)
-        && !prefixes.is_nil()
-        && !(prefixes.is_cons()
-            || prefixes.is_vector()
-            || prefixes.is_string()
-            || prefixes.is_nil())
-    {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("sequencep"), *prefixes],
-        ));
-    }
-    Ok(Value::NIL)
-}
-
 #[doc(hidden)]
 pub fn builtin_describe_vector(
     eval: &mut crate::emacs_core::eval::Context,
@@ -1373,19 +1349,6 @@ pub(crate) fn builtin_get_unicode_property_internal(args: Vec<Value>) -> EvalRes
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) const FACE_ATTRIBUTES_VECTOR_LEN: usize = 20;
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-fn unspecified_face_attributes_vector() -> Value {
-    // Same boot-time `Qunspecified` as `src/xfaces.c` `make_vector (..., Qunspecified)`.
-    let unspecified = Value::from_sym_id(neovm_value::intern::WellKnown::Unspecified.id());
-    Value::vector(vec![unspecified; FACE_ATTRIBUTES_VECTOR_LEN])
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_face_attributes_as_vector(args: Vec<Value>) -> EvalResult {
-    expect_args("face-attributes-as-vector", &args, 1)?;
-    Ok(unspecified_face_attributes_vector())
-}
 
 #[doc(hidden)]
 pub fn builtin_fontset_info(args: Vec<Value>) -> EvalResult {
