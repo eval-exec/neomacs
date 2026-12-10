@@ -9,12 +9,14 @@ fn safe_in_place_edits_through_views(ctx: &mut Context) {
     let id = {
         let mut bm = ctx.buffer_manager_view_mut();
         let id = bm.create_buffer("pass-control");
-        bm.set_current(id);
         let _ = bm.replace_buffer_contents(id, "abc");
         let _ = bm.goto_buffer_emacs_byte_pos(id, EmacsBytePos::new(2));
         let _current = bm.current_buffer_id();
         id
     };
+    // A switch of the current buffer goes through the Context seam, never
+    // through the view.
+    let _ = ctx.select_current_buffer(id, neovm_core::emacs_core::eval::BufferRecording::Recorded);
     {
         let (_frames, mut bm) = ctx.frame_manager_and_buffer_view_mut();
         let _ = bm.set_buffer_modified_flag(id, false);

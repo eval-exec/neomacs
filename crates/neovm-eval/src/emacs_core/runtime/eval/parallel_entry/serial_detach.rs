@@ -240,6 +240,7 @@ pub(crate) struct DetachedOwner {
     /// `reattach_serial_owner` can fail closed to a full carrier-TLS reset
     /// whenever a collection occurred while detached.
     detached_gc_epoch: usize,
+    saved_reclaim_pin: u32,
     /// What the owner may read of World variables while detached, minted
     /// here while still attached (lead #18524: every detach mints it).
     snapshot: DetachedSnapshot,
@@ -417,15 +418,35 @@ static_assertions::assert_not_impl_any!(DetachedOwner: Send, Sync, Clone, Copy);
 
 /// Aborts the process when a panic unwinds out of a detach or reattach. The
 /// owner would be left half-detached (bindings out with the TLS up, or the
-/// TLS reset with the bindings still out), which nothing can repair. A Green
-/// switch does the same (`green/switch.rs`).
-struct AbortOnPanic(&'static str);
+/// TLS reset with the bindings still out), which nothing can repair.
+///
+/// Uses an explicit `armed` flag rather than `std::thread::panicking()` alone
+/// (matching `world_seat.rs` and `green/switch.rs`) so clean detach/reattach
+/// sequences executed during an outer unwind disarm cleanly instead of falsely
+/// aborting the process.
+///
+/// Every normal exit must call `disarm()`; an early `?`/`return` inside the
+/// window aborts.
+struct AbortOnPanic {
+    step: &'static str,
+    armed: bool,
+}
+
+impl AbortOnPanic {
+    fn new(step: &'static str) -> Self {
+        Self { step, armed: true }
+    }
+
+    fn disarm(mut self) {
+        self.armed = false;
+    }
+}
 
 impl Drop for AbortOnPanic {
     fn drop(&mut self) {
-        if std::thread::panicking() {
+        if self.armed {
             tracing::error!(
-                step = self.0,
+                step = self.step,
                 "a serial owner panicked between its detach steps; it would stay half-detached, so the process aborts"
             );
             std::process::abort();
@@ -451,7 +472,7 @@ impl Context {
         // is attached again.
         let snapshot = DetachedSnapshot::take(self);
         neovm_value::tagged::mutate::assert_no_heap_mut_closure();
-        let _abort = AbortOnPanic("detach");
+        let abort = AbortOnPanic::new("detach");
         let saved_thread_id = self.threads.current_thread_id();
         // Record this owner's current buffer on its thread record before
         // parking (GNU `release_global_lock`, `src/thread.c:105-110`;
@@ -479,6 +500,9 @@ impl Context {
         // `reattach_serial_owner` calls `reset_carrier_tls_for_resume()` before
         // returning.
         unsafe { park_carrier_tls() };
+        let saved_reclaim_pin = self.suspend_reclaim_for_park();
+        self.assert_reclaim_inactive_for_park("detach_serial_owner");
+        abort.disarm();
         Ok(DetachedOwner {
             host: DetachedHostBindings { parked },
             tls: DetachedTls {
@@ -490,6 +514,7 @@ impl Context {
             sim_native_tables,
             drop_guard: SharedOwnerDropGuard::new(shared_world),
             detached_gc_epoch,
+            saved_reclaim_pin,
             snapshot,
         })
     }
@@ -517,7 +542,7 @@ impl Context {
         // is attached again.
         let snapshot = DetachedSnapshot::take(self);
         neovm_value::tagged::mutate::assert_no_heap_mut_closure();
-        let _abort = AbortOnPanic("serial-collect-detach");
+        let abort = AbortOnPanic::new("serial-collect-detach");
         let saved_thread_id = self.threads.current_thread_id();
         // Record this owner's current buffer on its thread record before
         // parking (GNU `release_global_lock`, `src/thread.c:105-110`;
@@ -595,6 +620,9 @@ impl Context {
         if shared_world {
             self.arm_fast_reattach_marker();
         }
+        let saved_reclaim_pin = self.suspend_reclaim_for_park();
+        self.assert_reclaim_inactive_for_park("detach_serial_owner_for_collect");
+        abort.disarm();
         Ok(DetachedOwner {
             host: DetachedHostBindings { parked },
             tls: DetachedTls {
@@ -610,6 +638,7 @@ impl Context {
             sim_native_tables,
             drop_guard: SharedOwnerDropGuard::new(shared_world),
             detached_gc_epoch: gc_epoch,
+            saved_reclaim_pin,
             snapshot,
         })
     }
@@ -706,7 +735,7 @@ impl Context {
         if self.serial_world_held_elsewhere() {
             return Err((detached, HostRefusal::WorldHeldElsewhere));
         }
-        let _abort = AbortOnPanic("reattach");
+        let abort = AbortOnPanic::new("reattach");
         let DetachedOwner {
             host,
             tls: DetachedTls { .. },
@@ -716,9 +745,34 @@ impl Context {
             sim_native_tables,
             drop_guard,
             detached_gc_epoch,
+            saved_reclaim_pin,
             snapshot: _,
         } = detached;
         drop_guard.disarm();
+        // G6 B.1 invariant: `reattach_serial_owner` requires a `Some`
+        // ReclaimParticipant before unstowing World state, switching buffers,
+        // resuming JIT pins, or retiring parked RootBatchLeases. Parallel
+        // owners lend & pin their Mutator's single participant BEFORE calling
+        // `reattach_serial_owner`; non-lent Contexts (Main / unit tests)
+        // arrive with their participant still installed and suspended, and
+        // resume it here before the post-resume invariant check below.
+        let participant = self.reclaim_participant.as_deref_mut().expect(
+            "G6 B.1 invariant violated: Context reattached without a ReclaimParticipant (lend_reclaim_to_context must run BEFORE reattach)",
+        );
+        if participant.is_inactive() {
+            if saved_reclaim_pin > 0 {
+                participant.resume_from_park(saved_reclaim_pin);
+            } else {
+                participant.ensure_pinned();
+            }
+        }
+        // Post-resume invariant check: participant must now be actively pinned.
+        assert!(
+            !participant.is_inactive(),
+            "G6 B.1 invariant violated: Context ReclaimParticipant must be pinned after reattach resume (pin_depth={}, epoch={})",
+            participant.pin_depth(),
+            participant.pinned_epoch()
+        );
         match world {
             DetachedWorldCarriers::Stowed => {
                 debug_assert!(
@@ -833,7 +887,7 @@ impl Context {
         } else {
             self.resume_owner(host.parked);
         }
-        drop(_abort);
+        abort.disarm();
         if moved.is_some() {
             let _ = self.sync_current_buffer_runtime_state();
         }

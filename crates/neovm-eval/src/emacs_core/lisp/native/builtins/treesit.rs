@@ -431,7 +431,15 @@ fn resolve_language_symbol(
     eval: &mut super::eval::Context,
     language: Value,
 ) -> Result<Value, Flow> {
-    eval.maybe_quit()?;
+    if language.is_heap_object() {
+        let saved_roots = eval.save_eval_temp_roots();
+        eval.push_eval_temp_root(language);
+        let quit = eval.maybe_quit();
+        eval.restore_eval_temp_roots(saved_roots);
+        quit?;
+    } else {
+        eval.maybe_quit()?;
+    }
     let Some(alist) =
         super::misc_eval::dynamic_or_global_symbol_value(eval, "treesit-language-remap-alist")
     else {

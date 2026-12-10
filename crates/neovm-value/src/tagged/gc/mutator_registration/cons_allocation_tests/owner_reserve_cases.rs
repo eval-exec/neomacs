@@ -562,10 +562,9 @@ pub(super) fn owner_cons_reserve_refuses_foreign_book_without_mutation<K>(
                 // only initialized cons prefixes. No bit/accounting is changed.
                 unsafe {
                     for index in 0..cells {
-                        (first as *mut ConsCell).add(index).write(ConsCell {
-                            car: ConsWord::new(Value::NIL),
-                            cdr_or_next: ConsCdrWord::new(Value::NIL),
-                        });
+                        (first as *mut ConsCell)
+                            .add(index)
+                            .write(ConsCell::new_unattached_for_test(Value::NIL, Value::NIL));
                     }
                 }
             }
@@ -1053,10 +1052,9 @@ pub(super) fn owner_cons_reserve_ordinary_gc_refuses_a_live_lease<K, W>(
             // writes a free link into each unmarked cell.
             unsafe {
                 for index in 0..tail_cells {
-                    (tail_addr as *mut ConsCell).add(index).write(ConsCell {
-                        car: ConsWord::new(Value::NIL),
-                        cdr_or_next: ConsCdrWord::new(Value::NIL),
-                    });
+                    (tail_addr as *mut ConsCell)
+                        .add(index)
+                        .write(ConsCell::new_unattached_for_test(Value::NIL, Value::NIL));
                 }
             }
             let outcome = catch_unwind(AssertUnwindSafe(|| {
@@ -1257,7 +1255,7 @@ pub(super) fn owner_cons_reserve_session_return_keeps_handed_cell_and_reclaims_t
             let handed = reserve_tests::handed_cons(handed_addr);
             // SAFETY: `handed_addr` is the cell just taken from this run.
             unsafe {
-                (*(handed_addr as *mut ConsCell)).set_car(Value::fixnum(1701));
+                (*(handed_addr as *mut ConsCell)).store_car_for_gc_test(Value::fixnum(1701));
             }
             reserve.note_cons_taken(1);
             assert!(reserve.open_cons_tail_bytes() > 0, "a tail remains");
@@ -1562,7 +1560,7 @@ pub(super) fn owner_cons_reserve_retire_requires_closed_book_and_reclaims_carved
                 let handed = reserve_tests::handed_cons(handed_addr);
                 // SAFETY: `handed_addr` is the cell just handed out from this run.
                 unsafe {
-                    (*(handed_addr as *mut ConsCell)).set_car(Value::fixnum(1761));
+                    (*(handed_addr as *mut ConsCell)).store_car_for_gc_test(Value::fixnum(1761));
                 }
                 book_a.note_cons_taken(1);
                 assert!(

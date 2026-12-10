@@ -481,13 +481,14 @@ pub(crate) fn begin_text_window_row(
     begin: DisplayTextRowBegin,
 ) -> usize {
     let display_row_index = begin_display_text_row(output.builder(), begin);
-    output_emitter.begin_display_text_row(
+    output_emitter.begin_display_text_row_with_walk_start(
         evaluator,
         begin.display_row_index,
         begin.row,
         begin.col,
         begin.y,
         begin.x,
+        Some(LispCharPos1::new(begin.start_charpos.get() + 1)),
     );
     display_row_index
 }
@@ -549,13 +550,18 @@ pub(crate) fn transition_text_window_row_with_limit(
 ) -> DisplayTextRowTransition {
     let stop_after_reached = output_emitter
         .measurement_stop_after_charpos
-        .is_some_and(|stop| transition.begin_row.start_charpos > stop);
+        .is_some_and(|stop| {
+            transition.begin_row.start_charpos > stop && output_emitter.has_covered_target(stop)
+        });
     if transition.begin_row.row >= max_rows
         // Equality can be a continuation marker followed by the target's
         // real glyph, or another inserted-string row at the same anchor.
-        || output_emitter
-            .query_target
-            .is_some_and(|target| transition.begin_row.start_charpos > target)
+        // If `target` was a zero-glyph character skipped at a wrap boundary,
+        // allow the following continuation row so `point_for_buffer_pos` and
+        // backward `RowsUntil`/`PixelsUntil` motion can assign `target` to it.
+        || output_emitter.query_target.is_some_and(|target| {
+            transition.begin_row.start_charpos > target && output_emitter.has_covered_target(target)
+        })
         || stop_after_reached
         || output.builder().edit_sync_stops_before(
             transition.begin_row.start_charpos,
@@ -3003,6 +3009,7 @@ impl WindowOutputEmitter {
         });
     }
 
+    #[cfg(test)]
     pub(crate) fn begin_display_text_row(
         &mut self,
         evaluator: &mut Context,
@@ -3012,6 +3019,28 @@ impl WindowOutputEmitter {
         y: f32,
         x: f32,
     ) {
+        self.begin_display_text_row_with_walk_start(
+            evaluator,
+            display_row_index,
+            row,
+            col,
+            y,
+            x,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn begin_display_text_row_with_walk_start(
+        &mut self,
+        evaluator: &mut Context,
+        display_row_index: usize,
+        row: usize,
+        col: usize,
+        y: f32,
+        x: f32,
+        walk_start: Option<LispCharPos1>,
+    ) {
         self.current_automatic_mini_row_end = AutomaticMiniRowEnd::Ordinary;
         self.canonical_graphical_hscroll = None;
         self.geometry.note_query_y(y);
@@ -3019,12 +3048,13 @@ impl WindowOutputEmitter {
         let output_col = col as i64;
         let output_y = (y - self.geometry.window_top).round() as i64;
         let output_x = (x - self.geometry.text_x).round() as i64;
-        self.begin_current_row_progress(
+        self.geometry.begin_current_row_progress_with_walk_start(
             Some(display_row_index),
             output_row,
             output_col,
             output_y,
             output_x,
+            walk_start,
         );
         let _ = self.with_live_update(evaluator, |update| {
             update.output_cursor_to_coords(output_row, output_col, output_y, output_x)
@@ -3145,6 +3175,11 @@ impl WindowOutputEmitter {
 
     pub(crate) fn note_truncated_end(&mut self, end: LispCharPos1) {
         self.geometry.note_truncated_end(end);
+    }
+
+    pub(crate) fn has_covered_target(&self, target: LayoutCharPos0) -> bool {
+        self.geometry
+            .has_covered_target(LispCharPos1::new(target.get() + 1))
     }
 
     pub(crate) fn push_text_row(&mut self, metrics: DisplayTextRowMetrics) {

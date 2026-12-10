@@ -199,6 +199,40 @@ class CheckTestTargetsTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("example-crate: alpha, beta", stderr.getvalue())
 
+    def test_cons_write_permit_contracts_can_keep_its_own_runner(self):
+        metadata = {
+            "packages": [
+                {
+                    "name": "neovm-core",
+                    "targets": [
+                        {"name": "core", "kind": ["test"], "test": True},
+                        {
+                            "name": "cons_write_permit_contracts",
+                            "kind": ["test"],
+                            "test": True,
+                        },
+                    ],
+                }
+            ]
+        }
+        self.assertEqual(checker.check_metadata(metadata), [])
+
+    def test_cons_write_permit_exception_does_not_allow_unrelated_core_targets(self):
+        metadata = {
+            "packages": [
+                {
+                    "name": "neovm-core",
+                    "targets": [
+                        {"name": name, "kind": ["test"], "test": True}
+                        for name in ("core", "cons_write_permit_contracts", "unrelated")
+                    ],
+                }
+            ]
+        }
+        self.assertEqual(
+            checker.check_metadata(metadata), [("neovm-core", ["core", "unrelated"])]
+        )
+
     def test_invalid_json_fails_with_usage(self):
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):

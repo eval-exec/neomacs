@@ -30,6 +30,8 @@ pub(crate) static KEYMAP_PROPERTY: WellKnown = WellKnown::Keymap;
 pub(crate) static LOCAL_MAP_PROPERTY: WellKnown = WellKnown::LocalMap;
 pub(crate) static HELP_ECHO_PROPERTY: WellKnown = WellKnown::HelpEcho;
 pub(crate) static FONTIFIED_PROPERTY: WellKnown = WellKnown::Fontified;
+pub(crate) static BEFORE_STRING: WellKnown = WellKnown::BeforeString;
+pub(crate) static AFTER_STRING: WellKnown = WellKnown::AfterString;
 
 // Layout variables (`DEFVAR_LISP` / `DEFVAR_PER_BUFFER`).
 pub(crate) static COMPOSITION_FUNCTION_TABLE: WellKnown = WellKnown::CompositionFunctionTable;

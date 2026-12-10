@@ -26,16 +26,24 @@
 const TIME_MIN: i64 = i64::MIN;
 const TIME_MAX: i64 = i64::MAX;
 
-/// Which `mktime` body GNU's reference build for this host contains.
+/// Which `mktime` body this host runs.
 ///
-/// GNU uses the C library's `mktime` where configure finds it working, and
-/// gnulib's `rpl_mktime` where it does not.  The two bodies share the probe
+/// On Unix, GNU uses the C library's `mktime` where configure finds it working,
+/// and gnulib's `rpl_mktime` where it does not. The two bodies share the probe
 /// loop but differ after a `tm_isdst` mismatch: glibc probes an interval wider
 /// than a year and, failing to find the requested flag, shifts the result by
-/// one hour of DST; gnulib probes one year and then ignores the request.  The
+/// one hour of DST; gnulib probes one year and then ignores the request. The
 /// macOS GNU build has `NEED_MKTIME_WORKING` (its libc `mktime` rejects every
-/// time before 1900), so Apple takes the gnulib body and glibc platforms the
-/// libc body.
+/// time before 1900), so Apple takes the gnulib body and glibc platforms take
+/// the libc body.
+///
+/// On Windows, GNU's MinGW build sets `gl_cv_func_working_mktime=yes`
+/// (`nt/mingw-cfg.site:136-137`) and therefore calls CRT `mktime` (which
+/// rejects pre-1970 times and applies current-year DST rules to all years).
+/// Neomacs intentionally runs the gnulib probe loop backed by Win32 historical
+/// zone APIs (`SystemTimeToTzSpecificLocalTimeEx` /
+/// `GetTimeZoneInformationForYear`) so pre-1970 and historical DST times remain
+/// representable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MktimeVariant {
     /// glibc `time/mktime.c`.
@@ -46,7 +54,9 @@ enum MktimeVariant {
 
 #[cfg(target_vendor = "apple")]
 const MKTIME_VARIANT: MktimeVariant = MktimeVariant::Gnulib;
-#[cfg(not(target_vendor = "apple"))]
+#[cfg(windows)]
+const MKTIME_VARIANT: MktimeVariant = MktimeVariant::Gnulib;
+#[cfg(not(any(target_vendor = "apple", windows)))]
 const MKTIME_VARIANT: MktimeVariant = MktimeVariant::Glibc;
 
 /// Probe budget: glibc's six, or the gnulib replacement's doubled twelve
@@ -90,21 +100,102 @@ pub(super) enum MktimeError {
     Invalid,
 }
 
-/// The epoch seconds of a canonicalized local `struct tm`, matching
-/// `__mktime_internal (tp, true, ...)`.
-///
-/// On success `broken_down` is replaced with the converted value, exactly as
-/// `mktime` does; `Err` is GNU's `(time_t) -1` with `tm_wday` left negative.
+/// Platform-independent broken-down local time (`struct tm` fields needed by
+/// the gnulib/glibc `__mktime_internal` probe loop).
+#[derive(Clone, Copy, Default)]
+struct LocalTm {
+    tm_sec: i32,
+    tm_min: i32,
+    tm_hour: i32,
+    tm_mday: i32,
+    tm_mon: i32,
+    tm_year: i32,
+    tm_wday: i32,
+    tm_yday: i32,
+    tm_isdst: i32,
+}
+
+#[cfg(unix)]
+impl From<libc::tm> for LocalTm {
+    fn from(tm: libc::tm) -> Self {
+        Self {
+            tm_sec: tm.tm_sec,
+            tm_min: tm.tm_min,
+            tm_hour: tm.tm_hour,
+            tm_mday: tm.tm_mday,
+            tm_mon: tm.tm_mon,
+            tm_year: tm.tm_year,
+            tm_wday: tm.tm_wday,
+            tm_yday: tm.tm_yday,
+            tm_isdst: tm.tm_isdst,
+        }
+    }
+}
+
+/// Test-support entry point: canonicalize a Unix `libc::tm` out-parameter and
+/// return its epoch seconds, matching `__mktime_internal (tp, true, ...)`.
+/// Production `encode-time` uses [`mktime_calendar`] to avoid refilling the
+/// unused `libc::tm` with an extra `localtime_r` call.
+#[cfg(all(unix, any(test, feature = "test-support")))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(super) fn mktime_local(broken_down: &mut libc::tm) -> Result<i64, MktimeError> {
-    // GNU's `mktime_z` runs `set_tz`, which calls `tzset`; `localtime_r` below
-    // reads the resulting rules.  The `libc` crate does not bind `tzset`.
-    unsafe extern "C" {
-        fn tzset();
+    super::local_zone::LocalZone::refresh_tz_env();
+    let mut local = LocalTm::from(*broken_down);
+    let epoch = mktime_internal(&mut local, localtime_r_unix)?;
+    if let Ok(full) = localtime_r_unix_full(epoch) {
+        *broken_down = full;
+    } else {
+        broken_down.tm_sec = local.tm_sec;
+        broken_down.tm_min = local.tm_min;
+        broken_down.tm_hour = local.tm_hour;
+        broken_down.tm_mday = local.tm_mday;
+        broken_down.tm_mon = local.tm_mon;
+        broken_down.tm_year = local.tm_year;
+        broken_down.tm_wday = local.tm_wday;
+        broken_down.tm_yday = local.tm_yday;
+        broken_down.tm_isdst = local.tm_isdst;
+        broken_down.tm_gmtoff = 0;
+        broken_down.tm_zone = std::ptr::null_mut();
     }
-    // SAFETY: tzset has no pointer arguments.  Its callers serialize timezone
-    // mutations through the same process-wide lock as `ScopedTzEnv`.
-    unsafe { tzset() };
+    Ok(epoch)
+}
+
+/// Production entry point on Unix and Windows: reverse-converts `calendar` with
+/// `isdst` using the `__mktime_internal` probe loop with no extra post-call
+/// `localtime_r`.
+#[cfg(any(unix, windows))]
+pub(super) fn mktime_calendar(
+    calendar: super::CalendarTime,
+    isdst: i32,
+) -> Result<i64, MktimeError> {
+    #[cfg(unix)]
+    super::local_zone::LocalZone::refresh_tz_env();
+    let (tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year) = calendar.tm_fields();
+    let mut local = LocalTm {
+        tm_sec,
+        tm_min,
+        tm_hour,
+        tm_mday,
+        tm_mon,
+        tm_year,
+        tm_wday: -1,
+        tm_yday: 0,
+        tm_isdst: isdst,
+    };
+    #[cfg(unix)]
+    {
+        mktime_internal(&mut local, localtime_r_unix)
+    }
+    #[cfg(windows)]
+    {
+        mktime_internal(&mut local, localtime_r_windows)
+    }
+}
+
+fn mktime_internal(
+    broken_down: &mut LocalTm,
+    convert: fn(i64) -> Result<LocalTm, MktimeError>,
+) -> Result<i64, MktimeError> {
     let sec = i64::from(broken_down.tm_sec);
     let min = i64::from(broken_down.tm_min);
     let hour = i64::from(broken_down.tm_hour);
@@ -148,10 +239,10 @@ pub(super) fn mktime_local(broken_down: &mut libc::tm) -> Result<i64, MktimeErro
     let (mut t1, mut t2) = (t0, t0);
     let mut dst2 = false;
     let mut remaining_probes = REMAINING_PROBES;
-    let mut converted = unsafe { std::mem::zeroed::<libc::tm>() };
+    let mut converted = LocalTm::default();
 
     loop {
-        ranged_convert(&mut t, &mut converted)?;
+        ranged_convert(&mut t, &mut converted, convert)?;
         let dt = tm_diff(year, yday, hour, min, sec, &converted);
         if dt == 0 {
             break;
@@ -168,7 +259,7 @@ pub(super) fn mktime_local(broken_down: &mut libc::tm) -> Result<i64, MktimeErro
         {
             // A spring-forward gap: return the nearest side, preferring the
             // one whose `tm_isdst` differs from the request.
-            let (canonical_time, canonical) = finish(t, converted, sec, sec_requested)?;
+            let (canonical_time, canonical) = finish(t, converted, sec, sec_requested, convert)?;
             *broken_down = canonical;
             return Ok(canonical_time);
         }
@@ -201,6 +292,7 @@ pub(super) fn mktime_local(broken_down: &mut libc::tm) -> Result<i64, MktimeErro
             sec,
             isdst,
             delta_bound,
+            convert,
         )?;
         if !found && MKTIME_VARIANT == MktimeVariant::Glibc {
             // glibc assumes the caller's DST flag was off by one hour of DST
@@ -211,9 +303,9 @@ pub(super) fn mktime_local(broken_down: &mut libc::tm) -> Result<i64, MktimeErro
                 .checked_add(60 * 60 * dst_difference)
                 .ok_or(MktimeError::Overflow)?;
             let mut shifted = t;
-            let mut shifted_tm = unsafe { std::mem::zeroed::<libc::tm>() };
+            let mut shifted_tm = LocalTm::default();
             if !(TIME_MIN..=TIME_MAX).contains(&shifted)
-                || !convert_exact(&mut shifted, &mut shifted_tm)
+                || !convert_exact(&mut shifted, &mut shifted_tm, convert)
             {
                 return Err(MktimeError::Overflow);
             }
@@ -222,7 +314,7 @@ pub(super) fn mktime_local(broken_down: &mut libc::tm) -> Result<i64, MktimeErro
         }
     }
 
-    let (canonical_time, canonical) = finish(t, converted, sec, sec_requested)?;
+    let (canonical_time, canonical) = finish(t, converted, sec, sec_requested, convert)?;
     *broken_down = canonical;
     Ok(canonical_time)
 }
@@ -231,10 +323,11 @@ pub(super) fn mktime_local(broken_down: &mut libc::tm) -> Result<i64, MktimeErro
 /// canonical broken-down time.
 fn finish(
     mut t: i64,
-    mut converted: libc::tm,
+    mut converted: LocalTm,
     sec: i64,
     sec_requested: i64,
-) -> Result<(i64, libc::tm), MktimeError> {
+    convert: fn(i64) -> Result<LocalTm, MktimeError>,
+) -> Result<(i64, LocalTm), MktimeError> {
     if sec_requested != i64::from(converted.tm_sec) {
         let mut sec_adjustment = i64::from(sec == 0 && converted.tm_sec == 60);
         sec_adjustment -= sec;
@@ -244,8 +337,8 @@ fn finish(
             return Err(MktimeError::Overflow);
         }
         let mut adjusted = t;
-        let mut adjusted_tm = unsafe { std::mem::zeroed::<libc::tm>() };
-        ranged_convert(&mut adjusted, &mut adjusted_tm)?;
+        let mut adjusted_tm = LocalTm::default();
+        ranged_convert(&mut adjusted, &mut adjusted_tm, convert)?;
         t = adjusted;
         converted = adjusted_tm;
     }
@@ -259,7 +352,7 @@ fn finish(
 #[allow(clippy::too_many_arguments)]
 fn search_neighboring_isdst(
     t: &mut i64,
-    converted: &mut libc::tm,
+    converted: &mut LocalTm,
     year: i64,
     yday: i64,
     hour: i64,
@@ -267,6 +360,7 @@ fn search_neighboring_isdst(
     sec: i64,
     requested_isdst: i64,
     delta_bound: i64,
+    convert: fn(i64) -> Result<LocalTm, MktimeError>,
 ) -> Result<bool, MktimeError> {
     let mut delta = DST_PROBE_STRIDE;
     while delta < delta_bound {
@@ -275,8 +369,8 @@ fn search_neighboring_isdst(
                 continue;
             };
             let mut candidate_time = candidate;
-            let mut candidate_tm = unsafe { std::mem::zeroed::<libc::tm>() };
-            ranged_convert(&mut candidate_time, &mut candidate_tm)?;
+            let mut candidate_tm = LocalTm::default();
+            ranged_convert(&mut candidate_time, &mut candidate_tm, convert)?;
             if isdst_differ(requested_isdst, i64::from(candidate_tm.tm_isdst)) {
                 continue;
             }
@@ -289,8 +383,8 @@ fn search_neighboring_isdst(
                 continue;
             }
             let mut guess_time = guess;
-            let mut guess_tm = unsafe { std::mem::zeroed::<libc::tm>() };
-            match ranged_convert(&mut guess_time, &mut guess_tm) {
+            let mut guess_tm = LocalTm::default();
+            match ranged_convert(&mut guess_time, &mut guess_tm, convert) {
                 Ok(()) => {
                     *t = guess_time;
                     *converted = guess_tm;
@@ -311,8 +405,12 @@ fn search_neighboring_isdst(
 /// [`ranged_convert`], failure is not range-searched and always becomes
 /// `EOVERFLOW` at the caller (glibc time/mktime.c, "overwrites any earlier
 /// conversion error").
-fn convert_exact(t: &mut i64, tm: &mut libc::tm) -> bool {
-    match localtime_r(*t) {
+fn convert_exact(
+    t: &mut i64,
+    tm: &mut LocalTm,
+    convert: fn(i64) -> Result<LocalTm, MktimeError>,
+) -> bool {
+    match convert(*t) {
         Ok(converted) => {
             *tm = converted;
             true
@@ -321,11 +419,15 @@ fn convert_exact(t: &mut i64, tm: &mut libc::tm) -> bool {
     }
 }
 
-/// `ranged_convert` (lib/mktime.c:283-324): convert T with `localtime_r`,
+/// `ranged_convert` (lib/mktime.c:283-324): convert T with `convert`,
 /// binary-searching toward zero if it is outside `time_t`'s range.
-fn ranged_convert(t: &mut i64, tm: &mut libc::tm) -> Result<(), MktimeError> {
+fn ranged_convert(
+    t: &mut i64,
+    tm: &mut LocalTm,
+    convert: fn(i64) -> Result<LocalTm, MktimeError>,
+) -> Result<(), MktimeError> {
     let t1 = (*t).clamp(TIME_MIN, TIME_MAX);
-    match localtime_r(t1) {
+    match convert(t1) {
         Ok(converted) => {
             *t = t1;
             *tm = converted;
@@ -337,13 +439,13 @@ fn ranged_convert(t: &mut i64, tm: &mut libc::tm) -> Result<(), MktimeError> {
 
     let mut bad = t1;
     let mut ok = 0i64;
-    let mut ok_tm: Option<libc::tm> = None;
+    let mut ok_tm: Option<LocalTm> = None;
     loop {
         let mid = long_int_avg(ok, bad);
         if mid == ok || mid == bad {
             break;
         }
-        match localtime_r(mid) {
+        match convert(mid) {
             Ok(converted) => {
                 ok = mid;
                 ok_tm = Some(converted);
@@ -362,7 +464,8 @@ fn ranged_convert(t: &mut i64, tm: &mut libc::tm) -> Result<(), MktimeError> {
     }
 }
 
-fn localtime_r(t: i64) -> Result<libc::tm, MktimeError> {
+#[cfg(unix)]
+fn localtime_r_unix_full(t: i64) -> Result<libc::tm, MktimeError> {
     let value: libc::time_t = t as libc::time_t;
     let mut tm = unsafe { std::mem::zeroed::<libc::tm>() };
     // SAFETY: both pointers are valid for the duration of the call.
@@ -378,6 +481,30 @@ fn localtime_r(t: i64) -> Result<libc::tm, MktimeError> {
     } else {
         Err(MktimeError::Invalid)
     }
+}
+
+#[cfg(unix)]
+fn localtime_r_unix(t: i64) -> Result<LocalTm, MktimeError> {
+    localtime_r_unix_full(t).map(LocalTm::from)
+}
+
+#[cfg(windows)]
+fn localtime_r_windows(t: i64) -> Result<LocalTm, MktimeError> {
+    let instant =
+        super::local_zone::LocalZone::resolve_local(t).map_err(|_| MktimeError::Overflow)?;
+    let tm_year =
+        i32::try_from(instant.time.year - YEAR_BASE).map_err(|_| MktimeError::Overflow)?;
+    Ok(LocalTm {
+        tm_sec: instant.time.sec as i32,
+        tm_min: instant.time.min as i32,
+        tm_hour: instant.time.hour as i32,
+        tm_mday: instant.time.day as i32,
+        tm_mon: (instant.time.month - 1) as i32,
+        tm_year,
+        tm_wday: instant.time.dow as i32,
+        tm_yday: instant.yday,
+        tm_isdst: instant.isdst,
+    })
 }
 
 /// Is YEAR (numbered as in `tm_year`, i.e. years since 1900) a leap year?
@@ -418,7 +545,7 @@ fn ydhms_diff(
 }
 
 /// `tm_diff` (lib/mktime.c:252-263).
-fn tm_diff(year: i64, yday: i64, hour: i64, min: i64, sec: i64, tm: &libc::tm) -> i64 {
+fn tm_diff(year: i64, yday: i64, hour: i64, min: i64, sec: i64, tm: &LocalTm) -> i64 {
     ydhms_diff(
         year,
         yday,

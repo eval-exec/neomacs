@@ -536,6 +536,9 @@ fn a_second_worlds_sync_collection_completes_while_the_first_marks() {
         let second = Context::new(crate::test_utils::unit_runtime());
         let parked_second = second.park_for_test();
         let mut first = parked_first.resume_for_test().expect("resume first");
+        // Concurrent marking cannot stay in flight while GC stress forces
+        // synchronous collections at every safe point.
+        first.gc_stress = false;
         let mut started = false;
         // A generational heap runs up to 64 minors before a concurrent major.
         for _ in 0..4096 {

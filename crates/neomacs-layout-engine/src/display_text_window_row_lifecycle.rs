@@ -260,6 +260,7 @@ pub(crate) struct TextWindowBeginRequest {
     selected: bool,
     first_row: DisplayTextRowBegin,
     source_extent: crate::types::WindowSourceExtent,
+    growing_row_capacity: bool,
     bidi_paragraph_directions: crate::bidi::ParagraphDirections,
     text_geometry_units: neomacs_display_protocol::glyph_matrix::TextGeometryUnits,
     content_kind: neovm_core::window::SnapshotContentKind,
@@ -592,6 +593,7 @@ impl TextWindowBeginRequest {
             selected,
             first_row,
             source_extent: crate::types::WindowSourceExtent::Viewport,
+            growing_row_capacity: false,
             bidi_paragraph_directions: crate::bidi::ParagraphDirections::default(),
             text_geometry_units: neomacs_display_protocol::glyph_matrix::TextGeometryUnits::default(
             ),
@@ -617,6 +619,11 @@ impl TextWindowBeginRequest {
 
     pub(crate) fn with_source_extent(mut self, extent: crate::types::WindowSourceExtent) -> Self {
         self.source_extent = extent;
+        self
+    }
+
+    pub(crate) fn with_growing_row_capacity(mut self, growing: bool) -> Self {
+        self.growing_row_capacity = growing;
         self
     }
 
@@ -665,13 +672,12 @@ impl TextWindowBeginRequest {
                 bidi_paragraph_directions: self.bidi_paragraph_directions,
                 text_geometry_units: self.text_geometry_units,
                 content_kind: self.content_kind,
-                row_capacity: match self.source_extent {
-                    crate::types::WindowSourceExtent::Viewport => {
-                        crate::output::window_request::OutputWindowRowCapacity::Fixed
-                    }
-                    crate::types::WindowSourceExtent::AccessibleEnd => {
-                        crate::output::window_request::OutputWindowRowCapacity::Growing
-                    }
+                row_capacity: if self.growing_row_capacity
+                    || self.source_extent == crate::types::WindowSourceExtent::AccessibleEnd
+                {
+                    crate::output::window_request::OutputWindowRowCapacity::Growing
+                } else {
+                    crate::output::window_request::OutputWindowRowCapacity::Fixed
                 },
             },
         );

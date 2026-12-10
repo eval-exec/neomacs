@@ -73,7 +73,7 @@ fn verify_list(heap: &TaggedHeap, mut head: Value, expected: usize) {
         // authority retains this fully initialized list through inspection.
         unsafe {
             let cell = &*head.as_cons_ptr().expect("micro result is a list");
-            assert_eq!(cell.car.as_fixnum(), Some(CAR));
+            assert_eq!(cell.car().as_fixnum(), Some(CAR));
             head = cell.cdr();
         }
     }

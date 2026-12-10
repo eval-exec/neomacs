@@ -164,7 +164,7 @@ fn forgetting_callback_reference_still_closes_slice_and_roots_the_alias_chain() 
                 // bank-only chain, with no SharedRoot to hide a missing root.
                 unsafe {
                     let cell = &*cursor.as_cons_ptr().unwrap();
-                    assert_eq!(cell.car.as_fixnum(), Some(8123));
+                    assert_eq!(cell.car().as_fixnum(), Some(8123));
                     cursor = cell.cdr();
                 }
             }
@@ -493,7 +493,7 @@ fn two_owner_branded_slice_allocator_stress() {
                                 // SAFETY: stopped exact images retain both complete
                                 // chains; no owner has run or cell-write authority.
                                 let cell = unsafe { &*cursor.as_cons_ptr().unwrap() };
-                                assert_eq!(cell.car.as_fixnum(), Some(8123));
+                                assert_eq!(cell.car().as_fixnum(), Some(8123));
                                 // SAFETY: the same stopped, fully initialized cell remains live.
                                 cursor = unsafe { cell.cdr() };
                             }

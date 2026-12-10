@@ -134,7 +134,7 @@ fn allocator_young_fixture_minor(
                 assert_eq!(owner.trailer().is_old(index), cell.rooted);
                 // SAFETY: owned storage and completed sweep determine this cell;
                 // every worker remains blocked and cannot write it concurrently.
-                let car = unsafe { (*(cell.address as *const ConsCell)).car.get() };
+                let car = unsafe { (*(cell.address as *const ConsCell)).car() };
                 assert_eq!(
                     car.bits(),
                     if cell.rooted {
@@ -229,8 +229,8 @@ fn young_three_mutators_allocate_shared_blocks_across_eighty_minors() {
                                 // SAFETY: initialize privately before channel
                                 // publication, without any global test lock.
                                 unsafe {
-                                    (*cell).car.set_plain(TaggedValue::T);
-                                    (*cell).set_cdr(TaggedValue::NIL);
+                                    (*cell).set_car_plain_for_test(TaggedValue::T);
+                                    (*cell).store_cdr_for_gc_test(TaggedValue::NIL);
                                 }
                                 handed.push(HandedCell {
                                     address: cell as usize,
@@ -335,8 +335,8 @@ fn young_log_from_exited_worker_survives_until_minor_capture() {
                 for index in 0..2 {
                     // SAFETY: worker privately owns this reserved run.
                     unsafe {
-                        (*run.add(index)).car.set_plain(TaggedValue::T);
-                        (*run.add(index)).set_cdr(TaggedValue::NIL);
+                        (*run.add(index)).set_car_plain_for_test(TaggedValue::T);
+                        (*run.add(index)).store_cdr_for_gc_test(TaggedValue::NIL);
                     }
                 }
                 // SAFETY: third cell is an exclusive unhanded suffix.
@@ -394,8 +394,8 @@ fn young_admission_retains_preexisting_carve_for_next_minor() {
     for index in 0..2 {
         // SAFETY: initialize both handed cells before closing the grant.
         unsafe {
-            (*run.add(index)).car.set_plain(TaggedValue::T);
-            (*run.add(index)).set_cdr(TaggedValue::NIL);
+            (*run.add(index)).set_car_plain_for_test(TaggedValue::T);
+            (*run.add(index)).store_cdr_for_gc_test(TaggedValue::NIL);
         }
     }
     // SAFETY: exclusive unhanded suffix is refunded before admission.

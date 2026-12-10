@@ -125,6 +125,42 @@ pub mod owner_escape_contract {
     }
 }
 
+/// Contract-fixture names for the B9 load witness: a load body takes a
+/// `LoadTurn`, and `with_load_turn` is its only mint. Production builds keep
+/// these crate-private; the items stay `#[doc(hidden)]`.
+#[cfg(feature = "contract-fixtures")]
+#[doc(hidden)]
+pub mod load_turn_contract {
+    use crate::emacs_core::eval::Context;
+    pub use crate::emacs_core::eval::world::load_turn::LoadTurn;
+
+    /// The production mint, unchanged.
+    pub fn with_load_turn<R>(
+        ctx: &mut Context,
+        body: impl for<'turn> FnOnce(&mut Context, LoadTurn<'turn>) -> R,
+    ) -> R {
+        ctx.with_load_turn(body)
+    }
+
+    /// The production load body (GNU `Fload` from the `Vloads_in_progress`
+    /// check on), called with the turn it requires.
+    pub fn load_in_turn(
+        ctx: &mut Context,
+        turn: LoadTurn<'_>,
+        path: &std::path::Path,
+    ) -> Result<neovm_value::value::Value, neovm_value::error::EvalError> {
+        let name = crate::emacs_core::load::load_path_lisp_string(path);
+        crate::emacs_core::load::load_file_with_requested_and_found_options(
+            ctx,
+            turn,
+            path,
+            &name,
+            &name,
+            crate::emacs_core::load::LoadOptions::EXPLICIT,
+        )
+    }
+}
+
 /// Contract-fixture names for the dormant E4-P2 C1 owner-slab lease.
 /// Production builds keep these types crate-private; items stay `#[doc(hidden)]`.
 #[cfg(feature = "contract-fixtures")]

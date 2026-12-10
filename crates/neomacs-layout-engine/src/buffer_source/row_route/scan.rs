@@ -1251,7 +1251,7 @@ impl<B: LayoutBufferView + ?Sized> DisplayReplacementExtentLookup
     fn extent_next_property_change(&self, at: CharPos0) -> CharPos0 {
         let byte = self.buffer.layout_char_pos_to_emacs_byte_pos(at);
         self.buffer
-            .layout_next_text_prop_change_after_emacs_byte_pos(byte)
+            .layout_next_text_prop_boundary_after_emacs_byte_pos(byte)
             .map(|change| change.get())
             .filter(|&change| change > byte.get())
             .map(|change| {
@@ -1276,11 +1276,16 @@ pub(super) fn routed_row_replacement_scan<B: LayoutBufferView>(
         DisplayPropertyObject, DisplayReplacementProperty, classify_display_property_at,
     };
 
+    let display_prop = Value::symbol(crate::fixed_symbols::DISPLAY);
+    if !buffer.layout_text_prop_present_anywhere(display_prop) {
+        return Ok(RoutedRowDisplayScan {
+            replacements: Vec::new(),
+            hazards: Vec::new(),
+        });
+    }
+
     let display_prop_at = |byte: usize| {
-        buffer.layout_text_prop_at_emacs_byte_pos(
-            EmacsBytePos::new(byte),
-            Value::symbol(&crate::fixed_symbols::DISPLAY),
-        )
+        buffer.layout_text_prop_at_emacs_byte_pos(EmacsBytePos::new(byte), display_prop)
     };
     let char_offset_at = |byte: usize| -> Result<usize, RouteRefusal> {
         buffer
@@ -1291,7 +1296,7 @@ pub(super) fn routed_row_replacement_scan<B: LayoutBufferView>(
     };
     let next_change_after = |byte: usize| {
         buffer
-            .layout_next_text_prop_change_after_emacs_byte_pos(EmacsBytePos::new(byte))
+            .layout_next_text_prop_boundary_after_emacs_byte_pos(EmacsBytePos::new(byte))
             .map(|change| change.get())
             .filter(|&change| change > byte)
     };

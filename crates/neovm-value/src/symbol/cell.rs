@@ -911,14 +911,17 @@ impl LispSymbol {
         self.flags.set_interned(i);
     }
 
-    /// GNU `s.declared_special`.
+    /// GNU `s.declared_special`. Return whether the flag changed; the owning
+    /// Obarray records that transition in its declaration clock. A detached
+    /// symbol has no World identity and cannot notify an unrelated owner.
     #[inline]
     #[doc(hidden)]
-    pub fn set_declared_special(&mut self, v: bool) {
-        if self.flags.declared_special() != v {
-            self.flags.set_declared_special(v);
-            super::note_special_var_epoch_mutation();
+    pub fn set_declared_special(&mut self, v: bool) -> bool {
+        if self.flags.declared_special() == v {
+            return false;
         }
+        self.flags.set_declared_special(v);
+        true
     }
 
     /// See `SymbolFlags::RUNTIME_PROJECTED_BIT`.
@@ -1183,8 +1186,8 @@ impl<'a> CellWrite<'a> {
     /// See [`LispSymbol::set_declared_special`]; `defvar_*` sets it with the
     /// forwarder.
     #[inline]
-    pub(super) fn set_declared_special(&mut self, v: bool) {
-        self.sym.set_declared_special(v);
+    pub(super) fn set_declared_special(&mut self, v: bool) -> bool {
+        self.sym.set_declared_special(v)
     }
 
     /// The cell's current arm, as the transitions that arm allows.

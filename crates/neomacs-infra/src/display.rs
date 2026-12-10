@@ -12,9 +12,55 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+static NEXT_WESTON_SOCKET_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Arrange for a spawned compositor child to receive `SIGKILL` automatically if
+/// its parent test process dies abruptly (e.g. nextest timeout or `SIGKILL`),
+/// so no orphaned headless compositor outlives the test.
+#[cfg(target_os = "linux")]
+fn configure_parent_death_signal(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+
+    const PR_SET_PDEATHSIG: std::ffi::c_int = 1;
+    const SIGKILL: std::ffi::c_int = 9;
+
+    unsafe extern "C" {
+        fn prctl(
+            option: std::ffi::c_int,
+            arg2: std::ffi::c_ulong,
+            arg3: std::ffi::c_ulong,
+            arg4: std::ffi::c_ulong,
+            arg5: std::ffi::c_ulong,
+        ) -> std::ffi::c_int;
+        fn getppid() -> i32;
+        fn _exit(status: std::ffi::c_int) -> !;
+    }
+
+    let parent_pid = std::process::id() as i32;
+    // SAFETY: `prctl(PR_SET_PDEATHSIG, SIGKILL)`, `getppid()`, and `_exit(1)`
+    // are async-signal-safe syscalls valid between `fork` and `exec`. Checking
+    // `getppid() != parent_pid` immediately after `prctl` closes the race where
+    // the parent exits between `fork` and `prctl`.
+    unsafe {
+        command.pre_exec(move || {
+            if prctl(PR_SET_PDEATHSIG, SIGKILL as std::ffi::c_ulong, 0, 0, 0) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if getppid() != parent_pid {
+                _exit(1);
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn configure_parent_death_signal(_command: &mut Command) {}
 
 /// Output resolution and compositor scale are one test environment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,8 +188,10 @@ pub fn start_weston_pixman_xwayland(artifact_root: &Path) -> io::Result<DisplayS
     let runtime_dir = runtime_directory.address.clone();
     fs::create_dir_all(artifact_root)?;
     let log_path = artifact_root.join("weston-pixman-xwayland.log");
-    let socket = format!("neomacs-infra-weston-{}", std::process::id());
-    let mut child = Command::new("weston")
+    let seq = NEXT_WESTON_SOCKET_SEQ.fetch_add(1, Ordering::Relaxed);
+    let socket = format!("neomacs-infra-weston-{}-{seq}", std::process::id());
+    let mut command = Command::new("weston");
+    command
         .arg("--config")
         .arg(crate::crate_root!().join("fixtures/weston-headless.ini"))
         .arg("--backend=headless")
@@ -156,9 +204,12 @@ pub fn start_weston_pixman_xwayland(artifact_root: &Path) -> io::Result<DisplayS
         .arg("--scale=1")
         .arg(format!("--log={}", log_path.display()))
         .env("XDG_RUNTIME_DIR", &runtime_dir)
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("DISPLAY")
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    configure_parent_death_signal(&mut command);
+    let mut child = command.spawn()?;
     let socket_path = runtime_dir.join(&socket);
     match wait_for_path_for_child(&socket_path, &mut child, Duration::from_secs(5))? {
         WaitForPathOutcome::Ready => {}
@@ -223,7 +274,8 @@ pub fn start_weston_with_desktop(
     fs::create_dir_all(artifact_root)?;
     let log_path = artifact_root.join("weston-headless.log");
 
-    let socket = format!("neomacs-infra-weston-{}", std::process::id());
+    let seq = NEXT_WESTON_SOCKET_SEQ.fetch_add(1, Ordering::Relaxed);
+    let socket = format!("neomacs-infra-weston-{}-{seq}", std::process::id());
     let mut command = Command::new("weston");
     match desktop {
         WestonDesktop::Solid => {
@@ -235,7 +287,7 @@ pub fn start_weston_with_desktop(
             command.arg("--no-config");
         }
     }
-    let mut child = command
+    command
         .arg("--backend=headless")
         .arg("--renderer=pixman")
         .arg(format!("--socket={socket}"))
@@ -259,9 +311,12 @@ pub fn start_weston_with_desktop(
         // than assuming it, or it will break the runner again.
         .arg(format!("--log={}", log_path.display()))
         .env("XDG_RUNTIME_DIR", runtime_dir)
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("DISPLAY")
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    configure_parent_death_signal(&mut command);
+    let mut child = command.spawn()?;
 
     let socket_path = runtime_dir.join(&socket);
     match wait_for_path_for_child(&socket_path, &mut child, Duration::from_secs(5))? {
@@ -1008,7 +1063,7 @@ pub fn start_sway(artifact_root: &Path, config: &str) -> io::Result<DisplaySessi
     let renderer =
         std::env::var("NEOMACS_GUI_SWAY_RENDERER").unwrap_or_else(|_| "pixman".to_owned());
     fs::write(artifact_root.join("sway-renderer-request"), &renderer)?;
-    let mut pending = PendingSwaySession::default();
+    let mut pending = PendingCompositorChild::default();
     let child = Command::new(&program)
         .args(["--unsupported-gpu", "--config"])
         .arg(&config_path)
@@ -1069,13 +1124,14 @@ pub fn start_sway(artifact_root: &Path, config: &str) -> io::Result<DisplaySessi
     }
 }
 
-/// Own every partially-started sway resource until its socket appears.
+/// Own a partially-started compositor child until its socket appears and
+/// ownership transfers into a [`DisplaySession`].
 #[derive(Default)]
-struct PendingSwaySession {
+struct PendingCompositorChild {
     child: Option<Child>,
 }
 
-impl PendingSwaySession {
+impl PendingCompositorChild {
     fn into_session(mut self, env: Vec<(String, String)>, held: fs::File) -> DisplaySession {
         DisplaySession {
             child: self.child.take(),
@@ -1087,12 +1143,89 @@ impl PendingSwaySession {
     }
 }
 
-impl Drop for PendingSwaySession {
+impl Drop for PendingCompositorChild {
     fn drop(&mut self) {
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+}
+
+/// Start a private headless `labwc` compositor for tests that require
+/// protocols Weston omits (such as `xdg-toplevel-icon-v1`).
+///
+/// Each call creates an isolated [`RuntimeDirectory`] addressed via `/proc` on
+/// Linux so concurrent test processes never collide on `WAYLAND_DISPLAY` or
+/// exceed `sockaddr_un`'s path limit. Dropping the returned [`DisplaySession`]
+/// kills `labwc`, reaps it, and removes its private runtime directory.
+pub fn start_labwc_headless(artifact_root: &Path) -> io::Result<DisplaySession> {
+    fs::create_dir_all(artifact_root)?;
+    let runtime_directory = RuntimeDirectory::new(artifact_root)?;
+    let runtime_dir = runtime_directory.address.clone();
+    let log_path = artifact_root.join("labwc-headless.log");
+    let log = fs::File::create(&log_path)?;
+    let program = std::env::var_os("NEOMACS_GUI_LABWC").unwrap_or_else(|| "labwc".into());
+
+    let mut pending = PendingCompositorChild::default();
+    let mut command = Command::new(&program);
+    command
+        .env("XDG_RUNTIME_DIR", &runtime_dir)
+        .env("WLR_BACKENDS", "headless")
+        .env("WLR_RENDERER", "pixman")
+        .env("WLR_LIBINPUT_NO_DEVICES", "1")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("DISPLAY")
+        .stdout(Stdio::from(log.try_clone()?))
+        .stderr(Stdio::from(log));
+    configure_parent_death_signal(&mut command);
+    pending.child = Some(command.spawn()?);
+
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        if let Some(status) = pending
+            .child
+            .as_mut()
+            .expect("pending labwc owns its child")
+            .try_wait()?
+        {
+            return Err(io::Error::other(format!(
+                "labwc exited ({status}) before creating Wayland socket; log: {}",
+                read_log_tail(&log_path)
+            )));
+        }
+        if let Some(socket) = fs::read_dir(&runtime_directory.path)?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|p| {
+                let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+                matches!(name, Some(n) if n.starts_with("wayland-") && !n.ends_with(".lock"))
+            })
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        {
+            return Ok(DisplaySession {
+                child: pending.child.take(),
+                env: vec![
+                    ("XDG_RUNTIME_DIR".to_string(), path_to_string(&runtime_dir)),
+                    ("WAYLAND_DISPLAY".to_string(), socket),
+                    locale_pin(),
+                ],
+                cleanup_dir: None,
+                runtime_directory: Some(runtime_directory),
+                _held_directory: None,
+            });
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "labwc socket absent below {}: {}",
+                    runtime_directory.path.display(),
+                    read_log_tail(&log_path)
+                ),
+            ));
+        }
+        thread::sleep(Duration::from_millis(25));
     }
 }
 

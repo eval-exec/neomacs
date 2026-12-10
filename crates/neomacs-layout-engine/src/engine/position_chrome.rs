@@ -44,6 +44,7 @@ impl MeasuredPositionChrome {
         font_metrics: &mut Option<crate::font::metrics::FontMetricsService>,
         geometry: WindowFrameGeometry,
         pass_records: &mut crate::pass_records::PassRecords,
+        captured_chrome: &mut crate::display_status_line::CapturedChromeOutputs,
     ) -> Result<Self, MeasurementFailure> {
         let window = neovm_core::window::WindowId(params.window_id as u64);
         let buffer = neovm_core::buffer::BufferId(params.buffer_id);
@@ -120,7 +121,9 @@ impl MeasuredPositionChrome {
             evaluator,
             services,
             None,
-            crate::display_status_line::WindowChromeEvalMode::Converging { captured: None },
+            crate::display_status_line::WindowChromeEvalMode::ReplayOrCapture {
+                captured: captured_chrome,
+            },
             pass_records,
         ));
         if evaluator.has_mode_line_display_flow() {
@@ -276,6 +279,7 @@ impl Request {
 pub(super) struct QueryRun<'run> {
     engine: &'run mut LayoutEngine,
     evaluator: &'run mut neovm_core::emacs_core::Context,
+    lisp_ledger: &'run mut super::RedisplayLispLedger,
     request: Request,
     prepared: QueryPreparation,
 }
@@ -295,11 +299,13 @@ impl<'run> QueryRun<'run> {
     pub(super) fn new(
         engine: &'run mut LayoutEngine,
         evaluator: &'run mut neovm_core::emacs_core::Context,
+        lisp_ledger: &'run mut super::RedisplayLispLedger,
         request: Request,
     ) -> Self {
         Self {
             engine,
             evaluator,
+            lisp_ledger,
             request,
             prepared: QueryPreparation::Pending,
         }
@@ -369,6 +375,7 @@ impl<'run> QueryRun<'run> {
             &accepted,
             purpose,
             fonts.resolver.gui_distant_cache(),
+            Some(&self.engine.pending_sync_images),
         )
         .ok_or(MeasurementFailure::SourceChanged)?;
         let geometry = WindowFrameGeometryRequest::new(
@@ -392,6 +399,7 @@ impl<'run> QueryRun<'run> {
             &mut self.engine.font_metrics,
             geometry,
             &mut self.engine.pass_records,
+            &mut self.lisp_ledger.captured_chrome_outputs,
         );
         // An invalid-face diagnostic from an earlier row survives a later
         // deferred exit or source refusal, just as in the canonical renderer.
@@ -411,6 +419,7 @@ impl<'run> QueryRun<'run> {
             &accepted,
             purpose,
             fonts.resolver.gui_distant_cache(),
+            Some(&self.engine.pending_sync_images),
         )
         .ok_or(MeasurementFailure::SourceChanged)?;
         chrome.validate_owner(frame, &inputs.window)?;
@@ -479,6 +488,7 @@ impl<'run> QueryRun<'run> {
                 None,
                 &rows_face_services::NoopFaceServiceFactory,
                 chrome,
+                Some(self.lisp_ledger),
             )
             .into_query()
     }

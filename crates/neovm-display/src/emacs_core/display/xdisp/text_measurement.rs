@@ -1,5 +1,6 @@
 //! Displayed text extents through the canonical offscreen row producer.
 use super::*;
+use crate::emacs_core::display_when::DisplayWhenContextExt;
 use crate::window::display::WindowDisplayContextExt;
 use crate::window::{WindowDisplaySnapshot, WindowLayoutQueryOutcome, WindowLayoutQueryScope};
 
@@ -24,13 +25,28 @@ impl TextMeasurement {
         self,
         eval: &mut neovm_eval::emacs_core::eval::Context,
     ) -> Result<RegionTextMetrics, Flow> {
+        // GNU initializes this iterator under the measured buffer's remapped
+        // default face. Keep the canonical frame cell when no remap is active.
+        let cell = eval
+            .with_display_buffer_current(self.buffer, |eval| {
+                super::super::font::resolve_current_buffer_remapped_default_face_font(
+                    eval, self.frame,
+                )
+            })??
+            .map_or(self.cell, |font| {
+                TextCellPixels::new(
+                    font.font.char_width(),
+                    font.font.line_height(),
+                    font.font.metrics.ascent as f32,
+                )
+            });
         region_text_metrics_with_display(
             eval,
             self.frame,
             self.buffer,
             self.range,
             self.trim,
-            self.cell,
+            cell,
             self.columns,
             self.edge,
             self.rewind_edge,

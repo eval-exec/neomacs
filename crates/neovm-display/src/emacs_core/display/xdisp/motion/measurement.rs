@@ -28,16 +28,35 @@ pub(super) fn source_line_start(buffer: &Buffer, pos: EmacsBytePos) -> EmacsByte
     static DISPLAY_PROPERTY: WellKnown = WellKnown::Display;
     static INVISIBLE_PROPERTY: WellKnown = WellKnown::Invisible;
     let properties = [
-        Value::symbol(&DISPLAY_PROPERTY),
-        Value::symbol(&INVISIBLE_PROPERTY),
+        (
+            Value::symbol(DISPLAY_PROPERTY),
+            buffer.text_props_has_property_anywhere(Value::symbol(DISPLAY_PROPERTY)),
+            buffer
+                .overlays()
+                .may_contain_property(Value::symbol(DISPLAY_PROPERTY)),
+        ),
+        (
+            Value::symbol(INVISIBLE_PROPERTY),
+            buffer.text_props_has_property_anywhere(Value::symbol(INVISIBLE_PROPERTY)),
+            buffer
+                .overlays()
+                .may_contain_property(Value::symbol(INVISIBLE_PROPERTY)),
+        ),
     ];
+    if properties
+        .iter()
+        .all(|&(_, has_text, has_overlay)| !has_text && !has_overlay)
+    {
+        return start;
+    }
     while start > region.start() {
         let newline = start.saturating_sub_len(EmacsByteLen::new(1));
         let mut owner_start = start;
-        for property in properties {
-            if buffer
-                .text_props_get_property_at_emacs_byte_pos(newline, property)
-                .is_some_and(|value| value.is_truthy())
+        for &(property, has_text, has_overlay) in &properties {
+            if has_text
+                && buffer
+                    .text_props_get_property_at_emacs_byte_pos(newline, property)
+                    .is_some_and(|value| value.is_truthy())
             {
                 owner_start = owner_start.min(
                     buffer
@@ -45,18 +64,20 @@ pub(super) fn source_line_start(buffer: &Buffer, pos: EmacsBytePos) -> EmacsByte
                         .unwrap_or(region.start()),
                 );
             }
-            for overlay in buffer.overlays().iter_overlays_at_emacs_byte_pos(newline) {
-                if buffer
-                    .overlays()
-                    .overlay_get_named(overlay, property)
-                    .is_some_and(|value| value.is_truthy())
-                {
-                    owner_start = owner_start.min(
-                        buffer
-                            .overlays()
-                            .overlay_start_emacs_byte_pos(overlay)
-                            .unwrap_or(start),
-                    );
+            if has_overlay {
+                for overlay in buffer.overlays().iter_overlays_at_emacs_byte_pos(newline) {
+                    if buffer
+                        .overlays()
+                        .overlay_get_named(overlay, property)
+                        .is_some_and(|value| value.is_truthy())
+                    {
+                        owner_start = owner_start.min(
+                            buffer
+                                .overlays()
+                                .overlay_start_emacs_byte_pos(overlay)
+                                .unwrap_or(start),
+                        );
+                    }
                 }
             }
         }
@@ -315,6 +336,8 @@ pub(super) fn resolve_with_snapshot_min_rows(
     };
     let mut count = NonZeroUsize::new(initial_rows).expect("nonzero initial row budget");
     let mut needs_points = request.goal_column.is_some();
+    let mut prev_progress: Option<(LispCharPos1, usize, Option<LispCharPos1>)> = None;
+    let mut widened_to_begv = false;
     loop {
         let Some(snapshot) = (if request.rows < 0 {
             if needs_points {
@@ -345,9 +368,11 @@ pub(super) fn resolve_with_snapshot_min_rows(
         }) else {
             return Ok(None);
         };
-        let (accessible, wrap) = motion_parameters(eval, request)
+        let (accessible, wrap_opt) = motion_parameters_opt_wrap(eval, request)
             .ok_or_else(|| failed("Buffer changed during display motion"))?;
-        match vertical_motion_on_rows(&snapshot, request, accessible, wrap) {
+        let (motion, resolved_wrap) =
+            vertical_motion_on_rows_with_lazy_wrap(eval, &snapshot, request, accessible, wrap_opt);
+        match motion {
             RowMotion::Complete(motion) | RowMotion::AccessibleBoundary(motion) => {
                 return Ok(Some((motion, snapshot)));
             }
@@ -357,14 +382,35 @@ pub(super) fn resolve_with_snapshot_min_rows(
             }
             RowMotion::NeedsPoints
             | RowMotion::NeedsGoalColumnRow { .. }
-            | RowMotion::NeedsMoreRows => {}
+            | RowMotion::NeedsMoreRows
+            | RowMotion::NeedsWrapInfo => {}
         }
         // GNU backs up through source lines and measures forward. Expand
         // geometrically only when the measured rows prove the region too short.
         let rows = snapshot_text_rows(&snapshot);
         if rows.is_empty() {
-            return Err(failed("Display motion measurement has no source rows"));
+            debug_assert!(false, "Display motion measurement produced no source rows");
+            tracing::error!(
+                "Display motion measurement produced no source rows for origin {:?}",
+                request.origin
+            );
+            let motion = MeasuredMotion {
+                target: request
+                    .origin
+                    .clamp(accessible.start_lisp(), accessible.end_lisp()),
+                moved: 0,
+            };
+            return Ok(Some((motion, snapshot)));
         }
+        let origin_idx = match snapshot_row_index_for_origin(
+            &rows,
+            request.origin,
+            accessible.end_lisp(),
+            Some(resolved_wrap),
+        ) {
+            OriginRowLookup::Found(idx) => Some(idx),
+            OriginRowLookup::NeedsWrapInfo | OriginRowLookup::Missing => None,
+        };
         let incomplete_eob_tail = request.rows > 0
             && request.goal_column.is_none()
             && matches!(
@@ -372,14 +418,16 @@ pub(super) fn resolve_with_snapshot_min_rows(
                 crate::window::EobOverlayMotionCoverage::Incomplete { anchor }
                     if anchor == accessible.end_lisp()
             )
-            && snapshot_row_index_for_pos_or_truncated_line(
-                &rows,
-                request.origin,
-                accessible.end_lisp(),
-            )
-            .is_some();
+            && origin_idx.is_some();
+        let last_end = rows.last().and_then(|row| row.end_buffer_pos);
+        let cur_progress = (start, rows.len(), last_end);
+        let stopped_without_exhausting_budget =
+            request.rows < 0 && rows.len() < count.get() && !incomplete_eob_tail;
+        let made_no_progress = prev_progress == Some(cur_progress) && !incomplete_eob_tail;
+        prev_progress = Some(cur_progress);
+
         if request.rows < 0
-            && let Some(origin_idx) = snapshot_row_index_for_pos(&rows, request.origin)
+            && let Some(origin_idx) = origin_idx
             && start > accessible.start_lisp()
         {
             let covered_rows = origin_idx.max(1);
@@ -395,22 +443,122 @@ pub(super) fn resolve_with_snapshot_min_rows(
                 .expect("validated source buffer");
             start = backtrack(buffer, start, extra_lines);
             backtrack_lines = backtrack_lines.saturating_add(extra_lines);
-        } else if rows.last().and_then(|row| row.end_buffer_pos) == Some(accessible.end_lisp())
-            && !incomplete_eob_tail
+        } else if (last_end == Some(accessible.end_lisp()) && !incomplete_eob_tail)
+            || stopped_without_exhausting_budget
+            || made_no_progress
         {
             // More rows cannot expose an origin missing from complete source
-            // coverage. An observed, unfinished EOB overlay is different: its
-            // source anchor is covered, but its physical traversal still needs
-            // rows. Do not terminate that query just because it reached ZV.
-            return Err(failed(
-                "Display motion origin is outside measured source coverage",
-            ));
+            // coverage, or after `RowsUntil`/`RowGeometryUntil` already stopped
+            // before exhausting `count`. Widen to BEGV once before degrading
+            // without signalling an internal Lisp error.
+            // Note: on forward queries (`request.rows >= 0`) in huge buffers,
+            // widening to BEGV and geometrically doubling `count` can lay out
+            // up to ~2x the buffer before settling; this path is only entered
+            // on unexpected coverage gaps (e.g. a backtrack landing inside a
+            // newline-spanning display replacement).
+            if !widened_to_begv && start > accessible.start_lisp() {
+                start = accessible.start_lisp();
+                widened_to_begv = true;
+                prev_progress = None;
+                continue;
+            }
+            debug_assert!(
+                false,
+                "Display motion origin {:?} is outside measured source coverage (start={:?}, rows={}, last_end={:?})",
+                request.origin,
+                start,
+                rows.len(),
+                last_end,
+            );
+            tracing::error!(
+                "Display motion origin {:?} is outside measured source coverage (start={:?}, rows={}, last_end={:?}); degrading without signalling",
+                request.origin,
+                start,
+                rows.len(),
+                last_end,
+            );
+            let motion =
+                degraded_motion_from_rows(&snapshot, &rows, request, accessible, resolved_wrap);
+            return Ok(Some((motion, snapshot)));
         }
         let Some(next_count) = count.get().checked_mul(2).and_then(NonZeroUsize::new) else {
-            return Err(failed(
-                "Display motion measurement exceeds the row address space",
-            ));
+            debug_assert!(
+                false,
+                "Display motion measurement exceeded row address space for origin {:?}",
+                request.origin
+            );
+            tracing::error!(
+                "Display motion measurement exceeded row address space for origin {:?}; degrading without signalling",
+                request.origin
+            );
+            let motion =
+                degraded_motion_from_rows(&snapshot, &rows, request, accessible, resolved_wrap);
+            return Ok(Some((motion, snapshot)));
         };
         count = next_count;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neovm_edit::buffer::EmacsByteRange;
+
+    /// Equivalence parity pin for `source_line_start`'s presence-gated branches
+    /// (all-absent fast return, overlay-only, and text-only). Passes on the
+    /// parent commit too, pinning behavioral equivalence across the RC4c gate.
+    #[test]
+    fn source_line_start_skips_unrelated_overlays_and_retreats_for_display_and_invisible_914() {
+        let mut eval = crate::test_utils::unit_context();
+        let buf_id = eval.edit.buffers.create_buffer("src-line-start-914");
+        let buf = eval.edit.buffers.get_mut(buf_id).expect("buffer");
+        buf.insert("line0\nline1\nline2\n");
+        // Face-only overlay covering the newline between line1 and line2 must
+        // not cause retreat past line2's start (byte 12).
+        let face_ov = Value::make_overlay(neovm_value::heap_types::OverlayDataInit {
+            serial: neovm_value::heap_types::OverlaySerialSource::Preserved(
+                neovm_value::heap_types::OverlaySerial::from_u64(1).unwrap(),
+            ),
+            plist: Value::list(vec![Value::symbol("face"), Value::symbol("bold")]),
+            buffer: Some(buf_id),
+            start: 6,
+            end: 14,
+            front_advance: false,
+            rear_advance: false,
+        });
+        buf.overlays_mut().insert_overlay(face_ov);
+        assert_eq!(
+            source_line_start(buf, EmacsBytePos::new(14)),
+            EmacsBytePos::new(12)
+        );
+
+        // Overlay carrying `invisible` across byte 11 (line1's newline) retreats to line1's start (byte 6).
+        let inv_ov = Value::make_overlay(neovm_value::heap_types::OverlayDataInit {
+            serial: neovm_value::heap_types::OverlaySerialSource::Preserved(
+                neovm_value::heap_types::OverlaySerial::from_u64(2).unwrap(),
+            ),
+            plist: Value::list(vec![Value::symbol("invisible"), Value::T]),
+            buffer: Some(buf_id),
+            start: 8,
+            end: 14,
+            front_advance: false,
+            rear_advance: false,
+        });
+        buf.overlays_mut().insert_overlay(inv_ov);
+        assert_eq!(
+            source_line_start(buf, EmacsBytePos::new(14)),
+            EmacsBytePos::new(6)
+        );
+
+        // Text property `display` across byte 5 (line0's newline) retreats all the way to byte 0.
+        buf.text_props_put_property_in_emacs_byte_range(
+            EmacsByteRange::new(EmacsBytePos::new(3), EmacsBytePos::new(8)),
+            Value::symbol("display"),
+            Value::string("X"),
+        );
+        assert_eq!(
+            source_line_start(buf, EmacsBytePos::new(14)),
+            EmacsBytePos::new(0)
+        );
     }
 }

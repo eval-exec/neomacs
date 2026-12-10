@@ -570,3 +570,19 @@ fn pentry_catalog_generated_dispatch_mappings_have_no_wildcard() {
         );
     }
 }
+
+/// r7 B9 (lead #22394): `require`, `load` and `autoload-do-load` must stay
+/// World-class. A World-class call runs its whole body inside the serial
+/// turn, which is released only at a ParkWait, where GNU releases its
+/// global lock. That turn is what serializes loads across owners (the
+/// shared `Vloads_in_progress` / `require_nesting_list` assume it). The
+/// `LoadTurn` witness pins it in the types: the load and require bodies take
+/// one, and `Context::with_load_turn` is its only mint (B9 Part 2,
+/// `load_turn_contracts`). A reclassification that let a load body run
+/// outside the turn fails here first.
+#[test]
+fn load_entry_points_stay_world_class_so_the_turn_serializes_loads() {
+    for name in ["require", "load", "autoload-do-load"] {
+        assert_eq!(parallel_class_of(name), ParallelClass::World, "{name}");
+    }
+}

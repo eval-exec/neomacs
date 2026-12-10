@@ -2393,6 +2393,7 @@ fn partial_invalidation_read_on_renderer_exit_is_a_named_invariant_7_exception()
         // admit a retire; a headerless data source registers one without
         // needing the renderer.
         let request = ImageResolveRequest {
+            font: neomacs_display_protocol::ImageFontContext::Standalone,
             spec: test_image_spec_identity("invariant-7"),
             source: ImageResolveSource::Data(ImageDataSource::Isolated(EncodedBytes::new(
                 b"not an image".to_vec(),
@@ -2457,6 +2458,7 @@ fn clear_then_failed_load_then_renderer_exit_is_zero() {
             cleared_after_presentation: 0,
         });
         let request = ImageResolveRequest {
+            font: neomacs_display_protocol::ImageFontContext::Standalone,
             spec: test_image_spec_identity("after-clear-load"),
             source: ImageResolveSource::Data(ImageDataSource::Isolated(EncodedBytes::new(
                 b"not an image".to_vec(),
@@ -2563,6 +2565,7 @@ fn post_clear_ready_load_invalidates_the_known_zero() {
         cleared_after_presentation: 0,
     });
     let request = ImageResolveRequest {
+        font: neomacs_display_protocol::ImageFontContext::Standalone,
         spec: test_image_spec_identity("after-clear-ready"),
         source: ImageResolveSource::Data(ImageDataSource::Isolated(EncodedBytes::new(
             b"not an image".to_vec(),
@@ -2789,6 +2792,54 @@ fn gui_startup_font_keeps_lisp_arguments_and_ignores_option_looking_operands() {
         startup.forwarded_args.last().map(String::as_str),
         Some("--font=ignored")
     );
+}
+
+#[test]
+fn windows_startup_resources_strip_exe_from_invocation_name() {
+    let default_opts = parse_startup_options(["neomacs.exe"].map(str::to_owned)).unwrap();
+    assert_eq!(
+        default_opts
+            .gui
+            .font_resource_query_for_platform("neomacs.exe", true)
+            .name,
+        "neomacs.font"
+    );
+    assert_eq!(
+        default_opts
+            .gui
+            .font_resource_query_for_platform("neomacs-0.0.22.exe", true)
+            .name,
+        "neomacs-0_0_22.font"
+    );
+    assert_eq!(
+        default_opts
+            .gui
+            .font_resource_query_for_platform("neomacs.bin", false)
+            .name,
+        "neomacs-bin.font"
+    );
+
+    let named_opts =
+        parse_startup_options(["neomacs.exe", "-name", "my.app"].map(str::to_owned)).unwrap();
+    assert_eq!(
+        named_opts
+            .gui
+            .font_resource_query_for_platform("neomacs.exe", true)
+            .name,
+        "my_app.font"
+    );
+
+    #[cfg(windows)]
+    {
+        let xrm_opts = parse_startup_options(
+            ["neomacs.exe", "-Q", "-xrm", "neomacs.font: Consolas-11"].map(str::to_owned),
+        )
+        .unwrap();
+        assert_eq!(
+            xrm_opts.gui.prepare("neomacs.exe").1.as_deref(),
+            Some("Consolas-11")
+        );
+    }
 }
 
 fn gui_startup_with_args(args: &[&str]) -> StartupOptions {
@@ -3872,6 +3923,7 @@ fn primary_image_catalog_lookup_returns_pending_without_waiting_for_render_threa
     let repo_root = neomacs_infra::workspace_root();
     let image_path = repo_root.join("test/data/image/blank-100x200.png");
     let request = ImageResolveRequest {
+        font: neomacs_display_protocol::ImageFontContext::Standalone,
         spec: test_image_spec_identity(image_path.to_str().expect("utf8 path")),
         source: ImageResolveSource::File(ImageFileName::from_utf8(
             image_path.to_str().expect("utf8 path"),
@@ -3938,6 +3990,7 @@ fn primary_image_catalog_pending_layout_updates_when_the_decode_completes() {
     let image_metadata = Arc::new(ImageRenderState::default());
     let catalog = test_image_catalog(&cmd_tx, Arc::clone(&image_metadata));
     let request = ImageResolveRequest {
+        font: neomacs_display_protocol::ImageFontContext::Standalone,
         spec: test_image_spec_identity("pending-layout"),
         source: ImageResolveSource::Data(ImageDataSource::Isolated(EncodedBytes::new(
             b"not an image".to_vec(),
@@ -4007,6 +4060,7 @@ fn animation_frames_share_sequence_identity_and_retirement_advances_generation()
         b'G', b'I', b'F',
     ])));
     let mut request = ImageResolveRequest {
+        font: neomacs_display_protocol::ImageFontContext::Standalone,
         spec: test_image_spec_identity("animated.gif"),
         source: source.clone(),
         identity: test_file_image_identity("animated.gif"),
@@ -4060,6 +4114,7 @@ fn primary_image_catalog_does_not_block_on_render_command_backpressure() {
         }))
         .expect("fill command queue");
     let request = ImageResolveRequest {
+        font: neomacs_display_protocol::ImageFontContext::Standalone,
         spec: test_image_spec_identity("backpressure.png"),
         source: ImageResolveSource::Data(ImageDataSource::Isolated(EncodedBytes::new(vec![
             0x89, b'P', b'N', b'G',
@@ -4175,6 +4230,7 @@ fn primary_image_catalog_does_not_wait_for_renderer_metadata_lock() {
         x11_monitor_tracker: None,
     };
     let request = ImageResolveRequest {
+        font: neomacs_display_protocol::ImageFontContext::Standalone,
         spec: test_image_spec_identity("metadata-lock.png"),
         source: ImageResolveSource::Data(ImageDataSource::Isolated(EncodedBytes::new(vec![
             0x89, b'P', b'N', b'G',
@@ -4250,6 +4306,7 @@ fn primary_display_host_expands_tilde_in_image_file_before_render_command() {
         x11_monitor_tracker: None,
     };
     let request = ImageResolveRequest {
+        font: neomacs_display_protocol::ImageFontContext::Standalone,
         spec: test_image_spec_identity("~/Pictures/Pik.png"),
         source: ImageResolveSource::File(ImageFileName::from_utf8("~/Pictures/Pik.png")),
         identity: test_file_image_identity("~/Pictures/Pik.png"),
@@ -4361,6 +4418,7 @@ fn primary_display_host_resolve_image_sync_returns_cached_decode_failure_promptl
         x11_monitor_tracker: None,
     };
     let request = ImageResolveRequest {
+        font: neomacs_display_protocol::ImageFontContext::Standalone,
         spec: test_image_spec_identity("failed-decode.png"),
         source: ImageResolveSource::Data(ImageDataSource::Isolated(EncodedBytes::new(vec![
             0xde, 0xad,
@@ -5181,7 +5239,11 @@ fn primary_window_display_host_round_trips_clipboard_requests_through_renderer()
             panic!("expected PRIMARY get command");
         };
         assert_eq!(selection, ClipboardSelection::Primary);
-        reply.send(Ok(Some("selected".to_owned()))).unwrap();
+        reply
+            .send(Ok(Some(neomacs_display_protocol::SelectionValue::decoded(
+                "selected",
+            ))))
+            .unwrap();
 
         let RenderCommand::Clipboard(ClipboardCommand::GetOwnership {
             selection, reply, ..
@@ -5225,7 +5287,9 @@ fn primary_window_display_host_round_trips_clipboard_requests_through_renderer()
         .expect("clipboard set should round-trip through renderer");
     assert_eq!(
         neovm_core::emacs_core::DisplayHost::primary_selection_text(&mut host).unwrap(),
-        Some("selected".to_owned())
+        Some(neomacs_display_protocol::SelectionValue::decoded(
+            "selected"
+        ))
     );
     assert_eq!(
         neovm_core::emacs_core::DisplayHost::primary_selection_owner(&mut host).unwrap(),
@@ -7394,6 +7458,64 @@ fn neo_selection_backend_forwards_nil_to_disown_clipboard_and_primary() {
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(rendered, "((clipboard nil) (primary nil))");
+}
+
+#[test]
+fn neo_selection_backend_decodes_foreign_string_preserves_own_object_and_rejects_unsupported_targets()
+ {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let* ((window-system 'neo)
+                 (host-clip nil)
+                 (stored (propertize "a\r\nb\r\n" 'yank-handler '(my-handler)))
+                 (foreign-raw (propertize
+                               (encode-coding-string "h\u00e9llo\r\nworld\r\n" 'utf-8-unix)
+                               'foreign-selection 'UTF8_STRING)))
+            (cl-letf (((symbol-function 'neomacs-clipboard-set)
+                       (lambda (value) (setq host-clip value)))
+                      ((symbol-function 'neomacs-clipboard-get)
+                       (lambda () host-clip)))
+              (gui-set-selection 'CLIPBOARD stored)
+              (let ((own-utf8 (gui-get-selection 'CLIPBOARD 'UTF8_STRING))
+                    (own-str (gui-get-selection 'CLIPBOARD 'STRING))
+                    (own-targets (gui-get-selection 'CLIPBOARD 'TARGETS))
+                    (own-image (gui-get-selection 'CLIPBOARD 'image/png)))
+                (setq host-clip foreign-raw)
+                (let ((foreign-str (gui-get-selection 'CLIPBOARD 'STRING))
+                      (foreign-text (gui-get-selection 'CLIPBOARD 'TEXT))
+                      (foreign-utf8 (gui-get-selection 'CLIPBOARD 'UTF8_STRING))
+                      (foreign-inhibit (let ((inhibit-eol-conversion t))
+                                         (gui-get-selection 'CLIPBOARD 'STRING)))
+                      (foreign-unix (let ((selection-coding-system 'utf-8-unix))
+                                      (gui-get-selection 'CLIPBOARD 'STRING)))
+                      (foreign-targets (gui-get-selection 'CLIPBOARD 'TARGETS)))
+                  (list
+                   (eq own-utf8 stored)
+                   (eq own-str stored)
+                   (equal (get-text-property 0 'yank-handler own-utf8) '(my-handler))
+                   own-targets
+                   own-image
+                   (equal foreign-str "h\u00e9llo\nworld\n")
+                   (equal foreign-text "h\u00e9llo\nworld\n")
+                   (get-text-property 0 'foreign-selection foreign-str)
+                   (equal foreign-utf8 "h\u00e9llo\nworld\n")
+                   (equal foreign-inhibit "h\u00e9llo\r\nworld\r\n")
+                   (equal foreign-unix "h\u00e9llo\r\nworld\r\n")
+                   foreign-targets
+                   (assq 'CLIPBOARD neo--local-selection-alist)))))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t t nil nil t t nil t t t nil nil)");
 }
 
 #[test]

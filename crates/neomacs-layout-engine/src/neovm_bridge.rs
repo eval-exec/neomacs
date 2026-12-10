@@ -212,11 +212,38 @@ impl<'a> LayoutOverlays<'a> {
             Self::Live(live) => OverlayRead::is_empty(live),
         }
     }
+    pub(crate) fn note_query_at_emacs_byte_pos(self, pos: EmacsBytePos) {
+        match self {
+            Self::Snapshot(list) => OverlayRead::note_query_at_emacs_byte_pos(list, pos),
+            Self::Live(live) => OverlayRead::note_query_at_emacs_byte_pos(live, pos),
+        }
+    }
     pub(crate) fn may_contain_property(self, property: Value) -> bool {
         match self {
             Self::Snapshot(list) => OverlayRead::may_contain_property(list, property),
             Self::Live(live) => OverlayRead::may_contain_property(live, property),
         }
+    }
+    /// Record range-view underflow at `pos` BEFORE checking whether any
+    /// overlay in this view may carry one of `properties`.
+    ///
+    /// Every absent-property or empty-view fast path must route through this
+    /// helper (or call `note_query_at_emacs_byte_pos` before checking
+    /// `is_empty`) so a window-range view queried below its capture floor
+    /// still latches underflow and escalates to the whole-buffer retry.
+    #[inline]
+    pub(crate) fn may_contain_any_property_at(
+        self,
+        pos: EmacsBytePos,
+        properties: impl IntoIterator<Item = Value>,
+    ) -> bool {
+        self.note_query_at_emacs_byte_pos(pos);
+        if self.is_empty() {
+            return false;
+        }
+        properties
+            .into_iter()
+            .any(|property| self.may_contain_property(property))
     }
     pub(crate) fn overlay_plist(self, overlay: Value) -> Option<Value> {
         match self {
@@ -469,7 +496,16 @@ pub(crate) trait LayoutBufferView {
     fn layout_category_symbol_plist(&self, _category: Value) -> Option<Value> {
         None
     }
+    #[cfg(test)]
     fn layout_next_text_prop_change_after_emacs_byte_pos(
+        &self,
+        pos: EmacsBytePos,
+    ) -> Option<EmacsBytePos>;
+    /// Next raw text-property interval boundary after `pos`, without comparing
+    /// adjacent plists (single `find_id`, zero plist/cons reads). Layout
+    /// run/face horizon queries only need a safe upper bound where properties
+    /// might change and must not scan uncoalesced equal-plist runs.
+    fn layout_next_text_prop_boundary_after_emacs_byte_pos(
         &self,
         pos: EmacsBytePos,
     ) -> Option<EmacsBytePos>;
@@ -737,6 +773,25 @@ fn layout_var_info(var: LayoutVar) -> &'static LayoutVarInfo {
     })[var as usize]
 }
 
+#[cfg(test)]
+static NEXT_TEXT_PROP_CHANGE_CALLS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn record_next_text_prop_change_call_for_test() {
+    NEXT_TEXT_PROP_CHANGE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(test)]
+pub(crate) fn reset_next_text_prop_change_calls_for_test() {
+    NEXT_TEXT_PROP_CHANGE_CALLS.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(test)]
+pub(crate) fn next_text_prop_change_calls_for_test() -> usize {
+    NEXT_TEXT_PROP_CHANGE_CALLS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 impl LayoutBufferView for Buffer {
     fn layout_is_multibyte(&self) -> bool {
         self.get_multibyte()
@@ -821,11 +876,20 @@ impl LayoutBufferView for Buffer {
         self.text_props_get_property_at_emacs_byte_pos(pos, name)
     }
 
+    #[cfg(test)]
     fn layout_next_text_prop_change_after_emacs_byte_pos(
         &self,
         pos: EmacsBytePos,
     ) -> Option<EmacsBytePos> {
+        record_next_text_prop_change_call_for_test();
         self.text_props_next_change_after_emacs_byte_pos(pos)
+    }
+
+    fn layout_next_text_prop_boundary_after_emacs_byte_pos(
+        &self,
+        pos: EmacsBytePos,
+    ) -> Option<EmacsBytePos> {
+        self.text_props_next_interval_boundary_after_emacs_byte_pos(pos)
     }
 
     fn layout_next_single_text_prop_change_after_emacs_byte_pos(
@@ -2756,7 +2820,7 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
         // Filled in by `resolve_window_display_source_params`, the one place
         // every window's params pass through that also holds the evaluator.
         space_image_catalog: None,
-        resolve_images_sync: false,
+        pending_sync_images: None,
         window_id: win_id.0 as i64,
         buffer_id: buffer.id().0,
         bounds: display_bounds,
@@ -3336,6 +3400,14 @@ impl<'a, B: LayoutBufferView> RustBufferAccess<'a, B> {
         let auto_spans = self.buffer.layout_automatic_composition_spans();
         let auto_capture_end = self.buffer.layout_automatic_composition_capture_end();
         let overlays = self.buffer.layout_overlays();
+        // Record range-view underflow for the scan floor BEFORE any absent-key
+        // fast path skips the overlay loop.
+        let overlay_lookup_relevant = [
+            lookups[0].overlays_may_carry_property_at(overlays, bounds.start()),
+            lookups[1].overlays_may_carry_property_at(overlays, bounds.start()),
+            lookups[2].overlays_may_carry_property_at(overlays, bounds.start()),
+        ];
+        let check_overlays = overlay_lookup_relevant.iter().any(|&relevant| relevant);
         let mut start = bounds.start();
         let mut remaining = n;
         while start < bounds.end() {
@@ -3382,27 +3454,32 @@ impl<'a, B: LayoutBufferView> RustBufferAccess<'a, B> {
                                 skip_to = skip_to.max(span_end);
                             }
                         }
-                        for overlay in overlays.iter_overlays_in_accessible_emacs_byte_range(
-                            EmacsByteRange::new(pos, after),
-                            bounds.end(),
-                        ) {
-                            let Some(end) = overlays.overlay_end_emacs_byte_pos(overlay) else {
-                                continue;
-                            };
-                            // Empty overlays insert strings but consume no source.
-                            if end <= pos
-                                || overlays
-                                    .overlay_start_emacs_byte_pos(overlay)
-                                    .is_none_or(|begin| begin > pos)
-                            {
-                                continue;
-                            }
-                            if lookups.iter().any(|lookup| {
-                                lookup
-                                    .effective_overlay_value(self.buffer, overlay)
-                                    .is_some()
-                            }) {
-                                skip_to = skip_to.max(end.min(bounds.end()));
+                        if check_overlays {
+                            for overlay in overlays.iter_overlays_in_accessible_emacs_byte_range(
+                                EmacsByteRange::new(pos, after),
+                                bounds.end(),
+                            ) {
+                                let Some(end) = overlays.overlay_end_emacs_byte_pos(overlay) else {
+                                    continue;
+                                };
+                                // Empty overlays insert strings but consume no source.
+                                if end <= pos
+                                    || overlays
+                                        .overlay_start_emacs_byte_pos(overlay)
+                                        .is_none_or(|begin| begin > pos)
+                                {
+                                    continue;
+                                }
+                                if lookups.iter().zip(overlay_lookup_relevant).any(
+                                    |(lookup, relevant)| {
+                                        relevant
+                                            && lookup
+                                                .effective_overlay_value(self.buffer, overlay)
+                                                .is_some()
+                                    },
+                                ) {
+                                    skip_to = skip_to.max(end.min(bounds.end()));
+                                }
                             }
                         }
                         if skip_to > pos {
@@ -3548,10 +3625,6 @@ const _: () = assert!(std::mem::size_of::<OverlayPresence>() == 1);
 pub(crate) struct OverlayFacesAtPosition {
     /// Overlay `face` values to merge, in ascending priority.
     pub(crate) faces: Vec<Value>,
-    /// Nearest overlay end strictly after `bytepos` (across ALL overlays, so a
-    /// resolved-face cache invalidates at every overlay boundary). `None` if
-    /// there is no overlay ending ahead.
-    pub(crate) next_boundary: Option<EmacsBytePos>,
     /// GNU tests raw presence before filtering overlays by window or face.
     presence: OverlayPresence,
 }
@@ -3854,6 +3927,22 @@ impl LayoutCharPropertyLookup {
             .map(|source| source.value)
     }
 
+    /// Record a query at `pos` for range-view underflow detection, then report
+    /// whether any overlay in `overlays` can possibly supply a value for this
+    /// property (directly, through an alias, or via `category` indirection).
+    #[inline]
+    pub(crate) fn overlays_may_carry_property_at(
+        &self,
+        overlays: LayoutOverlays<'_>,
+        pos: EmacsBytePos,
+    ) -> bool {
+        overlays.may_contain_any_property_at(
+            pos,
+            std::iter::once(Value::symbol(OVERLAY_CATEGORY_PROPERTY))
+                .chain(self.lookup_order.ordered()),
+        )
+    }
+
     /// The winning value AND where it came from.
     ///
     /// Which overlay won is not bookkeeping: GNU's `display` handling bounds an
@@ -3866,6 +3955,14 @@ impl LayoutCharPropertyLookup {
         bytepos: EmacsBytePos,
         current_window_id: Option<u64>,
     ) -> Option<CharPropertySource> {
+        if !self.overlays_may_carry_property_at(buffer.layout_overlays(), bytepos) {
+            return self
+                .text_value_at(buffer, bytepos)
+                .map(|value| CharPropertySource {
+                    value,
+                    overlay: None,
+                });
+        }
         match self.overlay_at_point(buffer, bytepos, current_window_id) {
             OverlayPropertyAtPoint::Present(resolution) => Some(CharPropertySource {
                 value: resolution.value(),
@@ -3881,48 +3978,100 @@ impl LayoutCharPropertyLookup {
         }
     }
 
-    fn overlay_values_ascending_at<B: LayoutBufferView + ?Sized>(
+    /// Collect overlay `face` values at `bytepos` in ascending `sort_overlays`
+    /// precedence with a single overlay interval lookup, filtering window and
+    /// property applicability before priority sorting.
+    pub(crate) fn overlay_faces_at<B: LayoutBufferView + ?Sized>(
         &self,
         buffer: &B,
         bytepos: EmacsBytePos,
         current_window_id: Option<u64>,
-    ) -> Vec<Value> {
-        let (canonical, aliases) = self.lookup_order.canonical_and_aliases();
+    ) -> OverlayFacesAtPosition {
         let overlays = buffer.layout_overlays();
-        let mut overlay_ids = overlays.overlays_at_emacs_byte_pos(bytepos);
-        // GNU's `sort_overlays' reads `priority' through `Foverlay_get', so an
-        // overlay carrying only a `category' is ordered by that symbol's
-        // `priority'. The overlay layer cannot follow a category on its own;
-        // this view already knows how, for the property values below.
-        let priority_property = Value::symbol(&OVERLAY_PRIORITY_PROPERTY);
-        let category_property = Value::symbol(&OVERLAY_CATEGORY_PROPERTY);
-        let priority_of = |overlay: Value| -> Option<Value> {
-            if let Some(own) = overlays.overlay_get_named(overlay, priority_property) {
-                return Some(own);
+        overlays.note_query_at_emacs_byte_pos(bytepos);
+        if overlays.is_empty() {
+            return OverlayFacesAtPosition {
+                faces: Vec::new(),
+                presence: OverlayPresence::Absent,
+            };
+        }
+        let overlay_ids = overlays.overlays_at_emacs_byte_pos(bytepos);
+        if overlay_ids.is_empty() {
+            return OverlayFacesAtPosition {
+                faces: Vec::new(),
+                presence: OverlayPresence::Absent,
+            };
+        }
+        let presence = OverlayPresence::Present;
+        if !self.overlays_may_carry_property_at(overlays, bytepos) {
+            return OverlayFacesAtPosition {
+                faces: Vec::new(),
+                presence,
+            };
+        }
+        let (canonical, aliases) = self.lookup_order.canonical_and_aliases();
+        let mut first_match: Option<(Value, Value)> = None;
+        let mut multi_matches: Vec<(Value, Value)> = Vec::new();
+        for overlay in overlay_ids {
+            if !overlays.overlay_applies_to_window(overlay, current_window_id) {
+                continue;
             }
-            let category = overlays.overlay_get_named(overlay, category_property)?;
-            buffer.layout_category_symbol_property(category, priority_property)
-        };
-        overlays.sort_overlay_ids_by_priority_desc_with(&mut overlay_ids, &priority_of);
-        overlay_ids.reverse();
-        overlay_ids
-            .into_iter()
-            .filter(|overlay| overlays.overlay_applies_to_window(*overlay, current_window_id))
-            .filter_map(|overlay| {
-                resolve_effective_char_property(
-                    DirectCharProperties::from_getter(
-                        |property| overlays.overlay_get_named(overlay, property),
-                        canonical,
-                    ),
-                    |category, property| buffer.layout_category_symbol_property(category, property),
-                    canonical,
-                    aliases.iter().copied(),
+            if let Some(face) = resolve_effective_char_property(
+                DirectCharProperties::from_getter(
                     |property| overlays.overlay_get_named(overlay, property),
-                    None,
-                )
-                .filter(|value| !value.is_nil())
-            })
-            .collect()
+                    canonical,
+                ),
+                |category, property| buffer.layout_category_symbol_property(category, property),
+                canonical,
+                aliases.iter().copied(),
+                |property| overlays.overlay_get_named(overlay, property),
+                None,
+            )
+            .filter(|value| !value.is_nil())
+            {
+                if multi_matches.is_empty() {
+                    if let Some(first) = first_match.take() {
+                        multi_matches.push(first);
+                        multi_matches.push((overlay, face));
+                    } else {
+                        first_match = Some((overlay, face));
+                    }
+                } else {
+                    multi_matches.push((overlay, face));
+                }
+            }
+        }
+        let faces = if !multi_matches.is_empty() {
+            // GNU's `sort_overlays' reads `priority' through `Foverlay_get', so
+            // an overlay carrying only a `category' is ordered by that symbol's
+            // `priority'.
+            let mut matching_ids: Vec<Value> =
+                multi_matches.iter().map(|&(overlay, _)| overlay).collect();
+            let face_by_overlay: rustc_hash::FxHashMap<usize, Value> = multi_matches
+                .into_iter()
+                .map(|(overlay, face)| (overlay.bits(), face))
+                .collect();
+            let priority_property = Value::symbol(OVERLAY_PRIORITY_PROPERTY);
+            let category_property = Value::symbol(OVERLAY_CATEGORY_PROPERTY);
+            let priority_of = |overlay: Value| -> Option<Value> {
+                if let Some(own) = overlays.overlay_get_named(overlay, priority_property) {
+                    return Some(own);
+                }
+                let category = overlays.overlay_get_named(overlay, category_property)?;
+                buffer.layout_category_symbol_property(category, priority_property)
+            };
+            overlays.sort_overlay_ids_by_priority_desc_with(&mut matching_ids, &priority_of);
+            matching_ids.reverse();
+            matching_ids
+                .into_iter()
+                .filter_map(|overlay| face_by_overlay.get(&overlay.bits()).copied())
+                .collect()
+        } else if let Some((_, face)) = first_match {
+            vec![face]
+        } else {
+            Vec::new()
+        };
+        OverlayFacesAtPosition { faces, presence }
     }
 }
 
@@ -3934,41 +4083,22 @@ pub(crate) struct CharPropertySource {
     pub(crate) overlay: Option<Value>,
 }
 
+#[cfg(test)]
 pub(crate) fn overlay_faces_at<B: LayoutBufferView + ?Sized>(
     buffer: &B,
     bytepos: EmacsBytePos,
     current_window_id: Option<u64>,
 ) -> OverlayFacesAtPosition {
-    let overlays = buffer.layout_overlays();
-    let mut next_boundary: Option<EmacsBytePos> = None;
-    let mut presence = OverlayPresence::Absent;
-    // GNU `face_at_buffer_position` narrows its `endptr` at EVERY overlay end at
-    // this position, not only at those carrying `face`, so a resolved-face cache
-    // re-resolves at every overlay boundary.
-    for oid in overlays.iter_overlays_at_emacs_byte_pos(bytepos) {
-        presence = OverlayPresence::Present;
-        if let Some(end) = overlays.overlay_end_emacs_byte_pos(oid)
-            && end.get() > bytepos.get()
-        {
-            next_boundary = Some(match next_boundary {
-                Some(prev) if prev.get() <= end.get() => prev,
-                _ => end,
-            });
-        }
-    }
     // `face` is GNU's one MERGE policy: overlay faces stack over the
-    // text-property face in ascending `sort_overlays` precedence. Ordering and the
-    // `window`-property filter delegate to OverlayList's shared comparator and
-    // applicability rule, so this path cannot drift from the single-winner
-    // resolvers. It previously ordered by a bare `priority` integer, which reads
-    // a `(PRIMARY . SECONDARY)` priority as 0 and drops GNU's containment rule.
-    let faces = LayoutCharPropertyLookup::new(buffer, Value::symbol(&OVERLAY_FACE_PROPERTY))
-        .overlay_values_ascending_at(buffer, bytepos, current_window_id);
-    OverlayFacesAtPosition {
-        faces,
-        next_boundary,
-        presence,
-    }
+    // text-property face in ascending `sort_overlays` precedence. Ordering and
+    // the `window`-property filter delegate to OverlayList's shared comparator
+    // and applicability rule, so this path cannot drift from the single-winner
+    // resolvers.
+    LayoutCharPropertyLookup::new(buffer, Value::symbol(&OVERLAY_FACE_PROPERTY)).overlay_faces_at(
+        buffer,
+        bytepos,
+        current_window_id,
+    )
 }
 
 /// Text property and overlay accessor for the layout engine.
@@ -4448,6 +4578,16 @@ impl<'a, B: LayoutBufferView + ?Sized> RustTextPropAccess<'a, B> {
     /// render them in GNU's exact visual order.
     pub fn overlay_strings_at(&self, charpos: i64) -> Vec<OverlayDisplayString> {
         let bytepos = buffer_i64_charpos_to_emacs_byte_pos(self.buffer, charpos);
+        let scan_range = EmacsByteRange::new(
+            bytepos.saturating_sub_len(EmacsByteLen::new(1)),
+            bytepos.add_len(EmacsByteLen::new(1)),
+        );
+        let overlays = self.buffer.layout_overlays();
+        let before_prop = Value::symbol(crate::fixed_symbols::BEFORE_STRING);
+        let after_prop = Value::symbol(crate::fixed_symbols::AFTER_STRING);
+        if !overlays.may_contain_any_property_at(scan_range.start(), [before_prop, after_prop]) {
+            return Vec::new();
+        }
         let mut entries = Vec::new();
 
         // GNU `load_overlay_strings' (`src/xdisp.c') scans overlays that
@@ -4455,14 +4595,7 @@ impl<'a, B: LayoutBufferView + ?Sized> RustTextPropAccess<'a, B> {
         // the position.  Zero-length completion overlays sit at point/EOB and
         // carry their displayed candidates in `before-string', so `overlays_at'
         // would miss exactly the strings redisplay must show.
-        let scan_range = EmacsByteRange::new(
-            bytepos.saturating_sub_len(EmacsByteLen::new(1)),
-            bytepos.add_len(EmacsByteLen::new(1)),
-        );
-        let mut overlay_ids = self
-            .buffer
-            .layout_overlays()
-            .overlays_in_emacs_byte_range(scan_range);
+        let mut overlay_ids = overlays.overlays_in_emacs_byte_range(scan_range);
         // Deduplicate by object identity (`eq`), NOT `Value::eq` (Lisp `equal`):
         // two distinct overlays at the same endpoints with equal-text
         // `before-string`s (e.g. `" "` carrying different `display` fringe specs)
@@ -4506,7 +4639,7 @@ impl<'a, B: LayoutBufferView + ?Sized> RustTextPropAccess<'a, B> {
             let hides_its_text = self.overlay_hides_its_own_text(oid);
 
             if (starts_here || (ends_here && hides_its_text))
-                && let Some(string) = self.displayable_overlay_string(oid, "before-string")
+                && let Some(string) = self.displayable_overlay_string(oid, before_prop)
             {
                 entries.push(OverlayDisplayString {
                     string,
@@ -4518,7 +4651,7 @@ impl<'a, B: LayoutBufferView + ?Sized> RustTextPropAccess<'a, B> {
             }
 
             if (ends_here || (starts_here && hides_its_text))
-                && let Some(string) = self.displayable_overlay_string(oid, "after-string")
+                && let Some(string) = self.displayable_overlay_string(oid, after_prop)
             {
                 entries.push(OverlayDisplayString {
                     string,
@@ -4585,11 +4718,11 @@ impl<'a, B: LayoutBufferView + ?Sized> RustTextPropAccess<'a, B> {
     /// Furthermore, if the entire string carries an `invisible` text property
     /// that evaluates to invisible under `buffer-invisibility-spec` without an
     /// ellipsis (GNU xdisp.c:5442-5452), the string is skipped.
-    fn displayable_overlay_string(&self, overlay_id: Value, property: &str) -> Option<Value> {
+    fn displayable_overlay_string(&self, overlay_id: Value, property: Value) -> Option<Value> {
         let value = self
             .buffer
             .layout_overlays()
-            .overlay_get_named(overlay_id, Value::from_sym_id(intern(property)))?;
+            .overlay_get_named(overlay_id, property)?;
         let string = value.as_lisp_string()?;
         if string.as_bytes().is_empty() {
             return None;
@@ -4851,6 +4984,9 @@ pub struct ResolvedFace {
     pub font_family: neomacs_display_protocol::face::FaceString,
     /// Font foundry name (e.g. `"SRC"`), inherited from `default`.
     pub font_foundry: Option<neomacs_display_protocol::face::FaceString>,
+    /// Canonical `:fontset` name, if explicitly specified (or inherited from a
+    /// face with `:fontset`). `None` uses the default fontset.
+    pub font_fontset: Option<neomacs_display_protocol::face::FaceString>,
     /// Font weight (CSS 100-900).
     pub font_weight: u16,
     /// Full GNU font slant (normal, italic, oblique, reverse-italic, reverse-oblique).
@@ -4952,6 +5088,7 @@ impl Default for ResolvedFace {
             use_default_background: false,
             font_family: neomacs_display_protocol::face::empty_face_string(),
             font_foundry: None,
+            font_fontset: None,
             font_weight: 400,
             font_slant: neovm_core::face::FontSlant::Normal,
             font_width: neovm_core::face::FontWidth::Normal,
@@ -5012,6 +5149,7 @@ impl PartialEq for ResolvedFace {
             && self.use_default_background == other.use_default_background
             && self.font_family == other.font_family
             && self.font_foundry == other.font_foundry
+            && self.font_fontset == other.font_fontset
             && self.font_weight == other.font_weight
             && self.font_slant == other.font_slant
             && self.font_width == other.font_width
@@ -5083,6 +5221,7 @@ pub(crate) struct GuiDistantFaceKey {
     color_attributes: FaceColorAttributes,
     font_family: neomacs_display_protocol::face::FaceString,
     font_foundry: Option<neomacs_display_protocol::face::FaceString>,
+    font_fontset: Option<neomacs_display_protocol::face::FaceString>,
     font_weight: u16,
     font_slant: neovm_core::face::FontSlant,
     font_width: neovm_core::face::FontWidth,
@@ -5111,6 +5250,7 @@ impl std::hash::Hash for GuiDistantFaceKey {
         self.color_attributes.hash(state);
         self.font_family.hash(state);
         self.font_foundry.hash(state);
+        self.font_fontset.hash(state);
         self.font_weight.hash(state);
         self.font_slant.hash(state);
         self.font_width.hash(state);
@@ -5167,6 +5307,7 @@ impl ResolvedFace {
             self.font_size.max(1.0),
         )
         .with_foundry(self.font_foundry.as_deref())
+        .with_fontset_name(self.font_fontset.as_deref())
         .with_slant(self.font_slant)
         .with_width(self.font_width)
     }
@@ -5183,6 +5324,15 @@ impl ResolvedFace {
             .filter(|value| !value.is_empty())
         {
             self.font_foundry = Some(std::sync::Arc::from(foundry));
+        }
+        if face.fontset.is_some() {
+            // A non-None `face.fontset` overrides any inherited fontset:
+            // string names set the base fontset, while `'reset` clears back
+            // to `None` (default fontset) per GNU `merge_face_vectors` +
+            // `face_fontset`.
+            self.font_fontset = face
+                .fontset_runtime_string_shared()
+                .filter(|value| !value.is_empty());
         }
         if let Some(weight) = face.weight {
             self.font_weight = weight.css_weight();
@@ -5286,6 +5436,7 @@ impl ResolvedFace {
             color_attributes,
             font_family: self.font_family.clone(),
             font_foundry: self.font_foundry.clone(),
+            font_fontset: self.font_fontset.clone(),
             font_weight: self.font_weight,
             font_slant: self.font_slant,
             font_width: self.font_width,
@@ -8219,22 +8370,20 @@ impl FaceResolver {
         // GNU redisplay asks `Fget_text_property' for the effective `face':
         // direct value, category fallback, configured aliases such as
         // `font-lock-face', then `default-text-properties'.
-        let face_prop =
-            LayoutCharPropertyLookup::new(buffer, Value::symbol(&OVERLAY_FACE_PROPERTY))
-                .text_value_at(buffer, bytepos);
+        let face_lookup =
+            LayoutCharPropertyLookup::new(buffer, Value::symbol(OVERLAY_FACE_PROPERTY));
+        let face_prop = face_lookup.text_value_at(buffer, bytepos);
 
-        // Update next_check from text property boundaries
-        if let Some(nc) = buffer.layout_next_text_prop_change_after_emacs_byte_pos(bytepos) {
+        // Update next_check from the next raw text-property interval boundary
+        // (single `find_id`, zero plist/cons reads).
+        if let Some(nc) = buffer.layout_next_text_prop_boundary_after_emacs_byte_pos(bytepos) {
             min_next = min_next.min(buffer_emacs_byte_pos_to_charpos(buffer, nc));
         }
 
         // Overlay faces are collected once by the shared resolver (ascending
         //    priority, windowed overlays filtered to this window). Merge each in
         //    order; higher priority wins by being applied last.
-        let overlays = overlay_faces_at(buffer, bytepos, self.current_window_id.get());
-        if let Some(boundary) = overlays.next_boundary {
-            min_next = min_next.min(buffer_emacs_byte_pos_to_charpos(buffer, boundary));
-        }
+        let overlays = face_lookup.overlay_faces_at(buffer, bytepos, self.current_window_id.get());
         let sources = overlays.into_sources(face_prop);
         let resolved = self
             .resolve_buffer_face_sources_over(buffer, &base, &sources)
@@ -8284,7 +8433,7 @@ impl FaceResolver {
             resolved.require_generic_tty_lookup();
         }
 
-        if let Some(nc) = buffer.layout_next_text_prop_change_after_emacs_byte_pos(bytepos) {
+        if let Some(nc) = buffer.layout_next_text_prop_boundary_after_emacs_byte_pos(bytepos) {
             min_next = min_next.min(buffer_emacs_byte_pos_to_charpos(buffer, nc));
         }
 

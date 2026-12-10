@@ -930,7 +930,7 @@ pub(crate) struct DisplayRowRenderContext<'a, 'ids> {
     face_ids: &'ids mut FrameFaceAttempt,
     face_realizer: Option<&'a dyn Fn(&mut ResolvedFace)>,
     root_scope: StringSourceRootScope,
-    resolve_images_sync: bool,
+    pending_sync_images: Option<&'a crate::types::PendingSyncImageQueue>,
 }
 
 impl<'a, 'ids> DisplayRowRenderContext<'a, 'ids> {
@@ -942,8 +942,11 @@ impl<'a, 'ids> DisplayRowRenderContext<'a, 'ids> {
         self
     }
 
-    pub(crate) fn with_resolve_images_sync(mut self, enabled: bool) -> Self {
-        self.resolve_images_sync = enabled;
+    pub(crate) fn with_pending_sync_images(
+        mut self,
+        queue: Option<&'a crate::types::PendingSyncImageQueue>,
+    ) -> Self {
+        self.pending_sync_images = queue;
         self
     }
 
@@ -960,7 +963,7 @@ impl<'a, 'ids> DisplayRowRenderContext<'a, 'ids> {
             face_ids,
             face_realizer: None,
             root_scope,
-            resolve_images_sync: false,
+            pending_sync_images: None,
         }
     }
 
@@ -989,7 +992,7 @@ impl<'a, 'ids> DisplayRowRenderContext<'a, 'ids> {
             image_scale_environment,
         )
         .with_automatic_composition(self.automatic_composition)
-        .with_resolve_images_sync(self.resolve_images_sync)
+        .with_pending_sync_images(self.pending_sync_images)
     }
 
     fn face_ids(&mut self) -> &mut FrameFaceAttempt {
@@ -1026,8 +1029,11 @@ impl<'metrics, 'context, 'ids> DisplayRowRenderExecutor<'metrics, 'context, 'ids
         self
     }
 
-    pub(crate) fn with_resolve_images_sync(mut self, enabled: bool) -> Self {
-        self.context = self.context.with_resolve_images_sync(enabled);
+    pub(crate) fn with_pending_sync_images(
+        mut self,
+        queue: Option<&'context crate::types::PendingSyncImageQueue>,
+    ) -> Self {
+        self.context = self.context.with_pending_sync_images(queue);
         self
     }
 
@@ -1265,7 +1271,7 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                     // resolution beside it (issue #556).
                     frame_foreground: context.face_resolver.default_face().fg,
                     frame_background: context.face_resolver.default_face().bg,
-                    resolve_images_sync: context.resolve_images_sync,
+                    pending_sync_images: context.pending_sync_images.cloned(),
                 });
         let mut row_layout = geometry.to_layout(
             role,
@@ -1312,7 +1318,13 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                 fallback_metrics,
                 image_scale_environment,
             );
-            state.next_resolved_item_into(source, params, context.face_ids(), &mut resolved);
+            state.next_resolved_item_into_with_font_metrics(
+                source,
+                params,
+                context.face_ids(),
+                &mut resolved,
+                face_realizer.font_metrics_service(),
+            );
             let item = resolved.take_item();
             for pending in resolved.drain_pending_faces() {
                 let (face_id, resolved) = pending.into_parts();

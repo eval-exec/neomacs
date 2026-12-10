@@ -101,11 +101,17 @@ fn main() {
             "use super::cw_env::Value;",
         )
         .replace("std::sync::Arc::clone", "crate::sync::Arc::clone")
+        .replace("super::switch::switch_refusal", "super::cw_env::switch_refusal")
         .replace(
             "static_assertions::assert_not_impl_any!(ConditionWait: Send, Sync, Clone, Copy);",
             "// static_assertions checked in neovm-eval",
         );
-    for forbidden in ["crate::emacs_core", "neovm_value::", "static_assertions::"] {
+    for forbidden in [
+        "crate::emacs_core",
+        "neovm_value::",
+        "static_assertions::",
+        "super::switch::",
+    ] {
         assert!(
             !condition_wait.contains(forbidden),
             "condition_wait.rs still names `{forbidden}` after re-anchoring"
@@ -130,8 +136,8 @@ fn main() {
         "condition_wait_drop_wake_mutex.rs",
         &mutate(
             &condition_wait,
-            "    owner\n        .seat\n        .wake_mutex_waiters(owner.context, MutexId::new(waiting.mutex.native_key()))?;\n",
-            "    let _ = &waiting;\n",
+            "    let mut parked = owner\n        .seat\n        .wake_mutex_waiters(owner.context, MutexId::new(waiting.mutex.native_key()));\n",
+            "    let _ = &waiting;\n    let mut parked: Result<(), Flow> = Ok(());\n",
         ),
     );
 

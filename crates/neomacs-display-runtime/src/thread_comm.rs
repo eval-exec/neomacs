@@ -5,6 +5,7 @@
 //! bridge queues a converted event.
 
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
+use neomacs_display_protocol::ImageFontContext;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -599,6 +600,7 @@ pub enum AssetCommand {
         realization: ImageRealization,
         /// Colors used by face-sensitive image formats and image-cache identity.
         colors: ImageColorContext,
+        font: ImageFontContext,
         /// XPM `:color-symbols` alist (`src/image.c:6432, 6488-6502`).
         color_symbols: neomacs_display_protocol::ImageColorSymbols,
         mask: ImageMaskPolicy,
@@ -629,6 +631,7 @@ pub enum AssetCommand {
         realization: ImageRealization,
         /// Colors used by face-sensitive image formats and image-cache identity.
         colors: ImageColorContext,
+        font: ImageFontContext,
         /// XPM `:color-symbols` alist (`src/image.c:6432, 6488-6502`).
         color_symbols: neomacs_display_protocol::ImageColorSymbols,
         mask: ImageMaskPolicy,
@@ -888,7 +891,7 @@ pub enum ClipboardCommand {
     GetText {
         selection: ClipboardSelection,
         expires_at: Instant,
-        reply: Sender<Result<Option<String>, String>>,
+        reply: Sender<Result<Option<neomacs_display_protocol::SelectionValue>, String>>,
     },
     GetOwnership {
         selection: ClipboardSelection,

@@ -897,15 +897,17 @@ impl Context {
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     #[inline]
-    pub fn require_stack(&self) -> &[SymId] {
-        &self.require_stack
+    /// The World's `require_nesting_list`, oldest first.
+    pub fn require_stack(&self) -> Vec<SymId> {
+        self.require_stack.to_oldest_first()
     }
 
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     #[inline]
-    pub fn loads_in_progress(&self) -> &[neovm_value::heap_types::LispString] {
-        &self.loads_in_progress
+    /// The World's `Vloads_in_progress`, oldest first.
+    pub fn loads_in_progress(&self) -> Vec<neovm_value::heap_types::LispString> {
+        self.loads_in_progress.to_oldest_first()
     }
 
     #[cfg(any(test, feature = "test-support"))]

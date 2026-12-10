@@ -3003,9 +3003,15 @@ fn resolve_display_element(
                                         }
                                     }
                                     DisplaySpecKind::Image if frame_window_p => {
-                                        if let Some(extent) =
-                                            image_element_extent(eval, frame, content)?
-                                        {
+                                        if let Some(extent) = image_element_extent(
+                                            eval,
+                                            frame,
+                                            buffer_id,
+                                            content,
+                                            object,
+                                            position,
+                                            buffer_position,
+                                        )? {
                                             resolved = Some(DisplayElement::Pixels(extent));
                                         }
                                     }
@@ -3030,9 +3036,15 @@ fn resolve_display_element(
                                         resolved = Some(DisplayElement::MarginBaseline);
                                     }
                                     DisplaySpecKind::Image if frame_window_p => {
-                                        if let Some(extent) =
-                                            image_element_extent(eval, frame, content)?
-                                        {
+                                        if let Some(extent) = image_element_extent(
+                                            eval,
+                                            frame,
+                                            buffer_id,
+                                            content,
+                                            object,
+                                            position,
+                                            buffer_position,
+                                        )? {
                                             resolved =
                                                 Some(DisplayElement::Pixels(ElementExtent {
                                                     advance: 0.0,
@@ -3056,7 +3068,15 @@ fn resolve_display_element(
                 // one: GNU's `valid_image_p` is false without a window system,
                 // and the covered characters are then displayed normally.
                 DisplaySpecKind::Image if frame_window_p && resolved.is_none() => {
-                    if let Some(extent) = image_element_extent(eval, frame, spec)? {
+                    if let Some(extent) = image_element_extent(
+                        eval,
+                        frame,
+                        buffer_id,
+                        spec,
+                        object,
+                        position,
+                        buffer_position,
+                    )? {
                         resolved = Some(DisplayElement::Pixels(extent));
                     }
                 }
@@ -3358,34 +3378,141 @@ fn string_invisible_measure_run(
 /// touches the cell's top and bottom).  The size itself comes from the image
 /// catalog -- the same lookup redisplay uses -- so a measurement and a
 /// redisplay of the same buffer cannot disagree about how big the image is.
+#[allow(clippy::too_many_arguments)]
 fn image_element_extent(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame: FrameId,
+    buffer_id: BufferId,
     spec: Value,
+    object: Value,
+    position: i64,
+    buffer_position: i64,
 ) -> Result<Option<ElementExtent>, Flow> {
-    // Unconditionally root `spec` across the host catalog lookup and the
-    // subsequent `image_spec_margins`/`image_spec_ascent` reads: on a hosted
-    // Green worker `image_host_lookup_catalog` yields the Baton, so another
-    // thread may remove the buffer/overlay `display` property and trigger GC
-    // while `spec` (and any `HashKey::Ptr` derived from it) is still needed.
-    eval.routed_host_hop(&spec, |eval| {
+    // An unhosted approximation never decodes an image and needs no image font.
+    if !eval.has_image_host_access() {
+        return Ok(None);
+    }
+    // Both descriptor and source string survive font and image host hops: a
+    // routed worker can yield while another owner mutates their text properties.
+    let roots = [spec, object];
+    eval.routed_host_hop(roots.as_slice(), |eval| {
         let Some(live_frame) = eval.frame_manager().get(frame) else {
             return Ok(None);
         };
-        let cell = TextCellPixels::new(
+        let frame_cell = TextCellPixels::new(
             live_frame.char_width,
             live_frame.char_height,
             live_frame.font_cell_ascent(),
         );
         let environment =
             super::image_catalog::image_scale_environment(live_frame, eval.variables());
-        let Some(request) = super::image::image_resolve_request_from_spec(
-            &spec,
-            environment,
-            eval.face_table().default_face_colors(),
-        ) else {
+        let face_view = super::xfaces::FrameFaceView::new(eval, frame, false);
+        let default_face = face_view.resolve_default(&crate::face::FaceRemapping::new());
+        // Frame colors stay independent of the displaying face across font host hops.
+        let frame_colors = (
+            default_face
+                .foreground
+                .map_or(0x000000, crate::face::Color::to_pixel),
+            default_face
+                .background
+                .map_or(0x00ff_ffff, crate::face::Color::to_pixel),
+        );
+        let face = if object.is_nil() {
+            // Explicit default-face measurements use GNU DEFAULT_FACE_ID.
+            default_face.clone()
+        } else {
+            let buffer = eval.edit.buffers.get(buffer_id).ok_or_else(|| {
+                signal(
+                    "error",
+                    vec![Value::string("Image measurement buffer was deleted")],
+                )
+            })?;
+            let source_position = if object.is_buffer() {
+                position
+            } else {
+                buffer_position
+            };
+            let bytepos =
+                buffer.lisp_pos_to_accessible_emacs_byte_pos(LispCharPos1::new(source_position));
+            if object.is_buffer() {
+                super::font::resolved_face_at_buffer_byte(eval, &face_view, buffer, bytepos)
+            } else if object.is_string() {
+                super::font::resolved_overlay_string_face_at_buffer_byte(
+                    eval,
+                    &face_view,
+                    buffer,
+                    bytepos,
+                    object,
+                    CharPos0::new(position.max(0) as usize),
+                )
+            } else {
+                return Err(signal(
+                    "error",
+                    vec![Value::string("Invalid image measurement source")],
+                ));
+            }
+        };
+        let colors = (
+            face.foreground
+                .map_or(0x000000, crate::face::Color::to_pixel),
+            face.background
+                .map_or(0x00ff_ffff, crate::face::Color::to_pixel),
+        );
+        let (font, cell) = if face == default_face {
+            // The published frame font is already open; no second FontHost hop
+            // is needed for an unchanged DEFAULT_FACE_ID (including startup fixtures).
+            (
+                super::image::image_font_context(eval, live_frame)?,
+                frame_cell,
+            )
+        } else {
+            let family = face
+                .family_runtime_string_shared()
+                .filter(|family| !family.is_empty())
+                .unwrap_or_else(neomacs_display_protocol::face::default_font_family);
+            let opened = super::font::frame_font_for_request(
+                eval,
+                frame,
+                neovm_eval::emacs_core::eval::FrameFontRequest::from_face(face),
+            )?
+            .map_err(|message| signal("error", vec![Value::string(message)]))?
+            .ok_or_else(|| {
+                signal(
+                    "error",
+                    vec![Value::string("Image display face has no opened font")],
+                )
+            })?;
+            let pixel_size =
+                std::num::NonZeroU32::new(opened.font.metrics.pixel_size).ok_or_else(|| {
+                    signal(
+                        "error",
+                        vec![Value::string("Image display font has zero pixel size")],
+                    )
+                })?;
+            let font =
+                neomacs_display_protocol::ImageFaceFont::from_opened_pixels(pixel_size, family)
+                    .ok_or_else(|| {
+                        signal(
+                            "error",
+                            vec![Value::string("Image display face has no font family")],
+                        )
+                    })?;
+            let cell = TextCellPixels::new(
+                opened.font.char_width(),
+                opened.font.line_height(),
+                opened.font.metrics.ascent as f32,
+            );
+            (font, cell)
+        };
+        let Some(mut request) =
+            super::image::image_resolve_request_from_spec(&spec, environment, colors, font)
+        else {
             return Ok(None);
         };
+        request.colors = request
+            .colors
+            .with_frame_foreground(frame_colors.0)
+            .with_frame_background(frame_colors.1);
         let limit = environment.size_limit();
         let Some(Some(mut lookup)) = eval.image_host_lookup_catalog(request.clone(), limit)? else {
             return Ok(None);
@@ -4122,12 +4249,16 @@ pub(crate) fn format_mode_line_from_state(
     let target_buffer = resolve_mode_line_buffer_in_state(frames, args.get(2), args.get(3));
     let saved_buffer = buffers.current_buffer_id();
     if let Some(buffer_id) = target_buffer {
-        buffers.switch_current_unrecorded(buffer_id);
+        buffers
+            .switch_current_as_for_test(buffer_id, neovm_edit::buffer::BufferRecording::Unrecorded);
     }
 
     if args[0].is_nil() {
         if let Some(buffer_id) = saved_buffer {
-            buffers.switch_current_unrecorded(buffer_id);
+            buffers.switch_current_as_for_test(
+                buffer_id,
+                neovm_edit::buffer::BufferRecording::Unrecorded,
+            );
         }
         return Ok(Some(Value::string("")));
     }
@@ -4160,7 +4291,8 @@ pub(crate) fn format_mode_line_from_state(
     );
 
     if let Some(buffer_id) = saved_buffer {
-        buffers.switch_current_unrecorded(buffer_id);
+        buffers
+            .switch_current_as_for_test(buffer_id, neovm_edit::buffer::BufferRecording::Unrecorded);
     }
 
     if needs_eval {
@@ -4699,7 +4831,8 @@ pub(crate) fn finish_format_mode_line_in_state_with_eval(
     let target_buffer = resolve_mode_line_buffer_in_state(frames, args.get(2), args.get(3));
     let saved_buffer = buffers.current_buffer_id();
     if let Some(buffer_id) = target_buffer {
-        buffers.switch_current_unrecorded(buffer_id);
+        buffers
+            .switch_current_as_for_test(buffer_id, neovm_edit::buffer::BufferRecording::Unrecorded);
     }
 
     let result = if args[0].is_nil() {
@@ -4747,7 +4880,8 @@ pub(crate) fn finish_format_mode_line_in_state_with_eval(
         return result;
     }
     if let Some(buffer_id) = saved_buffer {
-        buffers.switch_current_unrecorded(buffer_id);
+        buffers
+            .switch_current_as_for_test(buffer_id, neovm_edit::buffer::BufferRecording::Unrecorded);
     }
     result
 }
@@ -9814,61 +9948,17 @@ fn resolve_optional_window_buffer(
     eval: &neovm_eval::emacs_core::eval::Context,
     value: Option<&Value>,
 ) -> Option<BufferId> {
-    let windowish = value?;
-    if windowish.is_nil() {
-        return None;
-    }
-
-    let wid = if let Some(id) = windowish.as_window_id() {
-        Some(WindowId(id))
-    } else {
-        windowish
-            .as_fixnum()
-            .filter(|&id| id >= 0)
-            .map(|id| WindowId(id as u64))
-    }?;
-
-    for fid in eval.frame_manager().frame_list() {
-        let Some(frame) = eval.frame_manager().get(fid) else {
-            continue;
-        };
-        if let Some(window) = frame.find_window(wid) {
-            return window.buffer_id();
-        }
-    }
-
-    None
+    resolve_optional_window_buffer_in_state(&eval.frame_manager(), value)
 }
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 fn resolve_optional_window_buffer_in_state(
     frames: &crate::window::FrameManager,
     value: Option<&Value>,
 ) -> Option<BufferId> {
-    let windowish = value?;
-    if windowish.is_nil() {
-        return None;
-    }
-
-    let wid = if let Some(id) = windowish.as_window_id() {
-        Some(WindowId(id))
-    } else {
-        windowish
-            .as_fixnum()
-            .filter(|&id| id >= 0)
-            .map(|id| WindowId(id as u64))
-    }?;
-
-    for fid in frames.frame_list() {
-        let Some(frame) = frames.get(fid) else {
-            continue;
-        };
-        if let Some(window) = frame.find_window(wid) {
-            return window.buffer_id();
-        }
-    }
-
-    None
+    // GNU `Fformat_mode_line` (`src/xdisp.c:29029-29033`): `WINDOW` defaults to
+    // `selected_window` and omitted `BUFFER` defaults to `w->contents` (the
+    // resolved window's buffer, NOT `current_buffer`).
+    resolve_mode_line_window(frames, value).and_then(crate::window::Window::buffer_id)
 }
 
 fn resolve_mode_line_buffer(
@@ -12141,6 +12231,11 @@ pub enum RedisplayFontificationOutcome {
     /// cannot invalidate the caller's owned layout inputs.
     #[default]
     Unchanged,
+    /// No fontification callback was entered (`PrepassObserveOnly`), but an
+    /// unfontified position exists in the range so the post-walk visible
+    /// coverage pass must fontify the positions the display walk actually
+    /// reaches.
+    DeferredToVisibleWalk,
     /// A callback may have run without marking the requested position. This
     /// includes an unsuccessful callback: it still requires fresh validation.
     CallbacksUnchanged,
@@ -12154,6 +12249,9 @@ impl RedisplayFontificationOutcome {
             (Self::CallbacksUnchanged, _) | (_, Self::CallbacksUnchanged) => {
                 Self::CallbacksUnchanged
             }
+            (Self::DeferredToVisibleWalk, _) | (_, Self::DeferredToVisibleWalk) => {
+                Self::DeferredToVisibleWalk
+            }
             (Self::Unchanged, Self::Unchanged) => Self::Unchanged,
         }
     }
@@ -12163,7 +12261,7 @@ impl RedisplayFontificationOutcome {
     }
 
     pub const fn entered_callbacks(self) -> bool {
-        !matches!(self, Self::Unchanged)
+        matches!(self, Self::CallbacksUnchanged | Self::Fontified)
     }
 }
 
@@ -12175,6 +12273,12 @@ pub enum RedisplayFontificationRequest {
     /// owns the visible stops, and the prepass exists only to give a
     /// fontifying hook (jit-lock style) a chance to mark text the walk sees.
     Prepass,
+    /// Read-only pre-walk check for synchronous layout queries: proves
+    /// already-fontified coverage without invoking `fontification-functions`
+    /// over a speculative range, deferring any unfontified text to the
+    /// post-walk visible pass so only text the walk actually reaches (bounded
+    /// by the window bottom) is fontified.
+    PrepassObserveOnly,
     /// The post-walk visible pass.  Follow GNU's `compute_stop_pos` schedule
     /// across the request; its end is the first screen row after the window
     /// end when the caller passes [`ProbeRow::Through`] (GNU
@@ -12523,6 +12627,10 @@ fn ensure_fontified_for_redisplay_inner<O: FontificationDemandObserver>(
                 break;
             }
             observer.unknown();
+            if request == RedisplayFontificationRequest::PrepassObserveOnly {
+                outcome = outcome.merge(RedisplayFontificationOutcome::DeferredToVisibleWalk);
+                break;
+            }
             // Mark before entering Lisp, including callbacks which fail,
             // decline to fontify, or remove the current buffer.
             outcome = outcome.merge(RedisplayFontificationOutcome::CallbacksUnchanged);

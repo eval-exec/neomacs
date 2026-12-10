@@ -1,0 +1,41 @@
+error[E0599]: no method named `store_atomic` found for mutable reference `&mut ConsWord` in the current scope
+ --> tests/cons_write_permit_ui/call_sealed_cons_word_store_atomic.rs:5:10
+  |
+5 |     word.store_atomic(val);
+  |          ^^^^^^^^^^^^
+  |
+help: there is a method `load_atomic` with a similar name, but with different arguments
+ --> $WORKSPACE/crates/neovm-value/src/tagged/cons_cell/mod.rs
+  |
+  |     pub fn load_atomic(&self) -> TaggedValue {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0599]: no method named `set_plain` found for mutable reference `&mut ConsWord` in the current scope
+ --> tests/cons_write_permit_ui/call_sealed_cons_word_store_atomic.rs:6:10
+  |
+6 |     word.set_plain(val);
+  |          ^^^^^^^^^
+  |
+help: there is a method `set_car` with a similar name
+  |
+6 -     word.set_plain(val);
+6 +     word.set_car(val);
+  |
+
+error[E0599]: no method named `store_atomic` found for mutable reference `&mut ConsCdrWord` in the current scope
+ --> tests/cons_write_permit_ui/call_sealed_cons_word_store_atomic.rs:7:9
+  |
+7 |     cdr.store_atomic(val);
+  |         ^^^^^^^^^^^^
+  |
+help: there is a method `load_atomic` with a similar name, but with different arguments
+ --> $WORKSPACE/crates/neovm-value/src/tagged/cons_cell/mod.rs
+  |
+  |     pub fn load_atomic(&self) -> TaggedValue {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0599]: no method named `set_plain` found for mutable reference `&mut ConsCdrWord` in the current scope
+ --> tests/cons_write_permit_ui/call_sealed_cons_word_store_atomic.rs:8:9
+  |
+8 |     cdr.set_plain(ConsCdrOrNext { cdr: val });
+  |         ^^^^^^^^^ method not found in `&mut ConsCdrWord`

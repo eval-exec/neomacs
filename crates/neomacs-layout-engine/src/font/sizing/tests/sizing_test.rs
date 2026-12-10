@@ -140,6 +140,64 @@ fn point_conversion_uses_gnu_printer_points() {
 }
 
 #[test]
+fn windows_dip_96_dpi_open_font_and_default_point_conversions_match_gnu() {
+    let windows = FontSizing::windows_dip();
+    // GNU w32_default_font_parameter ("Courier New-10") at LOGPIXELSY=96:
+    // POINT_TO_PIXEL(10.0, 96) = trunc(10 * 96 / 72.27 + 0.5) = 13 px,
+    // default :height = PIXEL_TO_POINT(13 * 10, 96) = 98 tenths.
+    assert_eq!(
+        windows
+            .font_size_px_for_request(FrameFontSize::points(10.0).unwrap())
+            .unwrap()
+            .get(),
+        13.0
+    );
+    assert_eq!(windows.face_height_tenths_for_layout_pixels(13), 98);
+    assert_eq!(windows.face_height_to_layout_pixels(98), 13.0);
+    // 9 pt at 96 DPI -> 12 px (lisp/w32-vars.el "9" -> -12-, "10" -> -13-).
+    assert_eq!(
+        windows
+            .font_size_px_for_request(FrameFontSize::points(9.0).unwrap())
+            .unwrap()
+            .get(),
+        12.0
+    );
+    // GNU Fopen_font (src/font.c:5257) uses PT_PER_INCH=72.27:
+    // 9.4 * 96 / 72.27 + 0.5 = 12.986 -> 12 px (72.0 would wrongly give 13).
+    assert_eq!(windows.open_font_point_pixels(9.4), Some(12));
+    assert_eq!(windows.open_font_point_pixels(10.0), Some(13));
+    assert_eq!(windows.open_font_point_pixels(9.0), Some(12));
+    assert_eq!(windows.open_font_point_pixels(-5.0), Some(-6));
+    assert_eq!(windows.open_font_point_pixels(0.1), Some(0));
+    assert_eq!(windows.open_font_point_pixels(f64::NAN), None);
+}
+
+#[test]
+fn open_font_point_pixels_keeps_fractional_frame_res_like_gnu() {
+    // At 800 px / 212 mm = 95.84906 DPI:
+    // - GNU Fopen_font (src/font.c:5257) uses floating-point FRAME_RES(f):
+    //   trunc(20.0 * 95.84906 / 72.27 + 0.5) = 27.
+    // - GNU font_pixel_size (src/font.c:359) truncates FRAME_RES(f) to int 95:
+    //   round(20.0 * 95.0 / 72.27) = 26.
+    let fractional = FontSizing::for_layout_dpi(800.0 * 25.4 / 212.0);
+    assert_eq!(fractional.open_font_point_pixels(20.0), Some(27));
+    assert_eq!(
+        fractional
+            .font_opening_size_px(FontOpeningSize::Points {
+                size: PositiveFontScalar::new(20.0).unwrap(),
+                dpi: None,
+            })
+            .get(),
+        26,
+    );
+    // GNU NS FRAME_RES(f) == PT_PER_INCH == 72.27 -> 1:1 point-to-pixel.
+    assert_eq!(
+        FontSizing::gnu_cocoa().open_font_point_pixels(12.0),
+        Some(12)
+    );
+}
+
+#[test]
 fn pixel_font_requests_keep_the_same_logical_size_on_every_frontend() {
     let requested = FrameFontSize::pixels(15).expect("positive pixel size");
 

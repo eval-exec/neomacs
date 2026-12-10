@@ -26,3 +26,7 @@ fn unchecked_wait(
 }
 
 fn main() {}
+
+// The INCLUDED condition_wait.rs names `super::switch`; imported last so the
+// golden stderr line numbers above stay stable.
+use actual_condition_neighbors::switch;

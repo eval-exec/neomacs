@@ -109,7 +109,8 @@ pub(crate) fn activate_minibuffer_window_in_state(
         let _ = frame.select_window(minibuffer_window_id);
     }
     let _ = frames.select_frame(minibuffer_frame.0);
-    buffers.switch_current(minibuf_id);
+    // The caller makes MINIBUF_ID current through the Context seam once this
+    // split borrow ends (GNU read_minibuf's Fset_buffer, minibuf.c:840).
     MinibufferSelectedWindowUpdate::for_entry(
         entry_level,
         calling_selected_window,
@@ -334,10 +335,10 @@ pub(crate) fn unwind_minibuffer_session(
     }
 
     let teardown_outcome = if let Some(saved) = state.active_window_state {
-        let _ = shared
-            .edit
-            .buffers
-            .switch_current_unrecorded(state.minibuf_id);
+        let _ = shared.select_current_buffer(
+            state.minibuf_id,
+            crate::emacs_core::eval::BufferRecording::Unrecorded,
+        );
         let depth_after_pop = shared.minibuffers().depth();
         super::redisplay::teardown(shared, state.minibuf_id, depth_after_pop, saved)
     } else {
@@ -352,10 +353,11 @@ pub(crate) fn unwind_minibuffer_session(
     teardown_outcome.window_restore.apply(shared);
     let inactive_mode_result = teardown_outcome.inactive_mode_result;
 
-    if let Some(buffer_id) = state.saved_buffer_id
-        && shared.edit.buffers.get(buffer_id).is_some()
-    {
-        shared.edit.buffers.switch_current(buffer_id);
+    if let Some(buffer_id) = state.saved_buffer_id {
+        let _ = shared.select_current_buffer(
+            buffer_id,
+            crate::emacs_core::eval::BufferRecording::Recorded,
+        );
     }
     // A sizing/inactive-mode transfer skips the remaining read_minibuf_unwind
     // statements. Separate configuration and minibuffer restoration still run.

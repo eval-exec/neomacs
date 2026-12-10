@@ -43,7 +43,7 @@ pub use super::text::{BufferTextBackendKind, ImplementedBufferTextBackendKind};
 // buffer.h:330-462.
 use super::overlay::{OverlayList, OverlaySnapshot};
 use super::shared::{SavedPointBeforeCommand, SharedUndoState};
-use super::text_props::{ObjectIntervalRun, TextPropertyTable};
+use super::text_props::{ObjectIntervalPlistRun, ObjectIntervalRun, TextPropertyTable};
 use super::undo;
 #[cfg(any(test, feature = "test-support"))]
 use super::visited_file_modtime::BaseVisitedFileModtime;
@@ -52,7 +52,7 @@ use crate::emacs_core::display_metrics::WindowId;
 use neovm_value::cold_retained::ColdWorldLease;
 use neovm_value::gc_trace::GcTrace;
 use neovm_value::intern::{SymId, WellKnown, intern};
-use neovm_value::symbol::SetInternalAlist;
+use neovm_value::symbol::{HostMirrorMask, SetInternalAlist};
 use neovm_value::value::{RuntimeBindingValue, Value, ValueKind, eq_value};
 use rustc_hash::FxHashMap;
 
@@ -1477,6 +1477,32 @@ enum BindingRetention {
 struct LocalVariableBindings {
     alist: Value,
     index: RefCell<Option<FxHashMap<SymId, Value>>>,
+    /// The host-mirrored variables this list may hold an entry for. A bit may
+    /// be stale-set (it costs a buffer switch a republish) but never
+    /// stale-clear: a clear bit tells the switch the variable shows its
+    /// default here. Every edit of the list goes through this type, so each
+    /// one keeps the mask a superset.
+    host_mirrors: HostMirrorMask,
+}
+
+/// The host-mirrored variables with an entry in ALIST, walking from its head
+/// up to (not including) the cons STOP. The flag says whether STOP was met.
+fn host_mirrors_of_alist_prefix(alist: Value, stop: Value) -> (HostMirrorMask, bool) {
+    let mut mask = HostMirrorMask::EMPTY;
+    let mut cursor = alist;
+    while cursor.is_cons() {
+        if cursor.bits() == stop.bits() {
+            return (mask, true);
+        }
+        let entry = cursor.cons_car();
+        if entry.is_cons()
+            && let Some(id) = entry.cons_car().as_bare_symbol_id()
+        {
+            mask |= HostMirrorMask::of_symbol(id);
+        }
+        cursor = cursor.cons_cdr();
+    }
+    (mask, false)
 }
 
 impl Clone for LocalVariableBindings {
@@ -1490,7 +1516,14 @@ impl LocalVariableBindings {
         Self {
             alist,
             index: RefCell::new(None),
+            host_mirrors: host_mirrors_of_alist_prefix(alist, Value::NIL).0,
         }
+    }
+
+    /// The host-mirrored variables this list holds an entry for, counted
+    /// from the list itself (the stored mask is a superset of it).
+    fn host_mirrors_counted(&self) -> HostMirrorMask {
+        host_mirrors_of_alist_prefix(self.alist, Value::NIL).0
     }
 
     fn as_lisp_alist(&self) -> Value {
@@ -1518,6 +1551,14 @@ impl LocalVariableBindings {
         if self.alist.bits() == alist.bits() {
             return;
         }
+        // Entries prepended in front of the old head add their bits; a list
+        // that no longer reaches the old head is counted whole.
+        let (added, kept_old) = host_mirrors_of_alist_prefix(alist, self.alist);
+        if kept_old {
+            self.host_mirrors |= added;
+        } else {
+            self.host_mirrors = added;
+        }
         self.alist = alist;
         *self.index.get_mut() = None;
     }
@@ -1544,6 +1585,7 @@ impl LocalVariableBindings {
         let mut head = Value::NIL;
         let mut last: Option<Value> = None;
         let mut cursor = self.alist;
+        let mut kept_mirrors = HostMirrorMask::EMPTY;
         while cursor.is_cons() {
             let next = cursor.cons_cdr();
             let entry = cursor.cons_car();
@@ -1551,6 +1593,9 @@ impl LocalVariableBindings {
             // reached through the index; GNU's loop would fault on it. Drop it.
             let keep = entry.is_cons() && matches!(decide(entry), BindingRetention::Keep);
             if keep {
+                if let Some(id) = entry.cons_car().as_bare_symbol_id() {
+                    kept_mirrors |= HostMirrorMask::of_symbol(id);
+                }
                 match last {
                     Some(tail) => tail.set_cdr(cursor),
                     None => head = cursor,
@@ -1563,6 +1608,7 @@ impl LocalVariableBindings {
             tail.set_cdr(Value::NIL);
         }
         self.alist = head;
+        self.host_mirrors = kept_mirrors;
         *self.index.get_mut() = None;
     }
 
@@ -1616,10 +1662,14 @@ impl LocalVariableBindings {
         if let Some(index) = self.index.get_mut() {
             index.insert(sym_id, self.alist.cons_car());
         }
+        self.host_mirrors |= HostMirrorMask::of_symbol(sym_id);
     }
 
     fn remove(&mut self, sym_id: SymId) {
         remove_local_var_alist_entry(&mut self.alist, Value::from_sym_id(sym_id));
+        // The list holds at most one entry per symbol (the mutators never
+        // make a duplicate), so the symbol's bit goes with its entry.
+        self.host_mirrors = self.host_mirrors.without(HostMirrorMask::of_symbol(sym_id));
         // Removing a non-head entry leaves the head identity unchanged, so the
         // requested symbol alone cannot prove that an existing map is valid.
         *self.index.get_mut() = None;
@@ -2081,6 +2131,14 @@ impl BufferTextSnapshot {
         pos: EmacsBytePos,
     ) -> Option<EmacsBytePos> {
         self.text.text_props_next_change_after_emacs_byte_pos(pos)
+    }
+
+    pub fn next_text_prop_boundary_after_emacs_byte_pos(
+        &self,
+        pos: EmacsBytePos,
+    ) -> Option<EmacsBytePos> {
+        self.text
+            .text_props_next_interval_boundary_after_emacs_byte_pos(pos)
     }
 
     pub fn text_props_has_property_anywhere(&self, name: Value) -> bool {
@@ -3241,6 +3299,11 @@ impl Buffer {
         self.bump_display_var_write_epoch();
         self.keymap = Value::NIL;
         self.overlays.delete_all_overlays();
+        // Step 11 P3 r3 N1: drop cached `CachedWordWrapPolicy` (which holds a
+        // `CollectionReads` observation certificate) at kill time before moving
+        // the buffer into `dead_buffers`, so a killed category-wrapped buffer
+        // never leaks a live certificate across era open or teardown.
+        self.store_word_wrap_policy_cache(None);
         // GNU free_buffer_text releases bytes, not MODIFF/SAVE_MODIFF.
         // Removed cons nodes can still be visited by an active buffer walk.
         let modification_state = (
@@ -4453,7 +4516,7 @@ impl Buffer {
             .text_props_for_each_interval_from_char_pos(pos.min(self.total_char_end_pos()), f)
     }
 
-    pub(crate) fn text_props_next_interval_boundary_after_emacs_byte_pos(
+    pub fn text_props_next_interval_boundary_after_emacs_byte_pos(
         &self,
         pos: EmacsBytePos,
     ) -> Option<EmacsBytePos> {
@@ -4500,6 +4563,12 @@ impl Buffer {
     pub fn text_props_object_interval_runs(&self) -> Vec<ObjectIntervalRun> {
         self.text
             .text_props_object_interval_runs(self.total_char_len())
+    }
+
+    #[doc(hidden)]
+    pub fn text_props_object_interval_plist_runs(&self) -> Vec<ObjectIntervalPlistRun> {
+        self.text
+            .text_props_object_interval_plist_runs(self.total_char_len())
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -6161,6 +6230,22 @@ impl Buffer {
         self.local_var_alist.binding_cons(sym_id)
     }
 
+    /// The host-mirrored variables this buffer may hold a local of: a
+    /// superset (a bit may be stale-set, never stale-clear). A buffer switch
+    /// republishes only these and the ones of the buffer it leaves, as GNU's
+    /// `set_buffer_internal_2` swaps only the bindings found in the old and
+    /// the new buffer's `local_var_alist` (src/buffer.c:2374-2391).
+    #[inline]
+    pub fn host_mirror_mask(&self) -> HostMirrorMask {
+        self.local_var_alist.host_mirrors
+    }
+
+    /// [`Self::host_mirror_mask`] counted from the bindings themselves, for
+    /// the superset check.
+    pub fn host_mirror_mask_counted(&self) -> HostMirrorMask {
+        self.local_var_alist.host_mirrors_counted()
+    }
+
     pub fn ordered_buffer_local_bindings(&self) -> Vec<(SymId, RuntimeBindingValue)> {
         // Returns entries in REVERSED GNU order so the caller can
         // `.rev()' to get GNU's prepend-based final order.
@@ -6831,6 +6916,20 @@ pub struct BufferStorage {
     // Keep cold observer state after the existing fields: shipping codegen
     // gates verify that hot default-slot displacements remain unchanged.
     buffer_order_observer: Option<Weak<RefCell<BufferListLinks>>>,
+    /// Host mirrors a switch owes beyond the two buffers it compares: set
+    /// when a buffer became current with no buffer left behind outside the
+    /// Context seam ([`BufferManagerMut::adopt_current_buffer`] from none),
+    /// whose previous bindings a mirror may still show. The next
+    /// `switch_current_with_recording` hands them out and clears them; an
+    /// adoption onto the buffer already current owes them again.
+    ///
+    /// The debt belongs to a selection, but it lives here on the storage
+    /// every owner shares, because the selection sits in the pinned
+    /// `BufferManager` layout (lead #22357 N2). Another owner's switch may
+    /// therefore take it. That is safe: an owner resuming republishes every
+    /// host mirror (`resume_owner`), so the adopting owner owes nothing once
+    /// another owner has run.
+    host_mirrors_owed: HostMirrorMask,
     /// Install-time value of every slot, materialized once per storage,
     /// apart from `buffer_defaults`. A new buffer starts from a copy, so
     /// creating one computes no default (no cwd lookup, no string
@@ -7111,6 +7210,7 @@ impl BufferStorage {
             dead_buffers: self.dead_buffers.clone(),
             buffer_order: self.buffer_order.clone(),
             buffer_order_observer: None,
+            host_mirrors_owed: self.host_mirrors_owed,
             next_id: self.next_id,
             labeled_restrictions: self.labeled_restrictions.clone(),
             default_text_backend_kind: self.default_text_backend_kind,
@@ -7442,6 +7542,7 @@ impl BufferManager {
             dead_buffers: FxHashMap::default(),
             buffer_order: Vec::new(),
             buffer_order_observer: None,
+            host_mirrors_owed: HostMirrorMask::EMPTY,
             next_id: 1,
             labeled_restrictions: FxHashMap::default(),
             default_text_backend_kind: ImplementedBufferTextBackendKind::GAP_BUFFER,
@@ -7971,23 +8072,39 @@ impl BufferManager {
         Some(())
     }
 
-    fn record_buffer_state_markers(&mut self, buffer_id: BufferId) -> Option<()> {
-        let markers = self.buffers.get(&buffer_id)?.state_markers?;
-        let (pt, begv, zv) = {
-            let buffer = self.buffers.get(&buffer_id)?;
-            (
-                buffer.point_emacs_byte_pos(),
-                buffer.point_min_emacs_byte_pos(),
-                buffer.point_max_emacs_byte_pos(),
-            )
+    /// Save the buffer being left's point and restriction in its state
+    /// markers. Returns the host-mirrored variables it may hold a local of
+    /// (every one when the buffer is gone), read from the same lookup.
+    fn record_buffer_state_markers(&mut self, buffer_id: BufferId) -> HostMirrorMask {
+        let Some(buffer) = self.buffers.get(&buffer_id) else {
+            return HostMirrorMask::ALL;
         };
+        let mirrors = buffer.host_mirror_mask();
+        let Some(markers) = buffer.state_markers else {
+            return mirrors;
+        };
+        let (pt, begv, zv) = (
+            buffer.point_emacs_byte_pos(),
+            buffer.point_min_emacs_byte_pos(),
+            buffer.point_max_emacs_byte_pos(),
+        );
         // State markers live on this buffer's chain already; unlink before
         // re-registering so chain_splice_at_head's precondition holds.
-        if let Some(buf) = self.buffers.get(&buffer_id) {
-            buf.text.chain_unlink(markers.pt_marker.as_ptr());
-            buf.text.chain_unlink(markers.begv_marker.as_ptr());
-            buf.text.chain_unlink(markers.zv_marker.as_ptr());
-        }
+        buffer.text.chain_unlink(markers.pt_marker.as_ptr());
+        buffer.text.chain_unlink(markers.begv_marker.as_ptr());
+        buffer.text.chain_unlink(markers.zv_marker.as_ptr());
+        let _ = self.reregister_state_markers(buffer_id, markers, pt, begv, zv);
+        mirrors
+    }
+
+    fn reregister_state_markers(
+        &mut self,
+        buffer_id: BufferId,
+        markers: BufferStateMarkers,
+        pt: EmacsBytePos,
+        begv: EmacsBytePos,
+        zv: EmacsBytePos,
+    ) -> Option<()> {
         // SAFETY: these are the buffer's own state markers, unlinked just
         // above, and the buffer roots them.
         unsafe {
@@ -8032,16 +8149,19 @@ impl BufferManager {
         Some(())
     }
 
-    fn switch_current_with_recording(&mut self, id: BufferId, record_order: bool) -> bool {
-        if !self.buffers.contains_key(&id) {
-            return false;
-        }
+    fn switch_current_with_recording(&mut self, id: BufferId, record_order: bool) -> BufferSwitch {
+        let Some(entered) = self.buffers.get(&id) else {
+            return BufferSwitch::Deleted;
+        };
         if self.current_id_opt() == Some(id) {
             if record_order {
                 self.note_buffer_order_head(id);
             }
-            return true;
+            return BufferSwitch::Selected {
+                host_mirrors: self.take_owed_host_mirrors(),
+            };
         }
+        let entered_mirrors = entered.host_mirror_mask();
 
         let old_id = self.current_id_opt();
         self.set_current_id(Some(id));
@@ -8053,11 +8173,35 @@ impl BufferManager {
             self.note_buffer_order_head(id);
         }
 
-        if let Some(old_id) = old_id {
-            let _ = self.record_buffer_state_markers(old_id);
-        }
+        // With no buffer left, or one already gone, whatever it held may
+        // still show: every host mirror is owed.
+        let left_mirrors = match old_id {
+            Some(old_id) => self.record_buffer_state_markers(old_id),
+            None => HostMirrorMask::ALL,
+        };
         let _ = self.fetch_buffer_state_markers(id);
-        true
+        BufferSwitch::Selected {
+            host_mirrors: left_mirrors | entered_mirrors | self.take_owed_host_mirrors(),
+        }
+    }
+
+    /// The mirrors an adoption from no current buffer owed
+    /// ([`Self::owe_all_host_mirrors`]), cleared as they are handed out.
+    /// Almost always empty: a load and a test, no store.
+    #[inline(always)]
+    fn take_owed_host_mirrors(&mut self) -> HostMirrorMask {
+        let owed = self.host_mirrors_owed;
+        if !owed.is_empty() {
+            self.storage_mut().host_mirrors_owed = HostMirrorMask::EMPTY;
+        }
+        owed
+    }
+
+    /// Switch the current buffer, recording it as GNU `record_buffer` does
+    /// when RECORDING says so. Raw: a Context's host mirrors do not follow;
+    /// production switches go through `Context::select_current_buffer`.
+    pub fn switch_current_as(&mut self, id: BufferId, recording: BufferRecording) -> BufferSwitch {
+        self.switch_current_with_recording(id, recording == BufferRecording::Recorded)
     }
 
     /// Switch the current buffer and record it as recently selected.
@@ -8066,7 +8210,7 @@ impl BufferManager {
     /// moves a buffer to the head of the buffer lists once the selection is
     /// meant to count for `other-buffer`.
     pub fn switch_current(&mut self, id: BufferId) -> bool {
-        self.switch_current_with_recording(id, true)
+        self.switch_current_with_recording(id, true) != BufferSwitch::Deleted
     }
 
     /// Switch the current buffer without changing buffer-list recency.
@@ -8076,7 +8220,7 @@ impl BufferManager {
     /// rely on that to avoid making `*Messages*` the preferred
     /// `other-buffer`.
     pub fn switch_current_unrecorded(&mut self, id: BufferId) -> bool {
-        self.switch_current_with_recording(id, false)
+        self.switch_current_with_recording(id, false) != BufferSwitch::Deleted
     }
 
     /// Backwards-compatible alias while call sites migrate to `switch_current`.
@@ -8227,6 +8371,22 @@ impl BufferManager {
                 links
             });
         BufferListCursor::new(links)
+    }
+
+    /// Release every buffer's cached `CachedWordWrapPolicy` (which holds a
+    /// `CollectionReads` observation certificate) before a parallel-era heap
+    /// transfer or teardown (`Step 11 P3`) so `detach_source_observations()`
+    /// observes zero leased certificates. `mark_killed_after_local_reset()`
+    /// already clears killed buffers at kill time; we also sweep `dead_buffers`
+    /// defensively so no killed buffer can ever retain a certificate. The next
+    /// layout pass rebuilds live buffers' memoization caches transparently.
+    pub fn clear_all_word_wrap_policy_caches(&self) {
+        for buffer in self.buffers.values() {
+            buffer.store_word_wrap_policy_cache(None);
+        }
+        for buffer in self.dead_buffers.values() {
+            buffer.store_word_wrap_policy_cache(None);
+        }
     }
 
     /// List all live buffer ids in buffer-list order, with the most recently
@@ -9807,6 +9967,7 @@ impl BufferManager {
             buffers: LiveBuffers::from_map(buffers),
             buffer_order: Vec::new(),
             buffer_order_observer: None,
+            host_mirrors_owed: HostMirrorMask::EMPTY,
             next_id,
             labeled_restrictions: FxHashMap::default(),
             dead_buffers: FxHashMap::default(),
@@ -10083,3 +10244,41 @@ mod world_storage_tests;
 #[cfg(test)]
 #[path = "buffer/tests/slot_seeds_test.rs"]
 mod slot_seeds_tests;
+
+/// Whether a switch of the current buffer counts as a selection for
+/// `other-buffer` (GNU `record_buffer`, src/buffer.c:1658), or is internal
+/// work that leaves the buffer lists alone (`set_buffer_internal`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BufferRecording {
+    Recorded,
+    Unrecorded,
+}
+
+/// What a raw switch of the current buffer did.
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BufferSwitch {
+    /// The buffer is dead; the current buffer is unchanged.
+    Deleted,
+    /// The buffer is current. HOST_MIRRORS holds the host-mirrored variables
+    /// the buffer left or the buffer entered may hold a local of (every one,
+    /// when no live buffer was left), plus any an adoption owed: the host
+    /// copies a switch owes a republish, as GNU's `set_buffer_internal_2`
+    /// swaps only those two buffers' bindings (src/buffer.c:2374-2391). It
+    /// is empty when the buffer was already current and nothing was owed.
+    /// One variant for both, so the seam decodes a switch with one test.
+    Selected { host_mirrors: HostMirrorMask },
+}
+
+impl BufferManager {
+    /// Owe OWED to the next switch: a buffer became current outside the
+    /// Context seam, which no one republished for.
+    pub(crate) fn owe_host_mirrors(&mut self, owed: HostMirrorMask) {
+        self.storage_mut().host_mirrors_owed |= owed;
+    }
+
+    /// The host mirrors the next switch owes beyond its two buffers.
+    pub(crate) fn host_mirrors_owed(&self) -> HostMirrorMask {
+        self.host_mirrors_owed
+    }
+}

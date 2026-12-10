@@ -331,6 +331,12 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         "BYTECODE_DATA_ACCESS_COUNT",
         TlsClass::SourceOnly,
     ),
+    // The late-allocation fixture holds only a report sender in test builds.
+    (
+        "neovm-value/src/value/mod.rs",
+        "LATE_ALLOCATION_DROP",
+        TlsClass::SourceOnly,
+    ),
     (
         "neovm-value/src/string_pos_cache.rs",
         "CACHE",
@@ -1580,7 +1586,7 @@ const ENCLOSING_TEST_GATES: &[EnclosingTestGate] = &[
     EnclosingTestGate {
         root_file: "neovm-eval/src/lib.rs",
         file: "neovm-eval/src/emacs_core/runtime/jit/aot.rs",
-        line: 5920,
+        line: 5928,
         cfg: "#[cfg(any(test, feature = \"test-support\"))]",
         module: "emacs_core::jit::aot::test_support",
         resolved_files: &[

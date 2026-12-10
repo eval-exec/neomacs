@@ -18,7 +18,8 @@ use super::contracts::ReadDeadline;
 #[doc(hidden)]
 pub mod native_wait;
 
-use native_wait::{InlineNativeWait, NativeWaitContinuation, NativeWaitHandoff};
+use native_wait::InlineNativeWait;
+use native_wait::{NativeWaitContinuation, NativeWaitHandoff};
 
 /// Keep the ordinary input bit at the allocation's original address. Only cold
 /// attachment/control operations consult the sidecar. Hot forwarding methods
@@ -494,6 +495,11 @@ impl ControlWake {
             destination,
             epoch: state.publication.epoch(),
         })
+    }
+
+    #[doc(hidden)]
+    pub(crate) fn native_event_key(&self) -> Option<usize> {
+        self.native.as_ref().map(|native| native.event_key.0)
     }
 
     #[doc(hidden)]

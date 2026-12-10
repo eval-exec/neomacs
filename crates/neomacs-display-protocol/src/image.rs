@@ -438,6 +438,95 @@ impl ImageRgb {
     }
 }
 
+/// Font interpretation captured when an image is looked up. Standalone image
+/// tools retain the SVG backend defaults; editor requests carry the opened face.
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum ImageFontContext {
+    #[default]
+    Standalone,
+    Face(ImageFaceFont),
+}
+
+/// GNU image-cache font identity: opened integer pixel size and Lisp face family.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "ImageFaceFontWire")]
+pub struct ImageFaceFont {
+    pixel_size: std::num::NonZeroU32,
+    family: Arc<str>,
+}
+
+#[derive(serde::Deserialize)]
+struct ImageFaceFontWire {
+    pixel_size: u32,
+    family: Arc<str>,
+}
+
+impl TryFrom<ImageFaceFontWire> for ImageFaceFont {
+    type Error = &'static str;
+
+    fn try_from(wire: ImageFaceFontWire) -> Result<Self, Self::Error> {
+        let pixel_size = std::num::NonZeroU32::new(wire.pixel_size)
+            .ok_or("image face font size must be positive")?;
+        if wire.family.is_empty() {
+            return Err("image face font family must be nonempty");
+        }
+        Ok(Self {
+            pixel_size,
+            family: wire.family,
+        })
+    }
+}
+
+impl ImageFaceFont {
+    /// Construct from the pixel size reported by the opened face font.
+    #[must_use]
+    pub fn from_opened_pixels(
+        pixel_size: std::num::NonZeroU32,
+        family: impl Into<Arc<str>>,
+    ) -> Option<Self> {
+        let family = family.into();
+        (!family.is_empty()).then_some(Self { pixel_size, family })
+    }
+
+    #[must_use]
+    pub const fn pixel_size(&self) -> std::num::NonZeroU32 {
+        self.pixel_size
+    }
+
+    #[must_use]
+    pub fn family(&self) -> &str {
+        &self.family
+    }
+}
+
+impl ImageFontContext {
+    /// Accept an actual opened pixel size, never an unrounded face request.
+    #[must_use]
+    pub fn from_face(pixel_size: f32, family: impl Into<Arc<str>>) -> Option<Self> {
+        if !pixel_size.is_finite()
+            || pixel_size <= 0.0
+            || pixel_size.fract() != 0.0
+            || f64::from(pixel_size) > f64::from(u32::MAX)
+        {
+            return None;
+        }
+        let face = ImageFaceFont::try_from(ImageFaceFontWire {
+            pixel_size: pixel_size as u32,
+            family: family.into(),
+        })
+        .ok()?;
+        Some(Self::Face(face))
+    }
+
+    #[must_use]
+    pub fn face(&self) -> Option<(f32, &str)> {
+        match self {
+            Self::Standalone => None,
+            Self::Face(face) => Some((face.pixel_size.get() as f32, &face.family)),
+        }
+    }
+}
+
 /// Resolved face colors that participate in image identity and decoding.
 ///
 /// This is one value throughout layout, the evaluator-owned image catalog,

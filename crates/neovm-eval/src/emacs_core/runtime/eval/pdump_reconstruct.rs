@@ -101,9 +101,19 @@ impl Context {
         // hooks from a restored image (stage-3b C7); the install is
         // idempotent and delegates to perf_trace's existing counters.
         super::construct::install_text_substrate_hooks();
+        #[cfg(test)]
+        use crate::emacs_core::pdump::convert::assert_special_epoch_progress_for_test;
+        #[cfg(test)]
+        let special_epoch_entry = obarray.special_var_epoch();
         let dumped_function_surface = obarray.clone();
         let mut obarray = obarray;
         let core_eval_symbols = install_core_eval_symbols(&mut obarray, false);
+        #[cfg(test)]
+        let special_epoch_after_core = assert_special_epoch_progress_for_test(
+            "Context::from_dump/install_core_eval_symbols",
+            special_epoch_entry,
+            &obarray,
+        );
         let tagged_heap = tagged_heap;
         // SAFETY: the reconstructed Context owns this AliasableBox. The root
         // stays live until that Context clears it, and no heap reference is live yet.
@@ -166,6 +176,8 @@ impl Context {
                     global.kmacro = kmacro;
                     global.registers = registers;
                     global.bookmarks = bookmarks;
+                    global.require_stack = ConsStack::from_oldest_first(require_stack);
+                    global.loads_in_progress = ConsStack::from_oldest_first(loads_in_progress);
                 };
                 if defer_process_wait_backend {
                     super::global_state::GlobalState::fresh_deferred_io_then(
@@ -186,7 +198,10 @@ impl Context {
         .build();
         let quit_requested = world.quit_requested().clone();
         quit_requested.set_quit_char(*world.global.quit_char);
+        let mut reclaim_participant = world.tagged_heap.reclaim_registry().register_main();
+        reclaim_participant.enter_pin();
         let mut ev = Self {
+            role: super::ContextRole::Main,
             integer_width_context: Default::default(),
             owned_roots: world.owned_roots,
             tagged_heap: world.tagged_heap,
@@ -223,8 +238,8 @@ impl Context {
             runtime_projection_mask: core_eval_symbols.runtime_projection_mask,
             print_symbols_bare,
             features: world.features,
-            require_stack,
-            loads_in_progress,
+            require_stack: world.global.require_stack,
+            loads_in_progress: world.global.loads_in_progress,
             load_read_cursors: Vec::new(),
             last_uncaught_signal_backtrace: None,
             edit: neovm_edit::buffer::EditRuntime::new(world.buffers),
@@ -263,6 +278,7 @@ impl Context {
             _reserved_input_mode_interrupt: true,
             quit_char: world.global.quit_char,
             waiting_for_user_input: false,
+            wait_reading_process_output_depth: 0,
             frames: world.frames,
             modes: world.global.modes,
             threads: world.global.threads,
@@ -277,6 +293,7 @@ impl Context {
             ),
             display_var_fingerprint_memo_active: std::sync::atomic::AtomicBool::new(false),
             quit_suspensions: None,
+            reclaim_participant: Some(Box::new(reclaim_participant)),
             redisplay_fn: None,
             mode_line_display_flow: None,
             redisplay_prepare_fn: None,
@@ -426,7 +443,19 @@ impl Context {
             );
         }
 
+        #[cfg(test)]
+        let special_epoch_before_activation = assert_special_epoch_progress_for_test(
+            "Context::from_dump/registration-and-startup",
+            special_epoch_after_core,
+            &ev.obarray,
+        );
         ev.finish_runtime_activation(true);
+        #[cfg(test)]
+        let _ = assert_special_epoch_progress_for_test(
+            "Context::from_dump/finish_runtime_activation",
+            special_epoch_before_activation,
+            &ev.obarray,
+        );
 
         ev
     }

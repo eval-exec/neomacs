@@ -1920,3 +1920,133 @@ fn a_workers_modify_frame_title_keeps_alist_rooted_across_a_hop_gc() {
         host.title_changes.borrow()
     );
 }
+
+/// Step 11 P4 parallel twin of S3b.3 case 3c: a real hosted parallel owner
+/// (`neomacs-make-parallel-thread`) calling `(make-terminal-frame '((tty . ...)
+/// (tty-type . ...)))` routes `MainJobRequest::OpenTty` (sealed `NativeMainJob`)
+/// to Main's restored Context, opens and installs the TTY host on Main's OS
+/// thread, runs any deferred batch redisplay installer on Main, preserves
+/// Main's active `let` binding of `tty-erase-char` (F9), and reuses the open
+/// terminal on a subsequent parallel owner call for the same device.
+#[test]
+fn p4_s3b3_3c_parallel_owner_make_terminal_frame_opens_new_tty_via_main_job() {
+    use neovm_eval::emacs_core::eval::Context;
+    use neovm_eval::emacs_core::eval::protocol::tty_host::{
+        OpenedTtyFrameHost, TerminalHost, TtyFrameHostFactory, TtyFrameOpenRequest, TtyFrameSize,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct MockTerminalHost;
+    impl TerminalHost for MockTerminalHost {
+        fn suspend_tty(&mut self, _reset_strings: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn resume_tty(&mut self, _set_strings: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    struct MockFactory {
+        open_count: std::sync::Arc<AtomicUsize>,
+        deferred_runs: std::sync::Arc<AtomicUsize>,
+        opened_on_main: std::sync::Arc<AtomicUsize>,
+        main_thread_id: std::thread::ThreadId,
+        deferred_armed: bool,
+    }
+
+    impl TtyFrameHostFactory for MockFactory {
+        fn open_tty(
+            &mut self,
+            _request: TtyFrameOpenRequest,
+        ) -> Result<OpenedTtyFrameHost, String> {
+            self.open_count.fetch_add(1, Ordering::Relaxed);
+            if std::thread::current().id() == self.main_thread_id {
+                self.opened_on_main.fetch_add(1, Ordering::Relaxed);
+            }
+            Ok(OpenedTtyFrameHost::new(
+                TtyFrameSize::new(96, 30).expect("valid size"),
+                neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities::default(),
+                0x08,
+                Box::new(MockTerminalHost),
+            ))
+        }
+
+        fn take_deferred_redisplay(&mut self) -> Option<Box<dyn FnOnce(&mut Context)>> {
+            if !self.deferred_armed {
+                return None;
+            }
+            self.deferred_armed = false;
+            let runs = std::sync::Arc::clone(&self.deferred_runs);
+            let main_id = self.main_thread_id;
+            Some(Box::new(move |ctx| {
+                assert_eq!(std::thread::current().id(), main_id);
+                assert!(!ctx.is_hosted_green_worker());
+                runs.fetch_add(1, Ordering::Relaxed);
+            }))
+        }
+    }
+
+    let open_count = std::sync::Arc::new(AtomicUsize::new(0));
+    let deferred_runs = std::sync::Arc::new(AtomicUsize::new(0));
+    let opened_on_main = std::sync::Arc::new(AtomicUsize::new(0));
+    let host = RecordingDisplayHost::new();
+    let mut ev = hosted_on(host);
+    ev.set_variable("noninteractive", Value::NIL);
+    ev.set_tty_frame_host_factory(Box::new(MockFactory {
+        open_count: std::sync::Arc::clone(&open_count),
+        deferred_runs: std::sync::Arc::clone(&deferred_runs),
+        opened_on_main: std::sync::Arc::clone(&opened_on_main),
+        main_thread_id: std::thread::current().id(),
+        deferred_armed: true,
+    }));
+
+    let dynamic_check = on_main(
+        &mut ev,
+        "(let ((inside (let ((tty-erase-char 99))
+                         (let ((w (neomacs-make-parallel-thread
+                                   (lambda ()
+                                     (setq p4-3c-f1
+                                           (make-terminal-frame
+                                            '((tty . \"/dev/pts/neo-parallel\")
+                                              (tty-type . \"xterm-256color\"))))
+                                     tty-erase-char)
+                                   \"p4-3c-par\")))
+                           (list (neomacs-thread-parallel-p w)
+                                 (thread-join w)
+                                 tty-erase-char)))))
+           (list inside tty-erase-char))",
+    );
+    assert_eq!(dynamic_check, "((t 8 99) 8)");
+    assert_eq!(open_count.load(Ordering::Relaxed), 1);
+    assert_eq!(opened_on_main.load(Ordering::Relaxed), 1);
+    assert_eq!(deferred_runs.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        on_main(
+            &mut ev,
+            "(list (framep p4-3c-f1) (frame-live-p p4-3c-f1) \
+                   (terminal-name (frame-terminal p4-3c-f1)) \
+                   (tty-type (frame-terminal p4-3c-f1)) \
+                   tty-erase-char \
+                   (frame-text-cols p4-3c-f1))"
+        ),
+        "(t t \"/dev/pts/neo-parallel\" \"xterm-256color\" 8 96)"
+    );
+    // A second parallel owner opening a frame on the same tty device reuses
+    // the already-open terminal without re-opening via factory.
+    assert_eq!(
+        on_main(
+            &mut ev,
+            "(let ((w2 (neomacs-make-parallel-thread
+                        (lambda ()
+                          (setq p4-3c-f2
+                                (make-terminal-frame
+                                 '((tty . \"/dev/pts/neo-parallel\")
+                                   (tty-type . \"xterm-256color\"))))
+                          (eq (frame-terminal p4-3c-f1) (frame-terminal p4-3c-f2)))
+                        \"p4-3c-reuse\")))
+               (thread-join w2))"
+        ),
+        "t"
+    );
+    assert_eq!(open_count.load(Ordering::Relaxed), 1);
+}

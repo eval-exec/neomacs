@@ -1954,7 +1954,7 @@ fn visual_text_window_cursor_publish_context_publishes_decorative_cursor_from_di
 fn test_window_params() -> WindowParams {
     WindowParams {
         space_image_catalog: None,
-        resolve_images_sync: false,
+        pending_sync_images: None,
         window_id: 1,
         buffer_id: 1,
         bounds: Rect::new(0.0, 0.0, 800.0, 600.0),
@@ -8839,6 +8839,303 @@ fn layout_frame_rust_empty_display_vector_before_newline_keeps_cursor_on_its_row
             "{text:?}: the cursor must stay on point's row at the newline"
         );
     }
+}
+
+#[test]
+fn layout_frame_rust_leading_empty_display_vector_preserves_row_start_and_point_lookup() {
+    // Issue #952: GNU `display_line` records `row->start = it->start`
+    // (src/xdisp.c:25875) before `get_next_display_element` skips an empty
+    // display-table vector `[]` (src/xdisp.c:8488-8512). A row starting with
+    // `\r` mapped to `[]` (such as `\r\n`, `\r ?` at EOB, bare `\r` at EOB,
+    // or consecutive `\r\r\rdef\n`) must keep `start_buffer_pos` at the first
+    // `\r` with `DisplayRowLeadingSkip::Invisible` so motion and
+    // `point_for_buffer_pos` never leave a coverage gap.
+    let setup_cr_empty = |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, _t: &str| {
+        let table = Value::make_char_table(Value::symbol("display-table"), Value::NIL, 6);
+        neovm_core::emacs_core::chartable::ct_set_single(
+            &table,
+            '\r' as i64,
+            Value::vector(vec![]),
+        );
+        buffer.set_buffer_local("buffer-display-table", table);
+    };
+
+    // Case 1: `\r\n` blank line and `\r ?` last line at EOB.
+    let trace = layout_trace_with_buffer_setup("abc\n\r\ndef\n\r ?", 360, 180, setup_cr_empty);
+    let text_rows: Vec<&DisplayRowSnapshot> = trace
+        .output_rows
+        .iter()
+        .filter(|row| row.start_buffer_pos.is_some())
+        .collect();
+    assert_eq!(text_rows.len(), 4, "expected 4 text rows: {text_rows:?}");
+    assert_eq!(
+        (
+            text_rows[1].start_buffer_pos,
+            text_rows[1].end_buffer_pos,
+            text_rows[1].leading_skip,
+        ),
+        (
+            Some(LispCharPos1::new(5)),
+            Some(LispCharPos1::new(6)),
+            neovm_core::window::DisplayRowLeadingSkip::Invisible,
+        ),
+        "blank \\r\\n row must start at CR pos 5"
+    );
+    assert_eq!(
+        (
+            text_rows[3].start_buffer_pos,
+            text_rows[3].end_buffer_pos,
+            text_rows[3].leading_skip,
+        ),
+        (
+            Some(LispCharPos1::new(11)),
+            Some(LispCharPos1::new(14)),
+            neovm_core::window::DisplayRowLeadingSkip::Invisible,
+        ),
+        "last \\r ? row must start at CR pos 11"
+    );
+    let snap = neovm_core::window::WindowDisplaySnapshot {
+        rows: trace.output_rows.clone(),
+        points: trace.points.clone(),
+        ..Default::default()
+    };
+    let pt5 = snap
+        .point_for_buffer_pos(LispCharPos1::new(5))
+        .expect("leading CR pos 5 on \\r\\n row must resolve");
+    assert_eq!(pt5.row, text_rows[1].row);
+    assert_eq!(pt5.buffer_pos, LispCharPos1::new(6));
+    let pt11 = snap
+        .point_for_buffer_pos(LispCharPos1::new(11))
+        .expect("leading CR pos 11 on \\r ? row must resolve");
+    assert_eq!(pt11.row, text_rows[3].row);
+    assert_eq!(pt11.buffer_pos, LispCharPos1::new(12));
+
+    // Case 2: bare `\r` at EOB with no trailing newline.
+    let trace_eob = layout_trace_with_buffer_setup("abc\n\r", 360, 180, setup_cr_empty);
+    let eob_rows: Vec<&DisplayRowSnapshot> = trace_eob
+        .output_rows
+        .iter()
+        .filter(|row| row.start_buffer_pos.is_some())
+        .collect();
+    assert_eq!(eob_rows.len(), 2, "expected 2 text rows: {eob_rows:?}");
+    assert_eq!(
+        (
+            eob_rows[1].start_buffer_pos,
+            eob_rows[1].end_buffer_pos,
+            eob_rows[1].leading_skip,
+        ),
+        (
+            Some(LispCharPos1::new(5)),
+            Some(LispCharPos1::new(6)),
+            neovm_core::window::DisplayRowLeadingSkip::Invisible,
+        ),
+        "bare \\r at EOB must start at CR pos 5 and end at EOB pos 6"
+    );
+
+    // Case 3: multiple consecutive leading CRs.
+    let trace_multi = layout_trace_with_buffer_setup("abc\n\r\r\rdef\n", 360, 180, setup_cr_empty);
+    let multi_rows: Vec<&DisplayRowSnapshot> = trace_multi
+        .output_rows
+        .iter()
+        .filter(|row| row.start_buffer_pos.is_some())
+        .collect();
+    assert_eq!(
+        (multi_rows[1].start_buffer_pos, multi_rows[1].leading_skip),
+        (
+            Some(LispCharPos1::new(5)),
+            neovm_core::window::DisplayRowLeadingSkip::Invisible,
+        ),
+        "multiple leading CRs must preserve first CR pos 5"
+    );
+    let multi_snap = neovm_core::window::WindowDisplaySnapshot {
+        rows: trace_multi.output_rows.clone(),
+        points: trace_multi.points.clone(),
+        ..Default::default()
+    };
+    for cr_pos in [5, 6, 7] {
+        let resolved = multi_snap
+            .point_for_buffer_pos(LispCharPos1::new(cr_pos))
+            .unwrap_or_else(|| panic!("CR pos {cr_pos} must resolve"));
+        assert_eq!(resolved.row, multi_rows[1].row);
+        assert_eq!(resolved.buffer_pos, LispCharPos1::new(8));
+    }
+}
+
+#[test]
+fn layout_frame_rust_leading_zero_width_glyphless_preserves_row_start_and_point_lookup() {
+    // GNU `get_next_display_element` (src/xdisp.c:8515-8522) skips a
+    // `zero-width` glyphless character via the same post-`row->start` skip as
+    // an empty display-table vector.
+    let setup_zw = |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, _t: &str| {
+        let table = Value::make_char_table(Value::symbol("glyphless-char-display"), Value::NIL, 1);
+        neovm_core::emacs_core::chartable::ct_set_single(
+            &table,
+            0x200b,
+            Value::symbol("zero-width"),
+        );
+        buffer.set_buffer_local("glyphless-char-display", table);
+    };
+    let trace =
+        layout_trace_with_buffer_setup("abc\n\u{200b}\ndef\n\u{200b} ?", 360, 180, setup_zw);
+    let text_rows: Vec<&DisplayRowSnapshot> = trace
+        .output_rows
+        .iter()
+        .filter(|row| row.start_buffer_pos.is_some())
+        .collect();
+    assert_eq!(text_rows.len(), 4, "expected 4 text rows: {text_rows:?}");
+    assert_eq!(
+        (
+            text_rows[1].start_buffer_pos,
+            text_rows[1].end_buffer_pos,
+            text_rows[1].leading_skip,
+        ),
+        (
+            Some(LispCharPos1::new(5)),
+            Some(LispCharPos1::new(6)),
+            neovm_core::window::DisplayRowLeadingSkip::Invisible,
+        )
+    );
+    assert_eq!(
+        (
+            text_rows[3].start_buffer_pos,
+            text_rows[3].end_buffer_pos,
+            text_rows[3].leading_skip,
+        ),
+        (
+            Some(LispCharPos1::new(11)),
+            Some(LispCharPos1::new(14)),
+            neovm_core::window::DisplayRowLeadingSkip::Invisible,
+        )
+    );
+    let snap = neovm_core::window::WindowDisplaySnapshot {
+        rows: trace.output_rows.clone(),
+        points: trace.points.clone(),
+        ..Default::default()
+    };
+    let pt5 = snap
+        .point_for_buffer_pos(LispCharPos1::new(5))
+        .expect("leading zero-width glyphless pos 5 must resolve");
+    assert_eq!(pt5.row, text_rows[1].row);
+    let pt11 = snap
+        .point_for_buffer_pos(LispCharPos1::new(11))
+        .expect("leading zero-width glyphless pos 11 must resolve");
+    assert_eq!(pt11.row, text_rows[3].row);
+}
+
+#[test]
+fn layout_frame_rust_leading_empty_display_string_preserves_row_start_and_point_lookup() {
+    // Structural row-start guarantee (#952 follow-up): deriving `start_buffer_pos`
+    // from `begin.start_charpos` covers ANY zero-glyph leading construct,
+    // including an empty `'display ""` text-property replacement at BOL.
+    let setup = |buffer: &mut neovm_core::buffer::Buffer, _id: BufferId, _t: &str| {
+        assert!(buffer.put_text_property(4, 6, Value::symbol("display"), Value::string("")));
+        assert!(buffer.put_text_property(10, 12, Value::symbol("display"), Value::string("")));
+    };
+    let trace = layout_trace_with_buffer_setup("abc\nXYdef\nZW\n", 360, 180, setup);
+    let text_rows: Vec<&DisplayRowSnapshot> = trace
+        .output_rows
+        .iter()
+        .filter(|row| row.start_buffer_pos.is_some())
+        .collect();
+    assert!(
+        text_rows.len() >= 3,
+        "expected at least 3 text rows: {text_rows:?}"
+    );
+    assert_eq!(
+        (
+            text_rows[1].start_buffer_pos,
+            text_rows[1].end_buffer_pos,
+            text_rows[1].leading_skip,
+        ),
+        (
+            Some(LispCharPos1::new(5)),
+            Some(LispCharPos1::new(10)),
+            neovm_core::window::DisplayRowLeadingSkip::Invisible,
+        ),
+        "leading empty 'display \"\" row must start at pos 5"
+    );
+    assert_eq!(
+        (
+            text_rows[2].start_buffer_pos,
+            text_rows[2].end_buffer_pos,
+            text_rows[2].leading_skip,
+        ),
+        (
+            Some(LispCharPos1::new(11)),
+            Some(LispCharPos1::new(13)),
+            neovm_core::window::DisplayRowLeadingSkip::Invisible,
+        ),
+        "blank leading empty 'display \"\" row must start at pos 11"
+    );
+    let snap = neovm_core::window::WindowDisplaySnapshot {
+        rows: trace.output_rows.clone(),
+        points: trace.points.clone(),
+        ..Default::default()
+    };
+    for pos in [5, 6] {
+        let pt = snap
+            .point_for_buffer_pos(LispCharPos1::new(pos))
+            .unwrap_or_else(|| panic!("pos {pos} in leading empty display string must resolve"));
+        assert_eq!(pt.row, text_rows[1].row);
+        assert_eq!(pt.buffer_pos, LispCharPos1::new(7));
+    }
+    for pos in [11, 12] {
+        let pt = snap
+            .point_for_buffer_pos(LispCharPos1::new(pos))
+            .unwrap_or_else(|| panic!("pos {pos} in leading empty display string must resolve"));
+        assert_eq!(pt.row, text_rows[2].row);
+        assert_eq!(pt.buffer_pos, LispCharPos1::new(13));
+    }
+}
+
+#[test]
+fn layout_frame_rust_selective_display_row_start_skips_hidden_indented_lines() {
+    // GNU `set_iterator_to_next` (`src/xdisp.c:8904-8909`) calls
+    // `reseat_at_next_visible_line_start` (`src/xdisp.c:7913-7934`) BEFORE
+    // `display_line` stamps `row->start = it->start` (`src/xdisp.c:25875`).
+    // Hidden indented lines under `selective-display > 0` must NOT become the
+    // following row's `start_buffer_pos`, while an empty `'display ""` at BOL
+    // of the next visible line remains owned by that visible row.
+    //
+    // Case 1: `"hdr\n  hidden\nvis\n"` (pos 1..4 `"hdr\n"`, 5..13 `"  hidden\n"`,
+    //         14..17 `"vis\n"`) with `selective-display = 2` and `'display ""` on 14..15.
+    let trace =
+        layout_trace_with_buffer_setup("hdr\n  hidden\nvis\n", 360, 180, |buffer, _id, _t| {
+            buffer.set_buffer_local("selective-display", Value::fixnum(2));
+            buffer.put_text_property(13, 14, Value::symbol("display"), Value::string(""));
+        });
+    let text_rows: Vec<_> = trace
+        .output_rows
+        .iter()
+        .filter(|row| row.start_buffer_pos.is_some())
+        .collect();
+    assert!(
+        text_rows.len() >= 2,
+        "expected >= 2 rows, got {text_rows:?}"
+    );
+    assert_eq!(text_rows[0].start_buffer_pos, Some(LispCharPos1::new(1)));
+    assert_eq!(
+        text_rows[1].start_buffer_pos,
+        Some(LispCharPos1::new(14)),
+        "Row 1 must start at visible line BOL 14 (covering empty display at 14..15), not hidden line 5: {text_rows:?}"
+    );
+
+    // Case 2: `"hdr\n  hidden"` (hidden line runs to EOB = 13).
+    let trace_eob = layout_trace_with_buffer_setup("hdr\n  hidden", 360, 180, |buffer, _id, _t| {
+        buffer.set_buffer_local("selective-display", Value::fixnum(2));
+    });
+    let eob_rows: Vec<_> = trace_eob
+        .output_rows
+        .iter()
+        .filter(|row| row.start_buffer_pos.is_some())
+        .collect();
+    assert!(eob_rows.len() >= 2, "expected >= 2 rows, got {eob_rows:?}");
+    assert_eq!(eob_rows[0].start_buffer_pos, Some(LispCharPos1::new(1)));
+    assert_eq!(
+        eob_rows[1].start_buffer_pos,
+        Some(LispCharPos1::new(13)),
+        "EOB row after selective-display hidden tail must start at EOB 13, not hidden line 5: {eob_rows:?}"
+    );
 }
 #[test]
 fn layout_frame_rust_display_table_decodes_cons_glyph_code() {
@@ -17712,12 +18009,14 @@ fn layout_frame_rust_resolves_telega_cell_sized_images_before_catalog_lookup() {
 
     {
         let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        // The bundled Noto Sans Mono at 13px realizes these 8x18 cells.
+        frame.font_pixel_size = 13.0;
         frame.char_width = 8.0;
         frame.char_height = 18.0;
     }
 
-    // Keep the fixture's declared pixel cells independent of installed fonts.
-    let mut engine = LayoutEngine::new_without_font_metrics();
+    // Use the immutable bundled font catalog to certify the image font.
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
     engine.layout_frame_rust(&mut eval, frame_id);
 
     let requests = requests.lock().expect("requests lock");
@@ -17845,8 +18144,9 @@ fn layout_frame_rust_renders_display_image_fallback_placeholder_through_row_buil
         .expect("frame")
         .set_window_system(Some(Value::symbol("neo")));
 
-    // Keep the fixture's declared pixel cells independent of installed fonts.
-    let mut engine = LayoutEngine::new_without_font_metrics();
+    // The missing image catalog exercises the placeholder; its face still
+    // needs an opened font from the immutable fixture catalog.
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
     engine.layout_frame_rust(&mut eval, frame_id);
 
     let state = engine
@@ -20290,8 +20590,28 @@ fn issue_204_align_to_centers_image_by_its_resolved_width() {
         ]),
     ]);
 
+    let table = neovm_core::face::FaceTable::new();
+    let resolver = crate::neovm_bridge::FaceResolver::new(
+        &table,
+        params.default_fg,
+        params.default_bg,
+        16.0,
+        Some("neo".to_owned()),
+    );
+    let mut metrics = crate::font::metrics::test_catalog::metrics_service();
+    let font = metrics
+        .image_font_context_for_selection(resolver.default_face().font_selection())
+        .expect("bundled default image font");
     let geometry = DisplaySpaceGeometry::from_display_space_spec(
-        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params,
+        &spec,
+        0.0,
+        0.0,
+        8.0,
+        8.0,
+        10.0,
+        7.0,
+        &params,
+        Some(&font),
     );
 
     // The 800px-wide text area centres at 400; half the 400px image is 200.
@@ -20328,7 +20648,7 @@ fn issue_204_align_to_image_operand_falls_back_without_a_catalog() {
     ]);
 
     let geometry = DisplaySpaceGeometry::from_display_space_spec(
-        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params,
+        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params, None,
     );
 
     assert_eq!(geometry.width, 8.0, "GNU falls back to one char width");
@@ -20361,7 +20681,7 @@ fn align_to_raw_number_rebases_to_the_frame_absolute_pen() {
     // 60 - 40 = 20px, so the stretch reaches column 21: width
     // = (40 + 21*8) - 60 = 148.
     let geometry = DisplaySpaceGeometry::from_display_space_spec(
-        &spec, 60.0, 40.0, 8.0, 8.0, 10.0, 7.0, &params,
+        &spec, 60.0, 40.0, 8.0, 8.0, 10.0, 7.0, &params, None,
     );
 
     assert_eq!(
@@ -20473,8 +20793,21 @@ fn space_image_operand_keys_the_catalog_with_the_frame_foreground() {
     ]);
     let spec = Value::list(vec![Value::symbol("space"), Value::keyword("width"), image]);
 
+    let font = neomacs_display_protocol::ImageFaceFont::from_opened_pixels(
+        std::num::NonZeroU32::new(16).unwrap(),
+        "Mono",
+    )
+    .unwrap();
     let _geometry = DisplaySpaceGeometry::from_display_space_spec(
-        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params,
+        &spec,
+        0.0,
+        0.0,
+        8.0,
+        8.0,
+        10.0,
+        7.0,
+        &params,
+        Some(&font),
     );
 
     let requests = requests.borrow();
@@ -20506,6 +20839,7 @@ fn display_space_relative_width_uses_displayed_character_width() {
         10.0,
         7.0,
         &params,
+        None,
     );
 
     assert_eq!(geometry.width, 32.0);
@@ -20521,7 +20855,7 @@ fn display_space_relative_width_truncates_to_integer_pixels() {
         Value::make_float(1.001),
     ]);
     let geometry = DisplaySpaceGeometry::from_display_space_spec(
-        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params,
+        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params, None,
     );
 
     assert_eq!(
@@ -20544,6 +20878,7 @@ fn display_space_geometry_uses_relative_height_and_percent_ascent() {
         10.0,
         7.0,
         &params,
+        None,
     );
 
     assert_eq!(
@@ -20568,7 +20903,7 @@ fn display_space_geometry_accepts_pixel_ascent_expression() {
         Value::list(vec![Value::fixnum(3)]),
     ]);
     let geometry = DisplaySpaceGeometry::from_display_space_spec(
-        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params,
+        &spec, 0.0, 0.0, 8.0, 8.0, 10.0, 7.0, &params, None,
     );
 
     assert_eq!(geometry.height, 20.0);
@@ -20588,7 +20923,7 @@ fn display_space_geometry_truncates_fractional_height_and_ascent_like_gnu() {
         Value::make_float(2.5),
     ]);
     let geom = DisplaySpaceGeometry::from_display_space_spec(
-        &h_2_5, 0.0, 0.0, 8.0, 8.0, 17.0, 13.0, &params,
+        &h_2_5, 0.0, 0.0, 8.0, 8.0, 17.0, 13.0, &params, None,
     );
     // GNU xdisp.c:32930 `(int)tem`: 2.5 * 17 = 42.5 -> 42; ascent = (42 * 13) / 17 = 32
     assert_eq!(geom.height, 42.0);
@@ -20600,7 +20935,7 @@ fn display_space_geometry_truncates_fractional_height_and_ascent_like_gnu() {
         Value::make_float(0.5),
     ]);
     let geom = DisplaySpaceGeometry::from_display_space_spec(
-        &h_0_5, 0.0, 0.0, 8.0, 8.0, 17.0, 13.0, &params,
+        &h_0_5, 0.0, 0.0, 8.0, 8.0, 17.0, 13.0, &params, None,
     );
     // 0.5 * 17 = 8.5 -> 8
     assert_eq!(geom.height, 8.0);
@@ -20611,7 +20946,7 @@ fn display_space_geometry_truncates_fractional_height_and_ascent_like_gnu() {
         Value::make_float(0.5),
     ]);
     let geom = DisplaySpaceGeometry::from_display_space_spec(
-        &rel_0_5, 0.0, 0.0, 8.0, 8.0, 17.0, 13.0, &params,
+        &rel_0_5, 0.0, 0.0, 8.0, 8.0, 17.0, 13.0, &params, None,
     );
     assert_eq!(geom.height, 8.0);
 }
@@ -42949,4 +43284,73 @@ fn issue_941_n4_rtl_split_ellipsis_cursor_matches_gnu() {
             "RTL split ellipsis cursor mismatch at {label} (byte={byte}, prefix={prefix_chars})"
         );
     }
+}
+
+#[test]
+fn display_string_spanning_eq_equal_uncoalesced_intervals_renders_once_914() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    {
+        let buf = eval
+            .buffer_manager_mut()
+            .get_mut(buf_id)
+            .expect("current buffer");
+        buf.insert("abcdtail\n");
+        buf.goto_emacs_byte_pos(EmacsBytePos::new(0));
+    }
+    // Put the SAME `eq` display string across two uncoalesced raw intervals
+    // whose plists are `eq`-equal in opposite key order so `next-property-change`
+    // sees no semantic boundary at pos 3 while the raw interval tree still has
+    // a boundary there. Production layout's raw-interval property horizon must
+    // still coalesce the `display` replacement via `eq` and emit `"REPL"` once.
+    eval.eval_str(
+        "(let ((s (copy-sequence \"REPL\")))
+           (set-text-properties 1 3 (list 'display s 'foo 1))
+           (set-text-properties 3 5 (list 'foo 1 'display s)))",
+    )
+    .expect("install eq-equal opposite-order plists across two raw intervals");
+    assert_eq!(
+        eval.eval_str("(next-property-change 1)")
+            .expect("next-property-change 1"),
+        Value::fixnum(5),
+        "semantic next-property-change must treat opposite-order equal plists as one run"
+    );
+    assert_eq!(
+        eval.buffer_manager()
+            .get(buf_id)
+            .expect("buf")
+            .text_props_next_interval_boundary_after_emacs_byte_pos(EmacsBytePos::new(0)),
+        Some(EmacsBytePos::new(2)),
+        "raw interval boundary must exist at byte 2 (char pos 3)"
+    );
+
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("display-eq-914", 640, 240, buf_id);
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let row0 = &engine
+        .last_frame_display_state
+        .as_ref()
+        .expect("display state")
+        .window_matrices[0]
+        .matrix
+        .rows[0];
+    let rendered: String = row0.glyphs[1]
+        .iter()
+        .filter_map(|glyph| match glyph.glyph_type {
+            neomacs_display_protocol::glyph_matrix::GlyphType::Char { ch } => Some(ch),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        rendered.trim_end(),
+        "REPLtail",
+        "eq-equal display string across two uncoalesced intervals must render once"
+    );
 }

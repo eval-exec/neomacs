@@ -411,7 +411,7 @@ impl TaggedValue {
     /// objects on free lists recognizable in O(1)."
     ///
     /// It exists because the free list is threaded through the dead cells
-    /// themselves (`ConsCell::set_free_next`, matching GNU `sweep_conses`), so
+    /// themselves (`ConsCell::link_free_list`, matching GNU `sweep_conses`), so
     /// a reclaimed cell's slots still decode as ordinary Lisp values. `nil` in
     /// the car is indistinguishable from a real `nil`; `DEAD` is
     /// distinguishable from every live value, which is the whole point.
@@ -1045,7 +1045,7 @@ impl TaggedValue {
     /// Get the car of a cons cell. Panics if not a cons.
     #[inline(always)]
     pub fn cons_car(self) -> Self {
-        let car = unsafe { (*self.xcons_ptr()).car.get() };
+        let car = unsafe { (*self.xcons_ptr()).car() };
         debug_assert!(
             !car.is_dead(),
             "C1 violation: cons_car read a swept/DEAD cons cell"
@@ -1060,7 +1060,7 @@ impl TaggedValue {
         unsafe {
             let cell = &*self.xcons_ptr();
             debug_assert!(
-                !cell.car.get().is_dead(),
+                !cell.car().is_dead(),
                 "C1 violation: cons_cdr read a swept/DEAD cons cell"
             );
             cell.cdr()
@@ -1069,12 +1069,12 @@ impl TaggedValue {
 
     /// Atomic (`Acquire`) read of a cons cell's `car` field for turn-free
     /// `ConsFieldRead` primitives (PARALLEL-IN-HOSTED-r6 §7 A1). Pairs with
-    /// `ConsCell::set_car`'s `Release` `store_atomic`.
+    /// `store_cons_slot`'s `Release` atomic store.
     #[inline(always)]
     #[doc(hidden)]
     pub fn cons_car_atomic(self) -> Self {
         // SAFETY: `self.xcons_ptr()` proved a live cons cell.
-        let car = unsafe { (*self.xcons_ptr()).car.load_atomic() };
+        let car = unsafe { (*self.xcons_ptr()).load_car_atomic() };
         debug_assert!(
             !car.is_dead(),
             "C1 violation: cons_car_atomic read a swept/DEAD cons cell"
@@ -1084,7 +1084,7 @@ impl TaggedValue {
 
     /// Atomic (`Acquire`) read of a cons cell's `cdr` field for turn-free
     /// `ConsFieldRead` primitives (PARALLEL-IN-HOSTED-r6 §7 A1). Pairs with
-    /// `ConsCell::set_cdr`'s `Release` `store_atomic`.
+    /// `store_cons_slot`'s `Release` atomic store.
     #[inline(always)]
     #[doc(hidden)]
     pub fn cons_cdr_atomic(self) -> Self {
@@ -1092,10 +1092,10 @@ impl TaggedValue {
         unsafe {
             let cell = &*self.xcons_ptr();
             debug_assert!(
-                !cell.car.load_relaxed().is_dead(),
+                !cell.load_car_relaxed().is_dead(),
                 "C1 violation: cons_cdr_atomic read a swept/DEAD cons cell"
             );
-            cell.cdr_or_next.load_atomic()
+            cell.load_cdr()
         }
     }
 
@@ -1114,11 +1114,7 @@ impl TaggedValue {
         }
         // An admitted cons has exact tag TAG_CONS. Subtracting it
         // recovers the same aligned base and permits a field displacement.
-        let car = unsafe {
-            (*(self.0.wrapping_sub(TAG_CONS) as *const ConsCell))
-                .car
-                .get()
-        };
+        let car = unsafe { (*(self.0.wrapping_sub(TAG_CONS) as *const ConsCell)).car() };
         debug_assert!(
             !car.is_dead(),
             "C1 violation: cons_car_unobserved read a swept/DEAD cons cell"
@@ -1141,7 +1137,7 @@ impl TaggedValue {
         unsafe {
             let cell = &*(self.0.wrapping_sub(TAG_CONS) as *const ConsCell);
             debug_assert!(
-                !cell.car.get().is_dead(),
+                !cell.car().is_dead(),
                 "C1 violation: cons_cdr_unobserved read a swept/DEAD cons cell"
             );
             cell.cdr()
@@ -1158,7 +1154,7 @@ impl TaggedValue {
     pub unsafe fn cons_car_unchecked(self) -> Self {
         debug_assert!(self.is_cons());
         super::collection_reads::observe(self);
-        let car = unsafe { (*((self.0 & !TAG_MASK) as *const ConsCell)).car.get() };
+        let car = unsafe { (*((self.0 & !TAG_MASK) as *const ConsCell)).car() };
         debug_assert!(
             !car.is_dead(),
             "C1 violation: cons_car_unchecked read a swept/DEAD cons cell"
@@ -1179,7 +1175,7 @@ impl TaggedValue {
         unsafe {
             let cell = &*((self.0 & !TAG_MASK) as *const ConsCell);
             debug_assert!(
-                !cell.car.get().is_dead(),
+                !cell.car().is_dead(),
                 "C1 violation: cons_cdr_unchecked read a swept/DEAD cons cell"
             );
             cell.cdr()
@@ -1196,11 +1192,7 @@ impl TaggedValue {
     #[inline(always)]
     pub unsafe fn cons_car_unobserved_unchecked(self) -> Self {
         debug_assert!(self.is_cons());
-        let car = unsafe {
-            (*(self.0.wrapping_sub(TAG_CONS) as *const ConsCell))
-                .car
-                .get()
-        };
+        let car = unsafe { (*(self.0.wrapping_sub(TAG_CONS) as *const ConsCell)).car() };
         debug_assert!(
             !car.is_dead(),
             "C1 violation: cons_car_unobserved_unchecked read a swept/DEAD cons cell"
@@ -1220,7 +1212,7 @@ impl TaggedValue {
         unsafe {
             let cell = &*(self.0.wrapping_sub(TAG_CONS) as *const ConsCell);
             debug_assert!(
-                !cell.car.get().is_dead(),
+                !cell.car().is_dead(),
                 "C1 violation: cons_cdr_unobserved_unchecked read a swept/DEAD cons cell"
             );
             cell.cdr()

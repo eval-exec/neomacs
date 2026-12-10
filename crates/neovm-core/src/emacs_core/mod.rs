@@ -541,6 +541,10 @@ mod architecture_aot_abi_tag_history_guard_test;
 #[path = "tests/architecture/trybuild_os_lock_guard_test.rs"]
 mod architecture_trybuild_os_lock_guard_test;
 
+#[cfg(test)]
+#[path = "tests/architecture/collection_reads_holders_guard_test.rs"]
+mod architecture_collection_reads_holders_guard_test;
+
 // Booted-Context tests re-homed from neovm-value (TEST-SUPPORT-DESIGN 1a,
 // lead ruling 01:1xZ option A). Bodies/test names/assertions unchanged.
 #[cfg(test)]
@@ -584,12 +588,15 @@ mod architecture_parallel_poll_seam_guard_test;
 mod architecture_parallel_cons_read_guard_test;
 
 #[cfg(test)]
+#[path = "tests/architecture/cons_write_seal_guard_test.rs"]
+mod architecture_cons_write_seal_guard_test;
+
+#[cfg(test)]
 #[path = "tests/architecture/detached_snapshot_funnel_guard_test.rs"]
 mod architecture_detached_snapshot_funnel_guard_test;
 #[cfg(test)]
 #[path = "tests/architecture/rootless_turn_witness_guard_test.rs"]
 mod architecture_rootless_turn_witness_guard_test;
-
 #[cfg(test)]
 #[path = "tests/architecture/test_scratch_guard_test.rs"]
 mod architecture_test_scratch_guard_test;
@@ -597,3 +604,7 @@ mod architecture_test_scratch_guard_test;
 #[cfg(test)]
 #[path = "tests/architecture/test_scratch_repository_test.rs"]
 mod architecture_test_scratch_repository_test;
+
+#[cfg(test)]
+#[path = "tests/architecture/qsbr_blocking_wait_guard_test.rs"]
+mod architecture_qsbr_blocking_wait_guard_test;

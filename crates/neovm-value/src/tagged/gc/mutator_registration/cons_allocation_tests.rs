@@ -203,7 +203,7 @@ fn check_pair(heap: &TaggedHeap, root: &SharedRoot, car: i64) {
     // owners hold no run/grant and cannot write it during inspection.
     unsafe {
         let cell = &*value.as_cons_ptr().unwrap();
-        assert_eq!(cell.car.as_fixnum(), Some(car));
+        assert_eq!(cell.car().as_fixnum(), Some(car));
         assert!(cell.cdr().is_nil());
     }
 }
@@ -1604,9 +1604,9 @@ fn cons_result_survives_from_published_head_then_reclaims_after_serial_restore<K
             // SAFETY: exact stopped publication retains the complete graph.
             unsafe {
                 let head = &*Value::from_bits(words[0]).as_cons_ptr().unwrap();
-                assert_eq!(head.car.bits(), words[1]);
-                let child = &*head.car.as_cons_ptr().unwrap();
-                assert_eq!(child.car.as_fixnum(), Some(1701));
+                assert_eq!(head.car().bits(), words[1]);
+                let child = &*head.car().as_cons_ptr().unwrap();
+                assert_eq!(child.car().as_fixnum(), Some(1701));
             }
         })
         .unwrap();

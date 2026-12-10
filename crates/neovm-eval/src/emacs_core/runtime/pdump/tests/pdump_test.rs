@@ -118,9 +118,12 @@ fn test_clone_active_evaluator_preserves_in_progress_require_and_load_state() {
     drop(eval);
     let cloned = cloned.resume().expect("resume cloned evaluator");
 
-    assert_eq!(cloned.require_stack, vec![intern("cl-macs")]);
     assert_eq!(
-        cloned.loads_in_progress,
+        cloned.require_stack.to_oldest_first(),
+        vec![intern("cl-macs")]
+    );
+    assert_eq!(
+        cloned.loads_in_progress.to_oldest_first(),
         vec![neovm_value::heap_types::LispString::from_utf8(
             "/tmp/neomacs-pdump-clone-in-progress.el"
         )]
@@ -169,6 +172,363 @@ fn test_restore_active_runtime_after_clone_reinstalls_live_charset_registry() {
     let dim_sym = neovm_value::intern::intern(":dimension");
     assert_eq!(entry.plist[1].0, dim_sym);
     assert_eq!(entry.plist[1].1, value::Value::fixnum(1));
+}
+
+#[test]
+fn test_pdump_round_trip_restores_flags_with_fresh_special_var_epoch() {
+    use crate::emacs_core::eval::{ItuMode, ItuStats, ItuTrigger};
+    use crate::emacs_core::print::print_value;
+    use std::sync::mpsc;
+
+    const SPECIAL: &str = "pdump-special-epoch-declared";
+    const PLAIN: &str = "pdump-special-epoch-plain";
+    const KEYWORD: &str = ":pdump-special-epoch-keyword";
+    const FORWARDER: &str = "pdump-special-epoch-forwarder";
+    const CALL: &str = "(pdump-special-epoch-fn)";
+    const DECLARE: &str = "(defvar pdump-special-epoch-plain 40)";
+    const UNDECLARE: &str = "(internal-make-var-non-special 'pdump-special-epoch-plain)";
+
+    // Channel records contain owned strings and scalar facts only. Contexts,
+    // Values, heap references, and compiled entries remain on their owner thread.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct State {
+        epoch: u64,
+        stats: ItuStats,
+        live_compiled: usize,
+        flags: [bool; 4],
+    }
+    #[derive(Debug)]
+    struct Call {
+        result: String,
+        after: State,
+    }
+    #[derive(Debug)]
+    struct Warm {
+        cold: State,
+        first: Call,
+        hit: Call,
+    }
+    #[derive(Debug)]
+    struct Transitions {
+        before: State,
+        declared: State,
+        dynamic: Call,
+        noop: State,
+        undeclared: State,
+        lexical: Call,
+    }
+    enum Command {
+        Probe,
+        ChangeDeclarations,
+        Finish,
+    }
+    enum Reply {
+        Ready(Warm),
+        Probe(State, Call),
+        Changed(Transitions),
+    }
+
+    fn state(ctx: &Context) -> State {
+        State {
+            epoch: ctx.obarray.special_var_epoch(),
+            stats: ctx.itu_stats_for_test(),
+            live_compiled: ctx.itu_compiled_count_for_test(),
+            flags: [SPECIAL, PLAIN, KEYWORD, FORWARDER].map(|name| ctx.obarray.is_special(name)),
+        }
+    }
+    fn eval(ctx: &mut Context, form: &str) -> String {
+        let result = ctx
+            .eval_str(form)
+            .expect("evaluate pdump declaration fixture");
+        print_value(&result)
+    }
+    fn call(ctx: &mut Context) -> Call {
+        let result = eval(ctx, CALL);
+        Call {
+            result,
+            after: state(ctx),
+        }
+    }
+    fn warm(ctx: &mut Context) -> Warm {
+        // Capture the loaded state before ANY Lisp call or cache clearing.
+        let cold = state(ctx);
+        ctx.set_itu_mode_for_test(Some(ItuMode::Verify));
+        ctx.set_itu_trigger_for_test(Some(ItuTrigger::Call1));
+        let first = call(ctx);
+        let hit = call(ctx);
+        Warm { cold, first, hit }
+    }
+    fn change_declarations(ctx: &mut Context) -> Transitions {
+        let before = state(ctx);
+        eval(ctx, DECLARE);
+        let declared = state(ctx);
+        let dynamic = call(ctx);
+        eval(ctx, DECLARE);
+        let noop = state(ctx);
+        eval(ctx, UNDECLARE);
+        let undeclared = state(ctx);
+        let lexical = call(ctx);
+        Transitions {
+            before,
+            declared,
+            dynamic,
+            noop,
+            undeclared,
+            lexical,
+        }
+    }
+    fn assert_hit(before: State, observed: &Call) {
+        assert_eq!(observed.result, "40");
+        assert_eq!(observed.after.epoch, before.epoch);
+        assert_eq!(observed.after.flags, before.flags);
+        assert_eq!(observed.after.live_compiled, before.live_compiled);
+        assert_eq!(observed.after.stats.compiled, before.stats.compiled);
+        assert_eq!(
+            observed.after.stats.epoch_invalidations,
+            before.stats.epoch_invalidations
+        );
+        assert_eq!(observed.after.stats.cache_misses, before.stats.cache_misses);
+        assert_eq!(observed.after.stats.cache_hits, before.stats.cache_hits + 1);
+    }
+    fn assert_warm(observed: &Warm) {
+        // Pre-dump ITU compiled state must never arrive in a loaded owner.
+        assert_eq!(observed.cold.live_compiled, 0);
+        assert_eq!(observed.cold.stats, ItuStats::default());
+        assert_eq!(observed.cold.flags, [true, false, true, true]);
+        assert_eq!(observed.first.result, "40");
+        assert_eq!(observed.first.after.epoch, observed.cold.epoch);
+        assert_eq!(observed.first.after.flags, observed.cold.flags);
+        assert_eq!(observed.first.after.live_compiled, 1);
+        assert_eq!(observed.first.after.stats.compiled, 1);
+        assert_eq!(observed.first.after.stats.cache_misses, 1);
+        assert_eq!(observed.first.after.stats.cache_hits, 0);
+        assert_eq!(observed.first.after.stats.epoch_invalidations, 0);
+        assert_hit(observed.first.after, &observed.hit);
+    }
+    fn assert_transitions(observed: &Transitions) {
+        assert_eq!(observed.before.flags, [true, false, true, true]);
+        assert_eq!(observed.declared.epoch, observed.before.epoch + 1);
+        assert_eq!(observed.declared.flags, [true, true, true, true]);
+        assert_eq!(observed.dynamic.result, "3");
+        assert_eq!(observed.dynamic.after.epoch, observed.declared.epoch);
+        assert!(observed.dynamic.after.stats.compiled > observed.before.stats.compiled);
+        assert!(
+            observed.dynamic.after.stats.epoch_invalidations
+                > observed.before.stats.epoch_invalidations
+        );
+        assert_eq!(observed.dynamic.after.live_compiled, 1);
+        assert_eq!(observed.noop.epoch, observed.dynamic.after.epoch);
+        assert_eq!(observed.noop.flags, observed.dynamic.after.flags);
+        assert_eq!(observed.undeclared.epoch, observed.noop.epoch + 1);
+        assert_eq!(observed.undeclared.flags, [true, false, true, true]);
+        assert_eq!(observed.lexical.result, "40");
+        assert_eq!(observed.lexical.after.epoch, observed.undeclared.epoch);
+        assert!(observed.lexical.after.stats.compiled > observed.dynamic.after.stats.compiled);
+        assert!(
+            observed.lexical.after.stats.epoch_invalidations
+                > observed.dynamic.after.stats.epoch_invalidations
+        );
+        assert_eq!(observed.lexical.after.live_compiled, 1);
+    }
+
+    crate::test_utils::init_test_tracing();
+    let mut producer = Context::new(crate::test_utils::unit_runtime());
+    let special = intern(SPECIAL);
+    producer.obarray.set_symbol_value(SPECIAL, Value::fixnum(7));
+    producer.obarray.set_symbol_value(PLAIN, Value::fixnum(40));
+    for _ in 0..64 {
+        producer.obarray.make_special_id(special);
+        producer.obarray.make_non_special_id(special);
+    }
+    producer.obarray.make_special_id(special);
+    producer.obarray.get_or_intern(KEYWORD);
+    producer.obarray.get_or_intern(FORWARDER);
+    producer
+        .obarray
+        .install_boolfwd(intern(FORWARDER), neovm_value::forward::alloc_boolfwd(true));
+    eval(
+        &mut producer,
+        r#"(fset 'pdump-special-epoch-fn
+                  (eval '(function
+                          (lambda ()
+                            (let ((pdump-special-epoch-plain 3))
+                              (symbol-value 'pdump-special-epoch-plain)))) t))"#,
+    );
+    producer.clear_itu_cache_for_test();
+    let producer_warm = warm(&mut producer);
+    let source_epoch = producer.obarray.special_var_epoch();
+
+    // The file is written with a live compiled producer cache. The temporary
+    // file owner remains alive until both independent loaded Worlds retire.
+    let dir = tempfile::tempdir().expect("temporary dump directory");
+    let path = dir.path().join("special-var-epoch.pdump");
+    dump_to_file(&producer, &path).expect("serialize flags and interpreted source to real pdump");
+    drop(producer);
+
+    // Monotonic reconstruction is checked at the actual loader phase
+    // boundaries. Each ready epoch below is that owner's observed baseline;
+    // independent owners may legitimately have equal numeric clock values.
+    let mut world_a = load_from_dump_with_proof(&path, crate::test_utils::unit_runtime())
+        .expect("load World A from real pdump file");
+    let warm_a = warm(&mut world_a);
+    let path_b = path.clone();
+    let (
+        warm_b,
+        a_after_b_load,
+        changes_a,
+        b_before_probe,
+        probe_b,
+        a_before_b_changes,
+        changes_b,
+        a_after_b_changes,
+        probe_a,
+    ) = std::thread::scope(|scope| {
+        let (commands, requests) = mpsc::channel();
+        let (responses, replies) = mpsc::channel();
+        let worker = scope.spawn(move || {
+            let mut world_b = load_from_dump_with_proof(&path_b, crate::test_utils::unit_runtime())
+                .expect("load World B from the SAME real pdump file");
+            responses
+                .send(Reply::Ready(warm(&mut world_b)))
+                .expect("report World B warm cache");
+            // If the main protocol unwinds, dropping its sender releases this
+            // receive loop; scoped-thread teardown still joins this owner.
+            while let Ok(request) = requests.recv() {
+                match request {
+                    Command::Probe => {
+                        let before = state(&world_b);
+                        let observed = call(&mut world_b);
+                        responses
+                            .send(Reply::Probe(before, observed))
+                            .expect("report World B cache hit");
+                    }
+                    Command::ChangeDeclarations => {
+                        let observed = change_declarations(&mut world_b);
+                        responses
+                            .send(Reply::Changed(observed))
+                            .expect("report World B declaration changes");
+                    }
+                    Command::Finish => break,
+                }
+            }
+            drop(world_b);
+        });
+        let warm_b = match replies.recv().expect("World B loaded and compiled") {
+            Reply::Ready(observed) => observed,
+            Reply::Probe(..) | Reply::Changed(..) => panic!("expected World B ready observation"),
+        };
+        let a_after_b_load = state(&world_a);
+        let changes_a = change_declarations(&mut world_a);
+        commands
+            .send(Command::Probe)
+            .expect("probe B after A changes");
+        let (b_before_probe, probe_b) = match replies.recv().expect("World B cache probe") {
+            Reply::Probe(before, observed) => (before, observed),
+            Reply::Ready(..) | Reply::Changed(..) => panic!("expected World B probe observation"),
+        };
+        let a_before_b_changes = state(&world_a);
+        commands
+            .send(Command::ChangeDeclarations)
+            .expect("change declarations in B");
+        let changes_b = match replies.recv().expect("World B declaration observation") {
+            Reply::Changed(observed) => observed,
+            Reply::Ready(..) | Reply::Probe(..) => {
+                panic!("expected World B declaration observation")
+            }
+        };
+        let a_after_b_changes = state(&world_a);
+        let probe_a = call(&mut world_a);
+        commands.send(Command::Finish).expect("retire World B");
+        drop(commands);
+        worker.join().expect("World B owner retired");
+        (
+            warm_b,
+            a_after_b_load,
+            changes_a,
+            b_before_probe,
+            probe_b,
+            a_before_b_changes,
+            changes_b,
+            a_after_b_changes,
+            probe_a,
+        )
+    });
+    // All protocol operations and the worker's drop/join complete before the
+    // behavioral assertions, including expected failures of this regression.
+    drop(world_a);
+
+    // Bounded observed evidence only: numeric clocks from independent owners
+    // need not differ. Cache reset and owner-local transitions are asserted below.
+    eprintln!(
+        "pdump owner evidence: producer(epoch={},compiled={},hits={}); A(ready={},warm_compiled={},warm_hits={},transition_epochs={:?},compiled={:?},invalidations={:?}); B(ready={},warm_compiled={},warm_hits={},transition_epochs={:?},compiled={:?},invalidations={:?}); peer_probe_hits=(B:{},A:{})",
+        source_epoch,
+        producer_warm.hit.after.stats.compiled,
+        producer_warm.hit.after.stats.cache_hits,
+        warm_a.cold.epoch,
+        warm_a.hit.after.stats.compiled,
+        warm_a.hit.after.stats.cache_hits,
+        [
+            changes_a.before.epoch,
+            changes_a.declared.epoch,
+            changes_a.noop.epoch,
+            changes_a.undeclared.epoch,
+            changes_a.lexical.after.epoch
+        ],
+        [
+            changes_a.before.stats.compiled,
+            changes_a.dynamic.after.stats.compiled,
+            changes_a.lexical.after.stats.compiled
+        ],
+        [
+            changes_a.before.stats.epoch_invalidations,
+            changes_a.dynamic.after.stats.epoch_invalidations,
+            changes_a.lexical.after.stats.epoch_invalidations
+        ],
+        warm_b.cold.epoch,
+        warm_b.hit.after.stats.compiled,
+        warm_b.hit.after.stats.cache_hits,
+        [
+            changes_b.before.epoch,
+            changes_b.declared.epoch,
+            changes_b.noop.epoch,
+            changes_b.undeclared.epoch,
+            changes_b.lexical.after.epoch
+        ],
+        [
+            changes_b.before.stats.compiled,
+            changes_b.dynamic.after.stats.compiled,
+            changes_b.lexical.after.stats.compiled
+        ],
+        [
+            changes_b.before.stats.epoch_invalidations,
+            changes_b.dynamic.after.stats.epoch_invalidations,
+            changes_b.lexical.after.stats.epoch_invalidations
+        ],
+        probe_b.after.stats.cache_hits,
+        probe_a.after.stats.cache_hits,
+    );
+    assert_warm(&producer_warm);
+    assert_warm(&warm_a);
+    assert_warm(&warm_b);
+    assert_eq!(
+        a_after_b_load, warm_a.hit.after,
+        "loading/warming B must not touch A"
+    );
+    assert_transitions(&changes_a);
+    assert_eq!(changes_a.before, warm_a.hit.after);
+    assert_eq!(
+        b_before_probe, warm_b.hit.after,
+        "A declarations must not touch B clock or cache"
+    );
+    assert_hit(b_before_probe, &probe_b);
+    assert_eq!(changes_b.before, probe_b.after);
+    assert_transitions(&changes_b);
+    assert_eq!(a_before_b_changes, changes_a.lexical.after);
+    assert_eq!(
+        a_after_b_changes, a_before_b_changes,
+        "B declarations must not touch A clock or cache"
+    );
+    assert_hit(a_after_b_changes, &probe_a);
 }
 
 #[test]
@@ -561,6 +921,53 @@ fn test_restore_snapshot_preserves_core_subr_callable_surface() {
         crate::emacs_core::print_value_with_buffers(&result, &restored.edit.buffers),
         "((1 . 2) (1 2 3) compat-pdump-subr-probe \"pdump-ok\")"
     );
+}
+
+/// A pdump restores a buffer's local bindings through `from_dump_parts`,
+/// which recounts the buffer's host-mirror mask from them (Option S r4,
+/// lead #22248 M6): the buffer holding a mirrored local has its bit, the
+/// other buffer none, and the restored runtime republishes the limit on a
+/// switch into it.
+#[test]
+fn pdump_round_trip_recounts_each_buffers_host_mirror_mask() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    eval.eval_str(
+        "(progn (get-buffer-create \" pd-plain\") (save-current-buffer (set-buffer (get-buffer-create \" pd-mirror\")) (set (make-local-variable 'max-lisp-eval-depth) 300) (set (make-local-variable 'case-fold-search) nil)))",
+    )
+    .expect("locals set");
+    let mirror = eval
+        .edit
+        .buffers
+        .find_buffer_by_name(" pd-mirror")
+        .expect("pd-mirror");
+    let plain = eval
+        .edit
+        .buffers
+        .find_buffer_by_name(" pd-plain")
+        .expect("pd-plain");
+    let dump = crate::emacs_core::pdump::convert::dump_evaluator(&eval);
+    let proof = eval.hooks_installed();
+    drop(eval);
+
+    let mut loaded = restore_snapshot(&dump, proof).expect("restore snapshot should succeed");
+    let depth = crate::emacs_core::eval::HostMirror::MaxLispEvalDepth as usize;
+    let mask = |loaded: &Context, id| {
+        loaded
+            .edit
+            .buffers
+            .get(id)
+            .expect("restored buffer")
+            .host_mirror_mask()
+            .indices()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(mask(&loaded, mirror), vec![depth]);
+    assert_eq!(mask(&loaded, plain), Vec::<usize>::new());
+    loaded
+        .eval_str("(set-buffer \" pd-mirror\")")
+        .expect("switch in");
+    assert_eq!(loaded.max_depth, 300);
 }
 
 #[test]

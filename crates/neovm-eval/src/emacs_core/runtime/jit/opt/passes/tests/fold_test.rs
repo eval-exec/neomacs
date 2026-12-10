@@ -468,7 +468,10 @@ fn opt_fold_gnu_dhry_proc3_alias_join_remains_verifiable() {
         .expect("GNU decode publication");
     assert!(function.executes_sealed_ops());
     assert!(function.executes_verified_ops());
-    let original = plan(&function, 0);
+    let function_val = Value::make_bytecode(function);
+    ctx.push_eval_temp_root(function_val);
+    let function = function_val.get_bytecode_data().unwrap();
+    let original = plan(function, 0);
     assert_eq!(function.executable_ops().len(), 47);
     assert_eq!(
         (
@@ -510,32 +513,39 @@ fn opt_fold_gnu_dhry_proc3_alias_join_remains_verifiable() {
             2,
         )),
     );
-    for argument in [
+    let arguments = [
         Value::NIL,
         Value::fixnum(37),
         Value::list(vec![Value::fixnum(1)]),
-    ] {
+    ];
+    for &argument in &arguments {
+        if argument.is_heap_object() {
+            ctx.push_eval_temp_root(argument);
+        }
+    }
+    for argument in arguments {
         let reset = "(aset (aref (car dhry-ptr-glob) 2) 2 0)";
         let observed = "(aref (aref (car dhry-ptr-glob) 2) 2)";
         ctx.eval_str(reset).unwrap();
         let expected = {
             let mut vm = Vm::from_context(&mut ctx);
             vm.force_interpreter_only_for_test();
-            let value = vm
-                .execute(&function, vec![argument])
-                .unwrap_or_else(|flow| {
-                    let strings = flow.as_signal().map(|signal| {
-                        signal
-                            .data
-                            .iter()
-                            .filter_map(|value| value.as_runtime_string_owned())
-                            .collect::<Vec<_>>()
-                    });
-                    panic!("Tier0 GNU fixture execution failed: {flow:?}; strings={strings:?}")
+            let value = vm.execute(function, vec![argument]).unwrap_or_else(|flow| {
+                let strings = flow.as_signal().map(|signal| {
+                    signal
+                        .data
+                        .iter()
+                        .filter_map(|value| value.as_runtime_string_owned())
+                        .collect::<Vec<_>>()
                 });
+                panic!("Tier0 GNU fixture execution failed: {flow:?}; strings={strings:?}")
+            });
             ValueBits::from_value(value)
         };
         let expected_store = ctx.eval_str(observed).unwrap();
+        if expected_store.is_heap_object() {
+            ctx.push_eval_temp_root(expected_store);
+        }
         ctx.eval_str(reset).unwrap();
         let before = evaluate(
             &original,

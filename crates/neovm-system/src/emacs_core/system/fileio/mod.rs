@@ -6153,10 +6153,15 @@ fn decide_nonempty_file_read_coding(
         file.seek(SeekFrom::Start(begin as u64))
             .map_err(read_error)?;
         let mut probe = Vec::new();
-        (&mut *file)
-            .take((end - begin).min(4096) as u64)
-            .read_to_end(&mut probe)
-            .map_err(read_error)?;
+        eval.with_reclaim_suspended_for_os_wait(
+            "fileio::decide_nonempty_file_read_coding::probe_head",
+            |_token| {
+                (&mut *file)
+                    .take((end - begin).min(4096) as u64)
+                    .read_to_end(&mut probe)
+            },
+        )
+        .map_err(read_error)?;
         let head_end = begin + probe.len() as i64;
         if probe.len() == 4096 && head_end < end {
             let tail = file.seek(SeekFrom::End(-3072)).unwrap_or(head_end as u64) as i64;
@@ -6169,10 +6174,15 @@ fn decide_nonempty_file_read_coding(
                 .map_err(read_error)?;
             probe.truncate(1024);
             // GNU's 16 KiB read_buf reserves its first KiB for the head.
-            (&mut *file)
-                .take((end - tail_begin).min(15 * 1024) as u64)
-                .read_to_end(&mut probe)
-                .map_err(read_error)?;
+            eval.with_reclaim_suspended_for_os_wait(
+                "fileio::decide_nonempty_file_read_coding::probe_tail",
+                |_token| {
+                    (&mut *file)
+                        .take((end - tail_begin).min(15 * 1024) as u64)
+                        .read_to_end(&mut probe)
+                },
+            )
+            .map_err(read_error)?;
         }
         if let Some(coding) = decide_auto_coding_from_probe(eval, filename.clone(), &probe)? {
             return Ok((ReadCodingDecision::AutoCoding(coding), position));
@@ -7021,13 +7031,18 @@ pub(crate) fn builtin_insert_file_contents(
                 // Finsert_file_contents follows the live current buffer after prepare.
                 current_id = current_buffer_id_or_error(&eval.edit.buffers)?;
             }
-            let read_result = if ordinary_insert {
-                (&mut file)
-                    .take((read_end - begin) as u64)
-                    .read_to_end(&mut contents_bytes)
-            } else {
-                file.read_to_end(&mut contents_bytes)
-            };
+            let read_result = eval.with_reclaim_suspended_for_os_wait(
+                "fileio::insert_file_contents::read_to_end",
+                |_token| {
+                    if ordinary_insert {
+                        (&mut file)
+                            .take((read_end - begin) as u64)
+                            .read_to_end(&mut contents_bytes)
+                    } else {
+                        file.read_to_end(&mut contents_bytes)
+                    }
+                },
+            );
             if ordinary_insert && contents_bytes.is_empty() {
                 // GNU fileio.c:5001-5005 does this before closing the descriptor or
                 // reporting an I/O error. A preparation error never reaches here,

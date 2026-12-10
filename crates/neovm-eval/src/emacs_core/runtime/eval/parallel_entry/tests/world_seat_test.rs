@@ -1774,3 +1774,69 @@ fn l67b_b43_lisp_cons_reaching_maybe_gc_while_entry0_frozen() {
     let returned = shell.accept_return(end).unwrap();
     finish_fixture(returned, private);
 }
+
+/// #22275 (c)4: an unbridged `ActiveWorldSeat` (`ParkedWorldSeat::enter`
+/// without `TurnRight::Era` installed on `GreenSeat`) runs on the legacy
+/// resident shell while entry 0 is frozen in the active parallel era. Direct
+/// single-mutator STW collection (`(garbage-collect)` or `NEOVM_GC_STRESS=1`
+/// safe-point collection) must be inhibited—mirroring `in_active_serial_turn`—
+/// rather than falling through to `SingleMutatorWorld::with_stopped_heap` and
+/// panicking on entry 0's duplicate `pending_mutators` entry (`queued log is pending`).
+#[test]
+fn unbridged_active_world_seat_inhibits_direct_gc_collect() {
+    with_live_full_green_era_pre_freeze_cons(
+        "c4-unbridged-world-seat-gc",
+        |_| {},
+        move |era| {
+            let (inbox, inbox_rx) = mpsc::channel();
+            let mut driver = Driver::new(era, inbox_rx);
+            let mut group = enroll_group(&mut driver, &inbox);
+            drop(inbox);
+
+            let world_handle = era.keeper_baton_for_test().test_world_handle_for_test();
+            let (ready_tx, ready_rx) = mpsc::channel::<()>();
+            let (retire_tx, retire_rx) = mpsc::channel::<()>();
+
+            std::thread::scope(|scope| {
+                let _panic_guard = KeeperPanicGuard { keeper: era };
+                let runner = scope.spawn(move || {
+                    let (mut ctx, retention) = world_handle.spawn_seated_context_for_test(4);
+                    let parked = unsafe {
+                        ParkedWorldSeat::park_seated_with_retention(&mut ctx, &retention)
+                    }
+                    .expect("park seated Baton worker");
+                    drop(retention);
+                    ready_tx.send(()).expect("signal seated worker parked");
+
+                    let (turn, _first_epoch, lend) =
+                        group.request_world().ok().expect("group lent WorldTurn");
+                    let active = parked
+                        .enter(&mut ctx, turn, lend)
+                        .expect("enter seated Baton worker");
+
+                    // Carve a fresh cons block in the resident shell so both
+                    // frozen entry 0 and the resident shell have pending young
+                    // entries under id=0, then trigger an explicit direct GC
+                    // inside the unbridged ActiveWorldSeat.
+                    assert_eq!(eval(&mut ctx, "(length (make-list 5000 nil))"), "5000");
+                    ctx.gc_collect_from_current_roots_flow()
+                        .expect("unbridged ActiveWorldSeat must inhibit direct STW GC");
+                    assert_eq!(eval(&mut ctx, "l67b-b4-pre-freeze"), "(10 . 20)");
+
+                    let (parked, lend, returned) = unsafe { active.exit(&mut ctx) };
+                    group.give_back(lend, returned);
+                    group.exit();
+
+                    retire_rx.recv_timeout(BOUND).expect("teardown signal");
+                    unsafe { parked.retire_parked_for_teardown_for_test(&mut ctx) };
+                    ctx.retire_green_owner();
+                });
+
+                ready_rx.recv_timeout(BOUND).expect("worker parked");
+                assert_eq!(driver.run(), DriverEnd::Drained);
+                retire_tx.send(()).expect("signal worker teardown");
+                runner.join().expect("worker joined cleanly");
+            });
+        },
+    );
+}

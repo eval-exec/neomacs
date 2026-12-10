@@ -1214,3 +1214,866 @@ fn green_local_void_stays_local_and_the_worker_sees_global() {
         ]],
     );
 }
+
+/// Green resume (lead #21709): a thread parked across another thread's
+/// global write of a mirrored variable sees the write's EFFECT when it runs
+/// again. `max-lisp-eval-depth` is read through a host mirror (the evaluator
+/// depth limit), not through `symbol-value`, so a resume that kept a stale
+/// mirror would let A recurse past the new limit.
+#[test]
+fn green_a_parked_thread_obeys_another_threads_max_lisp_eval_depth() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defvar neovm-gr-done nil)
+  (defun neovm-gr-deep (n) (if (= n 0) 0 (1+ (neovm-gr-deep (1- n)))))
+  (setq neovm-gr-done nil)
+  (let* ((old max-lisp-eval-depth)
+         (a (make-thread
+             (lambda ()
+               (while (not neovm-gr-done) (thread-yield))
+               (condition-case err (neovm-gr-deep 600) (error (car err))))
+             "gr-a"))
+         (b (make-thread
+             (lambda () (setq max-lisp-eval-depth 300) (setq neovm-gr-done t))
+             "gr-b")))
+    (prog1 (list (thread-join b) (thread-join a))
+      (setq max-lisp-eval-depth old))))
+"##,
+        expect_test::expect![[r#""OK (t excessive-lisp-nesting)""#]],
+    );
+}
+
+/// `kill-local-variable` of a mirrored variable makes the current buffer see
+/// its default (GNU `Fkill_local_variable` swaps in the global binding,
+/// src/data.c:2349-2378): the evaluator's depth limit follows. Before the
+/// fix the limit kept the killed local 200.
+#[test]
+fn green_kill_local_variable_restores_the_default_max_lisp_eval_depth() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (with-temp-buffer
+    (setq-local max-lisp-eval-depth 200)
+    (kill-local-variable 'max-lisp-eval-depth)
+    (condition-case e (neovm-gr-d 300) (error (car e)))))
+"##,
+        expect_test::expect![[r#""OK 300""#]],
+    );
+}
+
+/// The same for `kill-all-local-variables` (GNU `reset_buffer_local_variables`,
+/// src/buffer.c:1136-1245).
+#[test]
+fn green_kill_all_local_variables_restores_the_default_max_lisp_eval_depth() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (with-temp-buffer
+    (setq-local max-lisp-eval-depth 200)
+    (kill-all-local-variables)
+    (condition-case e (neovm-gr-d 300) (error (car e)))))
+"##,
+        expect_test::expect![[r#""OK 300""#]],
+    );
+}
+
+/// Inside a thread (an owner that is not dormant), `kill-all-local-variables`
+/// under the thread's own `let` of a mirrored variable leaves that `let` in
+/// force: the buffer's local goes, and the limit is the let's 5000, not the
+/// canonical default.
+#[test]
+fn green_kill_all_local_variables_in_a_thread_keeps_its_own_let() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (thread-join
+   (make-thread
+    (lambda ()
+      (let ((max-lisp-eval-depth 5000))
+        (with-temp-buffer
+          (setq-local max-lisp-eval-depth 200)
+          (kill-all-local-variables)
+          (condition-case e (neovm-gr-d 1000) (error (car e))))))
+    "gr-kall")))
+"##,
+        expect_test::expect![[r#""OK 1000""#]],
+    );
+}
+
+/// `set-default-toplevel-value` under another thread's `let` writes the
+/// toplevel value every other thread sees (GNU eval.c:827-840 stores the
+/// specpdl old value, which the thread switch swaps in): a thread that was
+/// parked across it obeys the new limit.
+#[test]
+fn green_a_parked_thread_obeys_another_threads_toplevel_max_lisp_eval_depth() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defvar neovm-gr-st nil)
+  (defun neovm-gr-deep2 (n) (if (= n 0) 0 (1+ (neovm-gr-deep2 (1- n)))))
+  (setq neovm-gr-st nil)
+  (let* ((old (default-toplevel-value 'max-lisp-eval-depth))
+         (b (make-thread
+             (lambda ()
+               (while (not (eq neovm-gr-st 'set)) (thread-yield))
+               (condition-case err (neovm-gr-deep2 600) (error (car err))))
+             "gr-tb"))
+         (a (make-thread
+             (lambda ()
+               (let ((max-lisp-eval-depth 5000))
+                 (thread-yield)
+                 (set-default-toplevel-value 'max-lisp-eval-depth 300)
+                 (setq neovm-gr-st 'set)
+                 (thread-yield)))
+             "gr-ta")))
+    (prog1 (list (thread-join a) (thread-join b))
+      (set-default-toplevel-value 'max-lisp-eval-depth old))))
+"##,
+        expect_test::expect![[r#""OK (nil excessive-lisp-nesting)""#]],
+    );
+}
+
+/// `select-window` makes its window's buffer current (GNU `select_window`,
+/// window.c:536, `Fset_buffer (w->contents)`, even for the selected window),
+/// so the depth limit follows that buffer's local value and returns to the
+/// default when the old buffer is shown again (Option S r2, lead #21940).
+#[test]
+fn green_select_window_makes_the_depth_limit_follow_the_window_buffer() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (byte-compile 'neovm-gr-d)
+  (let ((x (generate-new-buffer " gr-sw"))
+        (old (window-buffer (selected-window))))
+    (with-current-buffer x (setq-local max-lisp-eval-depth 200))
+    (set-window-buffer (selected-window) x)
+    (set-buffer old)
+    (prog1
+        (list (condition-case e (neovm-gr-d 300) (error (car e)))
+              (progn (select-window (selected-window))
+                     (condition-case e (neovm-gr-d 300) (error (car e))))
+              (progn (set-window-buffer (selected-window) old)
+                     (set-buffer x)
+                     (select-window (selected-window))
+                     (condition-case e (neovm-gr-d 300) (error (car e)))))
+      (kill-buffer x))))
+"##,
+        expect_test::expect![[r#""OK (300 error 300)""#]],
+    );
+}
+
+/// A buffer switch makes the mirrored variables follow the new current
+/// buffer (GNU `set_buffer_internal_2`, src/buffer.c:2342-2392, swaps the
+/// forwarded buffer-local bindings, so a C variable shows the new buffer's
+/// value). Leaving a buffer whose local depth limit is 200 restores the
+/// default limit.
+#[test]
+fn green_a_buffer_switch_makes_the_depth_limit_follow_the_buffer() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (byte-compile 'neovm-gr-d)
+  (let ((x (generate-new-buffer " gr-x")))
+    (with-current-buffer x (setq-local max-lisp-eval-depth 200))
+    (prog1
+        (list (with-current-buffer x (condition-case e (neovm-gr-d 300) (error (car e))))
+              (condition-case e (neovm-gr-d 300) (error (car e))))
+      (kill-buffer x))))
+"##,
+        expect_test::expect![[r#""OK (error 300)""#]],
+    );
+}
+
+/// A thread's `quit-flag`, set under its own `inhibit-quit`, is global: Main,
+/// not inhibited, claims it while the setter still sits in its `let` (GNU
+/// `Vquit_flag` is one variable, eval.c:4439, and `maybe_quit`, eval.c:1890,
+/// reads it on whichever thread runs). Every cross-thread step waits on a
+/// mutex/condition handshake, so the answer is the same in any interleaving
+/// (cired2 #21851: GNU gives the same answer through mutex/condvar sync and
+/// through busy-yield sync).
+#[test]
+fn green_main_claims_a_quit_flag_set_under_another_threads_inhibit_quit() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((m (make-mutex))
+       (cv (make-condition-variable m))
+       (stage 0)
+       (a (make-thread
+           (lambda ()
+             (let ((inhibit-quit t))
+               (with-mutex m
+                 (setq quit-flag t)
+                 (setq stage 1)
+                 (condition-notify cv)
+                 (while (< stage 2) (condition-wait cv))))
+             (if quit-flag 'quit-pending 'no-quit))))
+       (main-result
+        (condition-case nil
+            (with-mutex m
+              (while (< stage 1) (condition-wait cv))
+              (let ((i 0)) (while (< i 1000) (setq i (1+ i))))
+              'main-no-quit)
+          (quit 'main-quit))))
+  (with-mutex m (setq stage 2) (condition-notify cv))
+  (list main-result (thread-join a)))
+"##,
+        expect_test::expect![[r#""OK (main-quit no-quit)""#]],
+    );
+}
+
+/// A thread parked in `condition-wait` sees the `quit-flag` another thread
+/// stored meanwhile, and its clear is what the storer sees after (cired2's
+/// #21831 scenario: a store while a thread is parked must reach that thread
+/// when it runs again). Both sides hold `inhibit-quit`, so nobody quits.
+#[test]
+fn green_a_parked_thread_sees_a_quit_flag_stored_while_it_waited() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((m (make-mutex))
+       (cv (make-condition-variable m))
+       (stage 0)
+       (seen 'unset)
+       (a (make-thread
+           (lambda ()
+             (let ((inhibit-quit t))
+               (with-mutex m
+                 (setq stage 1)
+                 (condition-notify cv)
+                 (while (< stage 2) (condition-wait cv))
+                 (setq seen quit-flag)
+                 (setq quit-flag nil)
+                 (setq stage 3)
+                 (condition-notify cv)))))))
+  (let ((inhibit-quit t))
+    (with-mutex m
+      (while (< stage 1) (condition-wait cv))
+      (setq quit-flag t)
+      (setq stage 2)
+      (condition-notify cv)
+      (while (< stage 3) (condition-wait cv))))
+  (thread-join a)
+  (list seen quit-flag))
+"##,
+        expect_test::expect![[r#""OK (t nil)""#]],
+    );
+}
+
+/// The reverse: a thread parks holding a `quit-flag` it set, another thread
+/// clears it, and the parked thread sees the clear when it runs again.
+#[test]
+fn green_a_parked_thread_sees_its_quit_flag_cleared_while_it_waited() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((m (make-mutex))
+       (cv (make-condition-variable m))
+       (stage 0)
+       (seen 'unset)
+       (main-seen 'unset)
+       (a (make-thread
+           (lambda ()
+             (let ((inhibit-quit t))
+               (with-mutex m
+                 (setq quit-flag t)
+                 (setq stage 1)
+                 (condition-notify cv)
+                 (while (< stage 2) (condition-wait cv))
+                 (setq seen quit-flag)
+                 (setq stage 3)
+                 (condition-notify cv)))))))
+  (let ((inhibit-quit t))
+    (with-mutex m
+      (while (< stage 1) (condition-wait cv))
+      (setq main-seen quit-flag)
+      (setq quit-flag nil)
+      (setq stage 2)
+      (condition-notify cv)
+      (while (< stage 3) (condition-wait cv))))
+  (thread-join a)
+  (list main-seen seen quit-flag))
+"##,
+        expect_test::expect![[r#""OK (t nil nil)""#]],
+    );
+}
+
+/// `set-buffer-local-toplevel-value` in the current buffer, outside any
+/// `let` of the variable, gives the buffer a local value at once (GNU
+/// eval.c:875-876, `Fset (Fmake_local_variable (var), value)`), so the depth
+/// limit is the new local right away (Option S r2, lead #21940 item 5).
+#[test]
+fn green_set_buffer_local_toplevel_value_sets_the_current_buffers_depth_limit() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (byte-compile 'neovm-gr-d)
+  (list (with-temp-buffer
+          (set-buffer-local-toplevel-value 'max-lisp-eval-depth 200)
+          (list max-lisp-eval-depth (local-variable-p 'max-lisp-eval-depth)
+                (condition-case e (neovm-gr-d 300) (error (car e)))))
+        (condition-case e (neovm-gr-d 300) (error (car e)))))
+"##,
+        expect_test::expect![[r#""OK ((200 t error) 300)""#]],
+    );
+}
+
+/// A buffer-local max-lisp-eval-depth in a third buffer changes nothing for
+/// switches between two other buffers: each sees the global limit, and the
+/// third buffer sees its own (GNU `set_buffer_internal_2` swaps only the
+/// bindings of the buffer left and the buffer entered, buffer.c:2374-2391).
+/// The recursion is byte-compiled so the limit the bytecode VM reads, the
+/// host mirror, decides; GNU's bytecode-to-bytecode call signals `error`
+/// past the limit (bytecode.c:788). Option S r3 (lead #22094).
+#[test]
+fn green_a_local_in_a_third_buffer_leaves_other_switches_at_the_global_limit() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (byte-compile 'neovm-gr-d)
+  (let ((a (generate-new-buffer " gr-a"))
+        (b (generate-new-buffer " gr-b"))
+        (c (generate-new-buffer " gr-c"))
+        (out nil))
+    (with-current-buffer c (setq-local max-lisp-eval-depth 200))
+    (dotimes (_ 2)
+      (set-buffer a)
+      (push (list max-lisp-eval-depth (condition-case e (neovm-gr-d 300) (error (car e)))) out)
+      (set-buffer b)
+      (push (list max-lisp-eval-depth (condition-case e (neovm-gr-d 300) (error (car e)))) out))
+    (set-buffer c)
+    (push (list max-lisp-eval-depth (condition-case e (neovm-gr-d 300) (error (car e)))) out)
+    (set-buffer a)
+    (push (list max-lisp-eval-depth (condition-case e (neovm-gr-d 300) (error (car e)))) out)
+    (prog1 (nreverse out) (mapc #'kill-buffer (list a b c)))))
+"##,
+        expect_test::expect![[
+            r#""OK ((1600 300) (1600 300) (1600 300) (1600 300) (200 error) (1600 300))""#
+        ]],
+    );
+}
+
+/// A buffer-local `inhibit-quit` follows the current buffer: inside the
+/// buffer a set `quit-flag` waits; leaving the buffer, the next quit check
+/// quits (GNU: `Vinhibit_quit` is swapped in with the buffer's bindings, and
+/// `maybe_quit` reads it, eval.c:1890). Option S r3 (lead #22079 item 4).
+#[test]
+fn green_a_buffer_local_inhibit_quit_follows_the_current_buffer() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let ((x (generate-new-buffer " gr-q")))
+  (with-current-buffer x (setq-local inhibit-quit t))
+  (prog1
+      (list (with-current-buffer x
+              (setq quit-flag t)
+              (let ((i 0)) (while (< i 1000) (setq i (1+ i))))
+              (prog1 quit-flag (setq quit-flag nil)))
+            (condition-case nil
+                (progn (with-current-buffer x (setq quit-flag t))
+                       (let ((i 0)) (while (< i 1000) (setq i (1+ i))))
+                       'no-quit)
+              (quit 'quit)))
+    (kill-buffer x)))
+"##,
+        expect_test::expect![[r#""OK (t quit)""#]],
+    );
+}
+
+/// `kill-local-variable` of an uninterned symbol named `max-lisp-eval-depth`
+/// removes only that symbol's local (GNU `Fkill_local_variable` finds the
+/// binding by `assq_no_quit` of the symbol itself, src/data.c:2396), so the
+/// buffer keeps its real local limit and the other buffer the default.
+/// Byte-compiled, so the host mirror decides (bytecode.c:788). Option S r4
+/// (lead #22248 B1). RED at b367aaf453: `(error error)`.
+#[test]
+fn green_an_uninterned_namesakes_kill_local_keeps_the_depth_limit() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (byte-compile 'neovm-gr-d)
+  (let ((x (generate-new-buffer " gr-un"))
+        (s (make-symbol "max-lisp-eval-depth")))
+    (with-current-buffer x
+      (setq-local max-lisp-eval-depth 200)
+      (make-local-variable s)
+      (kill-local-variable s))
+    (prog1
+        (list (with-current-buffer x (condition-case e (neovm-gr-d 300) (error (car e))))
+              (condition-case e (neovm-gr-d 300) (error (car e))))
+      (kill-buffer x))))
+"##,
+        expect_test::expect![[r#""OK (error 300)""#]],
+    );
+}
+
+/// A `setq` of an automatic buffer-local `max-lisp-eval-depth` (GNU
+/// `make-variable-buffer-local`, then `set_internal` conses the local onto
+/// the buffer's `local_var_alist`, src/data.c:1766-1782) gives that buffer
+/// its own limit;
+/// the other buffer keeps the default. Option S r4 (lead #22248 M2).
+#[test]
+fn green_an_automatic_local_depth_limit_follows_the_buffer() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (byte-compile 'neovm-gr-d)
+  (make-variable-buffer-local 'max-lisp-eval-depth)
+  (let ((x (generate-new-buffer " gr-al")))
+    (with-current-buffer x (setq max-lisp-eval-depth 200))
+    (prog1
+        (list (local-variable-p 'max-lisp-eval-depth x)
+              (condition-case e (neovm-gr-d 300) (error (car e)))
+              (with-current-buffer x (condition-case e (neovm-gr-d 300) (error (car e))))
+              (condition-case e (neovm-gr-d 300) (error (car e))))
+      (kill-buffer x))))
+"##,
+        expect_test::expect![[r#""OK (t 300 error 300)""#]],
+    );
+}
+
+/// `kill-all-local-variables` keeps a `permanent-local` `max-lisp-eval-depth`
+/// (GNU `reset_buffer_local_variables` skips it, src/buffer.c:1136-1245):
+/// the buffer still has its limit after a switch away and back. Option S r4
+/// (lead #22248 M3).
+#[test]
+fn green_kill_all_keeps_a_permanent_local_depth_limit() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (byte-compile 'neovm-gr-d)
+  (put 'max-lisp-eval-depth 'permanent-local t)
+  (let ((x (generate-new-buffer " gr-pl")))
+    (with-current-buffer x
+      (setq-local max-lisp-eval-depth 200)
+      (kill-all-local-variables))
+    (prog1
+        (list (local-variable-p 'max-lisp-eval-depth x)
+              (condition-case e (neovm-gr-d 300) (error (car e)))
+              (with-current-buffer x (condition-case e (neovm-gr-d 300) (error (car e))))
+              (condition-case e (neovm-gr-d 300) (error (car e))))
+      (kill-buffer x))))
+"##,
+        expect_test::expect![[r#""OK (t 300 error 300)""#]],
+    );
+}
+
+/// `make-indirect-buffer` with CLONE copies the base's locals (GNU
+/// `clone_per_buffer_values`, src/buffer.c:727-758, called at :942), so the
+/// clone has the
+/// base's local limit. Option S r4 (lead #22248 M4).
+#[test]
+fn green_an_indirect_clone_has_its_bases_depth_limit() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(progn
+  (defun neovm-gr-d (n) (if (= n 0) 0 (1+ (neovm-gr-d (1- n)))))
+  (byte-compile 'neovm-gr-d)
+  (let* ((base (generate-new-buffer " gr-base"))
+         (clone (progn (with-current-buffer base (setq-local max-lisp-eval-depth 200))
+                       (make-indirect-buffer base " gr-clone" t))))
+    (prog1
+        (list (buffer-local-value 'max-lisp-eval-depth clone)
+              (local-variable-p 'max-lisp-eval-depth clone)
+              (condition-case e (neovm-gr-d 300) (error (car e)))
+              (with-current-buffer clone (condition-case e (neovm-gr-d 300) (error (car e))))
+              (condition-case e (neovm-gr-d 300) (error (car e))))
+      (kill-buffer clone) (kill-buffer base))))
+"##,
+        expect_test::expect![[r#""OK (200 t 300 error 300)""#]],
+    );
+}
+
+/// GNU `condition_wait_callback` (`src/thread.c:456-475`) always reacquires
+/// the condition variable's mutex at `saved_count` before raising a signal or
+/// quit. Attested against GNU Emacs 31.1 (`linux-gtk3`).
+#[test]
+fn green_condition_wait_quit_restores_mutex_and_lock_count() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((m (make-mutex))
+       (cv (make-condition-variable m))
+       (res nil)
+       (w (make-thread
+           (lambda ()
+             (mutex-lock m)
+             (mutex-lock m)
+             (let ((caught
+                    (condition-case e
+                        (progn (condition-wait cv) 'woke)
+                      (quit (list 'quit e)))))
+               ;; Must still hold m at recursive lock count 2 before unwinding.
+               (let ((u1 (condition-case e (progn (mutex-unlock m) 'ok) (error (car e))))
+                     (u2 (condition-case e (progn (mutex-unlock m) 'ok) (error (car e))))
+                     (u3 (condition-case e (progn (mutex-unlock m) 'ok) (error (car e)))))
+                 (setq res (list caught u1 u2 u3))))))))
+  (while (not (eq (thread--blocker w) cv)) (thread-yield))
+  (thread-signal w 'quit nil)
+  (while (thread-live-p w) (thread-yield))
+  (thread-join w)
+  (let* ((m2 (make-mutex))
+         (cv2 (make-condition-variable m2))
+         (res2 nil)
+         (w2 (make-thread
+              (lambda ()
+                (setq res2
+                      (condition-case e
+                          (with-mutex m2
+                            (with-mutex m2
+                              (condition-wait cv2)
+                              'woke))
+                        (quit (list 'quit e))
+                        (error (list 'error e))))))))
+    (while (not (eq (thread--blocker w2) cv2)) (thread-yield))
+    (thread-signal w2 'quit nil)
+    (while (thread-live-p w2) (thread-yield))
+    (thread-join w2)
+    (let* ((m3 (make-mutex))
+           (cv3 (make-condition-variable m3))
+           (res3 (condition-case e
+                     (with-mutex m3
+                       (with-mutex m3
+                         (setq quit-flag t)
+                         (condition-wait cv3)
+                         'woke))
+                   (quit (list 'quit e))
+                   (error (list 'error e)))))
+      (mutex-lock m2) (mutex-unlock m2)
+      (mutex-lock m3) (mutex-unlock m3)
+      (list res res2 res3 'all-unlocked))))
+"##,
+        expect_test::expect![[
+            r#""OK (((quit (quit)) ok ok error) (quit (quit)) (quit (quit)) all-unlocked)""#
+        ]],
+    );
+}
+
+/// r7 B9 row (a): A requires X and parks inside X's body; B requires X while
+/// X is still loading. X is not in `features` yet, so B loads it again: GNU
+/// never makes a requirer wait for another thread's load (fns.c Frequire,
+/// :3842-3858). The body counter reads 2.
+#[test]
+fn green_b9_a_concurrent_require_of_a_loading_feature_loads_it_again() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9a" t)))
+  (defvar neovm-b9a-m (make-mutex)) (defvar neovm-b9a-cv (make-condition-variable neovm-b9a-m))
+  (defvar neovm-b9a-count 0) (defvar neovm-b9a-go nil)
+  (setq neovm-b9a-count 0 neovm-b9a-go nil)
+  (unwind-protect
+      (progn
+        (with-temp-file (expand-file-name "neovm-b9a.el" dir)
+          (insert "(with-mutex neovm-b9a-m (setq neovm-b9a-count (1+ neovm-b9a-count)) (condition-notify neovm-b9a-cv t)
+                     (when (= neovm-b9a-count 1) (while (not neovm-b9a-go) (condition-wait neovm-b9a-cv))))
+                   (provide 'neovm-b9a)"))
+        (setq load-path (cons dir load-path))
+        (let ((a (make-thread (lambda () (require 'neovm-b9a) 'a-done))))
+          (with-mutex neovm-b9a-m (while (< neovm-b9a-count 1) (condition-wait neovm-b9a-cv)))
+          (let ((rb (thread-join (make-thread (lambda () (require 'neovm-b9a) 'b-done)))))
+            (with-mutex neovm-b9a-m (setq neovm-b9a-go t) (condition-notify neovm-b9a-cv t))
+            (list rb (thread-join a) neovm-b9a-count (featurep 'neovm-b9a)))))
+    (setq load-path (delete dir load-path))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (b-done a-done 2 t)""#]],
+    );
+}
+
+/// r7 B9 row (b): A requires X, whose body waits until B is inside Y and
+/// then requires Y; B does the mirror image. Neither feature is provided
+/// before its body's `require` returns, so the two loads reload each other
+/// until the shared nesting list counts a feature more than 3 times, and
+/// both threads get "Recursive `require'" (fns.c:3842-3851). Nothing
+/// deadlocks. Only the error symbols are asserted: which feature the message
+/// names depends on the interleaving, and its quoting is a separate
+/// LOCAL-ISSUES entry.
+#[test]
+fn green_b9_b_cross_requires_reach_the_recursive_require_limit() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9b" t)))
+  (defvar neovm-b9b-m (make-mutex)) (defvar neovm-b9b-cv (make-condition-variable neovm-b9b-m))
+  (defvar neovm-b9b-in nil)
+  (setq neovm-b9b-in nil)
+  (unwind-protect
+      (progn
+        (with-temp-file (expand-file-name "neovm-b9b-x.el" dir)
+          (insert "(with-mutex neovm-b9b-m (push 'x neovm-b9b-in) (condition-notify neovm-b9b-cv t)
+                     (while (not (memq 'y neovm-b9b-in)) (condition-wait neovm-b9b-cv)))
+                   (require 'neovm-b9b-y) (provide 'neovm-b9b-x)"))
+        (with-temp-file (expand-file-name "neovm-b9b-y.el" dir)
+          (insert "(with-mutex neovm-b9b-m (push 'y neovm-b9b-in) (condition-notify neovm-b9b-cv t)
+                     (while (not (memq 'x neovm-b9b-in)) (condition-wait neovm-b9b-cv)))
+                   (require 'neovm-b9b-x) (provide 'neovm-b9b-y)"))
+        (setq load-path (cons dir load-path))
+        (let ((a (make-thread (lambda () (condition-case e (require 'neovm-b9b-x) (error (car e))))))
+              (b (make-thread (lambda () (condition-case e (require 'neovm-b9b-y) (error (car e)))))))
+          (list (thread-join a) (thread-join b) (featurep 'neovm-b9b-x) (featurep 'neovm-b9b-y))))
+    (setq load-path (delete dir load-path))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (error error nil nil)""#]],
+    );
+}
+
+/// r7 B9 row (c): A, inside X's load, joins T, which requires Z. The join
+/// releases the global lock (and with it any load lock), so T loads Z and
+/// finishes, then A finishes X.
+#[test]
+fn green_b9_c_a_load_that_joins_a_requiring_thread_finishes() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9c" t)))
+  (defvar neovm-b9c-log nil)
+  (setq neovm-b9c-log nil)
+  (unwind-protect
+      (progn
+        (with-temp-file (expand-file-name "neovm-b9c-z.el" dir)
+          (insert "(push 'z-loaded neovm-b9c-log) (provide 'neovm-b9c-z)"))
+        (with-temp-file (expand-file-name "neovm-b9c-x.el" dir)
+          (insert "(push 'x-start neovm-b9c-log)
+                   (push (thread-join (make-thread (lambda () (require 'neovm-b9c-z) 't-done))) neovm-b9c-log)
+                   (push 'x-end neovm-b9c-log) (provide 'neovm-b9c-x)"))
+        (setq load-path (cons dir load-path))
+        (list (thread-join (make-thread (lambda () (require 'neovm-b9c-x) 'a-done)))
+              (reverse neovm-b9c-log)))
+    (setq load-path (delete dir load-path))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (a-done (x-start z-loaded t-done x-end))""#]],
+    );
+}
+
+/// r7 B9 row (d): five threads load one file whose body parks. GNU's
+/// `Vloads_in_progress` is one static list (lread.c:237), so the fifth load
+/// finds the file there four times and signals "Recursive load"
+/// (lread.c:1300-1316). RED on main 3cf5386bac: each thread kept its own
+/// list and all five loaded.
+#[test]
+fn green_b9_d_recursive_load_counts_across_threads() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9d" t)))
+  (defvar neovm-b9-m (make-mutex)) (defvar neovm-b9-cv (make-condition-variable neovm-b9-m))
+  (defvar neovm-b9-entered 0) (defvar neovm-b9-failed nil) (defvar neovm-b9-go nil)
+  (defun neovm-b9-park-loads (file n)
+  "Start N threads that each load FILE, whose body parks until released.
+Return (ENTERED FAILED LOADED): bodies entered, error messages, and loads
+that returned."
+  (setq neovm-b9-entered 0 neovm-b9-failed nil neovm-b9-go nil)
+  (let ((ts (mapcar (lambda (_)
+                      (make-thread
+                       (lambda ()
+                         (condition-case e (progn (load file nil t) 'loaded)
+                           (error (with-mutex neovm-b9-m
+                                    ;; GNU's data: (error "Recursive load" FOUND . IN-PROGRESS).
+                                    (push (list (car e) (cadr e) (length (cddr e))
+                                                (seq-every-p (lambda (f) (string= f file)) (cddr e)))
+                                          neovm-b9-failed)
+                                              (condition-notify neovm-b9-cv t))
+                                  'failed)))))
+                    (number-sequence 1 n))))
+    (with-mutex neovm-b9-m
+      (while (< (+ neovm-b9-entered (length neovm-b9-failed)) n) (condition-wait neovm-b9-cv))
+      (setq neovm-b9-go t) (condition-notify neovm-b9-cv t))
+    (let ((results (mapcar #'thread-join ts)))
+      (list neovm-b9-entered neovm-b9-failed (length (delq 'failed results))))))
+  (unwind-protect
+      (progn
+        (with-temp-file (expand-file-name "neovm-b9-park.el" dir)
+          (insert "(with-mutex neovm-b9-m (setq neovm-b9-entered (1+ neovm-b9-entered)) (condition-notify neovm-b9-cv t)
+                     (while (not neovm-b9-go) (condition-wait neovm-b9-cv)))"))
+        (neovm-b9-park-loads (expand-file-name "neovm-b9-park.el" dir) 5))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (4 ((error \"Recursive load\" 5 t)) 4)""#]],
+    );
+}
+
+/// r7 B9 row (e): A loads X, which loads Y, whose body parks in
+/// condition-wait. A's entry for Y stays on the shared list across the wait
+/// (GNU releases only the global lock there), so of four more threads
+/// loading Y, three fit and the fourth gets "Recursive load". RED on main
+/// 3cf5386bac: the four other threads counted only their own loads.
+#[test]
+fn green_b9_e_a_nested_load_parked_in_condition_wait_keeps_its_entry() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9e" t))
+       (y (expand-file-name "neovm-b9-park.el" dir))
+       (x (expand-file-name "neovm-b9e-x.el" dir)))
+  (defvar neovm-b9-m (make-mutex)) (defvar neovm-b9-cv (make-condition-variable neovm-b9-m))
+  (defvar neovm-b9-entered 0) (defvar neovm-b9-failed nil) (defvar neovm-b9-go nil)
+  (defun neovm-b9-park-loads (file n)
+  "Start N threads that each load FILE, whose body parks until released.
+Return (ENTERED FAILED LOADED): bodies entered, error messages, and loads
+that returned."
+  (setq neovm-b9-entered 0 neovm-b9-failed nil neovm-b9-go nil)
+  (let ((ts (mapcar (lambda (_)
+                      (make-thread
+                       (lambda ()
+                         (condition-case e (progn (load file nil t) 'loaded)
+                           (error (with-mutex neovm-b9-m (push (cadr e) neovm-b9-failed)
+                                              (condition-notify neovm-b9-cv t))
+                                  'failed)))))
+                    (number-sequence 1 n))))
+    (with-mutex neovm-b9-m
+      (while (< (+ neovm-b9-entered (length neovm-b9-failed)) n) (condition-wait neovm-b9-cv))
+      (setq neovm-b9-go t) (condition-notify neovm-b9-cv t))
+    (let ((results (mapcar #'thread-join ts)))
+      (list neovm-b9-entered neovm-b9-failed (length (delq 'failed results))))))
+  (defvar neovm-b9e-y nil)
+  (setq neovm-b9e-y y neovm-b9-entered 0 neovm-b9-failed nil neovm-b9-go nil)
+  (unwind-protect
+      (progn
+        (with-temp-file (expand-file-name "neovm-b9-park.el" dir)
+          (insert "(with-mutex neovm-b9-m (setq neovm-b9-entered (1+ neovm-b9-entered)) (condition-notify neovm-b9-cv t)
+                     (while (not neovm-b9-go) (condition-wait neovm-b9-cv)))"))
+        (with-temp-file x (insert "(load neovm-b9e-y nil t)"))
+        (let ((a (make-thread (lambda () (load x nil t) 'loaded))))
+          (with-mutex neovm-b9-m (while (< neovm-b9-entered 1) (condition-wait neovm-b9-cv)))
+          (let ((bs (mapcar (lambda (_)
+                              (make-thread
+                               (lambda ()
+                                 (condition-case e (progn (load y nil t) 'loaded)
+                                   (error (with-mutex neovm-b9-m (push (cadr e) neovm-b9-failed)
+                                                      (condition-notify neovm-b9-cv t))
+                                          'failed)))))
+                            '(1 2 3 4))))
+            (with-mutex neovm-b9-m
+              (while (< (+ neovm-b9-entered (length neovm-b9-failed)) 5) (condition-wait neovm-b9-cv))
+              (setq neovm-b9-go t) (condition-notify neovm-b9-cv t))
+            (let ((results (mapcar #'thread-join bs)))
+              (list (thread-join a) neovm-b9-entered neovm-b9-failed
+                    (length (delq 'failed results)))))))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (loaded 4 (\"Recursive load\") 3)""#]],
+    );
+}
+
+/// r7 B9 row (f): five `throw`s and five `quit`s out of loads of one file
+/// each restore the shared list on the way out (record_load_unwind,
+/// lread.c:931), so five threads loading a parking file afterwards still
+/// fit exactly four, as in row (d).
+#[test]
+fn green_b9_f_throw_and_quit_out_of_a_load_restore_the_list() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9f" t))
+       (thrower (expand-file-name "neovm-b9f-throw.el" dir))
+       (quitter (expand-file-name "neovm-b9f-quit.el" dir)))
+  (defvar neovm-b9-m (make-mutex)) (defvar neovm-b9-cv (make-condition-variable neovm-b9-m))
+  (defvar neovm-b9-entered 0) (defvar neovm-b9-failed nil) (defvar neovm-b9-go nil)
+  (defun neovm-b9-park-loads (file n)
+  "Start N threads that each load FILE, whose body parks until released.
+Return (ENTERED FAILED LOADED): bodies entered, error messages, and loads
+that returned."
+  (setq neovm-b9-entered 0 neovm-b9-failed nil neovm-b9-go nil)
+  (let ((ts (mapcar (lambda (_)
+                      (make-thread
+                       (lambda ()
+                         (condition-case e (progn (load file nil t) 'loaded)
+                           (error (with-mutex neovm-b9-m (push (cadr e) neovm-b9-failed)
+                                              (condition-notify neovm-b9-cv t))
+                                  'failed)))))
+                    (number-sequence 1 n))))
+    (with-mutex neovm-b9-m
+      (while (< (+ neovm-b9-entered (length neovm-b9-failed)) n) (condition-wait neovm-b9-cv))
+      (setq neovm-b9-go t) (condition-notify neovm-b9-cv t))
+    (let ((results (mapcar #'thread-join ts)))
+      (list neovm-b9-entered neovm-b9-failed (length (delq 'failed results))))))
+  (unwind-protect
+      (progn
+        (with-temp-file (expand-file-name "neovm-b9-park.el" dir)
+          (insert "(with-mutex neovm-b9-m (setq neovm-b9-entered (1+ neovm-b9-entered)) (condition-notify neovm-b9-cv t)
+                     (while (not neovm-b9-go) (condition-wait neovm-b9-cv)))"))
+        (with-temp-file thrower (insert "(throw 'neovm-b9f-out 'thrown)"))
+        (with-temp-file quitter (insert "(signal 'quit nil)"))
+        (dotimes (_ 5) (catch 'neovm-b9f-out (load thrower nil t)))
+        (dotimes (_ 5) (condition-case nil (load quitter nil t) (quit nil)))
+        (neovm-b9-park-loads (expand-file-name "neovm-b9-park.el" dir) 5))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (4 (\"Recursive load\") 4)""#]],
+    );
+}
+
+/// r7 B9 row (g): GNU's load unwind RESTORES the list it saw on entry
+/// (record_load_unwind, lread.c:931). T1 enters, T2 enters, T1 exits (its
+/// restore drops T2's live entry), T2 exits (its restore brings back T1's
+/// finished one). The stale entry stays, so of six threads that then load
+/// the file together only three fit. Truncating by length would leave no
+/// entry and fit four. Every step is a mutex/condvar handshake.
+#[test]
+fn green_b9_g_an_interleaved_unwind_leaves_the_entry_gnu_leaves() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9g" t))
+       (file (expand-file-name "neovm-b9g.el" dir)))
+  (defvar neovm-b9g-m (make-mutex)) (defvar neovm-b9g-cv (make-condition-variable neovm-b9g-m))
+  (defvar neovm-b9g-entered nil) (defvar neovm-b9g-released nil) (defvar neovm-b9g-failed nil)
+  (setq neovm-b9g-entered nil neovm-b9g-released nil neovm-b9g-failed nil)
+  (unwind-protect
+      (progn
+        (with-temp-file file
+          (insert "(with-mutex neovm-b9g-m (push (current-thread) neovm-b9g-entered) (condition-notify neovm-b9g-cv t)
+                     (while (not (memq (current-thread) neovm-b9g-released)) (condition-wait neovm-b9g-cv)))"))
+        (let* ((start (lambda ()
+                        (make-thread (lambda ()
+                                       (condition-case e (progn (load file nil t) 'loaded)
+                                         (error (with-mutex neovm-b9g-m (push (cadr e) neovm-b9g-failed)
+                                                            (condition-notify neovm-b9g-cv t))
+                                                'failed))))))
+               (wait-for (lambda (pred) (with-mutex neovm-b9g-m (while (not (funcall pred)) (condition-wait neovm-b9g-cv)))))
+               (release (lambda (th) (with-mutex neovm-b9g-m (push th neovm-b9g-released) (condition-notify neovm-b9g-cv t)))))
+          (let ((t1 (funcall start)))
+            (funcall wait-for (lambda () (memq t1 neovm-b9g-entered)))
+            (let ((t2 (funcall start)))
+              (funcall wait-for (lambda () (memq t2 neovm-b9g-entered)))
+              (funcall release t1) (thread-join t1)
+              (funcall release t2) (thread-join t2)))
+          (setq neovm-b9g-entered nil)
+          (let ((ws (mapcar (lambda (_) (funcall start)) '(1 2 3 4 5 6))))
+            (funcall wait-for (lambda () (= (+ (length neovm-b9g-entered) (length neovm-b9g-failed)) 6)))
+            (let ((n (length neovm-b9g-entered)) (nf (length neovm-b9g-failed)))
+              (dolist (w ws) (funcall release w))
+              (mapc #'thread-join ws)
+              (list n nf)))))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (3 3)""#]],
+    );
+}

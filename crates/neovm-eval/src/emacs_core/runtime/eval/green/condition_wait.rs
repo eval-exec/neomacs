@@ -123,7 +123,14 @@ struct BatonConditionSeat;
 
 impl ConditionSeat for BatonConditionSeat {
     fn key(&self, ctx: &mut Context) -> Result<ThreadKey, Flow> {
-        ctx.green_key().ok_or_else(invalid_wait_state)
+        let key = ctx.green_key().ok_or_else(invalid_wait_state)?;
+        // Refuse a switch the park would refuse, strictly before
+        // `ValidatedWait::unlock` releases the mutex (as
+        // `ParallelConditionSeat::key` does).
+        if let Some(refusal) = super::switch::switch_refusal(ctx) {
+            return Err(signal("error", vec![Value::string(refusal)]));
+        }
+        Ok(key)
     }
 
     fn condition_wait<'a>(&self, ctx: &'a mut Context) -> Result<&'a ConditionWait, Flow> {
@@ -254,17 +261,27 @@ pub(crate) fn wait_with_seat<S: ConditionSeat>(
 ) -> EvalResult {
     let mut owner = WaitOwner::enter(context, seat, condition)?;
     let waiting = owner.waiting()?;
-    owner
+    // Every exit after the unlock that ends in a Lisp signal (the all-blocked
+    // verdict, a refusal) still reacquires the mutex first: GNU raises
+    // anything only once the saved recursive ownership is restored
+    // (thread.c:466-475), so `with-mutex`'s unlock on the way out finds the
+    // mutex held. Any other flow (kill-emacs, World teardown) never returns
+    // to Lisp in GNU and leaves at once.
+    let mut parked = owner
         .seat
-        .wake_mutex_waiters(owner.context, MutexId::new(waiting.mutex.native_key()))?;
-    if owner
-        .context
-        .threads
-        .pending_thread_signal(owner.key.id())
-        .is_none()
+        .wake_mutex_waiters(owner.context, MutexId::new(waiting.mutex.native_key()));
+    if parked.is_ok()
+        && owner
+            .context
+            .threads
+            .pending_thread_signal(owner.key.id())
+            .is_none()
     {
         let cid = ConditionId::new(waiting.condition.native_key());
-        owner.seat.park_condition(owner.context, owner.key, cid)?;
+        parked = owner.seat.park_condition(owner.context, owner.key, cid);
+    }
+    if parked.as_ref().is_err_and(|flow| !flow.is_signal()) {
+        return parked.map(|()| Value::NIL);
     }
     owner.start_reacquiring()?;
     loop {
@@ -289,7 +306,13 @@ pub(crate) fn wait_with_seat<S: ConditionSeat>(
     }
     // Neither a pending thread-signal nor a deferred binding error is raised
     // until the saved recursive ownership has been restored (GNU thread.c:475).
+    // A real wake source wins over the deadlock verdict: a thread-signal to
+    // this thread (GNU delivers it here), then a pending quit (lead #22663).
     owner.seat.deliver_signal(owner.context, owner.key)?;
+    if parked.is_err() {
+        owner.context.maybe_quit()?;
+    }
+    parked?;
     Ok(Value::NIL)
 }
 

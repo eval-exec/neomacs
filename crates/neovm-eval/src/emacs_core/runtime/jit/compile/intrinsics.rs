@@ -272,9 +272,9 @@ fn has_tag(fb: &mut FunctionBuilder, x: ClifValue, tag: usize) -> ClifValue {
 /// A cons's car or cdr: one load, the tag folded into the offset.
 fn cons_field(fb: &mut FunctionBuilder, cons: ClifValue, cdr: bool) -> ClifValue {
     let off = if cdr {
-        core::mem::offset_of!(ConsCell, cdr_or_next)
+        ConsCell::CDR_OFFSET
     } else {
-        core::mem::offset_of!(ConsCell, car)
+        ConsCell::CAR_OFFSET
     } as i64
         - TAG_CONS as i64;
     fb.ins().load(types::I64, trusted(), cons, off as i32)

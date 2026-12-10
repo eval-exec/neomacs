@@ -94,31 +94,66 @@ impl Context {
             .unwrap_or(Value::NIL)
     }
 
-    /// Republish every host mirror and the debugger header from what this
-    /// owner sees now. Allocates nothing, so admission's commit runs it too.
+    /// Republish every host mirror ([`super::HostMirror`]) and the debugger
+    /// header from what this owner sees now. Allocates nothing, so
+    /// admission's commit runs it too. Only the mirrored variables are looked
+    /// up: the rest of the runtime projection mask has no mirror to refresh,
+    /// and looking up its 83 display and GC variables on every Green resume
+    /// was most of a thread switch's cost.
     pub(crate) fn republish_owner_mirrors(&mut self) {
-        for word_index in 0..self.runtime_projection_mask().len() {
-            let mut word = self.runtime_projection_mask()[word_index];
-            while word != 0 {
-                let bit = word.trailing_zeros() as usize;
-                word &= word - 1;
-                // SAFETY: round-trip of an interned id stored in the owner mirror (peer seal N8).
-                let id = unsafe { SymId::from_raw((word_index * 64 + bit) as u32) };
-                let visible = if id == self.quit_flag_symbol {
-                    self.raw_owner_or_canonical_quit_flag()
-                } else {
-                    match self.find_symbol_value_by_id(id) {
-                        Ok(SymbolValueLookup::Bound(value)) => value,
-                        _ => Value::NIL,
-                    }
-                };
-                self.sync_cached_runtime_binding_by_id(id, visible);
-                self.sync_keyboard_runtime_binding_by_id(id, visible);
-            }
+        for mirror in super::HostMirror::ALL {
+            self.republish_host_mirror(mirror);
         }
         self.sync_gc_threshold_from_runtime_settings();
         self.point_owner_debugger();
         self.bump_display_var_if_owner_binds_display_var();
+    }
+
+    /// Republish MIRROR from the value this owner sees now.
+    fn republish_host_mirror(&mut self, mirror: super::HostMirror) {
+        let id = self.host_mirror_symbol(mirror);
+        let visible = if id == self.quit_flag_symbol {
+            self.raw_owner_or_canonical_quit_flag()
+        } else {
+            match self.find_symbol_value_by_id(id) {
+                Ok(SymbolValueLookup::Bound(value)) => value,
+                _ => Value::NIL,
+            }
+        };
+        self.sync_cached_runtime_binding_by_id(id, visible);
+        self.sync_keyboard_runtime_binding_by_id(id, visible);
+    }
+
+    /// The current buffer changed: republish the mirrors in OWED, those of
+    /// the variables the buffer left or the buffer entered may hold a local
+    /// of (from their masks) plus any ever-aliased mirrored variable, as
+    /// GNU's `set_buffer_internal_2` swaps exactly the bindings found in the
+    /// old and the new buffer's `local_var_alist` (src/buffer.c:2374-2391).
+    /// Off the common path: a switch that owes nothing never calls this.
+    pub(crate) fn republish_host_mirrors(&mut self, owed: neovm_value::symbol::HostMirrorMask) {
+        for index in owed.indices() {
+            self.republish_host_mirror(super::HostMirror::ALL[index]);
+        }
+    }
+
+    /// Each buffer's mask is a superset of the mirrored locals it holds: a
+    /// stale-clear bit would leave a mirror showing another buffer's value.
+    #[cfg(debug_assertions)]
+    pub(crate) fn debug_assert_host_mirror_masks(
+        &self,
+        previous: Option<neovm_edit::buffer::BufferId>,
+        current: neovm_edit::buffer::BufferId,
+    ) {
+        for id in previous.into_iter().chain(std::iter::once(current)) {
+            if let Some(buffer) = self.edit.buffers.get(id) {
+                debug_assert!(
+                    buffer
+                        .host_mirror_mask_counted()
+                        .is_subset_of(buffer.host_mirror_mask()),
+                    "a buffer's host-mirror mask lost the bit of a local it holds"
+                );
+            }
+        }
     }
 
     /// Bump `display_var_change_count` when this owner holds any live

@@ -9,7 +9,7 @@ use neovm_core::emacs_core::{Context, Value};
 fn window_params() -> WindowParams {
     WindowParams {
         space_image_catalog: None,
-        resolve_images_sync: false,
+        pending_sync_images: None,
         window_id: 1,
         buffer_id: 1,
         bounds: Rect::new(0.0, 8.0, 240.0, 120.0),
@@ -528,6 +528,13 @@ impl crate::neovm_bridge::LayoutBufferView for PositionReadCounter<'_> {
         self.buffer
             .layout_next_text_prop_change_after_emacs_byte_pos(pos)
     }
+    fn layout_next_text_prop_boundary_after_emacs_byte_pos(
+        &self,
+        pos: EmacsBytePos,
+    ) -> Option<EmacsBytePos> {
+        self.buffer
+            .layout_next_text_prop_boundary_after_emacs_byte_pos(pos)
+    }
     fn layout_next_single_text_prop_change_after_emacs_byte_pos(
         &self,
         pos: EmacsBytePos,
@@ -787,5 +794,180 @@ fn line_searches_on_a_gapped_narrowed_multibyte_buffer_agree_with_the_per_char_w
                 );
             }
         }
+    }
+}
+
+#[test]
+fn measurement_stop_after_caps_bytes_read_without_moving_walk_end_914() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let line = "0123456789abcdefghij\n"; // 21 bytes
+    let text = line.repeat(500);
+    {
+        let buffer = eval
+            .buffer_manager_mut()
+            .get_mut(buffer_id)
+            .expect("current buffer");
+        buffer.insert(&text);
+    }
+    let buffer = eval
+        .buffer_manager()
+        .get(buffer_id)
+        .expect("current buffer");
+    let access = RustBufferAccess::new(buffer);
+
+    let mut params = window_params();
+    params.window_start = 0;
+    params.buffer_begv = 0;
+    params.buffer_size = text.len() as i64;
+    params.measurement_pixels = std::num::NonZeroUsize::new(1600);
+    // Stop after line 10 (charpos 210); keep real walk_end at accessible end.
+    params.measurement_stop_after_charpos = Some(crate::types::LayoutCharPos0::new(210));
+
+    // 1. GUI PixelsUntil / ViewportCharHorizon path (`WindowCharsWithinStop`).
+    let gui_request = BufferWindowSourceRequest::from_window_params(&params, 100)
+        .with_window_chars_within_stop(CharLen::new(65_536));
+    let mut out = Vec::new();
+    let gui_source = gui_request.read_exact_into(&access, &mut out);
+    assert_eq!(gui_source.walk_end(), text.len() as i64);
+    // 10 lines up to stop (210 bytes) + 2 preserved newlines past stop (42 bytes) = 252 bytes.
+    assert_eq!(gui_source.bytes_read(), 252);
+    assert_eq!(
+        gui_source.read_boundary(),
+        BufferWindowReadBoundary::WindowRows
+    );
+
+    // 2. TTY PixelsUntil / RowsUntil path (`WindowRowsWithin`).
+    let tty_request = BufferWindowSourceRequest::from_window_params(&params, 100)
+        .with_window_rows_within(CharLen::new(65_536));
+    out.clear();
+    let tty_source = tty_request.read_exact_into(&access, &mut out);
+    assert_eq!(tty_source.walk_end(), text.len() as i64);
+    assert_eq!(tty_source.bytes_read(), 252);
+    assert_eq!(
+        tty_source.read_boundary(),
+        BufferWindowReadBoundary::WindowRows
+    );
+
+    // 3. Uncapped retry (`WindowChars`, produced by `WindowTextReadBudget::grow`)
+    //    must strictly advance past the 252-byte stop cap.
+    let retry_request = BufferWindowSourceRequest::from_window_params(&params, 100)
+        .with_window_chars(CharLen::new(1024));
+    out.clear();
+    let retry_source = retry_request.read_exact_into(&access, &mut out);
+    assert_eq!(retry_source.bytes_read(), 1024);
+    assert_eq!(
+        retry_source.read_boundary(),
+        BufferWindowReadBoundary::WindowChars(CharPos0::new(1024))
+    );
+}
+
+#[test]
+fn measurement_stop_after_long_line_falls_back_to_char_horizon_914() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    // 5 short lines (50 bytes), then a 4,000-byte single line with no newline.
+    let prefix = "012345678\n".repeat(5);
+    let long_tail = "x".repeat(4_000);
+    let text = format!("{prefix}{long_tail}");
+    {
+        let buffer = eval
+            .buffer_manager_mut()
+            .get_mut(buffer_id)
+            .expect("current buffer");
+        buffer.insert(&text);
+    }
+    let buffer = eval
+        .buffer_manager()
+        .get(buffer_id)
+        .expect("current buffer");
+    let access = RustBufferAccess::new(buffer);
+
+    let mut params = window_params();
+    params.window_start = 0;
+    params.buffer_begv = 0;
+    params.buffer_size = text.len() as i64;
+    params.measurement_pixels = std::num::NonZeroUsize::new(800);
+    params.measurement_stop_after_charpos = Some(crate::types::LayoutCharPos0::new(50));
+
+    for request in [
+        BufferWindowSourceRequest::from_window_params(&params, 50)
+            .with_window_chars_within_stop(CharLen::new(512)),
+        BufferWindowSourceRequest::from_window_params(&params, 50)
+            .with_window_rows_within(CharLen::new(512)),
+    ] {
+        let mut out = Vec::new();
+        let source = request.read_exact_into(&access, &mut out);
+        assert_eq!(source.bytes_read(), 512);
+        assert_eq!(
+            source.read_boundary(),
+            BufferWindowReadBoundary::WindowChars(CharPos0::new(512))
+        );
+    }
+}
+
+#[test]
+fn measurement_stop_after_skips_display_and_invisible_newlines_914() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    // Lines of 10 bytes each ("L00000000\n"):
+    // - lines 0..5 (0..50): before stop
+    // - line 5 (50..60): display replacement covering its newline -> skipped
+    // - line 6 (60..70): invisible text covering its newline -> skipped
+    // - lines 7..8 (70..90): 2 preserved newlines past stop -> cap lands at 90
+    // - lines 9..40 (90..400): not copied
+    let line = "L00000000\n"; // 10 bytes
+    let text = line.repeat(40);
+    {
+        let buffer = eval
+            .buffer_manager_mut()
+            .get_mut(buffer_id)
+            .expect("current buffer");
+        buffer.insert(&text);
+    }
+    eval.eval_str(
+        "(progn
+           (set (make-local-variable 'buffer-invisibility-spec) '(t))
+           (put-text-property 51 61 'display \"REPL\")
+           (put-text-property 61 71 'invisible t))",
+    )
+    .expect("install display and invisible properties");
+    let buffer = eval
+        .buffer_manager()
+        .get(buffer_id)
+        .expect("current buffer");
+    let access = RustBufferAccess::new(buffer);
+
+    let mut params = window_params();
+    params.window_start = 0;
+    params.buffer_begv = 0;
+    params.buffer_size = text.len() as i64;
+    params.measurement_pixels = std::num::NonZeroUsize::new(800);
+    params.measurement_stop_after_charpos = Some(crate::types::LayoutCharPos0::new(50));
+
+    for request in [
+        BufferWindowSourceRequest::from_window_params(&params, 40)
+            .with_window_chars_within_stop(CharLen::new(4_096)),
+        BufferWindowSourceRequest::from_window_params(&params, 40)
+            .with_window_rows_within(CharLen::new(4_096)),
+    ] {
+        let mut out = Vec::new();
+        let source = request.read_exact_into(&access, &mut out);
+        // Must skip the display newline at byte 59 and invisible newline at byte 69,
+        // cutting after the 2nd preserved newline at byte 89 (exclusive end = 90).
+        assert_eq!(source.bytes_read(), 90);
+        assert_eq!(source.read_boundary(), BufferWindowReadBoundary::WindowRows);
     }
 }

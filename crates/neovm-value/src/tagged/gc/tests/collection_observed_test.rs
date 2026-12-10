@@ -11,10 +11,13 @@ fn make_block(count: usize) -> ConsBlock {
     for index in 0..count {
         // No Lisp allocation or collector callback can interrupt this fixture.
         unsafe {
-            block.cells_ptr().add(index).write(ConsCell {
-                car: ConsWord::new(TaggedValue::NIL),
-                cdr_or_next: ConsCdrWord::new(TaggedValue::NIL),
-            });
+            block
+                .cells_ptr()
+                .add(index)
+                .write(ConsCell::new_unattached_for_test(
+                    TaggedValue::NIL,
+                    TaggedValue::NIL,
+                ));
         }
     }
     block
@@ -35,9 +38,8 @@ impl EightAlignedConses {
     fn new() -> Box<Self> {
         Box::new(Self {
             prefix: 0,
-            cells: std::array::from_fn(|_| ConsCell {
-                car: ConsWord::new(TaggedValue::NIL),
-                cdr_or_next: ConsCdrWord::new(TaggedValue::NIL),
+            cells: std::array::from_fn(|_| {
+                ConsCell::new_unattached_for_test(TaggedValue::NIL, TaggedValue::NIL)
             }),
         })
     }

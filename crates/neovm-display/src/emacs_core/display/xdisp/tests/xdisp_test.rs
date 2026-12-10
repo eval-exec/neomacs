@@ -426,6 +426,59 @@ fn test_format_mode_line_eval_uses_window_buffer_instead_of_current_buffer() {
 }
 
 #[test]
+fn test_format_mode_line_omitted_buffer_uses_selected_window_buffer_and_point() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = interactive_context();
+    let selected_buf = eval.edit.buffers.create_buffer("*selected-win*");
+    let other_buf = eval.edit.buffers.create_buffer("*other-current*");
+    eval.edit
+        .buffers
+        .get_mut(selected_buf)
+        .expect("selected buf")
+        .insert("alpha\nbeta\ngamma\n");
+    eval.edit
+        .buffers
+        .get_mut(selected_buf)
+        .expect("selected buf")
+        .goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(8));
+    eval.edit
+        .buffers
+        .get_mut(other_buf)
+        .expect("other buf")
+        .insert("x");
+    eval.edit
+        .buffers
+        .get_mut(other_buf)
+        .expect("other buf")
+        .goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
+    let _frame_id =
+        eval.frame_manager_mut()
+            .create_frame("xdisp-default-win", 80, 24, selected_buf);
+    eval.edit.buffers.set_current(other_buf);
+
+    let implicit_name = builtin_format_mode_line_ctx(&mut eval, &[Value::string("%b")]).unwrap();
+    assert_eq!(implicit_name, Value::string("*selected-win*"));
+    assert_eq!(eval.edit.buffers.current_buffer_id(), Some(other_buf));
+
+    let implicit_lc = builtin_format_mode_line_ctx(&mut eval, &[Value::string("%l:%c")]).unwrap();
+    assert_eq!(implicit_lc, Value::string("2:2"));
+    assert_eq!(eval.edit.buffers.current_buffer_id(), Some(other_buf));
+
+    let explicit_current = builtin_format_mode_line_ctx(
+        &mut eval,
+        &[
+            Value::string("%b %l:%c"),
+            Value::NIL,
+            Value::NIL,
+            Value::make_buffer(other_buf),
+        ],
+    )
+    .unwrap();
+    assert_eq!(explicit_current, Value::string("*other-current* 1:0"));
+    assert_eq!(eval.edit.buffers.current_buffer_id(), Some(other_buf));
+}
+
+#[test]
 fn test_format_mode_line_in_state_uses_buffer_local_symbols_and_restores_buffer() {
     crate::test_utils::init_test_tracing();
     let mut eval = interactive_context();

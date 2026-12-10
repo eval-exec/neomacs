@@ -486,17 +486,31 @@ mod font_get_glyphs_hidpi_gui_oracle;
 mod image_first_property_gui_oracle;
 
 #[cfg(target_os = "linux")]
+#[path = "image_face_metrics_gui_oracle.rs"]
+mod image_face_metrics_gui_oracle;
+
+#[cfg(target_os = "linux")]
+#[path = "image_face_context_gui_oracle.rs"]
+mod image_face_context_gui_oracle;
+
+#[cfg(target_os = "linux")]
 #[path = "window_skip_needs_no_redisplay_gui_oracle.rs"]
 mod window_skip_needs_no_redisplay_gui_oracle;
 
 #[cfg(target_os = "linux")]
 #[path = "motion_display_when_point_dependency.rs"]
 mod motion_display_when_point_dependency;
-
 #[cfg(target_os = "linux")]
 #[path = "overline_margin_gui_oracle.rs"]
 mod overline_margin_gui_oracle;
 
 #[cfg(target_os = "linux")]
+#[path = "clipboard_crlf_gui_oracle.rs"]
+mod clipboard_crlf_gui_oracle;
+#[cfg(target_os = "linux")]
 #[path = "motion_snapshot_admission_gui_oracle.rs"]
 mod motion_snapshot_admission_gui_oracle;
+
+#[cfg(target_os = "linux")]
+#[path = "hosted_parallel_opt_in_gui.rs"]
+mod hosted_parallel_opt_in_gui;

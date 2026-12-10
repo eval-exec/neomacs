@@ -5,7 +5,9 @@ use super::{
     MainWaitPreparation, NativeWaitGuard, NativeWaitToken, SelectArm, SelectArmToken,
     SelectHandleToken,
 };
-use crate::emacs_core::eval::green_select::{GreenSelectHandle, MainNativePreparation};
+use crate::emacs_core::eval::green_select::{
+    GreenSelectHandle, MainNativePreparation, SelectWakeActivity,
+};
 use crate::host_effect::wake::{ControlDestination, ControlNudge, ControlWake};
 use std::collections::HashMap;
 use std::num::NonZeroU64;
@@ -82,14 +84,45 @@ pub(super) fn select_control_source(token: SelectHandleToken) -> Option<Arc<Cont
     with_select(token, GreenSelectHandle::control_source)
 }
 
-pub(super) fn select_wait_until(token: SelectHandleToken, deadline: Instant) -> bool {
+pub(super) fn select_withhold_unclaimed_processes(
+    token: SelectHandleToken,
+    pids: &[(neovm_value::heap_types::ProcessId, u64)],
+) {
+    if pids.is_empty() {
+        return;
+    }
+    if let Some(handle) = select_handle(token) {
+        handle.withhold_unclaimed_processes(pids);
+    }
+}
+
+pub(super) fn select_rearm_withheld_processes(
+    token: SelectHandleToken,
+    pids: &[(neovm_value::heap_types::ProcessId, u64)],
+) {
+    if pids.is_empty() {
+        return;
+    }
+    if let Some(handle) = select_handle(token) {
+        handle.rearm_withheld_processes(pids);
+    }
+}
+
+pub(super) fn select_observe_signal_events(
+    token: SelectHandleToken,
+    events: &polling::Events,
+) -> bool {
+    select_handle(token).is_some_and(|handle| handle.observe_signal_events(events))
+}
+
+pub(super) fn select_poll_now(token: SelectHandleToken) -> SelectWakeActivity {
     // A missing handle must not block: report activity so the scheduler
     // rechecks its own state instead of sleeping on an unknown source.
-    // The map lock is dropped before the wait so a concurrent `notify` can
+    // The map lock is dropped before polling so a concurrent `notify` can
     // take it (see [`select_handle`]).
     select_handle(token)
-        .map(|handle| handle.wait_until(deadline))
-        .unwrap_or(true)
+        .map(|handle| handle.poll_now())
+        .unwrap_or(SelectWakeActivity::Fallback)
 }
 
 pub(super) fn select_arm(token: SelectHandleToken) -> SelectArm {
@@ -113,16 +146,16 @@ pub(super) fn select_wait_registered(
     token: SelectHandleToken,
     registration: SelectArmToken,
     deadline: Instant,
-) -> bool {
+) -> SelectWakeActivity {
     let registration = select_registrations()
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
         .remove(&registration.raw().get());
     let Some(registration) = registration else {
-        return true;
+        return SelectWakeActivity::Fallback;
     };
     let Some(handle) = select_handle(token) else {
-        return true;
+        return SelectWakeActivity::Fallback;
     };
     handle.wait_registered(&registration, deadline)
 }
@@ -135,11 +168,26 @@ pub(super) fn cancel_select_arm(registration: SelectArmToken) {
 }
 
 static NATIVE_WAITS: OnceLock<
-    Mutex<HashMap<u64, crate::host_effect::wake::native_wait::PreparedNativeWait>>,
+    Mutex<
+        HashMap<
+            u64,
+            (
+                crate::host_effect::wake::native_wait::PreparedNativeWait,
+                GreenSelectHandle,
+            ),
+        >,
+    >,
 > = OnceLock::new();
 
-fn native_waits()
--> &'static Mutex<HashMap<u64, crate::host_effect::wake::native_wait::PreparedNativeWait>> {
+fn native_waits() -> &'static Mutex<
+    HashMap<
+        u64,
+        (
+            crate::host_effect::wake::native_wait::PreparedNativeWait,
+            GreenSelectHandle,
+        ),
+    >,
+> {
     NATIVE_WAITS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -150,14 +198,14 @@ pub(super) fn prepare_main_wait(
     match ctx.processes().prepare_green_main_wait(deadline) {
         MainNativePreparation::Ready => MainWaitPreparation::Ready,
         MainNativePreparation::Scheduler => MainWaitPreparation::Scheduler,
-        MainNativePreparation::Prepared(wait) => {
+        MainNativePreparation::Prepared(wait, handle) => {
             let Some(raw) = next_token() else {
                 return MainWaitPreparation::Scheduler;
             };
             native_waits()
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner())
-                .insert(raw.get(), wait);
+                .insert(raw.get(), (wait, handle));
             MainWaitPreparation::Native(NativeWaitGuard::from_raw(NativeWaitToken::from_raw(raw)))
         }
     }
@@ -167,14 +215,22 @@ pub(super) fn wait_main_native(
     token: NativeWaitToken,
     handoff: &mut crate::emacs_core::eval::MainNativeHandoff<'_>,
 ) -> std::io::Result<crate::host_effect::wake::ControlWakeOutcome> {
-    let wait = native_waits()
+    let entry = native_waits()
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
         .remove(&token.raw().get());
-    let Some(mut wait) = wait else {
+    let Some((mut wait, handle)) = entry else {
         return Err(std::io::Error::other("native wait token is not live"));
     };
-    wait.wait_with(handoff)
+    let mut events = polling::Events::new();
+    let result = wait.wait_with_events(&mut events, handoff);
+    // N1 (#22630): drain `SIGNAL_KEY` directly through the `GreenSelectHandle`
+    // that prepared this wait (never silently skipped even if `Control.select`
+    // were absent), then fan out `os_signal` to parked waiters.
+    if handle.observe_signal_events(&events) {
+        handoff.wake_selects_for_os_signal();
+    }
+    result
 }
 
 pub(super) fn cancel_native_wait(token: NativeWaitToken) {

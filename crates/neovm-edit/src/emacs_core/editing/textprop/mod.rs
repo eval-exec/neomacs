@@ -3458,14 +3458,26 @@ pub fn first_unfontified_position_in_state<'a, Vars: EditVariableRead<'a>>(
     if position < buffer.point_min_lisp_char_pos()
         || position >= end
         || end > buffer.point_max_lisp_char_pos()
-        || !buffer.overlays().is_empty()
     {
         return FontificationScanAdmission::UseGeneric;
     }
     let fontified = Value::symbol(&FONTIFIED_PROPERTY);
+    let category = Value::from_sym_id(category_sym_id());
+    // GNU `get_char_property_and_overlay` (`src/textprop.c:647-679`) ignores
+    // any overlay where `Foverlay_get (ov, Qfontified)` returns nil, and
+    // `lookup_char_property` (`src/intervals.c:1712-1744`) reads only direct
+    // `fontified`, `category`, and `char-property-alias-alist` keys (never
+    // `default-text-properties`) on overlays. When no overlay carries
+    // `fontified` or `category` and `resolver.supports_presence_coalescing()`
+    // guarantees no aliases/defaults, overlays cannot affect `fontified`.
+    if buffer.overlays().may_contain_property(fontified)
+        || buffer.overlays().may_contain_property(category)
+    {
+        return FontificationScanAdmission::UseGeneric;
+    }
     let resolver = CharPropertyResolver::snapshot(vars, buffers, fontified);
     if !resolver.supports_presence_coalescing()
-        || buffer.text_props_property_name_presence(Value::from_sym_id(category_sym_id()))
+        || buffer.text_props_property_name_presence(category)
             != crate::buffer::text_props::PropertyNamePresence::DefinitelyAbsent
     {
         return FontificationScanAdmission::UseGeneric;

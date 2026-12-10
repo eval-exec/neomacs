@@ -970,13 +970,16 @@ pub(crate) fn builtin_network_interface_info_impl(args: Vec<Value>) -> EvalResul
 /// (network-lookup-address-info NAME &optional FAMILY HINTS) -> address-list
 #[doc(hidden)]
 pub(crate) fn builtin_network_lookup_address_info(
-    _eval: &mut neovm_eval::emacs_core::eval::Context,
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_network_lookup_address_info_impl(args)
+    builtin_network_lookup_address_info_impl(eval, args)
 }
 
-pub(crate) fn builtin_network_lookup_address_info_impl(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_network_lookup_address_info_impl(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
     expect_min_args("network-lookup-address-info", &args, 1)?;
     if args.len() > 3 {
         return Err(signal(
@@ -1008,7 +1011,7 @@ pub(crate) fn builtin_network_lookup_address_info_impl(args: Vec<Value>) -> Eval
                 .ok_or_else(|| signal("error", vec![Value::string("Unsupported hints value")]))?,
         )
     };
-    let entries = resolve_network_lookup_addresses(&name, lookup_family, lookup_hint);
+    let entries = resolve_network_lookup_addresses(eval, &name, lookup_family, lookup_hint);
     Ok(Value::list(entries))
 }
 
@@ -1509,7 +1512,7 @@ pub(super) fn connect_network_process_at_explicit_address(
                 return Ok(Value::make_process(id));
             }
 
-            let stream = connect_tcp_stream_socket(addr, &socket_options, contact)?;
+            let stream = connect_tcp_stream_socket(eval, addr, &socket_options, contact)?;
             let remote_addr = stream.peer_addr().ok();
             let local_addr = stream.local_addr().ok();
 
@@ -1771,7 +1774,7 @@ pub(super) fn connect_network_process_at_explicit_address(
                     return Ok(Value::make_process(id));
                 }
 
-                let socket = connect_unix_seqpacket_socket(&path, &socket_options, contact)?;
+                let socket = connect_unix_seqpacket_socket(eval, &path, &socket_options, contact)?;
                 contact = process_contact_plist_put(
                     contact,
                     ProcessKeyword::Remote.value(),
@@ -1946,7 +1949,7 @@ pub(super) fn connect_network_process_at_explicit_address(
                 return Ok(Value::make_process(id));
             }
 
-            let stream = connect_unix_stream_socket(&path, &socket_options)?;
+            let stream = connect_unix_stream_socket(eval, &path, &socket_options)?;
             contact = client_local_contact(contact, stream.as_raw_fd())?;
             let id = create_network_process_record(eval, name, buffer, resolved_coding)?;
             let (processes, threads, mut buffers) = eval.processes_threads_and_buffer_view_mut();
@@ -2019,8 +2022,13 @@ pub(super) fn connect_datagram_network_process(
         .clone()
         .unwrap_or_else(|| family.loopback_host().to_string());
     if server {
-        let socket =
-            bind_udp_server_socket_host(host_str.as_str(), &service_str, family, &socket_options)?;
+        let socket = bind_udp_server_socket_host(
+            eval,
+            host_str.as_str(),
+            &service_str,
+            family,
+            &socket_options,
+        )?;
         let local_addr = socket.local_addr().map_err(|e| {
             signal(
                 LispCondition::FileError,
@@ -2084,8 +2092,13 @@ pub(super) fn connect_datagram_network_process(
         return Ok(Value::make_process(id));
     }
 
-    let (socket, remote_addr) =
-        connect_udp_socket_host(host_str.as_str(), &service_str, family, &socket_options)?;
+    let (socket, remote_addr) = connect_udp_socket_host(
+        eval,
+        host_str.as_str(),
+        &service_str,
+        family,
+        &socket_options,
+    )?;
     contact = process_contact_plist_put(
         contact,
         ProcessKeyword::Remote.value(),
@@ -2162,6 +2175,7 @@ pub(super) fn listen_stream_network_process(
         .clone()
         .unwrap_or_else(|| family.loopback_host().to_string());
     let listener = bind_tcp_listener_host(
+        eval,
         host_str.as_str(),
         &service_str,
         family,
@@ -2476,7 +2490,8 @@ pub(super) fn connect_local_socket_process(
                 return Ok(Value::make_process(id));
             }
 
-            let socket = connect_unix_seqpacket_socket(&service_path, &socket_options, contact)?;
+            let socket =
+                connect_unix_seqpacket_socket(eval, &service_path, &socket_options, contact)?;
             contact = process_contact_plist_put(
                 contact,
                 ProcessKeyword::Remote.value(),
@@ -2673,7 +2688,7 @@ pub(super) fn connect_local_socket_process(
             return Ok(Value::make_process(id));
         }
 
-        let stream = connect_unix_stream_socket(&service_path, &socket_options)?;
+        let stream = connect_unix_stream_socket(eval, &service_path, &socket_options)?;
         contact = client_local_contact(contact, stream.as_raw_fd())?;
         let id = create_network_process_record(eval, name, buffer, resolved_coding)?;
         let (processes, threads, mut buffers) = eval.processes_threads_and_buffer_view_mut();
@@ -3007,6 +3022,7 @@ pub(crate) fn builtin_make_network_process(
             // exists (src/process.c:4203-4205); a successful lookup still
             // starts the non-blocking connect below.
             let addrs = resolve_network_socket_addrs(
+                eval,
                 &host_str,
                 &service_str,
                 family,
@@ -3084,6 +3100,7 @@ pub(crate) fn builtin_make_network_process(
     }
 
     let stream = connect_tcp_stream_host(
+        eval,
         host_str.as_str(),
         &service_str,
         family,
@@ -3352,7 +3369,12 @@ pub(crate) fn builtin_make_pipe_process_impl(
             proc.live_io().child_stdout(),
         )
     {
-        ProcessManager::register_child_stdout_with_poller(&poller, stdout, id);
+        ProcessManager::register_child_stdout_with_poller(
+            &poller,
+            processes.scheduler_withhold_table(),
+            stdout,
+            id,
+        );
     }
     Ok(Value::make_process(id))
 }
@@ -3717,33 +3739,6 @@ pub(crate) fn builtin_process_file_shell_command(
     args: Vec<Value>,
 ) -> EvalResult {
     super::super::callproc::builtin_process_file_shell_command(eval, args)
-}
-
-/// (process-lines PROGRAM &rest ARGS) -> list of lines
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_process_lines(
-    _eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    super::super::callproc::builtin_process_lines(_eval, args)
-}
-
-/// (process-lines-ignore-status PROGRAM &rest ARGS) -> list of lines
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_process_lines_ignore_status(
-    _eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    super::super::callproc::builtin_process_lines_ignore_status(_eval, args)
-}
-
-/// (process-lines-handling-status PROGRAM STATUS-HANDLER &rest ARGS) -> list of lines
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_process_lines_handling_status(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    super::super::callproc::builtin_process_lines_handling_status(eval, args)
 }
 
 /// (call-process-region START END PROGRAM &optional DELETE DESTINATION DISPLAY &rest ARGS)
@@ -4759,10 +4754,12 @@ pub(super) fn builtin_make_process_impl_with_environment(
     // serial / pipe creators already do this; the subprocess path must too.
     // GNU `create_process` also locks the child's descriptors to that thread
     // (`set_proc_thread`, src/process.c:2272); only a subprocess gets this.
+    let initial_lock = ProcessReadLock::Thread(threads.current_thread_id());
     if let Some(proc) = processes.get_mut(id) {
         proc.thread = current_thread_handle(threads);
-        proc.read_lock = ProcessReadLock::Thread(threads.current_thread_id());
+        proc.read_lock = initial_lock;
     }
+    processes.sync_fd_wait_process(id, initial_lock);
 
     // Set filter and sentinel if provided.
     if !filter.is_nil()
@@ -5572,7 +5569,14 @@ pub(crate) fn builtin_set_process_thread(
     args: Vec<Value>,
 ) -> EvalResult {
     let (processes, threads) = eval.processes_and_threads();
-    builtin_set_process_thread_impl(processes, threads, args)
+    let (id, read_lock, value) = builtin_set_process_thread_core(processes, threads, args)?;
+    // GNU `set_proc_thread` (`src/process.c:1455-1459`) updates `fd_callback_info`
+    // only for live descriptors (`infd >= 0`). Never touch `FdWaitTable` for
+    // already-deleted/deactivated process records (R1).
+    if eval.processes().get(id).is_some() {
+        eval.green_fd_wait_set_process_lock(id, read_lock);
+    }
+    Ok(value)
 }
 
 pub(crate) fn builtin_set_process_thread_impl(
@@ -5580,6 +5584,14 @@ pub(crate) fn builtin_set_process_thread_impl(
     threads: &ThreadManager,
     args: Vec<Value>,
 ) -> EvalResult {
+    builtin_set_process_thread_core(processes, threads, args).map(|(_, _, value)| value)
+}
+
+fn builtin_set_process_thread_core(
+    processes: &mut ProcessManager,
+    threads: &ThreadManager,
+    args: Vec<Value>,
+) -> Result<(ProcessId, ProcessReadLock, Value), Flow> {
     expect_args("set-process-thread", &args, 2)?;
     let id = resolve_process_object_or_wrong_type_any_in_manager(processes, &args[0])?;
     let (value, read_lock) = if args[1].is_nil() {
@@ -5605,7 +5617,7 @@ pub(crate) fn builtin_set_process_thread_impl(
         let accepts_output = processes.get(id).is_some_and(process_filter_accepts_output);
         processes.set_process_output_read_interest(id, accepts_output);
     }
-    Ok(value)
+    Ok((id, read_lock, value))
 }
 
 /// (set-process-window-size PROCESS HEIGHT WIDTH) -> t-or-nil

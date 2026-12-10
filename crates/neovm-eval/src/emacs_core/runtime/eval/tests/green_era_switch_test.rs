@@ -1238,7 +1238,7 @@ fn l67b_b43_active_world_seat_from_active_green_seat_roundtrip_and_wrong_heap_re
     let resumed = parked
         .enter(&mut main, turn2, lend2)
         .expect("re-enter seated main after collect_era_interval");
-    let (turn2, lend2, retention2) = resumed.into_active_green_parts();
+    let (turn2, lend2, retention2) = resumed.into_active_green_parts(&mut main);
     assert_eq!(turn2.identity(), id2);
     assert_eq!(retention2.heap_identity(), real_heap);
     lend2.give_back(WorldReturned::from_end(turn2));
@@ -1459,8 +1459,13 @@ fn l67b_b44_garbage_collect_subr_and_bytecode_in_era_collect_before_queued_owner
                 gc0 >= 1,
                 "pre-era setup collection must make tagged_heap.gc_collections() >= 1"
             );
+            let hook0 = main
+                .obarray
+                .symbol_value_copied("b44-hook-count")
+                .and_then(|v| v.as_int())
+                .unwrap_or(0);
             let gc_elapsed_0 = main
-                .eval_str("gc-elapsed")
+                .builtin_var_value_by_name("gc-elapsed")
                 .expect("read gc-elapsed")
                 .as_number_f64()
                 .expect("gc-elapsed number");
@@ -1492,14 +1497,40 @@ fn l67b_b44_garbage_collect_subr_and_bytecode_in_era_collect_before_queued_owner
                 epoch1 > epoch0,
                 "subr (garbage-collect) must route through GroupPort::collect (epoch {epoch1} > {epoch0})"
             );
-            assert_eq!(main.tagged_heap.gc_collections(), gc0 + 1);
+            let gc1 = main.tagged_heap.gc_collections();
+            if main.gc_stress {
+                assert!(
+                    gc1 > gc0,
+                    "subr (garbage-collect) must advance tagged_heap.gc_collections() ({gc1} > {gc0})"
+                );
+            } else {
+                assert_eq!(
+                    gc1,
+                    gc0 + 1,
+                    "subr (garbage-collect) must advance tagged_heap.gc_collections() by 1"
+                );
+            }
             assert_eq!(
-                main.eval_str("gcs-done").unwrap().as_int().unwrap(),
-                (gc0 + 1) as i64,
+                main.builtin_var_value_by_name("gcs-done")
+                    .and_then(|v| v.as_int())
+                    .unwrap(),
+                gc1 as i64,
                 "LOW-1: gcs-done must match keeper report.cycle == tagged_heap.gc_collections()"
             );
             assert_eq!(eval(main, "b44-fin-ran"), "t", "doomed finalizer ran");
-            assert_eq!(eval(main, "b44-hook-count"), "1", "post-gc-hook ran once");
+            let hook1 = main
+                .obarray
+                .symbol_value_copied("b44-hook-count")
+                .and_then(|v| v.as_int())
+                .unwrap_or(0);
+            if main.gc_stress {
+                assert!(
+                    hook1 > hook0,
+                    "post-gc-hook must have run after subr GC ({hook1} > {hook0})"
+                );
+            } else {
+                assert_eq!(hook1, 1, "post-gc-hook must run exactly once after subr GC");
+            }
             assert!(
                 !peer_ran.load(Ordering::Acquire),
                 "b5 HEAD re-insert: caller must resume BEFORE queued owner O"
@@ -1508,6 +1539,12 @@ fn l67b_b44_garbage_collect_subr_and_bytecode_in_era_collect_before_queued_owner
 
             // 2. Bytecode `(garbage-collect)` uses the same native entry:
             //    same guarantees.
+            let gc1_before_bc = main.tagged_heap.gc_collections();
+            let hook1_before_bc = main
+                .obarray
+                .symbol_value_copied("b44-hook-count")
+                .and_then(|v| v.as_int())
+                .unwrap_or(0);
             let stats2 = main
                 .eval_str(r#"(funcall (make-byte-code 0 "\300\040\207" [garbage-collect] 1))"#)
                 .expect("bytecode (garbage-collect) succeeds in era");
@@ -1521,24 +1558,49 @@ fn l67b_b44_garbage_collect_subr_and_bytecode_in_era_collect_before_queued_owner
                 epoch2 > epoch1,
                 "bytecode (garbage-collect) must route through GroupPort::collect (epoch {epoch2} > {epoch1})"
             );
-            assert_eq!(main.tagged_heap.gc_collections(), gc0 + 2);
+            let gc2 = main.tagged_heap.gc_collections();
+            if main.gc_stress {
+                assert!(
+                    gc2 > gc1_before_bc,
+                    "bytecode (garbage-collect) must advance tagged_heap.gc_collections() ({gc2} > {gc1_before_bc})"
+                );
+            } else {
+                assert_eq!(
+                    gc2,
+                    gc0 + 2,
+                    "bytecode (garbage-collect) must advance tagged_heap.gc_collections() by 1"
+                );
+            }
             assert_eq!(
-                main.eval_str("gcs-done").unwrap().as_int().unwrap(),
-                (gc0 + 2) as i64,
+                main.builtin_var_value_by_name("gcs-done")
+                    .and_then(|v| v.as_int())
+                    .unwrap(),
+                gc2 as i64,
                 "LOW-1: gcs-done must stay synced with keeper report.cycle after bytecode GC"
             );
-            assert_eq!(
-                eval(main, "b44-hook-count"),
-                "2",
-                "post-gc-hook ran after bytecode GC"
-            );
+            let hook2 = main
+                .obarray
+                .symbol_value_copied("b44-hook-count")
+                .and_then(|v| v.as_int())
+                .unwrap_or(0);
+            if main.gc_stress {
+                assert!(
+                    hook2 > hook1_before_bc,
+                    "post-gc-hook must have run after bytecode GC ({hook2} > {hook1_before_bc})"
+                );
+            } else {
+                assert_eq!(
+                    hook2, 2,
+                    "post-gc-hook must run exactly once after bytecode GC"
+                );
+            }
             assert!(
                 !peer_ran.load(Ordering::Acquire),
                 "b5 HEAD re-insert: caller still resumed BEFORE queued owner O"
             );
             assert_eq!(eval(main, "b44-peer-ran"), "nil");
             let gc_elapsed_2 = main
-                .eval_str("gc-elapsed")
+                .builtin_var_value_by_name("gc-elapsed")
                 .expect("read gc-elapsed after GCs")
                 .as_number_f64()
                 .expect("gc-elapsed number");
@@ -1553,6 +1615,8 @@ fn l67b_b44_garbage_collect_subr_and_bytecode_in_era_collect_before_queued_owner
             //    GroupPort::collect and resumes before queued peer O); then a
             //    subsequent `(garbage-collect-maybe 1)` with ~0 debt returns nil
             //    without ending the interval.
+            let prev_stress = main.gc_stress;
+            main.gc_stress = false;
             let threshold = main.tagged_heap.gc_threshold();
             let n = (threshold / 16 / 4).max(1024);
             let form = format!("(progn (make-list {n} nil) (garbage-collect-maybe 10))");
@@ -1582,6 +1646,7 @@ fn l67b_b44_garbage_collect_subr_and_bytecode_in_era_collect_before_queued_owner
                 Some(epoch3),
                 "no-op (garbage-collect-maybe 1) must not end interval"
             );
+            main.gc_stress = prev_stress;
 
             // Clean up post-gc-hook and yield so queued owner O now runs.
             assert_eq!(eval(main, "(setq post-gc-hook nil)"), "nil");

@@ -967,6 +967,7 @@ pub enum OverlayPropertyAtPoint<'a, R> {
 /// generation-checked [`LiveOverlayView`].
 pub trait OverlayRead {
     fn is_empty(&self) -> bool;
+    fn note_query_at_emacs_byte_pos(&self, pos: EmacsBytePos);
     fn may_contain_property(&self, property: Value) -> bool;
     fn overlay_plist(&self, overlay: Value) -> Option<Value>;
     fn overlay_get_named(&self, overlay: Value, prop_name: Value) -> Option<Value>;
@@ -1220,6 +1221,9 @@ impl OverlayRead for OverlayList {
     fn is_empty(&self) -> bool {
         OverlayList::is_empty(self)
     }
+    fn note_query_at_emacs_byte_pos(&self, pos: EmacsBytePos) {
+        OverlayList::note_overlay_view_query(self, pos);
+    }
     fn may_contain_property(&self, property: Value) -> bool {
         OverlayList::may_contain_property(self, property)
     }
@@ -1313,6 +1317,7 @@ impl OverlayRead for LiveOverlayView {
     fn is_empty(&self) -> bool {
         LiveOverlayView::is_empty(self)
     }
+    fn note_query_at_emacs_byte_pos(&self, _pos: EmacsBytePos) {}
     fn may_contain_property(&self, property: Value) -> bool {
         LiveOverlayView::may_contain_property(self, property)
     }
@@ -2351,7 +2356,7 @@ impl OverlayList {
 
     /// Note that a layout query starts at `pos`. A window-range view is
     /// complete only at or above its capture floor.
-    fn note_overlay_view_query(&self, pos: EmacsBytePos) {
+    pub fn note_overlay_view_query(&self, pos: EmacsBytePos) {
         if self.view_query_floor.is_some_and(|floor| pos < floor) {
             self.view_query_underflow.set(true);
         }
@@ -3213,7 +3218,10 @@ fn overlay_property_in_lookup_order(
 /// overlay. Mirrors the layout engine's same-named check, one abstraction level
 /// down (raw overlay `Value` rather than a buffer view).
 fn overlay_applies_to_window(overlay: Value, window_id: Option<u64>) -> bool {
-    let Some(window_prop) = overlay_property_named(overlay, Value::symbol("window")) else {
+    let Some(window_prop) = overlay_property_named(
+        overlay,
+        Value::from_sym_id(neovm_value::intern::WellKnown::Window.id()),
+    ) else {
         return true;
     };
     let Some(target) = window_prop.as_window_id() else {

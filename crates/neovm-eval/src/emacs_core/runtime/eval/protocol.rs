@@ -25,7 +25,7 @@ use super::{
 use neomacs_display_protocol::font::ResolvedFontIdentity;
 use neomacs_display_protocol::{
     GraphicalDisplayIdentity, GraphicalFaceAttribute, ImageSizeLimit, ImageStateEvent,
-    SelectionOwner,
+    SelectionOwner, SelectionValue,
 };
 use neomacs_display_protocol::{VideoId, WebViewId};
 use neomacs_video_model::{PlaybackAction, VideoDiagnostics, VideoOpenRequest};
@@ -293,6 +293,7 @@ pub struct CharFontQuery {
     pub character: EmacsChar,
     pub family: Option<String>,
     pub foundry: Option<String>,
+    pub fontset: Option<String>,
     pub weight: Option<neovm_value::display_vocab::FontWeight>,
     pub slant: Option<neovm_value::display_vocab::FontSlant>,
     pub width: Option<neovm_value::display_vocab::FontWidth>,
@@ -309,6 +310,7 @@ impl CharFontQuery {
             character: request.character,
             family: request.face.family_runtime_string_owned(),
             foundry: request.face.foundry_runtime_string_owned(),
+            fontset: request.face.fontset_runtime_string_owned(),
             weight: request.face.weight,
             slant: request.face.slant,
             width: request.face.width,
@@ -390,6 +392,17 @@ pub struct GuiResourceQuery {
 }
 
 impl GuiResourceQuery {
+    /// GNU `Fx_open_connection` on Windows (`src/w32fns.c:7205-7213`): strip
+    /// from the last `.` onward (`strrchr(basename, '.')`) so an `.exe`
+    /// suffix does not remain in `invocation-name` or turn into `"-exe"` in
+    /// `x-resource-name`.
+    pub fn strip_windows_invocation_extension(name: &str) -> &str {
+        match name.rfind('.') {
+            Some(dot) => &name[..dot],
+            None => name,
+        }
+    }
+
     pub fn normalize_instance_name(name: &str) -> String {
         let valid = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
         if name.bytes().all(valid) {
@@ -516,13 +529,13 @@ pub trait DisplayHost {
     fn set_clipboard_text(&mut self, _text: Option<&str>) -> Result<(), String> {
         Err("clipboard is unsupported by this display host".to_owned())
     }
-    fn clipboard_text(&mut self) -> Result<Option<String>, String> {
+    fn clipboard_text(&mut self) -> Result<Option<SelectionValue>, String> {
         Err("clipboard is unsupported by this display host".to_owned())
     }
     fn set_primary_selection_text(&mut self, _text: Option<&str>) -> Result<(), String> {
         Err("PRIMARY selection is unsupported by this display host".to_owned())
     }
-    fn primary_selection_text(&mut self) -> Result<Option<String>, String> {
+    fn primary_selection_text(&mut self) -> Result<Option<SelectionValue>, String> {
         Err("PRIMARY selection is unsupported by this display host".to_owned())
     }
     fn primary_selection_owner(&mut self) -> Result<SelectionOwner, String> {

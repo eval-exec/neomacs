@@ -1318,16 +1318,16 @@ fn emit_varset_fast(
             conds.extend(rule_ok);
             let ok = all(fb, &conds);
             guard(fb, ok, slow);
-            let owner = iadd_imm_p(fb, valcell, -(TAG_CONS as i64));
-            super::heap_inline::emit_cons_store_barrier(
+            let admission = super::heap_inline::emit_tagged_cons_store_barrier(
                 fb,
                 rt,
-                owner,
+                valcell,
                 stored,
                 super::heap_inline::StoredValueProof::Dynamic,
+                true,
                 slow,
             );
-            store_word(fb, stored, valcell, TAGGED_CONS_CDR);
+            super::heap_inline::emit_cons_word_store(fb, admission, stored);
         }
         VarShape::Forwarded { desc, kind } => {
             let writable = window_is(fb, cell, SymbolRedirect::Forwarded);
@@ -1568,13 +1568,13 @@ fn emit_varbind_fast(
             conds.extend(rule_ok);
             let ok = all(fb, &conds);
             guard(fb, ok, slow);
-            let owner = iadd_imm_p(fb, valcell, -(TAG_CONS as i64));
-            super::heap_inline::emit_cons_store_barrier(
+            let admission = super::heap_inline::emit_tagged_cons_store_barrier(
                 fb,
                 rt,
-                owner,
+                valcell,
                 stored,
                 super::heap_inline::StoredValueProof::Dynamic,
+                true,
                 slow,
             );
             let local = imm64(fb, lets.let_local.header_with(sym) as i64);
@@ -1582,7 +1582,7 @@ fn emit_varbind_fast(
             let header = fb.ins().select(found, local, default);
             // `local_default_share`: one store sequence writes either.
             push_binding(fb, rt, layout, &s, &lets.let_local, header, &[old, cur]);
-            store_word(fb, stored, valcell, TAGGED_CONS_CDR);
+            super::heap_inline::emit_cons_word_store(fb, admission, stored);
         }
     }
     fb.ins().jump(cont, &[]);
@@ -1860,35 +1860,57 @@ fn emit_unbind_fast(
             None
         }
     };
-    if cur.is_some() {
-        // All shapes are valid before touching a trailer, and every selected
-        // restore is checked before any write. A later refusal cannot leave
-        // partial unbinding effects for the unchanged fallback shim.
-        for restore in &restores {
-            if let Restore::Cons { cons, value } = restore {
-                let owner = iadd_imm_p(fb, *cons, -(TAG_CONS as i64));
-                super::heap_inline::emit_cons_store_barrier(
+    enum AdmittedRestore {
+        Cell {
+            cell: ClifValue,
+            value: ClifValue,
+        },
+        Fwd {
+            desc: ClifValue,
+            kind: FwdKind,
+            value: ClifValue,
+        },
+        Cons {
+            admission: super::heap_inline::NativeConsStoreAdmission,
+            value: ClifValue,
+        },
+    }
+    // All shapes are valid before touching a trailer, and every selected
+    // restore is checked before any write. A later refusal cannot leave
+    // partial unbinding effects for the unchanged fallback shim.
+    let admitted: SmallVec<[AdmittedRestore; MAX_UNBIND]> = restores
+        .into_iter()
+        .map(|restore| match restore {
+            Restore::Cell { cell, value } => AdmittedRestore::Cell { cell, value },
+            Restore::Fwd { desc, kind, value } => AdmittedRestore::Fwd { desc, kind, value },
+            Restore::Cons { cons, value } => {
+                debug_assert!(cur.is_some());
+                let admission = super::heap_inline::emit_tagged_cons_store_barrier(
                     fb,
                     rt,
-                    owner,
-                    *value,
+                    cons,
+                    value,
                     super::heap_inline::StoredValueProof::Dynamic,
+                    true,
                     slow,
                 );
+                AdmittedRestore::Cons { admission, value }
             }
-        }
-    }
-    for restore in restores {
+        })
+        .collect();
+    for restore in admitted {
         match restore {
-            Restore::Cell { cell, value } => store_word(fb, value, cell, LISP_SYMBOL_VAL_OFFSET),
-            Restore::Fwd { desc, kind, value } => {
+            AdmittedRestore::Cell { cell, value } => {
+                store_word(fb, value, cell, LISP_SYMBOL_VAL_OFFSET)
+            }
+            AdmittedRestore::Fwd { desc, kind, value } => {
                 let permit = permit
                     .as_ref()
                     .expect("a forwarded restore issued a mark-idle permit");
                 fwd_store(fb, rt, permit, desc, kind, value);
             }
-            Restore::Cons { cons, value } => {
-                store_word(fb, value, cons, TAGGED_CONS_CDR);
+            AdmittedRestore::Cons { admission, value } => {
+                super::heap_inline::emit_cons_word_store(fb, admission, value);
             }
         }
     }

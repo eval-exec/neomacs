@@ -118,28 +118,13 @@ jobs:
           --no-default-features --features neo-term
           -E 'test(tty_output::) | test(tty_init::) | test(terminal_capabilities::) | test(secondary_tty::)'
 
-      - name: Test Windows terminal output in an owned console
+      - name: Test Windows terminal output in per-test owned consoles
         if: runner.os == 'Windows'
-        shell: python
-        run: |
-          import subprocess
-          import sys
-          sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-          with subprocess.Popen(
-              ["cargo", "nextest", "run", "-p", "neomacs", "--lib", "--locked",
-               "--no-default-features", "--features", "neo-term",
-               "-E", "test(tty_output::windows::tests) | test(tty_init::)",
-               "--run-ignored", "all", "--test-threads", "1"],
-              creationflags=subprocess.CREATE_NEW_CONSOLE,
-              stdout=subprocess.PIPE,
-              stderr=subprocess.STDOUT,
-              text=True,
-              encoding="utf-8",
-              errors="replace",
-          ) as process:
-              for line in process.stdout:
-                  print(line, end="", flush=True)
-              raise SystemExit(process.wait())
+        run: >-
+          cargo nextest run -p neomacs --lib --locked
+          --no-default-features --features neo-term
+          -E 'test(tty_output::windows::tests) | test(tty_init::)'
+          --test-threads num-cpus
 
   # Cross-compilation cannot exercise inotify, kqueue, or
   # ReadDirectoryChangesW.  Keep this independent from the workspace check so
@@ -192,6 +177,35 @@ jobs:
           test(windows_copy_file_without_keep_time_refreshes_timestamps) |
           test(copy_file_keep_time_preserves_source_modification_time) |
           test(backup_buffer_uses_rename_when_copying_is_disabled)'
+
+      # GitHub #953: Windows local time zone must read the OS system zone when
+      # TZ is unset, honor TZ="CST-8" and DST ("EST5EDT" + Windows OS DST),
+      # and support set-time-zone-rule / 'wall.
+      - name: Test Windows local time zone contracts
+        if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TERM_COLOR=never
+          export MSYS_NO_PATHCONV=1
+          export MSYS2_ARG_CONV_EXCL='*'
+          orig_tz="$(tzutil.exe /g | tr -d '\r\n')"
+          echo "Original Windows TZ: $orig_tz"
+          trap 'tzutil.exe /s "$orig_tz" || true' EXIT
+
+          tzutil.exe /s "China Standard Time"
+          echo "Switched Windows TZ: $(tzutil.exe /g | tr -d '\r\n')"
+          cargo nextest run -p neovm-core --lib \
+            -E 'test(windows_timefns_)' \
+            --no-tests=fail 2>&1 | tee nextest-w32-tz-cst.txt
+          grep -E 'Summary \[.*\] 5 tests run:' nextest-w32-tz-cst.txt
+
+          tzutil.exe /s "Eastern Standard Time"
+          echo "Switched Windows TZ: $(tzutil.exe /g | tr -d '\r\n')"
+          cargo nextest run -p neovm-core --lib \
+            -E 'test(windows_timefns_system_zone_dst_transitions)' \
+            --no-tests=fail 2>&1 | tee nextest-w32-tz-est.txt
+          grep -E 'Summary \[.*\] 1 tests? run:' nextest-w32-tz-est.txt
 
   # The native Rust tests above isolate backend/thread/lifecycle failures.  A
   # release Neomacs is still required to prove the public Lisp API, special

@@ -13,6 +13,9 @@
 //!     and fatal termination signals)
 //!   - Bit `2` (`1 << 2`): `TerminationSignal` (fatal termination signals
 //!     `SIGTERM`/`SIGHUP`/`SIGINT` -> `kill-emacs`, never inhibited by `inhibit-quit`)
+//!   - Bit `3` (`1 << 3`): `EpochAdvance` (always-on QSBR/epoch reclamation
+//!     poll nudge for Main; excluded from `QUIT_REQUEST_MASK` and
+//!     `LEAF_QUIT_ATTENTION_MASK`)
 //!   - Bits `8..32` (`QUIT_REQUEST_UNIT = 1 << 8`): count of raised
 //!     `QuitRequest` cells in this process
 //! - Bits `32..64` (high 32 bits, Main open-era parallel coordination):

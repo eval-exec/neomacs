@@ -228,7 +228,13 @@ fn help_text(ctx: &mut Context, value: Value) -> Result<Option<String>, Flow> {
 /// Its ordinary error/quit distinction is applied at this single seam.
 fn property(ctx: &mut Context, form: Value) -> EvalResult {
     let count = ctx.specpdl().len();
-    ctx.try_specbind(neovm_value::intern::intern("inhibit-redisplay"), Value::T)?;
+    if form.is_heap_object() {
+        ctx.push_specpdl_root(form);
+    }
+    if let Err(flow) = ctx.try_specbind(neovm_value::intern::intern("inhibit-redisplay"), Value::T)
+    {
+        return ctx.unbind_to_with_result(count, Err(flow));
+    }
     let guarded = Value::list(vec![
         Value::symbol("condition-case"),
         Value::NIL,
@@ -238,3 +244,7 @@ fn property(ctx: &mut Context, form: Value) -> EvalResult {
     let result = ctx.eval_value_with_lexical_arg(guarded, Some(Value::NIL));
     ctx.unbind_to_with_result(count, result)
 }
+
+#[cfg(test)]
+#[path = "tests/resolve_gc_test.rs"]
+mod gc_root_tests;

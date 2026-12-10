@@ -26,7 +26,7 @@ use std::ops::Deref;
 use neovm_value::error::Flow;
 use neovm_value::heap_types::LispString;
 use neovm_value::intern::SymId;
-use neovm_value::symbol::Obarray;
+use neovm_value::symbol::{HostMirrorMask, Obarray};
 use neovm_value::tagged::header::MarkerObj;
 use neovm_value::value::{RuntimeBindingValue, Value};
 
@@ -155,19 +155,44 @@ impl<'a> BufferManagerMut<'a> {
         self.manager.note_buffer_display(id)
     }
 
-    #[inline]
-    pub fn switch_current(&mut self, id: BufferId) -> bool {
-        self.manager.switch_current(id)
+    // No production switch of the current buffer here: a Context's host
+    // mirrors must follow it, so every switch goes through
+    // `Context::select_current_buffer` (GNU `set_buffer_internal_2`).
+
+    /// Make ID current when no buffer is, or record it as selected when it
+    /// already is current (make-frame). Neither case changes which buffer's
+    /// local bindings are visible, so nothing that follows the current
+    /// buffer can go stale; any other switch is refused and returns false.
+    pub fn adopt_current_buffer(&mut self, id: BufferId) -> bool {
+        let from_none = match self.manager.current_buffer_id() {
+            Some(current) if current != id => return false,
+            current => current.is_none(),
+        };
+        // No Context is here to republish, so nothing this adoption does may
+        // pay a mirror debt. From no current buffer, whatever the last one
+        // held may still show in a host mirror: every mirror is owed. Onto
+        // the buffer already current, the raw switch hands out what an
+        // earlier adoption owed; owe it again (lead #22357 N1).
+        let owed = if from_none {
+            HostMirrorMask::ALL
+        } else {
+            self.manager.host_mirrors_owed()
+        };
+        let adopted = self.manager.switch_current(id);
+        if adopted && !owed.is_empty() {
+            self.manager.owe_host_mirrors(owed);
+        }
+        adopted
     }
 
-    #[inline]
-    pub fn switch_current_unrecorded(&mut self, id: BufferId) -> bool {
-        self.manager.switch_current_unrecorded(id)
-    }
-
-    #[inline]
-    pub fn set_current(&mut self, id: BufferId) {
-        self.manager.set_current(id)
+    /// Raw switch for split-state test fixtures that have no Context.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn switch_current_as_for_test(
+        &mut self,
+        id: BufferId,
+        recording: super::buffer::BufferRecording,
+    ) -> bool {
+        self.manager.switch_current_as(id, recording) != super::buffer::BufferSwitch::Deleted
     }
 
     #[inline]
@@ -850,8 +875,6 @@ mod tests {
         let mut view = BufferManagerMut::new(&mut manager);
 
         let id = view.create_buffer("view-test");
-        view.set_current(id);
-        assert_eq!(view.current_buffer_id(), Some(id));
         assert_eq!(view.replace_buffer_contents(id, "hello world"), Some(()));
         assert_eq!(
             view.goto_buffer_emacs_byte_pos(id, EmacsBytePos::new(5)),
@@ -883,6 +906,73 @@ mod tests {
                     std::mem::replace(buf, Buffer::new_standalone(id, Value::string("fake")));
             });
         }
+    }
+
+    /// An adoption from no current buffer owes every host mirror (lead
+    /// #22248 N-a): no Context is there to republish what the last buffer
+    /// left in a mirror. The next real switch hands the debt out once.
+    #[test]
+    fn an_adoption_from_no_buffer_owes_every_mirror_to_the_next_switch() {
+        use super::super::buffer::{BufferRecording, BufferSwitch};
+        use neovm_value::symbol::HostMirrorMask;
+        crate::test_utils::init_test_tracing();
+        let mut manager = BufferManager::new();
+        let mut view = BufferManagerMut::new(&mut manager);
+        let a = view.create_buffer("owed-a");
+        let b = view.create_buffer("owed-b");
+        // Killing the initial current buffer leaves no buffer current.
+        let initial = view
+            .current_buffer_id()
+            .expect("a new manager has a current buffer");
+        assert!(view.kill_buffer(initial));
+        assert_eq!(view.current_buffer_id(), None);
+        assert!(view.adopt_current_buffer(a));
+        assert_eq!(
+            view.manager
+                .switch_current_as(b, BufferRecording::Unrecorded),
+            BufferSwitch::Selected {
+                host_mirrors: HostMirrorMask::ALL
+            }
+        );
+        assert_eq!(
+            view.manager
+                .switch_current_as(a, BufferRecording::Unrecorded),
+            BufferSwitch::Selected {
+                host_mirrors: HostMirrorMask::EMPTY
+            },
+            "paid once"
+        );
+    }
+
+    /// A second adoption of the buffer already current (another opening
+    /// frame, with no switch between) keeps the debt: no Context republishes
+    /// there either. RED at aab8e4cb96 (lead #22357 N1): the same-buffer
+    /// adopt went through the raw switch, which handed the owed mask out to
+    /// nobody, and the next switch owed nothing.
+    #[test]
+    fn a_second_adoption_of_the_current_buffer_keeps_the_owed_mirrors() {
+        use super::super::buffer::{BufferRecording, BufferSwitch};
+        use neovm_value::symbol::HostMirrorMask;
+        crate::test_utils::init_test_tracing();
+        let mut manager = BufferManager::new();
+        let mut view = BufferManagerMut::new(&mut manager);
+        let a = view.create_buffer("re-adopt-a");
+        let b = view.create_buffer("re-adopt-b");
+        // Killing the initial current buffer leaves no buffer current.
+        let initial = view
+            .current_buffer_id()
+            .expect("a new manager has a current buffer");
+        assert!(view.kill_buffer(initial));
+        assert_eq!(view.current_buffer_id(), None);
+        assert!(view.adopt_current_buffer(a));
+        assert!(view.adopt_current_buffer(a), "the same buffer again");
+        assert_eq!(
+            view.manager
+                .switch_current_as(b, BufferRecording::Unrecorded),
+            BufferSwitch::Selected {
+                host_mirrors: HostMirrorMask::ALL
+            }
+        );
     }
 
     #[test]

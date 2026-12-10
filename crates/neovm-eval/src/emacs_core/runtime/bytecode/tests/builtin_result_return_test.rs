@@ -74,6 +74,17 @@ fn params(n: usize) -> LambdaParams {
     }
 }
 
+fn rooted_bytecode(f: ByteCodeFunction) -> ByteCodeFunction {
+    rooted(f.arglist());
+    if let Some(child) = f.params().heap_child() {
+        rooted(child);
+    }
+    for &c in f.constants() {
+        rooted(c);
+    }
+    f
+}
+
 /// `(lambda (a1..an) (CALLEE a1..an))` through `Op::Call` (GNU `Bcall`).
 fn bcall_fn(callee: &'static str, nargs: usize) -> ByteCodeFunction {
     let mut f = ByteCodeFunction::new(params(nargs));
@@ -87,7 +98,7 @@ fn bcall_fn(callee: &'static str, nargs: usize) -> ByteCodeFunction {
     f.set_ops(ops);
     f.set_constants(vec![Value::from_sym_id(intern(callee))].into());
     f.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(16));
-    f
+    rooted_bytecode(f)
 }
 
 /// `(lambda (a [b]) (OP a [b]))` for an arithmetic opcode.
@@ -100,7 +111,7 @@ fn arith_fn(op: Op, nargs: usize) -> ByteCodeFunction {
         vec![Op::StackRef(0), op, Op::Return]
     });
     f.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(8));
-    f
+    rooted_bytecode(f)
 }
 
 fn run(eval: &mut Context, f: &ByteCodeFunction, args: Vec<Value>) -> EvalResult {
@@ -166,6 +177,7 @@ fn inline_builtin_results_and_frameless_signal() {
         Op::Return,
     ]);
     f.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(4));
+    let f = rooted_bytecode(f);
     assert_eq!(
         run(&mut eval, &f, vec![Value::fixnum(1)]).unwrap(),
         Value::fixnum(i64::from(b'a'))

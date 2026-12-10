@@ -257,6 +257,11 @@ name = "chartable_write_contracts"
 path = "tests/chartable_write_contracts.rs"
 
 [[test]]
+name = "cons_write_permit_contracts"
+path = "tests/cons_write_permit_contracts.rs"
+required-features = ["contract-fixtures"]
+
+[[test]]
 name = "p0s3_contracts"
 path = "tests/p0s3_contracts.rs"
 

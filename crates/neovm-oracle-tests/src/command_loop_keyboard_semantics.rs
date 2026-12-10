@@ -228,6 +228,114 @@ fn oracle_execute_kbd_macro_select_window_affects_following_key() {
 }
 
 #[test]
+fn oracle_multibyte_keymap_strings_do_not_bind_meta_chords() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let expect = expect_test::expect![[
+        r#""OK ((t ignore ignore recenter nil 1) (ignore forward-word forward-word eval-expression) (4 4 \"one two three\") (ignore backward-word backward-word backward-word))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(
+        r#"(let* ((base (get-buffer-create "oracle-multibyte-host"))
+                  (child (make-indirect-buffer base "oracle-multibyte-child"))
+                  (parent (make-keymap))
+                  (local (make-sparse-keymap))
+                  (glyph (string 230))
+                  (legacy (unibyte-string 230))
+                  (byte8 (string-as-multibyte legacy))
+                  (meta [?\M-f])
+                  (escape [27 ?f]))
+             (define-key parent glyph 'ignore)
+             (define-key parent [186] 'ignore)
+             (define-key parent byte8 'recenter)
+             (set-keymap-parent local parent)
+             (switch-to-buffer child)
+             (insert "one two three")
+             (use-local-map local)
+             (let ((lookup (list (multibyte-string-p glyph)
+                                 (lookup-key parent [230])
+                                 (lookup-key parent (string 186))
+                                 (lookup-key parent (vector (aref byte8 0)))
+                                 (lookup-key parent meta)
+                                 (lookup-key parent escape)))
+                   (bindings (list (key-binding glyph)
+                                   (key-binding meta)
+                                   (key-binding escape)
+                                   (key-binding [?\M-:]))))
+               (goto-char (point-min))
+               (execute-kbd-macro meta)
+               (let ((meta-point (point)))
+                 (goto-char (point-min))
+                 (execute-kbd-macro escape)
+                 (define-key parent legacy 'backward-word)
+                 (list lookup bindings (list meta-point (point) (buffer-string))
+                       (list (lookup-key parent glyph)
+                             (lookup-key parent legacy)
+                             (lookup-key parent escape)
+                             (key-binding legacy))))))"#,
+        expect,
+    );
+}
+
+#[test]
+fn oracle_local_escape_command_shadows_global_meta_prefix() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let expect = expect_test::expect![[
+        r#""OK ((nil nil 1) (2 \"fone two three\") (forward-word forward-word backward-word) (self-insert-command nil))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(
+        r#"(let* ((base (get-buffer-create "oracle-escape-base"))
+                  (child (make-indirect-buffer base "oracle-escape-child"))
+                  (local (make-sparse-keymap))
+                  (meta [?\M-f])
+                  (escape [27 ?f]))
+             (switch-to-buffer child)
+             (insert "one two three")
+             (use-local-map local)
+             (define-key local [27] 'ignore)
+             (let ((blocked (list (key-binding meta)
+                                  (key-binding escape)
+                                  (lookup-key (current-active-maps t) escape))))
+               (goto-char (point-min))
+               (execute-kbd-macro escape)
+               (let ((escape-result (list (point) (buffer-string))))
+                 (define-key local [27] nil)
+                 (define-key local [27 ?z] 'backward-word)
+                 (let ((merged (list (key-binding meta)
+                                     (key-binding escape)
+                                     (key-binding [?\M-z])))
+                       (default-map (make-sparse-keymap)))
+                   (define-key default-map [t] 'self-insert-command)
+                   (use-local-map default-map)
+                   (list blocked escape-result merged
+                         (list (key-binding meta t)
+                               (key-binding escape t)))))))"#,
+        expect,
+    );
+}
+
+#[test]
+fn oracle_meta_prefix_filter_can_enable_positioned_symbols() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let expect = expect_test::expect![[r#""OK (ignore t)""#]];
+    crate::common::assert_oracle_parity_expect(
+        r#"(let ((symbols-with-pos-enabled nil)
+                 (map (make-sparse-keymap))
+                 (prefix (make-sparse-keymap)))
+             (define-key prefix [?f] 'ignore)
+             (fset 'oracle-positioned-meta-prefix prefix)
+             (define-key map [27]
+               '(menu-item "prefix" nil :filter
+                  (lambda (_)
+                    (setq symbols-with-pos-enabled t)
+                    (position-symbol 'oracle-positioned-meta-prefix 7))))
+             (list (lookup-key map [?\M-f]) symbols-with-pos-enabled))"#,
+        expect,
+    );
+}
+
+#[test]
 fn oracle_execute_kbd_macro_publishes_raw_event_before_menu_filter() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 
@@ -569,6 +677,35 @@ fn oracle_read_event_inside_kbd_macro_updates_last_input_event() {
   (nreverse results))"#;
     let expect = expect_test::expect![[
         r#""OK (((mouse-1 down-mouse-1 mouse-1 0) (down-mouse-1 mouse-1)) (mouse-1 mouse-1 0) (mouse-1 mouse-1))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_execute_kbd_macro_decodes_latin1_meta_and_preserves_raw_bytes() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"(with-temp-buffer
+  (save-window-excursion
+    (set-window-buffer (selected-window) (current-buffer))
+    (let* ((raw-byte (string-as-multibyte (unibyte-string 230)))
+           (map (make-sparse-keymap)))
+      (define-key map (vector (aref raw-byte 0)) 'end-of-line)
+      (use-local-map map)
+      (mapcar
+       (lambda (macro)
+         (erase-buffer)
+         (insert "one two three")
+         (goto-char (point-min))
+         (execute-kbd-macro macro)
+         (list (point) (buffer-string)))
+       (list (string 230)
+             (unibyte-string 230)
+             raw-byte
+             [230]
+             (string #x100))))))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((4 \"one two three\") (4 \"one two three\") (14 \"one two three\") (2 \"æone two three\") (2 \"Āone two three\"))""#
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }

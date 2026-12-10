@@ -475,6 +475,7 @@ impl OwnerGcState {
     pub(in crate::tagged::gc) unsafe fn publish(&mut self) -> Result<PublishedGcImage, ImageError> {
         self.validate_publication()?;
         let young = self.cold.young.take_owner_payload()?;
+        crate::value::flush_interval_retirements();
         let roots = std::mem::take(&mut self.root_scratch);
         let stats = std::mem::take(&mut self.region_stats);
         Ok(PublishedGcImage {

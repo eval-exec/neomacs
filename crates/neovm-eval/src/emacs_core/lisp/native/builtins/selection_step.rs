@@ -12,12 +12,16 @@
 use neovm_value::error::{EvalResult, Flow, expect_args, signal};
 use neovm_value::value::{Value, ValueKind};
 
-use crate::host_effect::selection::{SelectionOwnerReply, SelectionReply, SelectionRequest};
+use crate::host_effect::selection::{
+    ForeignSelectionEncodingReply, SelectionOwnerReply, SelectionReply, SelectionRequest,
+    SelectionValueReply,
+};
+use neomacs_display_protocol::{ForeignSelectionEncoding, SelectionValue};
 
 use super::{
     direct_neomacs_clipboard_get, direct_neomacs_clipboard_set,
     direct_neomacs_primary_selection_get, direct_neomacs_primary_selection_owner,
-    direct_neomacs_primary_selection_set,
+    direct_neomacs_primary_selection_set, selection_value_to_lisp,
 };
 
 #[path = "selection_installer.rs"]
@@ -115,6 +119,20 @@ fn routed_set(
     }
 }
 
+fn selection_reply_to_lisp(value: SelectionValueReply) -> Value {
+    let value = match value {
+        SelectionValueReply::Decoded(text) => SelectionValue::Decoded(text),
+        SelectionValueReply::ForeignBytes { bytes, encoding } => SelectionValue::ForeignBytes {
+            bytes,
+            encoding: match encoding {
+                ForeignSelectionEncodingReply::Utf8 => ForeignSelectionEncoding::Utf8,
+                ForeignSelectionEncodingReply::String => ForeignSelectionEncoding::String,
+            },
+        },
+    };
+    selection_value_to_lisp(value)
+}
+
 #[cold]
 fn routed_text(
     ctx: &mut crate::emacs_core::eval::Context,
@@ -125,11 +143,11 @@ fn routed_text(
 ) -> EvalResult {
     expect_args(name, &args, 0)?;
     match ctx.green_host_selection(request) {
-        Ok(SelectionReply::Clipboard(text)) if clipboard => {
-            Ok(text.map(Value::string).unwrap_or(Value::NIL))
+        Ok(SelectionReply::Clipboard(value)) if clipboard => {
+            Ok(value.map(selection_reply_to_lisp).unwrap_or(Value::NIL))
         }
-        Ok(SelectionReply::Primary(text)) if !clipboard => {
-            Ok(text.map(Value::string).unwrap_or(Value::NIL))
+        Ok(SelectionReply::Primary(value)) if !clipboard => {
+            Ok(value.map(selection_reply_to_lisp).unwrap_or(Value::NIL))
         }
         Ok(SelectionReply::HostError(message)) => Err(host_error(message)),
         Ok(other) => Err(reply_mismatch(&other)),
@@ -275,6 +293,7 @@ mod tests {
         primary_selection_get, primary_selection_owner, primary_selection_set,
     };
     use crate::emacs_core::eval::Context;
+    use neomacs_display_protocol::SelectionValue;
     use neovm_value::error::EvalResult;
     use neovm_value::value::Value;
 
@@ -783,8 +802,8 @@ mod tests {
             Ok(())
         }
 
-        fn clipboard_text(&mut self) -> Result<Option<String>, String> {
-            Ok(self.clipboard.clone())
+        fn clipboard_text(&mut self) -> Result<Option<SelectionValue>, String> {
+            Ok(self.clipboard.clone().map(SelectionValue::Decoded))
         }
 
         fn set_primary_selection_text(&mut self, text: Option<&str>) -> Result<(), String> {
@@ -792,8 +811,8 @@ mod tests {
             Ok(())
         }
 
-        fn primary_selection_text(&mut self) -> Result<Option<String>, String> {
-            Ok(self.primary.clone())
+        fn primary_selection_text(&mut self) -> Result<Option<SelectionValue>, String> {
+            Ok(self.primary.clone().map(SelectionValue::Decoded))
         }
 
         fn primary_selection_owner(
@@ -910,7 +929,7 @@ mod cut4b {
     };
     use crate::emacs_core::eval::{Context, ThreadingMode};
     use crate::emacs_core::print::print_value;
-    use neomacs_display_protocol::SelectionOwner;
+    use neomacs_display_protocol::{ForeignSelectionEncoding, SelectionOwner, SelectionValue};
     use neovm_value::value::Value;
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -951,11 +970,16 @@ mod cut4b {
             Ok(())
         }
 
-        fn clipboard_text(&mut self) -> Result<Option<String>, String> {
+        fn clipboard_text(&mut self) -> Result<Option<SelectionValue>, String> {
             if let Some(error) = self.state.borrow().fail.clone() {
                 return Err(error);
             }
-            Ok(self.state.borrow().clipboard.clone())
+            Ok(self
+                .state
+                .borrow()
+                .clipboard
+                .clone()
+                .map(SelectionValue::Decoded))
         }
 
         fn set_primary_selection_text(&mut self, text: Option<&str>) -> Result<(), String> {
@@ -966,11 +990,16 @@ mod cut4b {
             Ok(())
         }
 
-        fn primary_selection_text(&mut self) -> Result<Option<String>, String> {
+        fn primary_selection_text(&mut self) -> Result<Option<SelectionValue>, String> {
             if let Some(error) = self.state.borrow().fail.clone() {
                 return Err(error);
             }
-            Ok(self.state.borrow().primary.clone())
+            Ok(self
+                .state
+                .borrow()
+                .primary
+                .clone()
+                .map(SelectionValue::Decoded))
         }
 
         fn primary_selection_owner(&mut self) -> Result<SelectionOwner, String> {
@@ -1278,5 +1307,85 @@ mod cut4b {
             ]
         );
         assert_eq!(super::SERIAL_CLIPBOARD_ENTRIES.len(), described.len());
+    }
+
+    #[test]
+    fn selection_value_to_lisp_marks_foreign_bytes_and_keeps_local_multibyte() {
+        let _ctx = Context::new(crate::test_utils::unit_runtime());
+
+        let local_ascii = super::super::selection_value_to_lisp(SelectionValue::Decoded(
+            "a\r\nb\r\n".to_string(),
+        ));
+        let local_ascii_str = local_ascii.as_lisp_string().expect("local ascii string");
+        assert_eq!(local_ascii_str.as_bytes(), b"a\r\nb\r\n");
+        assert!(
+            neovm_value::value::get_string_text_properties_table_for_value(local_ascii).is_none(),
+            "own ASCII selections must not carry foreign-selection"
+        );
+
+        let local_utf8 = super::super::selection_value_to_lisp(SelectionValue::Decoded(
+            "h\u{00e9}llo\r\n".to_string(),
+        ));
+        let local_utf8_str = local_utf8.as_lisp_string().expect("local utf8 string");
+        assert!(
+            local_utf8_str.is_multibyte(),
+            "own non-ASCII selections stay multibyte"
+        );
+        assert_eq!(local_utf8_str.as_bytes(), "h\u{00e9}llo\r\n".as_bytes());
+        assert!(
+            neovm_value::value::get_string_text_properties_table_for_value(local_utf8).is_none(),
+            "own non-ASCII selections must not carry foreign-selection"
+        );
+
+        let foreign_utf8 = super::super::selection_value_to_lisp(SelectionValue::ForeignBytes {
+            bytes: "h\u{00e9}llo\r\n".as_bytes().to_vec(),
+            encoding: ForeignSelectionEncoding::Utf8,
+        });
+        let utf8_str = foreign_utf8.as_lisp_string().expect("foreign utf8 string");
+        assert!(
+            !utf8_str.is_multibyte(),
+            "foreign UTF-8 selections are raw unibyte bytes for Lisp decoding"
+        );
+        assert_eq!(utf8_str.as_bytes(), "h\u{00e9}llo\r\n".as_bytes());
+        let utf8_props =
+            neovm_value::value::get_string_text_properties_table_for_value(foreign_utf8)
+                .expect("foreign utf8 properties");
+        assert_eq!(
+            utf8_props.get_property_at_char_pos(
+                neovm_edit::buffer::CharPos0::new(0),
+                Value::symbol("foreign-selection")
+            ),
+            Some(Value::symbol("UTF8_STRING"))
+        );
+
+        let foreign_string = super::super::selection_value_to_lisp(SelectionValue::ForeignBytes {
+            bytes: vec![b'a', b'\r', 0xe9],
+            encoding: ForeignSelectionEncoding::String,
+        });
+        let string_str = foreign_string
+            .as_lisp_string()
+            .expect("foreign string value");
+        assert!(!string_str.is_multibyte());
+        assert_eq!(string_str.as_bytes(), &[b'a', b'\r', 0xe9]);
+        let string_props =
+            neovm_value::value::get_string_text_properties_table_for_value(foreign_string)
+                .expect("foreign string properties");
+        assert_eq!(
+            string_props.get_property_at_char_pos(
+                neovm_edit::buffer::CharPos0::new(0),
+                Value::symbol("foreign-selection")
+            ),
+            Some(Value::symbol("STRING"))
+        );
+
+        let foreign_empty = super::super::selection_value_to_lisp(SelectionValue::ForeignBytes {
+            bytes: Vec::new(),
+            encoding: ForeignSelectionEncoding::Utf8,
+        });
+        let empty_str = foreign_empty
+            .as_lisp_string()
+            .expect("empty foreign string");
+        assert!(!empty_str.is_multibyte());
+        assert!(empty_str.as_bytes().is_empty());
     }
 }

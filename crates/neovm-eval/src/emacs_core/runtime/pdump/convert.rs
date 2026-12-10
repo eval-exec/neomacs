@@ -5033,6 +5033,7 @@ fn dump_face(encoder: &mut DumpEncoder, f: &Face) -> DumpFace {
         family: None,
         foundry_value: f.foundry.as_ref().map(|value| encoder.dump_value(value)),
         foundry: None,
+        fontset_value: f.fontset.as_ref().map(|value| encoder.dump_value(value)),
         height: f.height.as_ref().map(dump_face_height),
         weight: f.weight.map(FontWeight::dump_code),
         slant: f.slant.as_ref().map(dump_font_slant),
@@ -5296,14 +5297,16 @@ fn dump_evaluator_for_session(eval: &Context, session: DumpSession) -> DumpConte
         dynamic: Vec::new(),
         lexenv: encoder.dump_value(&eval.lexenv),
         features: eval.features.iter().copied().map(dump_sym_id).collect(),
+        // The image keeps both stacks oldest first.
         require_stack: eval
             .require_stack
-            .iter()
-            .copied()
+            .to_oldest_first()
+            .into_iter()
             .map(dump_sym_id)
             .collect(),
         loads_in_progress: eval
             .loads_in_progress
+            .to_oldest_first()
             .iter()
             .map(dump_lisp_string)
             .collect(),
@@ -5936,6 +5939,21 @@ fn localized_forwarder_kind(
     }
 }
 
+// Check test fixtures' bounded restore phases using the current owner's clock.
+#[cfg(test)]
+pub(crate) fn assert_special_epoch_progress_for_test(
+    stage: &str,
+    before: u64,
+    obarray: &Obarray,
+) -> u64 {
+    let after = obarray.special_var_epoch();
+    assert!(
+        after >= before,
+        "pdump special declaration epoch moved backwards at {stage}: {before} -> {after}"
+    );
+    after
+}
+
 #[deny(clippy::wildcard_enum_match_arm)]
 pub(crate) fn load_obarray(
     decoder: &mut LoadDecoder,
@@ -6118,7 +6136,8 @@ pub(crate) fn load_obarray(
         dob.function_epoch,
     )
     .map_err(|error| DumpError::DeserializationError(error.to_string()))?;
-
+    #[cfg(test)]
+    let mut special_epoch_trace = obarray.special_var_epoch();
     // Second pass: reconstruct BLVs for LOCALIZED symbols.
     //
     // load_symbol_data temporarily stored the global default in val.plain
@@ -6160,12 +6179,30 @@ pub(crate) fn load_obarray(
         }
     }
 
+    #[cfg(test)]
+    {
+        special_epoch_trace = assert_special_epoch_progress_for_test(
+            "localized-reconstruction",
+            special_epoch_trace,
+            &obarray,
+        );
+    }
+
     // Native Boolean forwarders carry process-lifetime pointers and therefore
     // cannot be copied into a portable dump.  Rebuild one independent cell per
     // loaded evaluator from the serialized Boolean value.
     for (sym_id, value) in bool_forwarded_entries {
         let fwd = neovm_value::forward::alloc_boolfwd(value);
         obarray.install_boolfwd(sym_id, fwd);
+    }
+
+    #[cfg(test)]
+    {
+        special_epoch_trace = assert_special_epoch_progress_for_test(
+            "bool-forwarder-reconstruction",
+            special_epoch_trace,
+            &obarray,
+        );
     }
 
     // Integer forwarders, same contract as the Boolean ones above. The dumped
@@ -6180,6 +6217,15 @@ pub(crate) fn load_obarray(
         obarray.install_intfwd(sym_id, fwd);
     }
 
+    #[cfg(test)]
+    {
+        special_epoch_trace = assert_special_epoch_progress_for_test(
+            "int-forwarder-reconstruction",
+            special_epoch_trace,
+            &obarray,
+        );
+    }
+
     // `DEFVAR_LISP` and `DEFVAR_KBOARD` slots, same contract as the two above.
     // GNU dumps the forwarding pointer itself and relocates it
     // (`src/pdumper.c:2461-2462`); a process-lifetime `Box::leak` cannot
@@ -6188,10 +6234,25 @@ pub(crate) fn load_obarray(
         let fwd = neovm_value::forward::alloc_objfwd(value);
         obarray.install_objfwd(sym_id, fwd);
     }
+    #[cfg(test)]
+    {
+        special_epoch_trace = assert_special_epoch_progress_for_test(
+            "obj-forwarder-reconstruction",
+            special_epoch_trace,
+            &obarray,
+        );
+    }
+
     for (sym_id, value) in kboard_forwarded_entries {
         let fwd = neovm_value::forward::alloc_kboard_objfwd(value);
         obarray.install_kboard_objfwd(sym_id, fwd);
     }
+    #[cfg(test)]
+    let _ = assert_special_epoch_progress_for_test(
+        "kboard-forwarder-reconstruction",
+        special_epoch_trace,
+        &obarray,
+    );
 
     Ok(obarray)
 }
@@ -7797,6 +7858,10 @@ fn load_face(decoder: &mut LoadDecoder, df: &DumpFace) -> Face {
             .as_ref()
             .map(|value| decoder.load_value(value))
             .or_else(|| df.foundry.as_ref().map(Value::string)),
+        fontset: df
+            .fontset_value
+            .as_ref()
+            .map(|value| decoder.load_value(value)),
         width: None,
     }
 }

@@ -1605,7 +1605,8 @@ impl Context {
         match action {
             builtins::DefaliasAction::SetFunction { symbol, definition } => {
                 self.note_macro_expansion_mutation();
-                if let Some(prev_fn) = self.obarray.symbol_function_id(symbol)
+                let prev_fn = self.obarray.symbol_function_id(symbol);
+                if let Some(prev_fn) = prev_fn
                     && prev_fn != definition
                 {
                     self.retire_nmjit_for_fn(prev_fn);
@@ -1614,6 +1615,12 @@ impl Context {
                     symbol,
                     definition,
                     neovm_value::symbol::FunctionEpochBump::Defalias,
+                );
+                crate::emacs_core::eval::keymap_lookup::note_keymap_autoload_function_mutation(
+                    &self.obarray,
+                    prev_fn,
+                    Some(definition),
+                    self.symbol_mode(),
                 );
             }
             builtins::DefaliasAction::CallHook {
@@ -1624,11 +1631,18 @@ impl Context {
                 let sym_id = symbol_value.as_symbol_id(self.symbol_mode());
                 let prev_fn = sym_id.and_then(|s| self.obarray.symbol_function_id(s));
                 self.apply(hook, vec![symbol_value, definition])?;
-                if let (Some(s), Some(old)) = (sym_id, prev_fn)
-                    && self.obarray.symbol_function_id(s) != Some(old)
+                let new_fn = sym_id.and_then(|s| self.obarray.symbol_function_id(s));
+                if let (Some(_s), Some(old)) = (sym_id, prev_fn)
+                    && new_fn != Some(old)
                 {
                     self.retire_nmjit_for_fn(old);
                 }
+                crate::emacs_core::eval::keymap_lookup::note_keymap_autoload_function_mutation(
+                    &self.obarray,
+                    prev_fn,
+                    new_fn,
+                    self.symbol_mode(),
+                );
             }
         }
         let symbol_mode = self.symbol_mode();
@@ -1906,10 +1920,22 @@ impl Context {
         result
     }
 
-    #[tracing::instrument(level = "info", skip(self), err(Debug))]
+    /// GNU `Frequire`. The body runs under the World turn (B9 Part 2): it
+    /// pushes the World-wide `require_stack` and loads.
     #[doc(hidden)]
     pub fn require_value(
         &mut self,
+        feature: Value,
+        filename: Option<Value>,
+        noerror: Option<Value>,
+    ) -> EvalResult {
+        self.with_load_turn(|eval, turn| eval.require_in_turn(turn, feature, filename, noerror))
+    }
+
+    #[tracing::instrument(name = "require_value", level = "info", skip(self, turn), err(Debug))]
+    fn require_in_turn(
+        &mut self,
+        turn: super::LoadTurn<'_>,
         feature: Value,
         filename: Option<Value>,
         noerror: Option<Value>,
@@ -1925,7 +1951,7 @@ impl Context {
             VariableView::new(&self.obarray, &self.owner),
             self.edit.buffers.current_buffer(),
             &mut self.features,
-            &self.require_stack,
+            &*self.require_stack,
             feature,
             filename,
             noerror,
@@ -1959,8 +1985,8 @@ impl Context {
                         // unwind instead of leaking a spurious "Recursive
                         // require" entry.
                         let spec_entry = self.specpdl.len();
-                        let len = self.require_stack.len();
-                        self.push_specpdl_with(|| SpecBinding::RequireStack { len });
+                        let saved = (*self.require_stack).clone();
+                        self.push_specpdl_with(|| SpecBinding::RequireStack { saved });
                         self.require_stack.push(sym_id);
                         let result =
                             super::super::autoload::with_implicit_load_state(self, |eval| {
@@ -1974,6 +2000,7 @@ impl Context {
                                 // GNU records "rx"/"rx.elc".
                                 super::super::load::load_file_with_requested_and_found_options(
                                     eval,
+                                    turn,
                                     &path,
                                     &requested,
                                     &found,

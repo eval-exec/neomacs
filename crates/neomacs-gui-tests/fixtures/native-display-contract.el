@@ -30,6 +30,19 @@
            (unless (and (not (fboundp 'font-get-system-font))
                         (not (fboundp 'font-get-system-normal-font)))
              (error "System font preference subrs must not be bound on %S" system-type)))
+         ;; GNU `src/w32fns.c:7205-7216` (`Fx_open_connection`) strips the
+         ;; `.exe' suffix from `invocation-name' and validates `x-resource-name'
+         ;; from the stripped name (never `"neomacs-exe"').
+         (when (eq system-type 'windows-nt)
+           (when (string-suffix-p ".exe" (invocation-name) t)
+             (error "Windows GUI invocation-name must strip .exe, got %S"
+                    (invocation-name)))
+           (when (string-suffix-p "-exe" x-resource-name t)
+             (error "Windows GUI x-resource-name must not keep -exe, got %S"
+                    x-resource-name))
+           (unless (equal x-resource-name (invocation-name))
+             (error "Windows GUI x-resource-name %S != invocation-name %S"
+                    x-resource-name (invocation-name))))
          (let ((old-height (frame-native-height))
                (deadline (+ (float-time) 12)))
            (set-frame-width nil 91)

@@ -1,9 +1,12 @@
 use super::*;
-use neomacs_display_protocol::SelectionOwner;
-use neovm_edit::buffer::{BufferManager, LispCharPos1};
+use neomacs_display_protocol::{ForeignSelectionEncoding, SelectionOwner, SelectionValue};
+use neovm_edit::buffer::{
+    BufferManager, CharPos0, CharRange, LispCharPos1, text_props::TextPropertyTable,
+};
 use neovm_value::display_vocab::{FrameDomain, FrameId};
 #[doc(hidden)]
 pub use neovm_value::error::{expect_args, expect_args_range, expect_fixnum};
+use neovm_value::heap_types::LispString;
 use neovm_value::tagged::SymbolMode;
 use neovm_value::value::{ValueKind, VecLikeType};
 
@@ -312,6 +315,30 @@ pub fn builtin_neomacs_set_mouse_absolute_pixel_position(args: Vec<Value>) -> Ev
     Ok(Value::NIL)
 }
 
+pub(super) fn selection_value_to_lisp(value: SelectionValue) -> Value {
+    match value {
+        SelectionValue::Decoded(text) => Value::string(text),
+        SelectionValue::ForeignBytes { bytes, encoding } => {
+            let len = bytes.len();
+            let raw = Value::heap_string(LispString::from_unibyte(bytes));
+            if len > 0 {
+                let tag = match encoding {
+                    ForeignSelectionEncoding::Utf8 => "UTF8_STRING",
+                    ForeignSelectionEncoding::String => "STRING",
+                };
+                let mut properties = TextPropertyTable::new();
+                properties.put_property_in_char_range(
+                    CharRange::new(CharPos0::new(0), CharPos0::new(len)),
+                    Value::symbol("foreign-selection"),
+                    Value::symbol(tag),
+                );
+                neovm_value::value::set_string_text_properties_table_for_value(raw, properties);
+            }
+            raw
+        }
+    }
+}
+
 #[doc(hidden)]
 pub fn builtin_neomacs_clipboard_set(
     ctx: &mut crate::emacs_core::eval::Context,
@@ -332,11 +359,12 @@ fn direct_neomacs_clipboard_set(
             .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes())),
         _ => Some(format!("{}", args[0])),
     };
-    if let Some(res) = ctx.with_local_display_host(|_ctx, host| {
-        host.set_clipboard_text(text.as_deref())
-            .map_err(|err| signal("error", vec![Value::string(err)]))
-    }) {
-        res?;
+    if let Some(res) = ctx
+        .with_reclaim_suspended_for_display_host("stubs::set_clipboard_text", |host| {
+            host.set_clipboard_text(text.as_deref())
+        })
+    {
+        res.map_err(|err| signal("error", vec![Value::string(err)]))?;
     } else {
         set_cached_clipboard_text(text);
     }
@@ -356,15 +384,15 @@ fn direct_neomacs_clipboard_get(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args("neomacs-clipboard-get", &args, 0)?;
-    let text = if let Some(res) = ctx.with_local_display_host(|_ctx, host| {
-        host.clipboard_text()
-            .map_err(|err| signal("error", vec![Value::string(err)]))
-    }) {
-        res?
+    let value = if let Some(res) = ctx
+        .with_reclaim_suspended_for_display_host("stubs::clipboard_text", |host| {
+            host.clipboard_text()
+        }) {
+        res.map_err(|err| signal("error", vec![Value::string(err)]))?
     } else {
-        cached_clipboard_text()
+        cached_clipboard_text().map(SelectionValue::Decoded)
     };
-    Ok(text.map(Value::string).unwrap_or(Value::NIL))
+    Ok(value.map(selection_value_to_lisp).unwrap_or(Value::NIL))
 }
 
 #[doc(hidden)]
@@ -387,11 +415,12 @@ fn direct_neomacs_primary_selection_set(
             .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes())),
         _ => Some(format!("{}", args[0])),
     };
-    if let Some(res) = ctx.with_local_display_host(|_ctx, host| {
-        host.set_primary_selection_text(text.as_deref())
-            .map_err(|err| signal("error", vec![Value::string(err)]))
-    }) {
-        res?;
+    if let Some(res) = ctx
+        .with_reclaim_suspended_for_display_host("stubs::set_primary_selection_text", |host| {
+            host.set_primary_selection_text(text.as_deref())
+        })
+    {
+        res.map_err(|err| signal("error", vec![Value::string(err)]))?;
     } else {
         set_cached_primary_selection_text(text);
     }
@@ -411,15 +440,15 @@ fn direct_neomacs_primary_selection_get(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args("neomacs-primary-selection-get", &args, 0)?;
-    let text = if let Some(res) = ctx.with_local_display_host(|_ctx, host| {
-        host.primary_selection_text()
-            .map_err(|err| signal("error", vec![Value::string(err)]))
-    }) {
-        res?
+    let value = if let Some(res) = ctx
+        .with_reclaim_suspended_for_display_host("stubs::primary_selection_text", |host| {
+            host.primary_selection_text()
+        }) {
+        res.map_err(|err| signal("error", vec![Value::string(err)]))?
     } else {
-        cached_primary_selection_text()
+        cached_primary_selection_text().map(SelectionValue::Decoded)
     };
-    Ok(text.map(Value::string).unwrap_or(Value::NIL))
+    Ok(value.map(selection_value_to_lisp).unwrap_or(Value::NIL))
 }
 
 #[doc(hidden)]
@@ -435,11 +464,11 @@ fn direct_neomacs_primary_selection_owner(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args("neomacs-primary-selection-owner", &args, 0)?;
-    let owner = if let Some(res) = ctx.with_local_display_host(|_ctx, host| {
-        host.primary_selection_owner()
-            .map_err(|err| signal("error", vec![Value::string(err)]))
-    }) {
-        res?
+    let owner = if let Some(res) = ctx
+        .with_reclaim_suspended_for_display_host("stubs::primary_selection_owner", |host| {
+            host.primary_selection_owner()
+        }) {
+        res.map_err(|err| signal("error", vec![Value::string(err)]))?
     } else if cached_primary_selection_text().is_some() {
         SelectionOwner::ThisProcess
     } else {

@@ -1,0 +1,24 @@
+error[E0603]: module `cons_cell` is private
+  --> tests/cons_write_permit_ui/forge_bound_sink_from_validated.rs:27:34
+   |
+27 |     let _ = neovm_value::tagged::cons_cell::sink::BoundConsWriteSink::from_validated(sink);
+   |                                  ^^^^^^^^^        ------------------ struct `BoundConsWriteSink` is not publicly re-exported
+   |                                  |
+   |                                  private module
+   |
+note: the module `cons_cell` is defined here
+  --> $WORKSPACE/crates/neovm-value/src/tagged/mod.rs
+   |
+   | mod cons_cell;
+   | ^^^^^^^^^^^^^
+
+error[E0624]: associated function `from_validated` is private
+  --> tests/cons_write_permit_ui/forge_bound_sink_from_validated.rs:27:71
+   |
+27 |     let _ = neovm_value::tagged::cons_cell::sink::BoundConsWriteSink::from_validated(sink);
+   |                                                                       ^^^^^^^^^^^^^^ private associated function
+   |
+  ::: $WORKSPACE/crates/neovm-value/src/tagged/cons_cell/sink.rs
+   |
+   |     pub(in crate::tagged) const fn from_validated(sink: ConsWriteSink) -> Self {
+   |     -------------------------------------------------------------------------- private associated function defined here

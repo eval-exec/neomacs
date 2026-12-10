@@ -1599,18 +1599,24 @@ fn xpm_color_symbols_extraction_preserves_order_and_distinguishes_requests() {
         Value::cons(Value::string("col1"), Value::string("#000099")),
         Value::cons(Value::string("col2"), Value::string("#0000cc")),
     ]);
-    let req_yellow =
-        image_resolve_request_from_spec(&yellow_spec, ImageScaleEnvironment::default(), (0, 0))
-            .expect("yellow XPM request");
-    let req_yellow_copy = image_resolve_request_from_spec(
+    let req_yellow = standalone_image_resolve_request_from_spec(
+        &yellow_spec,
+        ImageScaleEnvironment::default(),
+        (0, 0),
+    )
+    .expect("yellow XPM request");
+    let req_yellow_copy = standalone_image_resolve_request_from_spec(
         &yellow_spec_copy,
         ImageScaleEnvironment::default(),
         (0, 0),
     )
     .expect("yellow copy XPM request");
-    let req_blue =
-        image_resolve_request_from_spec(&blue_spec, ImageScaleEnvironment::default(), (0, 0))
-            .expect("blue XPM request");
+    let req_blue = standalone_image_resolve_request_from_spec(
+        &blue_spec,
+        ImageScaleEnvironment::default(),
+        (0, 0),
+    )
+    .expect("blue XPM request");
 
     assert_eq!(req_yellow, req_yellow_copy);
     assert_eq!(hash_of(&req_yellow), hash_of(&req_yellow_copy));
@@ -2371,8 +2377,9 @@ fn image_request_preserves_first_repeated_numeric_dimensions() {
 
     // GNU image.c:image_spec_value selects the first occurrence before
     // compute_image_size interprets it; SVG's validator permits these keys.
-    let request = image_resolve_request_from_spec(&spec, ImageScaleEnvironment::default(), (0, 0))
-        .expect("SVG request with repeated generic dimensions");
+    let request =
+        standalone_image_resolve_request_from_spec(&spec, ImageScaleEnvironment::default(), (0, 0))
+            .expect("SVG request with repeated generic dimensions");
 
     assert_eq!(
         request.size,
@@ -2404,9 +2411,12 @@ fn image_request_ignores_uninterned_dimension_key_lookalikes() {
             items.extend([key, Value::fixnum(value)]);
         }
         let spec = Value::list(items);
-        let request =
-            image_resolve_request_from_spec(&spec, ImageScaleEnvironment::default(), (0, 0))
-                .expect("SVG request with a canonical height and an unrelated symbol");
+        let request = standalone_image_resolve_request_from_spec(
+            &spec,
+            ImageScaleEnvironment::default(),
+            (0, 0),
+        )
+        .expect("SVG request with a canonical height and an unrelated symbol");
 
         assert_eq!(
             request.size,
@@ -2428,8 +2438,9 @@ fn image_spec_parse_reduces_rotation_to_a_quarter_turn() {
         Value::keyword("rotation"),
         Value::fixnum(90),
     ]);
-    let request = image_resolve_request_from_spec(&spec, ImageScaleEnvironment::default(), (0, 0))
-        .expect("valid image spec");
+    let request =
+        standalone_image_resolve_request_from_spec(&spec, ImageScaleEnvironment::default(), (0, 0))
+            .expect("valid image spec");
     assert_eq!(request.rotation, ImageRotation::Quarter);
 }
 
@@ -2446,8 +2457,9 @@ fn image_spec_parses_frame_index_into_a_dedicated_type() {
         Value::fixnum(7),
     ]);
 
-    let request = image_resolve_request_from_spec(&spec, ImageScaleEnvironment::default(), (0, 0))
-        .expect("valid image spec");
+    let request =
+        standalone_image_resolve_request_from_spec(&spec, ImageScaleEnvironment::default(), (0, 0))
+            .expect("valid image spec");
 
     assert_eq!(request.frame, ImageFrameIndex::new(7));
 }
@@ -2465,7 +2477,7 @@ fn image_spec_parses_gnu_mask_intent_into_a_closed_policy() {
             Value::keyword(key),
             value,
         ]);
-        image_resolve_request_from_spec(&spec, ImageScaleEnvironment::default(), (0, 0))
+        standalone_image_resolve_request_from_spec(&spec, ImageScaleEnvironment::default(), (0, 0))
             .expect("valid image spec")
             .mask
     };
@@ -2506,7 +2518,7 @@ fn image_spec_parses_gnu_mask_intent_into_a_closed_policy() {
         Value::T,
     ]);
     assert_eq!(
-        image_resolve_request_from_spec(
+        standalone_image_resolve_request_from_spec(
             &legacy_precedence,
             ImageScaleEnvironment::default(),
             (0, 0),
@@ -2543,7 +2555,7 @@ fn image_request_uses_the_default_face_colors_like_gnu() {
         Value::keyword("file"),
         Value::string("/tmp/x.png"),
     ]);
-    let request = image_resolve_request_from_spec(
+    let request = standalone_image_resolve_request_from_spec(
         &spec,
         ImageScaleEnvironment::default(),
         table.default_face_colors(),
@@ -2774,24 +2786,33 @@ fn image_spec_animation_policy_parses_the_neomacs_extension() {
     let environment = ImageScaleEnvironment::default();
     let colors = (0x000000, 0xffffff);
 
-    let absent = image_resolve_request_from_spec(&spec(None), environment, colors)
+    let absent = standalone_image_resolve_request_from_spec(&spec(None), environment, colors)
         .expect("spec without :animation resolves");
     assert_eq!(absent.animation, ImageAnimationPolicy::disabled());
 
-    let enabled =
-        image_resolve_request_from_spec(&spec(Some(Value::symbol("t"))), environment, colors)
-            .expect(":animation t resolves");
+    let enabled = standalone_image_resolve_request_from_spec(
+        &spec(Some(Value::symbol("t"))),
+        environment,
+        colors,
+    )
+    .expect(":animation t resolves");
     assert_eq!(enabled.animation, ImageAnimationPolicy::enabled(None));
     assert_eq!(enabled.animation.fps(), None);
 
-    let capped =
-        image_resolve_request_from_spec(&spec(Some(Value::fixnum(12))), environment, colors)
-            .expect(":animation 12 resolves");
+    let capped = standalone_image_resolve_request_from_spec(
+        &spec(Some(Value::fixnum(12))),
+        environment,
+        colors,
+    )
+    .expect(":animation 12 resolves");
     assert_eq!(capped.animation, ImageAnimationPolicy::enabled(Some(12)));
 
-    let rejected =
-        image_resolve_request_from_spec(&spec(Some(Value::fixnum(0))), environment, colors)
-            .expect(":animation 0 resolves");
+    let rejected = standalone_image_resolve_request_from_spec(
+        &spec(Some(Value::fixnum(0))),
+        environment,
+        colors,
+    )
+    .expect(":animation 0 resolves");
     assert_eq!(rejected.animation, ImageAnimationPolicy::disabled());
 }
 
@@ -3363,7 +3384,7 @@ fn image_request_preserves_present_nil_height_before_later_number() {
         image_spec_properties(&items).find(|(key, _)| *key == ImageSpecKey::Height),
         Some((ImageSpecKey::Height, Value::NIL))
     );
-    let request = image_resolve_request_from_spec(
+    let request = standalone_image_resolve_request_from_spec(
         &Value::list(items),
         ImageScaleEnvironment::default(),
         (0, 0),

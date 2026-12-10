@@ -100,6 +100,8 @@ enum NativeBackend {
     /// The pump was built with the host attached; `start` receives the
     /// borrowed display host and nothing else.
     HostEffects,
+    #[cfg(any(test, feature = "test-support"))]
+    DelayedSelectionForTest(std::time::Duration),
     #[cfg(test)]
     Fixture(FixtureNativeDriver),
     #[cfg(test)]
@@ -205,6 +207,29 @@ impl NativeBackend {
                     _ => fatal_pump(),
                 }
             }
+            #[cfg(any(test, feature = "test-support"))]
+            Self::DelayedSelectionForTest(delay) => {
+                let _ = (native, host);
+                let (operation, completion) = crate::host_effect::native_pending::pair(
+                    key,
+                    ReadDeadline::At(Instant::now() + *delay + std::time::Duration::from_secs(5)),
+                    route,
+                );
+                let delay = *delay;
+                std::thread::spawn(move || {
+                    std::thread::sleep(delay);
+                    let _ = completion.complete(NativeOutcome::Reply(NativeReply::Returned(
+                        OwnedNativeData::SelectionReply(
+                            crate::host_effect::contracts::SelectionHostReply::Clipboard(Some(
+                                crate::host_effect::contracts::SelectionValueReply::Decoded(
+                                    "m2-pump-ok".to_owned(),
+                                ),
+                            )),
+                        ),
+                    )));
+                });
+                NativeAdapterStep::Pending(operation)
+            }
             #[cfg(test)]
             Self::Fixture(driver) => match driver(key, native, route) {
                 NativeAdapterStep::Complete(outcome) => NativeAdapterStep::Complete(outcome),
@@ -226,6 +251,8 @@ impl NativeBackend {
             #[cfg(test)]
             Self::Semantic(_) | Self::SemanticCleanup { .. } => SemanticContinuation::Semantic,
             Self::Closed | Self::HostEffects => SemanticContinuation::NativeOnly,
+            #[cfg(any(test, feature = "test-support"))]
+            Self::DelayedSelectionForTest(_) => SemanticContinuation::NativeOnly,
             #[cfg(test)]
             Self::Fixture(_) => SemanticContinuation::NativeOnly,
         }
@@ -249,6 +276,8 @@ impl NativeBackend {
                     let _ = (key, outcome, route);
                     fatal_pump()
                 }
+                #[cfg(any(test, feature = "test-support"))]
+                Self::DelayedSelectionForTest(_) => fatal_pump(),
                 #[cfg(test)]
                 Self::Fixture(_) => fatal_pump(),
             },
@@ -276,6 +305,8 @@ impl NativeBackend {
                 let _ = (key, ready, route);
                 fatal_pump()
             }
+            #[cfg(any(test, feature = "test-support"))]
+            Self::DelayedSelectionForTest(_) => fatal_pump(),
             #[cfg(test)]
             Self::Fixture(_) => fatal_pump(),
         }
@@ -299,6 +330,8 @@ impl NativeBackend {
                 let _ = (step, route);
                 fatal_pump()
             }
+            #[cfg(any(test, feature = "test-support"))]
+            Self::DelayedSelectionForTest(_) => fatal_pump(),
             #[cfg(test)]
             Self::Fixture(_) | Self::Semantic(_) => fatal_pump(),
         }
@@ -319,6 +352,8 @@ impl NativeBackend {
                 let _ = (key, outcome, route);
                 fatal_pump()
             }
+            #[cfg(any(test, feature = "test-support"))]
+            Self::DelayedSelectionForTest(_) => fatal_pump(),
             #[cfg(test)]
             Self::Fixture(_) | Self::Semantic(_) => fatal_pump(),
         }
@@ -390,6 +425,11 @@ impl MainNativePump {
         matches!(self.backend, NativeBackend::HostEffects)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn install_delayed_selection_for_test(&mut self, delay: std::time::Duration) {
+        self.backend = NativeBackend::DelayedSelectionForTest(delay);
+    }
+
     #[cfg(test)]
     pub(crate) fn install_fixture_driver(&mut self, driver: FixtureNativeDriver) {
         self.backend = NativeBackend::Fixture(driver);
@@ -420,6 +460,8 @@ impl MainNativePump {
             NativeBackend::Semantic(_) | NativeBackend::SemanticCleanup { .. } => {}
             NativeBackend::Closed => {}
             NativeBackend::HostEffects => self.backend = NativeBackend::Closed,
+            #[cfg(any(test, feature = "test-support"))]
+            NativeBackend::DelayedSelectionForTest(_) => self.backend = NativeBackend::Closed,
             #[cfg(test)]
             NativeBackend::Fixture(_) => self.backend = NativeBackend::Closed,
         }
@@ -519,12 +561,18 @@ impl MainNativePump {
     pub(crate) fn serve(
         &mut self,
         key: HostRequestKey,
+        tier: super::super::scheduler::ServiceTier,
         baton: TurnRight,
         control: &Control,
         receiver: &Receiver<Wake>,
         host: Option<&mut (dyn crate::emacs_core::eval::protocol::DisplayHost + 'static)>,
     ) -> ServiceReturn {
-        self.run(DriverTurn::Start { key, baton }, control, receiver, host)
+        self.run(
+            DriverTurn::Start { key, tier, baton },
+            control,
+            receiver,
+            host,
+        )
     }
 
     #[doc(hidden)]
@@ -725,24 +773,31 @@ impl MainNativePump {
         let _service_turn = control.enter_host_service_turn();
         loop {
             let baton = match turn {
-                DriverTurn::Start { key, baton } => {
-                    if let Some(native_request) = control.take_parallel_host_request(key) {
-                        // Hosted parallel-owner request (`PARALLEL-IN-HOSTED-r6`
-                        // §2.4-2.5): serve directly on Main's DisplayHost without
-                        // borrowing `!Sync GreenRuntime::parked`, then publish
-                        // the settlement under `Control::state()` and wake the
-                        // parallel owner's `OwnerWake`.
-                        baton.enter();
-                        let route = self.route(control);
-                        let host = host.as_mut().map(|host| &mut **host);
-                        let outcome = match self.backend.start(key, native_request, route, host) {
-                            NativeAdapterStep::Complete(outcome) => outcome,
-                            NativeAdapterStep::Pending(_) | NativeAdapterStep::RequiresOwner(_) => {
-                                fatal_pump()
-                            }
-                        };
-                        return control
-                            .complete_parallel_host_service(key, outcome, baton, receiver);
+                DriverTurn::Start { key, tier, baton } => {
+                    match tier {
+                        super::super::scheduler::ServiceTier::Parallel => {
+                            // Hosted parallel-owner request (`PARALLEL-IN-HOSTED-r6`
+                            // §2.4-2.5, `#22126` M1): discriminated strictly by
+                            // exhaustive `ServiceTier` match, never falling through
+                            // to Baton's `MainServiceTurn::from_main_wake` (`fatal_pump`).
+                            baton.enter();
+                            let outcome = if let Some(native_request) =
+                                control.take_parallel_host_request(key)
+                            {
+                                let route = self.route(control);
+                                let host = host.as_mut().map(|host| &mut **host);
+                                match self.backend.start(key, native_request, route, host) {
+                                    NativeAdapterStep::Complete(outcome) => outcome,
+                                    NativeAdapterStep::Pending(_)
+                                    | NativeAdapterStep::RequiresOwner(_) => fatal_pump(),
+                                }
+                            } else {
+                                NativeOutcome::HostClosed
+                            };
+                            return control
+                                .complete_parallel_host_service(key, outcome, baton, receiver);
+                        }
+                        super::super::scheduler::ServiceTier::Baton => {}
                     }
                     let service = MainServiceTurn::from_main_wake(key, baton, control, receiver);
                     let route = self.route(control);
@@ -864,8 +919,8 @@ impl MainNativePump {
             };
             let baton = match wake {
                 Wake::Resume(baton) => return ServiceReturn::ResumeMain(baton),
-                Wake::ServiceTurn { key, baton } => {
-                    turn = DriverTurn::Start { key, baton };
+                Wake::ServiceTurn { key, tier, baton } => {
+                    turn = DriverTurn::Start { key, tier, baton };
                     continue;
                 }
                 Wake::ContinuationTurn { key, baton } => {
@@ -873,8 +928,8 @@ impl MainNativePump {
                     continue;
                 }
                 Wake::OwnerStep { .. } => fatal_pump(),
-                Wake::MainJob { key, baton } => {
-                    return ServiceReturn::ResumeMainJob { key, baton };
+                Wake::MainJob { key, tier, baton } => {
+                    return ServiceReturn::ResumeMainJob { key, tier, baton };
                 }
                 Wake::NativePump { baton } => baton,
             };
@@ -899,10 +954,18 @@ impl MainNativePump {
                 receiver,
                 authority: PumpAuthority::Held(baton),
             };
-            let result = wait.wait_with(&mut handoff);
+            let mut events = polling::Events::new();
+            let result = wait.wait_with_events(&mut events, &mut handoff);
             // Native records never retain this lease, including while another
             // request is served or original main becomes ordinarily eligible.
             drop(wait);
+            // M2 (#22630): the native host-service pump shares the backend
+            // poller where `SIGNAL_KEY` is permanently `PollMode::Level`. Drain
+            // `SIGNAL_KEY` and fan out child-status/OS-signal wakeups through
+            // the same canonical path as `MainNative` so a `SIGCHLD` during a
+            // pump wait neither spins the pump nor leaves parked
+            // `ParallelSelect` workers asleep.
+            control.observe_main_native_signal_events(&events);
             match result {
                 Ok(ControlWakeOutcome::HostClosed(_)) | Err(_) => {
                     self.close();
@@ -916,13 +979,13 @@ impl MainNativePump {
             }
             turn = match handoff.into_wake() {
                 Wake::Resume(baton) => return ServiceReturn::ResumeMain(baton),
-                Wake::ServiceTurn { key, baton } => DriverTurn::Start { key, baton },
+                Wake::ServiceTurn { key, tier, baton } => DriverTurn::Start { key, tier, baton },
                 Wake::ContinuationTurn { key, baton } => {
                     DriverTurn::Continue { parent: key, baton }
                 }
                 Wake::OwnerStep { .. } => fatal_pump(),
-                Wake::MainJob { key, baton } => {
-                    return ServiceReturn::ResumeMainJob { key, baton };
+                Wake::MainJob { key, tier, baton } => {
+                    return ServiceReturn::ResumeMainJob { key, tier, baton };
                 }
                 Wake::NativePump { baton } => DriverTurn::Drive(baton),
             };
@@ -1025,6 +1088,7 @@ enum PumpLifecycle {
 enum DriverTurn {
     Start {
         key: HostRequestKey,
+        tier: super::super::scheduler::ServiceTier,
         baton: TurnRight,
     },
     Continue {
@@ -1091,6 +1155,20 @@ impl NativeWaitHandoff for PumpHandoff<'_> {
 
     fn continuation(&self) -> NativeWaitContinuation {
         NativeWaitContinuation::ReturnToDriver
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn physical_block_entered(&mut self) {
+        self.control.record_main_native_event_for_test(
+            super::super::scheduler::MainNativeWaitEvent::PhysicalBlockEntered,
+        );
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn physical_block_returned(&mut self) {
+        self.control.record_main_native_event_for_test(
+            super::super::scheduler::MainNativeWaitEvent::PhysicalBlockReturned,
+        );
     }
 }
 
@@ -1195,13 +1273,14 @@ impl OwnerReceive {
     pub fn serve(
         &mut self,
         key: HostRequestKey,
+        tier: super::super::scheduler::ServiceTier,
         baton: TurnRight,
         control: &Control,
         host: Option<&mut (dyn crate::emacs_core::eval::protocol::DisplayHost + 'static)>,
     ) -> ServiceReturn {
         match &mut self.state {
             ReceiveState::Main { channel, pump } => {
-                super::scheduling::serve_main_wake(key, baton, control, channel, pump, host)
+                super::scheduling::serve_main_wake(key, tier, baton, control, channel, pump, host)
             }
             ReceiveState::Worker(_) => fatal_pump(),
         }
@@ -1225,6 +1304,20 @@ impl OwnerReceive {
     pub(crate) fn install_host_effects(&mut self) -> bool {
         match &mut self.state {
             ReceiveState::Main { pump, .. } => pump.install_host_effects(),
+            ReceiveState::Worker(_) => false,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn install_delayed_selection_for_test(
+        &mut self,
+        delay: std::time::Duration,
+    ) -> bool {
+        match &mut self.state {
+            ReceiveState::Main { pump, .. } => {
+                pump.install_delayed_selection_for_test(delay);
+                true
+            }
             ReceiveState::Worker(_) => false,
         }
     }

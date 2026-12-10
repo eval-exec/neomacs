@@ -1,0 +1,23 @@
+# Standalone Loom verification workspace for G6 always-on QSBR/epoch
+# reclamation (`PVM-ARCHITECTURE.md` r7 §5.5).
+#
+# Compiles the exact production protocol (`neovm-value/.../qsbr_reclaim/protocol.rs`)
+# against `loom::sync` with zero `cfg(loom)` in production crates.
+[workspace]
+
+[package]
+name = "qsbr-reclaim-loom"
+version = "0.0.0"
+edition = "2024"
+publish = false
+autotests = false
+
+[[test]]
+name = "qsbr_reclaim_protocol"
+path = "tests/qsbr_reclaim_protocol.rs"
+
+[dev-dependencies]
+loom = "=0.7.2"
+
+[profile.test]
+opt-level = 1

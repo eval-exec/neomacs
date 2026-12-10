@@ -62,8 +62,8 @@ use neovm_value::tagged::value::{
 };
 use neovm_value::value::Value;
 
-const CONS_CAR_OFFSET: i32 = offset_of!(ConsCell, car) as i32;
-const CONS_CDR_OFFSET: i32 = offset_of!(ConsCell, cdr_or_next) as i32;
+const CONS_CAR_OFFSET: i32 = ConsCell::CAR_OFFSET as i32;
+const CONS_CDR_OFFSET: i32 = ConsCell::CDR_OFFSET as i32;
 const VECLIKE_TYPE_TAG_OFFSET: i32 = offset_of!(VecLikeHeader, type_tag) as i32;
 
 /// Compilation options for [`compile_opt_ssa`].

@@ -2597,6 +2597,10 @@ impl Context {
         args: LispArgVec,
         record_backtrace: bool,
     ) -> EvalResult {
+        debug_assert!(
+            !self.is_native_main_job_forbidding_lisp(),
+            "production NativeMainJob must never invoke Lisp functions (#21549 Condition 4)"
+        );
         crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("apply");
         self.maybe_quit_before_gc()?;
         self.enter_interpreted_eval_depth()?;
@@ -4297,6 +4301,10 @@ impl Context {
     }
 
     fn apply_named_bytecode_inner(&mut self, designator: Value, args: LispArgVec) -> EvalResult {
+        debug_assert!(
+            !self.is_native_main_job_forbidding_lisp(),
+            "production NativeMainJob must never invoke Lisp functions (#21549 Condition 4)"
+        );
         crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("apply");
         self.maybe_quit_before_gc()?;
         self.enter_interpreted_eval_depth()?;

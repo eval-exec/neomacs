@@ -56,6 +56,7 @@ pub mod symbol_table;
 
 mod cache_root_scan;
 pub mod condition_snapshots;
+mod cons_write_sink;
 mod mapped_spans;
 mod publication;
 #[cfg(test)]
@@ -1134,6 +1135,17 @@ pub struct TaggedHeap {
     /// waiting for the World to release them (`symbol_reclaim`). Trailing,
     /// so no pinned offset in `store_layout.rs` or `cold_gc.rs` moves.
     symbol_reclaim: symbol_reclaim::SymbolReclaim,
+    /// Always-on QSBR/epoch reclamation registry (G6). Trailing, so no pinned offset moves.
+    reclaim: std::sync::Arc<qsbr_reclaim::ReclaimRegistry>,
+    /// Active concurrent mark cycle registered with [`Self::reclaim`], if any.
+    active_reclaim_mark_cycle: Option<std::num::NonZeroU64>,
+    /// Immutable per-heap ITU cons-write sink bound once in
+    /// `WorldStorageBuilder::build`. Trailing, so no pinned offset moves.
+    cons_write_sink: std::sync::OnceLock<super::cons_cell::sink::BoundConsWriteSink>,
+    /// Authoritative per-heap ITU cons-write engagement flag (0 = off, 1 = engaged).
+    /// Mirrored as a fast-path hint into `StoreWindows::itu_engaged` (C1).
+    /// Trailing, so no pinned offset in `store_layout.rs` or `cold_gc.rs` moves.
+    itu_engaged: Cell<u8>,
 }
 
 impl Default for TaggedHeap {
@@ -1339,6 +1351,8 @@ impl TaggedHeap {
             sweep_bool_vector_page_end: 0,
             era_pool_shared: None,
             symbol_reclaim: symbol_reclaim::SymbolReclaim::default(),
+            cons_write_sink: std::sync::OnceLock::new(),
+            itu_engaged: Cell::new(0),
             sweep_cons_live_cells: 0,
             sweep_noncons_pending: std::ptr::null_mut(),
             sweep_noncons_live_bytes: 0,
@@ -1417,6 +1431,8 @@ impl TaggedHeap {
             card_table_base_5: Cell::new(0),
             card_table_base_6: Cell::new(0),
             card_table_base_7: Cell::new(0),
+            reclaim: qsbr_reclaim::ReclaimRegistry::new(),
+            active_reclaim_mark_cycle: None,
         };
         if knobs::concurrent_claims_on() {
             heap.install_concurrent_claims();
@@ -1579,9 +1595,7 @@ impl TaggedHeap {
         let old_threshold = self.gc_threshold;
         self.gc_threshold = new_threshold;
         if let Some(shared) = &self.era_pool_shared {
-            if era_cons_pool::gc_stress_env_enabled() {
-                shared.store_budget_and_advance_generation(0);
-            } else if new_threshold > old_threshold {
+            if new_threshold > old_threshold {
                 shared.credit_threshold_increase(new_threshold - old_threshold, new_threshold);
             } else if new_threshold < old_threshold {
                 shared.debit_bytes(old_threshold - new_threshold);
@@ -2804,6 +2818,9 @@ pub use mutator_registration::facade::*;
 pub(crate) use mutator_registration::{
     GenericProofEra as ProofEra, GenericProofEraFinishFailure as ProofEraFinishFailure,
 };
+
+pub mod qsbr_reclaim;
+pub use qsbr_reclaim::facade::*;
 
 mod alloc_region;
 mod era_cons_pool;

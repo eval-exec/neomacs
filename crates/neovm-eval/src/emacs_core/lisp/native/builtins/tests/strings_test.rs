@@ -780,3 +780,86 @@ fn format_maps_format_string_properties_across_conversion_fields_like_gnu() {
         );
     }
 }
+
+#[test]
+fn format_and_format_message_root_args_across_watcher_gc() {
+    use crate::emacs_core::eval::Context;
+    use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+    use neovm_value::intern::intern;
+
+    fn gc_watcher(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+        if args.get(2) == Some(&Value::symbol("let")) {
+            ctx.gc_collect_exact();
+            for i in 0..128 {
+                let _ = Value::string(format!("format-watcher-churn-{i:04}"));
+            }
+            ctx.gc_collect_exact();
+        }
+        Ok(Value::NIL)
+    }
+
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    ctx.setup_thread_locals();
+    let escape = intern("print-escape-nonascii");
+    ctx.obarray.set_symbol_value_id(escape, Value::NIL);
+    ctx.register_subr(SubrSpec::new(
+        "format-gc-watcher",
+        NativeFn::ContextVec(gc_watcher),
+        SubrArity::new(4, Some(4)),
+    ));
+    crate::emacs_core::advice::builtin_add_variable_watcher(
+        &mut ctx,
+        vec![
+            Value::from_sym_id(escape),
+            Value::symbol("format-gc-watcher"),
+        ],
+    )
+    .unwrap();
+
+    // Direct slice entry: format with %S followed by %s must keep args[0],
+    // args[1], and args[2] rooted across the watcher GC inside %S.
+    let fmt_args = [
+        Value::string("%S %s"),
+        Value::string("fresh-arg1"),
+        Value::string("fresh-arg2"),
+    ];
+    let res = builtin_format_slice(&mut ctx, &fmt_args).unwrap();
+    assert_eq!(
+        res.as_lisp_string().unwrap().as_bytes(),
+        br#""fresh-arg1" fresh-arg2"#
+    );
+
+    // Exact "%S" path reads args[0] text properties after format_object_in_state.
+    let exact_s_args = [Value::string("%S"), Value::string("fresh-exact-S")];
+    let exact_res = builtin_format_slice(&mut ctx, &exact_s_args).unwrap();
+    assert_eq!(
+        exact_res.as_lisp_string().unwrap().as_bytes(),
+        br#""fresh-exact-S""#
+    );
+
+    // Direct format-message slice entry with %S followed by %s.
+    let msg_args = [
+        Value::string("%S :: %s"),
+        Value::string("fresh-msg1"),
+        Value::string("fresh-msg2"),
+    ];
+    let msg_res = builtin_format_message_slice(&mut ctx, &msg_args).unwrap();
+    assert_eq!(
+        msg_res.as_lisp_string().unwrap().as_bytes(),
+        br#""fresh-msg1" :: fresh-msg2"#
+    );
+
+    // Lisp-level format and format-message with freshly allocated strings and
+    // non-string %s (list) triggering format_object_in_state.
+    let lisp_res = ctx
+        .eval_str(
+            r#"(list (format (concat "%S " "%s") (concat "fresh-" "one") (concat "fresh-" "two"))
+                     (format (concat "%s " "%s") (list (concat "fresh-" "car")) (concat "fresh-" "tail"))
+                     (format-message (concat "%S " "%s") (concat "fresh-" "m1") (concat "fresh-" "m2")))"#,
+        )
+        .unwrap();
+    assert_eq!(
+        crate::emacs_core::print::print_value(&lisp_res),
+        r#"("\"fresh-one\" fresh-two" "(fresh-car) fresh-tail" "\"fresh-m1\" fresh-m2")"#
+    );
+}

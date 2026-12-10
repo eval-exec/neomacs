@@ -124,16 +124,21 @@ impl<'era> MutatorPermit<'era> {
             let thread = std::thread::current().id();
             state.owner_thread = Some(thread);
             state.phase = EntryPhase::Running;
-            state.rendezvous.mode = if gate.rendezvous.phase == super::rendezvous::Phase::Idle {
+            let started_running = gate.rendezvous.phase == super::rendezvous::Phase::Idle;
+            state.rendezvous.mode = if started_running {
                 super::rendezvous::Mode::Running
             } else {
                 super::rendezvous::Mode::StartingStopped
             };
-            Ok((local, thread))
+            Ok((local, thread, started_running))
         })();
         match result {
-            Ok((local, thread)) => {
+            Ok((local, thread, started_running)) => {
                 self.armed = false;
+                let mut reclaim = self.registry.reclaim.register_owner(&self.entry);
+                if started_running {
+                    reclaim.enter_pin();
+                }
                 Ok(Mutator {
                     registry: self.registry,
                     entry: Arc::clone(&self.entry),
@@ -144,6 +149,7 @@ impl<'era> MutatorPermit<'era> {
                     run_admitted: false,
                     young_loan: false,
                     protocol: super::rendezvous::OwnerLocal::default(),
+                    reclaim: Some(Box::new(reclaim)),
                     _thread: PhantomData,
                 })
             }
@@ -240,6 +246,11 @@ pub struct Mutator<'era> {
     young_loan: bool,
     pub(super) protocol: super::rendezvous::OwnerLocal,
     _thread: PhantomData<Rc<()>>,
+    /// Per-owner always-on QSBR/epoch reclamation participant and `RetireBag`
+    /// (G6, `PVM-ARCHITECTURE.md` r7 §5.5). `None` ONLY while temporarily lent
+    /// to this same OS thread's attached `Context` during a serial turn so each
+    /// parallel owner thread owns exactly ONE participant across both roles.
+    pub(super) reclaim: Option<Box<super::super::qsbr_reclaim::ReclaimParticipant>>,
 }
 impl std::fmt::Debug for Mutator<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -471,6 +482,74 @@ impl<'era> Mutator<'era> {
         }
     }
 
+    /// Always-on QSBR/epoch reclamation participant owned by this mutator (G6).
+    #[inline]
+    pub fn reclaim(&self) -> &super::super::qsbr_reclaim::ReclaimParticipant {
+        self.reclaim
+            .as_deref()
+            .expect("Mutator ReclaimParticipant is lent to Context during serial turn")
+    }
+
+    /// Mutable access to this mutator's QSBR/epoch participant and `RetireBag`
+    /// (G6).
+    #[inline]
+    pub fn reclaim_mut(&mut self) -> &mut super::super::qsbr_reclaim::ReclaimParticipant {
+        self.reclaim
+            .as_deref_mut()
+            .expect("Mutator ReclaimParticipant is lent to Context during serial turn")
+    }
+
+    /// True iff this `Mutator`'s single `ReclaimParticipant` is currently lent
+    /// to an attached serial `Context` (Item 4 / N6).
+    #[inline]
+    pub fn reclaim_is_lent(&self) -> bool {
+        self.reclaim.is_none()
+    }
+
+    /// Temporarily lend this owner thread's single `ReclaimParticipant` to its
+    /// attached `Context` during a serial turn so the OS thread never creates
+    /// a second participant (Item 4).
+    #[inline]
+    pub fn take_reclaim_for_serial_turn(
+        &mut self,
+    ) -> Option<Box<super::super::qsbr_reclaim::ReclaimParticipant>> {
+        self.reclaim.take()
+    }
+
+    /// Return this owner thread's single `ReclaimParticipant` from its
+    /// `Context` when the serial turn detaches (Item 4).
+    #[inline]
+    pub fn restore_reclaim_from_serial_turn(
+        &mut self,
+        participant: Box<super::super::qsbr_reclaim::ReclaimParticipant>,
+    ) {
+        debug_assert!(
+            self.reclaim.is_none(),
+            "Mutator already holds its ReclaimParticipant"
+        );
+        self.reclaim = Some(participant);
+    }
+
+    /// Centrally ensure this owner's QSBR participant is pinned whenever it
+    /// enters or observes `Mode::Running` (including promotion from
+    /// `Mode::StartingStopped` via keeper's `finish_debt`, Item 2).
+    ///
+    /// Fails closed (N6) if the participant is currently lent/missing when an
+    /// owner enters parallel `Mode::Running` (`run_access`, `try_apply`,
+    /// `wait_started`).
+    #[inline]
+    pub(super) fn ensure_reclaim_pinned_for_running(&mut self) {
+        let reclaim = self.reclaim.as_deref_mut().expect(
+            "G6 N6 invariant violated: Mutator entered Mode::Running while its ReclaimParticipant is lent/missing",
+        );
+        reclaim.ensure_pinned();
+    }
+
+    /// Heap's always-on QSBR/epoch reclamation registry (G6).
+    #[inline]
+    pub fn reclaim_registry(&self) -> &Arc<super::super::qsbr_reclaim::ReclaimRegistry> {
+        &self.registry.reclaim
+    }
     /// Read-only raw pointer to this owner's cacheline-isolated safepoint poll
     /// word (`*const u64`, never `&AtomicU64`).
     ///
@@ -572,6 +651,10 @@ impl<'era> Mutator<'era> {
         if !PhaseLine::admissible(phase) {
             return Err(self.admission_backout());
         }
+        // Centrally pin QSBR before handing out `RunAccess` so an owner
+        // promoted from `Mode::StartingStopped` to `Mode::Running` by the
+        // keeper's `finish_debt` can never execute unpinned (Item 2).
+        self.ensure_reclaim_pinned_for_running();
         self.run_admitted = true;
         Ok(RunAccess {
             owner: self,

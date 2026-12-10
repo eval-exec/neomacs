@@ -5,8 +5,8 @@
 //!    `x-get-resource`, Popup/Tooltip `x-show-tip`/`x-hide-tip`, Neo
 //!    `neomacs-surface-create`/`destroy` + class-7 refusal on
 //!    `neomacs-frame-shader`, Xwidget, plus Selection/Clipboard and R4
-//!    redisplay) routed from a **parallel owner** (`neomacs-make-parallel-thread`
-//!    with `set_allow_hosted_parallel_era(true)`) to Main's `DisplayHost` on
+//!    redisplay) routed from a **parallel owner** (`neomacs-make-parallel-thread`)
+//!    to Main's `DisplayHost` on
 //!    Main's OS thread while Main is in `thread-join` AND while Main is in
 //!    `MainNative` (`sleep-for`).
 //! 2. **Row 2(b):** Forced exact `GC_STRESS` + cons/string/float slot-reuse
@@ -361,15 +361,24 @@ impl DisplayHost for ParallelHostSuite {
         *self.0.clipboard.borrow_mut() = text.map(str::to_owned);
         Ok(())
     }
-    fn clipboard_text(&mut self) -> Result<Option<String>, String> {
+    fn clipboard_text(
+        &mut self,
+    ) -> Result<Option<neomacs_display_protocol::SelectionValue>, String> {
         self.0.note("clipboard_text");
-        Ok(self.0.clipboard.borrow().clone())
+        Ok(self
+            .0
+            .clipboard
+            .borrow()
+            .clone()
+            .map(neomacs_display_protocol::SelectionValue::Decoded))
     }
     fn set_primary_selection_text(&mut self, _text: Option<&str>) -> Result<(), String> {
         self.0.note("set_primary_selection_text");
         Ok(())
     }
-    fn primary_selection_text(&mut self) -> Result<Option<String>, String> {
+    fn primary_selection_text(
+        &mut self,
+    ) -> Result<Option<neomacs_display_protocol::SelectionValue>, String> {
         self.0.note("primary_selection_text");
         Ok(None)
     }
@@ -537,7 +546,6 @@ fn hosted_parallel_suite() -> (Context, Rc<SuiteState>, FrameId) {
         .expect("green runtime starts");
     let state = Rc::new(SuiteState::new());
     ev.set_display_host(Box::new(ParallelHostSuite(Rc::clone(&state))));
-    ev.set_allow_hosted_parallel_era(true);
     let png = minimal_png_bytes(48, 24);
     ev.set_variable(
         "p1-test-png",
@@ -833,7 +841,6 @@ fn p1_s3b3_3a_and_3b_parallel_owner_opens_daemon_connection_and_first_gui_frame(
             .expect("valid display name");
             *state.connection.borrow_mut() = Some(daemon_identity.clone());
             ev.set_display_host(Box::new(ParallelHostSuite(Rc::clone(&state))));
-            ev.set_allow_hosted_parallel_era(true);
 
             // Foreign display refusal under curve and straight quoting styles leaves
             // initial terminal untouched.
@@ -917,7 +924,6 @@ fn p1_s3b3_3a_and_3b_parallel_owner_opens_daemon_connection_and_first_gui_frame(
         state2.primary_size.set(None);
         state2.opening_pending.set(true);
         ev2.set_display_host(Box::new(ParallelHostSuite(Rc::clone(&state2))));
-        ev2.set_allow_hosted_parallel_era(true);
 
         let combo_form = r#"(let* ((w (neomacs-make-parallel-thread
                                         (lambda ()
@@ -1018,7 +1024,6 @@ fn p1_s3b3_main_and_parallel_owner_racing_for_opening_frame_adopt_exactly_once()
         state.primary_size.set(None);
         state.opening_pending.set(true);
         ev.set_display_host(Box::new(ParallelHostSuite(Rc::clone(&state))));
-        ev.set_allow_hosted_parallel_era(true);
 
         let main_wait = if delay_main { "(sleep-for 0.005)" } else { "" };
         let race_form = format!(

@@ -57,7 +57,7 @@ impl From<WindowScrollUpdate> for ScrollPlan {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ScrollAmount {
     Rows(i64),
     Page(i64),
@@ -86,8 +86,16 @@ impl ScrollAmount {
         match arg {
             None => Self::Page(direction),
             Some(value) if value.is_nil() => Self::Page(direction),
-            Some(value) if value == Value::symbol("-") => Self::Page(-direction),
-            Some(value) => Self::Rows(value.as_fixnum().unwrap_or(1).saturating_mul(direction)),
+            Some(value) if neovm_value::value::eq_value(&value, &Value::symbol("-")) => {
+                Self::Page(-direction)
+            }
+            // Mirror GNU `scroll_command` (`src/window.c:7011-7015`):
+            // `XFIXNUM (Fprefix_numeric_value (n)) * direction` so raw list
+            // prefixes like `'(4)` (`C-u C-v`) and `'(16)` scroll by 4 / 16
+            // lines rather than 1.
+            Some(value) => Self::Rows(
+                neovm_value::prefix::prefix_numeric_value(&value).saturating_mul(direction),
+            ),
         }
     }
 
@@ -207,13 +215,19 @@ impl RowMeasurer {
             .ok()
             .and_then(|pixels| pixels.checked_add(line_height.max(1)))
             .ok_or_else(|| failure("Scroll measurement exceeds the pixel address space"))?;
-        let start = self.backtrack(eval, origin, 0)?;
+        let mut start = self.backtrack(eval, origin, 0)?;
+        let mut prev_progress: Option<(LispCharPos1, usize, Option<LispCharPos1>)> = None;
+        let mut widened_to_begv = false;
         loop {
             let snapshot = self
                 .pixel_rows(eval, start, height)?
                 .ok_or_else(|| failure("Scroll row producer disappeared"))?;
             let rows = snapshot_text_rows(&snapshot);
             let accessible = self.accessible(eval)?;
+            let last_end = rows.last().and_then(|row| row.end_buffer_pos);
+            let cur_progress = (start, rows.len(), last_end);
+            let made_no_progress = prev_progress == Some(cur_progress);
+            prev_progress = Some(cur_progress);
             if let Some(index) =
                 snapshot_row_index_for_pos_or_truncated_line(&rows, origin, accessible.end_lisp())
             {
@@ -245,9 +259,41 @@ impl RowMeasurer {
                         })
                         .ok_or_else(|| failure("Scroll row has no source position"));
                 }
-            } else if rows.last().and_then(|row| row.end_buffer_pos) == Some(accessible.end_lisp())
-            {
-                return Err(failure("Scroll origin is outside measured source coverage"));
+            } else if last_end == Some(accessible.end_lisp()) || made_no_progress {
+                // Note: on huge buffers, widening a forward pixel query to BEGV
+                // and geometrically doubling `height` can lay out up to ~2x the
+                // buffer before settling; this path is only entered on
+                // unexpected coverage gaps.
+                if !widened_to_begv && start > accessible.start_lisp() {
+                    start = accessible.start_lisp();
+                    widened_to_begv = true;
+                    prev_progress = None;
+                    continue;
+                }
+                debug_assert!(
+                    false,
+                    "Scroll origin {:?} is outside measured source coverage (start={:?}, rows={}, last_end={:?})",
+                    origin,
+                    start,
+                    rows.len(),
+                    last_end,
+                );
+                tracing::error!(
+                    "Scroll origin {:?} is outside measured source coverage (start={:?}, rows={}, last_end={:?}); degrading without signalling",
+                    origin,
+                    start,
+                    rows.len(),
+                    last_end,
+                );
+                let fallback = rows
+                    .iter()
+                    .find(|row| row.start_buffer_pos.is_some_and(|s| s >= origin))
+                    .or_else(|| rows.last())
+                    .and_then(|row| row.start_buffer_pos)
+                    .unwrap_or_else(|| {
+                        origin.clamp(accessible.start_lisp(), accessible.end_lisp())
+                    });
+                return Ok(ScrollTarget::from_position(fallback, accessible.end_lisp()));
             }
             height = height
                 .checked_mul(2)
@@ -336,6 +382,19 @@ impl RowMeasurer {
         .ok_or_else(|| failure("Scroll measurement exceeds the pixel address space"))?;
         let mut budget_height = min_walk_budget;
         let mut chunks_rev: Vec<WindowDisplaySnapshot> = Vec::new();
+        let mut prev_progress: Option<(LispCharPos1, usize, Option<LispCharPos1>)> = None;
+        let mut widened_to_begv = false;
+
+        enum BackwardPixelOutcome {
+            Settled(ScrollTarget),
+            Extend {
+                missing: u64,
+                lines: usize,
+                can_chain: bool,
+            },
+            WidenToBegv,
+            GrowBudget,
+        }
 
         loop {
             let snapshot = self
@@ -344,6 +403,10 @@ impl RowMeasurer {
             let accessible = self.accessible(eval)?;
             let outcome = {
                 let rows = snapshot_text_rows(&snapshot);
+                let last_end = rows.last().and_then(|row| row.end_buffer_pos);
+                let cur_progress = (start, rows.len(), last_end);
+                let made_no_progress = prev_progress == Some(cur_progress);
+                prev_progress = Some(cur_progress);
                 if let Some(index) = snapshot_row_index_for_pos_or_truncated_line(
                     &rows,
                     stop_pos,
@@ -367,7 +430,11 @@ impl RowMeasurer {
                             && eval.edit.buffers.get(self.buffer).is_some_and(|buffer| {
                                 is_clean_line_boundary(buffer, start, accessible)
                             });
-                        Err(Some((missing, lines, can_chain)))
+                        BackwardPixelOutcome::Extend {
+                            missing,
+                            lines,
+                            can_chain,
+                        }
                     } else {
                         let mut target = rows.iter().rposition(|row| row.y <= goal).unwrap_or(0);
                         // GNU rounds a backwards page to the nearer boundary if
@@ -387,23 +454,61 @@ impl RowMeasurer {
                                 ScrollTarget::from_position(position, accessible.end_lisp())
                             })
                             .ok_or_else(|| failure("Scroll row has no source position"))?;
-                        Ok(scroll_target)
+                        BackwardPixelOutcome::Settled(scroll_target)
                     }
-                } else if rows.last().and_then(|row| row.end_buffer_pos)
-                    == Some(accessible.end_lisp())
-                {
-                    return Err(failure("Scroll origin is outside measured source coverage"));
+                } else if last_end == Some(accessible.end_lisp()) || made_no_progress {
+                    if !widened_to_begv && start > accessible.start_lisp() {
+                        BackwardPixelOutcome::WidenToBegv
+                    } else {
+                        debug_assert!(
+                            false,
+                            "Backward scroll origin {:?} is outside measured source coverage (start={:?}, rows={})",
+                            stop_pos,
+                            start,
+                            rows.len(),
+                        );
+                        tracing::error!(
+                            "Backward scroll origin {:?} is outside measured source coverage (start={:?}, rows={}); degrading without signalling",
+                            stop_pos,
+                            start,
+                            rows.len(),
+                        );
+                        let fallback = rows
+                            .iter()
+                            .find(|row| row.start_buffer_pos.is_some_and(|s| s >= stop_pos))
+                            .or_else(|| rows.first())
+                            .and_then(|row| row.start_buffer_pos)
+                            .unwrap_or_else(|| {
+                                stop_pos.clamp(accessible.start_lisp(), accessible.end_lisp())
+                            });
+                        BackwardPixelOutcome::Settled(ScrollTarget::from_position(
+                            fallback,
+                            accessible.end_lisp(),
+                        ))
+                    }
                 } else {
-                    Err(None)
+                    BackwardPixelOutcome::GrowBudget
                 }
             };
             match outcome {
-                Ok(scroll_target) => {
+                BackwardPixelOutcome::Settled(scroll_target) => {
                     chunks_rev.push(snapshot);
                     chunks_rev.reverse();
                     return Ok((scroll_target, chunks_rev));
                 }
-                Err(Some((missing, lines, can_chain))) => {
+                BackwardPixelOutcome::WidenToBegv => {
+                    chunks_rev.clear();
+                    start = accessible.start_lisp();
+                    backtracked_lines = 1;
+                    widened_to_begv = true;
+                    prev_progress = None;
+                    continue;
+                }
+                BackwardPixelOutcome::Extend {
+                    missing,
+                    lines,
+                    can_chain,
+                } => {
                     let extra_budget = cols.map(|c| lines.saturating_mul(c).max(c));
                     if can_chain {
                         // Keep this measured chunk and advance `stop_pos` to
@@ -436,7 +541,7 @@ impl RowMeasurer {
                     }
                     continue;
                 }
-                Err(None) => {}
+                BackwardPixelOutcome::GrowBudget => {}
             }
             // The backtracked region exceeded `budget_height` (e.g. heavily
             // wrapped lines or tall images). If we backed up multiple lines,
@@ -2206,5 +2311,54 @@ fn select_candidate_point(
         CandidatePointResolution::Resolved(
             entries[last_idx].row.start_buffer_pos.expect("source row"),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ScrollAmount;
+    use neovm_value::value::Value;
+
+    #[test]
+    fn scroll_amount_from_argument_matches_gnu_prefix_numeric_value() {
+        let _eval = crate::test_utils::unit_context();
+        assert_eq!(ScrollAmount::from_argument(None, 1), ScrollAmount::Page(1));
+        assert_eq!(
+            ScrollAmount::from_argument(Some(Value::NIL), 1),
+            ScrollAmount::Page(1)
+        );
+        assert_eq!(
+            ScrollAmount::from_argument(Some(Value::symbol("-")), 1),
+            ScrollAmount::Page(-1)
+        );
+        assert_eq!(
+            ScrollAmount::from_argument(Some(Value::symbol("-")), -1),
+            ScrollAmount::Page(1)
+        );
+        let uninterned_minus = Value::from_sym_id(neovm_value::intern::make_uninterned_symbol("-"));
+        assert_eq!(
+            ScrollAmount::from_argument(Some(uninterned_minus), 1),
+            ScrollAmount::Rows(1)
+        );
+        assert_eq!(
+            ScrollAmount::from_argument(Some(Value::list(vec![Value::fixnum(4)])), 1),
+            ScrollAmount::Rows(4)
+        );
+        assert_eq!(
+            ScrollAmount::from_argument(Some(Value::list(vec![Value::fixnum(16)])), -1),
+            ScrollAmount::Rows(-16)
+        );
+        assert_eq!(
+            ScrollAmount::from_argument(Some(Value::list(vec![Value::fixnum(-4)])), 1),
+            ScrollAmount::Rows(-4)
+        );
+        assert_eq!(
+            ScrollAmount::from_argument(Some(Value::fixnum(-4)), -1),
+            ScrollAmount::Rows(4)
+        );
+        assert_eq!(
+            ScrollAmount::from_argument(Some(Value::list(vec![Value::symbol("foo")])), 1),
+            ScrollAmount::Rows(1)
+        );
     }
 }

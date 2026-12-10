@@ -682,10 +682,10 @@ mod tests {
     fn dropped_armed_permit_cannot_blacken_before_a_completed_cycle() {
         let mut heap = TaggedHeap::new();
         let image_child = heap.alloc_float(8.25);
-        let image = Box::into_raw(Box::new(ConsCell {
-            car: crate::tagged::header::ConsWord::new(image_child),
-            cdr_or_next: crate::tagged::header::ConsCdrWord::new(TaggedValue::NIL),
-        }));
+        let image = Box::into_raw(Box::new(ConsCell::new_unattached_for_test(
+            image_child,
+            TaggedValue::NIL,
+        )));
         // SAFETY: the leaked aligned initialized cell acts as a writable
         // mapped image and remains live longer than this heap. The fixture is
         // its only writer and the image points at this heap's live child.

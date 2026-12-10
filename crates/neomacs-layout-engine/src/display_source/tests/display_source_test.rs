@@ -2800,6 +2800,198 @@ fn absent_mouse_face_skips_overlay_extent_across_unrelated_empty_overlays() {
 }
 
 #[test]
+fn overlay_faces_and_properties_skip_absent_overlay_walks_and_preserve_order_914() {
+    use crate::buffer_source::mouse_face::{
+        overlay_mouse_face_property_query_count, overlay_mouse_face_sweep_start_count,
+        reset_overlay_mouse_face_property_query_count, reset_overlay_mouse_face_sweep_start_count,
+    };
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    eval.eval_str(
+        "(progn
+           (put 'ov-face-cat-914 'face 'category-face-914)
+           (put 'ov-face-cat-914 'priority 20))",
+    )
+    .expect("category face/priority");
+    let buffer_id = eval.buffer_manager().current_buffer().unwrap().id();
+    let active_window_id = 77u64;
+    let other_window_id = 88u64;
+    {
+        let buffer = eval.buffer_manager_mut().get_mut(buffer_id).unwrap();
+        buffer.insert("abcdef\n");
+
+        // Position 0: only a face-less overlay (must preserve OverlayPresence::Present).
+        let faceless_only = Value::make_overlay(neovm_core::heap_types::OverlayDataInit {
+            serial: preserved_overlay_serial(1),
+            plist: Value::list(vec![Value::symbol("magit-section"), Value::T]),
+            buffer: Some(buffer_id),
+            start: 0,
+            end: 1,
+            front_advance: false,
+            rear_advance: false,
+        });
+        buffer.overlays_mut().insert_overlay(faceless_only);
+
+        // Position 1: 1 face-bearing overlay + 19 face-less overlays (no mouse-face anywhere).
+        for i in 0..19u64 {
+            let extra = Value::make_overlay(neovm_core::heap_types::OverlayDataInit {
+                serial: preserved_overlay_serial(10 + i),
+                plist: Value::list(vec![Value::symbol("evaporate"), Value::T]),
+                buffer: Some(buffer_id),
+                start: 1,
+                end: 2,
+                front_advance: false,
+                rear_advance: false,
+            });
+            buffer.overlays_mut().insert_overlay(extra);
+        }
+        let single_face = Value::make_overlay(neovm_core::heap_types::OverlayDataInit {
+            serial: preserved_overlay_serial(50),
+            plist: Value::list(vec![
+                Value::symbol("face"),
+                Value::symbol("single-face-914"),
+            ]),
+            buffer: Some(buffer_id),
+            start: 1,
+            end: 2,
+            front_advance: false,
+            rear_advance: false,
+        });
+        buffer.overlays_mut().insert_overlay(single_face);
+
+        // Position 2: multiple face-bearing overlays with priority, category priority,
+        // and another-window filter.
+        let low = Value::make_overlay(neovm_core::heap_types::OverlayDataInit {
+            serial: preserved_overlay_serial(60),
+            plist: Value::list(vec![
+                Value::symbol("face"),
+                Value::symbol("low-face-914"),
+                Value::symbol("priority"),
+                Value::fixnum(10),
+            ]),
+            buffer: Some(buffer_id),
+            start: 2,
+            end: 3,
+            front_advance: false,
+            rear_advance: false,
+        });
+        let high_cat = Value::make_overlay(neovm_core::heap_types::OverlayDataInit {
+            serial: preserved_overlay_serial(61),
+            plist: Value::list(vec![
+                Value::symbol("category"),
+                Value::symbol("ov-face-cat-914"),
+            ]),
+            buffer: Some(buffer_id),
+            start: 2,
+            end: 3,
+            front_advance: false,
+            rear_advance: false,
+        });
+        let wrong_window = Value::make_overlay(neovm_core::heap_types::OverlayDataInit {
+            serial: preserved_overlay_serial(62),
+            plist: Value::list(vec![
+                Value::symbol("face"),
+                Value::symbol("other-win-face-914"),
+                Value::symbol("priority"),
+                Value::fixnum(100),
+                Value::symbol("window"),
+                Value::make_window(other_window_id),
+            ]),
+            buffer: Some(buffer_id),
+            start: 2,
+            end: 3,
+            front_advance: false,
+            rear_advance: false,
+        });
+        buffer.overlays_mut().insert_overlay(low);
+        buffer.overlays_mut().insert_overlay(high_cat);
+        buffer.overlays_mut().insert_overlay(wrong_window);
+    }
+
+    let buffer = eval.buffer_manager().get(buffer_id).unwrap();
+    let snapshot = LayoutBufferSnapshot::from_buffer_with_obarray(buffer, eval.variables());
+
+    // Pos 0: face-less overlay yields empty faces but non-empty sources (OverlayPresence::Present).
+    let at0 = crate::neovm_bridge::overlay_faces_at(
+        &snapshot,
+        EmacsBytePos::new(0),
+        Some(active_window_id),
+    );
+    assert!(at0.faces.is_empty());
+    assert!(!at0.into_sources(None).is_empty());
+
+    // Pos 1: 1 face-bearing overlay among 20 overlays.
+    let at1 = crate::neovm_bridge::overlay_faces_at(
+        &snapshot,
+        EmacsBytePos::new(1),
+        Some(active_window_id),
+    );
+    assert_eq!(
+        at1.faces.iter().map(|v| format!("{v}")).collect::<Vec<_>>(),
+        vec!["single-face-914".to_string()]
+    );
+
+    // Pos 2: ascending GNU priority order with category priority and window filtering.
+    let at2 = crate::neovm_bridge::overlay_faces_at(
+        &snapshot,
+        EmacsBytePos::new(2),
+        Some(active_window_id),
+    );
+    assert_eq!(
+        at2.faces.iter().map(|v| format!("{v}")).collect::<Vec<_>>(),
+        vec!["low-face-914".to_string(), "category-face-914".to_string()]
+    );
+    drop(snapshot);
+    drop(eval);
+
+    // Buffer without `category` or `mouse-face` on any overlay: cursor walk over
+    // pos 1 (20 overlays) must perform 0 mouse-face overlay queries/sweeps.
+    let mut eval_no_cat = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buf2_id = eval_no_cat.buffer_manager().current_buffer().unwrap().id();
+    {
+        let buf2 = eval_no_cat.buffer_manager_mut().get_mut(buf2_id).unwrap();
+        buf2.insert("ab\n");
+        for i in 0..20u64 {
+            let ov = Value::make_overlay(neovm_core::heap_types::OverlayDataInit {
+                serial: preserved_overlay_serial(100 + i),
+                plist: Value::list(vec![Value::symbol("face"), Value::symbol("bold")]),
+                buffer: Some(buf2_id),
+                start: 0,
+                end: 2,
+                front_advance: false,
+                rear_advance: false,
+            });
+            buf2.overlays_mut().insert_overlay(ov);
+        }
+    }
+    let buf2 = eval_no_cat.buffer_manager().get(buf2_id).unwrap();
+    let snap2 = LayoutBufferSnapshot::from_buffer(buf2);
+    let mut source = BufferTextSourceCursor::new(
+        buf2_id,
+        &snap2,
+        CharPos0::ZERO,
+        buf2.total_char_end_pos(),
+        RenderFaceRef::FaceId(FaceId::new(3)),
+    );
+    let mut resolver = SymbolFaceResolver;
+    let mut context = DisplaySourceContext::with_face_resolver(&mut resolver);
+    reset_overlay_mouse_face_property_query_count();
+    reset_overlay_mouse_face_sweep_start_count();
+    let items = std::iter::from_fn(|| source.next_item(&mut context)).collect::<Vec<_>>();
+    assert!(!items.is_empty());
+    assert_eq!(
+        overlay_mouse_face_property_query_count(),
+        0,
+        "face-only overlays must not trigger per-overlay mouse-face property queries"
+    );
+    assert_eq!(
+        overlay_mouse_face_sweep_start_count(),
+        0,
+        "face-only overlays must not start mouse-face overlay sweeps"
+    );
+}
+
+#[test]
 fn distinct_mouse_face_extents_keep_distinct_identities() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let buffer_id = eval.buffer_manager().current_buffer().unwrap().id();

@@ -32,6 +32,81 @@ fn c5_jit_epoch_total() -> u64 {
     crate::emacs_core::jit::stats::epoch::EpochCounters::snapshot().total()
 }
 
+/// Private origin for exact-tier fixtures. Own-crate tests call this directly;
+/// higher-crate callers retain the signed authority wrapper below.
+#[cfg(all(feature = "jit", any(test, feature = "test-support")))]
+pub(crate) fn install_exact_tier_leaf_for_test(
+    context: &mut crate::emacs_core::eval::Context,
+    function: neovm_value::value::Value,
+    tier: crate::emacs_core::jit::compile::opt_census::SelectedTier,
+) -> std::rc::Rc<crate::emacs_core::jit::compile::CompiledLeaf> {
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
+    use crate::emacs_core::jit::compile::lowering::RegallocPolicy;
+    use crate::emacs_core::jit::compile::opt_census::SelectedTier;
+    use crate::emacs_core::jit::compile::{
+        self, CompileRequest, OptAdmit, OptEarlyMode, OptMode, OptProfitMode,
+    };
+    use crate::emacs_core::jit::tier2::{CompileTier, T2Upgrade};
+    // This thread owns only compiler scalar overrides. The non-Send guard
+    // restores them on early return and assertion failures on this thread.
+    struct Settings(std::marker::PhantomData<std::rc::Rc<()>>);
+    static_assertions::assert_not_impl_any!(Settings: Send, Sync);
+    impl Drop for Settings {
+        fn drop(&mut self) {
+            compile::force_opt_for_test(None, None);
+            compile::force_opt_profit_for_test(None);
+            compile::force_opt_require_osr_for_test(None);
+            compile::force_opt_early_for_test(None);
+            crate::emacs_core::jit::stats::force_observe_for_test(Default::default());
+        }
+    }
+    let _settings = Settings(std::marker::PhantomData);
+    crate::emacs_core::jit::stats::force_observe_for_test(
+        crate::emacs_core::jit::stats::ObserveOverride {
+            entry_count: true,
+            ..Default::default()
+        },
+    );
+    let (mode, regalloc, request_tier, _selected) = match tier {
+        SelectedTier::Baseline => (
+            OptMode::Off,
+            RegallocPolicy::Auto,
+            CompileTier::Plain,
+            SelectedTier::Baseline,
+        ),
+        SelectedTier::Mir => (
+            OptMode::Legacy,
+            RegallocPolicy::Full,
+            CompileTier::Plain,
+            SelectedTier::Mir,
+        ),
+        SelectedTier::Opt => (
+            OptMode::Opt,
+            RegallocPolicy::Full,
+            CompileTier::Upgrade(T2Upgrade::Feedback),
+            SelectedTier::Opt,
+        ),
+        SelectedTier::Aot => panic!("exact-tier fixture cannot compile AOT"),
+    };
+    compile::force_opt_for_test(Some(mode), Some(OptAdmit::ALL));
+    compile::force_opt_profit_for_test(Some(OptProfitMode::Off));
+    compile::force_opt_require_osr_for_test(Some(false));
+    compile::force_opt_early_for_test(Some(OptEarlyMode::Off));
+    let source = function.get_bytecode_data().expect("rooted source");
+    let leaf = compile::compile_bytecode_function_requested(
+        source,
+        Some(context.obarray()),
+        CompileRequest {
+            regalloc,
+            bypass_profit_gate: true,
+            origin: crate::emacs_core::jit::stats::CompileOrigin::Direct,
+            tier: request_tier,
+        },
+    )
+    .expect("exact requested native tier compiles");
+    crate::emacs_core::jit::cache::install_leaf_for_test(context, source, leaf)
+}
+
 /// TA2 authority fence.
 pub mod authority {
     /// FENCE (#77u both-config rows): force the single-point production
@@ -1393,76 +1468,19 @@ pub mod authority {
         function: neovm_value::value::Value,
         tier: ExactTier,
     ) -> ExactTierWitness {
-        use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
-        use crate::emacs_core::jit::compile::lowering::RegallocPolicy;
         use crate::emacs_core::jit::compile::opt_census::SelectedTier;
-        use crate::emacs_core::jit::compile::{
-            self, CompileRequest, OptAdmit, OptEarlyMode, OptMode, OptProfitMode,
+        let requested = match tier {
+            ExactTier::Baseline => SelectedTier::Baseline,
+            ExactTier::Mir => SelectedTier::Mir,
+            ExactTier::Opt => SelectedTier::Opt,
         };
-        use crate::emacs_core::jit::tier2::{CompileTier, T2Upgrade};
-        // This thread owns only compiler scalar overrides. The non-Send guard
-        // restores them on early return and assertion failures on this thread.
-        struct Settings(std::marker::PhantomData<std::rc::Rc<()>>);
-        static_assertions::assert_not_impl_any!(Settings: Send, Sync);
-        impl Drop for Settings {
-            fn drop(&mut self) {
-                compile::force_opt_for_test(None, None);
-                compile::force_opt_profit_for_test(None);
-                compile::force_opt_require_osr_for_test(None);
-                compile::force_opt_early_for_test(None);
-                crate::emacs_core::jit::stats::force_observe_for_test(Default::default());
-            }
-        }
-        let _settings = Settings(std::marker::PhantomData);
-        crate::emacs_core::jit::stats::force_observe_for_test(
-            crate::emacs_core::jit::stats::ObserveOverride {
-                entry_count: true,
-                ..Default::default()
-            },
-        );
-        let (mode, regalloc, request_tier, _selected) = match tier {
-            ExactTier::Baseline => (
-                OptMode::Off,
-                RegallocPolicy::Auto,
-                CompileTier::Plain,
-                SelectedTier::Baseline,
-            ),
-            ExactTier::Mir => (
-                OptMode::Legacy,
-                RegallocPolicy::Full,
-                CompileTier::Plain,
-                SelectedTier::Mir,
-            ),
-            ExactTier::Opt => (
-                OptMode::Opt,
-                RegallocPolicy::Full,
-                CompileTier::Upgrade(T2Upgrade::Feedback),
-                SelectedTier::Opt,
-            ),
-        };
-        compile::force_opt_for_test(Some(mode), Some(OptAdmit::ALL));
-        compile::force_opt_profit_for_test(Some(OptProfitMode::Off));
-        compile::force_opt_require_osr_for_test(Some(false));
-        compile::force_opt_early_for_test(Some(OptEarlyMode::Off));
-        let source = function.get_bytecode_data().expect("rooted source");
-        let leaf = compile::compile_bytecode_function_requested(
-            source,
-            Some(context.obarray()),
-            CompileRequest {
-                regalloc,
-                bypass_profit_gate: true,
-                origin: crate::emacs_core::jit::stats::CompileOrigin::Direct,
-                tier: request_tier,
-            },
-        )
-        .expect("exact requested native tier compiles");
+        let leaf = super::install_exact_tier_leaf_for_test(context, function, requested);
         let observed = match leaf.selected_tier() {
             SelectedTier::Baseline => ExactTier::Baseline,
             SelectedTier::Mir => ExactTier::Mir,
             SelectedTier::Opt => ExactTier::Opt,
             other => panic!("unexpected selected tier: {other:?}"),
         };
-        let leaf = crate::emacs_core::jit::cache::install_leaf_for_test(context, source, leaf);
         ExactTierWitness {
             selected: observed,
             leaf,

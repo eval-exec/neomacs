@@ -653,7 +653,7 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         let byte = self.byte_pos(char_pos);
         let prop_change = self
             .buffer
-            .layout_next_text_prop_change_after_emacs_byte_pos(byte)
+            .layout_next_text_prop_boundary_after_emacs_byte_pos(byte)
             .map(|byte_pos| self.buffer.layout_emacs_byte_pos_to_char_pos(byte_pos))
             .unwrap_or(self.end);
         let overlay_change = self
@@ -745,7 +745,9 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         // Overlay faces come from the shared ascending-priority collector.
         // Preserve the complete logical source stack so the resolver merges
         // every lface attribute before realizing inverse-video once.
-        let sources = crate::neovm_bridge::overlay_faces_at(self.buffer, bytepos, self.window_id)
+        let sources = self
+            .face_property
+            .overlay_faces_at(self.buffer, bytepos, self.window_id)
             .into_sources(text_face);
         context.resolve_face_sources(self.base_face, &sources)
     }

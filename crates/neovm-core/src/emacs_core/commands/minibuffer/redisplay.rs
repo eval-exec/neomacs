@@ -41,6 +41,7 @@ pub(super) fn activate(
         minibuf_id,
         entry_level,
     )?;
+    let _ = eval.select_current_buffer(minibuf_id, neovm_edit::buffer::BufferRecording::Recorded);
     if let Some(window) = eval
         .frame_manager_mut()
         .get_mut(owner)

@@ -1204,3 +1204,20 @@ fn conflicting_resolved_binding_leaves_caller_slot_and_publication_unchanged() {
     assert_eq!(attempt.faces(), before);
     assert_eq!(attempt.use_face(&unchanged.realized(None)).unwrap(), id);
 }
+
+#[test]
+fn faces_differing_only_in_fontset_get_distinct_realization_identities() {
+    let mut attempt = FrameFaceArena::default().begin_attempt();
+    let base = crate::neovm_bridge::ResolvedFace::default();
+    let mut with_fontset = base.clone();
+    with_fontset.font_fontset = Some(std::sync::Arc::from(
+        "-*-*-*-*-*-*-*-*-*-*-*-*-fontset-custom",
+    ));
+    let id_base = crate::display_row::face_state::stable_face_id_for_resolved(&mut attempt, &base);
+    let id_custom =
+        crate::display_row::face_state::stable_face_id_for_resolved(&mut attempt, &with_fontset);
+    assert_ne!(
+        id_base, id_custom,
+        "faces differing only in :fontset must not collapse onto the same FaceId"
+    );
+}

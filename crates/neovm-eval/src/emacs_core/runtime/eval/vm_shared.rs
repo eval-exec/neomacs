@@ -353,7 +353,7 @@ impl Context {
             // GNU `command_loop_1` only realigns `current_buffer` with
             // `selected_window` via `set_buffer_internal`; it does not call
             // `record_buffer`.
-            self.edit.buffers.switch_current_unrecorded(buffer_id);
+            let _ = self.select_current_buffer(buffer_id, super::BufferRecording::Unrecorded);
             if let Some(buffer) = self.edit.buffers.get(buffer_id) {
                 let byte_pos = buffer.lisp_pos_to_emacs_byte_pos(point);
                 let _ = self

@@ -137,7 +137,9 @@ impl DisplayHost for FailingClipboardDisplayHost {
         Err("system clipboard unavailable".to_owned())
     }
 
-    fn clipboard_text(&mut self) -> Result<Option<String>, String> {
+    fn clipboard_text(
+        &mut self,
+    ) -> Result<Option<neomacs_display_protocol::SelectionValue>, String> {
         Err("system clipboard unavailable".to_owned())
     }
 
@@ -145,7 +147,9 @@ impl DisplayHost for FailingClipboardDisplayHost {
         Err("system clipboard unavailable".to_owned())
     }
 
-    fn primary_selection_text(&mut self) -> Result<Option<String>, String> {
+    fn primary_selection_text(
+        &mut self,
+    ) -> Result<Option<neomacs_display_protocol::SelectionValue>, String> {
         Err("system clipboard unavailable".to_owned())
     }
 
@@ -1968,6 +1972,109 @@ fn x_open_connection_publishes_gnu_window_identity_for_x11_and_wayland() {
         assert_eq!(
             display_string_text(&eval.eval_str("x-resource-name").unwrap()).as_deref(),
             Some(raw_name)
+        );
+    }
+}
+
+#[test]
+fn x_open_connection_windows_strips_exe_from_invocation_and_resource_name() {
+    crate::test_utils::init_test_tracing();
+
+    struct IdentityRecordingHost {
+        identity: GraphicalDisplayIdentity,
+        recorded: Arc<Mutex<Vec<(String, String)>>>,
+    }
+
+    impl DisplayHost for IdentityRecordingHost {
+        fn graphical_connection_identity(
+            &self,
+            display: Option<&str>,
+        ) -> Result<Option<GraphicalDisplayIdentity>, String> {
+            if display.is_some_and(|d| d != self.identity.terminal_name()) {
+                return Err("refused".to_owned());
+            }
+            Ok(Some(self.identity.clone()))
+        }
+
+        fn set_gui_window_identity(&mut self, instance: &str, class: &str) {
+            self.recorded
+                .lock()
+                .unwrap()
+                .push((instance.to_owned(), class.to_owned()));
+        }
+
+        fn realize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    // GNU `src/w32fns.c:7205-7216` (`Fx_open_connection`): strip from the last
+    // '.' onward from `invocation-name` (removing `.exe`), derive default
+    // `x-resource-name` from the stripped name (never `"neomacs-exe"`), and
+    // run `validate_x_resource_name()`.
+    for (
+        initial_invocation,
+        initial_x_resource_name,
+        expected_invocation,
+        expected_resource_name,
+    ) in [
+        // Direct open with nil x-resource-name
+        ("neomacs.exe", None, "neomacs", "neomacs"),
+        // neo-win.el pre-populated x-resource-name with "[.*]" -> "-"
+        ("neomacs.exe", Some("neomacs-exe"), "neomacs", "neomacs"),
+        ("NEOMACS.EXE", Some("NEOMACS-EXE"), "NEOMACS", "NEOMACS"),
+        // Versioned executable: strrchr strips only ".exe", then
+        // validate_x_resource_name turns remaining dots into '_'.
+        (
+            "neomacs-0.0.22.exe",
+            Some("neomacs-0-0-22-exe"),
+            "neomacs-0.0.22",
+            "neomacs-0_0_22",
+        ),
+        // Explicit -name custom is preserved and validated.
+        ("neomacs.exe", Some("custom"), "neomacs", "custom"),
+        ("neomacs.exe", Some("my.app"), "neomacs", "my_app"),
+        // Already stripped invocation-name stays unchanged.
+        ("neomacs", Some("neomacs"), "neomacs", "neomacs"),
+    ] {
+        let mut eval = x_open_connection_test_context();
+        eval.set_variable("invocation-name", Value::string(initial_invocation));
+        if let Some(name) = initial_x_resource_name {
+            eval.set_variable("x-resource-name", Value::string(name));
+        } else {
+            eval.set_variable("x-resource-name", Value::NIL);
+        }
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        eval.set_display_host(Box::new(IdentityRecordingHost {
+            identity: GraphicalDisplayIdentity::named(GraphicalBackend::Windows, "w32").unwrap(),
+            recorded: Arc::clone(&recorded),
+        }));
+        assert!(
+            builtin_x_open_connection(&mut eval, vec![Value::string("w32")])
+                .unwrap()
+                .is_nil()
+        );
+        assert_eq!(
+            display_string_text(&eval.eval_str("invocation-name").unwrap()).as_deref(),
+            Some(expected_invocation),
+            "invocation-name for ({initial_invocation:?}, {initial_x_resource_name:?})"
+        );
+        assert_eq!(
+            display_string_text(&eval.eval_str("x-resource-name").unwrap()).as_deref(),
+            Some(expected_resource_name),
+            "x-resource-name for ({initial_invocation:?}, {initial_x_resource_name:?})"
+        );
+        assert_eq!(
+            display_string_text(&eval.eval_str("x-resource-class").unwrap()).as_deref(),
+            Some("Emacs")
+        );
+        assert_eq!(
+            recorded.lock().unwrap().as_slice(),
+            &[(expected_resource_name.to_owned(), "Emacs".to_owned())]
         );
     }
 }

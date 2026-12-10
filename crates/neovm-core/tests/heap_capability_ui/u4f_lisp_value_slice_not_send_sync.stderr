@@ -20,15 +20,10 @@ note: required because it appears within the type `UnsafeCell<TaggedValue>`
   |
   | pub struct UnsafeCell<T: ?Sized> {
   |            ^^^^^^^^^^
-note: required because it appears within the type `ConsWord`
- --> $WORKSPACE/crates/neovm-value/src/tagged/header.rs
-  |
-  | pub struct ConsWord(UnsafeCell<TaggedValue>);
-  |            ^^^^^^^^
 note: required because it appears within the type `AtomicTaggedValue`
  --> $WORKSPACE/crates/neovm-value/src/tagged/header/atomic_value.rs
   |
-  | pub struct AtomicTaggedValue(ConsWord);
+  | pub struct AtomicTaggedValue(UnsafeCell<TaggedValue>);
   |            ^^^^^^^^^^^^^^^^^
   = note: required because it appears within the type `[AtomicTaggedValue]`
 note: required because it appears within the type `LispValueSlice`
@@ -49,15 +44,10 @@ error[E0277]: `UnsafeCell<TaggedValue>` cannot be shared between threads safely
   |                   ^^^^^^^^^^^^^^ `UnsafeCell<TaggedValue>` cannot be shared between threads safely
   |
   = help: within `LispValueSlice`, the trait `std::marker::Sync` is not implemented for `UnsafeCell<TaggedValue>`
-note: required because it appears within the type `ConsWord`
- --> $WORKSPACE/crates/neovm-value/src/tagged/header.rs
-  |
-  | pub struct ConsWord(UnsafeCell<TaggedValue>);
-  |            ^^^^^^^^
 note: required because it appears within the type `AtomicTaggedValue`
  --> $WORKSPACE/crates/neovm-value/src/tagged/header/atomic_value.rs
   |
-  | pub struct AtomicTaggedValue(ConsWord);
+  | pub struct AtomicTaggedValue(UnsafeCell<TaggedValue>);
   |            ^^^^^^^^^^^^^^^^^
   = note: required because it appears within the type `[AtomicTaggedValue]`
 note: required because it appears within the type `LispValueSlice`
@@ -78,15 +68,10 @@ error[E0277]: `UnsafeCell<TaggedValue>` cannot be shared between threads safely
   |                   ^^^^^^^^^^^^^^^^^^^^^^ `UnsafeCell<TaggedValue>` cannot be shared between threads safely
   |
   = help: within `AtomicTaggedValue`, the trait `std::marker::Sync` is not implemented for `UnsafeCell<TaggedValue>`
-note: required because it appears within the type `ConsWord`
- --> $WORKSPACE/crates/neovm-value/src/tagged/header.rs
-  |
-  | pub struct ConsWord(UnsafeCell<TaggedValue>);
-  |            ^^^^^^^^
 note: required because it appears within the type `AtomicTaggedValue`
  --> $WORKSPACE/crates/neovm-value/src/tagged/header/atomic_value.rs
   |
-  | pub struct AtomicTaggedValue(ConsWord);
+  | pub struct AtomicTaggedValue(UnsafeCell<TaggedValue>);
   |            ^^^^^^^^^^^^^^^^^
   = note: required for `std::slice::Iter<'_, AtomicTaggedValue>` to implement `Send`
 note: required because it appears within the type `LispValueSliceIter<'_>`
@@ -107,15 +92,10 @@ error[E0277]: `UnsafeCell<TaggedValue>` cannot be shared between threads safely
    |                   ^^^^^^^^^^^^^^^^^^^^^^ `UnsafeCell<TaggedValue>` cannot be shared between threads safely
    |
    = help: within `AtomicTaggedValue`, the trait `std::marker::Sync` is not implemented for `UnsafeCell<TaggedValue>`
-note: required because it appears within the type `ConsWord`
-  --> $WORKSPACE/crates/neovm-value/src/tagged/header.rs
-   |
-   | pub struct ConsWord(UnsafeCell<TaggedValue>);
-   |            ^^^^^^^^
 note: required because it appears within the type `AtomicTaggedValue`
   --> $WORKSPACE/crates/neovm-value/src/tagged/header/atomic_value.rs
    |
-   | pub struct AtomicTaggedValue(ConsWord);
+   | pub struct AtomicTaggedValue(UnsafeCell<TaggedValue>);
    |            ^^^^^^^^^^^^^^^^^
    = note: required for `std::slice::Iter<'_, AtomicTaggedValue>` to implement `std::marker::Sync`
 note: required because it appears within the type `LispValueSliceIter<'_>`

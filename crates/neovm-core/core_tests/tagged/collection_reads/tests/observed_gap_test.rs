@@ -11,8 +11,8 @@ use crate::emacs_core::jit::compile::{
     neovm_jit_setcdr_collection as neovm_jit_setcdr,
 };
 use crate::heap_types::LispString;
-use crate::tagged::gc::{BarrierWindow, neovm_jit_unobserved_collection_owner, set_tagged_heap};
-use crate::tagged::header::{ConsCdrWord, ConsCell, ConsWord};
+use crate::tagged::gc::{BarrierWindow, neovm_jit_unobserved_collection_owner};
+use crate::tagged::header::{ConsCell, ConsWord};
 use crate::tagged::value::TAG_MASK;
 use neovm_value::test_support::authority::{
     set_concurrent_active_for_test, take_satb_shared_for_test,
@@ -259,12 +259,16 @@ fn observed_heap_switch_dump_change_discards_empty_gap() {
     let mut second = context();
     // This valid writable image allocation outlives both heaps, as an actual
     // pdump mapping does. No fabricated header or non-object address is used.
-    let image = Box::leak(Box::new(ConsCell {
-        car: ConsWord::new(TaggedValue::make_int(7)),
-        cdr_or_next: ConsCdrWord::new(TaggedValue::NIL),
-    }));
+    let image = Box::leak(Box::new(ConsCell::new_unattached_for_test(
+        TaggedValue::make_int(7),
+        TaggedValue::NIL,
+    )));
     // SAFETY: serial test setup; the WorldView is used in place and never swapped.
-    unsafe { unsafe { second.tagged_heap_mut() }.register_mapped_cons_range(image, 1) };
+    unsafe {
+        second
+            .tagged_heap_mut()
+            .register_mapped_cons_range(image, 1)
+    };
     let dump = second.tagged_heap().collection_dump_window();
     assert_ne!(dump, BarrierWindow::NONE);
     assert!(
@@ -572,4 +576,87 @@ fn observed_alternating_interior_and_growth_cons_stores_do_not_expand_hull_gate(
         !endpoints.unchanged(),
         "the hull still covers live observed cells"
     );
+}
+
+#[test]
+fn observed_itu_engaged_blocks_unobserved_gap_refinement_and_keeps_all_window() {
+    use neovm_value::tagged::mutate::{
+        ConsPrepareDecision, ConsSlot, ConsWriteSink, ConsWriteSinkVtable, ConsWriteTicket,
+    };
+    use std::ptr::NonNull;
+
+    unsafe extern "C" fn nop_prepare(_: NonNull<()>, _: usize, _: ConsSlot) -> ConsPrepareDecision {
+        ConsPrepareDecision::Unwatched
+    }
+    unsafe extern "C" fn nop_premark(_: NonNull<()>, _: usize, _: ConsSlot, _: ConsWriteTicket) {}
+    unsafe extern "C" fn nop_publish(_: NonNull<()>, _: usize, _: ConsSlot, _: ConsWriteTicket) {}
+    unsafe extern "C" fn nop_cancel(_: NonNull<()>, _: ConsWriteTicket) {}
+    unsafe extern "C" fn nop_bump(_: NonNull<()>, _: usize, _: ConsSlot) {}
+    unsafe extern "C" fn nop_complete(_: NonNull<()>, _: usize, _: ConsSlot) {}
+
+    static NOP_VTABLE: ConsWriteSinkVtable = ConsWriteSinkVtable {
+        prepare: nop_prepare,
+        premark: nop_premark,
+        publish: nop_publish,
+        cancel: nop_cancel,
+        bump_overflow: nop_bump,
+        complete_overflow: nop_complete,
+    };
+
+    crate::test_utils::init_test_tracing();
+    let _mode = ObservedMode::begin();
+    let mut context = context();
+
+    // 1. Discriminating baseline BEFORE ITU engages: with an active Observed
+    //    collection envelope whose hull covers `target1`, `neovm_jit_unobserved_collection_owner`
+    //    MUST return 1 (admitting gap refinement).
+    let [left1, target1, right1] = rooted_cons_triplet(&mut context);
+    let (_, cert1) = capture(|| (left1.cons_car(), right1.cons_car()));
+    assert!(cert1.expect("coherent baseline capture").unchanged());
+    assert!(!unsafe { is_observed(target1.bits()) });
+    assert!(
+        context
+            .tagged_heap()
+            .jit_barrier_window_for_test()
+            .covers(address(target1)),
+        "active observed hull must cover baseline target1"
+    );
+    assert_eq!(
+        unsafe { neovm_jit_unobserved_collection_owner(target1.bits() as i64) },
+        1,
+        "without ITU engaged, an unobserved interior cons must admit gap refinement"
+    );
+
+    // 2. Engage ITU on this heap (install sink if not already bound, then engage).
+    {
+        let heap = unsafe { context.tagged_heap_mut() };
+        let sink = ConsWriteSink::new(heap.heap_identity(), 1, &NOP_VTABLE, NonNull::dangling());
+        let _ = unsafe { heap.install_cons_write_sink(sink) };
+        unsafe { heap.set_itu_cons_engaged(true) }.expect("engage ITU");
+    }
+    assert_eq!(
+        context.tagged_heap().jit_barrier_window_for_test(),
+        BarrierWindow::ALL
+    );
+
+    // 3. Allocate a second triplet inside a live Observed envelope covering
+    //    `target2`. Deleting the `itu_cons_engaged_from_raw` guard at
+    //    `barrier_window.rs:745` causes this call to return 1 instead of 0.
+    let [left2, target2, right2] = rooted_cons_triplet(&mut context);
+    let (_, cert2) = capture(|| (left2.cons_car(), right2.cons_car()));
+    assert!(cert2.expect("coherent engaged capture").unchanged());
+    assert!(!unsafe { is_observed(target2.bits()) });
+    assert_eq!(
+        unsafe { neovm_jit_unobserved_collection_owner(target2.bits() as i64) },
+        0,
+        "L-b: engaged ITU MUST refuse unobserved gap refinement even under an active Observed hull"
+    );
+    assert_eq!(
+        context.tagged_heap().jit_barrier_window_for_test(),
+        BarrierWindow::ALL,
+        "L-b: engaged ITU MUST keep HEAP_JIT_BARRIER pinned to BarrierWindow::ALL"
+    );
+
+    // Cleanly disengage before Context drop.
+    unsafe { context.tagged_heap_mut().set_itu_cons_engaged(false) }.expect("disengage ITU");
 }

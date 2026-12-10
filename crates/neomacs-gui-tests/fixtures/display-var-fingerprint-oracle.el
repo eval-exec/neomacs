@@ -350,6 +350,31 @@
           (erase-buffer)
           (insert "second window\n"))
         (redisplay t)
+        ;; Drain any pending asynchronous window-system work (e.g. X11/GTK
+        ;; ConfigureNotify / Expose / size-allocate after F1's `delete-frame'
+        ;; or `split-window-right' above) until two consecutive bare
+        ;; `(redisplay)' calls are provably idle on both GNU Emacs 31.1 and
+        ;; Neomacs (`pre-redisplay-functions' called once for the selected
+        ;; window only, not `REDISPLAY_SOME' / all windows, and `dvf-ml1' = 0).
+        ;; If idle skip itself were broken, the cap exits and the measured pair
+        ;; below still observes the non-idle counts.
+        (let ((consecutive-idle 0)
+              (attempts 0)
+              (probe-pre 0))
+          (let ((probe-hook (lambda (_win) (setq probe-pre (1+ probe-pre)))))
+            (unwind-protect
+                (progn
+                  (add-hook 'pre-redisplay-functions probe-hook)
+                  (while (and (< consecutive-idle 2) (< attempts 20))
+                    (setq attempts (1+ attempts))
+                    (sit-for 0.02)
+                    (setq dvf-ml1 0
+                          probe-pre 0)
+                    (redisplay)
+                    (if (and (= probe-pre 1) (= dvf-ml1 0))
+                        (setq consecutive-idle (1+ consecutive-idle))
+                      (setq consecutive-idle 0))))
+              (remove-hook 'pre-redisplay-functions probe-hook))))
         (setq dvf-ml1 0)
         (let ((hook (lambda (_win) (setq pre-count (1+ pre-count)))))
           (unwind-protect

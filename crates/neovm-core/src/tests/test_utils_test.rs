@@ -72,9 +72,15 @@ pub fn host_utc_zone_abbreviation() -> String {
         }
         "+00".to_string()
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        "GMT".to_string()
+        // GNU 31.1 on Windows (`lib/strftime.c:1101-1102`): `get_tm_zone(0, ...)`
+        // returns "UTC" when `HAVE_STRUCT_TM_TM_ZONE` is 0.
+        "UTC".to_string()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        "UTC".to_string()
     }
 }
 

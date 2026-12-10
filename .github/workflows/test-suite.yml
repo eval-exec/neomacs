@@ -663,14 +663,12 @@ jobs:
       # The runners are compiled only with the `contract-fixtures` feature
       # (41eaff923a moved them off #[ignore]). Without it the test targets
       # build empty and nextest runs nothing, so the job also counts
-      # the runners that actually passed: p0s3 1, p1rv 3, thread_safety 17
-      # (its own, sole-owner, p2ht, pentry, pentry E2 loan, pentry E2 heap
-      # transfer, pentry E2 cold receipt, nmjit N1, three host-effect
-      # tests, intern-shared, P15, split T2, jit grace, the E5.1 serial
-      # turn, and obarray_view_swap_compile_contracts),
+      # the 30 runners across eight targets that actually passed:
+      # p0s3 1, p1rv 3, thread_safety 20,
       # chartable_write 1, mint_seal 1 (the mint-seal trybuild fixtures),
-      # heap_capability 1 (U1 collect and sweep-protocol E0133), and
-      # retained_leaf 1 (the retained-leaf trybuild fixtures);
+      # heap_capability 1 (U1 collect and sweep-protocol E0133),
+      # retained_leaf 1 (the retained-leaf trybuild fixtures), and
+      # cons_write_permit 2 (the positive sealed-write API and trybuild fixtures);
       # check_compile_contracts.py enforces these per-target counts and the
       # summary. The nmjit N1 runner drives the isolated
       # nmjit-type-contracts workspace through its own nested nextest run.
@@ -690,7 +688,7 @@ jobs:
               --test p0s3_contracts --test p1rv_contracts \
               --test thread_safety_contracts --test chartable_write_contracts \
               --test mint_seal_contracts --test heap_capability_contracts \
-              --test retained_leaf_contracts
+              --test retained_leaf_contracts --test cons_write_permit_contracts
           } 2>&1 | tee "$RUNNER_TEMP/contracts.log"
           python3 scripts/check_compile_contracts.py "$RUNNER_TEMP/contracts.log"
 
@@ -811,7 +809,7 @@ jobs:
               --test p0s3_contracts --test p1rv_contracts \
               --test thread_safety_contracts --test chartable_write_contracts \
               --test mint_seal_contracts --test heap_capability_contracts \
-              --test retained_leaf_contracts
+              --test retained_leaf_contracts --test cons_write_permit_contracts
           } 2>&1 | tee "$RUNNER_TEMP/contracts.log"
           python3 scripts/check_compile_contracts.py "$RUNNER_TEMP/contracts.log"
 
@@ -1553,21 +1551,14 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: "0"
         run: |
           set -euo pipefail
-          unset DISPLAY
-          export XDG_RUNTIME_DIR="$RUNNER_TEMP/wayland-menu"
-          mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
-          # The job sets CARGO_TERM_COLOR=always; the summary check below reads this
-          # log, so nextest writes it without colour escapes.
+          # Each test starts its own private headless Weston compositor with a
+          # unique XDG_RUNTIME_DIR / WAYLAND_DISPLAY socket and tears it down
+          # on drop, so all four run safely in parallel.
+          # The job sets CARGO_TERM_COLOR=always; the summary check below reads
+          # this log, so nextest writes it without colour escapes.
           LOG="$RUNNER_TEMP/wayland-menu.log"
-          weston --backend=headless-backend.so --renderer=pixman \
-                 --socket=wayland-menu --idle-time=0 >"$RUNNER_TEMP/weston.log" 2>&1 &
-          weston_pid=$!
-          trap 'kill "$weston_pid" 2>/dev/null || true' EXIT
-          for _ in $(seq 1 100); do [ -S "$XDG_RUNTIME_DIR/wayland-menu" ] && break; sleep 0.1; done
-          test -S "$XDG_RUNTIME_DIR/wayland-menu"
-          if ! WAYLAND_DISPLAY=wayland-menu \
-               cargo nextest run -p neomacs-display-runtime \
-                 --features wayland-live-tests --test-threads 1 --color never \
+          if ! cargo nextest run -p neomacs-display-runtime \
+                 --features wayland-live-tests --test-threads num-cpus --color never \
                  -E 'test(linux_wayland_native_menu_smoke) or test(linux_wayland_native_menu_tooltip_smoke) or test(linux_wayland_native_menu_replacement_stress) or test(linux_wayland_deferred_menu_replacement_stress)' \
                  >"$LOG" 2>&1; then
             cat "$LOG"; exit 1
@@ -1585,19 +1576,11 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: "0"
         run: |
           set -euo pipefail
-          unset DISPLAY
-          export XDG_RUNTIME_DIR="$RUNNER_TEMP/wayland-icon"
-          mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+          # The test starts its own private headless labwc compositor and tears
+          # it down on drop.
           LOG="$RUNNER_TEMP/wayland-icon.log"
-          WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
-            labwc >"$RUNNER_TEMP/labwc.log" 2>&1 &
-          labwc_pid=$!
-          trap 'kill "$labwc_pid" 2>/dev/null || true' EXIT
-          for _ in $(seq 1 100); do [ -S "$XDG_RUNTIME_DIR/wayland-0" ] && break; sleep 0.1; done
-          test -S "$XDG_RUNTIME_DIR/wayland-0"
-          if ! WAYLAND_DISPLAY=wayland-0 \
-               cargo nextest run -p neomacs-display-runtime \
-                 --features wayland-live-tests --test-threads 1 --color never \
+          if ! cargo nextest run -p neomacs-display-runtime \
+                 --features wayland-live-tests --test-threads num-cpus --color never \
                  -E 'test(private_wayland_compositor_accepts_native_toplevel_icon)' \
                  >"$LOG" 2>&1; then
             cat "$LOG"; exit 1

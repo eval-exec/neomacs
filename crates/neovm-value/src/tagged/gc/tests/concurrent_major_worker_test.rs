@@ -710,7 +710,13 @@ fn concurrent_worker_channel_dispatch_preserves_legacy_and_enabled_symbol_polici
                 // call or a model of its enabled/legacy election.
                 // SAFETY: `heap` and all snapshot objects remain alive until
                 // `harness.result.recv()` joins the worker below.
-                unsafe { send_to_collector(heap.heap_identity(), request) };
+                unsafe {
+                    send_to_collector(
+                        heap.heap_identity(),
+                        std::sync::Arc::clone(heap.reclaim_registry()),
+                        request,
+                    )
+                };
                 let result = harness
                     .result
                     // Keep the heap alive until the actual exit handoff. A

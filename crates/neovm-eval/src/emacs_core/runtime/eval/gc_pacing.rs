@@ -4,6 +4,7 @@
 //! the same view of `Context` and the parent's private items (`use super::*`).
 
 use super::*;
+use neovm_edit::buffer::BufferRecording;
 use neovm_value::tagged::gc::MarkPhase;
 
 pub(super) mod symbol_census;
@@ -404,15 +405,22 @@ impl Context {
                 }
                 SpecBinding::SaveExcursion { marker, .. } => visit(*marker),
                 SpecBinding::NativeUnwind { action } => action.trace_roots(visit),
-                // EXHAUSTIVE ON PURPOSE — no catch-all arm. These four carry
-                // no Lisp value (a buffer id, two lengths, nothing), and a new
-                // `SpecBinding` variant must state which group it belongs to
-                // instead of being absorbed by a `_ => {}`. A root walk is the
-                // one match where "the compiler did not complain" and "the
-                // value is marked" must be the same sentence
+                // The saved `Vloads_in_progress` a load unwind restores: its
+                // file names keep their interval plists, as the live list's
+                // do (`string_payloads` below).
+                SpecBinding::LoadsInProgress { saved } => {
+                    for text in saved.iter() {
+                        text.trace_roots_with(visit);
+                    }
+                }
+                // EXHAUSTIVE ON PURPOSE — no catch-all arm. These three carry
+                // no traced Lisp value (a buffer id, symbol ids, nothing),
+                // and a new `SpecBinding` variant must state which group it
+                // belongs to instead of being absorbed by a `_ => {}`. A root
+                // walk is the one match where "the compiler did not complain"
+                // and "the value is marked" must be the same sentence
                 // (DIVERGENCES.md 161's residual, closed by 162).
                 SpecBinding::SaveCurrentBuffer { .. }
-                | SpecBinding::LoadsInProgress { .. }
                 | SpecBinding::RequireStack { .. }
                 | SpecBinding::Nop => {}
             }
@@ -426,30 +434,51 @@ impl Context {
         }
         group("profiler");
         self.trace_profiler_roots(visit);
-        // These Rust-owned payloads clone interval tables but share their Lisp
-        // plists. The echo buffer's copied plists do not retain the message's
-        // own copies. GNU roots echo buffers and Vloads_in_progress instead.
-        group("string_payloads");
-        for text in self
-            .current_message
-            .iter()
-            .chain(self.loads_in_progress.iter())
-            .chain(
-                self.last_redisplay_signature
-                    .iter()
-                    .flat_map(|signature| signature.current_message.iter()),
-            )
-        {
-            text.trace_roots_with(visit);
+        // World inline slots (`WorldSlot`s into the shared `GlobalState`; the
+        // `INCLUDE_INLINE_SLOTS` half of `trace_world_roots_inner`). Only the
+        // collecting walk reads them: a parking owner walks its private roots
+        // outside the World turn (`ticket_begin`, `leave_owner`), while the
+        // turn holder may be replacing these very cells. `loads_in_progress`
+        // is the sharp case: a `load` unwind restores the saved head and can
+        // drop the last `Arc` of the cell a private walk is reading.
+        if WORLD {
+            // These Rust-owned payloads clone interval tables but share their
+            // Lisp plists. The echo buffer's copied plists do not retain the
+            // message's own copies. GNU roots echo buffers and
+            // Vloads_in_progress instead.
+            group("string_payloads");
+            for text in self
+                .current_message
+                .iter()
+                .chain(self.loads_in_progress.iter())
+                .chain(
+                    self.last_redisplay_signature
+                        .iter()
+                        .flat_map(|signature| signature.current_message.iter()),
+                )
+            {
+                text.trace_roots_with(visit);
+            }
+            group("world_inline_slots");
+            if self.cached_system_name.is_heap_object() {
+                visit(*self.cached_system_name);
+            }
+            for funcall in &self.pending_safe_funcalls {
+                visit(funcall.function);
+                for arg in funcall.args.iter().copied() {
+                    visit(arg);
+                }
+            }
+            let selected_global_map = self.selected_global_map.value();
+            if !selected_global_map.is_nil() {
+                visit(selected_global_map);
+            }
         }
         group("misc");
         visit(self.lexenv);
         visit(self.quit_flag);
         visit(self.inhibit_quit);
         visit(self.throw_on_input);
-        if self.cached_system_name.is_heap_object() {
-            visit(*self.cached_system_name);
-        }
         if let Some(filter_fn) = self.interpreted_closure_filter_fn {
             visit(filter_fn);
         }
@@ -458,12 +487,6 @@ impl Context {
         for entry in self.named_call_cache.values() {
             if let NamedCallTarget::Obarray(val) = &entry.target {
                 visit(*val);
-            }
-        }
-        for funcall in &self.pending_safe_funcalls {
-            visit(funcall.function);
-            for arg in funcall.args.iter().copied() {
-                visit(arg);
             }
         }
         for hook in self.edit.last_overlay_modification_hooks() {
@@ -478,10 +501,6 @@ impl Context {
         }
         if !self.current_local_map.is_nil() {
             visit(self.current_local_map);
-        }
-        let selected_global_map = self.selected_global_map.value();
-        if !selected_global_map.is_nil() {
-            visit(selected_global_map);
         }
         if self.standard_syntax_table.is_heap_object() {
             visit(self.standard_syntax_table);
@@ -917,15 +936,17 @@ impl Context {
         neovm_text::emacs_core::category::restore_standard_category_table_object(
             self.standard_category_table,
         );
-        // Install this Context's quit-request flag (tagged with whether this
-        // owner is non-Main) so leaf functions and `quit-flag`'s forwarding
-        // descriptor can check pending/deferred quit without `&mut Context` or
-        // the `Control` mutex.
-        let is_non_main = self
-            .owner
-            .slab()
-            .and_then(|slab| slab.green_seat())
-            .is_some_and(|seat| seat.key != crate::emacs_core::eval::green::ThreadKey::Main);
+        // Install this Context's quit-request flag (tagged with this Context's
+        // fixed construction role or non-Main Green seat) so leaf functions and
+        // `quit-flag`'s forwarding descriptor can check pending/deferred quit
+        // without `&mut Context`, the `Control` mutex, or World-shared
+        // `ThreadManager`.
+        let is_non_main = !self.role.is_main()
+            || self
+                .owner
+                .slab()
+                .and_then(|slab| slab.green_seat())
+                .is_some_and(|seat| seat.key != crate::emacs_core::eval::green::ThreadKey::Main);
         if self.quit_requested.is_non_main_owner() != is_non_main {
             self.quit_requested = self.quit_requested.with_non_main_owner(is_non_main);
         }
@@ -980,9 +1001,86 @@ impl Context {
             .set_thread_current_buffer(current_thread_id, current_buffer_id);
     }
 
+    /// The one place a Context changes its current buffer, GNU
+    /// `set_buffer_internal_2` (src/buffer.c:2326-2395): the switch itself,
+    /// this thread's buffer slot, and the host mirrors of every variable
+    /// bound locally in the buffer left or the buffer entered (GNU swaps
+    /// those bindings in at the switch, :2342-2392). Every wrapper below
+    /// routes through it; a raw `edit.buffers.switch_current*` call elsewhere
+    /// is limited to the resume seams that republish all host mirrors, and an
+    /// architecture guard pins that list.
+    #[doc(hidden)]
+    pub fn select_current_buffer(
+        &mut self,
+        id: neovm_edit::buffer::BufferId,
+        recording: BufferRecording,
+    ) -> BufferSelection {
+        self.select_current_buffer_inline(id, recording)
+    }
+
+    /// The body of [`Self::select_current_buffer`], inlined into the hot
+    /// wrappers below as well: a call layer here cost about 30 instructions
+    /// a switch on the shipping build (Option S r4, lead #22278). A switch
+    /// between two buffers that hold no mirrored local, with no mirrored
+    /// variable ever aliased, is one test of a u16; the republish is out of
+    /// line.
+    #[inline(always)]
+    fn select_current_buffer_inline(
+        &mut self,
+        id: neovm_edit::buffer::BufferId,
+        recording: BufferRecording,
+    ) -> BufferSelection {
+        #[cfg(debug_assertions)]
+        let previous = self.edit.buffers.current_buffer_id();
+        let host_mirrors = match self.edit.buffers.switch_current_as(id, recording) {
+            neovm_edit::buffer::BufferSwitch::Deleted => return BufferSelection::Deleted,
+            neovm_edit::buffer::BufferSwitch::Selected { host_mirrors } => host_mirrors,
+        };
+        #[cfg(debug_assertions)]
+        self.debug_assert_host_mirror_masks(previous, id);
+        // A mirrored variable that was ever made an alias has its locals
+        // under its target's name, which the buffer masks cannot attribute,
+        // so its bit is owed on every switch, a same-buffer select included
+        // (lead #22357 N4: correct and rare; only
+        // internal--compiler-function-overrides and ns-confirm-quit can be
+        // aliased at all).
+        let owed = host_mirrors | self.obarray.host_mirror_alias_mask();
+        // Tested before the thread-slot write, so the mask is dead across
+        // that call; ID is current now, so it is not read back.
+        if owed.is_empty() {
+            let thread = self.threads.current_thread_id();
+            self.threads.set_thread_current_buffer(thread, Some(id));
+        } else {
+            self.select_current_buffer_owing_mirrors(id, owed);
+        }
+        BufferSelection::Selected
+    }
+
+    /// The rest of a switch that owes host mirrors: the thread's buffer slot,
+    /// then the republish.
+    #[cold]
+    #[inline(never)]
+    fn select_current_buffer_owing_mirrors(
+        &mut self,
+        id: neovm_edit::buffer::BufferId,
+        owed: neovm_value::symbol::HostMirrorMask,
+    ) {
+        let thread = self.threads.current_thread_id();
+        self.threads.set_thread_current_buffer(thread, Some(id));
+        self.republish_host_mirrors(owed);
+    }
+
+    /// The thread's buffer slot and the current buffer's case and syntax
+    /// tables, after a resume seam's raw switch or a realign.
     #[doc(hidden)]
     pub fn sync_current_buffer_runtime_state(&mut self) -> Result<(), Flow> {
         self.sync_current_thread_buffer_state();
+        self.sync_current_buffer_tables()
+    }
+
+    /// The current buffer's case and syntax tables; the thread's buffer slot
+    /// was already synced by [`Self::select_current_buffer`].
+    fn sync_current_buffer_tables(&mut self) -> Result<(), Flow> {
         crate::emacs_core::eval::case_tables::sync_current_buffer_case_table_state(self)?;
         neovm_text::emacs_core::syntax::sync_current_buffer_syntax_table_state(self)?;
         Ok(())
@@ -990,13 +1088,7 @@ impl Context {
 
     #[doc(hidden)]
     pub fn switch_current_buffer(&mut self, id: neovm_edit::buffer::BufferId) -> Result<(), Flow> {
-        if !self.edit.buffers.switch_current(id) {
-            return Err(signal(
-                "error",
-                vec![Value::string("Selecting deleted buffer")],
-            ));
-        }
-        self.sync_current_buffer_runtime_state()
+        self.select_current_buffer_or_signal(id, BufferRecording::Recorded)
     }
 
     #[doc(hidden)]
@@ -1004,13 +1096,22 @@ impl Context {
         &mut self,
         id: neovm_edit::buffer::BufferId,
     ) -> Result<(), Flow> {
-        if !self.edit.buffers.switch_current_unrecorded(id) {
-            return Err(signal(
+        self.select_current_buffer_or_signal(id, BufferRecording::Unrecorded)
+    }
+
+    #[inline(always)]
+    fn select_current_buffer_or_signal(
+        &mut self,
+        id: neovm_edit::buffer::BufferId,
+        recording: BufferRecording,
+    ) -> Result<(), Flow> {
+        match self.select_current_buffer_inline(id, recording) {
+            BufferSelection::Selected => self.sync_current_buffer_tables(),
+            BufferSelection::Deleted => Err(signal(
                 "error",
                 vec![Value::string("Selecting deleted buffer")],
-            ));
+            )),
         }
-        self.sync_current_buffer_runtime_state()
     }
 
     /// GNU `set_buffer_if_live` for an unwind: re-select `id` unless it was
@@ -1029,11 +1130,11 @@ impl Context {
         if self.edit.buffers.current_buffer_id() == Some(id) {
             return;
         }
-        if self.edit.buffers.get(id).is_none() {
-            return;
+        if self.select_current_buffer_inline(id, BufferRecording::Unrecorded)
+            == BufferSelection::Selected
+        {
+            let _ = self.sync_current_buffer_tables();
         }
-        let _ = self.edit.buffers.switch_current_unrecorded(id);
-        let _ = self.sync_current_buffer_runtime_state();
     }
 
     /// Restore native buffer ownership while abandoning a Rust panic scope.
@@ -1042,7 +1143,9 @@ impl Context {
     /// storage; its table initialization belongs to buffer creation. Recovery
     /// must likewise leave absent or invalid lazy tables untouched. This
     /// exclusively borrowed Context owns the current mutator's buffer and
-    /// thread slots, so no ambient heap or TLS table cache is consulted.
+    /// thread slots, so no ambient heap or TLS table cache is consulted. The
+    /// host mirrors still follow the buffer, as GNU's unwind swaps the
+    /// buffer-local bindings in.
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
@@ -1050,9 +1153,7 @@ impl Context {
         if self.edit.buffers.current_buffer_id() == Some(id) {
             return;
         }
-        if self.edit.buffers.switch_current_unrecorded(id) {
-            self.sync_current_thread_buffer_state();
-        }
+        let _ = self.select_current_buffer(id, BufferRecording::Unrecorded);
     }
 
     /// Start the command loop after installing a HostInputPublisher.
@@ -1093,30 +1194,16 @@ impl Context {
     }
 
     /// Whether this Context hosts a native session: a display or input host
-    /// is attached, or the World is a hosted session. A hosted world runs
-    /// Green threads (C4c) but no parallel era: parallel owners have no
-    /// host route.
+    /// is attached, or the World is a hosted session.
+    ///
+    /// Strictly a host fact (`PARALLEL-DEFAULT` §2): hosted sessions admit
+    /// opt-in parallel threads through the C4b host route (`HostRouteTier`)
+    /// and `MainJobRequest` (`Step 11 P1/P2/P3/P4`).
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn hosts_native_session(&self) -> bool {
         self.has_hosted_display_session() || self.has_host_input() || self.in_hosted_green_session()
-    }
-
-    /// Phase 2 opt-in flag allowing a live parallel era in a hosted display/input
-    /// session (`PARALLEL-IN-HOSTED-r6` §6). Default is `false` unless
-    /// `NEOVM_PARALLEL_HOSTED=1` or toggled via [`Self::set_allow_hosted_parallel_era`].
-    #[inline]
-    pub(crate) fn hosted_parallel_era_allowed(&self) -> bool {
-        self.green_runtime_ref()
-            .as_ref()
-            .is_some_and(|rt| rt.allow_hosted_parallel_era.get())
-    }
-
-    /// Opt this session into (or out of) Phase 2 hosted parallel-era admission.
-    #[doc(hidden)]
-    pub fn set_allow_hosted_parallel_era(&self, allow: bool) {
-        if let Some(rt) = self.green_runtime_ref().as_ref() {
-            rt.allow_hosted_parallel_era.set(allow);
-        }
     }
 
     pub fn set_display_host(&mut self, mut host: Box<dyn DisplayHost>) {
@@ -1162,3 +1249,12 @@ impl Context {
 #[cfg(test)]
 #[path = "tests/root_seed_capacity_test.rs"]
 mod root_seed_capacity_tests;
+
+/// What [`Context::select_current_buffer`] did.
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BufferSelection {
+    Selected,
+    /// The buffer is dead; the current buffer is unchanged.
+    Deleted,
+}

@@ -2834,23 +2834,6 @@ fn define_key_sequence_preserves_gnu_prefix_symbol_bindings() {
 }
 
 #[test]
-fn local_key_binding_nil_when_no_local_map() {
-    crate::test_utils::init_test_tracing();
-    let mut ev = crate::test_utils::new_context();
-    let result = builtin_local_key_binding(&mut ev, vec![Value::string("\x03")]).unwrap();
-    assert!(result.is_nil());
-}
-
-#[test]
-fn local_key_binding_too_many_args_errors() {
-    crate::test_utils::init_test_tracing();
-    let mut ev = crate::test_utils::new_context();
-    let result =
-        builtin_local_key_binding(&mut ev, vec![Value::string("\x03"), Value::NIL, Value::NIL]);
-    assert!(result.is_err());
-}
-
-#[test]
 fn minor_mode_key_binding_returns_nil_when_no_modes_are_active() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();

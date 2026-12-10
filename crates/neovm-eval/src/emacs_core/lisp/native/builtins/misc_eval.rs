@@ -451,63 +451,21 @@ pub(crate) fn builtin_previous_property_change_in_buffers(
         let s = str_val
             .as_lisp_string()
             .expect("string object must carry LispString payload");
-        // A read-only walk: borrow the live table rather than copying it.
-        // The clone made `previous-property-change` O(intervals) per call
-        // where GNU is O(log n) -- 2,000 calls on a 3,200-interval string
-        // took 18.8ms against GNU's 1.0ms.  Nothing below runs Lisp, so the
-        // borrow cannot be invalidated under us.
-        let empty_table;
-        let table =
-            match neovm_value::value::borrow_string_text_properties_table_for_value(*str_val) {
-                Some(table) => table,
-                None => {
-                    empty_table = neovm_edit::buffer::text_props::TextPropertyTable::new();
-                    &empty_table
-                }
-            };
         let char_pos = textprop::validate_string_point_raw(s, pos, args[0])?;
-        let (limit_pos, limit_val) = match args.get(2) {
-            Some(v) if !v.is_nil() => {
-                let lim_int = neovm_edit::emacs_core::buffer::expect_integer_or_marker_in_buffers(
-                    buffers, v,
-                )?;
-                (Some(lim_int), Some(lim_int))
-            }
-            _ => (None, None),
-        };
-
-        let ref_char = CharPos0::new(char_pos).saturating_sub_len(CharLen::new(1));
-        let current_props = table.get_properties_at_char_pos(ref_char);
-        let mut cursor = CharPos0::new(char_pos);
-
-        while let Some(prev) = table.previous_property_change_before_char_pos(cursor) {
-            if let Some(lim) = limit_pos
-                && (prev.get() as i64) <= lim
-            {
-                return Ok(match limit_val {
-                    Some(lv) => Value::fixnum(lv),
-                    None => Value::NIL,
-                });
-            }
-            let check = prev.saturating_sub_len(CharLen::new(1));
-            let new_props = table.get_properties_at_char_pos(check);
-            if new_props != current_props {
-                return Ok(Value::fixnum(textprop::string_char_to_elisp_pos(s, prev)));
-            }
-            if prev == CharPos0::ZERO {
-                break;
-            }
-            cursor = if prev < cursor {
-                prev
-            } else {
-                prev.saturating_sub_len(CharLen::new(1))
-            };
-        }
-
-        return Ok(match limit_val {
-            Some(lv) => Value::fixnum(lv),
-            None => Value::NIL,
-        });
+        let limit = args
+            .get(2)
+            .filter(|value| !value.is_nil())
+            .map(|value| {
+                neovm_edit::emacs_core::buffer::expect_integer_or_marker_in_buffers(buffers, value)
+            })
+            .transpose()?;
+        let previous = neovm_value::value::borrow_string_text_properties_table_for_value(*str_val)
+            .and_then(|table| {
+                table.previous_property_change_before_char_pos(CharPos0::new(char_pos))
+            })
+            .map(|position| textprop::string_char_to_elisp_pos(s, position))
+            .filter(|position| *position > limit.unwrap_or(0));
+        return Ok(previous.or(limit).map_or(Value::NIL, Value::fixnum));
     }
 
     // --- Buffer OBJECT ---
@@ -542,46 +500,23 @@ pub(crate) fn builtin_previous_property_change_in_buffers(
     // because it delegates, exactly as GNU does (src/textprop.c:767).
     let byte_pos = textprop::validate_buffer_property_point_raw(buf, pos, args[0])?;
 
-    let (limit_pos, limit_val) = match args.get(2) {
-        Some(v) if !v.is_nil() => {
-            let limit =
-                neovm_edit::emacs_core::buffer::expect_integer_or_marker_in_buffers(buffers, v)?;
-            (Some(limit), Some(limit))
-        }
-        _ => (None, None),
+    let limit = args
+        .get(2)
+        .filter(|value| !value.is_nil())
+        .map(|value| {
+            neovm_edit::emacs_core::buffer::expect_integer_or_marker_in_buffers(buffers, value)
+        })
+        .transpose()?;
+    let accessible = buf.accessible_emacs_byte_region().range();
+    let lower_bound = limit.unwrap_or_else(|| textprop::byte_to_elisp_pos(buf, accessible.start()));
+    let previous = if accessible.is_empty() {
+        None
+    } else {
+        buf.text_props_previous_change_before_emacs_byte_pos(EmacsBytePos::new(byte_pos))
+            .map(|position| textprop::byte_to_elisp_pos(buf, position))
+            .filter(|position| *position > lower_bound)
     };
-
-    let ref_byte = textprop::emacs_byte_pos_of_preceding_char(buf, EmacsBytePos::new(byte_pos));
-    let current_props = buf.text_props_get_properties_at_emacs_byte_pos(ref_byte);
-    let mut cursor = EmacsBytePos::new(byte_pos);
-
-    while let Some(prev) = buf.text_props_previous_change_before_emacs_byte_pos(cursor) {
-        if let (Some(lim), Some(lv)) = (limit_pos, limit_val)
-            && textprop::byte_to_elisp_pos(buf, prev) <= lim
-        {
-            return Ok(Value::fixnum(lv));
-        }
-
-        let check = textprop::emacs_byte_pos_of_preceding_char(buf, prev);
-        let new_props = buf.text_props_get_properties_at_emacs_byte_pos(check);
-        if new_props != current_props {
-            return Ok(Value::fixnum(textprop::byte_to_elisp_pos(buf, prev)));
-        }
-
-        if prev == EmacsBytePos::ZERO {
-            break;
-        }
-        cursor = if prev < cursor {
-            prev
-        } else {
-            textprop::emacs_byte_pos_of_preceding_char(buf, prev)
-        };
-    }
-
-    match limit_val {
-        Some(lv) => Ok(Value::fixnum(lv)),
-        None => Ok(Value::NIL),
-    }
+    Ok(previous.or(limit).map_or(Value::NIL, Value::fixnum))
 }
 
 #[doc(hidden)]
@@ -686,7 +621,8 @@ pub fn builtin_defalias(eval: &mut super::eval::Context, args: Vec<Value>) -> Ev
     eval.record_defalias_function_history(result);
     match action {
         DefaliasAction::SetFunction { symbol, definition } => {
-            if let Some(prev_fn) = eval.obarray().symbol_function_id(symbol)
+            let prev_fn = eval.obarray().symbol_function_id(symbol);
+            if let Some(prev_fn) = prev_fn
                 && prev_fn != definition
             {
                 eval.retire_nmjit_for_fn(prev_fn);
@@ -695,6 +631,12 @@ pub fn builtin_defalias(eval: &mut super::eval::Context, args: Vec<Value>) -> Ev
                 symbol,
                 definition,
                 neovm_value::symbol::FunctionEpochBump::Defalias,
+            );
+            crate::emacs_core::eval::keymap_lookup::note_keymap_autoload_function_mutation(
+                eval.obarray(),
+                prev_fn,
+                Some(definition),
+                eval.symbol_mode(),
             );
         }
         DefaliasAction::CallHook {
@@ -705,11 +647,18 @@ pub fn builtin_defalias(eval: &mut super::eval::Context, args: Vec<Value>) -> Ev
             let sym_id = symbol_value.as_symbol_id(eval.symbol_mode());
             let prev_fn = sym_id.and_then(|s| eval.obarray().symbol_function_id(s));
             eval.apply(hook, vec![symbol_value, definition])?;
-            if let (Some(s), Some(old)) = (sym_id, prev_fn)
-                && eval.obarray().symbol_function_id(s) != Some(old)
+            let new_fn = sym_id.and_then(|s| eval.obarray().symbol_function_id(s));
+            if let (Some(_s), Some(old)) = (sym_id, prev_fn)
+                && new_fn != Some(old)
             {
                 eval.retire_nmjit_for_fn(old);
             }
+            crate::emacs_core::eval::keymap_lookup::note_keymap_autoload_function_mutation(
+                eval.obarray(),
+                prev_fn,
+                new_fn,
+                eval.symbol_mode(),
+            );
         }
     }
     if let Some(symbol) = result.as_symbol_id(eval.symbol_mode()) {
@@ -872,9 +821,11 @@ pub(crate) fn builtin_load(eval: &mut super::eval::Context, args: Vec<Value>) ->
                 args.get(1).is_some_and(|v| v.is_truthy()),
                 args.get(2).is_some_and(|v| v.is_truthy()),
             );
-            super::load::load_file_with_requested_and_found_options(
-                eval, &path, &requested, &found, options,
-            )
+            eval.with_load_turn(|eval, turn| {
+                super::load::load_file_with_requested_and_found_options(
+                    eval, turn, &path, &requested, &found, options,
+                )
+            })
             .map_err(eval_error_to_flow)
         }
     }
@@ -2091,6 +2042,14 @@ fn prin1_to_lisp_string_value_in_state_with_overrides(
     let mut scope = super::print::PrintEvaluationGuard::new(ctx);
     let result = (|| {
         let ctx = scope.context();
+        if value.is_heap_object() {
+            ctx.push_specpdl_root(*value);
+        }
+        if let Some(&ov) = overrides
+            && ov.is_heap_object()
+        {
+            ctx.push_specpdl_root(ov);
+        }
 
         // GNU's `Fprin1_to_string` prints into `Vprin1_to_string_buffer`, so
         // `PRINTPREPARE` makes THAT buffer current and the caller's buffer-local
@@ -2136,6 +2095,9 @@ pub fn builtin_princ(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalR
     let mut scope = super::print::PrintEvaluationGuard::new(eval);
     let result = (|| {
         let eval = scope.context();
+        if args[0].is_heap_object() {
+            eval.push_specpdl_root(args[0]);
+        }
         eval.push_specpdl_root(target);
         if let Some(buffer_id) = eval.edit.buffers.current_buffer_id() {
             eval.specpdl
@@ -2173,6 +2135,9 @@ pub(crate) fn builtin_princ_impl(
         // carried as its disjoint extended encoding — neither is ever mistaken for
         // the other, retiring the storage-string sink princ used to fall back to.
         let target = resolve_print_target_in_state(ctx, args.get(1));
+        if args[0].is_heap_object() {
+            ctx.push_specpdl_root(args[0]);
+        }
         ctx.push_specpdl_root(target);
         let output_target = if target.is_nil() { Value::T } else { target };
         let settings_source = print_settings_source(ctx, target);
@@ -2226,6 +2191,14 @@ pub fn builtin_prin1(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalR
 
         expect_min_args("prin1", &args, 1)?;
         let target = resolve_print_target(eval, args.get(1));
+        if args[0].is_heap_object() {
+            eval.push_specpdl_root(args[0]);
+        }
+        if let Some(&ov) = args.get(2)
+            && ov.is_heap_object()
+        {
+            eval.push_specpdl_root(ov);
+        }
         eval.push_specpdl_root(target);
         bind_print_overrides(eval, args.get(2).copied().unwrap_or(Value::NIL))?;
         if let Some(buffer_id) = eval.edit.buffers.current_buffer_id() {
@@ -2265,6 +2238,14 @@ pub(crate) fn builtin_prin1_impl(
 
         expect_min_args("prin1", &args, 1)?;
         let target = resolve_print_target_in_state(ctx, args.get(1));
+        if args[0].is_heap_object() {
+            ctx.push_specpdl_root(args[0]);
+        }
+        if let Some(&ov) = args.get(2)
+            && ov.is_heap_object()
+        {
+            ctx.push_specpdl_root(ov);
+        }
         ctx.push_specpdl_root(target);
         let output_target = if target.is_nil() { Value::T } else { target };
         bind_print_overrides(ctx, args.get(2).copied().unwrap_or(Value::NIL))?;
@@ -2336,6 +2317,9 @@ pub fn builtin_print(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalR
     let mut scope = super::print::PrintEvaluationGuard::new(eval);
     let result = (|| {
         let eval = scope.context();
+        if args[0].is_heap_object() {
+            eval.push_specpdl_root(args[0]);
+        }
         eval.push_specpdl_root(target);
         if let Some(buffer_id) = eval.edit.buffers.current_buffer_id() {
             eval.specpdl
@@ -2379,6 +2363,9 @@ pub(crate) fn builtin_print_impl(
         // GNU `print_prepare' binds the `print-escape-*' flags from the destination
         // buffer's multibyteness (see `builtin_prin1_impl`).
         let target = resolve_print_target_in_state(ctx, args.get(1));
+        if args[0].is_heap_object() {
+            ctx.push_specpdl_root(args[0]);
+        }
         ctx.push_specpdl_root(target);
         let output_target = if target.is_nil() { Value::T } else { target };
         let settings_source = print_settings_source(ctx, target);

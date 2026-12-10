@@ -159,3 +159,39 @@ fn take_engine_counts_only_foreign_holders_inside_a_watch() {
     *runtime.engine.borrow_mut() =
         EngineSlot::Idle(Box::new(LayoutEngine::new_without_font_metrics()));
 }
+
+#[test]
+fn release_observation_certificates_preserves_reentrant_query_engine_and_reports_busy() {
+    use neovm_core::emacs_core::eval::DisplayAuthorityCertificateReleaseError;
+
+    let runtime = RedisplayRuntime::new_without_font_metrics();
+    *runtime.reentrant_query_engine.borrow_mut() =
+        Some(WindowLayoutQueryEngine::new_without_font_metrics());
+
+    // M1: releasing certificates keeps the pre-warmed reentrant query engine alive.
+    runtime
+        .release_observation_certificates()
+        .expect("idle runtime releases certificates cleanly");
+    assert!(
+        runtime.reentrant_query_engine.borrow().is_some(),
+        "M1: release_observation_certificates must NOT drop reentrant_query_engine"
+    );
+
+    // M2: InPass returns an explicit EngineBusy error (never silently skipped).
+    let in_pass_err = runtime
+        .with_engine(|_| runtime.release_observation_certificates())
+        .expect("with_engine ran");
+    assert_eq!(
+        in_pass_err,
+        Err(DisplayAuthorityCertificateReleaseError::EngineBusy)
+    );
+
+    // M2: borrowed reentrant_query_engine returns ReentrantQueryEngineBusy.
+    {
+        let _held = runtime.reentrant_query_engine.borrow_mut();
+        assert_eq!(
+            runtime.release_observation_certificates(),
+            Err(DisplayAuthorityCertificateReleaseError::ReentrantQueryEngineBusy)
+        );
+    }
+}

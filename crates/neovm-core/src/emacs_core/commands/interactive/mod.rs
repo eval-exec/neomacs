@@ -27,16 +27,18 @@ use super::keyboard::pure::{
     KEY_CHAR_SUPER, make_event_array_value,
 };
 use super::keymap::{
-    DefaultBindingMode, KeymapMarker,
+    CommandRemappingProbe, DefaultBindingMode, KeymapMarker,
     command_remapping_command_name as keymap_command_remapping_command_name,
-    command_remapping_lookup_in_keymaps as keymap_command_remapping_lookup_in_keymaps,
-    command_remapping_lookup_in_lisp_keymap as keymap_command_remapping_lookup_in_lisp_keymap,
+    command_remapping_lookup_in_keymaps_autoload,
+    command_remapping_lookup_in_keymaps_in_obarray as keymap_command_remapping_lookup_in_keymaps_in_obarray,
     command_remapping_normalize_target as keymap_command_remapping_normalize_target,
     current_active_maps_for_position, current_active_maps_for_position_read_only, get_keyelt,
     get_keymap_in_obarray, is_list_keymap, key_binding_apply_remap_in_active_maps,
-    key_event_to_emacs_event, list_keymap_for_each_binding,
-    lookup_key_in_keymaps_in_obarray_runtime, lookup_keymap_with_partial,
-    minor_mode_key_binding_in_context, resolve_active_key_binding, where_is_keymaps_in_context,
+    keymap_mutation_epoch, keymaps_have_unloaded_autoload_member, list_keymap_for_each_binding,
+    lookup_key_in_keymaps_in_obarray_runtime, lookup_key_in_obarray, lookup_key_in_obarray_runtime,
+    lookup_keymap_with_partial, minor_mode_key_binding_in_context_runtime,
+    probe_command_remapping_in_keymaps_in_obarray, resolve_active_key_binding,
+    where_is_keymaps_in_context,
 };
 use super::symbol::Obarray;
 use super::value::*;
@@ -170,7 +172,7 @@ pub(crate) fn builtin_command_remapping(eval: &mut Context, args: Vec<Value>) ->
 }
 
 pub(crate) fn builtin_command_remapping_impl(
-    ctx: &crate::emacs_core::eval::Context,
+    ctx: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
     let symbol_mode = ctx.symbol_mode();
@@ -191,24 +193,45 @@ pub(crate) fn builtin_command_remapping_impl(
     if let Some(keymap_arg) = args.get(2) {
         match keymap_arg.kind() {
             ValueKind::Cons => {
-                for keymap in command_remapping_explicit_keymaps(ctx, keymap_arg) {
-                    if let Some(target) =
-                        command_remapping_lookup_in_lisp_keymap(&keymap, command_name, symbol_mode)
-                    {
-                        return Ok(command_remapping_normalize_target(target, symbol_mode));
+                let explicit = command_remapping_explicit_keymaps(ctx, keymap_arg);
+                return match probe_command_remapping_in_keymaps_in_obarray(
+                    &explicit,
+                    command_name,
+                    Some(ctx.obarray()),
+                    symbol_mode,
+                ) {
+                    CommandRemappingProbe::NeedsAutoload => Ok(
+                        command_remapping_lookup_in_keymaps_autoload(ctx, &explicit, command_name)?
+                            .unwrap_or(Value::NIL),
+                    ),
+                    CommandRemappingProbe::Found(target) => {
+                        Ok(command_remapping_normalize_target(target, symbol_mode))
                     }
-                }
-                return Ok(Value::NIL);
+                    CommandRemappingProbe::NotFound => Ok(Value::NIL),
+                };
             }
             ValueKind::Nil => {
                 let active_maps =
                     current_active_maps_for_position_read_only(ctx, true, args.get(1))?;
-                return Ok(command_remapping_lookup_in_keymaps(
+                return match probe_command_remapping_in_keymaps_in_obarray(
                     &active_maps,
                     command_name,
+                    Some(ctx.obarray()),
                     symbol_mode,
-                )
-                .unwrap_or(Value::NIL));
+                ) {
+                    CommandRemappingProbe::NeedsAutoload => {
+                        Ok(command_remapping_lookup_in_keymaps_autoload(
+                            ctx,
+                            &active_maps,
+                            command_name,
+                        )?
+                        .unwrap_or(Value::NIL))
+                    }
+                    CommandRemappingProbe::Found(target) => {
+                        Ok(command_remapping_normalize_target(target, symbol_mode))
+                    }
+                    CommandRemappingProbe::NotFound => Ok(Value::NIL),
+                };
             }
             _ => {
                 // Not a valid keymap
@@ -217,10 +240,23 @@ pub(crate) fn builtin_command_remapping_impl(
         }
     }
     let active_maps = current_active_maps_for_position_read_only(ctx, true, args.get(1))?;
-    Ok(
-        command_remapping_lookup_in_keymaps(&active_maps, command_name, symbol_mode)
-            .unwrap_or(Value::NIL),
-    )
+    match probe_command_remapping_in_keymaps_in_obarray(
+        &active_maps,
+        command_name,
+        Some(ctx.obarray()),
+        symbol_mode,
+    ) {
+        CommandRemappingProbe::NeedsAutoload => {
+            Ok(
+                command_remapping_lookup_in_keymaps_autoload(ctx, &active_maps, command_name)?
+                    .unwrap_or(Value::NIL),
+            )
+        }
+        CommandRemappingProbe::Found(target) => {
+            Ok(command_remapping_normalize_target(target, symbol_mode))
+        }
+        CommandRemappingProbe::NotFound => Ok(Value::NIL),
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2448,7 +2484,7 @@ pub(crate) fn builtin_key_binding_impl(
     // signals `(args-out-of-range BUFFER POS)` even if the key arg is
     // garbage. Mirror that early-exit so we don't shadow the position
     // error with a `wrong-type-argument arrayp` from
-    // key_events_from_designator below.
+    // keymap_events_from_designator below.
     if let Some(position) = args.get(3)
         && let ValueKind::Fixnum(pos_int) = position.kind()
         && let Some(buf_id) = ctx.edit.buffers.current_buffer_id()
@@ -2468,7 +2504,7 @@ pub(crate) fn builtin_key_binding_impl(
     }
     let string_designator = args[0].is_string();
     let no_remap = args.get(2).is_some_and(|v| v.is_truthy());
-    let events = match super::kbd::key_events_from_designator(&args[0]) {
+    let events = match super::kbd::keymap_events_from_designator(&args[0]) {
         Ok(events) => events,
         Err(super::kbd::KeyDesignatorError::WrongType(other)) => {
             return Err(signal(
@@ -2488,77 +2524,25 @@ pub(crate) fn builtin_key_binding_impl(
         return Ok(Value::list(active_maps));
     }
 
-    let emacs_events: Vec<Value> = events.iter().map(key_event_to_emacs_event).collect();
     let default_binding_mode = DefaultBindingMode::from(args.get(1).is_some_and(|v| v.is_truthy()));
-    Ok(resolve_active_key_binding(
-        ctx,
-        &emacs_events,
-        default_binding_mode,
-        no_remap,
-        args.get(3),
-    )?
-    .binding)
-}
-
-/// `(local-key-binding KEY &optional ACCEPT-DEFAULTS)`
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_local_key_binding(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_local_key_binding_impl(eval, args)
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_local_key_binding_impl(
-    ctx: &crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    let symbol_mode = ctx.symbol_mode();
-    expect_min_args("local-key-binding", &args, 1)?;
-    expect_max_args("local-key-binding", &args, 2)?;
-
-    if ctx.edit.buffers.current_local_map().is_nil() {
-        return Ok(Value::NIL);
-    }
-
-    let events = match super::kbd::key_events_from_designator(&args[0]) {
-        Ok(events) => events,
-        Err(super::kbd::KeyDesignatorError::WrongType(other)) => {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("arrayp"), other],
-            ));
-        }
-        Err(super::kbd::KeyDesignatorError::Parse(_)) => {
-            return Ok(Value::NIL);
-        }
-    };
-    let emacs_events: Vec<Value> = events.iter().map(key_event_to_emacs_event).collect();
-    Ok(lookup_keymap_with_partial(
-        &ctx.edit.buffers.current_local_map(),
-        &emacs_events,
-        symbol_mode,
-    ))
+    Ok(
+        resolve_active_key_binding(ctx, &events, default_binding_mode, no_remap, args.get(3))?
+            .binding,
+    )
 }
 
 /// `(minor-mode-key-binding KEY &optional ACCEPT-DEFAULTS)`
 /// Look up KEY in active minor mode keymaps.
 pub(crate) fn builtin_minor_mode_key_binding(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    builtin_minor_mode_key_binding_impl(eval, args)
-}
-
-pub(crate) fn builtin_minor_mode_key_binding_impl(
-    ctx: &crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
     expect_min_args("minor-mode-key-binding", &args, 1)?;
     expect_max_args("minor-mode-key-binding", &args, 2)?;
-
+    let accept_default = args.get(1).is_some_and(|v| v.is_truthy());
     // Emacs returns nil (not a type error) for non-array key designators here.
-    let events = match super::kbd::key_events_from_designator(&args[0]) {
+    let events = match super::kbd::keymap_events_from_designator(&args[0]) {
         Ok(events) => events,
         Err(_) => return Ok(Value::NIL),
     };
-    let emacs_events: Vec<Value> = events.iter().map(key_event_to_emacs_event).collect();
-    minor_mode_key_binding_in_context(ctx, &emacs_events)
+    minor_mode_key_binding_in_context_runtime(eval, &events, accept_default)
 }
 
 /// DEFINITION's non-nil `:advertised-binding` property, GNU's
@@ -2690,160 +2674,290 @@ pub fn builtin_where_is_internal(eval: &mut Context, args: Vec<Value>) -> EvalRe
         return Ok(Value::NIL);
     }
 
-    // Mirror GNU `Fwhere_is_internal`: if DEFINITION is itself remapped to some
-    // other command, search for the keys bound to that remap target instead.
-    // (keymap.c: `tem = Fcommand_remapping (definition, Qnil, keymaps); if
-    // (NILP (no_remap) && !NILP (tem)) definition = tem;`)
-    if !no_remap
-        && let Some(command_name) = command_remapping_command_name(&definition, symbol_mode)
-    {
-        let target = if no_menu_bindings && !noindirect {
-            where_is_indexed_command_remapping(eval, &keymaps, command_name)
-        } else {
-            command_remapping_lookup_in_keymaps(&keymaps, command_name, symbol_mode)
-        };
-        if let Some(target) = target.filter(|target| !target.is_nil()) {
-            definition = target;
+    // Root `keymaps` and `definition` across the entire `where-is-internal`
+    // body without allocating a holder cons list (N1 / r3-L1): the autoloaded
+    // remap lookup (and later `shadow_lookup`) can execute Lisp that swaps out
+    // buffer local maps or mutates `minor-mode-map-alist` and triggers GC while
+    // `keymaps` stays live in this Rust `Vec<Value>`.
+    let root_scope = eval.save_specpdl_roots();
+    if definition.is_heap_object() {
+        eval.push_specpdl_root(definition);
+    }
+    for map in &keymaps {
+        if map.is_heap_object() {
+            eval.push_specpdl_root(*map);
         }
     }
-
-    // GNU `Fwhere_is_internal` answers from the symbol's `:advertised-binding`
-    // property before it ever runs the reverse search, whenever FIRSTONLY is
-    // non-nil (keymap.c:2669-2684).  This is what decides how a command is
-    // NAMED to the user: `lisp/bindings.el:1331-1334` binds `set-mark-command`
-    // to BOTH `C-@` (ASCII NUL, 0) and `C-SPC` (32 with the 2**26 control bit,
-    // 67108896) and advertises the second, so GNU renders
-    // `\\[set-mark-command]` as `C-SPC` while a port without this block
-    // renders `C-@`.
-    //
-    // Placement matters: it sits AFTER the remap substitution above, so the
-    // property consulted is the remap TARGET's.
-    let advertised = if first_only && definition.is_symbol(symbol_mode) {
-        where_is_advertised_binding_property(eval.obarray(), definition, symbol_mode)
-    } else {
-        None
-    };
-    if let Some(property) = advertised
-        && let Some(sequence) =
-            where_is_advertised_binding_sequence(eval, &keymaps, property, definition)?
-    {
-        return Ok(sequence);
-    }
-
-    // Collect the raw candidate sequences (longest-to-shortest, possibly
-    // including raw `[remap COMMAND]` pseudo-keys, matching GNU's
-    // `where_is_internal`).
-    let sequences =
-        where_is_raw_sequences(eval, &keymaps, definition, no_menu_bindings, noindirect);
-
-    // Now mirror `Fwhere_is_internal`'s post-processing: expand `[remap COMMAND]`
-    // pseudo-keys into the real key sequences that run COMMAND, and never leak
-    // the raw pseudo-key into the result.  Remapped sequences are processed
-    // after the non-remapped ones, since non-remapped bindings are preferred.
-    let mut found: Vec<Vec<Value>> = Vec::new();
-    // Membership shadow for `found`: Value's Hash follows `equal`, so the
-    // set replaces a linear deep-equal scan per candidate sequence.
-    let mut found_set: std::collections::HashSet<Vec<Value>> = std::collections::HashSet::new();
-    let mut remapped_sequences: Vec<Vec<Value>> = Vec::new();
-    let mut work: std::collections::VecDeque<Vec<Value>> = sequences.into();
-    let mut remapped = false;
-    // GNU's `sequence` at the moment of its `firstonly = non-ascii` early
-    // return: the first candidate that survived `shadow_lookup`, filtered or
-    // not.
-    let mut first_unshadowed: Option<Vec<Value>> = None;
-    loop {
-        if work.is_empty() {
-            if remapped {
-                break;
-            }
-            // Switch over to the sequences discovered via remapping.
-            work = std::mem::take(&mut remapped_sequences).into();
-            remapped = true;
-            continue;
-        }
-        let sequence = work.pop_front().expect("work checked non-empty just above");
-
-        // If this is a `[remap COMMAND]` pseudo-key, replace it with the key
-        // sequences that actually run COMMAND (unless NO-REMAP suppresses it).
-        if !no_remap
-            && !remapped
-            && let Some(function) = where_is_remap_pseudo_key_command(&sequence, symbol_mode)
-        {
-            let mut seqs =
-                where_is_raw_sequences(eval, &keymaps, function, no_menu_bindings, noindirect);
-            // `collect_where_is_sequences_value` already returns sequences
-            // in the public `where-is-internal` order.  GNU reverses here
-            // because its lower-level `where_is_internal` helper returns
-            // the internal cons order; reversing here would make later
-            // global bindings outrank earlier active maps.
-            seqs.append(&mut remapped_sequences);
-            remapped_sequences = seqs;
-            continue;
-        }
-
-        // GNU `Fwhere_is_internal` verifies every reverse-lookup candidate
-        // through `shadow_lookup`, which calls `lookup-key` with autoloading
-        // enabled.  Besides rejecting bindings shadowed by a higher-precedence
-        // map, this evaluates `menu-item :filter` properties.  A conditional
-        // binding whose filter returns nil must therefore not be advertised by
-        // `substitute-command-keys`.
-        let visible_binding =
-            lookup_key_in_keymaps_in_obarray_runtime(eval, &keymaps, &sequence, false)?;
-        let visible_binding =
-            if remapped && !visible_binding.is_nil() && !visible_binding.is_fixnum() {
-                key_binding_apply_remap_in_active_maps(eval, &keymaps, visible_binding, false)?
+    let where_is_result = (|| -> EvalResult {
+        // Mirror GNU `Fwhere_is_internal` (`src/keymap.c:2652`): GNU calls
+        // `Fcommand_remapping (definition, Qnil, keymaps)` unconditionally before
+        // checking `no_remap`, which goes through `Flookup_key` (autoload=1) and
+        // therefore loads any `(autoload ... keymap)` composed members before the
+        // reverse scan runs. When the GNU `where_is_cache` mode is active
+        // (`no_menu_bindings && !noindirect`), reuse the cached
+        // `has_unloaded_autoload_member` flag stored on `WhereIsReverseIndex`
+        // (invalidated by `define-key`, `set-keymap-parent`, keymap-autoload
+        // function-cell mutations, and other-mode `where-is` flushes) so cached
+        // per-candidate M-x queries avoid remap spine walks (paying only the
+        // active-keymap list equality check).
+        if let Some(command_name) = command_remapping_command_name(&definition, symbol_mode) {
+            let indexed_mode = no_menu_bindings && !noindirect && symbol_mode == SymbolMode::Bare;
+            let cached_hit = if indexed_mode {
+                eval.interactive()
+                    .cached_where_is_reverse_index(&keymaps)
+                    .map(|index| {
+                        (
+                            index.has_unloaded_autoload_member(),
+                            index.remapping_for(command_name),
+                        )
+                    })
             } else {
-                visible_binding
+                None
             };
-        if !binding_matches_definition(&visible_binding, &definition, symbol_mode) {
-            continue;
+            match cached_hit {
+                Some((false, remapping)) => {
+                    if !no_remap {
+                        #[cfg(test)]
+                        eval.interactive_mut()
+                            .note_where_is_reverse_index_remapping_lookup();
+                        if let Some(target) = remapping.filter(|target| !target.is_nil()) {
+                            definition = target;
+                            eval.push_specpdl_root(definition);
+                        }
+                    }
+                }
+                Some((true, _)) => {
+                    #[cfg(test)]
+                    eval.interactive_mut().note_where_is_remap_probe();
+                    let km_epoch_before = keymap_mutation_epoch();
+                    let fn_epoch_before = eval.obarray().function_epoch();
+                    let target =
+                        command_remapping_lookup_in_keymaps_autoload(eval, &keymaps, command_name)?;
+                    // Only flush the reverse index if the autoload lookup
+                    // actually mutated a keymap or function cell (r5-L1); an
+                    // unreachable autoload parent behind an explicit `(remap)`
+                    // binding leaves the index valid and avoids quadratic
+                    // rebuilds on every M-x query.
+                    if keymap_mutation_epoch() != km_epoch_before
+                        || eval.obarray().function_epoch() != fn_epoch_before
+                    {
+                        eval.interactive_mut().clear_where_is_reverse_index();
+                    }
+                    if !no_remap && let Some(target) = target.filter(|target| !target.is_nil()) {
+                        definition = target;
+                        eval.push_specpdl_root(definition);
+                    }
+                }
+                None => {
+                    #[cfg(test)]
+                    eval.interactive_mut().note_where_is_remap_probe();
+                    match probe_command_remapping_in_keymaps_in_obarray(
+                        &keymaps,
+                        command_name,
+                        Some(eval.obarray()),
+                        symbol_mode,
+                    ) {
+                        CommandRemappingProbe::NeedsAutoload => {
+                            let target = command_remapping_lookup_in_keymaps_autoload(
+                                eval,
+                                &keymaps,
+                                command_name,
+                            )?;
+                            eval.interactive_mut().clear_where_is_reverse_index();
+                            if !no_remap
+                                && let Some(target) = target.filter(|target| !target.is_nil())
+                            {
+                                definition = target;
+                                eval.push_specpdl_root(definition);
+                            }
+                        }
+                        CommandRemappingProbe::Found(raw) => {
+                            if !no_remap {
+                                let target = if indexed_mode {
+                                    where_is_indexed_command_remapping(eval, &keymaps, command_name)
+                                } else {
+                                    Some(command_remapping_normalize_target(raw, symbol_mode))
+                                };
+                                if let Some(target) = target.filter(|target| !target.is_nil()) {
+                                    definition = target;
+                                    eval.push_specpdl_root(definition);
+                                }
+                            }
+                        }
+                        CommandRemappingProbe::NotFound => {
+                            if !no_remap && indexed_mode {
+                                if let Some(target) =
+                                    where_is_indexed_command_remapping(eval, &keymaps, command_name)
+                                        .filter(|target| !target.is_nil())
+                                {
+                                    definition = target;
+                                    eval.push_specpdl_root(definition);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
-        let sequence = metize_key_sequence(&sequence);
-        // GNU records the first unshadowed match before any filtering, because
-        // its `firstonly = non-ascii` early return (keymap.c:2756-2757) sits
-        // OUTSIDE the `non-key-event` filter below and hands back whatever it
-        // is looking at.  Measured: with a `non-key-event` binding as the only
-        // one, GNU answers nil for FIRSTONLY t and `[SYM]` for `non-ascii`.
-        if first_unshadowed.is_none() {
-            first_unshadowed = Some(sequence.clone());
+        // GNU `Fwhere_is_internal` answers from the symbol's `:advertised-binding`
+        // property before it ever runs the reverse search, whenever FIRSTONLY is
+        // non-nil (keymap.c:2669-2684).  This is what decides how a command is
+        // NAMED to the user: `lisp/bindings.el:1331-1334` binds `set-mark-command`
+        // to BOTH `C-@` (ASCII NUL, 0) and `C-SPC` (32 with the 2**26 control bit,
+        // 67108896) and advertises the second, so GNU renders
+        // `\\[set-mark-command]` as `C-SPC` while a port without this block
+        // renders `C-@`.
+        //
+        // Placement matters: it sits AFTER the remap substitution above, so the
+        // property consulted is the remap TARGET's.
+        let advertised = if first_only && definition.is_symbol(symbol_mode) {
+            where_is_advertised_binding_property(eval.obarray(), definition, symbol_mode)
+        } else {
+            None
+        };
+        if let Some(property) = advertised
+            && let Some(sequence) =
+                where_is_advertised_binding_sequence(eval, &keymaps, property, definition)?
+        {
+            return Ok(sequence);
         }
-        // "Filter out non key events" (keymap.c:2745-2750): a one-element
-        // sequence naming a symbol with a non-nil `non-key-event` property is
-        // a signal delivered through the keymap (`lisp/keymap.el:798`'s
-        // `make-non-key-event`, used by `term/ns-win.el` for `ns-power-off`
-        // and friends), not something a user can type, so it must never be
-        // reported as a way to run the command.
-        if where_is_sequence_is_non_key_event(eval.obarray(), &sequence, symbol_mode) {
-            continue;
-        }
-        if found_set.insert(sequence.clone()) {
-            found.push(sequence);
-        }
-    }
 
-    if first_only
-        && first_only_non_ascii
-        && let Some(sequence) = first_unshadowed
-    {
-        return Ok(Value::vector(sequence));
-    }
-
-    if found.is_empty() {
-        return Ok(Value::NIL);
-    }
-
-    if first_only {
-        // Convert Vec<Value> events to a vector value
-        if prefer_single_binding {
-            return Ok(Value::vector(
-                select_where_is_preferred_sequence(preferred_modifier, &found).clone(),
-            ));
+        // Collect the raw candidate sequences (longest-to-shortest, possibly
+        // including raw `[remap COMMAND]` pseudo-keys, matching GNU's
+        // `where_is_internal`). Root any heap events (such as freshly allocated
+        // char-table `(FROM . TO)` range conses) before shadow lookups run so
+        // menu-item `:filter` / autoload GC cannot collect pending candidates
+        // stored in Rust `Vec`s (`work`, `remapped_sequences`, `found`,
+        // `first_unshadowed`; r3-L2).
+        let sequences =
+            where_is_raw_sequences(eval, &keymaps, definition, no_menu_bindings, noindirect);
+        for seq in &sequences {
+            for ev in seq {
+                if ev.is_heap_object() {
+                    eval.push_specpdl_root(*ev);
+                }
+            }
         }
-        return Ok(Value::vector(found[0].clone()));
-    }
-    let out: Vec<Value> = found.iter().map(|seq| Value::vector(seq.clone())).collect();
-    Ok(Value::list(out))
+
+        // Now mirror `Fwhere_is_internal`'s post-processing: expand `[remap COMMAND]`
+        // pseudo-keys into the real key sequences that run COMMAND, and never leak
+        // the raw pseudo-key into the result.  Remapped sequences are processed
+        // after the non-remapped ones, since non-remapped bindings are preferred.
+        let mut found: Vec<Vec<Value>> = Vec::new();
+        // Membership shadow for `found`: Value's Hash follows `equal`, so the
+        // set replaces a linear deep-equal scan per candidate sequence.
+        let mut found_set: std::collections::HashSet<Vec<Value>> = std::collections::HashSet::new();
+        let mut remapped_sequences: Vec<Vec<Value>> = Vec::new();
+        let mut work: std::collections::VecDeque<Vec<Value>> = sequences.into();
+        let mut remapped = false;
+        // GNU's `sequence` at the moment of its `firstonly = non-ascii` early
+        // return: the first candidate that survived `shadow_lookup`, filtered or
+        // not.
+        let mut first_unshadowed: Option<Vec<Value>> = None;
+        loop {
+            if work.is_empty() {
+                if remapped {
+                    break;
+                }
+                // Switch over to the sequences discovered via remapping.
+                work = std::mem::take(&mut remapped_sequences).into();
+                remapped = true;
+                continue;
+            }
+            let sequence = work.pop_front().expect("work checked non-empty just above");
+
+            // If this is a `[remap COMMAND]` pseudo-key, replace it with the key
+            // sequences that actually run COMMAND (unless NO-REMAP suppresses it).
+            if !no_remap
+                && !remapped
+                && let Some(function) = where_is_remap_pseudo_key_command(&sequence, symbol_mode)
+            {
+                let mut seqs =
+                    where_is_raw_sequences(eval, &keymaps, function, no_menu_bindings, noindirect);
+                for seq in &seqs {
+                    for ev in seq {
+                        if ev.is_heap_object() {
+                            eval.push_specpdl_root(*ev);
+                        }
+                    }
+                }
+                // `collect_where_is_sequences_value` already returns sequences
+                // in the public `where-is-internal` order.  GNU reverses here
+                // because its lower-level `where_is_internal` helper returns
+                // the internal cons order; reversing here would make later
+                // global bindings outrank earlier active maps.
+                seqs.append(&mut remapped_sequences);
+                remapped_sequences = seqs;
+                continue;
+            }
+
+            // GNU `Fwhere_is_internal` verifies every reverse-lookup candidate
+            // through `shadow_lookup`, which calls `lookup-key` with autoloading
+            // enabled.  Besides rejecting bindings shadowed by a higher-precedence
+            // map, this evaluates `menu-item :filter` properties.  A conditional
+            // binding whose filter returns nil must therefore not be advertised by
+            // `substitute-command-keys`.
+            let visible_binding =
+                lookup_key_in_keymaps_in_obarray_runtime(eval, &keymaps, &sequence, false)?;
+            let visible_binding =
+                if remapped && !visible_binding.is_nil() && !visible_binding.is_fixnum() {
+                    key_binding_apply_remap_in_active_maps(eval, &keymaps, visible_binding, false)?
+                } else {
+                    visible_binding
+                };
+            if !binding_matches_definition(&visible_binding, &definition, symbol_mode) {
+                continue;
+            }
+
+            let sequence = metize_key_sequence(&sequence);
+            // GNU records the first unshadowed match before any filtering, because
+            // its `firstonly = non-ascii` early return (keymap.c:2756-2757) sits
+            // OUTSIDE the `non-key-event` filter below and hands back whatever it
+            // is looking at.  Measured: with a `non-key-event` binding as the only
+            // one, GNU answers nil for FIRSTONLY t and `[SYM]` for `non-ascii`.
+            if first_unshadowed.is_none() {
+                first_unshadowed = Some(sequence.clone());
+            }
+            // "Filter out non key events" (keymap.c:2745-2750): a one-element
+            // sequence naming a symbol with a non-nil `non-key-event` property is
+            // a signal delivered through the keymap (`lisp/keymap.el:798`'s
+            // `make-non-key-event`, used by `term/ns-win.el` for `ns-power-off`
+            // and friends), not something a user can type, so it must never be
+            // reported as a way to run the command.
+            if where_is_sequence_is_non_key_event(eval.obarray(), &sequence, symbol_mode) {
+                continue;
+            }
+            if found_set.insert(sequence.clone()) {
+                found.push(sequence);
+            }
+        }
+
+        if first_only
+            && first_only_non_ascii
+            && let Some(sequence) = first_unshadowed
+        {
+            return Ok(Value::vector(sequence));
+        }
+
+        if found.is_empty() {
+            return Ok(Value::NIL);
+        }
+
+        if first_only {
+            // Convert Vec<Value> events to a vector value
+            if prefer_single_binding {
+                return Ok(Value::vector(
+                    select_where_is_preferred_sequence(preferred_modifier, &found).clone(),
+                ));
+            }
+            return Ok(Value::vector(found[0].clone()));
+        }
+        let out: Vec<Value> = found.iter().map(|seq| Value::vector(seq.clone())).collect();
+        Ok(Value::list(out))
+    })();
+    eval.restore_specpdl_roots(root_scope);
+    where_is_result
 }
 
 /// Collapse an internal `ESC`-prefixed key sequence into GNU's meta-bit form:
@@ -3022,21 +3136,19 @@ fn command_remapping_explicit_keymaps(ctx: &Context, value: &Value) -> Vec<Value
 fn command_remapping_lookup_in_keymaps(
     keymaps: &[Value],
     command_name: SymId,
+    obarray: Option<&Obarray>,
     symbol_mode: SymbolMode,
 ) -> Option<Value> {
-    keymap_command_remapping_lookup_in_keymaps(keymaps, command_name, symbol_mode)
+    keymap_command_remapping_lookup_in_keymaps_in_obarray(
+        keymaps,
+        command_name,
+        obarray,
+        symbol_mode,
+    )
 }
 
 fn command_remapping_command_name(command: &Value, symbol_mode: SymbolMode) -> Option<SymId> {
     keymap_command_remapping_command_name(command, symbol_mode)
-}
-
-fn command_remapping_lookup_in_lisp_keymap(
-    keymap: &Value,
-    command_name: SymId,
-    symbol_mode: SymbolMode,
-) -> Option<Value> {
-    keymap_command_remapping_lookup_in_lisp_keymap(keymap, command_name, symbol_mode)
 }
 
 fn command_remapping_normalize_target(raw: Value, symbol_mode: SymbolMode) -> Value {
@@ -3315,7 +3427,9 @@ fn collect_where_is_accessible_maps(
     // binding reachable only through a composed submap (e.g. evil/general active
     // state maps, whose leader `SPC` lives in a `make-composed-keymap` submap)
     // is still found by the reverse where-is scan. Scan each at the SAME prefix.
-    for sibling in super::keymap::list_keymap_sibling_keymaps(keymap, symbol_mode) {
+    for sibling in
+        super::keymap::list_keymap_sibling_keymaps_in_obarray(Some(obarray), keymap, symbol_mode)
+    {
         collect_where_is_accessible_maps(
             obarray,
             &sibling,
@@ -3388,7 +3502,12 @@ fn where_is_indexed_command_remapping(
     let symbol_mode = eval.symbol_mode();
     if symbol_mode == SymbolMode::Positioned {
         eval.interactive_mut().clear_where_is_reverse_index();
-        return command_remapping_lookup_in_keymaps(keymaps, command, symbol_mode);
+        return command_remapping_lookup_in_keymaps(
+            keymaps,
+            command,
+            Some(eval.obarray()),
+            symbol_mode,
+        );
     }
     ensure_where_is_reverse_index(eval, keymaps);
     #[cfg(test)]
@@ -3404,6 +3523,10 @@ fn where_is_indexed_command_remapping(
 /// In contrast, calling `collect_where_is_sequences_value` for every M-x
 /// candidate scans the same map graph thousands of times.
 fn build_where_is_reverse_index(obarray: &Obarray, keymaps: &[Value]) -> WhereIsReverseIndex {
+    // Snapshot the mutation epoch BEFORE scanning so any concurrent thread's
+    // `define-key` or keymap-autoload mutation during the walk invalidates the
+    // resulting index rather than being stamped as already observed.
+    let epoch = keymap_mutation_epoch();
     let mut sequences_by_definition: HashMap<WhereIsDefinitionKey, Vec<Vec<Value>>> =
         HashMap::new();
     let mut remapping_by_command = HashMap::new();
@@ -3456,7 +3579,9 @@ fn build_where_is_reverse_index(obarray: &Obarray, keymaps: &[Value]) -> WhereIs
         }
     }
 
-    let state = WhereIsKeymapState::new(keymaps);
+    let has_unloaded_autoload_member =
+        keymaps_have_unloaded_autoload_member(obarray, keymaps, SymbolMode::Bare);
+    let state = WhereIsKeymapState::new(keymaps, epoch, has_unloaded_autoload_member);
     WhereIsReverseIndex::from_parts(state, sequences_by_definition, remapping_by_command)
 }
 

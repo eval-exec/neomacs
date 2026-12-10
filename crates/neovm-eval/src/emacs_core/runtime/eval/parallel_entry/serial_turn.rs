@@ -240,6 +240,14 @@ impl<C: SerialHost, L: TicketOwner> OwnerSerialState<C, L> {
         })
     }
 
+    /// Run a confined setup step on the dormant host before `begin()`
+    /// reattaches it (used by G6 B.1 to lend & pin the OS thread's
+    /// `ReclaimParticipant` onto the `Context` BEFORE `reattach_serial_owner`
+    /// reads any World/heap state).
+    pub(crate) fn with_dormant_host_mut<R>(&mut self, f: impl FnOnce(&mut C) -> R) -> R {
+        f(&mut self.dormant.context)
+    }
+
     #[cfg(test)]
     #[allow(dead_code)]
     pub(crate) fn is_detached_for_test(&self) -> bool {

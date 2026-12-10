@@ -1411,12 +1411,113 @@ fn time_zone_symbol_domain_matches_gnu() {
         parse_zone_rule(&Value::NIL).unwrap(),
         ZoneRule::Local
     ));
+    // GNU `tzlookup` (`src/timefns.c:248-260`) distinguishes `nil` (current
+    // Emacs local time `local_tz`, which honors `TZ` / `set-time-zone-rule`)
+    // from `'wall` (`zone_string = NULL`, system wall-clock time ignoring
+    // ambient `TZ`). `Fset_time_zone_rule` (`src/timefns.c:1982`) maps `nil`
+    // to `'wall`.
     assert!(matches!(
         parse_zone_rule(&Value::symbol("wall")).unwrap(),
-        ZoneRule::Local
+        ZoneRule::Wall
     ));
     assert!(matches!(parse_zone_rule(&Value::T).unwrap(), ZoneRule::Utc));
     assert!(parse_zone_rule(&Value::symbol("local")).is_err());
+}
+
+/// GNU `src/timefns.c:259-260, 1982`: `'wall` and `(set-time-zone-rule nil)`
+/// read system wall-clock time even when `TZ` is set in the process
+/// environment, whereas `ZoneRule::Local` (startup default) honors `TZ`.
+#[test]
+fn wall_and_set_time_zone_rule_nil_ignore_ambient_tz_env() {
+    crate::test_utils::init_test_tracing();
+    let _guard = tz_test_lock();
+    struct RestoreTz(Option<std::ffi::OsString>);
+    fn refresh_host_tz() {
+        #[cfg(unix)]
+        {
+            unsafe extern "C" {
+                fn tzset();
+            }
+            // SAFETY: serialized by `tz_test_lock()`.
+            unsafe { tzset() };
+        }
+    }
+    impl Drop for RestoreTz {
+        fn drop(&mut self) {
+            match &self.0 {
+                // SAFETY: serialized by `tz_test_lock()`.
+                Some(v) => unsafe { std::env::set_var("TZ", v) },
+                // SAFETY: serialized by `tz_test_lock()`.
+                None => unsafe { std::env::remove_var("TZ") },
+            }
+            refresh_host_tz();
+            reset_timefns_thread_locals();
+        }
+    }
+
+    let _restore = RestoreTz(std::env::var_os("TZ"));
+    let epoch = Value::fixnum(1_705_320_000);
+    // Capture host wall-clock zone with TZ unset.
+    // SAFETY: serialized by `tz_test_lock()`.
+    unsafe { std::env::remove_var("TZ") };
+    refresh_host_tz();
+    reset_timefns_thread_locals();
+    let wall_tz = builtin_current_time_zone(vec![epoch]).unwrap();
+
+    // Pick a distinct fixed-offset POSIX TZ string that differs from host wall clock.
+    let wall_off = list_to_vec(&wall_tz).unwrap()[0].as_int().unwrap();
+    let (ambient_spec, expected_ambient) = if wall_off == 32_400 {
+        (
+            "CST-8",
+            Value::list(vec![Value::fixnum(28_800), Value::string("CST")]),
+        )
+    } else {
+        (
+            "TSB-9",
+            Value::list(vec![Value::fixnum(32_400), Value::string("TSB")]),
+        )
+    };
+
+    // SAFETY: serialized by `tz_test_lock()`.
+    unsafe { std::env::set_var("TZ", ambient_spec) };
+    refresh_host_tz();
+    reset_timefns_thread_locals();
+
+    // Startup `ZoneRule::Local` honors ambient process `TZ`.
+    assert_eq!(
+        builtin_current_time_zone(vec![epoch]).unwrap(),
+        expected_ambient
+    );
+    // Explicit `'wall` bypasses ambient `TZ` and reads system wall-clock time.
+    assert_eq!(
+        builtin_current_time_zone(vec![epoch, Value::symbol("wall")]).unwrap(),
+        wall_tz
+    );
+    // `(set-time-zone-rule nil)` selects `'wall` and unsets process `TZ` once
+    // (GNU `src/timefns.c:328-329, 1982`).
+    builtin_set_time_zone_rule(vec![Value::NIL]).unwrap();
+    assert!(std::env::var_os("TZ").is_none());
+    assert_eq!(builtin_current_time_zone(vec![epoch]).unwrap(), wall_tz);
+}
+
+/// GNU `lisp/env.el:192-193`: `(setenv "TZ" value)` calls
+/// `(set-time-zone-rule value)` as a side effect.
+#[test]
+fn setenv_tz_updates_time_zone_rule_and_restores_wall_clock() {
+    crate::test_utils::init_test_tracing();
+    let _guard = tz_test_lock();
+    let results = bootstrap_eval(
+        r#"(let ((wall (current-time-zone 1705320000 'wall)))
+             (unwind-protect
+                 (progn
+                   (setenv "TZ" "CST-8")
+                   (let ((cst (current-time-zone 1705320000)))
+                     (setenv "TZ" nil)
+                     (let ((restored (current-time-zone 1705320000)))
+                       (list cst (equal restored wall)))))
+               (setenv "TZ" nil)))"#,
+    );
+    assert_eq!(results, vec![r#"OK ((28800 "CST") t)"#]);
 }
 
 #[test]
@@ -1932,6 +2033,10 @@ mod unix_timestamp;
 #[cfg(unix)]
 #[path = "mktime.rs"]
 mod mktime;
+
+#[cfg(windows)]
+#[path = "windows_tz.rs"]
+mod windows_tz;
 
 #[cfg(unix)]
 #[path = "cpu_soft_limit.rs"]

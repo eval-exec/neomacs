@@ -7511,7 +7511,8 @@ fn vm_compiled_require_does_not_treat_recursive_stack_as_provided() {
         "load-path",
         Value::list(vec![Value::string(dir.path().to_string_lossy())]),
     );
-    eval.require_stack = vec![intern("vm-bytecode-rec")];
+    *eval.require_stack =
+        crate::emacs_core::eval::ConsStack::from_oldest_first([intern("vm-bytecode-rec")]);
 
     let result = eval
         .eval_str(

@@ -120,6 +120,18 @@ impl RowsFontificationDemand {
         }
     }
 
+    pub(super) fn finish_if_final(
+        &mut self,
+        ctx: &Context,
+        snapshot: Option<&WindowDisplaySnapshot>,
+        final_pass: bool,
+    ) -> Option<xdisp::RedisplayFontificationWitness> {
+        if !final_pass {
+            return None;
+        }
+        std::mem::take(self).finish(ctx, snapshot)
+    }
+
     pub(super) fn finish(
         self,
         ctx: &Context,

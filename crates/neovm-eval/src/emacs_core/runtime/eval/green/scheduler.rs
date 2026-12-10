@@ -42,6 +42,19 @@ pub(crate) mod wait_core;
 
 pub(crate) use wait_core::{OwnerWake, ParallelParticipant, Participant, SignalHint};
 
+/// When a parallel select wait releases its `FdWaitTable` claims (N1 `#22368`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SelectClaimRelease {
+    /// Standalone select wait (no enclosing `WaitFdClaimReleaseGuard`):
+    /// release claims as soon as the parallel select park returns.
+    AtSelectExit,
+    /// Select wait scoped inside `wait_reading_process_output_inner` (or a
+    /// non-select wait such as `Mutex`/`Join`/`Native`/`Host` inside a filter):
+    /// keep claims across the post-select read pass so the enclosing
+    /// `WaitFdClaimReleaseGuard` releases them on wait exit.
+    AtWaitExit,
+}
+
 /// Outcome of a parallel owner blocking on `OwnerWake` in a releasing wait
 /// (`Wait::Mutex`, `Wait::Condition`, or `Wait::Join`) under E5.3 D8.
 #[derive(Debug)]
@@ -350,6 +363,7 @@ pub(super) enum Wake {
     Resume(TurnRight),
     ServiceTurn {
         key: HostRequestKey,
+        tier: ServiceTier,
         baton: TurnRight,
     },
     /// Resume the exact published owner step, without a terminal or signal hop.
@@ -370,6 +384,7 @@ pub(super) enum Wake {
     /// main-Context job (S3b.3), never served as a native ServiceTurn.
     MainJob {
         key: HostRequestKey,
+        tier: ServiceTier,
         baton: TurnRight,
     },
 }
@@ -439,10 +454,36 @@ pub(super) enum ServiceKind {
     MainJob,
 }
 
+/// Requester tier stamped at submission time (`#22126` M1): main dispatches
+/// strictly by this type rather than inferring Baton vs Parallel from payload
+/// presence, so a concurrent removal or close can never fall through to Baton's
+/// `take_turn` / `fatal_service` abort path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ServiceTier {
+    Baton,
+    Parallel,
+}
+
+/// Outcome of rolling back an unstarted parallel host request before park
+/// (`#22126` M1).
+#[derive(Debug)]
+#[must_use]
+pub(crate) enum AbortUnstartedOutcome {
+    /// Entry was still `ServicePhase::Reserved` (or already absent); rolled
+    /// back cleanly and returned any unstarted root leases to retire outside
+    /// `Control::state()` lock.
+    Aborted(Vec<neovm_value::tagged::transport::RootBatchLease>),
+    /// Main has already claimed the request (`phase != ServicePhase::Reserved`).
+    /// The entry, payload, and root record were left untouched so Main can
+    /// finish and settle cleanly without aborting.
+    AlreadyClaimed,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct ServiceMetadata {
     requester: ThreadKey,
     kind: ServiceKind,
+    tier: ServiceTier,
     phase: ServicePhase,
 }
 
@@ -621,6 +662,7 @@ pub(super) enum ServiceReturn {
     },
     ResumeMainJob {
         key: HostRequestKey,
+        tier: ServiceTier,
         baton: TurnRight,
     },
     /// Main's `transfer_era` selected another native wake directly for Main
@@ -681,10 +723,16 @@ enum PickNext {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NativeTurn {
-    Service(HostRequestKey),
+    Service {
+        key: HostRequestKey,
+        tier: ServiceTier,
+    },
     Continuation(HostRequestKey),
     Pump,
-    MainJob(HostRequestKey),
+    MainJob {
+        key: HostRequestKey,
+        tier: ServiceTier,
+    },
 }
 
 enum NativePumpChoice {
@@ -1426,7 +1474,7 @@ struct ParallelHostRequestEntry {
     target: super::host_service::ParallelTarget,
     request: Option<crate::host_effect::contracts::OwnedNativeData>,
     defers_cancellation: bool,
-    target_signal_deferred: bool,
+    deferred_cancellation: Option<super::host_service::CancelReason>,
 }
 
 #[derive(Default)]
@@ -1458,6 +1506,25 @@ pub(super) struct ControlState {
     parallel_host_requests: BTreeMap<HostRequestKey, ParallelHostRequestEntry>,
     /// Terminal settlements awaiting acknowledgement by their parallel owners.
     parallel_host_settlements: BTreeMap<HostRequestKey, super::host_service::NativeSettlement>,
+    /// Unexecuted request payloads saved when `notify_parallel_owners_of_quit`
+    /// cancels a pre-dispatch `Reserved` request without consuming `C-g`, so
+    /// the owner can resubmit with `defer_quit = true` if its own live
+    /// `inhibit-quit` binding suppresses quit (Ruling 6, zero-clone).
+    parallel_host_cancelled_requests:
+        BTreeMap<HostRequestKey, crate::host_effect::contracts::OwnedNativeData>,
+    /// Claimed parallel requests abandoned by a requester whose park failed
+    /// `PreDetach` after Main already moved the request out of `Reserved`
+    /// (`#22126` M1). Main still runs/settles on the `ServiceTier::Parallel`
+    /// path and retires any leases without waking the resumed requester.
+    abandoned_parallel_requests: BTreeSet<HostRequestKey>,
+    /// Test-only (`#22126` M4): hold the next settled parallel `MainJob` in
+    /// `TerminalAwaitingOwner` without waking the requester until
+    /// `release_held_parallel_settlements_for_test` runs, opening a real
+    /// settle-to-read GC/churn window.
+    #[cfg(any(test, feature = "test-support"))]
+    hold_next_parallel_settlement: bool,
+    #[cfg(any(test, feature = "test-support"))]
+    held_parallel_settlements: BTreeMap<HostRequestKey, ThreadKey>,
     /// Monotonic per-submission `SerialTurnId` sequence for parallel host hops.
     next_serial_turn_id: u64,
     main_os_thread: Option<std::thread::ThreadId>,
@@ -1489,6 +1556,18 @@ pub(super) struct ControlState {
     /// `physical[Main]` and `waits[Main]` into the single lock-free
     /// `main_owns_keyboard_quit` word (#18052 F5/F6/F7).
     main_idle_in_read_char: bool,
+    /// Per-fd lock + single-waiter table (`PARALLEL-IN-HOSTED-r6` §3.3; GNU
+    /// `fd_callback_info[fd]`, `src/process.c:594-608, 682-708`).
+    fd_wait_table: super::fd_wait_table::FdWaitTable,
+    /// Refcount of active native Block-mode `FdWaitBlockGuard`s per thread id
+    /// (`#22272` LOW-A): a waiter in native Block-mode wait is actively waiting
+    /// on the shared OS poller, so `waiter_parked_in_select` treats it as
+    /// parked and prevents a concurrent dispatcher from withholding its own fd.
+    block_mode_fd_waiters: BTreeMap<u64, usize>,
+    /// Test-only counter of targeted/expired/quit wakes delivered to each
+    /// parallel owner while parked in `Wait::ParallelSelect` (P2 rows 4(a)-(b)).
+    #[cfg(any(test, feature = "test-support"))]
+    parallel_select_wake_counts: BTreeMap<ThreadKey, usize>,
     /// Test-only targeted quit requests aimed at a specific owner from a
     /// scheduler callback that only holds `Arc<Control>` (no `Context`). The
     /// target owner transfers its entry into `ThreadManager`'s existing
@@ -1700,6 +1779,13 @@ pub(crate) struct Control {
     /// mirrored onto `quit_request_mirror` so non-Main owners and `quit-flag`
     /// forwarding pay one atomic load and zero `Control` mutex locks (#18052 F7).
     main_owns_keyboard_quit_fast: std::sync::atomic::AtomicBool,
+    /// Lock-free mirror of `Control::queued_native_work(state) == NativeWork::Ready`
+    /// (`Step 11 P3` Condition 4). Synced under `Control::state`'s mutex on every
+    /// `ControlStateGuard` drop and before every `Condvar::wait`, so there is no
+    /// lost-wake window between enqueueing a `DisplayHost` hop / `MainJob` and
+    /// publishing the flag. Shared by `BetweenCommands` (`between_commands.rs`)
+    /// and `IdleWindow::BetweenCommands` (`transfer_era_idle_window`).
+    pending_host_service_fast: std::sync::atomic::AtomicBool,
     quit_request_mirror: OnceLock<neovm_value::quit::QuitRequest>,
     /// Debug-only non-zero token of the OS thread currently holding `self.state`
     /// (zero when unlocked, zero TLS). Guards the lock-order invariant
@@ -1711,6 +1797,21 @@ pub(crate) struct Control {
     /// row can land a press in that window and prove the claim re-decides.
     #[cfg(any(test, feature = "test-support"))]
     between_quit_observe_and_take: Mutex<Option<Box<dyn FnMut() + Send>>>,
+    /// Test-only (`PARALLEL-IN-HOSTED-r6` §3.3, P2 row 4(f)): runs right
+    /// before `FdWaitTable::claim_for_waiter` publishes `waiting_thread`,
+    /// stressing the readiness-vs-registration lost-wakeup window.
+    #[cfg(any(test, feature = "test-support"))]
+    before_fd_wait_register: Mutex<Option<Box<dyn FnMut() + Send>>>,
+    /// Test-only: counts idle-scheduler `pick_next` OS-poller wait iterations
+    /// so regressions can prove O(1) bounded polling when a locked ready fd
+    /// has no eligible waiter (no busy-spin).
+    #[cfg(any(test, feature = "test-support"))]
+    select_poll_iterations: std::sync::atomic::AtomicUsize,
+    /// Test-only: counts transitions into `Wait::ParallelSelect` so E2E tests
+    /// prove `ParkWait::Select` actually parked (rather than spinning in
+    /// `ParallelActive`).
+    #[cfg(any(test, feature = "test-support"))]
+    parallel_select_parks: std::sync::atomic::AtomicUsize,
     /// Lock-free handle to the open era's `RingWaiter` for the active Q-A
     /// `BetweenCommands` fast path (zero mutex locks when `count == 0`).
     /// `era_waiter_reused` falls back to locking `state` only if a test harness
@@ -1864,6 +1965,7 @@ impl<'a> ControlStateGuard<'a> {
     fn into_raw_synced(mut self) -> MutexGuard<'a, ControlState> {
         let guard = self.guard.take().expect("ControlStateGuard still held");
         self.control.sync_main_owns_keyboard_quit(&guard);
+        self.control.sync_pending_host_service(&guard);
         #[cfg(debug_assertions)]
         self.control
             .state_holder_tid
@@ -1892,6 +1994,7 @@ impl Drop for ControlStateGuard<'_> {
     fn drop(&mut self) {
         if let Some(guard) = self.guard.take() {
             self.control.sync_main_owns_keyboard_quit(&guard);
+            self.control.sync_pending_host_service(&guard);
             #[cfg(debug_assertions)]
             self.control
                 .state_holder_tid
@@ -2091,12 +2194,108 @@ impl Control {
         self.state().hold_next_served_requester = true;
     }
 
+    /// Test-only (`#22126` M4): hold the next parallel `MainJob` settlement in
+    /// `TerminalAwaitingOwner` without waking the requester until released.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn hold_next_parallel_settlement_for_test(&self) {
+        self.state().hold_next_parallel_settlement = true;
+    }
+
+    /// Test-only (`#22126` M4): true once a parallel `MainJob` has settled and
+    /// is held in `HostRootState::TerminalAwaitingOwner` awaiting release.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn has_held_parallel_settlement_awaiting_owner_for_test(&self) -> bool {
+        let state = self.state();
+        state
+            .held_parallel_settlements
+            .keys()
+            .any(|key| state.host_roots.is_terminal_awaiting_owner(*key))
+    }
+
+    /// Test-only (`#22126` M4): wake every parallel requester held between
+    /// settle and read so it resumes and decodes its rooted settlement.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn release_held_parallel_settlements_for_test(&self) {
+        {
+            let mut state = self.state();
+            let held = std::mem::take(&mut state.held_parallel_settlements);
+            for (_, requester) in held {
+                if let Some(parallel) = state
+                    .participants
+                    .get(&requester)
+                    .and_then(Participant::as_parallel)
+                {
+                    let wake = parallel.wake.clone();
+                    Self::set_wait(&mut state, requester, Wait::ParallelActive);
+                    wake.wake();
+                }
+            }
+        }
+        self.notify_select();
+    }
+
     /// Test-only (S3b.3 R1): defer `MainJob` dispatch until at least
     /// `min_queued` `MainJob` requests are concurrently queued in `Reserved`
     /// (`0` disables).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn defer_main_job_until_queued_for_test(&self, min_queued: usize) {
         self.state().defer_main_job_until_queued = min_queued;
+    }
+
+    /// Test-only (`#22126` M3): release `defer_main_job_until_queued` and nudge
+    /// Main so deferred `MainJob`s drain immediately.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn release_deferred_main_jobs_for_test(&self) {
+        self.state().defer_main_job_until_queued = 0;
+        self.nudge_main(crate::host_effect::wake::ControlNudge::HostServiceReady);
+        self.notify_select();
+    }
+
+    /// Test-only (`#22126` M1): invoke `Control::pick_reserved_service` under
+    /// lock to deterministically force the `Reserved -> Serving` transition
+    /// before a concurrent `abort_unstarted_parallel_host_request`.
+    #[cfg(test)]
+    pub(crate) fn pick_reserved_service_for_test(
+        &self,
+    ) -> Option<(HostRequestKey, ServiceKind, ServiceTier)> {
+        let mut state = self.state();
+        match Self::pick_reserved_service(&mut state)? {
+            NativeTurn::Service { key, tier } => Some((key, ServiceKind::NativeHost, tier)),
+            NativeTurn::MainJob { key, tier } => Some((key, ServiceKind::MainJob, tier)),
+            NativeTurn::Continuation(_) | NativeTurn::Pump => None,
+        }
+    }
+
+    /// Test-only (`#22126` L1): transition a parallel `NativeHost` service
+    /// entry to `ServicePhase::PendingNative` to test real `C-g` deferral.
+    #[cfg(test)]
+    pub(crate) fn mark_service_pending_native_for_test(&self, key: HostRequestKey) {
+        let mut state = self.state();
+        if let Some(meta) = state.services.get_mut(&key) {
+            meta.phase = ServicePhase::PendingNative;
+        }
+    }
+
+    /// Test-only (`#22126` L3): insert a live `HostRootState::Published` record
+    /// into `Control::host_roots` without enqueueing it into `pending_services`,
+    /// so a concurrent parallel `MainJob` probe can verify foreign-key refusal
+    /// while the foreign record is genuinely live and `Published`.
+    #[cfg(test)]
+    pub(crate) fn prepare_live_foreign_host_root_for_test(
+        &self,
+        authority: &super::host_service::HostOwnerAuthority<'_>,
+        owner: ThreadKey,
+    ) -> HostRequestKey {
+        let mut state = self.state();
+        let next_id = state.next_serial_turn_id.checked_add(1).unwrap();
+        let turn = super::host_service::SerialTurnId::new(NonZeroU64::new(next_id).unwrap());
+        let target = super::host_service::ParallelTarget::new(owner, turn);
+        let key = state
+            .host_roots
+            .prepare_parallel(authority, target, Vec::new())
+            .expect("prepare live foreign host root record");
+        state.next_serial_turn_id = next_id;
+        key
     }
 
     #[cfg(test)]
@@ -2139,6 +2338,43 @@ impl Control {
         }
     }
 
+    #[inline(always)]
+    fn sync_pending_host_service(&self, state: &ControlState) {
+        // Fast path (Step 11 P3 Green20): when both queues are empty and
+        // `pending_host_service_fast` is already `false`, `queued_native_work`
+        // is guaranteed `Idle` with no state transition needed. Keeping the
+        // empty check inline and moving the slow path out-of-line avoids
+        // spilling callee-saved registers or calling `queued_native_work` on
+        // every `Control::state()` unlock.
+        if state.pending_acquires.is_empty()
+            && state.pending_services.is_empty()
+            && !self
+                .pending_host_service_fast
+                .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return;
+        }
+        self.sync_pending_host_service_slow(state);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn sync_pending_host_service_slow(&self, state: &ControlState) {
+        let pending = Self::queued_native_work(state) == NativeWork::Ready;
+        // `Control.state` mutex serializes all writers to
+        // `pending_host_service_fast`; skip the `Release` store when unchanged
+        // so unrelated lock drops do not dirty the shared cache line.
+        if self
+            .pending_host_service_fast
+            .load(std::sync::atomic::Ordering::Relaxed)
+            == pending
+        {
+            return;
+        }
+        self.pending_host_service_fast
+            .store(pending, std::sync::atomic::Ordering::Release);
+    }
+
     #[inline]
     fn compute_main_owns_keyboard_quit(state: &ControlState) -> bool {
         !state.main_idle_in_read_char
@@ -2152,6 +2388,16 @@ impl Control {
     #[inline]
     fn sync_main_owns_keyboard_quit(&self, state: &ControlState) {
         let owns = Self::compute_main_owns_keyboard_quit(state);
+        // `Control.state` mutex serializes all writers to
+        // `main_owns_keyboard_quit_fast`; skip the `SeqCst` RMW and shared
+        // `QuitRequestCell` cache-line store when ownership did not change.
+        if self
+            .main_owns_keyboard_quit_fast
+            .load(std::sync::atomic::Ordering::Relaxed)
+            == owns
+        {
+            return;
+        }
         // `SeqCst` pairs with `main_owns_keyboard_quit()`'s `SeqCst` load and
         // `request_n`'s `SeqCst` CAS so the "Main stopped owning C-g" handoff
         // has no store-buffering lost-wakeup window under Rust's memory model
@@ -2171,7 +2417,8 @@ impl Control {
 
     /// Attach the World's shared `QuitRequest` so every `Control` state
     /// transition mirrors `main_owns_keyboard_quit` lock-free onto it, and
-    /// install the `C-g` poll-word wakeup hook (`#21794` F5).
+    /// install the `C-g` poll-word + parked-owner wakeup hook (`#21794` F5 /
+    /// `PARALLEL-IN-HOSTED-r6` §3.2).
     /// Stores an untagged cell clone so `Control` holds only the shared
     /// `QuitRequestCell` with zero owner/idle tag bits (#18052 NIT 5).
     pub(crate) fn attach_quit_request(self: &Arc<Self>, request: neovm_value::quit::QuitRequest) {
@@ -2184,13 +2431,36 @@ impl Control {
             }
         }));
         let state = self.state();
-        self.sync_main_owns_keyboard_quit(&state);
+        let owns = Self::compute_main_owns_keyboard_quit(&state);
+        self.main_owns_keyboard_quit_fast
+            .store(owns, std::sync::atomic::Ordering::SeqCst);
+        untagged.set_main_owns_keyboard_quit(owns);
     }
 
-    /// Raise `MutatorEntry::POLL_QUIT_PENDING` on every registered parallel
-    /// owner's compiled `nmjit` poll word when `C-g` arrives (or global
-    /// `inhibit-quit` drops to `nil` with pending presses) while Main does not
-    /// own keyboard `C-g` (`#21794` F5).
+    /// Test-only (`#21887` / `#21905`): inject `POLL_QUIT_PENDING` onto every
+    /// registered parallel owner's poll word regardless of
+    /// `main_owns_keyboard_quit`, simulating the race where Main reclaims
+    /// keyboard ownership between `set_quit_pending()` and the owner's poll.
+    #[cfg(test)]
+    pub(crate) fn raise_quit_pending_on_parallel_owners_for_test(&self) {
+        let state = self.state();
+        for entry in state.parallel_poll_entries.values() {
+            entry.set_quit_pending();
+        }
+    }
+
+    /// Notify running and parked parallel owners when `C-g` arrives (or global
+    /// `inhibit-quit` drops to `nil` with pending presses) while Main does NOT
+    /// own keyboard `C-g` (`#21794` F5 / `PARALLEL-IN-HOSTED-r6` §3.2):
+    ///
+    /// - Raises `MutatorEntry::POLL_QUIT_PENDING` on every registered parallel
+    ///   owner's compiled `nmjit` poll word.
+    /// - Wakes parallel owners parked in `Wait::ParallelSelect` so they resume
+    ///   promptly and evaluate `maybe_quit()` (honoring both global and local
+    ///   `inhibit-quit`, triple-`C-g`, and single-claimant consumption).
+    /// - Cancels pre-dispatch cancellable `Wait::HostRequest` (`Reserved` with
+    ///   `!defers_cancellation`) via single-claimant `try_claim_quit`, and
+    ///   marks/nudges cancellable in-flight `PendingNative` host requests.
     ///
     /// **Lock-order invariant (`#21864` item 4):** no store to global
     /// `inhibit-quit` (or `QuitRequest::request_n`) may run while the current
@@ -2206,15 +2476,113 @@ impl Control {
         if self.main_owns_keyboard_quit() {
             return;
         }
-        let state = self.state();
-        if Self::compute_main_owns_keyboard_quit(&state) {
-            return;
+        let mut need_notify_select = false;
+        {
+            let mut state = self.state();
+            if Self::compute_main_owns_keyboard_quit(&state) {
+                return;
+            }
+            for entry in state.parallel_poll_entries.values() {
+                entry.set_quit_pending();
+            }
+
+            let select_keys: Vec<ThreadKey> = state
+                .participants
+                .iter()
+                .filter_map(|(&key, participant)| {
+                    (participant.is_parallel()
+                        && matches!(state.waits.get(&key), Some(Wait::ParallelSelect { .. })))
+                    .then_some(key)
+                })
+                .collect();
+            for key in select_keys {
+                if Self::wake_parallel_select_owner_locked(&mut state, key) {
+                    need_notify_select = true;
+                }
+            }
+
+            let host_waiters: Vec<(ThreadKey, HostRequestKey)> = state
+                .participants
+                .iter()
+                .filter_map(|(&key, participant)| {
+                    if !participant.is_parallel() {
+                        return None;
+                    }
+                    match state.waits.get(&key) {
+                        Some(Wait::HostRequest(hk)) => Some((key, *hk)),
+                        _ => None,
+                    }
+                })
+                .collect();
+
+            for (owner, hk) in host_waiters {
+                let meta = state.services.get(&hk).copied();
+                let is_reserved_cancellable =
+                    meta.is_some_and(|m| m.phase == ServicePhase::Reserved)
+                        && state.parallel_host_requests.get(&hk).is_some_and(|entry| {
+                            entry.request.is_some() && !entry.defers_cancellation
+                        });
+                if is_reserved_cancellable {
+                    // Ruling 6: NEVER consume the `C-g` press here using only
+                    // global quit flags (which ignores an owner's `let`-bound
+                    // `inhibit-quit`). Raise `POLL_QUIT_PENDING` (above),
+                    // cancel the pre-dispatch cancellable request with
+                    // `CancelReason::TargetQuit`, and wake the owner so it
+                    // decides with its own live bindings at `maybe_quit()`
+                    // (GNU `maybe_quit` runs inside the thread).
+                    if let Some(removed) = state.parallel_host_requests.remove(&hk)
+                        && let Some(req) = removed.request
+                    {
+                        state.parallel_host_cancelled_requests.insert(hk, req);
+                    }
+                    state.services.remove(&hk);
+                    state.pending_services.retain(|k| *k != hk);
+                    state.parallel_host_settlements.entry(hk).or_insert(
+                        super::host_service::NativeSettlement::Completed(
+                            super::host_service::NativeOutcome::Interrupted(
+                                super::host_service::CancelReason::TargetQuit,
+                            ),
+                        ),
+                    );
+                    state.host_roots.mark_terminal(hk);
+                    if let Some(parallel) = state
+                        .participants
+                        .get(&owner)
+                        .and_then(Participant::as_parallel)
+                    {
+                        let wake = parallel.wake.clone();
+                        Self::set_wait(&mut state, owner, Wait::ParallelActive);
+                        wake.wake();
+                    }
+                    need_notify_select = true;
+                } else {
+                    let defer_native_in_flight = meta.is_some_and(|m| {
+                        m.kind == ServiceKind::NativeHost
+                            && matches!(
+                                m.phase,
+                                ServicePhase::Serving | ServicePhase::PendingNative
+                            )
+                    });
+                    let defer_main_job = meta.is_some_and(|m| {
+                        m.kind == ServiceKind::MainJob
+                            && matches!(m.phase, ServicePhase::Reserved | ServicePhase::Serving)
+                    });
+                    if let Some(entry) = state.parallel_host_requests.get_mut(&hk)
+                        && ((defer_native_in_flight && !entry.defers_cancellation)
+                            || (defer_main_job && entry.defers_cancellation))
+                    {
+                        entry
+                            .deferred_cancellation
+                            .get_or_insert(super::host_service::CancelReason::TargetQuit);
+                        need_notify_select = true;
+                    }
+                }
+            }
         }
-        for entry in state.parallel_poll_entries.values() {
-            entry.set_quit_pending();
+        if need_notify_select {
+            self.notify_select();
         }
     }
-
     /// Mark whether Main is idle inside `read_char` (not executing Lisp).
     /// Returns the previous value for RAII restoration.
     pub(crate) fn set_main_idle_in_read_char(&self, idle: bool) -> bool {
@@ -2329,6 +2697,7 @@ impl Control {
             ServiceMetadata {
                 requester: registration.owner(),
                 kind,
+                tier: ServiceTier::Baton,
                 phase: ServicePhase::Reserved,
             },
         );
@@ -2378,6 +2747,7 @@ impl Control {
             ServiceMetadata {
                 requester: ThreadKey::Main,
                 kind: ServiceKind::NativeHost,
+                tier: ServiceTier::Baton,
                 phase: ServicePhase::Reserved,
             },
         );
@@ -2431,6 +2801,7 @@ impl Control {
         match result {
             Ok(()) => Ok(Wake::ServiceTurn {
                 key: slice.key,
+                tier: ServiceTier::Baton,
                 baton,
             }),
             Err(reason) => Err(ServiceTransferRefusal { reason, baton }),
@@ -2453,6 +2824,7 @@ impl Control {
         match result {
             Ok(()) => Ok(Wake::ServiceTurn {
                 key: plan.key,
+                tier: ServiceTier::Baton,
                 baton,
             }),
             Err(reason) => Err(ServiceTransferRefusal { reason, baton }),
@@ -2708,6 +3080,7 @@ impl Control {
         }
         state.pending_services.push_back(plan.key);
         drop(state);
+        self.metadata_changed.notify_all();
         self.nudge_main(crate::host_effect::wake::ControlNudge::HostServiceReady);
         let mut state = self.state();
         loop {
@@ -2881,6 +3254,7 @@ impl Control {
                 ServiceMetadata {
                     requester,
                     kind: ServiceKind::NativeHost,
+                    tier: ServiceTier::Baton,
                     phase: ServicePhase::Continuing(ContinuationEligibility::Released),
                 },
             );
@@ -2956,24 +3330,6 @@ impl Control {
                 }
             }
         }
-    }
-
-    /// Only the rooted registration, never a generic wake, starts a service.
-    /// Main's original wait and its ordinary FIFO position remain untouched.
-    #[allow(
-        dead_code,
-        reason = "dormant service API; hosted activation remains refused"
-    )]
-    pub(crate) fn transfer_to_service(
-        &self,
-        slice: &ReservedServiceSlice,
-        baton: TurnRight,
-    ) -> Result<ServiceTransfer, ServiceTransferRefusal> {
-        let plan = match self.prepare_service_transfer(slice) {
-            Ok(plan) => plan,
-            Err(reason) => return Err(ServiceTransferRefusal { reason, baton }),
-        };
-        self.transfer_prepared_service(plan, baton)
     }
 
     pub(crate) fn prepare_service_transfer(
@@ -3060,6 +3416,7 @@ impl Control {
             Some(OwnerLocation::NativeReleased) => {
                 state.pending_services.push_back(slice.key);
                 drop(state);
+                self.metadata_changed.notify_all();
                 self.nudge_main(crate::host_effect::wake::ControlNudge::HostServiceReady);
                 Ok(ServiceTransfer::Queued(baton))
             }
@@ -3075,34 +3432,6 @@ impl Control {
                 })
             }
         }
-    }
-
-    /// Called on main's acquire path before its Lisp continuation is restored.
-    #[allow(
-        dead_code,
-        reason = "dormant service API; hosted activation remains refused"
-    )]
-    pub(crate) fn take_queued_service(
-        &self,
-        baton: TurnRight,
-    ) -> Result<Wake, ServiceTransferRefusal> {
-        let mut state = self.state();
-        if state.main_os_thread != Some(std::thread::current().id()) {
-            return Err(ServiceTransferRefusal {
-                reason: ServiceRefusal::WrongMainThread,
-                baton,
-            });
-        }
-        state
-            .physical
-            .insert(ThreadKey::Main, OwnerLocation::Receiving);
-        if let Some(turn) = Self::pick_service(&mut state) {
-            return Ok(Self::native_wake(turn, baton));
-        }
-        state
-            .physical
-            .insert(ThreadKey::Main, OwnerLocation::Running);
-        Ok(Wake::Resume(baton))
     }
 
     /// The service result was committed to the registry first. An immediate
@@ -3198,8 +3527,8 @@ impl Control {
                         self.send_wake(target, Wake::Resume(baton));
                         Ok(ServiceReturn::Sent)
                     }
-                    Wake::ServiceTurn { key, baton } => {
-                        self.send_wake(target, Wake::ServiceTurn { key, baton });
+                    Wake::ServiceTurn { key, tier, baton } => {
+                        self.send_wake(target, Wake::ServiceTurn { key, tier, baton });
                         Ok(ServiceReturn::Sent)
                     }
                     Wake::NativePump { baton } => {
@@ -3210,9 +3539,9 @@ impl Control {
                         self.send_wake(target, Wake::ContinuationTurn { key, baton });
                         Ok(ServiceReturn::Sent)
                     }
-                    Wake::MainJob { key, baton } => {
+                    Wake::MainJob { key, tier, baton } => {
                         // Target is always ThreadKey::Main, and return_from_service runs on Main.
-                        Ok(ServiceReturn::ResumeMainJob { key, baton })
+                        Ok(ServiceReturn::ResumeMainJob { key, tier, baton })
                     }
                     Wake::OwnerStep { .. } => std::process::abort(),
                 }
@@ -3491,7 +3820,7 @@ impl Control {
                 self.metadata_changed.notify_all();
                 let wake = self.reacquire_era_wake(ThreadKey::Main, port, receiver);
                 match wake {
-                    Wake::ServiceTurn { key, baton } if key == slice.key => {
+                    Wake::ServiceTurn { key, baton, .. } if key == slice.key => {
                         baton.enter();
                         Ok(baton)
                     }
@@ -3527,7 +3856,7 @@ impl Control {
                     Self::recv_wake_and_enter(receiver)
                 };
                 match wake {
-                    Wake::ServiceTurn { key, baton } if key == slice.key => {
+                    Wake::ServiceTurn { key, baton, .. } if key == slice.key => {
                         baton.enter();
                         Ok(baton)
                     }
@@ -3723,6 +4052,7 @@ impl Control {
                 Self::coalesce_request_locked(&mut state);
                 let port = Self::take_era_port_if_requested(&mut state);
                 drop(state);
+                self.metadata_changed.notify_all();
                 Ok(self.reacquire_era_wake(ThreadKey::Main, port, receiver))
             }
             NativeRelease::Transferred => {
@@ -3735,6 +4065,7 @@ impl Control {
                 Self::coalesce_request_locked(&mut state);
                 let port = Self::take_era_port_if_requested(&mut state);
                 drop(state);
+                self.metadata_changed.notify_all();
                 if port.is_some() {
                     Ok(self.reacquire_era_wake(ThreadKey::Main, port, receiver))
                 } else {
@@ -3812,8 +4143,8 @@ impl Control {
             NativePumpPurpose::Draining => !active_native_host,
         };
         if Self::main_job_dispatch_eligible(state) {
-            if let Some(key) = Self::pick_pending_main_job(state) {
-                return NativePumpChoice::Native(NativeTurn::MainJob(key));
+            if let Some((key, tier)) = Self::pick_pending_main_job(state) {
+                return NativePumpChoice::Native(NativeTurn::MainJob { key, tier });
             }
         }
         if main_eligible && !reserved && !local_native {
@@ -3890,57 +4221,9 @@ impl Control {
         }
     }
 
-    #[allow(
-        dead_code,
-        reason = "dormant service API; hosted activation remains refused"
-    )]
-    pub(crate) fn wait_queued_service(
-        &self,
-        slice: &ReservedServiceSlice,
-        baton: TurnRight,
-    ) -> Result<ServiceTransfer, ServiceTransferRefusal> {
-        let plan = match self.prepare_service_transfer(slice) {
-            Ok(plan) => plan,
-            Err(reason) => return Err(ServiceTransferRefusal { reason, baton }),
-        };
-        self.wait_queued_prepared(plan, baton)
-    }
-
-    /// A main native wait returning without the Baton announces that its
-    /// receive loop can now accept service turns, preserving the original Wait.
-    #[allow(
-        dead_code,
-        reason = "dormant service API; hosted activation remains refused"
-    )]
-    pub(crate) fn main_native_acquire(&self, receiver: &mpsc::Receiver<Wake>) -> Wake {
-        {
-            let mut state = self.state();
-            if state.main_os_thread != Some(std::thread::current().id())
-                || state.physical.get(&ThreadKey::Main) != Some(&OwnerLocation::NativeReleased)
-            {
-                std::process::abort()
-            }
-            state
-                .physical
-                .insert(ThreadKey::Main, OwnerLocation::Receiving);
-        }
-        self.metadata_changed.notify_all();
-        self.notify_select();
-        match receiver.recv() {
-            Ok(wake) => {
-                wake.baton().enter();
-                wake
-            }
-            Err(_) => std::process::abort(),
-        }
-    }
-
-    /// The existing native blocking wrapper announces its physical release;
-    /// this does not alter the owner's semantic Wait or make a peer runnable.
-    #[allow(
-        dead_code,
-        reason = "dormant service API; hosted activation remains refused"
-    )]
+    /// Test-only helper announcing Main's physical release without altering
+    /// its semantic Wait or making a peer runnable.
+    #[cfg(test)]
     pub(crate) fn main_native_released(&self) -> Result<(), ServiceRefusal> {
         let mut state = self.state();
         if state.main_os_thread != Some(std::thread::current().id()) {
@@ -4083,6 +4366,7 @@ impl Control {
             }
         };
         if should_notify {
+            self.metadata_changed.notify_all();
             self.notify_select();
         }
     }
@@ -4379,6 +4663,21 @@ impl Control {
         self.era_ring_waiter(&state)
     }
 
+    /// Lock-free check for whether any `DisplayHost` (`NativeHost`) or
+    /// dispatch-eligible `MainJob` service is queued for Main (`Step 11 P3`
+    /// Condition 4).
+    ///
+    /// Synced under `Control::state`'s mutex in [`ControlStateGuard`] (on drop
+    /// and before every `Condvar::wait`) so there is no lost-wake window
+    /// between enqueueing a service and raising the flag. Used by both
+    /// `BetweenCommands` (`between_commands.rs`) and
+    /// `IdleWindow::BetweenCommands` (`transfer_era_idle_window`).
+    #[inline]
+    pub(crate) fn has_pending_host_service(&self) -> bool {
+        self.pending_host_service_fast
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// Register an opt-in parallel owner with Green `Control` (E5.3 D1, D2).
     /// Starts in `Wait::ParallelActive` (never `Wait::Runnable` and never
     /// pushed into Baton's `ReadyQueue`). Returns its `(OwnerWake, SignalHint)`.
@@ -4446,6 +4745,8 @@ impl Control {
             }
             Self::remove_key(&mut state, key);
             state.parallel_poll_entries.remove(&key);
+            state.block_mode_fd_waiters.remove(&key.id());
+            state.fd_wait_table.release_dying_thread(key.id(), &[]);
             self.sync_parallel_count(&state);
         }
         self.metadata_changed.notify_all();
@@ -4485,6 +4786,8 @@ impl Control {
             }
             Self::remove_key(&mut state, me);
             state.parallel_poll_entries.remove(&me);
+            state.block_mode_fd_waiters.remove(&me.id());
+            state.fd_wait_table.release_dying_thread(me.id(), &[]);
             self.sync_parallel_count(&state);
         }
         self.metadata_changed.notify_all();
@@ -4579,9 +4882,90 @@ impl Control {
         self.notify_select();
     }
 
+    /// Withhold level-triggered read interest on the OS poller for unclaimed
+    /// ready process fds (leaf lock; call outside `Control.state` where possible).
+    #[inline]
+    fn withhold_processes_on_select(&self, pids: &[(u64, u64)]) {
+        if pids.is_empty() {
+            return;
+        }
+        if let Some(Some(select)) = self.select.get() {
+            crate::emacs_core::eval::process_hooks::select_withhold_unclaimed_processes(
+                *select, pids,
+            );
+        }
+    }
+
+    /// Re-arm previously withheld level-triggered process fds on the OS poller.
+    #[inline]
+    fn rearm_processes_on_select(&self, pids: &[(u64, u64)]) {
+        if pids.is_empty() {
+            return;
+        }
+        if let Some(Some(select)) = self.select.get() {
+            crate::emacs_core::eval::process_hooks::select_rearm_withheld_processes(*select, pids);
+        }
+    }
+
     /// Return a parallel owner to `Wait::ParallelActive` (e.g., after a
-    /// `Wait::Native` or `Wait::HostRequest` wait completes).
-    pub(crate) fn end_parallel_wait(&self, key: ThreadKey) {
+    /// `Wait::Native` or `Wait::HostRequest` wait completes) and release any
+    /// per-fd select claims it held.
+    /// Single definition of the r6/r7 select-wake predicate (`#22272` NIT-A,
+    /// LOW-A): a waiter may receive an fd readiness wake (and clear latches)
+    /// ONLY when it is parked in `Wait::Select` or `Wait::ParallelSelect` or
+    /// holds an active native Block-mode `FdWaitBlockGuard`.
+    #[inline]
+    fn waiter_parked_in_select(
+        waits: &WaitMap,
+        block_mode: &BTreeMap<u64, usize>,
+        waiter_id: u64,
+    ) -> bool {
+        matches!(
+            waits.get(&ThreadKey::from_id(waiter_id)),
+            Some(Wait::Select { .. } | Wait::ParallelSelect { .. })
+        ) || block_mode.contains_key(&waiter_id)
+    }
+
+    /// Mark `key` as actively waiting inside a native Block-mode `FdWaitBlockGuard`
+    /// (`#22272` LOW-A). Paired with [`Self::leave_fd_wait_block_mode`].
+    pub(crate) fn enter_fd_wait_block_mode(&self, key: ThreadKey) {
+        let mut state = self.state();
+        *state.block_mode_fd_waiters.entry(key.id()).or_insert(0) += 1;
+    }
+
+    /// Test-only: call [`Self::transfer`] and assert it returns `Wake::Resume`.
+    #[cfg(test)]
+    pub(crate) fn transfer_expect_resume_for_test(
+        &self,
+        me: ThreadKey,
+        wait: Wait,
+        baton: TurnRight,
+    ) -> TurnRight {
+        let (_tx, rx) = mpsc::sync_channel(1);
+        match self.transfer(me, wait, baton, &rx) {
+            Ok(Wake::Resume(b)) => b,
+            other => panic!("expected Wake::Resume from transfer, got {other:?}"),
+        }
+    }
+
+    /// Leave one nested native Block-mode `FdWaitBlockGuard` (`#22272` LOW-A).
+    pub(crate) fn leave_fd_wait_block_mode(&self, key: ThreadKey) {
+        let mut state = self.state();
+        if let Some(depth) = state.block_mode_fd_waiters.get_mut(&key.id()) {
+            *depth = depth.saturating_sub(1);
+            if *depth == 0 {
+                state.block_mode_fd_waiters.remove(&key.id());
+            }
+        }
+    }
+
+    /// Transition a parallel owner out of a parallel wait back to
+    /// `Wait::ParallelActive`, releasing `key`'s `FdWaitTable` claims iff
+    /// `claim_release == SelectClaimRelease::AtSelectExit` (standalone select
+    /// wait; non-select waits and select waits inside `WaitFdClaimReleaseGuard`
+    /// pass `SelectClaimRelease::AtWaitExit` so claims are released strictly
+    /// when `wait_reading_process_output_inner` exits).
+    pub(crate) fn end_parallel_wait(&self, key: ThreadKey, claim_release: SelectClaimRelease) {
         {
             let mut state = self.state();
             if state
@@ -4591,8 +4975,455 @@ impl Control {
             {
                 Self::set_wait(&mut state, key, Wait::ParallelActive);
             }
+            match claim_release {
+                SelectClaimRelease::AtSelectExit => {
+                    state.fd_wait_table.release_waiter(key.id());
+                }
+                SelectClaimRelease::AtWaitExit => {}
+            }
         }
         self.notify_select();
+    }
+
+    /// Invoke the test-only `before_fd_wait_register` hook (if armed) right
+    /// before claiming `waiting_thread` in `FdWaitTable` (`PARALLEL-IN-HOSTED-r6`
+    /// §3.3, P2 row 4(f)).
+    #[inline]
+    fn fire_before_fd_wait_register_hook(&self) {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            let hook = self
+                .before_fd_wait_register
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            if let Some(mut hook) = hook {
+                hook();
+            }
+        }
+    }
+
+    /// Register a parallel owner's `Wait::ParallelSelect` AND claim eligible
+    /// descriptors in `FdWaitTable` under `Control.state` lock (claim-before-poll
+    /// step 1, `PARALLEL-IN-HOSTED-r6` §3.3).
+    ///
+    /// If any claimed fd already had latched `ready_pending == true` (or the
+    /// session is closing), keeps `key` in `Wait::ParallelActive` with
+    /// `OwnerWake` armed so the caller wakes immediately without parking.
+    pub(crate) fn begin_parallel_select_wait(
+        &self,
+        key: ThreadKey,
+        wait_end: Instant,
+        interest: super::fd_wait_table::WaiterInterest,
+        live_processes: &[(u64, super::fd_wait_table::FdOwnerLock)],
+    ) -> super::fd_wait_table::ClaimOutcome {
+        self.fire_before_fd_wait_register_hook();
+        let (outcome, rearm_pids) = {
+            let mut state = self.state();
+            let claim = state
+                .fd_wait_table
+                .claim_for_waiter(key.id(), interest, live_processes);
+            let immediate_wake = state.closing || claim.outcome.already_ready;
+            if let Some(parallel) = state
+                .participants
+                .get(&key)
+                .and_then(Participant::as_parallel)
+            {
+                if immediate_wake {
+                    parallel.wake.wake();
+                } else {
+                    parallel.wake.clear();
+                }
+            }
+            if immediate_wake {
+                Self::set_wait(&mut state, key, Wait::ParallelActive);
+            } else {
+                #[cfg(any(test, feature = "test-support"))]
+                self.parallel_select_parks
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Self::set_wait(&mut state, key, Wait::ParallelSelect { wait_end });
+            }
+            (claim.outcome, claim.rearm_pids)
+        };
+        self.rearm_processes_on_select(&rearm_pids);
+        self.notify_select();
+        outcome
+    }
+
+    /// Release ALL `FdWaitTable` claims and interest registrations held by
+    /// `key`, matching GNU `clear_waiting_thread_info()`
+    /// (`src/process.c:5265-5268, 5372, 682-692`, attested on GNU Emacs 31.1).
+    /// Only clears `waiting_thread = None` without handing off or waking other
+    /// waiters, while preserving `ready_pending` and `scheduler_withheld`.
+    pub(crate) fn release_fd_wait(&self, key: ThreadKey) {
+        let mut state = self.state();
+        state.fd_wait_table.release_waiter(key.id());
+    }
+
+    pub(crate) fn claim_fd_wait(
+        &self,
+        key: ThreadKey,
+        interest: super::fd_wait_table::WaiterInterest,
+        live_processes: &[(u64, super::fd_wait_table::FdOwnerLock)],
+    ) -> super::fd_wait_table::ClaimOutcome {
+        self.fire_before_fd_wait_register_hook();
+        let (outcome, rearm_pids) = {
+            let mut state = self.state();
+            let claim = state
+                .fd_wait_table
+                .claim_for_waiter(key.id(), interest, live_processes);
+            (claim.outcome, claim.rearm_pids)
+        };
+        self.rearm_processes_on_select(&rearm_pids);
+        outcome
+    }
+
+    /// Test-only: notify `FdWaitTable` of readiness on `fd`, waking strictly
+    /// its single parked `waiting_thread` (or at most one eligible parked
+    /// waiter) plus any parked explicit `just-this-one` target waiters
+    /// (`N3`, `LOW-1`, `LOW-2`, `#22272` NIT-B).
+    #[cfg(test)]
+    pub(crate) fn fd_wait_notify_fd_ready(
+        &self,
+        fd: super::fd_wait_table::FdKey,
+    ) -> Option<ThreadKey> {
+        let (first_target, woke_any, withhold_seq) = {
+            let mut state = self.state();
+            let res = {
+                let state = &mut *state;
+                let waits = &state.waits;
+                let block_mode = &state.block_mode_fd_waiters;
+                state.fd_wait_table.notify_fd_ready_with(fd, |id| {
+                    Self::waiter_parked_in_select(waits, block_mode, id)
+                })
+            };
+            let first = res.waiters_to_wake.first().copied().map(ThreadKey::from_id);
+            let mut woke_any = false;
+            for w in res.waiters_to_wake {
+                if Self::wake_select_or_parallel_locked(&mut state, ThreadKey::from_id(w)) {
+                    woke_any = true;
+                }
+            }
+            (first, woke_any, res.withhold_seq)
+        };
+        if let Some(seq) = withhold_seq
+            && let super::fd_wait_table::FdKey::Process(pid) = fd
+        {
+            self.withhold_processes_on_select(&[(pid, seq)]);
+        }
+        if woke_any {
+            self.notify_select();
+        }
+        first_target
+    }
+
+    /// Wake any thread explicitly waiting on `process_id` when another thread
+    /// (`reader`) read bytes from `process_id` (`GNU p->nbytes_read`,
+    /// `src/process.c:5868-5870, 6190-6192`).
+    pub(crate) fn fd_wait_notify_target_bytes_read(&self, process_id: u64, reader: u64) {
+        let woke_any = {
+            let mut state = self.state();
+            let to_wake = state
+                .fd_wait_table
+                .notify_target_bytes_read(process_id, reader);
+            let mut woke_any = false;
+            for w in to_wake {
+                if Self::wake_select_or_parallel_locked(&mut state, ThreadKey::from_id(w)) {
+                    woke_any = true;
+                }
+            }
+            woke_any
+        };
+        if woke_any {
+            self.notify_select();
+        }
+    }
+
+    /// Incrementally sync one live process's read lock into `FdWaitTable`
+    /// without waking anyone (called on process creation and accepted clients).
+    pub(crate) fn fd_wait_sync_process_lock(
+        &self,
+        process_id: u64,
+        lock: super::fd_wait_table::FdOwnerLock,
+    ) {
+        self.state()
+            .fd_wait_table
+            .sync_process_lock(process_id, lock);
+    }
+
+    /// Seed all currently live processes into `FdWaitTable` once when Green starts.
+    pub(crate) fn sync_live_processes_to_fd_wait(
+        &self,
+        live_processes: &[(u64, super::fd_wait_table::FdOwnerLock)],
+    ) {
+        if live_processes.is_empty() {
+            return;
+        }
+        let mut state = self.state();
+        for &(pid, lock) in live_processes {
+            state.fd_wait_table.sync_process_lock(pid, lock);
+        }
+    }
+
+    /// Update a process's read lock in `FdWaitTable` (`set-process-thread`),
+    /// matching attested GNU Emacs 31.1 `set_proc_thread` (`src/process.c:
+    /// 1450-1484`): updates only `owner_lock` without evicting an existing
+    /// `waiting_thread` or waking any parked waiter.
+    pub(crate) fn fd_wait_set_process_lock(
+        &self,
+        process_id: u64,
+        lock: super::fd_wait_table::FdOwnerLock,
+    ) {
+        self.state()
+            .fd_wait_table
+            .set_process_lock(process_id, lock);
+    }
+
+    /// Release all `FdWaitTable` claims and locks held by a dying thread,
+    /// matching attested GNU Emacs 31.1 `update_processes_for_thread_death`
+    /// (`src/process.c:969-989`): clears claims and unlocks processes without
+    /// handing off to or waking any already-parked sibling.
+    pub(crate) fn fd_wait_release_dying_thread(&self, dying_id: u64, unlocked_processes: &[u64]) {
+        let mut state = self.state();
+        state.block_mode_fd_waiters.remove(&dying_id);
+        state
+            .fd_wait_table
+            .release_dying_thread(dying_id, unlocked_processes);
+    }
+
+    /// Remove a deactivated/deleted process from `FdWaitTable` (GNU
+    /// `deactivate_process`, `src/process.c:4837-4838`).
+    pub(crate) fn fd_wait_remove_process(&self, process_id: u64) {
+        self.state().fd_wait_table.remove_process(process_id);
+    }
+
+    /// Clear latched `ready_pending` on `fd` after direct drain.
+    pub(crate) fn fd_wait_clear_ready_pending(&self, fd: super::fd_wait_table::FdKey) {
+        self.state().fd_wait_table.clear_ready_pending(fd);
+    }
+
+    /// Clear latched `ready_pending` for a batch of process ids under ONE lock.
+    pub(crate) fn fd_wait_clear_ready_pending_batch(&self, pids: &[u64]) {
+        if pids.is_empty() {
+            return;
+        }
+        self.state().fd_wait_table.clear_ready_pending_batch(pids);
+    }
+
+    /// Single-lock read-admission check combining active in-flight select mask
+    /// (R1B2 + B2), `owner_lock`, `just-this-one`, and `waiting_thread` exclusion
+    /// (closes `#22524` B2 and N4).
+    pub(crate) fn fd_wait_read_admission(
+        &self,
+        reader: ThreadKey,
+        process_id: u64,
+        just_this_one_target: Option<u64>,
+        lock_excluding_owner: Option<u64>,
+    ) -> Result<(), u64> {
+        self.state().fd_wait_table.read_admission(
+            reader.id(),
+            process_id,
+            just_this_one_target,
+            lock_excluding_owner,
+        )
+    }
+
+    /// Wake the existing parked claim holder of `process_id` iff it is parked
+    /// in select AND its registered interest accepts `process_id` (used by
+    /// `sieve_admitted_readiness` so sieving never wakes a thread that did not
+    /// claim `process_id` or whose nested JTO wait excludes it).
+    pub(crate) fn fd_wait_wake_parked_claim_holder(&self, process_id: u64) {
+        let woke = {
+            let mut state = self.state();
+            let holder = {
+                let state = &*state;
+                let waits = &state.waits;
+                let block_mode = &state.block_mode_fd_waiters;
+                state
+                    .fd_wait_table
+                    .parked_claim_holder_for_process(process_id, |id| {
+                        Self::waiter_parked_in_select(waits, block_mode, id)
+                    })
+            };
+            if let Some(holder_id) = holder {
+                Self::wake_select_or_parallel_locked(&mut state, ThreadKey::from_id(holder_id))
+            } else {
+                false
+            }
+        };
+        if woke {
+            self.notify_select();
+        }
+    }
+
+    /// Mark `process_id` as withheld while another waiter's claim excludes the
+    /// current reader, and withhold its read interest on the OS poller so
+    /// `MainNative` / `pick_next` do not spin before the claimer runs.
+    pub(crate) fn fd_wait_withhold_claimed_process(&self, process_id: u64) {
+        // Bind outside `if let` so the `Control.state` guard drops before
+        // `withhold_processes_on_select` acquires `SchedulerWithholdTable`
+        // (strict lock-order hygiene in Rust 2024).
+        let seq = { self.state().fd_wait_table.mark_process_withheld(process_id) };
+        if let Some(seq) = seq {
+            self.withhold_processes_on_select(&[(process_id, seq)]);
+        }
+    }
+
+    /// Re-arm any scheduler-withheld process fds now admitted for `reader`.
+    pub(crate) fn fd_wait_rearm_for_reader(&self, reader: ThreadKey) {
+        let rearm_pids = self
+            .state()
+            .fd_wait_table
+            .take_scheduler_withheld_for_reader(reader.id());
+        self.rearm_processes_on_select(&rearm_pids);
+    }
+
+    /// Re-arm scheduler-withheld process fds ONLY within `reader`'s active
+    /// select mask (returning that mask for post-`SelectTurn::Switched`
+    /// filtering; attested GNU Emacs 31.1 R1B1 / R1C).
+    pub(crate) fn fd_wait_rearm_for_select_mask(
+        &self,
+        reader: ThreadKey,
+        jto_target: Option<u64>,
+    ) -> Vec<u64> {
+        let (mask_pids, rearm_pids) = self
+            .state()
+            .fd_wait_table
+            .take_scheduler_withheld_for_select_mask(reader.id(), jto_target);
+        self.rearm_processes_on_select(&rearm_pids);
+        mask_pids
+    }
+
+    /// Observe `SIGNAL_KEY` and child-status `pidfd` events returned from a
+    /// `MainNative` poll through the ONE canonical `GreenSelectHandle`
+    /// drain point, and fan out `os_signal` to parked targeted waiters
+    /// (`#22572` H1 + M1).
+    pub(crate) fn observe_main_native_signal_events(&self, events: &polling::Events) {
+        let saw_signal = self
+            .select
+            .get()
+            .and_then(|opt| *opt)
+            .is_some_and(|select| {
+                crate::emacs_core::eval::process_hooks::select_observe_signal_events(select, events)
+            });
+        if saw_signal {
+            self.wake_selects_for_os_signal();
+        }
+    }
+
+    /// Fan out an OS-signal / child-status wakeup (`SIGCHLD` self-pipe or
+    /// `pidfd`) through `wake_selects_for_activity` when a non-`IdleScheduler`
+    /// poll owner (`MainNative` or `SelectTurn::Block`) observes it (`#22572` M1).
+    pub(crate) fn wake_selects_for_os_signal(&self) {
+        let activity = super::super::green_select::SelectWakeActivity::Ready {
+            processes: Vec::new(),
+            keyboard_or_notify: false,
+            os_signal: true,
+        };
+        let to_withhold = {
+            let mut state = self.state();
+            Self::wake_selects_for_activity(&mut state, Instant::now(), &activity)
+        };
+        self.withhold_processes_on_select(&to_withhold);
+        self.notify_select();
+    }
+
+    /// True iff another thread currently holds `FdKey::Keyboard(terminal_id)`.
+    pub(crate) fn fd_wait_kbd_is_held_by_other(&self, key: ThreadKey, terminal_id: u64) -> bool {
+        self.state()
+            .fd_wait_table
+            .kbd_is_held_by_other(key.id(), terminal_id)
+    }
+
+    /// True iff `key` currently holds `FdKey::Keyboard(terminal_id)` (GNU `kbd_is_ours`).
+    pub(crate) fn fd_wait_kbd_is_owned_by(&self, key: ThreadKey, terminal_id: u64) -> bool {
+        self.state()
+            .fd_wait_table
+            .kbd_is_owned_by(key.id(), terminal_id)
+    }
+
+    /// The thread currently holding `FdKey::Keyboard(terminal_id)`, if any.
+    pub(crate) fn fd_wait_keyboard_waiting_thread(&self, terminal_id: u64) -> Option<ThreadKey> {
+        self.state()
+            .fd_wait_table
+            .keyboard_waiting_thread(terminal_id)
+            .map(ThreadKey::from_id)
+    }
+
+    /// Install the one-shot test hook that fires right before `FdWaitTable`
+    /// publishes `waiting_thread` (`PARALLEL-IN-HOSTED-r6` §3.3, P2 row 4(f)).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_before_fd_wait_register_hook_for_test(
+        &self,
+        hook: Option<Box<dyn FnMut() + Send>>,
+    ) {
+        *self
+            .before_fd_wait_register
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = hook;
+    }
+
+    /// Count of live process entries currently in `FdWaitTable` (Ruling 1 leak test).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn fd_wait_process_entry_count_for_test(&self) -> usize {
+        self.state().fd_wait_table.process_entry_count()
+    }
+
+    /// Count of idle-scheduler OS-poller wait iterations in `pick_next` (Ruling 2 spin test).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn select_poll_iterations_for_test(&self) -> usize {
+        self.select_poll_iterations
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Reset the `pick_next` OS-poller wait iteration counter for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn reset_select_poll_iterations_for_test(&self) {
+        self.select_poll_iterations
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Count of transitions into `Wait::ParallelSelect` (Ruling 11 park proof).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn parallel_select_parks_for_test(&self) -> usize {
+        self.parallel_select_parks
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Count of wakes delivered to `key` while parked in `Wait::ParallelSelect`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn parallel_select_wake_count_for_test(&self, key: ThreadKey) -> usize {
+        self.state()
+            .parallel_select_wake_counts
+            .get(&key)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Reset all `Wait::ParallelSelect` wake counters for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn reset_parallel_select_wake_counts_for_test(&self) {
+        self.state().parallel_select_wake_counts.clear();
+    }
+
+    /// Inspect an `FdWaitTable` entry directly in tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn fd_wait_entry_for_test(
+        &self,
+        fd: super::fd_wait_table::FdKey,
+    ) -> Option<super::fd_wait_table::FdWaitEntry> {
+        self.state().fd_wait_table.entry(fd)
+    }
+
+    /// Drive `wake_selects_for_activity` directly in deterministic unit tests.
+    #[cfg(test)]
+    pub(crate) fn wake_selects_for_activity_for_test(
+        &self,
+        now: Instant,
+        activity: &super::super::green_select::SelectWakeActivity,
+    ) {
+        let mut state = self.state();
+        let _ = Self::wake_selects_for_activity(&mut state, now, activity);
     }
 
     /// Undo `register_worker` for a worker whose carrier OS thread never
@@ -4645,7 +5476,7 @@ impl Control {
     }
 
     /// Test-only: inspect parallel-select tracking without exposing `ControlState`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn parallel_select_state_for_test(&self) -> (bool, Option<Instant>) {
         let state = self.state();
         (
@@ -4923,23 +5754,34 @@ impl Control {
     }
 
     pub(crate) fn yield_peer_ready_at(&self, me: ThreadKey, now: Instant) -> bool {
-        let mut state = self.state();
-        if state.closing
-            || Self::service_ready(&state)
-            || Self::ready_valid_excluding(&state, me) > 0
-        {
-            // The ensuing transfer handles I/O/deadline readiness. Avoid
-            // scanning sleeping owners twice on an actual handoff.
-            return true;
-        }
-        Self::expire_deadlines(&mut state, now);
-        if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(&state))
-            && let Some(Some(select)) = self.select.get()
-            && crate::emacs_core::eval::process_hooks::select_wait_until(*select, now)
-        {
-            Self::wake_selects_at(&mut state, now);
-        }
-        Self::ready_valid_excluding(&state, me) > 0 || self.era_ring_waiter(&state)
+        let (ready, to_withhold) = {
+            let mut state = self.state();
+            if state.closing
+                || Self::service_ready(&state)
+                || (me == ThreadKey::Main && Self::queued_native_work(&state) == NativeWork::Ready)
+                || Self::ready_valid_excluding(&state, me) > 0
+            {
+                // The ensuing transfer handles I/O/deadline readiness. Avoid
+                // scanning sleeping owners twice on an actual handoff.
+                return true;
+            }
+            Self::expire_deadlines(&mut state, now);
+            let mut to_withhold = Vec::new();
+            if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(&state))
+                && let Some(Some(select)) = self.select.get()
+            {
+                let activity = crate::emacs_core::eval::process_hooks::select_poll_now(*select);
+                if activity.has_activity() {
+                    to_withhold = Self::wake_selects_for_activity(&mut state, now, &activity);
+                }
+            }
+            (
+                Self::ready_valid_excluding(&state, me) > 0 || self.era_ring_waiter(&state),
+                to_withhold,
+            )
+        };
+        self.withhold_processes_on_select(&to_withhold);
+        ready
     }
 
     /// Make KEY the next thread to run, whatever it waits for.
@@ -4988,20 +5830,21 @@ impl Control {
         self.notify_select();
     }
 
-    /// Make KEY runnable if, and only if, it waits in a Baton select.
+    /// Make KEY runnable/active if, and only if, it waits in a Baton
+    /// `Wait::Select` or parallel `Wait::ParallelSelect` (`LOCAL-ISSUES L907`).
     ///
     /// Readiness of a process locked to KEY reached another owner's wait,
     /// which leaves it unread; KEY's own wait reads it.  A join, mutex or
     /// condition wait is not ended by process output (GNU wakes only the
     /// select of the locking thread, src/process.c:585-676).
     pub(crate) fn wake_select_owner(&self, key: ThreadKey) {
-        let mut state = self.state();
-        if !matches!(state.waits.get(&key), Some(Wait::Select { .. })) {
-            return;
+        let woke = {
+            let mut state = self.state();
+            Self::wake_select_or_parallel_locked(&mut state, key)
+        };
+        if woke {
+            self.notify_select();
         }
-        Self::wake_locked(&mut state, key);
-        drop(state);
-        self.notify_select();
     }
 
     /// Test-only targeted quit cancellation for KEY (without touching the
@@ -5217,25 +6060,60 @@ impl Control {
             .min()
     }
 
+    /// Wake strictly ONE parallel owner parked in `Wait::ParallelSelect`.
+    fn wake_parallel_select_owner_locked(state: &mut ControlState, key: ThreadKey) -> bool {
+        let Some(wake) = state
+            .participants
+            .get(&key)
+            .and_then(Participant::as_parallel)
+            .map(|p| p.wake.clone())
+        else {
+            return false;
+        };
+        if !matches!(state.waits.get(&key), Some(Wait::ParallelSelect { .. })) {
+            return false;
+        }
+        Self::set_wait(state, key, Wait::ParallelActive);
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            *state.parallel_select_wake_counts.entry(key).or_insert(0) += 1;
+        }
+        wake.wake();
+        true
+    }
+
+    /// Wake KEY if it is currently parked in either Baton `Wait::Select` or
+    /// parallel `Wait::ParallelSelect`.
+    fn wake_select_or_parallel_locked(state: &mut ControlState, key: ThreadKey) -> bool {
+        match state.waits.get(&key) {
+            Some(Wait::Select { .. }) => {
+                Self::wake_locked(state, key);
+                true
+            }
+            Some(Wait::ParallelSelect { .. }) => {
+                Self::wake_parallel_select_owner_locked(state, key)
+            }
+            _ => false,
+        }
+    }
+
     /// Wake parallel owners parked in `Wait::ParallelSelect` whose deadline has
-    /// elapsed (or all of them when `all` is `true`, e.g. on OS I/O readiness).
-    fn wake_parallel_selects_locked(state: &mut ControlState, now: Instant, all: bool) {
-        let keys: Vec<(ThreadKey, OwnerWake)> = state
+    /// elapsed. (Unconditional broadcast `wake_parallel_selects_locked(..., true)`
+    /// is deleted in P2b; I/O readiness wakes strictly via `FdWaitTable`.)
+    fn wake_parallel_selects_expired_locked(state: &mut ControlState, now: Instant) {
+        let keys: Vec<ThreadKey> = state
             .participants
             .iter()
             .filter_map(|(&key, participant)| {
-                let parallel = participant.as_parallel()?;
+                participant.is_parallel().then_some(())?;
                 match state.waits.get(&key) {
-                    Some(Wait::ParallelSelect { wait_end }) if all || *wait_end <= now => {
-                        Some((key, parallel.wake.clone()))
-                    }
+                    Some(Wait::ParallelSelect { wait_end }) if *wait_end <= now => Some(key),
                     _ => None,
                 }
             })
             .collect();
-        for (key, wake) in keys {
-            Self::set_wait(state, key, Wait::ParallelActive);
-            wake.wake();
+        for key in keys {
+            Self::wake_parallel_select_owner_locked(state, key);
         }
     }
 
@@ -5251,25 +6129,174 @@ impl Control {
             }
             Self::wake_locked(state, deadline.key);
         }
-        Self::wake_parallel_selects_locked(state, now, false);
+        Self::wake_parallel_selects_expired_locked(state, now);
     }
 
-    /// Readiness wakes every selecting owner. Expired deadlines admit first
-    /// in deadline order — the next-owner scan and the post-wait path run
-    /// before `pick`'s own expiry — and the remaining selectors then wake in
-    /// `ThreadKey` order, as the independent host waits would. They inspect
-    /// their own wait policy and poll live descriptors only after
-    /// reacquiring the Baton.
+    /// Wake selecting owners for a typed OS readiness batch (`SelectWakeActivity`)
+    /// through the per-fd `FdWaitTable` sieve (`PARALLEL-IN-HOSTED-r6` §3.3).
+    ///
+    /// - Expired deadlines admit first in deadline order.
+    /// - Each ready process fd wakes strictly its single `waiting_thread` (or at
+    ///   most one eligible registered waiter).
+    /// - Keyboard/notification readiness wakes strictly the terminal's
+    ///   `FdKey::Keyboard` holder (or, when no keyboard waiter is registered and
+    ///   no process fd fired, strictly one eligible process waiter).
+    /// - Unregistered legacy Baton `Wait::Select` keys (e.g. direct scheduler
+    ///   unit fixtures) still wake in `ThreadKey` order, while `Wait::ParallelSelect`
+    ///   owners NEVER suffer unconditional broadcasts.
+    /// Returns the list of ready process ids that had NO eligible waiter (and
+    /// latched `ready_pending` + `scheduler_withheld`), so the caller can
+    /// withhold their level-triggered read interest on the OS poller outside
+    /// `Control.state` (Ruling 2: zero idle-scheduler busy-spin).
+    #[must_use = "returned (pid, seq) pairs must be applied via withhold_processes_on_select outside Control.state"]
+    pub(crate) fn wake_selects_for_activity(
+        state: &mut ControlState,
+        now: Instant,
+        activity: &super::super::green_select::SelectWakeActivity,
+    ) -> Vec<(u64, u64)> {
+        use super::super::green_select::SelectWakeActivity;
+        use super::fd_wait_table::FdKey;
+
+        Self::expire_deadlines(state, now);
+        let mut to_withhold: Vec<(u64, u64)> = Vec::new();
+        match activity {
+            SelectWakeActivity::None => {}
+            SelectWakeActivity::Ready {
+                processes,
+                keyboard_or_notify,
+                os_signal,
+            } => {
+                for &pid in processes {
+                    let res = {
+                        let waits = &state.waits;
+                        let block_mode = &state.block_mode_fd_waiters;
+                        state
+                            .fd_wait_table
+                            .notify_fd_ready_with(FdKey::Process(pid), |id| {
+                                Self::waiter_parked_in_select(waits, block_mode, id)
+                            })
+                    };
+                    for waiter in res.waiters_to_wake {
+                        Self::wake_select_or_parallel_locked(state, ThreadKey::from_id(waiter));
+                    }
+                    if let Some(seq) = res.withhold_seq {
+                        if let Some(slot) = to_withhold.iter_mut().find(|(p, _)| *p == pid) {
+                            if seq > slot.1 {
+                                slot.1 = seq;
+                            }
+                        } else {
+                            to_withhold.push((pid, seq));
+                        }
+                    }
+                }
+                if *keyboard_or_notify {
+                    let (kbd_waiters, absorbed_by_kbd) = {
+                        let waits = &state.waits;
+                        let block_mode = &state.block_mode_fd_waiters;
+                        state.fd_wait_table.notify_keyboard_ready_with(|id| {
+                            Self::waiter_parked_in_select(waits, block_mode, id)
+                        })
+                    };
+                    if !kbd_waiters.is_empty() {
+                        for waiter in kbd_waiters {
+                            Self::wake_select_or_parallel_locked(state, ThreadKey::from_id(waiter));
+                        }
+                    } else if !absorbed_by_kbd && processes.is_empty() {
+                        let waiter = {
+                            let waits = &state.waits;
+                            let block_mode = &state.block_mode_fd_waiters;
+                            state.fd_wait_table.notify_single_process_waiter_with(|id| {
+                                Self::waiter_parked_in_select(waits, block_mode, id)
+                            })
+                        };
+                        if let Some(waiter) = waiter {
+                            Self::wake_select_or_parallel_locked(state, ThreadKey::from_id(waiter));
+                        }
+                    }
+                }
+                if *os_signal {
+                    // GNU `src/process.c:5629-5636` sets `child_signal_read_fd`
+                    // in every thread's mask: wake any parked targeted process
+                    // waiter (so `(accept-process-output p timeout)` observes
+                    // stop/continue/exit immediately) plus a process waiter and
+                    // Main if parked.
+                    let (waiter, target_waiters) = {
+                        let waits = &state.waits;
+                        let block_mode = &state.block_mode_fd_waiters;
+                        let one = state.fd_wait_table.notify_single_process_waiter_with(|id| {
+                            Self::waiter_parked_in_select(waits, block_mode, id)
+                        });
+                        let targets = state.fd_wait_table.parked_target_waiter_ids(|id| {
+                            Self::waiter_parked_in_select(waits, block_mode, id)
+                        });
+                        (one, targets)
+                    };
+                    if let Some(waiter) = waiter {
+                        Self::wake_select_or_parallel_locked(state, ThreadKey::from_id(waiter));
+                    }
+                    for target_waiter in target_waiters {
+                        Self::wake_select_or_parallel_locked(
+                            state,
+                            ThreadKey::from_id(target_waiter),
+                        );
+                    }
+                    if matches!(state.waits.get(&ThreadKey::Main), Some(Wait::Select { .. })) {
+                        Self::wake_locked(state, ThreadKey::Main);
+                    }
+                }
+                let unregistered_baton: Vec<ThreadKey> = state
+                    .waits
+                    .select_keys
+                    .iter()
+                    .copied()
+                    .filter(|k| !state.fd_wait_table.is_waiter_registered(k.id()))
+                    .collect();
+                for key in unregistered_baton {
+                    Self::wake_locked(state, key);
+                }
+            }
+            SelectWakeActivity::ControlWake => {
+                // Targeted control nudges (`HostAttached`, `HostServiceReady`,
+                // `MainMailboxReady`) wake ONLY the scheduler loop to service
+                // control work — never broadcast-waking unrelated `FdWaitTable`
+                // selectors.
+            }
+            SelectWakeActivity::Fallback => {
+                // Ruling 7: wake ALL registered waiters (both Baton `Wait::Select`
+                // and parallel `Wait::ParallelSelect`) on degraded/closure/error
+                // fallback so no waiter sleeps until its ~365-day fallback deadline.
+                for waiter in state.fd_wait_table.registered_waiter_ids() {
+                    Self::wake_select_or_parallel_locked(state, ThreadKey::from_id(waiter));
+                }
+                let unregistered_baton: Vec<ThreadKey> = state
+                    .waits
+                    .select_keys
+                    .iter()
+                    .copied()
+                    .filter(|k| !state.fd_wait_table.is_waiter_registered(k.id()))
+                    .collect();
+                for key in unregistered_baton {
+                    Self::wake_locked(state, key);
+                }
+            }
+        }
+        to_withhold
+    }
+
+    /// Legacy Baton readiness helper retained for scheduler-index unit tests.
+    /// Expires deadlines and wakes Baton `Wait::Select` keys; never broadcasts
+    /// to parked `Wait::ParallelSelect` owners.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn wake_selects(state: &mut ControlState) {
         Self::wake_selects_at(state, Instant::now());
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn wake_selects_at(state: &mut ControlState, now: Instant) {
         Self::expire_deadlines(state, now);
         while let Some(key) = state.waits.select_keys.first().copied() {
             Self::wake_locked(state, key);
         }
-        Self::wake_parallel_selects_locked(state, now, true);
     }
 
     pub(crate) fn pick_acquire(state: &mut ControlState) -> Option<NativeTurn> {
@@ -5291,10 +6318,11 @@ impl Control {
                     match metadata.phase {
                         ServicePhase::Reacquiring => {
                             metadata.phase = ServicePhase::ServingAfterWait;
+                            let tier = metadata.tier;
                             state
                                 .physical
                                 .insert(ThreadKey::Main, OwnerLocation::Serving(key));
-                            return Some(NativeTurn::Service(key));
+                            return Some(NativeTurn::Service { key, tier });
                         }
                         ServicePhase::Reserved
                         | ServicePhase::Serving
@@ -5383,12 +6411,13 @@ impl Control {
                     }
                     metadata.phase = ServicePhase::Serving;
                     let kind = metadata.kind;
+                    let tier = metadata.tier;
                     state
                         .physical
                         .insert(ThreadKey::Main, OwnerLocation::Serving(key));
                     chosen = Some(match kind {
-                        ServiceKind::NativeHost => NativeTurn::Service(key),
-                        ServiceKind::MainJob => NativeTurn::MainJob(key),
+                        ServiceKind::NativeHost => NativeTurn::Service { key, tier },
+                        ServiceKind::MainJob => NativeTurn::MainJob { key, tier },
                     });
                     break;
                 }
@@ -5436,7 +6465,7 @@ impl Control {
         chosen
     }
 
-    fn pick_pending_main_job(state: &mut ControlState) -> Option<HostRequestKey> {
+    fn pick_pending_main_job(state: &mut ControlState) -> Option<(HostRequestKey, ServiceTier)> {
         let pos = state.pending_services.iter().position(|key| {
             state.services.get(key).is_some_and(|metadata| {
                 metadata.kind == ServiceKind::MainJob && metadata.phase == ServicePhase::Reserved
@@ -5445,10 +6474,11 @@ impl Control {
         let key = state.pending_services.remove(pos)?;
         let metadata = state.services.get_mut(&key)?;
         metadata.phase = ServicePhase::Serving;
+        let tier = metadata.tier;
         state
             .physical
             .insert(ThreadKey::Main, OwnerLocation::Serving(key));
-        Some(key)
+        Some((key, tier))
     }
 
     fn pick_queued_native_service(state: &mut ControlState) -> Option<NativeTurn> {
@@ -5539,7 +6569,20 @@ impl Control {
         None
     }
 
+    #[inline(always)]
     pub(crate) fn queued_native_work(state: &ControlState) -> NativeWork {
+        // Fast path (Step 11 P3 M6 + Green20): inline the empty-queue check
+        // and keep the non-empty scan out-of-line so empty unlocks/checks
+        // never pay the slow-path prologue.
+        if state.pending_acquires.is_empty() && state.pending_services.is_empty() {
+            return NativeWork::Idle;
+        }
+        Self::queued_native_work_nonempty(state)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn queued_native_work_nonempty(state: &ControlState) -> NativeWork {
         let main_job_eligible = Self::main_job_dispatch_eligible(state);
         if state.pending_acquires.iter().any(|acquire| match acquire {
             NativeAcquire::Pump => Self::pending_native(state) == NativeWork::Ready,
@@ -5582,10 +6625,10 @@ impl Control {
 
     pub(crate) fn native_wake(turn: NativeTurn, baton: TurnRight) -> Wake {
         match turn {
-            NativeTurn::Service(key) => Wake::ServiceTurn { key, baton },
+            NativeTurn::Service { key, tier } => Wake::ServiceTurn { key, tier, baton },
             NativeTurn::Continuation(key) => Wake::ContinuationTurn { key, baton },
             NativeTurn::Pump => Wake::NativePump { baton },
-            NativeTurn::MainJob(key) => Wake::MainJob { key, baton },
+            NativeTurn::MainJob { key, tier } => Wake::MainJob { key, tier, baton },
         }
     }
 
@@ -5629,16 +6672,16 @@ impl Control {
     ) -> Wake {
         loop {
             match wake {
-                Wake::ServiceTurn { key, baton } => {
-                    return Wake::ServiceTurn { key, baton };
+                Wake::ServiceTurn { key, tier, baton } => {
+                    return Wake::ServiceTurn { key, tier, baton };
                 }
                 Wake::NativePump { baton } => return Wake::NativePump { baton },
                 Wake::OwnerStep { key, baton } => return Wake::OwnerStep { key, baton },
                 Wake::ContinuationTurn { key, baton } => {
                     return Wake::ContinuationTurn { key, baton };
                 }
-                Wake::MainJob { key, baton } => {
-                    return Wake::MainJob { key, baton };
+                Wake::MainJob { key, tier, baton } => {
+                    return Wake::MainJob { key, tier, baton };
                 }
                 Wake::Resume(baton) => {
                     let key = Self::intercept_ready(&mut self.state(), me);
@@ -6040,12 +7083,18 @@ impl Control {
     /// Non-blocking check for whether any Baton owner or native service turn is
     /// immediately eligible to run right now (after polling non-blocking select
     /// readiness and expiring elapsed deadlines).
-    pub(super) fn has_eligible_owner_now(&self, state: &mut ControlState) -> bool {
+    pub(super) fn has_eligible_owner_now(
+        &self,
+        state: &mut ControlState,
+    ) -> (bool, Vec<(u64, u64)>) {
+        let mut to_withhold = Vec::new();
         if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(state))
             && let Some(Some(select)) = self.select.get()
-            && crate::emacs_core::eval::process_hooks::select_wait_until(*select, Instant::now())
         {
-            Self::wake_selects(state);
+            let activity = crate::emacs_core::eval::process_hooks::select_poll_now(*select);
+            if activity.has_activity() {
+                to_withhold = Self::wake_selects_for_activity(state, Instant::now(), &activity);
+            }
         }
         Self::expire_deadlines(state, Instant::now());
         let main_receiving =
@@ -6053,7 +7102,10 @@ impl Control {
         let service_eligible = main_receiving
             && (Self::queued_native_work(state) == NativeWork::Ready
                 || Self::pending_native(state) == NativeWork::Ready);
-        service_eligible || Self::eligible_runnable_count(state) > 0
+        (
+            service_eligible || Self::eligible_runnable_count(state) > 0,
+            to_withhold,
+        )
     }
 
     #[cfg(test)]
@@ -6380,11 +7432,16 @@ impl Control {
     ///
     /// A bounded `Wait::ParallelSelect` owner is a live progress source, never
     /// deadlock-parked, so this loop does not run D8 deadlock detection.
+    /// Wait in `Wait::ParallelSelect` and release `key`'s `FdWaitTable` claims
+    /// on exit according to `claim_release` (`AtSelectExit` for standalone
+    /// select waits; `AtWaitExit` when claims remain owned by the enclosing
+    /// `WaitFdClaimReleaseGuard`).
     pub(crate) fn wait_parallel_select(
         &self,
         key: ThreadKey,
         wake: &OwnerWake,
         wait_end: Instant,
+        claim_release: SelectClaimRelease,
     ) -> ParallelWaitOutcome {
         loop {
             if wake.try_take() || self.lifecycle() == Lifecycle::Closing {
@@ -6407,7 +7464,7 @@ impl Control {
                 break;
             }
         }
-        self.end_parallel_wait(key);
+        self.end_parallel_wait(key, claim_release);
         ParallelWaitOutcome::Woken
     }
 
@@ -6495,23 +7552,30 @@ impl Control {
             let select = self.select.get().and_then(Option::as_ref).copied();
             let mut registration =
                 select.map(crate::emacs_core::eval::process_hooks::SelectArmGuard::arm);
-            let deadline = {
+            let (deadline, pre_withhold) = {
                 let mut state = self.state();
+                let mut pre_withhold = Vec::new();
                 if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(&state))
                     && let Some(Some(select)) = self.select.get()
-                    && crate::emacs_core::eval::process_hooks::select_wait_until(
-                        *select,
-                        Instant::now(),
-                    )
                 {
-                    Self::wake_selects(&mut state);
+                    let activity = crate::emacs_core::eval::process_hooks::select_poll_now(*select);
+                    if activity.has_activity() {
+                        pre_withhold =
+                            Self::wake_selects_for_activity(&mut state, Instant::now(), &activity);
+                    }
                 }
                 if let Some(turn) = Self::pick_service(&mut state) {
+                    drop(state);
+                    self.withhold_processes_on_select(&pre_withhold);
                     return PickNext::Owner(NextOwner::Native(turn));
                 }
                 match Self::pick(&mut state) {
-                    Some((key, None)) => return PickNext::Owner(NextOwner::Resume(key)),
-                    Some((_, Some(deadline))) => deadline,
+                    Some((key, None)) => {
+                        drop(state);
+                        self.withhold_processes_on_select(&pre_withhold);
+                        return PickNext::Owner(NextOwner::Resume(key));
+                    }
+                    Some((_, Some(deadline))) => (deadline, pre_withhold),
                     None => {
                         if state.physical.get(&ThreadKey::Main)
                             == Some(&OwnerLocation::NativeReleased)
@@ -6525,16 +7589,24 @@ impl Control {
                             // their parked roots remain live. Keep it out of
                             // Lisp until the driver's acquire is announced.
                             drop(self.wait_metadata_changed(state));
+                            self.withhold_processes_on_select(&pre_withhold);
                             continue;
                         }
-                        return PickNext::NoRunnable(Self::verify_invariants(&state));
+                        let verdict = Self::verify_invariants(&state);
+                        drop(state);
+                        self.withhold_processes_on_select(&pre_withhold);
+                        return PickNext::NoRunnable(verdict);
                     }
                 }
             };
+            self.withhold_processes_on_select(&pre_withhold);
+            #[cfg(any(test, feature = "test-support"))]
+            self.select_poll_iterations
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let activity = if let Some(select) = select {
                 match &mut registration {
                     Some(guard) => guard.wait(select, deadline),
-                    None => false,
+                    None => super::super::green_select::SelectWakeActivity::None,
                 }
             } else {
                 let mut state = self.state();
@@ -6550,10 +7622,14 @@ impl Control {
                     state,
                     deadline.saturating_duration_since(Instant::now()),
                 ));
-                false
+                super::super::green_select::SelectWakeActivity::None
             };
-            if activity {
-                Self::wake_selects(&mut self.state());
+            if activity.has_activity() {
+                let to_withhold = {
+                    let mut state = self.state();
+                    Self::wake_selects_for_activity(&mut state, Instant::now(), &activity)
+                };
+                self.withhold_processes_on_select(&to_withhold);
             }
             // An eventless/spurious return never expires a deadline early.
             // Activity wakes may expire deadlines (`wake_selects`), but only
@@ -6757,22 +7833,31 @@ impl Control {
             };
             return Err(Handoff::NoRunnable { baton, invariant });
         }
-        let effective_wait = {
+        let (effective_wait, rearm_pids) = {
             let mut state = self.state();
             Self::note_continuation_release(&mut state, me);
-            // Lock discipline invariant for `Wait::Join(target)`: a parallel
-            // owner can call `publish_parallel_owner_exit` /
-            // `unregister_parallel` concurrently without holding `WorldTurn`,
-            // between `green_thread_join`'s `!control.exited(target)` check
-            // and `Control::transfer` locking `Control.state`. Re-check under
-            // the same `Control.state` lock so we never park `me` in
-            // `Wait::Join(target)` for an already-exited/removed target (which
-            // could never wake and would trigger a false deadlock error).
+            // Lock discipline invariants under `Control.state`:
+            // 1. `Wait::Join(target)`: a parallel owner can retire concurrently
+            //    between `green_thread_join` and `Control::transfer`; re-check
+            //    under `Control.state` so we never park for an exited target.
+            // 2. `Wait::Select { .. }` (`#22272` LOW-A): a Baton waiter claims
+            //    fds in `claim_fd_wait` before entering `Control::transfer`;
+            //    atomically consume any `ready_pending` latched in the gap
+            //    under the same `Control.state` lock that publishes `Wait::Select`
+            //    so a withheld/latched fd can never strand a no-timeout wait.
+            let mut rearm_pids = Vec::new();
             let effective_wait = match wait {
                 Wait::Join(target)
                     if matches!(state.waits.get(&target), Some(Wait::Exited) | None) =>
                 {
                     Wait::Runnable
+                }
+                Wait::Select { .. } => {
+                    let (already_ready, pids) = state
+                        .fd_wait_table
+                        .consume_latched_ready_for_waiter(me.id());
+                    rearm_pids = pids;
+                    if already_ready { Wait::Runnable } else { wait }
                 }
                 other => other,
             };
@@ -6781,8 +7866,11 @@ impl Control {
             if effective_wait == Wait::Runnable {
                 Self::enqueue_ready(&mut state, me);
             }
-            effective_wait
+            (effective_wait, rearm_pids)
         };
+        if !rearm_pids.is_empty() {
+            self.rearm_processes_on_select(&rearm_pids);
+        }
         #[cfg(any(test, feature = "test-support"))]
         if let Wait::Select { wait_end } = effective_wait {
             self.observe_select_park_for_test(me, wait_end);
@@ -6832,7 +7920,7 @@ impl Control {
     /// - [`IdleWindow::BetweenCommands`] (E7-P.2 §1.7 Q-B / HIGH #4): pauses
     ///   the Baton group for the slice even when a sibling Baton thread is
     ///   runnable; ends early only if parallel owners finish, a ring waiter is
-    ///   raised, or shutdown begins. Never consults `select_wait_until`, so a
+    ///   raised, or shutdown begins. Never consults `select_poll_now`, so a
     ///   saturated queued input stream cannot collapse the fairness window.
     /// - [`IdleWindow::YieldHandBack`]: an explicit `thread-yield` with a
     ///   parallel owner parked on the stop. The give-back ends the keeper's
@@ -6866,13 +7954,21 @@ impl Control {
             Self::note_continuation_release(&mut state, me);
             Self::set_wait(&mut state, me, Wait::Select { wait_end: deadline });
             state.physical.insert(me, OwnerLocation::Receiving);
+            self.sync_pending_host_service(&state);
             let keep_turn = state.closing
                 || state.parallel_participant_count() == 0
                 || match &window {
-                    // A parallel serial turn already queued on the ring:
-                    // `transfer_era` Case (ii) yields `WorldTurn` directly to
-                    // the keeper.
-                    IdleWindow::BetweenCommands { .. } => self.era_ring_waiter(&state),
+                    // A parallel serial turn already queued on the ring, or a
+                    // queued DisplayHost / MainJob service waiting for Main:
+                    // `transfer_era` yields directly to the keeper / drains the
+                    // service without releasing into a FairnessSlice stall.
+                    IdleWindow::BetweenCommands { .. } => {
+                        debug_assert_eq!(
+                            self.has_pending_host_service(),
+                            Self::queued_native_work(&state) == NativeWork::Ready,
+                        );
+                        self.era_ring_waiter(&state) || self.has_pending_host_service()
+                    }
                     IdleWindow::YieldHandBack { .. } => false,
                 };
             if keep_turn {
@@ -6916,7 +8012,14 @@ impl Control {
             let now = Instant::now();
             let wait_step = match &window {
                 IdleWindow::BetweenCommands { .. } => {
-                    if self.era_ring_waiter(&state) || (now >= deadline && waited_once) {
+                    debug_assert_eq!(
+                        self.has_pending_host_service(),
+                        Self::queued_native_work(&state) == NativeWork::Ready,
+                    );
+                    if self.era_ring_waiter(&state)
+                        || self.has_pending_host_service()
+                        || (now >= deadline && waited_once)
+                    {
                         break;
                     }
                     let remaining = if now < deadline {
@@ -6927,10 +8030,17 @@ impl Control {
                     remaining.min(floor)
                 }
                 IdleWindow::YieldHandBack { attention, .. } => {
-                    if now >= deadline
-                        || self.yield_window_ends_early(&mut state, me, attention, now)
-                    {
+                    let (ends_early, to_withhold) =
+                        self.yield_window_ends_early(&mut state, me, attention, now);
+                    if now >= deadline || ends_early {
+                        drop(state);
+                        self.withhold_processes_on_select(&to_withhold);
                         break;
+                    }
+                    if !to_withhold.is_empty() {
+                        drop(state);
+                        self.withhold_processes_on_select(&to_withhold);
+                        continue;
                     }
                     deadline
                         .saturating_duration_since(now)
@@ -6986,22 +8096,28 @@ impl Control {
         me: ThreadKey,
         attention: &YieldAttention,
         now: Instant,
-    ) -> bool {
+    ) -> (bool, Vec<(u64, u64)>) {
         Self::expire_deadlines(state, now);
+        let mut to_withhold = Vec::new();
         if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(state))
             && let Some(Some(select)) = self.select.get()
-            && crate::emacs_core::eval::process_hooks::select_wait_until(*select, now)
         {
-            Self::wake_selects_at(state, now);
+            let activity = crate::emacs_core::eval::process_hooks::select_poll_now(*select);
+            if activity.has_activity() {
+                to_withhold = Self::wake_selects_for_activity(state, now, &activity);
+            }
         }
         let owner_running = state
             .waits
             .iter()
             .any(|(&key, wait)| key != me && matches!(wait, Wait::ParallelActive));
-        !owner_running
-            || Self::ready_valid_excluding(state, me) > 0
-            || Self::queued_native_work(state) == NativeWork::Ready
-            || attention.arrived()
+        (
+            !owner_running
+                || Self::ready_valid_excluding(state, me) > 0
+                || Self::queued_native_work(state) == NativeWork::Ready
+                || attention.arrived(),
+            to_withhold,
+        )
     }
 
     /// Era-mode switch point for [`Self::transfer`] (L6.7b b4.3):
@@ -7035,10 +8151,10 @@ impl Control {
             // the last runnable Baton thread blocks while `ring_waiter()` is
             // raised, we enter Case (i) directly without emitting a spurious
             // empty `BatonRequest` round-trip (MEDIUM-2).
-            let step = {
+            let (step, to_withhold) = {
                 let mut state = self.state();
-                let eligible_now = self.has_eligible_owner_now(&mut state);
-                if self.era_ring_waiter(&state) {
+                let (eligible_now, to_withhold) = self.has_eligible_owner_now(&mut state);
+                let step = if self.era_ring_waiter(&state) {
                     if eligible_now {
                         let EraState::EraOpen(era) = &mut state.era else {
                             std::process::abort();
@@ -7073,8 +8189,10 @@ impl Control {
                             EraTransferStep::EndIntervalToIdle
                         }
                     }
-                }
+                };
+                (step, to_withhold)
             };
+            self.withhold_processes_on_select(&to_withhold);
             match step {
                 EraTransferStep::CaseIi {
                     baton: returning,
@@ -7158,22 +8276,23 @@ impl Control {
                 WaitNativeMain,
                 CheckDeadlock,
             }
-            let action = {
+            let (action, pre_withhold) = {
                 let mut state = self.state();
+                let mut pre_withhold = Vec::new();
                 if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(&state))
                     && let Some(Some(select)) = self.select.get()
-                    && crate::emacs_core::eval::process_hooks::select_wait_until(
-                        *select,
-                        Instant::now(),
-                    )
                 {
-                    Self::wake_selects(&mut state);
+                    let activity = crate::emacs_core::eval::process_hooks::select_poll_now(*select);
+                    if activity.has_activity() {
+                        pre_withhold =
+                            Self::wake_selects_for_activity(&mut state, Instant::now(), &activity);
+                    }
                 }
                 let turn = match &state.era {
                     EraState::EraOpen(era) => era.turn,
                     _ => std::process::abort(),
                 };
-                match turn {
+                let action = match turn {
                     GroupTurn::Holding | GroupTurn::Collecting => Action::BlockOnChannel,
                     GroupTurn::Requested => match Self::take_era_port_if_requested(&mut state) {
                         Some(port) => Action::AwaitWorld(port),
@@ -7228,8 +8347,10 @@ impl Control {
                             }
                         }
                     }
-                }
+                };
+                (action, pre_withhold)
             };
+            self.withhold_processes_on_select(&pre_withhold);
             match action {
                 Action::AwaitWorld(port) => {
                     let baton = match self.await_era_world_with_port(port) {
@@ -7242,10 +8363,13 @@ impl Control {
                     return EraIdleWait::WokenByPeer(Self::recv_wake_and_enter(receiver));
                 }
                 Action::WaitDeadline(deadline) => {
+                    #[cfg(any(test, feature = "test-support"))]
+                    self.select_poll_iterations
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let activity = if let Some(select) = select {
                         match &mut registration {
                             Some(guard) => guard.wait(select, deadline),
-                            None => false,
+                            None => super::super::green_select::SelectWakeActivity::None,
                         }
                     } else {
                         let state = self.state();
@@ -7257,10 +8381,14 @@ impl Control {
                             state,
                             deadline.saturating_duration_since(Instant::now()),
                         ));
-                        false
+                        super::super::green_select::SelectWakeActivity::None
                     };
-                    if activity {
-                        Self::wake_selects(&mut self.state());
+                    if activity.has_activity() {
+                        let to_withhold = {
+                            let mut state = self.state();
+                            Self::wake_selects_for_activity(&mut state, Instant::now(), &activity)
+                        };
+                        self.withhold_processes_on_select(&to_withhold);
                     }
                 }
                 Action::WaitNativeMain => {
@@ -7351,6 +8479,13 @@ impl Control {
         let mut state = self.state();
         state.closing = true;
         state.host_roots.begin_closing();
+        state.parallel_host_cancelled_requests.clear();
+        state.abandoned_parallel_requests.clear();
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            state.hold_next_parallel_settlement = false;
+            state.held_parallel_settlements.clear();
+        }
         let pending_parallel = std::mem::take(&mut state.parallel_host_requests);
         for (key, _) in pending_parallel {
             state.pending_services.retain(|k| *k != key);
@@ -7394,6 +8529,7 @@ impl Control {
         authority: &super::host_service::HostOwnerAuthority<'_>,
         owner: ThreadKey,
         request: crate::host_effect::contracts::OwnedNativeData,
+        defer_quit: bool,
     ) -> Result<
         (super::host_service::ParallelTarget, HostRequestKey),
         super::host_service::HostRootError,
@@ -7416,22 +8552,42 @@ impl Control {
                 .host_roots
                 .prepare_parallel(authority, target, Vec::new())?;
             state.next_serial_turn_id = next_id;
-            let defers_cancellation = request.defers_cancellation();
+            let defers_cancellation = request.defers_cancellation() || defer_quit;
+            let kind = if request.is_main_job() {
+                ServiceKind::MainJob
+            } else {
+                ServiceKind::NativeHost
+            };
             state.services.insert(
                 key,
                 ServiceMetadata {
                     requester: owner,
-                    kind: ServiceKind::NativeHost,
+                    kind,
+                    tier: ServiceTier::Parallel,
                     phase: ServicePhase::Reserved,
                 },
             );
+            #[cfg(any(test, feature = "test-support"))]
+            if kind == ServiceKind::MainJob && state.defer_main_job_until_queued > 0 {
+                let queued = state
+                    .services
+                    .values()
+                    .filter(|metadata| {
+                        metadata.kind == ServiceKind::MainJob
+                            && metadata.phase == ServicePhase::Reserved
+                    })
+                    .count();
+                if queued >= state.defer_main_job_until_queued {
+                    state.defer_main_job_until_queued = 0;
+                }
+            }
             state.parallel_host_requests.insert(
                 key,
                 ParallelHostRequestEntry {
                     target,
                     request: Some(request),
                     defers_cancellation,
-                    target_signal_deferred: false,
+                    deferred_cancellation: None,
                 },
             );
             state.pending_services.push_back(key);
@@ -7447,24 +8603,38 @@ impl Control {
             Self::coalesce_request_locked(&mut state);
             (target, key)
         };
+        self.metadata_changed.notify_all();
         self.nudge_main(crate::host_effect::wake::ControlNudge::HostServiceReady);
         self.notify_select();
         Ok((target, key))
     }
 
     /// Roll back an unstarted parallel host request if pre-park detach failed
-    /// before giving back `SerialTurn`.
+    /// before giving back `SerialTurn` (`#22126` M1).
+    ///
+    /// Refuses (`AbortUnstartedOutcome::AlreadyClaimed`) if Main has already
+    /// moved `services[key]` out of `ServicePhase::Reserved`, leaving
+    /// `services[key]`, `parallel_host_requests[key]`, and `host_roots[key]`
+    /// intact so Main can finish and settle cleanly without aborting.
     pub(crate) fn abort_unstarted_parallel_host_request(
         &self,
         owner: ThreadKey,
         key: HostRequestKey,
-    ) -> Vec<neovm_value::tagged::transport::RootBatchLease> {
-        let leases = {
+    ) -> AbortUnstartedOutcome {
+        let outcome = {
             let mut state = self.state();
+            if state
+                .services
+                .get(&key)
+                .is_some_and(|meta| meta.phase != ServicePhase::Reserved)
+            {
+                return AbortUnstartedOutcome::AlreadyClaimed;
+            }
             state.pending_services.retain(|k| *k != key);
             state.services.remove(&key);
             state.parallel_host_requests.remove(&key);
             state.parallel_host_settlements.remove(&key);
+            state.parallel_host_cancelled_requests.remove(&key);
             let leases = state.host_roots.abort_unstarted_and_take_leases(owner, key);
             if state
                 .participants
@@ -7474,7 +8644,55 @@ impl Control {
                 Self::set_wait(&mut state, owner, Wait::ParallelActive);
                 state.physical.insert(owner, OwnerLocation::Running);
             }
-            leases
+            AbortUnstartedOutcome::Aborted(leases)
+        };
+        self.notify_select();
+        outcome
+    }
+
+    /// Record that a parallel requester whose pre-park detach failed cannot
+    /// detach to wait for an already-claimed request (`#22126` M1, `#22269`
+    /// L-A / L-B).
+    ///
+    /// Leaves `services[key]` and `parallel_host_requests[key]` intact so Main
+    /// still executes/settles on `ServiceTier::Parallel` without aborting,
+    /// restores `owner` to `Wait::ParallelActive` / `Running`, and retires any
+    /// already-settled record immediately (or delegates lease cleanup to Main
+    /// on settlement if `services[key]` is still live).
+    ///
+    /// **Side-effect note (`#22269` L-B):** because Main already claimed `key`
+    /// before detach failed, Main still executes the job's side effect (e.g.
+    /// `OpenTty` installing a terminal on the World) while the requester
+    /// observes the `PreDetach` error and receives no reply; `PreDetach`
+    /// failures are rare fail-closed transitions and leases/settlements are
+    /// retired cleanly on Main without double-free or leaks.
+    pub(crate) fn abandon_claimed_parallel_host_request(
+        &self,
+        owner: ThreadKey,
+        key: HostRequestKey,
+    ) -> Vec<neovm_value::tagged::transport::RootBatchLease> {
+        let leases = {
+            let mut state = self.state();
+            if state
+                .participants
+                .get(&owner)
+                .is_some_and(Participant::is_parallel)
+            {
+                Self::set_wait(&mut state, owner, Wait::ParallelActive);
+                state.physical.insert(owner, OwnerLocation::Running);
+            }
+            if state.parallel_host_settlements.remove(&key).is_some() {
+                state.abandoned_parallel_requests.remove(&key);
+                state.host_roots.abandon_and_take_leases(key)
+            } else if state.services.contains_key(&key) {
+                state.abandoned_parallel_requests.insert(key);
+                Vec::new()
+            } else {
+                // Already settled and retired (or closed): never leave a stale
+                // entry in `abandoned_parallel_requests` (`#22269` L-A).
+                state.abandoned_parallel_requests.remove(&key);
+                Vec::new()
+            }
         };
         self.notify_select();
         leases
@@ -7491,7 +8709,11 @@ impl Control {
         loop {
             {
                 let mut state = self.state();
-                if state.parallel_host_settlements.contains_key(&key) {
+                #[cfg(any(test, feature = "test-support"))]
+                let held_for_test = state.held_parallel_settlements.contains_key(&key);
+                #[cfg(not(any(test, feature = "test-support")))]
+                let held_for_test = false;
+                if !held_for_test && state.parallel_host_settlements.contains_key(&key) {
                     return ParallelWaitOutcome::Woken;
                 }
                 if state.closing {
@@ -7541,7 +8763,7 @@ impl Control {
         baton: TurnRight,
         receiver: &mpsc::Receiver<Wake>,
     ) -> ServiceReturn {
-        {
+        let abandoned_leases = {
             let mut state = self.state();
             let entry = state.parallel_host_requests.remove(&key);
             let requester = state
@@ -7550,31 +8772,215 @@ impl Control {
                 .map(|m| m.requester)
                 .or_else(|| entry.as_ref().map(|e| e.target.owner()));
             state.pending_services.retain(|k| *k != key);
-            let settlement = if entry.as_ref().is_some_and(|e| e.target_signal_deferred)
-                && matches!(outcome, super::host_service::NativeOutcome::Reply(_))
-            {
-                super::host_service::NativeSettlement::CompletedAfterCancellation {
-                    outcome,
-                    cancellation: super::host_service::CancelReason::TargetSignal,
-                }
+            let leases = if state.abandoned_parallel_requests.remove(&key) {
+                state.parallel_host_settlements.remove(&key);
+                state.host_roots.abandon_and_take_leases(key)
             } else {
-                super::host_service::NativeSettlement::Completed(outcome)
+                let settlement = if let Some(cancellation) =
+                    entry.as_ref().and_then(|e| e.deferred_cancellation)
+                    && matches!(outcome, super::host_service::NativeOutcome::Reply(_))
+                {
+                    super::host_service::NativeSettlement::CompletedAfterCancellation {
+                        outcome,
+                        cancellation,
+                    }
+                } else {
+                    super::host_service::NativeSettlement::Completed(outcome)
+                };
+                state
+                    .parallel_host_settlements
+                    .entry(key)
+                    .or_insert(settlement);
+                state.host_roots.mark_terminal(key);
+                if let Some(requester) = requester
+                    && let Some(parallel) = state
+                        .participants
+                        .get(&requester)
+                        .and_then(Participant::as_parallel)
+                {
+                    let wake = parallel.wake.clone();
+                    Self::set_wait(&mut state, requester, Wait::ParallelActive);
+                    wake.wake();
+                }
+                Vec::new()
             };
             state
-                .parallel_host_settlements
-                .entry(key)
-                .or_insert(settlement);
-            state.host_roots.mark_terminal(key);
-            if let Some(requester) = requester
-                && let Some(parallel) = state
-                    .participants
-                    .get(&requester)
-                    .and_then(Participant::as_parallel)
-            {
-                let wake = parallel.wake.clone();
-                Self::set_wait(&mut state, requester, Wait::ParallelActive);
-                wake.wake();
+                .physical
+                .insert(ThreadKey::Main, OwnerLocation::Receiving);
+            leases
+        };
+        for lease in abandoned_leases {
+            if let Err(failure) = super::root_registry::finish(lease) {
+                let (lease, _) = failure.into_parts();
+                if let Some(runtime) = baton.green_runtime().as_ref() {
+                    runtime.parked.borrow_mut().push_retained(lease);
+                }
             }
+        }
+        self.notify_select();
+        if !baton.is_era() {
+            return ServiceReturn::ResumeMain(baton);
+        }
+        match self.transfer_era(ThreadKey::Main, baton, receiver) {
+            Ok(Wake::Resume(baton)) => ServiceReturn::ResumeMain(baton),
+            Ok(Wake::MainJob { key, tier, baton }) => {
+                ServiceReturn::ResumeMainJob { key, tier, baton }
+            }
+            Ok(Wake::OwnerStep { key, baton }) => ServiceReturn::ResumeOwnerStep { key, baton },
+            Ok(other) => ServiceReturn::WakeNext(other),
+            Err(Handoff::NoRunnable { baton, .. }) => ServiceReturn::ResumeMain(baton),
+        }
+    }
+
+    /// Take the owned [`MainJobRequest`] payload for Main's
+    /// `execute_restored_main_job` if `key` belongs to a parallel owner
+    /// (`None` for Green Baton `MainJob` requests; Step 11 P4).
+    pub(super) fn take_parallel_main_job_request(
+        &self,
+        key: HostRequestKey,
+    ) -> Option<crate::host_effect::contracts::MainJobRequest> {
+        let mut state = self.state();
+        if !state
+            .services
+            .get(&key)
+            .is_some_and(|m| m.kind == ServiceKind::MainJob && m.tier == ServiceTier::Parallel)
+        {
+            return None;
+        }
+        let entry = state.parallel_host_requests.get_mut(&key)?;
+        match entry.request.take() {
+            Some(crate::host_effect::contracts::OwnedNativeData::MainJobRequest(req)) => Some(req),
+            other => {
+                entry.request = other;
+                None
+            }
+        }
+    }
+
+    /// True when `Control::host_roots` holds a live `Published` record for
+    /// `key` (used by `Context::register_main_job_result` before building a
+    /// `RootBatchLease` outside `Control::state()` lock).
+    pub(super) fn has_published_parallel_host_record(&self, key: HostRequestKey) -> bool {
+        self.state().host_roots.has_published_record(key)
+    }
+
+    /// Step 3 of `HostRootRecords` lock order for parallel `MainJob` result
+    /// registration: attach a pre-published `RootBatchLease` +
+    /// `RegisteredPayload` to `key`. On refusal returns the unused lease so
+    /// the caller retires it AFTER unlocking `Control::state()`.
+    pub(super) fn register_parallel_main_job_result(
+        &self,
+        key: HostRequestKey,
+        lease: neovm_value::tagged::transport::RootBatchLease,
+        payload: super::host_service::RegisteredPayload,
+    ) -> Result<
+        crate::host_effect::contracts::RootedMainJobResult,
+        (
+            super::host_service::HostRootError,
+            neovm_value::tagged::transport::RootBatchLease,
+        ),
+    > {
+        self.state()
+            .host_roots
+            .register_parallel_main_job_result(key, lease, payload)
+    }
+
+    /// Settle a parallel `MainJob`'s outcome into `Control::parallel_host_settlements`,
+    /// mark its `host_roots` terminal, and wake the parked parallel requester,
+    /// leaving `services[key]` and `physical[Main] = Serving(key)` intact until
+    /// Main's `green_park_impl` completes `return_from_parallel_main_job` (or
+    /// `abort_serving_parallel_main_job` on re-park failure, F6/N1).
+    #[must_use]
+    pub(super) fn settle_parallel_main_job_outcome(
+        &self,
+        key: HostRequestKey,
+        outcome: super::host_service::NativeOutcome,
+    ) -> Vec<neovm_value::tagged::transport::RootBatchLease> {
+        let abandoned_leases = {
+            let mut state = self.state();
+            let entry = state.parallel_host_requests.remove(&key);
+            let requester = state
+                .services
+                .get(&key)
+                .map(|m| m.requester)
+                .or_else(|| entry.as_ref().map(|e| e.target.owner()));
+            state.pending_services.retain(|k| *k != key);
+            if state.abandoned_parallel_requests.remove(&key) {
+                state.parallel_host_settlements.remove(&key);
+                state.host_roots.abandon_and_take_leases(key)
+            } else {
+                let settlement = if let Some(cancellation) =
+                    entry.as_ref().and_then(|e| e.deferred_cancellation)
+                    && matches!(outcome, super::host_service::NativeOutcome::Reply(_))
+                {
+                    super::host_service::NativeSettlement::CompletedAfterCancellation {
+                        outcome,
+                        cancellation,
+                    }
+                } else {
+                    super::host_service::NativeSettlement::Completed(outcome)
+                };
+                state
+                    .parallel_host_settlements
+                    .entry(key)
+                    .or_insert(settlement);
+                state.host_roots.mark_terminal(key);
+                #[cfg(any(test, feature = "test-support"))]
+                let held = if state.hold_next_parallel_settlement
+                    && let Some(req) = requester
+                {
+                    state.hold_next_parallel_settlement = false;
+                    state.held_parallel_settlements.insert(key, req);
+                    true
+                } else {
+                    false
+                };
+                #[cfg(not(any(test, feature = "test-support")))]
+                let held = false;
+                if !held
+                    && let Some(requester) = requester
+                    && let Some(parallel) = state
+                        .participants
+                        .get(&requester)
+                        .and_then(Participant::as_parallel)
+                {
+                    let wake = parallel.wake.clone();
+                    Self::set_wait(&mut state, requester, Wait::ParallelActive);
+                    wake.wake();
+                }
+                Vec::new()
+            }
+        };
+        self.notify_select();
+        abandoned_leases
+    }
+
+    /// Re-park Main after settling a parallel `MainJob` in `green_park_impl`,
+    /// releasing `services[key]` and handing `baton` through `transfer_era`
+    /// (Step 11 P4).
+    pub(super) fn return_from_parallel_main_job(
+        &self,
+        key: HostRequestKey,
+        baton: TurnRight,
+        receiver: &mpsc::Receiver<Wake>,
+    ) -> ServiceReturn {
+        {
+            let mut state = self.state();
+            let valid = state.main_os_thread == Some(std::thread::current().id())
+                && state.physical.get(&ThreadKey::Main) == Some(&OwnerLocation::Serving(key))
+                && state.services.get(&key).is_some_and(|metadata| {
+                    metadata.kind == ServiceKind::MainJob
+                        && metadata.tier == ServiceTier::Parallel
+                        && matches!(
+                            metadata.phase,
+                            ServicePhase::Serving | ServicePhase::ServingAfterWait
+                        )
+                });
+            if !valid {
+                tracing::error!(?key, "return_from_parallel_main_job invariant failed");
+                std::process::abort();
+            }
+            state.services.remove(&key);
             state
                 .physical
                 .insert(ThreadKey::Main, OwnerLocation::Receiving);
@@ -7585,11 +8991,108 @@ impl Control {
         }
         match self.transfer_era(ThreadKey::Main, baton, receiver) {
             Ok(Wake::Resume(baton)) => ServiceReturn::ResumeMain(baton),
-            Ok(Wake::MainJob { key, baton }) => ServiceReturn::ResumeMainJob { key, baton },
+            Ok(Wake::MainJob { key, tier, baton }) => {
+                ServiceReturn::ResumeMainJob { key, tier, baton }
+            }
             Ok(Wake::OwnerStep { key, baton }) => ServiceReturn::ResumeOwnerStep { key, baton },
             Ok(other) => ServiceReturn::WakeNext(other),
             Err(Handoff::NoRunnable { baton, .. }) => ServiceReturn::ResumeMain(baton),
         }
+    }
+
+    /// Release Main's serving reservation when Main's re-park fails AFTER
+    /// `settle_parallel_main_job_outcome` already settled and woke the parallel
+    /// requester (F6 / N1; Step 11 P4).
+    pub(super) fn abort_serving_parallel_main_job(&self, key: HostRequestKey, baton: &TurnRight) {
+        {
+            let mut state = self.state();
+            let valid = baton.held_here()
+                && state.main_os_thread == Some(std::thread::current().id())
+                && state.physical.get(&ThreadKey::Main) == Some(&OwnerLocation::Serving(key))
+                && state.services.get(&key).is_some_and(|metadata| {
+                    metadata.kind == ServiceKind::MainJob
+                        && metadata.tier == ServiceTier::Parallel
+                        && matches!(
+                            metadata.phase,
+                            ServicePhase::Serving | ServicePhase::ServingAfterWait
+                        )
+                });
+            if !valid {
+                tracing::error!(?key, "abort_serving_parallel_main_job invariant failed");
+                std::process::abort();
+            }
+            state.services.remove(&key);
+            state
+                .physical
+                .insert(ThreadKey::Main, OwnerLocation::Running);
+        }
+        self.notify_select();
+    }
+
+    /// Abort a claimed parallel `MainJob` when Main cannot execute it after
+    /// restoring (shutdown `exit` or parked-root `retirement` failure in
+    /// `green_park_impl`): settles `outcome` into `parallel_host_settlements`,
+    /// wakes the parallel requester, removes `services[key]`, and restores
+    /// `physical[Main] = OwnerLocation::Running`.
+    #[must_use]
+    pub(super) fn abort_unrun_parallel_main_job(
+        &self,
+        key: HostRequestKey,
+        outcome: super::host_service::NativeOutcome,
+        baton: &TurnRight,
+    ) -> Vec<neovm_value::tagged::transport::RootBatchLease> {
+        let abandoned_leases = {
+            let mut state = self.state();
+            let valid = baton.held_here()
+                && state.main_os_thread == Some(std::thread::current().id())
+                && state.physical.get(&ThreadKey::Main) == Some(&OwnerLocation::Serving(key))
+                && state.services.get(&key).is_some_and(|metadata| {
+                    metadata.kind == ServiceKind::MainJob
+                        && metadata.tier == ServiceTier::Parallel
+                        && matches!(
+                            metadata.phase,
+                            ServicePhase::Serving | ServicePhase::ServingAfterWait
+                        )
+                });
+            if !valid {
+                tracing::error!(?key, "abort_unrun_parallel_main_job invariant failed");
+                std::process::abort();
+            }
+            let entry = state.parallel_host_requests.remove(&key);
+            let requester = state
+                .services
+                .remove(&key)
+                .map(|m| m.requester)
+                .or_else(|| entry.as_ref().map(|e| e.target.owner()));
+            state.pending_services.retain(|k| *k != key);
+            let leases = if state.abandoned_parallel_requests.remove(&key) {
+                state.parallel_host_settlements.remove(&key);
+                state.host_roots.abandon_and_take_leases(key)
+            } else {
+                state
+                    .parallel_host_settlements
+                    .entry(key)
+                    .or_insert(super::host_service::NativeSettlement::Completed(outcome));
+                state.host_roots.mark_terminal(key);
+                if let Some(requester) = requester
+                    && let Some(parallel) = state
+                        .participants
+                        .get(&requester)
+                        .and_then(Participant::as_parallel)
+                {
+                    let wake = parallel.wake.clone();
+                    Self::set_wait(&mut state, requester, Wait::ParallelActive);
+                    wake.wake();
+                }
+                Vec::new()
+            };
+            state
+                .physical
+                .insert(ThreadKey::Main, OwnerLocation::Running);
+            leases
+        };
+        self.notify_select();
+        abandoned_leases
     }
 
     /// Acknowledge a settled parallel host request after the parallel owner
@@ -7607,43 +9110,92 @@ impl Control {
         ),
         super::host_service::HostRootError,
     > {
+        let (settlement, leases, _registered) =
+            self.take_parallel_host_settlement_with_results(authority, target, key)?;
+        Ok((settlement, leases))
+    }
+
+    /// Acknowledge a settled parallel `MainJob` after the parallel owner
+    /// reattached under a fresh `SerialTurn`, returning the settlement,
+    /// `RootBatchLease`s, AND registered result metadata so the caller decodes
+    /// `RootedMainJobResult` values and retires leases AFTER unlocking
+    /// `Control::state()` (Step 3 -> Step 4; Step 11 P4).
+    pub(super) fn take_parallel_host_settlement_with_results(
+        &self,
+        authority: &super::host_service::HostOwnerAuthority<'_>,
+        target: super::host_service::ParallelTarget,
+        key: HostRequestKey,
+    ) -> Result<
+        (
+            super::host_service::NativeSettlement,
+            Vec<neovm_value::tagged::transport::RootBatchLease>,
+            BTreeMap<
+                crate::host_effect::contracts::RootRecordId,
+                super::host_service::ParallelRegisteredSlot,
+            >,
+        ),
+        super::host_service::HostRootError,
+    > {
         let mut state = self.state();
-        let leases = state
+        let (leases, registered) = state
             .host_roots
-            .acknowledge_and_take_leases(authority, target, key)?;
+            .acknowledge_and_take_results(authority, target, key)?;
         let settlement = state.parallel_host_settlements.remove(&key).unwrap_or(
             super::host_service::NativeSettlement::Completed(
                 super::host_service::NativeOutcome::HostClosed,
             ),
         );
+        let _ = state.parallel_host_cancelled_requests.remove(&key);
         state
             .physical
             .insert(target.owner(), OwnerLocation::Running);
         if matches!(state.waits.get(&target.owner()), Some(Wait::HostRequest(k)) if *k == key) {
             Self::set_wait(&mut state, target.owner(), Wait::ParallelActive);
         }
-        Ok((settlement, leases))
+        Ok((settlement, leases, registered))
+    }
+
+    /// Take back an unexecuted request payload saved when
+    /// `notify_parallel_owners_of_quit` cancelled a pre-dispatch `Reserved`
+    /// request without consuming `C-g` (Ruling 6).
+    pub(super) fn take_cancelled_parallel_host_request(
+        &self,
+        key: HostRequestKey,
+    ) -> Option<crate::host_effect::contracts::OwnedNativeData> {
+        self.state().parallel_host_cancelled_requests.remove(&key)
     }
 
     /// F8 `thread-signal` cancellation for a parallel host request under
-    /// `Control::state()`. Returns `true` if `key` belonged to a parallel
-    /// request (either suppressed pre-dispatch when `!defers_cancellation`, or
-    /// marked for deferred cancellation when uncancellable/in-flight); returns
-    /// `false` when `key` is a Green Baton request.
+    /// `Control::state()` (`#22269` L-C: discriminated by typed
+    /// `services[key].tier`, never falling through to Baton by payload absence).
+    ///
+    /// Returns `true` if `key` belongs to `ServiceTier::Parallel` (or already
+    /// settled on the parallel tier) so callers do NOT fall through to the
+    /// Baton `cancel_host_request_for_signal`; returns `false` for Baton keys.
     pub(super) fn cancel_parallel_host_request_for_signal(
         &self,
         requester: ThreadKey,
         key: HostRequestKey,
     ) -> bool {
-        let handled = {
+        let (is_parallel, notify) = {
             let mut state = self.state();
+            let is_reserved = match state.services.get(&key).copied() {
+                Some(meta) if meta.tier == ServiceTier::Baton => return false,
+                Some(meta) => meta.phase == ServicePhase::Reserved,
+                None => {
+                    // Already settled on the parallel tier (not Baton) vs unknown.
+                    return state.parallel_host_settlements.contains_key(&key);
+                }
+            };
             let Some(entry) = state.parallel_host_requests.get_mut(&key) else {
-                return false;
+                // Parallel key already settled (between settle and
+                // `return_from_parallel_main_job`): do NOT fall through to Baton.
+                return true;
             };
             if entry.target.owner() != requester {
-                return false;
+                return true;
             }
-            if entry.request.is_some() && !entry.defers_cancellation {
+            if is_reserved && entry.request.is_some() && !entry.defers_cancellation {
                 state.parallel_host_requests.remove(&key);
                 state.services.remove(&key);
                 state.pending_services.retain(|k| *k != key);
@@ -7665,14 +9217,16 @@ impl Control {
                     wake.wake();
                 }
             } else {
-                entry.target_signal_deferred = true;
+                entry
+                    .deferred_cancellation
+                    .get_or_insert(super::host_service::CancelReason::TargetSignal);
             }
-            true
+            (true, true)
         };
-        if handled {
+        if notify {
             self.notify_select();
         }
-        handled
+        is_parallel
     }
 
     /// True when no parallel host-root records remain under `Control`.
@@ -8463,6 +10017,7 @@ mod tests {
                 state.services.insert(
                     key,
                     ServiceMetadata {
+                        tier: ServiceTier::Baton,
                         requester,
                         kind: ServiceKind::NativeHost,
                         phase,
@@ -8471,6 +10026,7 @@ mod tests {
                 state.services.insert(
                     sibling,
                     ServiceMetadata {
+                        tier: ServiceTier::Baton,
                         requester,
                         kind: ServiceKind::NativeHost,
                         phase: sibling_phase,
@@ -8539,6 +10095,7 @@ mod tests {
                 state.services.insert(
                     key,
                     ServiceMetadata {
+                        tier: ServiceTier::Baton,
                         requester,
                         kind: ServiceKind::NativeHost,
                         phase,
@@ -8547,6 +10104,7 @@ mod tests {
                 state.services.insert(
                     nested,
                     ServiceMetadata {
+                        tier: ServiceTier::Baton,
                         requester,
                         kind: ServiceKind::NativeHost,
                         phase: nested_phase,
@@ -8557,6 +10115,7 @@ mod tests {
                     ServiceMetadata {
                         requester: other,
                         kind: ServiceKind::NativeHost,
+                        tier: ServiceTier::Baton,
                         phase: sibling_phase,
                     },
                 );
@@ -8609,6 +10168,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester,
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -8643,6 +10203,7 @@ mod tests {
                 state.services.insert(
                     key,
                     ServiceMetadata {
+                        tier: ServiceTier::Baton,
                         requester,
                         kind: ServiceKind::NativeHost,
                         phase,
@@ -8682,6 +10243,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester,
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -8727,6 +10289,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester,
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -8761,6 +10324,7 @@ mod tests {
         unknown.services.insert(
             key,
             ServiceMetadata {
+                tier: ServiceTier::Baton,
                 requester,
                 kind: ServiceKind::NativeHost,
                 phase: ServicePhase::Continuing(ContinuationEligibility::Released),
@@ -8791,6 +10355,7 @@ mod tests {
         state.services.insert(
             key,
             ServiceMetadata {
+                tier: ServiceTier::Baton,
                 requester: ended,
                 kind: ServiceKind::NativeHost,
                 phase,
@@ -8801,6 +10366,7 @@ mod tests {
             ServiceMetadata {
                 requester: live,
                 kind: ServiceKind::NativeHost,
+                tier: ServiceTier::Baton,
                 phase: ServicePhase::Reserved,
             },
         );
@@ -8836,7 +10402,10 @@ mod tests {
             .insert(ThreadKey::Main, OwnerLocation::Receiving);
         assert_eq!(
             Control::pick_service(&mut state),
-            Some(NativeTurn::Service(sibling))
+            Some(NativeTurn::Service {
+                key: sibling,
+                tier: ServiceTier::Baton
+            })
         );
         assert_eq!(state.waits[&ThreadKey::Main], original);
     }
@@ -8864,6 +10433,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester: ended,
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -8874,6 +10444,7 @@ mod tests {
                 ServiceMetadata {
                     requester: other,
                     kind: ServiceKind::NativeHost,
+                    tier: ServiceTier::Baton,
                     phase: ServicePhase::RealWait,
                 },
             );
@@ -8922,6 +10493,7 @@ mod tests {
                 ServiceMetadata {
                     requester: ended,
                     kind: ServiceKind::NativeHost,
+                    tier: ServiceTier::Baton,
                     phase: ServicePhase::Continuing(ContinuationEligibility::Reserved),
                 },
             );
@@ -8973,6 +10545,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester: worker,
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -9023,6 +10596,7 @@ mod tests {
         state.services.insert(
             key,
             ServiceMetadata {
+                tier: ServiceTier::Baton,
                 requester,
                 kind: ServiceKind::NativeHost,
                 phase: ServicePhase::Serving,
@@ -9059,6 +10633,7 @@ mod tests {
                 ServiceMetadata {
                     requester: owner,
                     kind: ServiceKind::NativeHost,
+                    tier: ServiceTier::Baton,
                     phase: ServicePhase::Continuing(ContinuationEligibility::Reserved),
                 },
             );
@@ -9092,6 +10667,7 @@ mod tests {
         state.services.insert(
             key,
             ServiceMetadata {
+                tier: ServiceTier::Baton,
                 requester,
                 kind: ServiceKind::NativeHost,
                 phase: ServicePhase::Continuing(ContinuationEligibility::Released),
@@ -9131,6 +10707,7 @@ mod tests {
             ServiceMetadata {
                 requester: ThreadKey::Main,
                 kind: ServiceKind::NativeHost,
+                tier: ServiceTier::Baton,
                 phase: ServicePhase::Reserved,
             },
         );
@@ -9168,6 +10745,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester: ThreadKey::Main,
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -9202,6 +10780,7 @@ mod tests {
             ServiceMetadata {
                 requester: ThreadKey::Main,
                 kind: ServiceKind::NativeHost,
+                tier: ServiceTier::Baton,
                 phase: ServicePhase::RealWait,
             },
         );
@@ -9227,6 +10806,7 @@ mod tests {
                 ServiceMetadata {
                     requester,
                     kind: ServiceKind::NativeHost,
+                    tier: ServiceTier::Baton,
                     phase: ServicePhase::Continuing(ContinuationEligibility::Released),
                 },
             );
@@ -9259,6 +10839,7 @@ mod tests {
         state.services.insert(
             key,
             ServiceMetadata {
+                tier: ServiceTier::Baton,
                 requester,
                 kind: ServiceKind::NativeHost,
                 phase: ServicePhase::Serving,
@@ -9296,6 +10877,7 @@ mod tests {
             ServiceMetadata {
                 requester: later,
                 kind: ServiceKind::NativeHost,
+                tier: ServiceTier::Baton,
                 phase: ServicePhase::Reacquiring,
             },
         );
@@ -9304,7 +10886,10 @@ mod tests {
             .push_back(NativeAcquire::Service(host_key()));
         assert_eq!(
             Control::intercept_ready(&mut state, worker),
-            Some(NativeTurn::Service(host_key()))
+            Some(NativeTurn::Service {
+                key: host_key(),
+                tier: ServiceTier::Baton
+            })
         );
         assert_eq!(state.physical.get(&worker), Some(&OwnerLocation::Receiving));
         assert_eq!(
@@ -9340,6 +10925,7 @@ mod tests {
         state.services.insert(
             host_key(),
             ServiceMetadata {
+                tier: ServiceTier::Baton,
                 requester,
                 kind: ServiceKind::NativeHost,
                 phase: ServicePhase::Reacquiring,
@@ -9351,7 +10937,10 @@ mod tests {
         assert!(Control::service_ready(&state));
         assert_eq!(
             Control::pick_service(&mut state),
-            Some(NativeTurn::Service(host_key()))
+            Some(NativeTurn::Service {
+                key: host_key(),
+                tier: ServiceTier::Baton
+            })
         );
         assert_eq!(state.waits.get(&ThreadKey::Main), Some(&original));
         assert_eq!(state.ready.front(), Some(&unrelated));
@@ -9402,6 +10991,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester: ThreadKey::Worker(NonZeroU64::MIN),
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -9414,7 +11004,10 @@ mod tests {
         state.pending_services.push_back(later);
         assert_eq!(
             Control::pick_service(&mut state),
-            Some(NativeTurn::Service(key))
+            Some(NativeTurn::Service {
+                key: key,
+                tier: ServiceTier::Baton
+            })
         );
         assert_eq!(state.pending_services.front(), Some(&later));
         assert_eq!(
@@ -9427,7 +11020,10 @@ mod tests {
             .insert(ThreadKey::Main, OwnerLocation::Receiving);
         assert_eq!(
             Control::pick_service(&mut state),
-            Some(NativeTurn::Service(later))
+            Some(NativeTurn::Service {
+                key: later,
+                tier: ServiceTier::Baton
+            })
         );
     }
 
@@ -9449,6 +11045,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester,
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -9463,7 +11060,7 @@ mod tests {
         assert_eq!(Control::pick_service(&mut state), Some(NativeTurn::Pump));
         assert_eq!(state.services[&a].phase, ServicePhase::RealWait);
         assert!(
-            matches!(Control::choose_native_metadata(&mut state, NativePumpPurpose::Serving), NativePumpChoice::Native(NativeTurn::Service(key)) if key == b)
+            matches!(Control::choose_native_metadata(&mut state, NativePumpPurpose::Serving), NativePumpChoice::Native(NativeTurn::Service { key: key, tier: ServiceTier::Baton }) if key == b)
         );
         assert_eq!(state.services[&a].phase, ServicePhase::RealWait);
         assert_eq!(state.services[&b].phase, ServicePhase::Serving);
@@ -9507,6 +11104,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester: owner,
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -9563,6 +11161,7 @@ mod tests {
             ServiceMetadata {
                 requester: owner_a,
                 kind: ServiceKind::NativeHost,
+                tier: ServiceTier::Baton,
                 phase: ServicePhase::RealWait,
             },
         );
@@ -9588,6 +11187,7 @@ mod tests {
             state.services.insert(
                 key,
                 ServiceMetadata {
+                    tier: ServiceTier::Baton,
                     requester: ThreadKey::Worker(NonZeroU64::MIN),
                     kind: ServiceKind::NativeHost,
                     phase,
@@ -9618,6 +11218,7 @@ mod tests {
                 ServiceMetadata {
                     requester: ThreadKey::Worker(NonZeroU64::MIN),
                     kind: ServiceKind::NativeHost,
+                    tier: ServiceTier::Baton,
                     phase: ServicePhase::RealWait,
                 },
             );
@@ -9656,6 +11257,7 @@ mod tests {
             ServiceMetadata {
                 requester: owner,
                 kind: ServiceKind::NativeHost,
+                tier: ServiceTier::Baton,
                 phase: ServicePhase::RealWait,
             },
         );
@@ -10619,7 +12221,7 @@ mod tests {
             );
         });
 
-        control.end_parallel_wait(parallel);
+        control.end_parallel_wait(parallel, SelectClaimRelease::AtWaitExit);
         control.unregister_parallel(parallel);
         owner.with_green_runtime(|runtime| {
             runtime.carried_holder.set(prev_holder);
@@ -10974,6 +12576,7 @@ mod tests {
                 state.services.insert(
                     req_key,
                     ServiceMetadata {
+                        tier: ServiceTier::Baton,
                         requester,
                         kind: ServiceKind::NativeHost,
                         phase: ServicePhase::Serving,
@@ -11041,6 +12644,7 @@ mod tests {
                 state.services.insert(
                     req_key,
                     ServiceMetadata {
+                        tier: ServiceTier::Baton,
                         requester,
                         kind: ServiceKind::NativeHost,
                         phase: ServicePhase::PendingNative,
@@ -11553,6 +13157,7 @@ mod tests {
                     ServiceMetadata {
                         requester: worker_a,
                         kind: ServiceKind::NativeHost,
+                        tier: ServiceTier::Baton,
                         phase: native_phase,
                     },
                 );
@@ -11561,6 +13166,7 @@ mod tests {
                     ServiceMetadata {
                         requester: worker_b,
                         kind: ServiceKind::MainJob,
+                        tier: ServiceTier::Baton,
                         phase: ServicePhase::Reserved,
                     },
                 );
@@ -11590,7 +13196,7 @@ mod tests {
                 assert_eq!(Control::queued_native_pump_work(&state), NativeWork::Ready);
                 assert!(matches!(
                     Control::choose_native_metadata(&mut state, purpose),
-                    NativePumpChoice::Native(NativeTurn::MainJob(picked)) if picked == job_key
+                    NativePumpChoice::Native(NativeTurn::MainJob { key: picked, tier: ServiceTier::Baton }) if picked == job_key
                 ));
             }
         }
@@ -11634,6 +13240,7 @@ mod tests {
                 ServiceMetadata {
                     requester: worker_a,
                     kind: ServiceKind::NativeHost,
+                    tier: ServiceTier::Baton,
                     phase: native_phase,
                 },
             );
@@ -11642,6 +13249,7 @@ mod tests {
                 ServiceMetadata {
                     requester: worker_b,
                     kind: ServiceKind::MainJob,
+                    tier: ServiceTier::Baton,
                     phase: ServicePhase::Reserved,
                 },
             );
@@ -11655,7 +13263,7 @@ mod tests {
             assert!(
                 matches!(
                     Control::choose_native_metadata(&mut state, NativePumpPurpose::Serving),
-                    NativePumpChoice::Native(NativeTurn::MainJob(picked)) if picked == job_key
+                    NativePumpChoice::Native(NativeTurn::MainJob { key: picked, tier: ServiceTier::Baton }) if picked == job_key
                 ),
                 "{label}: choose_native_metadata must dispatch MainJob ahead of OriginalMain/Pump"
             );
@@ -11686,6 +13294,7 @@ mod tests {
                 ServiceMetadata {
                     requester: worker,
                     kind: ServiceKind::MainJob,
+                    tier: ServiceTier::Baton,
                     phase: ServicePhase::Reserved,
                 },
             );
@@ -11694,6 +13303,11 @@ mod tests {
         assert!(
             control.others_could_run(ThreadKey::Main),
             "others_could_run(Main) must see eligible Reserved MainJob even while Main is Running"
+        );
+        assert_eq!(
+            control.yield_target(ThreadKey::Main),
+            YieldTarget::Peer,
+            "yield_target(Main) must return Peer for eligible Reserved MainJob even while Main is Running"
         );
     }
 
@@ -11720,6 +13334,7 @@ mod tests {
                 ServiceMetadata {
                     requester: worker,
                     kind: ServiceKind::MainJob,
+                    tier: ServiceTier::Baton,
                     phase: ServicePhase::Reserved,
                 },
             );
@@ -11932,6 +13547,7 @@ mod tests {
                     ServiceMetadata {
                         requester: ThreadKey::Main,
                         kind: ServiceKind::NativeHost,
+                        tier: ServiceTier::Baton,
                         phase: ServicePhase::Serving,
                     },
                 );
@@ -11941,6 +13557,7 @@ mod tests {
                     ServiceMetadata {
                         requester: worker,
                         kind: ServiceKind::MainJob,
+                        tier: ServiceTier::Baton,
                         phase: ServicePhase::Reserved,
                     },
                 );
@@ -11998,6 +13615,7 @@ mod tests {
                     ServiceMetadata {
                         requester: worker,
                         kind: ServiceKind::MainJob,
+                        tier: ServiceTier::Baton,
                         phase: ServicePhase::Reserved,
                     },
                 );

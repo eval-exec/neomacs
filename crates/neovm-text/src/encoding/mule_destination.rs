@@ -193,9 +193,11 @@ impl Written {
             .clone();
         let current = self.text(ctx)?;
         let previous = ctx.buffers().current_buffer_id();
-        ctx.buffers_view_mut().set_current(self.buffer);
+        let _ =
+            ctx.select_current_buffer(self.buffer, neovm_edit::buffer::BufferRecording::Recorded);
         let result = inhibit_hooks(ctx, |ctx| {
-            ctx.buffers_view_mut().set_current(self.buffer);
+            let _ = ctx
+                .select_current_buffer(self.buffer, neovm_edit::buffer::BufferRecording::Recorded);
             if matches!(self.production, ProductionUndo::OrdinaryFileGap) {
                 // No output has been committed in this mode, including LAST
                 // tails. Use a true insertion: replacing an empty range would
@@ -256,7 +258,8 @@ impl Written {
             Ok(())
         });
         if let Some(previous) = previous {
-            ctx.buffers_view_mut().set_current(previous);
+            let _ =
+                ctx.select_current_buffer(previous, neovm_edit::buffer::BufferRecording::Recorded);
         }
         result
     }
@@ -313,7 +316,8 @@ impl Written {
         let produced =
             CharLen::new(usize::try_from(self.produced).map_err(|_| invalid_endpoint())?);
         let previous = ctx.buffers().current_buffer_id();
-        ctx.buffers_view_mut().set_current(self.buffer);
+        let _ =
+            ctx.select_current_buffer(self.buffer, neovm_edit::buffer::BufferRecording::Recorded);
         // fileio.c:5133 notifies from PT after the live post-read hook;
         // decode_coding_object instead uses its original destination origin.
         let start = match self.destination {
@@ -341,7 +345,10 @@ impl Written {
         match self.destination {
             Destination::Object => {
                 if let Some(previous) = previous {
-                    ctx.buffers_view_mut().set_current(previous);
+                    let _ = ctx.select_current_buffer(
+                        previous,
+                        neovm_edit::buffer::BufferRecording::Recorded,
+                    );
                 }
             }
             Destination::FileGap => {}
@@ -367,7 +374,8 @@ impl Written {
         let old_chars = buffer.total_char_len().get() as i64;
         let old_bytes = buffer.total_emacs_byte_len().get() as i64;
         let undo = RetainedLispValue::from(buffer.get_undo_list());
-        ctx.buffers_view_mut().set_current(self.buffer);
+        let _ =
+            ctx.select_current_buffer(self.buffer, neovm_edit::buffer::BufferRecording::Recorded);
         ctx.buffers_view_mut()
             .set_buffer_undo_list(self.buffer, Value::T)
             .ok_or_else(deleted)?;
@@ -412,11 +420,17 @@ impl Written {
         match self.destination {
             Destination::Object => {
                 if let Some(previous) = previous {
-                    ctx.buffers_view_mut().set_current(previous);
+                    let _ = ctx.select_current_buffer(
+                        previous,
+                        neovm_edit::buffer::BufferRecording::Recorded,
+                    );
                 }
             }
             Destination::FileGap => {
-                ctx.buffers_view_mut().set_current(self.buffer);
+                let _ = ctx.select_current_buffer(
+                    self.buffer,
+                    neovm_edit::buffer::BufferRecording::Recorded,
+                );
             }
         }
         let produced = match result {
@@ -487,7 +501,10 @@ pub(super) struct Sink<'a, H: TextHost> {
 impl<'a, H: TextHost> Sink<'a, H> {
     pub(super) fn begin(ctx: &'a mut H, request: Request) -> Result<Self, Flow> {
         let previous = ctx.buffers().current_buffer_id();
-        ctx.buffers_view_mut().set_current(request.buffer());
+        let _ = ctx.select_current_buffer(
+            request.buffer(),
+            neovm_edit::buffer::BufferRecording::Recorded,
+        );
         let setup = (|| {
             let buffer = ctx.buffers().get(request.buffer()).ok_or_else(deleted)?;
             let mut saved_point = buffer.point_anchor();
@@ -542,7 +559,8 @@ impl<'a, H: TextHost> Sink<'a, H> {
                 // GNU captures the destination's point after before-change
                 // callbacks, and does not follow a callback's buffer switch.
                 let id = request.buffer();
-                ctx.buffers_view_mut().set_current(id);
+                let _ =
+                    ctx.select_current_buffer(id, neovm_edit::buffer::BufferRecording::Recorded);
                 let buffer = ctx.buffers().get(id).ok_or_else(deleted)?;
                 saved_point = buffer.point_anchor();
                 let at = buffer.point_emacs_byte_pos();
@@ -612,7 +630,10 @@ impl<'a, H: TextHost> Sink<'a, H> {
             }),
             Err(flow) => {
                 if let Some(previous) = previous {
-                    ctx.buffers_view_mut().set_current(previous);
+                    let _ = ctx.select_current_buffer(
+                        previous,
+                        neovm_edit::buffer::BufferRecording::Recorded,
+                    );
                 }
                 Err(flow)
             }
@@ -721,9 +742,12 @@ impl<H: TextHost> emacs_mule::TranslationDestination for Sink<'_, H> {
         let retained = RetainedLispValue::from(value);
         let target = self.written.as_ref().expect("active sink").buffer;
         let previous = self.ctx.buffers().current_buffer_id();
-        self.ctx.buffers_view_mut().set_current(target);
+        let _ = self
+            .ctx
+            .select_current_buffer(target, neovm_edit::buffer::BufferRecording::Recorded);
         let result = inhibit_hooks(self.ctx, |ctx| {
-            ctx.buffers_view_mut().set_current(target);
+            let _ =
+                ctx.select_current_buffer(target, neovm_edit::buffer::BufferRecording::Recorded);
             neovm_edit::emacs_core::textprop::builtin_put_text_property_5(
                 ctx,
                 Value::fixnum(from),
@@ -735,7 +759,9 @@ impl<H: TextHost> emacs_mule::TranslationDestination for Sink<'_, H> {
             .map(|_| ())
         });
         if let Some(previous) = previous {
-            self.ctx.buffers_view_mut().set_current(previous);
+            let _ = self
+                .ctx
+                .select_current_buffer(previous, neovm_edit::buffer::BufferRecording::Recorded);
         }
         result
     }
@@ -747,7 +773,9 @@ impl<H: TextHost> Drop for Sink<'_, H> {
             let _ = written.restore_origin(self.ctx);
         }
         if let Some(previous) = self.previous {
-            self.ctx.buffers_view_mut().set_current(previous);
+            let _ = self
+                .ctx
+                .select_current_buffer(previous, neovm_edit::buffer::BufferRecording::Recorded);
         }
     }
 }

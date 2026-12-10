@@ -983,6 +983,21 @@ impl Context {
         self.obarray.lease.0.green.borrow()
     }
 
+    /// Run `op` on this World's started Green runtime while `self`'s QSBR
+    /// participant is suspended to `EPOCH_INACTIVE` with RAII unwind safety.
+    pub(crate) fn with_green_runtime_reclaim_suspended<R>(
+        &mut self,
+        site: &'static str,
+        op: impl FnOnce(&super::super::green::GreenRuntime) -> R,
+    ) -> R {
+        let saved_depth = self.suspend_reclaim_for_park();
+        self.assert_reclaim_inactive_for_park(site);
+        let _guard =
+            super::super::ReclaimSlotWaitGuard::new(&mut self.reclaim_participant, saved_depth);
+        let runtime = self.obarray.lease.0.green.borrow();
+        op(runtime.as_ref().expect("the Green runtime has started"))
+    }
+
     /// Install the World's Green runtime (once).
     pub(crate) fn install_green_runtime(&self, runtime: Box<super::super::green::GreenRuntime>) {
         let mut slot = self.obarray.lease.0.green.borrow_mut();

@@ -297,3 +297,57 @@ fn prin1_string_leaf_panic_keeps_native_restore_without_saved_buffer() {
     assert_eq!(ctx.edit.buffers.current_buffer_id(), origin);
     assert!(ctx.obarray.symbol_value_id_copied(table).is_none());
 }
+
+#[test]
+fn prin1_to_string_roots_value_and_overrides_across_watcher_gc() {
+    fn gc_watcher(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
+        if args.get(2) == Some(&Value::symbol("let")) {
+            ctx.gc_collect_exact();
+            for i in 0..128 {
+                let _ = Value::string(format!("watcher-churn-{i:04}"));
+            }
+            ctx.gc_collect_exact();
+        }
+        Ok(Value::NIL)
+    }
+
+    let mut ctx = leaf_context();
+    let escape = intern("print-escape-nonascii");
+    ctx.register_subr(SubrSpec::new(
+        "leaf-gc-watcher",
+        NativeFn::ContextVec(gc_watcher),
+        SubrArity::new(4, Some(4)),
+    ));
+    crate::emacs_core::advice::builtin_add_variable_watcher(
+        &mut ctx,
+        vec![Value::from_sym_id(escape), Value::symbol("leaf-gc-watcher")],
+    )
+    .unwrap();
+
+    // Direct entry: value and overrides must stay rooted across watcher GC.
+    let overrides = Value::list(vec![Value::cons(Value::symbol("level"), Value::fixnum(3))]);
+    let result = prin1_to_lisp_string_value_in_state_with_overrides(
+        &mut ctx,
+        &Value::string("fresh-needle"),
+        ObjectEscaping::Escaped,
+        Some(&overrides),
+    )
+    .unwrap();
+    assert_eq!(result.as_bytes(), b"\"fresh-needle\"");
+
+    // Lisp entry points: prin1-to-string, prin1, princ, print with fresh strings
+    // and a callable sink that also forces GC + string churn on every character.
+    let lisp_res = ctx
+        .eval_str(
+            r#"(let ((sink (lambda (_ch) (garbage-collect) (make-string 16 ?z) nil)))
+                 (list (prin1-to-string (concat "fresh-" "lisp-needle"))
+                       (prin1 (concat "fresh-" "prin1-needle") sink)
+                       (princ (concat "fresh-" "princ-needle") sink)
+                       (print (concat "fresh-" "print-needle") sink)))"#,
+        )
+        .unwrap();
+    assert_eq!(
+        crate::emacs_core::print::print_value(&lisp_res),
+        r#"("\"fresh-lisp-needle\"" "fresh-prin1-needle" "fresh-princ-needle" "fresh-print-needle")"#
+    );
+}

@@ -119,6 +119,10 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `NonNull<Option<RedisplaySignature>>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
+           `NonNull<eval::load_nesting::ConsStack<SymId>>: std::marker::Sync`
+           which is required by `neovm_core::Context: std::marker::Sync`
+           `NonNull<eval::load_nesting::ConsStack<LispString>>: std::marker::Sync`
+           which is required by `neovm_core::Context: std::marker::Sync`
            `NonNull<BookmarkManager>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `NonNull<neovm_core::emacs_core::rect::RectangleState>: std::marker::Sync`
@@ -239,8 +243,6 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `*const i64: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
-           `*const u8: std::marker::Sync`
-           which is required by `neovm_core::Context: std::marker::Sync`
            `RefCell<eval::owner_bindings::OwnerSlabRegistry>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `RefCell<ThreadProjectionTable>: std::marker::Sync`
@@ -255,7 +257,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `Cell<bool>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
-           `RefCell<Option<Rc<(dyn std::any::Any + 'static)>>>: std::marker::Sync`
+           `RefCell<Option<Rc<(dyn DisplayAuthority + 'static)>>>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `RefCell<eval::frontend_seams::FrontendSeams>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
@@ -266,6 +268,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `(dyn neovm_value::cold_retained::ColdRetained + 'static): std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `(dyn neovm_value::cold_retained::ColdRetained + 'static): Send`
+           which is required by `neovm_core::Context: std::marker::Sync`
+           `*const u8: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `*mut (): std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
@@ -295,7 +299,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `*mut GcHeader: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
-           `Rc<(dyn std::any::Any + 'static)>: Send`
+           `Rc<(dyn DisplayAuthority + 'static)>: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `NonNull<[Op]>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
@@ -316,6 +320,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `Rc<()>: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `*mut emacs_value_tag: Send`
+           which is required by `neovm_core::Context: std::marker::Sync`
+           `*const u8: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `*mut GcHeader: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
@@ -364,8 +370,6 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `*mut VecLikeHeader: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `*mut StringObj: Send`
-           which is required by `neovm_core::Context: std::marker::Sync`
-           `*const u8: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `NonNull<MarkerObj>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
@@ -499,11 +503,11 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `std::sync::mpsc::Receiver<Result<Vec<std::net::SocketAddr>, std::string::String>>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
+           `UnsafeCell<TaggedValue>: std::marker::Sync`
+           which is required by `neovm_core::Context: std::marker::Sync`
            `Rc<Vec<AutomaticCompositionSpan>>: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `(dyn std::io::Read + Send + 'static): std::marker::Sync`
-           which is required by `neovm_core::Context: std::marker::Sync`
-           `UnsafeCell<TaggedValue>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `*const AtomicTaggedValue: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`

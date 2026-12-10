@@ -2957,7 +2957,6 @@ fn p1_row1_frame_after_make_frame_and_display_images_p_on_parallel_owner() {
     let host = RecordingDisplayHost::new();
     let finished = host.finished.clone();
     eval.set_display_host(Box::new(host));
-    eval.set_allow_hosted_parallel_era(true);
 
     let main_preds = eval
         .eval_str("(list (display-graphic-p) (display-images-p))")

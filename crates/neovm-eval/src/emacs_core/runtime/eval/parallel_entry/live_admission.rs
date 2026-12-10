@@ -58,7 +58,8 @@ use super::thread_control::{
 use super::world_seat::{ParkedWorldSeat, prove_stowed_for_era_switch};
 use crate::emacs_core::jit::parallel::NmjitCodeRegistry;
 use neovm_value::error::Flow;
-use neovm_value::tagged::gc::heap_transfer::PendingHeapReturn;
+use neovm_value::tagged::collection_reads::SourceObservationError;
+use neovm_value::tagged::gc::heap_transfer::{PendingHeapReturn, TransferError};
 use neovm_value::tagged::gc::{
     Gen1Admission, Mutator, MutatorPermit, RegistrationError, RendezvousError,
 };
@@ -81,10 +82,6 @@ const TEARDOWN_OWNER_EXIT_BOUND: Duration = Duration::from_secs(5);
 /// Why live-Green era-open refused before admitting an opt-in owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LiveEraOpenError {
-    /// A display or input host is attached (a GUI or TUI session). Parallel
-    /// owners have no host route, so a hosted session keeps ordinary Green
-    /// threads; see [`Context::hosts_native_session`].
-    HostedSession,
     NotSeatedMain,
     NotSolo,
     GcBusy,
@@ -92,6 +89,8 @@ pub(crate) enum LiveEraOpenError {
     SeatPark,
     DrainFailed,
     HeapUnsupported,
+    DisplayAuthorityBusy,
+    ObservationCertificatesHeld,
     TransferFailed,
     KeeperStartFailed,
     OpenEraFailed,
@@ -413,7 +412,11 @@ impl<'a> OpenPhaseRollback<'a> for IdleKeeperSpawned {
         // Dropping `start_tx` wakes the idle keeper thread to exit cleanly
         // with `Ok(None)` without ever touching the World.
         drop(idle_keeper.start_tx);
-        let _ = idle_keeper.keeper_join.join();
+        let _ = open
+            .ctx
+            .with_reclaim_suspended_for_os_wait("live_admission_rollback_idle_keeper_join", |_| {
+                idle_keeper.keeper_join.join()
+            });
         if observations_pulled_out {
             open.ctx
                 .with_green_runtime(|rt| rt.carried.borrow_mut().swap_observations_only());
@@ -444,7 +447,10 @@ impl<'a> OpenPhaseRollback<'a> for KeeperStarting {
             world_handle,
         } = self;
         drop(world_handle);
-        match keeper_join.join() {
+        match open.ctx.with_reclaim_suspended_for_os_wait(
+            "live_admission_rollback_starting_keeper_join",
+            |_| keeper_join.join(),
+        ) {
             Ok(Ok(Some(returned_end))) => {
                 open.restore_from_returned_end(
                     pending_return,
@@ -508,7 +514,10 @@ impl<'a> OpenPhaseRollback<'a> for KeeperStarted {
         group_port.exit();
         drop(inbox);
         drop(world_handle);
-        match keeper_join.join() {
+        match open.ctx.with_reclaim_suspended_for_os_wait(
+            "live_admission_rollback_started_keeper_join",
+            |_| keeper_join.join(),
+        ) {
             Ok(Ok(Some(returned_end))) => {
                 open.restore_from_returned_end(
                     pending_return,
@@ -565,7 +574,10 @@ impl<'a> OpenPhaseRollback<'a> for EraOpened {
             gp.exit();
         }
         drop(inbox);
-        match keeper_join.join() {
+        match open.ctx.with_reclaim_suspended_for_os_wait(
+            "live_admission_rollback_opened_keeper_join",
+            |_| keeper_join.join(),
+        ) {
             Ok(Ok(Some(returned_end))) => {
                 open.restore_from_returned_end(
                     pending_return,
@@ -766,6 +778,12 @@ impl<'a> LiveEraOpenGuard<'a, IdleKeeperSpawned> {
                 Err(failure) => {
                     let (reason, admission, owner, _roots, _obs) = failure.into_parts();
                     tracing::warn!(?reason, "E6-P.4 prepare_reference_free_transfer refused");
+                    let err = match reason {
+                        TransferError::Observations(SourceObservationError::LiveCertificates) => {
+                            LiveEraOpenError::ObservationCertificatesHeld
+                        }
+                        _ => LiveEraOpenError::TransferFailed,
+                    };
                     drop(admission);
                     let baton = Baton::from_world_loan(owner);
                     let restored_guard = LiveEraOpenGuard::new(
@@ -778,7 +796,7 @@ impl<'a> LiveEraOpenGuard<'a, IdleKeeperSpawned> {
                     );
                     abort_guard.disarm();
                     drop(restored_guard);
-                    return Err(LiveEraOpenError::TransferFailed);
+                    return Err(err);
                 }
             };
 
@@ -799,7 +817,10 @@ impl<'a> LiveEraOpenGuard<'a, IdleKeeperSpawned> {
         if let Err(mpsc::SendError(prepared)) = start_tx.send(prepared) {
             // The idle keeper exited before reading `start_rx`, so `prepared`
             // never entered `keeper_serve` and returns cleanly to Main.
-            let _ = keeper_join.join();
+            let _ = open.ctx.with_reclaim_suspended_for_os_wait(
+                "live_admission_send_failed_keeper_join",
+                |_| keeper_join.join(),
+            );
             drop(world_handle);
             let returned_end = ReturnedEraEnd::from_transfer(prepared.into_heap_transfer())
                 .expect("unstarted PreparedHeapTransfer returns cleanly to source");
@@ -833,21 +854,25 @@ impl<'a> LiveEraOpenGuard<'a, KeeperStarting> {
     /// Block on the keeper's readiness handshake while `KeeperStarting` stays
     /// armed, advancing to `LiveEraOpenGuard<KeeperStarted>` only on success.
     fn await_ready(
-        self,
+        mut self,
         ready_rx: mpsc::Receiver<Result<KeeperReadyPayload, KeeperStartNotice>>,
     ) -> Result<LiveEraOpenGuard<'a, KeeperStarted>, LiveEraOpenError> {
-        let (group_port, inbox, nmjit_registry, grace_stats, owner_reserve_stats) =
-            match ready_rx.recv() {
-                Ok(Ok(payload)) => payload,
-                Ok(Err(notice)) => {
-                    tracing::warn!(?notice, "E6-P.4 keeper thread refused era admission");
-                    return Err(LiveEraOpenError::KeeperStartFailed);
-                }
-                Err(_) => {
-                    tracing::warn!("E6-P.4 keeper readiness channel closed before startup");
-                    return Err(LiveEraOpenError::KeeperStartFailed);
-                }
-            };
+        let (group_port, inbox, nmjit_registry, grace_stats, owner_reserve_stats) = match self
+            .inner
+            .0
+            .ctx
+            .with_reclaim_suspended_for_os_wait("live_admission_await_ready", |_| ready_rx.recv())
+        {
+            Ok(Ok(payload)) => payload,
+            Ok(Err(notice)) => {
+                tracing::warn!(?notice, "E6-P.4 keeper thread refused era admission");
+                return Err(LiveEraOpenError::KeeperStartFailed);
+            }
+            Err(_) => {
+                tracing::warn!("E6-P.4 keeper readiness channel closed before startup");
+                return Err(LiveEraOpenError::KeeperStartFailed);
+            }
+        };
 
         let (
             open,
@@ -954,6 +979,21 @@ impl<'a> LiveEraOpenGuard<'a, KeeperStarted> {
 }
 
 impl<'a> LiveEraOpenGuard<'a, EraOpened> {
+    /// Acquire the Baton group's initial `TurnRight::Era` while Main's
+    /// `WorldSeat` is parked (`EPOCH_INACTIVE`), asserting F6 inactivity in
+    /// release BEFORE `await_world()` blocks on the keeper channel (G6 F6/B.2).
+    fn acquire_initial_era_turn(&mut self) -> Result<TurnRight, LiveEraOpenError> {
+        self.inner
+            .0
+            .ctx
+            .assert_reclaim_inactive_for_park("LiveEraOpenGuard::acquire_initial_era_turn");
+        self.inner
+            .0
+            .control
+            .acquire_initial_era_turn()
+            .map_err(|_| LiveEraOpenError::InitialTurnFailed)
+    }
+
     /// Commit the already-opened era and withdraw Main's legacy serial JIT at
     /// the exact commit boundary (after all fallible transfer/open/turn steps
     /// have already succeeded).
@@ -1388,17 +1428,26 @@ fn run_parallel_opt_in_owner<'era>(
 
     // Holding `seat` proves exclusive World ownership on this OS thread.
     let mut ctx = world_handle.spawn_unseated_serial_context(&seat);
+    // Lend this OS thread's single `ReclaimParticipant` from `port.mutator`
+    // while `ctx` runs attached setup, then return it right before the initial
+    // detach so the thread never registers a second participant (Item 4).
+    port.lend_reclaim_to_context(&mut ctx);
     // Enter this parallel owner's Lisp thread and adopt its inherited buffer
     // BEFORE `OwnerSerialState::new` runs its initial `detach_serial_owner`, so
     // the initial detach records this owner's own thread id and buffer instead
     // of overwriting the previously running peer's (e.g. Main's) buffer.
     ctx.threads.enter_thread(thread_key.id());
+    debug_assert!(
+        !ctx.is_main_owner() && ctx.quit_requested.is_non_main_owner(),
+        "parallel owner Context must be constructed with ContextRole::ParallelOwner"
+    );
     if let Some(buf) = ctx.threads.thread_current_buffer(thread_key.id())
         && ctx.edit.buffers.current_buffer_id() != Some(buf)
         && ctx.edit.buffers.get(buf).is_some()
     {
         let _ = ctx.edit.buffers.switch_current_unrecorded(buf);
     }
+    port.reclaim_from_context(&mut ctx);
     #[cfg(any(test, feature = "test-support"))]
     let constructed = if bootstrap_fault == OwnerBootstrapFault::RefuseState {
         Err((
@@ -1430,6 +1479,7 @@ fn run_parallel_opt_in_owner<'era>(
             // form is built here, on this thread's heap, under the ticket
             // the owner still holds: no collection runs between the cons and
             // the two records, which is what keeps the form live.
+            port.lend_reclaim_to_context(&mut ctx);
             complete_refused_owner_thread(
                 &mut ctx.threads,
                 thread_key,
@@ -1439,6 +1489,7 @@ fn run_parallel_opt_in_owner<'era>(
                 ]),
             );
             ctx.stow_serial_world_state();
+            let _ = port.reclaim_from_context(&mut ctx);
             give_back_initial_seat_releasing(seat, local, guard, &mut port, ctx);
             let mutator = port.exit();
             let _ = retire_owner_mutator(mutator, &wake_inbox);
@@ -1448,6 +1499,11 @@ fn run_parallel_opt_in_owner<'era>(
         }
     };
 
+    // G6 B.1 invariant: lend & pin this OS thread's single `ReclaimParticipant`
+    // onto the dormant `Context` BEFORE `state.begin(local)` runs
+    // `reattach_serial_owner` (which unstows World state, switches buffers,
+    // resumes JIT pins, and retires parked RootBatchLeases).
+    state.with_dormant_host_mut(|ctx| port.lend_reclaim_to_context(ctx));
     let finished = match state.begin(local) {
         Ok(turn) => {
             let mut live = LiveSerial::from_parts(turn, seat, guard, home);
@@ -1472,8 +1528,11 @@ fn run_parallel_opt_in_owner<'era>(
             // zero unrooted `EvalResult`/`Value` crosses a turn boundary and
             // `finish_live_turn_for_retire` unwinds specpdl to depth 0, mints
             // `CompletingThread`, detaches the dynamic-module registry, and
-            // runs final detach (`turn.end()`).
-            finish_live_turn_for_retire(live, thread_key, exit_kind, |_| {})
+            // runs final detach (`turn.end()`). Return this thread's single
+            // `ReclaimParticipant` to `port.mutator` right before final detach.
+            finish_live_turn_for_retire(live, thread_key, exit_kind, |ev| {
+                port.reclaim_from_context(ev);
+            })
         }
         Err((_local, refusal)) => {
             // Unreachable for a fresh owner by construction: `begin` refuses
@@ -1533,8 +1592,9 @@ fn run_opt_in_owner_lisp_body<A>(
     };
 
     if let Some(buf) = ev.threads.thread_current_buffer(thread_id) {
-        if ev.edit.buffers.current_buffer_id() != Some(buf) && ev.edit.buffers.get(buf).is_some() {
-            let _ = ev.edit.buffers.switch_current_unrecorded(buf);
+        if ev.edit.buffers.current_buffer_id() != Some(buf) {
+            let _ =
+                ev.select_current_buffer(buf, crate::emacs_core::eval::BufferRecording::Unrecorded);
         }
         let _ = ev.sync_current_buffer_runtime_state();
     }
@@ -1604,7 +1664,62 @@ pub(crate) enum SpawnParallelError {
     Refused(LiveEraOpenError),
 }
 
+/// Whether closing the live parallel era also closes `Control` (terminal
+/// shutdown) or leaves `Control` open so parked Green workers can resume Solo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EraCloseMode {
+    Terminal,
+    #[cfg(test)]
+    ToSolo,
+}
+
+/// Typed outcome of releasing memoized `CollectionReads` observation
+/// certificates during parallel-era teardown (`Step 11 P3 r3 N3`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TeardownCertificateReleaseOutcome {
+    /// Both the display authority (if installed) and all buffer word-wrap
+    /// caches released their observation certificates.
+    Released,
+    /// The display authority reported busy while buffer word-wrap caches were
+    /// still cleared unconditionally.
+    DisplayAuthorityBusy(crate::emacs_core::eval::DisplayAuthorityCertificateReleaseError),
+}
 impl Context {
+    /// Drop all memoized `CollectionReads` observation certificates held by
+    /// the frontend display authority (`RedisplayRuntime`) and buffers
+    /// (`CachedWordWrapPolicy`) before an era heap transfer (`Step 11 P3 M2`).
+    ///
+    /// Releases the fallible display authority first so a busy layout pass
+    /// (`DisplayAuthorityBusy`) returns early without dropping buffer
+    /// word-wrap caches.
+    fn release_observation_certificates_for_era_transition(
+        &mut self,
+    ) -> Result<(), LiveEraOpenError> {
+        self.world_lease()
+            .release_display_authority_observation_certificates()
+            .map_err(|_| LiveEraOpenError::DisplayAuthorityBusy)?;
+        self.edit.buffers.clear_all_word_wrap_policy_caches();
+        Ok(())
+    }
+
+    /// Drop era-minted observation certificates during parallel-era teardown,
+    /// after every parallel participant has finished unwinding and exited
+    /// (`Step 11 P3 r3 N3`). Always clears buffer word-wrap caches even if the
+    /// display authority reports busy, and returns a typed outcome instead of
+    /// panicking via `debug_assert!(false)`.
+    pub(crate) fn release_observation_certificates_for_era_teardown(
+        &self,
+    ) -> TeardownCertificateReleaseOutcome {
+        let display_result = self
+            .world_lease()
+            .release_display_authority_observation_certificates();
+        self.edit.buffers.clear_all_word_wrap_policy_caches();
+        match display_result {
+            Ok(()) => TeardownCertificateReleaseOutcome::Released,
+            Err(err) => TeardownCertificateReleaseOutcome::DisplayAuthorityBusy(err),
+        }
+    }
+
     /// Ensure a live parallel keeper era is open on this Green World (`E6-P.4`
     /// Seam 1 + `E6-P4-I1`).
     ///
@@ -1624,9 +1739,6 @@ impl Context {
             .is_some_and(|rt| rt.live_era.borrow().is_some())
         {
             return Ok(());
-        }
-        if self.hosts_native_session() && !self.hosted_parallel_era_allowed() {
-            return Err(LiveEraOpenError::HostedSession);
         }
         if self.gc_driver_active || self.gc_inhibit_depth > 0 {
             return Err(LiveEraOpenError::GcBusy);
@@ -1753,6 +1865,26 @@ impl Context {
             return Err(LiveEraOpenError::HeapUnsupported);
         }
 
+        // Step 11 P3 M2 / N4: drop memoized `CollectionReads` observation
+        // certificates ONLY after every fallible preflight (`DrainFailed`,
+        // `SeatPark`, `NotSolo`, `KeeperStartFailed` spawn, `HeapUnsupported`,
+        // `InjectedFault`) has succeeded, and BEFORE bumping `function_epoch`
+        // (`invalidate_function_bindings_for_era_open`) so a
+        // `DisplayAuthorityBusy` retry leaves `function_epoch` untouched.
+        // Note: if a later fallible step (`transfer_to_keeper`, `await_ready`,
+        // `open_era_on_control`, `acquire_initial_era_turn`) fails after this
+        // point, the dropped layout/word-wrap memoization caches stay cleared
+        // on retry and are recomputed transparently on the next layout pass.
+        if let Err(err) = guard
+            .inner
+            .0
+            .ctx
+            .release_observation_certificates_for_era_transition()
+        {
+            drop(admission);
+            return Err(err);
+        }
+
         // SAFETY: `guard` still exclusively holds `Baton` on this OS thread
         // (so even a panic here rolls back `IdleKeeperSpawned`), Main's live
         // roots stay published in `GreenRuntime::parked` for the whole open
@@ -1765,16 +1897,14 @@ impl Context {
         let (guard, ready_rx, pending_spawns) =
             guard.transfer_to_keeper(admission, frozen, world_handle)?;
         let guard = guard.await_ready(ready_rx)?;
-        let guard = guard.open_era_on_control()?;
+        let mut guard = guard.open_era_on_control()?;
 
         #[cfg(test)]
         if take_era_open_fault_matching(LiveEraOpenFault::FailAfterOpenBeforeAcquire) {
             return Err(LiveEraOpenError::InjectedFault);
         }
 
-        let era_right = control
-            .acquire_initial_era_turn()
-            .map_err(|_| LiveEraOpenError::InitialTurnFailed)?;
+        let era_right = guard.acquire_initial_era_turn()?;
         let live_era = guard.commit(era_right, pending_spawns)?;
         #[cfg(feature = "jit")]
         {
@@ -1811,6 +1941,22 @@ impl Context {
     #[cold]
     #[inline(never)]
     pub(crate) fn teardown_live_parallel_era(&mut self) {
+        self.teardown_live_parallel_era_inner(EraCloseMode::Terminal);
+    }
+
+    /// Test-only non-terminal era close: finishes the open parallel era and
+    /// restores `TurnRight::Solo` without calling `Control::close()`, so parked
+    /// Green workers can resume and continue running in Solo mode.
+    #[cfg(test)]
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn close_live_parallel_era_to_solo_for_test(&mut self) {
+        self.teardown_live_parallel_era_inner(EraCloseMode::ToSolo);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn teardown_live_parallel_era_inner(&mut self, mode: EraCloseMode) {
         let Some(mut live_era) = self
             .green_runtime_ref()
             .as_ref()
@@ -1819,7 +1965,10 @@ impl Context {
             #[cfg(feature = "jit")]
             {
                 if let Some(cache) = self.cached_nmjit_era.take() {
-                    cache.registry.shutdown_bg_worker();
+                    self.with_reclaim_suspended_for_os_wait(
+                        "teardown_live_parallel_era::shutdown_bg_worker_no_era",
+                        |_| cache.registry.shutdown_bg_worker(),
+                    );
                 }
             }
             self.reset_parallel_activation_on_teardown();
@@ -1833,7 +1982,11 @@ impl Context {
         // E6-P4-I2(a): closing `Control` wakes every blocked
         // `Participant::Parallel` owner via `OwnerWake` so parked waits return
         // `Flow::shutdown` instead of blocking forever.
-        control.close();
+        match mode {
+            EraCloseMode::Terminal => control.close(),
+            #[cfg(test)]
+            EraCloseMode::ToSolo => {}
+        }
         if let Some(inbox) = live_era.inbox.as_ref() {
             let _ = inbox.send(KeeperMsg::Wake);
         }
@@ -1869,6 +2022,11 @@ impl Context {
         era_right.set_stowed_for_return(proof);
         control.release_era_turn_to_idle(era_right);
 
+        // G6 F6 + B.2 invariant: `ParkedWorldSeat::park_seated` suspended Main
+        // to `EPOCH_INACTIVE (0)`; assert inactivity in release BEFORE waiting
+        // on parallel owners to exit or joining the keeper thread.
+        self.assert_reclaim_inactive_for_park("teardown_live_parallel_era");
+
         // E6-P4-I2(b): gate `GroupExit` and `Control::close_era` on every
         // admitted `Participant::Parallel` owner having completed G5 Steps 1–6.
         let all_exited = control.wait_all_parallel_participants_exited(TEARDOWN_OWNER_EXIT_BOUND);
@@ -1877,6 +2035,23 @@ impl Context {
             "E6-P4-I2(b): timed out waiting for admitted parallel owners to wake and exit (remaining: {})",
             control.live_parallel_participant_count()
         );
+
+        // Step 11 P3 r3 N3: drop era-minted observation certificates AFTER
+        // every parallel participant has exited (so exiting owners'
+        // `unwind-protect` cleanups cannot mint new certificates after release)
+        // and BEFORE `group_port.exit()` -> `era.finish()` inspects
+        // `CertificateAvailability::Idle`. Dropping `CollectionReads` /
+        // `OwnedRoots` / `Rc<CachedWordWrapPolicy>` is pure refcount release
+        // with no TLS heap access or Lisp evaluation.
+        match self.release_observation_certificates_for_era_teardown() {
+            TeardownCertificateReleaseOutcome::Released => {}
+            TeardownCertificateReleaseOutcome::DisplayAuthorityBusy(err) => {
+                tracing::error!(
+                    ?err,
+                    "display authority remained busy during parallel-era teardown after all participants exited; buffer word-wrap caches cleared"
+                );
+            }
+        }
 
         // Every Baton worker is idle and every opt-in parallel owner has now
         // finished stowing and exited. Drop any `Rc<ObservationWorld>` clone in
@@ -1899,6 +2074,7 @@ impl Context {
         drop(live_era.inbox.take());
 
         let join = live_era.keeper_join.take().expect("keeper thread handle");
+        self.assert_reclaim_inactive_for_park("teardown_live_parallel_era");
         let returned_end = join
             .join()
             .expect("keeper thread did not panic")
@@ -1947,7 +2123,10 @@ impl Context {
         #[cfg(feature = "jit")]
         {
             if let Some(cache) = self.cached_nmjit_era.take() {
-                cache.registry.shutdown_bg_worker();
+                self.with_reclaim_suspended_for_os_wait(
+                    "teardown_live_parallel_era::shutdown_bg_worker",
+                    |_| cache.registry.shutdown_bg_worker(),
+                );
             }
         }
         // Session-lifetime withdrawal contract (P2): `World::legacy_jit_withdrawn`

@@ -46,6 +46,7 @@ pub(crate) struct DisplayRowFace {
     pub(crate) use_default_background: bool,
     pub(crate) font_family: neomacs_display_protocol::face::FaceString,
     pub(crate) font_foundry: Option<neomacs_display_protocol::face::FaceString>,
+    pub(crate) font_fontset: Option<neomacs_display_protocol::face::FaceString>,
     pub(crate) font_file_path: Option<neomacs_display_protocol::face::FaceString>,
     pub(crate) font_weight: u16,
     pub(crate) font_slant: neovm_core::face::FontSlant,
@@ -211,6 +212,7 @@ impl DisplayRowFace {
             self.font_size.max(1.0),
         )
         .with_foundry(self.font_foundry.as_deref())
+        .with_fontset_name(self.font_fontset.as_deref())
         .with_slant(self.font_slant)
         .with_width(self.font_width)
     }
@@ -235,6 +237,7 @@ impl DisplayRowFace {
             use_default_background: face.use_default_background,
             font_family,
             font_foundry: face.font_foundry.clone(),
+            font_fontset: face.font_fontset.clone(),
             font_file_path: None,
             font_weight: face.font_weight,
             font_slant: face.font_slant,
@@ -366,6 +369,7 @@ impl DisplayRowFace {
             stipple: self.stipple.clone(),
             underline_placement: self.underline_position,
             font_foundry: self.font_foundry.clone(),
+            font_fontset: self.font_fontset.clone(),
             font_slant: Some(self.font_slant.gnu_numeric()),
             font_width: Some(self.font_width.gnu_numeric()),
         }
@@ -494,6 +498,10 @@ impl<'a> DisplayRowFaceRealizer<'a> {
             font_metrics,
             device_scale,
         }
+    }
+
+    pub(crate) fn font_metrics_service(&mut self) -> Option<&mut FontMetricsService> {
+        self.font_metrics.as_mut()
     }
 
     pub(crate) fn has_font_metrics(&self) -> bool {
@@ -701,6 +709,7 @@ fn realized_selection_for_resolved_face<'face>(
         face.font_size.max(1.0),
     )
     .with_foundry(face.font_foundry.as_deref())
+    .with_fontset_name(face.font_fontset.as_deref())
     .with_slant(face.font_slant)
     .with_width(face.font_width)
     .with_fontset(frame, face_id.get(), face_epoch)
@@ -1004,6 +1013,20 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
 }
 
 impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
+    fn face_image_font_context(
+        &mut self,
+        face_id: FaceId,
+    ) -> Result<neomacs_display_protocol::ImageFaceFont, crate::font::metrics::ImageFontUnavailable>
+    {
+        let face = self
+            .face(face_id)
+            .ok_or(crate::font::metrics::ImageFontUnavailable::MissingFace)?;
+        self.font_metrics
+            .as_mut()
+            .ok_or(crate::font::metrics::ImageFontUnavailable::MissingService)?
+            .image_font_context_for_selection(face.font_selection())
+    }
+
     fn fixed_terminal_cell_advances(
         &self,
         face_id: FaceId,

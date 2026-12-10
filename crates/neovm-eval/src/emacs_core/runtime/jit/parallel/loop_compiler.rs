@@ -66,7 +66,7 @@ use neovm_value::tagged::value::{
 };
 use neovm_value::value::Value;
 
-const CONS_CDR_OFFSET: i32 = std::mem::offset_of!(ConsCell, cdr_or_next) as i32;
+const CONS_CDR_OFFSET: i32 = ConsCell::CDR_OFFSET as i32;
 const STRIP_MINING_STRIDE: i64 = 255;
 
 /// Uniform C-ABI signature for Slice 3.1 compiled looping `nmjit` kernels.

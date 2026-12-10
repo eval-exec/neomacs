@@ -103,7 +103,15 @@ fn collect_menu_bar_items_from_map(
     items: &mut Vec<(Value, String)>,
 ) {
     let menu_bar = Value::symbol("menu-bar");
-    let raw = super::list_keymap_lookup_one(&keymap, &menu_bar, eval.symbol_mode());
+    // Note (N7): GNU `keyboard.c:8721-8722` runs `get_keymap (..., 0, 1)`
+    // (autoloading) when inspecting menu-bar items; this read-only menu scan
+    // deliberately skips autoloading because it holds `&Context`.
+    let raw = super::list_keymap_lookup_one_in_obarray(
+        &keymap,
+        &menu_bar,
+        eval.obarray(),
+        eval.symbol_mode(),
+    );
     let Some(menu_map) = super::maybe_keymap_in_obarray(eval.obarray(), &raw, eval.symbol_mode())
     else {
         return;

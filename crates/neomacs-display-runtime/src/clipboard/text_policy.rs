@@ -1,45 +1,60 @@
-//! The one clipboard text policy: MIME preference, decoding, and absence
-//! classification.
+//! The one clipboard text policy: MIME preference, foreign-selection tagging,
+//! and absence classification.
 //!
-//! Three backends can answer a text read — smithay-clipboard's `wl_data_device`
-//! path, the `ext-data-control-v1` fallback, and arboard (X11 and the other
-//! platforms) — and they must all answer it the same way.  This module owns
-//! the parts of that answer we control:
+//! Three backends can answer a text read — the native Wayland `wl_data_device`
+//! / `zwp_primary_selection_device_v1` backend, the `ext-data-control-v1`
+//! fallback, and arboard (X11, macOS, and Windows) — and they must all answer
+//! it in one vocabulary (`SelectionValue`):
 //!
+//! * own selections on Linux return already-decoded verbatim text
+//!   (`SelectionValue::Decoded`), paired with `lisp/term/neo-win.el`'s local
+//!   selection value;
+//! * foreign selections on Linux Wayland and X11 carry raw wire bytes plus
+//!   their `foreign-selection` tag (`SelectionValue::ForeignBytes`) so
+//!   unmodified `lisp/select.el` (for `UTF8_STRING` / `text/plain;charset=utf-8`)
+//!   and `lisp/term/neo-win.el` (for `STRING`) decode them with
+//!   `selection-coding-system`, `next-selection-coding-system`,
+//!   `inhibit-eol-conversion`, and GNU's `decode_eol` detection (all-CRLF -> LF,
+//!   all-CR -> LF, mixed -> verbatim);
 //! * which MIME spellings count as text and in what order (`TextMime::choose`,
-//!   matching smithay-clipboard's `mime.rs::find_allowed`);
-//! * how transferred bytes become a `String` (`TextMime::decode`, matching
-//!   smithay-clipboard's `state.rs` post-processing);
-//! * which native errors mean "nothing to paste" rather than failure
-//!   (`classify_smithay`, `classify_arboard`);
-//! * when the data-control fallback may answer for smithay
-//!   (`text_or_fallback`).
-//!
-//! # What this module does not do
-//!
-//! It does not decode for smithay-clipboard or arboard.  Both pick and decode a
-//! representation internally and hand back a `String` (arboard even decodes
-//! X11's Latin-1 `STRING` atom), and smithay-clipboard never exposes the
-//! offer's MIME list.  Their choice is dependency behaviour we cannot
-//! intercept, so the policy classifies their outcomes instead.  The raw-bytes
-//! decode path (the data-control reader) is the one this module fully owns; a
-//! backend that receives bytes routes them through `choose`/`decode` here
-//! rather than growing a fourth copy.
-//!
-//! Only the smithay-clipboard rows are Linux-gated.  `TextRead` and
-//! `classify_arboard` serve every platform, because arboard is the X11, macOS,
-//! and Windows backend alike and none of them needs a different text policy
-//! today.
+//!   `TextMime::ALL`);
+//! * which arboard errors mean "nothing to paste" rather than failure
+//!   (`classify_arboard`);
+//! * when the data-control fallback may answer for the native Wayland backend
+//!   (`text_or_fallback`, `wayland_read`).
 
 #[cfg(target_os = "linux")]
 use crate::thread_comm::ClipboardSelection;
+#[cfg(target_os = "linux")]
+use neomacs_display_protocol::ForeignSelectionEncoding;
+use neomacs_display_protocol::SelectionValue;
 
-/// Why a text read produced no text: a recognized absence, not a failure.
+/// Why a backend error produced no text: a recognized absence, not a failure.
 ///
-/// The classifiers answer `Some` for these and `None` for a real error, so the
+/// Classifiers answer `Some` for these and `None` for a real error, so the
 /// name matches the side of the `Option` it appears on.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum TextAbsence {
+    /// The backend cannot tell "no owner" from "unreadable contents": it
+    /// reports one error for both an empty clipboard and contents in a format
+    /// it cannot read (arboard's `ContentNotAvailable`).  Guessing either way
+    /// would state a fact the backend does not know.
+    Indeterminate,
+}
+
+impl From<TextAbsence> for TextRead {
+    fn from(absence: TextAbsence) -> Self {
+        match absence {
+            TextAbsence::Indeterminate => Self::Indeterminate,
+        }
+    }
+}
+
+/// What a best-available text read produced.
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum TextRead {
+    /// An owner published selection data (possibly empty).
+    Text(SelectionValue),
     /// No selection owner.
     NoSelection,
     /// An owner exists, but it offers none of the text MIMEs this backend reads.
@@ -51,44 +66,9 @@ pub(super) enum TextAbsence {
     /// This client has not been sent the selection, so it cannot see whether
     /// one exists.  A Wayland compositor sends selection offers only to a
     /// client with seat focus; before Neomacs's first seat event, or while it
-    /// is unfocused, smithay-clipboard has nothing to read (#889).  That is a
+    /// is unfocused, the data device has nothing to read (#889).  That is a
     /// normal state at startup, not a failed read, and the data-control
     /// reader, which needs no focus, may still answer.
-    #[cfg(target_os = "linux")]
-    NotObservable,
-    /// The backend cannot tell those two apart: it reports one error for both
-    /// an empty clipboard and contents in a format it cannot read (arboard's
-    /// `ContentNotAvailable`).  Guessing either way would state a fact the
-    /// backend does not know.
-    Indeterminate,
-}
-
-impl From<TextAbsence> for TextRead {
-    fn from(absence: TextAbsence) -> Self {
-        match absence {
-            TextAbsence::NoSelection => Self::NoSelection,
-            #[cfg(target_os = "linux")]
-            TextAbsence::TargetUnavailable => Self::TargetUnavailable,
-            #[cfg(target_os = "linux")]
-            TextAbsence::NotObservable => Self::NotObservable,
-            TextAbsence::Indeterminate => Self::Indeterminate,
-        }
-    }
-}
-
-/// What a best-available text read produced.
-#[derive(Debug, Eq, PartialEq)]
-pub(super) enum TextRead {
-    /// An owner published text (possibly the empty string).
-    Text(String),
-    /// No selection owner.
-    NoSelection,
-    /// An owner exists, but it offers none of the text MIMEs we read; see
-    /// `TextAbsence::TargetUnavailable` for why this is Linux-only.
-    #[cfg(target_os = "linux")]
-    TargetUnavailable,
-    /// The selection was never sent to this client; see
-    /// `TextAbsence::NotObservable`.
     #[cfg(target_os = "linux")]
     NotObservable,
     /// The backend cannot tell "no owner" from "unreadable contents"; see
@@ -97,13 +77,14 @@ pub(super) enum TextRead {
 }
 
 impl TextRead {
-    /// The answer the evaluator-facing wire carries: text, or `None` for any
-    /// absence.  The absence reasons stay distinct inside the runtime so
-    /// callers can tell "nothing is selected" from "something is selected that
-    /// we cannot read", and can see when the backend does not know which.
-    pub(super) fn into_option(self) -> Option<String> {
+    /// The answer the evaluator-facing wire carries: selection value, or
+    /// `None` for any absence.  The absence reasons stay distinct inside the
+    /// runtime so callers can tell "nothing is selected" from "something is
+    /// selected that we cannot read", and can see when the backend does not
+    /// know which.
+    pub(super) fn into_option(self) -> Option<SelectionValue> {
         match self {
-            Self::Text(text) => Some(text),
+            Self::Text(value) => Some(value),
             Self::NoSelection | Self::Indeterminate => None,
             #[cfg(target_os = "linux")]
             Self::TargetUnavailable | Self::NotObservable => None,
@@ -111,7 +92,7 @@ impl TextRead {
     }
 }
 
-/// The text MIME spellings, in smithay-clipboard's preference order.
+/// The text MIME spellings supported by the Wayland selection backends.
 #[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, strum::EnumString, strum::IntoStaticStr)]
 pub(super) enum TextMime {
@@ -125,13 +106,14 @@ pub(super) enum TextMime {
 
 #[cfg(target_os = "linux")]
 impl TextMime {
+    /// Text MIMEs advertised when Neomacs owns a Wayland selection.
+    pub(super) const ALL: [Self; 3] = [Self::TextPlainUtf8, Self::Utf8String, Self::TextPlain];
+
     pub(super) fn as_str(self) -> &'static str {
         self.into()
     }
 
-    /// The first UTF-8 type offered, else plain text as a fallback; mirrors
-    /// smithay-clipboard's `MimeType::find_allowed` exactly, so the
-    /// data-control reader and smithay answer the same offer identically.
+    /// The first UTF-8 type offered, else plain text as a fallback.
     pub(super) fn choose(offered: &[String]) -> Option<Self> {
         let mut fallback = None;
         for mime in offered {
@@ -145,40 +127,25 @@ impl TextMime {
         fallback
     }
 
-    /// Decode transferred bytes the way smithay-clipboard does: lossy UTF-8,
-    /// and CR/CRLF line ends normalized to LF for the `text/plain` types.
-    pub(super) fn decode(self, bytes: &[u8]) -> String {
-        let text = String::from_utf8_lossy(bytes).into_owned();
+    /// Wire encoding tag associated with this Wayland text MIME type.
+    ///
+    /// Mirrors GNU `src/pgtkselect.c:1283-1288`: UTF-8 MIMEs tag `UTF8_STRING`
+    /// while bare `text/plain` tags `STRING`.
+    pub(super) fn encoding(self) -> ForeignSelectionEncoding {
         match self {
-            Self::TextPlainUtf8 | Self::TextPlain => text.replace("\r\n", "\n").replace('\r', "\n"),
-            Self::Utf8String => text,
+            Self::TextPlainUtf8 | Self::Utf8String => ForeignSelectionEncoding::Utf8,
+            Self::TextPlain => ForeignSelectionEncoding::String,
         }
     }
-}
 
-/// Classify a smithay-clipboard read error.
-///
-/// This is the only place its message strings appear.  They are matched
-/// because smithay-clipboard 0.7.3 exposes no typed error for them: an unowned
-/// selection is `Error::other("selection is empty")` and an offer without a
-/// readable text type is `Error::new(NotFound, "supported mime-type is not
-/// found")` (`state.rs:149-186`).  "no events received on any seat" and
-/// "client doesn't have focus" mean the compositor has not sent this client
-/// the selection (`NotObservable`).  Anything else — a lost seat, a dead
-/// worker — is a real failure and returns `None`.
-#[cfg(target_os = "linux")]
-pub(super) fn classify_smithay(err: &std::io::Error) -> Option<TextAbsence> {
-    if err.kind() == std::io::ErrorKind::NotFound
-        || err.to_string() == "supported mime-type is not found"
-    {
-        return Some(TextAbsence::TargetUnavailable);
-    }
-    match err.to_string().as_str() {
-        "selection is empty" => Some(TextAbsence::NoSelection),
-        "no events received on any seat" | "client doesn't have focus" => {
-            Some(TextAbsence::NotObservable)
+    /// Wrap raw bytes transferred from a foreign Wayland owner without
+    /// rewriting line endings or decoding in Rust; Lisp decodes them using
+    /// GNU's coding system and `decode_eol` rules (#951).
+    pub(super) fn into_foreign_value(self, bytes: Vec<u8>) -> SelectionValue {
+        SelectionValue::ForeignBytes {
+            bytes,
+            encoding: self.encoding(),
         }
-        _ => None,
     }
 }
 
@@ -196,24 +163,21 @@ pub(super) fn classify_arboard(err: &arboard::Error) -> Option<TextAbsence> {
     }
 }
 
-/// Classify a smithay read, consulting `fallback` only when smithay saw no
-/// usable text offer.
+/// Consult `fallback` only when the native Wayland read saw no usable text
+/// offer.
 ///
-/// A failed fallback is logged and smithay's answer is kept: absence stays
-/// absence, and the caller must not turn it into an error.  A smithay error
-/// that does not classify (a lost seat, a dead worker) is a real failure and
-/// is returned without asking the fallback.
+/// A failed fallback is logged and the native absence is kept: absence stays
+/// absence, and the caller must not turn it into an error.  A real transport
+/// failure (`Err`) is returned without asking the fallback.
 #[cfg(target_os = "linux")]
 pub(super) fn text_or_fallback(
-    result: std::io::Result<String>,
+    result: Result<TextRead, String>,
     fallback: impl FnOnce() -> Result<Option<TextRead>, String>,
 ) -> Result<TextRead, String> {
     let native = match result {
-        Ok(text) => return Ok(TextRead::Text(text)),
-        Err(err) => match classify_smithay(&err) {
-            Some(absence) => TextRead::from(absence),
-            None => return Err(err.to_string()),
-        },
+        Ok(TextRead::Text(value)) => return Ok(TextRead::Text(value)),
+        Ok(absence) => absence,
+        Err(err) => return Err(err),
     };
     match fallback() {
         Ok(Some(read)) => Ok(read),
@@ -228,14 +192,13 @@ pub(super) fn text_or_fallback(
 /// The Wayland read policy for one selection: consult the data-control
 /// fallback only for CLIPBOARD.
 ///
-/// smithay-clipboard owns the only primary-selection device and the reader
-/// speaks CLIPBOARD only, so a PRIMARY absence is final.  The native result is
-/// passed in rather than read here so the routing is testable without a live
-/// display.
+/// The data-control reader speaks CLIPBOARD only, so a PRIMARY absence is
+/// final.  The native result is passed in rather than read here so the routing
+/// is testable without a live display.
 #[cfg(target_os = "linux")]
 pub(super) fn wayland_read(
     selection: ClipboardSelection,
-    native: std::io::Result<String>,
+    native: Result<TextRead, String>,
     data_control: impl FnOnce() -> Result<Option<TextRead>, String>,
 ) -> Result<TextRead, String> {
     match selection {

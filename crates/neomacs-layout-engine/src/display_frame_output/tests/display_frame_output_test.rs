@@ -40,7 +40,7 @@ fn install_complete_geometry(
 fn window_params() -> WindowParams {
     WindowParams {
         space_image_catalog: None,
-        resolve_images_sync: false,
+        pending_sync_images: None,
         window_id: 41,
         buffer_id: 7,
         bounds: Rect::new(10.0, 20.0, 120.0, 100.0),

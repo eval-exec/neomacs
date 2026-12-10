@@ -73,7 +73,9 @@ pub(crate) struct BufferSourceWalkSetupRequest {
     window_top: f32,
     line_number_pixel_width: f32,
     max_rows: usize,
+    initial_rows: usize,
     source_extent: WindowSourceExtent,
+    growing_rows: bool,
     metrics: DisplayRowFallbackMetrics,
     measurement_mode: DisplayRowMeasurementMode,
     wrap_mode: LineWrapMode,
@@ -184,7 +186,9 @@ impl BufferSourceWalkSetupRequest {
             window_top,
             line_number_pixel_width,
             max_rows,
+            initial_rows: max_rows,
             source_extent: WindowSourceExtent::Viewport,
+            growing_rows: false,
             metrics,
             measurement_mode,
             wrap_mode,
@@ -275,6 +279,8 @@ impl BufferSourceWalkSetupRequest {
         )
         .with_image_scale_environment(params.image_scale_environment);
         request.source_extent = params.source_extent;
+        request.growing_rows = params.measurement_pixels.is_some();
+        request.initial_rows = geometry.display_text_rows;
         request.word_wrap_policy = params.word_wrap_policy.clone();
         request
     }
@@ -287,12 +293,16 @@ impl BufferSourceWalkSetupRequest {
             self.measurement_mode,
         );
 
-        // GNU mini resizing measures through ZV before clipping the result.
-        // Its logical row limit is not an allocation count. Both stores are
-        // numeric state exclusively owned by this window-render attempt.
+        // GNU mini resizing measures through ZV before clipping the result, and
+        // pixel-budget queries use `max_rows = height` as a 1px-row ceiling.
+        // Neither logical limit is an allocation count: keep both row stores
+        // growing so we only reserve the expected row count.
         let (row_flags, row_y_capacity) = match self.source_extent {
-            WindowSourceExtent::Viewport => (DisplayRowFlags::new(self.max_rows), self.max_rows),
             WindowSourceExtent::AccessibleEnd => (DisplayRowFlags::growing(), 1),
+            WindowSourceExtent::Viewport if self.growing_rows => {
+                (DisplayRowFlags::growing(), self.initial_rows.max(1))
+            }
+            WindowSourceExtent::Viewport => (DisplayRowFlags::new(self.max_rows), self.max_rows),
         };
 
         BufferSourceWalkSetup {
@@ -645,7 +655,7 @@ impl BufferSourceWalkSetup {
                 DisplayRowMeasurementMode::from_frame_window_system(params.window_system),
                 params.overline_margin,
                 FrameFaces::new(face_resolver).for_window(buffer),
-                params.resolve_images_sync,
+                params.pending_sync_images.clone(),
             )
             .with_content_kind(params.snapshot_content_kind);
         let post_loop = self.render_body_and_tail(

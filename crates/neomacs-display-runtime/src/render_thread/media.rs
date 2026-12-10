@@ -1131,6 +1131,7 @@ fn terminal_cell_face(
         stipple: None,
         underline_placement: neomacs_display_protocol::face::UnderlinePosition::default(),
         font_foundry: None,
+        font_fontset: None,
         font_slant: None,
         font_width: None,
     }

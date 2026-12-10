@@ -204,7 +204,9 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             obarray,
             polls_since_lifecycle_check: 0,
             detached: DetachedSnapshot::default(),
-            quit_requested: ev.quit_requested.clone(),
+            quit_requested: ev
+                .quit_requested
+                .with_non_main_owner(key != ThreadKey::Main),
             pending_quit_claim: None,
             stats,
             local_stats: LocalEscapeStats::default(),
@@ -259,6 +261,10 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             Ok((snapshot, _park_token)) => self.detached = snapshot,
             Err(refusal) => return Err((state, PreDetachParkError::Detach(refusal))),
         }
+        // Return this OS thread's single `ReclaimParticipant` from the detached
+        // `Context` back to `state.port.mutator` before `give_back` +
+        // `enter_running()` so `Mode::Running` re-pins the exact same slot (Item 4).
+        state.port.reclaim_from_context(ev);
         let local = state
             .local_slot
             .take()
@@ -377,6 +383,12 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         });
         *state.local_slot = Some(local);
         *state.active_slot = Some((seat, guard));
+        // G6 B.1 invariant: lend & pin this OS thread's single
+        // `ReclaimParticipant` from `state.port.mutator` (currently
+        // `EPOCH_INACTIVE` in `NativeStopped`) onto the `Context` BEFORE
+        // `reattach_mid_turn` unstows World state, switches buffers, resumes
+        // JIT pins, or retires parked RootBatchLeases.
+        state.port.lend_reclaim_to_context(ev);
         if let Err(refusal) = state.ops.reattach_with(|d, t| ev.reattach_mid_turn(d, t)) {
             fail_closed(PostDetachParkError::Reattach(refusal));
         }
@@ -708,19 +720,25 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
     }
 
     fn interrupt_pending(&mut self, ctx: &Context) -> bool {
+        // Clear `POLL_QUIT_PENDING` ahead of `self.hint` / `POLL_SIGNAL_PENDING`
+        // early returns (`#21887` / `#21905`) so a simultaneous stale signal
+        // hint and inhibited `POLL_QUIT_PENDING` are both consumed in a single
+        // `Op::Call` rewind rather than two.
+        let poll_word = self.poll_word_load().ok();
+        if let Some(w) = poll_word
+            && w & neovm_value::tagged::gc::MutatorEntry::POLL_QUIT_PENDING != 0
+        {
+            let _ = self.read_running_mutator(|m| m.entry().clear_quit_pending());
+        }
         if self.hint.peek_relaxed() {
             return true;
         }
-        if let Ok(w) = self.poll_word_load() {
-            if w & (neovm_value::tagged::gc::MutatorEntry::POLL_SIGNAL_PENDING
+        if let Some(w) = poll_word
+            && w & (neovm_value::tagged::gc::MutatorEntry::POLL_SIGNAL_PENDING
                 | neovm_value::tagged::gc::MutatorEntry::POLL_CLOSING)
                 != 0
-            {
-                return true;
-            }
-            if w & neovm_value::tagged::gc::MutatorEntry::POLL_QUIT_PENDING != 0 {
-                let _ = self.read_running_mutator(|m| m.entry().clear_quit_pending());
-            }
+        {
+            return true;
         }
         if self.poll_detached_quit(&ctx.quit_requested) {
             return true;
@@ -1360,7 +1378,7 @@ static SERIAL_OWNER_SLOW_POLLS_FOR_TEST: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
 #[cfg(test)]
-pub(super) fn serial_owner_slow_polls_for_test() -> u64 {
+pub(crate) fn serial_owner_slow_polls_for_test() -> u64 {
     SERIAL_OWNER_SLOW_POLLS_FOR_TEST.load(Ordering::Relaxed)
 }
 
@@ -1484,6 +1502,10 @@ impl AfterOwnerNmjitNoneParkForTest {
     }
 
     pub(crate) fn is_parked(&self) -> bool {
+        Self::is_parked_global()
+    }
+
+    pub(crate) fn is_parked_global() -> bool {
         AFTER_OWNER_NMJIT_NONE_PARK.load(Ordering::Acquire) == 2
     }
 }

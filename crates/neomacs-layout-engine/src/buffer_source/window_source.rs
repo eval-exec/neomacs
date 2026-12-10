@@ -33,6 +33,11 @@ enum BufferWindowReadBudget {
     /// that the caller extends by re-acquiring; finding the rows first keeps
     /// the plain [`Self::WindowRows`] semantics.
     WindowRowsWithin(CharLen),
+    /// Character horizon capped at two preserved physical newlines past
+    /// `measurement_stop_after` when present (initial GUI `ViewportCharHorizon`
+    /// probes such as `PixelsUntil` / `PixelsGeometryUntil`). Retries promote
+    /// to uncapped [`Self::WindowChars`] via `WindowTextReadBudget::grow`.
+    WindowCharsWithinStop(CharLen),
     WindowChars(CharLen),
     SyncStop(crate::types::LayoutCharPos0),
     AccessibleEnd,
@@ -242,6 +247,7 @@ pub(crate) struct BufferWindowSourceRequest {
     accessible_start: i64,
     accessible_end: i64,
     measurement_end: Option<i64>,
+    measurement_stop_after: Option<i64>,
     max_rows: usize,
     /// Physical lines the viewport copy may include. Scroll margin stays on
     /// `max_rows` (the frame font). A shorter face needs more lines to reach
@@ -314,6 +320,9 @@ impl BufferWindowSourceRequest {
         request.measurement_end = params
             .measurement_end_charpos
             .map(|end| end.get().clamp(params.buffer_begv, params.buffer_size));
+        request.measurement_stop_after = params
+            .measurement_stop_after_charpos
+            .map(|stop| stop.get().clamp(params.buffer_begv, params.buffer_size));
         if params.source_extent == crate::types::WindowSourceExtent::AccessibleEnd {
             request.read_budget = BufferWindowReadBudget::AccessibleEnd;
         }
@@ -357,6 +366,7 @@ impl BufferWindowSourceRequest {
             accessible_start,
             accessible_end,
             measurement_end: None,
+            measurement_stop_after: None,
             max_rows,
             body_read_rows: max_rows,
             read_budget: BufferWindowReadBudget::WindowRows,
@@ -387,6 +397,15 @@ impl BufferWindowSourceRequest {
     /// exhausting this attempt requires more source, never an EOB glyph.
     pub(crate) fn with_window_chars(mut self, chars: CharLen) -> Self {
         self.read_budget = BufferWindowReadBudget::WindowChars(chars);
+        self
+    }
+
+    /// Character horizon for initial GUI `ViewportCharHorizon` queries that
+    /// also honors `measurement_stop_after` (+2 preserved physical newlines)
+    /// when present, falling back to the character allowance if fewer than two
+    /// preserved newlines exist past the stop.
+    pub(crate) fn with_window_chars_within_stop(mut self, chars: CharLen) -> Self {
+        self.read_budget = BufferWindowReadBudget::WindowCharsWithinStop(chars);
         self
     }
 
@@ -599,6 +618,35 @@ impl BufferWindowSourceRequest {
         let accessible_end = self.accessible_end.max(0) as usize;
         match self.read_budget {
             BufferWindowReadBudget::AccessibleEnd => (byte_to, None),
+            BufferWindowReadBudget::WindowCharsWithinStop(chars) => {
+                let end = (window_start.max(0) as usize)
+                    .saturating_add(chars.get().max(1))
+                    .min(accessible_end);
+                let char_limit_byte = access.charpos_to_bytepos(end as i64).min(byte_to);
+                if crate::neovm_bridge::buffer_selective_display(access.view()) == 0
+                    && let Some(stop) = self.measurement_stop_after
+                {
+                    let stop_byte = access
+                        .charpos_to_bytepos(stop.clamp(window_start, self.accessible_end))
+                        .max(text_start_byte as i64);
+                    if stop_byte < char_limit_byte
+                        && let Some(stop_end) = access
+                            .find_nth_preserved_newline_within(stop_byte, char_limit_byte, 2)
+                            .map(|cap| cap.min(byte_to))
+                        && stop_end < char_limit_byte
+                    {
+                        return (
+                            stop_end,
+                            (stop_end < byte_to).then_some(BufferWindowReadBoundary::WindowRows),
+                        );
+                    }
+                }
+                (
+                    char_limit_byte,
+                    (end < accessible_end)
+                        .then(|| BufferWindowReadBoundary::WindowChars(CharPos0::new(end))),
+                )
+            }
             BufferWindowReadBudget::WindowChars(chars) => {
                 let end = (window_start.max(0) as usize)
                     .saturating_add(chars.get().max(1))
@@ -644,27 +692,53 @@ impl BufferWindowSourceRequest {
                     }
                     _ => (byte_to, None),
                 };
+                // When a measurement query carries `measurement_stop_after_charpos`
+                // (e.g. `pixels_backward` stopping after `origin`), keep two
+                // preserved physical newlines past that stop so the final visual
+                // row completes with real source, without copying hundreds of
+                // lines beyond the stop.
+                let stop_cap = if !matches!(self.read_budget, BufferWindowReadBudget::SyncStop(_))
+                    && let Some(stop) = self.measurement_stop_after
+                {
+                    let stop_byte = access
+                        .charpos_to_bytepos(stop.clamp(window_start, self.accessible_end))
+                        .max(text_start_byte as i64);
+                    if stop_byte < scan_limit {
+                        access
+                            .find_nth_preserved_newline_within(stop_byte, scan_limit, 2)
+                            .map(|end| end.min(byte_to))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let effective_limit = stop_cap.map_or(scan_limit, |cap| cap.min(scan_limit));
                 // Keep two preserved physical newlines AFTER the stop, not
                 // just bytes through stop. Prefix/replacement/bidi lookahead
                 // still sees real source, and the exact row transition decides
                 // synchronization. Hazardous newlines are skipped by access.
-                match access.find_nth_preserved_newline_within(scan_from, scan_limit, newlines) {
+                match access.find_nth_preserved_newline_within(scan_from, effective_limit, newlines)
+                {
                     // The rows exist inside the bound: cut after the real
                     // newline, the pre-existing row-budget semantics.
                     Some(end) => {
                         let end = end.min(byte_to);
                         (end, (end < byte_to).then_some(row_boundary))
                     }
-                    // Fewer preserved newlines than the rows need. With an
-                    // allowance this is a character horizon the caller
-                    // extends; without one, the whole accessible tail is the
-                    // bound, exactly as before.
-                    None => match allowance_end {
-                        Some(end) => (
-                            scan_limit.min(byte_to),
-                            Some(BufferWindowReadBoundary::WindowChars(end)),
-                        ),
-                        None => (byte_to, None),
+                    // Fewer preserved newlines than the rows need. If
+                    // `measurement_stop_after` capped the scan, stop there
+                    // (the walk will terminate right after `stop_after`);
+                    // otherwise fall back to the allowance or accessible tail.
+                    None => match stop_cap {
+                        Some(end) => (end, (end < byte_to).then_some(row_boundary)),
+                        None => match allowance_end {
+                            Some(end) => (
+                                scan_limit.min(byte_to),
+                                Some(BufferWindowReadBoundary::WindowChars(end)),
+                            ),
+                            None => (byte_to, None),
+                        },
                     },
                 }
             }

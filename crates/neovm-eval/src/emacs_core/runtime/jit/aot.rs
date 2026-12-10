@@ -1991,7 +1991,7 @@ fn manifest_interlock_ok(parsed: &ParsedPreloadManifest) -> bool {
 /// body) each get their own member line sharing the hash. `ctx` is the final
 /// pdump loaded in-process (the loadup closure). Returns the build stats.
 pub(crate) fn build_and_link_preload(
-    ctx: &crate::emacs_core::eval::Context,
+    ctx: &mut crate::emacs_core::eval::Context,
     out_dir: &std::path::Path,
 ) -> Result<PreloadBuildStats, CompileError> {
     // Enumerate WITHOUT the D0 filter so the manifest can carry a pre-key for
@@ -2037,7 +2037,9 @@ pub(crate) fn build_and_link_preload(
     // pdump) obarray, so the classification matches by construction.
     let (obj, stats) = build_preload_object(&members, Some(&ctx.obarray))?;
     let so_path = out_dir.join(PRELOAD_SO_NAME);
-    link_object_to_so(&obj, &so_path)?;
+    ctx.with_reclaim_suspended_for_os_wait("jit::aot::build_and_link_preload", |_token| {
+        link_object_to_so(&obj, &so_path)
+    })?;
 
     let mut manifest = String::new();
     manifest.push_str(&format!("version {PRELOAD_MANIFEST_VERSION}\n"));
@@ -2077,7 +2079,10 @@ pub(crate) const PRELOAD_DRY_RUN_ENV: &str = "NEOVM_AOT_PRELOAD_DRY_RUN";
 /// the manifest fingerprint match the runtime BY CONSTRUCTION. Failures are
 /// LOGGED and swallowed (never abort the dump): a missing preload is an additive
 /// miss → the runtime just JITs, honoring the off-by-default contract.
-pub fn run_dump_time_preload(ctx: &crate::emacs_core::eval::Context, dump_dir: &std::path::Path) {
+pub fn run_dump_time_preload(
+    ctx: &mut crate::emacs_core::eval::Context,
+    dump_dir: &std::path::Path,
+) {
     if std::env::var_os(PRELOAD_ENABLE_ENV).is_none() {
         return;
     }
@@ -4202,7 +4207,7 @@ pub fn testkit_pgo_drain_selftest(
         return Err("staging: leaf must be JIT-backed (not AOT) before drain".into());
     }
 
-    let n = drain_aot_pgo(&c1);
+    let n = drain_aot_pgo(&mut c1);
     if n != 1 {
         return Err(format!("drain emitted {n} .so(s), expected 1"));
     }
@@ -4216,7 +4221,7 @@ pub fn testkit_pgo_drain_selftest(
         ));
     }
     // Second drain is a NO-OP (the `.exists()` skip): no duplicate `cc` spawn.
-    let n2 = drain_aot_pgo(&c1);
+    let n2 = drain_aot_pgo(&mut c1);
     if n2 != 0 {
         return Err(format!(
             "second drain emitted {n2}, expected 0 (.exists() skip)"
@@ -4300,7 +4305,7 @@ pub fn testkit_pgo_default_off_selftest(
         return Err("staging: no hot leaf in the JIT set".into());
     }
 
-    let n = drain_aot_pgo(&c1);
+    let n = drain_aot_pgo(&mut c1);
     if n != 0 {
         return Err(format!("default-off drain emitted {n} .so(s), expected 0"));
     }
@@ -5526,7 +5531,7 @@ fn pgo_atomic_place(
 /// proven-hot-but-not-yet-AOT JIT leaves so the NEXT session serves them native +
 /// speculative from call 1. Returns the number of `.so`s emitted (0 when
 /// disabled/no-op). MUST run on the eval thread (reads the thread-local `COMPILED`).
-pub fn drain_aot_pgo(ctx: &crate::emacs_core::eval::Context) -> usize {
+pub fn drain_aot_pgo(ctx: &mut crate::emacs_core::eval::Context) -> usize {
     if !aot_pgo_enabled() {
         return 0;
     }
@@ -5550,7 +5555,7 @@ pub fn drain_aot_pgo(ctx: &crate::emacs_core::eval::Context) -> usize {
 /// emit / place error is SKIPPED, never fatal. `cap` bounds `cc` spawns (the
 /// shutdown-budget lever); the `.exists()` skip makes successive sessions converge.
 pub(crate) fn drain_aot_pgo_to_dir(
-    ctx: &crate::emacs_core::eval::Context,
+    ctx: &mut crate::emacs_core::eval::Context,
     dir: &std::path::Path,
     cap: usize,
 ) -> usize {
@@ -5618,7 +5623,10 @@ pub(crate) fn drain_aot_pgo_to_dir(
                 // same body); place under the OBJECT's own hash so the filename the
                 // loader indexes always matches the baked entry/descriptor symbols.
                 debug_assert_eq!(h, content_hash, "drain: emit hash != pre-key hash");
-                match pgo_atomic_place(&obj, dir, h) {
+                match ctx
+                    .with_reclaim_suspended_for_os_wait("jit::aot::pgo_atomic_place", |_token| {
+                        pgo_atomic_place(&obj, dir, h)
+                    }) {
                     Ok(_) => emitted += 1,
                     Err(e) => tracing::debug!("aot-pgo: place failed for {h:032x}: {e}; skip"),
                 }

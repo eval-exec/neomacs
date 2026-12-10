@@ -200,14 +200,32 @@ pub enum SelectionHostReply {
     /// Both set primitives return nil.
     Set,
     /// `neomacs-clipboard-get`: nil when the host has no text.
-    Clipboard(Option<String>),
+    Clipboard(Option<SelectionValueReply>),
     /// `neomacs-primary-selection-get`: nil when the host has no text.
-    Primary(Option<String>),
+    Primary(Option<SelectionValueReply>),
     /// `neomacs-primary-selection-owner`: one of four symbols.
     Owner(SelectionOwnerReply),
     /// The host refused; the caller signals `(error MESSAGE)` exactly as the
     /// direct body does.
     HostError(String),
+}
+
+/// Wire encoding of foreign selection bytes carried across the host-effect
+/// boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForeignSelectionEncodingReply {
+    Utf8,
+    String,
+}
+
+/// One selection value returned across the host-effect boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectionValueReply {
+    Decoded(String),
+    ForeignBytes {
+        bytes: Vec<u8>,
+        encoding: ForeignSelectionEncodingReply,
+    },
 }
 
 /// The four owner symbols `neomacs-primary-selection-owner` can return.
@@ -1081,15 +1099,36 @@ pub enum XwidgetHostReply {
     HostError(String),
 }
 
-/// Closed main-Context job request (S3b.3).
+mod sealed_native_main_job {
+    pub trait Sealed {}
+}
+
+/// Sealed marker trait for closed native-only main-Context jobs
+/// (`#21549` Condition 4, `PVM-ARCHITECTURE` r7 §4.1(3)).
 ///
-/// Unlike a host hop (served before owner restoration with only
-/// `&mut dyn DisplayHost`), a `MainJobRequest` runs on main AFTER main restores
-/// its owner (`&mut Context`) at its next restorable park turn. Every variant
-/// carries plain Send data only (no Lisp `Value`, no closure, no escape hatch)
-/// and has one fixed main-side executor function.
+/// Compile-time enforcement: only the closed enum [`NativeMainJob`] implements
+/// this trait, so no external module or crate can add an open job or closure,
+/// and production execution funnels through the private
+/// `perform_native_main_job` seam.
+///
+/// Runtime audit boundary: [`NativeMainJob::OpenTty`] delegates via
+/// `lifecycle::open_tty_main_job` (`&mut Context`) to `neovm-display`'s
+/// `open_tty_main_job_on_main`, which also runs a deferred
+/// `Box<dyn FnOnce(&mut Context)>` batch-redisplay installer. Because `&mut Context`
+/// crosses that crate hook, the zero-Lisp / zero-Lisp-mutex invariant for
+/// `OpenTty` is enforced by `run_within_main_job_guard`'s runtime no-Lisp
+/// assertion (`forbid_lisp = true`, asserting zero `eval_sub`/`apply` entry)
+/// and code audit rather than purely by Rust's type system.
+pub trait ClosedNativeMainJob: sealed_native_main_job::Sealed + Send + 'static {}
+
+/// Closed enum of production native-only main-Context jobs (`#21549` Condition 4).
+///
+/// Every variant carries plain `Send` data only (no Lisp `Value`, no closure,
+/// no escape hatch) and executes under `run_within_main_job_guard`'s no-Lisp
+/// guard so a parallel requester holding any Lisp mutex `M` cannot deadlock
+/// against main.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MainJobRequest {
+pub enum NativeMainJob {
     /// S3b.3 case 3c: open a new TTY terminal host on main with its restored
     /// Context, allocate a fresh monotonic terminal ID, install the terminal
     /// into the World-carried terminal manager, and run any deferred batch
@@ -1099,10 +1138,85 @@ pub enum MainJobRequest {
         device: String,
         terminal_type: String,
     },
-    /// Test-only job for S3b.3 mechanism rows (4-8); never compiled into
+}
+
+impl sealed_native_main_job::Sealed for NativeMainJob {}
+impl ClosedNativeMainJob for NativeMainJob {}
+
+/// Closed main-Context job request (S3b.3 + Step 11 P4).
+///
+/// Unlike a host hop (served before owner restoration with only
+/// `&mut dyn DisplayHost`), a `MainJobRequest` runs on main AFTER main restores
+/// its owner (`&mut Context`) at its next restorable park turn. Every
+/// production variant lowers exclusively to [`NativeMainJob`] (`ClosedNativeMainJob`,
+/// `#21549` Condition 4) with plain `Send` data only and one fixed native
+/// main-side executor function.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MainJobRequest {
+    /// S3b.3 case 3c: open a new TTY terminal host on main.
+    OpenTty {
+        frame_id: u64,
+        device: String,
+        terminal_type: String,
+    },
+    /// Test-only job for S3b.3 / Step 11 P4 mechanism rows; never compiled into
     /// production binaries.
     #[cfg(any(test, feature = "test-support"))]
     TestProbe(MainJobTestProbe),
+}
+
+impl MainJobRequest {
+    /// True when this request is a production [`NativeMainJob`] variant
+    /// (executed under `run_within_main_job_guard`'s `forbid_lisp = true`
+    /// runtime guard).
+    pub const fn is_production_native(&self) -> bool {
+        match self {
+            Self::OpenTty { .. } => true,
+            #[cfg(any(test, feature = "test-support"))]
+            Self::TestProbe(_) => false,
+        }
+    }
+
+    /// Unconditional production lowering for non-probe `MainJobRequest`
+    /// variants. Compiled and exercised in both production and test builds
+    /// (`into_native_job` and `into_native_or_probe` both delegate here).
+    pub fn try_into_native_job(self) -> Result<NativeMainJob, Self> {
+        match self {
+            Self::OpenTty {
+                frame_id,
+                device,
+                terminal_type,
+            } => Ok(NativeMainJob::OpenTty {
+                frame_id,
+                device,
+                terminal_type,
+            }),
+            #[cfg(any(test, feature = "test-support"))]
+            probe @ Self::TestProbe(_) => Err(probe),
+        }
+    }
+
+    /// Lower a production `MainJobRequest` into its closed [`NativeMainJob`].
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub fn into_native_job(self) -> NativeMainJob {
+        let Ok(job) = self.try_into_native_job() else {
+            unreachable!("production MainJobRequest has only NativeMainJob variants");
+        };
+        job
+    }
+
+    /// Lower a `MainJobRequest` into its closed [`NativeMainJob`] or a
+    /// test-only [`MainJobTestProbe`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn into_native_or_probe(self) -> Result<NativeMainJob, MainJobTestProbe> {
+        match self.try_into_native_job() {
+            Ok(job) => Ok(job),
+            Err(Self::TestProbe(probe)) => Err(probe),
+            Err(Self::OpenTty { .. }) => {
+                unreachable!("try_into_native_job lowers every production variant")
+            }
+        }
+    }
 }
 
 /// Outcome of [`MainJobRequest::OpenTty`] on main's restored Context.

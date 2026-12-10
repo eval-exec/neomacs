@@ -6,6 +6,7 @@
 //! implementation and the scale-environment behaviour stay in the display
 //! module, which re-exports these items.
 
+use neomacs_display_protocol::ImageFontContext;
 use neomacs_display_protocol::ImageRealization as ResolvedImageRealization;
 use neomacs_display_protocol::image::EncodedBytes;
 use neomacs_display_protocol::image_diagnostic::{ImageDiagnostic, ImageLoadIdentity};
@@ -158,6 +159,8 @@ pub struct ImageResolveRequest {
     /// Face-sensitive materialization colors. These are part of the cache key,
     /// as in GNU `search_image_cache`, even for intrinsically colored images.
     pub colors: ImageColorContext,
+    /// Opened face font, used by SVG units/text and GNU image-cache identity.
+    pub font: ImageFontContext,
     /// XPM `:color-symbols` alist (`((NAME . COLOR) ...)`), carried to the XPM
     /// decoder and included in cache identity so distinct symbol bindings for
     /// identical XPM `:data` (e.g. `gamegrid-colorize-glyph`) never collide.
@@ -195,6 +198,7 @@ impl PartialEq for ImageResolveRequest {
             && self.size == other.size
             && self.rotation == other.rotation
             && self.colors == other.colors
+            && self.font == other.font
             && self.color_symbols == other.color_symbols
             && self.mask == other.mask
             && self.frame == other.frame
@@ -213,6 +217,7 @@ impl std::hash::Hash for ImageResolveRequest {
         self.size.hash(state);
         self.rotation.hash(state);
         self.colors.hash(state);
+        self.font.hash(state);
         self.color_symbols.hash(state);
         self.mask.hash(state);
         self.frame.hash(state);

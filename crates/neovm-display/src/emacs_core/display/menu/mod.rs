@@ -296,23 +296,45 @@ fn wrong_type_string(value: Value) -> Flow {
 
 /// GNU Fkeymap_prompt (src/keymap.c:148-168): `get_keymap` first, then
 /// the first direct string element of the keymap spine, looking through
-/// nested keymap elements (only a real keymap OBJECT recurses).
+/// nested keymap elements (including symbol members whose indirect function
+/// is a keymap, GNU `KEYMAPP (tem)`).
 fn keymap_prompt(ctx: &mut Context, map: Value) -> Value {
-    let mut map = keymap::get_keymap_in_runtime(ctx, &map, false, false).unwrap_or(Value::NIL);
-    while map.is_cons() {
-        let head = map.cons_car();
-        if head.is_string() {
-            return head;
+    fn walk(ctx: &mut Context, map: Value, visited: &mut Vec<usize>) -> Value {
+        let resolved = keymap::get_keymap_in_runtime(ctx, &map, false, false).unwrap_or(Value::NIL);
+        if !keymap::is_list_keymap(&resolved, ctx.symbol_mode()) {
+            return Value::NIL;
         }
-        if keymap::is_list_keymap(&head, ctx.symbol_mode()) {
-            let prompt = keymap_prompt(ctx, head);
-            if !prompt.is_nil() {
-                return prompt;
+        let bits = resolved.bits();
+        if visited.contains(&bits) {
+            return Value::NIL;
+        }
+        visited.push(bits);
+        let mut cursor = resolved;
+        let mut found = Value::NIL;
+        while cursor.is_cons() {
+            let head = cursor.cons_car();
+            if head.is_string() {
+                found = head;
+                break;
             }
+            if keymap::resolve_keymap_or_autoload(head, Some(ctx.obarray()), ctx.symbol_mode())
+                .is_some()
+            {
+                let prompt = walk(ctx, head, visited);
+                if !prompt.is_nil() {
+                    found = prompt;
+                    break;
+                }
+            }
+            cursor = cursor.cons_cdr();
         }
-        map = map.cons_cdr();
+        // GNU `Fkeymap_prompt` (`src/keymap.c:155-167`) loops `while (CONSP (map))`
+        // and stops at a non-cons dotted symbol tail rather than following it.
+        visited.pop();
+        found
     }
-    Value::NIL
+    let mut visited = Vec::new();
+    walk(ctx, map, &mut visited)
 }
 
 /// A pane name or non-selectable item renders as a label row.  GNU sets a

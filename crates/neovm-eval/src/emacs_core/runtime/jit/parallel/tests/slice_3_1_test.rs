@@ -1268,6 +1268,9 @@ fn p2a_delta1_nmjit_decline_rewind_picks_up_fset_after_gc_stop() {
     // and runs repeated full GC cycles (raising `POLL_STOP_REQUESTED` on the
     // owner, releasing the fence into the rewind -> `poll_quit!` GC stop, and
     // collecting unreferenced `v1` under allocation churn).
+    // Suppress stress GC before `fset` so no GC releases the park fence while
+    // `p2a-i1-target` is still bound to `v1`; the body drives 3 explicit GCs.
+    ctx.gc_stress = false;
     let res = eval_printed(
         &mut ctx,
         "(progn
@@ -1286,6 +1289,167 @@ fn p2a_delta1_nmjit_decline_rewind_picks_up_fset_after_gc_stop() {
         res, "222",
         "#21864 finding 1: post-nmjit-decline rewind must drop stale PreparedInterpreterCall, park safely for GC, and resolve new fset definition (222)"
     );
+    ctx.green_teardown();
+}
+
+/// `#21887` / `#21905` regression row: `Op::Call` post-`nmjit`-decline rewind
+/// MUST terminate cleanly (zero livelock) when `POLL_QUIT_PENDING` is set for
+/// (A) an inhibited quit (`inhibit-quit = t`, presses < 3) AND (B) a
+/// Main-deferred quit (`main_owns_keyboard_quit = true`), clearing
+/// `POLL_QUIT_PENDING` on the re-dispatched `owner_poll!` while preserving the
+/// unconsumed `C-g` press in `QuitRequest`.
+#[test]
+fn p2b_delta_nmjit_decline_rewind_terminates_under_inhibited_and_main_deferred_quit() {
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, R1_PRELUDE), "t");
+    ctx.ensure_live_parallel_era().unwrap();
+
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (fset 'p2b-nl-target (s31-bc 0 '(192 135) [111] 2))
+               (setq p2b-nl-caller  (s31-bc 0 '(192 32 135) [p2b-nl-target] 2))
+               (p2b-nl-target))",
+        ),
+        "111"
+    );
+
+    // (A) Inhibited quit (`inhibit-quit = t`, 1 C-g while Main is parked in
+    // `thread-join`, so `!main_owns_keyboard_quit()` and the parallel owner
+    // runs detached with zero `POLL_STOP_REQUESTED`): helper thread waits until
+    // the owner parks at `AfterOwnerNmjitNoneParkForTest` after `nmjit`
+    // decline, then calls `quit_requested.request()`. Production
+    // `notify_parallel_owners_of_quit()` sets `POLL_QUIT_PENDING` and releases
+    // the fence straight into the `Op::Call` rewind. The re-dispatched
+    // `owner_poll!` clears `POLL_QUIT_PENDING`, preserves the 1 press under
+    // `inhibit-quit = t`, falls through to iterative `Bcall`, and returns 111
+    // promptly (zero livelock).
+    assert_eq!(eval_printed(&mut ctx, "(setq inhibit-quit t)"), "t");
+    {
+        let park =
+            crate::emacs_core::eval::parallel_entry::owner_local::AfterOwnerNmjitNoneParkForTest::arm();
+        assert_eq!(
+            eval_printed(
+                &mut ctx,
+                "(progn
+                   (setq p2b-nl-th-a (neomacs-make-parallel-thread p2b-nl-caller \"p2b-nl-inhibit\"))
+                   (neomacs-thread-parallel-p p2b-nl-th-a))"
+            ),
+            "t"
+        );
+        let control_bg = ctx.green_control();
+        let quit_bg = ctx.quit_requested.clone();
+        let polls_before =
+            crate::emacs_core::eval::parallel_entry::owner_local::serial_owner_slow_polls_for_test(
+            );
+        let helper = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while !crate::emacs_core::eval::parallel_entry::owner_local::AfterOwnerNmjitNoneParkForTest::is_parked_global()
+                || control_bg.main_owns_keyboard_quit()
+            {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "owner never parked at post-nmjit-None fence while Main waited (inhibited quit)"
+                );
+                std::thread::yield_now();
+            }
+            quit_bg.request();
+        });
+        let started = std::time::Instant::now();
+        let res = eval_printed(&mut ctx, "(thread-join p2b-nl-th-a)");
+        let elapsed = started.elapsed();
+        helper.join().expect("inhibited-quit helper thread");
+        drop(park);
+        let polls_after =
+            crate::emacs_core::eval::parallel_entry::owner_local::serial_owner_slow_polls_for_test(
+            );
+        assert!(
+            polls_after > polls_before,
+            "inhibited quit rewind must have entered owner_poll! (before={polls_before}, after={polls_after})"
+        );
+        assert_eq!(res, "111", "inhibited quit rewind must return 111");
+        assert!(
+            elapsed < std::time::Duration::from_secs(2),
+            "inhibited quit rewind must terminate promptly, elapsed={elapsed:?}"
+        );
+        assert_eq!(
+            ctx.quit_requested.owned_pending(),
+            1,
+            "inhibited C-g press must remain preserved in QuitRequest"
+        );
+        ctx.quit_requested.clear();
+    }
+
+    // (B) Main-deferred quit (`inhibit-quit = nil`, `main_owns_keyboard_quit`
+    // raced back to `true` after `POLL_QUIT_PENDING` was raised on the
+    // detached owner): helper thread waits for the owner to park at
+    // `AfterOwnerNmjitNoneParkForTest` while Main is in `thread-join`, sets
+    // `main_owns_keyboard_quit(true)` + `quit_requested.request()` +
+    // `POLL_QUIT_PENDING`. The owner rewinds `Op::Call`, `owner_poll!` clears
+    // `POLL_QUIT_PENDING` without stealing Main's deferred C-g, falls through
+    // to iterative `Bcall`, returns 111 promptly, and Main receives the
+    // preserved C-g upon waking from `thread-join`.
+    assert_eq!(eval_printed(&mut ctx, "(setq inhibit-quit nil)"), "nil");
+    {
+        let park =
+            crate::emacs_core::eval::parallel_entry::owner_local::AfterOwnerNmjitNoneParkForTest::arm();
+        assert_eq!(
+            eval_printed(
+                &mut ctx,
+                "(progn
+                   (setq p2b-nl-th-b (neomacs-make-parallel-thread p2b-nl-caller \"p2b-nl-main-def\"))
+                   (neomacs-thread-parallel-p p2b-nl-th-b))"
+            ),
+            "t"
+        );
+        let control_bg = ctx.green_control();
+        let quit_bg = ctx.quit_requested.clone();
+        let polls_before =
+            crate::emacs_core::eval::parallel_entry::owner_local::serial_owner_slow_polls_for_test(
+            );
+        let helper = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while !crate::emacs_core::eval::parallel_entry::owner_local::AfterOwnerNmjitNoneParkForTest::is_parked_global()
+                || control_bg.main_owns_keyboard_quit()
+            {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "owner never parked at post-nmjit-None fence while Main waited (Main-deferred quit)"
+                );
+                std::thread::yield_now();
+            }
+            quit_bg.set_main_owns_keyboard_quit(true);
+            quit_bg.request();
+            control_bg.raise_quit_pending_on_parallel_owners_for_test();
+        });
+        let started = std::time::Instant::now();
+        let res = eval_printed(
+            &mut ctx,
+            "(condition-case nil
+                (list 'joined (thread-join p2b-nl-th-b))
+              (quit (list 'main-got-quit (thread-join p2b-nl-th-b))))",
+        );
+        let elapsed = started.elapsed();
+        helper.join().expect("Main-deferred-quit helper thread");
+        drop(park);
+        let polls_after =
+            crate::emacs_core::eval::parallel_entry::owner_local::serial_owner_slow_polls_for_test(
+            );
+        assert!(
+            polls_after > polls_before,
+            "Main-deferred quit rewind must have entered owner_poll! (before={polls_before}, after={polls_after})"
+        );
+        assert!(
+            res == "(main-got-quit 111)" || res == "(joined 111)",
+            "Main-deferred quit rewind must complete p2b-nl-th-b with 111 (got {res})"
+        );
+        assert!(
+            elapsed < std::time::Duration::from_secs(2),
+            "Main-deferred quit rewind must terminate promptly, elapsed={elapsed:?}"
+        );
+        ctx.quit_requested.clear();
+    }
     ctx.green_teardown();
 }
 
@@ -2338,7 +2502,7 @@ fn nmjit_f1a_main_compiled_frame_survives_fifo_eviction_and_multi_stop_during_gr
 /// at hop 256 (compiled `UserStackMap` cursor at `node_256`). While Main is
 /// parked inside the native frame, `green-driver` severs `node_0`
 /// (`(setcdr s31-s4-head nil)` + `(setq s31-s4-head nil)`) so NEITHER the global
-/// NOR `args[0]` in `Context::bc_buf` reaches `node_256..node_4095` — ONLY the
+/// NOR `head_val` in the caller's argument slot reaches `node_256..node_4095` — ONLY the
 /// compiled cursor in Main's `UserStackMap` slot reaches the 3840-cons tail!
 /// `green-driver` then triggers two full `(garbage-collect)` passes interleaved
 /// with 40,000 `(cons 'poison 'poison)` slot-reuse overwrites. With native root
@@ -2374,7 +2538,7 @@ fn nmjit_s4_stackmap_cursor_only_root_survives_list_cut_gc_and_slot_reuse() {
                        (make-thread
                          (lambda ()
                            ;; Sever the head cell so NEITHER `s31-s4-head` NOR
-                           ;; `args[0]` in `Context::bc_buf` reaches the tail!
+                           ;; `head_val` in the caller's argument slot reaches the tail!
                            (setcdr s31-s4-head nil)
                            (setq s31-s4-head nil)
                            ;; GC #1: ONLY Main's native `UserStackMap` cursor
@@ -2401,11 +2565,27 @@ fn nmjit_s4_stackmap_cursor_only_root_survives_list_cut_gc_and_slot_reuse() {
         "t"
     );
 
+    let listlen_fn = ctx
+        .eval_str("(symbol-function 's31-listlen)")
+        .expect("s31-listlen function");
+    let head_val = ctx.eval_str("s31-s4-head").expect("s31-s4-head value");
+    // Drain any pre-call allocation debt before arming `RING_WAITER_BIT` so
+    // that under `NEOVM_GC_STRESS=1` no pre-entry stress GC clears the armed
+    // waiter bit before native `s31-listlen` runs. Era GC re-lends Main at
+    // ring HEAD, so `s31-s4-driver` stays queued until `s31-listlen` enters
+    // `on_poll` at hop 256, and `ctx.gc_stress` stays active throughout.
+    if ctx.gc_stress {
+        ctx.gc_collect_exact_flow()
+            .expect("drain pre-call stress debt before arming ring waiter");
+    }
     let before = ctx.parallel_turn_stats_snapshot().unwrap();
     // Arm `RING_WAITER_BIT` so Main deterministically enters `on_poll ->
     // green_yield()` at the VERY FIRST 256-hop safepoint inside `s31-listlen`.
     waiter.set_for_test(true);
-    let main_res = eval_printed(&mut ctx, "(s31-listlen s31-s4-head)");
+    let main_val = ctx
+        .funcall_general_untraced(listlen_fn, vec![head_val])
+        .expect("s31-listlen call");
+    let main_res = crate::emacs_core::print::print_value(&main_val);
     waiter.set_for_test(false);
     let after = ctx.parallel_turn_stats_snapshot().unwrap();
     let driver_res = eval_printed(

@@ -9,8 +9,8 @@ note: if you're trying to build a new `ProcessManager`, consider using `ProcessM
   |
   |     pub fn new() -> Self {
   |     ^^^^^^^^^^^^^^^^^^^^
-help: there is a method `live_process_ids` with a similar name, but with different arguments
- --> $WORKSPACE/crates/neovm-eval/src/emacs_core/runtime/eval/data/process_state.rs
+help: there is a method `deactivate_process_fd_wait` with a similar name
   |
-  |     pub fn live_process_ids(&self) -> Vec<ProcessId> {
-  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+6 -     ProcessManager::deactivate_process_io(proc);
+6 +     ProcessManager::deactivate_process_fd_wait(proc);
+  |

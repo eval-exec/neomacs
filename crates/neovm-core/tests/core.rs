@@ -43,6 +43,9 @@ mod gdm_widths;
 #[path = "pixel_measurement.rs"]
 mod pixel_measurement;
 
+#[path = "qsbr_f6_blocking_waits.rs"]
+mod qsbr_f6_blocking_waits;
+
 #[path = "coding_safety.rs"]
 mod coding_safety;
 

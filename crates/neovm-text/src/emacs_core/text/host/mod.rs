@@ -66,6 +66,15 @@ pub trait TextHost: EditHost {
     /// TEXT-HOST row.
     fn buffers_view_mut(&mut self) -> neovm_edit::buffer::BufferManagerMut<'_>;
 
+    /// Make ID the current buffer through the host's one switch seam, so
+    /// everything that follows the current buffer follows it (GNU
+    /// `set_buffer_internal_2`). False, and no switch, when ID is dead.
+    fn select_current_buffer(
+        &mut self,
+        id: neovm_edit::buffer::BufferId,
+        recording: neovm_edit::buffer::BufferRecording,
+    ) -> bool;
+
     // -------------------------------------------------------------------------
     // Text-specific services (cired2's 09:52Z GO batch; one TEXT-HOST row
     // each, or EDIT-HOST when it is a generic eval service)

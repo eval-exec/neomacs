@@ -1580,7 +1580,7 @@ impl NmjitCodeRegistry {
 
     /// Wait until all currently queued background compile jobs finish (used by
     /// tests and diagnostics; never called on hot mutator paths).
-    #[cfg(feature = "jit")]
+    #[cfg(all(test, feature = "jit"))]
     pub(crate) fn drain_bg_queue(&self) {
         let mut guard = self
             .core

@@ -1,0 +1,21 @@
+error[E0624]: associated function `new` is private
+ --> tests/cons_write_permit_ui/forge_cons_cell_literal.rs:6:24
+  |
+6 |         car: ConsWord::new(TaggedValue::NIL),
+  |                        ^^^ private associated function
+  |
+ ::: $WORKSPACE/crates/neovm-value/src/tagged/cons_cell/mod.rs
+  |
+  |     const fn new(value: TaggedValue) -> Self {
+  |     ---------------------------------------- private associated function defined here
+
+error[E0624]: associated function `new` is private
+ --> tests/cons_write_permit_ui/forge_cons_cell_literal.rs:7:35
+  |
+7 |         cdr_or_next: ConsCdrWord::new(TaggedValue::NIL),
+  |                                   ^^^ private associated function
+  |
+ ::: $WORKSPACE/crates/neovm-value/src/tagged/cons_cell/mod.rs
+  |
+  |     const fn new(cdr: TaggedValue) -> Self {
+  |     -------------------------------------- private associated function defined here

@@ -658,7 +658,7 @@ impl InFlightPinned for SignalData {
 // Without a root the payload is unreachable at exactly that moment, so the
 // collector reclaims it, and `condition-case` then binds a DANGLING cons to
 // its variable. The damage surfaces arbitrarily far away and unrecognizably:
-// a reclaimed cons's cdr holds `ConsCell::set_free_next`'s raw `*mut ConsCell`
+// a reclaimed cons's cdr holds `ConsCell::link_free_list`'s raw `*mut ConsCell`
 // free-list link, whose low three bits are `TAG_SYMBOL`, so it decodes as a
 // symbol with a garbage id (DIVERGENCES.md 161).
 //

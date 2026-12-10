@@ -1747,6 +1747,10 @@ fn p4s2_3_owner_depth_arm_ok_path_keeps_a_fresh_operand_rooted() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     use crate::emacs_core::bytecode::vm::owner_arm_tickets_for_test::DEPTH;
     let mut ctx = with_prelude();
+    // Stress GCs during Main's check-in loop reattach owners and refresh their
+    // depth mirror before the depth arm can fire; the test body already drives
+    // 30 explicit `(garbage-collect)` passes with cons churn.
+    ctx.gc_stress = false;
     let runs_before = super::owner_local::serial_owner_runs_for_test();
     let depth_before = DEPTH.load(std::sync::atomic::Ordering::Relaxed);
     let out = eval_printed(
@@ -2990,13 +2994,39 @@ fn a1_granted_row(
     );
 }
 
+/// RAII guard restoring `Context::gc_stress` on normal return and panic unwind.
+struct ScopedDisableGcStress<'a> {
+    ctx: &'a mut Context,
+    previous_stress: bool,
+}
+
+impl<'a> ScopedDisableGcStress<'a> {
+    fn new(ctx: &'a mut Context) -> Self {
+        let previous_stress = ctx.gc_stress;
+        ctx.gc_stress = false;
+        Self {
+            ctx,
+            previous_stress,
+        }
+    }
+}
+
+impl Drop for ScopedDisableGcStress<'_> {
+    fn drop(&mut self) {
+        self.ctx.gc_stress = self.previous_stress;
+    }
+}
+
 /// Main serves the owners from Lisp (`sleep-for` lends their tickets) until
 /// DONE holds, for at most 120 s.
 fn a1_serve_until(ctx: &mut Context, what: &str, mut done: impl FnMut() -> bool) {
+    // Callers rely on polling without triggering GC (so no stop returns a
+    // freshly bound window grant before its first carve).
+    let guard = ScopedDisableGcStress::new(ctx);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     while !done() {
         assert!(std::time::Instant::now() < deadline, "{what} within 120 s");
-        assert_eq!(eval_printed(ctx, "(progn (sleep-for 0.001) t)"), "t");
+        assert_eq!(eval_printed(guard.ctx, "(progn (sleep-for 0.001) t)"), "t");
     }
 }
 
@@ -3008,18 +3038,22 @@ fn a1_serve_until(ctx: &mut Context, what: &str, mut done: impl FnMut() -> bool)
 /// stop can return the lease before its first carve.
 fn a1_grant_in_window(ctx: &mut Context, grants: &super::owner_book::test_grants::Arm) {
     use super::owner_book::test_grants::Spot;
-    a1_serve_until(ctx, "an owner held in its give-back window", || {
+    // Suppress stress GCs around the explicit `(garbage-collect)` and polling
+    // loop so no trailing stress GC stops the world and returns the freshly
+    // bound window lease before its first carve.
+    let guard = ScopedDisableGcStress::new(ctx);
+    a1_serve_until(guard.ctx, "an owner held in its give-back window", || {
         grants.owner_at(Spot::GiveBackWindow)
     });
     let bumps = grants.book_bumps();
     let window = grants.window_grants();
-    assert_eq!(eval_printed(ctx, "(progn (garbage-collect) t)"), "t");
+    assert_eq!(eval_printed(guard.ctx, "(progn (garbage-collect) t)"), "t");
     assert!(
         grants.window_grants() > window,
         "the collection bound a grant in the owner's give-back window"
     );
     a1_serve_until(
-        ctx,
+        guard.ctx,
         "a book handed out a cons from the window grant",
         || grants.book_bumps() > bumps,
     );
@@ -3470,6 +3504,8 @@ fn a2b_non_collecting_refill_across_multiple_blocks_without_gc() {
     // fallback path (stop-free refill has its own dedicated rows below).
     let _disable_stop_free = super::owner_reserve_hub::ForceStopFreeDisabledForTest::arm();
     let mut ctx = with_prelude();
+    // Explicitly exercises non-collecting refill with zero Main GC.
+    ctx.gc_stress = false;
     a1_define(&mut ctx);
     let gcs_before: usize = eval_printed(&mut ctx, "gcs-done")
         .parse()
@@ -6900,26 +6936,43 @@ fn define_yield_spin(ctx: &mut Context) {
 /// finished owner, not exactly one window: an owner that blocks for a moment
 /// (a ticket) ends a window early. RED before the window: each yield gave the
 /// owner only the gap until Main's next interval (no window counter moved).
+///
+/// A window opens only when a yield finds the owner parked at Main's stop.
+/// The owner also gets turns without a window (its `garbage-collect` park
+/// points can be served at Main's stops), so on a loaded host it can finish
+/// before any yield finds it parked: an oversubscribed run (two CPUs, six
+/// spinners) finished window-less in 24 of 200 runs, Main yielding 4,596 to
+/// 8,123 times (78z nojit flake). The row therefore settles on the event:
+/// each attempt starts a fresh owner, and an attempt in which no yield
+/// opened a window is retried, up to 10 attempts.
 #[test]
 fn a_yield_window_runs_a_parked_owner_until_it_finishes() {
+    const ATTEMPTS: usize = 10;
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     define_yield_spin(&mut ctx);
     ctx.set_yield_window_quantum_for_test(std::time::Duration::from_secs(30));
-    let windows_before = ctx.yield_windows_opened_for_test();
-    let out = eval_printed(
-        &mut ctx,
-        "(progn (setq p4-yw nil)
-           (let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-yw-spin 300000) \"yw-win\")) (k 0))
-             (while (and (thread-live-p th) (< k 300000)) (thread-yield) (setq k (1+ k)))
-             (list (thread-live-p th) (< k 300000) (thread-join th) (neomacs-thread-parallel-p th))))",
-    );
-    let windows = ctx.yield_windows_opened_for_test() - windows_before;
-    assert_eq!(
-        out, "(nil t (2997 7 . 8) t)",
-        "the owner finished while Main yielded"
-    );
-    assert!(windows >= 1, "a yield window opened for the parked owner");
+    for attempt in 1..=ATTEMPTS {
+        let windows_before = ctx.yield_windows_opened_for_test();
+        let out = eval_printed(
+            &mut ctx,
+            "(progn (setq p4-yw nil)
+               (let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-yw-spin 300000) \"yw-win\")) (k 0))
+                 (while (and (thread-live-p th) (< k 300000)) (thread-yield) (setq k (1+ k)))
+                 (list (thread-live-p th) (< k 300000) (thread-join th) (neomacs-thread-parallel-p th))))",
+        );
+        assert_eq!(
+            out, "(nil t (2997 7 . 8) t)",
+            "the owner finished while Main yielded (attempt {attempt})"
+        );
+        if ctx.yield_windows_opened_for_test() > windows_before {
+            break;
+        }
+        assert!(
+            attempt < ATTEMPTS,
+            "no yield opened a window for the parked owner in {ATTEMPTS} attempts"
+        );
+    }
     let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
 }
@@ -6988,25 +7041,49 @@ fn define_stoppable_spin(ctx: &mut Context) {
 /// takes milliseconds; under the mutation (the window ignores a ready Baton
 /// peer) every Main yield waits out its 1 s, so the row fails on its 10 s
 /// bound after about 20 s instead of hanging.
+///
+/// A window opens only when a yield finds the owner parked at the group's
+/// stop. The keeper takes a stop for Main, and grants Main the World only
+/// once every enrolled owner has parked; so once the owner has joined the
+/// era, every Main yield finds it parked. The flake (3/40 under 8-way load on
+/// main da74867b56) was the gap before the new owner first joined: the 20
+/// yields could all run in it. Main therefore settles on the event itself:
+/// it yields, one at a time, until a yield has opened a window (the counter
+/// moves only when the yield saw the owner parked), and only then starts the
+/// peer.
 #[test]
 fn a_ready_baton_peer_ends_a_yield_window_at_once() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     define_stoppable_spin(&mut ctx);
     ctx.set_yield_window_quantum_for_test(std::time::Duration::from_secs(1));
+    eval_printed(
+        &mut ctx,
+        "(progn (setq p4-cell (list nil))
+           (setq p4-yw-owner
+                 (neomacs-make-parallel-thread (p4-thunk 'p4-cell-spin p4-cell 100000) \"pp-owner\"))
+           t)",
+    );
+    let settle = std::time::Instant::now();
+    let joined_before = ctx.yield_windows_opened_for_test();
+    while ctx.yield_windows_opened_for_test() == joined_before {
+        assert!(
+            settle.elapsed() < std::time::Duration::from_secs(60),
+            "a Main yield finds the spinning owner parked"
+        );
+        eval_printed(&mut ctx, "(thread-yield)");
+    }
     let windows_before = ctx.yield_windows_opened_for_test();
     let started = std::time::Instant::now();
     let out = eval_printed(
         &mut ctx,
-        "(progn (setq p4-cell (list nil))
-           (let* ((owner (neomacs-make-parallel-thread (p4-thunk 'p4-cell-spin p4-cell 100000) \"pp-owner\"))
-                  (peer (make-thread (lambda () (let ((k 0)) (while (< k 20) (thread-yield) (setq k (1+ k)))) 'peer-done) \"pp-peer\")))
-             ;; Main yields only while the peer lives: with the peer gone,
-             ;; each yield would rightly wait out its window.
-             (while (thread-live-p peer) (thread-yield))
-             (let ((peer-result (thread-join peer)))
-               (setcar p4-cell t)
-               (list peer-result (thread-join owner)))))",
+        "(let ((peer (make-thread (lambda () (let ((k 0)) (while (< k 20) (thread-yield) (setq k (1+ k)))) 'peer-done) \"pp-peer\")))
+           ;; Main yields only while the peer lives: with the peer gone,
+           ;; each yield would rightly wait out its window.
+           (while (thread-live-p peer) (thread-yield))
+           (let ((peer-result (thread-join peer)))
+             (setcar p4-cell t)
+             (list peer-result (thread-join p4-yw-owner))))",
     );
     let elapsed = started.elapsed();
     assert_eq!(out, "(peer-done 100000)", "both threads finished");
@@ -7210,6 +7287,8 @@ fn fast_reattach_fails_closed_on_gc_between_escapes_and_invalidates_caches() {
 fn fast_reattach_invalidates_string_pos_cache_on_width_changing_main_mutation() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
+    // Explicitly covers non-GC mutation under fast reattach.
+    ctx.gc_stress = false;
     // Multibyte string "éa" (2 chars, 3 bytes: [0xc3, 0xa9, 0x61]):
     // char 0 = ?é (2 bytes), char 1 = ?a (97, byte offset 2).
     // Owner reads `(aref sp-str 1)` -> 97, caching (char_pos=1 -> byte_pos=2)
@@ -7303,6 +7382,8 @@ fn fast_reattach_invalidates_string_pos_cache_on_width_changing_main_mutation() 
 fn fast_reattach_kept_caches_revalidate_across_main_mutations() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
+    // Explicitly covers non-GC mutations under fast reattach.
+    ctx.gc_stress = false;
     // Covers all three kept carrier-TLS caches across same-World fast reattach
     // with Main mutating between detach and reattach (zero GC):
     // 1. Regex compiled pattern cache (`\\sw`) across Main's `modify-syntax-entry`;

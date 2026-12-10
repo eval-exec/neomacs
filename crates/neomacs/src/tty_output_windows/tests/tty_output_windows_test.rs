@@ -1,20 +1,102 @@
 use super::*;
 use neomacs_display_protocol::TerminalColor;
 
-/// These cases drive the real Windows console.  CI runs this family in an
-/// owned console (`native-contract.yml`, CREATE_NEW_CONSOLE); a console-less
-/// runner reports the skip instead of panicking in `ScreenBuffer::current`.
-fn require_attached_console() -> bool {
-    use windows_sys::Win32::System::Console::GetConsoleWindow;
-    // SAFETY: GetConsoleWindow takes no arguments and returns a borrowed handle
-    // (NULL when the process has no console).
-    if unsafe { GetConsoleWindow() }.is_null() {
-        eprintln!(
-            "skipping: no attached Windows console; run this family in an owned console (CI uses CREATE_NEW_CONSOLE)"
-        );
-        return false;
+/// Owns a process-private Windows console allocated specifically for one test.
+///
+/// Detaching any inherited console (`FreeConsole`) and allocating a fresh one
+/// (`AllocConsole`) isolates `CONOUT$`, console modes, cursor state, and
+/// alternate screen buffers across parallel `nextest` test processes while
+/// preserving the test runner's redirected `STD_INPUT_HANDLE` /
+/// `STD_OUTPUT_HANDLE` / `STD_ERROR_HANDLE` pipes. Fails loudly if console
+/// allocation or handle verification fails (never silently skips).
+struct OwnedPrivateConsole {
+    saved_stdin: windows_sys::Win32::Foundation::HANDLE,
+    saved_stdout: windows_sys::Win32::Foundation::HANDLE,
+    saved_stderr: windows_sys::Win32::Foundation::HANDLE,
+}
+
+impl OwnedPrivateConsole {
+    fn restore_std_handles(
+        stdin: windows_sys::Win32::Foundation::HANDLE,
+        stdout: windows_sys::Win32::Foundation::HANDLE,
+        stderr: windows_sys::Win32::Foundation::HANDLE,
+    ) {
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::System::Console::{
+            STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
+        };
+        for (which, handle) in [
+            (STD_INPUT_HANDLE, stdin),
+            (STD_OUTPUT_HANDLE, stdout),
+            (STD_ERROR_HANDLE, stderr),
+        ] {
+            if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
+                // SAFETY: `handle` was retrieved from `GetStdHandle` before
+                // `AllocConsole` overwrote the PEB standard-handle slots.
+                unsafe {
+                    SetStdHandle(which, handle);
+                }
+            }
+        }
     }
-    true
+
+    fn acquire() -> Self {
+        use windows_sys::Win32::System::Console::{
+            AllocConsole, FreeConsole, GetConsoleWindow, GetStdHandle, STD_ERROR_HANDLE,
+            STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+        };
+        assert_eq!(
+            std::env::var("NEXTEST_EXECUTION_MODE").as_deref(),
+            Ok("process-per-test"),
+            "OwnedPrivateConsole mutates process-global Win32 console attachment (FreeConsole/AllocConsole) and requires `cargo nextest run` process-per-test isolation"
+        );
+        // SAFETY: `GetStdHandle` queries the current process PEB standard
+        // handle slots without taking ownership.
+        let saved_stdin = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+        let saved_stdout = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
+        let saved_stderr = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
+
+        // SAFETY: Detach any inherited shared console before allocating a
+        // process-private console. Failing when no console is attached is
+        // expected and ignored.
+        let _ = unsafe { FreeConsole() };
+
+        // SAFETY: Allocates a fresh console for this test process.
+        if unsafe { AllocConsole() } == 0 {
+            let err = io::Error::last_os_error();
+            Self::restore_std_handles(saved_stdin, saved_stdout, saved_stderr);
+            panic!("AllocConsole failed while acquiring a private Windows test console: {err}");
+        }
+
+        // Restore redirected test-runner pipes so libtest/nextest capture
+        // stdout/stderr while `CONOUT$` and `GetConsoleWindow()` target our
+        // private console.
+        Self::restore_std_handles(saved_stdin, saved_stdout, saved_stderr);
+
+        let guard = Self {
+            saved_stdin,
+            saved_stdout,
+            saved_stderr,
+        };
+
+        // SAFETY: `GetConsoleWindow` takes no arguments and returns NULL only
+        // when the process has no attached console.
+        assert!(
+            !unsafe { GetConsoleWindow() }.is_null(),
+            "private Windows test console missing after AllocConsole (GetConsoleWindow returned NULL)"
+        );
+        guard
+    }
+}
+
+impl Drop for OwnedPrivateConsole {
+    fn drop(&mut self) {
+        use windows_sys::Win32::System::Console::FreeConsole;
+        // SAFETY: Detaches and tears down this test process's private console
+        // after `Session` handles have dropped, then keeps runner pipes bound.
+        let _ = unsafe { FreeConsole() };
+        Self::restore_std_handles(self.saved_stdin, self.saved_stdout, self.saved_stderr);
+    }
 }
 
 #[test]
@@ -34,9 +116,7 @@ fn legacy_palette_preserves_defaults_and_realized_inverse_colors() {
 
 #[test]
 fn native_vt_console_negotiates_renders_and_restores_output_mode() {
-    if !require_attached_console() {
-        return;
-    }
+    let _console = OwnedPrivateConsole::acquire();
     let original = ScreenBuffer::current().unwrap();
     let original_mode = ConsoleMode::from(original.handle().clone()).mode().unwrap();
     let mut session = Session::new().unwrap();
@@ -65,9 +145,7 @@ fn native_vt_console_negotiates_renders_and_restores_output_mode() {
 
 #[test]
 fn native_legacy_console_restores_the_original_screen_and_mode() {
-    if !require_attached_console() {
-        return;
-    }
+    let _console = OwnedPrivateConsole::acquire();
     let mut session = Session::new().unwrap();
     let original = session.original.info().unwrap();
     let original_cursor = cursor_info::get(&session.original).unwrap();
@@ -134,7 +212,7 @@ fn native_legacy_console_restores_the_original_screen_and_mode() {
     );
 }
 
-/// Issue #935: on a real attached Windows console (`CREATE_NEW_CONSOLE` in CI),
+/// Issue #935: on a real per-test Windows console (`AllocConsole`),
 /// `console_window_size_cells`, `initial_tty_winsize_cells`, and
 /// `initial_tty_startup_cells` read the visible `srWindow` viewport (never the
 /// scrollback buffer height `dwSize`), work with `TERM` unset, and match GNU's
@@ -145,9 +223,7 @@ fn native_console_window_size_reads_srwindow_not_scrollback_buffer() {
         CONSOLE_SCREEN_BUFFER_INFO, GetConsoleScreenBufferInfo,
     };
 
-    if !require_attached_console() {
-        return;
-    }
+    let _console = OwnedPrivateConsole::acquire();
     let screen = ScreenBuffer::current().unwrap();
     // SAFETY: `CONSOLE_SCREEN_BUFFER_INFO` is a plain Win32 C struct and
     // `screen` owns a live console handle for the duration of this call.

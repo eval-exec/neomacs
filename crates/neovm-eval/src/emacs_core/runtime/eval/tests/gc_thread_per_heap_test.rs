@@ -28,6 +28,9 @@ fn eval(ev: &mut Context, src: &str) -> String {
 /// `NEOVM_GC_MAJOR_MAX_MINORS` (64) synchronous minors, each with its
 /// deferred sweep, before the concurrent major.
 fn launch_concurrent_mark(ev: &mut Context) {
+    // Concurrent marking cannot stay in flight while GC stress forces every
+    // safe point to collect synchronously.
+    ev.gc_stress = false;
     for _ in 0..4096 {
         eval(ev, CHURN);
         ev.gc_collect_from_current_roots_impl(false);

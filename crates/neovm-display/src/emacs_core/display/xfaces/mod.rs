@@ -2247,6 +2247,16 @@ pub(crate) fn realize_default_lisp_face_for_frame(
         if let Some(font) = live_frame_font_attribute_fallback(eval, frame_id, LFaceAttr::Font) {
             set_lisp_face_vector_attr(vector, LFaceAttr::Font, font);
         }
+        // GNU `realize_default_face` (`src/xfaces.c:6030`) unconditionally
+        // writes `fontset_name (FRAME_FONTSET (f))` into the `default` face's
+        // `:fontset` slot on every GUI realization, overwriting any prior user
+        // override. Neomacs does not yet synthesize per-frame `FRAME_FONTSET`
+        // objects, so it stores the canonical default fontset name.
+        set_lisp_face_vector_attr(
+            vector,
+            LFaceAttr::Fontset,
+            Value::string(super::fontset::DEFAULT_FONTSET_NAME),
+        );
         if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
             frame.default_face_done = true;
         }
@@ -2530,7 +2540,16 @@ pub(crate) fn runtime_face_from_lisp_face_vector_resolved(
                 value.as_utf8_str(),
                 Some("unspecified-fg" | "unspecified-bg")
             );
-        if !terminal_default && runtime_unspecified_lisp_face_attr(attr, value) {
+        // GNU `merge_face_vectors` copies `reset` (which is `!UNSPECIFIEDP`)
+        // over inherited `:fontset` values so `face_fontset` sees `!STRINGP`
+        // and falls back to the frame's default fontset.
+        let fontset_reset = attr == LFaceAttr::Fontset
+            && face_value_is_sentinel(
+                value,
+                FaceSentinel::Reset,
+                neovm_value::tagged::SymbolMode::Bare,
+            );
+        if !terminal_default && !fontset_reset && runtime_unspecified_lisp_face_attr(attr, value) {
             continue;
         }
         if let Some(face_attr) = lisp_value_to_face_attr_resolved(attr, value, resolver) {
@@ -4347,6 +4366,47 @@ pub fn builtin_internal_set_lisp_face_attribute(
                 }
             }
 
+            if canonical_attr == LFaceAttr::Fontset
+                && !face_value_is_sentinel(canonical_value, FaceSentinel::Reset, symbol_mode)
+            {
+                // GNU `Finternal_set_lisp_face_attribute` QCfontset arm
+                // (`src/xfaces.c:3698-3715`) calls `Fquery_fontset (value, Qnil)`
+                // for every value other than `reset`. `Fquery_fontset` runs
+                // `check_window_system (NULL)` (which checks `display_available()`,
+                // i.e. any live window-system display, not just the selected frame)
+                // and `CHECK_STRING (pattern)`, and a nil result signals
+                // `(error "Invalid fontset name" value)`.
+                let has_window_system = super::display::x_window_system_active(eval)
+                    || eval.frame_manager().frame_list().into_iter().any(|id| {
+                        eval.frame_manager()
+                            .get(id)
+                            .and_then(|frame| frame.effective_window_system())
+                            .is_some_and(super::display::gui_window_system_active_value)
+                    });
+                if !has_window_system {
+                    return Err(super::display::window_system_not_initialized_error());
+                }
+                let Some(ls) = canonical_value.as_lisp_string() else {
+                    return Err(signal(
+                        LispCondition::WrongTypeArgument,
+                        vec![Value::symbol("stringp"), canonical_value],
+                    ));
+                };
+                let pattern = neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes());
+                let resolved = if pattern.is_empty() {
+                    None
+                } else {
+                    super::fontset::query_fontset_registry(&pattern, false)
+                };
+                let Some(canonical_name) = resolved else {
+                    return Err(signal(
+                        "error",
+                        vec![Value::string("Invalid fontset name"), canonical_value],
+                    ));
+                };
+                canonical_value = Value::string(canonical_name);
+            }
+
             // GNU's QCfont arm validates whenever it runs: always on the
             // new-frame-defaults pass (FRAME t, and the first half of FRAME
             // 0), and on live frames only when they have a window system --
@@ -4784,7 +4844,24 @@ fn lisp_value_to_face_attr_resolved(
                 Some(FaceAttrValue::Stipple(Some(value)))
             }
         }
-        LFaceAttr::Font | LFaceAttr::Fontset => None,
+        LFaceAttr::Fontset => {
+            if value.is_string() {
+                Some(FaceAttrValue::Fontset(Some(value)))
+            } else if face_value_is_sentinel(
+                value,
+                FaceSentinel::Reset,
+                neovm_value::tagged::SymbolMode::Bare,
+            ) || value.is_nil()
+            {
+                // GNU `merge_face_vectors` copies `reset` over inherited
+                // values, and `face_fontset` treats non-string values as `-1`
+                // (falling back to the default fontset).
+                Some(FaceAttrValue::Fontset(Some(Value::symbol("reset"))))
+            } else {
+                None
+            }
+        }
+        LFaceAttr::Font => None,
     }
 }
 #[doc(hidden)]

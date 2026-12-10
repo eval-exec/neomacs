@@ -182,7 +182,10 @@ impl Context {
     ) -> Result<PlatformHostOutcome, Flow> {
         let reply = match self.host_route_tier() {
             super::HostRouteTier::LocalMain => self
-                .with_local_display_host(|_ctx, host| perform_platform_host(host, request))
+                .with_reclaim_suspended_for_display_host(
+                    "platform_host::perform_platform_host",
+                    |host| perform_platform_host(host, request),
+                )
                 .expect("LocalMain has host"),
             super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {
                 self.green_host_platform(request)?

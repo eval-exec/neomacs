@@ -8,12 +8,13 @@ use neovm_value::tagged::SymbolMode;
 // Keymap builtins
 // ===========================================================================
 use super::keymap::{
-    KeyEvent, KeymapMarker, collect_minor_mode_maps_in_state, current_active_maps_for_position,
-    expand_meta_prefix_char_events_in_obarray, get_keymap_in_obarray, get_keymap_in_runtime,
-    is_list_keymap, key_event_to_emacs_event, list_keymap_accessible, list_keymap_copy,
-    list_keymap_define_seq_runtime_ex, list_keymap_inherits_from, list_keymap_parent,
-    list_keymap_set_parent, lookup_key_in_keymaps_in_obarray_runtime, make_list_keymap,
-    make_sparse_list_keymap, maybe_keymap_in_runtime,
+    KeyEvent, KeymapMarker, MAX_KEYMAP_SPINE_STEPS, collect_minor_mode_maps_in_state,
+    current_active_maps_for_position, expand_meta_prefix_char_events_in_obarray,
+    get_keymap_in_obarray, get_keymap_in_runtime, is_list_keymap, key_event_to_emacs_event,
+    list_keymap_accessible, list_keymap_copy, list_keymap_define_seq_runtime_ex,
+    list_keymap_inherits_from_in_obarray, list_keymap_parent_in_runtime, list_keymap_set_parent,
+    lookup_key_in_keymaps_in_obarray_runtime, make_list_keymap, make_sparse_list_keymap,
+    maybe_keymap_in_runtime, resolve_keymap_or_autoload,
 };
 pub(crate) use super::symbols::cache_event_symbol_value_properties_in_obarray;
 
@@ -49,6 +50,7 @@ fn expect_keymap(eval: &mut super::eval::Context, value: &Value) -> EvalResult {
 #[doc(hidden)]
 pub fn expect_key_events(value: &Value, symbol_mode: SymbolMode) -> Result<Vec<Value>, Flow> {
     match value.kind() {
+        ValueKind::String => Ok(super::kbd::keymap_string_events(expect_lisp_string(value)?)),
         // Vectors: use elements directly — integers are already emacs event codes,
         // symbols are already event symbols.
         ValueKind::Veclike(VecLikeType::Vector) => {
@@ -63,6 +65,11 @@ pub fn expect_key_events(value: &Value, symbol_mode: SymbolMode) -> Result<Vec<V
                     // nil and t can appear as events in vectors
                     ValueKind::Nil => events.push(Value::symbol("nil")),
                     ValueKind::T => events.push(Value::symbol("t")),
+                    // GNU `lookup_key_1` (`src/keymap.c:1271-1273`) explicitly allows
+                    // string events in vectors (e.g. `menu-bar-select-buffer' and
+                    // `possibly_translate_key_sequence' returning `key' unchanged when
+                    // `key-valid-p' returns nil, GNU bug#64927).
+                    ValueKind::String => events.push(*item),
                     // GNU only treats a cons vector element as a Lucid-style
                     // event type list when every element is an integer or a
                     // symbol.  Real mouse events are lists like
@@ -95,7 +102,6 @@ pub fn expect_key_events(value: &Value, symbol_mode: SymbolMode) -> Result<Vec<V
             }
             Ok(events)
         }
-        // Strings and other forms: go through KeyEvent roundtrip
         _ => {
             let key_events = expect_key_description(value)?;
             Ok(key_events.iter().map(key_event_to_emacs_event).collect())
@@ -261,7 +267,7 @@ pub(crate) fn builtin_accessible_keymaps_impl(
         Some(vars),
         &mut all_out,
         symbol_mode,
-    );
+    )?;
 
     Ok(Value::list(all_out))
 }
@@ -328,13 +334,19 @@ pub fn builtin_define_key(eval: &mut super::eval::Context, args: Vec<Value>) -> 
     let symbol_mode = eval.symbol_mode();
     expect_min_args("define-key", &args, 3)?;
     expect_max_args("define-key", &args, 4)?;
-    let keymap = expect_keymap(eval, &args[0])?;
-    // KEYMAP may be a symbol whose function cell held the map, and the key
-    // translation runs Lisp (`key-valid-p', `key-parse'), so keep the
-    // resolved map rooted until it is updated.
     let root_scope = eval.save_specpdl_roots();
-    eval.push_specpdl_root(keymap);
-    let result = define_key_in_rooted_keymap(eval, keymap, &args, symbol_mode);
+    for arg in &args {
+        if arg.is_heap_object() {
+            eval.push_specpdl_root(*arg);
+        }
+    }
+    let result = (|| -> EvalResult {
+        let keymap = expect_keymap(eval, &args[0])?;
+        if keymap.is_heap_object() {
+            eval.push_specpdl_root(keymap);
+        }
+        define_key_in_rooted_keymap(eval, keymap, &args, symbol_mode)
+    })();
     eval.restore_specpdl_roots(root_scope);
     result
 }
@@ -401,30 +413,41 @@ fn possibly_translate_key_sequence(eval: &mut super::eval::Context, key: Value) 
             ],
         ));
     }
-    if eval
-        .funcall_general(Value::symbol("key-valid-p"), vec![string])?
-        .is_nil()
-    {
-        return Ok(key);
-    }
-    let parsed = eval.funcall_general(Value::symbol("key-parse"), vec![string])?;
-    let length = match parsed.kind() {
-        ValueKind::String => parsed.as_lisp_string().map_or(0, |s| s.schars()),
-        ValueKind::Veclike(VecLikeType::Vector) => parsed.as_vector_data().map_or(0, |v| v.len()),
-        _ => {
+    // Root `key` and `string` across `key-valid-p` and `key-parse` (which run
+    // arbitrary Lisp and may GC while `key` / `string` live only in Rust locals).
+    let root_scope = eval.save_specpdl_roots();
+    eval.push_specpdl_root(key);
+    eval.push_specpdl_root(string);
+    let result = (|| -> EvalResult {
+        if eval
+            .funcall_general(Value::symbol("key-valid-p"), vec![string])?
+            .is_nil()
+        {
+            return Ok(key);
+        }
+        let parsed = eval.funcall_general(Value::symbol("key-parse"), vec![string])?;
+        let length = match parsed.kind() {
+            ValueKind::String => parsed.as_lisp_string().map_or(0, |s| s.schars()),
+            ValueKind::Veclike(VecLikeType::Vector) => {
+                parsed.as_vector_data().map_or(0, |v| v.len())
+            }
+            _ => {
+                return Err(signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("arrayp"), parsed],
+                ));
+            }
+        };
+        if length == 0 {
             return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("arrayp"), parsed],
+                "error",
+                vec![Value::string("Invalid `key-parse' syntax: %S"), parsed],
             ));
         }
-    };
-    if length == 0 {
-        return Err(signal(
-            "error",
-            vec![Value::string("Invalid `key-parse' syntax: %S"), parsed],
-        ));
-    }
-    Ok(parsed)
+        Ok(parsed)
+    })();
+    eval.restore_specpdl_roots(root_scope);
+    result
 }
 
 /// (lookup-key KEYMAP KEY &optional ACCEPT-DEFAULTS) -> binding or nil
@@ -434,28 +457,33 @@ pub fn builtin_lookup_key(eval: &mut super::eval::Context, args: Vec<Value>) -> 
     expect_min_args("lookup-key", &args, 2)?;
     expect_max_args("lookup-key", &args, 3)?;
     let t_ok = args.get(2).is_some_and(|v| v.is_truthy());
-    let key = possibly_translate_key_sequence(eval, args[1])?;
-    let events = expect_key_events(&key, symbol_mode)?;
-    cache_key_event_symbol_properties(eval, &events)?;
-    let keymaps = resolve_lookup_keymaps_in_runtime(eval, &args[0])?;
-
-    if events.is_empty() {
-        return Ok(keymaps.first().copied().unwrap_or(Value::NIL));
-    }
-
-    // The resolved keymaps (possibly read from function cells, not the
-    // rooted KEYMAP argument) and heap event conses live only in Rust Vecs
-    // across the lookups, which can run Lisp (keymap autoloads, translation
-    // functions); thread them onto one rooted holder for the span.
-    let mut holder = Value::NIL;
-    for value in keymaps.iter().chain(events.iter()).rev() {
-        if value.is_heap_object() {
-            holder = Value::cons(*value, holder);
-        }
-    }
     let root_scope = eval.save_specpdl_roots();
-    eval.push_specpdl_root(holder);
-    let result = lookup_key_with_menu_compat_runtime(eval, &keymaps, &events, t_ok);
+    if args[0].is_heap_object() {
+        eval.push_specpdl_root(args[0]);
+    }
+    if args[1].is_heap_object() {
+        eval.push_specpdl_root(args[1]);
+    }
+    let result = (|| -> EvalResult {
+        let key = possibly_translate_key_sequence(eval, args[1])?;
+        if key.is_heap_object() {
+            eval.push_specpdl_root(key);
+        }
+        let events = expect_key_events(&key, symbol_mode)?;
+        for event in &events {
+            if event.is_heap_object() {
+                eval.push_specpdl_root(*event);
+            }
+        }
+        cache_key_event_symbol_properties(eval, &events)?;
+        let keymaps = resolve_lookup_keymaps_in_runtime(eval, &args[0])?;
+
+        if events.is_empty() {
+            return Ok(keymaps.first().copied().unwrap_or(Value::NIL));
+        }
+
+        lookup_key_with_menu_compat_runtime(eval, &keymaps, &events, t_ok)
+    })();
     eval.restore_specpdl_roots(root_scope);
     result
 }
@@ -523,6 +551,10 @@ fn is_menu_bar_key(events: &[Value], symbol_mode: SymbolMode) -> bool {
         .is_some_and(|name| name == "menu-bar")
 }
 
+/// Resolve a `lookup-key` keymap argument (single keymap, symbol, or list of
+/// keymaps). Caller holds a `specpdl` root scope; every heap value collected
+/// into `items` or returned in the `Vec<Value>` is rooted before subsequent
+/// autoloads can run GC (r5-L4).
 fn resolve_lookup_keymaps_in_runtime(
     eval: &mut super::eval::Context,
     value: &Value,
@@ -544,6 +576,11 @@ fn resolve_lookup_keymaps_in_runtime(
         if items.is_empty() {
             return Ok(vec![Value::NIL]);
         }
+        for item in &items {
+            if item.is_heap_object() {
+                eval.push_specpdl_root(*item);
+            }
+        }
         let mut resolved = Vec::with_capacity(items.len());
         for item in &items {
             if item.is_nil() {
@@ -555,6 +592,9 @@ fn resolve_lookup_keymaps_in_runtime(
                 resolved.clear();
                 break;
             }
+            if keymap.is_heap_object() {
+                eval.push_specpdl_root(keymap);
+            }
             resolved.push(keymap);
         }
         if !resolved.is_empty() {
@@ -565,7 +605,11 @@ fn resolve_lookup_keymaps_in_runtime(
         return Ok(vec![*value]);
     }
 
-    Ok(vec![get_keymap_in_runtime(eval, value, true, true)?])
+    let keymap = get_keymap_in_runtime(eval, value, true, true)?;
+    if keymap.is_heap_object() {
+        eval.push_specpdl_root(keymap);
+    }
+    Ok(vec![keymap])
 }
 
 // `global-set-key' and `local-set-key' are NOT here.  GNU has no C version
@@ -676,7 +720,11 @@ pub(crate) struct KeymapIterationPlan {
     pub(crate) parent: Value,
 }
 
-pub(crate) fn plan_keymap_iteration(keymap: Value, symbol_mode: SymbolMode) -> KeymapIterationPlan {
+pub(crate) fn plan_keymap_iteration(
+    keymap: Value,
+    obarray: &Obarray,
+    symbol_mode: SymbolMode,
+) -> KeymapIterationPlan {
     let mut bindings = Vec::new();
     let mut parent = Value::NIL;
     let mut cursor = if is_list_keymap(&keymap, symbol_mode) {
@@ -688,7 +736,7 @@ pub(crate) fn plan_keymap_iteration(keymap: Value, symbol_mode: SymbolMode) -> K
 
     while cursor.is_cons() {
         steps += 1;
-        if steps > 100_000 {
+        if steps > MAX_KEYMAP_SPINE_STEPS {
             break;
         }
 
@@ -698,8 +746,11 @@ pub(crate) fn plan_keymap_iteration(keymap: Value, symbol_mode: SymbolMode) -> K
         }
 
         let entry = cursor.cons_car();
-        if is_list_keymap(&entry, symbol_mode) {
-            parent = entry;
+        // GNU `map_keymap_internal` (`src/keymap.c:548-549`):
+        // `if (KEYMAPP (binding)) break;` — returns `tail` (which starts at
+        // the embedded keymap or symbol naming one).
+        if resolve_keymap_or_autoload(entry, Some(obarray), symbol_mode).is_some() {
+            parent = cursor;
             break;
         }
 
@@ -745,7 +796,156 @@ pub(crate) fn plan_keymap_iteration(keymap: Value, symbol_mode: SymbolMode) -> K
         cursor = cursor.cons_cdr();
     }
 
+    if parent.is_nil() && !cursor.is_nil() {
+        parent = cursor;
+    }
+
     KeymapIterationPlan { bindings, parent }
+}
+
+/// Walk `keymap` and invoke `function` inline, mirroring GNU
+/// `map_keymap(..., autoload=1)` (`src/keymap.c:584-600`).
+///
+/// Calling `function` inline as the spine advances ensures:
+/// 1. Earlier bindings invoke `function` before a later symbol member autoloads
+///    (and before any error that autoload might signal).
+/// 2. No Lisp values sit unrooted in a Rust Vec across an autoload or callback:
+///    `rest` is rooted per step, and any char-table / vector batch is threaded
+///    into a single specpdl-rooted cons list before invoking callbacks.
+fn map_keymap_runtime(
+    eval: &mut super::eval::Context,
+    function: Value,
+    keymap: Value,
+    visited: &mut Vec<usize>,
+) -> Result<(), Flow> {
+    let keymap_bits = keymap.bits();
+    if visited.contains(&keymap_bits) {
+        return Ok(());
+    }
+    visited.push(keymap_bits);
+    let root_scope = eval.save_specpdl_roots();
+    eval.push_specpdl_root(function);
+    eval.push_specpdl_root(keymap);
+    let result = (|| {
+        let symbol_mode = eval.symbol_mode();
+        let mut cursor = if is_list_keymap(&keymap, symbol_mode) {
+            keymap.cons_cdr()
+        } else {
+            keymap
+        };
+        let mut steps = 0usize;
+        while cursor.is_cons() {
+            // Root `cursor` across `maybe_quit`, callbacks, and autoloads (N8)
+            // so a callback that `setcdr`s the spine cannot drop `cursor` or
+            // `entry` before the next step runs.
+            let iter_scope = eval.save_specpdl_roots();
+            eval.push_specpdl_root(cursor);
+            let step_outcome = (|| -> Result<Option<Value>, Flow> {
+                eval.maybe_quit()?;
+                steps += 1;
+                if steps > MAX_KEYMAP_SPINE_STEPS {
+                    return Ok(None);
+                }
+                let symbol_mode = eval.symbol_mode();
+                if is_list_keymap(&cursor, symbol_mode) {
+                    map_keymap_runtime(eval, function, cursor, visited)?;
+                    return Ok(None);
+                }
+                let entry = cursor.cons_car();
+                let rest = cursor.cons_cdr();
+                if is_list_keymap(&entry, symbol_mode) {
+                    eval.push_specpdl_root(rest);
+                    map_keymap_runtime(eval, function, entry, visited)?;
+                } else if entry.is_symbol(symbol_mode)
+                    && crate::emacs_core::eval::keymap_lookup::resolve_keymap_or_autoload(
+                        entry,
+                        Some(eval.obarray()),
+                        symbol_mode,
+                    )
+                    .is_some()
+                {
+                    // GNU `map_keymap` (`src/keymap.c:590-592`): once
+                    // `KEYMAPP (XCAR (map))` holds, recurse into `map_keymap`
+                    // which calls `get_keymap (map, 1, autoload)` (signaling
+                    // `wrong-type-argument keymapp` if an autoload defines a
+                    // non-keymap).
+                    eval.push_specpdl_root(rest);
+                    let resolved = get_keymap_in_runtime(eval, &entry, true, true)?;
+                    if is_list_keymap(&resolved, eval.symbol_mode()) {
+                        map_keymap_runtime(eval, function, resolved, visited)?;
+                    }
+                } else if neovm_text::emacs_core::chartable::is_char_table(&entry) {
+                    let mut chunk = Vec::new();
+                    neovm_text::emacs_core::chartable::for_each_non_nil_char_table_run_with_symbols(
+                        &entry,
+                        |event, binding| {
+                            let event = if event.is_cons() {
+                                Value::cons(event.cons_car(), event.cons_cdr())
+                            } else {
+                                event
+                            };
+                            chunk.push((event, map_keymap_binding_value(binding, symbol_mode)));
+                        },
+                        symbol_mode,
+                    );
+                    if !chunk.is_empty() {
+                        let mut entry_holder = rest;
+                        for (event, binding) in &chunk {
+                            entry_holder = Value::cons(Value::cons(*event, *binding), entry_holder);
+                        }
+                        eval.push_specpdl_root(entry_holder);
+                        execute_keymap_iteration_callbacks(eval, function, &chunk)?;
+                    }
+                } else if entry.is_vector() {
+                    let mut chunk = Vec::new();
+                    if let Some(items) = entry.as_vector_data() {
+                        for (idx, binding) in items.iter().enumerate() {
+                            chunk.push((
+                                Value::fixnum(idx as i64),
+                                map_keymap_binding_value(binding, symbol_mode),
+                            ));
+                        }
+                    }
+                    if !chunk.is_empty() {
+                        let mut entry_holder = rest;
+                        for (event, binding) in &chunk {
+                            entry_holder = Value::cons(Value::cons(*event, *binding), entry_holder);
+                        }
+                        eval.push_specpdl_root(entry_holder);
+                        execute_keymap_iteration_callbacks(eval, function, &chunk)?;
+                    }
+                } else if entry.is_cons() {
+                    let key = entry.cons_car();
+                    let binding = map_keymap_binding_value(entry.cons_cdr(), symbol_mode);
+                    eval.push_specpdl_root(rest);
+                    eval.apply(function, vec![key, binding])?;
+                }
+                Ok(Some(rest))
+            })();
+            eval.restore_specpdl_roots(iter_scope);
+            match step_outcome? {
+                Some(rest) => cursor = rest,
+                None => return Ok(()),
+            }
+        }
+        if !cursor.is_nil() {
+            let tail_scope = eval.save_specpdl_roots();
+            eval.push_specpdl_root(cursor);
+            let tail_res = (|| -> Result<(), Flow> {
+                let resolved = get_keymap_in_runtime(eval, &cursor, false, true)?;
+                if is_list_keymap(&resolved, eval.symbol_mode()) {
+                    map_keymap_runtime(eval, function, resolved, visited)?;
+                }
+                Ok(())
+            })();
+            eval.restore_specpdl_roots(tail_scope);
+            tail_res?;
+        }
+        Ok(())
+    })();
+    eval.restore_specpdl_roots(root_scope);
+    visited.pop();
+    result
 }
 
 pub(crate) fn execute_keymap_iteration_callbacks(
@@ -765,41 +965,23 @@ pub(crate) fn execute_keymap_iteration_callbacks(
 /// FUNCTION receives two arguments: the event and the binding definition.
 #[doc(hidden)]
 pub fn builtin_map_keymap(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    let symbol_mode = eval.symbol_mode();
     expect_min_args("map-keymap", &args, 2)?;
     expect_max_args("map-keymap", &args, 3)?;
     let function = args[0];
-    let keymap = expect_keymap(eval, &args[1])?;
-
-    // Unlike map-keymap-internal, map-keymap descends into each composed
-    // map and then resumes the enclosing spine. Treating the first embedded
-    // map as the sole parent loses later maps (and inherited submenu items).
-    let mut bindings = Vec::new();
-    super::keymap::list_keymap_for_each_binding_recursive(
-        &keymap,
-        Some(eval.obarray()),
-        |event, binding| {
-            let event = if event.is_cons() {
-                Value::cons(event.cons_car(), event.cons_cdr())
-            } else {
-                event
-            };
-            bindings.push((event, binding));
-        },
-        symbol_mode,
-    );
-    let holder = Value::list(
-        bindings
-            .iter()
-            .map(|(key, value)| Value::cons(*key, *value))
-            .collect(),
-    );
+    // Root `function` (e.g. an inline closure) across `expect_keymap` (which
+    // may autoload and trigger GC) as well as the callback walk.
     let root_scope = eval.save_specpdl_roots();
-    eval.push_specpdl_root(holder);
-    let result = execute_keymap_iteration_callbacks(eval, function, &bindings);
+    if function.is_heap_object() {
+        eval.push_specpdl_root(function);
+    }
+    let result = (|| -> EvalResult {
+        let keymap = expect_keymap(eval, &args[1])?;
+        let mut visited = Vec::new();
+        map_keymap_runtime(eval, function, keymap, &mut visited)?;
+        Ok(Value::NIL)
+    })();
     eval.restore_specpdl_roots(root_scope);
-    result?;
-    Ok(Value::NIL)
+    result
 }
 
 /// `(map-keymap-internal FUNCTION KEYMAP)` -> parent keymap or nil.
@@ -813,8 +995,16 @@ pub fn builtin_map_keymap_internal(
 ) -> EvalResult {
     expect_args("map-keymap-internal", &args, 2)?;
     let function = args[0];
-    let keymap = expect_keymap(eval, &args[1])?;
-    map_keymap_internal_impl(eval, function, keymap)
+    let root_scope = eval.save_specpdl_roots();
+    if function.is_heap_object() {
+        eval.push_specpdl_root(function);
+    }
+    let result = (|| -> EvalResult {
+        let keymap = expect_keymap(eval, &args[1])?;
+        map_keymap_internal_impl(eval, function, keymap)
+    })();
+    eval.restore_specpdl_roots(root_scope);
+    result
 }
 
 /// Core implementation: iterate over one level of keymap entries,
@@ -826,7 +1016,7 @@ fn map_keymap_internal_impl(
     keymap: Value,
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
-    let plan = plan_keymap_iteration(keymap, symbol_mode);
+    let plan = plan_keymap_iteration(keymap, eval.obarray(), symbol_mode);
     // The planned (event, binding) pairs and the parent keymap live in a
     // Rust Vec while FUNCTION runs per entry — arbitrary Lisp that can GC.
     // Unrooted, the first callback's collection frees the remaining
@@ -844,6 +1034,9 @@ fn map_keymap_internal_impl(
     }
     let root_scope = eval.save_specpdl_roots();
     eval.push_specpdl_root(entry_holder);
+    if function.is_heap_object() {
+        eval.push_specpdl_root(function);
+    }
     let result = execute_keymap_iteration_callbacks(eval, function, &plan.bindings);
     eval.restore_specpdl_roots(root_scope);
     result?;
@@ -853,10 +1046,9 @@ fn map_keymap_internal_impl(
 /// (keymap-parent KEYMAP) -> keymap or nil
 #[doc(hidden)]
 pub fn builtin_keymap_parent(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    let symbol_mode = eval.symbol_mode();
     expect_args("keymap-parent", &args, 1)?;
     let keymap = get_keymap_in_runtime(eval, &args[0], true, true)?;
-    Ok(list_keymap_parent(&keymap, symbol_mode))
+    list_keymap_parent_in_runtime(eval, &keymap, true)
 }
 
 /// (set-keymap-parent KEYMAP PARENT) -> PARENT
@@ -870,7 +1062,9 @@ pub fn builtin_set_keymap_parent(eval: &mut super::eval::Context, args: Vec<Valu
     } else {
         get_keymap_in_runtime(eval, &args[1], true, false)?
     };
-    if !parent.is_nil() && list_keymap_inherits_from(&parent, &keymap, symbol_mode) {
+    if !parent.is_nil()
+        && list_keymap_inherits_from_in_obarray(Some(eval.obarray()), &parent, &keymap, symbol_mode)
+    {
         return Err(signal(
             "error",
             vec![Value::string("Cyclic keymap inheritance")],

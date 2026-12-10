@@ -315,7 +315,7 @@ pub(super) fn plan_plain_row_classified_with_glyphless<B: LayoutBufferView>(
         if routed_composition_prop_replaces(buffer, probe) {
             return Err(RouteRefusal::HazardProp);
         }
-        let Some(change) = buffer.layout_next_text_prop_change_after_emacs_byte_pos(probe) else {
+        let Some(change) = buffer.layout_next_text_prop_boundary_after_emacs_byte_pos(probe) else {
             break;
         };
         let change = change.get();
@@ -510,15 +510,15 @@ pub(crate) fn routed_segment_item_face_diverges_with_realizer<B: LayoutBufferVie
     realize: Option<&dyn Fn(&mut ResolvedFace)>,
 ) -> bool {
     let bytepos = buffer.layout_char_pos_to_emacs_byte_pos(pos);
-    let text_face =
-        LayoutCharPropertyLookup::new(buffer, Value::symbol(&crate::fixed_symbols::FACE))
-            .text_value_at(buffer, bytepos);
+    let face_lookup =
+        LayoutCharPropertyLookup::new(buffer, Value::symbol(crate::fixed_symbols::FACE));
+    let text_face = face_lookup.text_value_at(buffer, bytepos);
     // Overlay faces merge AFTER the text face, ascending priority, via the
     // SAME shared collector the run resolution uses
-    // (`BufferTextSourceCursor::face_at` -> `overlay_faces_at`).
-    let sources =
-        crate::neovm_bridge::overlay_faces_at(buffer, bytepos, face_resolver.current_window_id())
-            .into_sources(text_face);
+    // (`BufferTextSourceCursor::face_at` -> `LayoutCharPropertyLookup::overlay_faces_at`).
+    let sources = face_lookup
+        .overlay_faces_at(buffer, bytepos, face_resolver.current_window_id())
+        .into_sources(text_face);
     if sources.is_empty() {
         // No face sources: the run resolves `Inherit` -> the active
         // (checkpoint) face id, which IS `expected_face_id`.

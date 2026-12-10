@@ -23,6 +23,8 @@ use crate::emacs_core::error::{expect_args, expect_max_args, expect_min_args};
 use crate::emacs_core::keyboard::CommandLoopHost;
 #[allow(unused_imports)]
 pub(crate) use neovm_value::heap_types::LispString;
+use neovm_value::keyboard_pure::KEY_CHAR_META;
+use neovm_value::strings_core::lisp_string_char_codes;
 use std::collections::HashSet;
 
 // ---------------------------------------------------------------------------
@@ -379,27 +381,26 @@ fn indirect_macro_function(eval: &super::eval::Context, value: &Value) -> Value 
 /// Resolve a macro value the GNU `execute-kbd-macro` way:
 /// follow symbol function indirections, then require a final string or vector.
 fn resolve_macro_events(eval: &super::eval::Context, value: &Value) -> Result<Vec<Value>, Flow> {
-    match indirect_macro_function(eval, value).kind() {
-        ValueKind::Veclike(VecLikeType::Vector) => {
-            let items = indirect_macro_function(eval, value)
-                .as_vector_data()
-                .unwrap()
-                .clone();
-            Ok(items.clone())
-        }
-        ValueKind::String => {
-            // Each character in the string becomes a Char event.
-            let s = indirect_macro_function(eval, value)
-                .as_utf8_str()
-                .unwrap()
-                .to_owned();
-            Ok(s.chars().map(Value::char).collect())
-        }
-        _ => Err(signal(
-            "error",
-            vec![Value::string("Keyboard macros must be strings or vectors")],
-        )),
+    let resolved = indirect_macro_function(eval, value);
+    if let Some(events) = resolved.as_vector_data() {
+        return Ok(events.to_vec());
     }
+    if let Some(string) = resolved.as_lisp_string() {
+        let events = lisp_string_char_codes(string).into_iter().map(|code| {
+            // GNU keyboard.c applies the historical Meta bit to Latin-1
+            // string events. Emacs raw-byte characters retain their code.
+            let event = match code {
+                0x80..=0xff => KEY_CHAR_META | i64::from(code & 0x7f),
+                _ => i64::from(code),
+            };
+            Value::fixnum(event)
+        });
+        return Ok(events.collect());
+    }
+    Err(signal(
+        "error",
+        vec![Value::string("Keyboard macros must be strings or vectors")],
+    ))
 }
 
 // ===========================================================================

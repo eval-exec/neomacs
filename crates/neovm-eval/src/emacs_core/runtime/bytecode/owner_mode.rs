@@ -115,7 +115,12 @@ impl OwnerPollWords {
         // the entry, and written only atomically; `AtomicU64::from_ptr` is
         // the reader `Mutator::poll_word_ptr` documents for Rust callers.
         let stop = unsafe { AtomicU64::from_ptr(self.stop.cast_mut()) }.load(Ordering::Acquire);
-        if stop & (MutatorEntry::POLL_STOP_REQUESTED | MutatorEntry::POLL_QUIT_PENDING) != 0 {
+        if stop
+            & (MutatorEntry::POLL_STOP_REQUESTED
+                | MutatorEntry::POLL_QUIT_PENDING
+                | MutatorEntry::POLL_EPOCH_ADVANCE)
+            != 0
+        {
             return true;
         }
         // SAFETY: as above.

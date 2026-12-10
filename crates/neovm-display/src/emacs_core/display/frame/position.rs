@@ -62,16 +62,24 @@ impl FramePositionSpec {
     }
 
     pub(crate) fn from_lisp(value: Value) -> Option<Self> {
+        // Mirror GNU `src/frame.c:1655, 1669, 1673, 5320, 5328, 5343, 5351`:
+        // frame position operators are matched by identity (`EQ (val, Qminus)`
+        // / `EQ (XCAR (val), Qplus)` / `EQ (XCAR (val), Qminus)`), never by
+        // symbol name, so uninterned `(make-symbol "-")` / `(make-symbol "+")`
+        // are not interpreted as frame offsets.
         let kind = if let Some(integer) = value.as_int() {
             return Some(Self::signed_edges(i32::try_from(integer).ok()?));
-        } else if value.as_bare_symbol_name() == Some("-") {
+        } else if neovm_value::value::eq_value(&value, &Value::symbol("-")) {
             PositionKind::FarEdge(0)
         } else if value.is_cons() && value.cons_cdr().is_cons() {
             let offset = i32::try_from(value.cons_cdr().cons_car().as_int()?).ok()?;
-            match value.cons_car().as_bare_symbol_name()? {
-                "+" => PositionKind::Absolute(offset),
-                "-" if offset != i32::MIN => PositionKind::FarEdge(-i64::from(offset)),
-                _ => return None,
+            let op = value.cons_car();
+            if neovm_value::value::eq_value(&op, &Value::symbol("+")) {
+                PositionKind::Absolute(offset)
+            } else if neovm_value::value::eq_value(&op, &Value::symbol("-")) && offset != i32::MIN {
+                PositionKind::FarEdge(-i64::from(offset))
+            } else {
+                return None;
             }
         } else {
             let fraction = value.as_float().filter(|v| (0.0..=1.0).contains(v))?;
@@ -161,4 +169,44 @@ pub(crate) fn apply_frame_position(
         frame.set_parameter(Value::symbol("top"), Value::fixnum(top));
     }
     moved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FramePositionSpec;
+    use neovm_value::value::Value;
+
+    #[test]
+    fn from_lisp_matches_frame_position_operators_by_eq_not_name() {
+        let _eval = crate::test_utils::unit_context();
+        let uninterned_minus = Value::from_sym_id(neovm_value::intern::make_uninterned_symbol("-"));
+        let uninterned_plus = Value::from_sym_id(neovm_value::intern::make_uninterned_symbol("+"));
+
+        let far = FramePositionSpec::from_lisp(Value::symbol("-")).expect("interned '-'");
+        assert_eq!(far.resolve(Some(80), 20), 60);
+        assert!(
+            FramePositionSpec::from_lisp(uninterned_minus).is_none(),
+            "uninterned \"-\" must not parse as far-edge position"
+        );
+
+        let plus_10 =
+            FramePositionSpec::from_lisp(Value::list(vec![Value::symbol("+"), Value::fixnum(10)]))
+                .expect("interned '(+ 10)");
+        assert_eq!(plus_10.resolve(Some(80), 20), 10);
+        assert!(
+            FramePositionSpec::from_lisp(Value::list(vec![uninterned_plus, Value::fixnum(10)]))
+                .is_none(),
+            "uninterned \"+\" in cons must not parse as absolute position"
+        );
+
+        let minus_10 =
+            FramePositionSpec::from_lisp(Value::list(vec![Value::symbol("-"), Value::fixnum(10)]))
+                .expect("interned '(- 10)");
+        assert_eq!(minus_10.resolve(Some(80), 20), 50);
+        assert!(
+            FramePositionSpec::from_lisp(Value::list(vec![uninterned_minus, Value::fixnum(10)]))
+                .is_none(),
+            "uninterned \"-\" in cons must not parse as far-edge offset"
+        );
+    }
 }

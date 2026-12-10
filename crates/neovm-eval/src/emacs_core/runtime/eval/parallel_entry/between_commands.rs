@@ -77,11 +77,10 @@ const _: () = {
 /// retry at the next quiescent `BetweenCommands` boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ActivationRefusal {
-    /// The session is hosted (GUI or TUI): parallel owners have no host route.
-    HostedSession,
     NotGreenWorld,
     HeapUnsupported,
     LegacyJitWithdrawalImpossible,
+    ObservationCertificatesHeld,
 }
 
 /// Classification of a [`LiveEraOpenError`] at `BetweenCommands`.
@@ -97,14 +96,14 @@ pub(crate) enum EraOpenErrorClass {
 pub(crate) const fn classify_era_open_error(err: LiveEraOpenError) -> EraOpenErrorClass {
     match err {
         // Structural session invariants that cannot heal within a session:
-        LiveEraOpenError::HostedSession => {
-            EraOpenErrorClass::Permanent(ActivationRefusal::HostedSession)
-        }
         LiveEraOpenError::HeapUnsupported => {
             EraOpenErrorClass::Permanent(ActivationRefusal::HeapUnsupported)
         }
         LiveEraOpenError::LegacyJitWithdrawalFailed => {
             EraOpenErrorClass::Permanent(ActivationRefusal::LegacyJitWithdrawalImpossible)
+        }
+        LiveEraOpenError::ObservationCertificatesHeld => {
+            EraOpenErrorClass::Permanent(ActivationRefusal::ObservationCertificatesHeld)
         }
         // Transient / resource-bounded conditions that can heal on a later
         // quiescent `BetweenCommands` boundary:
@@ -115,6 +114,7 @@ pub(crate) const fn classify_era_open_error(err: LiveEraOpenError) -> EraOpenErr
         | LiveEraOpenError::Closing
         | LiveEraOpenError::SeatPark
         | LiveEraOpenError::DrainFailed
+        | LiveEraOpenError::DisplayAuthorityBusy
         | LiveEraOpenError::TransferFailed
         | LiveEraOpenError::KeeperStartFailed
         | LiveEraOpenError::OpenEraFailed
@@ -514,11 +514,14 @@ impl Context {
         }
         let control = seat.control();
 
-        // MEDIUM #7 / Q-A: lock-free fast path — 1 Acquire load on RingWaiter
-        // + 1 Acquire load on `parallel_count`, zero mutex locks and zero
-        // clock reads when no parallel owner is queued or live.
+        // MEDIUM #7 / Q-A + Step 11 P3 Condition 4: lock-free fast path —
+        // Acquire loads on `RingWaiter`, `pending_host_service_fast`, and
+        // `parallel_count`, zero mutex locks and zero clock reads when no
+        // parallel owner is queued, pending host service, or live.
         let waiter_raised = control.era_ring_waiter_raised_fast();
-        if !waiter_raised && control.live_parallel_participant_count_fast() == 0 {
+        let service_pending = control.has_pending_host_service();
+        if !waiter_raised && !service_pending && control.live_parallel_participant_count_fast() == 0
+        {
             return Ok(());
         }
 
@@ -527,7 +530,7 @@ impl Context {
             BurstYield,
             FairnessSlice(Duration),
         }
-        let action = if waiter_raised {
+        let action = if waiter_raised || service_pending {
             FairnessAction::BurstYield
         } else {
             let mut state = self.world_lease().lock_parallel_activation();
@@ -616,17 +619,6 @@ impl Context {
     #[doc(hidden)]
     pub fn legacy_jit_withdrawn_for_test(&self) -> bool {
         self.legacy_jit_withdrawn()
-    }
-
-    /// Whether parallel activation is permanently refused because the
-    /// session is hosted (C4c scope line).
-    #[cfg(any(test, feature = "test-support"))]
-    #[doc(hidden)]
-    pub fn parallel_activation_refused_for_hosted_session_for_test(&self) -> bool {
-        matches!(
-            &*self.world_lease().lock_parallel_activation(),
-            ParallelActivationState::Refused(ActivationRefusal::HostedSession)
-        )
     }
 
     #[cfg(test)]

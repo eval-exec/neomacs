@@ -478,13 +478,22 @@ pub(crate) fn barf_if_interaction_inhibited(eval: &Context) -> Result<(), Flow> 
     Ok(())
 }
 
-fn read_from_stdin_noninteractive(prompt: &str) -> EvalResult {
-    print!("{prompt}");
-    let _ = std::io::stdout().flush();
-    let mut line = String::new();
-    match std::io::stdin().read_line(&mut line) {
-        Ok(0) => Err(stdin_end_of_file_error()),
-        Ok(_) => {
+fn read_from_stdin_noninteractive(eval: &mut Context, prompt: &str) -> EvalResult {
+    // Only the blocking OS stdout flush + stdin read runs while Main's QSBR
+    // participant is suspended; Lisp Value allocation and error construction
+    // run after re-pinning (G6 F6).
+    let read_result = eval.with_reclaim_suspended_for_os_wait(
+        "minibuffer::read_from_stdin_noninteractive",
+        |_token| {
+            print!("{prompt}");
+            let _ = std::io::stdout().flush();
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line).map(|n| (n, line))
+        },
+    );
+    match read_result {
+        Ok((0, _)) => Err(stdin_end_of_file_error()),
+        Ok((_, line)) => {
             let input = line.trim_end_matches(['\n', '\r']);
             Ok(Value::string(input))
         }
@@ -662,9 +671,8 @@ pub(crate) fn builtin_read_from_minibuffer_in_runtime(
     match runtime.minibuffer_input_source() {
         MinibufferInputSource::CommandLoop => Ok(None),
         MinibufferInputSource::StandardInput => {
-            let result = read_from_stdin_noninteractive(
-                &crate::emacs_core::emacs_char::to_utf8_lossy(prompt.as_bytes()),
-            )?;
+            let prompt_utf8 = crate::emacs_core::emacs_char::to_utf8_lossy(prompt.as_bytes());
+            let result = read_from_stdin_noninteractive(runtime, &prompt_utf8)?;
             let result = expect_lisp_string(&result)?;
             let read = args.get(3).copied().unwrap_or(Value::NIL);
             let default = args.get(5).copied().unwrap_or(Value::NIL);
@@ -723,7 +731,7 @@ pub(crate) fn finish_read_string_in_eval(eval: &mut Context, args: &[Value]) -> 
 }
 
 pub(crate) fn builtin_read_string_in_runtime(
-    runtime: &Context,
+    runtime: &mut Context,
     args: &[Value],
 ) -> Result<Option<Value>, Flow> {
     expect_min_args("read-string", args, 1)?;
@@ -738,10 +746,9 @@ pub(crate) fn builtin_read_string_in_runtime(
         MinibufferInputSource::StandardInput => {
             barf_if_interaction_inhibited(runtime)?;
             let prompt_str = expect_lisp_string(&prompt)?;
+            let prompt_utf8 = crate::emacs_core::emacs_char::to_utf8_lossy(prompt_str.as_bytes());
             let default = args.get(3).copied().unwrap_or(Value::NIL);
-            let val = read_from_stdin_noninteractive(
-                &crate::emacs_core::emacs_char::to_utf8_lossy(prompt_str.as_bytes()),
-            )?;
+            let val = read_from_stdin_noninteractive(runtime, &prompt_utf8)?;
             Ok(Some(apply_empty_string_default(val, default)))
         }
     }
@@ -841,7 +848,7 @@ pub(crate) fn finish_completing_read_in_eval(eval: &mut Context, args: &[Value])
 }
 
 pub(crate) fn builtin_completing_read_in_runtime(
-    runtime: &Context,
+    runtime: &mut Context,
     args: &[Value],
 ) -> Result<Option<Value>, Flow> {
     validate_completing_read_arity(args)?;
@@ -859,10 +866,9 @@ pub(crate) fn builtin_completing_read_in_runtime(
             // writes the prompt to stdout and reads the answer from stdin, exactly
             // like `read-from-minibuffer`.  Mirror that so the prompt is emitted
             // before the (likely) end-of-file signal on empty stdin.
+            let prompt_utf8 = crate::emacs_core::emacs_char::to_utf8_lossy(prompt.as_bytes());
             let default = args.get(6).copied().unwrap_or(Value::NIL);
-            let val = read_from_stdin_noninteractive(
-                &crate::emacs_core::emacs_char::to_utf8_lossy(prompt.as_bytes()),
-            )?;
+            let val = read_from_stdin_noninteractive(runtime, &prompt_utf8)?;
             Ok(Some(apply_empty_string_default(val, default)))
         }
     }
@@ -1028,7 +1034,7 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
         other => debug_assert!(false, "minibuffer buffer unwind disappeared: {other:?}"),
     }
     if active_window_state.is_none() {
-        shared.edit.buffers.switch_current(minibuf_id);
+        let _ = shared.select_current_buffer(minibuf_id, crate::emacs_core::eval::BufferRecording::Recorded);
     }
     let session_unwind = MinibufferSessionUnwind::new(
         minibuf_id,
@@ -1142,7 +1148,7 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
 
     match command_outcome {
         MinibufferCommandOutcome::Accepted => {
-            let _ = shared.edit.buffers.switch_current_unrecorded(minibuf_id);
+            let _ = shared.select_current_buffer(minibuf_id, crate::emacs_core::eval::BufferRecording::Unrecorded);
             let preserve_text_properties = caller_allows_text_properties
                 || minibuffer_text_properties_enabled_in_buffer(
                     shared.variables(),
@@ -1374,7 +1380,7 @@ pub(crate) fn finish_yes_or_no_p_with_minibuffer(
 }
 
 pub(crate) fn builtin_yes_or_no_p_in_runtime(
-    runtime: &Context,
+    runtime: &mut Context,
     args: &[Value],
 ) -> Result<Option<Value>, Flow> {
     validate_yes_or_no_p_args(args)?;
@@ -1392,9 +1398,8 @@ pub(crate) fn builtin_yes_or_no_p_in_runtime(
                 let prompt = minibuffer_args[0]
                     .as_lisp_string()
                     .expect("yes-or-no-p minibuffer prompt is a string");
-                read_from_stdin_noninteractive(&crate::emacs_core::emacs_char::to_utf8_lossy(
-                    prompt.as_bytes(),
-                ))
+                let prompt_utf8 = crate::emacs_core::emacs_char::to_utf8_lossy(prompt.as_bytes());
+                read_from_stdin_noninteractive(runtime, &prompt_utf8)
             })
             .map(Some)
         }

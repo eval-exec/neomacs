@@ -26,6 +26,7 @@ mod extended_keysyms;
 mod fontset_family_only;
 mod frame_bar_parameters;
 mod frame_focus;
+mod hosted_parallel_opt_in;
 mod idle_timer_output;
 mod kill_emacs_shutdown;
 #[path = "minibuffer_quit_cleanup.rs"]
@@ -37,6 +38,10 @@ mod stalled_tls;
 mod tty_deferred_bar_resize_oracle;
 mod tty_emergency_escape;
 mod tty_window_resize_remainder_oracle;
+
+#[cfg(test)]
+#[path = "mode_line_buffer_default_oracle.rs"]
+mod mode_line_buffer_default_oracle;
 
 #[cfg(test)]
 #[path = "mode_line_min_width_boundary_oracle.rs"]
@@ -261,6 +266,8 @@ mod issue_702_truncated_margin_parity;
 mod issue_860_display_table_newline_parity;
 #[path = "issue_937_dead_frame_oracle.rs"]
 mod issue_937_dead_frame_oracle;
+#[path = "issue_952_empty_display_vector_motion_oracle.rs"]
+mod issue_952_empty_display_vector_motion_oracle;
 
 #[path = "tab_stop_list_display_tui_oracle.rs"]
 mod tab_stop_list_display_tui_oracle;

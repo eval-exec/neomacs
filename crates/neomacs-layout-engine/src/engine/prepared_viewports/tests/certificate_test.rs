@@ -535,3 +535,226 @@ fn retiring_dead_frames_purges_entries_exports_and_invalidations() {
     assert_eq!(prepared.exports[0].frame, live_frame);
     assert_eq!(prepared.invalidated, vec![(live_frame, window)]);
 }
+
+struct PreparedWrapGapFixture {
+    context: Context,
+    frame: neovm_core::window::FrameId,
+    win_id: neovm_core::window::WindowId,
+    display_window: DisplayWindowId,
+    cr_pos: neovm_core::buffer::LispCharPos1,
+    retained: RetainedWindowMatrix,
+    faces: crate::frame_face_arena::PreparedFaceSnapshot,
+    freshness: neovm_core::window::WindowDisplaySnapshotFreshness,
+}
+
+fn build_prepared_wrap_gap_fixture() -> PreparedWrapGapFixture {
+    use neovm_core::buffer::LispCharPos1;
+    use neovm_core::window::display::WindowDisplayContextExt;
+
+    let mut context = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer = context.buffer_manager().current_buffer().unwrap().id();
+    let frame = context
+        .frame_manager_mut()
+        .create_frame("prepared-wrap-gap", 640, 320, buffer);
+    context
+        .frame_manager_mut()
+        .get_mut(frame)
+        .unwrap()
+        .window_system = Some(Value::symbol("neomacs"));
+    let win_id = context.frame_manager().get(frame).unwrap().selected_window;
+    let display_window = DisplayWindowId::new(win_id.0 as i64);
+
+    // Probe exact wrap width of row 0.
+    context
+        .eval_str(
+            r#"(progn
+                 (setq mode-line-format nil header-line-format nil tab-line-format nil)
+                 (setq truncate-lines nil word-wrap nil)
+                 (setq buffer-display-table (make-char-table 'display-table nil))
+                 (aset buffer-display-table 13 [])
+                 (erase-buffer)
+                 (insert (make-string 200 ?a) "\n")
+                 (goto-char 1)
+                 (set-window-start nil 1 t))"#,
+        )
+        .unwrap();
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut context, frame);
+    let probe_end = engine.retained_window_matrices[&display_window]
+        .display_snapshot
+        .rows[0]
+        .end_buffer_pos
+        .expect("probe row0 end")
+        .as_i64();
+
+    // Place `\r -> []` right on the wrap boundary between row 0 (`1..=n`) and
+    // continuation row 1 (`n+2..`), followed by row 2 ("ccc\n").
+    let mut cr_pos = None;
+    for candidate in [probe_end, probe_end - 1, probe_end + 1] {
+        if candidate < 2 {
+            continue;
+        }
+        context
+            .eval_str(&format!(
+                r#"(progn
+                     (erase-buffer)
+                     (insert (make-string {candidate} ?a) "\r" "bbb\nccc\n")
+                     (goto-char 1)
+                     (set-window-start nil 1 t))"#
+            ))
+            .unwrap();
+        engine.layout_frame_rust(&mut context, frame);
+        let rows = &engine.retained_window_matrices[&display_window]
+            .display_snapshot
+            .rows;
+        if rows.len() >= 3
+            && rows[0].end_buffer_pos == Some(LispCharPos1::new(candidate))
+            && rows[1].start_buffer_pos == Some(LispCharPos1::new(candidate + 2))
+        {
+            cr_pos = Some(LispCharPos1::new(candidate + 1));
+            break;
+        }
+    }
+    let cr_pos = cr_pos.expect("must build exact wrap-boundary zero-glyph gap");
+    let retained = engine.retained_window_matrices[&display_window].clone();
+    let faces = engine.frame_face_arenas[&frame].prepared_snapshot();
+    let freshness = context
+        .window_display_snapshot_freshness(frame, win_id, buffer)
+        .expect("query freshness");
+    PreparedWrapGapFixture {
+        context,
+        frame,
+        win_id,
+        display_window,
+        cr_pos,
+        retained,
+        faces,
+        freshness,
+    }
+}
+
+#[test]
+fn prepared_measure_rows_take_until_stop_after_admits_continuation_row_past_wrap_gap() {
+    use neovm_core::buffer::LispCharPos1;
+    use neovm_core::tagged::collection_reads;
+    use neovm_core::window::WindowLayoutQueryScope;
+
+    let fixture = build_prepared_wrap_gap_fixture();
+    let expected_row0_end = LispCharPos1::new(fixture.cr_pos.as_i64() - 1);
+    let expected_row1_start = LispCharPos1::new(fixture.cr_pos.as_i64() + 1);
+    let two_row_height = usize::try_from(
+        fixture.retained.display_snapshot.rows[0].height
+            + fixture.retained.display_snapshot.rows[1].height,
+    )
+    .expect("positive two-row height");
+    let (_, reads) = collection_reads::capture(|| {});
+
+    let mut prepared = PreparedViewports::default();
+    assert!(prepared.insert_computed(
+        fixture.frame,
+        fixture.display_window,
+        fixture.retained,
+        fixture.faces,
+        reads.unwrap(),
+        Vec::new(),
+        true,
+        Some(fixture.freshness),
+    ));
+
+    // `take_until_stop_after` on `RowsUntil`, `RowGeometryUntil`, and
+    // `PixelsUntil` must admit continuation row 1 for the uncovered wrap-gap
+    // `cr_pos` and stop before row 2 ("ccc\n").
+    for (label, scope) in [
+        (
+            "RowsUntil",
+            WindowLayoutQueryScope::RowsUntil {
+                start: LispCharPos1::ONE,
+                count: std::num::NonZeroUsize::new(10).unwrap(),
+                stop_after: fixture.cr_pos,
+            },
+        ),
+        (
+            "RowGeometryUntil",
+            WindowLayoutQueryScope::RowGeometryUntil {
+                start: LispCharPos1::ONE,
+                count: std::num::NonZeroUsize::new(10).unwrap(),
+                stop_after: fixture.cr_pos,
+            },
+        ),
+        (
+            "PixelsUntil",
+            WindowLayoutQueryScope::PixelsUntil {
+                start: LispCharPos1::ONE,
+                height: std::num::NonZeroUsize::new(two_row_height).unwrap(),
+                stop_after: fixture.cr_pos,
+            },
+        ),
+    ] {
+        let query = prepared
+            .measure_rows(&fixture.context, fixture.frame, fixture.win_id, scope)
+            .unwrap_or_else(|| panic!("prepared {label} must reuse retained viewport"));
+        let geom = query.geometry().expect("prepared geometry");
+        assert_eq!(
+            geom.rows.len(),
+            2,
+            "prepared {label} must admit continuation row 1 past wrap-gap stop_after={:?} and stop before row 2; rows={:?}",
+            fixture.cr_pos,
+            geom.rows
+                .iter()
+                .map(|r| (r.row, r.start_buffer_pos, r.end_buffer_pos))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(geom.rows[0].end_buffer_pos, Some(expected_row0_end));
+        assert_eq!(geom.rows[1].start_buffer_pos, Some(expected_row1_start));
+    }
+}
+
+#[test]
+fn prepared_measure_rows_declines_short_prefix_when_stop_after_uncovered() {
+    use neovm_core::buffer::LispCharPos1;
+    use neovm_core::tagged::collection_reads;
+    use neovm_core::window::WindowLayoutQueryScope;
+
+    let mut fixture = build_prepared_wrap_gap_fixture();
+    // Truncate the retained display snapshot right after row 0 (before
+    // continuation row 1) while `matrix.rows[0].next_buffer_row_start()` points
+    // to continuation row 1's start (`end = cr_pos + 1 > stop_after`) and
+    // `end != EOB`. In that state `end <= stop_after` is FALSE, so only
+    // `!stop_after_covered` catches that the wrap-gap target is uncovered and
+    // forces fallback (`None`) to the canonical walker.
+    let next_row_start = fixture.retained.matrix.rows[1].start_charpos;
+    neomacs_display_protocol::glyph_matrix::MatrixRow::make_mut(
+        &mut fixture.retained.matrix.rows[0],
+    )
+    .end_charpos = next_row_start;
+    std::sync::Arc::make_mut(&mut fixture.retained.display_snapshot)
+        .rows
+        .truncate(1);
+    let (_, reads) = collection_reads::capture(|| {});
+    let mut short_prepared = PreparedViewports::default();
+    assert!(short_prepared.insert_computed(
+        fixture.frame,
+        fixture.display_window,
+        fixture.retained,
+        fixture.faces,
+        reads.unwrap(),
+        Vec::new(),
+        true,
+        Some(fixture.freshness),
+    ));
+    assert!(
+        short_prepared
+            .measure_rows(
+                &fixture.context,
+                fixture.frame,
+                fixture.win_id,
+                WindowLayoutQueryScope::RowsUntil {
+                    start: LispCharPos1::ONE,
+                    count: std::num::NonZeroUsize::new(10).unwrap(),
+                    stop_after: fixture.cr_pos,
+                },
+            )
+            .is_none(),
+        "prepared RowsUntil must decline short prefix that stops before continuation row for uncovered wrap-gap stop_after"
+    );
+}

@@ -81,7 +81,10 @@ fn sync_current_buffer_to_selected_window(eval: &mut crate::emacs_core::eval::Co
         .and_then(|frame| frame.find_window(frame.selected_window))
         .and_then(|window| window.buffer_id());
     if let Some(buffer_id) = selected_buffer_id {
-        let _ = eval.edit.buffers.switch_current_unrecorded(buffer_id);
+        let _ = eval.select_current_buffer(
+            buffer_id,
+            crate::emacs_core::eval::BufferRecording::Unrecorded,
+        );
     }
 }
 

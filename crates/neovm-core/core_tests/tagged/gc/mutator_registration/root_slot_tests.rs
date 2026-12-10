@@ -140,7 +140,7 @@ fn local_chain_is_rooted_only_by_its_image_across_two_collections_then_clear_rec
                         // SAFETY: the exact stopped heap has just traced this
                         // complete graph from the owner's sole local census.
                         let cell = unsafe { &*cursor.as_cons_ptr().unwrap() };
-                        assert_eq!(cell.car.as_fixnum(), Some(8123));
+                        assert_eq!(cell.car().as_fixnum(), Some(8123));
                         // SAFETY: the same stopped, fully initialized cell remains live.
                         cursor = unsafe { cell.cdr() };
                     }
@@ -674,7 +674,7 @@ fn two_owner_local_slot_allocator_stress() {
                                 // SAFETY: stopped exact images retain both complete
                                 // chains; no owner has run or cell-write authority.
                                 let cell = unsafe { &*cursor.as_cons_ptr().unwrap() };
-                                assert_eq!(cell.car.as_fixnum(), Some(8123));
+                                assert_eq!(cell.car().as_fixnum(), Some(8123));
                                 // SAFETY: the same stopped, fully initialized cell remains live.
                                 cursor = unsafe { cell.cdr() };
                             }
@@ -743,7 +743,7 @@ fn cloned_operand_alias_loads_before_in_place_result_and_is_stale_after_clear() 
                 // retained SharedRoots are untraced fixnum and NIL seeds.
                 unsafe {
                     let cell = &*cursor.as_cons_ptr().unwrap();
-                    assert_eq!(cell.car.as_fixnum(), Some(8123));
+                    assert_eq!(cell.car().as_fixnum(), Some(8123));
                     cursor = cell.cdr();
                 }
             }

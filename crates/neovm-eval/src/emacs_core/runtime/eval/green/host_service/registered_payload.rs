@@ -20,7 +20,7 @@ enum RegisteredValueSlot {
 }
 
 #[derive(Debug)]
-pub(super) struct RegisteredPayload {
+pub(in super::super) struct RegisteredPayload {
     slots: Box<[RegisteredValueSlot]>,
     traced_count: RegisteredRootCount,
 }

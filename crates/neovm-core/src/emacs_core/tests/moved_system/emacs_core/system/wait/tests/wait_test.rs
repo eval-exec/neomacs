@@ -213,8 +213,9 @@ fn block_for_wait_request_zero_timeout_returns_poll_activity() {
     let mut context = crate::emacs_core::eval_hook_installers::new_context();
     let request = WaitRequest::service_once(false);
 
+    let mut fd_claim_guard = neovm_eval::emacs_core::eval::WaitFdClaimReleaseGuard::empty();
     let activity = context
-        .block_for_wait_request(&request, Duration::ZERO)
+        .block_for_wait_request(&request, Duration::ZERO, &mut fd_claim_guard)
         .expect("block for wait request");
 
     assert!(!activity.has_notification_wakeup());
@@ -256,6 +257,26 @@ fn external_activity_before_deadline_allows_timers_after_block() {
     let activity = WaitBlockActivity::ready_processes(vec![1]);
 
     assert!(timeout.run_timers_after_block(&activity, false));
+}
+
+#[test]
+fn p2b_r12_l2_contended_select_mask_preserves_false_external_activity() {
+    let timeout = neovm_system::test_support::authority::wait_timeout_choice_for_test(
+        Duration::from_millis(20),
+        true,
+        false,
+    );
+    let activity = WaitBlockActivity::from_contended_select_mask(&[1, 2]);
+
+    assert!(!activity.has_notification_wakeup());
+    assert!(
+        !activity.has_external_activity(),
+        "L2: contended masked fallback must match pre-r10 PollContended has_external_activity() == false"
+    );
+    assert!(
+        !timeout.run_timers_after_block(&activity, false),
+        "L2: contended masked fallback must not spuriously flip run_timers_after_block"
+    );
 }
 
 #[test]

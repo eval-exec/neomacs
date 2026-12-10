@@ -98,7 +98,7 @@ fn image_scale_default_survives_parsing_until_frame_realization() {
     assert_eq!(parsed.request.colors.specified_background(), None);
     assert_eq!(parsed.scale, ImageScalePolicy::Default);
 
-    let request = parsed.into_resolve_request(
+    let request = parsed.into_standalone_resolve_request(
         ImageScaleEnvironment::new(
             7.2,
             1.75,
@@ -142,7 +142,7 @@ fn image_dimensions_resolve_gnu_face_relative_units_in_logical_pixels() {
     ]);
     let exact_request = parse_display_image_layout(&exact, 0, 0, 0, 0)
         .expect("valid image spec")
-        .into_resolve_request(scale, dimensions);
+        .into_standalone_resolve_request(scale, dimensions);
     assert_eq!(
         exact_request.size,
         ImageSizeSpec::new(AxisSize::Exact(21), AxisSize::Exact(9)),
@@ -160,7 +160,7 @@ fn image_dimensions_resolve_gnu_face_relative_units_in_logical_pixels() {
     ]);
     let clamped_request = parse_display_image_layout(&clamped, 0, 0, 0, 0)
         .expect("valid image spec")
-        .into_resolve_request(scale, dimensions);
+        .into_standalone_resolve_request(scale, dimensions);
     assert_eq!(
         clamped_request.size,
         ImageSizeSpec::new(AxisSize::AtMost(15), AxisSize::AtMost(18))
@@ -396,4 +396,49 @@ fn display_media_keys_match_lisp_keyword_domain() {
         DisplayMediaKey::from_lisp_value(Value::symbol(":foreground")),
         None
     );
+}
+
+#[test]
+fn image_dimensions_use_opened_em_size_without_changing_character_units() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    eval.setup_thread_locals();
+    let dimensions = DisplayImageDimensionEnvironment::new(16.0, 19.0, 10.0);
+    for (font, expected_height) in [
+        (ImageFontContext::Standalone, 20),
+        (ImageFontContext::from_face(48.0, "Mono").unwrap(), 60),
+        (ImageFontContext::from_face(18.0, "Mono").unwrap(), 23),
+    ] {
+        for (unit, expected_width) in [("ch", 38), ("cw", 20)] {
+            let spec = Value::list(vec![
+                Value::symbol("image"),
+                Value::keyword("type"),
+                Value::symbol("svg"),
+                Value::keyword("file"),
+                Value::string("/tmp/em-normalization.svg"),
+                Value::keyword("width"),
+                Value::cons(Value::fixnum(2), Value::symbol(unit)),
+                Value::keyword("height"),
+                Value::cons(Value::make_float(1.25), Value::symbol("em")),
+            ]);
+            let layout = parse_display_image_layout(&spec, 0, 0, 0, 0).expect("valid image spec");
+            let request = match &font {
+                ImageFontContext::Standalone => layout
+                    .into_standalone_resolve_request(ImageScaleEnvironment::default(), dimensions),
+                ImageFontContext::Face(font) => layout.into_resolve_request(
+                    ImageScaleEnvironment::default(),
+                    dimensions,
+                    font.clone(),
+                ),
+            };
+            assert_eq!(
+                request.size,
+                ImageSizeSpec::new(
+                    AxisSize::Exact(expected_width),
+                    AxisSize::Exact(expected_height),
+                ),
+                "opened font {font:?}, character unit {unit}",
+            );
+            assert_eq!(request.font, font);
+        }
+    }
 }

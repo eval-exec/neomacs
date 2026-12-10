@@ -291,8 +291,17 @@ impl PreparedNativeWait {
         handoff: &mut H,
     ) -> io::Result<ControlWakeOutcome> {
         let mut events = polling::Events::new();
+        self.wait_with_events(&mut events, handoff)
+    }
+
+    #[doc(hidden)]
+    pub fn wait_with_events<H: NativeWaitHandoff>(
+        &mut self,
+        events: &mut polling::Events,
+        handoff: &mut H,
+    ) -> io::Result<ControlWakeOutcome> {
         self.lease
-            .wait_with(&self.registration, &mut events, self.deadline, handoff)
+            .wait_with(&self.registration, events, self.deadline, handoff)
     }
 }
 

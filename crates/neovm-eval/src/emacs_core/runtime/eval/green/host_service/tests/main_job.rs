@@ -518,6 +518,18 @@ fn hosted() -> Context {
         )
     ));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed0(
+            "main-job-probe-era-gc",
+            subr_main_job_probe_era_gc,
+        )
+    ));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
+        crate::emacs_core::subr::SubrSpec::fixed0(
+            "p4-probe-foreign-parallel-key",
+            subr_p4_probe_foreign_parallel_key,
+        )
+    ));
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(
         crate::emacs_core::subr::SubrSpec::fixed1(
             "main-job-record-order",
             subr_main_job_record_order,
@@ -2684,4 +2696,1379 @@ fn b1_thread_signal_defers_reserved_retire_alpha_and_destroy_then_delivers_signa
         assert_eq!(runtime.control.active_service_count_for_test(), 0);
         assert_eq!(runtime.parked.borrow().host_record_count_for_test(), 0);
     });
+}
+
+// =============================================================================
+// Step 11 Slice 3 (P4): Parallel `MainJobRequest` (`CompletionTarget::Parallel`)
+// =============================================================================
+
+static P4_F7_FOREIGN_KEY: std::sync::Mutex<Option<crate::host_effect::contracts::HostRequestKey>> =
+    std::sync::Mutex::new(None);
+
+fn subr_p4_probe_foreign_parallel_key(c: &mut Context) -> EvalResult {
+    let foreign_key = P4_F7_FOREIGN_KEY
+        .lock()
+        .unwrap()
+        .expect("P4_F7_FOREIGN_KEY initialized");
+    c.green_main_job_with(
+        MainJobRequest::TestProbe(MainJobTestProbe::ProbeForeignKeyRegistration { foreign_key }),
+        |_reader, reply| match reply {
+            MainJobReply::TestProbe(MainJobTestReply::ForeignKeyRegistrationProbed {
+                foreign_refused,
+            }) => Ok(Value::bool_val(*foreign_refused)),
+            other => panic!("unexpected ProbeForeignKeyRegistration reply: {other:?}"),
+        },
+    )
+}
+
+/// Helper: hosted Green context with a live parallel era open so
+/// `neomacs-make-parallel-thread` spawns real hosted parallel owners.
+fn hosted_parallel_era() -> Context {
+    let mut ctx = hosted();
+    ctx.ensure_live_parallel_era()
+        .expect("open live parallel era in hosted session");
+    ctx
+}
+
+/// P4 Condition 4 (`#21549`): verify closed native-only `MainJobRequest` type
+/// contract (`NativeMainJob: ClosedNativeMainJob + Send + Clone`) and that
+/// production `OpenTty` lowers exclusively to `NativeMainJob`.
+#[test]
+fn p4_cond4_closed_native_main_job_type_contract() {
+    use crate::host_effect::contracts::{ClosedNativeMainJob, MainJobRequest, NativeMainJob};
+    fn require_closed<J: ClosedNativeMainJob + Send + Clone>(j: J) -> J {
+        j
+    }
+    let req = MainJobRequest::OpenTty {
+        frame_id: 7,
+        device: "/dev/pts/p4-cond4".to_owned(),
+        terminal_type: "xterm-256color".to_owned(),
+    };
+    let native = req
+        .into_native_or_probe()
+        .expect("OpenTty must lower to closed NativeMainJob");
+    let checked = require_closed(native);
+    assert_eq!(
+        checked,
+        NativeMainJob::OpenTty {
+            frame_id: 7,
+            device: "/dev/pts/p4-cond4".to_owned(),
+            terminal_type: "xterm-256color".to_owned(),
+        }
+    );
+}
+
+/// P4 parallel twin of S3b.3 Row 4: a hosted parallel owner's `MainJob` drains
+/// on Main's restored Context while Main is parked in `(thread-join w)` with
+/// zero deadlock and zero leaked `HostRootRecords`.
+#[test]
+fn p4_row4_parallel_main_job_drains_while_main_joins_requester_without_deadlock() {
+    let _watchdog = Watchdog::arm("P4 row 4 parallel thread-join drain");
+    let mut ctx = hosted_parallel_era();
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(let ((w (neomacs-make-parallel-thread (lambda () (main-job-set-flag 42)) \"p4-row4\")))
+               (list (neomacs-thread-parallel-p w)
+                     (thread-join w)
+                     neovm--main-job-last-tag
+                     neovm--main-job-run-count))"
+        ),
+        "(t (42 . t) 42 1)"
+    );
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(runtime.control.active_service_count_for_test(), 0);
+        assert!(runtime.control.host_roots_is_empty());
+    });
+    ctx.green_teardown();
+}
+
+/// P4 parallel twin of S3b.3 Row 4b (`#22126` L2): two parallel owners enqueue
+/// `MainJob`s in deterministic order via `defer_main_job_until_queued(2)` and
+/// both drain strictly FIFO on Main's restored Context.
+#[test]
+fn p4_row4b_two_parallel_main_jobs_drain_fifo() {
+    let _watchdog = Watchdog::arm("P4 row 4b two parallel MainJobs FIFO");
+    let mut ctx = hosted_parallel_era();
+    ctx.green_control().defer_main_job_until_queued_for_test(2);
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(progn
+               (setq p4-4b-w1-queued nil)
+               (let ((w1 (neomacs-make-parallel-thread
+                          (lambda ()
+                            (main-job-record-order \"first\"))
+                          \"p4-4b-1\")))
+                 ;; Wait until w1's MainJob is genuinely queued in Reserved
+                 ;; (defer_main_job_until_queued == 2 keeps it ahead of w2).
+                 (while (< (main-job-pending-count) 1) (thread-yield))
+                 (let ((w2 (neomacs-make-parallel-thread
+                            (lambda ()
+                              (main-job-record-order \"second\"))
+                            \"p4-4b-2\")))
+                   (let ((r1 (thread-join w1))
+                         (r2 (thread-join w2)))
+                     (list r1 r2 (nreverse neovm--main-job-order))))))"
+        ),
+        "(t t (\"first\" \"second\"))"
+    );
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(runtime.control.active_service_count_for_test(), 0);
+        assert!(runtime.control.host_roots_is_empty());
+    });
+    ctx.green_teardown();
+}
+
+/// P4 parallel twin of S3b.3 Row 6 / N4 (`#22126` M3): a REAL keyboard `C-g`
+/// (`quit_requested.request()` -> `Control::notify_parallel_owners_of_quit`)
+/// arriving while Main is parked in `(thread-join w)` (`!main_owns_keyboard_quit`)
+/// and a parallel `MainJob` is queued in `Reserved` does NOT cancel the job —
+/// it records `deferred_cancellation = TargetQuit`, Main executes the job once,
+/// settles `CompletedAfterCancellation`, and the parallel owner observes the
+/// reply + `quit-flag = t` and raises `quit` EXACTLY ONCE (with zero duplicate
+/// quit on Main).
+#[test]
+fn p4_row6_quit_while_parallel_main_job_pending_runs_once_and_delivers_quit_after() {
+    let _watchdog = Watchdog::arm("P4 row 6 real C-g parallel TargetQuit deferral");
+    let mut ctx = hosted_parallel_era();
+    let control = ctx.green_control();
+    control.defer_main_job_until_queued_for_test(2);
+    let control_bg = std::sync::Arc::clone(&control);
+    let quit_bg = ctx.quit_requested.clone();
+    let sender = std::thread::spawn(move || {
+        while control_bg.main_owns_keyboard_quit()
+            || control_bg.pending_main_job_keys_for_test().is_empty()
+        {
+            std::thread::yield_now();
+        }
+        // Real keyboard C-g through the production QuitRequest -> Control hook.
+        quit_bg.request();
+        control_bg.release_deferred_main_jobs_for_test();
+    });
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(let ((w (neomacs-make-parallel-thread
+                       (lambda ()
+                         (let ((reply nil) (saw-qf nil))
+                           ;; Outside inhibit-quit: deferred TargetQuit must
+                           ;; deliver EXACTLY ONE quit signal on the worker as
+                           ;; soon as `(let ((inhibit-quit t)) ...)` unwinds.
+                           (let ((q1 (condition-case nil
+                                         (progn
+                                           (let ((inhibit-quit t))
+                                             (setq reply (main-job-set-flag 77))
+                                             (setq saw-qf quit-flag))
+                                           (thread-yield)
+                                           'no-q1)
+                                       (quit 'quit-1)))
+                                 (q2 (condition-case nil
+                                         (progn (thread-yield) 'no-q2)
+                                       (quit 'quit-2))))
+                             (list reply saw-qf q1 q2 quit-flag))))
+                       \"p4-row6\")))
+               (let ((res (thread-join w))
+                     (main-q (condition-case nil
+                                 (progn (thread-yield) 'main-no-quit)
+                               (quit 'main-got-quit))))
+                 (list res main-q quit-flag neovm--main-job-last-tag neovm--main-job-run-count)))"
+        ),
+        "(((77 . t) t quit-1 no-q2 nil) main-no-quit nil 77 1)"
+    );
+    sender.join().expect("C-g sender thread joined");
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(runtime.control.active_service_count_for_test(), 0);
+        assert!(runtime.control.host_roots_is_empty());
+    });
+    ctx.green_teardown();
+}
+
+/// P4 parallel twin of S3b.3 N3 (`#22126` M3): a REAL keyboard `C-g`
+/// (`quit_requested.request()` -> `Control::notify_parallel_owners_of_quit`)
+/// deferred on a parallel `MainJob` MUST still arm `quit-flag = t` on the
+/// parallel owner even when the reply decoder returns `Err(Flow)`, and deliver
+/// `quit` exactly once afterward.
+#[test]
+fn p4_n3_decode_error_preserves_deferred_quit_on_parallel_owner() {
+    let _watchdog = Watchdog::arm("P4 N3 real C-g parallel decode-err preserves quit-flag");
+    let mut ctx = hosted_parallel_era();
+    let control = ctx.green_control();
+    control.defer_main_job_until_queued_for_test(2);
+    let control_bg = std::sync::Arc::clone(&control);
+    let quit_bg = ctx.quit_requested.clone();
+    let sender = std::thread::spawn(move || {
+        while control_bg.main_owns_keyboard_quit()
+            || control_bg.pending_main_job_keys_for_test().is_empty()
+        {
+            std::thread::yield_now();
+        }
+        quit_bg.request();
+        control_bg.release_deferred_main_jobs_for_test();
+    });
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(let ((w (neomacs-make-parallel-thread
+                       (lambda ()
+                         (let ((caught nil) (saw-qf nil))
+                           (let ((q1 (condition-case nil
+                                         (progn
+                                           (let ((inhibit-quit t))
+                                             (setq caught
+                                                   (condition-case err
+                                                       (main-job-decode-err 55)
+                                                     (error (car (cdr err)))))
+                                             (setq saw-qf quit-flag))
+                                           (thread-yield)
+                                           'no-q1)
+                                       (quit 'quit-1)))
+                                 (q2 (condition-case nil
+                                         (progn (thread-yield) 'no-q2)
+                                       (quit 'quit-2))))
+                             (list caught saw-qf q1 q2 quit-flag))))
+                       \"p4-n3\")))
+               (let ((res (thread-join w))
+                     (main-q (condition-case nil
+                                 (progn (thread-yield) 'main-no-quit)
+                               (quit 'main-got-quit))))
+                 (list res main-q quit-flag neovm--main-job-last-tag neovm--main-job-run-count)))"
+        ),
+        "((\"decode-boom\" t quit-1 no-q2 nil) main-no-quit nil 55 1)"
+    );
+    sender.join().expect("C-g sender thread joined");
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(runtime.control.active_service_count_for_test(), 0);
+        assert!(runtime.control.host_roots_is_empty());
+    });
+    ctx.green_teardown();
+}
+
+/// P4 parallel twin of S3b.3 Row 7 (`#22126` M4): holds the parallel requester
+/// between settle and read (`hold_next_parallel_settlement_for_test`), verifies
+/// `served_host_calls` advanced AND the record is in `TerminalAwaitingOwner`,
+/// runs forced exact GC + heavy allocation churn INSIDE that window (verifying
+/// `gcs-done` advances while held), then releases the requester and verifies
+/// the rooted value decodes intact through `MainJobResultReader::Parallel`.
+#[test]
+fn p4_row7_gc_collect_exact_and_churn_between_settle_and_parallel_read_preserves_rooted_value() {
+    let _watchdog = Watchdog::arm("P4 row 7 parallel GC_STRESS settle-to-read window");
+    let mut ctx = hosted_parallel_era();
+    let control = ctx.green_control();
+    let served_before =
+        ctx.with_green_runtime(|r| r.parked.borrow_mut().services.served_host_calls());
+    control.hold_next_parallel_settlement_for_test();
+
+    // Spawn the parallel owner and yield on Main until Main has SERVED and
+    // SETTLED the MainJob while the requester remains parked in the
+    // `TerminalAwaitingOwner` hold window.
+    let _ = eval(
+        &mut ctx,
+        "(setq p4-r7-w
+               (neomacs-make-parallel-thread
+                (lambda ()
+                  (main-job-alloc-rooted \"p4-gc-rooted-payload-9876543210\"))
+                \"p4-row7\"))",
+    );
+    while !control.has_held_parallel_settlement_awaiting_owner_for_test() {
+        let _ = eval(&mut ctx, "(thread-yield)");
+    }
+    let served_after =
+        ctx.with_green_runtime(|r| r.parked.borrow_mut().services.served_host_calls());
+    assert!(
+        served_after > served_before,
+        "M4: Main must have served the parallel MainJob before GC churn (before={served_before}, after={served_after})"
+    );
+    assert!(
+        control.has_held_parallel_settlement_awaiting_owner_for_test(),
+        "M4: parallel MainJob record must sit in TerminalAwaitingOwner during GC churn"
+    );
+
+    let gc_before = ctx.gc_count;
+    let _ = eval(
+        &mut ctx,
+        "(let ((k 0))
+           (while (< k 4)
+             (let ((junk nil) (i 0))
+               (while (< i 300)
+                 (setq junk (cons (make-string 48 ?x) junk) i (1+ i))))
+             (garbage-collect)
+             (setq k (1+ k))))",
+    );
+    assert!(
+        ctx.gc_count >= gc_before + 4,
+        "M4: forced exact GC must have run inside the settle-to-read hold window (before={gc_before}, after={})",
+        ctx.gc_count
+    );
+    assert!(
+        control.has_held_parallel_settlement_awaiting_owner_for_test(),
+        "M4: requester must still be held in TerminalAwaitingOwner after GC churn"
+    );
+
+    // Release the held requester so it resumes, reads through
+    // `MainJobResultReader::Parallel`, and retires its `RootBatchLease`s.
+    control.release_held_parallel_settlements_for_test();
+    let res = eval(&mut ctx, "(thread-join p4-r7-w)");
+    assert_eq!(res, "(\"p4-gc-rooted-payload-9876543210\" . 31)");
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(runtime.control.active_service_count_for_test(), 0);
+        assert!(runtime.control.host_roots_is_empty());
+    });
+    ctx.green_teardown();
+}
+
+/// P4 parallel twin of S3b.3 N1: `Control::close()` with a queued parallel
+/// `MainJob` settles `HostClosed` and wakes the parked parallel owner cleanly
+/// without running the job body.
+#[test]
+fn p4_n1_control_close_with_queued_parallel_main_job_settles_without_running_body() {
+    let _watchdog = Watchdog::arm("P4 N1 Control::close settles queued parallel MainJob");
+    let mut ctx = hosted_parallel_era();
+    let control = ctx.green_control();
+    let w = ThreadKey::Worker(NonZeroU64::new(9401).unwrap());
+    let (wake, _) = control.register_parallel(w);
+
+    let key = {
+        let authority = HostOwnerAuthority::from_serial_context(&ctx);
+        let (_target, key) = control
+            .submit_parallel_host_request(
+                &authority,
+                w,
+                OwnedNativeData::MainJobRequest(MainJobRequest::TestProbe(
+                    MainJobTestProbe::SetFlag { tag: 901 },
+                )),
+                false,
+            )
+            .expect("submit parallel MainJob");
+        key
+    };
+    assert_eq!(control.active_service_count_for_test(), 1);
+
+    let control_bg = std::sync::Arc::clone(&control);
+    let waiter =
+        std::thread::spawn(move || control_bg.wait_parallel_host_settlement(w, key, &wake));
+    control.close();
+    assert!(matches!(
+        waiter.join().expect("waiter joined"),
+        crate::emacs_core::eval::green::ParallelWaitOutcome::Woken
+    ));
+    assert_eq!(
+        eval(&mut ctx, "neovm--main-job-run-count"),
+        "0",
+        "closed parallel MainJob body must never run"
+    );
+    // Clean up host_roots leases on teardown via close_and_drain (no leak).
+    let leases = control.close_and_drain_host_roots();
+    for lease in leases {
+        let _ = crate::emacs_core::eval::green::root_registry::finish(lease);
+    }
+    control.unregister_parallel(w);
+    ctx.green_teardown();
+}
+
+/// P4 parallel twin of S3b.3 N2: parallel `MainJob` executes under
+/// `inhibit-quit = t` and preserves Main's pending `quit-flag`.
+#[test]
+fn p4_n2_parallel_main_job_binds_inhibit_quit_and_preserves_main_pending_quit() {
+    let _watchdog = Watchdog::arm("P4 N2 parallel MainJob inhibit-quit guard");
+    let mut ctx = hosted_parallel_era();
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(let ((w (neomacs-make-parallel-thread
+                       (lambda () (main-job-probe-inhibit-quit))
+                       \"p4-n2\")))
+               (let ((inhibit-quit t))
+                 (let ((res (thread-join w)))
+                   (let ((main-saw-quit quit-flag))
+                     (setq quit-flag nil)
+                     (list res main-saw-quit)))))"
+        ),
+        "((t t t) t)"
+    );
+    ctx.green_teardown();
+}
+
+/// P4 parallel twin of S3b.3 N6: parallel `MainJob` body is refused from
+/// parking via `green_yield` or `park_world_seat_with_roots`.
+#[test]
+fn p4_n6_parallel_main_job_body_refused_from_parking() {
+    let _watchdog = Watchdog::arm("P4 N6 parallel MainJob park refusal");
+    let mut ctx = hosted_parallel_era();
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(let ((w (neomacs-make-parallel-thread
+                       (lambda () (main-job-probe-park-refusal))
+                       \"p4-n6\")))
+               (thread-join w))"
+        ),
+        "(t . t)"
+    );
+    ctx.green_teardown();
+}
+
+/// P4 parallel twin of S3b.3 F1: parallel `MainJob` body runs both exact GC
+/// and threshold-triggered allocation GC under an open parallel era without
+/// aborting or losing live objects on Main or the parallel owner.
+#[test]
+fn p4_f1_parallel_main_job_runs_gc_under_open_parallel_era() {
+    let _watchdog = Watchdog::arm("P4 F1 parallel MainJob GC under open parallel era");
+    let mut ctx = hosted_parallel_era();
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(let ((main-live (concat \"p4-main-era-gc-\" (number-to-string 12345))))
+               (let ((w (neomacs-make-parallel-thread
+                         (lambda ()
+                           (let ((par-live (concat \"p4-par-era-gc-\" (number-to-string 67890))))
+                             (list (main-job-probe-era-gc) par-live)))
+                         \"p4-f1\")))
+                 (let ((res (thread-join w)))
+                   (list (car res)
+                         (equal (car (cdr res)) \"p4-par-era-gc-67890\")
+                         (equal main-live \"p4-main-era-gc-12345\")))))"
+        ),
+        "((t t t) t t)"
+    );
+    ctx.green_teardown();
+}
+
+/// P4 parallel twin of S3b.3 F7 (`#22126` L3, `#22269` L3):
+/// 1. `register_main_job_result` refuses a foreign `HostRequestKey` at its
+///    first line of defense (`active_main_job != Some(key)` on Main's seat)
+///    while that foreign parallel owner's `Published` record is LIVE in
+///    `Control::host_roots`, leaving the foreign record intact.
+/// 2. Directly calling the parallel `Control::register_parallel_main_job_result`
+///    branch on an unknown key (and verifying it returns `Err` + unused lease
+///    without perturbing `foreign_key`'s live `Published` record) proves the
+///    parallel `HostRootRecords` layer itself also fails closed.
+#[test]
+fn p4_f7_register_main_job_result_refuses_foreign_parallel_key() {
+    let _watchdog = Watchdog::arm("P4 F7 live published foreign parallel key refusal");
+    let mut ctx = hosted_parallel_era();
+    let control = ctx.green_control();
+    let foreign_owner = ThreadKey::Worker(NonZeroU64::new(9407).unwrap());
+    let (_wake, _) = control.register_parallel(foreign_owner);
+    let foreign_key = {
+        let authority = HostOwnerAuthority::from_serial_context(&ctx);
+        control.prepare_live_foreign_host_root_for_test(&authority, foreign_owner)
+    };
+    assert!(
+        control.has_published_parallel_host_record(foreign_key),
+        "L3: foreign parallel record must be LIVE in Published state before probe"
+    );
+    *P4_F7_FOREIGN_KEY.lock().unwrap() = Some(foreign_key);
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(let ((w (neomacs-make-parallel-thread
+                       (lambda () (p4-probe-foreign-parallel-key))
+                       \"p4-f7\")))
+               (thread-join w))"
+        ),
+        "t"
+    );
+    assert!(
+        control.has_published_parallel_host_record(foreign_key),
+        "L3: foreign parallel record must remain LIVE and untouched after refused probe"
+    );
+    // Direct check on the parallel `HostRootRecords` registration layer:
+    // attempting to attach a result lease to an unknown key fails closed and
+    // returns the unused lease for retirement while leaving `foreign_key` live.
+    let unknown_key = HostRequestKey::for_test(NonZeroU64::new(9408).unwrap());
+    let (unused_lease, payload) = {
+        let baton = ctx
+            .owner
+            .slab()
+            .and_then(|slab| slab.green_seat())
+            .and_then(|seat| seat.baton_ref())
+            .expect("Main holds Baton");
+        // SAFETY: Main holds the unique World Baton; `&[Value::fixnum(1)]` is
+        // an immediate value with no GC/handoff across publication.
+        unsafe {
+            super::prepare_parallel_main_job_result_lease(
+                baton,
+                &ctx.tagged_heap,
+                &[Value::fixnum(1)],
+            )
+        }
+        .expect("prepare test result lease")
+    };
+    let parallel_err =
+        control.register_parallel_main_job_result(unknown_key, unused_lease, payload);
+    match parallel_err {
+        Err((err, lease)) => {
+            assert!(
+                matches!(err, super::HostRootError::UnknownRequest),
+                "expected UnknownRequest, got {err:?}"
+            );
+            let _ = crate::emacs_core::eval::green::root_registry::finish(lease);
+        }
+        Ok(_) => panic!("L3: parallel HostRootRecords must refuse unknown key"),
+    }
+    assert!(
+        control.has_published_parallel_host_record(foreign_key),
+        "L3: foreign parallel record must stay live after parallel-branch refusal"
+    );
+    let crate::emacs_core::eval::green::AbortUnstartedOutcome::Aborted(leases) =
+        control.abort_unstarted_parallel_host_request(foreign_owner, foreign_key)
+    else {
+        panic!("unclaimed foreign host root record must abort cleanly");
+    };
+    for lease in leases {
+        let _ = crate::emacs_core::eval::green::root_registry::finish(lease);
+    }
+    assert!(control.host_roots_is_empty());
+    control.unregister_parallel(foreign_owner);
+    ctx.green_teardown();
+}
+
+/// P4 parallel twin of S3b.3 F8: `thread-signal` arriving while a parallel
+/// `MainJob` is `Serving` on Main does NOT suppress the job — the job completes
+/// once on Main, returns its reply to the parallel owner, and the pending
+/// signal is delivered at the parallel owner's next yield/wait.
+#[test]
+fn p4_f8_thread_signal_during_serving_parallel_main_job_completes_then_delivers_signal() {
+    let _watchdog = Watchdog::arm("P4 F8 thread-signal during serving parallel MainJob");
+    let mut ctx = hosted_parallel_era();
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(progn
+               (defvar neovm--f8-target nil)
+               (defvar neovm--f8-p4-res nil)
+               (setq neovm--f8-target
+                     (neomacs-make-parallel-thread
+                      (lambda ()
+                        (setq neovm--f8-p4-res
+                              (let ((reply (main-job-signal-during-serving 88)))
+                                (list reply
+                                      (condition-case err
+                                          (progn (thread-yield) 'no-signal)
+                                        (error (list 'caught err)))))))
+                      \"p4-f8\"))
+               (let ((joined (condition-case err
+                                 (thread-join neovm--f8-target)
+                               (error (list 'join-err err)))))
+                 (list joined neovm--f8-p4-res neovm--main-job-run-count)))"
+        ),
+        "(((88 . t) (caught (error \"during-serving\"))) ((88 . t) (caught (error \"during-serving\"))) 1)"
+    );
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(runtime.control.active_service_count_for_test(), 0);
+        assert!(runtime.control.host_roots_is_empty());
+    });
+    ctx.green_teardown();
+}
+
+/// P4 Main `Running` + requester-held Lisp mutex `M` deadlock-freedom row
+/// (`#21548` + `#21549` Condition 4 + `PVM-ARCHITECTURE` r7 §4.1(3)):
+///
+/// 1. Part A: Parallel requester holds Lisp mutex `M` and submits a `MainJob`
+///    while Main is `Running`. Main observes `others_could_run(Main) == true`,
+///    drains the closed native `MainJob` at its next `thread-yield` boundary
+///    (zero L1 hold during Main execution, zero wall-clock assert), and the
+///    requester finishes and unlocks `M`.
+/// 2. Part B: Parallel requester holds Lisp mutex `M` and submits a `MainJob`;
+///    Main attempts `(mutex-lock M)` (blocking on the exact mutex held by the
+///    requester!). Main parks in `Wait::Mutex(M)`, wakes via `Wake::MainJob`,
+///    executes the closed native `MainJob` (which cannot acquire `M`), settles
+///    the requester, re-parks in `Wait::Mutex(M)`, the requester unlocks `M`,
+///    and Main acquires `M` with zero deadlock.
+#[test]
+fn p4_main_running_and_requester_held_lisp_mutex_drains_without_deadlock() {
+    let _watchdog = Watchdog::arm("P4 Main Running + requester-held Lisp mutex M");
+    let mut ctx = hosted_parallel_era();
+    // Part A: Main Running -> thread-yield drains parallel MainJob while
+    // requester holds Lisp mutex M.
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(progn
+               (setq p4-mx-a (make-mutex \"p4-mx-a\")
+                     p4-mx-a-locked nil
+                     p4-mx-a-done nil)
+               (let ((w (neomacs-make-parallel-thread
+                         (lambda ()
+                           (mutex-lock p4-mx-a)
+                           (unwind-protect
+                               (progn
+                                 (setq p4-mx-a-locked t)
+                                 (let ((r (main-job-set-flag 101)))
+                                   (setq p4-mx-a-done r)))
+                             (mutex-unlock p4-mx-a)))
+                         \"p4-mx-a\")))
+                 (while (and (null p4-mx-a-locked) (thread-live-p w)) (thread-yield))
+                 (while (and (null p4-mx-a-done) (thread-live-p w)) (thread-yield))
+                 (list (thread-join w) neovm--main-job-last-tag neovm--main-job-run-count)))"
+        ),
+        "((101 . t) 101 1)"
+    );
+    // Part B: Main directly blocks in `(mutex-lock m)` on the EXACT Lisp mutex
+    // held by the parallel requester that submits a `MainJob`!
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(progn
+               (setq p4-mx-b (make-mutex \"p4-mx-b\")
+                     p4-mx-b-locked nil
+                     p4-mx-b-job-res nil)
+               (let ((w (neomacs-make-parallel-thread
+                         (lambda ()
+                           (mutex-lock p4-mx-b)
+                           (unwind-protect
+                               (progn
+                                 (setq p4-mx-b-locked t)
+                                 (setq p4-mx-b-job-res (main-job-set-flag 202)))
+                             (mutex-unlock p4-mx-b)))
+                         \"p4-mx-b\")))
+                 (while (and (null p4-mx-b-locked) (thread-live-p w)) (thread-yield))
+                 ;; Main now blocks on the exact mutex held by `w`!
+                 (mutex-lock p4-mx-b)
+                 (mutex-unlock p4-mx-b)
+                 (list (thread-join w) p4-mx-b-job-res neovm--main-job-last-tag neovm--main-job-run-count)))"
+        ),
+        "((202 . t) (202 . t) 202 2)"
+    );
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(runtime.control.active_service_count_for_test(), 0);
+        assert!(runtime.control.host_roots_is_empty());
+    });
+    ctx.green_teardown();
+}
+
+/// P4 `#22126` M1 race regression:
+/// 1. Forces the exact `Reserved -> Serving` pick followed by a concurrent
+///    requester `abort_unstarted_parallel_host_request` for BOTH a parallel
+///    `MainJob` and a parallel `NativeHost` request. Verifies `abort_unstarted`
+///    returns `AbortUnstartedOutcome::AlreadyClaimed` and leaves `services`,
+///    `parallel_host_requests`, and `host_roots` intact so Main runs and settles
+///    cleanly on `ServiceTier::Parallel` without EVER falling through to Baton's
+///    `take_turn` -> `fatal_service` / `fatal_pump` process abort.
+/// 2. Verifies `abandon_claimed_parallel_host_request` cleans up cleanly when a
+///    `PreDetach` failure prevents the requester from waiting.
+/// 3. Verifies the defensive `ServiceTier::Parallel` + already-taken payload
+///    branch in `execute_restored_main_job` never falls through to Baton.
+#[test]
+fn p4_m1_abort_unstarted_after_main_claim_refuses_and_typed_tier_never_falls_through_to_baton() {
+    use crate::emacs_core::eval::green::AbortUnstartedOutcome;
+    use crate::emacs_core::eval::green::scheduler::{ServiceKind, ServiceTier};
+    use crate::host_effect::contracts::SelectionRequest;
+
+    let _watchdog = Watchdog::arm("P4 M1 Reserved-only abort and typed ServiceTier");
+    let mut ctx = hosted_parallel_era();
+    let control = ctx.green_control();
+    let owner_mj = ThreadKey::Worker(NonZeroU64::new(9501).unwrap());
+    let owner_nh = ThreadKey::Worker(NonZeroU64::new(9502).unwrap());
+    let (wake_mj, _) = control.register_parallel(owner_mj);
+    let (_wake_nh, _) = control.register_parallel(owner_nh);
+
+    // --- Part A: MainJob Reserved -> Serving pick races abort_unstarted ---
+    let (target_mj, key_mj) = {
+        let authority = HostOwnerAuthority::from_serial_context(&ctx);
+        control
+            .submit_parallel_host_request(
+                &authority,
+                owner_mj,
+                OwnedNativeData::MainJobRequest(MainJobRequest::TestProbe(
+                    MainJobTestProbe::SetFlag { tag: 501 },
+                )),
+                false,
+            )
+            .expect("submit parallel MainJob")
+    };
+    assert_eq!(
+        control.pick_reserved_service_for_test(),
+        Some((key_mj, ServiceKind::MainJob, ServiceTier::Parallel)),
+        "M1: Main pick must move parallel MainJob Reserved -> Serving with ServiceTier::Parallel"
+    );
+    assert!(
+        matches!(
+            control.abort_unstarted_parallel_host_request(owner_mj, key_mj),
+            AbortUnstartedOutcome::AlreadyClaimed
+        ),
+        "M1: abort_unstarted MUST refuse once Main has claimed the MainJob"
+    );
+    assert!(
+        control.has_published_parallel_host_record(key_mj),
+        "M1: refused abort_unstarted must leave host_roots intact for Main"
+    );
+    // Main executes the claimed parallel MainJob cleanly on ServiceTier::Parallel.
+    let completion = super::execute_restored_main_job(&mut ctx, key_mj, ServiceTier::Parallel);
+    assert!(matches!(
+        completion,
+        super::MainJobCompletion::Parallel(k) if k == key_mj
+    ));
+    // Release Main's Serving reservation cleanly.
+    {
+        let baton = ctx
+            .green_seat()
+            .and_then(|s| s.baton_ref())
+            .expect("Main holds Baton");
+        control.abort_serving_parallel_main_job(key_mj, baton);
+    }
+    assert!(matches!(
+        control.wait_parallel_host_settlement(owner_mj, key_mj, &wake_mj),
+        crate::emacs_core::eval::green::ParallelWaitOutcome::Woken
+    ));
+    {
+        let authority = HostOwnerAuthority::from_serial_context(&ctx);
+        let (settlement, leases, _) = control
+            .take_parallel_host_settlement_with_results(&authority, target_mj, key_mj)
+            .expect("requester receives real MainJob settlement after refused abort");
+        assert!(matches!(
+            settlement,
+            NativeSettlement::Completed(NativeOutcome::Reply(_))
+        ));
+        for lease in leases {
+            let _ = crate::emacs_core::eval::green::root_registry::finish(lease);
+        }
+    }
+    assert_eq!(eval(&mut ctx, "neovm--main-job-last-tag"), "501");
+
+    // --- Part B: NativeHost Reserved -> Serving pick races abort_unstarted + abandon ---
+    let (_target_nh, key_nh) = {
+        let authority = HostOwnerAuthority::from_serial_context(&ctx);
+        control
+            .submit_parallel_host_request(
+                &authority,
+                owner_nh,
+                OwnedNativeData::SelectionRequest(SelectionRequest::ClipboardGet),
+                false,
+            )
+            .expect("submit parallel NativeHost")
+    };
+    assert_eq!(
+        control.pick_reserved_service_for_test(),
+        Some((key_nh, ServiceKind::NativeHost, ServiceTier::Parallel)),
+        "M1: Main pick must move parallel NativeHost Reserved -> Serving with ServiceTier::Parallel"
+    );
+    assert!(
+        matches!(
+            control.abort_unstarted_parallel_host_request(owner_nh, key_nh),
+            AbortUnstartedOutcome::AlreadyClaimed
+        ),
+        "M1: abort_unstarted MUST refuse once Main has claimed the NativeHost request"
+    );
+    // Simulate PreDetach inability to wait: mark abandoned; Main still takes the
+    // payload cleanly without aborting and cleans up `host_roots` on completion.
+    let immediate_leases = control.abandon_claimed_parallel_host_request(owner_nh, key_nh);
+    assert!(immediate_leases.is_empty());
+    assert!(
+        control.take_parallel_host_request(key_nh).is_some(),
+        "M1: abandoned NativeHost payload remains intact for Main's ServiceTier::Parallel path"
+    );
+    // Complete via defensive ServiceTier::Parallel path when payload is already
+    // taken (simulating concurrent close/removal) — MUST NOT fall through to Baton!
+    let (_target_def, key_def) = {
+        let authority = HostOwnerAuthority::from_serial_context(&ctx);
+        control
+            .submit_parallel_host_request(
+                &authority,
+                owner_mj,
+                OwnedNativeData::MainJobRequest(MainJobRequest::TestProbe(
+                    MainJobTestProbe::SetFlag { tag: 502 },
+                )),
+                false,
+            )
+            .expect("submit defensive MainJob")
+    };
+    // Completing the abandoned NativeHost clears `state.serving` and immediately
+    // picks the queued parallel MainJob `key_def` with typed `ServiceTier::Parallel`.
+    {
+        let (_tx, rx) = std::sync::mpsc::sync_channel(1);
+        let baton = ctx
+            .green_seat()
+            .and_then(|s| s.take_baton())
+            .expect("Main holds Baton");
+        let ret =
+            control.complete_parallel_host_service(key_nh, NativeOutcome::HostClosed, baton, &rx);
+        let baton = match ret {
+            crate::emacs_core::eval::green::scheduler::ServiceReturn::ResumeMainJob {
+                key,
+                tier,
+                baton,
+            } => {
+                assert_eq!(key, key_def);
+                assert_eq!(tier, ServiceTier::Parallel);
+                baton
+            }
+            other => panic!("unexpected ServiceReturn completing abandoned NativeHost: {other:?}"),
+        };
+        ctx.green_seat().expect("Main seated").install_baton(baton);
+    }
+    // Pre-take payload to simulate defensive missing-payload edge on Parallel tier:
+    assert!(control.take_parallel_main_job_request(key_def).is_some());
+    let completion_def = super::execute_restored_main_job(&mut ctx, key_def, ServiceTier::Parallel);
+    assert!(matches!(
+        completion_def,
+        super::MainJobCompletion::Parallel(k) if k == key_def
+    ));
+    {
+        let baton = ctx
+            .green_seat()
+            .and_then(|s| s.baton_ref())
+            .expect("Main holds Baton");
+        control.abort_serving_parallel_main_job(key_def, baton);
+    }
+    // Clean up key_nh/key_def state on teardown.
+    control.close();
+    for lease in control.close_and_drain_host_roots() {
+        let _ = crate::emacs_core::eval::green::root_registry::finish(lease);
+    }
+    control.unregister_parallel(owner_mj);
+    control.unregister_parallel(owner_nh);
+    ctx.green_teardown();
+}
+
+/// P4 `#22126` M2 / `#22269` H-A runtime no-Lisp guard falsifiability:
+/// entering `run_within_main_job_guard` with `forbid_lisp = true` (as every
+/// production `NativeMainJob` does) MUST panic in debug builds if any Lisp
+/// evaluation is attempted inside the guard.
+///
+/// Gated `#[cfg(debug_assertions)]` (matching `scheduler.rs:11802` and the
+/// sibling `debug_assert!` guards at the top of `eval_sub`) because the guard
+/// stays `debug_assert!`-only in shipping builds to avoid adding a seat/slab
+/// pointer-chase check to hot `eval_sub`/`apply`.
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "production NativeMainJob must never")]
+fn p4_m2_native_main_job_forbid_lisp_guard_panics_on_lisp_eval() {
+    let mut ctx = hosted_parallel_era();
+    let key = HostRequestKey::for_test(NonZeroU64::new(9599).unwrap());
+    let _ = ctx.run_within_main_job_guard(key, true, |ctx| {
+        let _ = ctx.eval_str("(+ 1 2)");
+    });
+}
+
+/// P4 `#22269` L-E regression: a GNU-legal variable watcher installed on
+/// `inhibit-quit` runs during `specbind` / `unbind_to` around a production
+/// `NativeMainJob` (`forbid_lisp = true`) and MUST NOT trip the no-Lisp guard.
+#[test]
+fn p4_le_inhibit_quit_variable_watcher_inside_main_job_guard_does_not_trip_forbid_lisp() {
+    let mut ctx = hosted_parallel_era();
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(progn
+               (setq p4-le-watch-calls 0)
+               (add-variable-watcher
+                'inhibit-quit
+                (lambda (_sym _newval _op _where)
+                  (setq p4-le-watch-calls (1+ p4-le-watch-calls))))
+               t)"
+        ),
+        "t"
+    );
+    let key = HostRequestKey::for_test(NonZeroU64::new(9602).unwrap());
+    let out = ctx
+        .run_within_main_job_guard(key, true, |ctx| {
+            assert!(ctx.is_native_main_job_forbidding_lisp());
+            42usize
+        })
+        .expect("MainJob guard must succeed with inhibit-quit variable watcher");
+    assert_eq!(out, 42);
+    assert_eq!(
+        eval(&mut ctx, "(>= p4-le-watch-calls 2)"),
+        "t",
+        "L-E: watcher must have fired on both specbind and unbind_to without tripping forbid_lisp"
+    );
+    ctx.green_teardown();
+}
+
+/// P4 `#22269` M-A regression (Scenario B — two parked parallel MainJob
+/// requesters, ONE `C-g`): when two parallel owners `w1` and `w2` are BOTH
+/// parked on `MainJob`s and a single real `C-g` arrives while Main is parked in
+/// `(thread-join w1)`, BOTH receive their normal `MainJob` reply, and across
+/// `{w1, w2, Main}` STRICTLY ONE `quit` fires (zero double-quit, matching GNU
+/// `keyboard.c:12713-12719` / `eval.c:1875-1895`).
+#[test]
+fn p4_ma_two_parked_parallel_main_job_owners_one_cg_delivers_exactly_one_quit() {
+    let _watchdog = Watchdog::arm("P4 M-A two parked MainJob owners one C-g");
+    let mut ctx = hosted_parallel_era();
+    let control = ctx.green_control();
+    // Hold MainJob dispatch until BOTH w1 and w2 have queued their MainJobs
+    // (`defer_main_job_until_queued(3)` keeps both queued until release).
+    control.defer_main_job_until_queued_for_test(3);
+    let control_bg = std::sync::Arc::clone(&control);
+    let quit_bg = ctx.quit_requested.clone();
+    let sender = std::thread::spawn(move || {
+        while control_bg.main_owns_keyboard_quit()
+            || control_bg.pending_main_job_keys_for_test().len() < 2
+        {
+            std::thread::yield_now();
+        }
+        // Single real keyboard C-g press while BOTH w1 and w2 are parked.
+        quit_bg.request();
+        control_bg.release_deferred_main_jobs_for_test();
+    });
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(let ((w1 (neomacs-make-parallel-thread
+                         (lambda ()
+                           (let ((reply nil) (quits 0))
+                             (let ((q1 (condition-case nil
+                                           (progn
+                                             (let ((inhibit-quit t))
+                                               (setq reply (main-job-set-flag 101)))
+                                             (thread-yield)
+                                             'no-quit)
+                                         (quit (setq quits (1+ quits)) 'got-quit))))
+                               (list reply quits q1 quit-flag))))
+                         \"p4-ma-w1\"))
+                   (w2 (neomacs-make-parallel-thread
+                         (lambda ()
+                           (let ((reply nil) (quits 0))
+                             (let ((q1 (condition-case nil
+                                           (progn
+                                             (let ((inhibit-quit t))
+                                               (setq reply (main-job-set-flag 102)))
+                                             (thread-yield)
+                                             'no-quit)
+                                         (quit (setq quits (1+ quits)) 'got-quit))))
+                               (list reply quits q1 quit-flag))))
+                         \"p4-ma-w2\")))
+               (let ((r1 (thread-join w1))
+                     (r2 (thread-join w2))
+                     (main-q (condition-case nil
+                                 (progn (thread-yield) 'main-no-quit)
+                               (quit 'main-got-quit))))
+                 (list (car r1)
+                       (car r2)
+                       (+ (nth 1 r1) (nth 1 r2))
+                       main-q
+                       quit-flag
+                       neovm--main-job-run-count)))"
+        ),
+        "((101 . t) (102 . t) 1 main-no-quit nil 2)"
+    );
+    sender.join().expect("C-g sender joined");
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(runtime.control.active_service_count_for_test(), 0);
+        assert!(runtime.control.host_roots_is_empty());
+    });
+    ctx.green_teardown();
+}
+
+/// P4 `#22269` M-A regression (Scenario A — one running parallel owner + one
+/// parked MainJob owner, ONE `C-g`): parallel owner `A` consumes the single
+/// real `C-g` press while parallel owner `B` is parked on a `MainJob`; when
+/// `B`'s job subsequently settles `CompletedAfterCancellation { TargetQuit }`,
+/// `promote_deferred_target_quit` sees 0 remaining presses and MUST NOT set
+/// `quit-flag = t` on `B` (strictly 1 total quit across `{A, B, Main}`).
+#[test]
+fn p4_ma_running_owner_and_parked_main_job_owner_one_cg_delivers_exactly_one_quit() {
+    let _watchdog = Watchdog::arm("P4 M-A running owner + parked MainJob one C-g");
+    let mut ctx = hosted_parallel_era();
+    let control = ctx.green_control();
+    let a_consumed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let a_consumed_bg = std::sync::Arc::clone(&a_consumed);
+    ctx.assign("p4-ma-a-ready", Value::NIL);
+    ctx.assign("p4-ma-a-quit", Value::NIL);
+    // Hold B's MainJob until A has already consumed the single C-g press.
+    control.defer_main_job_until_queued_for_test(2);
+    let control_bg = std::sync::Arc::clone(&control);
+    let quit_bg = ctx.quit_requested.clone();
+    let sender = std::thread::spawn(move || {
+        while control_bg.main_owns_keyboard_quit()
+            || control_bg.pending_main_job_keys_for_test().is_empty()
+        {
+            std::thread::yield_now();
+        }
+        // Single real C-g while A is running and B is parked on MainJob.
+        quit_bg.request();
+        // Wait until A (or another claimant) has consumed the single press
+        // (`owned_pending == 0`) BEFORE releasing B's deferred MainJob!
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while quit_bg.observe().pending != 0 && std::time::Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        a_consumed_bg.store(
+            quit_bg.observe().pending == 0,
+            std::sync::atomic::Ordering::Release,
+        );
+        control_bg.release_deferred_main_jobs_for_test();
+    });
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(let ((a (neomacs-make-parallel-thread
+                        (lambda ()
+                          (setq p4-ma-a-ready t)
+                          (condition-case nil
+                              (let ((i 0))
+                                (while (< i 500000)
+                                  (setq i (1+ i))
+                                  (thread-yield))
+                                'a-no-quit)
+                            (quit (setq p4-ma-a-quit t) 'a-quit)))
+                        \"p4-ma-running-A\")))
+               (while (null p4-ma-a-ready) (thread-yield))
+               (let ((b (neomacs-make-parallel-thread
+                          (lambda ()
+                            (let ((reply nil))
+                              (let ((q (condition-case nil
+                                           (progn
+                                             (let ((inhibit-quit t))
+                                               (setq reply (main-job-set-flag 202)))
+                                             (thread-yield)
+                                             'b-no-quit)
+                                         (quit 'b-quit))))
+                                (list reply q quit-flag))))
+                          \"p4-ma-parked-B\")))
+                 (let ((rb (thread-join b))
+                       (ra (thread-join a))
+                       (main-q (condition-case nil
+                                   (progn (thread-yield) 'main-no-quit)
+                                 (quit 'main-got-quit))))
+                   (list ra rb main-q quit-flag neovm--main-job-run-count))))"
+        ),
+        "(a-quit ((202 . t) b-no-quit nil) main-no-quit nil 1)"
+    );
+    sender.join().expect("C-g sender joined");
+    assert!(
+        a_consumed.load(std::sync::atomic::Ordering::Acquire),
+        "M-A: running owner A must have consumed the single C-g press before B settled"
+    );
+    ctx.with_green_runtime(|runtime| {
+        assert_eq!(runtime.control.active_service_count_for_test(), 0);
+        assert!(runtime.control.host_roots_is_empty());
+    });
+    ctx.green_teardown();
+}
+
+/// Helper: enter top-level `BetweenCommands` and upgrade a hosted context to
+/// `ParallelActivationTag::Active` with a live parallel era open.
+fn enter_hosted_active_between_commands(
+    ctx: &mut Context,
+) -> (
+    usize,
+    crate::emacs_core::eval::parallel_entry::between_commands::CommandLoopBaselineGuard,
+) {
+    ctx.set_variable("noninteractive", Value::NIL);
+    ctx.command_loop_mut().running = true;
+    ctx.command_loop_mut().recursive_depth = 1;
+    let outer = ctx.specpdl().len();
+    let guard = ctx
+        .enter_command_loop_baseline_scope(outer, true)
+        .expect("specbind baseline")
+        .expect("top-level command loop baseline guard");
+    ctx.arm_pending_upgrade_for_test();
+    ctx.parallel_between_commands_boundary()
+        .expect("hosted session upgrades to Active");
+    assert!(
+        ctx.is_parallel_activation_active_for_test(),
+        "hosted BetweenCommands must be Active"
+    );
+    (outer, guard)
+}
+
+/// Step 11 P3 Condition 4 (Row 4a — `MainJob` zero-16ms-stall drain):
+/// A parallel owner queues a `MainJob` (`main-job-set-flag 303`) while Main is
+/// inside a stack-pinning `ModalRealWait` (`main-job-native-probe`), leaving
+/// the `MainJob` `Reserved` in `pending_services` when Main returns to
+/// `Running` with `era_ring_waiter_raised_fast() == false`. With a 60 s
+/// `quantum_override`, a single `parallel_between_commands_boundary()` must
+/// immediately take `BurstYield` (`burst_yields == 1, fairness_releases == 0`)
+/// and drain the `MainJob` with zero 16 ms stall.
+#[test]
+fn p3_between_commands_drains_queued_main_job_without_16ms_stall() {
+    let _watchdog = Watchdog::arm("P3 Condition 4 BetweenCommands MainJob drain");
+    let mut ctx = hosted();
+    let (host_entered_tx, host_entered_rx) = mpsc::sync_channel::<()>(1);
+    let (release_host_tx, release_host_rx) = mpsc::sync_channel::<()>(1);
+    ctx.with_green_runtime(|runtime| {
+        runtime
+            .parked
+            .borrow_mut()
+            .services
+            .install_fixture_driver(move |scope| {
+                let _ = scope.take_arguments().expect("native selection args");
+                let _ = host_entered_tx.send(());
+                let _ = scope.receive_native(release_host_rx);
+                NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::SelectionReply(
+                    SelectionHostReply::Clipboard(None),
+                )))
+            });
+    });
+
+    let (outer, guard) = enter_hosted_active_between_commands(&mut ctx);
+    let control = ctx.green_control();
+    let control_bg = Arc::clone(&control);
+    let releaser = std::thread::spawn(move || {
+        host_entered_rx.recv().expect("main entered ModalRealWait");
+        // Wait until `p3-mj-worker`'s MainJob is queued in `pending_services`.
+        // Note: while Main is inside stack-pinning `ModalRealWait`,
+        // `main_job_dispatch_eligible` is false so `has_pending_host_service()`
+        // stays false until `ModalRealWait` unwinds and Main returns to Running.
+        while control_bg.pending_main_job_keys_for_test().is_empty() {
+            std::thread::yield_now();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let _ = release_host_tx.send(());
+    });
+
+    let spawned = eval(
+        &mut ctx,
+        "(progn
+           (setq p3-mj-worker
+                 (neomacs-make-parallel-thread
+                  (lambda () (main-job-set-flag 303))
+                  \"p3-mj-drain\"))
+           (main-job-native-probe)
+           (neomacs-thread-parallel-p p3-mj-worker))",
+    );
+    releaser.join().expect("releaser joined");
+    assert_eq!(spawned, "t");
+    assert!(
+        control.has_pending_host_service(),
+        "MainJob must remain queued when Main returns from ModalRealWait"
+    );
+    assert!(
+        !control.era_ring_waiter_raised_fast(),
+        "owner is parked on HostRequest, not queued on the keeper ring"
+    );
+
+    // Huge 60 s quantum: FairnessSlice CANNOT fire; ONLY `has_pending_host_service()`
+    // BurstYield can drain the MainJob on this boundary.
+    ctx.set_fairness_overrides_for_test(
+        Some(Duration::from_secs(60)),
+        Some(Duration::from_secs(5)),
+    );
+    let (burst_before, fairness_before) = ctx
+        .between_commands_counters_for_test()
+        .expect("active counters");
+    let start = std::time::Instant::now();
+    ctx.parallel_between_commands_boundary()
+        .expect("BetweenCommands drains queued MainJob");
+    let elapsed = start.elapsed();
+    let (burst_after, fairness_after) = ctx
+        .between_commands_counters_for_test()
+        .expect("active counters");
+
+    assert_eq!(
+        burst_after,
+        burst_before + 1,
+        "BetweenCommands must take BurstYield when MainJob is pending"
+    );
+    assert_eq!(
+        fairness_after, fairness_before,
+        "BetweenCommands must not fall back to FairnessSlice"
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "MainJob drain stalled unexpectedly: {elapsed:?}"
+    );
+    assert!(
+        !control.has_pending_host_service(),
+        "pending_host_service_fast must clear after drain"
+    );
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(list (thread-join p3-mj-worker) neovm--main-job-run-count)"
+        ),
+        "((303 . t) 1)"
+    );
+
+    drop(guard);
+    ctx.unbind_to(outer);
+    ctx.command_loop_mut().recursive_depth = 0;
+    ctx.command_loop_mut().running = false;
+    ctx.green_teardown();
+}
+
+/// Step 11 P3 Condition 4 (Row 4b — `DisplayHost` hop zero-16ms-stall drain):
+/// A `DisplayHost` (`NativeHost::FocusGuiFrame`) request is queued in
+/// `pending_services` while Main is `Running` at `BetweenCommands` with
+/// `era_ring_waiter_raised_fast() == false` and a 60 s `quantum_override`.
+/// A single `parallel_between_commands_boundary()` must immediately take
+/// `BurstYield` (`burst_yields == 1, fairness_releases == 0`) and dispatch the
+/// `DisplayHost` hop with zero 16 ms stall.
+#[test]
+fn p3_between_commands_drains_queued_display_host_hop_without_16ms_stall() {
+    use std::sync::atomic::AtomicUsize;
+
+    let _watchdog = Watchdog::arm("P3 Condition 4 BetweenCommands DisplayHost drain");
+    let mut ctx = hosted();
+    let focus_count = Arc::new(AtomicUsize::new(0));
+    ctx.set_display_host(Box::new(CountingDisplayHost {
+        focus_count: Arc::clone(&focus_count),
+        retire_count: Arc::new(AtomicUsize::new(0)),
+        destroy_count: Arc::new(AtomicUsize::new(0)),
+    }));
+    let (outer, guard) = enter_hosted_active_between_commands(&mut ctx);
+    let control = ctx.green_control();
+
+    let synthetic_owner = ThreadKey::Worker(NonZeroU64::new(900_001).unwrap());
+    let (_owner_wake, _hint) = control.register_parallel(synthetic_owner);
+    let (target, key) = {
+        let authority = HostOwnerAuthority::from_serial_context(&ctx);
+        control
+            .submit_parallel_host_request(
+                &authority,
+                synthetic_owner,
+                OwnedNativeData::FrameHostRequest(
+                    crate::host_effect::contracts::FrameHostRequest::Focus {
+                        frame: 7,
+                        no_activate: false,
+                    },
+                ),
+                false,
+            )
+            .expect("submit DisplayHost Focus request")
+    };
+
+    assert!(
+        control.has_pending_host_service(),
+        "DisplayHost hop must raise pending_host_service_fast under lock"
+    );
+    assert!(
+        !control.era_ring_waiter_raised_fast(),
+        "no ring waiter raised — only pending_host_service_fast wakes BetweenCommands"
+    );
+
+    ctx.set_fairness_overrides_for_test(
+        Some(Duration::from_secs(60)),
+        Some(Duration::from_secs(5)),
+    );
+    let (burst_before, fairness_before) = ctx
+        .between_commands_counters_for_test()
+        .expect("active counters");
+    let start = std::time::Instant::now();
+    ctx.parallel_between_commands_boundary()
+        .expect("BetweenCommands drains queued DisplayHost hop");
+    let elapsed = start.elapsed();
+    let (burst_after, fairness_after) = ctx
+        .between_commands_counters_for_test()
+        .expect("active counters");
+
+    assert_eq!(
+        burst_after,
+        burst_before + 1,
+        "BetweenCommands must take BurstYield when DisplayHost hop is pending"
+    );
+    assert_eq!(
+        fairness_after, fairness_before,
+        "BetweenCommands must not fall back to FairnessSlice"
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "DisplayHost drain stalled unexpectedly: {elapsed:?}"
+    );
+    assert_eq!(
+        focus_count.load(Ordering::Relaxed),
+        1,
+        "CountingDisplayHost::focus_gui_frame must execute during BetweenCommands drain"
+    );
+    assert!(
+        !control.has_pending_host_service(),
+        "pending_host_service_fast must clear after drain"
+    );
+
+    {
+        let authority = HostOwnerAuthority::from_serial_context(&ctx);
+        let (settlement, leases) = control
+            .take_parallel_host_settlement(&authority, target, key)
+            .expect("DisplayHost settlement ready");
+        assert!(leases.is_empty());
+        assert!(
+            matches!(
+                settlement,
+                transport::NativeSettlement::Completed(NativeOutcome::Reply(
+                    NativeReply::Returned(_)
+                ))
+            ),
+            "unexpected DisplayHost settlement: {settlement:?}"
+        );
+    }
+    control.unregister_parallel(synthetic_owner);
+
+    drop(guard);
+    ctx.unbind_to(outer);
+    ctx.command_loop_mut().recursive_depth = 0;
+    ctx.command_loop_mut().running = false;
+    ctx.green_teardown();
+}
+
+/// Step 11 P3 Condition 4 (Row 4c — `IdleWindow::BetweenCommands` early break):
+/// While Main is inside `green_fairness_slice(5 s)` (`IdleWindow::BetweenCommands`),
+/// a live parallel owner submits a `DisplayHost` hop (and in a second pass, a
+/// `MainJob`). `submit_parallel_host_request` syncs `pending_host_service_fast`
+/// under lock and calls `metadata_changed.notify_all()`, breaking the 5 s
+/// fairness slice early and draining the service immediately.
+#[test]
+fn p3_idle_window_between_commands_breaks_early_when_host_service_arrives() {
+    use std::sync::atomic::AtomicUsize;
+
+    let _watchdog = Watchdog::arm("P3 Condition 4 IdleWindow::BetweenCommands early break");
+    let mut ctx = hosted();
+    let focus_count = Arc::new(AtomicUsize::new(0));
+    ctx.set_display_host(Box::new(CountingDisplayHost {
+        focus_count: Arc::clone(&focus_count),
+        retire_count: Arc::new(AtomicUsize::new(0)),
+        destroy_count: Arc::new(AtomicUsize::new(0)),
+    }));
+    let (outer, guard) = enter_hosted_active_between_commands(&mut ctx);
+
+    // Pass 1: DisplayHost hop arrives during a 5 s FairnessSlice.
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(progn
+               (setq p3-iw-focus
+                     (neomacs-make-parallel-thread
+                      (lambda () (f8-focus-cancellable 7))
+                      \"p3-iw-focus\"))
+               (neomacs-thread-parallel-p p3-iw-focus))"
+        ),
+        "t"
+    );
+    let start1 = std::time::Instant::now();
+    ctx.green_fairness_slice(Duration::from_secs(5))
+        .expect("IdleWindow breaks early for DisplayHost hop");
+    let elapsed1 = start1.elapsed();
+    assert!(
+        elapsed1 < Duration::from_secs(2),
+        "IdleWindow::BetweenCommands must break early on DisplayHost hop, took {elapsed1:?}"
+    );
+    assert_eq!(eval(&mut ctx, "(thread-join p3-iw-focus)"), "t");
+    assert_eq!(focus_count.load(Ordering::Relaxed), 1);
+
+    // Pass 2: MainJob arrives during a 5 s FairnessSlice.
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(progn
+               (setq p3-iw-mj
+                     (neomacs-make-parallel-thread
+                      (lambda () (main-job-set-flag 404))
+                      \"p3-iw-mj\"))
+               (neomacs-thread-parallel-p p3-iw-mj))"
+        ),
+        "t"
+    );
+    let start2 = std::time::Instant::now();
+    ctx.green_fairness_slice(Duration::from_secs(5))
+        .expect("IdleWindow breaks early for MainJob");
+    let elapsed2 = start2.elapsed();
+    assert!(
+        elapsed2 < Duration::from_secs(2),
+        "IdleWindow::BetweenCommands must break early on MainJob, took {elapsed2:?}"
+    );
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(list (thread-join p3-iw-mj) neovm--main-job-run-count)"
+        ),
+        "((404 . t) 1)"
+    );
+
+    drop(guard);
+    ctx.unbind_to(outer);
+    ctx.command_loop_mut().recursive_depth = 0;
+    ctx.command_loop_mut().running = false;
+    ctx.green_teardown();
 }

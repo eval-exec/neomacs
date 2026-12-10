@@ -1,0 +1,31 @@
+error[E0596]: cannot borrow data in dereference of `BufferManagerMut<'_>` as mutable
+  --> tests/buffer_manager_view_ui/buffer_manager_view_cannot_switch_the_current_buffer.rs:15:5
+   |
+15 |     bm.switch_current(id);
+   |     ^^ cannot borrow as mutable
+   |
+   = help: trait `DerefMut` is required to modify through a dereference, but it is not implemented for `BufferManagerMut<'_>`
+
+error[E0596]: cannot borrow data in dereference of `BufferManagerMut<'_>` as mutable
+  --> tests/buffer_manager_view_ui/buffer_manager_view_cannot_switch_the_current_buffer.rs:16:5
+   |
+16 |     bm.switch_current_unrecorded(id);
+   |     ^^ cannot borrow as mutable
+   |
+   = help: trait `DerefMut` is required to modify through a dereference, but it is not implemented for `BufferManagerMut<'_>`
+
+error[E0596]: cannot borrow data in dereference of `BufferManagerMut<'_>` as mutable
+  --> tests/buffer_manager_view_ui/buffer_manager_view_cannot_switch_the_current_buffer.rs:17:5
+   |
+17 |     bm.set_current(id);
+   |     ^^ cannot borrow as mutable
+   |
+   = help: trait `DerefMut` is required to modify through a dereference, but it is not implemented for `BufferManagerMut<'_>`
+
+error[E0596]: cannot borrow data in dereference of `BufferManagerMut<'_>` as mutable
+  --> tests/buffer_manager_view_ui/buffer_manager_view_cannot_switch_the_current_buffer.rs:18:13
+   |
+18 |     let _ = bm.switch_current_as(id, neovm_core::buffer::BufferRecording::Recorded);
+   |             ^^ cannot borrow as mutable
+   |
+   = help: trait `DerefMut` is required to modify through a dereference, but it is not implemented for `BufferManagerMut<'_>`

@@ -1,0 +1,9 @@
+error[E0451]: fields `_brand` and `_not_send` of struct `neovm_core::load_turn_contract::LoadTurn` are private
+ --> tests/load_turn_ui/forge_a_turn.rs:8:9
+  |
+7 |     let forged = LoadTurn {
+  |                  -------- in this type
+8 |         _brand: PhantomData,
+  |         ^^^^^^ private field
+9 |         _not_send: PhantomData,
+  |         ^^^^^^^^^ private field

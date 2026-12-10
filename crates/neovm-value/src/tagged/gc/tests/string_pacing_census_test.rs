@@ -27,10 +27,10 @@ fn string_gc_pacing_counts_collectible_survivors_not_image_residents() {
                 header: GcHeader::new(HeapObjectKind::String),
                 data: LispString::from_utf8(&"mapped".repeat(1024)),
             }));
-            let mapped_cons = Box::into_raw(Box::new([ConsCell {
-                car: ConsWord::new(TaggedValue::NIL),
-                cdr_or_next: ConsCdrWord::new(TaggedValue::NIL),
-            }]));
+            let mapped_cons = Box::into_raw(Box::new([ConsCell::new_unattached_for_test(
+                TaggedValue::NIL,
+                TaggedValue::NIL,
+            )]));
             // SAFETY: initialized, stable fixture storage outlives this heap.
             unsafe {
                 heap.register_mapped_string_object(mapped, size_of::<StringObj>());

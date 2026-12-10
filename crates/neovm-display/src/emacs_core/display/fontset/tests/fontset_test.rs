@@ -1269,3 +1269,93 @@ fn stored_otf_spec_marks_non_symbol_langsys_unmatchable() {
     .expect("nil LANGSYS means the default langsys");
     assert_eq!(nil_langsys.langsys, StoredOtfLangsys::Default);
 }
+
+#[test]
+fn rendering_groups_for_fontset_char_matches_gnu_four_stage_order() {
+    crate::test_utils::init_test_tracing();
+    reset_fontset_registry();
+
+    let family_names = |entries: &[FontSpecEntry]| -> Vec<&'static str> {
+        entries
+            .iter()
+            .filter_map(|e| match e {
+                FontSpecEntry::Font(spec) => spec.family.map(resolve_sym),
+                FontSpecEntry::ExplicitNone => None,
+            })
+            .collect()
+    };
+
+    let custom = new_fontset(
+        "-*-*-*-*-*-*-*-*-*-*-*-*-fontset-fourstage",
+        &Value::NIL,
+        None,
+        None,
+        None,
+    )
+    .expect("create custom fontset");
+    set_fontset_font(
+        &Value::string(&custom),
+        &Value::fixnum('α' as i64),
+        &Value::string("CustomAlpha"),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("custom specific alpha");
+    set_fontset_font(
+        &Value::string(&custom),
+        &Value::NIL,
+        &Value::string("CustomFallback"),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("custom fallback");
+    set_fontset_font(
+        &Value::string(DEFAULT_FONTSET_NAME),
+        &Value::fixnum('β' as i64),
+        &Value::string("DefaultBeta"),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("default specific beta");
+    set_fontset_font(
+        &Value::string(DEFAULT_FONTSET_NAME),
+        &Value::NIL,
+        &Value::string("DefaultFallback"),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("default fallback");
+
+    // Custom fontset (by alias or canonical name) exposes 4 distinct GNU stages.
+    let g_beta = rendering_groups_for_fontset_char(Some("fontset-fourstage"), 'β');
+    assert!(g_beta.has_separate_default);
+    assert!(g_beta.base_specific.is_empty());
+    assert_eq!(family_names(&g_beta.default_specific), vec!["DefaultBeta"]);
+    assert_eq!(family_names(&g_beta.base_fallback), vec!["CustomFallback"]);
+    assert_eq!(
+        family_names(&g_beta.default_fallback),
+        vec!["DefaultFallback"]
+    );
+
+    // Default fontset, alias, None, and unknown names collapse to 2-stage default.
+    for arg in [
+        None,
+        Some(DEFAULT_FONTSET_NAME),
+        Some(DEFAULT_FONTSET_ALIAS),
+        Some("fontset-does-not-exist"),
+    ] {
+        let g = rendering_groups_for_fontset_char(arg, 'β');
+        assert!(!g.has_separate_default, "arg={arg:?}");
+        assert!(g.default_specific.is_empty());
+        assert!(g.default_fallback.is_empty());
+        assert_eq!(family_names(&g.base_specific), vec!["DefaultBeta"]);
+    }
+}

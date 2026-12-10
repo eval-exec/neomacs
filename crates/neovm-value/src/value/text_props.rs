@@ -491,7 +491,87 @@ fn plist_value_remove(plist: &mut Value, key: Value) -> bool {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct IntervalId(pub(crate) usize);
+pub(crate) struct IntervalId(usize, #[cfg(debug_assertions)] u64);
+
+impl IntervalId {
+    #[inline(always)]
+    fn assign(index: usize, node: &mut IntervalNode) -> Self {
+        #[cfg(debug_assertions)]
+        {
+            static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+            node.generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
+            assert_ne!(node.generation, 0, "interval ID generation exhausted");
+        }
+        Self::assigned(index, node)
+    }
+
+    #[inline(always)]
+    fn assigned(index: usize, _node: &IntervalNode) -> Self {
+        #[cfg(debug_assertions)]
+        {
+            Self(index, _node.generation)
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            Self(index)
+        }
+    }
+
+    #[inline(always)]
+    fn assert_current(self, _node: &IntervalNode) {
+        #[cfg(debug_assertions)]
+        assert_eq!(_node.generation, self.1, "stale interval ID {}", self.0);
+    }
+}
+
+impl std::ops::Index<IntervalId> for Vec<IntervalNode> {
+    type Output = IntervalNode;
+
+    #[inline(always)]
+    fn index(&self, id: IntervalId) -> &IntervalNode {
+        let node = &self[id.0];
+        id.assert_current(node);
+        node
+    }
+}
+
+impl std::ops::IndexMut<IntervalId> for Vec<IntervalNode> {
+    #[inline(always)]
+    fn index_mut(&mut self, id: IntervalId) -> &mut IntervalNode {
+        let node = &mut self[id.0];
+        id.assert_current(node);
+        node
+    }
+}
+
+#[derive(Debug, Default)]
+struct IntervalIdMemo {
+    index: AtomicUsize,
+    #[cfg(debug_assertions)]
+    generation: AtomicU64,
+}
+
+impl IntervalIdMemo {
+    #[inline(always)]
+    fn load(&self) -> IntervalId {
+        let index = self.index.load(Ordering::Relaxed);
+        #[cfg(debug_assertions)]
+        {
+            IntervalId(index, self.generation.load(Ordering::Relaxed))
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            IntervalId(index)
+        }
+    }
+
+    #[inline(always)]
+    fn store(&self, id: IntervalId) {
+        self.index.store(id.0, Ordering::Relaxed);
+        #[cfg(debug_assertions)]
+        self.generation.store(id.1, Ordering::Relaxed);
+    }
+}
 
 /// Internal interval node.
 ///
@@ -501,6 +581,8 @@ pub(crate) struct IntervalId(pub(crate) usize);
 /// minus the left and right subtree lengths, just like GNU's `LENGTH` macro.
 #[derive(Clone, Debug)]
 pub(crate) struct IntervalNode {
+    #[cfg(debug_assertions)]
+    generation: u64,
     total_length: CharLen,
     position: CharPos0,
     left: Option<IntervalId>,
@@ -522,6 +604,8 @@ impl IntervalNode {
         let (front_sticky, rear_sticky, write_protect, visible, has_syntax_prop) =
             Self::extract_cached(plist);
         Self {
+            #[cfg(debug_assertions)]
+            generation: 0,
             total_length: length,
             position,
             left: None,
@@ -548,6 +632,8 @@ impl IntervalNode {
         plist: IntervalPlist,
     ) -> Self {
         Self {
+            #[cfg(debug_assertions)]
+            generation: 0,
             total_length: length,
             position,
             left: None,
@@ -714,28 +800,34 @@ impl IntervalRun {
     }
 }
 
-/// GNU `intervals_consed` (`src/alloc.c:7442`) counts every interval node
-/// allocated, and the sweep leaves `gcstat.total_intervals` at the live count.
-/// Neo's nodes are owned by trees rather than swept individually. Every node
-/// is charged when its tree allocates it (insertion or a deep clone) through
-/// the per-mutator [`crate::value::add_wrapping`] path, so parallel owners do
-/// not contend on one process-wide counter; the drop credit stays global
-/// because a tree can be dropped on any thread and drops are rare compared
-/// with allocations.
-static INTERVALS_DROPPED: AtomicU64 = AtomicU64::new(0);
+/// GNU counts every logical allocation, including reused slots, and reports
+/// the live count after sweep (alloc.c:`make_interval`, `sweep_intervals`).
+/// Retirements published by mutators at a statistics read or owner handoff.
+static INTERVALS_RETIRED: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn publish_interval_retirements(count: u64) {
+    if count != 0 {
+        INTERVALS_RETIRED.fetch_add(count, Ordering::Relaxed);
+    }
+}
 
 /// Nodes still owned by a live interval tree, given the allocated total (the
 /// `Intervals` slot of the per-mutator memory-use accounting, summed over
 /// owners by the caller).
 #[inline]
 pub(crate) fn intervals_live_from(allocated: u64) -> u64 {
-    allocated.saturating_sub(INTERVALS_DROPPED.load(Ordering::Relaxed))
+    crate::value::flush_interval_retirements();
+    allocated.saturating_sub(INTERVALS_RETIRED.load(Ordering::Relaxed))
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct IntervalTree {
     root: Option<IntervalId>,
     pub(crate) nodes: Vec<IntervalNode>,
+    /// Vacant slots are unreachable from root. Their parent field links the
+    /// free list, as in GNU's interval allocator.
+    free_head: Option<IntervalId>,
+    free_len: usize,
     /// Positional last-descent memo for `find_id`: `(start, end, id)` of the most
     /// recently located interval, tagged with the tree version it was valid for.
     /// A lookup that lands inside `[start, end)` returns in O(1) instead of
@@ -746,9 +838,8 @@ pub(crate) struct IntervalTree {
     ///
     /// Stored as plain atomics (not a `Cell`) because `TextPropertyTable` once
     /// backed a process-wide empty sentinel; it holds Lisp values and is now
-    /// confined to its mutator thread like them. `version` is bumped by the
-    /// three in-place structural/positional mutators (`push_node`,
-    /// `add_length_to_ancestors`, `delete_node`); a lookup trusts the memo only
+    /// confined to its mutator thread like them. Structural and positional
+    /// edits bump `version`. A lookup trusts the memo only
     /// when `cache_gen == gen`, so any such mutation invalidates it. Plist-value
     /// changes (`set_node_plist`) deliberately do NOT bump `version`: they move no
     /// interval boundary, the `pos -> interval` mapping is unchanged, and the
@@ -760,18 +851,16 @@ pub(crate) struct IntervalTree {
     cache_gen: MemoGeneration,
     cache_start: AtomicUsize,
     cache_end: AtomicUsize,
-    cache_id: AtomicUsize,
+    cache_id: IntervalIdMemo,
     /// In-order-last node memo for `prune_trailing_empty_intervals`, keyed by
     /// `version` exactly like the find memo (see `rightmost_id_memo`).
     rightmost_gen: MemoGeneration,
-    rightmost_id_cache: AtomicUsize,
+    rightmost_id_cache: IntervalIdMemo,
 }
 
 impl Drop for IntervalTree {
     fn drop(&mut self) {
-        // Nodes are append-only inside one tree (`delete_node` only unlinks),
-        // so the whole vector leaves the live interval count together.
-        INTERVALS_DROPPED.fetch_add(self.nodes.len() as u64, Ordering::Relaxed);
+        self.credit_remaining_live_nodes();
     }
 }
 
@@ -816,23 +905,24 @@ impl Default for MemoGeneration {
 
 impl Clone for IntervalTree {
     fn clone(&self) -> Self {
-        // A deep clone owns a new node for every source node (GNU
-        // `copy_intervals` likewise allocates copied intervals).
+        // Vacant slots are copied to keep the links stable but carry no charge.
         crate::value::add_wrapping(
             crate::tagged::gc::MemoryUseCountSlot::Intervals,
-            self.nodes.len() as u64,
+            self.live_node_count() as u64,
         );
         // A clone starts with a fresh (empty) memo; it will populate its own.
         Self {
             root: self.root,
             nodes: self.nodes.clone(),
+            free_head: self.free_head,
+            free_len: self.free_len,
             version: AtomicU64::new(0),
             cache_gen: MemoGeneration::default(),
             cache_start: AtomicUsize::new(0),
             cache_end: AtomicUsize::new(0),
-            cache_id: AtomicUsize::new(0),
+            cache_id: IntervalIdMemo::default(),
             rightmost_gen: MemoGeneration::default(),
-            rightmost_id_cache: AtomicUsize::new(0),
+            rightmost_id_cache: IntervalIdMemo::default(),
         }
     }
 }
@@ -916,7 +1006,7 @@ impl<'a> Iterator for IntervalCursor<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         let (start, id) = self.next?;
         let end = self.tree.interval_end(start, id);
-        let node = &self.tree.nodes[id.0];
+        let node = &self.tree.nodes[id];
         self.next = self.tree.next_id(id).map(|next_id| (end, next_id));
         Some((start, end, node))
     }
@@ -938,7 +1028,7 @@ impl<'a> Iterator for ReverseIntervalCursor<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         let (start, id) = self.next?;
         let end = self.tree.interval_end(start, id);
-        let node = &self.tree.nodes[id.0];
+        let node = &self.tree.nodes[id];
         self.next = self.tree.prev_id(id).map(|prev_id| {
             let prev_start = start.saturating_sub_len(self.tree.node_len(prev_id));
             (prev_start, prev_id)
@@ -1026,11 +1116,12 @@ impl IntervalTree {
         }
 
         let mid = start + (end - start) / 2;
-        let id = IntervalId(self.nodes.len());
+        let mut node = runs[mid].to_node();
+        let id = IntervalId::assign(self.nodes.len(), &mut node);
         // GNU `intervals-consed` (`src/alloc.c:7442`) counts every interval
         // node allocated; this balanced build is one allocation site.
         crate::value::add_wrapping(crate::tagged::gc::MemoryUseCountSlot::Intervals, 1);
-        self.nodes.push(runs[mid].to_node());
+        self.nodes.push(node);
 
         let left = self.build_balanced(runs, start, mid, Some(id));
         let right = self.build_balanced(runs, mid + 1, end, Some(id));
@@ -1038,7 +1129,7 @@ impl IntervalTree {
         let left_len = self.subtree_len(left);
         let right_len = self.subtree_len(right);
         let node_len = runs[mid].len().get();
-        let node = &mut self.nodes[id.0];
+        let node = &mut self.nodes[id];
         node.left = left;
         node.right = right;
         node.parent = parent;
@@ -1054,17 +1145,17 @@ impl IntervalTree {
 
     fn len(&self) -> CharLen {
         self.root
-            .map(|root| self.nodes[root.0].total_length)
+            .map(|root| self.nodes[root].total_length)
             .unwrap_or(CharLen::ZERO)
     }
 
     fn subtree_len(&self, id: Option<IntervalId>) -> CharLen {
-        id.map(|id| self.nodes[id.0].total_length)
+        id.map(|id| self.nodes[id].total_length)
             .unwrap_or(CharLen::ZERO)
     }
 
     fn node_len(&self, id: IntervalId) -> CharLen {
-        let node = &self.nodes[id.0];
+        let node = &self.nodes[id];
         CharLen::new(
             node.total_length.get()
                 - self.subtree_len(node.left).get()
@@ -1072,18 +1163,114 @@ impl IntervalTree {
         )
     }
 
-    fn push_node(&mut self, node: IntervalNode) -> IntervalId {
+    fn push_node(&mut self, mut node: IntervalNode) -> IntervalId {
         self.invalidate_find_cache();
-        let id = IntervalId(self.nodes.len());
-        // GNU `intervals-consed` counts every interval node allocated; a split
-        // or a fresh insertion creates one here.
+        // GNU's allocation counter advances even when it reuses a slot.
         crate::value::add_wrapping(crate::tagged::gc::MemoryUseCountSlot::Intervals, 1);
-        self.nodes.push(node);
-        id
+        if let Some(vacant) = self.free_head {
+            self.free_head = self.nodes[vacant.0].parent;
+            self.free_len -= 1;
+            let id = IntervalId::assign(vacant.0, &mut node);
+            self.nodes[vacant.0] = node;
+            id
+        } else {
+            let id = IntervalId::assign(self.nodes.len(), &mut node);
+            self.nodes.push(node);
+            id
+        }
+    }
+
+    fn live_node_count(&self) -> usize {
+        self.nodes.len() - self.free_len
+    }
+
+    fn credit_remaining_live_nodes(&self) {
+        let live = self.live_node_count();
+        if live != 0 {
+            crate::value::retire_intervals(live as u64);
+        }
+    }
+
+    /// Return a slot only after repairing the root and all links to it.
+    fn recycle_unlinked_node(&mut self, id: IntervalId) {
+        let vacant = &mut self.nodes[id];
+        vacant.left = None;
+        vacant.right = None;
+        vacant.parent = self.free_head;
+        vacant.total_length = CharLen::ZERO;
+        vacant.plist = Value::NIL;
+        #[cfg(debug_assertions)]
+        {
+            vacant.generation = 0;
+        }
+        // Position and cached flags are overwritten on reuse.
+        self.free_head = Some(id);
+        self.free_len += 1;
+        crate::value::retire_intervals(1);
+    }
+
+    fn release_arena(&mut self) {
+        self.credit_remaining_live_nodes();
+        self.invalidate_find_cache();
+        self.root = None;
+        self.nodes = Vec::new();
+        self.free_head = None;
+        self.free_len = 0;
+    }
+
+    /// Compact at the end of the edit, after temporary IDs fall out of use.
+    #[inline]
+    fn compact_if_sparse(&mut self) {
+        let live = self.live_node_count();
+        if self.free_len > live.saturating_mul(2) {
+            self.compact(live);
+        }
+    }
+
+    /// More than two vacant slots per live node pays for the linear copy.
+    /// Preserve the topology and plist handles without charging allocations.
+    #[cold]
+    fn compact(&mut self, live: usize) {
+        let Some(root) = self.root else {
+            self.release_arena();
+            return;
+        };
+
+        let mut dense = Vec::with_capacity(live);
+        let mut root_node = self.nodes[root].clone();
+        let new_root = IntervalId::assign(0, &mut root_node);
+        root_node.parent = None;
+        dense.push(root_node);
+        // Unvisited copies still hold source child IDs. Rewrite each pair as
+        // its children are queued, then publish the complete dense tree.
+        let mut index = 0;
+        while index < dense.len() {
+            let (left, right) = (dense[index].left, dense[index].right);
+            let parent = IntervalId::assigned(index, &dense[index]);
+            let mut copy_child = |child: IntervalId| {
+                let mut node = self.nodes[child].clone();
+                let new_id = IntervalId::assign(dense.len(), &mut node);
+                node.parent = Some(parent);
+                dense.push(node);
+                new_id
+            };
+            let left = left.map(&mut copy_child);
+            let right = right.map(&mut copy_child);
+            dense[index].left = left;
+            dense[index].right = right;
+            index += 1;
+        }
+        debug_assert_eq!(dense.len(), live);
+
+        self.invalidate_find_cache();
+        self.root = Some(new_root);
+        self.nodes = dense;
+        self.free_head = None;
+        self.free_len = 0;
     }
 
     fn leftmost_id(&self, mut id: IntervalId) -> IntervalId {
-        while let Some(left) = self.nodes[id.0].left {
+        while let Some(left) = self.nodes[id].left {
             id = left;
         }
         id
@@ -1093,13 +1280,13 @@ impl IntervalTree {
     /// (rightmost of the left subtree, else climb to the first right-child
     /// ancestor). O(1) amortized over a full reverse walk.
     fn prev_id(&self, id: IntervalId) -> Option<IntervalId> {
-        if let Some(left) = self.nodes[id.0].left {
+        if let Some(left) = self.nodes[id].left {
             return Some(self.rightmost_id(left));
         }
 
         let mut child = id;
-        while let Some(parent) = self.nodes[child.0].parent {
-            if self.nodes[parent.0].right == Some(child) {
+        while let Some(parent) = self.nodes[child].parent {
+            if self.nodes[parent].right == Some(child) {
                 return Some(parent);
             }
             child = parent;
@@ -1108,20 +1295,20 @@ impl IntervalTree {
     }
 
     fn rightmost_id(&self, mut id: IntervalId) -> IntervalId {
-        while let Some(right) = self.nodes[id.0].right {
+        while let Some(right) = self.nodes[id].right {
             id = right;
         }
         id
     }
 
     fn next_id(&self, id: IntervalId) -> Option<IntervalId> {
-        if let Some(right) = self.nodes[id.0].right {
+        if let Some(right) = self.nodes[id].right {
             return Some(self.leftmost_id(right));
         }
 
         let mut child = id;
-        while let Some(parent) = self.nodes[child.0].parent {
-            if self.nodes[parent.0].left == Some(child) {
+        while let Some(parent) = self.nodes[child].parent {
+            if self.nodes[parent].left == Some(child) {
                 return Some(parent);
             }
             child = parent;
@@ -1173,21 +1360,21 @@ impl IntervalTree {
     pub(crate) fn add_length_to_ancestors(&mut self, mut id: Option<IntervalId>, delta: isize) {
         self.invalidate_find_cache();
         while let Some(current) = id {
-            let total = &mut self.nodes[current.0].total_length;
+            let total = &mut self.nodes[current].total_length;
             if delta >= 0 {
                 *total = CharLen::new(total.get() + delta as usize);
             } else {
                 *total = CharLen::new(total.get() - (-delta) as usize);
             }
-            id = self.nodes[current.0].parent;
+            id = self.nodes[current].parent;
         }
     }
 
     /// Node `id`, reached through `root` or another node's link, without
-    /// the bounds check. Every id a tree holds was minted by `push_node` as
-    /// the index it pushed at, and `nodes` only grows -- `delete_node`
-    /// unlinks a node and leaves its slot in place, and a rebuilt tree comes
-    /// with its own `nodes` -- so a linked id is always in bounds. The
+    /// the bounds check. Linked IDs index occupied slots. Retirement unlinks
+    /// each slot before reuse, and compaction remaps every link before
+    /// replacing the arena. Compaction runs at edit boundaries after temporary
+    /// IDs are no longer used, and invalidates both memo generations. The
     /// balancing code below is the one user: it reads and rewrites a handful
     /// of neighbouring nodes per step, and the checks were over a quarter of
     /// its instructions on org's put path.
@@ -1195,7 +1382,9 @@ impl IntervalTree {
     fn linked(&self, id: IntervalId) -> &IntervalNode {
         debug_assert!(id.0 < self.nodes.len(), "unlinked interval id {}", id.0);
         // SAFETY: a linked id is in bounds (see above).
-        unsafe { self.nodes.get_unchecked(id.0) }
+        let node = unsafe { self.nodes.get_unchecked(id.0) };
+        id.assert_current(node);
+        node
     }
 
     /// [`Self::linked`], mutably.
@@ -1203,7 +1392,9 @@ impl IntervalTree {
     fn linked_mut(&mut self, id: IntervalId) -> &mut IntervalNode {
         debug_assert!(id.0 < self.nodes.len(), "unlinked interval id {}", id.0);
         // SAFETY: a linked id is in bounds (see `linked`).
-        unsafe { self.nodes.get_unchecked_mut(id.0) }
+        let node = unsafe { self.nodes.get_unchecked_mut(id.0) };
+        id.assert_current(node);
+        node
     }
 
     /// `subtree_len` of a linked child.
@@ -1330,7 +1521,7 @@ impl IntervalTree {
     fn balance_upwards(&mut self, mut id: Option<IntervalId>) {
         while let Some(current) = id {
             let balanced = self.balance_an_interval(current);
-            id = self.nodes[balanced.0].parent;
+            id = self.nodes[balanced].parent;
             if id.is_none() {
                 self.root = Some(balanced);
             }
@@ -1361,7 +1552,7 @@ impl IntervalTree {
         loop {
             let balanced = self.balance_an_interval(id);
             let rotated = balanced != id;
-            match self.nodes[balanced.0].parent {
+            match self.nodes[balanced].parent {
                 Some(parent) if rotated => id = parent,
                 Some(_) => return,
                 None => {
@@ -1385,8 +1576,8 @@ impl IntervalTree {
 
         let rightmost = self.rightmost_id(self.root.expect("root checked above"));
         let id = self.push_node(IntervalNode::new(range.len(), range.start(), Value::NIL));
-        self.nodes[id.0].parent = Some(rightmost);
-        self.nodes[rightmost.0].right = Some(id);
+        self.nodes[id].parent = Some(rightmost);
+        self.nodes[rightmost].right = Some(id);
         self.add_length_to_ancestors(Some(rightmost), range.len().get() as isize);
         self.balance_upwards(Some(rightmost));
     }
@@ -1419,7 +1610,7 @@ impl IntervalTree {
         if pos == start {
             // At an interval boundary: splice a default interval in front of it.
             self.insert_default_node_before(Some(id), len);
-        } else if self.nodes[id.0].is_empty_plist() {
+        } else if self.nodes[id].is_empty_plist() {
             // Inside an interval with no properties: stretch it (and shift
             // everything after) by `len` -- O(log n), no new node.
             self.add_length_to_ancestors(Some(id), len.get() as isize);
@@ -1442,28 +1633,28 @@ impl IntervalTree {
         let d_id = self.push_node(IntervalNode::new(len, CharPos0::ZERO, Value::NIL));
         match before {
             Some(n) => {
-                if let Some(left) = self.nodes[n.0].left {
+                if let Some(left) = self.nodes[n].left {
                     let mut cur = left;
-                    while let Some(right) = self.nodes[cur.0].right {
+                    while let Some(right) = self.nodes[cur].right {
                         cur = right;
                     }
-                    self.nodes[cur.0].right = Some(d_id);
-                    self.nodes[d_id.0].parent = Some(cur);
+                    self.nodes[cur].right = Some(d_id);
+                    self.nodes[d_id].parent = Some(cur);
                 } else {
-                    self.nodes[n.0].left = Some(d_id);
-                    self.nodes[d_id.0].parent = Some(n);
+                    self.nodes[n].left = Some(d_id);
+                    self.nodes[d_id].parent = Some(n);
                 }
             }
             None => {
                 let mut cur = self.root.expect("non-empty tree");
-                while let Some(right) = self.nodes[cur.0].right {
+                while let Some(right) = self.nodes[cur].right {
                     cur = right;
                 }
-                self.nodes[cur.0].right = Some(d_id);
-                self.nodes[d_id.0].parent = Some(cur);
+                self.nodes[cur].right = Some(d_id);
+                self.nodes[d_id].parent = Some(cur);
             }
         }
-        let parent = self.nodes[d_id.0].parent;
+        let parent = self.nodes[d_id].parent;
         self.add_length_to_ancestors(parent, len.get() as isize);
         self.balance_upwards(parent);
     }
@@ -1555,16 +1746,16 @@ impl IntervalTree {
 
         let offset = pos.saturating_offset_from(start);
         let new_len = len.saturating_sub(offset);
-        let old_right = self.nodes[id.0].right;
-        let plist = copy_plist_value(self.nodes[id.0].plist);
+        let old_right = self.nodes[id].right;
+        let plist = copy_plist_value(self.nodes[id].plist);
         let mut new = IntervalNode::with_cached(
             new_len,
             pos,
-            self.nodes[id.0].front_sticky,
-            self.nodes[id.0].rear_sticky,
-            self.nodes[id.0].write_protect,
-            self.nodes[id.0].visible,
-            self.nodes[id.0].has_syntax_prop,
+            self.nodes[id].front_sticky,
+            self.nodes[id].rear_sticky,
+            self.nodes[id].write_protect,
+            self.nodes[id].visible,
+            self.nodes[id].has_syntax_prop,
             plist,
         );
         new.parent = Some(id);
@@ -1573,9 +1764,9 @@ impl IntervalTree {
         let new_id = self.push_node(new);
 
         if let Some(old_right) = old_right {
-            self.nodes[old_right.0].parent = Some(new_id);
+            self.nodes[old_right].parent = Some(new_id);
         }
-        self.nodes[id.0].right = Some(new_id);
+        self.nodes[id].right = Some(new_id);
         self.balance_upwards(Some(id));
         self.find_id(pos).map(|(_, id)| id)
     }
@@ -1598,7 +1789,7 @@ impl IntervalTree {
         let offset = pos.saturating_offset_from(node_start);
         debug_assert!(!offset.is_empty() && offset < len);
         let new_len = len.saturating_sub(offset);
-        let old_right = self.nodes[id.0].right;
+        let old_right = self.nodes[id].right;
         right.position = pos;
         right.parent = Some(id);
         right.left = None;
@@ -1606,16 +1797,16 @@ impl IntervalTree {
         right.total_length = CharLen::new(new_len.get() + self.subtree_len(old_right).get());
         let new_id = self.push_node(right);
         if let Some(old_right) = old_right {
-            self.nodes[old_right.0].parent = Some(new_id);
+            self.nodes[old_right].parent = Some(new_id);
         }
-        self.nodes[id.0].right = Some(new_id);
+        self.nodes[id].right = Some(new_id);
         new_id
     }
 
     /// A detached node carrying `id`'s cached flags and `plist` (the shape a
     /// raw split hands to the remainder that keeps its plist object).
     fn node_shaped_like(&self, id: IntervalId, plist: IntervalPlist) -> IntervalNode {
-        let node = &self.nodes[id.0];
+        let node = &self.nodes[id];
         IntervalNode::with_cached(
             CharLen::ZERO,
             CharPos0::ZERO,
@@ -1632,7 +1823,7 @@ impl IntervalTree {
     /// copy of `run`'s) and `run`'s cached flags, which depend only on the
     /// plist's content.
     fn set_node_plist_from_run(&mut self, id: IntervalId, run: &IntervalRun, plist: IntervalPlist) {
-        let node = &mut self.nodes[id.0];
+        let node = &mut self.nodes[id];
         node.plist = plist;
         node.front_sticky = run.front_sticky;
         node.rear_sticky = run.rear_sticky;
@@ -1680,13 +1871,13 @@ impl IntervalTree {
         // existing node and at the end.
         let mut spine: Vec<IntervalId> = Vec::new();
         if seat_start < start {
-            let original = self.nodes[id.0].plist;
+            let original = self.nodes[id].plist;
             let right = self.node_shaped_like(id, original);
             let right_id = self.split_node_right_raw(id, node_start, start, right);
             if !original.is_nil() {
                 // Same content, so the cached flags stay valid.
-                self.nodes[id.0].plist = copy_plist_value(original);
-                new_root(self.nodes[id.0].plist);
+                self.nodes[id].plist = copy_plist_value(original);
+                new_root(self.nodes[id].plist);
             }
             id = right_id;
             node_start = start;
@@ -1715,7 +1906,7 @@ impl IntervalTree {
                 let fresh = copy_plist_value(run.plist);
                 new_root(fresh);
                 if node_end > run_end {
-                    let original = self.nodes[id.0].plist;
+                    let original = self.nodes[id].plist;
                     let right = self.node_shaped_like(id, original);
                     let right_id = self.split_node_right_raw(id, node_start, run_end, right);
                     self.set_node_plist_from_run(id, run, fresh);
@@ -1754,11 +1945,11 @@ impl IntervalTree {
         let (Some(&first), Some(&last)) = (spine.first(), spine.last()) else {
             return;
         };
-        let Some(anchor) = self.nodes[first.0].parent else {
+        let Some(anchor) = self.nodes[first].parent else {
             return;
         };
-        debug_assert_eq!(self.nodes[anchor.0].right, Some(first));
-        let tail = self.nodes[last.0].right;
+        debug_assert_eq!(self.nodes[anchor].right, Some(first));
+        let tail = self.nodes[last].right;
         // Own lengths are derived from `total_length` minus the children's, so
         // capture them before any link changes.
         let lens: Vec<usize> = spine.iter().map(|&id| self.node_len(id).get()).collect();
@@ -1780,13 +1971,13 @@ impl IntervalTree {
             let (left, left_total) = build(tree, spine, lens, tail, lo, mid, Some(id));
             let (right, right_total) = if mid + 1 == spine.len() {
                 if let Some(tail) = tail {
-                    tree.nodes[tail.0].parent = Some(id);
+                    tree.nodes[tail].parent = Some(id);
                 }
                 (tail, tree.subtree_len(tail).get())
             } else {
                 build(tree, spine, lens, tail, mid + 1, hi, Some(id))
             };
-            let node = &mut tree.nodes[id.0];
+            let node = &mut tree.nodes[id];
             node.left = left;
             node.right = right;
             node.parent = parent;
@@ -1799,7 +1990,7 @@ impl IntervalTree {
             total,
             lens.iter().sum::<usize>() + self.subtree_len(tail).get()
         );
-        self.nodes[anchor.0].right = root;
+        self.nodes[anchor].right = root;
         self.invalidate_find_cache();
         self.balance_upwards(Some(anchor));
     }
@@ -1807,7 +1998,7 @@ impl IntervalTree {
     #[cfg(any(test, feature = "test-support"))]
     fn assert_invariants_for_test(&self) {
         fn walk(tree: &IntervalTree, id: IntervalId, parent: Option<IntervalId>) -> (usize, usize) {
-            let node = &tree.nodes[id.0];
+            let node = &tree.nodes[id];
             assert_eq!(node.parent, parent, "parent link of node {}", id.0);
             let (left_total, left_depth) = node
                 .left
@@ -1888,7 +2079,7 @@ impl IntervalTree {
     }
 
     pub(crate) fn set_node_plist(&mut self, id: IntervalId, plist: Value) {
-        let node = &mut self.nodes[id.0];
+        let node = &mut self.nodes[id];
         node.plist = plist;
         node.refresh_cache();
     }
@@ -1912,7 +2103,7 @@ impl IntervalTree {
         let Some((_, id)) = self.find_id(prev) else {
             return Value::NIL;
         };
-        let node = &self.nodes[id.0];
+        let node = &self.nodes[id];
         if node.is_empty_plist() {
             return Value::NIL;
         }
@@ -1923,25 +2114,25 @@ impl IntervalTree {
 
     fn delete_node(&mut self, id: IntervalId) -> Option<IntervalId> {
         self.invalidate_find_cache();
-        let left = self.nodes[id.0].left;
-        let right = self.nodes[id.0].right;
+        let left = self.nodes[id].left;
+        let right = self.nodes[id].right;
 
         match (left, right) {
             (None, None) => None,
             (Some(left), None) => Some(left),
             (None, Some(right)) => Some(right),
             (Some(migrate), Some(right)) => {
-                let migrate_len = self.nodes[migrate.0].total_length;
+                let migrate_len = self.nodes[migrate].total_length;
                 let mut cursor = right;
-                self.nodes[cursor.0].total_length =
-                    self.nodes[cursor.0].total_length.add_len(migrate_len);
-                while let Some(left) = self.nodes[cursor.0].left {
+                self.nodes[cursor].total_length =
+                    self.nodes[cursor].total_length.add_len(migrate_len);
+                while let Some(left) = self.nodes[cursor].left {
                     cursor = left;
-                    self.nodes[cursor.0].total_length =
-                        self.nodes[cursor.0].total_length.add_len(migrate_len);
+                    self.nodes[cursor].total_length =
+                        self.nodes[cursor].total_length.add_len(migrate_len);
                 }
-                self.nodes[cursor.0].left = Some(migrate);
-                self.nodes[migrate.0].parent = Some(cursor);
+                self.nodes[cursor].left = Some(migrate);
+                self.nodes[migrate].parent = Some(cursor);
                 Some(right)
             }
         }
@@ -2010,13 +2201,13 @@ impl IntervalTree {
     /// partition shape is preserved, as `normalize_runs_preserving_shape`
     /// preserves it).
     fn plists_mergeable(&self, left: IntervalId, right: IntervalId) -> bool {
-        let left_plist = self.nodes[left.0].plist;
+        let left_plist = self.nodes[left].plist;
         if left_plist.is_nil() {
             return false;
         }
         plists_equal_eq(
             &plist_pairs(left_plist),
-            &plist_pairs(self.nodes[right.0].plist),
+            &plist_pairs(self.nodes[right].plist),
         )
     }
 
@@ -2028,7 +2219,7 @@ impl IntervalTree {
     pub(crate) fn merge_into_predecessor(&mut self, left: IntervalId, right: IntervalId) {
         debug_assert_eq!(self.next_id(left), Some(right));
         let absorbed = self.node_len(right);
-        let parent = self.nodes[right.0].parent;
+        let parent = self.nodes[right].parent;
         self.add_length_to_ancestors(Some(left), absorbed.get() as isize);
         self.add_length_to_ancestors(Some(right), -(absorbed.get() as isize));
         self.delete_zero_length_interval(right);
@@ -2037,33 +2228,27 @@ impl IntervalTree {
 
     fn delete_zero_length_interval(&mut self, id: IntervalId) {
         debug_assert_eq!(self.node_len(id), CharLen::ZERO);
-        let parent = self.nodes[id.0].parent;
+        let parent = self.nodes[id].parent;
         let replacement = self.delete_node(id);
 
         if let Some(parent) = parent {
-            if self.nodes[parent.0].left == Some(id) {
-                self.nodes[parent.0].left = replacement;
+            if self.nodes[parent].left == Some(id) {
+                self.nodes[parent].left = replacement;
             } else {
-                debug_assert_eq!(self.nodes[parent.0].right, Some(id));
-                self.nodes[parent.0].right = replacement;
+                debug_assert_eq!(self.nodes[parent].right, Some(id));
+                self.nodes[parent].right = replacement;
             }
             if let Some(replacement) = replacement {
-                self.nodes[replacement.0].parent = Some(parent);
+                self.nodes[replacement].parent = Some(parent);
             }
         } else {
             self.root = replacement;
             if let Some(replacement) = replacement {
-                self.nodes[replacement.0].parent = None;
+                self.nodes[replacement].parent = None;
             }
         }
 
-        let node = &mut self.nodes[id.0];
-        node.left = None;
-        node.right = None;
-        node.parent = None;
-        node.total_length = CharLen::ZERO;
-        node.plist = Value::NIL;
-        node.refresh_cache();
+        self.recycle_unlinked_node(id);
     }
 
     fn interval_deletion_adjustment(
@@ -2076,32 +2261,32 @@ impl IntervalTree {
             return CharLen::ZERO;
         }
 
-        let left_len = self.subtree_len(self.nodes[id.0].left);
+        let left_len = self.subtree_len(self.nodes[id].left);
         if from < left_len {
-            let left = self.nodes[id.0]
+            let left = self.nodes[id]
                 .left
                 .expect("left branch length requires a left child");
             let subtract = self.interval_deletion_adjustment(left, from, amount);
-            self.nodes[id.0].total_length = self.nodes[id.0].total_length.saturating_sub(subtract);
+            self.nodes[id].total_length = self.nodes[id].total_length.saturating_sub(subtract);
             return subtract;
         }
 
-        let total_len = self.nodes[id.0].total_length;
-        let right_len = self.subtree_len(self.nodes[id.0].right);
+        let total_len = self.nodes[id].total_length;
+        let right_len = self.subtree_len(self.nodes[id].right);
         let right_start = total_len.saturating_sub(right_len);
         if from >= right_start {
-            let right = self.nodes[id.0]
+            let right = self.nodes[id]
                 .right
                 .expect("right branch length requires a right child");
             let subtract =
                 self.interval_deletion_adjustment(right, from.saturating_sub(right_start), amount);
-            self.nodes[id.0].total_length = self.nodes[id.0].total_length.saturating_sub(subtract);
+            self.nodes[id].total_length = self.nodes[id].total_length.saturating_sub(subtract);
             return subtract;
         }
 
         let subtract = right_start.saturating_sub(from).min(amount);
 
-        self.nodes[id.0].total_length = self.nodes[id.0].total_length.saturating_sub(subtract);
+        self.nodes[id].total_length = self.nodes[id].total_length.saturating_sub(subtract);
         if self.node_len(id).is_empty() {
             self.delete_zero_length_interval(id);
         }
@@ -2123,16 +2308,16 @@ impl IntervalTree {
 
         let mut left_to_delete = end.min(tree_len).saturating_sub(start);
         if left_to_delete == tree_len {
-            self.root = None;
+            self.release_arena();
             return;
         }
 
         while !left_to_delete.is_empty() {
             let Some(root) = self.root else {
-                return;
+                break;
             };
-            if left_to_delete == self.nodes[root.0].total_length {
-                self.root = None;
+            if left_to_delete == self.nodes[root].total_length {
+                self.release_arena();
                 return;
             }
             let deleted = self.interval_deletion_adjustment(root, start, left_to_delete);
@@ -2150,30 +2335,29 @@ impl IntervalTree {
             return None;
         }
 
-        if let Some(left) = self.nodes[id.0].left {
+        if let Some(left) = self.nodes[id].left {
             let mut predecessor = left;
-            while let Some(right) = self.nodes[predecessor.0].right {
-                self.nodes[predecessor.0].total_length =
-                    self.nodes[predecessor.0].total_length.add_len(absorb);
+            while let Some(right) = self.nodes[predecessor].right {
+                self.nodes[predecessor].total_length =
+                    self.nodes[predecessor].total_length.add_len(absorb);
                 predecessor = right;
             }
-            self.nodes[predecessor.0].total_length =
-                self.nodes[predecessor.0].total_length.add_len(absorb);
+            self.nodes[predecessor].total_length =
+                self.nodes[predecessor].total_length.add_len(absorb);
             self.delete_zero_length_interval(id);
             return Some(predecessor);
         }
 
-        self.nodes[id.0].total_length = self.nodes[id.0].total_length.saturating_sub(absorb);
+        self.nodes[id].total_length = self.nodes[id].total_length.saturating_sub(absorb);
         let mut predecessor = id;
-        while let Some(parent) = self.nodes[predecessor.0].parent {
-            if self.nodes[parent.0].right == Some(predecessor) {
+        while let Some(parent) = self.nodes[predecessor].parent {
+            if self.nodes[parent].right == Some(predecessor) {
                 self.delete_zero_length_interval(id);
                 return Some(parent);
             }
             predecessor = parent;
-            self.nodes[predecessor.0].total_length = self.nodes[predecessor.0]
-                .total_length
-                .saturating_sub(absorb);
+            self.nodes[predecessor].total_length =
+                self.nodes[predecessor].total_length.saturating_sub(absorb);
         }
 
         None
@@ -2183,43 +2367,43 @@ impl IntervalTree {
         let root = self.root?;
         let id = self.rightmost_id(root);
         let removed_len = self.node_len(id);
-        let left = self.nodes[id.0].left;
-        let parent = self.nodes[id.0].parent;
+        let left = self.nodes[id].left;
+        let parent = self.nodes[id].parent;
 
         if let Some(parent) = parent {
-            debug_assert_eq!(self.nodes[parent.0].right, Some(id));
-            self.nodes[parent.0].right = left;
+            debug_assert_eq!(self.nodes[parent].right, Some(id));
+            self.nodes[parent].right = left;
             if let Some(left) = left {
-                self.nodes[left.0].parent = Some(parent);
+                self.nodes[left].parent = Some(parent);
             }
             self.add_length_to_ancestors(Some(parent), -(removed_len.get() as isize));
             self.balance_upwards(Some(parent));
         } else {
             self.root = left;
             if let Some(left) = left {
-                self.nodes[left.0].parent = None;
+                self.nodes[left].parent = None;
             }
             // The other branch bumps `version` through `add_length_to_ancestors`;
             // removing the root itself is just as structural.
             self.invalidate_find_cache();
         }
 
+        self.recycle_unlinked_node(id);
         Some(removed_len)
     }
 
     /// The in-order-last interval, memoized against the structural `version`.
-    /// Rotations preserve in-order and node ids are arena-stable, so only an
-    /// insertion or deletion — each of which bumps `version` — can change which
-    /// node is rightmost. The per-put trailing prune (an insert can leave a
-    /// default tail that a later put must drop) thus costs one node read in the
-    /// steady state instead of a right-spine walk from the root on every put.
+    /// Rotations preserve in-order and node IDs. Insertions and deletions can
+    /// change the rightmost node, and compaction bumps `version` to invalidate
+    /// remapped IDs. The per-put trailing prune costs one node read in the
+    /// steady state, avoiding a right-spine walk on every put.
     fn rightmost_id_memo(&self, root: IntervalId) -> IntervalId {
         let version = self.version.load(Ordering::Relaxed);
         if self.rightmost_gen.get() == version {
-            return IntervalId(self.rightmost_id_cache.load(Ordering::Relaxed));
+            return self.rightmost_id_cache.load();
         }
         let id = self.rightmost_id(root);
-        self.rightmost_id_cache.store(id.0, Ordering::Relaxed);
+        self.rightmost_id_cache.store(id);
         self.rightmost_gen.set(version);
         id
     }
@@ -2227,7 +2411,7 @@ impl IntervalTree {
     fn prune_trailing_empty_intervals(&mut self) {
         while let Some(root) = self.root {
             let rightmost = self.rightmost_id_memo(root);
-            if !self.nodes[rightmost.0].is_empty_plist() {
+            if !self.nodes[rightmost].is_empty_plist() {
                 break;
             }
             self.remove_rightmost_interval();
@@ -2240,7 +2424,7 @@ impl IntervalTree {
         };
         #[cfg(any(test, feature = "test-support"))]
         TEXT_PROPERTY_ROOT_NODE_VISITS.with(|visits| visits.set(visits.get() + 1));
-        let node = &self.nodes[id.0];
+        let node = &self.nodes[id];
         self.live_plists(node.left, f);
         f(node.plist);
         self.live_plists(node.right, f);
@@ -2261,7 +2445,7 @@ impl IntervalTree {
         let Some(id) = id else {
             return base;
         };
-        let node = &self.nodes[id.0];
+        let node = &self.nodes[id];
         let after_left = self.push_runs(node.left, base, runs);
         let length = self.node_len(id);
         runs.push(IntervalRun::from_node(after_left, node, length));
@@ -2270,7 +2454,7 @@ impl IntervalTree {
 
     fn find(&self, pos: CharPos0) -> Option<(CharPos0, &IntervalNode)> {
         let (start, id) = self.find_id(pos)?;
-        Some((start, &self.nodes[id.0]))
+        Some((start, &self.nodes[id]))
     }
 
     /// Successor steps the position memo tries before falling back to a root
@@ -2286,7 +2470,7 @@ impl IntervalTree {
             let start = CharPos0::new(self.cache_start.load(Ordering::Relaxed));
             let end = CharPos0::new(self.cache_end.load(Ordering::Relaxed));
             if start <= pos && pos < end {
-                return Some((start, IntervalId(self.cache_id.load(Ordering::Relaxed))));
+                return Some((start, self.cache_id.load()));
             }
 
             // Sequential-scan finger. The containment memo above cannot serve a
@@ -2310,7 +2494,7 @@ impl IntervalTree {
             // `FIND_MEMO_WALK_BUDGET` successors before giving up on the memo
             // and descending — every step is O(1) and a descent is O(log n).
             if pos >= end {
-                let mut id = IntervalId(self.cache_id.load(Ordering::Relaxed));
+                let mut id = self.cache_id.load();
                 let mut start = end;
                 let mut steps = 0usize;
                 while let Some(next) = self.next_id(id) {
@@ -2322,7 +2506,7 @@ impl IntervalTree {
                     if pos < next_end {
                         self.cache_start.store(start.get(), Ordering::Relaxed);
                         self.cache_end.store(next_end.get(), Ordering::Relaxed);
-                        self.cache_id.store(next.0, Ordering::Relaxed);
+                        self.cache_id.store(next);
                         self.cache_gen.set(version);
                         return Some((start, next));
                     }
@@ -2334,7 +2518,7 @@ impl IntervalTree {
         let mut id = self.root?;
         let mut base = CharPos0::ZERO;
         loop {
-            let node = &self.nodes[id.0];
+            let node = &self.nodes[id];
             let left_len = self.subtree_len(node.left);
             let node_start = base.add_len(left_len);
             let node_len = self.node_len(id);
@@ -2344,7 +2528,7 @@ impl IntervalTree {
                 let node_end = node_start.add_len(node_len);
                 self.cache_start.store(node_start.get(), Ordering::Relaxed);
                 self.cache_end.store(node_end.get(), Ordering::Relaxed);
-                self.cache_id.store(id.0, Ordering::Relaxed);
+                self.cache_id.store(id);
                 self.cache_gen.set(version);
                 return Some((node_start, id));
             } else {
@@ -2355,7 +2539,7 @@ impl IntervalTree {
     }
 
     /// Invalidate the `find_id` memo by advancing the tree version. Called by the
-    /// three in-place structural/positional mutators.
+    /// operations that change positions or node IDs.
     #[inline]
     fn invalidate_find_cache(&self) {
         self.version.fetch_add(1, Ordering::Relaxed);
@@ -2372,7 +2556,7 @@ impl IntervalTree {
         let mut id = self.root?;
         let mut base = CharPos0::ZERO;
         loop {
-            let node = &self.nodes[id.0];
+            let node = &self.nodes[id];
             let left_len = self.subtree_len(node.left);
             let node_start = base.add_len(left_len);
             let node_len = self.node_len(id);
@@ -2420,7 +2604,7 @@ impl IntervalTree {
         let Some(id) = id else {
             return;
         };
-        let node = &self.nodes[id.0];
+        let node = &self.nodes[id];
         let left_len = self.subtree_len(node.left);
         let node_start = base.add_len(left_len);
         let node_len = self.node_len(id);
@@ -2480,6 +2664,60 @@ fn watched_keys_state_equal_eq_plist(left: Value, right: Value, keys: &[Value]) 
             _ => false,
         },
     )
+}
+
+/// Return whether `plist` contains any `(key, val)` pair matching by `eq`
+/// (allocation-free mirror of `plist_pairs(plist).iter().any(...)`).
+fn plist_contains_pair_eq(plist: Value, key: Value, val: Value) -> bool {
+    let mut tail = plist;
+    while tail.is_cons() {
+        let name = tail.cons_car();
+        let rest = tail.cons_cdr();
+        if !rest.is_cons() {
+            break;
+        }
+        if eq_value(&name, &key) && eq_value(&rest.cons_car(), &val) {
+            return true;
+        }
+        tail = rest.cons_cdr();
+    }
+    false
+}
+
+/// Allocation-free `eq` plist comparison matching the existing `plists_equal_eq`
+/// semantics (including key-order independence and duplicate-key handling) with
+/// an O(1) pointer-equality fast path when two intervals share the same plist.
+fn plist_values_equal_eq(left: Value, right: Value) -> bool {
+    if eq_value(&left, &right) {
+        return true;
+    }
+    let mut left_cur = left;
+    let mut right_len_cur = right;
+    while left_cur.is_cons() {
+        let key = left_cur.cons_car();
+        let left_rest = left_cur.cons_cdr();
+        if !left_rest.is_cons() {
+            break;
+        }
+        let val = left_rest.cons_car();
+        left_cur = left_rest.cons_cdr();
+
+        // Advance right_len_cur by one complete pair to verify equal pair counts.
+        if !right_len_cur.is_cons() {
+            return false;
+        }
+        let right_rest = right_len_cur.cons_cdr();
+        if !right_rest.is_cons() {
+            return false;
+        }
+        right_len_cur = right_rest.cons_cdr();
+
+        if !plist_contains_pair_eq(right, key, val) {
+            return false;
+        }
+    }
+    // `right` must have no remaining complete pairs.
+    !(right_len_cur.is_cons() && right_len_cur.cons_cdr().is_cons())
 }
 
 fn plists_equal_eq(left: &[(Value, Value)], right: &[(Value, Value)]) -> bool {
@@ -3162,8 +3400,7 @@ impl TextPropertyTable {
             table_struct_bytes: size_of::<Self>(),
             node_logical_bytes: self
                 .intervals
-                .nodes
-                .len()
+                .live_node_count()
                 .saturating_mul(size_of::<IntervalNode>()),
             node_capacity_bytes: self
                 .intervals
@@ -3328,7 +3565,7 @@ impl TextPropertyTable {
             }
             let node_end = self.intervals.interval_end(node_start, id);
             if node_end > range.start() {
-                let node = &self.intervals.nodes[id.0];
+                let node = &self.intervals.nodes[id];
                 f(node_start.get(), node_end.get(), node);
             }
             let Some(next_id) = self.intervals.next_id(id) else {
@@ -3352,7 +3589,7 @@ impl TextPropertyTable {
                 return false;
             }
             let node_end = self.intervals.interval_end(node_start, id);
-            let node = &self.intervals.nodes[id.0];
+            let node = &self.intervals.nodes[id];
             if node_end > range.start() && predicate(node_start.get(), node) {
                 return true;
             }
@@ -3378,7 +3615,7 @@ impl TextPropertyTable {
             }
             let node_end = self.intervals.interval_end(node_start, id);
             if node_end > range.start() {
-                let node = &self.intervals.nodes[id.0];
+                let node = &self.intervals.nodes[id];
                 f(CharRange::new(node_start, node_end), node)?;
             }
             let Some(next_id) = self.intervals.next_id(id) else {
@@ -3584,7 +3821,7 @@ impl TextPropertyTable {
 
         let affected = self.intervals.intervals_overlapping_after_splits(range);
         for (_, id) in affected {
-            let node = &mut self.intervals.nodes[id.0];
+            let node = &mut self.intervals.nodes[id];
             let updated = match new_position {
                 NewPropertyPosition::Prepend => {
                     plist_value_put_replace(&mut node.plist, name, value)
@@ -3599,6 +3836,7 @@ impl TextPropertyTable {
             }
         }
         self.intervals.prune_trailing_empty_intervals();
+        self.intervals.compact_if_sparse();
         self.note_interval_tree_presence();
         if changed {
             self.mark_journal_dirty();
@@ -3725,7 +3963,7 @@ impl TextPropertyTable {
         };
         let mut node_start = seat_start;
         let mut node_end = self.intervals.interval_end(node_start, id);
-        if has_property(self.intervals.nodes[id.0].plist) {
+        if has_property(self.intervals.nodes[id].plist) {
             // Skip the leading intervals that already have it; the first one
             // that does not begins on a boundary, so no split is needed.
             loop {
@@ -3738,7 +3976,7 @@ impl TextPropertyTable {
                 id = next;
                 node_start = node_end;
                 node_end = self.intervals.interval_end(node_start, id);
-                if !has_property(self.intervals.nodes[id.0].plist) {
+                if !has_property(self.intervals.nodes[id].plist) {
                     break;
                 }
             }
@@ -3746,7 +3984,7 @@ impl TextPropertyTable {
             // `split_interval_right` + `copy_properties (unchanged, i)`: the
             // remainder [start, node_end) is written below, so it takes the
             // copy; [seat_start, start) keeps the plist object.
-            let original = self.intervals.nodes[id.0].plist;
+            let original = self.intervals.nodes[id].plist;
             let right = self
                 .intervals
                 .node_shaped_like(id, copy_plist_value(original));
@@ -3762,7 +4000,7 @@ impl TextPropertyTable {
         let mut changed = false;
         loop {
             if node_end >= range.end() {
-                if has_property(self.intervals.nodes[id.0].plist) {
+                if has_property(self.intervals.nodes[id].plist) {
                     // Not written: the span ends at this interval's start.
                     let written = (written_start < node_start)
                         .then(|| CharRange::new(written_start, node_start));
@@ -3772,21 +4010,21 @@ impl TextPropertyTable {
                     // `split_interval_left` + `copy_properties`: [node_start,
                     // end) is written and takes the copy; [end, node_end)
                     // keeps the plist object.
-                    let original = self.intervals.nodes[id.0].plist;
+                    let original = self.intervals.nodes[id].plist;
                     let right = self.intervals.node_shaped_like(id, original);
                     self.intervals
                         .split_node_right_raw(id, node_start, range.end(), right);
-                    self.intervals.nodes[id.0].plist = copy_plist_value(original);
+                    self.intervals.nodes[id].plist = copy_plist_value(original);
                     self.intervals.balance_after_split(id);
                 }
-                if plist_value_put_replace(&mut self.intervals.nodes[id.0].plist, name, value) {
-                    self.intervals.nodes[id.0].refresh_cache();
+                if plist_value_put_replace(&mut self.intervals.nodes[id].plist, name, value) {
+                    self.intervals.nodes[id].refresh_cache();
                     changed = true;
                 }
                 return (changed, Some(CharRange::new(written_start, range.end())));
             }
-            if plist_value_put_replace(&mut self.intervals.nodes[id.0].plist, name, value) {
-                self.intervals.nodes[id.0].refresh_cache();
+            if plist_value_put_replace(&mut self.intervals.nodes[id].plist, name, value) {
+                self.intervals.nodes[id].refresh_cache();
                 changed = true;
             }
             let Some(next) = self.intervals.next_id(id) else {
@@ -3854,7 +4092,7 @@ impl TextPropertyTable {
     ) -> (Option<Value>, CharPos0, CharPos0) {
         match self.intervals.find_id(pos) {
             Some((start, id)) => {
-                let node = &self.intervals.nodes[id.0];
+                let node = &self.intervals.nodes[id];
                 let end = self.intervals.interval_end(start, id);
                 (plist_value_get(node.plist, name), start, end)
             }
@@ -3884,7 +4122,7 @@ impl TextPropertyTable {
     ) -> (Option<Value>, CharPos0, CharPos0) {
         match self.intervals.find_id(pos) {
             Some((start, id)) => {
-                let node = &self.intervals.nodes[id.0];
+                let node = &self.intervals.nodes[id];
                 let end = self.intervals.interval_end(start, id);
                 (Some(node.plist), start, end)
             }
@@ -4009,7 +4247,7 @@ impl TextPropertyTable {
         let Some((start, mut id)) = self.intervals.find_id(pos) else {
             return cap;
         };
-        let current = self.intervals.nodes[id.0].plist;
+        let current = self.intervals.nodes[id].plist;
         let mut boundary = self.intervals.interval_end(start, id);
         loop {
             if boundary >= cap {
@@ -4017,7 +4255,7 @@ impl TextPropertyTable {
             }
             match self.intervals.next_id(id) {
                 Some(next_id) => {
-                    let node = &self.intervals.nodes[next_id.0];
+                    let node = &self.intervals.nodes[next_id];
                     if !watched_keys_equal_eq_plist(current, node.plist, keys) {
                         return boundary;
                     }
@@ -4141,14 +4379,14 @@ impl TextPropertyTable {
             let Some((last_start, last_id)) = self.intervals.last_interval() else {
                 return CharPos0::ZERO;
             };
-            return if self.intervals.nodes[last_id.0].has_syntax_prop {
+            return if self.intervals.nodes[last_id].has_syntax_prop {
                 CharPos0::ZERO.add_len(self.intervals.len())
             } else {
                 self.previous_syntax_prop_state_run_start_at_char_pos(last_start)
             };
         };
-        let current = self.intervals.nodes[id.0].plist;
-        if self.intervals.nodes[id.0].has_syntax_prop {
+        let current = self.intervals.nodes[id].plist;
+        if self.intervals.nodes[id].has_syntax_prop {
             // Inside a prop-carrying run: step contiguous real intervals and
             // stop at the first gap or state change. Ranges are NOT trusted as
             // constant runs: an incremental put may merge several intervals,
@@ -4199,7 +4437,7 @@ impl TextPropertyTable {
                         break;
                     };
                     let interval_end = self.intervals.interval_end(interval_start, interval_id);
-                    if self.intervals.nodes[interval_id.0].has_syntax_prop {
+                    if self.intervals.nodes[interval_id].has_syntax_prop {
                         return interval_end.min(pos);
                     }
                     if interval_start <= range_start {
@@ -4218,7 +4456,7 @@ impl TextPropertyTable {
             let Some((interval_start, interval_id)) = self.intervals.find_id(probe) else {
                 return CharPos0::ZERO;
             };
-            if self.intervals.nodes[interval_id.0].has_syntax_prop {
+            if self.intervals.nodes[interval_id].has_syntax_prop {
                 return self
                     .intervals
                     .interval_end(interval_start, interval_id)
@@ -4415,7 +4653,7 @@ impl TextPropertyTable {
         let Some((start, id)) = self.intervals.find_id(pos) else {
             return HashMap::new();
         };
-        let node = &self.intervals.nodes[id.0];
+        let node = &self.intervals.nodes[id];
         let end = self.intervals.interval_end(start, id);
         PropertyInterval::from_plist(CharRange::new(start, end), &plist_pairs(node.plist))
             .properties
@@ -4465,7 +4703,7 @@ impl TextPropertyTable {
         };
         let mut cursor = range.start();
         while cursor < range.end() {
-            let node = &self.intervals.nodes[id.0];
+            let node = &self.intervals.nodes[id];
             for (name, value) in properties {
                 let Some(existing) = plist_value_get(node.plist, *name) else {
                     return false;
@@ -4564,7 +4802,7 @@ impl TextPropertyTable {
             let visit = (changed && node_end <= range.end())
                 || names
                     .iter()
-                    .any(|name| plist_value_get(self.intervals.nodes[id.0].plist, *name).is_some());
+                    .any(|name| plist_value_get(self.intervals.nodes[id].plist, *name).is_some());
             if visit {
                 if !changed {
                     self.mutation_tick += 1;
@@ -4587,7 +4825,7 @@ impl TextPropertyTable {
                 if node_end > range.end() {
                     self.intervals.split_at(range.end());
                 }
-                let node = &mut self.intervals.nodes[id.0];
+                let node = &mut self.intervals.nodes[id];
                 let mut node_changed = false;
                 for name in names {
                     node_changed |= plist_value_remove(&mut node.plist, *name);
@@ -4637,6 +4875,7 @@ impl TextPropertyTable {
             self.intervals.set_node_plist(id, Value::NIL);
         }
         self.intervals.prune_trailing_empty_intervals();
+        self.intervals.compact_if_sparse();
         if wrote {
             self.mark_journal_dirty();
         }
@@ -4701,6 +4940,7 @@ impl TextPropertyTable {
             }
             cursor = node_end;
         }
+        self.intervals.compact_if_sparse();
         self.note_interval_tree_presence();
         self.mark_journal_dirty();
     }
@@ -4725,7 +4965,7 @@ impl TextPropertyTable {
         };
         loop {
             let end = self.intervals.interval_end(start, id);
-            if end > start && differs(self.intervals.nodes[id.0].plist) {
+            if end > start && differs(self.intervals.nodes[id].plist) {
                 return Some(start.max(range.start()));
             }
             if end >= range.end() {
@@ -4840,22 +5080,28 @@ impl TextPropertyTable {
     }
 
     fn next_property_change_raw(&self, pos: CharPos0, bound: Option<CharPos0>) -> Option<CharPos0> {
-        let current = self.plist_at(pos).unwrap_or_default();
-        let mut cursor = pos;
-        while let Some(next) = self.next_interval_boundary_raw(cursor) {
-            if bound.is_some_and(|bound| next >= bound) {
+        let mut cursor = self.intervals.cursor_at(pos);
+        let Some((_, mut boundary, first_node)) = cursor.next() else {
+            return None;
+        };
+        let current = first_node.plist;
+        loop {
+            if bound.is_some_and(|bound| boundary >= bound) {
                 return None;
             }
-            let next_plist = self.plist_at(next).unwrap_or_default();
-            if !plists_equal_eq(&current, &next_plist) {
-                return Some(next);
+            match cursor.next() {
+                Some((_, end, node)) => {
+                    if !plist_values_equal_eq(current, node.plist) {
+                        return Some(boundary);
+                    }
+                    boundary = end;
+                }
+                None => {
+                    // Past the last interval the buffer is implicitly nil.
+                    return (!plist_values_equal_eq(current, Value::NIL)).then_some(boundary);
+                }
             }
-            if next.get() <= cursor.get() {
-                return None;
-            }
-            cursor = next;
         }
-        None
     }
 
     pub fn previous_property_change_before_char_pos(&self, pos: CharPos0) -> Option<CharPos0> {
@@ -4881,7 +5127,7 @@ impl TextPropertyTable {
         // reported, with one seat + O(1) steps.
         let (current, mut boundary, seat) = match self.intervals.find_id(pos) {
             Some((start, id)) => {
-                let current = plist_value_get(self.intervals.nodes[id.0].plist, name);
+                let current = plist_value_get(self.intervals.nodes[id].plist, name);
                 let seat = self.intervals.prev_id(id).map(|prev| {
                     let prev_start = start.saturating_sub_len(self.intervals.node_len(prev));
                     (prev_start, prev)
@@ -4926,7 +5172,7 @@ impl TextPropertyTable {
     ) -> Option<CharPos0> {
         let (current_plist, mut boundary, seat) = match self.intervals.find_id(pos) {
             Some((start, id)) => {
-                let current = self.intervals.nodes[id.0].plist;
+                let current = self.intervals.nodes[id].plist;
                 let seat = self.intervals.prev_id(id).map(|prev| {
                     let prev_start = start.saturating_sub_len(self.intervals.node_len(prev));
                     (prev_start, prev)
@@ -4966,26 +5212,32 @@ impl TextPropertyTable {
             return None;
         }
 
-        let current = self
-            .plist_at(pos.saturating_sub_len(CharLen::new(1)))
-            .unwrap_or_default();
-        let mut cursor = pos;
-        while let Some(prev) = self.previous_interval_boundary_raw(cursor) {
-            if prev == CharPos0::ZERO {
-                return None;
+        let scan_pos = pos.saturating_sub_len(CharLen::new(1));
+        let (current, mut boundary, seat) = match self.intervals.find_id(scan_pos) {
+            Some((start, id)) => {
+                let current = self.intervals.nodes[id].plist;
+                let seat = self.intervals.prev_id(id).map(|prev| {
+                    let prev_start = start.saturating_sub_len(self.intervals.node_len(prev));
+                    (prev_start, prev)
+                });
+                (current, start, seat)
             }
-            let previous_plist = self
-                .plist_at(prev.saturating_sub_len(CharLen::new(1)))
-                .unwrap_or_default();
-            if !plists_equal_eq(&current, &previous_plist) {
-                return Some(prev);
+            None => {
+                let last = self.intervals.last_interval()?;
+                let end = CharPos0::ZERO.add_len(self.intervals.len());
+                (Value::NIL, end, Some(last))
             }
-            if prev.get() >= cursor.get() {
-                return None;
-            }
-            cursor = prev;
-        }
+        };
 
+        for (start, _, node) in self.intervals.reverse_cursor_from(seat) {
+            if boundary == CharPos0::ZERO {
+                return None;
+            }
+            if !plist_values_equal_eq(node.plist, current) {
+                return Some(boundary);
+            }
+            boundary = start;
+        }
         None
     }
 
@@ -5098,6 +5350,7 @@ impl TextPropertyTable {
         }
 
         self.intervals.delete_range(range);
+        self.intervals.compact_if_sparse();
     }
 
     pub fn adjust_for_replace_at_char_pos(
@@ -5226,7 +5479,7 @@ impl TextPropertyTable {
             if key >= range.end() {
                 return None;
             }
-            let node = &self.intervals.nodes[id.0];
+            let node = &self.intervals.nodes[id];
             if plist_value_get(node.plist, name).is_some_and(|found| eq_value(&found, &value)) {
                 return Some(key.max(range.start()));
             }
@@ -5681,7 +5934,9 @@ impl TextPropertyTable {
         if range.start() > range.end() {
             return;
         }
-        self.intervals.merge_equal_neighbors_in(range);
+        if self.intervals.merge_equal_neighbors_in(range) {
+            self.intervals.compact_if_sparse();
+        }
     }
 
     #[doc(hidden)]
@@ -5887,7 +6142,7 @@ impl TextPropertyTable {
         // A forced boundary must split even a property-free interval. The
         // ordinary insert helper may otherwise stretch such an interval.
         if let Some(interval) = self.intervals.split_at(pos) {
-            roots.root(self.intervals.nodes[interval.0].plist);
+            roots.root(self.intervals.nodes[interval].plist);
         }
         self.adjust_for_insert_raw(pos, len);
         if !inherited.is_empty() {
@@ -5901,7 +6156,7 @@ impl TextPropertyTable {
             .intervals
             .find_id(pos)
             .ok_or_else(invalid_interval_plan)?;
-        roots.root(self.intervals.nodes[inserted.0].plist);
+        roots.root(self.intervals.nodes[inserted].plist);
         match target {
             BoundaryInheritanceTarget::Predecessor => {
                 // GNU extends the predecessor when its properties match. Do
@@ -5917,12 +6172,13 @@ impl TextPropertyTable {
                     .intervals
                     .find_id(pos.add_len(len))
                     .ok_or_else(invalid_interval_plan)?;
-                let plist = self.intervals.nodes[successor.0].plist;
+                let plist = self.intervals.nodes[successor].plist;
                 self.intervals.set_node_plist(inserted, plist);
                 self.intervals.merge_into_predecessor(inserted, successor);
             }
             BoundaryInheritanceTarget::Inserted => {}
         }
+        self.intervals.compact_if_sparse();
         Ok(())
     }
 }
@@ -6057,18 +6313,18 @@ pub(crate) mod b13_test_hooks {
                 cursor = node_end;
             }
 
-            if plist.is_empty() {
-            } else {
+            if !plist.is_empty() {
                 self.note_interval_tree_presence();
                 self.intervals.prune_trailing_empty_intervals();
             }
+            self.intervals.compact_if_sparse();
             self.mark_journal_dirty();
         }
 
         pub(crate) fn raw_plist_at_for_test(&self, pos: CharPos0) -> Option<Value> {
             self.intervals
                 .find_id(pos)
-                .map(|(_, id)| self.intervals.nodes[id.0].plist)
+                .map(|(_, id)| self.intervals.nodes[id].plist)
         }
 
         pub(crate) fn append_shifted_reference_for_test(
@@ -6172,8 +6428,7 @@ pub(crate) mod b13_test_hooks {
                 match id {
                     None => 0,
                     Some(id) => {
-                        1 + depth(tree, tree.nodes[id.0].left)
-                            .max(depth(tree, tree.nodes[id.0].right))
+                        1 + depth(tree, tree.nodes[id].left).max(depth(tree, tree.nodes[id].right))
                     }
                 }
             }

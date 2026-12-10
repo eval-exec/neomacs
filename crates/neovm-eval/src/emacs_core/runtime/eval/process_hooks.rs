@@ -97,10 +97,14 @@ impl SelectArmGuard {
     }
 
     /// Wait for the armed registration (consumes the arm so Drop cancels nothing).
-    pub fn wait(&mut self, token: SelectHandleToken, deadline: Instant) -> bool {
+    pub fn wait(
+        &mut self,
+        token: SelectHandleToken,
+        deadline: Instant,
+    ) -> super::green_select::SelectWakeActivity {
         match self.arm.take() {
             Some(arm) => select::select_wait_registered(token, arm, deadline),
-            None => true,
+            None => super::green_select::SelectWakeActivity::Fallback,
         }
     }
 }
@@ -282,9 +286,27 @@ pub(crate) fn select_control_source(token: SelectHandleToken) -> Option<Arc<Cont
     select::select_control_source(token)
 }
 
-/// Recheck select readiness without arming (a registered wait is live).
-pub(crate) fn select_wait_until(token: SelectHandleToken, deadline: Instant) -> bool {
-    select::select_wait_until(token, deadline)
+/// Non-blocking immediate readiness poll without arming a long wait.
+pub(crate) fn select_poll_now(token: SelectHandleToken) -> super::green_select::SelectWakeActivity {
+    select::select_poll_now(token)
+}
+
+pub(crate) fn select_withhold_unclaimed_processes(
+    token: SelectHandleToken,
+    pids: &[(ProcessId, u64)],
+) {
+    select::select_withhold_unclaimed_processes(token, pids);
+}
+
+pub(crate) fn select_rearm_withheld_processes(token: SelectHandleToken, pids: &[(ProcessId, u64)]) {
+    select::select_rearm_withheld_processes(token, pids);
+}
+
+pub(crate) fn select_observe_signal_events(
+    token: SelectHandleToken,
+    events: &polling::Events,
+) -> bool {
+    select::select_observe_signal_events(token, events)
 }
 
 /// Prepare the main owner's native wait (the handle stays behind a token).

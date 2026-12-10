@@ -229,6 +229,321 @@ pub unsafe trait PollableResource {
         poller: &polling::Poller,
         token: Self::RegistrationToken,
     );
+
+    /// `PollRegistration` internal plumbing: return the raw Unix descriptor
+    /// bound by `token` so [`SchedulerWithholdTable`] can temporarily withhold
+    /// and re-arm level-triggered read interest without borrowing `World`.
+    #[cfg(unix)]
+    #[doc(hidden)]
+    fn scheduler_withhold_raw_fd(
+        &self,
+        _token: Self::RegistrationToken,
+    ) -> Option<std::os::fd::RawFd> {
+        None
+    }
+}
+
+/// High-bit tag distinguishing child-status descriptors (e.g. Linux `pidfd`)
+/// from process I/O descriptors in the shared OS poller.
+///
+/// Child-status descriptors report process exit/stop notifications
+/// (GNU `status_notify`, `src/process.c:7873`), which are NOT subject to
+/// per-process thread locks and must NEVER be withheld when a locked process's
+/// stdout/socket is withheld. Disjoint from `ProcessId` values (`< 2^62`) and
+/// from `NOTIFY_KEY` (`usize::MAX`) / `SIGNAL_KEY` (`usize::MAX - 1`), which
+/// both set the top bit `1 << (usize::BITS - 1)`.
+pub const CHILD_STATUS_EVENT_KEY_TAG: usize = 1usize << (usize::BITS - 2);
+
+/// Encode a `ProcessId` into its child-status poller event key.
+#[inline]
+pub fn child_status_event_key(id: ProcessId) -> usize {
+    CHILD_STATUS_EVENT_KEY_TAG | (id as usize)
+}
+
+/// Decode a child-status poller event key back into its `ProcessId`, returning
+/// `None` for regular process I/O keys and reserved internal poller keys.
+#[inline]
+pub fn decode_child_status_event_key(key: usize) -> Option<ProcessId> {
+    const RESERVED_HIGH_BIT: usize = 1usize << (usize::BITS - 1);
+    if (key & RESERVED_HIGH_BIT) == 0 && (key & CHILD_STATUS_EVENT_KEY_TAG) != 0 {
+        Some((key & !CHILD_STATUS_EVENT_KEY_TAG) as ProcessId)
+    } else {
+        None
+    }
+}
+
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SchedulerWithholdState {
+    Armed,
+    Deleted,
+}
+
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug)]
+struct SchedulerWithholdEntry {
+    raw_fd: std::os::fd::RawFd,
+    desired_event: polling::Event,
+    mode: polling::PollMode,
+    state: SchedulerWithholdState,
+}
+
+#[cfg(unix)]
+#[derive(Debug, Default)]
+struct SchedulerWithholdInner {
+    entries: FxHashMap<ProcessId, Vec<SchedulerWithholdEntry>>,
+    /// Highest withhold/re-arm sequence applied per live process. Kept across
+    /// `unregister_fd` / `register_fd` (e.g. TLS upgrade or socket replacement)
+    /// so a stale withhold arriving after a newer re-arm and re-registration is
+    /// discarded, and cleared only on [`SchedulerWithholdTable::remove_process`].
+    pid_seq: FxHashMap<ProcessId, u64>,
+}
+
+/// Leaf-locked descriptor registry shared between [`ProcessManager`] and
+/// [`GreenSelectHandle`](super::super::green_select::GreenSelectHandle) so the
+/// idle Green scheduler can withhold level-triggered ready process fds that
+/// have no eligible waiter (preventing busy-spins) and re-arm them once an
+/// eligible waiter arrives, WITHOUT borrowing `World` or risking fd-reuse races.
+///
+/// # Safety & lock-order invariant
+/// - Leaf mutex: never locks `Control.state`, never borrows `World`, never runs Lisp.
+/// - [`PollRegistration::unregister`], [`PollRegistration::into_inner`], and
+///   [`PollRegistration::drop`] remove `(pid, raw_fd)` from this table **before**
+///   deleting from `poller` or closing the descriptor, so every `raw_fd` observed
+///   while holding this mutex is guaranteed open and owned by its `PollRegistration`.
+///
+/// # Platform note (Windows follow-up)
+/// On non-Unix targets (Windows), `withhold_processes` and `rearm_processes` are
+/// currently no-ops; native Windows socket withholding is deferred to a Windows
+/// platform follow-up.
+#[derive(Debug, Default)]
+#[doc(hidden)]
+pub struct SchedulerWithholdTable {
+    #[cfg(unix)]
+    inner: std::sync::Mutex<SchedulerWithholdInner>,
+}
+
+impl SchedulerWithholdTable {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn register_fd(
+        &self,
+        pid: ProcessId,
+        raw_fd: std::os::fd::RawFd,
+        desired_event: polling::Event,
+        mode: polling::PollMode,
+    ) {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.pid_seq.entry(pid).or_insert(0);
+        let list = inner.entries.entry(pid).or_default();
+        if let Some(existing) = list.iter_mut().find(|e| e.raw_fd == raw_fd) {
+            existing.desired_event = desired_event;
+            existing.mode = mode;
+            existing.state = SchedulerWithholdState::Armed;
+        } else {
+            list.push(SchedulerWithholdEntry {
+                raw_fd,
+                desired_event,
+                mode,
+                state: SchedulerWithholdState::Armed,
+            });
+        }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn update_fd_on_modify(
+        &self,
+        pid: ProcessId,
+        raw_fd: std::os::fd::RawFd,
+        poller: &polling::Poller,
+        desired_event: polling::Event,
+        mode: polling::PollMode,
+    ) -> Option<io::Result<()>> {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entry = inner
+            .entries
+            .get_mut(&pid)?
+            .iter_mut()
+            .find(|e| e.raw_fd == raw_fd)?;
+        let was_deleted = entry.state == SchedulerWithholdState::Deleted;
+        entry.desired_event = desired_event;
+        entry.mode = mode;
+        entry.state = SchedulerWithholdState::Armed;
+        if was_deleted {
+            // SAFETY: leaf lock is held and `PollRegistration::drop`/`unregister`
+            // must remove `(pid, raw_fd)` under this lock before closing `raw_fd`.
+            let borrowed = unsafe { std::os::fd::BorrowedFd::borrow_raw(raw_fd) };
+            let res = unsafe { poller.add_with_mode(&borrowed, desired_event, mode) };
+            let res = match res {
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                    poller.modify_with_mode(borrowed, desired_event, mode)
+                }
+                other => other,
+            };
+            Some(res)
+        } else {
+            None
+        }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn unregister_fd(&self, pid: ProcessId, raw_fd: std::os::fd::RawFd) {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(list) = inner.entries.get_mut(&pid) {
+            list.retain(|e| e.raw_fd != raw_fd);
+            if list.is_empty() {
+                inner.entries.remove(&pid);
+            }
+        }
+        // Intentionally preserve `inner.pid_seq[pid]` until `remove_process(pid)`
+        // so an in-flight stale withhold cannot outlive a descriptor replacement.
+    }
+
+    /// Remove all tracking state (including per-pid monotonic sequence) for a
+    /// deactivated/retired process so long-lived sessions never accumulate entries.
+    pub(crate) fn remove_process(&self, pid: ProcessId) {
+        #[cfg(unix)]
+        {
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            inner.entries.remove(&pid);
+            inner.pid_seq.remove(&pid);
+        }
+        #[cfg(not(unix))]
+        let _ = pid;
+    }
+
+    /// Withhold level-triggered I/O interest (both read and write, matching GNU
+    /// `compute_input_wait_mask` `src/process.c:588-608` and `compute_write_mask`
+    /// `src/process.c:659-676`) on `poller` for every process in `pids` whose fd
+    /// is currently armed, discarding any stale request whose
+    /// `seq <= pid_seq[pid]`.
+    pub(crate) fn withhold_processes(&self, poller: &polling::Poller, pids: &[(ProcessId, u64)]) {
+        #[cfg(unix)]
+        {
+            if pids.is_empty() {
+                return;
+            }
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for &(pid, seq) in pids {
+                let Some(current_seq) = inner.pid_seq.get_mut(&pid) else {
+                    // Process was already removed (`remove_process`) or never
+                    // registered; do not resurrect a dead `pid_seq` slot (N1).
+                    continue;
+                };
+                if seq <= *current_seq {
+                    continue;
+                }
+                *current_seq = seq;
+                let Some(list) = inner.entries.get_mut(&pid) else {
+                    continue;
+                };
+                for entry in list.iter_mut() {
+                    if entry.state != SchedulerWithholdState::Armed {
+                        continue;
+                    }
+                    // SAFETY: leaf lock prevents `PollRegistration::drop` from
+                    // closing `entry.raw_fd` while we operate on it.
+                    let borrowed = unsafe { std::os::fd::BorrowedFd::borrow_raw(entry.raw_fd) };
+                    // Delete completely so neither `EPOLLIN`/`EPOLLOUT` (e.g. a
+                    // locked `:nowait` connect socket) nor `EPOLLHUP`/`EPOLLERR`
+                    // on a closed write end can spin `epoll_wait`.
+                    let _ = poller.delete(borrowed);
+                    entry.state = SchedulerWithholdState::Deleted;
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = (poller, pids);
+    }
+
+    /// Re-arm level-triggered I/O interest on `poller` for every withheld
+    /// process in `pids`, discarding any stale request whose `seq <= pid_seq[pid]`.
+    pub(crate) fn rearm_processes(&self, poller: &polling::Poller, pids: &[(ProcessId, u64)]) {
+        #[cfg(unix)]
+        {
+            if pids.is_empty() {
+                return;
+            }
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for &(pid, seq) in pids {
+                let Some(current_seq) = inner.pid_seq.get_mut(&pid) else {
+                    // Process was already removed (`remove_process`) or never
+                    // registered; do not resurrect a dead `pid_seq` slot (N1).
+                    continue;
+                };
+                if seq <= *current_seq {
+                    continue;
+                }
+                *current_seq = seq;
+                let Some(list) = inner.entries.get_mut(&pid) else {
+                    continue;
+                };
+                for entry in list.iter_mut() {
+                    if entry.state != SchedulerWithholdState::Deleted {
+                        continue;
+                    }
+                    // SAFETY: leaf lock guarantees `entry.raw_fd` is live.
+                    let borrowed = unsafe { std::os::fd::BorrowedFd::borrow_raw(entry.raw_fd) };
+                    let res =
+                        unsafe { poller.add_with_mode(&borrowed, entry.desired_event, entry.mode) };
+                    if let Err(err) = res
+                        && err.kind() == io::ErrorKind::AlreadyExists
+                    {
+                        let _ = poller.modify_with_mode(borrowed, entry.desired_event, entry.mode);
+                    }
+                    entry.state = SchedulerWithholdState::Armed;
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = (poller, pids);
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn is_fd_withheld_for_test(
+        &self,
+        pid: ProcessId,
+        raw_fd: std::os::fd::RawFd,
+    ) -> bool {
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.entries.get(&pid).is_some_and(|list| {
+            list.iter()
+                .any(|e| e.raw_fd == raw_fd && e.state == SchedulerWithholdState::Deleted)
+        })
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn pid_seq_for_test(&self, pid: ProcessId) -> Option<u64> {
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.pid_seq.get(&pid).copied()
+    }
 }
 
 /// Opaque, unforgeable registration token for
@@ -275,6 +590,7 @@ pub struct MasterPtyRegistrationToken(
 /// descriptor as a harmless no-op.
 pub struct PollRegistration<T: PollableResource> {
     poller: std::sync::OnceLock<(Arc<polling::Poller>, T::RegistrationToken)>,
+    withhold: std::sync::OnceLock<(Arc<SchedulerWithholdTable>, ProcessId)>,
     inner: std::mem::ManuallyDrop<T>,
 }
 
@@ -284,6 +600,7 @@ impl<T: PollableResource> PollRegistration<T> {
     pub fn new(inner: T) -> Self {
         Self {
             poller: std::sync::OnceLock::new(),
+            withhold: std::sync::OnceLock::new(),
             inner: std::mem::ManuallyDrop::new(inner),
         }
     }
@@ -315,6 +632,30 @@ impl<T: PollableResource> PollRegistration<T> {
         unsafe { self.inner.add_to_poller(poller, *token, event, mode) }
     }
 
+    /// Register `self` on `poller` AND record its Unix descriptor in `withhold`
+    /// under `pid` so the idle Green scheduler can withhold and re-arm
+    /// level-triggered read interest without borrowing `World`.
+    pub fn register_with_withhold(
+        &self,
+        poller: &Arc<polling::Poller>,
+        withhold: &Arc<SchedulerWithholdTable>,
+        pid: ProcessId,
+        event: polling::Event,
+        mode: polling::PollMode,
+    ) -> io::Result<()> {
+        let res = self.register(poller, event, mode);
+        if res.is_ok() {
+            let _ = self.withhold.set((Arc::clone(withhold), pid));
+            #[cfg(unix)]
+            if let Some((_, token)) = self.poller.get()
+                && let Some(raw_fd) = self.inner.scheduler_withhold_raw_fd(*token)
+            {
+                withhold.register_fd(pid, raw_fd, event, mode);
+            }
+        }
+        res
+    }
+
     /// Modify poll interest on `poller` if `self` is bound to `poller`.
     pub fn modify(
         &self,
@@ -324,6 +665,14 @@ impl<T: PollableResource> PollRegistration<T> {
     ) -> io::Result<()> {
         match self.poller.get() {
             Some((recorded, token)) if Arc::ptr_eq(recorded, poller) => {
+                #[cfg(unix)]
+                if let Some((withhold, pid)) = self.withhold.get()
+                    && let Some(raw_fd) = self.inner.scheduler_withhold_raw_fd(*token)
+                    && let Some(res) =
+                        withhold.update_fd_on_modify(*pid, raw_fd, poller, event, mode)
+                {
+                    return res;
+                }
                 // SAFETY: `*token` was captured from this exact live
                 // `self.inner` in `register`, and `self.inner` cannot be
                 // replaced or dropped while borrowed here.
@@ -344,6 +693,12 @@ impl<T: PollableResource> PollRegistration<T> {
     /// binding so a later `register` on the same `Poller` can re-arm interest.
     pub fn unregister(&self) {
         if let Some((poller, token)) = self.poller.get() {
+            #[cfg(unix)]
+            if let Some((withhold, pid)) = self.withhold.get()
+                && let Some(raw_fd) = self.inner.scheduler_withhold_raw_fd(*token)
+            {
+                withhold.unregister_fd(*pid, raw_fd);
+            }
             // SAFETY: `*token` was captured from this exact live `self.inner`
             // in `register`, and `self.inner` has not been dropped or moved.
             unsafe { self.inner.unregister_from_poller(poller, *token) };
@@ -354,6 +709,12 @@ impl<T: PollableResource> PollRegistration<T> {
     /// unwrapped inner resource.
     pub fn into_inner(mut self) -> T {
         if let Some((poller, token)) = self.poller.take() {
+            #[cfg(unix)]
+            if let Some((withhold, pid)) = self.withhold.take()
+                && let Some(raw_fd) = self.inner.scheduler_withhold_raw_fd(token)
+            {
+                withhold.unregister_fd(pid, raw_fd);
+            }
             // SAFETY: `token` was captured from this exact live `self.inner`
             // in `register`, and `self.inner` is moved only after this call.
             unsafe { self.inner.unregister_from_poller(&poller, token) };
@@ -369,6 +730,12 @@ impl<T: PollableResource> PollRegistration<T> {
 impl<T: PollableResource> Drop for PollRegistration<T> {
     fn drop(&mut self) {
         if let Some((poller, token)) = self.poller.get() {
+            #[cfg(unix)]
+            if let Some((withhold, pid)) = self.withhold.get()
+                && let Some(raw_fd) = self.inner.scheduler_withhold_raw_fd(*token)
+            {
+                withhold.unregister_fd(*pid, raw_fd);
+            }
             // SAFETY: `*token` was captured from this exact live `self.inner`
             // in `register`, and `self.inner` is dropped only after this call.
             unsafe { self.inner.unregister_from_poller(poller, *token) };
@@ -499,6 +866,19 @@ unsafe impl PollableResource for ChildStatusSource {
             match self.0 {}
         }
     }
+
+    #[cfg(unix)]
+    fn scheduler_withhold_raw_fd(&self, _token: ()) -> Option<std::os::fd::RawFd> {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            Some(self.0.pidfd.as_raw_fd())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            match self.0 {}
+        }
+    }
 }
 
 // SAFETY: `ChildOutputReader` registers and deletes its own `AsFd` descriptor
@@ -558,6 +938,12 @@ unsafe impl PollableResource for ChildOutputReader {
         {
             let _ = poller;
         }
+    }
+
+    #[cfg(unix)]
+    fn scheduler_withhold_raw_fd(&self, _token: ()) -> Option<std::os::fd::RawFd> {
+        use std::os::fd::AsRawFd;
+        Some(self.as_raw_fd())
     }
 }
 
@@ -718,6 +1104,14 @@ unsafe impl PollableResource for Box<dyn portable_pty::MasterPty + Send> {
             let _ = (poller, token);
         }
     }
+
+    #[cfg(unix)]
+    fn scheduler_withhold_raw_fd(
+        &self,
+        token: Self::RegistrationToken,
+    ) -> Option<std::os::fd::RawFd> {
+        token.0
+    }
 }
 
 // SAFETY: every `NetworkSocket` variant registers and deletes its single owned
@@ -807,6 +1201,20 @@ unsafe impl PollableResource for NetworkSocket {
             }
         }
     }
+
+    #[cfg(unix)]
+    fn scheduler_withhold_raw_fd(&self, _token: ()) -> Option<std::os::fd::RawFd> {
+        use std::os::fd::AsRawFd;
+        Some(match self {
+            Self::TcpStream(stream) => stream.as_raw_fd(),
+            Self::TcpListener(listener) => listener.as_raw_fd(),
+            Self::UdpSocket(socket) => socket.as_raw_fd(),
+            Self::SeqpacketStream(socket) | Self::SeqpacketListener(socket) => socket.as_raw_fd(),
+            Self::UnixStream(stream) => stream.as_raw_fd(),
+            Self::UnixListener(listener) => listener.as_raw_fd(),
+            Self::UnixDatagram(socket) => socket.as_raw_fd(),
+        })
+    }
 }
 
 // SAFETY: `TlsStream` registers and deletes its single owned `TcpStream`.
@@ -838,6 +1246,12 @@ unsafe impl PollableResource for TlsStream {
 
     unsafe fn unregister_from_poller(&self, poller: &polling::Poller, _token: ()) {
         let _ = poller.delete(self.tcp_stream());
+    }
+
+    #[cfg(unix)]
+    fn scheduler_withhold_raw_fd(&self, _token: ()) -> Option<std::os::fd::RawFd> {
+        use std::os::fd::AsRawFd;
+        Some(self.tcp_stream().as_raw_fd())
     }
 }
 
@@ -918,6 +1332,12 @@ unsafe impl PollableResource for SerialPort {
             let _ = poller;
             match self.0 {}
         }
+    }
+
+    #[cfg(unix)]
+    fn scheduler_withhold_raw_fd(&self, _token: ()) -> Option<std::os::fd::RawFd> {
+        use std::os::fd::AsRawFd;
+        Some(self.0.fd.as_raw_fd())
     }
 }
 
@@ -1207,6 +1627,11 @@ pub struct Process {
     /// `default-directory` at the time the process was created.
     /// If `None`, the child inherits the Rust process's cwd.
     pub default_directory: Option<PathBuf>,
+    /// Total output bytes read from this process (`GNU p->nbytes_read`,
+    /// `src/process.c:5869, 6190`). Persists on the `Process` record even after
+    /// retirement so a thread waiting on `accept-process-output PROC` observes
+    /// bytes read by another thread.
+    pub nbytes_read: u64,
 }
 
 /// Manages the set of live processes.
@@ -1268,8 +1693,10 @@ const _: () = {
 // (the source of truth for `Context` layout pins, including the -4144 shift from
 // moving `visual_config` into World `GlobalState` in S3b.1 class 7, the -16
 // shift from moving `input_rx` to the World host_input slot in the lift batch,
-// the -184 shift from retiring superseded `tier_i: TierI` in ITU-2, and the -16
-// shift from deleting the dead `hash_table_test_registry` slot).
+// the -184 shift from retiring superseded `tier_i: TierI` in ITU-2, the -16
+// shift from deleting the dead `hash_table_test_registry` slot, and the -32
+// shift from moving `require_stack`/`loads_in_progress` to World
+// `GlobalState` slots in r7 B9).
 #[cfg(all(
     target_arch = "x86_64",
     target_os = "linux",
@@ -1277,8 +1704,8 @@ const _: () = {
     not(any(test, feature = "test-support"))
 ))]
 const _: () = {
-    assert!(core::mem::offset_of!(super::super::Context, processes) == 4792);
-    assert!(core::mem::offset_of!(super::super::Context, jit_root_stack_ptr) == 6488);
+    assert!(core::mem::offset_of!(super::super::Context, processes) == 4760);
+    assert!(core::mem::offset_of!(super::super::Context, jit_root_stack_ptr) == 6456);
 };
 
 /// Process allocation and round-robin discovery share one manager lifetime.
@@ -1321,6 +1748,15 @@ pub struct ProcessIdState {
     /// lock admits begins, so a ready locked process neither wakes nor spins
     /// a thread that may not read it.
     pub(crate) lock_withheld_reads: Vec<ProcessId>,
+    /// Weak link to the started Green `Control` so every GNU
+    /// `deactivate_process`-equivalent teardown path removes the process from
+    /// `FdWaitTable` (zero entry leaks) and new/updated processes sync
+    /// incrementally without per-wait full-table snapshots.
+    pub(crate) green_fd_wait_control: Option<std::sync::Weak<super::super::green::Control>>,
+    /// Leaf-locked descriptor table shared with `GreenSelectHandle` so the idle
+    /// scheduler can withhold ready level-triggered fds locked to an out-of-select
+    /// thread without borrowing `World`.
+    pub(crate) scheduler_withhold: Arc<SchedulerWithholdTable>,
 }
 
 /// GNU `fd_callback_info[fd].thread`: the one Lisp thread whose waits may
@@ -1347,6 +1783,15 @@ impl ProcessReadLock {
         match self {
             Self::Unlocked => true,
             Self::Thread(owner) => owner == reader,
+        }
+    }
+
+    /// Convert to `FdWaitTable`'s lock representation.
+    #[inline]
+    pub const fn to_fd_owner_lock(self) -> super::super::green::FdOwnerLock {
+        match self {
+            Self::Unlocked => super::super::green::FdOwnerLock::Unlocked,
+            Self::Thread(owner) => super::super::green::FdOwnerLock::Thread(owner),
         }
     }
 
@@ -1503,6 +1948,120 @@ pub enum ProcessWaitBackendInterest {
     ProcessesOnly,
     NotificationsOnly,
     NotificationsAndProcesses,
+}
+
+/// Pure-Rust per-process OS readiness interest flags (zero Lisp `Value`s).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ProcessWaitInterestFlags {
+    pub readable: bool,
+    pub writable: bool,
+    pub child_status: bool,
+}
+
+/// Pure-Rust, zero-Lisp-`Value` snapshot of per-process OS wait interests
+/// captured while QSBR-pinned so [`ProcessWaitBackend::wait_for_events_snapshot`]
+/// can block unpinned without borrowing `&ProcessManager`, `&Process`, or any
+/// Lisp `Value` (G6 / B.5).
+#[derive(Debug, Default)]
+pub struct ProcessWaitInterestSnapshot {
+    flags: FxHashMap<ProcessId, ProcessWaitInterestFlags>,
+    async_dns_ready: Vec<(ProcessId, Arc<AtomicBool>)>,
+}
+
+enum ProcessWaitInterestSource<'a> {
+    Live(&'a FxHashMap<ProcessId, Process>),
+    Snapshot(&'a ProcessWaitInterestSnapshot),
+}
+
+impl ProcessWaitInterestSource<'_> {
+    #[inline]
+    fn is_readable(&self, id: ProcessId) -> bool {
+        match self {
+            Self::Live(processes) => processes.get(&id).is_some_and(|process| {
+                process_has_readable_process_io(process)
+                    || process_has_pending_tls_handshake_io(process)
+                    || process_has_observable_child_status(process)
+            }),
+            Self::Snapshot(snapshot) => snapshot.flags.get(&id).is_some_and(|f| f.readable),
+        }
+    }
+
+    #[inline]
+    fn is_writable(&self, id: ProcessId) -> bool {
+        match self {
+            Self::Live(processes) => processes.get(&id).is_some_and(|process| {
+                process.live_io.pending_network_connect.is_some()
+                    || process_has_pending_tls_handshake_io(process)
+                    || !process.write_queue.is_nil()
+            }),
+            Self::Snapshot(snapshot) => snapshot.flags.get(&id).is_some_and(|f| f.writable),
+        }
+    }
+
+    #[inline]
+    fn has_observable_child_status(&self, id: ProcessId) -> bool {
+        match self {
+            Self::Live(processes) => processes
+                .get(&id)
+                .is_some_and(process_has_observable_child_status),
+            Self::Snapshot(snapshot) => snapshot.flags.get(&id).is_some_and(|f| f.child_status),
+        }
+    }
+
+    fn extend_ready_async_dns(&self, out: &mut Vec<ProcessId>) {
+        match self {
+            Self::Live(processes) => {
+                out.extend(processes.iter().filter_map(|(id, process)| {
+                    process_has_ready_async_dns(process).then_some(*id)
+                }));
+            }
+            Self::Snapshot(snapshot) => {
+                out.extend(
+                    snapshot
+                        .async_dns_ready
+                        .iter()
+                        .filter_map(|(id, ready)| ready.load(Ordering::Acquire).then_some(*id)),
+                );
+            }
+        }
+    }
+}
+
+impl ProcessManager {
+    /// Capture a pure-Rust, zero-Lisp-`Value` snapshot of every process's
+    /// OS readiness interest and async-DNS readiness atomic handle WHILE
+    /// QSBR-pinned (G6 / B.5).
+    pub fn snapshot_wait_interests(&self) -> ProcessWaitInterestSnapshot {
+        let mut flags =
+            FxHashMap::with_capacity_and_hasher(self.processes.len(), Default::default());
+        let mut async_dns_ready = Vec::new();
+        for (&id, process) in &self.processes {
+            let child_status = process_has_observable_child_status(process);
+            let readable = process_has_readable_process_io(process)
+                || process_has_pending_tls_handshake_io(process)
+                || child_status;
+            let writable = process.live_io.pending_network_connect.is_some()
+                || process_has_pending_tls_handshake_io(process)
+                || !process.write_queue.is_nil();
+            flags.insert(
+                id,
+                ProcessWaitInterestFlags {
+                    readable,
+                    writable,
+                    child_status,
+                },
+            );
+            if let Some(PendingNetworkConnect::Dns(request)) =
+                process.live_io.pending_network_connect.as_ref()
+            {
+                async_dns_ready.push((id, Arc::clone(&request.ready)));
+            }
+        }
+        ProcessWaitInterestSnapshot {
+            flags,
+            async_dns_ready,
+        }
+    }
 }
 
 /// A native pre-Poller observation, after pending signal/notification checks.
@@ -3153,6 +3712,34 @@ impl ProcessWaitBackend {
         timeout: std::time::Duration,
         interest: ProcessWaitBackendInterest,
     ) -> Option<ProcessWaitEvents> {
+        self.wait_for_events_with_source(
+            ProcessWaitInterestSource::Live(processes),
+            timeout,
+            interest,
+        )
+    }
+
+    /// Blocking OS poller wait using ONLY a pure-Rust, zero-Lisp-`Value`
+    /// [`ProcessWaitInterestSnapshot`] captured before QSBR unpinning (G6 / B.5).
+    pub fn wait_for_events_snapshot(
+        &self,
+        snapshot: &ProcessWaitInterestSnapshot,
+        timeout: std::time::Duration,
+        interest: ProcessWaitBackendInterest,
+    ) -> Option<ProcessWaitEvents> {
+        self.wait_for_events_with_source(
+            ProcessWaitInterestSource::Snapshot(snapshot),
+            timeout,
+            interest,
+        )
+    }
+
+    fn wait_for_events_with_source(
+        &self,
+        source: ProcessWaitInterestSource<'_>,
+        timeout: std::time::Duration,
+        interest: ProcessWaitBackendInterest,
+    ) -> Option<ProcessWaitEvents> {
         if let Some(ref poller) = self.poller {
             if super::super::input_hooks::os_signal_pending() {
                 return Some(ProcessWaitEvents::notification_wakeup());
@@ -3194,7 +3781,8 @@ impl ProcessWaitBackend {
 
             #[cfg(target_os = "linux")]
             if timeout.is_zero()
-                && let Some(events) = self.poll_zero_timeout_linux(poller, processes, interest)
+                && let Some(events) =
+                    self.poll_zero_timeout_linux_with_source(poller, &source, interest)
             {
                 return Some(events);
             }
@@ -3211,9 +3799,9 @@ impl ProcessWaitBackend {
                 }
             }
 
-            return self.poll_events(
+            return self.poll_events_with_source(
                 poller,
-                processes,
+                &source,
                 ProcessWaitDeadline::from(timeout),
                 interest,
             );
@@ -3222,19 +3810,50 @@ impl ProcessWaitBackend {
         None
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    fn poll_zero_timeout_linux(
+        &self,
+        poller: &polling::Poller,
+        processes: &FxHashMap<ProcessId, Process>,
+        interest: ProcessWaitBackendInterest,
+    ) -> Option<ProcessWaitEvents> {
+        self.poll_zero_timeout_linux_with_source(
+            poller,
+            &ProcessWaitInterestSource::Live(processes),
+            interest,
+        )
+    }
+
+    #[cfg(test)]
+    fn poll_events(
+        &self,
+        poller: &polling::Poller,
+        processes: &FxHashMap<ProcessId, Process>,
+        deadline: ProcessWaitDeadline,
+        interest: ProcessWaitBackendInterest,
+    ) -> Option<ProcessWaitEvents> {
+        self.poll_events_with_source(
+            poller,
+            &ProcessWaitInterestSource::Live(processes),
+            deadline,
+            interest,
+        )
+    }
+
     /// Zero-timeout nonblocking poll on Linux via a single `epoll_wait(..., 0)`
     /// on `poller`'s underlying epoll descriptor with a stack event buffer.
     ///
     /// Avoids `polling::Poller::wait`'s per-call 12 KiB `Events::new()` heap
     /// allocation, `timerfd_settime`, `eventfd` drain, and 2x `epoll_ctl`
     /// re-arming when no internal `NOTIFY_KEY` event fired. Falls back to
-    /// [`Self::poll_events`] (`None`) if an internal `polling` key fired or the
-    /// stack batch filled so `polling` rearms its internal descriptors cleanly.
+    /// [`Self::poll_events_with_source`] (`None`) if an internal `polling` key
+    /// fired or the stack batch filled so `polling` rearms its internal
+    /// descriptors cleanly.
     #[cfg(target_os = "linux")]
-    fn poll_zero_timeout_linux(
+    fn poll_zero_timeout_linux_with_source(
         &self,
         poller: &polling::Poller,
-        processes: &FxHashMap<ProcessId, Process>,
+        source: &ProcessWaitInterestSource<'_>,
         interest: ProcessWaitBackendInterest,
     ) -> Option<ProcessWaitEvents> {
         use std::os::fd::AsRawFd;
@@ -3281,6 +3900,7 @@ impl ProcessWaitBackend {
             && self.notification_pending.swap(false, Ordering::AcqRel);
         let mut ready_processes = Vec::new();
         let mut writable_processes = Vec::new();
+        let mut child_status_processes = Vec::new();
         for ev in &raw_events[..count] {
             if ev.u64 == SIGNAL_KEY {
                 if let Some(fd) = self.signal_fd {
@@ -3290,46 +3910,38 @@ impl ProcessWaitBackend {
                 continue;
             }
             if interest.wants_processes() {
-                let id = ev.u64 as ProcessId;
-                let Some(process) = processes.get(&id) else {
+                if let Some(id) = decode_child_status_event_key(ev.u64 as usize) {
+                    if (ev.events & READ_FLAGS) != 0 && source.has_observable_child_status(id) {
+                        child_status_processes.push(id);
+                    }
                     continue;
-                };
-                if (ev.events & READ_FLAGS) != 0
-                    && (process_has_readable_process_io(process)
-                        || process_has_pending_tls_handshake_io(process)
-                        || process_has_observable_child_status(process))
-                {
+                }
+                let id = ev.u64 as ProcessId;
+                if (ev.events & READ_FLAGS) != 0 && source.is_readable(id) {
                     ready_processes.push(id);
                 }
-                if (ev.events & WRITE_FLAGS) != 0
-                    && (process.live_io.pending_network_connect.is_some()
-                        || process_has_pending_tls_handshake_io(process)
-                        || !process.write_queue.is_nil())
-                {
+                if (ev.events & WRITE_FLAGS) != 0 && source.is_writable(id) {
                     writable_processes.push(id);
                 }
             }
         }
         if interest.wants_processes() {
-            ready_processes.extend(
-                processes.iter().filter_map(|(id, process)| {
-                    process_has_ready_async_dns(process).then_some(*id)
-                }),
-            );
+            source.extend_ready_async_dns(&mut ready_processes);
         }
-        Some(ProcessWaitEvents::from_sources_with_writable(
+        Some(ProcessWaitEvents::from_sources_full(
             notification_wakeup,
             ready_processes,
             writable_processes,
+            child_status_processes,
         ))
     }
 
     /// Poll `poller` until a batch carries a result for `interest`, or
     /// `deadline` expires.
-    fn poll_events(
+    fn poll_events_with_source(
         &self,
         poller: &polling::Poller,
-        processes: &FxHashMap<ProcessId, Process>,
+        source: &ProcessWaitInterestSource<'_>,
         deadline: ProcessWaitDeadline,
         interest: ProcessWaitBackendInterest,
     ) -> Option<ProcessWaitEvents> {
@@ -3349,6 +3961,7 @@ impl ProcessWaitBackend {
                         && self.notification_pending.swap(false, Ordering::AcqRel);
                     let mut ready_processes = Vec::new();
                     let mut writable_processes = Vec::new();
+                    let mut child_status_processes = Vec::new();
                     for event in events.iter() {
                         #[cfg(unix)]
                         if event.key == usize::MAX - 1 {
@@ -3359,22 +3972,17 @@ impl ProcessWaitBackend {
                             continue;
                         }
                         if interest.wants_processes() {
-                            let id = event.key as ProcessId;
-                            let Some(process) = processes.get(&id) else {
+                            if let Some(id) = decode_child_status_event_key(event.key) {
+                                if event.readable && source.has_observable_child_status(id) {
+                                    child_status_processes.push(id);
+                                }
                                 continue;
-                            };
-                            if event.readable
-                                && (process_has_readable_process_io(process)
-                                    || process_has_pending_tls_handshake_io(process)
-                                    || process_has_observable_child_status(process))
-                            {
+                            }
+                            let id = event.key as ProcessId;
+                            if event.readable && source.is_readable(id) {
                                 ready_processes.push(id);
                             }
-                            if event.writable
-                                && (process.live_io.pending_network_connect.is_some()
-                                    || process_has_pending_tls_handshake_io(process)
-                                    || !process.write_queue.is_nil())
-                            {
+                            if event.writable && source.is_writable(id) {
                                 writable_processes.push(id);
                             }
                         }
@@ -3383,18 +3991,18 @@ impl ProcessWaitBackend {
                     // poll event.  The shared pending bit above distinguishes
                     // that semantic wake from an equally eventless timeout.
                     if interest.wants_processes() {
-                        ready_processes.extend(processes.iter().filter_map(|(id, process)| {
-                            process_has_ready_async_dns(process).then_some(*id)
-                        }));
+                        source.extend_ready_async_dns(&mut ready_processes);
                     }
-                    let backend = ProcessWaitEvents::from_sources_with_writable(
+                    let backend = ProcessWaitEvents::from_sources_full(
                         notification_wakeup,
                         ready_processes,
                         writable_processes,
+                        child_status_processes,
                     );
                     if backend.has_notification_wakeup()
                         || backend.has_ready_processes()
                         || backend.has_writable_processes()
+                        || backend.has_child_status_processes()
                         || deadline.is_expired(Instant::now())
                     {
                         return Some(backend);
@@ -3575,10 +4183,25 @@ impl ProcessWaitEvents {
         ready_processes: Vec<ProcessId>,
         writable_processes: Vec<ProcessId>,
     ) -> Self {
+        Self::from_sources_full(
+            notification_wakeup,
+            ready_processes,
+            writable_processes,
+            Vec::new(),
+        )
+    }
+
+    pub(crate) fn from_sources_full(
+        notification_wakeup: bool,
+        ready_processes: Vec<ProcessId>,
+        writable_processes: Vec<ProcessId>,
+        child_status_processes: Vec<ProcessId>,
+    ) -> Self {
         Self {
             notification_wakeup,
             ready_processes,
             writable_processes,
+            child_status_processes,
         }
     }
 
@@ -3592,6 +4215,7 @@ impl ProcessWaitEvents {
             notification_wakeup: false,
             ready_processes: processes,
             writable_processes: Vec::new(),
+            child_status_processes: Vec::new(),
         }
     }
 
@@ -3612,6 +4236,10 @@ impl ProcessWaitEvents {
         !self.writable_processes.is_empty()
     }
 
+    pub fn has_child_status_processes(&self) -> bool {
+        !self.child_status_processes.is_empty()
+    }
+
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn has_ready_process(&self, process: ProcessId) -> bool {
@@ -3623,6 +4251,7 @@ impl ProcessWaitEvents {
         !self.notification_wakeup
             && self.ready_processes.is_empty()
             && self.writable_processes.is_empty()
+            && self.child_status_processes.is_empty()
     }
 
     pub fn ready_processes_ref(&self) -> &[ProcessId] {
@@ -3632,6 +4261,10 @@ impl ProcessWaitEvents {
     pub fn writable_processes_ref(&self) -> &[ProcessId] {
         &self.writable_processes
     }
+
+    pub fn child_status_processes_ref(&self) -> &[ProcessId] {
+        &self.child_status_processes
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -3639,6 +4272,7 @@ pub struct ProcessWaitEvents {
     pub notification_wakeup: bool,
     pub ready_processes: Vec<ProcessId>,
     pub writable_processes: Vec<ProcessId>,
+    pub child_status_processes: Vec<ProcessId>,
 }
 
 pub fn signal_kill_number() -> i32 {
@@ -3914,6 +4548,8 @@ impl ProcessManager {
                 armed_retired_generation: None,
                 read_scratch: ProcessReadScratch::new(),
                 lock_withheld_reads: Vec::new(),
+                green_fd_wait_control: None,
+                scheduler_withhold: Arc::new(SchedulerWithholdTable::new()),
             }),
             process_tick: 0,
             default_read_config: ProcessReadConfig::default(),
@@ -4199,9 +4835,12 @@ impl ProcessManager {
             gnutls_boot_parameters: Value::NIL,
             mark: neovm_edit::emacs_core::marker::make_marker_value(None, None, false),
             default_directory: None,
+            nbytes_read: 0,
         };
         register_process_print_name(id, &process_name_runtime(proc.name));
+        let initial_lock = proc.read_lock;
         self.processes.insert(id, proc);
+        self.sync_fd_wait_process(id, initial_lock);
         id
     }
 
@@ -4366,12 +5005,88 @@ impl ProcessManager {
         &self.deleted_processes
     }
 
-    /// Remove a process record from the live table.
+    /// Remove a process record from the live table and remove its per-fd
+    /// `FdWaitTable` entry (GNU `deactivate_process`, `src/process.c:4837-4838`).
     ///
     /// Every poll-registrable descriptor inside `Process::live_io` is wrapped
     /// in [`PollRegistration`] and unregisters itself on drop.
     pub fn remove_live_process_record(&mut self, id: ProcessId) -> Option<Process> {
-        self.processes.remove(&id)
+        let removed = self.processes.remove(&id);
+        self.deactivate_process_fd_wait(id);
+        removed
+    }
+
+    /// Attach or detach the Green `Control` link used to keep `FdWaitTable`
+    /// incrementally synchronized on process create/lock/deactivate/read.
+    pub(crate) fn set_green_fd_wait_control(
+        &mut self,
+        control: Option<&Arc<super::super::green::Control>>,
+    ) {
+        self.ids.green_fd_wait_control = control.map(Arc::downgrade);
+        if let Some(control) = control {
+            let live = self.fd_wait_lock_snapshot();
+            control.sync_live_processes_to_fd_wait(&live);
+        }
+    }
+
+    /// Shared leaf-locked table for scheduler-side withholding of ready
+    /// level-triggered process fds.
+    pub fn scheduler_withhold_table(&self) -> &Arc<SchedulerWithholdTable> {
+        &self.ids.scheduler_withhold
+    }
+
+    /// Incrementally sync a live process's lock into `FdWaitTable`.
+    pub fn sync_fd_wait_process(&self, id: ProcessId, lock: ProcessReadLock) {
+        if let Some(control) = self
+            .ids
+            .green_fd_wait_control
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+        {
+            control.fd_wait_sync_process_lock(id, lock.to_fd_owner_lock());
+        }
+    }
+
+    /// Single GNU `deactivate_process`-equivalent `FdWaitTable` removal seam
+    /// (`src/process.c:4837-4838`), called from every path that closes a
+    /// process's descriptors or retires the process.
+    pub fn deactivate_process_fd_wait(&self, id: ProcessId) {
+        self.ids.scheduler_withhold.remove_process(id);
+        if let Some(control) = self
+            .ids
+            .green_fd_wait_control
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+        {
+            control.fd_wait_remove_process(id);
+        }
+    }
+
+    /// GNU `p->nbytes_read` (`src/process.c:5869, 6190`): total output bytes
+    /// read from `id` across both live and retired records.
+    pub fn nbytes_read(&self, id: ProcessId) -> u64 {
+        self.get_any(id).map_or(0, |proc| proc.nbytes_read)
+    }
+
+    /// Advance `p->nbytes_read` after a successful read on `reader` and wake
+    /// any other thread waiting on `accept-process-output PROC` for `id`.
+    pub fn record_process_bytes_read(&mut self, id: ProcessId, bytes: u64, reader: u64) {
+        if bytes == 0 {
+            return;
+        }
+        if let Some(proc) = self.processes.get_mut(&id) {
+            proc.nbytes_read = proc.nbytes_read.saturating_add(bytes);
+        } else if let Some(proc) = self.deleted_processes.get_mut(&id) {
+            proc.nbytes_read = proc.nbytes_read.saturating_add(bytes);
+        }
+        if let Some(control) = self
+            .ids
+            .green_fd_wait_control
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+        {
+            control.fd_wait_notify_target_bytes_read(id, reader);
+        }
     }
 
     /// Insert a retired process record into the deleted table.
@@ -4689,23 +5404,36 @@ impl ProcessManager {
         admitted
     }
 
+    /// Snapshot all live processes and their read locks for `FdWaitTable`
+    /// claim-before-poll registration (`PARALLEL-IN-HOSTED-r6` §3.3).
+    pub fn fd_wait_lock_snapshot(&self) -> Vec<(ProcessId, super::super::green::FdOwnerLock)> {
+        self.processes
+            .iter()
+            .map(|(&id, proc)| (id, proc.read_lock.to_fd_owner_lock()))
+            .collect()
+    }
+
     /// GNU `update_processes_for_thread_death` (src/process.c:969-989): every
     /// process whose Lisp-visible thread is DYING loses both its thread and
     /// its descriptor lock.  The test is the Lisp slot, as in GNU, so an
     /// accepted client whose slot names the accepting thread is unlocked when
     /// that thread ends even though its descriptor was locked to the server's.
     /// A withheld read is re-armed by the next wait that the cleared lock
-    /// admits.
-    pub fn release_locks_of_dying_thread(&mut self, dying: Value) {
+    /// admits. Returns the list of process ids whose lock was cleared so
+    /// `FdWaitTable` can wake strictly the newly-eligible parked waiter(s).
+    pub fn release_locks_of_dying_thread(&mut self, dying: Value) -> Vec<ProcessId> {
+        let mut unlocked = Vec::new();
         if dying.is_nil() {
-            return;
+            return unlocked;
         }
-        for proc in self.processes.values_mut() {
+        for (&id, proc) in self.processes.iter_mut() {
             if proc.thread == dying {
                 proc.thread = Value::NIL;
                 proc.read_lock = ProcessReadLock::Unlocked;
+                unlocked.push(id);
             }
         }
+        unlocked
     }
 
     pub fn live_process_ids(&self) -> Vec<ProcessId> {
@@ -5865,6 +6593,22 @@ impl std::fmt::Debug for ChildOwnership {
             Self::Unreaped(child) => write!(f, "Unreaped({})", child.pid),
             Self::Reaped => f.write_str("Reaped"),
             Self::Deferred => f.write_str("Deferred"),
+        }
+    }
+}
+
+impl ProcessWaitBackend {
+    /// Whether this wait backend has a POSIX signal self-pipe read fd
+    /// registered on its poller (so `SIGCHLD` wakes blocking waits immediately
+    /// for stop, continue, and exit without a 100ms periodic clamp).
+    pub fn has_signal_wake_pipe(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.signal_fd.is_some()
+        }
+        #[cfg(not(unix))]
+        {
+            false
         }
     }
 }

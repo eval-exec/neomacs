@@ -1065,9 +1065,9 @@ fn claimed_old_cons_heap_insertion_case(
         unsafe {
             let cell = &mut *(owner.xcons_ptr() as *mut ConsCell);
             if car {
-                cell.set_car(inserted);
+                cell.store_car_for_gc_test(inserted);
             } else {
-                cell.set_cdr(inserted);
+                cell.store_cdr_for_gc_test(inserted);
             }
         }
     } else if jit {

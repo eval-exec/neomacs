@@ -511,26 +511,6 @@ impl LispBufferLocalValue {
 /// the OLD epoch and rescans.
 static BLV_ALIST_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-/// Monotonic epoch bumped whenever any symbol flips `declared_special`
-/// (`defvar`, `make-variable-buffer-local`, `make_special`, `make_non_special`).
-/// Used by ITU (`NEOVM_ITU`) to invalidate compiled lexical bodies whose
-/// previously-lexical variables become dynamically scoped.
-static SPECIAL_VAR_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
-/// Current special-variable declaration epoch (see [`SPECIAL_VAR_EPOCH`]).
-#[inline]
-#[doc(hidden)]
-pub fn special_var_epoch() -> u64 {
-    SPECIAL_VAR_EPOCH.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// Record a change in a symbol's `declared_special` flag.
-#[inline]
-#[doc(hidden)]
-pub(crate) fn note_special_var_epoch_mutation() {
-    SPECIAL_VAR_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-}
-
 /// Current structural epoch (see [`BLV_ALIST_EPOCH`]).
 #[inline]
 #[doc(hidden)]
@@ -1088,6 +1068,10 @@ pub struct Obarray {
     /// Canonical function clock and debugger descriptor, addressed together by
     /// the Context-owned World projection. Neither value is mirrored.
     dispatch_cells: CanonicalDispatchCells,
+    /// Canonical declaration clock for this symbol owner. Every Context in a
+    /// World shares this Obarray; unrelated Worlds and clones do not share it.
+    /// Mutations are owner-serialized under the existing ITU thread fence.
+    special_var_epoch: AtomicU64,
     /// Bumped whenever global-obarray MEMBERSHIP changes (mark/clear);
     /// keys the completion bucket-order cache below.
     members_epoch: u64,
@@ -1122,6 +1106,13 @@ pub struct Obarray {
     /// for an answer that is "no" in practice. Sticky: once set it only sends
     /// that guard down its exact slow path.
     pub(crate) max_lisp_eval_depth_localized: bool,
+    /// Bit `i` is set once [`HOST_MIRRORED_VARIABLES`]`[i]` has EVER been
+    /// made a variable alias in this obarray. A buffer's own mirror mask
+    /// (neovm-edit `Buffer::host_mirror_mask`) records the mirrored
+    /// variables it holds locals of, but an alias's locals live under its
+    /// target's name, which that mask cannot attribute; a buffer switch adds
+    /// these bits. Sticky, like the flag above.
+    pub(crate) host_mirror_alias_mask: HostMirrorMask,
     /// Process-unique identity of this obarray's symbol storage, drawn from
     /// [`next_obarray_generation`] by every constructor (`new`, `clone`,
     /// `from_dump`). A consumer that keeps an address inside this obarray --
@@ -1855,12 +1846,14 @@ impl Clone for Obarray {
             // Clone re-leaks stateful forwarders, so its canonical descriptor
             // starts unresolved rather than pointing at the source's cell.
             dispatch_cells: CanonicalDispatchCells::new(FunctionEpoch(self.function_epoch())),
+            special_var_epoch: AtomicU64::new(self.special_var_epoch()),
             members_epoch: self.members_epoch,
             member_order: self.member_order.clone(),
             completion_order_cache: std::sync::Mutex::new(None),
             blvs,
             value_fwds,
             max_lisp_eval_depth_localized: self.max_lisp_eval_depth_localized,
+            host_mirror_alias_mask: self.host_mirror_alias_mask,
             // A deep copy is new storage: every address it holds is new.
             generation: next_obarray_generation(),
         }
@@ -2049,7 +2042,7 @@ impl Obarray {
         if self.slot(id).is_some_and(|s| s.interned_global) {
             return;
         }
-        let keyword = {
+        let (keyword, special_changed) = {
             let sym = self.ensure_slot(id);
             if sym.interned_global {
                 return;
@@ -2058,15 +2051,17 @@ impl Obarray {
             sym.set_interned(SymbolInterned::InternedInInitial);
             let name = resolve_sym_lisp_string(id);
             let keyword = name.as_bytes().first().is_some_and(|byte| *byte == b':');
+            // Match GNU lread.c intern_sym: keywords in the initial obarray
+            // are self-evaluating constants and declared-special.
+            let special_changed = keyword && sym.set_declared_special(true);
             if keyword {
-                // Match GNU lread.c intern_sym: keywords interned in the
-                // initial obarray are self-evaluating constants and are marked
-                // declared-special.
-                sym.set_declared_special(true);
                 sym.set_trapped_write(SymbolTrappedWrite::NoWrite);
             }
-            keyword
+            (keyword, special_changed)
         };
+        if special_changed {
+            self.note_special_var_epoch_mutation();
+        }
         // A keyword interned after its World admitted threads was born on
         // the VOID projection; GNU makes it PLAINVAL (lread.c:4685).
         if keyword && !self.leave_void_projection(id, Value::keyword_id(id))
@@ -2194,18 +2189,23 @@ impl Obarray {
     }
 
     pub fn new() -> Self {
+        // Build the host-mirror id table before any Lisp can unintern one of
+        // its names (lead #22357 N3).
+        let _ = host_mirror_ids();
         let mut ob = Self {
             symbols: SymbolChunks::new(),
             #[cfg(any(test, feature = "test-support"))]
             symbol_slot_read_count: std::sync::atomic::AtomicUsize::new(0),
             global_member_count: 0,
             dispatch_cells: CanonicalDispatchCells::new(FunctionEpoch(0)),
+            special_var_epoch: AtomicU64::new(1),
             members_epoch: 0,
             member_order: Vec::new(),
             completion_order_cache: std::sync::Mutex::new(None),
             blvs: Vec::new(),
             value_fwds: Vec::new(),
             max_lisp_eval_depth_localized: false,
+            host_mirror_alias_mask: HostMirrorMask::EMPTY,
             generation: next_obarray_generation(),
         };
 
@@ -2217,7 +2217,7 @@ impl Obarray {
             }
             let sym = ob.ensure_slot(id);
             sym.set_trapped_write(SymbolTrappedWrite::NoWrite);
-            sym.set_declared_special(true);
+            ob.set_declared_special_id(id, true);
             ob.mark_global_member(id);
         }
 
@@ -2456,7 +2456,10 @@ impl Obarray {
         };
         symbol.set_trapped_write(trapped_write);
         symbol.set_interned(interned);
-        symbol.set_declared_special(declared_special);
+        let special_changed = symbol.set_declared_special(declared_special);
+        if special_changed {
+            self.note_special_var_epoch_mutation();
+        }
         true
     }
 
@@ -3135,9 +3138,11 @@ impl Obarray {
                 unreachable!("the arm was read above with no write since")
             }
         }
-        if crate::intern::resolve_sym(target) == "max-lisp-eval-depth" {
+        let name = crate::intern::resolve_sym(target);
+        if name == "max-lisp-eval-depth" {
             self.max_lisp_eval_depth_localized = true;
         }
+
         Some(record)
     }
 
@@ -3638,8 +3643,10 @@ impl Obarray {
             }
             ArmMut::Alias(_) | ArmMut::Localized(_) => false,
         };
-        if installed {
-            write.set_declared_special(true);
+        let special_changed = installed && write.set_declared_special(true);
+        drop(write);
+        if special_changed {
+            self.note_special_var_epoch_mutation();
         }
         debug_assert!(
             installed,
@@ -4781,11 +4788,32 @@ impl Obarray {
         }
     }
 
+    /// Current special-variable declaration epoch for this World-owned symbol
+    /// table. Cache consumers compare only against this same owner.
+    #[inline]
+    pub fn special_var_epoch(&self) -> u64 {
+        self.special_var_epoch.load(Ordering::Relaxed)
+    }
+
+    /// Record a changed declaration after the mutable symbol loan has ended.
+    /// Relaxed ordering and wrapping fetch_add preserve the previous clock's
+    /// policy; this change scopes ownership rather than changing exhaustion.
+    #[inline]
+    fn note_special_var_epoch_mutation(&self) {
+        self.special_var_epoch.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn set_declared_special_id(&mut self, id: SymId, declared_special: bool) {
+        if self.ensure_slot(id).set_declared_special(declared_special) {
+            self.note_special_var_epoch_mutation();
+        }
+    }
+
     /// Mark a symbol as special (dynamically bound).
     pub fn make_special(&mut self, name: &str) {
         let id = intern(name);
         self.mark_global_member(id);
-        self.ensure_slot(id).set_declared_special(true);
+        self.set_declared_special_id(id, true);
     }
 
     /// Define a bound special variable in one semantic operation.
@@ -4823,20 +4851,20 @@ impl Obarray {
     /// Mark a symbol as special by identity.
     pub fn make_special_id(&mut self, id: SymId) {
         self.ensure_global_member_if_canonical(id);
-        self.ensure_slot(id).set_declared_special(true);
+        self.set_declared_special_id(id, true);
     }
 
     /// Clear the special flag on a symbol.
     pub fn make_non_special(&mut self, name: &str) {
         let id = intern(name);
         self.mark_global_member(id);
-        self.ensure_slot(id).set_declared_special(false);
+        self.set_declared_special_id(id, false);
     }
 
     /// Clear the special flag on a symbol by identity.
     pub fn make_non_special_id(&mut self, id: SymId) {
         self.ensure_global_member_if_canonical(id);
-        self.ensure_slot(id).set_declared_special(false);
+        self.set_declared_special_id(id, false);
     }
 
     /// Check if a symbol is special.
@@ -4948,6 +4976,9 @@ impl Obarray {
     /// buffer-local cell is refused with GNU `Fdefvaralias`'s reason
     /// (`src/eval.c:665-679`) and left as it is.
     pub fn make_alias(&mut self, id: SymId, target: SymId) -> Result<(), MakeAliasError> {
+        if let Some(index) = host_mirror_ids().index_of(id) {
+            self.host_mirror_alias_mask.set(index);
+        }
         if self.thread_projection_of(id).is_some() {
             return self.make_projected_alias(id, target);
         }
@@ -5440,6 +5471,8 @@ impl Obarray {
         function_unbound: Vec<SymId>,
         function_epoch: u64,
     ) -> Result<Self, ObarrayRestoreError> {
+        // As in `new`: the id table exists before any restored Lisp runs.
+        let _ = host_mirror_ids();
         let max_slot = symbols
             .iter()
             .map(|(id, _)| Self::slot_index(*id))
@@ -5457,6 +5490,7 @@ impl Obarray {
             symbol_slot_read_count: std::sync::atomic::AtomicUsize::new(0),
             global_member_count: 0,
             dispatch_cells: CanonicalDispatchCells::new(FunctionEpoch(function_epoch)),
+            special_var_epoch: AtomicU64::new(1),
             members_epoch: 0,
             member_order: Vec::new(),
             completion_order_cache: std::sync::Mutex::new(None),
@@ -5465,6 +5499,7 @@ impl Obarray {
             // Set by `load_obarray`'s second pass, which re-localizes every
             // dumped Localized symbol through `make_symbol_localized`.
             max_lisp_eval_depth_localized: false,
+            host_mirror_alias_mask: HostMirrorMask::EMPTY,
             generation: next_obarray_generation(),
         };
         for (id, mut sym) in symbols {
@@ -5503,6 +5538,7 @@ impl Obarray {
         // The cells were written without stamps: nothing validated before
         // the restored clock may be proven current through them.
         ob.symbols.raise_fn_floor(function_epoch);
+        ob.recompute_host_mirror_alias_mask();
         Ok(ob)
     }
 }
@@ -5588,6 +5624,10 @@ mod jit_layout_tests;
 #[path = "tests/fn_stamps_test.rs"]
 mod fn_stamps_tests;
 
+#[cfg(test)]
+#[path = "tests/host_mirror_test.rs"]
+mod host_mirror_tests;
+
 /// Ledger 196: the buffer-local-read class ledger 191 named, pinned per site.
 
 #[cfg(test)]
@@ -5601,6 +5641,10 @@ mod plist_epoch_tests;
 #[cfg(test)]
 #[path = "tests/member_funnel_test.rs"]
 mod member_funnel_tests;
+
+#[cfg(test)]
+#[path = "tests/special_var_epoch_test.rs"]
+mod special_var_epoch_tests;
 
 #[cfg(test)]
 #[path = "tests/blv_clone_and_mut_borrow_test.rs"]
@@ -5703,7 +5747,173 @@ impl Obarray {
     pub fn max_lisp_eval_depth_localized(&self) -> bool {
         self.max_lisp_eval_depth_localized
     }
+
+    /// Which of [`HOST_MIRRORED_VARIABLES`] have ever been made a variable
+    /// alias here (sticky).
+    #[inline]
+    #[doc(hidden)]
+    pub fn host_mirror_alias_mask(&self) -> HostMirrorMask {
+        self.host_mirror_alias_mask
+    }
+
+    /// The interned ids of [`HOST_MIRRORED_VARIABLES`].
+    #[inline]
+    #[doc(hidden)]
+    pub fn host_mirror_ids(&self) -> &'static HostMirrorIds {
+        host_mirror_ids()
+    }
+
+    /// Recount [`Self::host_mirror_alias_mask`] from the cells: a dump
+    /// restores alias cells without `make_alias`, so the bit of a dumped
+    /// alias is found here.
+    fn recompute_host_mirror_alias_mask(&mut self) {
+        for index in 0..HOST_MIRRORED_VARIABLES.len() {
+            let aliased = self
+                .slot(host_mirror_ids().id(index))
+                .is_some_and(|symbol| symbol.redirect() == SymbolRedirect::Varalias);
+            if aliased {
+                self.host_mirror_alias_mask.set(index);
+            }
+        }
+    }
 }
+
+impl std::ops::BitOr for HostMirrorMask {
+    type Output = Self;
+    #[inline]
+    fn bitor(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
+impl std::ops::BitOrAssign for HostMirrorMask {
+    #[inline]
+    fn bitor_assign(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+}
+
+/// One bit per [`HOST_MIRRORED_VARIABLES`] entry, by position.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct HostMirrorMask(u16);
+
+// `ALL` is `(1 << len) - 1` in a u16, so the list must stay below 16.
+const _: () = assert!(HOST_MIRRORED_VARIABLES.len() < u16::BITS as usize);
+
+impl HostMirrorMask {
+    pub const EMPTY: Self = Self(0);
+    /// Every host-mirrored variable.
+    pub const ALL: Self = Self((1 << HOST_MIRRORED_VARIABLES.len()) - 1);
+
+    #[inline]
+    fn set(&mut self, index: usize) {
+        self.0 |= 1 << index;
+    }
+
+    /// The bit of the variable ID, or none. By identity: an uninterned
+    /// symbol that shares a mirrored variable's name is a different
+    /// variable, and has no bit.
+    #[inline]
+    pub fn of_symbol(id: SymId) -> Self {
+        host_mirror_ids()
+            .index_of(id)
+            .map_or(Self::EMPTY, |index| Self(1 << index))
+    }
+
+    /// Whether every bit of SELF is set in OTHER.
+    #[inline]
+    pub fn is_subset_of(self, other: Self) -> bool {
+        self.0 & !other.0 == 0
+    }
+
+    /// SELF without the bits of OTHER.
+    #[inline]
+    pub fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
+    #[inline]
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The positions whose bit is set, in increasing order.
+    #[inline]
+    pub fn indices(self) -> impl Iterator<Item = usize> {
+        let mut bits = self.0;
+        std::iter::from_fn(move || {
+            (bits != 0).then(|| {
+                let index = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                index
+            })
+        })
+    }
+}
+
+/// The interned ids of [`HOST_MIRRORED_VARIABLES`], by position.
+#[derive(Clone, Copy, Debug)]
+#[doc(hidden)]
+pub struct HostMirrorIds {
+    ids: [SymId; HOST_MIRRORED_VARIABLES.len()],
+    /// Bit `id % 64` of every id above: a clear bit rules an id out.
+    filter: u64,
+}
+
+/// The process-wide [`HostMirrorIds`]: interned ids are process-wide, so one
+/// immutable table serves every obarray and every buffer's binding list.
+#[doc(hidden)]
+pub fn host_mirror_ids() -> &'static HostMirrorIds {
+    static IDS: std::sync::OnceLock<HostMirrorIds> = std::sync::OnceLock::new();
+    IDS.get_or_init(HostMirrorIds::intern)
+}
+
+impl HostMirrorIds {
+    fn intern() -> Self {
+        let ids = HOST_MIRRORED_VARIABLES.map(crate::intern::intern);
+        let filter = ids
+            .iter()
+            .fold(0u64, |filter, id| filter | (1u64 << (id.to_raw() & 63)));
+        Self { ids, filter }
+    }
+
+    /// The position of ID in [`HOST_MIRRORED_VARIABLES`].
+    #[inline]
+    pub fn index_of(&self, id: SymId) -> Option<usize> {
+        if self.filter & (1u64 << (id.to_raw() & 63)) == 0 {
+            return None;
+        }
+        self.ids.iter().position(|&mirrored| mirrored == id)
+    }
+
+    /// The id at POSITION.
+    #[inline]
+    pub fn id(&self, position: usize) -> SymId {
+        self.ids[position]
+    }
+}
+
+/// The variables an evaluator keeps a host copy of, in neovm-eval
+/// `HostMirror` order (a const assertion there keeps the two lists in
+/// step). Making one of them buffer-local or an alias is what can make its
+/// value differ between buffers, so the obarray notes it
+/// per buffer (neovm-edit `Buffer::host_mirror_mask`).
+#[doc(hidden)]
+pub const HOST_MIRRORED_VARIABLES: [&str; 12] = [
+    "quit-flag",
+    "inhibit-quit",
+    "throw-on-input",
+    "internal--compiler-function-overrides",
+    "noninteractive",
+    "symbols-with-pos-enabled",
+    "print-symbols-bare",
+    "frame-alpha-lower-limit",
+    "ns-confirm-quit",
+    "max-lisp-eval-depth",
+    "input-decode-map",
+    "local-function-key-map",
+];
 
 impl BlvCacheHit {
     #[inline]

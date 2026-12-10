@@ -20,14 +20,20 @@ pub(crate) mod cache;
 pub(crate) mod eligibility;
 pub(crate) mod emit;
 pub(crate) mod frame_map;
+pub(crate) mod write_state;
+
+#[cfg(any(test, feature = "test-support"))]
+pub use write_state::WorldItuSinkStats;
+pub(crate) use write_state::WorldItuWriteState;
 
 use super::{Context, SpecBinding};
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
-use cache::{CompiledEntry, ItuCache, ItuKey};
+use cache::{CompiledEntry, CompiledInvalidation, ItuCache, ItuKey};
 use eligibility::{HYBRID_LOOP_SCAN_CAP, ItuBindingMode, ItuRefusalReason, is_empty_lexical_env};
 use frame_map::{ItuActiveFrame, ItuFrameMap, ItuInlinedFault};
 use neovm_value::error::{EvalResult, Flow, LispCondition, signal};
 use neovm_value::intern::{SymId, intern};
+use neovm_value::tagged::value::TAG_MASK;
 use neovm_value::value::Value;
 use smallvec::SmallVec;
 use std::sync::Arc;
@@ -232,14 +238,6 @@ impl ItuState {
         self.cache.has_compiled()
     }
 
-    #[inline]
-    pub(crate) fn on_cons_mutated(&mut self, cons_bits: usize) {
-        let removed = self.cache.on_cons_mutated(cons_bits);
-        if removed > 0 {
-            self.stats.cons_invalidations += removed as u64;
-        }
-    }
-
     pub(crate) fn trace_roots(&self, visit: &mut dyn FnMut(Value)) {
         self.cache.trace_roots(visit);
         for frame in &self.active_frames {
@@ -405,14 +403,6 @@ impl ItuState {
 // ---------------------------------------------------------------------------
 
 impl Context {
-    /// Notify ITU of a live `setcar`/`setcdr` cons mutation (Option A, R3).
-    #[inline]
-    pub(crate) fn itu_on_cons_mutated(&mut self, cons: Value) {
-        if self.itu.has_compiled() {
-            self.itu.on_cons_mutated(cons.bits());
-        }
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn set_itu_mode_for_test(&mut self, mode: Option<ItuMode>) {
@@ -428,20 +418,36 @@ impl Context {
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn itu_stats_for_test(&self) -> ItuStats {
-        self.itu.stats
+        let mut stats = self.itu.stats;
+        stats.cons_invalidations = self.obarray.itu_write_state().cons_invalidations();
+        stats
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn itu_sink_stats_for_test(&self) -> WorldItuSinkStats {
+        self.obarray.itu_write_state().stats_snapshot()
     }
 
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn itu_compiled_count_for_test(&self) -> usize {
-        self.itu.cache.compiled_count()
+        self.itu
+            .cache
+            .live_compiled_count(self.obarray.itu_write_state())
     }
 
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn clear_itu_cache_for_test(&mut self) {
-        self.itu.cache.clear();
+        let world_itu = self.obarray.itu_write_state();
+        self.itu.cache.clear(world_itu);
+        world_itu.reset_stats_for_test();
         self.itu.stats = ItuStats::default();
+        if self.itu.active_frames_is_empty() {
+            // SAFETY: exclusive World-turn authority; zero watches remain.
+            let _ = unsafe { self.tagged_heap.set_itu_cons_engaged(false) };
+        }
     }
 
     /// Runtime entry guards (§3.2). Note: intentionally does NOT gate on
@@ -575,14 +581,15 @@ impl Context {
             mode: binding_mode,
         };
         let function_epoch = self.obarray.function_epoch();
-        let special_var_epoch = neovm_value::symbol::special_var_epoch();
+        let special_var_epoch = self.obarray.special_var_epoch();
         let gc_collections = crate::emacs_core::gc_stats::snapshot().collections;
 
         // 1. Fast path: compiled cache hit.
+        let world_itu = self.obarray.itu_write_state();
         match self
             .itu
             .cache
-            .get_compiled_mut(&key, function_epoch, special_var_epoch)
+            .get_compiled_mut(world_itu, &key, function_epoch, special_var_epoch)
         {
             Ok(Some(entry)) => {
                 self.itu.stats.cache_hits += 1;
@@ -608,8 +615,12 @@ impl Context {
                     call_args,
                 ));
             }
-            Err(()) => {
+            Err(CompiledInvalidation::Epoch) => {
                 self.itu.stats.epoch_invalidations += 1;
+            }
+            Err(CompiledInvalidation::Cons) => {
+                // WorldItuWriteState::premark already incremented the World
+                // cons_invalidations counter when the live mutation fired.
             }
             Ok(None) => {}
         }
@@ -678,11 +689,37 @@ impl Context {
             }
         };
 
+        // Verify every watched code cons cell belongs to this World's heap
+        // (AM2 §2 / L6) before engaging or publishing watches.
+        let mut watched_addrs = Vec::with_capacity(plan.source_conses.len());
+        for &cons in &plan.source_conses {
+            if self.tagged_heap.verify_cons_affinity(cons).is_err() {
+                self.itu.stats.refused += 1;
+                return None;
+            }
+            watched_addrs.push(cons.bits() & !TAG_MASK);
+        }
+
+        // Engage per-heap ITU cons-write tracking (updating ENGAGED_ITU_HEAPS,
+        // StoreWindows.itu_engaged, and the compiled-only BarrierWindow::ALL)
+        // strictly BEFORE the first watch becomes observable in WorldItuWriteState.
+        if !self.tagged_heap.is_itu_cons_engaged() {
+            // SAFETY: `Context` holds exclusive World-turn authority over
+            // `self.tagged_heap`, and `World.itu_write_state` outlives `tagged_heap`.
+            if unsafe { self.tagged_heap.set_itu_cons_engaged(true) }.is_err() {
+                self.itu.stats.refused += 1;
+                return None;
+            }
+        }
+
         let hidden_bc = Value::make_bytecode(compiled.bc);
         let min_args = plan.params.min_args();
         let max_args = plan.params.max_args();
         let uses_unwind_protect = plan.uses_unwind_protect;
         let frame_map = compiled.frame_map;
+
+        let world_itu = self.obarray.itu_write_state();
+        let proto = world_itu.register_proto(watched_addrs);
 
         let entry = CompiledEntry {
             hidden_bc_value: hidden_bc,
@@ -695,11 +732,11 @@ impl Context {
             function_epoch,
             special_var_epoch,
             frame_map: Arc::clone(&frame_map),
-            source_conses: plan.source_conses,
+            proto,
             pin_vm: false,
             last_used: 0,
         };
-        let evicted = self.itu.cache.insert_compiled(key, entry);
+        let evicted = self.itu.cache.insert_compiled(world_itu, key, entry);
         self.itu.stats.compiled += 1;
         if evicted {
             self.itu.stats.evictions += 1;

@@ -94,10 +94,14 @@ pub use world::Baton;
 // the real crate so that its crate-private constructor, not a fixture-local
 // copy of the source, is the rejected item.
 pub(crate) use world::WorldSlot;
+pub(crate) use world::load_turn::LoadTurn;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use world::sole_owner::SoleOwnerDriver;
-pub use world::{ContextShutdownError, DisplayAuthorityError, ObarrayWriteAccess, WorldEra};
+pub use world::{
+    ContextShutdownError, DisplayAuthority, DisplayAuthorityCertificateReleaseError,
+    DisplayAuthorityError, ObarrayWriteAccess, WorldEra,
+};
 pub(crate) use world::{OwnedRootRegistryView, WorldView};
 
 pub(crate) mod subr_abi;
@@ -143,6 +147,100 @@ pub(crate) use subrs::SUBRS;
 use subrs::{CallableHandler, EvaluatorHandler, SpecialFormHandler, evaluator_handler};
 #[doc(hidden)]
 pub use subrs::{FBOUNDP_SUBR, evaluator_dispatch_kind, register_public_subrs, register_subrs};
+
+/// A host-side copy a Context keeps of one variable's visible value: a field
+/// or World cell that code reads instead of looking the variable up. THE one
+/// table of them: [`Context::sync_cached_runtime_binding_by_id`] and
+/// [`Context::sync_keyboard_runtime_binding_by_id`] dispatch from it, and a
+/// Green resume republishes exactly these ([`Context::refresh_owner_mirrors`]).
+/// The rest of the runtime projection mask (display-invalidating variables,
+/// GC settings) has no mirror here: redisplay and GC pacing read those
+/// variables themselves.
+/// Generates [`HostMirror`] and its table from one list of variants and
+/// variable names, so a mirror cannot be added to the enum without joining
+/// `ALL`, and the names are checked against the obarray's list at compile
+/// time.
+macro_rules! host_mirrors {
+    ($($variant:ident => $name:literal),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[repr(u8)]
+        pub(crate) enum HostMirror {
+            $($variant),+
+        }
+
+        impl HostMirror {
+            const NAMES: [&'static str; [$($name),+].len()] = [$($name),+];
+            pub(crate) const ALL: [Self; Self::NAMES.len()] = [$(Self::$variant),+];
+        }
+    };
+}
+
+host_mirrors! {
+    QuitFlag => "quit-flag",
+    InhibitQuit => "inhibit-quit",
+    ThrowOnInput => "throw-on-input",
+    CompilerFunctionOverrides => "internal--compiler-function-overrides",
+    Noninteractive => "noninteractive",
+    SymbolsWithPosEnabled => "symbols-with-pos-enabled",
+    PrintSymbolsBare => "print-symbols-bare",
+    FrameAlphaLowerLimit => "frame-alpha-lower-limit",
+    NsConfirmQuit => "ns-confirm-quit",
+    MaxLispEvalDepth => "max-lisp-eval-depth",
+    InputDecodeMap => "input-decode-map",
+    LocalFunctionKeyMap => "local-function-key-map",
+}
+
+const _: () = {
+    const fn same(a: &str, b: &str) -> bool {
+        let (a, b) = (a.as_bytes(), b.as_bytes());
+        if a.len() != b.len() {
+            return false;
+        }
+        let mut i = 0;
+        while i < a.len() {
+            if a[i] != b[i] {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+    let obarray_list = neovm_value::symbol::HOST_MIRRORED_VARIABLES;
+    assert!(
+        HostMirror::NAMES.len() == obarray_list.len(),
+        "HostMirror and HOST_MIRRORED_VARIABLES list the same variables"
+    );
+    let mut index = 0;
+    while index < HostMirror::ALL.len() {
+        assert!(
+            HostMirror::ALL[index] as usize == index,
+            "HostMirror::ALL lists each variant at its discriminant"
+        );
+        assert!(
+            same(HostMirror::NAMES[index], obarray_list[index]),
+            "HostMirror and HOST_MIRRORED_VARIABLES agree in order"
+        );
+        index += 1;
+    }
+};
+
+impl Context {
+    /// The variable MIRROR copies.
+    #[inline]
+    pub(crate) fn host_mirror_symbol(&self, mirror: HostMirror) -> SymId {
+        self.obarray.host_mirror_ids().id(mirror as usize)
+    }
+
+    /// The mirror of SYM_ID, if this Context keeps one: one AND rejects
+    /// every other symbol.
+    #[inline]
+    pub(crate) fn host_mirror_of(&self, sym_id: SymId) -> Option<HostMirror> {
+        self.obarray
+            .host_mirror_ids()
+            .index_of(sym_id)
+            .map(|index| HostMirror::ALL[index])
+    }
+}
 
 /// Stress-GC at every allocation-bearing safe point when `NEOVM_GC_STRESS=1`.
 /// Mirrors the per-evaluator `gc_stress` test flag, exposed as an env hook so a
@@ -1386,19 +1484,22 @@ pub enum SpecBinding {
     SaveCurrentBuffer { buffer_id: neovm_edit::buffer::BufferId },
     /// save-restriction state. Matches GNU SPECPDL_UNWIND with save_restriction_restore.
     SaveRestriction { state: SavedRestrictionUnwind },
-    /// Truncate `Context::loads_in_progress` back to `len` on unbind — the
-    /// specpdl-carried form of GNU lread.c `Fload`'s
-    /// `record_unwind_protect (record_load_unwind, Vloads_in_progress)`.
-    /// Carried on the specpdl (not restored imperatively in `load_file_*`)
-    /// so EVERY unwind pops it: `Err(Flow)` propagation, condition-case
-    /// unwinds, and the panic-containment boundary restores. Truncate (not
-    /// pop) keeps it a no-op if a bootstrap reset cleared the stack first.
-    LoadsInProgress { len: usize },
-    /// Truncate `Context::require_stack` back to `len` on unbind — the
-    /// specpdl-carried form of GNU fns.c `Frequire`'s
-    /// `record_unwind_protect (require_unwind, require_nesting_list)`.
-    /// Same rationale as [`SpecBinding::LoadsInProgress`].
-    RequireStack { len: usize },
+    /// Restore `Context::loads_in_progress` to SAVED on unbind: GNU lread.c
+    /// `Fload`'s `record_unwind_protect (record_load_unwind,
+    /// Vloads_in_progress)`, which restores the list it saw rather than
+    /// popping its own entry (see [`load_nesting`] for what that does when
+    /// threads interleave). Carried on the specpdl (not restored
+    /// imperatively in `load_file_*`) so EVERY unwind restores it:
+    /// `Err(Flow)` propagation, condition-case unwinds, and the
+    /// panic-containment boundary.
+    LoadsInProgress {
+        saved: ConsStack<neovm_value::heap_types::LispString>,
+    },
+    /// Restore `Context::require_stack` to SAVED on unbind: GNU fns.c
+    /// `Frequire`'s `record_unwind_protect (require_unwind,
+    /// require_nesting_list)`. Same rationale as
+    /// [`SpecBinding::LoadsInProgress`].
+    RequireStack { saved: ConsStack<SymId> },
     /// A typed native-runtime cleanup.  Unlike Lisp `unwind-protect`, each
     /// variant carries exactly the state its cleanup requires and is traced by
     /// the GC while live on the specpdl.
@@ -3434,6 +3535,34 @@ pub enum AutoSaveNativeWritePolicy {
     Active { creation_mode: u32 },
 }
 
+/// Fixed owner role of a [`Context`], determined once at construction so
+/// Main vs non-Main classification never depends on mutable World-shared
+/// `ThreadManager` state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum ContextRole {
+    /// Primary Emacs main thread (`ThreadKey::Main`).
+    Main,
+    /// Seated Green Baton worker (`new_green_owner*`).
+    Green,
+    /// Unseated hosted parallel owner (`new_unseated_serial_owner*`).
+    ParallelOwner,
+    /// Keeper / auxiliary internal context.
+    #[allow(dead_code)]
+    Keeper,
+}
+
+impl ContextRole {
+    /// True iff this `Context` is the primary Main owner.
+    #[inline(always)]
+    pub const fn is_main(self) -> bool {
+        match self {
+            Self::Main => true,
+            Self::Green | Self::ParallelOwner | Self::Keeper => false,
+        }
+    }
+}
+
 /// The evaluator state owned by the mutator thread that constructs it.
 ///
 /// Host hooks, Rc leases and active TLS registry views remain on that thread.
@@ -3535,10 +3664,12 @@ pub struct Context {
     /// `specpdl` gives the single-threaded runtime the same isolation while
     /// retaining every parked value as a GC root.
     suspended_thread_bindings: Vec<ThreadDynamicBindingState>,
-    /// Features currently being resolved through `require`.
-    pub(crate) require_stack: Vec<SymId>,
-    /// Files currently being loaded (mirrors `Vloads_in_progress` in lread.c).
-    pub(crate) loads_in_progress: Vec<neovm_value::heap_types::LispString>,
+    /// Features currently being resolved through `require`: GNU's
+    /// `require_nesting_list`, World-wide (see [`load_nesting`]).
+    pub(crate) require_stack: WorldSlot<ConsStack<SymId>>,
+    /// Files currently being loaded: GNU's `Vloads_in_progress`, World-wide
+    /// (see [`load_nesting`]).
+    pub(crate) loads_in_progress: WorldSlot<ConsStack<neovm_value::heap_types::LispString>>,
     /// Stack of active load-read cursors (nested loads).  Each entry pairs the
     /// heap `LispString` being read with a byte offset that BOTH the
     /// readevalloop AND `(read STREAM=standard-input)` advance — mirroring GNU's
@@ -4163,11 +4294,36 @@ pub struct Context {
     /// (1 byte + 7 tail pad, `Send + Sync`) so central Lisp re-entry doors check
     /// memo activation with a single relaxed load and zero pointer indirection.
     pub(crate) display_var_fingerprint_memo_active: std::sync::atomic::AtomicBool,
+    /// Fixed owner role of this `Context`, determined once at construction.
+    /// Packed into the 7-byte alignment pad after `display_var_fingerprint_memo_active`
+    /// so neither `quit_suspensions` nor `size_of::<Context>()` changes by a byte.
+    pub(crate) role: ContextRole,
+    /// Current nesting depth of `wait_reading_process_output` on this thread's
+    /// `Context`, used to arm `WaitFdClaimReleaseGuard` eagerly on nested waits
+    /// (matching GNU `record_unwind_protect_int(wait_reading_process_output_unwind)`
+    /// even when a nested zero-timeout wait returns on its first pass).
+    /// Packed into the remaining 4 bytes of alignment pad before
+    /// `quit_suspensions` so neither any pinned offset nor `size_of::<Context>()`
+    /// changes by a byte.
+    pub(crate) wait_reading_process_output_depth: u32,
     /// Unified owner-local quit-suspension stack shared by BOTH outermost
     /// `let` (`specbind_owner`) and `UnwindQuitScope` (#18052 r7 R1). Boxed
     /// (8 bytes, niche-optimized) and appended last so every pinned offset in
     /// `context_layout_test` stays put.
     pub(crate) quit_suspensions: Option<Box<QuitSuspensionStack>>,
+    /// Always-on QSBR/epoch reclamation participant owned by Main / active
+    /// `Context` (G6, `PVM-ARCHITECTURE.md` r7 §5.5).
+    ///
+    /// - Main registers its single participant at `Context` creation (before
+    ///   Step 6a, decoupled from Step 10).
+    /// - Non-Main Green Baton workers unregister while parked so parked threads
+    ///   never inflate `registered_count > 1` (Item 4).
+    /// - Parallel owner `Context`s start with `None` and temporarily borrow
+    ///   their OS thread's single `Mutator` participant only while attached to
+    ///   a serial turn (`Option<Box<T>>` keeps the exact +8-byte niche size at
+    ///   the tail so every pinned offset in `context_layout_test` stays
+    ///   unchanged).
+    pub(crate) reclaim_participant: Option<Box<neovm_value::tagged::gc::ReclaimParticipant>>,
 }
 
 /// Token identifying one active suspension entry in [`QuitSuspensionStack`].
@@ -4275,6 +4431,368 @@ impl Context {
         #[cfg(not(feature = "jit"))]
         let _ = prev_fn;
     }
+
+    /// Always-on QSBR/epoch reclamation participant currently installed on this
+    /// `Context` (G6).
+    #[inline]
+    pub(crate) fn reclaim_participant(&self) -> &neovm_value::tagged::gc::ReclaimParticipant {
+        self.reclaim_participant
+            .as_deref()
+            .expect("Context has no installed ReclaimParticipant")
+    }
+
+    /// Mutable access to this `Context`'s QSBR/epoch reclamation participant
+    /// and `RetireBag` (G6).
+    #[inline]
+    pub(crate) fn reclaim_participant_mut(
+        &mut self,
+    ) -> &mut neovm_value::tagged::gc::ReclaimParticipant {
+        self.reclaim_participant
+            .as_deref_mut()
+            .expect("Context has no installed ReclaimParticipant")
+    }
+
+    /// Install a parallel owner OS thread's single `ReclaimParticipant` onto
+    /// its attached serial `Context` (Item 4).
+    #[inline]
+    pub(crate) fn install_reclaim_participant(
+        &mut self,
+        participant: Box<neovm_value::tagged::gc::ReclaimParticipant>,
+    ) {
+        debug_assert!(
+            self.reclaim_participant.is_none(),
+            "Context already has an installed ReclaimParticipant"
+        );
+        self.reclaim_participant = Some(participant);
+    }
+
+    /// Take back a parallel owner OS thread's single `ReclaimParticipant` when
+    /// its serial `Context` detaches (Item 4).
+    #[inline]
+    pub(crate) fn take_reclaim_participant(
+        &mut self,
+    ) -> Option<Box<neovm_value::tagged::gc::ReclaimParticipant>> {
+        self.reclaim_participant.take()
+    }
+
+    /// Consume `AsyncSource::EpochAdvance` at a clean safepoint, refresh this
+    /// participant's pinned QSBR epoch (clearing ONLY its own per-participant
+    /// nudge bit), reclaim outside locks if its `RetireBag` hit soft threshold,
+    /// and re-raise `AsyncSource::EpochAdvance` if any other `Context` still
+    /// has an unserviced nudge (G6 / R1f / Item 4).
+    #[inline]
+    pub(crate) fn service_reclaim_epoch_advance(&mut self) {
+        if !neovm_value::quit::ASYNC_ATTENTION.take(neovm_value::quit::AsyncSource::EpochAdvance) {
+            return;
+        }
+        if let Some(participant) = self.reclaim_participant.as_deref_mut() {
+            let _ = participant.take_nudge();
+            // SAFETY: `service_reclaim_epoch_advance` runs only at clean
+            // evaluator safepoints (`maybe_quit_slow`) where zero raw pointers
+            // derived from QSBR-protected backings are live.
+            let mut safepoint = unsafe {
+                neovm_value::tagged::gc::QsbrSafepointScope::assume_no_live_backing_ptrs()
+            };
+            participant.refresh_epoch_at_safepoint(&mut safepoint);
+            participant.maybe_reclaim_outside_locks(&mut safepoint);
+        }
+        if self
+            .tagged_heap
+            .reclaim_registry()
+            .has_pending_context_nudge()
+        {
+            neovm_value::quit::ASYNC_ATTENTION.raise(neovm_value::quit::AsyncSource::EpochAdvance);
+        }
+    }
+
+    /// Transition Main / this `Context`'s QSBR participant to
+    /// `EPOCH_INACTIVE (0)` before a blocking park, OS wait, or stop
+    /// acknowledgement (G6 / F6).
+    #[inline]
+    pub(crate) fn suspend_reclaim_for_park(&mut self) -> u32 {
+        #[cfg(test)]
+        let skip_for_fault = matches!(
+            self.f6_park_fault_mode_for_test(),
+            F6ParkFaultModeForTest::SkipSuspendAssert
+                | F6ParkFaultModeForTest::SkipSuspendForDeadlockProbe
+        );
+        let Some(participant) = self.reclaim_participant.as_deref_mut() else {
+            return 0;
+        };
+        #[cfg(test)]
+        if skip_for_fault {
+            participant.note_f6_fault_skip_observed_for_test();
+            return participant.pin_depth();
+        }
+        participant.suspend_for_park()
+    }
+
+    /// Central F6 invariant check executed at entry to every blocking wait,
+    /// park, stop-acknowledgement, and teardown boundary: Main/Context MUST
+    /// hold `epoch_state == EPOCH_INACTIVE (0)` while blocked, parked,
+    /// stopped, or torn down.
+    ///
+    /// Active in BOTH debug and release builds (one cheap local check on a
+    /// cold boundary).
+    #[inline]
+    pub(crate) fn assert_reclaim_inactive_for_park(&self, site: &str) {
+        #[cfg(test)]
+        if self.f6_park_fault_mode_for_test() == F6ParkFaultModeForTest::SkipSuspendForDeadlockProbe
+        {
+            return;
+        }
+        if let Some(participant) = self.reclaim_participant.as_deref() {
+            assert!(
+                participant.is_inactive(),
+                "F6 invariant violated at {site}: Main/Context ReclaimParticipant must be EPOCH_INACTIVE (0) while blocked/parked/stopped (pin_depth={}, epoch={})",
+                participant.pin_depth(),
+                participant.pinned_epoch()
+            );
+        }
+    }
+
+    /// Fail-closed release-build invariant check (N1): evaluator paths that
+    /// read Lisp heap state, variables, buffer-local values, or run hooks
+    /// (such as `maybe_quit_slow`, `service_pending_non_quit_signals_slow`,
+    /// and `has_pending_quit_char_for_read_char`) MUST execute while this
+    /// `Context`'s QSBR participant is actively pinned (NOT `EPOCH_INACTIVE`).
+    ///
+    /// Cost: one cheap local field read (`pin_depth == 0`) on an already-cold
+    /// path, active in both debug and release builds.
+    #[inline]
+    pub(crate) fn assert_reclaim_pinned_for_heap_access(&self, site: &'static str) {
+        let participant = self.reclaim_participant.as_deref().unwrap_or_else(|| {
+            panic!(
+                "G6 N1/B.1 invariant violated at {site}: Context has no ReclaimParticipant while accessing Lisp heap/variables/hooks"
+            )
+        });
+        assert!(
+            !participant.is_inactive(),
+            "G6 N1 invariant violated at {site}: Context ReclaimParticipant must be pinned while accessing Lisp heap/variables/hooks (pin_depth={}, epoch={})",
+            participant.pin_depth(),
+            participant.pinned_epoch()
+        );
+        #[cfg(any(test, feature = "test-support"))]
+        RECLAIM_PINNED_HEAP_ACCESS_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Re-pin Main / this `Context`'s QSBR participant after resuming from a
+    /// blocking wait, park, or stop acknowledgement (G6 / F6).
+    #[inline]
+    pub(crate) fn resume_reclaim_after_park(&mut self, saved_depth: u32) {
+        let Some(participant) = self.reclaim_participant.as_deref_mut() else {
+            return;
+        };
+        if participant.pin_depth() == saved_depth {
+            return;
+        }
+        participant.resume_from_park(saved_depth);
+    }
+
+    /// Central F6 blocking-wait RAII wrapper for pure OS blocking waits
+    /// (`sleep`, channel `recv`/`recv_timeout`, `libc::poll`, `JoinHandle::join`)
+    /// (Item 3 / N1).
+    ///
+    /// Transitions this `Context`'s QSBR participant to `EPOCH_INACTIVE (0)`
+    /// (failing closed in release on nested pins), asserts F6 inactivity, runs
+    /// `f(&ReclaimSuspendedToken)` without handing `&mut Context` into the
+    /// unpinned window, and restores the prior pin on normal return OR panic
+    /// unwind.
+    #[doc(hidden)]
+    #[inline]
+    pub fn with_reclaim_suspended_for_os_wait<R>(
+        &mut self,
+        site: &'static str,
+        f: impl FnOnce(&ReclaimSuspendedToken) -> R,
+    ) -> R {
+        let saved_depth = self.suspend_reclaim_for_park();
+        self.assert_reclaim_inactive_for_park(site);
+        let _guard = ReclaimSlotWaitGuard::new(&mut self.reclaim_participant, saved_depth);
+        let token = ReclaimSuspendedToken(std::marker::PhantomData);
+        f(&token)
+    }
+
+    /// Central F6 blocking-wait RAII wrapper for OS process-poller waits
+    /// (`ProcessWaitBackend::wait_for_events_snapshot`) (Item 3 / N1 / B.5).
+    ///
+    /// Disjointly borrows `self.reclaim_participant` (suspending to
+    /// `EPOCH_INACTIVE`) and `&self.processes.wait_backend` (pure OS poller
+    /// fd/latch handle holding ZERO `Process` records and ZERO Lisp `Value`s),
+    /// restoring the pin on return or unwind.
+    #[doc(hidden)]
+    #[inline]
+    pub fn with_reclaim_suspended_for_wait_backend<R>(
+        &mut self,
+        site: &'static str,
+        f: impl FnOnce(&self::data::process_state::ProcessWaitBackend) -> R,
+    ) -> R {
+        let saved_depth = self.suspend_reclaim_for_park();
+        self.assert_reclaim_inactive_for_park(site);
+        let _guard = ReclaimSlotWaitGuard::new(&mut self.reclaim_participant, saved_depth);
+        f(&self.processes.wait_backend)
+    }
+
+    /// Suspend (Main) or unregister (non-Main Green Baton worker) this
+    /// `Context`'s QSBR participant across `green_park_impl` so parked Baton
+    /// workers neither hold back `min_pinned` nor inflate `registered_count`
+    /// above 1 (Item 4).
+    #[inline]
+    pub(crate) fn suspend_reclaim_for_green_park(&mut self, is_main: bool) -> ParkedReclaimState {
+        if is_main {
+            let saved = self.suspend_reclaim_for_park();
+            self.assert_reclaim_inactive_for_park("green_park_impl");
+            return ParkedReclaimState::Suspended(saved);
+        }
+        #[cfg(test)]
+        if matches!(
+            self.f6_park_fault_mode_for_test(),
+            F6ParkFaultModeForTest::SkipSuspendAssert
+                | F6ParkFaultModeForTest::SkipSuspendForDeadlockProbe
+        ) {
+            let saved = self
+                .reclaim_participant
+                .as_deref()
+                .map_or(0, |p| p.pin_depth());
+            self.assert_reclaim_inactive_for_park("green_park_impl");
+            return ParkedReclaimState::Suspended(saved);
+        }
+        let Some(mut participant) = self.reclaim_participant.take() else {
+            return ParkedReclaimState::None;
+        };
+        let saved = participant.suspend_for_park();
+        // Dropping `participant` unregisters the parked Baton worker
+        // (`registered_count -= 1`) and hands off any pending retired entries.
+        drop(participant);
+        ParkedReclaimState::UnregisteredBaton {
+            was_pinned: saved > 0,
+        }
+    }
+
+    /// Restore Main's suspended pin or re-register a waking Green Baton worker's
+    /// QSBR participant after `green_park_impl` (Item 4).
+    #[inline]
+    pub(crate) fn resume_reclaim_after_green_park(&mut self, state: ParkedReclaimState) {
+        match state {
+            ParkedReclaimState::None => {}
+            ParkedReclaimState::Suspended(saved) => self.resume_reclaim_after_park(saved),
+            ParkedReclaimState::UnregisteredBaton { was_pinned } => {
+                let mut p = self.tagged_heap.reclaim_registry().register_main();
+                if was_pinned {
+                    p.enter_pin();
+                }
+                self.reclaim_participant = Some(Box::new(p));
+            }
+        }
+    }
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn f6_park_fault_mode_for_test(&self) -> F6ParkFaultModeForTest {
+        match self
+            .reclaim_participant
+            .as_deref()
+            .map_or(0, |p| p.f6_park_fault_mode_for_test())
+        {
+            1 => F6ParkFaultModeForTest::SkipSuspendAssert,
+            2 => F6ParkFaultModeForTest::SkipSuspendForDeadlockProbe,
+            _ => F6ParkFaultModeForTest::Normal,
+        }
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn set_f6_park_fault_mode_for_test(
+        &mut self,
+        mode: F6ParkFaultModeForTest,
+    ) -> F6ParkFaultModeForTest {
+        let code = match mode {
+            F6ParkFaultModeForTest::Normal => 0,
+            F6ParkFaultModeForTest::SkipSuspendAssert => 1,
+            F6ParkFaultModeForTest::SkipSuspendForDeadlockProbe => 2,
+        };
+        let prev = self
+            .reclaim_participant_mut()
+            .set_f6_park_fault_mode_for_test(code);
+        match prev {
+            1 => F6ParkFaultModeForTest::SkipSuspendAssert,
+            2 => F6ParkFaultModeForTest::SkipSuspendForDeadlockProbe,
+            _ => F6ParkFaultModeForTest::Normal,
+        }
+    }
+}
+
+/// Zero-sized `!Send`/`!Sync` token passed to pure OS blocking waits running
+/// inside [`Context::with_reclaim_suspended_for_os_wait`] (G6 / N1).
+///
+/// Passing this token instead of `&mut Context` narrows the unpinned closure
+/// signature so it receives no direct `Context` borrow (best-effort API
+/// narrowing; closures must still avoid capturing heap-accessing TLS or hooks).
+/// Deliberately non-`Copy` / non-`Clone`.
+#[doc(hidden)]
+pub struct ReclaimSuspendedToken(std::marker::PhantomData<*const ()>);
+
+/// Shared RAII guard that restores a `Context`'s QSBR `ReclaimParticipant`
+/// pin depth on normal return or panic unwind after suspending it across a
+/// blocking wait.
+pub(crate) struct ReclaimSlotWaitGuard<'a> {
+    participant: &'a mut Option<Box<neovm_value::tagged::gc::ReclaimParticipant>>,
+    saved_depth: u32,
+}
+
+impl<'a> ReclaimSlotWaitGuard<'a> {
+    #[inline]
+    pub(crate) fn new(
+        participant: &'a mut Option<Box<neovm_value::tagged::gc::ReclaimParticipant>>,
+        saved_depth: u32,
+    ) -> Self {
+        Self {
+            participant,
+            saved_depth,
+        }
+    }
+}
+
+impl Drop for ReclaimSlotWaitGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(participant) = self.participant.as_deref_mut()
+            && participant.pin_depth() != self.saved_depth
+        {
+            participant.resume_from_park(self.saved_depth);
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+static RECLAIM_PINNED_HEAP_ACCESS_CHECKS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Number of pinned-reclaim heap-access checks executed (N1 test helper).
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn reclaim_pinned_heap_access_checks_for_test() -> usize {
+    RECLAIM_PINNED_HEAP_ACCESS_CHECKS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Saved QSBR participant state across `green_park_impl`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ParkedReclaimState {
+    None,
+    Suspended(u32),
+    UnregisteredBaton { was_pinned: bool },
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum F6ParkFaultModeForTest {
+    /// Normal production behavior: suspend to `EPOCH_INACTIVE` and enforce the
+    /// central F6 `assert!`.
+    Normal,
+    /// Negative control (assert check): skip the `EPOCH_INACTIVE` transition
+    /// so the central F6 `assert!` fires on park/stop entry.
+    SkipSuspendAssert,
+    /// Negative control (backpressure deadlock probe): skip the
+    /// `EPOCH_INACTIVE` transition AND suppress the `assert!` so tests can
+    /// observe the deterministic backpressure stall.
+    SkipSuspendForDeadlockProbe,
 }
 
 // A mutex does not make the host hooks, Rc leases or TLS views transferable.
@@ -4536,7 +5054,7 @@ pub(crate) fn plan_require_in_state(
     vars: VariableView<'_>,
     buf: Option<&neovm_edit::buffer::Buffer>,
     features: &mut Vec<SymId>,
-    require_stack: &[SymId],
+    require_stack: &ConsStack<SymId>,
     feature: Value,
     filename: Option<Value>,
     noerror: Option<Value>,
@@ -5335,77 +5853,89 @@ impl Context {
     #[inline]
     #[doc(hidden)]
     pub fn sync_cached_runtime_binding_by_id(&mut self, sym_id: SymId, value: Value) {
-        if sym_id == self.quit_flag_symbol {
-            self.quit_flag = value;
-            self.refresh_attention();
-            let global_non_nil = self
-                .obarray
-                .canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, sym_id)
-                .is_some_and(|v| !v.is_nil());
-            self.quit_requested.publish_global_quit_flag(global_non_nil);
-        } else if sym_id == self.inhibit_quit_symbol {
-            self.inhibit_quit = value;
-            let global_non_nil = self
-                .obarray
-                .canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, sym_id)
-                .is_some_and(|v| !v.is_nil());
-            self.quit_requested
-                .publish_global_inhibit_quit(global_non_nil);
-        } else if sym_id == self.throw_on_input_symbol {
-            self.throw_on_input = value;
-            self.refresh_attention();
-            let global_non_nil = self
-                .obarray
-                .canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, sym_id)
-                .is_some_and(|v| !v.is_nil());
-            self.quit_requested
-                .publish_global_throw_on_input(global_non_nil);
-        } else if sym_id == self.compiler_function_overrides_symbol {
-            let active = value.is_cons();
-            if active != self.compiler_function_overrides_active {
-                // The stack-call cache keys on the function epoch; a change
-                // here changes what every symbol resolves to.
-                self.obarray.invalidate_all_function_bindings(
-                    neovm_value::symbol::FunctionEpochBump::CompilerOverrides,
-                );
+        let Some(mirror) = self.host_mirror_of(sym_id) else {
+            return;
+        };
+        match mirror {
+            HostMirror::QuitFlag => {
+                self.quit_flag = value;
+                self.refresh_attention();
+                let global_non_nil = self
+                    .obarray
+                    .canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, sym_id)
+                    .is_some_and(|v| !v.is_nil());
+                self.quit_requested.publish_global_quit_flag(global_non_nil);
             }
-            self.compiler_function_overrides_active = active;
-            self.refresh_attention();
-        } else if sym_id == self.noninteractive_symbol {
-            self.noninteractive = value.is_truthy();
-        } else if sym_id == self.symbols_with_pos_enabled_symbol {
-            let enabled = value.is_truthy();
-            if enabled != self.symbols_with_pos_enabled {
-                // EQ changes with this dynamic binding. Cache hits remain
-                // branch-free; invalidate both positive and negative answers.
-                self.lexenv_assq_cache.clear();
-                self.lexenv_special_cache.clear();
-                self.coding_systems.invalidate_lookup_cache();
+            HostMirror::InhibitQuit => {
+                self.inhibit_quit = value;
+                let global_non_nil = self
+                    .obarray
+                    .canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, sym_id)
+                    .is_some_and(|v| !v.is_nil());
+                self.quit_requested
+                    .publish_global_inhibit_quit(global_non_nil);
             }
-            self.symbols_with_pos_enabled = enabled;
-        } else if sym_id == self.print_symbols_bare_symbol {
-            self.print_symbols_bare = value.is_truthy();
-        } else if sym_id == frame_alpha_lower_limit_symbol() {
-            // Any owner's store (setq, let and its unwind) publishes the
-            // limit to the World cell the display reads when it applies
-            // alpha; GNU reads the variable at that point (xterm.c:6954).
-            let limit = self::data::frame_alpha::lower_limit(value);
-            self.world_lease()
-                .frame_alpha_lower_limit()
-                .store(limit.to_bits(), std::sync::atomic::Ordering::Release);
-        } else if sym_id == ns_confirm_quit_symbol() {
-            // AppKit cannot read evaluator-owned Lisp. Publish only the
-            // completed store's scalar truth value, including let/unlet;
-            // pre-store watcher failures never reach this boundary.
-            if self.host_route_tier().is_local() {
-                let _ = self.with_local_display_host(|_ctx, host| {
-                    host.set_ns_confirm_quit(value.is_truthy());
-                });
+            HostMirror::ThrowOnInput => {
+                self.throw_on_input = value;
+                self.refresh_attention();
+                let global_non_nil = self
+                    .obarray
+                    .canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, sym_id)
+                    .is_some_and(|v| !v.is_nil());
+                self.quit_requested
+                    .publish_global_throw_on_input(global_non_nil);
             }
-        } else if sym_id == max_lisp_eval_depth_symbol()
-            && let Some(depth) = value.as_fixnum()
-        {
-            self.max_depth = depth.max(100) as usize;
+            HostMirror::CompilerFunctionOverrides => {
+                let active = value.is_cons();
+                if active != self.compiler_function_overrides_active {
+                    // The stack-call cache keys on the function epoch; a change
+                    // here changes what every symbol resolves to.
+                    self.obarray.invalidate_all_function_bindings(
+                        neovm_value::symbol::FunctionEpochBump::CompilerOverrides,
+                    );
+                }
+                self.compiler_function_overrides_active = active;
+                self.refresh_attention();
+            }
+            HostMirror::Noninteractive => self.noninteractive = value.is_truthy(),
+            HostMirror::SymbolsWithPosEnabled => {
+                let enabled = value.is_truthy();
+                if enabled != self.symbols_with_pos_enabled {
+                    // EQ changes with this dynamic binding. Cache hits remain
+                    // branch-free; invalidate both positive and negative answers.
+                    self.lexenv_assq_cache.clear();
+                    self.lexenv_special_cache.clear();
+                    self.coding_systems.invalidate_lookup_cache();
+                }
+                self.symbols_with_pos_enabled = enabled;
+            }
+            HostMirror::PrintSymbolsBare => self.print_symbols_bare = value.is_truthy(),
+            HostMirror::FrameAlphaLowerLimit => {
+                // Any owner's store (setq, let and its unwind) publishes the
+                // limit to the World cell the display reads when it applies
+                // alpha; GNU reads the variable at that point (xterm.c:6954).
+                let limit = self::data::frame_alpha::lower_limit(value);
+                self.world_lease()
+                    .frame_alpha_lower_limit()
+                    .store(limit.to_bits(), std::sync::atomic::Ordering::Release);
+            }
+            HostMirror::NsConfirmQuit => {
+                // AppKit cannot read evaluator-owned Lisp. Publish only the
+                // completed store's scalar truth value, including let/unlet;
+                // pre-store watcher failures never reach this boundary.
+                if self.host_route_tier().is_local() {
+                    let _ = self.with_local_display_host(|_ctx, host| {
+                        host.set_ns_confirm_quit(value.is_truthy());
+                    });
+                }
+            }
+            HostMirror::MaxLispEvalDepth => {
+                if let Some(depth) = value.as_fixnum() {
+                    self.max_depth = depth.max(100) as usize;
+                }
+            }
+            // Published by `sync_keyboard_runtime_binding_by_id`.
+            HostMirror::InputDecodeMap | HostMirror::LocalFunctionKeyMap => {}
         }
     }
 
@@ -5548,24 +6078,29 @@ impl Context {
 
     #[doc(hidden)]
     pub fn sync_keyboard_runtime_binding_by_id(&mut self, sym_id: SymId, value: Value) {
-        if sym_id == input_decode_map_symbol() {
-            let terminal_id = self
-                .input_decode_map_keyboard_forwarder()
-                .and_then(|forwarder| forwarder.binding_owner())
-                .map(|owner| owner.terminal())
-                .unwrap_or_else(|| self.command_loop.keyboard.active_terminal_id());
-            self.command_loop
-                .keyboard
-                .set_terminal_input_decode_map(terminal_id, value);
-        } else if sym_id == local_function_key_map_symbol() {
-            let terminal_id = self
-                .local_function_key_map_keyboard_forwarder()
-                .and_then(|forwarder| forwarder.binding_owner())
-                .map(|owner| owner.terminal())
-                .unwrap_or_else(|| self.command_loop.keyboard.active_terminal_id());
-            self.command_loop
-                .keyboard
-                .set_terminal_local_function_key_map(terminal_id, value);
+        match self.host_mirror_of(sym_id) {
+            Some(HostMirror::InputDecodeMap) => {
+                let terminal_id = self
+                    .input_decode_map_keyboard_forwarder()
+                    .and_then(|forwarder| forwarder.binding_owner())
+                    .map(|owner| owner.terminal())
+                    .unwrap_or_else(|| self.command_loop.keyboard.active_terminal_id());
+                self.command_loop
+                    .keyboard
+                    .set_terminal_input_decode_map(terminal_id, value);
+            }
+            Some(HostMirror::LocalFunctionKeyMap) => {
+                let terminal_id = self
+                    .local_function_key_map_keyboard_forwarder()
+                    .and_then(|forwarder| forwarder.binding_owner())
+                    .map(|owner| owner.terminal())
+                    .unwrap_or_else(|| self.command_loop.keyboard.active_terminal_id());
+                self.command_loop
+                    .keyboard
+                    .set_terminal_local_function_key_map(terminal_id, value);
+            }
+            // Published by `sync_cached_runtime_binding_by_id`, or no mirror.
+            _ => {}
         }
     }
 
@@ -5575,14 +6110,17 @@ impl Context {
         sym_id: SymId,
         value: Value,
     ) {
-        if sym_id == input_decode_map_symbol() {
-            self.command_loop
+        match self.host_mirror_of(sym_id) {
+            Some(HostMirror::InputDecodeMap) => self
+                .command_loop
                 .keyboard
-                .set_terminal_input_decode_map(terminal_id, value);
-        } else if sym_id == local_function_key_map_symbol() {
-            self.command_loop
+                .set_terminal_input_decode_map(terminal_id, value),
+            Some(HostMirror::LocalFunctionKeyMap) => self
+                .command_loop
                 .keyboard
-                .set_terminal_local_function_key_map(terminal_id, value);
+                .set_terminal_local_function_key_map(terminal_id, value),
+            // Only the two terminal-local keymaps have a per-terminal copy.
+            _ => {}
         }
     }
 
@@ -7429,6 +7967,11 @@ pub(crate) fn check_forwarded_unbind(
 impl Context {
     /// Call a registered subr value directly. Returns None if VALUE is not a
     /// fully registered subr.
+    ///
+    /// Direct internal callers pass an owned `Vec<Value>` without a Lisp
+    /// caller-root frame (`bc_buf`, `NativeArgs`, `backtrace_args_stack`, or
+    /// `eval_call_roots`), so root any heap arguments in `eval_temp_roots` for
+    /// the duration of the dispatch.
     pub(crate) fn dispatch_subr_value(
         &mut self,
         function: Value,
@@ -7436,7 +7979,15 @@ impl Context {
     ) -> Option<EvalResult> {
         let sym_id = function.as_subr_id()?;
         let wrong_arity_callee = Value::from_sym_id(sym_id);
-        self.dispatch_subr_value_internal(function, &args, wrong_arity_callee)
+        let saved_roots = self.save_eval_temp_roots();
+        for &arg in &args {
+            if arg.is_heap_object() {
+                self.push_eval_temp_root(arg);
+            }
+        }
+        let result = self.dispatch_subr_value_internal(function, &args, wrong_arity_callee);
+        self.restore_eval_temp_roots(saved_roots);
+        result
     }
 
     /// Resolve a symbol identity to its canonical subr object and call it.
@@ -8040,6 +8591,8 @@ pub use frontend_seams::{
     redisplay_signature_writes_for_test, reset_redisplay_signature_writes_for_test,
 };
 mod gc_pacing;
+pub use gc_pacing::BufferSelection;
+pub use neovm_edit::buffer::BufferRecording;
 mod green_select;
 pub mod hooks_proof;
 pub mod input_hooks;
@@ -8089,6 +8642,8 @@ pub(crate) use admission::AdmissionError;
 pub mod activation;
 mod activation_owner;
 mod global_state;
+mod load_nesting;
+pub(crate) use load_nesting::ConsStack;
 mod green;
 
 /// Plain copy of one main-native wait event. The scheduler log stays
@@ -8110,7 +8665,11 @@ pub use green::HostServiceTurnForTest;
 #[doc(hidden)]
 pub use green::switch::MainNativeHandoff;
 #[doc(hidden)]
-pub use green::{SelectTurn, green_make_thread, green_world, host_service_turn_active_here};
+pub use green::{
+    ClaimOutcome, FdKey, FdOwnerLock, FdWaitBlockGuard, ProcessSelectInterest, SelectTurn,
+    WaitFdClaimReleaseGuard, WaitReadingDepthGuard, WaiterInterest, green_make_thread, green_world,
+    host_service_turn_active_here,
+};
 mod keyboard_forwarding;
 mod owner_bindings;
 pub(crate) use owner_bindings::{Channel, UndoTarget};
@@ -8337,6 +8896,9 @@ mod gc_elapsed_whole_cycle_tests;
 #[path = "tests/gc_sweep_cap_test.rs"]
 mod gc_sweep_cap_tests;
 
+#[cfg(test)]
+#[path = "tests/dispatch_subr_rooting_test.rs"]
+mod dispatch_subr_rooting_tests;
 #[cfg(test)]
 #[path = "tests/gc_root_ownership_test.rs"]
 mod gc_root_ownership_tests;

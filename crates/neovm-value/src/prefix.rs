@@ -1,8 +1,8 @@
-use strum::{EnumString, IntoStaticStr};
+use strum::IntoStaticStr;
 
 use crate::value::{Value, ValueKind};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, EnumString, IntoStaticStr)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, IntoStaticStr)]
 enum RawPrefixSymbol {
     #[strum(serialize = "-")]
     Minus,
@@ -10,7 +10,9 @@ enum RawPrefixSymbol {
 
 impl RawPrefixSymbol {
     fn from_lisp_value(value: &Value) -> Option<Self> {
-        value.as_bare_symbol_name()?.parse().ok()
+        // GNU `Fprefix_numeric_value` (`src/callint.c:818`) checks
+        // `EQ (raw, Qminus)`, so an uninterned `(make-symbol "-")` is NOT `-`.
+        crate::value::eq_value(value, &Value::symbol("-")).then_some(Self::Minus)
     }
 
     #[cfg(test)]

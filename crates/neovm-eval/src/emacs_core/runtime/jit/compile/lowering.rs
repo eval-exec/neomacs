@@ -909,9 +909,9 @@ pub(crate) fn lower_car_cdr(
     fb.switch_to_block(cons_blk);
     let ptr = band_imm_p(fb, a, !(TAG_MASK as i64));
     let offset = if is_cdr {
-        core::mem::offset_of!(ConsCell, cdr_or_next)
+        ConsCell::CDR_OFFSET
     } else {
-        core::mem::offset_of!(ConsCell, car)
+        ConsCell::CAR_OFFSET
     };
     let field = fb
         .ins()
@@ -1858,7 +1858,7 @@ fn emit_inline_autoload_do_load(
 ) -> Option<(Block, Variable)> {
     use neovm_value::tagged::header::{ConsCell, VecLikeHeader};
     let type_off = core::mem::offset_of!(VecLikeHeader, type_tag);
-    let car_off = core::mem::offset_of!(ConsCell, car);
+    let car_off = ConsCell::CAR_OFFSET;
     let autoload_bits = crate::emacs_core::autoload::autoload_symbol_value_bits();
     let flags = MemFlagsData::trusted();
     let miss = emit_inline_predicate_guards(fb, rt, slot);

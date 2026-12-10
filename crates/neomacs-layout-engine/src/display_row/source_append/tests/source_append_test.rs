@@ -10681,7 +10681,8 @@ fn append_lisp_string_to_text_row_resolves_image_display_property_through_displa
         DisplayTabPolicy::from_origin_and_tab_width(text_bounds.x, 8),
     );
     let end = {
-        let mut font_metrics = None;
+        // Certify the image font without relying on the host font catalog.
+        let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
         let mut source_render = text_row_source_render_state(
             &mut builder,
             &mut output_emitter,
@@ -11078,7 +11079,8 @@ fn display_property_replacement_measures_non_unicode_first_escape_glyph() {
 fn display_property_media_replacement_carries_the_frame_foreground() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let active_face = test_active_face_state(FaceId::new(7), 8.0);
-    let mut font_metrics = None;
+    // Graphical XPM lookup requires the realized face font, just like SVG.
+    let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
     let mut params = test_display_space_window_params();
     params.default_fg = 0x00_aa_00_00;
     params.frame_foreground = 0x00_12_34_56;
@@ -11132,7 +11134,8 @@ fn display_property_media_replacement_carries_the_frame_foreground() {
 fn margin_media_replacement_carries_the_frame_foreground() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let active_face = test_active_face_state(FaceId::new(7), 8.0);
-    let mut font_metrics = None;
+    // Margin images use the same realized-font lookup precondition.
+    let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
     let mut params = test_display_space_window_params();
     params.default_fg = 0x00_aa_00_00;
     params.frame_foreground = 0x00_12_34_56;
@@ -11850,7 +11853,7 @@ fn display_replacement_stretch_append_item_names_cursor_and_extent_policy() {
 fn test_display_space_window_params() -> WindowParams {
     WindowParams {
         space_image_catalog: None,
-        resolve_images_sync: false,
+        pending_sync_images: None,
         window_id: 1,
         buffer_id: 1,
         bounds: Rect::new(0.0, 0.0, 800.0, 600.0),
@@ -12084,6 +12087,7 @@ fn display_replacement_stretch_append_item_resolves_display_space_property() {
         13.0,
         8.0,
         &test_display_space_window_params(),
+        None,
     );
 
     assert_eq!(item.width_px(), 16.0);
@@ -12219,12 +12223,13 @@ fn display_replacement_media_append_item_resolves_direct_media_property() {
         &replacement,
         None,
         &active_face,
+        None,
         DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
         neovm_core::emacs_core::image_catalog::ImageScaleEnvironment::default(),
         None,
         0,
         0,
-        false,
+        None,
     )
     .expect("direct media replacement");
 
@@ -12249,12 +12254,13 @@ fn display_replacement_media_append_item_resolves_placeholder_item_without_host(
         &DisplayMediaReplacementProperty::Image,
         None,
         &active_face,
+        None,
         DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
         neovm_core::emacs_core::image_catalog::ImageScaleEnvironment::default(),
         None,
         0,
         0,
-        false,
+        None,
     )
     .expect("image placeholder");
 

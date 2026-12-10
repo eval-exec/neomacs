@@ -46,3 +46,46 @@ fn kill_buffer_prunes_redisplay_revisions_of_the_retired_buffer_only() {
         "an unrelated live buffer keeps its revisions"
     );
 }
+
+/// A kill that retires the current buffer leaves no current buffer, so the
+/// switch to the fallback has no previous buffer to compare. The host
+/// mirrors must not keep the dead buffer's local binding (GNU selects away
+/// from each buffer before killing it, buffer.c:2046-2051, so its swap
+/// always runs). Here the current buffer is an indirect buffer whose local
+/// depth limit is 300, and killing its base retires it in bulk. Option S r3
+/// (lead #22079 item 1): RED before, when the switch with no previous buffer
+/// checked only the fallback, and the limit stayed 300.
+#[test]
+fn killing_the_current_indirect_buffer_leaves_no_stale_mirror() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let default = eval.max_depth_for_test();
+    let out = eval.eval_str(
+        "(let* ((b (get-buffer-create \" kb-base\"))
+                (i (make-indirect-buffer b \" kb-ind\")))
+           (set-buffer i)
+           (make-local-variable 'max-lisp-eval-depth)
+           (setq max-lisp-eval-depth 300)
+           (kill-buffer b))",
+    );
+    assert!(out.is_ok(), "{out:?}");
+    let gone = |eval: &mut crate::emacs_core::eval::Context, name: &str| {
+        eval.eval_str(&format!("(get-buffer \"{name}\")"))
+            .is_ok_and(|value| value.is_nil())
+    };
+    assert!(
+        gone(&mut eval, " kb-ind"),
+        "the current indirect buffer died"
+    );
+    assert!(gone(&mut eval, " kb-base"), "its base died");
+    assert_ne!(
+        eval.edit.buffers.current_buffer_id(),
+        None,
+        "a fallback buffer is current"
+    );
+    assert_eq!(
+        eval.max_depth_for_test(),
+        default,
+        "the mirror left the killed indirect buffer's local limit"
+    );
+}

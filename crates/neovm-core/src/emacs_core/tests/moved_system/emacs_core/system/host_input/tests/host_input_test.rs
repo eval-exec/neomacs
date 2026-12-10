@@ -738,7 +738,9 @@ fn public_late_host_install_wakes_the_old_armed_select_before_the_first_key() {
         Some(ControlWakeOutcome::ControlReady(ControlNudge::HostAttached))
     );
     assert!(
-        old_select.wait_registered(&old_registration, Instant::now()),
+        old_select
+            .wait_registered(&old_registration, Instant::now())
+            .has_activity(),
         "installation must wake the already armed old idle source before any key"
     );
     assert!(matches!(
@@ -768,7 +770,9 @@ fn negative_drop_only_install_nudge_leaves_old_select_unready_until_a_key() {
     assert!(context.has_host_input());
     assert!(old_registration.poll().is_none());
     assert!(
-        !old_select.wait_registered(&old_registration, Instant::now()),
+        !old_select
+            .wait_registered(&old_registration, Instant::now())
+            .has_activity(),
         "without the install nudge, the original source must have no readiness"
     );
     assert!(matches!(
@@ -778,9 +782,85 @@ fn negative_drop_only_install_nudge_leaves_old_select_unready_until_a_key() {
     // Recovery uses the unchanged notifying publication path. No real waiter
     // is stranded by this zero-time negative control.
     publisher.send(key('r')).expect("recovery key");
-    assert!(old_select.wait_registered(&old_registration, Instant::now()));
+    assert!(
+        old_select
+            .wait_registered(&old_registration, Instant::now())
+            .has_activity()
+    );
     assert_key(
         context.receive_host_input_for_test(Duration::ZERO).unwrap(),
         'r',
     );
+}
+
+/// Ruling 5 (`#21928`): A byte-compiled parallel thread looping on `(sit-for 10)`
+/// MUST NEVER hold keyboard input away from Main or delay Main's key handling.
+#[test]
+fn p2b_r5_e2e_byte_compiled_sit_for_worker_never_delays_main_key_handling() {
+    use neovm_system::emacs_core::wait::{CommandInputWaitOutcome, WaitContextExt};
+    use std::time::Instant;
+
+    let mut context = crate::test_utils::runtime_startup_context();
+    context.set_green_threading_mode_at_construction_for_test();
+    let publisher = HostInputPublisher::install(&mut context);
+    // Start Green runtime so `neomacs-make-parallel-thread` admits `r5-worker`
+    // in this hosted input session (Step 11 P3 lifts HostedSession refusal).
+    context
+        .eval_str(r#"(thread-join (make-thread (lambda () t) "r5-boot"))"#)
+        .expect("boot green runtime");
+
+    // Spawn a byte-compiled parallel worker looping `(while r5-keep (sit-for 10))`.
+    let spawned = context
+        .eval_str(
+            r#"(eval
+                '(progn
+                   (setq r5-keep t
+                         r5-started nil)
+                   (let ((fn (byte-compile
+                              (lambda ()
+                                (setq r5-started t)
+                                (while r5-keep
+                                  (sit-for 10))))))
+                     (setq r5-worker (neomacs-make-parallel-thread fn "r5-sit-for-bc")))
+                   (while (null r5-started) (thread-yield))
+                   (sleep-for 0.05)
+                   (neomacs-thread-parallel-p r5-worker))
+                t)"#,
+        )
+        .expect("spawn byte-compiled sit-for parallel worker");
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&spawned),
+        "t",
+        "r5-worker must run as a hosted parallel owner"
+    );
+
+    // Send a key 40ms later while Main is waiting for command input: Main MUST
+    // wake immediately (< 1.5s, nowhere near the worker's 10s `sit-for`!).
+    let sender = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(40));
+        publisher.send(key('z')).expect("send key 'z' to Main");
+    });
+
+    let started = Instant::now();
+    let outcome = context
+        .wait_for_command_input(Some(Instant::now() + Duration::from_secs(5)))
+        .expect("Main wait_for_command_input");
+    let elapsed = started.elapsed();
+    sender.join().expect("key sender joined");
+
+    assert_eq!(
+        outcome,
+        CommandInputWaitOutcome::InputPending,
+        "Main must observe key 'z' immediately even while worker loops on (sit-for 10)"
+    );
+    assert!(
+        elapsed < Duration::from_millis(1500),
+        "background sit-for worker delayed Main's key handling: elapsed={elapsed:?}"
+    );
+
+    // Stop the worker cleanly via Green teardown (`Control::close` wakes any
+    // parked `sit-for` immediately; GNU `thread-signal` does not interrupt
+    // `thread_select`).
+    let _ = context.eval_str("(setq r5-keep nil)");
+    neovm_eval::test_support::authority::green_teardown_for_test(&mut context);
 }

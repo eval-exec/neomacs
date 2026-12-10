@@ -172,13 +172,25 @@ struct CellAssertionPin {
 /// After adding `gnu_redisplay_mutation_oracle.rs::zero_chrome_and_one_row_window_skip_matches_gnu`
 /// (`LispOracleOrProperty`):
 /// `min_total = 1210, min_text_and_cells = 1004, text_and_face = 2, text_only = 204, blocked_chrome_divergence = 0`.
+/// After adding the two `issue_952_empty_display_vector_motion_oracle.rs` motion oracles
+/// (`LispOracleOrProperty`):
+/// `min_total = 1212, min_text_and_cells = 1004, text_and_face = 2, text_only = 206, blocked_chrome_divergence = 0`.
+/// After adding `mode_line_buffer_default_oracle.rs::format_mode_line_omitted_buffer_defaults_to_window_buffer_like_gnu`
+/// (`LispOracleOrProperty`):
+/// `min_total = 1213, min_text_and_cells = 1004, text_and_face = 2, text_only = 207, blocked_chrome_divergence = 0`.
+/// After adding the 2 `hosted_parallel_opt_in.rs` hosted-TUI parallel-admission
+/// and zero-opt-in lifecycle rows (`EventOrProcessRouting`):
+/// `min_total = 1215, min_text_and_cells = 1004, text_and_face = 2, text_only = 209, blocked_chrome_divergence = 0`.
+/// After adding the two `#952` follow-up motion oracles in
+/// `issue_952_empty_display_vector_motion_oracle.rs` (`LispOracleOrProperty`):
+/// `min_total = 1217, min_text_and_cells = 1004, text_and_face = 2, text_only = 211, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1210,
+        min_total: 1217,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 204,
+        text_only: 211,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -192,6 +204,36 @@ struct NonCellAllowance {
 }
 
 const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
+    NonCellAllowance {
+        file: "tests/mode_line_buffer_default_oracle.rs",
+        test: "format_mode_line_omitted_buffer_defaults_to_window_buffer_like_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp format-mode-line value oracle: omitted BUFFER defaults to WINDOW's buffer (#954)",
+    },
+    NonCellAllowance {
+        file: "tests/issue_952_empty_display_vector_motion_oracle.rs",
+        test: "empty_display_vector_dos_eol_motion_and_previous_line_match_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "paired GNU 31.1 vertical-motion / posn / previous-line oracle across empty display vectors (#952)",
+    },
+    NonCellAllowance {
+        file: "tests/issue_952_empty_display_vector_motion_oracle.rs",
+        test: "zero_width_glyphless_leading_char_motion_matches_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "paired GNU 31.1 vertical-motion / posn oracle across a zero-width glyphless leading char (#952)",
+    },
+    NonCellAllowance {
+        file: "tests/issue_952_empty_display_vector_motion_oracle.rs",
+        test: "empty_display_string_at_bol_matches_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "paired GNU 31.1 vertical-motion / posn oracle across empty display string at BOL (#952 follow-up)",
+    },
+    NonCellAllowance {
+        file: "tests/issue_952_empty_display_vector_motion_oracle.rs",
+        test: "hidden_char_wrap_hscroll_prefix_and_before_string_match_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "paired GNU 31.1 vertical-motion / posn oracle across wrap-gap, lnum, hscroll, prefix, and before-string (#952 follow-up)",
+    },
     NonCellAllowance {
         file: "tests/after_string_motion_parity.rs",
         test: "vertical_motion_across_after_strings_matches_gnu",
@@ -437,6 +479,18 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "zero_chrome_and_one_row_window_skip_matches_gnu",
         kind: NonCellAssertionKind::LispOracleOrProperty,
         reason: "Lisp redisplay mutation/hook-count trace oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/hosted_parallel_opt_in.rs",
+        test: "hosted_tui_make_thread_only_keeps_parallel_era_inactive",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "Step 11 P3 hosted-TUI zero-opt-in parallel-era lifecycle check",
+    },
+    NonCellAllowance {
+        file: "tests/hosted_parallel_opt_in.rs",
+        test: "hosted_tui_opt_in_parallel_thread_admits_without_env_and_runs_process_wait",
+        kind: NonCellAssertionKind::EventOrProcessRouting,
+        reason: "Step 11 P3 hosted-TUI BetweenCommands parallel admission and process-wait routing check",
     },
     NonCellAllowance {
         file: "tests/ibuffer.rs",

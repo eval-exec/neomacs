@@ -118,33 +118,55 @@ pub(in crate::engine) fn measure_retained_rows(
         ),
         _ => None,
     };
-    let count = match scope {
+    let take_until_stop_after =
+        |limit: Option<usize>, stop_after: LispCharPos1, bottom: Option<i64>| -> (usize, bool) {
+            let mut taken = 0;
+            let mut covered = false;
+            for row in available {
+                if limit.is_some_and(|max| taken >= max) {
+                    break;
+                }
+                if bottom.is_some_and(|limit_y| row.y >= limit_y) {
+                    break;
+                }
+                // Admit one continuation row past `stop_after` when
+                // `stop_after` fell in a zero-glyph wrap-boundary gap
+                // uncovered by the preceding row.
+                if row.start_buffer_pos.is_some_and(|pos| pos > stop_after) && covered {
+                    break;
+                }
+                taken += 1;
+                if row
+                    .truncated_end_buffer_pos
+                    .or(row.end_buffer_pos)
+                    .is_some_and(|end| end >= stop_after)
+                    || row.start_buffer_pos.is_some_and(|pos| pos > stop_after)
+                {
+                    covered = true;
+                }
+            }
+            (taken, covered)
+        };
+    let (count, stop_after_covered) = match scope {
         WindowLayoutQueryScope::Rows { count, .. }
-        | WindowLayoutQueryScope::RowGeometry { count, .. } => count.get(),
+        | WindowLayoutQueryScope::RowGeometry { count, .. } => (count.get(), true),
         WindowLayoutQueryScope::RowsUntil {
             count, stop_after, ..
         }
         | WindowLayoutQueryScope::RowGeometryUntil {
             count, stop_after, ..
-        } => available
-            .iter()
-            .take(count.get())
-            .take_while(|row| row.start_buffer_pos.is_none_or(|pos| pos <= stop_after))
-            .count(),
-        WindowLayoutQueryScope::Pixels { .. } | WindowLayoutQueryScope::PixelsGeometry { .. } => {
+        } => take_until_stop_after(Some(count.get()), stop_after, None),
+        WindowLayoutQueryScope::Pixels { .. } | WindowLayoutQueryScope::PixelsGeometry { .. } => (
             available
                 .iter()
                 .take_while(|row| row.y < pixel_bottom.expect("pixel extent"))
-                .count()
-        }
+                .count(),
+            true,
+        ),
         WindowLayoutQueryScope::PixelsUntil { stop_after, .. }
-        | WindowLayoutQueryScope::PixelsGeometryUntil { stop_after, .. } => available
-            .iter()
-            .take_while(|row| {
-                row.y < pixel_bottom.expect("pixel extent")
-                    && row.start_buffer_pos.is_none_or(|pos| pos <= stop_after)
-            })
-            .count(),
+        | WindowLayoutQueryScope::PixelsGeometryUntil { stop_after, .. } => {
+            take_until_stop_after(None, stop_after, pixel_bottom)
+        }
         WindowLayoutQueryScope::Viewport
         | WindowLayoutQueryScope::Position { .. }
         | WindowLayoutQueryScope::TextExtent { .. } => {
@@ -196,7 +218,7 @@ pub(in crate::engine) fn measure_retained_rows(
         ..
     } = scope
         && selected.len() < requested_count.get()
-        && end <= stop_after
+        && (end <= stop_after || !stop_after_covered)
         && end != buffer.accessible_char_region().end_lisp()
     {
         return None;

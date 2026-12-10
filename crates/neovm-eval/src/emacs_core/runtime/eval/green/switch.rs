@@ -30,6 +30,103 @@ use std::time::{Duration, Instant};
 #[doc(hidden)]
 pub use crate::host_effect::wake::SelectTurn;
 
+/// RAII guard releasing per-fd `FdWaitTable` claims (and leaving native
+/// Block-mode accounting) when a blocking wait finishes. When handed off to an
+/// outer `WaitFdClaimReleaseGuard` scoped to `wait_reading_process_output_inner`,
+/// `release_on_drop` is `false` so claims survive the post-select read pass.
+#[doc(hidden)]
+pub struct FdWaitBlockGuard {
+    control: Arc<super::scheduler::Control>,
+    key: ThreadKey,
+    outcome: super::fd_wait_table::ClaimOutcome,
+    in_block_mode: bool,
+    release_on_drop: bool,
+}
+
+impl FdWaitBlockGuard {
+    #[inline]
+    pub fn outcome(&self) -> super::fd_wait_table::ClaimOutcome {
+        self.outcome
+    }
+}
+
+impl Drop for FdWaitBlockGuard {
+    fn drop(&mut self) {
+        if self.in_block_mode {
+            self.control.leave_fd_wait_block_mode(self.key);
+        }
+        if self.release_on_drop {
+            self.control.release_fd_wait(self.key);
+        }
+    }
+}
+
+/// Outer RAII guard scoped to `wait_reading_process_output_inner`, matching GNU
+/// `wait_reading_process_output_unwind` -> `clear_waiting_thread_info`
+/// (`src/process.c:5265-5269, 5372, 682-692`). Keeps this thread's
+/// `FdWaitTable` claims alive across the post-select service/read pass and
+/// clears ALL of this thread's claims on normal exit or unwind — including on
+/// nested wait exit, letting any enclosing outer wait re-claim on its next
+/// iteration.
+#[doc(hidden)]
+pub struct WaitFdClaimReleaseGuard {
+    active: Option<(Arc<super::scheduler::Control>, ThreadKey)>,
+}
+
+impl WaitFdClaimReleaseGuard {
+    #[inline]
+    pub fn empty() -> Self {
+        Self { active: None }
+    }
+
+    #[inline]
+    pub fn arm(&mut self, control: Arc<super::scheduler::Control>, key: ThreadKey) {
+        if let Some((_, existing_key)) = &self.active {
+            debug_assert_eq!(
+                *existing_key, key,
+                "WaitFdClaimReleaseGuard::arm called with mismatched ThreadKey"
+            );
+        } else {
+            self.active = Some((control, key));
+        }
+    }
+}
+
+impl Drop for WaitFdClaimReleaseGuard {
+    fn drop(&mut self) {
+        if let Some((control, key)) = self.active.take() {
+            control.release_fd_wait(key);
+        }
+    }
+}
+
+/// Panic-safe RAII guard incrementing `Context::wait_reading_process_output_depth`
+/// on entry and decrementing it on drop (normal return, `Flow`, or panic unwind;
+/// N5 `#22368`). Zero heap allocation and preserves `Context` layout unchanged.
+#[doc(hidden)]
+pub struct WaitReadingDepthGuard<'a> {
+    ctx: &'a mut Context,
+}
+
+impl<'a> WaitReadingDepthGuard<'a> {
+    #[inline]
+    pub fn context_mut(&mut self) -> &mut Context {
+        self.ctx
+    }
+}
+
+impl Drop for WaitReadingDepthGuard<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        debug_assert!(
+            self.ctx.wait_reading_process_output_depth > 0,
+            "WaitReadingDepthGuard::drop called with wait_reading_process_output_depth == 0"
+        );
+        self.ctx.wait_reading_process_output_depth =
+            self.ctx.wait_reading_process_output_depth.saturating_sub(1);
+    }
+}
+
 #[cfg(test)]
 static REPARK_PINNED_READER_FOR_TEST: std::sync::Mutex<
     Option<neovm_value::tagged::transport::HeldRootBatchReaderForTest>,
@@ -125,7 +222,7 @@ fn decode_selection_settlement_raw(
 ///   `Destroy` in `delete_frame_owned`) finish before the requester raises the
 ///   signal at its next yield/wait (`green_wait`, matching GNU
 ///   `post_acquire_global_lock`).
-enum TypedHostTerminal {
+pub(super) enum TypedHostTerminal {
     Reply(OwnedNativeData),
     /// The host half ran although a quit arrived (after dispatch, or held
     /// for a request that defers cancellation): the reply stands and the quit
@@ -142,7 +239,7 @@ fn decode_typed_host_settlement(
     decode_typed_host_settlement_raw(settlement)
 }
 
-fn decode_typed_host_settlement_raw(
+pub(super) fn decode_typed_host_settlement_raw(
     settlement: &NativeSettlement,
 ) -> Result<TypedHostTerminal, Flow> {
     let (outcome, quit_after) = match settlement {
@@ -243,10 +340,6 @@ enum BindingResumeError {
 }
 
 /// Ordinary waits and host service share the exact owner publication/restore path.
-#[allow(
-    dead_code,
-    reason = "routed host calls remain dormant until hosted activation"
-)]
 enum ParkRequest {
     Ordinary(Wait),
     MainNative {
@@ -267,10 +360,6 @@ enum ParkRequest {
 
 /// The consumer runs only on its restored requesting owner. It cannot borrow
 /// a mutable evaluator or run Lisp while registered reply roots are retired.
-#[allow(
-    dead_code,
-    reason = "routed host calls remain dormant until hosted activation"
-)]
 enum ParkCompletion<'owner> {
     Ordinary,
     /// Published parent roots remain live; there is no terminal acknowledgement.
@@ -293,29 +382,42 @@ pub(super) enum HostOwnerTurn<R> {
     NeedOwner(StepKey),
 }
 
+enum MainJobResultReaderKind<'owner> {
+    Baton(&'owner host_service::RestoredHostOwner<'owner>),
+    Parallel {
+        heap: &'owner neovm_value::tagged::gc::TaggedHeap,
+        roots: &'owner [neovm_value::tagged::transport::RootBatchLease],
+        registered: &'owner std::collections::BTreeMap<
+            crate::host_effect::contracts::RootRecordId,
+            host_service::ParallelRegisteredSlot,
+        >,
+    },
+}
+
 /// Scoped reader handed to `green_main_job_with`'s decoder while the
-/// requesting worker's host-call root slot is still live (before retirement).
-#[allow(
-    dead_code,
-    reason = "Step 1 mechanism; Steps 2-4 add production MainJobRequest callers"
-)]
+/// requesting worker's or parallel owner's host-call root slot is still live
+/// (before retirement).
 pub(crate) struct MainJobResultReader<'owner> {
-    owner: &'owner host_service::RestoredHostOwner<'owner>,
+    kind: MainJobResultReaderKind<'owner>,
     key: HostRequestKey,
 }
 
 impl MainJobResultReader<'_> {
-    #[allow(
-        dead_code,
-        reason = "Step 1 mechanism; Steps 2-4 add production MainJobRequest callers"
-    )]
     pub(crate) fn read(
         &self,
         result: &crate::host_effect::contracts::RootedMainJobResult,
     ) -> Result<Vec<Value>, Flow> {
-        self.owner
-            .read_main_job_result(self.key, result)
-            .map_err(|error| signal(LispCondition::Error, vec![Value::string(error.to_string())]))
+        let res = match &self.kind {
+            MainJobResultReaderKind::Baton(owner) => owner.read_main_job_result(self.key, result),
+            MainJobResultReaderKind::Parallel {
+                heap,
+                roots,
+                registered,
+            } => host_service::read_parallel_registered_roots(
+                heap, self.key, roots, registered, result,
+            ),
+        };
+        res.map_err(|error| signal(LispCondition::Error, vec![Value::string(error.to_string())]))
     }
 }
 
@@ -324,7 +426,10 @@ impl MainJobResultReader<'_> {
 enum OwnerRestore {
     Ordinary,
     Intermediate(StepKey),
-    MainJob(HostRequestKey),
+    MainJob {
+        key: HostRequestKey,
+        tier: super::scheduler::ServiceTier,
+    },
 }
 
 struct RestoringTurn {
@@ -341,10 +446,14 @@ impl RestoringTurn {
         }
     }
 
-    pub(crate) fn main_job(key: HostRequestKey, baton: TurnRight) -> Self {
+    pub(crate) fn main_job(
+        key: HostRequestKey,
+        tier: super::scheduler::ServiceTier,
+        baton: TurnRight,
+    ) -> Self {
         Self {
             baton,
-            disposition: OwnerRestore::MainJob(key),
+            disposition: OwnerRestore::MainJob { key, tier },
         }
     }
 
@@ -353,7 +462,7 @@ impl RestoringTurn {
     pub(crate) fn into_ordinary_baton(self) -> TurnRight {
         match self.disposition {
             OwnerRestore::Ordinary => self.baton,
-            OwnerRestore::Intermediate(_) | OwnerRestore::MainJob(_) => std::process::abort(),
+            OwnerRestore::Intermediate(_) | OwnerRestore::MainJob { .. } => std::process::abort(),
         }
     }
 }
@@ -378,7 +487,7 @@ pub struct MainNativeHandoff<'native> {
     /// A main-Context job captured when `reacquire` saw `Wake::MainJob`.
     /// Deferred until the `MainNative` wait guard exits so the job never runs
     /// nested inside the native wait (S3b.3 §2.7).
-    pending_main_job: Option<HostRequestKey>,
+    pending_main_job: Option<(HostRequestKey, super::scheduler::ServiceTier)>,
 }
 
 impl NativeWaitHandoff for MainNativeHandoff<'_> {
@@ -417,8 +526,8 @@ impl NativeWaitHandoff for MainNativeHandoff<'_> {
             OwnerRestore::Ordinary => {
                 self.authority = MainWaitAuthority::Held(restored.baton);
             }
-            OwnerRestore::MainJob(job_key) => {
-                *pending_main_job = Some(job_key);
+            OwnerRestore::MainJob { key: job_key, tier } => {
+                *pending_main_job = Some((job_key, tier));
                 self.authority = MainWaitAuthority::Held(restored.baton);
             }
             OwnerRestore::Intermediate(_) => std::process::abort(),
@@ -447,7 +556,16 @@ impl NativeWaitHandoff for MainNativeHandoff<'_> {
 }
 
 impl MainNativeHandoff<'_> {
-    pub(crate) fn into_baton_and_main_job(self) -> (TurnRight, Option<HostRequestKey>) {
+    pub(crate) fn wake_selects_for_os_signal(&self) {
+        self.control.wake_selects_for_os_signal();
+    }
+
+    pub(crate) fn into_baton_and_main_job(
+        self,
+    ) -> (
+        TurnRight,
+        Option<(HostRequestKey, super::scheduler::ServiceTier)>,
+    ) {
         match self.authority {
             MainWaitAuthority::Held(baton) => (baton, self.pending_main_job),
             MainWaitAuthority::Released(_) | MainWaitAuthority::Transition => std::process::abort(),
@@ -481,14 +599,43 @@ pub(crate) enum WorldSeatRootError {
     BatchPublish,
 }
 
+/// Mutually exclusive turn authority held by a seated [`GreenSeat`].
+///
+/// Representing the seat's turn authority as an enum rather than
+/// `Option<TurnRight>` plus a side-channel `bool` makes it unrepresentable at
+/// compile time for a seat to hold both a bridged [`TurnRight`] (`Solo` or
+/// `Era`) and an unbridged [`ActiveWorldSeat`].
+#[derive(Default)]
+pub(crate) enum SeatTurnState {
+    /// Parked or outside any World turn.
+    #[default]
+    Parked,
+    /// Holding a bridged [`TurnRight`] (`Solo` or `Era`).
+    Baton(TurnRight),
+    /// Holding an unbridged `ActiveWorldSeat` (`WorldTurn`) entered via
+    /// `ParkedWorldSeat::enter` without a `TurnRight::Era` installed yet.
+    /// Mirrors `in_active_serial_turn()` so direct single-mutator `TaggedHeap`
+    /// STW collection is inhibited while entry 0 is frozen in the active
+    /// parallel era (#22275 (c)4), and is consumed by
+    /// `ActiveWorldSeat::into_active_green_parts` or
+    /// `ActiveWorldSeat::try_switch_out_inner`.
+    ///
+    /// `saved_baton` is always `None` in production era GC (step 2 took
+    /// `TurnRight::Era` before `try_exit_for_era_gc`); unit-test fixtures that
+    /// call `ParkedWorldSeat::park_seated` without taking `TurnRight::Solo`
+    /// stash it here while unbridged and restore it on exit.
+    UnbridgedWorldSeat { saved_baton: Option<TurnRight> },
+}
+
 /// A Lisp thread's place in its Green runtime, kept in its owner slab.
 #[doc(hidden)]
 pub struct GreenSeat {
     pub(crate) key: ThreadKey,
     pub(super) control: Arc<Control>,
     receiver: Option<OwnerReceive>,
-    /// The World's Baton, while this thread runs.
-    baton: Option<TurnRight>,
+    /// The seat's mutually exclusive turn authority (`Parked`, bridged
+    /// `Baton(TurnRight)`, or `UnbridgedWorldSeat`).
+    turn_state: SeatTurnState,
     /// A constant or native forwarder refused a rebind. Deliver this after
     /// condition-wait retakes its mutex. The owner slab traces a forwarded
     /// error's offending Lisp value, including while this owner is running.
@@ -504,10 +651,17 @@ pub struct GreenSeat {
     pub(super) parked_root_batch: Option<neovm_value::tagged::transport::PreparedRootBatch>,
     #[cfg(feature = "jit")]
     pub(super) parked_jit_scratch: crate::emacs_core::jit::green_owner::ParkedJitScratch,
-    /// Active non-reentrant `MainJob` key while main is executing a `MainJob`
-    /// body (S3b.3, F7). Tracks the exact job key so `register_main_job_result`
-    /// can enforce that roots are only registered for the active job on main.
-    pub(super) active_main_job: Option<HostRequestKey>,
+    /// Active non-reentrant `MainJob` metadata while main is executing a
+    /// `MainJob` body (S3b.3 F7, `#22126` M2).
+    pub(super) active_main_job: Option<ActiveMainJob>,
+}
+
+/// Active `MainJob` metadata stored in `GreenSeat` while Main executes a
+/// non-reentrant `MainJob` body (S3b.3 F7, `#22126` M2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ActiveMainJob {
+    pub(super) key: HostRequestKey,
+    pub(super) forbid_lisp: bool,
 }
 
 impl GreenSeat {
@@ -516,32 +670,80 @@ impl GreenSeat {
     }
 
     pub(crate) fn baton_ref(&self) -> Option<&TurnRight> {
-        self.baton.as_ref()
+        match &self.turn_state {
+            SeatTurnState::Baton(right) => Some(right),
+            SeatTurnState::Parked | SeatTurnState::UnbridgedWorldSeat { .. } => None,
+        }
     }
 
     pub(crate) fn take_baton(&mut self) -> Option<TurnRight> {
-        self.baton.take()
+        match std::mem::replace(&mut self.turn_state, SeatTurnState::Parked) {
+            SeatTurnState::Baton(right) => Some(right),
+            other @ (SeatTurnState::Parked | SeatTurnState::UnbridgedWorldSeat { .. }) => {
+                self.turn_state = other;
+                None
+            }
+        }
     }
 
     pub(crate) fn install_baton(&mut self, right: TurnRight) {
-        self.baton = Some(right);
+        debug_assert!(
+            !matches!(self.turn_state, SeatTurnState::UnbridgedWorldSeat { .. }),
+            "install_baton must not overwrite an unconsumed UnbridgedWorldSeat"
+        );
+        self.turn_state = SeatTurnState::Baton(right);
+    }
+
+    pub(crate) fn enter_unbridged_world_seat(&mut self) {
+        let saved_baton = match std::mem::replace(&mut self.turn_state, SeatTurnState::Parked) {
+            SeatTurnState::Parked => None,
+            SeatTurnState::Baton(right) => Some(right),
+            SeatTurnState::UnbridgedWorldSeat { .. } => {
+                panic!("enter_unbridged_world_seat called while already UnbridgedWorldSeat")
+            }
+        };
+        self.turn_state = SeatTurnState::UnbridgedWorldSeat { saved_baton };
+    }
+
+    /// Consume `UnbridgedWorldSeat` when decomposing or switching out an
+    /// `ActiveWorldSeat`. Also accepts `Parked` because seats adopted via
+    /// `ActiveWorldSeat::from_active_green_seat` (after `take_baton` left the
+    /// seat `Parked`, e.g. `gc_collect_era_interval` step 4 `Err` and
+    /// `probe_world_seat_refusals_in_main_job`) never transition through
+    /// `ParkedWorldSeat::enter`.
+    pub(crate) fn clear_unbridged_world_seat(&mut self) {
+        let prev = std::mem::replace(&mut self.turn_state, SeatTurnState::Parked);
+        self.turn_state = match prev {
+            SeatTurnState::UnbridgedWorldSeat {
+                saved_baton: Some(right),
+            } => SeatTurnState::Baton(right),
+            SeatTurnState::UnbridgedWorldSeat { saved_baton: None } | SeatTurnState::Parked => {
+                SeatTurnState::Parked
+            }
+            SeatTurnState::Baton(_) => {
+                panic!("clear_unbridged_world_seat must not drop an active Baton")
+            }
+        };
+    }
+
+    pub(crate) fn is_unbridged_world_seat(&self) -> bool {
+        matches!(self.turn_state, SeatTurnState::UnbridgedWorldSeat { .. })
     }
 
     pub(crate) fn take_owner_step_baton(
         &mut self,
     ) -> Result<TurnRight, host_service::HostRootError> {
-        self.baton
-            .take()
+        self.take_baton()
             .ok_or(host_service::HostRootError::BatonRequired)
     }
 
     pub(crate) fn restore_owner_step_baton(&mut self, baton: TurnRight) {
         self.control.debug_assert_turn_authority(&baton);
-        if self.baton.is_some() {
+        if self.baton_ref().is_some() {
             tracing::error!("owner step attempted to duplicate its Green Baton");
             std::process::abort();
         }
-        self.baton = Some(baton);
+        self.install_baton(baton);
     }
 
     pub(crate) fn owner_step_receive(
@@ -579,7 +781,7 @@ impl std::fmt::Debug for GreenSeat {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GreenSeat")
             .field("key", &self.key)
-            .field("running", &self.baton.is_some())
+            .field("running", &self.baton_ref().is_some())
             .finish_non_exhaustive()
     }
 }
@@ -663,9 +865,20 @@ impl Context {
             .is_some_and(|seat| seat.active_main_job.is_some())
     }
 
+    /// True while Main is executing a production [`NativeMainJob`] body that
+    /// forbids Lisp evaluation and function invocation (`#22126` M2).
+    #[inline(always)]
+    pub(crate) fn is_native_main_job_forbidding_lisp(&self) -> bool {
+        self.owner
+            .slab()
+            .and_then(|slab| slab.green_seat())
+            .is_some_and(|seat| seat.active_main_job.is_some_and(|job| job.forbid_lisp))
+    }
+
     pub(crate) fn run_within_main_job_guard<R>(
         &mut self,
         key: HostRequestKey,
+        forbid_lisp: bool,
         f: impl FnOnce(&mut Self) -> R,
     ) -> Result<R, Flow> {
         let seat = self.green_seat().expect("restored main is seated");
@@ -674,7 +887,14 @@ impl Context {
             seat.active_main_job.is_none(),
             "MainJob must never run nested"
         );
-        seat.active_main_job = Some(key);
+        // L-E (`#22269`): keep `forbid_lisp = false` across `specbind` and
+        // `unbind_to` of `inhibit-quit` so a GNU-legal variable watcher on
+        // `inhibit-quit` never trips the NativeMainJob no-Lisp guard in debug
+        // builds. Enable `forbid_lisp` strictly around `f(guard.ctx)`.
+        seat.active_main_job = Some(ActiveMainJob {
+            key,
+            forbid_lisp: false,
+        });
         // S3b.3 §2.4 (N2 + D7): bind `inhibit-quit` to t across the MainJob
         // body so a pending quit on main is neither consumed nor lost during
         // the job and fires at main's own next QUIT check after the job
@@ -690,11 +910,32 @@ impl Context {
                 .active_main_job = None;
             return Err(flow);
         }
-        let result = f(self);
-        self.unbind_to(specpdl_count);
-        self.green_seat()
-            .expect("restored main remains seated")
-            .active_main_job = None;
+        if let Some(seat) = self.green_seat() {
+            seat.active_main_job = Some(ActiveMainJob { key, forbid_lisp });
+        }
+        struct MainJobUnwindGuard<'a> {
+            ctx: &'a mut Context,
+            specpdl_count: usize,
+        }
+        impl Drop for MainJobUnwindGuard<'_> {
+            fn drop(&mut self) {
+                if let Some(seat) = self.ctx.green_seat()
+                    && let Some(active) = seat.active_main_job.as_mut()
+                {
+                    active.forbid_lisp = false;
+                }
+                self.ctx.unbind_to(self.specpdl_count);
+                if let Some(seat) = self.ctx.green_seat() {
+                    seat.active_main_job = None;
+                }
+            }
+        }
+        let guard = MainJobUnwindGuard {
+            ctx: self,
+            specpdl_count,
+        };
+        let result = f(guard.ctx);
+        drop(guard);
         Ok(result)
     }
 
@@ -720,15 +961,45 @@ impl Context {
         if seat.key != ThreadKey::Main {
             return Err("main-Context job result registration requires the main owner".to_owned());
         }
-        if seat.active_main_job != Some(key) {
+        if seat.active_main_job.map(|job| job.key) != Some(key) {
             return Err(
                 "main-Context job result registration requires the matching active MainJob"
                     .to_owned(),
             );
         }
+        let control = Arc::clone(&seat.control);
+        if control.has_published_parallel_host_record(key) {
+            // Step 2 outside `Control::state()` lock: publish the `RootBatchLease`
+            // while holding the unique World Baton.
+            let (lease, payload) = {
+                let baton = seat
+                    .baton_ref()
+                    .ok_or_else(|| host_service::HostRootError::BatonRequired.to_string())?;
+                // SAFETY: verified above that `self` is main's restored owner
+                // running the exact active `MainJob` `key` and holding the
+                // unique World Baton; `roots` are live same-heap values and
+                // remain live through publication with no GC or handoff.
+                unsafe {
+                    host_service::prepare_parallel_main_job_result_lease(
+                        baton,
+                        &self.tagged_heap,
+                        roots,
+                    )
+                }
+                .map_err(|error| error.to_string())?
+            };
+            // Step 3 under `Control::state()` lock: attach the published lease;
+            // on refusal retire the unused lease AFTER unlocking.
+            return match control.register_parallel_main_job_result(key, lease, payload) {
+                Ok(result) => Ok(result),
+                Err((error, unused_lease)) => {
+                    self.retire_parallel_host_leases(vec![unused_lease]);
+                    Err(error.to_string())
+                }
+            };
+        }
         let baton = seat
-            .baton
-            .as_ref()
+            .baton_ref()
             .ok_or_else(|| host_service::HostRootError::BatonRequired.to_string())?;
         let runtime = baton.green_runtime();
         let runtime = runtime
@@ -759,8 +1030,7 @@ impl Context {
         let baton = self
             .green_seat()
             .expect("restored main is seated")
-            .baton
-            .take()
+            .take_baton()
             .expect("restored main holds the Baton");
         let prepared = baton
             .prepare_parked_batch(&self.tagged_heap, 0)
@@ -770,7 +1040,9 @@ impl Context {
             .expect("finalize empty parked batch")
             .publish_finalized_root_batch()
             .expect("publish empty parked batch");
-        self.green_seat().expect("restored main is seated").baton = Some(baton);
+        self.green_seat()
+            .expect("restored main is seated")
+            .install_baton(baton);
         let reader = lease
             .admit_detached_reader_for_test(&self.tagged_heap)
             .expect("admit detached test reader on pinned Main lease");
@@ -840,7 +1112,7 @@ impl Context {
         );
         let mut try_switch_out_refused = false;
         let mut try_exit_refused = false;
-        if let Some(baton) = self.green_seat().and_then(|seat| seat.baton.take()) {
+        if let Some(baton) = self.green_seat().and_then(|seat| seat.take_baton()) {
             let retention = baton.parallel_epoch_retention().ok();
             let restored = match (baton, retention) {
                 (TurnRight::Era(era), Some(retention)) => {
@@ -864,7 +1136,7 @@ impl Context {
                         }
                         other => panic!("try_exit must refuse MainJobActive, got {other:?}"),
                     };
-                    let (turn, lend, retention) = active.into_active_green_parts();
+                    let (turn, lend, retention) = active.into_active_green_parts(self);
                     drop(retention);
                     let restored = TurnRight::Era(Box::new(
                         EraTurnRight::from_parts(turn, lend, world_handle)
@@ -875,7 +1147,7 @@ impl Context {
                 }
                 (other, _) => other,
             };
-            self.green_seat().expect("seated").baton = Some(restored);
+            self.green_seat().expect("seated").install_baton(restored);
         }
         (
             try_switch_out_refused,
@@ -900,7 +1172,7 @@ impl Context {
                 key,
                 control,
                 receiver: Some(OwnerReceive::new(key, receiver)),
-                baton: Some(baton),
+                turn_state: SeatTurnState::Baton(baton),
                 binding_resume_error: None,
                 condition_wait: super::condition_wait::ConditionWait::Completed,
                 parked_roots_buffer: Vec::new(),
@@ -909,7 +1181,7 @@ impl Context {
                 parked_jit_scratch: Default::default(),
                 active_main_job: None,
             }));
-        let is_non_main = key != ThreadKey::Main;
+        let is_non_main = !self.role.is_main() || key != ThreadKey::Main;
         if self.quit_requested.is_non_main_owner() != is_non_main {
             self.quit_requested = self.quit_requested.with_non_main_owner(is_non_main);
             neovm_value::quit::install_quit_requested_tls(self.quit_requested.clone());
@@ -930,7 +1202,7 @@ impl Context {
                 key,
                 control,
                 receiver: Some(OwnerReceive::new(key, receiver)),
-                baton: None,
+                turn_state: SeatTurnState::Parked,
                 binding_resume_error: None,
                 condition_wait: super::condition_wait::ConditionWait::Completed,
                 parked_roots_buffer: Vec::new(),
@@ -939,7 +1211,7 @@ impl Context {
                 parked_jit_scratch: Default::default(),
                 active_main_job: None,
             }));
-        let is_non_main = key != ThreadKey::Main;
+        let is_non_main = !self.role.is_main() || key != ThreadKey::Main;
         if self.quit_requested.is_non_main_owner() != is_non_main {
             self.quit_requested = self.quit_requested.with_non_main_owner(is_non_main);
             neovm_value::quit::install_quit_requested_tls(self.quit_requested.clone());
@@ -1082,8 +1354,7 @@ impl Context {
             .and_then(|slab| slab.green_seat_mut())
             .ok_or(host_service::HostRootError::ForeignOwner)?;
         let baton = seat
-            .baton
-            .as_ref()
+            .baton_ref()
             .ok_or(host_service::HostRootError::BatonRequired)?;
         let runtime = baton.green_runtime();
         let runtime = runtime
@@ -1127,8 +1398,7 @@ impl Context {
             .and_then(|slab| slab.green_seat_mut())
             .ok_or(host_service::HostRootError::ForeignOwner)?;
         let baton = seat
-            .baton
-            .as_ref()
+            .baton_ref()
             .ok_or(host_service::HostRootError::BatonRequired)?;
         let runtime = baton.green_runtime();
         let runtime = runtime
@@ -1292,13 +1562,20 @@ impl Context {
     /// owner to the main owner and return the family's reply payload. Plain
     /// data crosses; no Lisp value, root or Context. Any terminal other than
     /// a reply is a Flow; HOST_CLOSED is the family's message for that one.
+    /// Unified predicate selecting the parallel-owner host-routing path for
+    /// both `green_host_typed` and `green_main_job_with` (`#22126` L5).
+    #[inline(always)]
+    fn uses_parallel_host_route(&self) -> bool {
+        self.in_active_serial_turn()
+    }
+
     #[cold]
     pub(crate) fn green_host_typed(
         &mut self,
         request: OwnedNativeData,
         host_closed: &'static str,
     ) -> Result<OwnedNativeData, Flow> {
-        if self.in_active_serial_turn() {
+        if self.uses_parallel_host_route() {
             return self.parallel_host_typed(request, host_closed);
         }
         // SAFETY: as `green_host_selection`: no Lisp value crosses, this
@@ -1351,7 +1628,7 @@ impl Context {
     }
 
     #[cold]
-    fn retire_parallel_host_leases(
+    pub(super) fn retire_parallel_host_leases(
         &self,
         leases: Vec<neovm_value::tagged::transport::RootBatchLease>,
     ) {
@@ -1365,15 +1642,41 @@ impl Context {
         }
     }
 
-    /// Execute one routed host call from a hosted parallel owner (`SerialTurn`)
-    /// through `Control`'s `Send` `HostRootRecords` + `ParkWait::Host(key)`
-    /// (`PARALLEL-IN-HOSTED-r6` §2.4-2.5).
+    /// Promote a deferred `CancelReason::TargetQuit` settlement into this
+    /// owner's `quit-flag = t` ONLY if an owned pending `C-g` press is still
+    /// available to consume (`#22269` M-A, GNU `keyboard.c:12713-12719`,
+    /// `eval.c:1875-1895`). If another parallel owner or Main already consumed
+    /// the single `C-g` press, this is a no-op so one press delivers strictly
+    /// one `quit` across all owners.
     #[cold]
-    fn parallel_host_call_settlement(
+    pub(super) fn promote_deferred_target_quit(&mut self) -> bool {
+        self.promote_owned_pending_quit_flag()
+    }
+
+    /// Shared submit -> park -> abort-on-fail -> take-settlement helper for
+    /// both `parallel_host_call_settlement` (`NativeHost`) and
+    /// `parallel_main_job_with` (`MainJob`) (`#22126` M1, NIT 3).
+    #[cold]
+    fn parallel_host_submit_and_settle(
         &mut self,
+        park_label: &'static str,
         request: OwnedNativeData,
+        defer_quit: bool,
         host_closed: &'static str,
-    ) -> Result<(ThreadKey, super::host_service::NativeSettlement), Flow> {
+    ) -> Result<
+        (
+            ThreadKey,
+            HostRequestKey,
+            super::host_service::NativeSettlement,
+            Vec<neovm_value::tagged::transport::RootBatchLease>,
+            std::collections::BTreeMap<
+                crate::host_effect::contracts::RootRecordId,
+                super::host_service::ParallelRegisteredSlot,
+            >,
+            Option<OwnedNativeData>,
+        ),
+        Flow,
+    > {
         let Some(owner_key) =
             super::super::parallel_entry::thread_control::active_serial_park_key(self)
         else {
@@ -1392,11 +1695,11 @@ impl Context {
         // match, and Green lifecycle shutdown BEFORE submitting to Control so
         // Main can never execute a side-effecting host call for a turn that
         // will fail pre-park checks.
-        let owner_key = self.preflight_parallel_park_in_turn("host-service")?;
+        let owner_key = self.preflight_parallel_park_in_turn(park_label)?;
         let control = self.green_control();
         let (target, key) = {
             let authority = super::host_service::HostOwnerAuthority::from_serial_context(self);
-            match control.submit_parallel_host_request(&authority, owner_key, request) {
+            match control.submit_parallel_host_request(&authority, owner_key, request, defer_quit) {
                 Ok(submitted) => submitted,
                 Err(super::host_service::HostRootError::Closed) => {
                     return Err(signal(
@@ -1405,7 +1708,11 @@ impl Context {
                     ));
                 }
                 Err(error) => {
-                    tracing::error!(?error, "parallel host request submission failed");
+                    tracing::error!(
+                        ?error,
+                        park_label,
+                        "parallel host request submission failed"
+                    );
                     return Err(signal(
                         LispCondition::Error,
                         vec![Value::string(error.to_string())],
@@ -1414,28 +1721,54 @@ impl Context {
             }
         };
         if let Err(park_err) = self.parallel_park_in_turn(
-            "host-service",
+            park_label,
             super::super::parallel_entry::thread_control::ParkWait::Host(key),
             &(),
             None,
         ) {
-            let leases = control.abort_unstarted_parallel_host_request(owner_key, key);
+            let leases = match control.abort_unstarted_parallel_host_request(owner_key, key) {
+                super::scheduler::AbortUnstartedOutcome::Aborted(leases) => leases,
+                super::scheduler::AbortUnstartedOutcome::AlreadyClaimed => {
+                    // `#22126` M1: Main already claimed `key`; never remove its
+                    // live `services[key]` / payload entry behind Main.
+                    control.abandon_claimed_parallel_host_request(owner_key, key)
+                }
+            };
             self.retire_parallel_host_leases(leases);
-            tracing::debug!(?park_err, ?key, "parallel host park ended with failure");
+            tracing::debug!(
+                ?park_err,
+                ?key,
+                park_label,
+                "parallel host park ended with failure"
+            );
             return Err(park_err);
         }
-        // Step 3 + Step 4 of HostRootRecords lock order: acknowledge under
-        // Control's lock and retire returned RootBatchLeases AFTER unlocking.
-        let (settlement, leases) = {
+        let recovered = control.take_cancelled_parallel_host_request(key);
+        // Step 3 of HostRootRecords lock order: acknowledge under Control's
+        // lock; caller decodes any registered roots outside the lock and then
+        // retires `leases`.
+        let (settlement, leases, registered) = {
             let authority = super::host_service::HostOwnerAuthority::from_serial_context(self);
-            match control.take_parallel_host_settlement(&authority, target, key) {
+            match control.take_parallel_host_settlement_with_results(&authority, target, key) {
                 Ok(parts) => parts,
                 Err(error) => {
-                    // `#20302` Item a: ensure no HostRootRecords entry or
-                    // RootBatchLease leaks on any settlement-take error.
-                    let leases = control.abort_unstarted_parallel_host_request(owner_key, key);
+                    // `#20302` Item a + `#22126` M1: ensure no HostRootRecords
+                    // entry or RootBatchLease leaks without tearing down a
+                    // live claimed entry behind Main.
+                    let leases = match control.abort_unstarted_parallel_host_request(owner_key, key)
+                    {
+                        super::scheduler::AbortUnstartedOutcome::Aborted(leases) => leases,
+                        super::scheduler::AbortUnstartedOutcome::AlreadyClaimed => {
+                            control.abandon_claimed_parallel_host_request(owner_key, key)
+                        }
+                    };
                     self.retire_parallel_host_leases(leases);
-                    tracing::error!(?error, ?key, "parallel host settlement take failed");
+                    tracing::error!(
+                        ?error,
+                        ?key,
+                        park_label,
+                        "parallel host settlement take failed"
+                    );
                     return Err(signal(
                         LispCondition::Error,
                         vec![Value::string(host_closed)],
@@ -1443,8 +1776,30 @@ impl Context {
                 }
             }
         };
+        Ok((owner_key, key, settlement, leases, registered, recovered))
+    }
+
+    /// Execute one routed host call from a hosted parallel owner (`SerialTurn`)
+    /// through `Control`'s `Send` `HostRootRecords` + `ParkWait::Host(key)`
+    /// (`PARALLEL-IN-HOSTED-r6` §2.4-2.5).
+    #[cold]
+    fn parallel_host_call_settlement(
+        &mut self,
+        request: OwnedNativeData,
+        defer_quit: bool,
+        host_closed: &'static str,
+    ) -> Result<
+        (
+            ThreadKey,
+            super::host_service::NativeSettlement,
+            Option<OwnedNativeData>,
+        ),
+        Flow,
+    > {
+        let (owner_key, _key, settlement, leases, _registered, recovered) =
+            self.parallel_host_submit_and_settle("host-service", request, defer_quit, host_closed)?;
         self.retire_parallel_host_leases(leases);
-        Ok((owner_key, settlement))
+        Ok((owner_key, settlement, recovered))
     }
 
     #[cold]
@@ -1452,33 +1807,58 @@ impl Context {
         &mut self,
         request: SelectionRequest,
     ) -> Result<SelectionReply, Flow> {
-        let (owner_key, settlement) = self.parallel_host_call_settlement(
-            OwnedNativeData::SelectionRequest(request),
-            "Display host is closed",
-        )?;
-        match decode_selection_settlement_raw(&settlement)? {
-            SelectionTerminal::Reply(reply) => Ok(reply),
-            SelectionTerminal::HostClosed => Err(signal(
-                LispCondition::Error,
-                vec![Value::string("Display host is closed")],
-            )),
-            SelectionTerminal::Interrupted(reason) => match reason {
-                CancelReason::TargetSignal => {
-                    self.green_raise_pending_signal(owner_key)?;
-                    Err(selection_internal_error(
-                        "target signal vanished before its delivery point",
-                    ))
+        let mut pending = OwnedNativeData::SelectionRequest(request);
+        let mut defer_quit = false;
+        loop {
+            let (owner_key, settlement, recovered) =
+                self.parallel_host_call_settlement(pending, defer_quit, "Display host is closed")?;
+            match decode_selection_settlement_raw(&settlement)? {
+                SelectionTerminal::Reply(reply) => return Ok(reply),
+                SelectionTerminal::HostClosed => {
+                    return Err(signal(
+                        LispCondition::Error,
+                        vec![Value::string("Display host is closed")],
+                    ));
                 }
-                CancelReason::TargetQuit => Err(signal(LispCondition::Quit, vec![])),
-                CancelReason::OwnerEnded => Err(signal(
-                    LispCondition::Error,
-                    vec![Value::string("Host request interrupted: owner ended")],
-                )),
-                CancelReason::SessionClosing => Err(signal(
-                    LispCondition::Error,
-                    vec![Value::string("Host request interrupted: session closing")],
-                )),
-            },
+                SelectionTerminal::Interrupted(reason) => match reason {
+                    CancelReason::TargetSignal => {
+                        self.green_raise_pending_signal(owner_key)?;
+                        return Err(selection_internal_error(
+                            "target signal vanished before its delivery point",
+                        ));
+                    }
+                    CancelReason::TargetQuit => {
+                        // Ruling 6: `notify_parallel_owners_of_quit` cancelled
+                        // pre-dispatch without consuming the `C-g` press. Let
+                        // THIS owner decide with its own live dynamic bindings
+                        // (e.g. `let`-bound `inhibit-quit`). If `inhibit-quit`
+                        // is non-nil, `maybe_quit()` returns `Ok(())` leaving
+                        // the press intact, and we retry with `defer_quit = true`;
+                        // if another thread consumed the press while
+                        // `inhibit-quit` is nil, keep `defer_quit = false` so a
+                        // subsequent `C-g` still interrupts the retried call.
+                        self.maybe_quit()?;
+                        if let Some(req) = recovered {
+                            pending = req;
+                            defer_quit = self.is_inhibit_quit_live();
+                            continue;
+                        }
+                        return Err(signal(LispCondition::Quit, vec![]));
+                    }
+                    CancelReason::OwnerEnded => {
+                        return Err(signal(
+                            LispCondition::Error,
+                            vec![Value::string("Host request interrupted: owner ended")],
+                        ));
+                    }
+                    CancelReason::SessionClosing => {
+                        return Err(signal(
+                            LispCondition::Error,
+                            vec![Value::string("Host request interrupted: session closing")],
+                        ));
+                    }
+                },
+            }
         }
     }
 
@@ -1488,34 +1868,59 @@ impl Context {
         request: OwnedNativeData,
         host_closed: &'static str,
     ) -> Result<OwnedNativeData, Flow> {
-        let (owner_key, settlement) = self.parallel_host_call_settlement(request, host_closed)?;
-        match decode_typed_host_settlement_raw(&settlement)? {
-            TypedHostTerminal::Reply(reply) => Ok(reply),
-            TypedHostTerminal::ReplyThenQuit(reply) => {
-                self.set_quit_flag_raw_value(Value::T);
-                Ok(reply)
-            }
-            TypedHostTerminal::HostClosed => Err(signal(
-                LispCondition::Error,
-                vec![Value::string(host_closed)],
-            )),
-            TypedHostTerminal::Interrupted(reason) => match reason {
-                CancelReason::TargetSignal => {
-                    self.green_raise_pending_signal(owner_key)?;
-                    Err(selection_internal_error(
-                        "target signal vanished before its delivery point",
-                    ))
+        let mut pending = request;
+        let mut defer_quit = false;
+        loop {
+            let (owner_key, settlement, recovered) =
+                self.parallel_host_call_settlement(pending, defer_quit, host_closed)?;
+            match decode_typed_host_settlement_raw(&settlement)? {
+                TypedHostTerminal::Reply(reply) => return Ok(reply),
+                TypedHostTerminal::ReplyThenQuit(reply) => {
+                    self.promote_deferred_target_quit();
+                    return Ok(reply);
                 }
-                CancelReason::TargetQuit => Err(signal(LispCondition::Quit, vec![])),
-                CancelReason::OwnerEnded => Err(signal(
-                    LispCondition::Error,
-                    vec![Value::string("Host request interrupted: owner ended")],
-                )),
-                CancelReason::SessionClosing => Err(signal(
-                    LispCondition::Error,
-                    vec![Value::string("Host request interrupted: session closing")],
-                )),
-            },
+                TypedHostTerminal::HostClosed => {
+                    return Err(signal(
+                        LispCondition::Error,
+                        vec![Value::string(host_closed)],
+                    ));
+                }
+                TypedHostTerminal::Interrupted(reason) => match reason {
+                    CancelReason::TargetSignal => {
+                        self.green_raise_pending_signal(owner_key)?;
+                        return Err(selection_internal_error(
+                            "target signal vanished before its delivery point",
+                        ));
+                    }
+                    CancelReason::TargetQuit => {
+                        // Ruling 6: let THIS owner decide with its own live
+                        // bindings (`maybe_quit()`). Under `let`-bound
+                        // `inhibit-quit`, no quit is signaled, the `C-g` press
+                        // stays preserved, and we retry with `defer_quit = true`;
+                        // when `inhibit-quit` is nil, keep `defer_quit = false`
+                        // so a second `C-g` still interrupts the retried call.
+                        self.maybe_quit()?;
+                        if let Some(req) = recovered {
+                            pending = req;
+                            defer_quit = self.is_inhibit_quit_live();
+                            continue;
+                        }
+                        return Err(signal(LispCondition::Quit, vec![]));
+                    }
+                    CancelReason::OwnerEnded => {
+                        return Err(signal(
+                            LispCondition::Error,
+                            vec![Value::string("Host request interrupted: owner ended")],
+                        ));
+                    }
+                    CancelReason::SessionClosing => {
+                        return Err(signal(
+                            LispCondition::Error,
+                            vec![Value::string("Host request interrupted: session closing")],
+                        ));
+                    }
+                },
+            }
         }
     }
 
@@ -1638,14 +2043,15 @@ impl Context {
         }
     }
 
-    /// Route one closed main-Context job (S3b.3) from a non-main Green worker
-    /// to main. Main executes it AFTER restoring its owner (`&mut Context`) at
-    /// its next restorable park turn, settles this worker, and re-parks for its
-    /// original wait.
+    /// Route one closed main-Context job (S3b.3 + Step 11 P4) from either a
+    /// hosted parallel owner (`HostRouteTier::RoutedParallel`) or a non-main
+    /// Green Baton worker to main. Main executes it AFTER restoring its owner
+    /// (`&mut Context`) at its next restorable park turn, settles the requester,
+    /// and re-parks for its original wait.
     ///
-    /// `decode` runs inside `finish_owner_reply` BEFORE the job's root slot is
-    /// retired, so any `RootedMainJobResult` value can be read onto the
-    /// worker's live stack without an unrooted window.
+    /// `decode` runs BEFORE the job's root slot is retired, so any
+    /// `RootedMainJobResult` value can be read onto the requester's live stack
+    /// without an unrooted window.
     #[cold]
     pub(crate) fn green_main_job_with<T>(
         &mut self,
@@ -1655,6 +2061,9 @@ impl Context {
             &crate::host_effect::contracts::MainJobReply,
         ) -> Result<T, Flow>,
     ) -> Result<T, Flow> {
+        if self.uses_parallel_host_route() {
+            return self.parallel_main_job_with(request, decode);
+        }
         enum MainJobTerminal<T> {
             Decoded {
                 result: Result<T, Flow>,
@@ -1714,7 +2123,10 @@ impl Context {
                     NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::MainJobReply(
                         reply,
                     ))) => {
-                        let reader = MainJobResultReader { owner, key };
+                        let reader = MainJobResultReader {
+                            kind: MainJobResultReaderKind::Baton(owner),
+                            key,
+                        };
                         Ok(MainJobTerminal::Decoded {
                             result: decode(&reader, reply),
                             quit_after,
@@ -1779,6 +2191,107 @@ impl Context {
         }
     }
 
+    /// Execute one closed main-Context job (`MainJobRequest`) from a hosted
+    /// parallel owner (`SerialTurn`) through `Control`'s `Send`
+    /// `HostRootRecords` + `ParkWait::Host(key)` (`Step 11 P4`,
+    /// `PVM-ARCHITECTURE` r7 §4.1(3) & §5.1).
+    ///
+    /// Releases `SerialTurn` (zero L1 hold) while parked in `NativeStopped`,
+    /// decodes any `RootedMainJobResult` OUTSIDE `Control::state()` lock before
+    /// retiring `RootBatchLease`s, and honors `TargetQuit` deferral (`quit-flag = t`)
+    /// even when `decode` returns `Err` (N3).
+    #[cold]
+    fn parallel_main_job_with<T>(
+        &mut self,
+        request: crate::host_effect::contracts::MainJobRequest,
+        decode: impl FnOnce(
+            &MainJobResultReader<'_>,
+            &crate::host_effect::contracts::MainJobReply,
+        ) -> Result<T, Flow>,
+    ) -> Result<T, Flow> {
+        let host_closed = "Main-Context job refused: host is closed";
+        let mut req = OwnedNativeData::MainJobRequest(request);
+        let mut defer_quit = false;
+        let (owner_key, key, settlement, leases, registered) = loop {
+            let (owner_key, key, settlement, leases, registered, recovered) =
+                self.parallel_host_submit_and_settle("main-job", req, defer_quit, host_closed)?;
+            if matches!(
+                settlement,
+                NativeSettlement::Completed(NativeOutcome::Interrupted(CancelReason::TargetQuit))
+            ) {
+                self.retire_parallel_host_leases(leases);
+                // Ruling 6: pre-dispatch quit cancel does NOT consume the press;
+                // decide with this owner's own live `inhibit-quit` binding.
+                self.maybe_quit()?;
+                if let Some(recovered_req) = recovered {
+                    req = recovered_req;
+                    defer_quit = self.is_inhibit_quit_live();
+                    continue;
+                }
+                return Err(signal(LispCondition::Quit, vec![]));
+            }
+            break (owner_key, key, settlement, leases, registered);
+        };
+        // Step 4: decode outside `Control::state()` lock while `leases` keep
+        // every registered `TaggedValue` rooted in `TransportRootTable`, then
+        // retire `leases` cleanly (zero GC, zero lock).
+        let (outcome, quit_after) = match &settlement {
+            NativeSettlement::Completed(outcome) => (outcome, false),
+            NativeSettlement::CompletedAfterCancellation {
+                outcome,
+                cancellation,
+            } => (outcome, matches!(cancellation, CancelReason::TargetQuit)),
+        };
+        let decoded = match outcome {
+            NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::MainJobReply(reply))) => {
+                let reader = MainJobResultReader {
+                    kind: MainJobResultReaderKind::Parallel {
+                        heap: &self.tagged_heap,
+                        roots: &leases,
+                        registered: &registered,
+                    },
+                    key,
+                };
+                decode(&reader, reply)
+            }
+            NativeOutcome::HostClosed => Err(signal(
+                LispCondition::Error,
+                vec![Value::string(host_closed)],
+            )),
+            NativeOutcome::Interrupted(reason) => match reason {
+                CancelReason::TargetSignal => {
+                    self.retire_parallel_host_leases(leases);
+                    if quit_after {
+                        self.promote_deferred_target_quit();
+                    }
+                    self.green_raise_pending_signal(owner_key)?;
+                    return Err(selection_internal_error(
+                        "target signal vanished before its delivery point",
+                    ));
+                }
+                CancelReason::TargetQuit => Err(signal(LispCondition::Quit, vec![])),
+                CancelReason::OwnerEnded => Err(signal(
+                    LispCondition::Error,
+                    vec![Value::string("Main-Context job interrupted: owner ended")],
+                )),
+                CancelReason::SessionClosing => Err(signal(
+                    LispCondition::Error,
+                    vec![Value::string(
+                        "Main-Context job interrupted: session closing",
+                    )],
+                )),
+            },
+            NativeOutcome::Reply(_) => Err(selection_internal_error(
+                "main-Context job reply does not match its request",
+            )),
+        };
+        self.retire_parallel_host_leases(leases);
+        if quit_after {
+            self.promote_deferred_target_quit();
+        }
+        decoded
+    }
+
     pub(crate) fn green_park_impl<R>(
         &mut self,
         request: ParkRequest,
@@ -1786,7 +2299,7 @@ impl Context {
     ) -> Result<R, Flow> {
         enum ParkDispatch {
             Initial(ParkRequest),
-            ReturnMainJob(super::scheduler::ReservedServiceSlice),
+            ReturnMainJob(host_service::MainJobCompletion),
         }
 
         let Some(seat) = self.green_seat() else {
@@ -1818,8 +2331,7 @@ impl Context {
             let is_era_park = self
                 .green_seat()
                 .expect("seated above")
-                .baton
-                .as_ref()
+                .baton_ref()
                 .is_some_and(TurnRight::is_era);
             // A failed retirement kept the restored owner's lease in the World.
             // Finish that obligation before publishing another census for this key.
@@ -1827,20 +2339,26 @@ impl Context {
             // `drain_to_quiescent` and close open bump-allocation regions so
             // stopped collections or era exit never see `OpenRegion`.
             macro_rules! abort_main_job_repark {
-                ($slice:expr) => {{
+                ($completion:expr) => {{
                     let baton = self
                         .green_seat()
                         .expect("restored main holds the Baton")
-                        .baton
-                        .take()
+                        .take_baton()
                         .expect("restored main holds the Baton");
-                    control.abort_serving_main_job($slice, &baton);
+                    match $completion {
+                        host_service::MainJobCompletion::Baton(slice) => {
+                            control.abort_serving_main_job(slice, &baton);
+                        }
+                        host_service::MainJobCompletion::Parallel(job_key) => {
+                            control.abort_serving_parallel_main_job(job_key, &baton);
+                        }
+                    }
                     if let Some(resume) = host_resume.take() {
                         host_service::abort_pending_owner_resume(self, &baton, resume);
                     }
                     self.green_seat()
                         .expect("restored main holds the Baton")
-                        .baton = Some(baton);
+                        .install_baton(baton);
                 }};
             }
             if is_era_park {
@@ -1859,6 +2377,10 @@ impl Context {
             }
             // Capture exact sources before any binding exchange. Operand roots
             // are copied below from trace_roots' jit_window on this owner only.
+            // G6 B.6 invariant: stay QSBR-pinned across `ParkedJit::prepare_reusing`,
+            // `park_owner()`, `collect_parked_roots()`, `stow_owner_state`,
+            // `stow_carried_state`, and `publish_parked_roots*`; suspend to
+            // `EPOCH_INACTIVE (0)` only AFTER root census and stow complete.
             #[cfg(feature = "jit")]
             let parked_jit = {
                 let mut scratch = std::mem::take(
@@ -1925,7 +2447,7 @@ impl Context {
                     .owner
                     .slab_mut()
                     .and_then(|slab| slab.green_seat_mut())
-                    .and_then(|seat| seat.baton.as_ref())
+                    .and_then(|seat| seat.baton_ref())
                     .expect("the running thread holds the Baton")
                     .prepare_parked_batch(&self.tagged_heap, roots.len()),
             };
@@ -1958,8 +2480,7 @@ impl Context {
             self.return_parked_root_buffer(roots);
             let seat = self.green_seat().expect("seated above");
             let mut baton = seat
-                .baton
-                .take()
+                .take_baton()
                 .expect("the running thread holds the Baton");
             let mut receiver = seat.receiver.take().expect("a seat keeps its channel");
             // The thread record keeps what another thread may read or change
@@ -1975,8 +2496,8 @@ impl Context {
             let parked_era_tls = baton.is_era();
             let parked_native_jit = Self::current_parked_native_jit_state();
             {
-                let _era_stow_guard =
-                    parked_era_tls.then_some(EraTransitionAbortOnPanic("era-park"));
+                let era_stow_guard =
+                    parked_era_tls.then(|| EraTransitionAbortOnPanic::new("era-park"));
                 stow_owner_state(self, &baton);
                 stow_carried_state(&baton);
                 if parked_era_tls {
@@ -1995,8 +2516,17 @@ impl Context {
                 } else {
                     self.publish_parked_roots(&baton, key, publication, parked_native_jit);
                 }
+                if let Some(guard) = era_stow_guard {
+                    guard.disarm();
+                }
             }
-            // All World/registry borrows have ended before the unique Baton moves.
+            // All World/registry borrows and root census/stow have ended before
+            // the unique Baton moves. Transition Main / parked Green Context to
+            // `EPOCH_INACTIVE (0)` (or unregister parked Baton worker) here,
+            // right before entering the blocking park / pre-8c WS-ticket yield
+            // (G6 F6 + B.6).
+            let saved_reclaim_pin = self.suspend_reclaim_for_green_park(key.id() == 0);
+            self.assert_reclaim_inactive_for_park("green_park_impl");
             let wake = match dispatch {
                 ParkDispatch::Initial(request) => {
                     let (outcome, initial_host_resume, initial_native_resume) = match request {
@@ -2030,8 +2560,9 @@ impl Context {
                             let result = wait.wait_with(&mut handoff);
                             let (baton, main_job) = handoff.into_baton_and_main_job();
                             let wake = match main_job {
-                                Some(job_key) => Wake::MainJob {
+                                Some((job_key, tier)) => Wake::MainJob {
                                     key: job_key,
+                                    tier,
                                     baton,
                                 },
                                 None => Wake::Resume(baton),
@@ -2075,14 +2606,23 @@ impl Context {
                         }
                     }
                 }
-                ParkDispatch::ReturnMainJob(slice) => {
-                    match control.return_from_service(slice, baton) {
+                ParkDispatch::ReturnMainJob(completion) => {
+                    let returned = match completion {
+                        host_service::MainJobCompletion::Baton(slice) => {
+                            control.return_from_service(slice, baton)
+                        }
+                        host_service::MainJobCompletion::Parallel(job_key) => Ok(control
+                            .return_from_parallel_main_job(job_key, baton, receiver.as_channel())),
+                    };
+                    match returned {
                         Ok(ServiceReturn::ResumeMain(baton)) => Wake::Resume(baton),
                         Ok(ServiceReturn::ResumeMainJob {
                             key: job_key,
+                            tier,
                             baton,
                         }) => Wake::MainJob {
                             key: job_key,
+                            tier,
                             baton,
                         },
                         Ok(ServiceReturn::ResumeOwnerStep { key: parent, baton }) => {
@@ -2113,10 +2653,13 @@ impl Context {
                 mut baton,
                 disposition,
             } = receive_owner_turn(key, wake, &control, &mut receiver, &mut host);
+            // Re-pin Main or re-register resumed Green Baton worker (`fence(SeqCst)`)
+            // BEFORE restoring carrier state or loading any reclaimable backing pointer.
+            self.resume_reclaim_after_green_park(saved_reclaim_pin);
             let resumed_era = parked_era_tls || baton.is_era();
             let (exit, case_table_changed, moved, case_table) = {
-                let _era_resume_guard =
-                    resumed_era.then_some(EraTransitionAbortOnPanic("era-resume"));
+                let era_resume_guard =
+                    resumed_era.then(|| EraTransitionAbortOnPanic::new("era-resume"));
                 if resumed_era {
                     baton.clear_stowed_for_return();
                     if !parked_era_tls {
@@ -2208,6 +2751,9 @@ impl Context {
                     case_table.map(Value::bits) != self.cached_standard_case_table.map(Value::bits);
                 self.cached_standard_case_table = case_table;
                 self.resume_owner(parked);
+                if let Some(guard) = era_resume_guard {
+                    guard.disarm();
+                }
                 (exit, case_table_changed, moved, case_table)
             };
             if case_table_changed {
@@ -2224,8 +2770,13 @@ impl Context {
             // main's owner and retiring main's parked roots, BEFORE consuming
             // the original park's completion, then settle the worker and
             // re-park main for its original wait.
-            if let OwnerRestore::MainJob(job_key) = disposition {
-                self.green_seat().expect("restored owner is seated").baton = Some(baton);
+            if let OwnerRestore::MainJob { key: job_key, tier } = disposition {
+                let seat = self.green_seat().expect("restored owner is seated");
+                debug_assert!(
+                    !seat.is_unbridged_world_seat(),
+                    "resuming Green owner must not hold stale UnbridgedWorldSeat"
+                );
+                seat.install_baton(baton);
                 self.with_green_runtime(|runtime| {
                     runtime.parked.borrow_mut().clear_owner_native_jit(&key);
                 });
@@ -2239,6 +2790,7 @@ impl Context {
                     host_service::abort_claimed_main_job(
                         self,
                         job_key,
+                        tier,
                         host_service::MainJobAbortReason::SessionClosing,
                     );
                     // F5 / N1 / N2: clean up any pending local host_resume
@@ -2247,13 +2799,12 @@ impl Context {
                         let baton = self
                             .green_seat()
                             .expect("restored owner holds the Baton")
-                            .baton
-                            .take()
+                            .take_baton()
                             .expect("restored owner holds the Baton");
                         host_service::abort_pending_owner_resume(self, &baton, resume);
                         self.green_seat()
                             .expect("restored owner holds the Baton")
-                            .baton = Some(baton);
+                            .install_baton(baton);
                     }
                     self.set_shutdown_request(Some(request));
                     self.command_loop.running = false;
@@ -2263,23 +2814,23 @@ impl Context {
                     host_service::abort_claimed_main_job(
                         self,
                         job_key,
+                        tier,
                         host_service::MainJobAbortReason::RetirementFailed,
                     );
                     if let Some(resume) = host_resume.take() {
                         let baton = self
                             .green_seat()
                             .expect("restored owner holds the Baton")
-                            .baton
-                            .take()
+                            .take_baton()
                             .expect("restored owner holds the Baton");
                         host_service::abort_pending_owner_resume(self, &baton, resume);
                         self.green_seat()
                             .expect("restored owner holds the Baton")
-                            .baton = Some(baton);
+                            .install_baton(baton);
                     }
                     return Err(flow);
                 }
-                let slice = host_service::execute_restored_main_job(self, job_key);
+                let slice = host_service::execute_restored_main_job(self, job_key, tier);
                 dispatch = ParkDispatch::ReturnMainJob(slice);
                 continue;
             }
@@ -2305,9 +2856,16 @@ impl Context {
                         None => consume(ParkCompletion::Ordinary),
                     },
                 },
-                OwnerRestore::MainJob(_) => unreachable!("handled above"),
+                OwnerRestore::MainJob { .. } => unreachable!("handled above"),
             };
-            self.green_seat().expect("restored owner is seated").baton = Some(baton);
+            {
+                let seat = self.green_seat().expect("restored owner is seated");
+                debug_assert!(
+                    !seat.is_unbridged_world_seat(),
+                    "resuming Green owner must not hold stale UnbridgedWorldSeat"
+                );
+                seat.install_baton(baton);
+            }
             self.with_green_runtime(|runtime| {
                 runtime.parked.borrow_mut().clear_owner_native_jit(&key);
             });
@@ -2327,13 +2885,7 @@ impl Context {
             retirement?;
             match verdict {
                 Some(DeadlockVerdict::Blocked) => {
-                    return Err(signal(
-                        "error",
-                        vec![Value::string(
-                            "All threads are blocked: this one would wait forever \
-                             (GNU Emacs hangs here; neomacs signals)",
-                        )],
-                    ));
+                    return Err(crate::emacs_core::threads::all_threads_blocked());
                 }
                 Some(DeadlockVerdict::IndexInconsistent(error)) => {
                     let message = format!(
@@ -2422,23 +2974,446 @@ impl Context {
     /// existing wait backend remains responsible for the block.
     #[doc(hidden)]
     pub fn green_select_switch(&mut self, wait_time: Duration) -> Result<SelectTurn, Flow> {
+        self.green_select_switch_with_interest(
+            wait_time,
+            super::fd_wait_table::WaiterInterest::sleep_only(),
+            None,
+        )
+    }
+
+    /// Select-wait switch carrying the caller's exact descriptor interest for
+    /// per-fd `FdWaitTable` claim-before-poll arbitration
+    /// (`PARALLEL-IN-HOSTED-r6` §3.3).
+    ///
+    /// When `wait_release_guard` is `Some`, claims stay active across the
+    /// post-select service/read pass and are released when `wait_release_guard`
+    /// drops at `wait_reading_process_output` exit (GNU
+    /// `wait_reading_process_output_unwind`, `src/process.c:5265-5269`).
+    #[doc(hidden)]
+    pub fn green_select_switch_with_interest(
+        &mut self,
+        wait_time: Duration,
+        interest: super::fd_wait_table::WaiterInterest,
+        wait_release_guard: Option<&mut WaitFdClaimReleaseGuard>,
+    ) -> Result<SelectTurn, Flow> {
         if self.in_active_serial_turn() {
-            return self.parallel_select_turn(wait_time);
+            return self.parallel_select_turn_with_interest(
+                wait_time,
+                interest,
+                wait_release_guard,
+            );
         }
         if self.green_seat().is_none() {
             return Ok(SelectTurn::Block(wait_time));
         }
-        self.green_select_turn(wait_time)
+        self.green_select_turn_with_interest(wait_time, interest, wait_release_guard)
     }
 
-    /// Wake the Green owner of Lisp thread NATIVE if it waits in a select.
+    /// Fan out an OS-signal / child-status wakeup observed by a `SelectTurn::Block`
+    /// poller wait to parked targeted waiters (`#22572` M1).
+    #[doc(hidden)]
+    pub fn green_wake_selects_for_os_signal(&self) {
+        if let Some(control) = self.green_control_if_started() {
+            control.wake_selects_for_os_signal();
+        }
+    }
+
+    /// Wake the Green owner (Baton `Wait::Select` OR parallel
+    /// `Wait::ParallelSelect`) of Lisp thread NATIVE if it waits in a select.
     /// A wait of another thread saw output of a process locked to NATIVE
     /// and left it unread (GNU's per-thread select masks).  Without a Green
     /// runtime every waiter polls for itself, so there is nothing to wake.
     pub fn green_wake_select_owner(&mut self, native: u64) {
-        if let Some(seat) = self.green_seat() {
-            seat.control.wake_select_owner(ThreadKey::from_id(native));
+        if let Some(control) = self.green_control_if_started() {
+            control.wake_select_owner(ThreadKey::from_id(native));
         }
+    }
+
+    /// Active terminal id for keyboard fd arbitration (`FdKey::Keyboard`).
+    #[doc(hidden)]
+    pub fn active_keyboard_terminal_id(&self) -> u64 {
+        self.command_loop.keyboard.active_terminal_id()
+    }
+
+    /// Create the `WaitFdClaimReleaseGuard` for `wait_reading_process_output_inner`.
+    ///
+    /// Mirrors GNU `record_unwind_protect_int(wait_reading_process_output_unwind, ...)`
+    /// (`src/process.c:5372-5373`): when nested inside an enclosing wait
+    /// (`wait_reading_process_output_depth > 1`) under an active Green runtime,
+    /// arm immediately so even a zero-timeout nested wait that exits on its
+    /// first pass clears outer claims via `release_fd_wait` (`clear_waiting_thread_info`).
+    /// For outermost waits (`depth <= 1`), start empty and arm only when
+    /// `block_for_wait_request` actually claims descriptors (zero lock overhead
+    /// on outermost first-pass polls).
+    #[doc(hidden)]
+    pub fn new_wait_fd_claim_release_guard(&self) -> WaitFdClaimReleaseGuard {
+        let mut guard = WaitFdClaimReleaseGuard::empty();
+        if self.wait_reading_process_output_depth > 1
+            && let Some(control) = self.green_control_if_started()
+        {
+            let key = ThreadKey::from_id(self.threads.current_thread_id());
+            guard.arm(control, key);
+        }
+        guard
+    }
+
+    /// Enter one level of `wait_reading_process_output` nesting on this
+    /// `Context` and return a panic-safe RAII [`WaitReadingDepthGuard`] that
+    /// decrements the depth on drop (normal exit, `Flow`, or unwind).
+    #[doc(hidden)]
+    #[inline]
+    pub fn enter_wait_reading_process_output_depth(&mut self) -> WaitReadingDepthGuard<'_> {
+        self.wait_reading_process_output_depth =
+            self.wait_reading_process_output_depth.saturating_add(1);
+        WaitReadingDepthGuard { ctx: self }
+    }
+
+    /// Claim `FdWaitTable` entries for a blocking native wait (`SelectTurn::Block`)
+    /// and return a RAII guard that releases those claims on drop (unless handed
+    /// off to an outer `WaitFdClaimReleaseGuard`).
+    #[doc(hidden)]
+    pub fn green_fd_wait_claim_for_block(
+        &mut self,
+        interest: super::fd_wait_table::WaiterInterest,
+        wait_release_guard: Option<&mut WaitFdClaimReleaseGuard>,
+    ) -> Option<FdWaitBlockGuard> {
+        let control = self.green_control_if_started()?;
+        let key = ThreadKey::from_id(self.threads.current_thread_id());
+        let release_on_drop = if let Some(outer) = wait_release_guard {
+            outer.arm(Arc::clone(&control), key);
+            false
+        } else {
+            true
+        };
+        control.enter_fd_wait_block_mode(key);
+        let outcome = control.claim_fd_wait(key, interest, &[]);
+        Some(FdWaitBlockGuard {
+            control,
+            key,
+            outcome,
+            in_block_mode: true,
+            release_on_drop,
+        })
+    }
+
+    /// Single GNU `compute_input_wait_mask`-equivalent read-admission seam
+    /// (`src/process.c:588-608, 5605-5610`).
+    ///
+    /// Returns:
+    /// - `Ok(())` if the current thread is allowed to read `process_id`.
+    /// - `Err(owner_id)` if `process_id` is excluded by `read_lock` OR
+    ///   currently claimed by another waiter's `waiting_thread` in `FdWaitTable`.
+    ///
+    /// For `just_this_one_target == Some(process_id)`, `waiting_thread` is
+    /// bypassed per GNU `src/process.c:5605-5610` (while `read_lock` still applies).
+    #[doc(hidden)]
+    pub fn process_read_admission(
+        &self,
+        process_id: neovm_value::heap_types::ProcessId,
+        just_this_one_target: Option<neovm_value::heap_types::ProcessId>,
+    ) -> Result<(), u64> {
+        let reader = self.threads.current_thread_id();
+        let lock_excluding_owner = self.processes.read_lock(process_id).excluding_owner(reader);
+        // Single `Control.state` acquisition (closes `#22524` B2 and N4):
+        // checks per-iteration `active_select_mask` (R1B2 in-flight select
+        // bypass, dropped on later iterations after `set-process-thread`),
+        // `lock_excluding_owner`, `just_this_one_target`, and other-waiter
+        // `waiting_thread` claims atomically.
+        if let Some(control) = self.green_control_if_started() {
+            return control.fd_wait_read_admission(
+                ThreadKey::from_id(reader),
+                process_id,
+                just_this_one_target,
+                lock_excluding_owner,
+            );
+        }
+        if let Some(lock_owner) = lock_excluding_owner {
+            return Err(lock_owner);
+        }
+        Ok(())
+    }
+
+    /// Wake the existing parked claim holder of `process_id` iff it is parked
+    /// in select AND its registered interest accepts `process_id`.
+    #[doc(hidden)]
+    pub fn green_fd_wait_wake_parked_claim_holder(
+        &self,
+        process_id: neovm_value::heap_types::ProcessId,
+    ) {
+        if let Some(control) = self.green_control_if_started() {
+            control.fd_wait_wake_parked_claim_holder(process_id);
+        }
+    }
+
+    /// Withhold `process_id` on the OS poller while another waiter's claim
+    /// excludes the current reader, preventing `MainNative` / `pick_next`
+    /// spinning until the claimer runs.
+    #[doc(hidden)]
+    pub fn green_fd_wait_withhold_claimed_process(
+        &self,
+        process_id: neovm_value::heap_types::ProcessId,
+    ) {
+        if let Some(control) = self.green_control_if_started() {
+            control.fd_wait_withhold_claimed_process(process_id);
+        }
+    }
+
+    /// Re-arm any scheduler-withheld process fds now admitted for the current thread.
+    #[doc(hidden)]
+    pub fn green_fd_wait_rearm_for_reader(&self) {
+        if let Some(control) = self.green_control_if_started() {
+            let reader = ThreadKey::from_id(self.threads.current_thread_id());
+            control.fd_wait_rearm_for_reader(reader);
+        }
+    }
+
+    /// Re-arm scheduler-withheld process fds ONLY within the current thread's
+    /// active select mask, returning that mask for post-`SelectTurn::Switched`
+    /// filtering (attested GNU Emacs 31.1 R1B1 / R1C).
+    #[doc(hidden)]
+    pub fn green_fd_wait_rearm_for_select_mask(
+        &self,
+        jto_target: Option<neovm_value::heap_types::ProcessId>,
+    ) -> Vec<neovm_value::heap_types::ProcessId> {
+        if let Some(control) = self.green_control_if_started() {
+            let reader = ThreadKey::from_id(self.threads.current_thread_id());
+            control.fd_wait_rearm_for_select_mask(reader, jto_target)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Clear latched `ready_pending` for a batch of process ids under ONE lock.
+    #[doc(hidden)]
+    pub fn green_fd_wait_clear_ready_pending_batch(
+        &mut self,
+        pids: &[neovm_value::heap_types::ProcessId],
+    ) {
+        if pids.is_empty() {
+            return;
+        }
+        if let Some(control) = self.green_control_if_started() {
+            control.fd_wait_clear_ready_pending_batch(pids);
+        }
+    }
+
+    /// Synchronize a process's read lock in `FdWaitTable` (`set-process-thread`),
+    /// matching attested GNU Emacs 31.1 `set_proc_thread` (no eviction, no wake).
+    #[doc(hidden)]
+    pub fn green_fd_wait_set_process_lock(
+        &mut self,
+        process_id: neovm_value::heap_types::ProcessId,
+        lock: crate::emacs_core::eval::data::process_state::ProcessReadLock,
+    ) {
+        if let Some(control) = self.green_control_if_started() {
+            control.fd_wait_set_process_lock(process_id, lock.to_fd_owner_lock());
+        }
+    }
+
+    /// Release `FdWaitTable` claims and locks held by a dying thread, matching
+    /// attested GNU Emacs 31.1 `update_processes_for_thread_death` (no wake).
+    #[doc(hidden)]
+    pub fn green_fd_wait_release_dying_thread(
+        &mut self,
+        dying_id: u64,
+        unlocked_processes: &[neovm_value::heap_types::ProcessId],
+    ) {
+        if let Some(control) = self.green_control_if_started() {
+            control.fd_wait_release_dying_thread(dying_id, unlocked_processes);
+        }
+    }
+
+    /// Remove a deactivated/deleted process from `FdWaitTable` (GNU
+    /// `deactivate_process`, `src/process.c:4837-4838`).
+    #[doc(hidden)]
+    pub fn green_fd_wait_remove_process(&mut self, process_id: neovm_value::heap_types::ProcessId) {
+        if let Some(control) = self.green_control_if_started() {
+            control.fd_wait_remove_process(process_id);
+        }
+    }
+
+    /// Clear latched `ready_pending` on `fd` after direct drain.
+    #[doc(hidden)]
+    pub fn green_fd_wait_clear_ready_pending(&mut self, fd: super::fd_wait_table::FdKey) {
+        if let Some(control) = self.green_control_if_started() {
+            control.fd_wait_clear_ready_pending(fd);
+        }
+    }
+
+    /// True iff ANOTHER thread currently holds `FdKey::Keyboard(terminal_id)`
+    /// (e.g. Main parked in `read_char`), so this thread must not steal
+    /// keyboard input from `terminal_id`.
+    #[doc(hidden)]
+    pub fn green_fd_wait_kbd_is_held_by_other(&self, terminal_id: u64) -> bool {
+        let Some(control) = self.green_control_if_started() else {
+            return false;
+        };
+        let key = ThreadKey::from_id(self.threads.current_thread_id());
+        control.fd_wait_kbd_is_held_by_other(key, terminal_id)
+    }
+
+    /// GNU `kbd_is_ours()` (`src/process.c:697-708`): true iff the current
+    /// thread currently holds `FdKey::Keyboard(terminal_id)`.
+    #[doc(hidden)]
+    pub fn green_fd_wait_kbd_is_owned_by(&self, terminal_id: u64) -> bool {
+        let Some(control) = self.green_control_if_started() else {
+            return true;
+        };
+        let key = ThreadKey::from_id(self.threads.current_thread_id());
+        control.fd_wait_kbd_is_owned_by(key, terminal_id)
+    }
+
+    /// Install the one-shot test hook firing right before `FdWaitTable`
+    /// publishes `waiting_thread` (`PARALLEL-IN-HOSTED-r6` §3.3, P2 row 4(f)).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn set_before_fd_wait_register_hook_for_test(
+        &mut self,
+        hook: Option<Box<dyn FnMut() + Send>>,
+    ) {
+        if let Some(control) = self.green_control_if_started() {
+            control.set_before_fd_wait_register_hook_for_test(hook);
+        }
+    }
+
+    /// Total `Wait::ParallelSelect` wakes recorded for a Lisp thread id in tests.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn green_parallel_select_wake_count_for_test(&self, thread_id: u64) -> usize {
+        self.green_control_if_started()
+            .map(|c| c.parallel_select_wake_count_for_test(ThreadKey::from_id(thread_id)))
+            .unwrap_or(0)
+    }
+
+    /// Reset all `Wait::ParallelSelect` wake counters in tests.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn reset_green_parallel_select_wake_counts_for_test(&self) {
+        if let Some(control) = self.green_control_if_started() {
+            control.reset_parallel_select_wake_counts_for_test();
+        }
+    }
+
+    /// Count of live process entries currently in `FdWaitTable` (Ruling 1 leak test).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn green_fd_wait_process_entry_count_for_test(&self) -> usize {
+        self.green_control_if_started()
+            .map(|c| c.fd_wait_process_entry_count_for_test())
+            .unwrap_or(0)
+    }
+
+    /// Count of idle-scheduler OS-poller wait iterations in `pick_next` (Ruling 2 spin test).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn green_select_poll_iterations_for_test(&self) -> usize {
+        self.green_control_if_started()
+            .map(|c| c.select_poll_iterations_for_test())
+            .unwrap_or(0)
+    }
+
+    /// Reset the `pick_next` OS-poller wait iteration counter for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn reset_green_select_poll_iterations_for_test(&self) {
+        if let Some(control) = self.green_control_if_started() {
+            control.reset_select_poll_iterations_for_test();
+        }
+    }
+
+    /// Whether any parallel owner is currently parked in `Wait::ParallelSelect`.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn has_parked_parallel_select_for_test(&self) -> bool {
+        self.green_control_if_started()
+            .is_some_and(|c| c.parallel_select_state_for_test().0)
+    }
+
+    /// Count of transitions into `Wait::ParallelSelect` (Ruling 11 park proof).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn green_parallel_select_parks_for_test(&self) -> usize {
+        self.green_control_if_started()
+            .map(|c| c.parallel_select_parks_for_test())
+            .unwrap_or(0)
+    }
+
+    /// Count of `MainNativeWaitEvent::PhysicalBlockEntered` transitions recorded
+    /// by `MainNativeHandoff` and `PumpHandoff` (H1 / M2 spin tests).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn green_main_native_block_entries_for_test(&self) -> usize {
+        self.green_control_if_started()
+            .map(|c| {
+                c.main_native_events_for_test()
+                    .into_iter()
+                    .filter(|ev| {
+                        matches!(
+                            ev,
+                            super::scheduler::MainNativeWaitEvent::PhysicalBlockEntered
+                        )
+                    })
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
+    /// Test-only helper for M2 (`#22630`): install a delayed pending selection
+    /// adapter on Main's `MainNativePump` so a worker's `(neomacs-clipboard-get)`
+    /// parks Main inside `MainNativePump::run`'s native poller wait for `delay`.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn green_install_delayed_selection_pump_for_test(&mut self, delay: std::time::Duration) {
+        struct NoopPumpDisplayHost;
+        impl crate::emacs_core::eval::protocol::DisplayHost for NoopPumpDisplayHost {
+            fn realize_gui_frame(
+                &mut self,
+                _request: crate::emacs_core::eval::GuiFrameHostRequest,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+            fn resize_gui_frame(
+                &mut self,
+                _request: crate::emacs_core::eval::GuiFrameHostRequest,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+            fn set_clipboard_text(&mut self, _text: Option<&str>) -> Result<(), String> {
+                Ok(())
+            }
+            fn clipboard_text(
+                &mut self,
+            ) -> Result<Option<neomacs_display_protocol::SelectionValue>, String> {
+                Ok(None)
+            }
+            fn set_primary_selection_text(&mut self, _text: Option<&str>) -> Result<(), String> {
+                Ok(())
+            }
+            fn primary_selection_text(
+                &mut self,
+            ) -> Result<Option<neomacs_display_protocol::SelectionValue>, String> {
+                Ok(None)
+            }
+            fn primary_selection_owner(
+                &mut self,
+            ) -> Result<neomacs_display_protocol::SelectionOwner, String> {
+                Ok(neomacs_display_protocol::SelectionOwner::None)
+            }
+        }
+        self.set_display_host(Box::new(NoopPumpDisplayHost));
+        assert!(
+            self.in_hosted_green_session(),
+            "NoopPumpDisplayHost must activate hosted Green session"
+        );
+        let seat = self
+            .green_seat()
+            .expect("green_install_delayed_selection_pump_for_test requires started Green seat");
+        assert_eq!(seat.key, ThreadKey::Main);
+        let installed = seat
+            .receiver
+            .as_mut()
+            .is_some_and(|receiver| receiver.install_delayed_selection_for_test(delay));
+        assert!(installed, "Main receiver must host MainNativePump");
     }
 
     /// Arm the next Main select park for one pending TCP connect.
@@ -2602,14 +3577,46 @@ impl Context {
     #[cold]
     #[inline(never)]
     pub(crate) fn green_select_turn(&mut self, wait_time: Duration) -> Result<SelectTurn, Flow> {
+        self.green_select_turn_with_interest(
+            wait_time,
+            super::fd_wait_table::WaiterInterest::sleep_only(),
+            None,
+        )
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn green_select_turn_with_interest(
+        &mut self,
+        wait_time: Duration,
+        interest: super::fd_wait_table::WaiterInterest,
+        wait_release_guard: Option<&mut WaitFdClaimReleaseGuard>,
+    ) -> Result<SelectTurn, Flow> {
         if wait_time.is_zero() || switch_refusal(self).is_some() {
             return Ok(SelectTurn::Block(wait_time));
         }
-        #[cfg(any(test, feature = "test-support"))]
         let (key, control) = {
             let seat = self.green_seat().expect("seated");
             (seat.key, Arc::clone(&seat.control))
         };
+        let release_on_drop = if let Some(outer) = wait_release_guard {
+            outer.arm(Arc::clone(&control), key);
+            false
+        } else {
+            true
+        };
+        let claim_outcome = control.claim_fd_wait(key, interest, &[]);
+        let _fd_claim_guard = FdWaitBlockGuard {
+            control: Arc::clone(&control),
+            key,
+            outcome: claim_outcome,
+            in_block_mode: false,
+            release_on_drop,
+        };
+        if claim_outcome.already_ready {
+            self.green_raise_pending_signal(key)?;
+            return Ok(SelectTurn::Switched);
+        }
         let wait_end = Instant::now() + wait_time;
         // GNU really_call_select releases the global lock even when no peer
         // is ready. Publish this owner before the scheduler's native wait so
@@ -2625,7 +3632,6 @@ impl Context {
         #[cfg(any(test, feature = "test-support"))]
         SELECT_PARKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if self.green_key() == Some(ThreadKey::Main) {
-            let control = Arc::clone(&self.green_seat().expect("seated").control);
             // When main retains an idle Baton, an earlier sleeping peer must
             // still get its deadline. Runnable peers take the Baton themselves.
             let physical_end = match control.peers(ThreadKey::Main, Instant::now()) {
@@ -2781,12 +3787,13 @@ impl Context {
     #[cold]
     #[inline(never)]
     pub(crate) fn green_teardown(&mut self) {
+        if self.green_key() != Some(ThreadKey::Main) {
+            return;
+        }
+        self.processes.set_green_fd_wait_control(None);
         let Some(seat) = self.green_seat() else {
             return;
         };
-        if seat.key != ThreadKey::Main {
-            return;
-        }
         let control = Arc::clone(&seat.control);
         let mut native_drain = match seat.receiver.as_mut() {
             Some(receiver) => receiver.close_native(),
@@ -2821,8 +3828,11 @@ impl Context {
         self.teardown_live_parallel_era();
         // Every carrier is idle here (no Lisp thread can run after the loop
         // above). Wake and join them deterministically; idle carriers hold no
-        // Baton and touch no World state.
-        self.with_green_runtime(|runtime| runtime.carriers.drain());
+        // Baton and touch no World state. Suspend Main's QSBR pin across the
+        // blocking `carriers.drain()` join with RAII unwind safety (G6 F6 + B.2).
+        self.with_green_runtime_reclaim_suspended("green_teardown::carrier_drain", |runtime| {
+            runtime.carriers.drain();
+        });
         // All continuations have restored or terminated, and their scoped
         // collectors/readers have returned. Finish any retained failure before
         // dropping the main reservation; keep the Baton for post-teardown
@@ -2872,8 +3882,7 @@ impl Context {
         let mut baton = self
             .green_seat()
             .expect("seated era main")
-            .baton
-            .take()
+            .take_baton()
             .expect("seated era main holds TurnRight::Era");
         stow_owner_state(&mut self, &baton);
         self.green_release_seat();
@@ -3214,7 +4223,7 @@ impl Context {
                 Some(existing) => existing
                     .retain()
                     .map_err(|_| WorldSeatRootError::Retention)?,
-                None => match seat.baton.as_ref() {
+                None => match seat.baton_ref() {
                     Some(baton) => baton
                         .parallel_epoch_retention()
                         .map_err(|_| WorldSeatRootError::Retention)?,
@@ -3364,8 +4373,22 @@ impl Context {
         self.owner
             .slab()
             .and_then(|slab| slab.green_seat())
-            .and_then(|seat| seat.baton.as_ref())
+            .and_then(GreenSeat::baton_ref)
             .is_some_and(super::super::world::TurnRight::is_era)
+    }
+
+    /// True while this seated Green `Context` holds an unbridged
+    /// `ActiveWorldSeat` (`SeatTurnState::UnbridgedWorldSeat`), entered via
+    /// `ParkedWorldSeat::enter` and consumed by `ActiveWorldSeat::into_active_green_parts`
+    /// or `ActiveWorldSeat::try_switch_out_inner`. Mirrors `in_active_serial_turn()`
+    /// so direct single-mutator `TaggedHeap` STW collection is inhibited while
+    /// entry 0 is frozen in the active parallel era (#22275 (c)4).
+    #[inline]
+    pub(crate) fn in_active_unbridged_world_seat_turn(&self) -> bool {
+        self.owner
+            .slab()
+            .and_then(|slab| slab.green_seat())
+            .is_some_and(GreenSeat::is_unbridged_world_seat)
     }
 
     #[cfg(test)]
@@ -3373,7 +4396,7 @@ impl Context {
         self.owner
             .slab()
             .and_then(|slab| slab.green_seat())
-            .and_then(|seat| seat.baton.as_ref())
+            .and_then(GreenSeat::baton_ref)
             .and_then(super::super::world::TurnRight::era_turn_epoch_for_test)
     }
 
@@ -3409,13 +4432,12 @@ impl Context {
                 .expect("green_seat_holds_era_turn verified an active GreenSeat");
             let control = Arc::clone(&seat.control);
             let right = seat
-                .baton
-                .take()
+                .take_baton()
                 .expect("green_seat_holds_era_turn verified TurnRight::Era");
             let era_right = match right.into_era() {
                 Ok(era) => era,
                 Err(solo) => {
-                    seat.baton = Some(solo);
+                    seat.install_baton(solo);
                     unreachable!("green_seat_holds_era_turn verified TurnRight::Era");
                 }
             };
@@ -3435,7 +4457,7 @@ impl Context {
                         .expect("turn and world_handle came from the same EraTurnRight"),
                 ));
                 restored.enter();
-                self.green_seat().expect("seated").baton = Some(restored);
+                self.green_seat().expect("seated").install_baton(restored);
                 return Err(signal(
                     LispCondition::Error,
                     vec![Value::string(format!(
@@ -3454,7 +4476,7 @@ impl Context {
                         .expect("turn and world_handle came from the same EraTurnRight"),
                 ));
                 restored.enter();
-                self.green_seat().expect("seated").baton = Some(restored);
+                self.green_seat().expect("seated").install_baton(restored);
                 return Err(signal(
                     LispCondition::Error,
                     vec![Value::string(format!(
@@ -3477,14 +4499,14 @@ impl Context {
         let (parked, lend, returned) = match unsafe { active.try_exit_for_era_gc(self) } {
             Ok(parts) => parts,
             Err((active, refusal)) => {
-                let (turn, lend, retention) = active.into_active_green_parts();
+                let (turn, lend, retention) = active.into_active_green_parts(self);
                 drop(retention);
                 let restored = TurnRight::Era(Box::new(
                     EraTurnRight::from_parts(turn, lend, world_handle)
                         .expect("turn and world_handle came from the same EraTurnRight"),
                 ));
                 restored.enter();
-                self.green_seat().expect("seated").baton = Some(restored);
+                self.green_seat().expect("seated").install_baton(restored);
                 return Err(signal(
                     LispCondition::Error,
                     vec![Value::string(format!(
@@ -3493,6 +4515,10 @@ impl Context {
                 ));
             }
         };
+        // G6 F6 + B.2 invariant: `try_exit_for_era_gc` parked Main's WorldSeat
+        // (`EPOCH_INACTIVE`); assert inactivity in release before blocking on
+        // the keeper's `collect_era_interval` / `report_rx.recv()`.
+        self.assert_reclaim_inactive_for_park("gc_collect_era_interval");
 
         // 5. Ask the keeper to collect first in its next stop and re-lend the
         //    World to this Baton group at ring HEAD. `Control::collect_era_interval`
@@ -3546,14 +4572,16 @@ impl Context {
         let resumed = parked
             .enter(self, turn2, lend2)
             .expect("re-entering seated Baton Context after keeper collection must succeed");
-        let (turn2, lend2, retention2) = resumed.into_active_green_parts();
+        let (turn2, lend2, retention2) = resumed.into_active_green_parts(self);
         drop(retention2);
         let new_right = TurnRight::Era(Box::new(
             EraTurnRight::from_parts(turn2, lend2, world_handle)
                 .expect("keeper re-granted WorldTurn must match this World's heap identity"),
         ));
         new_right.enter();
-        self.green_seat().expect("seated Baton Context").baton = Some(new_right);
+        self.green_seat()
+            .expect("seated Baton Context")
+            .install_baton(new_right);
 
         // 7. Post-collection bookkeeping on the resumed Baton thread sourced
         //    from the keeper's completed collection (no second local scan).
@@ -3713,18 +4741,18 @@ fn receive_owner_turn(
     receiver: &mut OwnerReceive,
     host: &mut Option<&mut (dyn crate::emacs_core::eval::protocol::DisplayHost + 'static)>,
 ) -> RestoringTurn {
-    let _abort_on_panic = AbortOnPanic;
-    loop {
+    let abort_on_panic = AbortOnPanic::new();
+    let turn = loop {
         wake = control.intercept_acquire(key, wake, receiver.as_channel());
         let result = match wake {
             Wake::Resume(baton) => {
                 control.debug_assert_turn_authority(&baton);
                 baton.enter();
-                return RestoringTurn::ordinary(baton);
+                break RestoringTurn::ordinary(baton);
             }
             Wake::OwnerStep { key: parent, baton } => {
                 control.debug_assert_turn_authority(&baton);
-                return restoring_owner_step(key, parent, baton);
+                break restoring_owner_step(key, parent, baton);
             }
             Wake::ContinuationTurn { key: parent, baton } => {
                 if key != ThreadKey::Main {
@@ -3740,6 +4768,7 @@ fn receive_owner_turn(
             }
             Wake::ServiceTurn {
                 key: request,
+                tier,
                 baton,
             } => {
                 if key != ThreadKey::Main {
@@ -3748,6 +4777,7 @@ fn receive_owner_turn(
                 }
                 receiver.serve(
                     request,
+                    tier,
                     baton,
                     control,
                     host.as_mut().map(|host| &mut **host),
@@ -3762,6 +4792,7 @@ fn receive_owner_turn(
             }
             Wake::MainJob {
                 key: job_key,
+                tier,
                 baton,
             } => {
                 if key != ThreadKey::Main {
@@ -3772,7 +4803,7 @@ fn receive_owner_turn(
                 // so main restores its owner (`&mut Context`) before running it.
                 control.debug_assert_turn_authority(&baton);
                 baton.enter();
-                return RestoringTurn::main_job(job_key, baton);
+                break RestoringTurn::main_job(job_key, tier, baton);
             }
         };
         match result {
@@ -3781,19 +4812,20 @@ fn receive_owner_turn(
             ServiceReturn::ResumeMain(baton) => {
                 control.debug_assert_turn_authority(&baton);
                 baton.enter();
-                return RestoringTurn::ordinary(baton);
+                break RestoringTurn::ordinary(baton);
             }
             ServiceReturn::ResumeOwnerStep { key: parent, baton } => {
                 control.debug_assert_turn_authority(&baton);
-                return restoring_owner_step(key, parent, baton);
+                break restoring_owner_step(key, parent, baton);
             }
             ServiceReturn::ResumeMainJob {
                 key: job_key,
+                tier,
                 baton,
             } => {
                 control.debug_assert_turn_authority(&baton);
                 baton.enter();
-                return RestoringTurn::main_job(job_key, baton);
+                break RestoringTurn::main_job(job_key, tier, baton);
             }
             ServiceReturn::Sent => {
                 wake = match receiver.as_channel().recv() {
@@ -3805,7 +4837,9 @@ fn receive_owner_turn(
                 wake = next_wake;
             }
         }
-    }
+    };
+    abort_on_panic.disarm();
+    turn
 }
 
 /// An OwnerStep wake carries no execution authority. Resolve the durable
@@ -3859,11 +4893,12 @@ pub(super) fn run_carrier_job(
     } = job;
     // A panic here would drop the Baton with this thread's owner, and every
     // parked thread would wait for it forever: end the process instead.
-    let _abort_on_panic = AbortOnPanic;
+    let abort_on_panic = AbortOnPanic::new();
     let mut receiver = OwnerReceive::new(key, receiver);
     let Ok(wake) = receiver.as_channel().recv() else {
         // The runtime went away before this thread ever ran; the pool is
         // draining and never reuses this slot.
+        abort_on_panic.disarm();
         return super::carrier::ParkResult::Exit;
     };
     // A reused carrier went idle with its heap pointers park-nulled; prove it
@@ -3952,6 +4987,7 @@ pub(super) fn run_carrier_job(
         let parked = pool.park(carrier);
         let retired = baton.retire_thread_completion(completion);
         control.finish(retired, baton);
+        abort_on_panic.disarm();
         return parked;
     }
     let outgoing_error = baton
@@ -4021,8 +5057,7 @@ pub(super) fn run_carrier_job(
     };
     let seat = owner.green_seat().expect("seated above");
     let mut baton = seat
-        .baton
-        .take()
+        .take_baton()
         .expect("a finishing thread holds the Baton");
     if let Some(runtime) = baton.green_runtime().as_ref() {
         // GNU clears prev_thread when a thread exits: no outgoing unbind.
@@ -4059,6 +5094,7 @@ pub(super) fn run_carrier_job(
     let parked = pool.park(carrier);
     let retired = baton.retire_thread_completion(completion);
     control.finish(retired, baton);
+    abort_on_panic.disarm();
     parked
 }
 
@@ -4159,15 +5195,35 @@ pub(crate) fn carrier_job_threads_for_test() -> Vec<(u64, std::thread::ThreadId)
 }
 
 /// Aborts the process when a panic unwinds midway through `green_park_impl`'s
-/// era stow/TLS-park or TLS-reset/unstow windows (matching `world_seat.rs`,
-/// LOW-2).
-struct EraTransitionAbortOnPanic(&'static str);
+/// era stow/TLS-park or TLS-reset/unstow windows (matching `world_seat.rs`).
+///
+/// Uses an explicit `armed` flag rather than `std::thread::panicking()` alone
+/// so callers invoked during an outer unwind (such as `Context::drop` ->
+/// `green_teardown()` parking while an outer test `assert!` is unwinding) abort
+/// ONLY on a nested panic inside the transition, never on a clean completion.
+///
+/// Every normal exit must call `disarm()`; an early `?`/`return` inside the
+/// window aborts.
+struct EraTransitionAbortOnPanic {
+    step: &'static str,
+    armed: bool,
+}
+
+impl EraTransitionAbortOnPanic {
+    fn new(step: &'static str) -> Self {
+        Self { step, armed: true }
+    }
+
+    fn disarm(mut self) {
+        self.armed = false;
+    }
+}
 
 impl Drop for EraTransitionAbortOnPanic {
     fn drop(&mut self) {
-        if std::thread::panicking() {
+        if self.armed {
             tracing::error!(
-                step = self.0,
+                step = self.step,
                 "a seated Green era transition panicked between stow/TLS steps; aborting"
             );
             std::process::abort();
@@ -4175,12 +5231,33 @@ impl Drop for EraTransitionAbortOnPanic {
     }
 }
 
-/// Aborts the process when dropped by a panic.
-struct AbortOnPanic;
+/// Aborts the process when dropped by a panic unwinding across a Green
+/// receive/carrier boundary.
+///
+/// Uses an explicit `armed` flag rather than `std::thread::panicking()` alone
+/// so callers invoked during an outer unwind (such as `Context::drop` ->
+/// `green_teardown()` parking through `receive_owner_turn`) disarm cleanly on
+/// normal return instead of falsely aborting the process.
+///
+/// Every normal exit must call `disarm()`; an early `?`/`return` inside the
+/// window aborts.
+struct AbortOnPanic {
+    armed: bool,
+}
+
+impl AbortOnPanic {
+    fn new() -> Self {
+        Self { armed: true }
+    }
+
+    fn disarm(mut self) {
+        self.armed = false;
+    }
+}
 
 impl Drop for AbortOnPanic {
     fn drop(&mut self) {
-        if std::thread::panicking() {
+        if self.armed {
             let thread = std::thread::current();
             tracing::error!(
                 thread = thread.name().unwrap_or("?"),

@@ -14,10 +14,10 @@ fn fill(block: &mut SweepBlockHarness, count: usize) -> usize {
         unsafe {
             std::ptr::write(
                 block.cells_ptr().add(index),
-                ConsCell {
-                    car: crate::tagged::header::ConsWord::new(TaggedValue::fixnum(index as i64)),
-                    cdr_or_next: crate::tagged::header::ConsCdrWord::new(TaggedValue::NIL),
-                },
+                ConsCell::new_unattached_for_test(
+                    TaggedValue::fixnum(index as i64),
+                    TaggedValue::NIL,
+                ),
             );
         }
     }
@@ -35,7 +35,7 @@ fn free_indices(block: &SweepBlockHarness, mut next: *mut ConsCell) -> BTreeSet<
             indices.insert(SweepBlockHarness::index_of_ptr(next)),
             "free-list cycle"
         );
-        assert!(unsafe { (*next).car.get() }.is_dead());
+        assert!(unsafe { (*next).car() }.is_dead());
         next = unsafe { (*next).free_next() };
     }
     indices
@@ -62,7 +62,7 @@ fn minor_sweep_keeps_unmarked_old_cells_and_marked_young_cells() {
     assert_eq!(free_indices(&block, free_list), expected_free);
     for index in survivors {
         let cell = unsafe { &*block.cells_ptr().add(index) };
-        assert_eq!(cell.car, TaggedValue::fixnum(index as i64));
+        assert_eq!(cell.car(), TaggedValue::fixnum(index as i64));
         assert_eq!(unsafe { cell.cdr() }, TaggedValue::NIL);
     }
     for index in expected_free {

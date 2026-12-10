@@ -1,0 +1,42 @@
+error[E0599]: the associated function or constant `transfer` exists for struct `ThreadTransfer<neovm_core::tagged::mutate::ConsWritePermit<'static>>`, but its trait bounds were not satisfied
+ --> tests/cons_write_permit_ui/send_permit_across_thread.rs:8:49
+  |
+8 |       ThreadTransfer::<ConsWritePermit<'static>>::transfer(permit);
+  |                                                   ^^^^^^^^ associated function or constant cannot be called due to unsatisfied trait bounds
+  |
+ ::: $WORKSPACE/crates/neovm-value/src/tagged/cons_cell/permit.rs
+  |
+  |   #[cfg_attr(feature = "test-support", visibility::make(pub))]
+  |  _______________________________________________________-
+  | | #[cfg_attr(feature = "test-support", doc(hidden))]
+  | | #[must_use = "consume a prepared ConsWritePermit with commit or let Drop cancel it"]
+  | | pub(in crate::tagged::cons_cell) struct ConsWritePermit<'a> {
+  | |___________________________________________________________- doesn't satisfy `_: Send`
+  |
+ ::: $RUST/core/src/cell.rs
+  |
+  |   pub struct Cell<T: ?Sized> {
+  |   -------------------------- doesn't satisfy 5 bounds
+  |
+ ::: tests/cons_write_permit_ui/../thread_safety_ui/support/thread_bounds.rs
+  |
+  |   pub struct ThreadTransfer<T>(PhantomData<T>);
+  |   ---------------------------- associated function or constant `transfer` not found for this struct
+  |
+  = note: the following trait bounds were not satisfied:
+          `Cell<*mut TaggedHeap>: std::marker::Sync`
+          which is required by `neovm_core::tagged::mutate::ConsWritePermit<'static>: Send`
+          `*const (): Send`
+          which is required by `neovm_core::tagged::mutate::ConsWritePermit<'static>: Send`
+          `Cell<u64>: std::marker::Sync`
+          which is required by `neovm_core::tagged::mutate::ConsWritePermit<'static>: Send`
+          `Cell<NonNull<[Cell<usize>; 8192]>>: std::marker::Sync`
+          which is required by `neovm_core::tagged::mutate::ConsWritePermit<'static>: Send`
+          `Cell<collection_reads::JournalPolicy>: std::marker::Sync`
+          which is required by `neovm_core::tagged::mutate::ConsWritePermit<'static>: Send`
+          `Cell<bool>: std::marker::Sync`
+          which is required by `neovm_core::tagged::mutate::ConsWritePermit<'static>: Send`
+          `Cell<neovm_core::tagged::gc::BarrierWindow>: std::marker::Sync`
+          which is required by `neovm_core::tagged::mutate::ConsWritePermit<'static>: Send`
+          `Cell<u8>: std::marker::Sync`
+          which is required by `neovm_core::tagged::mutate::ConsWritePermit<'static>: Send`

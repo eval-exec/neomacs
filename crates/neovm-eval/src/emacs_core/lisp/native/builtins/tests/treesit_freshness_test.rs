@@ -329,3 +329,36 @@ fn an_edit_inside_a_temporary_narrowing_keeps_the_tree_and_its_changed_region_sm
          parsed (src/treesit.c:1861-1878), but a narrowed edit reported it"
     );
 }
+
+#[test]
+fn treesit_resolve_language_symbol_roots_heap_language_across_maybe_quit_gc() {
+    use crate::emacs_core::eval::Context;
+    use neovm_value::quit::{ASYNC_ATTENTION, AsyncSource, LeafOsSignalContext, LeafOsSignalPoll};
+
+    fn poll_continue(_ctx: LeafOsSignalContext<'_>) -> LeafOsSignalPoll {
+        LeafOsSignalPoll::Continue
+    }
+    fn drain_collect_gc(ctx: &mut Context) -> Result<(), Flow> {
+        ASYNC_ATTENTION.take(AsyncSource::OsSignal);
+        ctx.gc_collect_exact();
+        for i in 0..128 {
+            let _ = Value::string(format!("treesit-maybe-quit-churn-{i:04}"));
+        }
+        ctx.gc_collect_exact();
+        Ok(())
+    }
+
+    crate::test_utils::init_test_tracing();
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    ctx.setup_thread_locals();
+
+    crate::test_utils::with_unit_os_signal_hooks(poll_continue, drain_collect_gc, || {
+        ASYNC_ATTENTION.raise(AsyncSource::OsSignal);
+        let heap_lang = Value::string("fresh-bad-language");
+        let resolved = resolve_language_symbol(&mut ctx, heap_lang).unwrap();
+        assert_eq!(
+            resolved.as_lisp_string().unwrap().as_bytes(),
+            b"fresh-bad-language"
+        );
+    });
+}

@@ -1118,6 +1118,9 @@ fn reconstruct_evaluator_after_symbol_table_with_decoder_and_value_fixups(
         proof,
     );
 
+    #[cfg(test)]
+    let special_epoch_before_buffer_forwarders = eval.obarray.special_var_epoch();
+
     // Phase 10E follow-up: re-install BUFFER_OBJFWD forwarders.
     // `pdump::convert::load_symbol_data` leaves SymbolValue::Forwarded
     // entries at redirect=Plainval (the descriptor pointer is a
@@ -1147,6 +1150,12 @@ fn reconstruct_evaluator_after_symbol_table_with_decoder_and_value_fixups(
         }
     }
 
+    #[cfg(test)]
+    let _ = assert_special_epoch_progress_for_test(
+        "reconstruct/per-buffer-forwarders",
+        special_epoch_before_buffer_forwarders,
+        &eval.obarray,
+    );
     decoder.discard_restored_file_object_descriptors();
     // Late forwarder/native reconstruction belongs to the image baseline;
     // only births and allocations after this complete activation join the

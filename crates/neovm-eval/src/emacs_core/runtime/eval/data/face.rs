@@ -408,6 +408,10 @@ pub enum FaceAttrValue {
     /// `LFACE_STIPPLE_INDEX` slot, which holds the spec until it is realized to
     /// a pixmap at draw time.
     Stipple(Option<Value>),
+    /// Raw `:fontset` attribute value (a canonical fontset name string, or
+    /// `'reset` to override an inherited fontset back to the frame's default).
+    /// `None` means unspecified. Matches GNU's `LFACE_FONTSET_INDEX` slot.
+    Fontset(Option<Value>),
     Unspecified,
 }
 
@@ -704,6 +708,10 @@ pub struct Face {
     pub distant_foreground: Option<Color>,
     /// Font foundry name.
     pub foundry: Option<Value>,
+    /// Fontset specification (`LFACE_FONTSET_INDEX`): a canonical fontset name
+    /// string, or `'reset` when overriding an inherited fontset back to the
+    /// default fontset. `None` means unspecified.
+    pub fontset: Option<Value>,
     /// Font width (condensed/expanded).
     pub width: Option<FontWidth>,
 }
@@ -826,6 +834,7 @@ impl Face {
         self.distant_foreground.hash(&mut state);
         state.write_usize(self.family.map_or(0, Value::bits));
         state.write_usize(self.foundry.map_or(0, Value::bits));
+        state.write_usize(self.fontset.map_or(0, Value::bits));
         state.write_usize(self.stipple.map_or(0, Value::bits));
         state.write_u16(self.weight.map_or(0, FontWeight::css_weight));
         state.write_u8(u8::from(self.slant.is_some_and(|slant| slant.is_italic())));
@@ -860,6 +869,29 @@ impl Face {
                 .as_lisp_string()
                 .map(|ls| neovm_value::emacs_char::to_utf8_lossy_arc(ls.as_bytes()))
         })
+    }
+
+    /// Canonical `:fontset` name string, if this face specifies a string
+    /// fontset (`None` when unspecified, `nil`, `'reset`, or empty).
+    pub fn fontset_runtime_string_owned(&self) -> Option<String> {
+        self.fontset
+            .and_then(|value| {
+                value
+                    .as_lisp_string()
+                    .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes()))
+            })
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Shared-payload form of [`Self::fontset_runtime_string_owned`].
+    pub fn fontset_runtime_string_shared(&self) -> Option<std::sync::Arc<str>> {
+        self.fontset
+            .and_then(|value| {
+                value
+                    .as_lisp_string()
+                    .map(|ls| neovm_value::emacs_char::to_utf8_lossy_arc(ls.as_bytes()))
+            })
+            .filter(|s| !s.is_empty())
     }
 
     /// Compatibility constructor for existing call sites. The name is owned
@@ -1001,7 +1033,13 @@ impl Face {
                 FaceAttrValue::Unspecified => self.stipple = None,
                 _ => return false,
             },
-            LFaceAttr::Font | LFaceAttr::Fontset => return false,
+            LFaceAttr::Fontset => match value {
+                FaceAttrValue::Fontset(v) => self.fontset = v,
+                FaceAttrValue::Text(v) => self.fontset = Some(v),
+                FaceAttrValue::Unspecified => self.fontset = None,
+                _ => return false,
+            },
+            LFaceAttr::Font => return false,
         }
         true
     }
@@ -1061,6 +1099,7 @@ impl Face {
             strike_through_color: overlay.strike_through_color.or(self.strike_through_color),
             distant_foreground: overlay.distant_foreground.or(self.distant_foreground),
             foundry: overlay.foundry.or(self.foundry),
+            fontset: overlay.fontset.or(self.fontset),
             width: overlay.width.or(self.width),
         }
     }
@@ -2417,9 +2456,15 @@ pub fn trace_face_ref_roots(value: Value, roots: &mut Vec<Value>) {
 impl GcTrace for Face {
     fn trace_roots(&self, roots: &mut Vec<Value>) {
         roots.extend(
-            [self.family, self.foundry, self.stipple, self.doc]
-                .into_iter()
-                .flatten(),
+            [
+                self.family,
+                self.foundry,
+                self.fontset,
+                self.stipple,
+                self.doc,
+            ]
+            .into_iter()
+            .flatten(),
         );
         // `:inherit` can be an arbitrary face_ref — walk it so any
         // cons cells in list/plist forms stay rooted across GC.

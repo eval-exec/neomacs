@@ -145,7 +145,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use neomacs_display_protocol::{SelectionOwner, VideoId, VisualConfig, WebViewId};
+use neomacs_display_protocol::{SelectionOwner, SelectionValue, VideoId, VisualConfig, WebViewId};
 #[cfg(not(feature = "neo-term"))]
 use neomacs_display_runtime::render_thread::run_render_loop_current_thread;
 #[cfg(feature = "neo-term")]
@@ -2324,7 +2324,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         )
     }
 
-    fn clipboard_text(&mut self) -> Result<Option<String>, String> {
+    fn clipboard_text(&mut self) -> Result<Option<SelectionValue>, String> {
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         self.await_clipboard_reply(
             ClipboardCommand::GetText {
@@ -2351,7 +2351,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         )
     }
 
-    fn primary_selection_text(&mut self) -> Result<Option<String>, String> {
+    fn primary_selection_text(&mut self) -> Result<Option<SelectionValue>, String> {
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         self.await_clipboard_reply(
             ClipboardCommand::GetText {
@@ -2958,6 +2958,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                     query.realized_face_epoch,
                 )
                 .with_foundry(requested_foundry)
+                .with_fontset_name(query.fontset.as_deref())
                 .with_slant(requested_slant)
                 .with_width(requested_width),
             );
@@ -3252,18 +3253,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     }
 
     fn font_open_point_pixels(&mut self, points: f64) -> Result<Option<i64>, String> {
-        // GNU Fopen_font: POINT_TO_PIXEL (round-half-up, then C truncation
-        // toward zero) with the frame's integer resolution.  The zero -> 120
-        // rule is applied by the caller after this conversion.
-        if !points.is_finite() {
-            return Ok(None);
-        }
-        let dpi = f64::from(self.font_sizing.layout_dpi().trunc());
-        let pixels = (points * dpi / 72.0 + 0.5).trunc();
-        if !pixels.is_finite() || pixels < i64::MIN as f64 || pixels > i64::MAX as f64 {
-            return Ok(None);
-        }
-        Ok(Some(pixels as i64))
+        Ok(self.font_sizing.open_font_point_pixels(points))
     }
 
     fn probe_font_entity_metrics(
@@ -5189,7 +5179,7 @@ fn maybe_prepopulate_aot(_mode: RuntimeMode, _evaluator: &Context) {}
 /// `kill-emacs` unwinds `recursive_edit` back to here, so no kill-emacs-hook wiring
 /// is needed. Emit-side only: it WRITES `.so`s; the load path is unchanged.
 #[cfg(feature = "jit")]
-fn maybe_drain_aot_pgo(mode: RuntimeMode, evaluator: &Context) {
+fn maybe_drain_aot_pgo(mode: RuntimeMode, evaluator: &mut Context) {
     if mode != RuntimeMode::FinalRun {
         return;
     }
@@ -5203,7 +5193,7 @@ fn maybe_drain_aot_pgo(mode: RuntimeMode, evaluator: &Context) {
 
 /// No-op when the `jit` feature is off (no AOT producer compiled in).
 #[cfg(not(feature = "jit"))]
-fn maybe_drain_aot_pgo(_mode: RuntimeMode, _evaluator: &Context) {}
+fn maybe_drain_aot_pgo(_mode: RuntimeMode, _evaluator: &mut Context) {}
 
 /// Snapshot the JIT counters right before the outer command loop, so the
 /// exit report can print what the session did apart from startup. No-op
@@ -5614,7 +5604,7 @@ fn run_gui_evaluator_worker(
     // (Context still alive on this eval thread; runs BEFORE the shutdown-request
     // early return so it fires on kill-emacs too). No-op unless NEOVM_AOT_PGO set.
     if startup.daemon.is_none() {
-        maybe_drain_aot_pgo(mode, &evaluator);
+        maybe_drain_aot_pgo(mode, &mut evaluator);
     }
 
     if let Some(request) = evaluator.shutdown_request() {
@@ -6425,7 +6415,7 @@ pub unsafe fn run(mode: RuntimeMode) {
     // Optional persistence invokes an unbounded external compiler. Daemon
     // shutdown must reach required TTY/process cleanup without waiting for it.
     if startup.daemon.is_none() {
-        maybe_drain_aot_pgo(mode, &evaluator);
+        maybe_drain_aot_pgo(mode, &mut evaluator);
     }
 
     let mut exit_code = 0;
@@ -6760,7 +6750,7 @@ fn run_tty_batch_evaluator_inner(
     });
     log_clean_process_exit(process_started_at, process_args);
     maybe_report_jit_stats(&evaluator);
-    maybe_drain_aot_pgo(mode, &evaluator);
+    maybe_drain_aot_pgo(mode, &mut evaluator);
 
     let mut exit_code = 0;
     if let Some(request) = evaluator.shutdown_request() {
@@ -7058,7 +7048,10 @@ fn bootstrap_buffers_with_font(
         .widen_and_goto_end(scratch_id);
 
     // Set *scratch* as the current buffer
-    eval.buffer_manager_view_mut().set_current(scratch_id);
+    let _ = eval.select_current_buffer(
+        scratch_id,
+        neovm_core::emacs_core::eval::BufferRecording::Recorded,
+    );
 
     let mini_id = find_or_create_buffer(eval, " *Minibuf-0*");
     let _ = eval

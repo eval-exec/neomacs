@@ -3763,7 +3763,7 @@ pub(crate) fn face_remapping_for_current_buffer(
     }
 }
 
-fn resolved_face_at_buffer_byte(
+pub(crate) fn resolved_face_at_buffer_byte(
     eval: &neovm_eval::emacs_core::eval::Context,
     face_view: &FrameFaceView<'_>,
     buffer: &Buffer,
@@ -3804,6 +3804,33 @@ fn resolved_face_at_buffer_byte(
     // Consult buffer-local face-remapping-alist
     let remapping = face_remapping_for_buffer(eval, buffer);
     face_view.resolve_face_values_with_remapping(&face_values, &remapping)
+}
+
+/// GNU face_at_pos uses the buffer's text face as an overlay-string base,
+/// ignoring overlay face properties, then merges the string's own face.
+pub(crate) fn resolved_overlay_string_face_at_buffer_byte(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    face_view: &FrameFaceView<'_>,
+    buffer: &Buffer,
+    bytepos: EmacsBytePos,
+    string: Value,
+    char_pos: CharPos0,
+) -> RuntimeFace {
+    let mut values = Vec::new();
+    let face = buffer.text_props_get_property_at_emacs_byte_pos(bytepos, Value::symbol("face"));
+    // GNU face_for_overlay_string reads Qface, not font-lock-face.
+    if let Some(value) = face.filter(|value| !value.is_nil()) {
+        values.push(value);
+    }
+    if let Some(table) = get_string_text_properties_table_for_value(string) {
+        let face = table.get_property_at_char_pos(char_pos, Value::symbol("face"));
+        // GNU face_at_string_position likewise merges only Qface.
+        if let Some(value) = face.filter(|value| !value.is_nil()) {
+            values.push(value);
+        }
+    }
+    let remapping = face_remapping_for_buffer(eval, buffer);
+    face_view.resolve_face_values_with_remapping(&values, &remapping)
 }
 
 fn resolved_face_at_string_char_pos(

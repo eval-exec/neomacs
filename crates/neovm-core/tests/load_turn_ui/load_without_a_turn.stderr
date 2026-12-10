@@ -1,0 +1,15 @@
+error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+ --> tests/load_turn_ui/load_without_a_turn.rs:6:13
+  |
+6 |     let _ = load_in_turn(ctx, path);
+  |             ^^^^^^^^^^^^      ---- argument #2 of type `neovm_core::load_turn_contract::LoadTurn<'_>` is missing
+  |
+note: function defined here
+ --> $WORKSPACE/crates/neovm-eval/src/lib.rs
+  |
+  |     pub fn load_in_turn(
+  |            ^^^^^^^^^^^^
+help: provide the argument
+  |
+6 |     let _ = load_in_turn(ctx, /* neovm_core::load_turn_contract::LoadTurn<'_> */, path);
+  |                               +++++++++++++++++++++++++++++++++++++++++++++++++++

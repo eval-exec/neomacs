@@ -123,6 +123,7 @@ fn structural_hash_fails_closed_on_cycles_caps_and_unhashable_kinds() {
 
     // Proper list `(a b)` vs dotted pair `(a . b)` must not collide.
     let proper = eval.eval_str("'(a b)").expect("proper");
+    eval.push_eval_temp_root(proper);
     let dotted = eval.eval_str("'(a . b)").expect("dotted");
     let fp_proper = fingerprint_display_var_value(proper);
     let fp_dotted = fingerprint_display_var_value(dotted);
@@ -1546,9 +1547,11 @@ fn text_host_eval_sub_and_eval_str_invalidate_pass_memo_across_windows() {
     let text_host_setcar_form = eval
         .eval_str("'(setcar (car face-remapping-alist) 'bold)")
         .expect("build TextHost::eval_sub setcar form");
+    eval.push_eval_temp_root(text_host_setcar_form);
     let text_host_vec_aset_form = eval
         .eval_str("'(aset (aref test-wdt-th ?a) 0 ?y)")
         .expect("build TextHost::eval_sub inner vector aset form");
+    eval.push_eval_temp_root(text_host_vec_aset_form);
 
     let fid = FrameId(202);
     let root_id = WindowId(2020);

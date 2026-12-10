@@ -217,13 +217,112 @@ pub(crate) fn emit_collection_write(
     fb.ins().call_indirect(signature, record, &[tagged]);
 }
 
+/// Single-use, owner-bound, slot-bound compile-time admission proving a native
+/// Cranelift cons-word store either passed `emit_cons_store_barrier` /
+/// `emit_tagged_cons_store_barrier`, passed `emit_explicit_cons_hull_admission`,
+/// or initializes a freshly bumped cons cell in `emit_inline_cons`.
+///
+/// Non-`Copy`, non-`Clone`, `!Send`, `!Sync`; private fields and constructors
+/// prevent forging outside this module, and [`emit_cons_word_store`] consumes
+/// the token by value so each admission authorizes exactly one store.
+#[derive(Debug)]
+pub(crate) struct NativeConsStoreAdmission {
+    base: ClifValue,
+    offset: i32,
+    _compiler_thread: std::marker::PhantomData<*const ()>,
+}
+
+static_assertions::assert_impl_all!(NativeConsStoreAdmission: std::fmt::Debug);
+static_assertions::assert_not_impl_any!(NativeConsStoreAdmission: Copy, Clone, Send, Sync);
+
+impl NativeConsStoreAdmission {
+    #[inline]
+    fn new_untagged(owner: ClifValue, is_cdr: bool) -> Self {
+        let field = if is_cdr {
+            ConsCell::CDR_OFFSET
+        } else {
+            ConsCell::CAR_OFFSET
+        };
+        Self {
+            base: owner,
+            offset: field as i32,
+            _compiler_thread: std::marker::PhantomData,
+        }
+    }
+
+    #[inline]
+    fn new_tagged(cell: ClifValue, is_cdr: bool) -> Self {
+        let field = if is_cdr {
+            ConsCell::CDR_OFFSET
+        } else {
+            ConsCell::CAR_OFFSET
+        };
+        Self {
+            base: cell,
+            offset: field as i32 - TAG_CONS as i32,
+            _compiler_thread: std::marker::PhantomData,
+        }
+    }
+}
+
+/// The single audited native Cranelift cons-word store emitter.
+///
+/// Consumes a single-use [`NativeConsStoreAdmission`] bound to the exact cons
+/// address and slot that passed the barrier (or fresh-region bump), ensuring no
+/// native cons store can bypass the compiled barrier window (`BarrierWindow::ALL`
+/// when ITU cons watching is engaged) or redirect to a different owner/slot.
+#[inline]
+pub(crate) fn emit_cons_word_store(
+    fb: &mut FunctionBuilder,
+    admission: NativeConsStoreAdmission,
+    value: ClifValue,
+) {
+    fb.ins().store(
+        MemFlagsData::trusted(),
+        value,
+        admission.base,
+        admission.offset,
+    );
+}
+
 /// The single cons-store gate, shared by setcar/setcdr, HOF stores and BLVs.
 /// OWNER is an untagged, shape-guarded live cons. Window refusal comes first:
 /// mapped cells stay on the shim's persistent mapped set, and marks/tracking
-/// need the shim even when VALUE is a fixnum. Only a proven fixnum skips the
-/// GEN1 card mark: a symbol's liveness is tracked in a side table, so a
-/// symbol store must dirty the card the minor traces it through.
+/// (including ITU engaged `BarrierWindow::ALL`) need the shim even when VALUE
+/// is a fixnum. Only a proven fixnum skips the GEN1 card mark: a symbol's
+/// liveness is tracked in a side table, so a symbol store must dirty the card
+/// the minor traces it through.
 pub(crate) fn emit_cons_store_barrier(
+    fb: &mut FunctionBuilder,
+    rt: &RtCtx,
+    owner: ClifValue,
+    value: ClifValue,
+    value_proof: StoredValueProof,
+    is_cdr: bool,
+    slow: Block,
+) -> NativeConsStoreAdmission {
+    emit_cons_store_barrier_core(fb, rt, owner, value, value_proof, slow);
+    NativeConsStoreAdmission::new_untagged(owner, is_cdr)
+}
+
+/// Tagged-cons variant of [`emit_cons_store_barrier`]: untags `cell` to run the
+/// identical barrier check, then binds the single-use [`NativeConsStoreAdmission`]
+/// to the tagged `cell` with constant-folded `- TAG_CONS` displacement.
+pub(crate) fn emit_tagged_cons_store_barrier(
+    fb: &mut FunctionBuilder,
+    rt: &RtCtx,
+    cell: ClifValue,
+    value: ClifValue,
+    value_proof: StoredValueProof,
+    is_cdr: bool,
+    slow: Block,
+) -> NativeConsStoreAdmission {
+    let owner = iadd_imm_p(fb, cell, -(TAG_CONS as i64));
+    emit_cons_store_barrier_core(fb, rt, owner, value, value_proof, slow);
+    NativeConsStoreAdmission::new_tagged(cell, is_cdr)
+}
+
+fn emit_cons_store_barrier_core(
     fb: &mut FunctionBuilder,
     rt: &RtCtx,
     owner: ClifValue,
@@ -441,11 +540,53 @@ impl StoredValueProof {
     }
 }
 
+/// Immutable compile-time receipt from the actual store-emitter branch.
+/// Threading: test compilation owns these scalars; no generated code accesses them.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TestStoreReceipt {
+    pub(crate) source_op_pc: u32,
+    pub(crate) is_cdr: bool,
+    pub(crate) guarded_owner_exact_word: bool,
+    pub(crate) stored_fixnum_exact_word: bool,
+}
+
+#[cfg(test)]
+pub(crate) type TestStoreReceipts = std::rc::Rc<std::cell::RefCell<Vec<TestStoreReceipt>>>;
+
+/// The invocation-owned observer travels with the very proof consumed below.
+#[cfg(test)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TestStoreObservation {
+    pub(crate) source_op_pc: u32,
+    pub(crate) receipts: TestStoreReceipts,
+}
+
 /// Every compile-owned fact about one explicit store's operands.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(not(test), derive(Copy))]
 pub(crate) struct StoreProof {
     pub(crate) owner: ConsStoreProof,
     pub(crate) value: StoredValueProof,
+    #[cfg(test)]
+    pub(crate) test_observation: Option<TestStoreObservation>,
+}
+
+#[cfg(test)]
+impl StoreProof {
+    fn record_test_emission(&self, value: ClifValue, is_cdr: bool, guarded_owner_exact_word: bool) {
+        if let Some(observation) = &self.test_observation {
+            observation.receipts.borrow_mut().push(TestStoreReceipt {
+                source_op_pc: observation.source_op_pc,
+                is_cdr,
+                guarded_owner_exact_word,
+                stored_fixnum_exact_word: matches!(
+                    self.value,
+                    StoredValueProof::Proven(word, StoredValueClass::Fixnum) if word == value
+                ),
+            });
+        }
+    }
 }
 
 /// `setcar` (`is_cdr == false`) or `setcdr` of `cell` to `value`, inline —
@@ -495,14 +636,8 @@ pub(crate) fn emit_inline_cons_store_known_cons(
     // The tag is known, so untagging is a subtract (folds into the store's
     // addressing).
     let ptr = iadd_imm_p(fb, cell, -(TAG_CONS as i64));
-    emit_cons_store_barrier(fb, rt, ptr, value, value_proof, slow);
-    let field = if is_cdr {
-        core::mem::offset_of!(ConsCell, cdr_or_next)
-    } else {
-        core::mem::offset_of!(ConsCell, car)
-    };
-    fb.ins()
-        .store(MemFlagsData::trusted(), value, ptr, field as i32);
+    let admission = emit_cons_store_barrier(fb, rt, ptr, value, value_proof, is_cdr, slow);
+    emit_cons_word_store(fb, admission, value);
     fb.def_var(res, value);
     fb.ins().jump(merge, &[]);
     #[cfg(debug_assertions)]
@@ -528,6 +663,8 @@ pub(crate) fn emit_inline_cons_store_with_proof(
     proof: StoreProof,
 ) {
     if matches!(proof.owner, ConsStoreProof::GuardedCons(checked) if checked == cell) {
+        #[cfg(test)]
+        proof.record_test_emission(value, is_cdr, true);
         emit_inline_cons_store_known_cons(
             fb,
             rt,
@@ -540,6 +677,8 @@ pub(crate) fn emit_inline_cons_store_with_proof(
             merge,
         );
     } else {
+        #[cfg(test)]
+        proof.record_test_emission(value, is_cdr, false);
         emit_inline_cons_store(fb, rt, cell, value, proof.value, is_cdr, slow, res, merge);
     }
 }
@@ -599,30 +738,20 @@ fn emit_explicit_cons_hull_admission(
     fb.ins().brif(inside, rejected, &[], hull_store, &[]);
     fb.switch_to_block(hull_store);
     fb.seal_block(hull_store);
-    emit_direct_admitted_cons_store(fb, cell, value, is_cdr, res, merge);
+    let admission = NativeConsStoreAdmission::new_tagged(cell, is_cdr);
+    emit_direct_admitted_cons_store(fb, admission, value, res, merge);
 }
 
 /// Address through the tagged SSA cell so each admitted edge can fold the
 /// constant untagging into its store, without an owner merge/register copy.
 fn emit_direct_admitted_cons_store(
     fb: &mut FunctionBuilder,
-    cell: ClifValue,
+    admission: NativeConsStoreAdmission,
     value: ClifValue,
-    is_cdr: bool,
     res: Variable,
     merge: Block,
 ) {
-    let field = if is_cdr {
-        core::mem::offset_of!(ConsCell, cdr_or_next)
-    } else {
-        core::mem::offset_of!(ConsCell, car)
-    };
-    fb.ins().store(
-        MemFlagsData::trusted(),
-        value,
-        cell,
-        field as i32 - TAG_CONS as i32,
-    );
+    emit_cons_word_store(fb, admission, value);
     fb.def_var(res, value);
     fb.ins().jump(merge, &[]);
 }
@@ -734,18 +863,10 @@ pub(crate) fn emit_inline_cons(
         core::mem::size_of::<ConsCell>(),
         slow,
     );
-    fb.ins().store(
-        MemFlagsData::trusted(),
-        car,
-        cell,
-        core::mem::offset_of!(ConsCell, car) as i32,
-    );
-    fb.ins().store(
-        MemFlagsData::trusted(),
-        cdr,
-        cell,
-        core::mem::offset_of!(ConsCell, cdr_or_next) as i32,
-    );
+    let car_admission = NativeConsStoreAdmission::new_untagged(cell, false);
+    let cdr_admission = NativeConsStoreAdmission::new_untagged(cell, true);
+    emit_cons_word_store(fb, car_admission, car);
+    emit_cons_word_store(fb, cdr_admission, cdr);
     let tagged = bor_imm_p(fb, cell, TAG_CONS as i64);
     fb.def_var(res, tagged);
     fb.ins().jump(merge, &[]);
@@ -863,4 +984,143 @@ pub(crate) fn reset_carrier_tls() {
 #[cfg(debug_assertions)]
 pub(crate) fn carrier_tls_fingerprint(h: &mut u64) {
     neovm_value::tls_fingerprint::mix(h, INLINE_HEAP_SITES.with(|slot| slot.get() as u64));
+}
+
+#[cfg(test)]
+mod hull_admission_tests {
+    use super::*;
+    use cranelift_codegen::ir::UserFuncName;
+    use cranelift_codegen::settings::{self, Configurable};
+    use cranelift_frontend::FunctionBuilderContext;
+    use cranelift_jit::{JITBuilder, JITModule};
+    use cranelift_module::{Linkage, Module};
+    use neovm_value::tagged::gc::{
+        BarrierWindow, TaggedHeap, clear_tagged_heap_if_installed, set_tagged_heap,
+    };
+    use neovm_value::tagged::mutate::{
+        ConsPrepareDecision, ConsSlot, ConsWriteSink, ConsWriteSinkVtable, ConsWriteTicket,
+    };
+    use neovm_value::tagged::value::{TAG_MASK, TaggedValue};
+    use std::ptr::NonNull;
+
+    unsafe extern "C" fn nop_prepare(_: NonNull<()>, _: usize, _: ConsSlot) -> ConsPrepareDecision {
+        ConsPrepareDecision::Unwatched
+    }
+    unsafe extern "C" fn nop_premark(_: NonNull<()>, _: usize, _: ConsSlot, _: ConsWriteTicket) {}
+    unsafe extern "C" fn nop_publish(_: NonNull<()>, _: usize, _: ConsSlot, _: ConsWriteTicket) {}
+    unsafe extern "C" fn nop_cancel(_: NonNull<()>, _: ConsWriteTicket) {}
+    unsafe extern "C" fn nop_bump(_: NonNull<()>, _: usize, _: ConsSlot) {}
+    unsafe extern "C" fn nop_complete(_: NonNull<()>, _: usize, _: ConsSlot) {}
+
+    static NOP_VTABLE: ConsWriteSinkVtable = ConsWriteSinkVtable {
+        prepare: nop_prepare,
+        premark: nop_premark,
+        publish: nop_publish,
+        cancel: nop_cancel,
+        bump_overflow: nop_bump,
+        complete_overflow: nop_complete,
+    };
+
+    /// M-3.1 dynamic hull-admission row: compile `emit_explicit_cons_hull_admission`
+    /// into real native machine code and verify it admits inline stores when
+    /// `HEAP_JIT_BARRIER == NONE` and refuses to `rejected` (never storing
+    /// inline) once ITU engages (`HEAP_JIT_BARRIER == ALL`).
+    #[test]
+    fn m3_hull_admission_native_code_admits_when_disengaged_and_rejects_when_itu_engaged() {
+        let mut flag_builder = settings::builder();
+        flag_builder.set("opt_level", "speed").expect("opt_level");
+        let isa_builder = cranelift_native::builder().expect("host ISA");
+        let isa = isa_builder
+            .finish(settings::Flags::new(flag_builder))
+            .expect("finish ISA");
+        let mut module = JITModule::new(JITBuilder::with_isa(
+            isa,
+            cranelift_module::default_libcall_names(),
+        ));
+
+        let mut sig = module.make_signature();
+        sig.params.push(AbiParam::new(types::I64)); // heap
+        sig.params.push(AbiParam::new(types::I64)); // owner (untagged)
+        sig.params.push(AbiParam::new(types::I64)); // cell (tagged)
+        sig.params.push(AbiParam::new(types::I64)); // value
+        sig.returns.push(AbiParam::new(types::I64)); // 1 = admitted, 0 = rejected
+
+        let func_id = module
+            .declare_function("hull_admission_probe", Linkage::Local, &sig)
+            .expect("declare probe");
+        let mut ctx = module.make_context();
+        ctx.func.signature = sig;
+        ctx.func.name = UserFuncName::user(0, func_id.as_u32());
+
+        let mut fb_ctx = FunctionBuilderContext::new();
+        {
+            let mut fb = FunctionBuilder::new(&mut ctx.func, &mut fb_ctx);
+            let entry = fb.create_block();
+            fb.append_block_params_for_function_params(entry);
+            fb.switch_to_block(entry);
+            fb.seal_block(entry);
+
+            let heap = fb.block_params(entry)[0];
+            let owner = fb.block_params(entry)[1];
+            let cell = fb.block_params(entry)[2];
+            let value = fb.block_params(entry)[3];
+            let res = fb.declare_var(types::I64);
+            let merge = fb.create_block();
+            let rejected = fb.create_block();
+
+            emit_explicit_cons_hull_admission(
+                &mut fb, heap, owner, cell, value, false, res, merge, rejected,
+            );
+
+            fb.switch_to_block(merge);
+            fb.seal_block(merge);
+            let one = fb.ins().iconst(types::I64, 1);
+            fb.ins().return_(&[one]);
+
+            fb.switch_to_block(rejected);
+            fb.seal_block(rejected);
+            let zero = fb.ins().iconst(types::I64, 0);
+            fb.ins().return_(&[zero]);
+
+            fb.finalize(module.target_config());
+        }
+
+        module.define_function(func_id, &mut ctx).expect("define");
+        module.clear_context(&mut ctx);
+        module.finalize_definitions().expect("finalize");
+        let code = module.get_finalized_function(func_id);
+        let probe: unsafe extern "C" fn(*const TaggedHeap, usize, usize, usize) -> i64 =
+            unsafe { std::mem::transmute(code) };
+
+        let mut heap = TaggedHeap::new();
+        let sink = ConsWriteSink::new(heap.heap_identity(), 1, &NOP_VTABLE, NonNull::dangling());
+        let _ = unsafe { heap.install_cons_write_sink(sink) };
+        set_tagged_heap(&mut heap);
+        let cell = heap.alloc_cons(TaggedValue::fixnum(1), TaggedValue::NIL);
+        let owner = cell.bits() & !TAG_MASK;
+        assert_eq!(heap.jit_barrier_window_for_test(), BarrierWindow::NONE);
+
+        // Disengaged (NONE): hull admission stores inline and returns 1.
+        let r_open = unsafe { probe(&heap, owner, cell.bits(), TaggedValue::fixnum(10).bits()) };
+        assert_eq!(r_open, 1);
+        assert_eq!(cell.cons_car(), TaggedValue::fixnum(10));
+
+        // Engaged (ALL): exact same compiled native hull code rejects to slow path (returns 0)
+        // and MUST NOT touch `cell.car`.
+        unsafe { heap.set_itu_cons_engaged(true) }.expect("engage ITU");
+        assert_eq!(heap.jit_barrier_window_for_test(), BarrierWindow::ALL);
+        let r_engaged = unsafe { probe(&heap, owner, cell.bits(), TaggedValue::fixnum(99).bits()) };
+        assert_eq!(
+            r_engaged, 0,
+            "engaged ALL window must reject hull-admitted store"
+        );
+        assert_eq!(
+            cell.cons_car(),
+            TaggedValue::fixnum(10),
+            "rejected hull store must not mutate cons word inline"
+        );
+
+        unsafe { heap.set_itu_cons_engaged(false) }.expect("disengage ITU");
+        unsafe { clear_tagged_heap_if_installed(&heap) };
+    }
 }

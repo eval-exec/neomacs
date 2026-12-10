@@ -71,6 +71,11 @@ impl TaggedHeap {
 
 impl Drop for TaggedHeap {
     fn drop(&mut self) {
+        // Always release any engaged-heap count first, even on early-return
+        // abandonment paths below, so ENGAGED_ITU_HEAPS never leaks.
+        if self.itu_engaged.replace(0) != 0 {
+            super::super::cons_cell::sink::ENGAGED_ITU_HEAPS.fetch_sub(1, Ordering::AcqRel);
+        }
         // Retire the current (possibly moved) inline scalar home before any
         // abandonment or field destruction can change its backing lifetime.
         self.detach_store_protocol();

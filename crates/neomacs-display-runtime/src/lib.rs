@@ -30,6 +30,8 @@ mod redisplay_step;
 pub mod thread_comm;
 mod tooltips;
 pub mod tty_input;
+#[cfg(all(test, target_os = "linux", feature = "wayland-live-tests"))]
+mod wayland_live_test_compositor;
 #[cfg(target_os = "linux")]
 mod wayland_toplevel_icon;
 mod window_chrome;

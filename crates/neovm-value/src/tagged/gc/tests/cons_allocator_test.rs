@@ -140,8 +140,8 @@ fn cons_allocator_three_mutators_share_free_blocks_across_rebuilds() {
                                     // SAFETY: initialize privately owned cells.
                                     // No global test lock serializes cell writes.
                                     unsafe {
-                                        (*cell).car.set_plain(TaggedValue::T);
-                                        (*cell).set_cdr(TaggedValue::NIL);
+                                        (*cell).set_car_plain_for_test(TaggedValue::T);
+                                        (*cell).store_cdr_for_gc_test(TaggedValue::NIL);
                                     }
                                 }
                                 std::thread::yield_now();
@@ -367,8 +367,8 @@ fn sole_allocator_admission_preserves_free_run_inventory() {
     for index in 0..count {
         // SAFETY: all cells in the private run are initialized by its owner.
         unsafe {
-            (*first.add(index)).car.set_plain(TaggedValue::T);
-            (*first.add(index)).set_cdr(TaggedValue::NIL);
+            (*first.add(index)).set_car_plain_for_test(TaggedValue::T);
+            (*first.add(index)).store_cdr_for_gc_test(TaggedValue::NIL);
         }
     }
     let slot = allocator.with_state(|state, _| state.slot(base));

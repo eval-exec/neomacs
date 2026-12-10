@@ -42,6 +42,12 @@ enum CommitPolicy {
 
 fn run_replacement_stress(policy: CommitPolicy) {
     let _ = tracing_subscriber::fmt().with_env_filter("info").try_init();
+    let slug = match policy {
+        CommitPolicy::BackendStress => "wayland-menu-stress-backend",
+        CommitPolicy::PostEvent => "wayland-menu-stress-post",
+    };
+    let _compositor =
+        crate::wayland_live_test_compositor::PrivateWaylandCompositor::start_weston(slug);
     use winit::platform::wayland::EventLoopBuilderExtWayland;
     let mut builder = EventLoop::builder();
     builder.with_wayland().with_any_thread(true);
@@ -115,6 +121,13 @@ impl ApplicationHandler for ReplacementStress {
 }
 
 fn run_smoke(with_tooltips: bool) {
+    let slug = if with_tooltips {
+        "wayland-menu-tooltip-smoke"
+    } else {
+        "wayland-menu-smoke"
+    };
+    let _compositor =
+        crate::wayland_live_test_compositor::PrivateWaylandCompositor::start_weston(slug);
     use winit::platform::wayland::EventLoopBuilderExtWayland;
     let mut builder = EventLoop::builder();
     builder.with_wayland().with_any_thread(true);
