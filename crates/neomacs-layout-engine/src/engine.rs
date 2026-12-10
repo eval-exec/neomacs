@@ -3431,6 +3431,54 @@ impl LayoutEngine {
                     };
                     request_frame_relayout!('frame_layout, request);
                 }
+            } else {
+                // A mid-pass hook (e.g. `pre-redisplay-function` during a
+                // `force_start` clamp) may mutate face definitions on a GUI
+                // frame and trigger a converging relayout. Refresh the GUI
+                // resolver, metrics, epoch, and arena before re-laying out
+                // earlier windows so they pick up the updated definitions.
+                let refreshed = evaluator.sync_runtime_faces_for_frame(frame_id);
+                let live_face_epoch = FaceEpoch::new(evaluator.face_change_count());
+                if refreshed
+                    || live_face_epoch != frame_face_epoch
+                    || resolver_face_change_count != live_face_epoch.get()
+                    || matches!(resolver_refresh, FaceResolverRefresh::Required)
+                {
+                    let Some(fresh_font_inputs) =
+                        self.prepare_frame_font_inputs(evaluator, frame_id)
+                    else {
+                        evaluator.retire_interaction_presentation(presentation_id);
+                        self.last_frame_display_state = None;
+                        self.reset_frame_attempt_state();
+                        return FrameLayoutInnerOutcome::Aborted {
+                            settle_no_safe: purpose == LayoutPurpose::Redisplay,
+                        };
+                    };
+                    let PreparedFrameFonts {
+                        resolver,
+                        default_metrics: fresh_metrics,
+                        face_epoch,
+                    } = self.realize_frame_fonts(evaluator, frame_id, &fresh_font_inputs);
+                    face_resolver = resolver;
+                    default_metrics = fresh_metrics;
+                    resolver_face_change_count = face_epoch.get();
+                    resolver_refresh = FaceResolverRefresh::Current;
+                    frame_face_epoch = FaceEpoch::new(evaluator.face_change_count());
+                    if let Some(service) = self.font_metrics.as_mut() {
+                        service.set_realized_fontset_context(frame_id.0, frame_face_epoch.get());
+                    }
+                    committed_face_arena = match self.frame_face_arenas.get(&frame_id) {
+                        Some(arena) if arena.face_epoch() == frame_face_epoch => arena.clone(),
+                        Some(arena) => {
+                            let invalidated =
+                                arena.invalidate_for_face_definition_change(frame_face_epoch);
+                            self.invalidate_for_font_selection_change();
+                            self.frame_face_arenas.insert(frame_id, invalidated.clone());
+                            invalidated
+                        }
+                        None => FrameFaceArena::default(),
+                    };
+                }
             }
             // Layout retries are speculative. GNU logs invalid face references
             // observed by the accepted redisplay, not once per discarded
@@ -4855,13 +4903,17 @@ impl LayoutEngine {
                 let mut saved_force_start_point: Option<
                     neovm_core::emacs_core::eval::ForceStartSavedBufferPoint,
                 > = None;
-                let window_loop_exit = loop {
+                // Run the per-window retry loop inside a closure returning
+                // `WindowLoopExit` so it is structurally impossible for a
+                // `return` or `?` inside the loop to bypass restoring
+                // `saved_force_start_point` immediately afterward.
+                let window_loop_exit: WindowLoopExit = (|| loop {
                     // A leaf hook/visibility continuation can re-enter this
                     // loop without visiting the outer transaction restart.
-                    // Reject before rendering any stale logical face sources.
+                    // Reject before rendering any stale logical face sources
+                    // on both GUI and TTY realizations.
                     let current_face_change_count = evaluator.face_change_count();
                     if attempt_mode == FrameAttemptMode::Converging
-                        && face_resolver.has_tty_realization()
                         && current_face_change_count != resolver_face_change_count
                     {
                         let request = FrameRelayoutRequest::FaceRealizationInputsChanged {
@@ -5066,18 +5118,14 @@ impl LayoutEngine {
                                 layout_walk_purpose,
                                 live_inputs.source,
                             );
-                            let live_key = RetainedWindowKey::from_params(
-                                &live_inputs.window,
-                                layout_box,
-                                evaluator,
-                            );
-                            retained_keys[window_index] =
-                                (DisplayWindowId::new(live_inputs.window.window_id), live_key);
                             self.prepared_window_ids
                                 .remove(&DisplayWindowId::new(live_inputs.window.window_id));
                             cursor_only_replay = None;
                             scroll_replay = None;
                             is_edit = false;
+                            // Reset prepass state so a dirtying hook that edited
+                            // the buffer after an earlier prepass gets a fresh
+                            // prepass on the retry.
                             prepass_recollect = PrepassRecollectState::Fresh;
                             visibility_retry_budget = visibility_retry_budget.saturating_sub(1);
                             viewport_retry_phase = ViewportResolutionPhase::Resolve;
@@ -5413,7 +5461,7 @@ impl LayoutEngine {
                             break WindowLoopExit::Relayout(request);
                         }
                     }
-                };
+                })();
                 // Restore any temporary `PT` held for this window's `force_start`
                 // clamp unconditionally on every exit from this window's
                 // redisplay loop (`GNU src/xdisp.c:21607-21622`).
@@ -10068,11 +10116,15 @@ impl LayoutEngine {
             (BufferSourceRenderAttemptOutcome::OverlayViewUnusable(_), Some(_)) => true,
             // `RetryPointIntoWindow` intentionally updated temporary `PT` (and
             // optionally ran a dirtying `pre-redisplay-function`) for GNU's
-            // `force_start` point clamp (`src/xdisp.c:20866-20903`). Its own
-            // match arm below handles deferred flow, dirty re-collection
-            // (`ForceStartHookDirtied`), and verified-fresh retries without
-            // unwinding the window loop and prematurely restoring `opoint`.
-            (BufferSourceRenderAttemptOutcome::RetryPointIntoWindow { .. }, Some(_)) => true,
+            // `force_start` point clamp (`src/xdisp.c:20866-20903`). Admit a
+            // local re-collect (`ForceStartHookDirtied`) only when every
+            // frame-global input still matches; any frame-global mutation
+            // (faces, fontsets, media, functions, selection, frame state) must
+            // unwind to a whole-frame relayout so earlier windows refresh too.
+            (
+                BufferSourceRenderAttemptOutcome::RetryPointIntoWindow { .. },
+                Some(freshness_after_leaf),
+            ) => freshness_after_fontification.frame_global_inputs_match(freshness_after_leaf),
             (_, Some(freshness_after_leaf)) => {
                 freshness_after_leaf.as_ref() == freshness_after_fontification.as_ref()
             }
@@ -10083,6 +10135,14 @@ impl LayoutEngine {
         {
             if let Some(attempt) = window_end_attempt.take() {
                 evaluator.reject_redisplay_window_end_attempt(attempt);
+            }
+            if matches!(
+                &render_outcome,
+                BufferSourceRenderAttemptOutcome::RetryPointIntoWindow { .. }
+            ) && (evaluator.has_mode_line_display_flow()
+                || evaluator.redisplay_hook_flow_pending())
+            {
+                return LeafLayoutAttempt::AbortedByFlow;
             }
             let chrome_may_have_entered = matches!(
                 &render_outcome,
