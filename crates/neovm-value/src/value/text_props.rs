@@ -3439,13 +3439,14 @@ pub enum PropertyNamePresence {
 #[must_use]
 pub enum SyntaxPropertyRunEnd {
     Private(CharPos0),
+    NeutralExposures(CharPos0),
     Untracked(CharPos0),
 }
 
 impl SyntaxPropertyRunEnd {
     pub fn position(self) -> CharPos0 {
         match self {
-            Self::Private(end) | Self::Untracked(end) => end,
+            Self::Private(end) | Self::NeutralExposures(end) | Self::Untracked(end) => end,
         }
     }
 }
@@ -3471,6 +3472,10 @@ pub struct SyntaxNeutralPlists<'a> {
 }
 
 impl SyntaxNeutralPlists<'_> {
+    pub fn describes_table(&self, table: &TextPropertyTable) -> bool {
+        std::ptr::eq(&*self.table, table)
+    }
+
     pub fn run_end(&self, pos: CharPos0, cap: CharPos0) -> CharPos0 {
         self.table.native_syntax_prop_run_end(pos, cap)
     }

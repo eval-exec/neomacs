@@ -4277,9 +4277,7 @@ impl Buffer {
                 .min(total.get()),
         );
         let run = if let Some(plists) = neutral {
-            // Neutrality justifies this scan's run. Only private runs may be
-            // published to the buffer memos for later scans.
-            SyntaxPropertyRunEnd::Untracked(plists.run_end(char_pos, cap))
+            SyntaxPropertyRunEnd::NeutralExposures(plists.run_end(char_pos, cap))
         } else if resolver.supports_presence_coalescing() {
             self.text.syntax_prop_run_end_at_char_pos(char_pos, cap)
         } else {
@@ -4356,7 +4354,9 @@ impl Buffer {
         memo_ok: bool,
         neutral: Option<&SyntaxNeutralPlists<'_>>,
     ) -> (usize, usize, Option<Value>) {
-        if memo_ok && let Some((start, end, value)) = self.text.syntax_char_run_memo_lookup(pos) {
+        if memo_ok
+            && let Some((start, end, value)) = self.text.syntax_char_run_memo_lookup(pos, neutral)
+        {
             return (start as usize, end as usize, value);
         }
         let char_pos = CharPos0::new(pos);
@@ -4369,9 +4369,8 @@ impl Buffer {
             });
         let run = self.coalesced_syntax_run_end(char_pos, resolver, neutral);
         let end = run.position();
-        if memo_ok && matches!(run, SyntaxPropertyRunEnd::Private(_)) {
-            self.text
-                .syntax_char_run_memo_store(start.get() as u64, end.get() as u64, value);
+        if memo_ok {
+            self.text.syntax_char_run_memo_store(start, run, value);
         }
         (start.get(), end.get(), value)
     }

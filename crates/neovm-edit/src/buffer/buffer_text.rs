@@ -63,8 +63,8 @@ use super::text::{
 use super::text::{GapDebugLayout, TextBackendDebugLayout};
 use super::text_index::TextLineIndex;
 use super::text_props::{
-    BorrowedIntervalPlist, PropertyInterval, SyntaxPropertyRunEnd, SyntaxScanPlists,
-    TextPropertyTable,
+    BorrowedIntervalPlist, PropertyInterval, SyntaxNeutralPlists, SyntaxPropertyRunEnd,
+    SyntaxScanPlists, TextPropertyTable,
 };
 
 #[cfg(not(any(test, feature = "test-support")))]
@@ -183,6 +183,7 @@ struct SyntaxCharRunMemoEntry {
     start: u64,
     end: u64,
     value: Option<Value>,
+    requires_neutral_exposures: bool,
 }
 
 /// One content mutation, in the terms the char<->byte position anchors need to
@@ -2573,13 +2574,21 @@ impl BufferText {
     pub(crate) fn syntax_char_run_memo_lookup(
         &self,
         pos: usize,
+        neutral: Option<&SyntaxNeutralPlists<'_>>,
     ) -> Option<(u64, u64, Option<Value>)> {
         let storage = self.storage.borrow();
         let epoch = storage.content_epoch;
         let tick = storage.text_props.syntax_prop_tick();
         let pos = pos as u64;
+        let admits_exposures =
+            neutral.is_some_and(|scope| scope.describes_table(&storage.text_props));
         for entry in storage.syntax_char_run_memo.borrow().iter() {
-            if entry.epoch == epoch && entry.tick == tick && pos >= entry.start && pos < entry.end {
+            if entry.epoch == epoch
+                && entry.tick == tick
+                && pos >= entry.start
+                && pos < entry.end
+                && (!entry.requires_neutral_exposures || admits_exposures)
+            {
                 return Some((entry.start, entry.end, entry.value));
             }
         }
@@ -2587,9 +2596,19 @@ impl BufferText {
     }
 
     /// Store a computed char run (see [`Self::syntax_char_run_memo_lookup`]).
-    /// Crate-private: external callers must go through
-    /// `Buffer::resolve_syntax_char_run`.
-    pub(crate) fn syntax_char_run_memo_store(&self, start: u64, end: u64, value: Option<Value>) {
+    /// A run crossing exposed spines remains usable only under a fresh
+    /// neutrality proof, since raw Lisp edits need not advance the syntax tick.
+    pub(crate) fn syntax_char_run_memo_store(
+        &self,
+        start: CharPos0,
+        run: SyntaxPropertyRunEnd,
+        value: Option<Value>,
+    ) {
+        let (end, requires_neutral_exposures) = match run {
+            SyntaxPropertyRunEnd::Private(end) => (end, false),
+            SyntaxPropertyRunEnd::NeutralExposures(end) => (end, true),
+            SyntaxPropertyRunEnd::Untracked(_) => return,
+        };
         if end <= start {
             return;
         }
@@ -2601,9 +2620,10 @@ impl BufferText {
         memo[slot] = SyntaxCharRunMemoEntry {
             epoch,
             tick,
-            start,
-            end,
+            start: start.get() as u64,
+            end: end.get() as u64,
             value,
+            requires_neutral_exposures,
         };
         storage.syntax_char_run_memo_cursor.set(slot + 1);
     }

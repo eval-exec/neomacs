@@ -58,6 +58,87 @@ fn delete_emacs_byte_range(text: &mut BufferText, range: EmacsByteRange) {
 }
 
 #[test]
+fn exposed_syntax_run_memo_requires_a_fresh_neutral_scan() {
+    use crate::buffer::{Buffer, BufferId, BufferManager, SavedPointBeforeCommand};
+    use crate::emacs_core::edit_host::EditVariableRead;
+    use crate::emacs_core::textprop::CharPropertyResolver;
+    use neovm_value::intern::SymId;
+    use neovm_value::symbol::Obarray;
+
+    #[derive(Clone, Copy)]
+    struct EmptyVariables<'a>(&'a Obarray);
+
+    impl<'a> EditVariableRead<'a> for EmptyVariables<'a> {
+        fn obarray(self) -> &'a Obarray {
+            self.0
+        }
+
+        fn value(self, _: SymId) -> Option<Value> {
+            None
+        }
+
+        fn value_by_name(self, _: &str) -> Option<Value> {
+            None
+        }
+
+        fn value_in_buffer(self, _: Option<&Buffer>, _: SymId) -> Option<Value> {
+            None
+        }
+
+        fn value_or_nil(self, _: SymId) -> Value {
+            Value::NIL
+        }
+    }
+
+    crate::test_utils::init_test_tracing();
+    let obarray = Obarray::new();
+    let buffers = BufferManager::new();
+    let face = Value::symbol("face");
+    let syntax = Value::symbol("syntax-table");
+    let resolver = CharPropertyResolver::snapshot(EmptyVariables(&obarray), &buffers, syntax);
+    let mut buffer = Buffer::new(
+        BufferId(1),
+        Value::string("neutral-syntax"),
+        SavedPointBeforeCommand::new_editor_global(),
+    );
+    buffer.insert("abcdefghijkl");
+    buffer.text_props_put_property_in_emacs_byte_range(emacs_byte_range(1, 4), face, Value::T);
+    buffer.text_props_put_property_in_emacs_byte_range(emacs_byte_range(7, 9), syntax, Value::T);
+    let live = buffer.expose_text_properties_plist_at_emacs_byte_pos(emacs_byte_pos(2));
+    let range = CharRange::from_usize(2, 7);
+    let memo_cursor = || {
+        buffer
+            .text
+            .storage
+            .borrow()
+            .syntax_char_run_memo_cursor
+            .get()
+    };
+
+    for _ in 0..2 {
+        let scan = buffer.direct_syntax_scan(&resolver, range).unwrap();
+        assert_eq!(scan.resolve_at(2), (1, 7, None));
+        assert_eq!(
+            memo_cursor(),
+            1,
+            "a fresh neutral scan should reuse the run"
+        );
+    }
+
+    live.set_car(syntax);
+    assert!(buffer.direct_syntax_scan(&resolver, range).is_none());
+    assert_eq!(
+        buffer.resolve_syntax_char_run(2, &resolver),
+        (1, 4, Some(Value::T))
+    );
+
+    live.set_car(face);
+    let scan = buffer.direct_syntax_scan(&resolver, range).unwrap();
+    assert_eq!(scan.resolve_at(2), (1, 7, None));
+    assert_eq!(memo_cursor(), 1);
+}
+
+#[test]
 fn backend_kind_defaults_to_gap_buffer_with_stable_symbol_spelling() {
     crate::test_utils::init_test_tracing();
     let text = BufferText::new();
