@@ -756,13 +756,7 @@ fn lookup_buffer_text_property_at_char_pos<'a, Vars: EditVariableRead<'a>>(
         vars,
         buffers,
         |name| {
-            // A name no interval carries answers from the presence set
-            // without descending the interval tree, as the byte-position
-            // lookup below does.
-            if no_accessible_text
-                || buf.text_props_property_name_presence(name)
-                    == crate::buffer::text_props::PropertyNamePresence::DefinitelyAbsent
-            {
+            if no_accessible_text {
                 None
             } else {
                 buf.text_props_get_property_at_char_pos(char_pos, name)
@@ -796,21 +790,20 @@ pub(crate) fn lookup_buffer_text_property_at_emacs_byte_pos<'a, Vars: EditVariab
     byte_pos: EmacsBytePos,
     prop: Value,
 ) -> Value {
-    // Convert byte->char only if some queried name (prop or an alias) may
-    // actually be present: an absent name answers from the presence set
-    // without paying the anchored conversion.
+    // Resolve a cheap negative before converting bytes to characters.
+    // When the native index is uncertain, read the seated plist.
     let char_pos = std::cell::OnceCell::new();
     lookup_char_property_from_direct(
         vars,
         buffers,
         |name| {
-            if buf.text_props_property_name_presence(name)
-                == crate::buffer::text_props::PropertyNamePresence::DefinitelyAbsent
-            {
+            if buf.text_props_can_prove_name_absent_without_plist_read(name) {
                 return None;
             }
             let pos = *char_pos.get_or_init(|| buf.emacs_byte_pos_to_char_pos_clamped(byte_pos));
-            buf.text_props_get_property_at_char_pos(pos, name)
+            buf.with_interval_plist_at_char_pos(pos, |plist| {
+                plist.and_then(|plist| plist.get_eq(name))
+            })
         },
         prop,
         CharPropertyCarrier::Text,

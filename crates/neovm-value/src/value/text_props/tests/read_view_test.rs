@@ -571,6 +571,81 @@ fn copying_part_of_an_exposed_interval_indexes_its_live_names() {
 }
 
 #[test]
+fn exposed_point_lookup_does_not_build_a_table_name_summary() {
+    let face = Value::symbol("face");
+    let category = Value::symbol("category");
+    let table = make_table(&[
+        (0, 1, Value::list(vec![face, Value::T])),
+        (1, 2, Value::list(vec![face, Value::NIL])),
+    ]);
+    let pos = CharPos0::ZERO;
+    table
+        .expose_properties_plist_at_char_pos(pos)
+        .set_car(category);
+
+    assert!(table.intervals.exposed_names.0.borrow().is_none());
+    assert_eq!(
+        table.get_property_at_char_pos(pos, category),
+        Some(Value::T)
+    );
+    assert!(table.intervals.exposed_names.0.borrow().is_none());
+}
+
+#[test]
+fn bounded_removal_preflight_checks_live_names_without_building_a_table_summary() {
+    let face = Value::symbol("face");
+    let excluded = Value::symbol("read-only");
+    let mut table = make_table(&[
+        (0, 1, Value::list(vec![face, Value::NIL])),
+        (1, 2, Value::list(vec![face, Value::T])),
+    ]);
+    let exposed = CharRange::from_usize(0, 1);
+    let other = CharRange::from_usize(1, 2);
+    table
+        .expose_properties_plist_at_char_pos(exposed.start())
+        .set_car(excluded);
+
+    assert!(table.intervals.exposed_names.0.borrow().is_none());
+    assert!(!table.range_has_any_property_named_in_char_range(other, &[excluded]));
+    assert!(table.range_has_any_property_named_in_char_range(exposed, &[excluded]));
+    assert!(table.intervals.exposed_names.0.borrow().is_none());
+    assert!(table.remove_properties_in_char_range(exposed, &[excluded]));
+    assert!(!table.range_has_any_property_named_in_char_range(exposed, &[excluded]));
+    assert_eq!(
+        table.get_property_at_char_pos(other.start(), face),
+        Some(Value::T)
+    );
+}
+
+#[test]
+fn bounded_name_queries_see_a_detached_copy_before_reconciliation() {
+    let face = Value::symbol("face");
+    let excluded = Value::symbol("read-only");
+    let added = Value::symbol("added-after-copy");
+    let mut table = make_table(&[(0, 4, Value::list(vec![face, Value::T]))]);
+    let left = CharRange::from_usize(0, 2);
+    let right = CharRange::from_usize(2, 4);
+    let live = table.expose_properties_plist_at_char_pos(left.start());
+    live.set_car(excluded);
+    table.put_property_for_object_char_len(right, CharLen::new(4), added, Value::T);
+    table.set_properties_for_object_char_len(left, CharLen::new(4), vec![(face, Value::T)]);
+    live.set_car(face);
+
+    assert!(!table.intervals.has_exposed_nodes());
+    assert!(
+        table
+            .intervals
+            .with_fresh_copy_nodes(|pending| !pending.is_empty())
+    );
+    assert!(table.range_has_any_property_named_in_char_range(right, &[excluded]));
+    assert_eq!(
+        table.get_property_at_char_pos(right.start(), excluded),
+        Some(Value::T)
+    );
+    assert!(!table.range_has_any_property_named_in_char_range(left, &[excluded]));
+}
+
+#[test]
 fn exposed_name_cache_observes_mutation_and_scopes_outer_dependency() {
     let historical = Value::symbol("exposed-name-historical");
     let renamed = Value::symbol("exposed-name-renamed");

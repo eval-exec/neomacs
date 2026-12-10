@@ -4062,6 +4062,11 @@ impl Buffer {
             .text_props_get_property_at_char_pos(pos.min(self.total_char_end_pos()), name)
     }
 
+    pub(crate) fn text_props_can_prove_name_absent_without_plist_read(&self, name: Value) -> bool {
+        self.text
+            .text_props_can_prove_name_absent_without_plist_read(name)
+    }
+
     /// Conservative whole-buffer presence of text property `name`.
     pub fn text_props_property_name_presence(
         &self,

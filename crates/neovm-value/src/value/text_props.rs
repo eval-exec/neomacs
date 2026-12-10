@@ -4365,12 +4365,21 @@ impl TextPropertyTable {
         }
     }
 
-    // A point read only needs the plist at that point.
-    fn can_prove_name_absent_without_plist_read(&self, name: Value) -> bool {
-        self.refresh_plist_observations();
+    fn indexed_property_names_cover_all_plists(&self) -> bool {
         self.plist_revisions.typed_writes_are_current()
-            && self.property_names.borrow().presence(name) == PropertyNamePresence::DefinitelyAbsent
-            && !self.intervals.exposed_may_contain_any(&[name])
+            && self.plist_revisions.exposures_are_current()
+            && !self.intervals.has_exposed_nodes()
+            && self.intervals.with_fresh_copy_nodes(FxHashSet::is_empty)
+    }
+
+    /// Take the cheap absence path before seating a single interval.
+    /// A point read can inspect the relevant plist when the index is uncertain.
+    #[doc(hidden)]
+    pub fn can_prove_name_absent_without_plist_read(&self, name: Value) -> bool {
+        self.intervals.is_empty()
+            || (self.property_names.borrow().presence(name)
+                == PropertyNamePresence::DefinitelyAbsent
+                && self.indexed_property_names_cover_all_plists())
     }
 
     /// Whether the table's revisions cover all spines it still references.
@@ -5716,14 +5725,14 @@ impl TextPropertyTable {
         if range.is_empty() || names.is_empty() {
             return false;
         }
-        // Conservative name summary first: a name never assigned since the
-        // last exact rebuild cannot sit in any interval, so the tree walk is
-        // provably fruitless. This is `syntax-propertize`'s flush probing
-        // `(syntax-table syntax-multiline)` over a buffer holding only
-        // font-lock `face` intervals.
-        if names.iter().all(|name| {
-            self.property_name_presence(*name) == PropertyNamePresence::DefinitelyAbsent
-        }) {
+        // Use the native negative index when it covers all plists. The
+        // bounded removal probe otherwise reads the requested range directly.
+        if self.indexed_property_names_cover_all_plists() && {
+            let indexed = self.property_names.borrow();
+            names
+                .iter()
+                .all(|&name| indexed.presence(name) == PropertyNamePresence::DefinitelyAbsent)
+        } {
             return false;
         }
 

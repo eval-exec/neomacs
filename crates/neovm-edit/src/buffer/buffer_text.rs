@@ -2311,6 +2311,13 @@ impl BufferText {
             .get_property_at_char_pos(pos, name)
     }
 
+    pub(crate) fn text_props_can_prove_name_absent_without_plist_read(&self, name: Value) -> bool {
+        self.storage
+            .borrow()
+            .text_props
+            .can_prove_name_absent_without_plist_read(name)
+    }
+
     /// Conservative whole-table presence of property `name` (see
     /// [`TextProps::property_name_presence`]).
     pub fn text_props_property_name_presence(
