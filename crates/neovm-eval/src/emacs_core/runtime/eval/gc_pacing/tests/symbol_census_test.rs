@@ -781,6 +781,9 @@ fn releasing_gensym_with_swept_bytecode_function_does_not_pin_freed_bytecode() {
     ctx.gc_collect_exact();
     assert_eq!(ctx.tagged_heap.released_symbol_count(), released_before + 1);
     assert!(!neovm_value::intern::is_collectable_for_test(sym));
+    // `jit::cache` exists only with the jit feature. The release and the
+    // follow-up call below still run in a no-JIT build.
+    #[cfg(feature = "jit")]
     assert!(
         crate::emacs_core::jit::cache::redefined_pins_for_test()
             .iter()
