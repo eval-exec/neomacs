@@ -2450,10 +2450,12 @@ fn green_thread_signal_to_main_runs_thread_handle_event() {
 /// thread function and reader is byte-compiled, so on Neomacs the reads run
 /// on the owner's serial VM owner mode (`plain_reads_test` pins the counts).
 ///
-/// GNU contract: a thread does not see its creator's `let`
-/// (`src/thread.c:87-127`, `specpdl_unrewind` at `src/eval.c:4183-4227`);
-/// the global value is shared, so Main's `setq`/`set-default` between two
-/// thread runs is what the next thread reads.
+/// GNU contract: a thread does not see its creator's `let` of any variable
+/// (`src/thread.c:87-127`: the thread switch runs `specpdl_unrewind`,
+/// `src/eval.c:4134`, with `vars_only`, which exchanges `SPECPDL_LET`,
+/// `SPECPDL_LET_DEFAULT` and `SPECPDL_LET_LOCAL` entries alike); the global
+/// value is shared, so Main's `setq`/`set-default` between two thread runs is
+/// what the next thread reads.
 const P5A_PRELUDE: &str = r#"
   (require 'bytecomp)
   (setq byte-compile-warnings nil)
@@ -2492,7 +2494,8 @@ fn green_p5a_owner_reads_globals_not_its_creators_let() {
 
 /// PVM step 5a refused shapes: a buffer-local variable (read in the buffer
 /// the thread was created in), a watched variable and a `defvaralias` read
-/// from a thread give GNU's values; on Neomacs each read takes a ticket.
+/// from a thread give GNU's values; on Neomacs each reader runs whole under
+/// one ticket per call (its body is refused owner-local admission).
 #[test]
 fn green_p5a_owner_reads_buffer_local_watched_and_aliased_variables() {
     return_if_neovm_enable_oracle_proptest_not_set!();
@@ -2528,6 +2531,45 @@ fn green_p5a_owner_reads_buffer_local_watched_and_aliased_variables() {
         expect_test::expect![[
             r#""OK (bl-default bl-local w-before w-after ((p5a-w w-after set)) base-value (via-alias via-alias))""#
         ]],
+    );
+}
+
+/// PVM step 5a r2 LOW-1 control: a thread calls a reader of `p5a-r1`,
+/// waits, then calls it again and a reader of `p5a-r2`. While it waits, Main
+/// makes `p5a-r2` buffer-local in the buffer the thread was created in and
+/// sets the local. The thread then reads the local value; the default is
+/// unchanged. On Neomacs the second reader's admission memo must not be
+/// renewed at the new shape clock (`plain_reads_test`'s
+/// `p5a_a_reader_whose_own_variable_became_buffer_local_is_not_renewed`).
+#[test]
+fn green_p5a_reader_of_a_variable_made_buffer_local_mid_thread_reads_the_local() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        &format!(
+            r##"
+(progn
+  {P5A_PRELUDE}
+  (defvar p5a-stage nil)
+  (defvar p5a-r1 'one)
+  (defvar p5a-r2 'two)
+  (defun p5a-read-r1 () p5a-r1)
+  (defun p5a-read-r2 () p5a-r2)
+  (byte-compile 'p5a-read-r1) (byte-compile 'p5a-read-r2)
+  (defun p5a-wait ()
+    (setq p5a-stage 'waiting)
+    (while (not (eq p5a-stage 'go)) (thread-yield))
+    'waited)
+  (let ((th (p5a-spawn (byte-compile
+                        (lambda ()
+                          (list (p5a-read-r1) (p5a-wait) (p5a-read-r1) (p5a-read-r2)))))))
+    (while (not (eq p5a-stage 'waiting)) (thread-yield))
+    (make-local-variable 'p5a-r2)
+    (setq p5a-r2 'local)
+    (setq p5a-stage 'go)
+    (list (thread-join th) (default-value 'p5a-r2))))
+"##
+        ),
+        expect_test::expect![[r#""OK ((one waited one local) two)""#]],
     );
 }
 

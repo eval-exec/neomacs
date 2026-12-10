@@ -151,7 +151,7 @@ fn p4s1b_admission_takes_the_thunk_and_the_loop() {
     for form in ["(p4-thunk 'p4-loop-rem 10)", "(symbol-function 'p4-spin)"] {
         let value = ctx.eval_str(form).expect("byte-code value");
         assert_eq!(
-            super::owner_local::entry_refusal_for_test(value),
+            super::owner_local::entry_refusal_for_test(&ctx, value),
             None,
             "{form}"
         );
@@ -162,18 +162,21 @@ fn p4s1b_admission_takes_the_thunk_and_the_loop() {
         .eval_str("(symbol-function 'p4-loop-rem)")
         .expect("byte-code value");
     assert_eq!(
-        super::owner_local::entry_refusal_for_test(value),
+        super::owner_local::entry_refusal_for_test(&ctx, value),
         Some(OwnerEntryRefusal::FrameNotAdmitted)
     );
     let value = ctx
         .eval_str("(p4-bc 0 '(192 32 135) [current-buffer] 1)")
         .expect("thunk");
-    assert_eq!(super::owner_local::entry_refusal_for_test(value), None);
+    assert_eq!(
+        super::owner_local::entry_refusal_for_test(&ctx, value),
+        None
+    );
     let value = ctx
         .eval_str("(p4-bc 0 '(112 135) [] 1)")
         .expect("current-buffer opcode");
     assert_eq!(
-        super::owner_local::entry_refusal_for_test(value),
+        super::owner_local::entry_refusal_for_test(&ctx, value),
         Some(OwnerEntryRefusal::OutsideOwnerLocalSet)
     );
     ctx.green_teardown();
@@ -1863,7 +1866,8 @@ fn admission_answer(reason: OwnerEntryRefusal) -> Option<OwnerEntryRefusal> {
     match reason {
         OwnerEntryRefusal::NotByteCode
         | OwnerEntryRefusal::FrameNotAdmitted
-        | OwnerEntryRefusal::OutsideOwnerLocalSet => Some(reason),
+        | OwnerEntryRefusal::OutsideOwnerLocalSet
+        | OwnerEntryRefusal::VariableOp => Some(reason),
         OwnerEntryRefusal::SectionRefused
         | OwnerEntryRefusal::ProofMismatch
         | OwnerEntryRefusal::DebugOnNextCall => None,
@@ -1889,7 +1893,7 @@ fn assert_owner_runs_whole_under_its_ticket(
         .eval_str(&format!("(setq p4-ref-fn {function_form})"))
         .expect("thread function");
     assert_eq!(
-        super::owner_local::entry_refusal_for_test(function),
+        super::owner_local::entry_refusal_for_test(ctx, function),
         admission_answer(reason),
         "{reason:?}: the entry admission's answer for {function_form}"
     );
@@ -1994,6 +1998,35 @@ fn owner_entry_refusal_outside_owner_local_set_runs_whole_under_the_ticket() {
     ctx.green_teardown();
 }
 
+/// PVM step 5a: a byte-code thread function whose other opcodes are all
+/// owner-local but which `setq`s a special (`Bvarset`) is refused with
+/// `:variable-op` (`:varset`), and runs whole under the owner's ticket.
+/// `(lambda () (prog1 (p4-ref-count 1000) (setq p4-ref-fn p4-ref-fn)))`,
+/// hand-assembled: Const0, Const1, Bcall1, Bvarref2, Bvarset2, Return.
+#[test]
+fn owner_entry_refusal_variable_op_runs_whole_under_the_ticket() {
+    use super::driver_core::VarOpRefusal;
+    let mut ctx = with_prelude();
+    let before = ctx.parallel_turn_stats_snapshot().unwrap_or_default();
+    assert_owner_runs_whole_under_its_ticket(
+        &mut ctx,
+        "(p4-bc 0 '(192 193 33 10 18 135) [p4-ref-count 1000 p4-ref-fn] 3)",
+        OwnerEntryRefusal::VariableOp,
+    );
+    let function = ctx.eval_str("p4-ref-fn").expect("thread function");
+    assert_eq!(
+        super::owner_local::entry_var_op_refusal_for_test(&ctx, function),
+        Some(VarOpRefusal::Set)
+    );
+    let after = ctx.parallel_turn_stats_snapshot().expect("an open era");
+    let varset = super::driver_core::VarBodyOp::VarSet as usize;
+    assert_eq!(
+        after.var_body_refusals[varset] - before.var_body_refusals[varset],
+        1
+    );
+    ctx.green_teardown();
+}
+
 /// PVM step 4: an admitted owner whose section cannot be entered (its detach
 /// found no collect-root epoch, the real `MissingEpoch` refusal and its
 /// recovery, forced by the test hook) runs whole under its ticket.
@@ -2073,7 +2106,7 @@ fn owner_entry_refusal_debug_on_next_call_enters_the_debugger_for_the_thread_fun
         .eval_str(&format!("(setq p4-ref-fn {DEBUG_ROW_THUNK})"))
         .expect("thread function");
     assert_eq!(
-        super::owner_local::entry_refusal_for_test(function),
+        super::owner_local::entry_refusal_for_test(&ctx, function),
         None,
         "the entry admission takes the thunk"
     );
@@ -2187,7 +2220,7 @@ fn owner_entry_refusal_debug_on_next_call_armed_by_an_exiting_creator_matches_gn
         .eval_str("(symbol-function 'dnc-target)")
         .expect("dnc-target");
     assert_eq!(
-        super::owner_local::entry_refusal_for_test(target),
+        super::owner_local::entry_refusal_for_test(&ctx, target),
         None,
         "the entry admission takes dnc-target"
     );
@@ -2258,8 +2291,9 @@ fn count_escapes(escapes: &[CallEscape], which: CallEscape) -> usize {
 /// the memo in its shared `LazyGnuCode`, not by scanning its instructions
 /// on every call. 5000 calls of `p4-s2a-ident` from an owner scan two
 /// callees once each (the thunk's callee `p4-s2a-loop` and `p4-s2a-ident`,
-/// each warmed by one cold-admission ticket); without the memo the scan runs
-/// on every call (>= 5000).
+/// each warmed by one cold-admission ticket), plus the fresh thunk itself at
+/// its entry (policy generation 5: entry and callee share one rule and
+/// memo); without the memo the scan runs on every call (>= 5000).
 ///
 /// Then the admission policy generation is bumped (as a commit that widens
 /// or narrows the owner-local set would): the memos read as unknown, each
@@ -2282,14 +2316,20 @@ fn s2a_owner_admission_is_memoized_per_callee_and_per_policy_generation() {
         let out = eval_printed(&mut ctx, "(p4-run 'p4-s2a-loop 5000 1)");
         assert_eq!(out, "(5000 t)", "round {round}");
         let scans = callee_admission_scans_for_test() - before;
-        assert_eq!(scans, 2, "round {round}: one scan per callee, not per call");
+        // The thunk `p4-run` makes is a fresh function, classified once at its
+        // entry (the same rule and memo, `owner_ports::admission_at_stop`).
+        assert_eq!(
+            scans, 3,
+            "round {round}: one scan per function, not per call"
+        );
         let escapes = super::owner_local::take_call_escapes_for_test();
         assert_eq!(
             escapes,
             [CallEscape::ColdAdmission, CallEscape::ColdAdmission],
             "round {round}: each callee warms once under a ticket"
         );
-        // The memo of this generation is now warm: a second run scans nothing.
+        // The memo of this generation is now warm: a second run scans only
+        // its fresh thunk.
         let before = callee_admission_scans_for_test();
         assert_eq!(
             eval_printed(&mut ctx, "(p4-run 'p4-s2a-loop 5000 1)"),
@@ -2297,7 +2337,7 @@ fn s2a_owner_admission_is_memoized_per_callee_and_per_policy_generation() {
         );
         assert_eq!(
             callee_admission_scans_for_test() - before,
-            0,
+            1,
             "round {round}"
         );
         assert_eq!(
@@ -2399,22 +2439,25 @@ fn s2a_owners_racing_the_first_call_of_a_cold_callee_agree() {
 /// own contract.
 #[test]
 fn s2a_owner_admission_memo_publishes_across_threads() {
-    use crate::emacs_core::eval::parallel_exec::owner_ports::OWNER_ADMISSION_POLICY;
+    use crate::emacs_core::eval::parallel_exec::owner_ports::{MemoAnswer, OwnerAdmissionKey};
     use neovm_value::tagged::bytecode::chunk::LazyGnuCode;
     let cell = std::sync::Arc::new(LazyGnuCode::new());
+    let refused = OwnerAdmissionKey::at(1)
+        .word(MemoAnswer::Refused)
+        .expect("a refusal fits a memo word");
     let reader = {
         let cell = std::sync::Arc::clone(&cell);
         std::thread::spawn(move || {
-            while cell.peek_owner_admission(OWNER_ADMISSION_POLICY).is_none() {
+            while cell.owner_admission_word() == 0 {
                 std::hint::spin_loop();
             }
-            cell.peek_owner_admission(OWNER_ADMISSION_POLICY)
+            cell.owner_admission_word()
         })
     };
-    // SAFETY: a refusal (`false`) is always a sound answer; no code runs
-    // from this empty cell.
-    unsafe { cell.publish_owner_admission(OWNER_ADMISSION_POLICY, false) };
-    assert_eq!(reader.join().expect("reader"), Some(false));
+    // SAFETY: a refusal is always a sound answer; no code runs from this
+    // empty cell.
+    unsafe { cell.publish_owner_admission_word(refused) };
+    assert_eq!(reader.join().expect("reader"), refused);
 }
 
 /// Callees for the S2b rows (each 0- or 1-argument, hand-assembled as the
@@ -4289,8 +4332,10 @@ fn a3_cons_list_bodies_run_owner_locally_on_the_production_policy() {
 #[test]
 fn a3_a_cons_body_refused_under_generation_two_is_rescanned_and_admitted() {
     use super::super::parallel_exec::owner_ports::{
-        CalleeAdmission, OWNER_ADMISSION_POLICY, peek_callee_admission,
+        CalleeAdmission, MemoAnswer, OWNER_ADMISSION_POLICY, OwnerAdmissionKey,
+        memo_answer_for_test, peek_callee_admission,
     };
+    use super::super::parallel_exec::plain_reads::ShapeView;
     use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
     use neovm_value::tagged::bytecode::chunk::OwnerAdmissionGeneration;
     let mut ctx = with_prelude();
@@ -4301,11 +4346,20 @@ fn a3_a_cons_body_refused_under_generation_two_is_rescanned_and_admitted() {
         .bytecode_data_if_materialized()
         .expect("p4-a1-cons is compiled");
     let lazy = bc.lazy_gnu_code().as_ref().expect("a decoded LazyGnuCode");
-    // SAFETY: a refusal (`false`) is always a sound answer, and it is
-    // generation 2's real answer for a body with `Cons`.
-    unsafe { lazy.publish_owner_admission(OwnerAdmissionGeneration::new(2), false) };
+    let old = OwnerAdmissionKey {
+        policy: OwnerAdmissionGeneration::new(2),
+        shape_epoch: 0,
+    };
+    // SAFETY: a refusal is always a sound answer, and it is generation 2's
+    // real answer for a body with `Cons`.
+    unsafe { lazy.publish_owner_admission_word(old.word(MemoAnswer::Refused).unwrap()) };
+    let table = ctx.plain_table_at_stop();
+    let view = ShapeView::Detached {
+        clock: table.epoch(),
+        table: Some(&table),
+    };
     assert!(
-        matches!(peek_callee_admission(bc), CalleeAdmission::Cold),
+        matches!(peek_callee_admission(bc, &view), CalleeAdmission::Cold),
         "a generation-2 refusal reads as unknown under {OWNER_ADMISSION_POLICY:?}"
     );
     let out = eval_printed(
@@ -4315,8 +4369,8 @@ fn a3_a_cons_body_refused_under_generation_two_is_rescanned_and_admitted() {
     );
     assert_eq!(out, "(t t)");
     assert_eq!(
-        lazy.peek_owner_admission(OWNER_ADMISSION_POLICY),
-        Some(true),
+        memo_answer_for_test(bc, OwnerAdmissionKey::current(&ctx.obarray)),
+        Some(MemoAnswer::Admitted),
         "the owner's first call re-scanned the body and admitted it"
     );
     let _ = super::owner_local::take_call_escapes_for_test();
@@ -4332,7 +4386,7 @@ fn a3_cons_field_writes_and_the_cons_primitive_stay_refused() {
     use super::super::parallel_exec::dispatch::{
         AdmissionContext, admits_owner_slot, primitive_slot_by_name,
     };
-    use super::super::parallel_exec::owner_ports::admits_owner_local;
+    use super::super::parallel_exec::owner_ports::static_ops_admit_for_test as admits_owner_local;
     use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
     let mut ctx = with_prelude();
     a1_define(&mut ctx);

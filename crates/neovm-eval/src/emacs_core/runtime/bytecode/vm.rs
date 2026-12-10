@@ -2384,14 +2384,16 @@ pub(crate) fn owner_uncached_resolutions_for_test() -> u64 {
     OWNER_UNCACHED_RESOLUTIONS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// What an owner call plan is valid under: the canonical function clock and
-/// the owner admission policy generation, both read ONCE by the resolution,
+/// What an owner call plan is valid under: the canonical function clock, the
+/// owner admission policy generation and the World's variable-shape clock
+/// (the admission memo's key, PVM step 5a), all read ONCE by the resolution,
 /// BEFORE it reads the cell. Every plan built from that resolution (in
 /// `owner_resolve_call_target` or in `owner_primitive_arm`) is recorded under
 /// this one stamp, never under values reloaded later.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct OwnerPlanStamp {
     function_epoch: u64,
+    shape_epoch: u64,
     admission: u8,
 }
 
@@ -2399,6 +2401,7 @@ impl OwnerPlanStamp {
     /// Main's monomorph binds this and never reads it.
     const UNUSED: Self = Self {
         function_epoch: 0,
+        shape_epoch: 0,
         admission: 0,
     };
 }
@@ -2439,10 +2442,11 @@ enum OwnerCallPlan {
 /// a Main-mode entry is proven iterative-enterable, not owner-admissible.
 ///
 /// Keyed on the bare-symbol designator, `nargs`, the CANONICAL function
-/// clock (`ObarrayView::canonical_function_epoch`, loaded before resolving)
-/// and the owner admission policy generation. Every function-cell write by
-/// any holder moves the clock, so a hit is the plan a fresh resolution would
-/// produce; the callee is reachable from the unchanged cell, so the entry
+/// clock (`ObarrayView::canonical_function_epoch`, loaded before resolving),
+/// the owner admission policy generation and the variable-shape clock (an
+/// admission can depend on variable shapes, PVM step 5a). Every
+/// function-cell write by any holder moves the clock, so a hit is the plan a
+/// fresh resolution would produce; the callee is reachable from the unchanged cell, so the entry
 /// never names a freed object while the clock matches (Main's argument).
 ///
 /// INVARIANT (the GC soundness of this slot rests on it): a plan is recorded
@@ -3375,49 +3379,131 @@ impl<'a> Vm<'a> {
         self.owner.as_mut()?.alloc_cons(car, cdr)
     }
 
-    /// Owner mode, between tickets (PVM step 5a): SYM's value through the
-    /// one owner read accessor, or why the read takes a ticket (counted by
-    /// the port).
-    #[inline(always)]
+    /// Owner mode, between tickets (PVM step 5a): SYM's value through this
+    /// owner's published shape table, for a `varref` its resolved slot did
+    /// not serve (`plain_reads::owner_read_resolved`); or why the read takes
+    /// a ticket.
+    #[cold]
+    #[inline(never)]
     fn owner_plain_ref(
         &mut self,
         sym: SymId,
-    ) -> Result<Value, crate::emacs_core::eval::parallel_entry::driver_core::PlainRefusal> {
+    ) -> Result<Value, crate::emacs_core::eval::parallel_exec::plain_reads::PendingVarOpRefusal>
+    {
+        use crate::emacs_core::eval::parallel_entry::driver_core::{PlainRefusal, VarOpRefusal};
+        use crate::emacs_core::eval::parallel_exec::plain_reads::PendingVarOpRefusal;
         let ctx: &crate::emacs_core::eval::Context = self.ctx;
         match self.owner.as_mut() {
             Some(port) => port.plain_ref(ctx, sym),
-            None => {
-                Err(crate::emacs_core::eval::parallel_entry::driver_core::PlainRefusal::Unadmitted)
-            }
+            None => Err(PendingVarOpRefusal::Settled(VarOpRefusal::Ref(
+                PlainRefusal::Unadmitted,
+            ))),
         }
     }
 
-    /// Owner mode, under the `VarRef`'s ticket (PVM step 5a): the serial
-    /// read. A stale shape table is republished first, at this stop, so the
-    /// owner's next read revalidates against the World's current shape.
+    /// The owner-read table at this stop and its view: republished first
+    /// when the World's shape clock moved past it (PVM step 5a). Owner mode,
+    /// attached under a ticket.
+    fn owner_plain_table_at_stop(
+        &self,
+    ) -> std::sync::Arc<crate::emacs_core::eval::parallel_exec::plain_reads::PlainAdmissionTable>
+    {
+        self.ctx.plain_table_at_stop()
+    }
+
+    /// Owner mode, detached (PVM step 5a): an owner's `varref` without a
+    /// ticket. First the slot its body's admission resolved
+    /// ([`plain_reads::owner_read_resolved`]: one clock compare, the slab,
+    /// the canonical word), then the port's table read; `Err` is the reason
+    /// the `VarRef` arm takes its ticket.
+    ///
+    /// `#[cold]` and `#[inline(never)]` on purpose, although this is the
+    /// owner's hot read: both attributes shape how fat LTO lays out
+    /// `run_interpreter_driver`'s dispatch loop around the `VarRef` arm, and
+    /// every owner opcode pays for that layout. Measured on the perf island
+    /// (shipping `--release`, Ir per loop iteration, owner, a lexical loop
+    /// with no variable op / a loop reading a `defvar`):
+    /// - the arm's read inlined (1e4dc98a67): 224 / 307;
+    /// - this helper `#[inline(never)]` without `#[cold]`: 223-226 / 318;
+    /// - this helper `#[cold] #[inline(never)]`: 195-198 / 288-289;
+    /// - before PVM step 5a, for reference: 208 / 273 (the body ran under a
+    ///   ticket on Main's interpreter).
+    /// A release-fast build of the same source shows none of this, so the
+    /// numbers are layout, not work. The attributes are pinned in
+    /// `protected_inline_boundary.list`; re-measure before changing either.
+    ///
+    /// [`plain_reads::owner_read_resolved`]: crate::emacs_core::eval::parallel_exec::plain_reads::owner_read_resolved
+    #[cold]
+    #[inline(never)]
+    fn owner_var_ref_detached(
+        &mut self,
+        func: &ByteCodeFunction,
+        idx: u16,
+        sym: SymId,
+    ) -> Result<Value, crate::emacs_core::eval::parallel_exec::plain_reads::PendingVarOpRefusal>
+    {
+        if let Some(value) =
+            crate::emacs_core::eval::parallel_exec::plain_reads::owner_read_resolved(
+                func, idx, sym, self.ctx,
+            )
+        {
+            return Ok(value);
+        }
+        self.owner_plain_ref(sym)
+    }
+
+    /// Owner mode, under the `VarRef`'s ticket (PVM step 5a): settle and
+    /// count why the read took the ticket (a stale table is republished at
+    /// this stop, so the owner's next read revalidates against the World's
+    /// current shape), then the serial read.
     #[cold]
     #[inline(never)]
     fn owner_var_ref_under_ticket(
         &mut self,
+        func: &ByteCodeFunction,
         sym: SymId,
-        refusal: crate::emacs_core::eval::parallel_entry::driver_core::PlainRefusal,
+        pending: crate::emacs_core::eval::parallel_exec::plain_reads::PendingVarOpRefusal,
     ) -> EvalResult {
-        if refusal
-            == crate::emacs_core::eval::parallel_entry::driver_core::PlainRefusal::StaleGeneration
-        {
-            self.ctx.publish_plain_admission_if_stale();
-        }
+        use crate::emacs_core::eval::parallel_entry::driver_core::{PlainRefusal, VarOpRefusal};
+        use crate::emacs_core::eval::parallel_exec::plain_reads::ShapeView;
+        let table = self.owner_plain_table_at_stop();
+        let view = ShapeView::AtStop {
+            table: &table,
+            obarray: &self.ctx.obarray,
+        };
+        let reason = match pending.settle(&view) {
+            VarOpRefusal::Ref(reason) => reason,
+            // A read never settles to a write; count it as unadmitted.
+            VarOpRefusal::Set | VarOpRefusal::Bind | VarOpRefusal::Unbind => {
+                PlainRefusal::Unadmitted
+            }
+        };
+        // This is a stop: re-warm the running function's memo under the key
+        // in force, so the rest of this frame reads through its resolved
+        // slots again when the shape change did not touch its variables
+        // (after a `:stale-generation` read the memo was a stale clock's).
+        func.warm_owner_admission(&view);
+        drop(table);
+        self.owner_note_plain_refusal(reason);
         self.fast_path_var_ref(sym)
     }
 
-    /// Owner mode (PVM step 5a): count why a `setq` of SYM takes its ticket.
+    /// Owner mode, under the `setq`'s ticket (PVM step 5a): count why it
+    /// took the ticket (`plain_reads::owner_plain_set_refusal`).
     #[cold]
     #[inline(never)]
     fn owner_note_plain_set(&mut self, sym: SymId) {
-        let ctx: &crate::emacs_core::eval::Context = self.ctx;
-        if let Some(port) = self.owner.as_mut() {
-            port.note_plain_set(ctx, sym);
-        }
+        use crate::emacs_core::eval::parallel_exec::plain_reads::{
+            ShapeView, owner_plain_set_refusal,
+        };
+        let table = self.owner_plain_table_at_stop();
+        let view = ShapeView::AtStop {
+            table: &table,
+            obarray: &self.ctx.obarray,
+        };
+        let reason = owner_plain_set_refusal(&view, self.ctx.owner.slab(), sym);
+        drop(table);
+        self.owner_note_plain_refusal(reason);
     }
 
     /// Owner mode (PVM step 5a): count a variable operation that always
@@ -3547,6 +3633,9 @@ impl<'a> Vm<'a> {
     ) {
         use crate::emacs_core::eval::parallel_entry::escape_class::classify_callee_escape;
         let attribution = classify_callee_escape(self.ctx, func_val, Some(escape));
+        if let crate::emacs_core::bytecode::owner_mode::CallEscape::VariableOp(pending) = escape {
+            self.owner_settle_var_body_refusal(func_val, pending);
+        }
         if let Some(port) = &mut self.owner {
             port.set_active_escape_attribution(attribution);
         }
@@ -3792,6 +3881,7 @@ impl<'a> Vm<'a> {
         // is recorded under THAT stamp (see `canonical_function_epoch`).
         let stamp = OwnerPlanStamp {
             function_epoch: self.ctx.obarray.canonical_function_epoch(),
+            shape_epoch: self.ctx.obarray.variable_shape_epoch(),
             admission: crate::emacs_core::eval::parallel_exec::owner_ports::owner_admission_policy(
             )
             .get(),
@@ -3879,6 +3969,24 @@ impl<'a> Vm<'a> {
     #[cold]
     #[inline(never)]
     fn owner_warm_callee(&mut self, func_val: Value, nargs: usize) {
+        if let Some(code) = self.owner_bytecode_callee_under_ticket(func_val) {
+            // The iterative cell first: its probe decodes, and the owner memo
+            // summarizes the decoded instructions.
+            if self.can_enter_interpreter_frame_iteratively(code, nargs) {
+                let ctx: &crate::emacs_core::eval::Context = self.ctx;
+                if let Some(port) = &mut self.owner {
+                    port.warm_callee(ctx, code);
+                }
+            }
+        }
+    }
+
+    /// Owner mode, under a ticket: the byte-code function `func_val`
+    /// designates (directly or through its symbol's function cell).
+    fn owner_bytecode_callee_under_ticket(
+        &self,
+        func_val: Value,
+    ) -> Option<&'static ByteCodeFunction> {
         let callee = match func_val.kind() {
             ValueKind::Veclike(VecLikeType::ByteCode) => Some(func_val),
             ValueKind::Symbol(sym_id) => self
@@ -3888,14 +3996,40 @@ impl<'a> Vm<'a> {
                 .filter(|cell| cell.veclike_type() == Some(VecLikeType::ByteCode)),
             _ => None,
         };
-        if let Some(code) = callee.and_then(|value| value.bytecode_data_if_materialized()) {
-            // The iterative cell first: its probe decodes, and the owner memo
-            // summarizes the decoded instructions.
-            if self.can_enter_interpreter_frame_iteratively(code, nargs)
-                && let Some(port) = &mut self.owner
-            {
-                port.warm_callee(code);
-            }
+        callee.and_then(|value| value.bytecode_data_if_materialized())
+    }
+
+    /// Owner mode, under the whole-callee ticket a variable opcode refusal
+    /// took (PVM step 5a): settle the reason at this stop (a stale table is
+    /// republished first; an unlisted `varref` is classified), memoize the
+    /// callee's answer under the key in force when the refusal came from a
+    /// stale or unlisted classification, and count it.
+    #[cold]
+    #[inline(never)]
+    fn owner_settle_var_body_refusal(
+        &mut self,
+        func_val: Value,
+        pending: crate::emacs_core::eval::parallel_exec::plain_reads::PendingVarOpRefusal,
+    ) {
+        use crate::emacs_core::eval::parallel_entry::driver_core::{PlainRefusal, VarOpRefusal};
+        use crate::emacs_core::eval::parallel_exec::plain_reads::{PendingVarOpRefusal, ShapeView};
+        let table = self.owner_plain_table_at_stop();
+        let view = ShapeView::AtStop {
+            table: &table,
+            obarray: &self.ctx.obarray,
+        };
+        let refusal = pending.settle(&view);
+        if matches!(
+            pending,
+            PendingVarOpRefusal::Unlisted(_)
+                | PendingVarOpRefusal::Settled(VarOpRefusal::Ref(PlainRefusal::StaleGeneration))
+        ) && let Some(code) = self.owner_bytecode_callee_under_ticket(func_val)
+        {
+            code.warm_owner_admission(&view);
+        }
+        drop(table);
+        if let Some(port) = &mut self.owner {
+            port.note_var_body_refusal(refusal);
         }
     }
 
@@ -3925,7 +4059,12 @@ impl<'a> Vm<'a> {
             ),
             Some(true) => {
                 use crate::emacs_core::eval::parallel_exec::owner_ports::CalleeAdmission;
-                match self.owner.as_mut().map(|port| port.admits_callee(code)) {
+                let ctx: &crate::emacs_core::eval::Context = self.ctx;
+                match self
+                    .owner
+                    .as_mut()
+                    .map(|port| port.admits_callee(ctx, code))
+                {
                     Some(CalleeAdmission::Admitted) => (
                         ResolvedStackCallTarget::Interpreter {
                             call: PreparedInterpreterCall::new(callee, code),
@@ -3935,6 +4074,10 @@ impl<'a> Vm<'a> {
                     Some(CalleeAdmission::Cold) => (
                         ResolvedStackCallTarget::Generic,
                         Some(CallEscape::ColdAdmission),
+                    ),
+                    Some(CalleeAdmission::VariableOp(pending)) => (
+                        ResolvedStackCallTarget::Generic,
+                        Some(CallEscape::VariableOp(pending)),
                     ),
                     Some(CalleeAdmission::Refused) | None => (
                         ResolvedStackCallTarget::Generic,
@@ -7381,15 +7524,21 @@ impl<'a> Vm<'a> {
                             vm_profile::bump_varref(name_id, class, via_alias);
                         }
                         // Owner mode (PVM step 5a): an admitted plain
-                        // special is read between tickets through the one
-                        // owner accessor (`parallel_exec::plain_reads`); any
+                        // special is read between tickets through the slot
+                        // its body's admission resolved (one clock compare,
+                        // the slab, the canonical word), else through the
+                        // published table (`parallel_exec::plain_reads`); any
                         // other shape, a void value or a stale shape table
-                        // is the serial read under a ticket.
+                        // is the serial read under a ticket, which counts
+                        // why. Every refusal count of the four variable
+                        // opcodes is taken under `OWNER &&
+                        // !self.owner_attached`: exactly when the op takes a
+                        // ticket from owner mode.
                         let val = if OWNER && !self.owner_attached {
-                            match self.owner_plain_ref(name_id) {
+                            match self.owner_var_ref_detached(func, *idx, name_id) {
                                 Ok(value) => value,
-                                Err(refusal) => {
-                                    vm_try!(self.owner_var_ref_under_ticket(name_id, refusal))
+                                Err(pending) => {
+                                    vm_try!(self.owner_var_ref_under_ticket(func, name_id, pending))
                                 }
                             }
                         } else {
@@ -7402,11 +7551,17 @@ impl<'a> Vm<'a> {
                         let val = stk!().pop().unwrap_or(Value::NIL);
                         // Owner mode (PVM step 5a): a `setq` is never
                         // owner-local (`PlainRefusal::GlobalWrite` until step
-                        // 10, `BindingLocalSet` until 5c). The ticket comes
-                        // first and carries VAL, which is off the published
-                        // prefix now; the general store below runs attached.
-                        if OWNER {
-                            self.owner_note_plain_set(name_id);
+                        // 10, `BindingLocalSet` until 5c), and a body with
+                        // one is not admitted (`owner_ports::body_verdict`):
+                        // this arm is the fail-safe. The ticket comes first
+                        // and carries VAL, which is off the published prefix
+                        // now; the reason is counted under it, and the
+                        // general store below runs attached.
+                        if OWNER && !self.owner_attached {
+                            debug_assert!(
+                                false,
+                                "an owner-local body ran a `varset`: the admission rule (`owner_ports::body_verdict`) refuses every body with one; this arm is the release fail-safe"
+                            );
                             publish_phase!();
                             self.owner_ticket_begin_for_op(
                                 &val,
@@ -7415,6 +7570,7 @@ impl<'a> Vm<'a> {
                                 owner_dispatches,
                             );
                             rejoin_phase_raw!();
+                            self.owner_note_plain_set(name_id);
                         }
                         // A plain cell is one store that cannot reach a safe
                         // point, so it needs none of the frame rooting below;
@@ -7462,9 +7618,15 @@ impl<'a> Vm<'a> {
                         // reason.
                         release_bytecode_frame(self.ctx, bc_position);
                         // Owner mode (PVM step 5a): a bind is never
-                        // owner-local yet (5b). The ticket comes first and
-                        // carries VAL, which is off the published prefix.
-                        if OWNER {
+                        // owner-local yet (5b), and a body with one is not
+                        // admitted: this arm is the fail-safe. The ticket
+                        // comes first and carries VAL, which is off the
+                        // published prefix.
+                        if OWNER && !self.owner_attached {
+                            debug_assert!(
+                                false,
+                                "an owner-local body ran a `varbind`: the admission rule (`owner_ports::body_verdict`) refuses every body with one; this arm is the release fail-safe"
+                            );
                             self.owner_note_plain_refusal(
                                 crate::emacs_core::eval::parallel_entry::driver_core::PlainRefusal::Bind,
                             );
@@ -7495,8 +7657,14 @@ impl<'a> Vm<'a> {
                         // mirror: publish the active frame's position first.
                         release_bytecode_frame(self.ctx, bc_position);
                         // Owner mode (PVM step 5a): an unbind is never
-                        // owner-local yet (5b); `vm_try!` takes its ticket.
-                        if OWNER {
+                        // owner-local yet (5b), and a body with one is not
+                        // admitted: this arm is the fail-safe. `vm_try!`
+                        // takes its ticket.
+                        if OWNER && !self.owner_attached {
+                            debug_assert!(
+                                false,
+                                "an owner-local body ran a `unbind`: the admission rule (`owner_ports::body_verdict`) refuses every body with one; this arm is the release fail-safe"
+                            );
                             self.owner_note_plain_refusal(
                                 crate::emacs_core::eval::parallel_entry::driver_core::PlainRefusal::Unbind,
                             );
@@ -13646,7 +13814,7 @@ fn resolve_switch_target(
 ///
 /// When `read-positioning-symbols` wraps constants as symbol-with-pos,
 /// we transparently unwrap to the bare symbol SymId.
-fn sym_id_at(constants: &[Value], idx: u16) -> SymId {
+pub(crate) fn sym_id_at(constants: &[Value], idx: u16) -> SymId {
     constants
         .get(idx as usize)
         .and_then(|v| {

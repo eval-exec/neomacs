@@ -35,18 +35,23 @@
 //! resting on the standing stop until 1b), `debug-on-next-call` through the
 //! port's snapshot taken under the last ticket (never the World's forwarded
 //! Boolean), the callee's admission cell
-//! (peeked, never written), an admitted plain special's canonical word and
-//! the World's variable-shape clock (PVM step 5a, `plain_reads`: atomic
-//! loads resting on the same stop), the Context's own `bc_buf`, `bc_frames`,
+//! (peeked; written only to renew an "admitted reads" answer at the current
+//! shape clock, `ByteCodeFunctionExt::renew_owner_admission`), an admitted
+//! plain special's canonical word, its resolved slot and the World's
+//! variable-shape clock (PVM step 5a, `plain_reads`: atomic loads resting on
+//! the same stop), the Context's own `bc_buf`, `bc_frames`,
 //! specpdl, backtrace and `symbol_bytecode_call_cache` (owner-private), and
 //! the arguments of an admitted subr (immediates, or a header word / cons
 //! field of a rooted object). The audit per arm is in the step (1) READY.
 
 use super::chunk::ByteCodeFunction;
 use crate::emacs_core::eval::Context;
-use crate::emacs_core::eval::parallel_entry::driver_core::{EscapeAttribution, PlainRefusal};
+use crate::emacs_core::eval::parallel_entry::driver_core::{
+    EscapeAttribution, PlainRefusal, VarOpRefusal,
+};
 use crate::emacs_core::eval::parallel_exec::fixnum_kernel::PrimitiveArm;
 use crate::emacs_core::eval::parallel_exec::owner_ports::CalleeAdmission;
+use crate::emacs_core::eval::parallel_exec::plain_reads::PendingVarOpRefusal;
 use neovm_value::error::Flow;
 use neovm_value::intern::SymId;
 use neovm_value::tagged::gc::{HeapIdentity, MutatorEntry};
@@ -145,6 +150,11 @@ pub(crate) enum CallEscape {
     /// (`env`, `&rest`, dynamic params, `max_stack > ITERATIVE_FRAME_LIMIT`,
     /// unsealed/unverified, an opcode outside the owner-local set).
     Ineligible,
+    /// The owner-local admission refuses a variable opcode (PVM step 5a): a
+    /// `varset`, `varbind` or `unbind`, or a `varref` of a variable the
+    /// shape table refuses. The callee runs whole under ONE ticket, which
+    /// settles the reason and counts it (`:var-body-refusals`).
+    VariableOp(PendingVarOpRefusal),
     /// `nargs` outside `required..=nonrest`: serial signals with exact backtrace.
     WrongNargs,
     /// The call would pass `max-lisp-eval-depth`: the serial call raises
@@ -224,14 +234,14 @@ pub(crate) trait OwnerVmPort {
     fn lifecycle_closing(&mut self) -> bool;
 
     /// Whether a byte-code callee whose iterative admission is already known
-    /// may run owner-locally (every opcode in the owner-local set, no
-    /// captured environment), read without writing: `Cold` when its memo for
-    /// the admission policy in force is not written yet.
-    fn admits_callee(&mut self, code: &ByteCodeFunction) -> CalleeAdmission;
+    /// may run owner-locally (`owner_ports::peek_callee_admission`: the rule
+    /// through the memo, read against this owner's published shape table):
+    /// `Cold` when its memo for the key in force is not written yet.
+    fn admits_callee(&mut self, ctx: &Context, code: &ByteCodeFunction) -> CalleeAdmission;
 
     /// Under a ticket: memoize the callee's owner-local admission for the
-    /// policy in force, so the next classification between tickets reads it.
-    fn warm_callee(&mut self, code: &ByteCodeFunction);
+    /// key in force, so the next classification between tickets reads it.
+    fn warm_callee(&mut self, ctx: &Context, code: &ByteCodeFunction);
 
     /// A new cons `(CAR . CDR)` from the owner's allocation book, between
     /// tickets (ALLOCATION A1). `None`: the book missed (and asked for a
@@ -259,19 +269,20 @@ pub(crate) trait OwnerVmPort {
         args: &[Value],
     ) -> Option<Result<Value, neovm_value::tagged::gc::RendezvousError>>;
 
-    /// PVM step 5a: SYM's value for this owner, read between tickets
-    /// through the one owner read accessor
-    /// (`parallel_exec::plain_reads::owner_plain_read`), or why the `varref`
-    /// takes a ticket. A refusal is counted.
-    fn plain_ref(&mut self, ctx: &Context, sym: SymId) -> Result<Value, PlainRefusal>;
+    /// PVM step 5a: SYM's value for this owner, read between tickets through
+    /// this owner's published shape table
+    /// (`parallel_exec::plain_reads::owner_plain_read`), for a `varref` its
+    /// resolved slot did not serve; or why the `varref` takes a ticket.
+    /// Counts nothing: the ticket counts the settled reason.
+    fn plain_ref(&mut self, ctx: &Context, sym: SymId) -> Result<Value, PendingVarOpRefusal>;
 
-    /// PVM step 5a: count why a `setq` of SYM takes its ticket (never
-    /// owner-local in 5a).
-    fn note_plain_set(&mut self, ctx: &Context, sym: SymId);
-
-    /// PVM step 5a: count a variable operation that takes its ticket
-    /// (`varbind`, `unbind`).
+    /// PVM step 5a: count a variable operation that took a ticket from owner
+    /// mode (a refused `varref`, and every `varset`, `varbind`, `unbind`).
     fn note_plain_refusal(&mut self, refusal: PlainRefusal);
+
+    /// PVM step 5a: count a byte-code body that ran whole under one ticket
+    /// because of a variable opcode.
+    fn note_var_body_refusal(&mut self, refusal: VarOpRefusal);
 
     /// A `Call` took the ticket path, for this reason.
     fn note_call_escape(&mut self, escape: CallEscape);

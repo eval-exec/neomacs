@@ -2209,14 +2209,10 @@ impl Context {
     ) {
         let world = Arc::clone(&self.obarray.lease.0);
         let mut table = world.thread_projections.borrow_mut();
-        self.obarray.with_dispatch_write(|obarray| {
-            for &(id, plan) in cells {
-                obarray.project_admitted_cell(id, plan, &mut table);
-            }
-            // Every cell's shape is new: one clock move for the whole
-            // admission (PVM step 5a), not one per cell.
-            obarray.note_variable_shape_change();
-        });
+        // One shape-clock move for the whole admission (PVM step 5a), not one
+        // per cell.
+        self.obarray
+            .with_dispatch_write(|obarray| obarray.project_admitted_cells(cells, &mut table));
     }
 
     /// Enter this World's projection scope, so its obarray births symbols

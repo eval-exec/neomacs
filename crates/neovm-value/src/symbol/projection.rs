@@ -457,11 +457,26 @@ impl Obarray {
         made
     }
 
+    /// Admission's projection of CELLS, each as its plan says
+    /// ([`Self::project_admitted_cell`]), then one move of the variable-shape
+    /// clock for the whole admission (PVM step 5a): every cell's shape is new.
+    /// Allocates nothing once TABLE is reserved.
+    #[doc(hidden)]
+    pub fn project_admitted_cells(
+        &mut self,
+        cells: &[(SymId, AdmissionPlanCell)],
+        table: &mut ThreadProjectionTable,
+    ) {
+        for &(id, plan) in cells {
+            self.project_admitted_cell(id, plan, table);
+        }
+        self.note_variable_shape_change();
+    }
+
     /// Admission's projection of ID's cell, as PLAN said: onto a descriptor
     /// TABLE issues (complete before the cell is redirected), or onto VOID.
     /// Allocates nothing once TABLE is reserved.
-    #[doc(hidden)]
-    pub fn project_admitted_cell(
+    fn project_admitted_cell(
         &mut self,
         id: SymId,
         plan: AdmissionPlanCell,

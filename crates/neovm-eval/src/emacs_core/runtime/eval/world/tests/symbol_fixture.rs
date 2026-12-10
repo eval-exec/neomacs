@@ -249,7 +249,7 @@ impl Context {
                 // Use admission's actual plan: projecting an owned UNBOUND
                 // word would issue a private descriptor instead of shared VOID.
                 let plan = obarray.admission_plan(id).unwrap();
-                obarray.project_admitted_cell(id, plan, &mut table);
+                obarray.project_admitted_cells(&[(id, plan)], &mut table);
             });
         }
         let heap = world.tagged_heap.root().as_ptr();

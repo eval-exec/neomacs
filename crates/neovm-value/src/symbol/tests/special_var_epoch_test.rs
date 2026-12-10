@@ -137,3 +137,27 @@ fn special_var_epoch_test_support_preparation_uses_its_owner() {
         ob.prepare_initial_nonmember_for_test(id, false);
     });
 }
+
+/// PVM step 5a r1 LOW-1: interning a keyword makes it a `NoWrite` constant,
+/// a variable-shape change, and moves the shape clock even when the cell was
+/// never on the VOID projection (a bare obarray has none). Before the fix the
+/// clock moved only through `leave_void_projection`.
+#[test]
+fn a_keyword_made_no_write_moves_the_variable_shape_clock() {
+    let mut ob = Obarray::new();
+    let id = intern(":p5a-shape-clock-keyword");
+    let before = ob.variable_shape_epoch();
+    ob.mark_global_member(id);
+    assert_eq!(
+        ob.get_by_id(id).map(|symbol| symbol.trapped_write()),
+        Some(SymbolTrappedWrite::NoWrite)
+    );
+    assert!(
+        ob.variable_shape_epoch() > before,
+        "the keyword's NoWrite flag moved the shape clock"
+    );
+    // A second mark is a no-op: already a member, nothing changes shape.
+    let after = ob.variable_shape_epoch();
+    ob.mark_global_member(id);
+    assert_eq!(ob.variable_shape_epoch(), after);
+}

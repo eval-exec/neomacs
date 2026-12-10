@@ -183,12 +183,27 @@ pub(crate) trait ByteCodeFunctionExt {
     /// Whether the executable instructions carry a standing stack proof.
     fn executes_verified_ops(&self) -> bool;
 
-    /// Under a parallel owner's ticket: memoize the owner-local admission
-    /// policy in force over this GNU-backed function's decoded instructions
-    /// in its shared `LazyGnuCode`, so owners classify it between tickets
-    /// without scanning. A function with no lazy cell, or whose decoded
-    /// instructions are not published yet, is left as it is.
-    fn warm_owner_admission(&self);
+    /// At a stop (Main, or a parallel owner under its ticket), with VIEW the
+    /// `ShapeView::AtStop` of the current shape table: classify this
+    /// GNU-backed function under the owner-local admission rule
+    /// (`owner_ports::body_verdict`) and memoize the answer in its shared
+    /// `LazyGnuCode` under the key in force (policy generation, shape clock),
+    /// with its resolved `varref` slots, so owners classify it between
+    /// tickets without scanning. `None`, writing nothing, for a function with
+    /// no lazy cell or whose decoded instructions are not published yet.
+    fn warm_owner_admission(
+        &self,
+        view: &crate::emacs_core::eval::parallel_exec::plain_reads::ShapeView<'_>,
+    ) -> Option<crate::emacs_core::eval::parallel_exec::owner_ports::MemoAnswer>;
+
+    /// A detached owner: renew this function's "admitted reads" memo at KEY,
+    /// after checking that the published table at KEY's clock still admits
+    /// every resolved slot (`plain_reads::slots_still_admitted`). Writes the
+    /// memo word only; `false` when KEY's clock does not fit a memo word.
+    fn renew_owner_admission(
+        &self,
+        key: crate::emacs_core::eval::parallel_exec::owner_ports::OwnerAdmissionKey,
+    ) -> bool;
 
     /// Human-readable disassembly (UPPER: reads decoded policy output).
     /// Its consumer is the unit-test/diagnostic surface, so the crate-private
@@ -385,30 +400,87 @@ impl ByteCodeFunctionExt for ByteCodeFunction {
 
     #[cold]
     #[inline(never)]
-    fn warm_owner_admission(&self) {
-        let Some(lazy) = self.lazy_gnu_code().as_ref() else {
-            return;
+    fn warm_owner_admission(
+        &self,
+        view: &crate::emacs_core::eval::parallel_exec::plain_reads::ShapeView<'_>,
+    ) -> Option<crate::emacs_core::eval::parallel_exec::owner_ports::MemoAnswer> {
+        use crate::emacs_core::eval::parallel_entry::driver_core::VarOpRefusal;
+        use crate::emacs_core::eval::parallel_exec::owner_ports::{
+            BodyVerdict, MemoAnswer, OwnerAdmissionKey, body_verdict,
         };
-        let Some(decoded) = lazy.decoded_ready() else {
-            return;
+        use crate::emacs_core::eval::parallel_exec::plain_reads::{
+            PlainRefusal, ShapeView, slots_still_admitted,
         };
-        // The memo excludes the per-instance env (the readers check it):
-        // clones sharing the cell share the instructions, so the answer is
-        // theirs too.
-        let (generation, admitted) =
-            crate::emacs_core::eval::parallel_exec::owner_ports::owner_admission_of(decoded.ops());
-        if !admitted {
-            let class =
-                crate::emacs_core::eval::parallel_entry::escape_class::classify_bytecode_ops_unadmitted(
-                    decoded.ops(),
-                    self.constants().as_slice(),
-                );
-            lazy.store_owner_escape_class(generation, class as u8);
+        debug_assert!(matches!(view, ShapeView::AtStop { .. }));
+        let lazy = self.lazy_gnu_code().as_ref()?;
+        let decoded = lazy.decoded_ready()?;
+        let key = OwnerAdmissionKey::at(view.clock());
+        // The memo excludes the per-instance env (the readers check it).
+        // Clones sharing the cell share the instructions; a `varref`'s
+        // resolution is checked against each reader's own constant.
+        let answer = match body_verdict(decoded.ops(), self.constants().as_slice(), view) {
+            BodyVerdict::Admitted => MemoAnswer::Admitted,
+            BodyVerdict::Refused => {
+                let class =
+                    crate::emacs_core::eval::parallel_entry::escape_class::classify_bytecode_ops_unadmitted(
+                        decoded.ops(),
+                        self.constants().as_slice(),
+                    );
+                lazy.store_owner_escape_class(key.policy, class as u8);
+                MemoAnswer::Refused
+            }
+            BodyVerdict::VariableOp(pending) => MemoAnswer::VariableOp(pending.settle(view)),
+            BodyVerdict::AdmittedReads(fresh) => {
+                // SAFETY: every `Some` slot `body_verdict` resolved is its
+                // symbol's admitted projection in VIEW's table, which is
+                // this World's at VIEW's clock (`resolve_varref_slots`).
+                let slots = unsafe { lazy.owner_var_cells_or_init(fresh) };
+                // Slots set by an earlier admission (another clone's, or an
+                // earlier clock's) must all still hold before the word that
+                // vouches for them is published.
+                match slots_still_admitted(slots, view) {
+                    Ok(()) => MemoAnswer::AdmittedReads,
+                    Err(sym) => MemoAnswer::VariableOp(match view.varref(sym) {
+                        // Admitted through another projection than the slot
+                        // recorded: no production path re-projects an
+                        // admitted variable, and the slot cannot be replaced.
+                        Ok(_) => VarOpRefusal::Ref(PlainRefusal::Unadmitted),
+                        Err(pending) => pending.settle(view),
+                    }),
+                }
+            }
+        };
+        if let Some(word) = key.word(answer) {
+            // SAFETY: ANSWER is `body_verdict`'s answer for exactly the
+            // decoded instructions published in `lazy` and this instance's
+            // constants, under KEY; an `AdmittedReads` answer was checked
+            // against every slot the cell holds at KEY's clock just above.
+            unsafe { lazy.publish_owner_admission_word(word) };
         }
-        // SAFETY: `owner_admission_of` is the owner-local admission policy
-        // of `generation` applied to exactly the decoded instructions
-        // published in `lazy`.
-        unsafe { lazy.publish_owner_admission(generation, admitted) };
+        Some(answer)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn renew_owner_admission(
+        &self,
+        key: crate::emacs_core::eval::parallel_exec::owner_ports::OwnerAdmissionKey,
+    ) -> bool {
+        use crate::emacs_core::eval::parallel_exec::owner_ports::MemoAnswer;
+        let (Some(lazy), Some(word)) = (
+            self.lazy_gnu_code().as_ref(),
+            key.word(MemoAnswer::AdmittedReads),
+        ) else {
+            return false;
+        };
+        // SAFETY: the caller (`owner_ports::peek_callee_admission`) found
+        // this cell's memo an `AdmittedReads` answer of the current policy
+        // generation (so its instructions' static half admits them), and
+        // checked every slot the cell holds against the published table at
+        // KEY's clock (`slots_still_admitted`); the World's clock cannot move
+        // while this detached owner runs (a shape change is made at a stop).
+        unsafe { lazy.publish_owner_admission_word(word) };
+        true
     }
 
     /// Whether `executable_ops` returns instructions with a standing

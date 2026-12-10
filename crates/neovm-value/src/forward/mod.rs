@@ -79,7 +79,9 @@ pub use thread_projection::CanonicalBlv;
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use thread_projection::THREAD_PROJECTION_OFFSET;
 pub use thread_projection::ThreadProjectionTable;
-pub use thread_projection::{CanonicalArm, ThreadProjectionDescriptor, TlsIndex};
+pub use thread_projection::{
+    CanonicalArm, OwnerPlainCell, OwnerReadShape, ThreadProjectionDescriptor, TlsIndex,
+};
 
 /// Discriminant for [`LispFwd`]. Mirrors GNU `enum Lisp_Fwd_Type`
 /// (`src/lisp.h:3046-3055`). Always read the first field of any `*Fwd`

@@ -753,6 +753,13 @@ pub(crate) struct TurnStats {
     /// ran under a ticket, by [`PlainRefusal`] (PVM step 5a). Each is also
     /// one `Specials` escape in `escape_class_count`.
     pub(crate) plain_refusals: [sync::atomic::AtomicU64; PlainRefusal::COUNT],
+    /// Byte-code bodies (thread functions at entry and callees at an owner's
+    /// `Call`) that ran whole under one ticket because of a variable opcode,
+    /// by [`VarBodyOp`] (PVM step 5a). Each is also one `Specials` escape.
+    pub(crate) var_body_refusals: [sync::atomic::AtomicU64; VarBodyOp::COUNT],
+    /// The `varref` share of `var_body_refusals`, by the variable's
+    /// [`PlainRefusal`].
+    pub(crate) var_body_varref_refusals: [sync::atomic::AtomicU64; PlainRefusal::COUNT],
     /// Sum of parallel owner thread monotonic run durations, in nanoseconds.
     pub(crate) owner_run_ns_total: sync::atomic::AtomicU64,
     /// Owner-side time in each phase of a ticket taken from owner-local code
@@ -903,6 +910,56 @@ stats_reasons! {
         /// frame (`src/eval.c:3208-3209`); the body runs under the ticket so
         /// the funcall path does that in GNU's order.
         DebugOnNextCall => ":debug-on-next-call",
+        /// Every other opcode is owner-local, but a variable opcode is not
+        /// one an owner serves owner-locally (PVM step 5a: a `varset`,
+        /// `varbind` or `unbind`, or a `varref` of a variable the shape table
+        /// refuses). Which one is counted in `:var-body-refusals`.
+        VariableOp => ":variable-op",
+    }
+}
+
+stats_reasons! {
+    /// The variable opcode that kept a byte-code body (a thread function at
+    /// entry, or a callee at an owner's `Call`) whole under one ticket per
+    /// call (PVM step 5a: a body runs owner-locally only when every variable
+    /// opcode in it is a `varref` of an admitted variable). A `varref`'s
+    /// reason is also counted in `:var-body-varref-refusals`.
+    enum VarBodyOp in ":var-body-refusals" {
+        /// A `varref` of a variable an owner does not read owner-locally.
+        VarRef => ":varref",
+        /// A `varset`: no write is owner-local in step 5a.
+        VarSet => ":varset",
+        /// A `varbind` (owner-local binding lands in step 5b).
+        VarBind => ":varbind",
+        /// An `unbind` (step 5b).
+        Unbind => ":unbind",
+    }
+}
+
+/// Why a byte-code body's variable opcodes keep it whole under one ticket
+/// per call (PVM step 5a), settled: the opcode, and for a `varref` the
+/// variable's [`PlainRefusal`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VarOpRefusal {
+    /// A `varref` of a variable the shape table refuses, with why.
+    Ref(PlainRefusal),
+    /// A `varset`.
+    Set,
+    /// A `varbind`.
+    Bind,
+    /// An `unbind`.
+    Unbind,
+}
+
+impl VarOpRefusal {
+    /// The opcode, the `:var-body-refusals` key.
+    pub(crate) const fn op(self) -> VarBodyOp {
+        match self {
+            Self::Ref(_) => VarBodyOp::VarRef,
+            Self::Set => VarBodyOp::VarSet,
+            Self::Bind => VarBodyOp::VarBind,
+            Self::Unbind => VarBodyOp::Unbind,
+        }
     }
 }
 
@@ -1116,6 +1173,8 @@ pub(crate) struct TurnStatsSnapshot {
     pub(crate) unadmitted_callee_escapes: u64,
     pub(crate) entry_refusals: [u64; OwnerEntryRefusal::COUNT],
     pub(crate) plain_refusals: [u64; PlainRefusal::COUNT],
+    pub(crate) var_body_refusals: [u64; VarBodyOp::COUNT],
+    pub(crate) var_body_varref_refusals: [u64; PlainRefusal::COUNT],
     pub(crate) owner_run_ns_total: u64,
     pub(crate) escape_phase_ns_total: [u64; 5],
     pub(crate) escape_phase_ns_max: [u64; 5],
@@ -1192,6 +1251,16 @@ impl TurnStats {
         }
     }
 
+    /// Record one byte-code body that ran whole under one ticket because of
+    /// a variable opcode (PVM step 5a).
+    pub(crate) fn record_var_body_refusal(&self, refusal: VarOpRefusal) {
+        use sync::atomic::Ordering::Relaxed;
+        self.var_body_refusals[refusal.op() as usize].fetch_add(1, Relaxed);
+        if let VarOpRefusal::Ref(reason) = refusal {
+            self.var_body_varref_refusals[reason as usize].fetch_add(1, Relaxed);
+        }
+    }
+
     /// Record one parallel owner thread's total monotonic run duration.
     pub(crate) fn record_owner_run(&self, took: Duration) {
         use sync::atomic::Ordering::Relaxed;
@@ -1248,6 +1317,10 @@ impl TurnStats {
                 .map(|reason| self.entry_refusals[reason as usize].load(Relaxed)),
             plain_refusals: PlainRefusal::ALL
                 .map(|reason| self.plain_refusals[reason as usize].load(Relaxed)),
+            var_body_refusals: VarBodyOp::ALL
+                .map(|op| self.var_body_refusals[op as usize].load(Relaxed)),
+            var_body_varref_refusals: PlainRefusal::ALL
+                .map(|reason| self.var_body_varref_refusals[reason as usize].load(Relaxed)),
             owner_run_ns_total: self.owner_run_ns_total.load(Relaxed),
             escape_phase_ns_total: EscapePhase::ALL
                 .map(|phase| self.escape_phase_ns_total[phase as usize].load(Relaxed)),

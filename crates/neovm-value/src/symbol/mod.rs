@@ -2204,15 +2204,21 @@ impl Obarray {
         if special_changed {
             self.note_special_var_epoch_mutation();
         }
-        // A keyword interned after its World admitted threads was born on
-        // the VOID projection; GNU makes it PLAINVAL (lread.c:4685).
-        if keyword && !self.leave_void_projection(id, Value::keyword_id(id))
-            && let Some(mut write) = self.cell_write(id)
-            && let ArmMut::Plain(plain) = write.arm()
-            // Only initialize if not already set (idempotent).
-            && plain.value().is_unbound()
-        {
-            plain.store(Value::keyword_id(id));
+        if keyword {
+            // A keyword interned after its World admitted threads was born on
+            // the VOID projection; GNU makes it PLAINVAL (lread.c:4685).
+            if !self.leave_void_projection(id, Value::keyword_id(id))
+                && let Some(mut write) = self.cell_write(id)
+                && let ArmMut::Plain(plain) = write.arm()
+                // Only initialize if not already set (idempotent).
+                && plain.value().is_unbound()
+            {
+                plain.store(Value::keyword_id(id));
+            }
+            // The trapped-write flag became `NoWrite` above: a shape change
+            // whether or not the cell was on VOID (PVM step 5a), as in
+            // `set_constant_id`.
+            self.note_variable_shape_change();
         }
         self.global_member_count += 1;
         self.members_epoch += 1;
@@ -5020,8 +5026,7 @@ impl Obarray {
     /// the change is stored). Cold: shape changes are rare World writes.
     #[cold]
     #[inline(never)]
-    #[doc(hidden)]
-    pub fn note_variable_shape_change(&self) {
+    pub(crate) fn note_variable_shape_change(&self) {
         self.variable_shape_epoch.fetch_add(1, Ordering::AcqRel);
     }
 

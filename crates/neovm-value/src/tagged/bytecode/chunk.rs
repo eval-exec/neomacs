@@ -8,9 +8,11 @@
 //! an inherent impl on a type defined here after the crate move).
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU64, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering as AtomicOrdering};
 
+use crate::forward::OwnerPlainCell;
 use crate::heap_types::LispString;
+use crate::intern::SymId;
 use crate::tagged::value::ValueKind;
 
 use super::decode_data::StackProof;
@@ -84,27 +86,87 @@ pub struct LazyGnuCode {
     /// - `1`: permanently ineligible (absorbing)
     /// - `2`: eligible SSA candidate
     pub(crate) nmjit_ssa_memo: std::sync::atomic::AtomicU8,
-    /// Memoized owner-local admission (an upper policy's answer over the
-    /// decoded instructions, excluding the per-instance env), stamped with the
-    /// policy generation it was computed under: `0` = never computed, else
-    /// `generation << 1 | admitted`. A peek under another generation is
-    /// unknown. Stored with `Release`, loaded with `Acquire`: that pair
-    /// orders the memo byte itself. The decoded payload it summarizes is
-    /// guarded by its own `OnceLock` (`decoded`), which every reader acquires
-    /// before it runs the instructions. Unlike the set-once cells above it can
-    /// be overwritten, by a newer generation's answer.
-    pub(crate) owner_admission: AtomicU8,
     /// Memoized escape class for an unadmitted GNU byte-code body, stamped
     /// with the same [`OwnerAdmissionGeneration`] as `owner_admission`: `0` =
     /// never computed, else `((generation as u16) << 8) | (class_u8 as u16)`.
-    /// Fits in the trailing padding after `owner_admission` (`#[repr(C)]`, zero
-    /// size growth). Stored with `Release`, loaded with `Acquire`.
+    /// Fits in the padding after `nmjit_ssa_memo` (`#[repr(C)]`). Stored with
+    /// `Release`, loaded with `Acquire`.
     pub(crate) owner_escape_class: AtomicU16,
+    /// Memoized owner-local admission: an upper policy's answer over the
+    /// decoded instructions and the constants of the instance that computed
+    /// it, with the key it holds under (the policy generation and, for an
+    /// answer that depends on variable shapes, the World's variable-shape
+    /// clock). The upper policy owns the encoding; `0` = never computed.
+    /// Stored with `Release`, loaded with `Acquire`: that pair orders the word
+    /// itself and, for an answer that names them, the resolved slots in
+    /// `owner_var_cells`, initialized before it. The decoded payload it
+    /// summarizes is guarded by its own `OnceLock` (`decoded`). Unlike the
+    /// set-once cells above it is overwritten, by an answer under a newer key.
+    pub(crate) owner_admission: AtomicU64,
+    /// The resolved `varref` slots of an owner-admitted body (PVM step 5a):
+    /// one per constant index, `Some` where a `varref` names the constant.
+    /// Set once, by the first admission that resolved them; valid while
+    /// `owner_admission` holds the upper policy's answer that names them for
+    /// the World's current shape clock.
+    pub(crate) owner_var_cells: OnceLock<Box<[Option<OwnerVarCell>]>>,
+}
+
+/// One resolved `varref` slot of a byte-code body a parallel owner runs (PVM
+/// step 5a): the constant's symbol and its admitted projection, recorded
+/// when the body was admitted at a shape clock. A slot is used only while
+/// the function's admission memo holds the upper policy's "admitted reads"
+/// answer for the World's current clock, and only for a `varref` whose
+/// constant is the slot's symbol.
+///
+/// `make-closure` instances share their prototype's `LazyGnuCode`, so they
+/// share the memo and these slots while having constant vectors of their
+/// own. An instance whose `varref` constant differs from the resolving
+/// instance's is admitted on its sibling's answer; its symbol misses the
+/// slot's at every read, which then takes the table read and, for a variable
+/// the table refuses, a per-op ticket. That is correct and only slower, and
+/// the compiler never emits it (a `varref` constant is never in the captured
+/// prefix `make-closure` replaces).
+///
+/// Single World: the memo key (policy generation, shape clock) and the slots
+/// carry no World identity. They rest on a function's `LazyGnuCode` being
+/// reachable from one World only: a byte-code object lives in one World's
+/// heap, and its clones (the only sharers of the cell) are made there. Two
+/// Worlds whose shape clocks happen to coincide must never run one cell.
+/// Debug builds check every slot read against the live cell
+/// (`plain_reads::debug_assert_admitted_shape_is_live`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct OwnerVarCell {
+    sym: SymId,
+    cell: OwnerPlainCell,
+}
+
+impl OwnerVarCell {
+    #[inline]
+    #[doc(hidden)]
+    pub fn new(sym: SymId, cell: OwnerPlainCell) -> Self {
+        Self { sym, cell }
+    }
+
+    /// The `varref` constant's symbol.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn sym(self) -> SymId {
+        self.sym
+    }
+
+    /// Its admitted projection.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn cell(self) -> OwnerPlainCell {
+        self.cell
+    }
 }
 
 /// The generation of the upper owner-local admission policy a memoized
-/// answer in [`LazyGnuCode`] was computed under. `1..=127`: the stored byte
-/// keeps the low bit for the answer and reserves `0` for "never computed".
+/// answer in [`LazyGnuCode`] was computed under: `1..=127`, so that it fits
+/// in the low byte of the admission word with `0` reserved for "never
+/// computed".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[doc(hidden)]
 pub struct OwnerAdmissionGeneration(u8);
@@ -127,10 +189,6 @@ impl OwnerAdmissionGeneration {
     pub const fn get(self) -> u8 {
         self.0
     }
-
-    const fn stamp(self, admitted: bool) -> u8 {
-        (self.0 << 1) | admitted as u8
-    }
 }
 
 impl LazyGnuCode {
@@ -148,8 +206,9 @@ impl LazyGnuCode {
             proof: OnceLock::new(),
             iterative_admission: OnceLock::new(),
             nmjit_ssa_memo: std::sync::atomic::AtomicU8::new(Self::NMJIT_SSA_MEMO_UNKNOWN),
-            owner_admission: AtomicU8::new(0),
             owner_escape_class: AtomicU16::new(0),
+            owner_admission: AtomicU64::new(0),
+            owner_var_cells: OnceLock::new(),
         }
     }
 
@@ -218,41 +277,62 @@ impl LazyGnuCode {
         );
     }
 
-    /// SEAL read: the memoized owner-local admission computed under
-    /// `generation`, or `None` when it was never computed or was computed
-    /// under another generation.
+    /// SEAL read: the memoized owner-local admission word (`0`: never
+    /// computed); the upper policy decodes it under its key.
     ///
     /// `Acquire` pairs with the `Release` in
-    /// [`Self::publish_owner_admission`], so the memo byte is never a data
-    /// race between the ticket holder that writes it and the owners that
-    /// peek it between their tickets. It does not guard the decoded
-    /// instructions: those are published once through `decoded`'s
-    /// `OnceLock`, and a reader reaches them through that cell.
-    #[inline]
+    /// [`Self::publish_owner_admission_word`], so the word is never a data
+    /// race between the writer and the owners that read it between their
+    /// tickets, and a word that names the resolved slots is read after them.
+    /// It does not guard the decoded instructions: those are published once
+    /// through `decoded`'s `OnceLock`, and a reader reaches them through that
+    /// cell.
+    #[inline(always)]
     #[doc(hidden)]
-    pub fn peek_owner_admission(&self, generation: OwnerAdmissionGeneration) -> Option<bool> {
-        let stamp = self.owner_admission.load(AtomicOrdering::Acquire);
-        (stamp >> 1 == generation.get()).then_some(stamp & 1 == 1)
+    pub fn owner_admission_word(&self) -> u64 {
+        self.owner_admission.load(AtomicOrdering::Acquire)
     }
 
-    /// SEAL: publish the owner-local admission answer for `generation`,
-    /// replacing an answer of any other generation.
+    /// SEAL: publish an owner-local admission word, replacing any other.
     ///
     /// # Safety
-    /// `admitted` is the upper owner-local admission policy of `generation`
-    /// applied to exactly the decoded instructions published in `decoded`
-    /// (they are source-invariant, so every clone sharing this cell gets the
-    /// same answer). A wrong `true` lets a parallel owner run an instruction
-    /// outside its owner-local set without a ticket.
+    /// `word` is the upper owner-local admission policy's encoding of its
+    /// answer for exactly the decoded instructions published in `decoded`
+    /// and the constants of the instance it classified, under the key the
+    /// word names; an answer that names the resolved slots holds for every
+    /// slot in [`Self::owner_var_cells`] at that key. A wrong "admitted" lets a
+    /// parallel owner run an instruction outside its owner-local set without
+    /// a ticket, or read a variable through a slot that is not its admitted
+    /// projection.
     #[inline]
     #[doc(hidden)]
-    pub unsafe fn publish_owner_admission(
+    pub unsafe fn publish_owner_admission_word(&self, word: u64) {
+        self.owner_admission.store(word, AtomicOrdering::Release);
+    }
+
+    /// SEAL read: the resolved `varref` slots, once set.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn owner_var_cells(&self) -> Option<&[Option<OwnerVarCell>]> {
+        self.owner_var_cells.get().map(|cells| &cells[..])
+    }
+
+    /// SEAL: set the resolved `varref` slots unless they are set; returns the
+    /// slots the cell holds (`cells` or the earlier ones).
+    ///
+    /// # Safety
+    /// Every `Some` slot of `cells` names its symbol's admitted projection
+    /// in the World that owns this function, at the shape clock the caller
+    /// classified at. A reader uses a slot only under a published word that
+    /// re-establishes this for every slot the cell holds at the reader's
+    /// clock ([`Self::publish_owner_admission_word`]).
+    #[inline]
+    #[doc(hidden)]
+    pub unsafe fn owner_var_cells_or_init(
         &self,
-        generation: OwnerAdmissionGeneration,
-        admitted: bool,
-    ) {
-        self.owner_admission
-            .store(generation.stamp(admitted), AtomicOrdering::Release);
+        cells: Box<[Option<OwnerVarCell>]>,
+    ) -> &[Option<OwnerVarCell>] {
+        &self.owner_var_cells.get_or_init(|| cells)[..]
     }
 
     /// SEAL read: the memoized escape-class tag (`TicketEscapeClass as u8`)

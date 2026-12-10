@@ -53,6 +53,7 @@ use crate::symbol::BlvPtr;
 use crate::value::Value;
 use crate::value::buffer_vocab::BUFFER_SLOT_COUNT;
 use std::num::NonZeroU32;
+use std::ptr::NonNull;
 
 /// The per-buffer slot index a projection's header carries: no buffer has
 /// it, so every slot access derived from the header fails its existing
@@ -204,7 +205,81 @@ impl super::FwdDescriptor for ThreadProjectionDescriptor {
     }
 }
 
+/// What a detached parallel owner may read of a projected variable (PVM
+/// step 5a): the projection half of the owner-read classifier, read at a
+/// stop. Only [`Self::Plain`] is read without a ticket.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnerReadShape {
+    /// The World's shared VOID descriptor: the variable is void.
+    Void,
+    /// The cell carries the host-projection bit (the host mirrors it).
+    HostProjected,
+    /// `quit-flag`'s projection (its reads project a pending quit).
+    QuitFlag,
+    /// A plain logical arm (GNU `SYMBOL_PLAINVAL`): readable through the
+    /// handle.
+    Plain(OwnerPlainCell),
+    /// A buffer-local logical arm.
+    Localized,
+    /// A C `DEFVAR` logical arm.
+    Forwarded,
+}
+
+/// A plain projected variable as a detached parallel owner holds it (PVM
+/// step 5a): through this handle only the projection's immutable
+/// [`TlsIndex`] and its atomic canonical plain word are reachable, both safe
+/// to read from any thread. The non-atomic logical arm is read only by
+/// [`ThreadProjectionDescriptor::owner_read_shape`], at a stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnerPlainCell(NonNull<ThreadProjectionDescriptor>);
+
+// SAFETY: a projection descriptor is leaked for its World's life, which
+// outlives every era and owner, and through this handle only its immutable
+// index and its atomic plain word are read (see the type).
+unsafe impl Send for OwnerPlainCell {}
+// SAFETY: as above; both reads are safe from any thread.
+unsafe impl Sync for OwnerPlainCell {}
+
+impl OwnerPlainCell {
+    /// The variable's slot in every owner's binding vector.
+    #[inline(always)]
+    pub fn index(self) -> TlsIndex {
+        // SAFETY: see the type: the descriptor lives for its World's life,
+        // and `index` is immutable.
+        unsafe { self.0.as_ref() }.index
+    }
+
+    /// The canonical plain word: one `Acquire` load of the atomic slot.
+    /// [`Value::UNBOUND`] when void.
+    #[inline(always)]
+    pub fn plain_word(self) -> Value {
+        // SAFETY: see the type: the descriptor lives for its World's life,
+        // and the plain word is an atomic slot.
+        unsafe { self.0.as_ref() }.owner_plain_word()
+    }
+}
+
 impl ThreadProjectionDescriptor {
+    /// This projection's owner-read shape (PVM step 5a). Reads the
+    /// non-atomic logical arm: call it at a stop (Main holding the World, or
+    /// an owner under its ticket).
+    #[inline]
+    pub fn owner_read_shape(&'static self) -> OwnerReadShape {
+        if self.is_void() {
+            OwnerReadShape::Void
+        } else if self.host_projected() {
+            OwnerReadShape::HostProjected
+        } else if self.is_quit_flag() {
+            OwnerReadShape::QuitFlag
+        } else {
+            match self.arm() {
+                CanonicalArm::Plain => OwnerReadShape::Plain(OwnerPlainCell(NonNull::from(self))),
+                CanonicalArm::Localized(_) => OwnerReadShape::Localized,
+                CanonicalArm::Forwarded(_) => OwnerReadShape::Forwarded,
+            }
+        }
+    }
+
     /// The variable's slot in every owner's binding vector.
     #[inline]
     pub fn index(&self) -> TlsIndex {
@@ -231,13 +306,12 @@ impl ThreadProjectionDescriptor {
     }
 
     /// The canonical plain word as a detached parallel owner reads it (PVM
-    /// step 5a): one `Acquire` load of the atomic slot, nothing else. No
-    /// `quit-flag` projection (an owner reads only `Plain`-arm projections,
-    /// never `quit-flag`'s forwarded one), no thread-local, no root note.
-    /// [`Value::UNBOUND`] when void.
+    /// step 5a, through [`OwnerPlainCell::plain_word`]): one `Acquire` load
+    /// of the atomic slot, nothing else. No `quit-flag` projection (an owner
+    /// reads only `Plain`-arm projections, never `quit-flag`'s forwarded
+    /// one), no thread-local, no root note. [`Value::UNBOUND`] when void.
     #[inline(always)]
-    #[doc(hidden)]
-    pub fn owner_plain_word(&self) -> Value {
+    fn owner_plain_word(&self) -> Value {
         self.plain.get_raw()
     }
 
@@ -261,15 +335,15 @@ impl ThreadProjectionDescriptor {
     /// no write changes -- a bind or a canonical write materializes the cell
     /// onto its own descriptor first ([`ThreadProjectionTable::issue`]).
     #[inline]
-    #[doc(hidden)]
-    pub fn is_void(&self) -> bool {
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn is_void(&self) -> bool {
         self.index == TlsIndex::VOID
     }
 
     /// Whether the logical cell carries the host-projection bit.
     #[inline]
-    #[doc(hidden)]
-    pub fn host_projected(&self) -> bool {
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn host_projected(&self) -> bool {
         self.host_projected
     }
 

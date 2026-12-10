@@ -156,12 +156,19 @@ fn owner_local_admission_is_typed() {
         primitive_slot_by_name("cons").expect("cons"),
         AdmissionContext::Primitive
     ));
-    // PVM step 5a: the four variable opcodes are admitted, so a body that
-    // uses specials runs on the owner; per operation, only a `VarRef` of an
-    // admitted plain special runs without a ticket (`plain_reads`).
-    for op in [Op::VarRef(0), Op::VarSet(0), Op::VarBind(0), Op::Unbind(1)] {
-        assert!(
+    // PVM step 5a (policy generation 5): `VarRef` is admitted (the body's
+    // admission further requires its variable to be one the shape table
+    // admits, `owner_ports::body_verdict`); `VarSet`, `VarBind` and `Unbind`
+    // are refused, so a body with one runs whole under one ticket per call.
+    for (op, admitted) in [
+        (Op::VarRef(0), true),
+        (Op::VarSet(0), false),
+        (Op::VarBind(0), false),
+        (Op::Unbind(1), false),
+    ] {
+        assert_eq!(
             admits_owner_slot(opcode_slot(&op), AdmissionContext::Opcode),
+            admitted,
             "{op:?}"
         );
         // The Primitive context refuses the arm (no primitive carries it).
@@ -371,8 +378,8 @@ fn the_opcode_dispatch_table_and_the_inventory_agree_on_all_89_opcodes() {
         }
         // The unified `admits_owner_slot(..., AdmissionContext::Opcode)` admits
         // Scalar, ConsFieldRead (A1/A3), ConsAllocation (ALLOCATION A3),
-        // Arith, Return, and PlainVar (PVM step 5a), and refuses
-        // ConsFieldWrite and Escape (A4).
+        // Arith, Return, and PlainVar(Ref) (PVM step 5a), and refuses
+        // ConsFieldWrite, the variable writes and Escape (A4).
         let expected_admitted = matches!(
             slot.arm,
             ParallelArm::Scalar
@@ -380,7 +387,9 @@ fn the_opcode_dispatch_table_and_the_inventory_agree_on_all_89_opcodes() {
                     SealedAuthority::ConsFieldRead | SealedAuthority::ConsAllocation
                 )
                 | ParallelArm::World(
-                    WorldSplit::Arith(_) | WorldSplit::Return(_) | WorldSplit::PlainVar(_)
+                    WorldSplit::Arith(_)
+                        | WorldSplit::Return(_)
+                        | WorldSplit::PlainVar(PlainVarAccess::Ref)
                 )
         );
         assert_eq!(

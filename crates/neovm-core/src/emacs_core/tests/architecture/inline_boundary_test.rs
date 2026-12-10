@@ -690,6 +690,30 @@ fn protected_functions_call_only_classified_same_file_helpers() {
 }
 
 #[test]
+fn owner_var_ref_detached_keeps_the_cold_never_boundary() {
+    // PVM step 5a: the owner VarRef arm's ticket-free read is one out-of-line
+    // call, and BOTH attributes are load-bearing under fat LTO. Measured on the
+    // perf island, shipping build, owner Ir per loop iteration (lexical loop
+    // with no var op / a defvar-read loop): #[cold] #[inline(never)] 195-198 /
+    // 288-289; #[inline(never)] alone 223-226 / 318. The list row's `never`
+    // kind pins only #[inline(never)], so this row pins #[cold] as well.
+    let lines = read_source("emacs_core/runtime/bytecode/vm.rs");
+    let found = find_item(&lines, "Vm::owner_var_ref_detached");
+    assert_eq!(
+        found.len(),
+        1,
+        "the owner VarRef read helper must exist once"
+    );
+    let attributes = item_attributes(&lines, found[0]);
+    for required in ["#[cold]", "#[inline(never)]"] {
+        assert!(
+            attributes.iter().any(|attribute| attribute == required),
+            "Vm::owner_var_ref_detached must carry {required}, got {attributes:?}"
+        );
+    }
+}
+
+#[test]
 fn saved_labeled_restrictions_keep_the_cold_drop_boundary() {
     use crate::buffer::{LabeledRestriction, SavedLabeledRestrictions, SavedRestrictionState};
 

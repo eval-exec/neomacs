@@ -1,10 +1,11 @@
 //! The owner-side ports a parallel owner's serial VM owner mode shares with
 //! the rest of the runtime (PARALLEL-DEFAULT phase 4).
 //!
-//! - [`admits_owner_local`] and its memo ([`peek_callee_admission`],
-//!   [`owner_admission_of`], [`OWNER_ADMISSION_POLICY`]): the owner-local
-//!   admission of a byte-code function, under the single canonical
-//!   [`admits_owner_slot`] predicate;
+//! - [`body_verdict`] and its memo ([`peek_callee_admission`],
+//!   [`admission_at_stop`], [`OwnerAdmissionKey`], [`OWNER_ADMISSION_POLICY`]):
+//!   the owner-local admission of a byte-code function, under the single
+//!   canonical [`admits_owner_slot`] predicate and the published variable
+//!   shape table (`plain_reads`);
 //! - [`OwnerCode`]: the owner-local arm of each subr an owner calls
 //!   ([`OwnerCode::admitted_primitive_arm`]);
 //! - [`OwnerPoll`]: the `nmjit` runner's safepoint and compile extent over the
@@ -23,15 +24,20 @@ use super::dispatch::{
 };
 use super::fixnum_kernel::{ConsFieldKernel, IntKernel, PrimitiveArm};
 use super::frames::NmjitRootSource;
+use super::plain_reads::{
+    PendingVarOpRefusal, PlainRefusal, ShapeView, resolve_varref_slots, slots_still_admitted,
+};
+use crate::emacs_core::bytecode::chunk::ByteCodeFunctionExt;
 use crate::emacs_core::bytecode::{ByteCodeFunction, Op};
 use crate::emacs_core::eval::Context;
+use crate::emacs_core::eval::parallel_entry::driver_core::VarOpRefusal;
 use crate::emacs_core::eval::parallel_entry::owner_book::RegionClosed;
 use crate::emacs_core::eval::world::poll::{PollOutcome, poll_nmjit_safepoint};
 use crate::emacs_core::jit::parallel::NmjitPollStatus;
 use crate::emacs_core::subr::effect_schema::{ParallelArm, SealedAuthority, WorldSplit};
 use neovm_value::error::Flow;
 use neovm_value::intern::SymId;
-use neovm_value::tagged::bytecode::chunk::OwnerAdmissionGeneration;
+use neovm_value::tagged::bytecode::chunk::{OwnerAdmissionGeneration, OwnerVarCell};
 use neovm_value::tagged::gc::{HeapIdentity, Mutator, RendezvousError};
 use neovm_value::tagged::transport::SharedRoot;
 use neovm_value::value::Value;
@@ -110,40 +116,170 @@ pub(crate) trait OwnerSerial {
     ) -> Result<(), Flow>;
 }
 
-/// Every opcode of `bc` runs owner-locally under the single canonical
-/// [`admits_owner_slot`] predicate (`AdmissionContext::Opcode`) or is
-/// `Op::Call(n)` (classified at the call by the serial VM's owner mode), and
-/// the function captures no environment. Everything else keeps the ticketed
-/// path.
-pub(crate) fn admits_owner_local(bc: &ByteCodeFunction) -> bool {
-    if bc.env().is_some() {
-        return false;
-    }
-    let Some(ops) = ready_bytecode_ops(bc) else {
-        return false;
-    };
-    ops_admit_owner_local(ops)
+/// The variable opcodes of a body, as the admission rule sees them before
+/// any variable's shape: the static half of [`body_verdict`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StaticOps {
+    /// Every opcode owner-local and no variable opcode.
+    Pure,
+    /// Every opcode owner-local; the variable opcodes are all `varref`s, each
+    /// admitted when the shape table admits its variable.
+    Reads,
+    /// An opcode outside the owner-local set.
+    Outside,
+    /// Every other opcode owner-local, but a variable write (step 5a runs
+    /// none owner-locally).
+    Write(VarOpRefusal),
 }
 
-/// The instruction half of [`admits_owner_local`]: what the memo records.
-fn ops_admit_owner_local(ops: &[Op]) -> bool {
-    ops.iter().all(|op| {
-        matches!(op, Op::Call(_)) || admits_owner_slot(opcode_slot(op), AdmissionContext::Opcode)
+/// The static half of the rule. An opcode outside the owner-local set
+/// decides before a variable write: such a body would stay off the owner
+/// without its variable opcodes, so they are not why it is refused.
+fn static_ops(ops: &[Op]) -> StaticOps {
+    let mut answer = StaticOps::Pure;
+    for op in ops {
+        let write = match op {
+            Op::VarRef(_) => {
+                if answer == StaticOps::Pure {
+                    answer = StaticOps::Reads;
+                }
+                continue;
+            }
+            Op::VarSet(_) => VarOpRefusal::Set,
+            Op::VarBind(_) => VarOpRefusal::Bind,
+            Op::Unbind(_) => VarOpRefusal::Unbind,
+            Op::Call(_) => continue,
+            // Only the four arms above may admit a variable op. Any other
+            // opcode the dispatch table classifies as `PlainVar` (a future
+            // split read, say) is refused here rather than admitted by the
+            // slot fallback below, which would run it detached with no
+            // shape check, no resolved slot and no clock key.
+            op if matches!(
+                opcode_slot(op).arm,
+                ParallelArm::World(WorldSplit::PlainVar(_))
+            ) =>
+            {
+                return StaticOps::Outside;
+            }
+            op if admits_owner_slot(opcode_slot(op), AdmissionContext::Opcode) => continue,
+            _ => return StaticOps::Outside,
+        };
+        if !matches!(answer, StaticOps::Write(_)) {
+            answer = StaticOps::Write(write);
+        }
+    }
+    answer
+}
+
+/// The owner-local admission of one byte-code body (PVM step 5a): what
+/// [`body_verdict`] answers.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum BodyVerdict {
+    /// Every opcode owner-local, no variable opcode.
+    Admitted,
+    /// Every opcode owner-local and every variable opcode a `varref` of a
+    /// variable the view admits; each `varref` constant resolved to its
+    /// projection, by constant index.
+    AdmittedReads(Box<[Option<OwnerVarCell>]>),
+    /// An opcode outside the owner-local set.
+    Refused,
+    /// A variable opcode an owner cannot serve owner-locally: the body runs
+    /// whole under one ticket per call.
+    VariableOp(PendingVarOpRefusal),
+}
+
+/// THE rule, for a thread function's entry and for a callee alike: a
+/// byte-code body runs owner-locally only when every opcode is in the
+/// owner-local set ([`admits_owner_slot`], `AdmissionContext::Opcode`) or is
+/// `Op::Call` (classified at the call), and every variable opcode is a
+/// `varref` of a variable VIEW admits (`plain_reads::ShapeView::varref`). A
+/// `varset`, `varbind` or `unbind` refuses it whatever the variable: step 5a
+/// runs no write owner-locally, and a per-op ticket for each made a global
+/// `setq` loop take one ticket per iteration. The captured environment is
+/// checked by the callers.
+pub(crate) fn body_verdict(ops: &[Op], constants: &[Value], view: &ShapeView<'_>) -> BodyVerdict {
+    #[cfg(test)]
+    CALLEE_ADMISSION_SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    match static_ops(ops) {
+        StaticOps::Pure => BodyVerdict::Admitted,
+        StaticOps::Outside => BodyVerdict::Refused,
+        StaticOps::Write(write) => BodyVerdict::VariableOp(PendingVarOpRefusal::Settled(write)),
+        StaticOps::Reads => {
+            match resolve_varref_slots(varrefs(ops, constants), constants.len(), view) {
+                Ok(slots) => BodyVerdict::AdmittedReads(slots),
+                Err(pending) => BodyVerdict::VariableOp(pending),
+            }
+        }
+    }
+}
+
+/// The `varref`s of OPS: constant index and the symbol the VM's `VarRef` arm
+/// reads there (`vm.rs` `sym_id_at`).
+fn varrefs<'o>(ops: &'o [Op], constants: &'o [Value]) -> impl Iterator<Item = (u16, SymId)> + 'o {
+    ops.iter().filter_map(|op| match op {
+        Op::VarRef(idx) => Some((
+            *idx,
+            crate::emacs_core::bytecode::vm::sym_id_at(constants, *idx),
+        )),
+        _ => None,
     })
 }
 
-/// The generation of [`admits_owner_local`]'s accepted set. Bump it in the
-/// same commit that widens or narrows that set (an opcode arm, the
-/// environment rule, an admission context): every answer memoized in a
-/// function's `LazyGnuCode` under an older generation then reads as unknown,
-/// and the callee takes the cold-admission ticket again instead of running
-/// under the old rule.
+/// [`body_verdict`] for an eager callee (no `LazyGnuCode` to memoize in),
+/// classified on every call between tickets: the same rule, without
+/// resolving slots (an eager callee's reads take the table read), so the
+/// peek allocates nothing.
+fn eager_admission(ops: &[Op], constants: &[Value], view: &ShapeView<'_>) -> CalleeAdmission {
+    #[cfg(test)]
+    CALLEE_ADMISSION_SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    match static_ops(ops) {
+        StaticOps::Pure => CalleeAdmission::Admitted,
+        StaticOps::Outside => CalleeAdmission::Refused,
+        StaticOps::Write(write) => CalleeAdmission::VariableOp(PendingVarOpRefusal::Settled(write)),
+        StaticOps::Reads => {
+            match varrefs(ops, constants).try_for_each(|(_, sym)| view.varref(sym).map(drop)) {
+                Ok(()) => CalleeAdmission::Admitted,
+                Err(pending) => CalleeAdmission::VariableOp(pending),
+            }
+        }
+    }
+}
+
+/// Test-only: how many "admitted reads" memos a detached owner renewed at a
+/// new shape clock (`peek_callee_admission`, the renew path).
+#[cfg(test)]
+static MEMO_RENEWALS_FOR_TEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+pub(crate) fn memo_renewals_for_test() -> u64 {
+    MEMO_RENEWALS_FOR_TEST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The static half of the rule over BC, for tests: `true` when every opcode
+/// is owner-local and every variable opcode a `varref` (so the body is
+/// admitted once the table admits those variables).
+#[cfg(test)]
+pub(crate) fn static_ops_admit_for_test(bc: &ByteCodeFunction) -> bool {
+    bc.env().is_none()
+        && ready_bytecode_ops(bc)
+            .is_some_and(|ops| matches!(static_ops(ops), StaticOps::Pure | StaticOps::Reads))
+}
+
+/// The generation of [`body_verdict`]'s rule. Bump it in the same commit
+/// that widens or narrows the rule (an opcode arm, the environment rule, an
+/// admission context, the variable-opcode condition): every answer memoized
+/// in a function's `LazyGnuCode` under an older generation then reads as
+/// unknown, and the callee takes the cold-admission ticket again instead of
+/// running under the old rule.
 ///
 /// Generation 3: ALLOCATION A3 admits the `Cons`/`List` opcodes.
 /// Generation 4: PVM step 5a admits the variable opcodes (`VarRef`,
 /// `VarSet`, `VarBind`, `Unbind`).
+/// Generation 5: PVM step 5a admits a body only when every variable opcode
+/// is a `varref` of a variable the shape table admits; the memo answer is
+/// keyed on the shape clock too ([`OwnerAdmissionKey`]).
 pub(crate) const OWNER_ADMISSION_POLICY: OwnerAdmissionGeneration =
-    OwnerAdmissionGeneration::new(4);
+    OwnerAdmissionGeneration::new(5);
 
 /// Test-only override of [`OWNER_ADMISSION_POLICY`]: `0` means the const.
 /// A process-wide static, not TLS: nextest runs each test in its own process.
@@ -172,8 +308,8 @@ pub(crate) fn bump_owner_admission_policy_for_test() {
     OWNER_ADMISSION_POLICY_OVERRIDE.store(next, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// How many times [`admits_owner_local`] scanned a callee's instructions for
-/// [`peek_callee_admission`] or [`owner_admission_of`] (the memo row).
+/// How many times [`body_verdict`] scanned a body's instructions (the memo
+/// row).
 #[cfg(test)]
 static CALLEE_ADMISSION_SCANS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -182,60 +318,300 @@ pub(crate) fn callee_admission_scans_for_test() -> u64 {
     CALLEE_ADMISSION_SCANS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-fn scan_callee(bc: &ByteCodeFunction) -> bool {
-    #[cfg(test)]
-    CALLEE_ADMISSION_SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    admits_owner_local(bc)
-}
-
 /// What an owner may do with a byte-code callee whose iterative admission
 /// is already known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CalleeAdmission {
-    /// Every opcode is in the owner-local set and no environment is
-    /// captured: install it as an iterative frame.
+    /// The rule admits it: install it as an iterative frame.
     Admitted,
-    /// It runs as the serial call under a ticket.
+    /// An opcode is outside the owner-local set, or an environment is
+    /// captured: it runs as the serial call under a ticket.
     Refused,
-    /// The memo for the policy in force is not written yet: warm it under a
-    /// ticket (`ByteCodeFunctionExt::warm_owner_admission`) and classify again.
+    /// A variable opcode the owner cannot serve owner-locally: it runs as the
+    /// serial call under ONE ticket, and that ticket settles and counts why.
+    VariableOp(PendingVarOpRefusal),
+    /// The memo for the key in force is not written yet: warm it under a
+    /// ticket (`ByteCodeFunctionExt::warm_owner_admission`) and classify
+    /// again.
     Cold,
 }
 
-/// The owner-local admission of a callee, without writing anything: safe
-/// between tickets, while other owners may be running the same function.
-///
-/// A GNU-backed callee answers from the memo in its shared `LazyGnuCode`
-/// (constant time); a memo of another policy generation is [`Cold`]. An
-/// eager callee has no shared cell to memoize in and is scanned here (its
-/// call cache, not this memo, removes the scan from its repeated calls).
-///
-/// [`Cold`]: CalleeAdmission::Cold
-#[inline]
-pub(crate) fn peek_callee_admission(bc: &ByteCodeFunction) -> CalleeAdmission {
-    if bc.env().is_some() {
-        return CalleeAdmission::Refused;
-    }
-    let answer = match bc.lazy_gnu_code() {
-        Some(lazy) => lazy.peek_owner_admission(owner_admission_policy()),
-        None => Some(scan_callee(bc)),
-    };
-    match answer {
-        Some(true) => CalleeAdmission::Admitted,
-        Some(false) => CalleeAdmission::Refused,
-        None => CalleeAdmission::Cold,
+impl From<MemoAnswer> for CalleeAdmission {
+    fn from(answer: MemoAnswer) -> Self {
+        match answer {
+            MemoAnswer::Admitted | MemoAnswer::AdmittedReads => Self::Admitted,
+            MemoAnswer::Refused => Self::Refused,
+            MemoAnswer::VariableOp(refusal) => {
+                Self::VariableOp(PendingVarOpRefusal::Settled(refusal))
+            }
+        }
     }
 }
 
-/// The owner-local admission policy in force applied to decoded
-/// instructions, with the generation that names it: what
-/// `ByteCodeFunctionExt::warm_owner_admission` memoizes under a ticket. The
-/// pair comes from one place so a memo cannot record one rule's answer under
-/// another rule's generation.
-pub(crate) fn owner_admission_of(ops: &[Op]) -> (OwnerAdmissionGeneration, bool) {
-    #[cfg(test)]
-    CALLEE_ADMISSION_SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    (owner_admission_policy(), ops_admit_owner_local(ops))
+impl From<BodyVerdict> for CalleeAdmission {
+    fn from(verdict: BodyVerdict) -> Self {
+        match verdict {
+            BodyVerdict::Admitted | BodyVerdict::AdmittedReads(_) => Self::Admitted,
+            BodyVerdict::Refused => Self::Refused,
+            BodyVerdict::VariableOp(pending) => Self::VariableOp(pending),
+        }
+    }
+}
+
+/// The owner-local admission of a callee between tickets, through VIEW (a
+/// detached owner's view: it reads the published table and never classifies
+/// a symbol or builds a table). Safe while other owners run the same
+/// function.
+///
+/// A GNU-backed callee answers from the memo in its shared `LazyGnuCode`
+/// under the key in force (one load); a memo of another policy generation
+/// is [`Cold`]. A shape-dependent answer computed at another shape clock is
+/// classified again here: with the owner's table behind the World's clock it
+/// is refused as stale (the whole-callee ticket republishes the table); an
+/// admission whose resolved slots the current table still admits is renewed
+/// at the new clock; anything else is [`Cold`] (the warm ticket classifies
+/// it at the stop). An eager callee has no shared cell to memoize in and is
+/// classified here on every call.
+///
+/// [`Cold`]: CalleeAdmission::Cold
+#[inline]
+pub(crate) fn peek_callee_admission(
+    bc: &ByteCodeFunction,
+    view: &ShapeView<'_>,
+) -> CalleeAdmission {
+    if bc.env().is_some() {
+        return CalleeAdmission::Refused;
+    }
+    let Some(lazy) = bc.lazy_gnu_code() else {
+        let Some(ops) = ready_bytecode_ops(bc) else {
+            return CalleeAdmission::Refused;
+        };
+        return eager_admission(ops, bc.constants().as_slice(), view);
+    };
+    let key = OwnerAdmissionKey::at(view.clock());
+    match key.read(lazy.owner_admission_word()) {
+        MemoPeek::Unknown => CalleeAdmission::Cold,
+        MemoPeek::Current(answer) => answer.into(),
+        MemoPeek::Stale(_) if matches!(view, ShapeView::Detached { table: None, .. }) => {
+            CalleeAdmission::VariableOp(PendingVarOpRefusal::Settled(VarOpRefusal::Ref(
+                PlainRefusal::StaleGeneration,
+            )))
+        }
+        MemoPeek::Stale(MemoAnswer::AdmittedReads) => {
+            match lazy
+                .owner_var_cells()
+                .map(|slots| slots_still_admitted(slots, view))
+            {
+                Some(Ok(())) if bc.renew_owner_admission(key) => {
+                    #[cfg(test)]
+                    MEMO_RENEWALS_FOR_TEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    CalleeAdmission::Admitted
+                }
+                _ => CalleeAdmission::Cold,
+            }
+        }
+        MemoPeek::Stale(_) => CalleeAdmission::Cold,
+    }
+}
+
+/// The owner-local admission of a byte-code body at a stop: what the rule
+/// answers there, the reason settled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StopAdmission {
+    /// The rule admits it.
+    Admitted,
+    /// An opcode outside the owner-local set, a captured environment, or
+    /// instructions not decoded yet.
+    Refused,
+    /// A variable opcode the owner cannot serve owner-locally.
+    VariableOp(VarOpRefusal),
+}
+
+/// At a stop (Main, or an owner under its ticket), with VIEW the
+/// `ShapeView::AtStop` of the current table: BC's admission under the key in
+/// force, from the memo or classified now and memoized. The thread
+/// function's entry uses it; so does the warm ticket of a cold callee
+/// (through `ByteCodeFunctionExt::warm_owner_admission`), so both run the
+/// one rule under one key.
+pub(crate) fn admission_at_stop(bc: &ByteCodeFunction, view: &ShapeView<'_>) -> StopAdmission {
+    debug_assert!(matches!(view, ShapeView::AtStop { .. }));
+    if bc.env().is_some() {
+        return StopAdmission::Refused;
+    }
+    let answer = match bc.lazy_gnu_code() {
+        Some(lazy) => match OwnerAdmissionKey::at(view.clock()).read(lazy.owner_admission_word()) {
+            MemoPeek::Current(answer) => Some(answer),
+            MemoPeek::Unknown | MemoPeek::Stale(_) => bc.warm_owner_admission(view),
+        },
+        None => {
+            let Some(ops) = ready_bytecode_ops(bc) else {
+                return StopAdmission::Refused;
+            };
+            return match body_verdict(ops, bc.constants().as_slice(), view) {
+                BodyVerdict::Admitted | BodyVerdict::AdmittedReads(_) => StopAdmission::Admitted,
+                BodyVerdict::Refused => StopAdmission::Refused,
+                BodyVerdict::VariableOp(pending) => StopAdmission::VariableOp(pending.settle(view)),
+            };
+        }
+    };
+    match answer {
+        Some(MemoAnswer::Admitted | MemoAnswer::AdmittedReads) => StopAdmission::Admitted,
+        Some(MemoAnswer::VariableOp(refusal)) => StopAdmission::VariableOp(refusal),
+        Some(MemoAnswer::Refused) | None => StopAdmission::Refused,
+    }
+}
+
+/// What the admission memo in a function's `LazyGnuCode` records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MemoAnswer {
+    /// [`BodyVerdict::Admitted`]: independent of the shape clock.
+    Admitted,
+    /// [`BodyVerdict::AdmittedReads`] at the key's shape clock; the resolved
+    /// slots are in the cell's `owner_var_cells`, and every one of them is
+    /// its symbol's admitted projection at that clock.
+    AdmittedReads,
+    /// [`BodyVerdict::Refused`]: independent of the shape clock.
+    Refused,
+    /// A settled variable-opcode refusal. A write's is independent of the
+    /// shape clock; a `varref`'s holds at the key's clock only.
+    VariableOp(VarOpRefusal),
+}
+
+impl MemoAnswer {
+    /// Whether the answer holds only at the shape clock it was computed at.
+    #[inline(always)]
+    const fn shape_dependent(self) -> bool {
+        matches!(
+            self,
+            Self::AdmittedReads | Self::VariableOp(VarOpRefusal::Ref(_))
+        )
+    }
+
+    #[inline(always)]
+    const fn tag(self) -> u8 {
+        match self {
+            Self::Admitted => 1,
+            Self::AdmittedReads => 2,
+            Self::Refused => 3,
+            Self::VariableOp(VarOpRefusal::Set) => 4,
+            Self::VariableOp(VarOpRefusal::Bind) => 5,
+            Self::VariableOp(VarOpRefusal::Unbind) => 6,
+            Self::VariableOp(VarOpRefusal::Ref(reason)) => MEMO_REF_TAG_BASE + reason as u8,
+        }
+    }
+
+    fn from_tag(tag: u8) -> Option<Self> {
+        Some(match tag {
+            1 => Self::Admitted,
+            2 => Self::AdmittedReads,
+            3 => Self::Refused,
+            4 => Self::VariableOp(VarOpRefusal::Set),
+            5 => Self::VariableOp(VarOpRefusal::Bind),
+            6 => Self::VariableOp(VarOpRefusal::Unbind),
+            tag => Self::VariableOp(VarOpRefusal::Ref(
+                *PlainRefusal::ALL.get(usize::from(tag.checked_sub(MEMO_REF_TAG_BASE)?))?,
+            )),
+        })
+    }
+}
+
+/// The first memo tag of a `varref` refusal: `MEMO_REF_TAG_BASE + reason`.
+const MEMO_REF_TAG_BASE: u8 = 16;
+const _: () = assert!(MEMO_REF_TAG_BASE as usize + PlainRefusal::COUNT <= u8::MAX as usize);
+
+/// A memo word is `shape_epoch << 16 | tag << 8 | policy generation`; a
+/// shape-independent answer stores clock `0`. A shape-dependent answer at a
+/// clock past the word's 48 bits is never memoized (it would take 2^48 shape
+/// changes; such a callee is classified again at each call's warm ticket).
+const MEMO_EPOCH_SHIFT: u32 = 16;
+const MEMO_EPOCH_LIMIT: u64 = 1 << (64 - MEMO_EPOCH_SHIFT);
+
+/// The key an owner-local admission answer is valid under (PVM step 5a):
+/// the admission policy generation and the World's variable-shape clock
+/// (`Obarray::variable_shape_epoch`). The thread function's entry and an
+/// owner's `Call` read and write the memo under this one key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OwnerAdmissionKey {
+    pub(crate) policy: OwnerAdmissionGeneration,
+    pub(crate) shape_epoch: u64,
+}
+
+impl OwnerAdmissionKey {
+    /// The key in force: the policy generation and OBARRAY's shape clock
+    /// (`Acquire`).
+    #[inline(always)]
+    pub(crate) fn current(obarray: &neovm_value::symbol::Obarray) -> Self {
+        Self::at(obarray.variable_shape_epoch())
+    }
+
+    /// The key in force at shape clock EPOCH.
+    #[inline(always)]
+    pub(crate) fn at(shape_epoch: u64) -> Self {
+        Self {
+            policy: owner_admission_policy(),
+            shape_epoch,
+        }
+    }
+
+    /// The memo word recording ANSWER under this key (never `0`, which reads
+    /// as "never computed"), or `None` when a shape-dependent answer's clock
+    /// is past the word's bits.
+    #[inline(always)]
+    pub(crate) fn word(self, answer: MemoAnswer) -> Option<u64> {
+        let epoch = if answer.shape_dependent() {
+            if self.shape_epoch >= MEMO_EPOCH_LIMIT {
+                return None;
+            }
+            self.shape_epoch
+        } else {
+            0
+        };
+        Some(
+            (epoch << MEMO_EPOCH_SHIFT)
+                | (u64::from(answer.tag()) << 8)
+                | u64::from(self.policy.get()),
+        )
+    }
+
+    /// What WORD says under this key.
+    fn read(self, word: u64) -> MemoPeek {
+        if word & 0xff != u64::from(self.policy.get()) {
+            return MemoPeek::Unknown;
+        }
+        let Some(answer) = MemoAnswer::from_tag(((word >> 8) & 0xff) as u8) else {
+            return MemoPeek::Unknown;
+        };
+        if answer.shape_dependent() && Some(word) != self.word(answer) {
+            MemoPeek::Stale(answer)
+        } else {
+            MemoPeek::Current(answer)
+        }
+    }
+}
+
+/// A memo word read under a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MemoPeek {
+    /// Never computed, or computed under another policy generation.
+    Unknown,
+    /// The answer for this key.
+    Current(MemoAnswer),
+    /// A shape-dependent answer computed at another shape clock.
+    Stale(MemoAnswer),
+}
+
+/// What the memo in BC's `LazyGnuCode` says under KEY (`None`: unknown, or
+/// a shape-dependent answer of another clock), for tests.
+#[cfg(test)]
+pub(crate) fn memo_answer_for_test(
+    bc: &ByteCodeFunction,
+    key: OwnerAdmissionKey,
+) -> Option<MemoAnswer> {
+    let lazy = bc.lazy_gnu_code().as_ref()?;
+    match key.read(lazy.owner_admission_word()) {
+        MemoPeek::Current(answer) => Some(answer),
+        MemoPeek::Unknown | MemoPeek::Stale(_) => None,
+    }
 }
 
 /// Test-only: the owner poll sites, for counting where an owner parked.

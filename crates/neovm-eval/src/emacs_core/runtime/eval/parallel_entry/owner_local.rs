@@ -30,12 +30,13 @@
 use super::super::Context;
 use super::super::green::{Control, Lifecycle, SignalHint, ThreadKey};
 use super::super::parallel_exec::owner_ports::{
-    CalleeAdmission, OwnerCode, OwnerNmjitDispatch, OwnerPoll, OwnerSerial, admits_owner_local,
-    peek_callee_admission,
+    CalleeAdmission, OwnerCode, OwnerNmjitDispatch, OwnerPoll, OwnerSerial, StopAdmission,
+    admission_at_stop, peek_callee_admission,
 };
-use super::super::parallel_exec::plain_reads::{OwnerPlainReads, owner_plain_set_refusal};
+use super::super::parallel_exec::plain_reads::{OwnerPlainReads, PendingVarOpRefusal, ShapeView};
 use super::driver_core::{
     EscapeAttribution, EscapePhase, LocalEscapeStats, OwnerEntryRefusal, PlainRefusal, TurnStats,
+    VarOpRefusal,
 };
 use super::escape_class::classify_entry_refusal;
 use super::keeper_custody::CarriedRoots;
@@ -1163,12 +1164,19 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         self.code.admitted_primitive_arm(sym)
     }
 
-    fn admits_callee(&mut self, code: &ByteCodeFunction) -> CalleeAdmission {
-        peek_callee_admission(code)
+    fn admits_callee(&mut self, ctx: &Context, code: &ByteCodeFunction) -> CalleeAdmission {
+        let view = self
+            .plain
+            .detached_view(ctx.obarray.plain_admission(), &ctx.obarray);
+        peek_callee_admission(code, &view)
     }
 
-    fn warm_callee(&mut self, code: &ByteCodeFunction) {
-        code.warm_owner_admission();
+    fn warm_callee(&mut self, ctx: &Context, code: &ByteCodeFunction) {
+        let table = ctx.plain_table_at_stop();
+        code.warm_owner_admission(&ShapeView::AtStop {
+            table: &table,
+            obarray: &ctx.obarray,
+        });
     }
 
     #[inline(always)]
@@ -1181,7 +1189,7 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
     }
 
     #[inline]
-    fn plain_ref(&mut self, ctx: &Context, sym: SymId) -> Result<Value, PlainRefusal> {
+    fn plain_ref(&mut self, ctx: &Context, sym: SymId) -> Result<Value, PendingVarOpRefusal> {
         self.plain.read(
             ctx.obarray.plain_admission(),
             &ctx.obarray,
@@ -1190,16 +1198,14 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         )
     }
 
-    fn note_plain_set(&mut self, ctx: &Context, sym: SymId) {
-        let table = self
-            .plain
-            .current_table(ctx.obarray.plain_admission(), &ctx.obarray);
-        let refusal = owner_plain_set_refusal(table, &ctx.obarray, ctx.owner.slab(), sym);
+    fn note_plain_refusal(&mut self, refusal: PlainRefusal) {
         self.plain.note_refusal(refusal);
     }
 
-    fn note_plain_refusal(&mut self, refusal: PlainRefusal) {
-        self.plain.note_refusal(refusal);
+    fn note_var_body_refusal(&mut self, refusal: VarOpRefusal) {
+        if let Some(stats) = &self.stats {
+            stats.record_var_body_refusal(refusal);
+        }
     }
 
     fn note_call_escape(&mut self, escape: CallEscape) {
@@ -1328,12 +1334,35 @@ impl super::super::parallel_exec::frames::NmjitRootSource for ContextNmjitRoots<
     }
 }
 
+/// Why a thread function runs whole under its owner's ticket: the entry
+/// refusal, and for [`OwnerEntryRefusal::VariableOp`] the variable opcode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct EntryRefusal {
+    reason: OwnerEntryRefusal,
+    var_op: Option<VarOpRefusal>,
+}
+
+impl From<OwnerEntryRefusal> for EntryRefusal {
+    fn from(reason: OwnerEntryRefusal) -> Self {
+        Self {
+            reason,
+            var_op: None,
+        }
+    }
+}
+
 /// Whether `function` is a thread function this cut runs owner-locally:
 /// materialized, decoded byte-code with no environment, no required
-/// parameters, every opcode admitted, and an iterative frame shape. The lazy
-/// admission cell is initialized here, under the ticket, so the classifier
-/// between tickets never writes it.
-fn admitted_entry(function: Value) -> Result<&'static ByteCodeFunction, OwnerEntryRefusal> {
+/// parameters, an iterative frame shape, and admitted by the owner-local
+/// rule (`owner_ports::admission_at_stop`: the same rule, memo and key an
+/// owner's `Call` uses for a callee). The lazy admission cells are
+/// initialized here, under the ticket, so the classifier between tickets
+/// reads warm cells; the shape table is republished here first if the
+/// World's shape clock moved past it.
+fn admitted_entry(
+    ev: &Context,
+    function: Value,
+) -> Result<&'static ByteCodeFunction, EntryRefusal> {
     let bc = function
         .bytecode_data_if_materialized()
         .ok_or(OwnerEntryRefusal::NotByteCode)?;
@@ -1344,18 +1373,37 @@ fn admitted_entry(function: Value) -> Result<&'static ByteCodeFunction, OwnerEnt
         .lazy_iterative_admission(0)
         .unwrap_or_else(|| Vm::can_enter_eager_interpreter_frame_iteratively(bc, 0));
     if !admitted {
-        return Err(OwnerEntryRefusal::FrameNotAdmitted);
+        return Err(OwnerEntryRefusal::FrameNotAdmitted.into());
     }
-    if !admits_owner_local(bc) {
-        return Err(OwnerEntryRefusal::OutsideOwnerLocalSet);
+    let table = ev.plain_table_at_stop();
+    let view = ShapeView::AtStop {
+        table: &table,
+        obarray: &ev.obarray,
+    };
+    match admission_at_stop(bc, &view) {
+        StopAdmission::Admitted => Ok(bc),
+        StopAdmission::Refused => Err(OwnerEntryRefusal::OutsideOwnerLocalSet.into()),
+        StopAdmission::VariableOp(var_op) => Err(EntryRefusal {
+            reason: OwnerEntryRefusal::VariableOp,
+            var_op: Some(var_op),
+        }),
     }
-    Ok(bc)
 }
 
 /// Why `function` would not run owner-locally, or `None` when it would.
 #[cfg(test)]
-pub(super) fn entry_refusal_for_test(function: Value) -> Option<OwnerEntryRefusal> {
-    admitted_entry(function).err()
+pub(super) fn entry_refusal_for_test(ev: &Context, function: Value) -> Option<OwnerEntryRefusal> {
+    admitted_entry(ev, function)
+        .err()
+        .map(|refusal| refusal.reason)
+}
+
+/// The variable opcode of `function`'s entry refusal, if it is one.
+#[cfg(test)]
+pub(super) fn entry_var_op_refusal_for_test(ev: &Context, function: Value) -> Option<VarOpRefusal> {
+    admitted_entry(ev, function)
+        .err()
+        .and_then(|refusal| refusal.var_op)
 }
 
 #[cfg(test)]
@@ -1960,10 +2008,11 @@ fn run_entry_under_ticket<A>(
     ev: &mut Context,
     frame: &Frame<'_, '_, '_, A>,
     function: Value,
-    reason: OwnerEntryRefusal,
+    refusal: impl Into<EntryRefusal>,
     stats: Option<&Arc<TurnStats>>,
 ) -> EvalResult {
-    let attribution = classify_entry_refusal(ev, function);
+    let EntryRefusal { reason, var_op } = refusal.into();
+    let attribution = classify_entry_refusal(ev, function, reason);
     let started = Instant::now();
     let park_ns_before = frame.detached_park_ns();
     let result = ev.apply(function, vec![]);
@@ -1974,6 +2023,9 @@ fn run_entry_under_ticket<A>(
         let hold = started.elapsed().saturating_sub(nested_park);
         stats.record_escape_class(attribution, std::time::Duration::ZERO, hold);
         stats.record_entry_refusal(reason);
+        if let Some(var_op) = var_op {
+            stats.record_var_body_refusal(var_op);
+        }
     }
     result
 }
@@ -2011,9 +2063,9 @@ pub(super) fn run_owner_thread_function<A>(
         stats,
     };
 
-    let bc = match admitted_entry(function) {
+    let bc = match admitted_entry(ev, function) {
         Ok(bc) => bc,
-        Err(reason) => return run_entry_under_ticket(ev, frame, function, reason, stats),
+        Err(refusal) => return run_entry_under_ticket(ev, frame, function, refusal, stats),
     };
     // The serial VM's owner mode runs the admitted function on its verified
     // monomorph (the decode runs here, under the ticket). Admission already

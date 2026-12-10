@@ -251,6 +251,24 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
         }
         Value::list(items)
     };
+    let var_body_refusals = {
+        use crate::emacs_core::eval::parallel_entry::driver_core::VarBodyOp;
+        let mut items = Vec::with_capacity(VarBodyOp::COUNT * 2);
+        for op in VarBodyOp::ALL {
+            items.push(Value::keyword_by_name(op.keyword_name()));
+            items.push(count(stats.var_body_refusals[op as usize]));
+        }
+        Value::list(items)
+    };
+    let var_body_varref_refusals = {
+        use crate::emacs_core::eval::parallel_entry::driver_core::PlainRefusal;
+        let mut items = Vec::with_capacity(PlainRefusal::COUNT * 2);
+        for reason in PlainRefusal::ALL {
+            items.push(Value::keyword_by_name(reason.keyword_name()));
+            items.push(count(stats.var_body_varref_refusals[reason as usize]));
+        }
+        Value::list(items)
+    };
     Ok(Value::list(vec![
         Value::keyword_by_name(":tickets-granted"),
         count(stats.tickets_granted),
@@ -308,6 +326,10 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
         entry_refusals,
         Value::keyword_by_name(":plain-refusals"),
         plain_refusals,
+        Value::keyword_by_name(":var-body-refusals"),
+        var_body_refusals,
+        Value::keyword_by_name(":var-body-varref-refusals"),
+        var_body_varref_refusals,
     ]))
 }
 

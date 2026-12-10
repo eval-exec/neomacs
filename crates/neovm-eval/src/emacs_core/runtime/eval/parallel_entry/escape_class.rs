@@ -484,6 +484,11 @@ pub(crate) fn classify_callee_escape(
     if is_structural_call_escape {
         return EscapeAttribution::per_op(TicketEscapeClass::OtherWorld);
     }
+    // A body kept off the owner by a variable opcode (PVM step 5a): the
+    // whole callee is the specials escape, whatever else it does.
+    if matches!(call_escape, Some(CallEscape::VariableOp(_))) {
+        return EscapeAttribution::unadmitted_callee(TicketEscapeClass::Specials);
+    }
 
     if let Some(bc) = resolved.bytecode_data_if_materialized() {
         return EscapeAttribution::unadmitted_callee(classify_bytecode_unadmitted(bc));
@@ -493,8 +498,16 @@ pub(crate) fn classify_callee_escape(
 }
 
 /// Classify a parallel thread entry function that [`super::owner_local::admitted_entry`]
-/// refused to enter owner-locally (entire thread body runs serially).
+/// refused to enter owner-locally (entire thread body runs serially), for
+/// REASON.
 #[cold]
-pub(crate) fn classify_entry_refusal(ctx: &Context, function: Value) -> EscapeAttribution {
+pub(crate) fn classify_entry_refusal(
+    ctx: &Context,
+    function: Value,
+    reason: super::driver_core::OwnerEntryRefusal,
+) -> EscapeAttribution {
+    if reason == super::driver_core::OwnerEntryRefusal::VariableOp {
+        return EscapeAttribution::unadmitted_callee(TicketEscapeClass::Specials);
+    }
     classify_callee_escape(ctx, function, None)
 }
