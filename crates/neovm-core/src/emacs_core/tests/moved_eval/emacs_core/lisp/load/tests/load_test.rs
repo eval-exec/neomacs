@@ -17507,3 +17507,52 @@ fn dump_emacs_portable_enospc_setup_failure_is_a_clean_skip() {
         output.status
     );
 }
+
+/// GH #969: `load`, `require`, and `locate-file-internal` must expand `~`
+/// through GNU `openp` -> `Fexpand_file_name`, honoring Lisp's dynamic
+/// `process-environment` `HOME` (including Windows backslash `HOME`/`APPDATA`)
+/// rather than only OS `std::env::var_os("HOME")`.
+#[test]
+fn load_and_locate_file_expand_tilde_from_lisp_process_environment() {
+    crate::test_utils::init_test_tracing();
+    let fake_home = tempdir().expect("temp fake HOME");
+    let dot_emacs = fake_home.path().join(".emacs.d");
+    std::fs::create_dir_all(&dot_emacs).expect("create .emacs.d");
+    let custom_el = dot_emacs.join("custom.el");
+    std::fs::write(
+        &custom_el,
+        ";; -*- lexical-binding: t; -*-\n(setq gh969-custom-loaded 'yes)\n",
+    )
+    .expect("write custom.el");
+    let feat_el = dot_emacs.join("gh969-feat.el");
+    std::fs::write(
+        &feat_el,
+        ";; -*- lexical-binding: t; -*-\n(provide 'gh969-feat)\n",
+    )
+    .expect("write gh969-feat.el");
+
+    let mut eval = crate::test_utils::new_context();
+    let raw_home = fake_home.path().to_string_lossy().into_owned();
+    let expected_custom = crate::emacs_core::fileio::host_path_to_lisp_file_name_string(&custom_el);
+    let escaped_home = raw_home.replace('\\', "\\\\").replace('"', "\\\"");
+    let form = format!(
+        r#"(let* ((process-environment (cons "HOME={escaped_home}" process-environment))
+                  (user-emacs-directory "~/.emacs.d/")
+                  (custom-file (concat user-emacs-directory "custom.el")))
+             (list :exists (file-exists-p custom-file)
+                   :loc-nil (locate-file-internal custom-file nil nil nil)
+                   :loc-stem (locate-file-internal "~/.emacs.d/custom" nil '(".elc" ".el") nil)
+                   :loc-lp (locate-file-internal custom-file load-path nil nil)
+                   :load (if (file-exists-p custom-file) (load custom-file nil t) nil)
+                   :loaded (if (boundp 'gh969-custom-loaded) gh969-custom-loaded nil)
+                   :req (require 'gh969-feat "~/.emacs.d/gh969-feat.el")))"#
+    );
+    let result = eval
+        .eval_str(&form)
+        .expect("tilde load/locate-file/require with dynamic HOME should succeed");
+    let printed = crate::emacs_core::print::print_value(&result);
+    let expected = format!(
+        "(:exists t :loc-nil \"{expected_custom}\" :loc-stem \"{expected_custom}\" :loc-lp \"{expected_custom}\" :load t :loaded yes :req gh969-feat)"
+    );
+    assert_eq!(printed, expected);
+}

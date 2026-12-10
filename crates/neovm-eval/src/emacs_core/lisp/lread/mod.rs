@@ -1206,7 +1206,8 @@ fn locate_file_with_path_and_suffixes(
         suffixes.to_vec()
     };
 
-    let absolute = matches!(filename.as_bytes().first(), Some(b'/') | Some(b'~'));
+    let absolute =
+        neovm_value::system_vocab::file_names::file_name_absolute_bytes_p(filename.as_bytes());
     if absolute || path.is_empty() {
         let expanded = locate_file_expand_name(eval, filename, None)?;
         for suffix in &effective_suffixes {
