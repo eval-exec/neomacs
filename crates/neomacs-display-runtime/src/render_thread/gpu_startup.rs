@@ -398,7 +398,7 @@ impl PendingGpu {
                 let (device, queue) = ready;
                 let (active, choice) = match machine.finish_active() {
                     Ok(active) => active,
-                    Err(choice) => {
+                    Err((choice, _)) => {
                         return Err(startup_err(
                             choice,
                             "GPU device worker completed without an active stage",
@@ -1041,14 +1041,16 @@ pub(super) enum SoftwareFallbackQuality {
 /// Priority rank of a preserved software fallback stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PreservedSoftwareRank {
-    /// Preserved from an earlier (higher-priority) backend stage before probing
-    /// a later fallback stage (e.g. Stage 1 Vulkan `llvmpipe` while probing
-    /// Stage 2 GL). Beats an equal-tier software adapter in the later stage.
+    /// Preserved from an earlier (higher-priority) backend attempt in the
+    /// startup plan — either from a previous lazy stage (e.g. Stage 1 Vulkan
+    /// `llvmpipe` while probing Stage 2 GL) or an earlier attempt in the same
+    /// probe (e.g. DX12 WARP when GL hardware won in Stage 1). Beats an
+    /// equal-tier software adapter in a later stage.
     EarlierStage(SoftwareFallbackQuality),
-    /// Preserved from a non-chosen lower-priority attempt in the same probe
-    /// (e.g. GL `llvmpipe` kept as backup behind chosen Vulkan `lavapipe`, or
-    /// Vulkan `llvmpipe` kept behind chosen GL hardware). Only beats a strictly
-    /// lower tier or serves as backup when the chosen stage fails.
+    /// Preserved from a lower-priority later attempt in the same probe (e.g.
+    /// GL `llvmpipe` kept as backup behind chosen Vulkan `lavapipe`). Does not
+    /// preempt an equal-tier chosen adapter, and serves as backup if the
+    /// chosen stage fails.
     SecondaryAttempt(SoftwareFallbackQuality),
 }
 
@@ -1250,6 +1252,10 @@ pub(super) struct StagedFallbackMachine<O: StartupStageOps> {
     remaining: O::Stages,
     software_fallback: Option<PreservedSoftware<O::Instance, O::Adapter>>,
     active: Option<ActiveStage<O>>,
+    /// Set when any stage in this startup pass hit a transient `create_surface`
+    /// failure, so a terminal failure remains `Retryable` under `SkipFailed`
+    /// rather than marking adapters permanently exhausted.
+    saw_surface_failure: bool,
 }
 
 impl<O: StartupStageOps> StagedFallbackMachine<O> {
@@ -1259,6 +1265,7 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
             remaining: O::empty_stages(),
             software_fallback: None,
             active: None,
+            saw_surface_failure: false,
         }
     }
 
@@ -1276,10 +1283,14 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
 
     pub(super) fn finish_active(
         self,
-    ) -> Result<(ActiveStage<O>, StartupAdapterChoice), StartupAdapterChoice> {
+    ) -> Result<
+        (ActiveStage<O>, StartupAdapterChoice),
+        (StartupAdapterChoice, StartupFailureDisposition),
+    > {
+        let disposition = self.exhaustion_disposition();
         match self.active {
             Some(active) => Ok((active, self.choice)),
-            None => Err(self.choice),
+            None => Err((self.choice, disposition)),
         }
     }
 
@@ -1288,7 +1299,9 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
     }
 
     fn exhaustion_disposition(&self) -> StartupFailureDisposition {
-        if matches!(self.choice, StartupAdapterChoice::SkipFailed { .. }) {
+        if self.saw_surface_failure {
+            StartupFailureDisposition::Retryable
+        } else if matches!(self.choice, StartupAdapterChoice::SkipFailed { .. }) {
             StartupFailureDisposition::Exhausted
         } else {
             StartupFailureDisposition::Retryable
@@ -1350,12 +1363,8 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
         let surface = match ops.create_surface(&instance) {
             Ok(surface) => surface,
             Err(error) => {
-                return self.advance_after_stage_failure(
-                    None,
-                    error,
-                    StartupFailureDisposition::Retryable,
-                    ops,
-                );
+                self.saw_surface_failure = true;
+                return self.advance_after_stage_failure(None, error, ops);
             }
         };
         let selected = ops.select_adapter(&adapters, &surface, &self.choice);
@@ -1423,7 +1432,6 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
         &mut self,
         preserved: Option<PreservedSoftware<O::Instance, O::Adapter>>,
         error: String,
-        terminal_disposition: StartupFailureDisposition,
         ops: &mut O,
     ) -> StageStep<O> {
         self.merge_software_fallback(preserved);
@@ -1448,7 +1456,7 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
         StageStep::Failed {
             error,
             choice: self.choice.clone(),
-            disposition: terminal_disposition,
+            disposition: self.exhaustion_disposition(),
         }
     }
 
@@ -1495,17 +1503,12 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
                     adapters: active.adapters,
                     rank: PreservedSoftwareRank::EarlierStage(quality),
                 });
-                self.advance_after_stage_failure(
-                    preserved,
-                    error,
-                    self.exhaustion_disposition(),
-                    ops,
-                )
+                self.advance_after_stage_failure(preserved, error, ops)
             }
             StageFallbackAction::UseSoftwareFallback => {
                 drop(active.surface);
                 self.remaining = O::empty_stages();
-                self.advance_after_stage_failure(None, error, self.exhaustion_disposition(), ops)
+                self.advance_after_stage_failure(None, error, ops)
             }
             StageFallbackAction::Exhausted => {
                 tracing::error!(
@@ -1567,17 +1570,10 @@ where
                 Ok(device) => {
                     return match machine.finish_active() {
                         Ok((active, choice)) => Ok((active, device, choice)),
-                        Err(choice) => Err(SyncStartupFailure {
+                        Err((choice, disposition)) => Err(SyncStartupFailure {
                             error: "sync device request completed without an active stage"
                                 .to_string(),
-                            disposition: if matches!(
-                                choice,
-                                StartupAdapterChoice::SkipFailed { .. }
-                            ) {
-                                StartupFailureDisposition::Exhausted
-                            } else {
-                                StartupFailureDisposition::Retryable
-                            },
+                            disposition,
                             choice,
                         }),
                     };
@@ -1805,12 +1801,17 @@ where
             .iter()
             .enumerate()
             .position(|(i, tier)| i != index && *tier == wanted_tier && opened[i].is_some())?;
+        let rank = if sw_index < index {
+            PreservedSoftwareRank::EarlierStage(quality)
+        } else {
+            PreservedSoftwareRank::SecondaryAttempt(quality)
+        };
         opened[sw_index]
             .take()
             .map(|(instance, adapters)| PreservedSoftware {
                 instance,
                 adapters,
-                rank: PreservedSoftwareRank::SecondaryAttempt(quality),
+                rank,
             })
     });
     let Some((instance, adapters)) = opened[index].take() else {
