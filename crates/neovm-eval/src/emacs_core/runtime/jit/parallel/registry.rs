@@ -204,6 +204,7 @@ pub(crate) struct NmjitLoopDispatch {
     entry: NmjitLoopEntry,
     nargs: usize,
     optional_nargs: usize,
+    has_rest: bool,
     min_constants_len: usize,
     is_cons_listlen: bool,
     supports_mid_body_deopt: bool,
@@ -246,7 +247,11 @@ impl NmjitLoopDispatch {
 
     #[inline(always)]
     pub(crate) fn max_args(self) -> usize {
-        self.nargs.saturating_add(self.optional_nargs)
+        if self.has_rest {
+            usize::MAX
+        } else {
+            self.nargs.saturating_add(self.optional_nargs)
+        }
     }
 
     #[inline(always)]
@@ -842,6 +847,7 @@ impl NmjitRegistryCore {
             entry: unsafe { compiled.raw_entry() },
             nargs: compiled.nargs(),
             optional_nargs: compiled.optional_nargs(),
+            has_rest: compiled.has_rest(),
             min_constants_len: compiled.min_constants_len(),
             is_cons_listlen: compiled.is_cons_listlen(),
             supports_mid_body_deopt: compiled.supports_mid_body_deopt(),
@@ -1298,6 +1304,7 @@ impl NmjitRegistryCore {
             entry: unsafe { compiled.raw_entry() },
             nargs: compiled.nargs(),
             optional_nargs: compiled.optional_nargs(),
+            has_rest: compiled.has_rest(),
             min_constants_len: compiled.min_constants_len(),
             is_cons_listlen: compiled.is_cons_listlen(),
             supports_mid_body_deopt: compiled.supports_mid_body_deopt(),
@@ -3404,6 +3411,7 @@ impl NmjitCodeRegistry {
                         entry: unsafe { code.raw_entry() },
                         nargs: code.nargs(),
                         optional_nargs: code.optional_nargs(),
+                        has_rest: code.has_rest(),
                         min_constants_len: code.min_constants_len(),
                         is_cons_listlen: code.is_cons_listlen(),
                         supports_mid_body_deopt: code.supports_mid_body_deopt(),
@@ -4292,12 +4300,25 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             Op::VarSet(_) => {
                 let _ = pop(&callee_stack, &mut sp);
             }
-            Op::VarBind(_) => {
+            Op::VarBind(_) | Op::UnwindProtectPop => {
                 has_bind = true;
                 let _ = pop(&callee_stack, &mut sp);
             }
-            Op::Unbind(_) | Op::SaveCurrentBuffer | Op::SaveExcursion | Op::SaveRestriction => {
+            Op::Unbind(_)
+            | Op::SaveCurrentBuffer
+            | Op::SaveExcursion
+            | Op::SaveRestriction
+            | Op::PushConditionCase(_)
+            | Op::PopHandler => {
                 has_bind = true;
+            }
+            Op::PushConditionCaseRaw(_) | Op::PushCatch(_) => {
+                has_bind = true;
+                let _ = pop(&callee_stack, &mut sp);
+            }
+            Op::Throw => {
+                has_bind = true;
+                sp = 0;
             }
             Op::Add1 | Op::Sub1 | Op::Negate => {
                 compute_count += 1;
@@ -4317,6 +4338,7 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             | Op::CarSafe
             | Op::CdrSafe
             | Op::Length
+            | Op::Nreverse
             | Op::SymbolFunction
             | Op::SymbolValue => {
                 let _ = pop(&callee_stack, &mut sp);
@@ -4342,13 +4364,23 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             | Op::Setcdr
             | Op::Nth
             | Op::Nthcdr
+            | Op::Elt
             | Op::Memq
+            | Op::Member
             | Op::Assq
             | Op::Equal
             | Op::StringEqual
             | Op::StringLessp
             | Op::Nconc
+            | Op::Set
+            | Op::Fset
             | Op::Get => {
+                let _ = pop(&callee_stack, &mut sp);
+                let _ = pop(&callee_stack, &mut sp);
+                push(&mut callee_stack, &mut sp, 0);
+            }
+            Op::Substring | Op::Put => {
+                let _ = pop(&callee_stack, &mut sp);
                 let _ = pop(&callee_stack, &mut sp);
                 let _ = pop(&callee_stack, &mut sp);
                 push(&mut callee_stack, &mut sp, 0);
@@ -4374,7 +4406,7 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
                 let _ = pop(&callee_stack, &mut sp);
                 push(&mut callee_stack, &mut sp, 0);
             }
-            Op::Call(n) if n <= 8 => {
+            Op::Call(n) if (n as usize) <= super::runtime_v2::MAX_NMJIT_CALL_ARGS => {
                 for _ in 0..n {
                     let _ = pop(&callee_stack, &mut sp);
                 }
@@ -4395,7 +4427,18 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
                 }
                 push(&mut callee_stack, &mut sp, 0);
             }
-            Op::CallBuiltin(_, n) | Op::CallBuiltinSym(_, n) if n <= 8 => {
+            Op::Apply(n) if (n as usize) <= super::runtime_v2::MAX_NMJIT_CALL_ARGS => {
+                has_call = true;
+                call_count += 1;
+                for _ in 0..n {
+                    let _ = pop(&callee_stack, &mut sp);
+                }
+                let _ = pop(&callee_stack, &mut sp);
+                push(&mut callee_stack, &mut sp, 0);
+            }
+            Op::CallBuiltin(_, n) | Op::CallBuiltinSym(_, n)
+                if (n as usize) <= super::runtime_v2::MAX_NMJIT_CALL_ARGS =>
+            {
                 has_call = true;
                 call_count += 1;
                 for _ in 0..n {

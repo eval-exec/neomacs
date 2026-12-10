@@ -257,8 +257,13 @@ pub(crate) enum NmjitRunOutcome {
 /// Maximum number of per-function direct-call cache slots (`Slice 3.2c`).
 pub(crate) const MAX_DIRECT_CALL_SLOTS: usize = 8;
 
-/// Maximum argument count supported by `nmjit` `Op::Call(n)` lowering (`Slice 3.2c`).
-pub(crate) const MAX_NMJIT_CALL_ARGS: usize = 8;
+/// Maximum argument count supported by `nmjit` `Op::Call(n)` / `Op::Apply(n)` lowering (`Slice 3.2c`).
+pub(crate) const MAX_NMJIT_CALL_ARGS: usize = 16;
+
+/// Call dispatch kind encoded in `OwnerRuntimeV2::call_is_direct_builtin`.
+pub(crate) const CALL_KIND_NORMAL: u8 = 0;
+pub(crate) const CALL_KIND_DIRECT_BUILTIN: u8 = 1;
+pub(crate) const CALL_KIND_APPLY: u8 = 2;
 
 /// Pointer-free compile-time descriptor of a constant-symbol `Op::Call(n)` site
 /// eligible for direct native `nmjit -> nmjit` dispatch (`Slice 3.2c`).
@@ -339,6 +344,11 @@ pub(crate) enum DeoptReason {
     /// `on_resume_callee_deopt` pushes the callee's backtrace frame and resumes
     /// at the exact call PC without retiring the leaf for normal calls.
     DirectCallSpeculation = 5,
+    /// Nonlocal control transfer (`Op::Throw`, `Op::Unbind` with non-pure
+    /// `unwind-protect`/watcher cleanup, or `Signal`/`Throw` inside an active
+    /// `PushCatch`/`PushConditionCase` handler): resumes cleanly via the VM
+    /// without counting toward deopt retirement.
+    NonLocalControl = 6,
 }
 
 /// Where a bytecode operand or local value lives at a deopt point.
@@ -1890,6 +1900,271 @@ pub(crate) unsafe extern "C" fn nmjit_concat(
     match crate::emacs_core::builtins::builtin_concat_slice(slice) {
         Ok(val) => {
             unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `&rest` parameter consing helper for `nmjit` prologues.
+///
+/// Conses `args_ptr[start_idx..nargs]` onto `(*rt).world_heap` in reverse order
+/// (returns `Value::NIL.bits()` when `start_idx >= nargs`).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`] with non-null
+/// `world_heap` under `BatonWorldTurn`; `args_ptr` must be valid for `nargs` words.
+pub(crate) unsafe extern "C" fn nmjit_cons_rest_args(
+    rt: *mut OwnerRuntimeV2,
+    args_ptr: *const usize,
+    start_idx: usize,
+    nargs: usize,
+) -> u64 {
+    if start_idx >= nargs {
+        return Value::NIL.bits() as u64;
+    }
+    let heap = unsafe { (*rt).world_heap };
+    if heap.is_null() {
+        return Value::NIL.bits() as u64;
+    }
+    let mut list = Value::NIL;
+    let mut i = nargs;
+    while i > start_idx {
+        i -= 1;
+        let elem = unsafe { Value::from_bits(*args_ptr.add(i)) };
+        list = unsafe { (*heap).alloc_cons(elem, list) };
+    }
+    list.bits() as u64
+}
+
+/// Zero-safepoint `Op::UnwindProtectPop` helper (`0` = ok, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`] with live `world_ctx`
+/// and `bind_stack_ptr`; `cleanup_bits` must be a valid tagged `Value`.
+pub(crate) unsafe extern "C" fn nmjit_unwind_protect_pop(
+    rt: *mut OwnerRuntimeV2,
+    cleanup_bits: u64,
+) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    let bs_ptr = unsafe { (*rt).bind_stack_ptr };
+    if ctx_ptr.is_null() || bs_ptr.is_null() {
+        return 1;
+    }
+    let ctx = unsafe { &mut *ctx_ptr };
+    let bs = unsafe { &mut *bs_ptr.cast::<crate::emacs_core::bytecode::vm::BindStack>() };
+    let forms = unsafe { Value::from_bits(cleanup_bits as usize) };
+    bs.push(ctx.specpdl.len());
+    let lexenv = ctx.lexenv;
+    ctx.push_specpdl_with(|| crate::emacs_core::eval::SpecBinding::UnwindProtect { forms, lexenv });
+    0
+}
+
+/// Zero-safepoint `Op::PushCatch` helper (`0` = ok, `1` = deopt).
+///
+/// Pushes a frame-relative `ConditionFrame::Catch` onto `ctx.condition_stack`
+/// (rebased to `frame_base` if this frame ever deopts or resumes nonlocal control).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`] with live `world_ctx`
+/// and `bind_stack_ptr`; `tag_bits` must be a valid tagged `Value`.
+pub(crate) unsafe extern "C" fn nmjit_push_catch(
+    rt: *mut OwnerRuntimeV2,
+    tag_bits: u64,
+    target_pc: u64,
+    stack_len: u64,
+) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    let bs_ptr = unsafe { (*rt).bind_stack_ptr };
+    if ctx_ptr.is_null() || bs_ptr.is_null() {
+        return 1;
+    }
+    let ctx = unsafe { &mut *ctx_ptr };
+    let bs = unsafe { &*bs_ptr.cast::<crate::emacs_core::bytecode::vm::BindStack>() };
+    let tag = unsafe { Value::from_bits(tag_bits as usize) };
+    let resume_id = ctx.allocate_resume_id();
+    let spec_depth = ctx.specpdl.len();
+    let bind_stack_len = bs.len();
+    ctx.push_condition_frame(crate::emacs_core::eval::ConditionFrame::Catch {
+        tag,
+        resume: crate::emacs_core::eval::ResumeTarget::VmCatch {
+            resume_id,
+            target: target_pc as u32,
+            stack_len: stack_len as usize,
+            spec_depth,
+            bind_stack_len,
+        },
+    });
+    0
+}
+
+/// Zero-safepoint `Op::PushConditionCase` / `Op::PushConditionCaseRaw` helper (`0` = ok, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`] with live `world_ctx`
+/// and `bind_stack_ptr`; `conds_bits` must be a valid tagged `Value`.
+pub(crate) unsafe extern "C" fn nmjit_push_condition_case(
+    rt: *mut OwnerRuntimeV2,
+    conds_bits: u64,
+    target_pc: u64,
+    stack_len: u64,
+) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    let bs_ptr = unsafe { (*rt).bind_stack_ptr };
+    if ctx_ptr.is_null() || bs_ptr.is_null() {
+        return 1;
+    }
+    let ctx = unsafe { &mut *ctx_ptr };
+    let bs = unsafe { &*bs_ptr.cast::<crate::emacs_core::bytecode::vm::BindStack>() };
+    let conditions = unsafe { Value::from_bits(conds_bits as usize) };
+    let resume_id = ctx.allocate_resume_id();
+    let spec_depth = ctx.specpdl.len();
+    let bind_stack_len = bs.len();
+    ctx.push_condition_frame(crate::emacs_core::eval::ConditionFrame::ConditionCase {
+        conditions,
+        resume: crate::emacs_core::eval::ResumeTarget::VmConditionCase {
+            resume_id,
+            target: target_pc as u32,
+            stack_len: stack_len as usize,
+            spec_depth,
+            bind_stack_len,
+        },
+    });
+    0
+}
+
+/// Zero-safepoint `Op::PopHandler` helper (`0` = ok, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`] with live `world_ctx`.
+pub(crate) unsafe extern "C" fn nmjit_pop_handler(rt: *mut OwnerRuntimeV2) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    if ctx_ptr.is_null() {
+        return 1;
+    }
+    let ctx = unsafe { &mut *ctx_ptr };
+    ctx.pop_condition_frame();
+    0
+}
+
+/// Zero-safepoint `Op::Elt` helper (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; operands must be valid tagged `Value`s.
+pub(crate) unsafe extern "C" fn nmjit_elt(
+    rt: *mut OwnerRuntimeV2,
+    seq_bits: u64,
+    idx_bits: u64,
+) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    if ctx_ptr.is_null() {
+        return 1;
+    }
+    let ctx = unsafe { &mut *ctx_ptr };
+    let seq = unsafe { Value::from_bits(seq_bits as usize) };
+    let idx = unsafe { Value::from_bits(idx_bits as usize) };
+    match crate::emacs_core::builtins::builtin_elt_2(ctx, seq, idx) {
+        Ok(val) => {
+            unsafe { (*rt).helper_out = val.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `Op::Nreverse` helper (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; `val_bits` must be a valid tagged `Value`.
+pub(crate) unsafe extern "C" fn nmjit_nreverse(rt: *mut OwnerRuntimeV2, val_bits: u64) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    if ctx_ptr.is_null() || unsafe { (*rt).itu_has_compiled != 0 } {
+        return 1;
+    }
+    let ctx = unsafe { &mut *ctx_ptr };
+    let val = unsafe { Value::from_bits(val_bits as usize) };
+    match crate::emacs_core::builtins::builtin_nreverse_1(ctx, val) {
+        Ok(res) => {
+            unsafe { (*rt).helper_out = res.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `Op::Member` helper (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; operands must be valid tagged `Value`s.
+pub(crate) unsafe extern "C" fn nmjit_member(
+    rt: *mut OwnerRuntimeV2,
+    elt_bits: u64,
+    list_bits: u64,
+) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    if ctx_ptr.is_null() {
+        return 1;
+    }
+    let ctx = unsafe { &mut *ctx_ptr };
+    let elt = unsafe { Value::from_bits(elt_bits as usize) };
+    let list = unsafe { Value::from_bits(list_bits as usize) };
+    match crate::emacs_core::builtins::builtin_member_2(ctx, elt, list) {
+        Ok(res) => {
+            unsafe { (*rt).helper_out = res.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `Op::Substring` helper (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; operands must be valid tagged `Value`s.
+pub(crate) unsafe extern "C" fn nmjit_substring(
+    rt: *mut OwnerRuntimeV2,
+    str_bits: u64,
+    from_bits: u64,
+    to_bits: u64,
+) -> i32 {
+    if unsafe { (*rt).world_heap }.is_null() {
+        return 1;
+    }
+    let args = [
+        unsafe { Value::from_bits(str_bits as usize) },
+        unsafe { Value::from_bits(from_bits as usize) },
+        unsafe { Value::from_bits(to_bits as usize) },
+    ];
+    match crate::emacs_core::builtins::builtin_substring_slice(&args) {
+        Ok(res) => {
+            unsafe { (*rt).helper_out = res.bits() as u64 };
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Zero-safepoint `Op::Put` helper (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`]; operands must be valid tagged `Value`s.
+pub(crate) unsafe extern "C" fn nmjit_put(
+    rt: *mut OwnerRuntimeV2,
+    sym_bits: u64,
+    prop_bits: u64,
+    val_bits: u64,
+) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    if ctx_ptr.is_null() {
+        return 1;
+    }
+    let ctx = unsafe { &mut *ctx_ptr };
+    let sym = unsafe { Value::from_bits(sym_bits as usize) };
+    let prop = unsafe { Value::from_bits(prop_bits as usize) };
+    let val = unsafe { Value::from_bits(val_bits as usize) };
+    match crate::emacs_core::builtins::builtin_put_3(ctx, sym, prop, val) {
+        Ok(res) => {
+            unsafe { (*rt).helper_out = res.bits() as u64 };
             0
         }
         Err(_) => 1,

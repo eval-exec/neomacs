@@ -2436,10 +2436,10 @@ fn nmjit_ssa_r7_stack_charge_prefix_evict_parity_rejections_and_owner_exec() {
         assert_eq!(print_value(&j), print_value(&v));
     }
 
-    // (c) Auto-path rejection rows: `&rest`, dynamic `varbind`, `condition-case`
-    // handler, and `>64`-word stack depth all reject cleanly to negative cache
-    // and execute identically via `bytecode::Vm`!
-    // (1) &rest parameter loop
+    // (c) Step 12a-11 unlocked `&rest` and active `condition-case` handlers in
+    // `nmjit`, while `>64`-word stack depth still rejects cleanly to negative
+    // cache and executes identically via `bytecode::Vm`!
+    // (1) &rest parameter loop (now compiled natively on Main!)
     let mut rest_bc = ByteCodeFunction::new(LambdaParams {
         required: vec![intern("s32-r-n")],
         optional: vec![],
@@ -2475,10 +2475,12 @@ fn nmjit_ssa_r7_stack_charge_prefix_evict_parity_rejections_and_owner_exec() {
             .as_deref()
             .unwrap()
             .probe_nmjit_loop_slot(ep),
-        NmjitLoopSlotProbe::Ineligible
+        NmjitLoopSlotProbe::Compiled(_)
     ));
+    assert_eq!(eval_printed(&mut ctx, "(s32-rej-rest 5 10 20)"), "5");
 
-    // (2) Dynamic varbind inside loop
+    // (2) Dynamic varbind inside loop (interned var compiles & runs; uninterned
+    //     symbol falls back cleanly and retires after NMJIT_MAX_DEOPTS).
     let (bind_val, _bind_bc) = make_bc_fn(
         1,
         0,
@@ -2503,24 +2505,15 @@ fn nmjit_ssa_r7_stack_charge_prefix_evict_parity_rejections_and_owner_exec() {
         &mut ctx,
         "(let ((k 0)) (while (< k 1020) (s32-rej-bind 2) (setq k (1+ k))))",
     );
-    assert!(matches!(
-        bind_val
-            .get_bytecode_data()
-            .unwrap()
-            .runtime()
-            .as_deref()
-            .unwrap()
-            .probe_nmjit_loop_slot(ep),
-        NmjitLoopSlotProbe::Ineligible
-    ));
+    assert_eq!(eval_printed(&mut ctx, "(s32-rej-bind 4)"), "4");
 
-    // (3) Active condition-case handler inside loop
+    // (3) Active condition-case handler inside loop (now compiled natively!)
     let (hnd_val, _hnd_bc) = make_bc_fn(
         1,
         0,
         vec![
             Op::Constant(1), // 0: '(error)
-            Op::PushConditionCase(10),
+            Op::PushConditionCaseRaw(10),
             Op::Constant(0), // 2: i = 0
             Op::StackRef(0), // 3: i
             Op::StackRef(2), // 4: n
@@ -2547,8 +2540,9 @@ fn nmjit_ssa_r7_stack_charge_prefix_evict_parity_rejections_and_owner_exec() {
             .as_deref()
             .unwrap()
             .probe_nmjit_loop_slot(ep),
-        NmjitLoopSlotProbe::Ineligible
+        NmjitLoopSlotProbe::Compiled(_)
     ));
+    assert_eq!(eval_printed(&mut ctx, "(s32-rej-hnd 5)"), "5");
 
     // (4) >64-word frame stack depth at a loop backedge
     let mut big_ops = Vec::new();
@@ -9576,5 +9570,459 @@ fn solo_main_nmjit_call_site_ic_leaf_speculative_nonleaf_subr_fset_and_gc() {
     assert_eq!(
         crate::emacs_core::print::print_value(&res_rebound),
         "(902 102 7 \"baz\")"
+    );
+}
+
+#[test]
+fn solo_main_nmjit_rest_params_consing_and_gc_stress() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.enable_solo_nmjit_for_test();
+    assert!(ctx.live_era_nmjit_registry().is_none());
+
+    // (lambda (a &optional b &rest r) (list a b r)) padded to >= 8 ops for leaf admission.
+    let mut rest_bc = ByteCodeFunction::new(LambdaParams {
+        required: vec![intern("a")],
+        optional: vec![intern("b")],
+        rest: Some(intern("r")),
+    });
+    rest_bc.set_lexical(true);
+    rest_bc.set_arglist(Value::fixnum((1 | (1 << 7) | (2 << 8)) as i64));
+    rest_bc.set_ops(vec![
+        Op::StackRef(2), // a
+        Op::StackRef(2), // b
+        Op::StackRef(2), // r
+        Op::List(3),
+        Op::Dup,
+        Op::Pop,
+        Op::Dup,
+        Op::Pop,
+        Op::Return,
+    ]);
+    rest_bc.set_constants(vec![].into());
+    rest_bc.set_max_stack(StackDepth::for_test(8));
+    rest_bc.seal_hand_assembled_ops_for_test();
+    let rest_fn = Value::make_bytecode(rest_bc);
+    let rest_sym = neovm_value::intern::intern("nmjit-rest-fn");
+    ctx.obarray.set_symbol_function_id(rest_sym, rest_fn);
+    rest_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    // 1 arg (fast NIL for optional & rest) -> triggers compile and runs natively.
+    assert_eq!(eval_printed(&mut ctx, "(nmjit-rest-fn 1)"), "(1 nil nil)");
+    let disp = ctx
+        .cached_nmjit_era
+        .as_deref()
+        .unwrap()
+        .registry
+        .probe_compiled_dispatch_lockfree(rest_fn.get_bytecode_data().unwrap())
+        .expect("&rest function must compile natively on solo Main");
+    assert_eq!(disp.max_args(), usize::MAX);
+
+    // 2 args (optional provided, rest = nil).
+    assert_eq!(eval_printed(&mut ctx, "(nmjit-rest-fn 1 2)"), "(1 2 nil)");
+    // 5 args (consing 3 rest args).
+    assert_eq!(
+        eval_printed(&mut ctx, "(nmjit-rest-fn 1 2 3 4 5)"),
+        "(1 2 (3 4 5))"
+    );
+    // 10 args (> 8 args staging path + heap-allocated strings under GC stress).
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            r#"(nmjit-rest-fn "a" "b" 3 4 5 6 7 8 (concat "x" "y") 10)"#
+        ),
+        r#"("a" "b" (3 4 5 6 7 8 "xy" 10))"#
+    );
+    // Too few args -> wrong-number-of-arguments.
+    let err = ctx
+        .eval_str("(condition-case e (nmjit-rest-fn) (wrong-number-of-arguments (car e)))")
+        .unwrap();
+    assert_eq!(
+        crate::emacs_core::print::print_value(&err),
+        "wrong-number-of-arguments"
+    );
+}
+
+#[test]
+fn solo_main_nmjit_catch_throw_and_condition_case_native_and_nonlocal_resume() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.enable_solo_nmjit_for_test();
+    assert!(ctx.live_era_nmjit_registry().is_none());
+
+    // Helper callees for throw/signal/GC tests (`fset` since bare Context has no `defun` macro).
+    ctx.eval_str(
+        r#"(progn
+             (fset 'nmjit-h-throw (lambda (tag val) (throw tag val)))
+             (fset 'nmjit-h-sig-gc
+                   (lambda (x)
+                     (garbage-collect)
+                     (signal 'arith-error (list x)))))"#,
+    )
+    .unwrap();
+
+    // 1. `catch` function (mode == 0: normal; 1: direct Op::Throw; 2: callee throw 'hit;
+    //    3: callee throw 'outer past own handler).
+    let (catch_fn, _) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::StackRef(0),   // 0: x
+            Op::Constant(0),   // 1: 99
+            Op::Cons,          // 2: keep = (x . 99) -> [mode, x, keep]
+            Op::Dup,           // 3: [mode, x, keep, keep]
+            Op::Car,           // 4: [mode, x, keep, (car keep)]
+            Op::Constant(1),   // 5: 'hit
+            Op::PushCatch(39), // 6: handler @ 39 (stack = [mode, x, keep, (car keep)])
+            Op::StackRef(3),   // 7: mode
+            Op::Constant(2),   // 8: 1
+            Op::Eq,            // 9
+            Op::GotoIfNil(16), // 10
+            Op::Constant(1),   // 11: 'hit
+            Op::StackRef(3),   // 12: x
+            Op::Constant(3),   // 13: 10
+            Op::Add,           // 14
+            Op::Throw,         // 15: direct Op::Throw
+            Op::StackRef(3),   // 16: mode
+            Op::Constant(4),   // 17: 2
+            Op::Eq,            // 18
+            Op::GotoIfNil(27), // 19
+            Op::Constant(5),   // 20: 'nmjit-h-throw
+            Op::Constant(1),   // 21: 'hit
+            Op::StackRef(4),   // 22: x
+            Op::Constant(6),   // 23: 20
+            Op::Add,           // 24
+            Op::Call(2),       // 25
+            Op::Goto(38),      // 26
+            Op::StackRef(3),   // 27: mode
+            Op::Constant(7),   // 28: 3
+            Op::Eq,            // 29
+            Op::GotoIfNil(36), // 30
+            Op::Constant(5),   // 31: 'nmjit-h-throw
+            Op::Constant(8),   // 32: 'outer
+            Op::StackRef(4),   // 33: x
+            Op::Call(2),       // 34
+            Op::Goto(38),      // 35
+            Op::StackRef(2),   // 36: x
+            Op::Add1,          // 37: (+ x 1)
+            Op::PopHandler,    // 38: [mode, x, keep, (car keep), val]
+            Op::Cons,          // 39: [mode, x, keep, ((car keep) . val)]
+            Op::Return,        // 40
+        ],
+        vec![
+            Value::fixnum(99),
+            Value::symbol("hit"),
+            Value::fixnum(1),
+            Value::fixnum(10),
+            Value::fixnum(2),
+            Value::symbol("nmjit-h-throw"),
+            Value::fixnum(20),
+            Value::fixnum(3),
+            Value::symbol("outer"),
+        ],
+        12,
+    );
+    let catch_sym = neovm_value::intern::intern("nmjit-catch-fn");
+    ctx.obarray.set_symbol_function_id(catch_sym, catch_fn);
+    catch_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    let cond_before = ctx.condition_stack_len();
+    assert_eq!(eval_printed(&mut ctx, "(nmjit-catch-fn 0 5)"), "(5 . 6)");
+    assert!(
+        ctx.cached_nmjit_era
+            .as_deref()
+            .unwrap()
+            .registry
+            .probe_compiled_dispatch_lockfree(catch_fn.get_bytecode_data().unwrap())
+            .is_some(),
+        "PushCatch/Throw function must compile natively on solo Main"
+    );
+    // Run 20 direct Op::Throw + 20 callee throw (> NMJIT_MAX_DEOPTS = 16) to prove
+    // NonLocalControl NEVER retires the compiled function!
+    for i in 0..20 {
+        assert_eq!(
+            eval_printed(&mut ctx, &format!("(nmjit-catch-fn 1 {i})")),
+            format!("({i} . {})", i + 10)
+        );
+        assert_eq!(
+            eval_printed(&mut ctx, &format!("(nmjit-catch-fn 2 {i})")),
+            format!("({i} . {})", i + 20)
+        );
+    }
+    // Outer throw propagates past own catch handler cleanly.
+    assert_eq!(
+        eval_printed(&mut ctx, "(catch 'outer (nmjit-catch-fn 3 77))"),
+        "77"
+    );
+    assert_eq!(ctx.condition_stack_len(), cond_before);
+    assert!(
+        ctx.cached_nmjit_era
+            .as_deref()
+            .unwrap()
+            .registry
+            .probe_compiled_dispatch_lockfree(catch_fn.get_bytecode_data().unwrap())
+            .is_some(),
+        "NonLocalControl throws must NOT retire compiled PushCatch function"
+    );
+
+    // 2. `condition-case` (`PushConditionCaseRaw`) catching callee signal AFTER GC
+    //    while preserving live heap cons `keep` on the caller's handler stack!
+    let (cc_fn, _) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::StackRef(0),              // 0: x
+            Op::StackRef(1),              // 1: x
+            Op::List(1),                  // 2: (x)
+            Op::Cons,                     // 3: keep = (x x) -> [flag, x, keep]
+            Op::Constant(0),              // 4: '(arith-error)
+            Op::PushConditionCaseRaw(16), // 5: handler @ 16 with stack [flag, x, keep]
+            Op::StackRef(2),              // 6: flag
+            Op::GotoIfNil(12),            // 7
+            Op::Constant(1),              // 8: 'nmjit-h-sig-gc
+            Op::StackRef(2),              // 9: x
+            Op::Call(1),                  // 10: triggers GC + (signal 'arith-error (list x))
+            Op::Goto(14),                 // 11
+            Op::StackRef(0),              // 12: keep
+            Op::Car,                      // 13: (car keep)
+            Op::PopHandler,               // 14
+            Op::Return,                   // 15
+            // Handler @ 16: stack = [flag, x, keep, err]
+            Op::StackRef(1), // 16: keep
+            Op::Car,         // 17: (car keep)
+            Op::StackRef(1), // 18: err
+            Op::Car,         // 19: (car err)
+            Op::StackRef(2), // 20: err
+            Op::Cdr,         // 21
+            Op::Car,         // 22: (cadr err)
+            Op::List(3),     // 23: (list (car keep) (car err) (cadr err))
+            Op::Return,      // 24
+        ],
+        vec![
+            Value::list(vec![Value::symbol("arith-error")]),
+            Value::symbol("nmjit-h-sig-gc"),
+        ],
+        12,
+    );
+    let cc_sym = neovm_value::intern::intern("nmjit-cc-fn");
+    ctx.obarray.set_symbol_function_id(cc_sym, cc_fn);
+    cc_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    assert_eq!(eval_printed(&mut ctx, "(nmjit-cc-fn nil 42)"), "42");
+    assert!(
+        ctx.cached_nmjit_era
+            .as_deref()
+            .unwrap()
+            .registry
+            .probe_compiled_dispatch_lockfree(cc_fn.get_bytecode_data().unwrap())
+            .is_some(),
+        "PushConditionCaseRaw function must compile natively on solo Main"
+    );
+    for i in 0..20 {
+        assert_eq!(
+            eval_printed(&mut ctx, &format!("(nmjit-cc-fn t {i})")),
+            format!("({i} arith-error {i})")
+        );
+    }
+    assert_eq!(ctx.condition_stack_len(), cond_before);
+    assert!(
+        ctx.cached_nmjit_era
+            .as_deref()
+            .unwrap()
+            .registry
+            .probe_compiled_dispatch_lockfree(cc_fn.get_bytecode_data().unwrap())
+            .is_some(),
+        "NonLocalControl signals must NOT retire compiled PushConditionCaseRaw function"
+    );
+}
+
+#[test]
+fn solo_main_nmjit_unwind_protect_and_data_ops_and_apply() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.enable_solo_nmjit_for_test();
+    assert!(ctx.live_era_nmjit_registry().is_none());
+
+    ctx.eval_str(
+        r#"(progn
+             (defvar nmjit-up-log 0)
+             (fset 'nmjit-up-cleanup (lambda () (setq nmjit-up-log (1+ nmjit-up-log))))
+             (fset 'nmjit-up-body
+                   (lambda (do-throw)
+                     (if do-throw (throw 'up-escape 'escaped) 'normal-ok))))"#,
+    )
+    .unwrap();
+
+    // 1. `unwind-protect` (`Op::UnwindProtectPop` + `Op::Unbind(1)`).
+    let (up_fn, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Constant(0), // 0: 'nmjit-up-cleanup
+            Op::UnwindProtectPop,
+            Op::Constant(1), // 2: 'nmjit-up-body
+            Op::StackRef(1), // 3: do-throw
+            Op::Call(1),     // 4
+            Op::Unbind(1),   // 5: runs cleanup via NonLocalControl without retiring!
+            Op::Dup,
+            Op::Pop,
+            Op::Dup,
+            Op::Pop,
+            Op::Dup,
+            Op::Pop,
+            Op::Dup,
+            Op::Pop,
+            Op::Dup,
+            Op::Pop,
+            Op::Dup,
+            Op::Pop,
+            Op::Dup,
+            Op::Pop,
+            Op::Dup,
+            Op::Pop,
+            Op::Dup,
+            Op::Pop,
+            Op::Return,
+        ],
+        vec![
+            Value::symbol("nmjit-up-cleanup"),
+            Value::symbol("nmjit-up-body"),
+        ],
+        8,
+    );
+    let up_sym = neovm_value::intern::intern("nmjit-up-fn");
+    ctx.obarray.set_symbol_function_id(up_sym, up_fn);
+    up_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    for i in 1..=20 {
+        assert_eq!(eval_printed(&mut ctx, "(nmjit-up-fn nil)"), "normal-ok");
+        assert_eq!(eval_printed(&mut ctx, "nmjit-up-log"), i.to_string());
+    }
+    assert_eq!(
+        eval_printed(&mut ctx, "(catch 'up-escape (nmjit-up-fn t))"),
+        "escaped"
+    );
+    assert_eq!(eval_printed(&mut ctx, "nmjit-up-log"), "21");
+    assert!(
+        ctx.cached_nmjit_era
+            .as_deref()
+            .unwrap()
+            .registry
+            .probe_compiled_dispatch_lockfree(up_fn.get_bytecode_data().unwrap())
+            .is_some(),
+        "unwind-protect normal/nonlocal cleanup must NOT retire compiled function"
+    );
+
+    // 2. Data/symbol ops (`Elt`, `Nreverse`, `Member`, `Substring`, `Set`, `Fset`, `Put`, `Apply`).
+    ctx.eval_str("(defvar nmjit-data-var 0)").unwrap();
+    let (data_fn, _) = make_bc_fn(
+        3,
+        0,
+        vec![
+            // elt(vec, 1)
+            Op::StackRef(2), // 0: vec
+            Op::Constant(0), // 1: 1
+            Op::Elt,         // 2: a
+            // nreverse(list(1, 2, 3))
+            Op::Constant(0), // 3: 1
+            Op::Constant(1), // 4: 2
+            Op::Constant(2), // 5: 3
+            Op::List(3),     // 6
+            Op::Nreverse,    // 7: b = (3 2 1)
+            // member(2, b)
+            Op::Constant(1), // 8: 2
+            Op::StackRef(1), // 9: b
+            Op::Member,      // 10: c = (2 1)
+            // substring(str, 1, 4)
+            Op::StackRef(4), // 11: str
+            Op::Constant(0), // 12: 1
+            Op::Constant(3), // 13: 4
+            Op::Substring,   // 14: d
+            // set('nmjit-data-var, 123)
+            Op::Constant(4), // 15: 'nmjit-data-var
+            Op::Constant(5), // 16: 123
+            Op::Set,         // 17: e = 123
+            // put('nmjit-data-var, 'k, 456)
+            Op::Constant(4), // 18: 'nmjit-data-var
+            Op::Constant(6), // 19: 'k
+            Op::Constant(7), // 20: 456
+            Op::Put,         // 21: f = 456
+            // fset('nmjit-fset-sym, 'identity)
+            Op::Constant(10), // 22: 'nmjit-fset-sym
+            Op::Constant(11), // 23: 'identity
+            Op::Fset,         // 24: h = 'identity
+            // apply('+, 10, tail_list)
+            Op::Constant(8), // 25: '+
+            Op::Constant(9), // 26: 10
+            Op::StackRef(9), // 27: tail_list (depth 12: 0=10,1=+,2=h,3=f,4=e,5=d,6=c,7=b,8=a,9=tail)
+            Op::Apply(2),    // 28: g = (apply '+ 10 tail_list)
+            Op::List(8),     // 29: (list a b c d e f h g)
+            Op::Return,      // 30
+        ],
+        vec![
+            Value::fixnum(1),
+            Value::fixnum(2),
+            Value::fixnum(3),
+            Value::fixnum(4),
+            Value::symbol("nmjit-data-var"),
+            Value::fixnum(123),
+            Value::symbol("k"),
+            Value::fixnum(456),
+            Value::symbol("+"),
+            Value::fixnum(10),
+            Value::symbol("nmjit-fset-sym"),
+            Value::symbol("identity"),
+        ],
+        16,
+    );
+    let data_sym = neovm_value::intern::intern("nmjit-data-fn");
+    ctx.obarray.set_symbol_function_id(data_sym, data_fn);
+    data_fn
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    let out = eval_printed(
+        &mut ctx,
+        r#"(nmjit-data-fn [10 20 30] "abcdef" '(1 2 3 4))"#,
+    );
+    assert_eq!(out, r#"(20 (3 2 1) (2 1) "bcd" 123 456 identity 20)"#);
+    assert!(
+        ctx.cached_nmjit_era
+            .as_deref()
+            .unwrap()
+            .registry
+            .probe_compiled_dispatch_lockfree(data_fn.get_bytecode_data().unwrap())
+            .is_some(),
+        "data/symbol/apply function must compile natively on solo Main"
+    );
+    assert_eq!(eval_printed(&mut ctx, "nmjit-data-var"), "123");
+    assert_eq!(eval_printed(&mut ctx, "(get 'nmjit-data-var 'k)"), "456");
+    assert_eq!(eval_printed(&mut ctx, "(nmjit-fset-sym 99)"), "99");
+
+    // Out-of-range `elt` deopts cleanly and signals `args-out-of-range`.
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            r#"(condition-case e (nmjit-data-fn [10] "abcdef" '(1)) (args-out-of-range (car e)))"#
+        ),
+        "args-out-of-range"
     );
 }

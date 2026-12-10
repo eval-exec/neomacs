@@ -41,7 +41,9 @@ pub(crate) fn build(input: BuildInput<'_>) -> Result<Func, CompileError> {
 }
 
 /// Variant of [`build`] permitting OSR entries inside dynamic `let` scopes
-/// (`entry_binds > 0`) for `nmjit`, which tracks `BindStack` live across OSR.
+/// (`entry_binds > 0`) and handler opcodes (`PushCatch`, `PushConditionCase`,
+/// `PushConditionCaseRaw`, `PopHandler`, `Throw`) for `nmjit`, which tracks
+/// `BindStack` and `condition_stack` live and resumes nonlocal control via the VM.
 pub(crate) fn build_allowing_osr_binds(input: BuildInput<'_>) -> Result<Func, CompileError> {
     Builder::new_inner(input, true)?.finish()
 }
@@ -76,29 +78,33 @@ impl<'a> Builder<'a> {
             return Err(CompileError::BadOperand);
         }
         // Exceptional edge values require the handler's push-time stack, not
-        // the current stack. Refuse until that dispatch contract is represented.
-        for (pc, op) in input.ops.iter().enumerate() {
-            let leader = input
-                .cfg
-                .leaders
-                .partition_point(|&leader| leader <= pc)
-                .checked_sub(1)
-                .and_then(|index| input.cfg.leaders.get(index))
-                .copied()
-                .ok_or(CompileError::BadOperand)?;
-            if !input.cfg.entry_depth.contains_key(&leader) {
-                continue;
-            }
-            let reason = match op {
-                Op::PushConditionCase(_) => Some("opt-build:PushConditionCase"),
-                Op::PushConditionCaseRaw(_) => Some("opt-build:PushConditionCaseRaw"),
-                Op::PushCatch(_) => Some("opt-build:PushCatch"),
-                Op::PopHandler => Some("opt-build:PopHandler"),
-                Op::Throw => Some("opt-build:Throw"),
-                _ => None,
-            };
-            if let Some(reason) = reason {
-                return Err(CompileError::UnsupportedOp(reason));
+        // the current stack. Legacy `build` refuses them; `nmjit` (`allow_osr_binds`)
+        // executes the normal fallthrough natively and transfers active handlers
+        // to `Vm::resume_nonlocal_from_native_deopt` on throw/signal.
+        if !allow_osr_binds {
+            for (pc, op) in input.ops.iter().enumerate() {
+                let leader = input
+                    .cfg
+                    .leaders
+                    .partition_point(|&leader| leader <= pc)
+                    .checked_sub(1)
+                    .and_then(|index| input.cfg.leaders.get(index))
+                    .copied()
+                    .ok_or(CompileError::BadOperand)?;
+                if !input.cfg.entry_depth.contains_key(&leader) {
+                    continue;
+                }
+                let reason = match op {
+                    Op::PushConditionCase(_) => Some("opt-build:PushConditionCase"),
+                    Op::PushConditionCaseRaw(_) => Some("opt-build:PushConditionCaseRaw"),
+                    Op::PushCatch(_) => Some("opt-build:PushCatch"),
+                    Op::PopHandler => Some("opt-build:PopHandler"),
+                    Op::Throw => Some("opt-build:Throw"),
+                    _ => None,
+                };
+                if let Some(reason) = reason {
+                    return Err(CompileError::UnsupportedOp(reason));
+                }
             }
         }
         if input.osr.is_some() && input.fused.is_some() {
@@ -267,7 +273,9 @@ impl<'a> Builder<'a> {
         pc: usize,
         stack: &[Value],
         binds: usize,
+        handlers: usize,
     ) -> Result<FrameId, CompileError> {
+        let handlers_u16 = u16::try_from(handlers).map_err(|_| CompileError::BadOperand)?;
         if let Some(fused) = self.input.fused {
             if let Some(region_index) = fused.region_of[pc] {
                 let region = &fused.regions[region_index];
@@ -282,7 +290,7 @@ impl<'a> Builder<'a> {
                     let frame = self.frame(FrameState {
                         pc: region.call_site_pc as u32,
                         stack: stack.into(),
-                        handlers: 0,
+                        handlers: handlers_u16,
                         binds: u16::try_from(binds).map_err(|_| CompileError::BadOperand)?,
                         parent: None,
                         site: Some(InlineSiteId(region_index as u32)),
@@ -307,7 +315,7 @@ impl<'a> Builder<'a> {
         Ok(self.frame(FrameState {
             pc: runtime_pc as u32,
             stack: stack.into(),
-            handlers: 0,
+            handlers: handlers_u16,
             binds: u16::try_from(binds).map_err(|_| CompileError::BadOperand)?,
             parent: None,
             site: None,
@@ -467,12 +475,18 @@ impl<'a> Builder<'a> {
             .get(&leader)
             .copied()
             .unwrap_or(0);
+        let mut handlers = self
+            .input
+            .cfg
+            .entry_handlers
+            .get(&leader)
+            .map_or(0, Vec::len);
         let end = block_end(self.input.cfg, leader, self.input.ops.len());
         let mut terminated = false;
         for pc in leader..end {
             let op = self.input.ops[pc].clone();
             let pre = stack.clone();
-            let frame = self.source_frame(pc, &pre, binds)?;
+            let frame = self.source_frame(pc, &pre, binds, handlers)?;
             if let Some(fused) = self.input.fused {
                 if let Some(region) = fused.region_of[pc]
                     && pc == fused.regions[region].start
@@ -493,6 +507,22 @@ impl<'a> Builder<'a> {
                 Op::Return => {
                     self.func.blocks[block.index()].term =
                         Term::Return(*stack.last().ok_or(CompileError::StackUnderflow)?);
+                    terminated = true;
+                }
+                Op::Throw => {
+                    let val = stack.pop().ok_or(CompileError::StackUnderflow)?;
+                    let tag = stack.pop().ok_or(CompileError::StackUnderflow)?;
+                    self.emit(
+                        block,
+                        pc,
+                        Opcode::Opaque(Op::Throw),
+                        vec![tag, val],
+                        None,
+                        Effects::UNKNOWN,
+                        AliasClass::Unknown,
+                        Some(frame),
+                    );
+                    self.func.blocks[block.index()].term = Term::Unreachable;
                     terminated = true;
                 }
                 Op::Goto(target) => {
@@ -602,6 +632,14 @@ impl<'a> Builder<'a> {
                     binds = binds
                         .checked_sub(n as usize)
                         .ok_or(CompileError::UnsupportedOp("opt-build:unbalanced-unbind"))?
+                }
+                Op::PushConditionCase(_) | Op::PushConditionCaseRaw(_) | Op::PushCatch(_) => {
+                    handlers += 1;
+                }
+                Op::PopHandler => {
+                    handlers = handlers.checked_sub(1).ok_or(CompileError::UnsupportedOp(
+                        "opt-build:unbalanced-pop-handler",
+                    ))?;
                 }
                 _ => {}
             }
@@ -733,6 +771,31 @@ impl<'a> Builder<'a> {
                 }
                 stack.truncate(next);
             }
+            Op::PushConditionCase(_) | Op::PopHandler => {
+                self.emit(
+                    block,
+                    pc,
+                    Opcode::Opaque(op.clone()),
+                    Vec::new(),
+                    None,
+                    Effects::UNKNOWN,
+                    AliasClass::Unknown,
+                    Some(frame),
+                );
+            }
+            Op::PushConditionCaseRaw(_) | Op::PushCatch(_) => {
+                let operand = stack.pop().ok_or(CompileError::StackUnderflow)?;
+                self.emit(
+                    block,
+                    pc,
+                    Opcode::Opaque(op.clone()),
+                    vec![operand],
+                    None,
+                    Effects::UNKNOWN,
+                    AliasClass::Unknown,
+                    Some(frame),
+                );
+            }
             _ => {
                 let (needs, delta) = simple_effect(op)?;
                 let base = stack
@@ -849,6 +912,11 @@ impl<'a> Builder<'a> {
                     .get(&target_pc)
                     .copied()
                     .unwrap_or(0),
+                self.input
+                    .cfg
+                    .entry_handlers
+                    .get(&target_pc)
+                    .map_or(0, Vec::len),
             )?;
             self.emit(
                 edge_block,
@@ -1327,7 +1395,7 @@ fn successors(input: &BuildInput<'_>, leader: usize) -> Result<Vec<usize>, Compi
         .get(end.checked_sub(1).ok_or(CompileError::NoReturn)?)
         .ok_or(CompileError::BadOperand)?;
     Ok(match op {
-        Op::Return => Vec::new(),
+        Op::Return | Op::Throw => Vec::new(),
         Op::Goto(target) => vec![*target as usize],
         Op::GotoIfNil(target)
         | Op::GotoIfNotNil(target)

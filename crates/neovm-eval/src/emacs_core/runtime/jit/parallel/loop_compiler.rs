@@ -293,6 +293,7 @@ pub(crate) struct CompiledLoopCode {
     code_end: usize,
     nargs: usize,
     optional_nargs: usize,
+    has_rest: bool,
     min_constants_len: usize,
     is_cons_listlen: bool,
     has_cons_reads: bool,
@@ -347,6 +348,11 @@ impl CompiledLoopCode {
     #[inline]
     pub(crate) fn optional_nargs(&self) -> usize {
         self.optional_nargs
+    }
+
+    #[inline]
+    pub(crate) fn has_rest(&self) -> bool {
+        self.has_rest
     }
 
     #[inline]
@@ -454,6 +460,7 @@ impl CompiledLoopCode {
         code_end: usize,
         nargs: usize,
         optional_nargs: usize,
+        has_rest: bool,
         min_constants_len: usize,
         is_cons_listlen: bool,
         has_cons_reads: bool,
@@ -477,6 +484,7 @@ impl CompiledLoopCode {
             code_end,
             nargs,
             optional_nargs,
+            has_rest,
             min_constants_len,
             is_cons_listlen,
             has_cons_reads,
@@ -693,6 +701,7 @@ impl CompiledLoopCode {
             code_end,
             nargs: plan.nargs(),
             optional_nargs: 0,
+            has_rest: false,
             min_constants_len: plan.min_constants_len(),
             is_cons_listlen,
             has_cons_reads: is_cons_listlen,

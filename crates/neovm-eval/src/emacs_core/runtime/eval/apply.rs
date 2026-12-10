@@ -181,6 +181,11 @@ enum NmjitMainRunResult {
         operands: Vec<Value>,
         handler_depth: usize,
     },
+    NonLocalFlowAt {
+        operands: Vec<Value>,
+        handler_depth: usize,
+        flow: Flow,
+    },
     EntryFallback,
     /// Cold `maybe_quit()` ran Lisp before native entry pinned an anchor; the
     /// previously-probed `dispatch` may have been retired and reclaimed, so we
@@ -3599,7 +3604,10 @@ impl Context {
             // call inside `ctx.apply` runs on a fresh one, so the slot read
             // here can only be this call's.
             let fallback_slot = std::mem::replace(&mut rt_ref.direct_fallback_slot, 0);
-            let is_direct_builtin = std::mem::replace(&mut rt_ref.call_is_direct_builtin, 0) != 0;
+            let call_kind = std::mem::replace(&mut rt_ref.call_is_direct_builtin, 0);
+            let is_direct_builtin =
+                call_kind == crate::emacs_core::jit::parallel::CALL_KIND_DIRECT_BUILTIN;
+            let is_apply_call = call_kind == crate::emacs_core::jit::parallel::CALL_KIND_APPLY;
             let ic_slot_ptr =
                 std::mem::replace(&mut rt_ref.call_site_slot_ptr, std::ptr::null_mut());
             transition_state.borrow_mut().2 = true;
@@ -3632,6 +3640,7 @@ impl Context {
             // leaf never triggers GC, yields, or mutates function epochs.
             if fallback_slot == 0
                 && !is_direct_builtin
+                && !is_apply_call
                 && !ctx.compiler_function_overrides_active()
                 && !ctx.obarray.debug_on_next_call_armed_fast()
                 && ctx.maybe_quit_hot_ok()
@@ -3841,7 +3850,11 @@ impl Context {
             let call_roots_base = ctx.bc_buf.len();
             ctx.bc_buf.push(callee);
             ctx.bc_buf.extend_from_slice(call_args_slice);
-            let res = if is_direct_builtin {
+            let res = if is_apply_call {
+                let rooted_callee = ctx.bc_buf[call_roots_base];
+                let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                vm.apply_from_stack_for_jit(rooted_callee, call_roots_base + 1, nargs)
+            } else if is_direct_builtin {
                 let rooted_callee = ctx.bc_buf[call_roots_base];
                 if let Some(sym) = rooted_callee.as_bare_symbol_id().or_else(|| {
                     rooted_callee
@@ -3975,7 +3988,7 @@ impl Context {
                             resolved,
                         )
                     }
-                } else if nargs <= 8
+                } else if nargs <= 16
                     && let Some(callee_val) = fast_target
                     && callee_val.veclike_type() == Some(VecLikeType::ByteCode)
                     && let Some(callee_bc) = callee_val.get_bytecode_data()
@@ -4015,7 +4028,7 @@ impl Context {
                     // Fast Sub-case 2: direct native-to-native `nmjit` call
                     // (uses `run_nmjit_fast_on_main` when `!cd.has_direct_calls()`,
                     // or reuses `era_cache` in `execute_nmjit_main_dispatch_with_era`).
-                    let mut local_args = [Value::NIL; 8];
+                    let mut local_args = [Value::NIL; 16];
                     local_args[..nargs].copy_from_slice(
                         &ctx.bc_buf[call_roots_base + 1..call_roots_base + 1 + nargs],
                     );
@@ -4046,6 +4059,7 @@ impl Context {
                         }
                     } else {
                         let entry_specpdl_base = ctx.specpdl.len();
+                        let entry_condition_stack_base = ctx.condition_stack.len();
                         let mut child_bind_stack = super::super::bytecode::vm::BindStack::new();
                         let run_res = ctx.execute_nmjit_main_dispatch_with_era(
                             era_cache,
@@ -4058,6 +4072,7 @@ impl Context {
                         );
                         match run_res {
                             NmjitMainRunResult::Returned(val) => {
+                                ctx.condition_stack.truncate(entry_condition_stack_base);
                                 if ctx.specpdl.len() > entry_specpdl_base {
                                     ctx.unbind_to_with_result(entry_specpdl_base, Ok(val))
                                 } else {
@@ -4065,6 +4080,7 @@ impl Context {
                                 }
                             }
                             NmjitMainRunResult::Flow(flow) => {
+                                ctx.condition_stack.truncate(entry_condition_stack_base);
                                 if ctx.specpdl.len() > entry_specpdl_base {
                                     ctx.unbind_to_with_result(entry_specpdl_base, Err(flow))
                                 } else {
@@ -4078,7 +4094,6 @@ impl Context {
                             } => {
                                 let callee_bc =
                                     callee_func_val.get_bytecode_data().unwrap_or(callee_bc);
-                                let condition_stack_base = ctx.condition_stack.len();
                                 let mut vm = super::super::bytecode::Vm::from_context(ctx);
                                 vm.run_resumed_frame_latched(
                                     callee_bc,
@@ -4088,12 +4103,32 @@ impl Context {
                                     handler_depth,
                                     child_bind_stack.as_slice(),
                                     entry_specpdl_base,
-                                    condition_stack_base,
+                                    entry_condition_stack_base,
                                     true,
+                                )
+                            }
+                            NmjitMainRunResult::NonLocalFlowAt {
+                                operands,
+                                handler_depth,
+                                flow,
+                            } => {
+                                let callee_bc =
+                                    callee_func_val.get_bytecode_data().unwrap_or(callee_bc);
+                                let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                                vm.resume_nonlocal_from_native_deopt(
+                                    callee_bc,
+                                    callee_func_val,
+                                    &operands,
+                                    handler_depth,
+                                    child_bind_stack.as_slice(),
+                                    entry_specpdl_base,
+                                    entry_condition_stack_base,
+                                    flow,
                                 )
                             }
                             NmjitMainRunResult::EntryFallback
                             | NmjitMainRunResult::RetryAfterQuit => {
+                                ctx.condition_stack.truncate(entry_condition_stack_base);
                                 ctx.bytecode_stack_position = saved_bc_stack;
                                 let callee_bc =
                                     callee_func_val.get_bytecode_data().unwrap_or(callee_bc);
@@ -4362,6 +4397,32 @@ impl Context {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         if let Some(flow) = poll_flow {
+            if matches!(outcome, Ok(NmjitRunOutcome::Deopt)) {
+                let deopt_out =
+                    unsafe { NmjitDeoptOut::assume_init_after_deopt(&mut deopt_out_buf) };
+                if dispatch.supports_mid_body_deopt()
+                    && deopt_out.deopt_id != 0
+                    && deopt_out.reason != DeoptReason::Fallback as u32
+                    && let Some(desc) =
+                        registry.deopt_desc_for_leaf(dispatch.id(), deopt_out.deopt_id)
+                    && desc.resumable
+                    && !desc.frames.is_empty()
+                    && let Ok(mut frames) = unsafe {
+                        resolve_deopt_frames_with_float_box(&desc, 0, deopt_out, *func_value, |f| {
+                            Ok(Value::make_float(f))
+                        })
+                    }
+                    && frames.len() == 1
+                    && frames[0].handler_depth > 0
+                {
+                    let frame = frames.remove(0);
+                    return NmjitMainRunResult::NonLocalFlowAt {
+                        operands: frame.operands,
+                        handler_depth: frame.handler_depth as usize,
+                        flow,
+                    };
+                }
+            }
             return NmjitMainRunResult::Flow(flow);
         }
         match outcome {
@@ -4377,11 +4438,12 @@ impl Context {
                     // instruction (zero side effects).
                     return NmjitMainRunResult::EntryFallback;
                 }
-                // Count only real runtime deopts (excluding `InterruptOrClosing`
-                // and `Fallback`/arity fallbacks) toward per-source retirement
-                // and negative caching (`R6` / `S4`).
+                // Count only real runtime deopts (excluding `InterruptOrClosing`,
+                // `Fallback`/arity fallbacks, and `NonLocalControl`) toward
+                // per-source retirement and negative caching (`R6` / `S4`).
                 if deopt_out.reason != DeoptReason::InterruptOrClosing as u32
                     && deopt_out.reason != DeoptReason::Fallback as u32
+                    && deopt_out.reason != DeoptReason::NonLocalControl as u32
                 {
                     let _ = registry.record_deopt_and_maybe_retire(dispatch.id(), bc_data);
                 }
@@ -4662,6 +4724,7 @@ impl Context {
         self.bc_buf.push(*func_value);
 
         let entry_specpdl_base = self.specpdl.len();
+        let entry_condition_stack_base = self.condition_stack.len();
         let mut bind_stack = super::super::bytecode::vm::BindStack::new();
         let mut deopt_out_buf = std::mem::MaybeUninit::<NmjitDeoptOut>::uninit();
         let deopt_out_ptr = NmjitDeoptOut::init_header(&mut deopt_out_buf);
@@ -4791,6 +4854,7 @@ impl Context {
                     .nmjit_dispatches
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
+            self.condition_stack.truncate(entry_condition_stack_base);
             let val = unsafe { Value::from_bits(out_bits) };
             return if self.specpdl.len() > entry_specpdl_base {
                 Some(self.unbind_to_with_result(entry_specpdl_base, Ok(val)))
@@ -4808,6 +4872,43 @@ impl Context {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         if let Some(flow) = pending_flow {
+            if status == NmjitLoopExit::Deopt as i32
+                && self.condition_stack.len() > entry_condition_stack_base
+            {
+                let deopt_out =
+                    unsafe { NmjitDeoptOut::assume_init_after_deopt(&mut deopt_out_buf) };
+                let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
+                if dispatch.supports_mid_body_deopt()
+                    && deopt_out.deopt_id != 0
+                    && deopt_out.reason != DeoptReason::Fallback as u32
+                    && let Some(desc) = era_cache
+                        .registry
+                        .deopt_desc_for_leaf(dispatch.id(), deopt_out.deopt_id)
+                    && desc.resumable
+                    && !desc.frames.is_empty()
+                    && let Ok(mut frames) = unsafe {
+                        resolve_deopt_frames_with_float_box(&desc, 0, deopt_out, *func_value, |f| {
+                            Ok(Value::make_float(f))
+                        })
+                    }
+                    && frames.len() == 1
+                    && frames[0].handler_depth > 0
+                {
+                    let frame = frames.remove(0);
+                    let mut vm = super::super::bytecode::Vm::from_context(self);
+                    return Some(vm.resume_nonlocal_from_native_deopt(
+                        bc_data,
+                        *func_value,
+                        &frame.operands,
+                        frame.handler_depth as usize,
+                        bind_stack.as_slice(),
+                        entry_specpdl_base,
+                        entry_condition_stack_base,
+                        flow,
+                    ));
+                }
+            }
+            self.condition_stack.truncate(entry_condition_stack_base);
             return if self.specpdl.len() > entry_specpdl_base {
                 Some(self.unbind_to_with_result(entry_specpdl_base, Err(flow)))
             } else {
@@ -4816,6 +4917,7 @@ impl Context {
         }
         match NmjitLoopExit::checked(status) {
             Some(NmjitLoopExit::ReturnedF64) => {
+                self.condition_stack.truncate(entry_condition_stack_base);
                 let val = Value::make_float(f64::from_bits(out_bits as u64));
                 if self.specpdl.len() > entry_specpdl_base {
                     Some(self.unbind_to_with_result(entry_specpdl_base, Ok(val)))
@@ -4829,6 +4931,7 @@ impl Context {
                 let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
                 if deopt_out.reason != DeoptReason::InterruptOrClosing as u32
                     && deopt_out.reason != DeoptReason::Fallback as u32
+                    && deopt_out.reason != DeoptReason::NonLocalControl as u32
                 {
                     let _ = era_cache
                         .registry
@@ -4850,7 +4953,6 @@ impl Context {
                     && frames.len() == 1
                 {
                     let frame = frames.remove(0);
-                    let condition_stack_base = self.condition_stack.len();
                     let mut vm = super::super::bytecode::Vm::from_context(self);
                     return Some(vm.run_resumed_frame_latched(
                         bc_data,
@@ -4860,10 +4962,11 @@ impl Context {
                         frame.handler_depth as usize,
                         bind_stack.as_slice(),
                         entry_specpdl_base,
-                        condition_stack_base,
+                        entry_condition_stack_base,
                         true,
                     ));
                 }
+                self.condition_stack.truncate(entry_condition_stack_base);
                 if any_transition || did_direct_call {
                     let err = signal(
                         "error",
@@ -4881,6 +4984,7 @@ impl Context {
             }
             Some(NmjitLoopExit::Returned) => unreachable!(),
             Some(NmjitLoopExit::Error | NmjitLoopExit::Signal) | None => {
+                self.condition_stack.truncate(entry_condition_stack_base);
                 let err = signal(
                     "error",
                     vec![Value::string("nmjit: unrecoverable native execution error")],
@@ -5033,7 +5137,10 @@ impl Context {
         }
 
         let fallback_slot = std::mem::replace(&mut rt_ref.direct_fallback_slot, 0);
-        let is_direct_builtin = std::mem::replace(&mut rt_ref.call_is_direct_builtin, 0) != 0;
+        let call_kind = std::mem::replace(&mut rt_ref.call_is_direct_builtin, 0);
+        let is_direct_builtin =
+            call_kind == crate::emacs_core::jit::parallel::CALL_KIND_DIRECT_BUILTIN;
+        let is_apply_call = call_kind == crate::emacs_core::jit::parallel::CALL_KIND_APPLY;
         let ic_slot_ptr = std::mem::replace(&mut rt_ref.call_site_slot_ptr, std::ptr::null_mut());
         let state_ptr = rt_ref.poll_ctx.cast::<MainNmjitFastState>();
         let state = unsafe { &mut *state_ptr };
@@ -5086,6 +5193,7 @@ impl Context {
         let mut ic_subr_hit: Option<Value> = None;
         if fallback_slot == 0
             && !is_direct_builtin
+            && !is_apply_call
             && !force_gc_pending
             && !ic_slot_ptr.is_null()
             && cur_ic_epoch != 0
@@ -5108,6 +5216,7 @@ impl Context {
                         ctx.push_backtrace_frame_from_bc_stack(callee, call_roots_base + 1, nargs);
                     ctx.depth += 1;
                     let entry_specpdl_base = ctx.specpdl.len();
+                    let entry_condition_stack_base = ctx.condition_stack.len();
                     let mut child_bind_stack = super::super::bytecode::vm::BindStack::new();
                     let mut child_deopt_buf = std::mem::MaybeUninit::<NmjitDeoptOut>::uninit();
                     let child_deopt_ptr = NmjitDeoptOut::init_header(&mut child_deopt_buf);
@@ -5190,6 +5299,7 @@ impl Context {
                     if child_status == NmjitLoopExit::Returned as i32
                         && child_pending_flow.is_none()
                         && ctx.specpdl.len() == bt.base() + 1
+                        && ctx.condition_stack.len() == entry_condition_stack_base
                         && !ctx.backtrace_frame_wants_debug_on_exit(bt.base())
                     {
                         if era_cache.ring_waiter.is_some() {
@@ -5237,14 +5347,76 @@ impl Context {
                         prev: prev_anchor,
                     };
                     let child_res: EvalResult = if let Some(flow) = child_pending_flow {
-                        if ctx.specpdl.len() > entry_specpdl_base {
-                            ctx.unbind_to_with_result(entry_specpdl_base, Err(flow))
+                        let mut flow_opt = Some(flow);
+                        let handled = if child_status == NmjitLoopExit::Deopt as i32
+                            && ctx.condition_stack.len() > entry_condition_stack_base
+                        {
+                            let child_deopt = unsafe {
+                                NmjitDeoptOut::assume_init_after_deopt(&mut child_deopt_buf)
+                            };
+                            let rooted_callee_val = ctx.bc_buf[call_roots_base];
+                            if slot_mid_body
+                                && child_deopt.deopt_id != 0
+                                && child_deopt.reason != DeoptReason::Fallback as u32
+                                && let Some(rooted_callee_bc) =
+                                    rooted_callee_val.get_bytecode_data()
+                                && let Some(nz) = std::num::NonZeroU64::new(slot_leaf_id)
+                                && let Some(desc) = registry_ref.deopt_desc_for_leaf(
+                                    crate::emacs_core::jit::parallel::NmjitLeafId::from_non_zero(
+                                        nz,
+                                    ),
+                                    child_deopt.deopt_id,
+                                )
+                                && desc.resumable
+                                && !desc.frames.is_empty()
+                                && let Ok(mut frames) = unsafe {
+                                    resolve_deopt_frames_with_float_box(
+                                        &desc,
+                                        0,
+                                        child_deopt,
+                                        rooted_callee_val,
+                                        |f| Ok(Value::make_float(f)),
+                                    )
+                                }
+                                && frames.len() == 1
+                                && frames[0].handler_depth > 0
+                            {
+                                let frame = frames.remove(0);
+                                ctx.depth += 1;
+                                let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                                let resumed = vm.resume_nonlocal_from_native_deopt(
+                                    rooted_callee_bc,
+                                    rooted_callee_val,
+                                    &frame.operands,
+                                    frame.handler_depth as usize,
+                                    child_bind_stack.as_slice(),
+                                    entry_specpdl_base,
+                                    entry_condition_stack_base,
+                                    flow_opt.take().unwrap(),
+                                );
+                                ctx.depth -= 1;
+                                Some(resumed)
+                            } else {
+                                None
+                            }
                         } else {
-                            Err(flow)
+                            None
+                        };
+                        if let Some(resumed) = handled {
+                            resumed
+                        } else {
+                            let flow = flow_opt.unwrap();
+                            ctx.condition_stack.truncate(entry_condition_stack_base);
+                            if ctx.specpdl.len() > entry_specpdl_base {
+                                ctx.unbind_to_with_result(entry_specpdl_base, Err(flow))
+                            } else {
+                                Err(flow)
+                            }
                         }
                     } else {
                         match NmjitLoopExit::checked(child_status) {
                             Some(NmjitLoopExit::Returned) => {
+                                ctx.condition_stack.truncate(entry_condition_stack_base);
                                 let val = unsafe { Value::from_bits(child_out_bits) };
                                 if ctx.specpdl.len() > entry_specpdl_base {
                                     ctx.unbind_to_with_result(entry_specpdl_base, Ok(val))
@@ -5253,6 +5425,7 @@ impl Context {
                                 }
                             }
                             Some(NmjitLoopExit::ReturnedF64) => {
+                                ctx.condition_stack.truncate(entry_condition_stack_base);
                                 let val = Value::make_float(f64::from_bits(child_out_bits as u64));
                                 if ctx.specpdl.len() > entry_specpdl_base {
                                     ctx.unbind_to_with_result(entry_specpdl_base, Ok(val))
@@ -5272,6 +5445,7 @@ impl Context {
                                     let leaf_id = crate::emacs_core::jit::parallel::NmjitLeafId::from_non_zero(nz);
                                     if child_deopt.reason != DeoptReason::InterruptOrClosing as u32
                                         && child_deopt.reason != DeoptReason::Fallback as u32
+                                        && child_deopt.reason != DeoptReason::NonLocalControl as u32
                                     {
                                         let _ = registry_ref.record_deopt_and_maybe_retire(
                                             leaf_id,
@@ -5297,7 +5471,6 @@ impl Context {
                                         && frames.len() == 1
                                     {
                                         let frame = frames.remove(0);
-                                        let condition_stack_base = ctx.condition_stack.len();
                                         ctx.depth += 1;
                                         let mut vm = super::super::bytecode::Vm::from_context(ctx);
                                         let resumed = vm.run_resumed_frame_latched(
@@ -5308,12 +5481,13 @@ impl Context {
                                             frame.handler_depth as usize,
                                             child_bind_stack.as_slice(),
                                             entry_specpdl_base,
-                                            condition_stack_base,
+                                            entry_condition_stack_base,
                                             true,
                                         );
                                         ctx.depth -= 1;
                                         resumed
                                     } else if child_did_transition || child_did_dc_exec {
+                                        ctx.condition_stack.truncate(entry_condition_stack_base);
                                         let err = signal(
                                             "error",
                                             vec![Value::string(
@@ -5326,6 +5500,7 @@ impl Context {
                                             Err(err)
                                         }
                                     } else {
+                                        ctx.condition_stack.truncate(entry_condition_stack_base);
                                         ctx.depth += 1;
                                         let fallback_args = LispArgVec::from_slice(
                                             &ctx.bc_buf
@@ -5341,6 +5516,7 @@ impl Context {
                                         res
                                     }
                                 } else {
+                                    ctx.condition_stack.truncate(entry_condition_stack_base);
                                     Err(signal(
                                         "error",
                                         vec![Value::string("nmjit: invalid IC non-leaf deopt")],
@@ -5348,6 +5524,7 @@ impl Context {
                                 }
                             }
                             Some(NmjitLoopExit::Error | NmjitLoopExit::Signal) | None => {
+                                ctx.condition_stack.truncate(entry_condition_stack_base);
                                 let err = signal(
                                     "error",
                                     vec![Value::string(
@@ -5472,6 +5649,7 @@ impl Context {
         if ic_subr_hit.is_none()
             && fallback_slot == 0
             && !is_direct_builtin
+            && !is_apply_call
             && !force_gc_pending
             && !ctx.compiler_function_overrides_active()
             && !ctx.obarray.debug_on_next_call_armed_fast()
@@ -5700,6 +5878,7 @@ impl Context {
                 let bt = ctx.push_backtrace_frame_from_bc_stack(callee, call_roots_base + 1, nargs);
                 ctx.depth += 1;
                 let entry_specpdl_base = ctx.specpdl.len();
+                let entry_condition_stack_base = ctx.condition_stack.len();
                 let mut child_bind_stack = super::super::bytecode::vm::BindStack::new();
                 let mut child_deopt_buf = std::mem::MaybeUninit::<NmjitDeoptOut>::uninit();
                 let child_deopt_ptr = NmjitDeoptOut::init_header(&mut child_deopt_buf);
@@ -5784,6 +5963,7 @@ impl Context {
                 if child_status == NmjitLoopExit::Returned as i32
                     && child_pending_flow.is_none()
                     && ctx.specpdl.len() == bt.base() + 1
+                    && ctx.condition_stack.len() == entry_condition_stack_base
                     && !ctx.backtrace_frame_wants_debug_on_exit(bt.base())
                 {
                     if era_cache.ring_waiter.is_some() {
@@ -5827,14 +6007,70 @@ impl Context {
                     prev: prev_anchor,
                 };
                 let child_res: EvalResult = if let Some(flow) = child_pending_flow {
-                    if ctx.specpdl.len() > entry_specpdl_base {
-                        ctx.unbind_to_with_result(entry_specpdl_base, Err(flow))
+                    let mut flow_opt = Some(flow);
+                    let handled = if child_status == NmjitLoopExit::Deopt as i32
+                        && ctx.condition_stack.len() > entry_condition_stack_base
+                    {
+                        let child_deopt =
+                            unsafe { NmjitDeoptOut::assume_init_after_deopt(&mut child_deopt_buf) };
+                        let rooted_callee_val = ctx.bc_buf[call_roots_base];
+                        let rooted_callee_bc =
+                            rooted_callee_val.get_bytecode_data().unwrap_or(callee_bc);
+                        if cd.supports_mid_body_deopt()
+                            && child_deopt.deopt_id != 0
+                            && child_deopt.reason != DeoptReason::Fallback as u32
+                            && let Some(desc) =
+                                registry_ref.deopt_desc_for_leaf(cd.id(), child_deopt.deopt_id)
+                            && desc.resumable
+                            && !desc.frames.is_empty()
+                            && let Ok(mut frames) = unsafe {
+                                resolve_deopt_frames_with_float_box(
+                                    &desc,
+                                    0,
+                                    child_deopt,
+                                    rooted_callee_val,
+                                    |f| Ok(Value::make_float(f)),
+                                )
+                            }
+                            && frames.len() == 1
+                            && frames[0].handler_depth > 0
+                        {
+                            let frame = frames.remove(0);
+                            ctx.depth += 1;
+                            let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                            let resumed = vm.resume_nonlocal_from_native_deopt(
+                                rooted_callee_bc,
+                                rooted_callee_val,
+                                &frame.operands,
+                                frame.handler_depth as usize,
+                                child_bind_stack.as_slice(),
+                                entry_specpdl_base,
+                                entry_condition_stack_base,
+                                flow_opt.take().unwrap(),
+                            );
+                            ctx.depth -= 1;
+                            Some(resumed)
+                        } else {
+                            None
+                        }
                     } else {
-                        Err(flow)
+                        None
+                    };
+                    if let Some(resumed) = handled {
+                        resumed
+                    } else {
+                        let flow = flow_opt.unwrap();
+                        ctx.condition_stack.truncate(entry_condition_stack_base);
+                        if ctx.specpdl.len() > entry_specpdl_base {
+                            ctx.unbind_to_with_result(entry_specpdl_base, Err(flow))
+                        } else {
+                            Err(flow)
+                        }
                     }
                 } else {
                     match NmjitLoopExit::checked(child_status) {
                         Some(NmjitLoopExit::Returned) => {
+                            ctx.condition_stack.truncate(entry_condition_stack_base);
                             era_cache
                                 .turn_stats
                                 .nmjit_dispatches
@@ -5847,6 +6083,7 @@ impl Context {
                             }
                         }
                         Some(NmjitLoopExit::ReturnedF64) => {
+                            ctx.condition_stack.truncate(entry_condition_stack_base);
                             era_cache
                                 .turn_stats
                                 .nmjit_dispatches
@@ -5867,6 +6104,7 @@ impl Context {
                                 rooted_callee_val.get_bytecode_data().unwrap_or(callee_bc);
                             if child_deopt.reason != DeoptReason::InterruptOrClosing as u32
                                 && child_deopt.reason != DeoptReason::Fallback as u32
+                                && child_deopt.reason != DeoptReason::NonLocalControl as u32
                             {
                                 let _ = registry_ref
                                     .record_deopt_and_maybe_retire(cd.id(), rooted_callee_bc);
@@ -5890,7 +6128,6 @@ impl Context {
                                 && frames.len() == 1
                             {
                                 let frame = frames.remove(0);
-                                let condition_stack_base = ctx.condition_stack.len();
                                 ctx.depth += 1;
                                 let mut vm = super::super::bytecode::Vm::from_context(ctx);
                                 let resumed = vm.run_resumed_frame_latched(
@@ -5901,12 +6138,13 @@ impl Context {
                                     frame.handler_depth as usize,
                                     child_bind_stack.as_slice(),
                                     entry_specpdl_base,
-                                    condition_stack_base,
+                                    entry_condition_stack_base,
                                     true,
                                 );
                                 ctx.depth -= 1;
                                 resumed
                             } else if child_did_transition || child_did_dc_exec {
+                                ctx.condition_stack.truncate(entry_condition_stack_base);
                                 let err = signal(
                                     "error",
                                     vec![Value::string(
@@ -5919,6 +6157,7 @@ impl Context {
                                     Err(err)
                                 }
                             } else {
+                                ctx.condition_stack.truncate(entry_condition_stack_base);
                                 // Pure pc-0 fallback: execute interpreted inside
                                 // this already-open backtrace frame.
                                 ctx.depth += 1;
@@ -5936,6 +6175,7 @@ impl Context {
                             }
                         }
                         Some(NmjitLoopExit::Error | NmjitLoopExit::Signal) | None => {
+                            ctx.condition_stack.truncate(entry_condition_stack_base);
                             let err = signal(
                                 "error",
                                 vec![Value::string("nmjit: unrecoverable native execution error")],
@@ -6017,7 +6257,11 @@ impl Context {
         ctx.bc_buf.push(callee);
         ctx.bc_buf.extend_from_slice(call_args_slice);
 
-        let res = if is_direct_builtin {
+        let res = if is_apply_call {
+            let rooted_callee = ctx.bc_buf[call_roots_base];
+            let mut vm = super::super::bytecode::Vm::from_context(ctx);
+            vm.apply_from_stack_for_jit(rooted_callee, call_roots_base + 1, nargs)
+        } else if is_direct_builtin {
             let rooted_callee = ctx.bc_buf[call_roots_base];
             if let Some(sym) = rooted_callee.as_bare_symbol_id().or_else(|| {
                 rooted_callee
@@ -6365,6 +6609,7 @@ impl Context {
             return out;
         }
         let entry_specpdl_base = self.specpdl.len();
+        let entry_condition_stack_base = self.condition_stack.len();
         let mut bind_stack = super::super::bytecode::vm::BindStack::new();
         let result = self.execute_nmjit_main_dispatch(
             dispatch,
@@ -6376,6 +6621,7 @@ impl Context {
         );
         let out = match result {
             NmjitMainRunResult::Returned(val) => {
+                self.condition_stack.truncate(entry_condition_stack_base);
                 if self.specpdl.len() > entry_specpdl_base {
                     Some(self.unbind_to_with_result(entry_specpdl_base, Ok(val)))
                 } else {
@@ -6383,6 +6629,7 @@ impl Context {
                 }
             }
             NmjitMainRunResult::Flow(flow) => {
+                self.condition_stack.truncate(entry_condition_stack_base);
                 if self.specpdl.len() > entry_specpdl_base {
                     Some(self.unbind_to_with_result(entry_specpdl_base, Err(flow)))
                 } else {
@@ -6395,7 +6642,6 @@ impl Context {
                 handler_depth,
             } => {
                 let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
-                let condition_stack_base = self.condition_stack.len();
                 let mut vm = super::super::bytecode::Vm::from_context(self);
                 let resumed = vm.run_resumed_frame_latched(
                     bc_data,
@@ -6405,12 +6651,34 @@ impl Context {
                     handler_depth,
                     bind_stack.as_slice(),
                     entry_specpdl_base,
-                    condition_stack_base,
+                    entry_condition_stack_base,
                     true,
                 );
                 Some(resumed)
             }
-            NmjitMainRunResult::EntryFallback | NmjitMainRunResult::RetryAfterQuit => None,
+            NmjitMainRunResult::NonLocalFlowAt {
+                operands,
+                handler_depth,
+                flow,
+            } => {
+                let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
+                let mut vm = super::super::bytecode::Vm::from_context(self);
+                let resumed = vm.resume_nonlocal_from_native_deopt(
+                    bc_data,
+                    *func_value,
+                    &operands,
+                    handler_depth,
+                    bind_stack.as_slice(),
+                    entry_specpdl_base,
+                    entry_condition_stack_base,
+                    flow,
+                );
+                Some(resumed)
+            }
+            NmjitMainRunResult::EntryFallback | NmjitMainRunResult::RetryAfterQuit => {
+                self.condition_stack.truncate(entry_condition_stack_base);
+                None
+            }
         };
         self.bytecode_stack_position = saved_bc_stack_pos;
         out
@@ -6463,6 +6731,8 @@ impl Context {
         {
             return NmjitOsrMainRun::NoTransfer;
         }
+        let entry_specpdl_base = self.specpdl.len();
+        let entry_condition_stack_base = self.condition_stack.len();
         let mut snapshot: Vec<Value> = self.bc_buf[frame_base..].to_vec();
         match self.execute_nmjit_main_dispatch(
             dispatch,
@@ -6472,10 +6742,22 @@ impl Context {
             true,
             bind_stack,
         ) {
-            NmjitMainRunResult::Returned(val) => NmjitOsrMainRun::Returned(val),
-            NmjitMainRunResult::Flow(flow) => NmjitOsrMainRun::Flow(flow),
-            NmjitMainRunResult::RetryAfterQuit => NmjitOsrMainRun::Pending,
-            NmjitMainRunResult::EntryFallback => NmjitOsrMainRun::NoTransfer,
+            NmjitMainRunResult::Returned(val) => {
+                self.condition_stack.truncate(entry_condition_stack_base);
+                NmjitOsrMainRun::Returned(val)
+            }
+            NmjitMainRunResult::Flow(flow) => {
+                self.condition_stack.truncate(entry_condition_stack_base);
+                NmjitOsrMainRun::Flow(flow)
+            }
+            NmjitMainRunResult::RetryAfterQuit => {
+                self.condition_stack.truncate(entry_condition_stack_base);
+                NmjitOsrMainRun::Pending
+            }
+            NmjitMainRunResult::EntryFallback => {
+                self.condition_stack.truncate(entry_condition_stack_base);
+                NmjitOsrMainRun::NoTransfer
+            }
             NmjitMainRunResult::DeoptAt {
                 pc,
                 operands,
@@ -6488,6 +6770,27 @@ impl Context {
                     operands,
                     handler_depth,
                     retry_allowed,
+                }
+            }
+            NmjitMainRunResult::NonLocalFlowAt {
+                operands,
+                handler_depth,
+                flow,
+            } => {
+                let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
+                let mut vm = super::super::bytecode::Vm::from_context(self);
+                match vm.resume_nonlocal_from_native_deopt(
+                    bc_data,
+                    *func_value,
+                    &operands,
+                    handler_depth,
+                    bind_stack.as_slice(),
+                    entry_specpdl_base,
+                    entry_condition_stack_base,
+                    flow,
+                ) {
+                    Ok(val) => NmjitOsrMainRun::Returned(val),
+                    Err(flow) => NmjitOsrMainRun::Flow(flow),
                 }
             }
         }
@@ -7356,10 +7659,10 @@ impl Context {
         #[cfg(feature = "jit")]
         {
             if self.legacy_jit_withdrawn() {
-                if nargs <= 8
+                if nargs <= 16
                     && let Some(dispatch) = self.probe_nmjit_on_main(bc_data)
                 {
-                    let mut staged = [Value::NIL; 8];
+                    let mut staged = [Value::NIL; 16];
                     staged[..nargs].copy_from_slice(&self.bc_buf[args_start..args_start + nargs]);
                     let res = self.run_nmjit_dispatch_on_main(
                         dispatch,

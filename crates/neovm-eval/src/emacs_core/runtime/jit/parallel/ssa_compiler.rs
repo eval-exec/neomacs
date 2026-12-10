@@ -43,19 +43,21 @@ use super::loop_compiler::{
     CompiledLoopCode, FinalizedLoopEntry, LoopExecutableMemory, emit_deopt_return, emit_tag_fixnum,
 };
 use super::runtime_v2::{
-    DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, DirectCallSpec,
-    IC_KIND_LEAF, MAX_DEOPT_SPILL_WORDS, MAX_DIRECT_CALL_SLOTS, MAX_NMJIT_CALL_ARGS,
-    NmjitCallSiteSlot, NmjitCallStatus, NmjitDeoptOut, NmjitDirectCallEntry, NmjitLoopExit,
-    OwnerRuntimeV2, PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P, PURE_SUBR_BIT_CL_TYPE_OF,
-    PURE_SUBR_BIT_FBOUNDP, PURE_SUBR_BIT_GETHASH, PURE_SUBR_BIT_PLIST_GET, PURE_SUBR_BIT_RECORDP,
-    PURE_SUBR_BIT_SQRT, PURE_SUBR_BIT_SYMBOL_WITH_POS_P, PURE_SUBR_BIT_TYPE_OF,
-    PURE_SUBR_BIT_VECTORP, SafepointEntry, WorldBases, itu_invalidation_seq, nmjit_alloc_cons,
-    nmjit_alloc_float, nmjit_aset_vector, nmjit_assq, nmjit_cl_type_of, nmjit_concat, nmjit_equal,
-    nmjit_fboundp, nmjit_get, nmjit_gethash, nmjit_length, nmjit_memq, nmjit_nconc, nmjit_nth,
-    nmjit_nthcdr, nmjit_plist_get, nmjit_save_current_buffer, nmjit_save_excursion,
+    CALL_KIND_APPLY, CALL_KIND_DIRECT_BUILTIN, CALL_KIND_NORMAL, DeoptDesc, DeoptFrameDesc,
+    DeoptFuncSource, DeoptReason, DeoptValueLoc, DirectCallSpec, IC_KIND_LEAF,
+    MAX_DEOPT_SPILL_WORDS, MAX_DIRECT_CALL_SLOTS, MAX_NMJIT_CALL_ARGS, NmjitCallSiteSlot,
+    NmjitCallStatus, NmjitDeoptOut, NmjitDirectCallEntry, NmjitLoopExit, OwnerRuntimeV2,
+    PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P, PURE_SUBR_BIT_CL_TYPE_OF, PURE_SUBR_BIT_FBOUNDP,
+    PURE_SUBR_BIT_GETHASH, PURE_SUBR_BIT_PLIST_GET, PURE_SUBR_BIT_RECORDP, PURE_SUBR_BIT_SQRT,
+    PURE_SUBR_BIT_SYMBOL_WITH_POS_P, PURE_SUBR_BIT_TYPE_OF, PURE_SUBR_BIT_VECTORP, SafepointEntry,
+    WorldBases, itu_invalidation_seq, nmjit_alloc_cons, nmjit_alloc_float, nmjit_aset_vector,
+    nmjit_assq, nmjit_cl_type_of, nmjit_concat, nmjit_cons_rest_args, nmjit_elt, nmjit_equal,
+    nmjit_fboundp, nmjit_get, nmjit_gethash, nmjit_length, nmjit_member, nmjit_memq, nmjit_nconc,
+    nmjit_nreverse, nmjit_nth, nmjit_nthcdr, nmjit_plist_get, nmjit_pop_handler, nmjit_push_catch,
+    nmjit_push_condition_case, nmjit_put, nmjit_save_current_buffer, nmjit_save_excursion,
     nmjit_save_restriction, nmjit_setcar, nmjit_setcdr, nmjit_string_equal, nmjit_string_lessp,
-    nmjit_switch_lookup, nmjit_symbol_function, nmjit_symbol_value, nmjit_type_of, nmjit_unbind,
-    nmjit_varbind, nmjit_varref, nmjit_varset,
+    nmjit_substring, nmjit_switch_lookup, nmjit_symbol_function, nmjit_symbol_value, nmjit_type_of,
+    nmjit_unbind, nmjit_unwind_protect_pop, nmjit_varbind, nmjit_varref, nmjit_varset,
 };
 use super::trampoline::{append_perf_map_entry, call_transition_trampolines, poll_trampoline};
 use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
@@ -457,15 +459,15 @@ impl SsaBuildSnapshot {
             FunctionParams::Dynamic(_) => false,
             FunctionParams::Named(_) => bc.lexical() || bc.arglist().is_fixnum(),
         };
-        if !params_on_stack || shape.rest().is_present() {
+        if !params_on_stack {
             return Err(ParallelCompileError::Define(
-                "unsupported dynamic or &rest parameter shape".into(),
+                "unsupported dynamic parameter shape".into(),
             ));
         }
         let params = ir::ParamShape {
             required: shape.required(),
             optional: shape.nonrest().saturating_sub(shape.required()),
-            has_rest: false,
+            has_rest: shape.rest().is_present(),
         };
         let constants = bc.constants().as_slice();
         let dynamic_prefix = bc.jit_runtime().patched_prefix();
@@ -569,12 +571,27 @@ impl SsaBuildSnapshot {
                 ir::Opcode::Call { .. } => true,
                 ir::Opcode::Opaque(op) | ir::Opcode::OpaqueBool(op) => match op {
                     Op::Call(_) => detect_inlined_pure_subr(&self.func, inst).is_none(),
-                    Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _) => true,
+                    Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _) | Op::Apply(_) | Op::Fset => {
+                        true
+                    }
                     _ => false,
                 },
                 _ => false,
             })
             .count();
+        let has_handlers = self.func.insts.iter().any(|inst| {
+            matches!(
+                inst.op,
+                ir::Opcode::Opaque(
+                    Op::PushCatch(_)
+                        | Op::PushConditionCase(_)
+                        | Op::PushConditionCaseRaw(_)
+                        | Op::PopHandler
+                        | Op::UnwindProtectPop
+                        | Op::Throw
+                )
+            )
+        });
         let has_general_call = general_call_count > 0;
         let has_float_feedback = self.has_float_const
             || !self.sqrt_sites.is_empty()
@@ -582,8 +599,8 @@ impl SsaBuildSnapshot {
                 .feedback
                 .iter()
                 .any(|fb| *fb == crate::emacs_core::jit::NumericFeedback::Float);
-        let run_full_ssa_passes =
-            has_float_feedback || (has_poll && !has_general_call && self.func.insts.len() <= 200);
+        let run_full_ssa_passes = has_float_feedback
+            || (has_poll && !has_general_call && !has_handlers && self.func.insts.len() <= 200);
         // Small low-call-count functions (`<= 100` IR insts and `<= 4` general
         // calls, e.g. `org-element-type`, `eieio-object-p`, `eieio--slot-name-index`,
         // `eieio-barf-if-slot-unbound`, `eieio-oref`) compile with Cranelift
@@ -706,30 +723,30 @@ fn compile_opt_ssa_with_direct_calls(
             "sink recipes are deferred to Slice 3.5".into(),
         ));
     }
-    if func.arity.has_rest {
-        return Err(ParallelCompileError::Define(
-            "&rest parameter consing is not supported in Slice 3.2a".into(),
-        ));
-    }
-
     let validation = validate_ssa_func(func, options.source_constants_len, entry_kind)?;
     let min_constants_len = validation.min_constants_len;
-    let mut needs_world_heap = validation.needs_world_heap;
+    let mut needs_world_heap = validation.needs_world_heap || func.arity.has_rest;
     let needs_pure_helpers = validation.needs_pure_helpers;
     let needs_ctx_helpers = validation.needs_ctx_helpers;
     let has_polls = validation.has_polls;
     let has_calls = validation.has_calls;
     let has_binds = validation.has_binds;
+    let has_handlers = validation.has_handlers;
     let all_calls_have_frames = func.insts.iter().all(|inst| match &inst.op {
         ir::Opcode::Opaque(op) | ir::Opcode::OpaqueBool(op) => match op {
             Op::Call(_) if detect_inlined_pure_subr(func, inst).is_some() => true,
-            Op::Call(_) | Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _) => inst.frame.is_some(),
+            Op::Call(_)
+            | Op::CallBuiltin(_, _)
+            | Op::CallBuiltinSym(_, _)
+            | Op::Apply(_)
+            | Op::Fset => inst.frame.is_some(),
             _ => true,
         },
         _ => true,
     });
     let is_speculative_direct_call_leaf = !has_polls
         && !has_binds
+        && !has_handlers
         && has_calls
         && all_calls_have_frames
         && matches!(entry_kind, CompiledEntryKind::FunctionEntry);
@@ -739,12 +756,12 @@ fn compile_opt_ssa_with_direct_calls(
         } else {
             0
         };
-    // If any pure subr was inlined, dynamic binds exist, or this is a Main-only
-    // OSR entry, require Main's `world_heap != null` (parallel owners pass
-    // `world_heap == null` and reject cleanly before executing any iteration).
+    // If any pure subr was inlined, dynamic binds/handlers exist, or this is a
+    // Main-only OSR entry, require Main's `world_heap != null`.
     needs_world_heap |= inlined_pure_subrs != 0
         || needs_ctx_helpers
         || has_binds
+        || has_handlers
         || matches!(entry_kind, CompiledEntryKind::OsrEntry { .. });
     let poll_roots = compute_poll_roots(func);
     let max_poll_roots = poll_roots.values().map(Vec::len).max().unwrap_or(0);
@@ -790,6 +807,8 @@ fn compile_opt_ssa_with_direct_calls(
         jit_builder.symbol("nmjit_setcdr", nmjit_setcdr as *const u8);
         jit_builder.symbol("nmjit_nconc", nmjit_nconc as *const u8);
         jit_builder.symbol("nmjit_concat", nmjit_concat as *const u8);
+        jit_builder.symbol("nmjit_cons_rest_args", nmjit_cons_rest_args as *const u8);
+        jit_builder.symbol("nmjit_substring", nmjit_substring as *const u8);
     }
     if needs_pure_helpers {
         jit_builder.symbol("nmjit_length", nmjit_length as *const u8);
@@ -824,6 +843,20 @@ fn compile_opt_ssa_with_direct_calls(
             "nmjit_save_restriction",
             nmjit_save_restriction as *const u8,
         );
+        jit_builder.symbol(
+            "nmjit_unwind_protect_pop",
+            nmjit_unwind_protect_pop as *const u8,
+        );
+        jit_builder.symbol("nmjit_push_catch", nmjit_push_catch as *const u8);
+        jit_builder.symbol(
+            "nmjit_push_condition_case",
+            nmjit_push_condition_case as *const u8,
+        );
+        jit_builder.symbol("nmjit_pop_handler", nmjit_pop_handler as *const u8);
+        jit_builder.symbol("nmjit_elt", nmjit_elt as *const u8);
+        jit_builder.symbol("nmjit_nreverse", nmjit_nreverse as *const u8);
+        jit_builder.symbol("nmjit_member", nmjit_member as *const u8);
+        jit_builder.symbol("nmjit_put", nmjit_put as *const u8);
     }
     if let Some(ct) = call_tramps {
         jit_builder.symbol(
@@ -913,6 +946,21 @@ fn compile_opt_ssa_with_direct_calls(
         helper_ids.concat = Some(
             module
                 .declare_function("nmjit_concat", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        let mut sig_cons_rest = Signature::new(c_conv);
+        for _ in 0..4 {
+            sig_cons_rest.params.push(AbiParam::new(types::I64));
+        }
+        sig_cons_rest.returns.push(AbiParam::new(types::I64));
+        helper_ids.cons_rest_args = Some(
+            module
+                .declare_function("nmjit_cons_rest_args", Linkage::Import, &sig_cons_rest)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.substring = Some(
+            module
+                .declare_function("nmjit_substring", Linkage::Import, &av_sig)
                 .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
         );
     }
@@ -1048,6 +1096,59 @@ fn compile_opt_ssa_with_direct_calls(
                 .declare_function("nmjit_save_restriction", Linkage::Import, &sig_rt_to_i32)
                 .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
         );
+        let mut sig_rt_3i64_to_i32 = Signature::new(c_conv);
+        for _ in 0..4 {
+            sig_rt_3i64_to_i32.params.push(AbiParam::new(types::I64));
+        }
+        sig_rt_3i64_to_i32.returns.push(AbiParam::new(types::I32));
+        helper_ids.unwind_protect_pop = Some(
+            module
+                .declare_function(
+                    "nmjit_unwind_protect_pop",
+                    Linkage::Import,
+                    &sig_rt_i64_to_i32,
+                )
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.push_catch = Some(
+            module
+                .declare_function("nmjit_push_catch", Linkage::Import, &sig_rt_3i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.push_condition_case = Some(
+            module
+                .declare_function(
+                    "nmjit_push_condition_case",
+                    Linkage::Import,
+                    &sig_rt_3i64_to_i32,
+                )
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.pop_handler = Some(
+            module
+                .declare_function("nmjit_pop_handler", Linkage::Import, &sig_rt_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.elt = Some(
+            module
+                .declare_function("nmjit_elt", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.nreverse = Some(
+            module
+                .declare_function("nmjit_nreverse", Linkage::Import, &sig_rt_i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.member = Some(
+            module
+                .declare_function("nmjit_member", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.put = Some(
+            module
+                .declare_function("nmjit_put", Linkage::Import, &sig_rt_3i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
     }
 
     let (call_general_id, resume_callee_deopt_id) = if has_calls {
@@ -1095,11 +1196,10 @@ fn compile_opt_ssa_with_direct_calls(
         call_general_id.map(|id| module.declare_func_in_func(id, &mut context.func));
     let resume_callee_deopt_ref =
         resume_callee_deopt_id.map(|id| module.declare_func_in_func(id, &mut context.func));
-    // Expand full inline `IC_KIND_LEAF` native `call_indirect` fast paths only
-    // in small straight-line call trees (`<= 8` IC sites, e.g. `eieio-oref`,
-    // `eieio-oset`, `avl-tree--do-enter`); larger functions keep 2-instruction
+    // Expand full inline `IC_KIND_LEAF` native `call_indirect` fast paths in
+    // functions with `<= 24` IC sites; larger functions keep 2-instruction
     // `call_site_slot_ptr` handoff to `on_call` with zero CFG bloat.
-    let inline_ic_leaves = !ic_slot_by_pc.is_empty() && ic_slot_by_pc.len() <= 8;
+    let inline_ic_leaves = !ic_slot_by_pc.is_empty() && ic_slot_by_pc.len() <= 24;
     let direct_call_sig_ref = if has_calls && (!direct_call_specs.is_empty() || inline_ic_leaves) {
         Some(context.func.import_signature(sig))
     } else {
@@ -1203,10 +1303,15 @@ fn compile_opt_ssa_with_direct_calls(
     // SAFETY: finalized signature matches `NmjitLoopEntry` verbatim.
     let entry = unsafe { FinalizedLoopEntry { code: code_ptr }.call };
 
-    let (compiled_nargs, compiled_optional, osr_entry) = match entry_kind {
-        CompiledEntryKind::FunctionEntry => (func.arity.required, func.arity.optional, None),
+    let (compiled_nargs, compiled_optional, compiled_has_rest, osr_entry) = match entry_kind {
+        CompiledEntryKind::FunctionEntry => (
+            func.arity.required,
+            func.arity.optional,
+            func.arity.has_rest,
+            None,
+        ),
         CompiledEntryKind::OsrEntry { entry_pc, depth } => {
-            (usize::from(depth), 0, Some((entry_pc, depth)))
+            (usize::from(depth), 0, false, Some((entry_pc, depth)))
         }
     };
 
@@ -1216,13 +1321,14 @@ fn compile_opt_ssa_with_direct_calls(
         code_end,
         compiled_nargs,
         compiled_optional,
+        compiled_has_rest,
         min_constants_len,
         false,
         emitted_cons_reads,
         true,
         inlined_pure_subrs,
         has_polls && options.emit_polls,
-        has_calls || has_binds,
+        has_calls || has_binds || has_handlers,
         is_speculative_direct_call_leaf,
         osr_entry,
         if has_calls {
@@ -1281,11 +1387,21 @@ struct NmjitHelperIds {
     fboundp: Option<FuncId>,
     plist_get: Option<FuncId>,
     concat: Option<FuncId>,
+    cons_rest_args: Option<FuncId>,
+    substring: Option<FuncId>,
     varbind: Option<FuncId>,
     unbind: Option<FuncId>,
     save_current_buffer: Option<FuncId>,
     save_excursion: Option<FuncId>,
     save_restriction: Option<FuncId>,
+    unwind_protect_pop: Option<FuncId>,
+    push_catch: Option<FuncId>,
+    push_condition_case: Option<FuncId>,
+    pop_handler: Option<FuncId>,
+    elt: Option<FuncId>,
+    nreverse: Option<FuncId>,
+    member: Option<FuncId>,
+    put: Option<FuncId>,
 }
 
 impl NmjitHelperIds {
@@ -1322,11 +1438,21 @@ impl NmjitHelperIds {
             fboundp: decl(self.fboundp),
             plist_get: decl(self.plist_get),
             concat: decl(self.concat),
+            cons_rest_args: decl(self.cons_rest_args),
+            substring: decl(self.substring),
             varbind: decl(self.varbind),
             unbind: decl(self.unbind),
             save_current_buffer: decl(self.save_current_buffer),
             save_excursion: decl(self.save_excursion),
             save_restriction: decl(self.save_restriction),
+            unwind_protect_pop: decl(self.unwind_protect_pop),
+            push_catch: decl(self.push_catch),
+            push_condition_case: decl(self.push_condition_case),
+            pop_handler: decl(self.pop_handler),
+            elt: decl(self.elt),
+            nreverse: decl(self.nreverse),
+            member: decl(self.member),
+            put: decl(self.put),
         }
     }
 }
@@ -1359,11 +1485,21 @@ struct NmjitHelperRefs {
     fboundp: Option<cranelift_codegen::ir::FuncRef>,
     plist_get: Option<cranelift_codegen::ir::FuncRef>,
     concat: Option<cranelift_codegen::ir::FuncRef>,
+    cons_rest_args: Option<cranelift_codegen::ir::FuncRef>,
+    substring: Option<cranelift_codegen::ir::FuncRef>,
     varbind: Option<cranelift_codegen::ir::FuncRef>,
     unbind: Option<cranelift_codegen::ir::FuncRef>,
     save_current_buffer: Option<cranelift_codegen::ir::FuncRef>,
     save_excursion: Option<cranelift_codegen::ir::FuncRef>,
     save_restriction: Option<cranelift_codegen::ir::FuncRef>,
+    unwind_protect_pop: Option<cranelift_codegen::ir::FuncRef>,
+    push_catch: Option<cranelift_codegen::ir::FuncRef>,
+    push_condition_case: Option<cranelift_codegen::ir::FuncRef>,
+    pop_handler: Option<cranelift_codegen::ir::FuncRef>,
+    elt: Option<cranelift_codegen::ir::FuncRef>,
+    nreverse: Option<cranelift_codegen::ir::FuncRef>,
+    member: Option<cranelift_codegen::ir::FuncRef>,
+    put: Option<cranelift_codegen::ir::FuncRef>,
 }
 
 struct SsaValidationSummary {
@@ -1374,6 +1510,7 @@ struct SsaValidationSummary {
     has_polls: bool,
     has_calls: bool,
     has_binds: bool,
+    has_handlers: bool,
     inlined_pure_subrs: u16,
 }
 
@@ -1395,11 +1532,10 @@ fn validate_ssa_func(
         }
     }
     let mut has_binds = false;
+    let mut has_handlers = false;
     for frame in &func.frames {
         if frame.handlers != 0 {
-            return Err(ParallelCompileError::Define(
-                "frames with active handlers are not supported in Slice 3.2c".into(),
-            ));
+            has_handlers = true;
         }
         if frame.binds != 0 {
             has_binds = true;
@@ -1703,6 +1839,22 @@ fn validate_ssa_func(
                                     }
                                     has_calls = true;
                                 }
+                                Op::Apply(n) => {
+                                    if (n as usize) > MAX_NMJIT_CALL_ARGS
+                                        || inst.args.len() != (n as usize) + 1
+                                    {
+                                        return Err(ParallelCompileError::Define(format!(
+                                            "Op::Apply({n}) exceeds MAX_NMJIT_CALL_ARGS ({MAX_NMJIT_CALL_ARGS})"
+                                        )));
+                                    }
+                                    has_calls = true;
+                                }
+                                Op::Fset => {
+                                    has_calls = true;
+                                }
+                                Op::Set | Op::Elt | Op::Nreverse | Op::Member | Op::Put => {
+                                    needs_ctx_helpers = true;
+                                }
                                 Op::VarSet(idx) => {
                                     min_constants_len = min_constants_len.max(idx as usize + 1);
                                     needs_ctx_helpers = true;
@@ -1715,9 +1867,20 @@ fn validate_ssa_func(
                                 Op::Unbind(_)
                                 | Op::SaveCurrentBuffer
                                 | Op::SaveExcursion
-                                | Op::SaveRestriction => {
+                                | Op::SaveRestriction
+                                | Op::UnwindProtectPop => {
                                     needs_ctx_helpers = true;
                                     has_binds = true;
+                                }
+                                Op::PushCatch(_)
+                                | Op::PushConditionCase(_)
+                                | Op::PushConditionCaseRaw(_)
+                                | Op::PopHandler => {
+                                    needs_ctx_helpers = true;
+                                    has_handlers = true;
+                                }
+                                Op::Throw => {
+                                    has_handlers = true;
                                 }
                                 _ => {}
                             }
@@ -1741,6 +1904,7 @@ fn validate_ssa_func(
         has_polls,
         has_calls,
         has_binds,
+        has_handlers,
         inlined_pure_subrs,
     })
 }
@@ -1806,12 +1970,25 @@ fn classify_opaque_op(op: &Op, array_offsets_ok: bool) -> OpaqueOpSupport {
         | Op::Setcar
         | Op::Setcdr
         | Op::Nconc
+        | Op::Elt
+        | Op::Nreverse
+        | Op::Member
+        | Op::Substring
+        | Op::Set
+        | Op::Fset
+        | Op::Put
         | Op::VarSet(_)
         | Op::VarBind(_)
         | Op::Unbind(_)
         | Op::SaveCurrentBuffer
         | Op::SaveExcursion
-        | Op::SaveRestriction => OpaqueOpSupport::SideEffecting,
+        | Op::SaveRestriction
+        | Op::UnwindProtectPop
+        | Op::PushCatch(_)
+        | Op::PushConditionCase(_)
+        | Op::PushConditionCaseRaw(_)
+        | Op::PopHandler
+        | Op::Throw => OpaqueOpSupport::SideEffecting,
         Op::List(0) => OpaqueOpSupport::Pure,
         Op::List(n) | Op::Concat(n) => {
             if *n <= MAX_NMJIT_LIST_ARGS {
@@ -1820,7 +1997,7 @@ fn classify_opaque_op(op: &Op, array_offsets_ok: bool) -> OpaqueOpSupport {
                 OpaqueOpSupport::Unsupported
             }
         }
-        Op::Call(n) => {
+        Op::Call(n) | Op::Apply(n) => {
             if (*n as usize) <= MAX_NMJIT_CALL_ARGS {
                 OpaqueOpSupport::SideEffecting
             } else {
@@ -2044,15 +2221,23 @@ fn compute_poll_roots(func: &ir::Func) -> HashMap<ir::Inst, Vec<ir::Value>> {
             let is_safepoint = matches!(
                 inst.op,
                 ir::Opcode::Poll
-                    | ir::Opcode::Opaque(Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _))
-                    | ir::Opcode::OpaqueBool(Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _))
+                    | ir::Opcode::Opaque(
+                        Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _) | Op::Apply(_) | Op::Fset
+                    )
+                    | ir::Opcode::OpaqueBool(
+                        Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _) | Op::Apply(_) | Op::Fset
+                    )
             ) || (matches!(
                 inst.op,
                 ir::Opcode::Opaque(Op::Call(_)) | ir::Opcode::OpaqueBool(Op::Call(_))
             ) && detect_inlined_pure_subr(func, inst).is_none());
             if is_safepoint {
                 let mut rooted_set = cur.clone();
-                if inst.op == ir::Opcode::Poll {
+                if inst.op == ir::Opcode::Poll
+                    || inst
+                        .frame
+                        .is_some_and(|fid| func.frames[fid.index()].handlers > 0)
+                {
                     add_frame(&mut rooted_set, inst.frame);
                 }
                 let mut roots: Vec<ir::Value> = rooted_set
@@ -2306,16 +2491,20 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         let bad_arity = match self.entry_kind {
             CompiledEntryKind::FunctionEntry => {
                 let min_args = self.func.arity.required as i64;
-                let max_args = (self.func.arity.required + self.func.arity.optional) as i64;
                 let too_few = self
                     .fb
                     .ins()
                     .icmp_imm(IntCC::UnsignedLessThan, nargs, min_args);
-                let too_many = self
-                    .fb
-                    .ins()
-                    .icmp_imm(IntCC::UnsignedGreaterThan, nargs, max_args);
-                self.fb.ins().bor(too_few, too_many)
+                if self.func.arity.has_rest {
+                    too_few
+                } else {
+                    let max_args = (self.func.arity.required + self.func.arity.optional) as i64;
+                    let too_many =
+                        self.fb
+                            .ins()
+                            .icmp_imm(IntCC::UnsignedGreaterThan, nargs, max_args);
+                    self.fb.ins().bor(too_few, too_many)
+                }
             }
             CompiledEntryKind::OsrEntry { depth, .. } => {
                 self.fb
@@ -3239,7 +3428,37 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             ir::Opcode::Arg(idx) => {
                 let i = *idx as usize;
                 let args_ptr = self.fb.use_var(self.v_args_ptr);
-                let word = if i < self.func.arity.required {
+                let nonrest = self.func.arity.required + self.func.arity.optional;
+                let word = if self.func.arity.has_rest && i == nonrest {
+                    let nargs = self.fb.use_var(self.v_nargs);
+                    let present =
+                        self.fb
+                            .ins()
+                            .icmp_imm(IntCC::UnsignedGreaterThan, nargs, i as i64);
+                    let cons_blk = self.fb.create_block();
+                    let merge_blk = self.fb.create_block();
+                    self.fb.append_block_param(merge_blk, types::I64);
+                    let nil_val = self.fb.ins().iconst(types::I64, Value::NIL.bits() as i64);
+                    self.fb.ins().brif(
+                        present,
+                        cons_blk,
+                        &[],
+                        merge_blk,
+                        &[BlockArg::Value(nil_val)],
+                    );
+                    self.fb.switch_to_block(cons_blk);
+                    let rt = self.fb.use_var(self.v_rt);
+                    let start_val = self.fb.ins().iconst(types::I64, i as i64);
+                    let h = self
+                        .helpers
+                        .cons_rest_args
+                        .expect("cons_rest_args helper declared when has_rest");
+                    let call = self.fb.ins().call(h, &[rt, args_ptr, start_val, nargs]);
+                    let rest_list = self.fb.inst_results(call)[0];
+                    self.fb.ins().jump(merge_blk, &[BlockArg::Value(rest_list)]);
+                    self.fb.switch_to_block(merge_blk);
+                    self.fb.block_params(merge_blk)[0]
+                } else if i < self.func.arity.required {
                     self.fb.ins().load(
                         types::I64,
                         MemFlagsData::trusted(),
@@ -3745,9 +3964,36 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                         *n as usize,
                         &inst.args,
                         out_rep,
+                        CALL_KIND_NORMAL,
                         None,
                     )?)
                 }
+            }
+            ir::Opcode::Opaque(Op::Apply(n)) | ir::Opcode::OpaqueBool(Op::Apply(n)) => {
+                Some(self.emit_call_op(
+                    inst_id,
+                    inst.pc,
+                    *n as usize,
+                    &inst.args,
+                    out_rep,
+                    CALL_KIND_APPLY,
+                    None,
+                )?)
+            }
+            ir::Opcode::Opaque(Op::Fset) | ir::Opcode::OpaqueBool(Op::Fset) => {
+                let callee = self
+                    .fb
+                    .ins()
+                    .iconst(types::I64, Value::symbol("fset").bits() as i64);
+                Some(self.emit_call_op(
+                    inst_id,
+                    inst.pc,
+                    2,
+                    &inst.args,
+                    out_rep,
+                    CALL_KIND_DIRECT_BUILTIN,
+                    Some(callee),
+                )?)
             }
             ir::Opcode::Opaque(Op::CallBuiltin(idx, n))
             | ir::Opcode::OpaqueBool(Op::CallBuiltin(idx, n)) => {
@@ -3758,6 +4004,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     *n as usize,
                     &inst.args,
                     out_rep,
+                    CALL_KIND_DIRECT_BUILTIN,
                     Some(callee),
                 )?)
             }
@@ -3773,6 +4020,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     *n as usize,
                     &inst.args,
                     out_rep,
+                    CALL_KIND_DIRECT_BUILTIN,
                     Some(callee),
                 )?)
             }
@@ -4263,7 +4511,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let call = self.fb.ins().call(h, &[rt, count]);
                 let status = self.fb.inst_results(call)[0];
                 let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
-                self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
+                self.guard_deopt_if(failed, frame, DeoptReason::NonLocalControl)?;
                 self.emit_mark_osr_progress();
                 return Ok(None);
             }
@@ -4305,6 +4553,143 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
                 self.emit_mark_osr_progress();
                 return Ok(None);
+            }
+            Op::UnwindProtectPop => {
+                let cleanup = self.emit_as_tagged(args[0])?;
+                let rt = self.fb.use_var(self.v_rt);
+                let h = self
+                    .helpers
+                    .unwind_protect_pop
+                    .expect("unwind_protect_pop helper declared");
+                let call = self.fb.ins().call(h, &[rt, cleanup]);
+                let status = self.fb.inst_results(call)[0];
+                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
+                self.emit_mark_osr_progress();
+                return Ok(None);
+            }
+            Op::PushCatch(target) => {
+                let tag = self.emit_as_tagged(args[0])?;
+                let stack_len = frame.map_or(0, |fid| {
+                    self.func.frames[fid.index()].stack.len().saturating_sub(1)
+                });
+                let rt = self.fb.use_var(self.v_rt);
+                let target_val = self.fb.ins().iconst(types::I64, i64::from(*target));
+                let sl_val = self.fb.ins().iconst(types::I64, stack_len as i64);
+                let h = self.helpers.push_catch.expect("push_catch helper declared");
+                let call = self.fb.ins().call(h, &[rt, tag, target_val, sl_val]);
+                let status = self.fb.inst_results(call)[0];
+                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
+                self.emit_mark_osr_progress();
+                return Ok(None);
+            }
+            Op::PushConditionCase(target) => {
+                let conds = self
+                    .fb
+                    .ins()
+                    .iconst(types::I64, Value::symbol("error").bits() as i64);
+                let stack_len = frame.map_or(0, |fid| self.func.frames[fid.index()].stack.len());
+                let rt = self.fb.use_var(self.v_rt);
+                let target_val = self.fb.ins().iconst(types::I64, i64::from(*target));
+                let sl_val = self.fb.ins().iconst(types::I64, stack_len as i64);
+                let h = self
+                    .helpers
+                    .push_condition_case
+                    .expect("push_condition_case helper declared");
+                let call = self.fb.ins().call(h, &[rt, conds, target_val, sl_val]);
+                let status = self.fb.inst_results(call)[0];
+                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
+                self.emit_mark_osr_progress();
+                return Ok(None);
+            }
+            Op::PushConditionCaseRaw(target) => {
+                let conds = self.emit_as_tagged(args[0])?;
+                let stack_len = frame.map_or(0, |fid| {
+                    self.func.frames[fid.index()].stack.len().saturating_sub(1)
+                });
+                let rt = self.fb.use_var(self.v_rt);
+                let target_val = self.fb.ins().iconst(types::I64, i64::from(*target));
+                let sl_val = self.fb.ins().iconst(types::I64, stack_len as i64);
+                let h = self
+                    .helpers
+                    .push_condition_case
+                    .expect("push_condition_case helper declared");
+                let call = self.fb.ins().call(h, &[rt, conds, target_val, sl_val]);
+                let status = self.fb.inst_results(call)[0];
+                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
+                self.emit_mark_osr_progress();
+                return Ok(None);
+            }
+            Op::PopHandler => {
+                let rt = self.fb.use_var(self.v_rt);
+                let h = self
+                    .helpers
+                    .pop_handler
+                    .expect("pop_handler helper declared");
+                let call = self.fb.ins().call(h, &[rt]);
+                let status = self.fb.inst_results(call)[0];
+                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
+                self.emit_mark_osr_progress();
+                return Ok(None);
+            }
+            Op::Throw => {
+                let fid = frame.ok_or_else(|| {
+                    ParallelCompileError::Define("Op::Throw missing deopt frame".into())
+                })?;
+                self.emit_deopt_here(fid, DeoptReason::NonLocalControl)?;
+                let dead_blk = self.fb.create_block();
+                self.fb.set_cold_block(dead_blk);
+                self.fb.switch_to_block(dead_blk);
+                return Ok(None);
+            }
+            Op::Elt => {
+                let seq = self.emit_as_tagged(args[0])?;
+                let idx = self.emit_as_tagged(args[1])?;
+                let h = self.helpers.elt.expect("elt helper declared");
+                let v = self.emit_helper_call_2(h, seq, idx, frame)?;
+                self.emit_tagged_for_rep(v, out)
+            }
+            Op::Nreverse => {
+                let x = self.emit_as_tagged(args[0])?;
+                let h = self.helpers.nreverse.expect("nreverse helper declared");
+                let v = self.emit_helper_call_1(h, x, frame)?;
+                self.emit_mark_osr_progress();
+                self.emit_tagged_for_rep(v, out)
+            }
+            Op::Member => {
+                let elt = self.emit_as_tagged(args[0])?;
+                let list = self.emit_as_tagged(args[1])?;
+                let h = self.helpers.member.expect("member helper declared");
+                let v = self.emit_helper_call_2(h, elt, list, frame)?;
+                self.emit_tagged_for_rep(v, out)
+            }
+            Op::Substring => {
+                let s = self.emit_as_tagged(args[0])?;
+                let from = self.emit_as_tagged(args[1])?;
+                let to = self.emit_as_tagged(args[2])?;
+                let h = self.helpers.substring.expect("substring helper declared");
+                let v = self.emit_helper_call_3(h, s, from, to, frame)?;
+                self.emit_tagged_for_rep(v, out)
+            }
+            Op::Set => {
+                let sym = self.emit_as_tagged(args[0])?;
+                let val = self.emit_as_tagged(args[1])?;
+                let h = self.helpers.varset.expect("varset helper declared");
+                self.emit_varset_words(h, sym, val, frame)?;
+                self.emit_tagged_for_rep(val, out)
+            }
+            Op::Put => {
+                let sym = self.emit_as_tagged(args[0])?;
+                let prop = self.emit_as_tagged(args[1])?;
+                let val = self.emit_as_tagged(args[2])?;
+                let h = self.helpers.put.expect("put helper declared");
+                let v = self.emit_helper_call_3(h, sym, prop, val, frame)?;
+                self.emit_mark_osr_progress();
+                self.emit_tagged_for_rep(v, out)
             }
             Op::Concat(n) => {
                 let nargs = *n as usize;
@@ -4611,7 +4996,8 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         nargs: usize,
         args: &[ir::Value],
         out_rep: Option<ir::Rep>,
-        direct_builtin_callee: Option<ClifValue>,
+        call_kind: u8,
+        override_callee: Option<ClifValue>,
     ) -> Result<ClifValue, ParallelCompileError> {
         let rt = self.fb.use_var(self.v_rt);
         let call_args_slot = self
@@ -4625,7 +5011,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             .expect("call_general_ref declared when has_calls");
 
         // Stage callee and arguments as tagged `Value`s.
-        let (callee_tagged, arg_slice) = if let Some(callee) = direct_builtin_callee {
+        let (callee_tagged, arg_slice) = if let Some(callee) = override_callee {
             (callee, &args[..nargs])
         } else {
             (self.emit_as_tagged(args[0])?, &args[1..=nargs])
@@ -4649,12 +5035,21 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         self.fb.append_block_param(after_call, types::I64);
         let general_blk = self.fb.create_block();
 
-        let direct_slot = if direct_builtin_callee.is_some() {
+        let signal_deopt = self.func.insts[inst_id.index()].frame.and_then(|fid| {
+            (self.func.frames[fid.index()].handlers > 0).then(|| {
+                let blk = self.fb.create_block();
+                self.fb.set_cold_block(blk);
+                (blk, fid)
+            })
+        });
+        let sig_target_blk = signal_deopt.map_or(self.signal_blk, |(blk, _)| blk);
+
+        let direct_slot = if call_kind != CALL_KIND_NORMAL {
             None
         } else {
             self.direct_call_by_pc.get(&call_pc).copied()
         };
-        let ic_slot_ptr = if direct_builtin_callee.is_some() {
+        let ic_slot_ptr = if call_kind != CALL_KIND_NORMAL {
             None
         } else {
             self.ic_slot_by_pc.get(&call_pc).copied()
@@ -5023,9 +5418,9 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     .icmp_imm(IntCC::Equal, rc_status, NmjitCallStatus::Signal as i64);
             self.fb
                 .ins()
-                .brif(rc_sig, self.signal_blk, &[], self.err_blk, &[]);
+                .brif(rc_sig, sig_target_blk, &[], self.err_blk, &[]);
         } else if let (Some(ic_ptr), Some(sig_ref), Some(callee_deopt_slot), Some(resume_ref)) = (
-            ic_slot_ptr.filter(|_| self.ic_slot_by_pc.len() <= 8),
+            ic_slot_ptr.filter(|_| self.ic_slot_by_pc.len() <= 24),
             self.direct_call_sig_ref,
             self.callee_deopt_slot,
             self.resume_callee_deopt_ref,
@@ -5423,7 +5818,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     .icmp_imm(IntCC::Equal, rc_status, NmjitCallStatus::Signal as i64);
             self.fb
                 .ins()
-                .brif(rc_sig, self.signal_blk, &[], self.err_blk, &[]);
+                .brif(rc_sig, sig_target_blk, &[], self.err_blk, &[]);
 
             self.fb.switch_to_block(ic_pass_slot_blk);
             self.fb.ins().store(
@@ -5474,11 +5869,11 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             self.fb.switch_to_block(dc_cont);
         }
         self.emit_mark_osr_progress();
-        if direct_builtin_callee.is_some() {
-            let one_i8 = self.fb.ins().iconst(types::I8, 1);
+        if call_kind != CALL_KIND_NORMAL {
+            let kind_i8 = self.fb.ins().iconst(types::I8, i64::from(call_kind));
             self.fb.ins().store(
                 MemFlagsData::trusted(),
-                one_i8,
+                kind_i8,
                 rt,
                 OwnerRuntimeV2::OFF_CALL_IS_DIRECT_BUILTIN,
             );
@@ -5569,7 +5964,12 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 .icmp_imm(IntCC::Equal, cg_status, NmjitCallStatus::Signal as i64);
         self.fb
             .ins()
-            .brif(cg_sig, self.signal_blk, &[], self.err_blk, &[]);
+            .brif(cg_sig, sig_target_blk, &[], self.err_blk, &[]);
+
+        if let Some((sig_deopt_blk, fid)) = signal_deopt {
+            self.fb.switch_to_block(sig_deopt_blk);
+            self.emit_deopt_here(fid, DeoptReason::NonLocalControl)?;
+        }
 
         self.fb.switch_to_block(after_call);
         let raw_res = self.fb.block_params(after_call)[0];

@@ -4670,6 +4670,98 @@ impl<'a> Vm<'a> {
         self.cleanup_bytecode_frame(result, condition_stack_base, specpdl_base, frame_base)
     }
 
+    /// Resume a native (`nmjit`) frame that exited with an active `Flow`
+    /// (`Throw` / `Signal`) while holding `handlers_active > 0` frame-local
+    /// `condition_stack` handlers (`PushCatch` / `PushConditionCase`).
+    ///
+    /// Rebases those handlers to `frame_base`, runs the canonical VM
+    /// `resume_nonlocal` dispatcher, continues `run_loop` if caught by one of
+    /// this frame's handlers, and always runs `cleanup_bytecode_frame`.
+    #[allow(clippy::too_many_arguments)]
+    #[doc(hidden)]
+    pub fn resume_nonlocal_from_native_deopt(
+        &mut self,
+        func: &ByteCodeFunction,
+        func_value: Value,
+        stack: &[Value],
+        handlers_active: usize,
+        bind_entries: &[usize],
+        specpdl_base: usize,
+        condition_stack_base: usize,
+        flow: Flow,
+    ) -> EvalResult {
+        let frame_base = self.ctx.bc_buf.len();
+        self.ctx
+            .rebase_resumed_vm_handler_stack_lens(handlers_active, frame_base);
+        self.ctx.bc_frames.push(crate::emacs_core::eval::BcFrame {
+            base: frame_base,
+            fun: func_value,
+        });
+        if !self.ctx.itu.active_frames_is_empty() {
+            self.ctx.itu.vm_enter_frame(func_value, frame_base);
+        }
+        let frame_limit = match frame_base.checked_add(func.max_stack().get()) {
+            Some(limit) => limit,
+            None => {
+                return self.cleanup_bytecode_frame(
+                    Err(super::function_slots::FrameStorageError::Overflow.into_flow()),
+                    condition_stack_base,
+                    specpdl_base,
+                    frame_base,
+                );
+            }
+        };
+        if self.ctx.bc_buf.capacity() < frame_limit
+            && let Err(error) = self
+                .ctx
+                .bc_buf
+                .try_reserve_exact(frame_limit - self.ctx.bc_buf.len())
+        {
+            return self.cleanup_bytecode_frame(
+                Err(super::function_slots::FrameStorageError::from(error).into_flow()),
+                condition_stack_base,
+                specpdl_base,
+                frame_base,
+            );
+        }
+        self.ctx.bc_buf.extend_from_slice(stack);
+        let mut pc = 0usize;
+        let mut handlers = HandlerStack::new();
+        for _ in 0..handlers_active {
+            handlers.push(Handler::Condition);
+        }
+        let mut bind_stack: BindStack = bind_entries.iter().copied().collect();
+        let result = match self.resume_nonlocal(func, &mut pc, &mut handlers, &mut bind_stack, flow)
+        {
+            Ok(()) => self.run_loop(
+                func,
+                frame_base,
+                &mut pc,
+                &mut handlers,
+                &mut bind_stack,
+                true,
+                false,
+            ),
+            Err(unhandled) => Err(unhandled),
+        };
+        self.cleanup_bytecode_frame(result, condition_stack_base, specpdl_base, frame_base)
+    }
+
+    /// Public helper for `nmjit` `Op::Apply(n)` transition on Main (`bc_buf[args_start..args_start+n]`).
+    #[inline]
+    pub(crate) fn apply_from_stack_for_jit(
+        &mut self,
+        func_val: Value,
+        args_start: usize,
+        nargs: usize,
+    ) -> EvalResult {
+        if nargs == 0 {
+            self.call_function(func_val, LispArgVec::new())
+        } else {
+            self.apply_arguments_from_stack(func_val, args_start, nargs)
+        }
+    }
+
     /// Run a bytecode frame whose arguments live on the GC-traced `bc_buf`
     /// at `[args_start, args_start + nargs)` — the GNU `exec_byte_code`
     /// argument model. The caller's slots are never aliased or mutated: the
@@ -13555,6 +13647,20 @@ pub(crate) fn condition_frame_resume(frame: ConditionFrame) -> ResumeTarget {
     }
 }
 
+fn resume_target_matches(frame_resume: &ResumeTarget, selected: &ResumeTarget) -> bool {
+    match (frame_resume, selected) {
+        (
+            ResumeTarget::VmCatch { resume_id: a, .. },
+            ResumeTarget::VmCatch { resume_id: b, .. },
+        )
+        | (
+            ResumeTarget::VmConditionCase { resume_id: a, .. },
+            ResumeTarget::VmConditionCase { resume_id: b, .. },
+        ) => a == b,
+        _ => frame_resume == selected,
+    }
+}
+
 fn unwind_handlers_to_selected_resume(
     handlers: &mut HandlerStack,
     condition_stack: &mut Vec<ConditionFrame>,
@@ -13568,7 +13674,8 @@ fn unwind_handlers_to_selected_resume(
                         .pop()
                         .expect("handler stack and condition stack diverged"),
                 );
-                if selected_resume.is_some_and(|selected| &resume == selected) {
+                if selected_resume.is_some_and(|selected| resume_target_matches(&resume, selected))
+                {
                     return Some(resume);
                 }
             }
