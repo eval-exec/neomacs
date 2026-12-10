@@ -2804,6 +2804,7 @@ impl Context {
         // which runs after Context construction.
         let default_directory = std::env::current_dir()
             .ok()
+            .filter(|p| p.to_str().is_some())
             .map(|p| {
                 let mut s =
                     neovm_value::system_vocab::file_names::host_path_to_lisp_file_name_string(&p);

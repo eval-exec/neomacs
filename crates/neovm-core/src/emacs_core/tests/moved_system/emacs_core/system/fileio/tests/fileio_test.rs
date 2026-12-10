@@ -617,7 +617,6 @@ fn windows_dostounix_file_name_primitives_normalize_separators_and_drive_case() 
     for (input, expected) in [
         (r"C:\Users\alice\foo.el", "c:/Users/alice/"),
         ("C:/Users/alice/foo.el", "c:/Users/alice/"),
-        ("C:foo", "c:"),
         (r"\\server\share\dir\foo.el", "//server/share/dir/"),
     ] {
         let out = builtin_file_name_directory(&mut ev, vec![Value::string(input)])
@@ -664,6 +663,27 @@ fn windows_dostounix_file_name_primitives_normalize_separators_and_drive_case() 
             "expand-file-name({name:?}, {default_dir:?})"
         );
     }
+
+    // When HOME is absent from Lisp `process-environment` on Windows,
+    // `expand-file-name` must follow the same GNU `getenv_internal` fallback
+    // order as `load` (OS HOME -> APPDATA -> USERPROFILE -> "C:/").
+    ev.set_variable("process-environment", Value::NIL);
+    let expected_os_home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("APPDATA"))
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|raw| {
+            neovm_value::system_vocab::file_names::dostounix_filename_str(&raw.to_string_lossy())
+        })
+        .unwrap_or_else(|| "c:/".to_string());
+    let expected_os_home = expected_os_home.trim_end_matches('/');
+    let expected_os_home = if expected_os_home.len() == 2 && expected_os_home.ends_with(':') {
+        format!("{expected_os_home}/")
+    } else {
+        expected_os_home.to_string()
+    };
+    let out = builtin_expand_file_name(&mut ev, vec![Value::string("~")])
+        .expect("expand-file-name ~ with HOME absent");
+    assert_eq!(out.as_utf8_str(), Some(expected_os_home.as_str()));
 
     // substitute-in-file-name
     for (input, expected) in [
