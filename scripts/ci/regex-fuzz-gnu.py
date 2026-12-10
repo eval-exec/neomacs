@@ -128,7 +128,10 @@ def record(stdout):
     value, after = tail.split(END)
     if before.strip() or after.strip() or not value or b"\n" in value:
         raise ValueError("unexpected output outside one result record")
-    return value.decode("utf-8", errors="strict")
+    outcome = value.decode("utf-8", errors="strict")
+    if not outcome.startswith(("(ok ", "(error ")) or not outcome.endswith(")"):
+        raise ValueError("expected a complete ok or error outcome")
+    return outcome
 
 
 def command(argv, directory, env, deadline, process_timeout):
