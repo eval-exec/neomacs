@@ -495,6 +495,10 @@ struct ClosureResult {
     holders: BTreeSet<(String, String, String)>,
     aliases: BTreeSet<(String, String)>,
     renames: BTreeSet<(String, String, String)>,
+    cert_types: BTreeSet<CertType>,
+    global_def_counts: BTreeMap<String, usize>,
+    file_imports: BTreeMap<String, BTreeSet<String>>,
+    reach: BTreeMap<String, BTreeSet<String>>,
 }
 
 fn compute_transitive_collection_reads_closure() -> ClosureResult {
@@ -628,6 +632,10 @@ fn compute_transitive_collection_reads_closure() -> ClosureResult {
         holders,
         aliases,
         renames,
+        cert_types,
+        global_def_counts,
+        file_imports,
+        reach,
     }
 }
 
@@ -1305,4 +1313,287 @@ fn root_certificate_holders_clear_every_certificate_field_in_release_methods() {
         missing_buffer_storage_fields.is_empty(),
         "BufferManager::clear_all_word_wrap_policy_caches omits BufferStorage certificate-bearing fields: {missing_buffer_storage_fields:?}"
     );
+}
+
+/// Production sites explicitly allowed to call the fail-closed `Pinned`
+/// `collection_reads::capture` / `collection_reads::capture_normalized` entry
+/// points (currently empty: every production capture must classify its holder
+/// explicitly via `capture_for_memo` / `capture_normalized_for_memo`, or be
+/// audited and added here if a genuinely non-releasable `Pinned` production
+/// holder is ever justified).
+const ALLOWED_PINNED_PRODUCTION_CAPTURE_SITES: &[(&str, &str)] = &[];
+
+struct PinnedCaptureVisitor {
+    file: String,
+    imported_pinned_idents: BTreeSet<String>,
+    violations: BTreeSet<(String, String)>,
+}
+
+impl PinnedCaptureVisitor {
+    fn collect_use_tree(&mut self, prefix: &mut Vec<String>, tree: &syn::UseTree) {
+        match tree {
+            syn::UseTree::Path(path) => {
+                prefix.push(path.ident.to_string());
+                self.collect_use_tree(prefix, &path.tree);
+                prefix.pop();
+            }
+            syn::UseTree::Name(name) => {
+                let ident = name.ident.to_string();
+                if prefix.last().is_some_and(|seg| seg == "collection_reads")
+                    && matches!(ident.as_str(), "capture" | "capture_normalized")
+                {
+                    self.imported_pinned_idents.insert(ident.clone());
+                    self.violations
+                        .insert((self.file.clone(), format!("use collection_reads::{ident}")));
+                }
+            }
+            syn::UseTree::Rename(rename) => {
+                let ident = rename.ident.to_string();
+                let alias = rename.rename.to_string();
+                if prefix.last().is_some_and(|seg| seg == "collection_reads")
+                    && matches!(ident.as_str(), "capture" | "capture_normalized")
+                {
+                    self.imported_pinned_idents.insert(alias.clone());
+                    self.violations.insert((
+                        self.file.clone(),
+                        format!("use collection_reads::{ident} as {alias}"),
+                    ));
+                }
+            }
+            syn::UseTree::Glob(_) => {
+                if prefix.last().is_some_and(|seg| seg == "collection_reads") {
+                    self.violations
+                        .insert((self.file.clone(), "use collection_reads::*".to_string()));
+                }
+            }
+            syn::UseTree::Group(group) => {
+                for item in &group.items {
+                    self.collect_use_tree(prefix, item);
+                }
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for PinnedCaptureVisitor {
+    fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        if is_cfg_test(&item.attrs) {
+            return;
+        }
+        syn::visit::visit_item_mod(self, item);
+    }
+
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        if is_cfg_test(&item.attrs) {
+            return;
+        }
+        syn::visit::visit_item_fn(self, item);
+    }
+
+    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        if is_cfg_test(&item.attrs) {
+            return;
+        }
+        syn::visit::visit_impl_item_fn(self, item);
+    }
+
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        if is_cfg_test(&item.attrs) {
+            return;
+        }
+        syn::visit::visit_item_impl(self, item);
+    }
+
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        if is_cfg_test(&item.attrs) {
+            return;
+        }
+        let mut prefix = Vec::new();
+        self.collect_use_tree(&mut prefix, &item.tree);
+    }
+
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if let syn::Expr::Path(expr_path) = call.func.as_ref() {
+            let segs: Vec<String> = expr_path
+                .path
+                .segments
+                .iter()
+                .map(|s| s.ident.to_string())
+                .collect();
+            let last = segs.last().map(String::as_str);
+            let prev = segs
+                .len()
+                .checked_sub(2)
+                .and_then(|idx| segs.get(idx))
+                .map(String::as_str);
+            if prev == Some("collection_reads")
+                && matches!(last, Some("capture" | "capture_normalized"))
+            {
+                self.violations
+                    .insert((self.file.clone(), format!("{}()", segs.join("::"))));
+            } else if segs.len() == 1
+                && let Some(ident) = last
+                && self.imported_pinned_idents.contains(ident)
+            {
+                self.violations
+                    .insert((self.file.clone(), format!("{ident}()")));
+            }
+        }
+        syn::visit::visit_expr_call(self, call);
+    }
+}
+
+/// LOW-2 classification guard: forbid production calls or imports of the
+/// fail-closed `Pinned` `collection_reads::capture` /
+/// `collection_reads::capture_normalized` entry points outside an explicit
+/// allowlist, so a new released memo cache cannot silently classify itself as
+/// `Pinned` and block parallel era admission in GUI sessions.
+#[test]
+fn architecture_production_collection_reads_captures_classify_holder_explicitly() {
+    let mut violations: BTreeSet<(String, String)> = BTreeSet::new();
+    for (relative, _crate_name, path) in workspace_production_source_files() {
+        if relative == "crates/neovm-value/src/tagged/collection_reads.rs" {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+        let parsed = syn::parse_file(&text).unwrap_or_else(|err| panic!("parse {relative}: {err}"));
+        let mut visitor = PinnedCaptureVisitor {
+            file: relative,
+            imported_pinned_idents: BTreeSet::new(),
+            violations: BTreeSet::new(),
+        };
+        visitor.visit_file(&parsed);
+        violations.extend(visitor.violations);
+    }
+    let expected: BTreeSet<(String, String)> = ALLOWED_PINNED_PRODUCTION_CAPTURE_SITES
+        .iter()
+        .map(|(f, site)| (f.to_string(), site.to_string()))
+        .collect();
+    if violations != expected {
+        let added: Vec<_> = violations.difference(&expected).collect();
+        let removed: Vec<_> = expected.difference(&violations).collect();
+        panic!(
+            "Production `collection_reads::capture` / `capture_normalized` sites diverged from allowlist!\n\
+             Added (use `capture_for_memo` / `capture_normalized_for_memo` for released caches, or audit and allowlist genuinely Pinned holders): {added:#?}\n\
+             Removed (stale allowlist entries): {removed:#?}"
+        );
+    }
+}
+
+/// Exact audited inventory of production `thread_local!` statics whose type
+/// transitively owns a `CollectionReads` certificate.
+///
+/// `cursor_source_dependencies::ACTIVE` is scoped to a `Capture` RAII guard
+/// (cleared on drop and across `Pause` around Lisp callbacks); if a bug ever
+/// leaks it across a redisplay pass, `live_admission` refuses era open with a
+/// permanent `ObservationCertificateReleaseSurvivor` diagnostic.
+const ALLOWED_TLS_COLLECTION_READS_STATICS: &[(&str, &str)] = &[(
+    "crates/neomacs-layout-engine/src/cursor_source_dependencies.rs",
+    "ACTIVE",
+)];
+
+struct TlsStaticVisitor<'a> {
+    file: String,
+    crate_name: String,
+    closure: &'a ClosureResult,
+    found: BTreeSet<(String, String)>,
+}
+
+impl<'ast> Visit<'ast> for TlsStaticVisitor<'_> {
+    fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        if is_cfg_test(&item.attrs) {
+            return;
+        }
+        syn::visit::visit_item_mod(self, item);
+    }
+
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        if is_cfg_test(&item.attrs) {
+            return;
+        }
+        syn::visit::visit_item_fn(self, item);
+    }
+
+    fn visit_item_macro(&mut self, item: &'ast syn::ItemMacro) {
+        if is_cfg_test(&item.attrs) {
+            return;
+        }
+        if item
+            .mac
+            .path
+            .segments
+            .last()
+            .is_some_and(|s| s.ident == "thread_local")
+        {
+            let parser = |input: syn::parse::ParseStream<'_>| -> syn::Result<Vec<syn::ItemStatic>> {
+                let mut statics = Vec::new();
+                while !input.is_empty() {
+                    statics.push(input.parse::<syn::ItemStatic>()?);
+                }
+                Ok(statics)
+            };
+            if let Ok(statics) = syn::parse::Parser::parse2(parser, item.mac.tokens.clone()) {
+                for st in statics {
+                    if is_cfg_test(&st.attrs) {
+                        continue;
+                    }
+                    let mut paths = Vec::new();
+                    collect_owned_type_paths(&st.ty, &mut paths);
+                    let holds_cert = paths.iter().any(|path| {
+                        self.closure.cert_types.iter().any(|cert| {
+                            path_matches_cert_type(
+                                &self.closure.reach,
+                                path,
+                                &self.file,
+                                &self.crate_name,
+                                cert,
+                                &self.closure.global_def_counts,
+                                &self.closure.file_imports,
+                            )
+                        })
+                    });
+                    if holds_cert {
+                        self.found.insert((self.file.clone(), st.ident.to_string()));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// LOW-2 TLS complement to `production_collection_reads_holders_match_audited_era_release_inventory`:
+/// struct/enum field scanning alone does not inspect `thread_local!` statics
+/// such as `cursor_source_dependencies::ACTIVE`. Audit every production
+/// `thread_local!` static whose type transitively contains `CollectionReads`.
+#[test]
+fn architecture_production_thread_local_collection_reads_holders_are_audited() {
+    let closure = compute_transitive_collection_reads_closure();
+    let mut found: BTreeSet<(String, String)> = BTreeSet::new();
+    for (relative, crate_name, path) in workspace_production_source_files() {
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+        let parsed = syn::parse_file(&text).unwrap_or_else(|err| panic!("parse {relative}: {err}"));
+        let mut visitor = TlsStaticVisitor {
+            file: relative,
+            crate_name,
+            closure: &closure,
+            found: BTreeSet::new(),
+        };
+        visitor.visit_file(&parsed);
+        found.extend(visitor.found);
+    }
+    let expected: BTreeSet<(String, String)> = ALLOWED_TLS_COLLECTION_READS_STATICS
+        .iter()
+        .map(|(f, name)| (f.to_string(), name.to_string()))
+        .collect();
+    if found != expected {
+        let added: Vec<_> = found.difference(&expected).collect();
+        let removed: Vec<_> = expected.difference(&found).collect();
+        panic!(
+            "Production `thread_local!` statics holding `CollectionReads` diverged from audited inventory!\n\
+             Added: {added:#?}\n\
+             Removed: {removed:#?}"
+        );
+    }
 }

@@ -2169,6 +2169,21 @@ impl TaggedHeap {
             .is_some_and(|owner| owner.has_live_pinned_certificates())
     }
 
+    /// Breakdown of live `CollectionReads` certificates by holder class against
+    /// this heap's canonical `ObservationWorld` for post-release structural
+    /// diagnostics.
+    #[cold]
+    pub fn live_observation_certificate_holders(
+        &self,
+    ) -> crate::tagged::collection_reads::LiveCertificateHolders {
+        self._satb_layout_reserve
+            .existing_observations()
+            .map_or_else(
+                crate::tagged::collection_reads::LiveCertificateHolders::default,
+                |owner| owner.live_certificate_holders(),
+            )
+    }
+
     /// Called through a legitimate loan before collector admission or Drop.
     /// Displaced heaps also retire their inline home before storage is freed.
     pub(super) fn detach_store_protocol(&self) {

@@ -91,6 +91,11 @@ pub(crate) enum LiveEraOpenError {
     HeapInvariantViolated,
     DisplayAuthorityBusy,
     ObservationCertificatesHeld,
+    /// Structural bug: one or more observation certificates survived
+    /// `Context::release_observation_certificates_for_era_transition()`.
+    ObservationCertificateReleaseSurvivor(
+        neovm_value::tagged::collection_reads::LiveCertificateHolders,
+    ),
     TransferFailed,
     KeeperStartFailed,
     OpenEraFailed,
@@ -1942,14 +1947,24 @@ impl Context {
             return Err(err);
         }
 
-        // B16 / MEDIUM-2 post-release check: if an external/stray
-        // `CollectionReads` certificate is still live after dropping all known
-        // display/word-wrap memoization caches, bail out BEFORE spawning the
-        // keeper OS thread and BEFORE bumping `function_epoch`.
+        // B16 / LOW-1 post-release check: if any `CollectionReads` certificate
+        // (e.g. a `ReleasableMemo` held by an unregistered holder or a leaked
+        // TLS slot) survived `release_observation_certificates_for_era_transition()`,
+        // treat it as a structural permanent refusal (like
+        // `HeapInvariantViolated`) with a diagnostic naming the surviving
+        // holder class(es), BEFORE spawning the keeper OS thread or bumping
+        // `function_epoch`.
         // SAFETY: `heap_ptr` is exclusively held under `guard` on this OS thread.
-        if unsafe { (*heap_ptr).has_live_observation_certificates() } {
+        let survivors = unsafe { (*heap_ptr).live_observation_certificate_holders() };
+        if !survivors.is_empty() {
+            tracing::error!(
+                %survivors,
+                "E6-P.4 structural era-open refusal: observation certificates survived release_observation_certificates_for_era_transition()"
+            );
             drop(admission);
-            return Err(LiveEraOpenError::ObservationCertificatesHeld);
+            return Err(LiveEraOpenError::ObservationCertificateReleaseSurvivor(
+                survivors,
+            ));
         }
 
         // Spawn the idle keeper OS thread ONLY after every preflight has
