@@ -196,5 +196,282 @@ fn non_windows_context_does_not_leak_w32_surface() {
             .is_none()
     );
     assert!(eval.obarray().intern_soft("w32-shell-execute").is_none());
+    assert!(
+        eval.obarray()
+            .symbol_function("w32-get-clipboard-data")
+            .is_none()
+    );
     assert!(!feature_list.contains(&Value::symbol("w32")));
+}
+
+mod w32_select_tests {
+    use super::*;
+    use crate::emacs_core::error::FlowKind;
+    use neovm_system::emacs_core::w32::select::{
+        CF_TEXT, CF_UNICODETEXT, DEFAULT_US_LCID, globals_of_w32select,
+        read_backend_text_format_for_test, reset_in_memory_clipboard_for_test,
+        w32_get_clipboard_data, w32_get_clipboard_data_media, w32_selection_exists_p,
+        w32_selection_targets, w32_set_clipboard_data,
+    };
+
+    static W32_SELECT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn eval_with_w32select() -> crate::emacs_core::eval::Context {
+        let mut ctx = crate::emacs_core::eval_hook_installers::new_context();
+        globals_of_w32select(&mut ctx);
+        ctx
+    }
+
+    fn utf16le_nul(s: &str) -> Vec<u8> {
+        let mut out: Vec<u8> = s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        out.extend_from_slice(&[0, 0]);
+        out
+    }
+
+    fn cstr_nul(b: &[u8]) -> Vec<u8> {
+        let mut out = b.to_vec();
+        out.push(0);
+        out
+    }
+
+    #[test]
+    fn globals_of_w32select_sets_utf16le_dos_at_startup() {
+        let _lock = W32_SELECT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let ctx = eval_with_w32select();
+        assert_eq!(
+            ctx.visible_variable_value_or_nil("selection-coding-system"),
+            Value::symbol("utf-16le-dos")
+        );
+    }
+
+    #[test]
+    fn set_clipboard_own_read_returns_nil_and_updates_coding_vars() {
+        let _lock = W32_SELECT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        reset_in_memory_clipboard_for_test(Vec::new(), None, true);
+        let mut ctx = eval_with_w32select();
+        ctx.set_variable(
+            "next-selection-coding-system",
+            Value::symbol("utf-16le-unix"),
+        );
+
+        // Pure ASCII write: returns input string, sets last-coding-system-used
+        // to raw-text, clears next-selection-coding-system.
+        let res = w32_set_clipboard_data(&mut ctx, vec![Value::string("a\nb\rc")])
+            .expect("ascii set succeeds");
+        assert_eq!(res.as_utf8_str(), Some("a\nb\rc"));
+        assert_eq!(
+            ctx.visible_variable_value_or_nil("last-coding-system-used"),
+            Value::symbol("raw-text")
+        );
+        assert!(
+            ctx.visible_variable_value_or_nil("next-selection-coding-system")
+                .is_nil()
+        );
+
+        // GNU src/w32select.c:979-982: own clipboard read returns nil.
+        let own = w32_get_clipboard_data(&mut ctx, vec![]).expect("own read");
+        assert!(own.is_nil(), "own clipboard read must return nil like GNU");
+
+        // Verify stored CRLF bytes in backend (LF->CRLF, lone CR preserved).
+        let stored_text = read_backend_text_format_for_test(CF_TEXT).expect("CF_TEXT stored");
+        assert_eq!(stored_text, b"a\r\nb\rc");
+
+        // Non-ASCII write sets last-coding-system-used to validated DOS coding.
+        ctx.set_variable(
+            "next-selection-coding-system",
+            Value::symbol("utf-16le-unix"),
+        );
+        let res = w32_set_clipboard_data(&mut ctx, vec![Value::string("café\n")])
+            .expect("unicode set succeeds");
+        assert_eq!(res.as_utf8_str(), Some("café\n"));
+        assert_eq!(
+            ctx.visible_variable_value_or_nil("last-coding-system-used"),
+            Value::symbol("utf-16le-dos")
+        );
+        assert!(
+            ctx.visible_variable_value_or_nil("next-selection-coding-system")
+                .is_nil()
+        );
+    }
+
+    #[test]
+    fn get_clipboard_cf_unicodetext_normalizes_crlf_preserves_lone_cr_and_honors_coding() {
+        let _lock = W32_SELECT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut ctx = eval_with_w32select();
+
+        // 1. Foreign CF_UNICODETEXT with CRLF + Unicode + lone CR.
+        reset_in_memory_clipboard_for_test(
+            vec![(
+                CF_UNICODETEXT,
+                None,
+                utf16le_nul("line1\r\nlone\rcr\r\ncafé"),
+            )],
+            None,
+            true,
+        );
+        let got = w32_get_clipboard_data(&mut ctx, vec![]).expect("u16 read");
+        assert_eq!(got.as_utf8_str(), Some("line1\nlone\rcr\ncafé"));
+        assert_eq!(
+            ctx.visible_variable_value_or_nil("last-coding-system-used"),
+            Value::symbol("utf-16le-dos")
+        );
+
+        // 2. CF_TEXT-only owner with Windows synthesis: default utf-16le-dos
+        // asks for CF_UNICODETEXT (synthesized by OS), NOT CF_TEXT.
+        reset_in_memory_clipboard_for_test(
+            vec![(CF_TEXT, None, cstr_nul(b"ascii\r\nline2\rlone"))],
+            None,
+            true,
+        );
+        ctx.set_variable(
+            "next-selection-coding-system",
+            Value::symbol("utf-16le-unix"),
+        );
+        let got = w32_get_clipboard_data(&mut ctx, vec![]).expect("synthesized u16 read");
+        assert_eq!(got.as_utf8_str(), Some("ascii\nline2\rlone"));
+        assert_eq!(
+            ctx.visible_variable_value_or_nil("last-coding-system-used"),
+            Value::symbol("utf-16le-dos")
+        );
+        assert!(
+            ctx.visible_variable_value_or_nil("next-selection-coding-system")
+                .is_nil()
+        );
+
+        // 3. When CF_UNICODETEXT is genuinely unavailable, fall back to CF_TEXT
+        // pure ASCII -> last-coding-system-used = raw-text, next NOT cleared.
+        reset_in_memory_clipboard_for_test(
+            vec![(CF_TEXT, None, cstr_nul(b"ascii\r\nline2\rlone"))],
+            None,
+            false,
+        );
+        ctx.set_variable(
+            "next-selection-coding-system",
+            Value::symbol("utf-16le-unix"),
+        );
+        let got = w32_get_clipboard_data(&mut ctx, vec![]).expect("fallback cf_text read");
+        assert_eq!(got.as_utf8_str(), Some("ascii\nline2\rlone"));
+        assert_eq!(
+            ctx.visible_variable_value_or_nil("last-coding-system-used"),
+            Value::symbol("raw-text")
+        );
+        assert_eq!(
+            ctx.visible_variable_value_or_nil("next-selection-coding-system"),
+            Value::symbol("utf-16le-unix")
+        );
+
+        // 4. Non-UTF-16 coding (utf-8-unix -> CF_TEXT): pure ASCII takes the
+        // no-decode path (raw-text, next-selection-coding-system NOT cleared).
+        reset_in_memory_clipboard_for_test(
+            vec![(CF_UNICODETEXT, None, utf16le_nul("a\r\nb\rc"))],
+            None,
+            true,
+        );
+        ctx.set_variable("next-selection-coding-system", Value::symbol("utf-8-unix"));
+        let got = w32_get_clipboard_data(&mut ctx, vec![]).expect("utf-8-unix cf_text read");
+        assert_eq!(got.as_utf8_str(), Some("a\nb\rc"));
+        assert_eq!(
+            ctx.visible_variable_value_or_nil("last-coding-system-used"),
+            Value::symbol("raw-text")
+        );
+        assert_eq!(
+            ctx.visible_variable_value_or_nil("next-selection-coding-system"),
+            Value::symbol("utf-8-unix")
+        );
+    }
+
+    #[test]
+    fn invalid_coding_system_signals_gnu_two_element_error_on_read_and_write() {
+        let _lock = W32_SELECT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        reset_in_memory_clipboard_for_test(
+            vec![(CF_UNICODETEXT, None, utf16le_nul("x"))],
+            None,
+            true,
+        );
+        let mut ctx = eval_with_w32select();
+        ctx.set_variable(
+            "next-selection-coding-system",
+            Value::symbol("no-conversion"),
+        );
+
+        for flow in [
+            w32_get_clipboard_data(&mut ctx, vec![]).expect_err("read must signal"),
+            w32_set_clipboard_data(&mut ctx, vec![Value::string("x")])
+                .expect_err("write must signal"),
+        ] {
+            match flow.into_kind() {
+                FlowKind::Signal(sig) => {
+                    assert_eq!(sig.symbol_name(), "error");
+                    assert_eq!(sig.data.len(), 2);
+                    assert_eq!(
+                        sig.data[0].as_utf8_str(),
+                        Some(
+                            "Coding system is invalid or doesn't have an eol variant for dos line ends"
+                        )
+                    );
+                    assert_eq!(sig.data[1], Value::symbol("no-conversion"));
+                }
+                other => panic!("expected error signal, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn selection_exists_targets_and_media_follow_w32select_contract() {
+        let _lock = W32_SELECT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        reset_in_memory_clipboard_for_test(
+            vec![
+                (CF_UNICODETEXT, None, utf16le_nul("hi")),
+                (CF_TEXT, None, cstr_nul(b"hi")),
+                (
+                    49200,
+                    Some("HTML Format".to_string()),
+                    b"<b>hi</b>".to_vec(),
+                ),
+            ],
+            Some(DEFAULT_US_LCID),
+            true,
+        );
+        let mut ctx = eval_with_w32select();
+
+        assert_eq!(
+            w32_selection_exists_p(&mut ctx, vec![Value::symbol("CLIPBOARD")]).unwrap(),
+            Value::T
+        );
+        assert_eq!(
+            w32_selection_exists_p(&mut ctx, vec![Value::symbol("PRIMARY")]).unwrap(),
+            Value::NIL
+        );
+
+        // CF_LOCALE is skipped from w32-selection-targets.
+        let targets = w32_selection_targets(&mut ctx, vec![Value::symbol("CLIPBOARD")]).unwrap();
+        let names: Vec<&str> = targets
+            .as_vector_data()
+            .expect("vector")
+            .iter()
+            .filter_map(|v| v.as_symbol_name(ctx.symbol_mode()))
+            .collect();
+        assert_eq!(names, vec!["UTF8_STRING", "STRING", "HTML Format"]);
+
+        let media = w32_get_clipboard_data_media(
+            &mut ctx,
+            vec![
+                Value::list(vec![Value::symbol("HTML Format")]),
+                Value::string("unused.tmp"),
+                Value::T,
+            ],
+        )
+        .unwrap();
+        assert_eq!(media.as_utf8_str(), Some("<b>hi</b>"));
+    }
 }
