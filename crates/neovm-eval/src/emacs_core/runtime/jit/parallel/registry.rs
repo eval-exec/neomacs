@@ -2455,7 +2455,7 @@ impl NmjitCodeRegistry {
         // Org/Magit/font-lock bodies don't saturate `neomacs-nmjit-bg`.
         if plan_opt.is_none()
             && let Some(rt) = bc.runtime().as_deref()
-            && let Some(ops) = crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc)
+            && let Some(ops) = crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc)
         {
             let dyn_prefix = rt.patched_prefix_ref().load(Ordering::Relaxed) as usize;
             let Some(required) =
@@ -4252,7 +4252,7 @@ fn nmjit_effective_tier_threshold(
     rt: &neovm_value::value::jit_runtime::RuntimeState,
 ) -> Option<u32> {
     let ops_len =
-        crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc).map_or(0, |o| o.len());
+        crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc).map_or(0, |o| o.len());
     let base = nmjit_size_tier_threshold(ops_len)?;
     let defer = rt.profit_deferred_heat_ref().load(Ordering::Relaxed);
     Some(base.max(defer))
