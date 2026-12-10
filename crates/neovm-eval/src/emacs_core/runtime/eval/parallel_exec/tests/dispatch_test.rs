@@ -15,7 +15,9 @@ use neovm_value::intern::NIL_SYM_ID;
 #[test]
 fn generated_dispatch_is_dense_and_equals_the_catalog_projection() {
     let entries = inventory();
-    assert_eq!(entries.len(), 1_733);
+    // Five post-P3 World clipboard primitives (w32-set/get-clipboard-data,
+    // w32-selection-exists-p, w32-selection-targets, w32--get-clipboard-data-media).
+    assert_eq!(entries.len(), 1_738);
     for (index, entry) in entries.iter().enumerate() {
         let slot = primitive_slot(index).expect("dense row");
         assert_eq!(
