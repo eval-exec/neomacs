@@ -43,7 +43,7 @@ pub use super::text::{BufferTextBackendKind, ImplementedBufferTextBackendKind};
 // buffer.h:330-462.
 use super::overlay::{OverlayList, OverlaySnapshot};
 use super::shared::{SavedPointBeforeCommand, SharedUndoState};
-use super::text_props::{BorrowedIntervalPlist, TextPropertyTable};
+use super::text_props::{BorrowedIntervalPlist, SyntaxPropertyRunEnd, TextPropertyTable};
 use super::undo;
 #[cfg(any(test, feature = "test-support"))]
 use super::visited_file_modtime::BaseVisitedFileModtime;
@@ -4216,7 +4216,7 @@ impl Buffer {
         &self,
         char_pos: CharPos0,
         resolver: &crate::emacs_core::textprop::CharPropertyResolver<'_>,
-    ) -> CharPos0 {
+    ) -> SyntaxPropertyRunEnd {
         const COALESCE_LOOKAHEAD_CHARS: usize = 4096;
         let total = self.accessible_char_region().end();
         let cap = CharPos0::new(
@@ -4225,15 +4225,17 @@ impl Buffer {
                 .saturating_add(COALESCE_LOOKAHEAD_CHARS)
                 .min(total.get()),
         );
-        let end = if resolver.supports_presence_coalescing() {
-            self.syntax_prop_free_run_end_at_char_pos(char_pos, cap)
+        let run = if resolver.supports_presence_coalescing() {
+            self.text.syntax_prop_run_end_at_char_pos(char_pos, cap)
         } else {
-            self.with_interval_plist_run_at_char_pos(char_pos, |_, _, end| end)
+            SyntaxPropertyRunEnd::Untracked(
+                self.with_interval_plist_run_at_char_pos(char_pos, |_, _, end| end),
+            )
         };
-        if end <= char_pos {
-            CharPos0::new(char_pos.get() + 1)
+        if run.position() <= char_pos {
+            SyntaxPropertyRunEnd::Untracked(CharPos0::new(char_pos.get() + 1))
         } else {
-            end
+            run
         }
     }
 
@@ -4260,14 +4262,18 @@ impl Buffer {
                     start,
                 )
             });
-        let end = self.coalesced_syntax_run_end(char_pos, resolver);
-        let end_byte = self.char_pos_to_emacs_byte_pos_clamped(end).get();
+        let run = self.coalesced_syntax_run_end(char_pos, resolver);
+        let end_byte = self
+            .char_pos_to_emacs_byte_pos_clamped(run.position())
+            .get();
         let start_byte = if start < char_pos {
             self.char_pos_to_emacs_byte_pos_clamped(start).get()
         } else {
             byte_pos.get()
         };
-        if memo_ok && self.text_props_plist_facts_are_current_in_range(CharRange::new(start, end)) {
+        // The start returned by the point read is in the same interval as
+        // char_pos, so its spine has the same exposure status.
+        if memo_ok && matches!(run, SyntaxPropertyRunEnd::Private(_)) {
             self.text
                 .syntax_byte_run_memo_store(start_byte as u64, end_byte as u64, value);
         }
@@ -4296,8 +4302,9 @@ impl Buffer {
                     start,
                 )
             });
-        let end = self.coalesced_syntax_run_end(char_pos, resolver);
-        if memo_ok && self.text_props_plist_facts_are_current_in_range(CharRange::new(start, end)) {
+        let run = self.coalesced_syntax_run_end(char_pos, resolver);
+        let end = run.position();
+        if memo_ok && matches!(run, SyntaxPropertyRunEnd::Private(_)) {
             self.text
                 .syntax_char_run_memo_store(start.get() as u64, end.get() as u64, value);
         }

@@ -62,7 +62,9 @@ use super::text::{
 #[cfg(test)]
 use super::text::{GapDebugLayout, TextBackendDebugLayout};
 use super::text_index::TextLineIndex;
-use super::text_props::{BorrowedIntervalPlist, PropertyInterval, TextPropertyTable};
+use super::text_props::{
+    BorrowedIntervalPlist, PropertyInterval, SyntaxPropertyRunEnd, TextPropertyTable,
+};
 
 #[cfg(not(any(test, feature = "test-support")))]
 mod line_index;
@@ -2474,8 +2476,16 @@ impl BufferText {
     }
 
     pub fn syntax_prop_free_run_end_at_char_pos(&self, pos: CharPos0, cap: CharPos0) -> CharPos0 {
+        self.syntax_prop_run_end_at_char_pos(pos, cap).position()
+    }
+
+    pub(crate) fn syntax_prop_run_end_at_char_pos(
+        &self,
+        pos: CharPos0,
+        cap: CharPos0,
+    ) -> SyntaxPropertyRunEnd {
         if cap <= pos {
-            return cap;
+            return SyntaxPropertyRunEnd::Private(cap);
         }
         let storage = self.storage.borrow();
         let epoch = storage.content_epoch;
@@ -2487,15 +2497,13 @@ impl BufferText {
                     .text_props
                     .plist_facts_are_current_in_range(CharRange::new(pos, end))
                 {
-                    return end;
+                    return SyntaxPropertyRunEnd::Private(end);
                 }
             }
         }
-        let end = storage.text_props.syntax_prop_free_run_end(pos, cap);
-        if end > pos
-            && storage
-                .text_props
-                .plist_facts_are_current_in_range(CharRange::new(pos, end))
+        let run = storage.text_props.syntax_prop_run_end(pos, cap);
+        if let SyntaxPropertyRunEnd::Private(end) = run
+            && end > pos
         {
             let mut memo = storage.syntax_run_memo.borrow_mut();
             let slot = storage.syntax_run_memo_cursor.get() % memo.len();
@@ -2507,7 +2515,7 @@ impl BufferText {
             };
             storage.syntax_run_memo_cursor.set(slot + 1);
         }
-        end
+        run
     }
 
     /// Byte-run memo lookup for `Buffer::resolve_syntax_byte_run`: on a hit

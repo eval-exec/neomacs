@@ -3187,6 +3187,59 @@ fn seated_interval_answers_bounded_exposure_queries_without_descent() {
 }
 
 #[test]
+fn syntax_run_admission_rejects_a_live_starting_interval() {
+    let face = Value::symbol("face");
+    let syntax = Value::symbol("syntax-table");
+    let table = TextPropertyTable::from_interval_runs_preserving_shape(vec![
+        IntervalRun::new_in_char_range(
+            CharRange::from_usize(0, 4),
+            Value::list(vec![face, Value::T]),
+        ),
+        IntervalRun::new_in_char_range(
+            CharRange::from_usize(4, 8),
+            Value::list(vec![face, Value::NIL]),
+        ),
+        IntervalRun::new_in_char_range(
+            CharRange::from_usize(8, 12),
+            Value::list(vec![syntax, Value::T]),
+        ),
+    ]);
+    let exposed = CharPos0::new(4);
+    table
+        .expose_properties_plist_at_char_pos(exposed)
+        .set_car(syntax);
+    let cap = CharPos0::new(12);
+    assert_eq!(
+        table.syntax_prop_run_end(CharPos0::new(1), cap),
+        SyntaxPropertyRunEnd::Private(exposed)
+    );
+    assert_eq!(
+        table.syntax_prop_run_end(CharPos0::new(5), cap),
+        SyntaxPropertyRunEnd::Untracked(CharPos0::new(8))
+    );
+}
+
+#[test]
+fn exhausted_exposure_revision_prevents_memoizing_a_private_run() {
+    let cap = CharPos0::new(4);
+    let table = TextPropertyTable::from_interval_runs_preserving_shape(vec![
+        IntervalRun::new_in_char_range(
+            CharRange::new(CharPos0::ZERO, cap),
+            Value::list(vec![Value::symbol("face"), Value::T]),
+        ),
+    ]);
+    let revision = table.plist_revisions.shared();
+    revision.set(PlistRevisionState {
+        exposures: SharedRevision::Escaped,
+        ..revision.get()
+    });
+    assert_eq!(
+        table.syntax_prop_run_end(CharPos0::ZERO, cap),
+        SyntaxPropertyRunEnd::Untracked(cap)
+    );
+}
+
+#[test]
 fn exposed_ranges_follow_shifts_and_compaction_remaps_sparse_ids() {
     let mut table = TextPropertyTable::new();
     table.put_property_in_char_range(CharRange::from_usize(0, 2), Value::symbol("left"), Value::T);

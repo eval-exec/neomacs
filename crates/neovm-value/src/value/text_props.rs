@@ -3433,6 +3433,23 @@ pub enum PropertyNamePresence {
     PossiblyPresent,
 }
 
+/// End of a syntax run, with the result of its live-plist admission check.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub enum SyntaxPropertyRunEnd {
+    Private(CharPos0),
+    Untracked(CharPos0),
+}
+
+impl SyntaxPropertyRunEnd {
+    pub fn position(self) -> CharPos0 {
+        match self {
+            Self::Private(end) | Self::Untracked(end) => end,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct PropertyNameIdentity(usize);
 
@@ -5205,21 +5222,37 @@ impl TextPropertyTable {
     /// over, what they cover — so it answers "prop-free until the next entry"
     /// and nothing else; a position inside an entry takes the interval walk.
     pub fn syntax_prop_free_run_end(&self, pos: CharPos0, cap: CharPos0) -> CharPos0 {
+        self.syntax_prop_run_end(pos, cap).position()
+    }
+
+    /// Compute the end and report whether this read proved the run private.
+    #[doc(hidden)]
+    pub fn syntax_prop_run_end(&self, pos: CharPos0, cap: CharPos0) -> SyntaxPropertyRunEnd {
         if cap <= pos {
-            return cap;
+            return SyntaxPropertyRunEnd::Private(cap);
         }
         self.refresh_plist_observations();
         if !self.plist_revisions.typed_writes_are_current() {
-            return self.next_watched_property_state_change(pos, cap, &syntax_relevant_names());
+            let end = self.next_watched_property_state_change(pos, cap, &syntax_relevant_names());
+            return SyntaxPropertyRunEnd::Untracked(end);
         }
         let cap = match self.intervals.exposed_range_in(CharRange::new(pos, cap)) {
             Some(exposed) if exposed.start() <= pos => {
                 // Resolve the live interval, then refill at its edge.
-                return cap.min(exposed.end());
+                return SyntaxPropertyRunEnd::Untracked(cap.min(exposed.end()));
             }
             Some(exposed) => cap.min(exposed.start()),
             None => cap,
         };
+        let end = self.native_syntax_prop_run_end(pos, cap);
+        if self.plist_revisions.exposures_are_current() {
+            SyntaxPropertyRunEnd::Private(end)
+        } else {
+            SyntaxPropertyRunEnd::Untracked(end)
+        }
+    }
+
+    fn native_syntax_prop_run_end(&self, pos: CharPos0, cap: CharPos0) -> CharPos0 {
         // Whole-table fast path: no interval anywhere carries a
         // syntax-relevant key (the overwhelmingly common buffer), so every
         // run extends to the cap without walking anything.
