@@ -21,30 +21,6 @@ mod selection_step;
 // term.c gap-fill stubs
 // =========================================================================
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_tty_frame_at(args: Vec<Value>) -> EvalResult {
-    expect_args("tty-frame-at", &args, 2)?;
-    Ok(Value::NIL)
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_tty_frame_geometry(args: Vec<Value>) -> EvalResult {
-    expect_args_range("tty-frame-geometry", &args, 0, 1)?;
-    Ok(Value::NIL)
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_tty_frame_edges(args: Vec<Value>) -> EvalResult {
-    expect_args_range("tty-frame-edges", &args, 0, 2)?;
-    Ok(Value::NIL)
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_tty_frame_list_z_order(args: Vec<Value>) -> EvalResult {
-    expect_args_range("tty-frame-list-z-order", &args, 0, 1)?;
-    Ok(Value::NIL)
-}
-
 #[doc(hidden)]
 pub fn builtin_tty_frame_restack(args: Vec<Value>) -> EvalResult {
     expect_args_range("tty-frame-restack", &args, 2, 3)?;
@@ -1002,30 +978,6 @@ pub fn builtin_handle_save_session(args: Vec<Value>) -> EvalResult {
     Ok(Value::NIL)
 }
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_describe_buffer_bindings(args: Vec<Value>) -> EvalResult {
-    expect_args_range("describe-buffer-bindings", &args, 1, 3)?;
-    if !args[0].is_buffer() {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("bufferp"), args[0]],
-        ));
-    }
-    if let Some(prefixes) = args.get(1)
-        && !prefixes.is_nil()
-        && !(prefixes.is_cons()
-            || prefixes.is_vector()
-            || prefixes.is_string()
-            || prefixes.is_nil())
-    {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("sequencep"), *prefixes],
-        ));
-    }
-    Ok(Value::NIL)
-}
-
 #[doc(hidden)]
 pub fn builtin_describe_vector(
     eval: &mut crate::emacs_core::eval::Context,
@@ -1195,24 +1147,6 @@ fn describe_vector_char_name(code: i64) -> String {
     }
 }
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_frame_bottom_divider_width(args: Vec<Value>) -> EvalResult {
-    expect_args_range("frame-bottom-divider-width", &args, 0, 1)?;
-    if let Some(frame) = args.first() {
-        expect_frame_in_domain(frame, FrameDomain::Any)?;
-    }
-    Ok(Value::fixnum(0))
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_frame_child_frame_border_width(args: Vec<Value>) -> EvalResult {
-    expect_args_range("frame-child-frame-border-width", &args, 0, 1)?;
-    if let Some(frame) = args.first() {
-        expect_frame_in_domain(frame, FrameDomain::Any)?;
-    }
-    Ok(Value::fixnum(0))
-}
-
 /// GNU `Ffringe_width` (`src/frame.c:4503-4508`):
 /// `FRAME_TOTAL_FRINGE_WIDTH (decode_any_frame (frame))`.
 #[doc(hidden)]
@@ -1248,15 +1182,6 @@ pub fn builtin_frame_fringe_width(
             ))
         }
     }
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_frame_internal_border_width(args: &[Value]) -> EvalResult {
-    expect_args_range("frame-internal-border-width", &args, 0, 1)?;
-    if let Some(frame) = args.first() {
-        expect_frame_in_domain(frame, FrameDomain::Any)?;
-    }
-    Ok(Value::fixnum(0))
 }
 
 /// GNU `Fframe_pointer_visible_p` (`src/frame.c:7000-7008`):
@@ -1299,15 +1224,6 @@ pub fn builtin_frame_pointer_visible_p(
             ))
         }
     }
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_frame_right_divider_width(args: Vec<Value>) -> EvalResult {
-    expect_args_range("frame-right-divider-width", &args, 0, 1)?;
-    if let Some(frame) = args.first() {
-        expect_frame_in_domain(frame, FrameDomain::Any)?;
-    }
-    Ok(Value::fixnum(0))
 }
 
 // --- frame.c missing builtins ---
@@ -1434,19 +1350,6 @@ pub(crate) fn builtin_get_unicode_property_internal(args: Vec<Value>) -> EvalRes
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) const FACE_ATTRIBUTES_VECTOR_LEN: usize = 20;
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-fn unspecified_face_attributes_vector() -> Value {
-    // Same boot-time `Qunspecified` as `src/xfaces.c` `make_vector (..., Qunspecified)`.
-    let unspecified = Value::from_sym_id(neovm_value::intern::WellKnown::Unspecified.id());
-    Value::vector(vec![unspecified; FACE_ATTRIBUTES_VECTOR_LEN])
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_face_attributes_as_vector(args: Vec<Value>) -> EvalResult {
-    expect_args("face-attributes-as-vector", &args, 1)?;
-    Ok(unspecified_face_attributes_vector())
-}
-
 #[doc(hidden)]
 pub fn builtin_fontset_info(args: Vec<Value>) -> EvalResult {
     expect_args_range("fontset-info", &args, 1, 2)?;
@@ -1462,96 +1365,6 @@ pub fn builtin_fontset_info(args: Vec<Value>) -> EvalResult {
 pub fn builtin_fontset_list(args: Vec<Value>) -> EvalResult {
     expect_args("fontset-list", &args, 0)?;
     Ok(crate::emacs_core::eval::lifecycle::fontset_list_value())
-}
-
-fn expect_window_live_or_nil(value: &Value) -> Result<(), Flow> {
-    if value.is_nil() || value.is_window() {
-        Ok(())
-    } else {
-        Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("window-live-p"), *value],
-        ))
-    }
-}
-
-/// GNU's two frame decoders differ only in the predicate they name:
-/// `decode_any_frame` signals `framep`, `decode_live_frame` signals
-/// `frame-live-p` (`src/frame.c`).  Taking the domain as an argument keeps the
-/// predicate a CONSEQUENCE of the contract each caller declares, instead of a
-/// constant sitting in the helper.
-///
-/// Its predecessor, `expect_frame_live_or_nil`, hard-coded `frame-live-p` --
-/// and, despite the name, never checked liveness at all: it tag-tested the
-/// value.  So eight callers mirroring `decode_any_frame` reported the wrong
-/// predicate, which is what `(frame-fringe-width (selected-window))` signalling
-/// `frame-live-p` where GNU signals `framep` came from.
-///
-/// NOTE: `Live` still only tag-checks, exactly as the old helper did, so a DEAD
-/// frame is accepted where GNU rejects it.  These callers hold no
-/// `FrameManager`, so closing that gap means giving them `eval` first; it is a
-/// separate change and is NOT fixed here.
-/// GNU's `decode_live_frame`: nil is the selected frame and everything else must
-/// be a LIVE one -- `CHECK_LIVE_FRAME` is `FRAME_LIVE_P`, which tests
-/// `f->terminal`, so a DELETED frame is rejected (`src/frame.c:98`).
-///
-/// [`expect_frame_in_domain`] cannot express that: it only tag-tests, so it
-/// accepts a deleted frame.  That is fine for `decode_any_frame`, whose
-/// `CHECK_FRAME` really is just a type test, and wrong for every `Live` caller.
-/// Answering it needs the frame table, hence `eval`.
-
-pub(super) fn expect_frame_in_domain(value: &Value, domain: FrameDomain) -> Result<(), Flow> {
-    if value.is_nil() || value.is_frame() {
-        Ok(())
-    } else {
-        Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol(domain.predicate()), *value],
-        ))
-    }
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_window_bottom_divider_width(args: Vec<Value>) -> EvalResult {
-    expect_args_range("window-bottom-divider-width", &args, 0, 1)?;
-    if let Some(window) = args.first() {
-        expect_window_live_or_nil(window)?;
-    }
-    Ok(Value::fixnum(0))
-}
-
-/// `(window-right-divider-width &optional WINDOW)` -> 0.
-///
-/// GNU reads the right divider's width off the window's frame parameters;
-/// Neomacs draws no right divider, so every live window answers 0.  (This doc
-/// block used to describe `window-lines-pixel-dimensions`, which it was never
-/// attached to and which now has a real implementation in
-/// `window_cmds::builtin_window_lines_pixel_dimensions`.)
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_window_right_divider_width(args: Vec<Value>) -> EvalResult {
-    expect_args_range("window-right-divider-width", &args, 0, 1)?;
-    if let Some(window) = args.first() {
-        expect_window_live_or_nil(window)?;
-    }
-    Ok(Value::fixnum(0))
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_window_scroll_bar_height(args: Vec<Value>) -> EvalResult {
-    expect_args_range("window-scroll-bar-height", &args, 0, 1)?;
-    if let Some(window) = args.first() {
-        expect_window_live_or_nil(window)?;
-    }
-    Ok(Value::fixnum(0))
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_window_scroll_bar_width(args: Vec<Value>) -> EvalResult {
-    expect_args_range("window-scroll-bar-width", &args, 0, 1)?;
-    if let Some(window) = args.first() {
-        expect_window_live_or_nil(window)?;
-    }
-    Ok(Value::fixnum(0))
 }
 
 // =========================================================================
@@ -1612,28 +1425,9 @@ pub(crate) fn builtin_thread_set_buffer_disposition(args: Vec<Value>) -> EvalRes
 // window.c gap-fill stubs
 // =========================================================================
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_window_discard_buffer_from_window(args: Vec<Value>) -> EvalResult {
-    expect_args_range("window-discard-buffer-from-window", &args, 2, 3)?;
-    Ok(Value::NIL)
-}
-
 // `window-cursor-info` is implemented in
-// `crates/neovm-core/src/emacs_core/display/window_cmds/mod.rs::builtin_window_cursor_info`
-// (cursor audit Finding 2). The placeholder that lived here used to
-// return `nil` unconditionally.
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_combine_windows(args: Vec<Value>) -> EvalResult {
-    expect_args("combine-windows", &args, 2)?;
-    Ok(Value::NIL)
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_uncombine_window(args: Vec<Value>) -> EvalResult {
-    expect_args("uncombine-window", &args, 1)?;
-    Ok(Value::NIL)
-}
+// `crates/neovm-display/src/emacs_core/display/window_cmds/mod.rs`.
+// The placeholder that lived here used to return `nil` unconditionally.
 
 // =========================================================================
 // frame.c gap-fill stubs
