@@ -209,12 +209,10 @@ mod w32_select_tests {
     use crate::emacs_core::error::FlowKind;
     use neovm_system::emacs_core::w32::select::{
         CF_TEXT, CF_UNICODETEXT, DEFAULT_US_LCID, globals_of_w32select,
-        read_backend_text_format_for_test, reset_in_memory_clipboard_for_test,
-        w32_get_clipboard_data, w32_get_clipboard_data_media, w32_selection_exists_p,
-        w32_selection_targets, w32_set_clipboard_data,
+        read_backend_text_format_for_test, w32_get_clipboard_data, w32_get_clipboard_data_media,
+        w32_selection_exists_p, w32_selection_targets, w32_set_clipboard_data,
     };
-
-    static W32_SELECT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    use neovm_system::test_support::authority::reset_in_memory_clipboard_for_test;
 
     fn eval_with_w32select() -> crate::emacs_core::eval::Context {
         let mut ctx = crate::emacs_core::eval_hook_installers::new_context();
@@ -234,12 +232,13 @@ mod w32_select_tests {
         out
     }
 
+    /// `post_image_init` calls `globals_of_w32select` only on Windows
+    /// (`src/emacs.c:2516`). Calling the function and then reading the
+    /// variable it just wrote does not show that startup does it.
+    #[cfg(windows)]
     #[test]
-    fn globals_of_w32select_sets_utf16le_dos_at_startup() {
-        let _lock = W32_SELECT_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let ctx = eval_with_w32select();
+    fn fresh_context_seeds_utf16le_dos_after_image_init() {
+        let ctx = crate::emacs_core::eval_hook_installers::new_context();
         assert_eq!(
             ctx.visible_variable_value_or_nil("selection-coding-system"),
             Value::symbol("utf-16le-dos")
@@ -248,9 +247,6 @@ mod w32_select_tests {
 
     #[test]
     fn set_clipboard_own_read_returns_nil_and_updates_coding_vars() {
-        let _lock = W32_SELECT_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
         reset_in_memory_clipboard_for_test(Vec::new(), None, true);
         let mut ctx = eval_with_w32select();
         ctx.set_variable(
@@ -299,10 +295,36 @@ mod w32_select_tests {
     }
 
     #[test]
+    fn utf8_dos_set_stores_utf16le_unicodetext_not_cp_acp_widened_utf8() {
+        reset_in_memory_clipboard_for_test(Vec::new(), None, true);
+        let mut ctx = eval_with_w32select();
+        ctx.set_variable("next-selection-coding-system", Value::symbol("utf-8-dos"));
+
+        let res = w32_set_clipboard_data(&mut ctx, vec![Value::string("café\n")])
+            .expect("utf-8-dos set succeeds");
+        assert_eq!(res.as_utf8_str(), Some("café\n"));
+        assert_eq!(
+            ctx.visible_variable_value_or_nil("last-coding-system-used"),
+            Value::symbol("utf-8-dos")
+        );
+
+        let cf_text = read_backend_text_format_for_test(CF_TEXT).expect("CF_TEXT stored");
+        assert_eq!(cf_text, "café\r\n".as_bytes());
+
+        // GNU `render` (`src/w32select.c:269`) encodes this request as
+        // UTF-16LE of "café\r\n", not as each UTF-8 byte widened to u16
+        // (`c3 a9` -> U+00C3 U+00A9, which pastes as "cafÃ©").
+        let unicode =
+            read_backend_text_format_for_test(CF_UNICODETEXT).expect("CF_UNICODETEXT stored");
+        let expected: Vec<u8> = "café\r\n"
+            .encode_utf16()
+            .flat_map(|unit| unit.to_le_bytes())
+            .collect();
+        assert_eq!(unicode, expected);
+    }
+
+    #[test]
     fn get_clipboard_cf_unicodetext_normalizes_crlf_preserves_lone_cr_and_honors_coding() {
-        let _lock = W32_SELECT_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
         let mut ctx = eval_with_w32select();
 
         // 1. Foreign CF_UNICODETEXT with CRLF + Unicode + lone CR.
@@ -388,9 +410,6 @@ mod w32_select_tests {
 
     #[test]
     fn invalid_coding_system_signals_gnu_two_element_error_on_read_and_write() {
-        let _lock = W32_SELECT_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
         reset_in_memory_clipboard_for_test(
             vec![(CF_UNICODETEXT, None, utf16le_nul("x"))],
             None,
@@ -426,9 +445,6 @@ mod w32_select_tests {
 
     #[test]
     fn selection_exists_targets_and_media_follow_w32select_contract() {
-        let _lock = W32_SELECT_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
         reset_in_memory_clipboard_for_test(
             vec![
                 (CF_UNICODETEXT, None, utf16le_nul("hi")),
@@ -473,5 +489,54 @@ mod w32_select_tests {
         )
         .unwrap();
         assert_eq!(media.as_utf8_str(), Some("<b>hi</b>"));
+
+        // GNU `make_string` (`src/alloc.c:2214-2219`) keeps a non-UTF-8
+        // textual format as raw eight-bit bytes.
+        let raw = vec![0x66, 0xff, 0x67];
+        reset_in_memory_clipboard_for_test(
+            vec![(49200, Some("HTML Format".to_string()), raw.clone())],
+            None,
+            true,
+        );
+        let raw_media = w32_get_clipboard_data_media(
+            &mut ctx,
+            vec![
+                Value::list(vec![Value::symbol("HTML Format")]),
+                Value::string("unused.tmp"),
+                Value::T,
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            raw_media
+                .as_lisp_string()
+                .expect("textual media string")
+                .as_bytes(),
+            raw.as_slice()
+        );
+    }
+
+    #[test]
+    fn in_memory_clipboard_reset_stays_behind_the_authority_fence() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let select = std::fs::read_to_string(
+            root.join("../neovm-system/src/emacs_core/system/platform/w32/select.rs"),
+        )
+        .expect("read select.rs");
+        let authority =
+            std::fs::read_to_string(root.join("../neovm-system/src/test_support/authority.rs"))
+                .expect("read authority.rs");
+        assert!(
+            reset_fence_holds(&select, &authority),
+            "reset_in_memory_clipboard_for_test must be pub(crate) in select.rs and pub in authority.rs"
+        );
+        let leaked = "pub fn reset_in_memory_clipboard_for_test(\n";
+        assert!(!reset_fence_holds(leaked, &authority));
+    }
+
+    fn reset_fence_holds(select: &str, authority: &str) -> bool {
+        !select.contains("\npub fn reset_in_memory_clipboard_for_test")
+            && select.contains("pub(crate) fn reset_in_memory_clipboard_for_test")
+            && authority.contains("pub fn reset_in_memory_clipboard_for_test")
     }
 }

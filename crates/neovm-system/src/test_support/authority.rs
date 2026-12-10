@@ -1,5 +1,16 @@
 //! Test-only authority fence for core-owned tests of the moved system tests.
 
+/// FENCE (w32 clipboard): replace the process-global clipboard backend.
+/// The original in `w32::select` stays `pub(crate)`; this is its only
+/// cross-crate route.
+pub fn reset_in_memory_clipboard_for_test(
+    entries: Vec<(u32, Option<String>, Vec<u8>)>,
+    locale: Option<u32>,
+    synthesize: bool,
+) {
+    crate::emacs_core::w32::select::reset_in_memory_clipboard_for_test(entries, locale, synthesize);
+}
+
 /// FENCE (N2 TLS reset): zero the per-thread new-child-command call counter.
 /// The original stays pub(crate) with no visibility widening; this fence is
 /// its only cross-crate route (LEAD 18:1xZ).
