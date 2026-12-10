@@ -43,21 +43,27 @@ use super::loop_compiler::{
     CompiledLoopCode, FinalizedLoopEntry, LoopExecutableMemory, emit_deopt_return, emit_tag_fixnum,
 };
 use super::runtime_v2::{
-    CALL_KIND_APPLY, CALL_KIND_DIRECT_BUILTIN, CALL_KIND_NORMAL, DeoptDesc, DeoptFrameDesc,
-    DeoptFuncSource, DeoptReason, DeoptValueLoc, DirectCallSpec, IC_KIND_LEAF,
-    MAX_DEOPT_SPILL_WORDS, MAX_DIRECT_CALL_SLOTS, MAX_NMJIT_CALL_ARGS, NmjitCallSiteSlot,
-    NmjitCallStatus, NmjitDeoptOut, NmjitDirectCallEntry, NmjitLoopExit, OwnerRuntimeV2,
-    PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P, PURE_SUBR_BIT_CL_TYPE_OF, PURE_SUBR_BIT_FBOUNDP,
-    PURE_SUBR_BIT_GETHASH, PURE_SUBR_BIT_PLIST_GET, PURE_SUBR_BIT_RECORDP, PURE_SUBR_BIT_SQRT,
+    CALL_KIND_APPLY, CALL_KIND_DIRECT_BUILTIN, CALL_KIND_NORMAL, CALL_KIND_UNBIND, DeoptDesc,
+    DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, DirectCallSpec, IC_KIND_LEAF,
+    MAX_DEOPT_SPILL_WORDS, MAX_DIRECT_CALL_SLOTS, MAX_NMJIT_CALL_ARGS, NMJIT_CBSYM_A_BOBP,
+    NMJIT_CBSYM_A_BOLP, NMJIT_CBSYM_A_CHAR_AFTER_0, NMJIT_CBSYM_A_CHAR_BEFORE_0,
+    NMJIT_CBSYM_A_CURRENT_BUFFER, NMJIT_CBSYM_A_EOBP, NMJIT_CBSYM_A_EOLP,
+    NMJIT_CBSYM_A_FOLLOWING_CHAR, NMJIT_CBSYM_A_MATCH_BEGINNING, NMJIT_CBSYM_A_MATCH_END,
+    NMJIT_CBSYM_A_POINT, NMJIT_CBSYM_A_POINT_MAX, NMJIT_CBSYM_A_POINT_MIN,
+    NMJIT_CBSYM_A_PRECEDING_CHAR, NmjitCallSiteSlot, NmjitCallStatus, NmjitDeoptOut,
+    NmjitDirectCallEntry, NmjitLoopExit, OwnerRuntimeV2, PURE_SUBR_BIT_BYTE_CODE_FUNCTION_P,
+    PURE_SUBR_BIT_CL_TYPE_OF, PURE_SUBR_BIT_FBOUNDP, PURE_SUBR_BIT_GETHASH,
+    PURE_SUBR_BIT_PLIST_GET, PURE_SUBR_BIT_RECORDP, PURE_SUBR_BIT_SQRT,
     PURE_SUBR_BIT_SYMBOL_WITH_POS_P, PURE_SUBR_BIT_TYPE_OF, PURE_SUBR_BIT_VECTORP, SafepointEntry,
     WorldBases, itu_invalidation_seq, nmjit_alloc_cons, nmjit_alloc_float, nmjit_aset_vector,
-    nmjit_assq, nmjit_cl_type_of, nmjit_concat, nmjit_cons_rest_args, nmjit_elt, nmjit_equal,
-    nmjit_fboundp, nmjit_get, nmjit_gethash, nmjit_length, nmjit_member, nmjit_memq, nmjit_nconc,
-    nmjit_nreverse, nmjit_nth, nmjit_nthcdr, nmjit_plist_get, nmjit_pop_handler, nmjit_push_catch,
-    nmjit_push_condition_case, nmjit_put, nmjit_save_current_buffer, nmjit_save_excursion,
-    nmjit_save_restriction, nmjit_setcar, nmjit_setcdr, nmjit_string_equal, nmjit_string_lessp,
-    nmjit_substring, nmjit_switch_lookup, nmjit_symbol_function, nmjit_symbol_value, nmjit_type_of,
-    nmjit_unbind, nmjit_unwind_protect_pop, nmjit_varbind, nmjit_varref, nmjit_varset,
+    nmjit_assq, nmjit_cbsym_a0, nmjit_cbsym_a1, nmjit_cl_type_of, nmjit_concat,
+    nmjit_cons_rest_args, nmjit_elt, nmjit_equal, nmjit_fboundp, nmjit_get, nmjit_gethash,
+    nmjit_length, nmjit_member, nmjit_memq, nmjit_nconc, nmjit_nreverse, nmjit_nth, nmjit_nthcdr,
+    nmjit_plist_get, nmjit_pop_handler, nmjit_push_catch, nmjit_push_condition_case, nmjit_put,
+    nmjit_save_current_buffer, nmjit_save_excursion, nmjit_save_restriction, nmjit_setcar,
+    nmjit_setcdr, nmjit_string_equal, nmjit_string_lessp, nmjit_substring, nmjit_switch_lookup,
+    nmjit_symbol_function, nmjit_symbol_value, nmjit_type_of, nmjit_unbind,
+    nmjit_unwind_protect_pop, nmjit_varbind, nmjit_varref, nmjit_varset,
 };
 use super::trampoline::{append_perf_map_entry, call_transition_trampolines, poll_trampoline};
 use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
@@ -518,16 +524,38 @@ impl SsaBuildSnapshot {
             .insts
             .iter()
             .any(|inst| matches!(inst.op, ir::Opcode::Poll));
-        // Populate `DirectCall` tables for functions with loops (`Poll`) so
-        // hot loop bodies (including large Elisp loops like
-        // `org-element--cache-sync`) invoke pure and speculative `DirectCall`
-        // leaves directly in ~25 instructions without `on_call` transitions.
-        let (direct_call_specs, direct_call_by_pc) = if has_poll {
+        let has_float_const = constants.iter().any(|c| c.is_float());
+        let has_binds_or_handlers = func.insts.iter().any(|inst| {
+            matches!(
+                inst.op,
+                ir::Opcode::Opaque(
+                    Op::VarBind(_)
+                        | Op::Unbind(_)
+                        | Op::SaveCurrentBuffer
+                        | Op::SaveExcursion
+                        | Op::SaveRestriction
+                        | Op::UnwindProtectPop
+                        | Op::PushCatch(_)
+                        | Op::PushConditionCase(_)
+                        | Op::PushConditionCaseRaw(_)
+                        | Op::PopHandler
+                        | Op::Throw
+                )
+            )
+        });
+        // Populate per-entry `DirectCall` tables ONLY for compact, bind/handler-free
+        // numeric/kernel loops (e.g. `elb-advance` / nbody). General Elisp loops
+        // (`> 80` insts or with `let`/handlers) use Main's zero-entry-cost
+        // `NmjitCallSiteSlot` IC on `run_nmjit_fast_on_main`, avoiding
+        // `execute_nmjit_main_dispatch_with_era` per-call setup completely.
+        let (direct_call_specs, direct_call_by_pc) = if has_poll
+            && !has_binds_or_handlers
+            && (func.insts.len() <= 80 || has_float_const || !sqrt_sites.is_empty())
+        {
             collect_direct_call_sites(&func, constants, &sqrt_sites)
         } else {
             (Vec::new(), HashMap::new())
         };
-        let has_float_const = constants.iter().any(|c| c.is_float());
         Ok(Self {
             func,
             feedback: feedback.to_vec(),
@@ -571,9 +599,8 @@ impl SsaBuildSnapshot {
                 ir::Opcode::Call { .. } => true,
                 ir::Opcode::Opaque(op) | ir::Opcode::OpaqueBool(op) => match op {
                     Op::Call(_) => detect_inlined_pure_subr(&self.func, inst).is_none(),
-                    Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _) | Op::Apply(_) | Op::Fset => {
-                        true
-                    }
+                    Op::CallBuiltinSym(sym, n) => detect_inlined_cbsym(*sym, *n).is_none(),
+                    Op::CallBuiltin(_, _) | Op::Apply(_) | Op::Fset => true,
                     _ => false,
                 },
                 _ => false,
@@ -730,11 +757,14 @@ fn compile_opt_ssa_with_direct_calls(
     let needs_ctx_helpers = validation.needs_ctx_helpers;
     let has_polls = validation.has_polls;
     let has_calls = validation.has_calls;
+    let has_unbind = validation.has_unbind;
+    let has_call_general = has_calls || has_unbind;
     let has_binds = validation.has_binds;
     let has_handlers = validation.has_handlers;
     let all_calls_have_frames = func.insts.iter().all(|inst| match &inst.op {
         ir::Opcode::Opaque(op) | ir::Opcode::OpaqueBool(op) => match op {
             Op::Call(_) if detect_inlined_pure_subr(func, inst).is_some() => true,
+            Op::CallBuiltinSym(sym, n) if detect_inlined_cbsym(*sym, *n).is_some() => true,
             Op::Call(_)
             | Op::CallBuiltin(_, _)
             | Op::CallBuiltinSym(_, _)
@@ -779,7 +809,7 @@ fn compile_opt_ssa_with_direct_calls(
         };
 
     let tramp = poll_trampoline()?;
-    let call_tramps = if has_calls {
+    let call_tramps = if has_call_general {
         Some(call_transition_trampolines()?)
     } else {
         None
@@ -857,6 +887,8 @@ fn compile_opt_ssa_with_direct_calls(
         jit_builder.symbol("nmjit_nreverse", nmjit_nreverse as *const u8);
         jit_builder.symbol("nmjit_member", nmjit_member as *const u8);
         jit_builder.symbol("nmjit_put", nmjit_put as *const u8);
+        jit_builder.symbol("nmjit_cbsym_a0", nmjit_cbsym_a0 as *const u8);
+        jit_builder.symbol("nmjit_cbsym_a1", nmjit_cbsym_a1 as *const u8);
     }
     if let Some(ct) = call_tramps {
         jit_builder.symbol(
@@ -1149,9 +1181,19 @@ fn compile_opt_ssa_with_direct_calls(
                 .declare_function("nmjit_put", Linkage::Import, &sig_rt_3i64_to_i32)
                 .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
         );
+        helper_ids.cbsym_a0 = Some(
+            module
+                .declare_function("nmjit_cbsym_a0", Linkage::Import, &sig_rt_i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
+        helper_ids.cbsym_a1 = Some(
+            module
+                .declare_function("nmjit_cbsym_a1", Linkage::Import, &sig_rt_2i64_to_i32)
+                .map_err(|e| ParallelCompileError::Module(e.to_string()))?,
+        );
     }
 
-    let (call_general_id, resume_callee_deopt_id) = if has_calls {
+    let (call_general_id, resume_callee_deopt_id) = if has_call_general {
         let mut cg_sig = Signature::new(c_conv);
         for _ in 0..6 {
             cg_sig.params.push(AbiParam::new(types::I64));
@@ -1223,8 +1265,8 @@ fn compile_opt_ssa_with_direct_calls(
             direct_call_by_pc,
             &ic_slot_by_pc,
             needs_world_heap,
-            has_calls,
-            has_polls || has_calls,
+            has_call_general,
+            has_polls || has_call_general,
             is_speculative_direct_call_leaf,
             entry_kind,
             &poll_roots,
@@ -1402,6 +1444,8 @@ struct NmjitHelperIds {
     nreverse: Option<FuncId>,
     member: Option<FuncId>,
     put: Option<FuncId>,
+    cbsym_a0: Option<FuncId>,
+    cbsym_a1: Option<FuncId>,
 }
 
 impl NmjitHelperIds {
@@ -1453,6 +1497,8 @@ impl NmjitHelperIds {
             nreverse: decl(self.nreverse),
             member: decl(self.member),
             put: decl(self.put),
+            cbsym_a0: decl(self.cbsym_a0),
+            cbsym_a1: decl(self.cbsym_a1),
         }
     }
 }
@@ -1500,6 +1546,8 @@ struct NmjitHelperRefs {
     nreverse: Option<cranelift_codegen::ir::FuncRef>,
     member: Option<cranelift_codegen::ir::FuncRef>,
     put: Option<cranelift_codegen::ir::FuncRef>,
+    cbsym_a0: Option<cranelift_codegen::ir::FuncRef>,
+    cbsym_a1: Option<cranelift_codegen::ir::FuncRef>,
 }
 
 struct SsaValidationSummary {
@@ -1509,9 +1557,41 @@ struct SsaValidationSummary {
     needs_ctx_helpers: bool,
     has_polls: bool,
     has_calls: bool,
+    has_unbind: bool,
     has_binds: bool,
     has_handlers: bool,
     inlined_pure_subrs: u16,
+}
+
+/// Recognize zero-safepoint Tier-A `Op::CallBuiltinSym(sym, nargs)` queries
+/// (GNU inline buffer/match opcodes: `point`, `point-min`, `point-max`, `bolp`,
+/// `eolp`, `bobp`, `eobp`, `following-char`, `preceding-char`, 0-arg `char-after`
+/// / `char-before`, `current-buffer`, 1-arg `match-beginning` / `match-end`).
+#[inline]
+pub(super) fn detect_inlined_cbsym(
+    sym: neovm_value::intern::SymId,
+    nargs: u8,
+) -> Option<(u64, u8)> {
+    if !neovm_value::intern::is_canonical_id(sym) {
+        return None;
+    }
+    match (neovm_value::intern::resolve_sym(sym), nargs) {
+        ("point", 0) => Some((NMJIT_CBSYM_A_POINT, 0)),
+        ("point-min", 0) => Some((NMJIT_CBSYM_A_POINT_MIN, 0)),
+        ("point-max", 0) => Some((NMJIT_CBSYM_A_POINT_MAX, 0)),
+        ("bolp", 0) => Some((NMJIT_CBSYM_A_BOLP, 0)),
+        ("eolp", 0) => Some((NMJIT_CBSYM_A_EOLP, 0)),
+        ("bobp", 0) => Some((NMJIT_CBSYM_A_BOBP, 0)),
+        ("eobp", 0) => Some((NMJIT_CBSYM_A_EOBP, 0)),
+        ("following-char", 0) => Some((NMJIT_CBSYM_A_FOLLOWING_CHAR, 0)),
+        ("preceding-char", 0) => Some((NMJIT_CBSYM_A_PRECEDING_CHAR, 0)),
+        ("char-after", 0) => Some((NMJIT_CBSYM_A_CHAR_AFTER_0, 0)),
+        ("char-before", 0) => Some((NMJIT_CBSYM_A_CHAR_BEFORE_0, 0)),
+        ("current-buffer", 0) => Some((NMJIT_CBSYM_A_CURRENT_BUFFER, 0)),
+        ("match-beginning", 1) => Some((NMJIT_CBSYM_A_MATCH_BEGINNING, 1)),
+        ("match-end", 1) => Some((NMJIT_CBSYM_A_MATCH_END, 1)),
+        _ => None,
+    }
 }
 
 fn switch_frame_for_block(func: &ir::Func, block: ir::Block) -> Option<ir::FrameId> {
@@ -1554,6 +1634,7 @@ fn validate_ssa_func(
     let mut needs_ctx_helpers = false;
     let mut has_polls = false;
     let mut has_calls = false;
+    let mut has_unbind = false;
     let mut inlined_pure_subrs: u16 = 0;
     let array_offsets_ok = jit_layout::heap::plain_array_offsets().is_some();
 
@@ -1837,7 +1918,11 @@ fn validate_ssa_func(
                                                 .into(),
                                         ));
                                     }
-                                    has_calls = true;
+                                    if detect_inlined_cbsym(sym, n).is_some() {
+                                        needs_ctx_helpers = true;
+                                    } else {
+                                        has_calls = true;
+                                    }
                                 }
                                 Op::Apply(n) => {
                                     if (n as usize) > MAX_NMJIT_CALL_ARGS
@@ -1864,8 +1949,12 @@ fn validate_ssa_func(
                                     needs_ctx_helpers = true;
                                     has_binds = true;
                                 }
-                                Op::Unbind(_)
-                                | Op::SaveCurrentBuffer
+                                Op::Unbind(_) => {
+                                    needs_ctx_helpers = true;
+                                    has_binds = true;
+                                    has_unbind = true;
+                                }
+                                Op::SaveCurrentBuffer
                                 | Op::SaveExcursion
                                 | Op::SaveRestriction
                                 | Op::UnwindProtectPop => {
@@ -1903,6 +1992,7 @@ fn validate_ssa_func(
         needs_ctx_helpers,
         has_polls,
         has_calls,
+        has_unbind,
         has_binds,
         has_handlers,
         inlined_pure_subrs,
@@ -2070,9 +2160,10 @@ fn opcode_has_side_effect(op: &ir::Opcode) -> bool {
         | ir::Opcode::ItuGuard(_)
         | ir::Opcode::Poll
         | ir::Opcode::PublishRoot => false,
-        ir::Opcode::Opaque(inner) | ir::Opcode::OpaqueBool(inner) => {
-            !matches!(classify_opaque_op(inner, true), OpaqueOpSupport::Pure)
-        }
+        ir::Opcode::Opaque(inner) | ir::Opcode::OpaqueBool(inner) => match inner {
+            Op::CallBuiltinSym(sym, n) if detect_inlined_cbsym(*sym, *n).is_some() => false,
+            _ => !matches!(classify_opaque_op(inner, true), OpaqueOpSupport::Pure),
+        },
         ir::Opcode::Sink(_)
         | ir::Opcode::StoreCar
         | ir::Opcode::StoreCdr
@@ -2331,19 +2422,16 @@ fn compute_poll_roots(func: &ir::Func) -> HashMap<ir::Inst, Vec<ir::Value>> {
 
 #[inline]
 fn is_poll_root_safepoint(func: &ir::Func, inst: &ir::InstData) -> bool {
-    matches!(
-        inst.op,
-        ir::Opcode::Poll
-            | ir::Opcode::Opaque(
-                Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _) | Op::Apply(_) | Op::Fset
-            )
-            | ir::Opcode::OpaqueBool(
-                Op::CallBuiltin(_, _) | Op::CallBuiltinSym(_, _) | Op::Apply(_) | Op::Fset
-            )
-    ) || (matches!(
-        inst.op,
-        ir::Opcode::Opaque(Op::Call(_)) | ir::Opcode::OpaqueBool(Op::Call(_))
-    ) && detect_inlined_pure_subr(func, inst).is_none())
+    match &inst.op {
+        ir::Opcode::Poll => true,
+        ir::Opcode::Opaque(op) | ir::Opcode::OpaqueBool(op) => match op {
+            Op::Call(_) => detect_inlined_pure_subr(func, inst).is_none(),
+            Op::CallBuiltinSym(sym, n) => detect_inlined_cbsym(*sym, *n).is_none(),
+            Op::CallBuiltin(_, _) | Op::Apply(_) | Op::Fset | Op::Unbind(_) => true,
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// Compute Reverse Post-Order (RPO) of reachable blocks from `func.entry`.
@@ -4174,19 +4262,63 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             }
             ir::Opcode::Opaque(Op::CallBuiltinSym(sym, n))
             | ir::Opcode::OpaqueBool(Op::CallBuiltinSym(sym, n)) => {
-                let callee = self
+                if let Some((which, arity)) = detect_inlined_cbsym(*sym, *n) {
+                    let out = out_rep.unwrap_or(ir::Rep::Tagged);
+                    let which_val = self.fb.ins().iconst(types::I64, which as i64);
+                    let v = if arity == 0 {
+                        let h = self.helpers.cbsym_a0.expect("cbsym_a0 helper declared");
+                        self.emit_helper_call_1(h, which_val, inst.frame)?
+                    } else {
+                        let arg0 = self.emit_as_tagged(inst.args[0])?;
+                        let h = self.helpers.cbsym_a1.expect("cbsym_a1 helper declared");
+                        self.emit_helper_call_2(h, which_val, arg0, inst.frame)?
+                    };
+                    Some(self.emit_tagged_for_rep(v, out))
+                } else {
+                    let callee = self
+                        .fb
+                        .ins()
+                        .iconst(types::I64, Value::from_sym_id(*sym).bits() as i64);
+                    Some(self.emit_call_op(
+                        inst_id,
+                        inst.pc,
+                        *n as usize,
+                        &inst.args,
+                        out_rep,
+                        CALL_KIND_DIRECT_BUILTIN,
+                        Some(callee),
+                    )?)
+                }
+            }
+            ir::Opcode::Opaque(Op::Unbind(n)) => {
+                let rt = self.rt_val();
+                let count = self.fb.ins().iconst(types::I64, i64::from(*n));
+                let h = self.helpers.unbind.expect("unbind helper declared");
+                let call = self.fb.ins().call(h, &[rt, count]);
+                let status = self.fb.inst_results(call)[0];
+                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                let slow_blk = self.fb.create_block();
+                let cont_blk = self.fb.create_block();
+                self.fb.set_cold_block(slow_blk);
+                self.fb.ins().brif(failed, slow_blk, &[], cont_blk, &[]);
+                self.fb.switch_to_block(slow_blk);
+                let count_fixnum = self
                     .fb
                     .ins()
-                    .iconst(types::I64, Value::from_sym_id(*sym).bits() as i64);
-                Some(self.emit_call_op(
+                    .iconst(types::I64, Value::fixnum(i64::from(*n)).bits() as i64);
+                let _ = self.emit_call_op(
                     inst_id,
                     inst.pc,
-                    *n as usize,
-                    &inst.args,
-                    out_rep,
-                    CALL_KIND_DIRECT_BUILTIN,
-                    Some(callee),
-                )?)
+                    0,
+                    &[],
+                    None,
+                    CALL_KIND_UNBIND,
+                    Some(count_fixnum),
+                )?;
+                self.fb.ins().jump(cont_blk, &[]);
+                self.fb.switch_to_block(cont_blk);
+                self.emit_mark_osr_progress();
+                None
             }
             ir::Opcode::Opaque(op) => self.emit_opaque_op(op, &inst.args, out_rep, inst.frame)?,
             ir::Opcode::OpaqueBool(op) => {
@@ -4666,17 +4798,6 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let val = self.emit_as_tagged(args[0])?;
                 let h = self.helpers.varbind.expect("varbind helper declared");
                 self.emit_varset_words(h, sym_bits, val, frame)?;
-                return Ok(None);
-            }
-            Op::Unbind(n) => {
-                let rt = self.rt_val();
-                let count = self.fb.ins().iconst(types::I64, i64::from(*n));
-                let h = self.helpers.unbind.expect("unbind helper declared");
-                let call = self.fb.ins().call(h, &[rt, count]);
-                let status = self.fb.inst_results(call)[0];
-                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
-                self.guard_deopt_if(failed, frame, DeoptReason::NonLocalControl)?;
-                self.emit_mark_osr_progress();
                 return Ok(None);
             }
             Op::SaveCurrentBuffer => {

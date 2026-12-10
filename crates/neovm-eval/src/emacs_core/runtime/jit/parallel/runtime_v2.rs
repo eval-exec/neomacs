@@ -264,6 +264,23 @@ pub(crate) const MAX_NMJIT_CALL_ARGS: usize = 16;
 pub(crate) const CALL_KIND_NORMAL: u8 = 0;
 pub(crate) const CALL_KIND_DIRECT_BUILTIN: u8 = 1;
 pub(crate) const CALL_KIND_APPLY: u8 = 2;
+pub(crate) const CALL_KIND_UNBIND: u8 = 3;
+
+/// Zero-safepoint Tier-A `Op::CallBuiltinSym` selectors for `nmjit_cbsym_a0` / `nmjit_cbsym_a1`.
+pub(crate) const NMJIT_CBSYM_A_POINT: u64 = 0;
+pub(crate) const NMJIT_CBSYM_A_POINT_MIN: u64 = 1;
+pub(crate) const NMJIT_CBSYM_A_POINT_MAX: u64 = 2;
+pub(crate) const NMJIT_CBSYM_A_BOLP: u64 = 3;
+pub(crate) const NMJIT_CBSYM_A_EOLP: u64 = 4;
+pub(crate) const NMJIT_CBSYM_A_BOBP: u64 = 5;
+pub(crate) const NMJIT_CBSYM_A_EOBP: u64 = 6;
+pub(crate) const NMJIT_CBSYM_A_FOLLOWING_CHAR: u64 = 7;
+pub(crate) const NMJIT_CBSYM_A_PRECEDING_CHAR: u64 = 8;
+pub(crate) const NMJIT_CBSYM_A_CHAR_AFTER_0: u64 = 9;
+pub(crate) const NMJIT_CBSYM_A_CHAR_BEFORE_0: u64 = 10;
+pub(crate) const NMJIT_CBSYM_A_CURRENT_BUFFER: u64 = 11;
+pub(crate) const NMJIT_CBSYM_A_MATCH_BEGINNING: u64 = 12;
+pub(crate) const NMJIT_CBSYM_A_MATCH_END: u64 = 13;
 
 /// Pointer-free compile-time descriptor of a constant-symbol `Op::Call(n)` site
 /// eligible for direct native `nmjit -> nmjit` dispatch (`Slice 3.2c`).
@@ -2169,6 +2186,132 @@ pub(crate) unsafe extern "C" fn nmjit_put(
         }
         Err(_) => 1,
     }
+}
+
+/// Zero-safepoint 0-arg Tier-A `Op::CallBuiltinSym` buffer-query helper
+/// (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// Mirrors GNU's inline buffer opcodes (`Bpoint`, `Bpoint_min`, `Bbolp`,
+/// `Beobp`, `Bfollowing_char`, `Bcurrent_buffer`, etc.): allocates nothing,
+/// never runs Lisp, and deopts cleanly on unmaterialized buffer objects or
+/// missing current buffer.
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`] on Main with live
+/// `world_ctx` and `world_heap`.
+pub(crate) unsafe extern "C" fn nmjit_cbsym_a0(rt: *mut OwnerRuntimeV2, which: u64) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    if ctx_ptr.is_null() {
+        return 1;
+    }
+    let ctx = unsafe { &mut *ctx_ptr };
+    use neovm_edit::emacs_core::{buffer, editfns, navigation};
+    let val = match which {
+        NMJIT_CBSYM_A_POINT | NMJIT_CBSYM_A_POINT_MIN | NMJIT_CBSYM_A_POINT_MAX => {
+            let Some(buf) = ctx.edit.buffers.current_buffer() else {
+                return 1;
+            };
+            let pos = match which {
+                NMJIT_CBSYM_A_POINT => buf.point_lisp_char_pos(),
+                NMJIT_CBSYM_A_POINT_MIN => buf.point_min_lisp_char_pos(),
+                _ => buf.point_max_lisp_char_pos(),
+            };
+            Value::fixnum(pos.as_i64())
+        }
+        NMJIT_CBSYM_A_BOLP => match navigation::builtin_bolp_0(&ctx.edit.buffers) {
+            Ok(v) => v,
+            Err(_) => return 1,
+        },
+        NMJIT_CBSYM_A_EOLP => match navigation::builtin_eolp_0(&ctx.edit.buffers) {
+            Ok(v) => v,
+            Err(_) => return 1,
+        },
+        NMJIT_CBSYM_A_BOBP => match navigation::builtin_bobp_0(&ctx.edit.buffers) {
+            Ok(v) => v,
+            Err(_) => return 1,
+        },
+        NMJIT_CBSYM_A_EOBP => match navigation::builtin_eobp_0(&ctx.edit.buffers) {
+            Ok(v) => v,
+            Err(_) => return 1,
+        },
+        NMJIT_CBSYM_A_FOLLOWING_CHAR => match editfns::builtin_following_char_0(ctx) {
+            Ok(v) => v,
+            Err(_) => return 1,
+        },
+        NMJIT_CBSYM_A_PRECEDING_CHAR => match editfns::builtin_preceding_char(ctx, Vec::new()) {
+            Ok(v) => v,
+            Err(_) => return 1,
+        },
+        NMJIT_CBSYM_A_CHAR_AFTER_0 => {
+            match buffer::builtin_char_after_1(&mut ctx.edit.buffers, Value::NIL) {
+                Ok(v) => v,
+                Err(_) => return 1,
+            }
+        }
+        NMJIT_CBSYM_A_CHAR_BEFORE_0 => {
+            match buffer::builtin_char_before_1(&mut ctx.edit.buffers, Value::NIL) {
+                Ok(v) => v,
+                Err(_) => return 1,
+            }
+        }
+        NMJIT_CBSYM_A_CURRENT_BUFFER => {
+            let heap_ptr = unsafe { (*rt).world_heap };
+            if heap_ptr.is_null() {
+                return 1;
+            }
+            let Some(buf_id) = ctx.edit.buffers.current_buffer().map(|b| b.id()) else {
+                return 1;
+            };
+            // NEVER allocate a new `BufferObj`; deopt to materialize if absent.
+            let Some(v) = (unsafe { (*heap_ptr).buffer_value(buf_id) }) else {
+                return 1;
+            };
+            v
+        }
+        _ => return 1,
+    };
+    unsafe { (*rt).helper_out = val.bits() as u64 };
+    0
+}
+
+/// Zero-safepoint 1-arg Tier-A `Op::CallBuiltinSym` match-data query helper
+/// (`0` = ok in `rt.helper_out`, `1` = deopt).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`] on Main with live
+/// `world_ctx`; `arg0_bits` must be a valid tagged `Value`.
+pub(crate) unsafe extern "C" fn nmjit_cbsym_a1(
+    rt: *mut OwnerRuntimeV2,
+    which: u64,
+    arg0_bits: u64,
+) -> i32 {
+    let ctx_ptr = unsafe { (*rt).world_ctx };
+    if ctx_ptr.is_null() {
+        return 1;
+    }
+    let ctx = unsafe { &*ctx_ptr };
+    let arg0 = unsafe { Value::from_bits(arg0_bits as usize) };
+    let val = match which {
+        NMJIT_CBSYM_A_MATCH_BEGINNING | NMJIT_CBSYM_A_MATCH_END => {
+            let Some(index) = arg0.as_fixnum().filter(|&g| g >= 0) else {
+                return 1;
+            };
+            match ctx
+                .match_data
+                .as_ref()
+                .and_then(|md| md.group(index as usize))
+            {
+                Some(group) if which == NMJIT_CBSYM_A_MATCH_BEGINNING => {
+                    Value::fixnum(group.start() as i64)
+                }
+                Some(group) => Value::fixnum(group.end() as i64),
+                None => Value::NIL,
+            }
+        }
+        _ => return 1,
+    };
+    unsafe { (*rt).helper_out = val.bits() as u64 };
+    0
 }
 
 /// RAII scope pushing a [`NativeFrameAnchor`] onto `last_native_frame` and

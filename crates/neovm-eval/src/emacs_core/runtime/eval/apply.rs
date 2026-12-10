@@ -3608,6 +3608,7 @@ impl Context {
             let is_direct_builtin =
                 call_kind == crate::emacs_core::jit::parallel::CALL_KIND_DIRECT_BUILTIN;
             let is_apply_call = call_kind == crate::emacs_core::jit::parallel::CALL_KIND_APPLY;
+            let is_unbind_call = call_kind == crate::emacs_core::jit::parallel::CALL_KIND_UNBIND;
             let ic_slot_ptr =
                 std::mem::replace(&mut rt_ref.call_site_slot_ptr, std::ptr::null_mut());
             transition_state.borrow_mut().2 = true;
@@ -3641,6 +3642,7 @@ impl Context {
             if fallback_slot == 0
                 && !is_direct_builtin
                 && !is_apply_call
+                && !is_unbind_call
                 && !ctx.compiler_function_overrides_active()
                 && !ctx.obarray.debug_on_next_call_armed_fast()
                 && ctx.maybe_quit_hot_ok()
@@ -3850,7 +3852,30 @@ impl Context {
             let call_roots_base = ctx.bc_buf.len();
             ctx.bc_buf.push(callee);
             ctx.bc_buf.extend_from_slice(call_args_slice);
-            let res = if is_apply_call {
+            let res = if is_unbind_call {
+                let count = ctx.bc_buf[call_roots_base].as_fixnum().unwrap_or(0) as usize;
+                let bs_ptr = rt_ref.bind_stack_ptr;
+                if count == 0 {
+                    Ok(Value::NIL)
+                } else if bs_ptr.is_null() {
+                    Err(signal(
+                        "error",
+                        vec![Value::string("nmjit: missing bind_stack for unbind")],
+                    ))
+                } else {
+                    let bs =
+                        unsafe { &mut *bs_ptr.cast::<super::super::bytecode::vm::BindStack>() };
+                    if let Some((keep, target)) = bs.peek_target(count, ctx.specpdl.len()) {
+                        bs.truncate(keep);
+                        ctx.unbind_to_with_result(target, Ok(Value::NIL))
+                    } else {
+                        Err(signal(
+                            "error",
+                            vec![Value::string("nmjit: unbalanced bind_stack unbind")],
+                        ))
+                    }
+                }
+            } else if is_apply_call {
                 let rooted_callee = ctx.bc_buf[call_roots_base];
                 let mut vm = super::super::bytecode::Vm::from_context(ctx);
                 vm.apply_from_stack_for_jit(rooted_callee, call_roots_base + 1, nargs)
@@ -5141,6 +5166,7 @@ impl Context {
         let is_direct_builtin =
             call_kind == crate::emacs_core::jit::parallel::CALL_KIND_DIRECT_BUILTIN;
         let is_apply_call = call_kind == crate::emacs_core::jit::parallel::CALL_KIND_APPLY;
+        let is_unbind_call = call_kind == crate::emacs_core::jit::parallel::CALL_KIND_UNBIND;
         let ic_slot_ptr = std::mem::replace(&mut rt_ref.call_site_slot_ptr, std::ptr::null_mut());
         let state_ptr = rt_ref.poll_ctx.cast::<MainNmjitFastState>();
         let state = unsafe { &mut *state_ptr };
@@ -5194,6 +5220,7 @@ impl Context {
         if fallback_slot == 0
             && !is_direct_builtin
             && !is_apply_call
+            && !is_unbind_call
             && !force_gc_pending
             && !ic_slot_ptr.is_null()
             && cur_ic_epoch != 0
@@ -5650,6 +5677,7 @@ impl Context {
             && fallback_slot == 0
             && !is_direct_builtin
             && !is_apply_call
+            && !is_unbind_call
             && !force_gc_pending
             && !ctx.compiler_function_overrides_active()
             && !ctx.obarray.debug_on_next_call_armed_fast()
@@ -6257,7 +6285,29 @@ impl Context {
         ctx.bc_buf.push(callee);
         ctx.bc_buf.extend_from_slice(call_args_slice);
 
-        let res = if is_apply_call {
+        let res = if is_unbind_call {
+            let count = ctx.bc_buf[call_roots_base].as_fixnum().unwrap_or(0) as usize;
+            let bs_ptr = rt_ref.bind_stack_ptr;
+            if count == 0 {
+                Ok(Value::NIL)
+            } else if bs_ptr.is_null() {
+                Err(signal(
+                    "error",
+                    vec![Value::string("nmjit: missing bind_stack for unbind")],
+                ))
+            } else {
+                let bs = unsafe { &mut *bs_ptr.cast::<super::super::bytecode::vm::BindStack>() };
+                if let Some((keep, target)) = bs.peek_target(count, ctx.specpdl.len()) {
+                    bs.truncate(keep);
+                    ctx.unbind_to_with_result(target, Ok(Value::NIL))
+                } else {
+                    Err(signal(
+                        "error",
+                        vec![Value::string("nmjit: unbalanced bind_stack unbind")],
+                    ))
+                }
+            }
+        } else if is_apply_call {
             let rooted_callee = ctx.bc_buf[call_roots_base];
             let mut vm = super::super::bytecode::Vm::from_context(ctx);
             vm.apply_from_stack_for_jit(rooted_callee, call_roots_base + 1, nargs)

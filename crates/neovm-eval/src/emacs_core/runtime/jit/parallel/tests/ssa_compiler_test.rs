@@ -10026,3 +10026,88 @@ fn solo_main_nmjit_unwind_protect_and_data_ops_and_apply() {
         "args-out-of-range"
     );
 }
+
+#[test]
+fn solo_main_nmjit_inlined_cbsym_tier_a_buffer_and_match_queries_compile_as_leaf() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.enable_solo_nmjit_for_test();
+    assert!(ctx.live_era_nmjit_registry().is_none());
+
+    ctx.eval_str(
+        r#"(progn
+             (insert "hello world")
+             (goto-char 7)
+             (string-match "lo \\(wo\\)" "hello world"))"#,
+    )
+    .unwrap();
+
+    // All 14 zero-safepoint Tier-A `Op::CallBuiltinSym` buffer/match queries in
+    // one call-free, poll-free leaf (`is_direct_call_leaf() == true`)!
+    let (q_fn, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::CallBuiltinSym(neovm_value::intern::intern("point"), 0),
+            Op::CallBuiltinSym(neovm_value::intern::intern("point-min"), 0),
+            Op::CallBuiltinSym(neovm_value::intern::intern("point-max"), 0),
+            Op::CallBuiltinSym(neovm_value::intern::intern("bolp"), 0),
+            Op::CallBuiltinSym(neovm_value::intern::intern("eolp"), 0),
+            Op::CallBuiltinSym(neovm_value::intern::intern("bobp"), 0),
+            Op::CallBuiltinSym(neovm_value::intern::intern("eobp"), 0),
+            Op::CallBuiltinSym(neovm_value::intern::intern("following-char"), 0),
+            Op::CallBuiltinSym(neovm_value::intern::intern("preceding-char"), 0),
+            Op::CallBuiltinSym(neovm_value::intern::intern("char-after"), 0),
+            Op::CallBuiltinSym(neovm_value::intern::intern("char-before"), 0),
+            Op::CallBuiltinSym(neovm_value::intern::intern("current-buffer"), 0),
+            Op::StackRef(12), // group index arg
+            Op::CallBuiltinSym(neovm_value::intern::intern("match-beginning"), 1),
+            Op::StackRef(13), // group index arg
+            Op::CallBuiltinSym(neovm_value::intern::intern("match-end"), 1),
+            Op::List(14),
+            Op::Return,
+        ],
+        vec![],
+        20,
+    );
+    let q_sym = neovm_value::intern::intern("nmjit-cbsym-q");
+    ctx.obarray.set_symbol_function_id(q_sym, q_fn);
+    q_fn.get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_heat_for_test(crate::emacs_core::jit::hot_threshold());
+
+    let res = ctx.eval_str("(nmjit-cbsym-q 1)").unwrap();
+    let disp = ctx
+        .cached_nmjit_era
+        .as_deref()
+        .unwrap()
+        .registry
+        .probe_compiled_dispatch_lockfree(q_fn.get_bytecode_data().unwrap())
+        .expect("Tier-A CallBuiltinSym buffer-query function must compile natively");
+    assert!(
+        disp.is_direct_call_leaf(),
+        "Tier-A CallBuiltinSym queries must compile as a call-free, poll-free DirectCall leaf"
+    );
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            r#"(let ((r (nmjit-cbsym-q 1)))
+                 (list (nth 0 r) (nth 1 r) (nth 2 r) (nth 3 r) (nth 4 r)
+                       (nth 5 r) (nth 6 r) (nth 7 r) (nth 8 r) (nth 9 r)
+                       (nth 10 r) (eq (nth 11 r) (current-buffer))
+                       (nth 12 r) (nth 13 r)))"#
+        ),
+        "(7 1 12 nil nil nil nil 119 32 119 32 t 6 8)"
+    );
+    let _ = res;
+
+    // Non-fixnum group index to `match-beginning` deopts cleanly and signals GNU error.
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(condition-case e (nmjit-cbsym-q 'bad) (wrong-type-argument (car e)))"
+        ),
+        "wrong-type-argument"
+    );
+}

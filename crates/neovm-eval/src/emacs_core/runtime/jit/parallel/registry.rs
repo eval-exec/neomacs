@@ -4240,11 +4240,12 @@ fn bytecode_ssa_is_call_heavy_large(ops: &[crate::emacs_core::bytecode::Op]) -> 
     let mut handlers: usize = 0;
     for op in ops {
         match op {
-            Op::Call(_)
-            | Op::CallBuiltin(_, _)
-            | Op::CallBuiltinSym(_, _)
-            | Op::Apply(_)
-            | Op::Fset => calls += 1,
+            Op::Call(_) | Op::CallBuiltin(_, _) | Op::Apply(_) | Op::Fset => calls += 1,
+            Op::CallBuiltinSym(sym, n)
+                if super::ssa_compiler::detect_inlined_cbsym(*sym, *n).is_none() =>
+            {
+                calls += 1;
+            }
             Op::PushCatch(_)
             | Op::PushConditionCase(_)
             | Op::PushConditionCaseRaw(_)
@@ -4535,9 +4536,22 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
                 let _ = pop(&callee_stack, &mut sp);
                 push(&mut callee_stack, &mut sp, 0);
             }
-            Op::CallBuiltin(_, n) | Op::CallBuiltinSym(_, n)
+            Op::CallBuiltinSym(sym, n)
                 if (n as usize) <= super::runtime_v2::MAX_NMJIT_CALL_ARGS =>
             {
+                if super::ssa_compiler::detect_inlined_cbsym(sym, n).is_some() {
+                    compute_count += 1;
+                    has_inlined_pure_subr = true;
+                } else {
+                    has_call = true;
+                    call_count += 1;
+                }
+                for _ in 0..n {
+                    let _ = pop(&callee_stack, &mut sp);
+                }
+                push(&mut callee_stack, &mut sp, 0);
+            }
+            Op::CallBuiltin(_, n) if (n as usize) <= super::runtime_v2::MAX_NMJIT_CALL_ARGS => {
                 has_call = true;
                 call_count += 1;
                 for _ in 0..n {
