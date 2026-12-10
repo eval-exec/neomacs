@@ -172,11 +172,34 @@ impl ParallelParticipant {
     }
 }
 
+/// The single-slot `Wake` sender. The inner channel is private: the only queue
+/// operation is [`WakeSlot::try_queue`], and `Control::try_send_wake` is its
+/// only caller. A raw `try_send` is not a method of this type.
+pub(crate) struct WakeSlot<W> {
+    tx: mpsc::SyncSender<W>,
+}
+
+impl<W> WakeSlot<W> {
+    pub(crate) fn from_sender(tx: mpsc::SyncSender<W>) -> Self {
+        Self { tx }
+    }
+
+    pub(super) fn try_queue(&self, value: W) -> Result<(), mpsc::TrySendError<W>> {
+        self.tx.try_send(value)
+    }
+
+    /// Second handle for a send that must run after `Control.state` is dropped.
+    /// `Control::try_send_wake` is the only caller.
+    pub(super) fn clone_sender(&self) -> mpsc::SyncSender<W> {
+        self.tx.clone()
+    }
+}
+
 /// One participant registered with Green `Control` (E5.3 D1).
 pub(crate) enum Participant<W> {
-    /// A Baton thread (main or `make-thread` worker) woken by sending a `Wake`
-    /// carrying the `TurnRight` over its single-slot channel.
-    Baton(mpsc::SyncSender<W>),
+    /// A Baton thread (main or `make-thread` worker) woken by queueing a `Wake`
+    /// on its [`WakeSlot`]. The slot does not expose the channel.
+    Baton(WakeSlot<W>),
     /// An opt-in parallel owner woken via its `OwnerWake` slot, after which it
     /// requests its own serial turn on the L6 ring.
     Parallel(ParallelParticipant),
@@ -194,9 +217,9 @@ impl<W> Participant<W> {
     }
 
     #[inline]
-    pub(crate) fn as_baton(&self) -> Option<&mpsc::SyncSender<W>> {
+    pub(crate) fn as_baton(&self) -> Option<&WakeSlot<W>> {
         match self {
-            Self::Baton(sender) => Some(sender),
+            Self::Baton(slot) => Some(slot),
             Self::Parallel(_) => None,
         }
     }
