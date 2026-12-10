@@ -119,9 +119,8 @@ fn canonicalize_with_missing_suffix(path: &Path) -> PathBuf {
 pub fn file_truename(filename: &str, default_dir: Option<&str>) -> String {
     let expanded = expand_file_name(filename, default_dir);
     let preserve_trailing_slash = expanded.ends_with('/');
-    let mut resolved = canonicalize_with_missing_suffix(Path::new(&expanded))
-        .to_string_lossy()
-        .into_owned();
+    let mut resolved =
+        host_path_to_lisp_file_name_string(&canonicalize_with_missing_suffix(Path::new(&expanded)));
 
     if preserve_trailing_slash && resolved != "/" && !resolved.ends_with('/') {
         resolved.push('/');
@@ -1201,30 +1200,41 @@ fn lisp_file_name_directory(
     // `lisp_directory_file_name`.
     #[cfg(windows)]
     if matches!(bytes, [drive, b':', ..] if drive.is_ascii_alphabetic()) {
+        let mut drive_bytes = bytes[..2].to_vec();
+        dostounix_filename_bytes(&mut drive_bytes);
         return Some(file_name_lisp_from_bytes(
-            bytes[..2].to_vec(),
+            drive_bytes,
             filename.is_multibyte(),
         ));
     }
     None
 }
 
-#[cfg(windows)]
-fn lisp_file_name_normalize_directory_separators(
-    filename: &neovm_value::heap_types::LispString,
-) -> neovm_value::heap_types::LispString {
-    if !filename.as_bytes().contains(&b'\\') {
-        // GNU's Ffile_name_directory always builds a fresh string
-        // (`make_specified_string`), so text properties on the input never
-        // reach the result. A clone would carry them.
-        return file_name_lisp_from_bytes(filename.as_bytes().to_vec(), filename.is_multibyte());
+/// GNU `dostounix_filename` -> `normalize_filename(fp, '/')`
+/// (`src/w32.c:2496-2526`): lower-case a leading ASCII drive letter `A:`..`Z:`
+/// and convert every `\` directory separator to `/`.
+#[cfg(any(windows, test))]
+fn dostounix_filename_bytes(bytes: &mut [u8]) {
+    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_uppercase() {
+        bytes[0] = bytes[0].to_ascii_lowercase();
     }
-    let mut bytes = filename.as_bytes().to_vec();
-    for byte in &mut bytes {
+    for byte in bytes {
         if *byte == b'\\' {
             *byte = b'/';
         }
     }
+}
+
+#[cfg(windows)]
+fn lisp_file_name_normalize_directory_separators(
+    filename: &neovm_value::heap_types::LispString,
+) -> neovm_value::heap_types::LispString {
+    // GNU's Ffile_name_directory always builds a fresh string
+    // (`make_specified_string`) and runs `dostounix_filename` under DOS_NT
+    // (src/fileio.c:480-500), so text properties never leak and both drive
+    // letter casing and separators are normalized.
+    let mut bytes = filename.as_bytes().to_vec();
+    dostounix_filename_bytes(&mut bytes);
     file_name_lisp_from_bytes(bytes, filename.is_multibyte())
 }
 
@@ -1266,13 +1276,19 @@ fn lisp_file_name_as_directory(
     if filename.as_bytes().is_empty() {
         return file_name_lisp_from_bytes(b"./".to_vec(), filename.is_multibyte());
     }
-    if filename.as_bytes().ends_with(b"/") {
-        // Ffile_name_as_directory allocates; text properties on the input
-        // must not reach the result.
-        return file_name_lisp_from_bytes(filename.as_bytes().to_vec(), filename.is_multibyte());
-    }
+    // GNU `file_name_as_directory` (src/fileio.c:612-632): append `/` unless
+    // the last byte is already `IS_DIRECTORY_SEP`, then run
+    // `dostounix_filename` under DOS_NT. Always allocates a fresh string so
+    // input text properties do not reach the result.
     let mut bytes = filename.as_bytes().to_vec();
-    bytes.push(b'/');
+    if !bytes
+        .last()
+        .is_some_and(|&byte| file_name_directory_separator_byte(byte))
+    {
+        bytes.push(b'/');
+    }
+    #[cfg(windows)]
+    dostounix_filename_bytes(&mut bytes);
     file_name_lisp_from_bytes(bytes, filename.is_multibyte())
 }
 
@@ -1285,26 +1301,25 @@ fn lisp_directory_file_name(
         // Fdirectory_file_name allocates a fresh string.
         return file_name_lisp_from_bytes(Vec::new(), filename.is_multibyte());
     }
-    #[cfg(windows)]
-    if matches!(bytes, [drive, b':', b'/', rest @ ..]
-        if drive.is_ascii_alphabetic() && rest.iter().all(|&byte| byte == b'/'))
+    // GNU `directory_file_name` (src/fileio.c:681-701): strip trailing
+    // `IS_DIRECTORY_SEP` except for `/`, `//`, and DOS_NT drive roots `c:/`,
+    // then run `dostounix_filename` under DOS_NT.
+    let mut srclen = bytes.len();
+    if !(srclen == 2
+        && file_name_directory_separator_byte(bytes[0])
+        && file_name_directory_separator_byte(bytes[1]))
     {
-        return file_name_lisp_from_bytes(bytes[..3].to_vec(), filename.is_multibyte());
+        while srclen > 1
+            && !(cfg!(windows) && srclen > 2 && bytes[srclen - 2] == b':')
+            && file_name_directory_separator_byte(bytes[srclen - 1])
+        {
+            srclen -= 1;
+        }
     }
-    if bytes.iter().all(|&byte| byte == b'/') {
-        return if bytes.len() == 2 {
-            // Fdirectory_file_name allocates; "//" stays "//" but without
-            // the input's text properties.
-            file_name_lisp_from_bytes(bytes.to_vec(), filename.is_multibyte())
-        } else {
-            file_name_lisp_from_bytes(vec![b'/'], filename.is_multibyte())
-        };
-    }
-    let trimmed_len = bytes
-        .iter()
-        .rposition(|&byte| byte != b'/')
-        .map_or(0, |pos| pos + 1);
-    file_name_lisp_from_bytes(bytes[..trimmed_len].to_vec(), filename.is_multibyte())
+    let mut out = bytes[..srclen].to_vec();
+    #[cfg(windows)]
+    dostounix_filename_bytes(&mut out);
+    file_name_lisp_from_bytes(out, filename.is_multibyte())
 }
 
 /// HOME for `expand-file-name`, as Emacs-internal-encoding bytes to feed the
@@ -1341,7 +1356,10 @@ fn lisp_file_name_is_ascii_text(
 }
 
 fn lisp_directory_name_p(filename: &neovm_value::heap_types::LispString) -> bool {
-    filename.as_bytes().last() == Some(&b'/')
+    filename
+        .as_bytes()
+        .last()
+        .is_some_and(|&byte| file_name_directory_separator_byte(byte))
 }
 
 fn lisp_string_strip_ascii_prefix(
@@ -2236,20 +2254,40 @@ pub(crate) fn builtin_substitute_in_file_name(eval: &mut Context, args: Vec<Valu
         return file_name_handler_string_or_error(result);
     }
 
+    // GNU `Fsubstitute_in_file_name` (src/fileio.c:2092-2124): normalize
+    // separators and drive letter via `dostounix_filename` under DOS_NT before
+    // checking embedded absolute names or invoking `substitute-env-in-file-name`.
+    #[cfg(windows)]
+    let (filename, working_arg) = {
+        let mut normalized = filename.as_bytes().to_vec();
+        dostounix_filename_bytes(&mut normalized);
+        if normalized != filename.as_bytes() {
+            let ls = file_name_lisp_from_bytes(normalized, filename.is_multibyte());
+            let val = Value::heap_string(ls.clone());
+            (ls, val)
+        } else {
+            (filename, args[0])
+        }
+    };
+    #[cfg(not(windows))]
+    let working_arg = args[0];
+
     if let Some(idx) = embedded_absfilename_start(filename.as_bytes()) {
         let suffix =
             file_name_lisp_from_bytes(filename.as_bytes()[idx..].to_vec(), filename.is_multibyte());
         return builtin_substitute_in_file_name(eval, vec![Value::heap_string(suffix)]);
     }
 
-    let mut result = args[0];
+    let mut result = working_arg;
     if eval
         .obarray()
         .symbol_function("substitute-env-in-file-name")
         .is_some()
     {
-        result =
-            eval.funcall_general(Value::symbol("substitute-env-in-file-name"), vec![args[0]])?;
+        result = eval.funcall_general(
+            Value::symbol("substitute-env-in-file-name"),
+            vec![working_arg],
+        )?;
         expect_lisp_string_strict(&result)?;
     }
 

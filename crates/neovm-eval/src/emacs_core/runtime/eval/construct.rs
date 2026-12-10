@@ -575,7 +575,14 @@ impl Context {
         let invocation_directory = exe_path
             .as_ref()
             .and_then(|p| p.parent())
-            .map(|d| format!("{}/", d.to_string_lossy()))
+            .map(|d| {
+                let mut dir =
+                    neovm_value::system_vocab::file_names::host_path_to_lisp_file_name_string(d);
+                if !dir.ends_with('/') {
+                    dir.push('/');
+                }
+                dir
+            })
             .unwrap_or_else(|| "./".to_string());
         obarray.seed_value("invocation-name", Value::string(invocation_name));
         obarray.make_special("invocation-name");
@@ -2797,8 +2804,9 @@ impl Context {
         // which runs after Context construction.
         let default_directory = std::env::current_dir()
             .ok()
-            .and_then(|p| p.to_str().map(|s| s.to_string()))
-            .map(|mut s| {
+            .map(|p| {
+                let mut s =
+                    neovm_value::system_vocab::file_names::host_path_to_lisp_file_name_string(&p);
                 if !s.ends_with('/') {
                     s.push('/');
                 }

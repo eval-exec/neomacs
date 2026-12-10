@@ -7914,7 +7914,7 @@ fn maybe_install_startup_phase_trace(eval: &mut Context) {
 }
 
 fn ensure_dir_string(path: &Path) -> String {
-    let mut dir = path.to_string_lossy().to_string();
+    let mut dir = neovm_core::emacs_core::fileio::host_path_to_lisp_file_name_string(path);
     if !dir.ends_with('/') {
         dir.push('/');
     }

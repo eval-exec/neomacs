@@ -505,13 +505,16 @@ fn test_expand_file_name_absolute() {
 #[test]
 fn test_expand_file_name_accepts_gnu_windows_absolute_paths() {
     crate::test_utils::init_test_tracing();
+    // GNU `Fexpand_file_name` (src/fileio.c:96,1345-1361,1727,1738) applies
+    // `dostounix_filename` (src/w32.c:2496-2526): `\` -> `/` and drive letter
+    // lowercased (`D:` -> `d:`) whenever expansion/normalization runs.
     assert_eq!(
         expand_file_name("emacs-lisp", Some(r"D:\a\neomacs\neomacs\lisp")),
-        "D:/a/neomacs/neomacs/lisp/emacs-lisp"
+        "d:/a/neomacs/neomacs/lisp/emacs-lisp"
     );
     assert_eq!(
         expand_file_name(r"D:\a\neomacs\neomacs\lisp", None),
-        "D:/a/neomacs/neomacs/lisp"
+        "d:/a/neomacs/neomacs/lisp"
     );
     assert!(file_name_absolute_p("D:/a/neomacs"));
     assert!(file_name_absolute_p(r"D:\a\neomacs"));
@@ -534,7 +537,7 @@ fn builtin_expand_file_name_treats_drive_paths_as_absolute_on_windows() {
         .as_lisp_string()
         .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes()))
         .expect("string result");
-    assert_eq!(result, "D:/a/neomacs/neomacs/lisp/emacs-lisp");
+    assert_eq!(result, "d:/a/neomacs/neomacs/lisp/emacs-lisp");
 }
 
 #[cfg(windows)]
@@ -543,7 +546,151 @@ fn host_paths_are_exposed_to_lisp_with_gnu_windows_separators() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
         host_path_to_lisp_file_name_string(std::path::Path::new(r"D:\a\neomacs\neomacs\lisp")),
-        "D:/a/neomacs/neomacs/lisp"
+        "d:/a/neomacs/neomacs/lisp"
+    );
+    assert_eq!(
+        host_path_to_lisp_file_name_string(std::path::Path::new(r"\\?\C:\Users\alice\neomacs\etc")),
+        "c:/Users/alice/neomacs/etc"
+    );
+    assert_eq!(
+        host_path_to_lisp_file_name_string(std::path::Path::new(
+            r"\\?\UNC\server\share\neomacs\etc"
+        )),
+        "//server/share/neomacs/etc"
+    );
+}
+
+/// GH #968: Windows file-name primitives must apply GNU `dostounix_filename`
+/// (src/w32.c:2496-2526, src/fileio.c:480-500,612-631,681-701,1345-1361,1727-1738,2093):
+/// convert `\` to `/` and lowercase leading drive letters.
+#[cfg(windows)]
+#[test]
+fn windows_dostounix_file_name_primitives_normalize_separators_and_drive_case() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::emacs_core::eval_hook_installers::new_context();
+
+    // file-name-as-directory (feeds `temporary-file-directory` in cus-start.el:287)
+    for (input, expected) in [
+        (
+            r"C:\Users\alice\AppData\Local\Temp",
+            "c:/Users/alice/AppData/Local/Temp/",
+        ),
+        (
+            r"C:\Users\alice\AppData\Local\Temp\",
+            "c:/Users/alice/AppData/Local/Temp/",
+        ),
+        ("C:/Users/alice/Temp", "c:/Users/alice/Temp/"),
+        (r"\\server\share\dir", "//server/share/dir/"),
+        (r"foo\bar", "foo/bar/"),
+        ("", "./"),
+    ] {
+        let out = builtin_file_name_as_directory(&mut ev, vec![Value::string(input)])
+            .expect("file-name-as-directory");
+        assert_eq!(
+            out.as_utf8_str(),
+            Some(expected),
+            "file-name-as-directory({input:?})"
+        );
+    }
+
+    // directory-file-name
+    for (input, expected) in [
+        (r"C:\Users\alice\Temp\", "c:/Users/alice/Temp"),
+        (r"C:\Users\alice\Temp", "c:/Users/alice/Temp"),
+        (r"C:\", "c:/"),
+        (r"C:\\\", "c:/"),
+        ("D:/", "d:/"),
+        (r"\\", "//"),
+        (r"\\\", "/"),
+        (r"\\server\share\dir\", "//server/share/dir"),
+    ] {
+        let out = builtin_directory_file_name(&mut ev, vec![Value::string(input)])
+            .expect("directory-file-name");
+        assert_eq!(
+            out.as_utf8_str(),
+            Some(expected),
+            "directory-file-name({input:?})"
+        );
+    }
+
+    // file-name-directory
+    for (input, expected) in [
+        (r"C:\Users\alice\foo.el", "c:/Users/alice/"),
+        ("C:/Users/alice/foo.el", "c:/Users/alice/"),
+        ("C:foo", "c:"),
+        (r"\\server\share\dir\foo.el", "//server/share/dir/"),
+    ] {
+        let out = builtin_file_name_directory(&mut ev, vec![Value::string(input)])
+            .expect("file-name-directory");
+        assert_eq!(
+            out.as_utf8_str(),
+            Some(expected),
+            "file-name-directory({input:?})"
+        );
+    }
+
+    // expand-file-name: backslash input, relative input, dotdot, and ~ with
+    // backslash HOME all normalize via dostounix; clean forward-slash absolute
+    // path keeps GNU's fast-path identity (src/fileio.c:1355).
+    ev.set_variable(
+        "process-environment",
+        Value::list(vec![Value::string(r"HOME=C:\Users\alice\AppData\Roaming")]),
+    );
+    for (name, default_dir, expected) in [
+        (r"C:\Users\alice\Temp", None, "c:/Users/alice/Temp"),
+        ("C:/Users/alice/Temp", None, "C:/Users/alice/Temp"),
+        ("C:/Users/../Temp", None, "c:/Temp"),
+        ("foo.el", Some(r"C:\Users\alice\"), "c:/Users/alice/foo.el"),
+        ("~", None, "c:/Users/alice/AppData/Roaming"),
+        (
+            "~/x/custom.el",
+            None,
+            "c:/Users/alice/AppData/Roaming/x/custom.el",
+        ),
+        (
+            r"~\x\custom.el",
+            None,
+            "c:/Users/alice/AppData/Roaming/x/custom.el",
+        ),
+    ] {
+        let args = match default_dir {
+            Some(dir) => vec![Value::string(name), Value::string(dir)],
+            None => vec![Value::string(name)],
+        };
+        let out = builtin_expand_file_name(&mut ev, args).expect("expand-file-name");
+        assert_eq!(
+            out.as_utf8_str(),
+            Some(expected),
+            "expand-file-name({name:?}, {default_dir:?})"
+        );
+    }
+
+    // substitute-in-file-name
+    for (input, expected) in [
+        (r"C:\Users\alice\foo", "c:/Users/alice/foo"),
+        (r"a\b\~\foo", "~/foo"),
+    ] {
+        let out = builtin_substitute_in_file_name(&mut ev, vec![Value::string(input)])
+            .expect("substitute-in-file-name");
+        assert_eq!(
+            out.as_utf8_str(),
+            Some(expected),
+            "substitute-in-file-name({input:?})"
+        );
+    }
+
+    // directory-name-p accepts both `/` and `\` on Windows (src/fileio.c:710).
+    assert_eq!(
+        builtin_directory_name_p(vec![Value::string(r"C:\Users\")]).unwrap(),
+        Value::T
+    );
+    assert_eq!(
+        builtin_directory_name_p(vec![Value::string("C:/Users/")]).unwrap(),
+        Value::T
+    );
+    assert_eq!(
+        builtin_directory_name_p(vec![Value::string(r"C:\Users")]).unwrap(),
+        Value::NIL
     );
 }
 
@@ -2317,7 +2464,8 @@ fn test_builtin_file_truename_counter_validation() {
 fn windows_file_truename_accepts_backslash_drive_paths() {
     crate::test_utils::init_test_tracing();
     let value = call_fileio_builtin!(builtin_file_truename, vec![Value::string(r"C:\")]).unwrap();
-    assert_eq!(value.as_utf8_str(), Some("C:/"));
+    // GNU `dostounix_filename` (src/w32.c:2496-2526) lowercases drive letters.
+    assert_eq!(value.as_utf8_str(), Some("c:/"));
 }
 
 #[cfg(windows)]
@@ -2326,10 +2474,10 @@ fn windows_drive_root_is_file_truename_recursion_root() {
     crate::test_utils::init_test_tracing();
     let filename = neovm_value::heap_types::LispString::from_utf8("D:/");
     let dirfile = lisp_directory_file_name(&filename);
-    assert_eq!(dirfile.as_utf8_str(), Some("D:/"));
+    assert_eq!(dirfile.as_utf8_str(), Some("d:/"));
 
     let value = call_fileio_builtin!(builtin_file_truename, vec![Value::string("D:/")]).unwrap();
-    assert_eq!(value.as_utf8_str(), Some("D:/"));
+    assert_eq!(value.as_utf8_str(), Some("d:/"));
 }
 
 #[test]
@@ -3521,7 +3669,7 @@ fn test_builtin_file_name_ops() {
         );
         assert_eq!(
             result.unwrap().as_utf8_str(),
-            Some("D:/a/neomacs/neomacs/lisp/international/")
+            Some("d:/a/neomacs/neomacs/lisp/international/")
         );
     }
 
@@ -10045,7 +10193,7 @@ fn core_lexical_resolver_aliases_share_lower_definition_and_visible_directory() 
 
     let mut context = crate::test_utils::new_context();
     let base = if cfg!(windows) {
-        "C:/resolve-lexical/"
+        "c:/resolve-lexical/"
     } else {
         "/resolve-lexical/"
     };
