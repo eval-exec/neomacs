@@ -1435,7 +1435,6 @@ fn core_listed_font_entity_preview(
             entity.driver,
             None,
         ),
-        driver: entity.driver,
         pixel_size: match size {
             PlatformFontSize::Scalable => Some(0),
             PlatformFontSize::Fixed { device_ppem_26_6 } => Some(device_ppem_26_6 >> 6),
@@ -1479,7 +1478,6 @@ fn core_visit_listed_font_entities(
             &mut |entity| {
                 let size = entity.matched.metadata.size;
                 result.push(neovm_core::emacs_core::eval::ListedFontEntity {
-                    driver: entity.driver,
                     pixel_size: match size {
                         PlatformFontSize::Scalable => Some(0),
                         PlatformFontSize::Fixed { device_ppem_26_6 } => Some(device_ppem_26_6 >> 6),
@@ -3115,7 +3113,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         };
         let constraints =
             |query: &neovm_core::emacs_core::eval::FontSpecListQuery| FontEntityListConstraints {
-                driver: query.driver,
+                driver: query.specification.driver,
                 foundry: query
                     .foundry
                     .as_ref()

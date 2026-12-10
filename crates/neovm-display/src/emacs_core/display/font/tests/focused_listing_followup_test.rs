@@ -73,7 +73,6 @@ fn focused_listing_unknown_width_does_not_leave_a_synthetic_legacy_zero() {
     };
     let entity = listed_font_entity(&neovm_eval::emacs_core::eval::ListedFontEntity {
         font: font.clone(),
-        driver: Some(intern("ftcrhb")),
         pixel_size: Some(16),
         average_width: None,
     });
@@ -89,7 +88,6 @@ fn focused_listing_unknown_width_does_not_leave_a_synthetic_legacy_zero() {
     );
     let known = listed_font_entity(&neovm_eval::emacs_core::eval::ListedFontEntity {
         font,
-        driver: Some(intern("ftcrhb")),
         pixel_size: Some(0),
         average_width: Some(0),
     });

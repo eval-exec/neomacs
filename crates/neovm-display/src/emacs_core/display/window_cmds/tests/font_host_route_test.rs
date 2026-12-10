@@ -248,7 +248,6 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
                     spacing: Some(100),
                     postscript_name: None,
                 },
-                driver: Some(neovm_value::intern::intern("neo-driver")),
                 pixel_size: Some(0),
                 average_width: Some(0),
             };
