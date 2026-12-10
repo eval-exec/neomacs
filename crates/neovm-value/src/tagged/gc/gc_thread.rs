@@ -2149,13 +2149,24 @@ unsafe fn attach_store_protocol(root: std::ptr::NonNull<TaggedHeap>) {
 }
 
 impl TaggedHeap {
-    /// Whether any `CollectionReads` observation certificate is currently
-    /// leased against this heap's canonical `ObservationWorld`.
+    /// Whether any `CollectionReads` observation certificate (memo or pinned)
+    /// or active capture is currently live against this heap's canonical
+    /// `ObservationWorld`.
     #[cold]
     pub fn has_live_observation_certificates(&self) -> bool {
         self._satb_layout_reserve
             .existing_observations()
             .is_some_and(|owner| owner.has_live_certificates())
+    }
+
+    /// Whether any non-memo (`CertificateHolder::Pinned`) `CollectionReads`
+    /// certificate or active capture is currently live against this heap's
+    /// canonical `ObservationWorld`.
+    #[cold]
+    pub fn has_live_pinned_observation_certificates(&self) -> bool {
+        self._satb_layout_reserve
+            .existing_observations()
+            .is_some_and(|owner| owner.has_live_pinned_certificates())
     }
 
     /// Called through a legitimate loan before collector admission or Drop.

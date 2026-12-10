@@ -125,6 +125,9 @@ static ERA_OPEN_ATTEMPTS: std::sync::atomic::AtomicUsize = std::sync::atomic::At
 static KEEPER_SPAWNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(test)]
+static ERA_OPEN_PARKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
 pub(crate) fn era_open_attempts_for_test() -> usize {
     ERA_OPEN_ATTEMPTS.load(Ordering::Relaxed)
 }
@@ -132,6 +135,11 @@ pub(crate) fn era_open_attempts_for_test() -> usize {
 #[cfg(test)]
 pub(crate) fn keeper_spawns_for_test() -> usize {
     KEEPER_SPAWNS.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+pub(crate) fn era_open_parks_for_test() -> usize {
+    ERA_OPEN_PARKS.load(Ordering::Relaxed)
 }
 
 #[cfg(test)]
@@ -1805,16 +1813,15 @@ impl Context {
             crate::emacs_core::jit::cache::drain_ready_pending(Some(self));
         }
 
-        // B16 / MEDIUM-2 pre-side-effect fast check: if a `CollectionReads`
-        // certificate is currently live and neither display authority nor
-        // buffer word-wrap caches hold releasable memoization certificates,
-        // return `ObservationCertificatesHeld` immediately with zero seat
-        // parking, zero drain, zero keeper OS thread spawn, and zero
-        // `function_epoch` invalidation.
-        if self.tagged_heap.has_live_observation_certificates()
-            && self.world_lease().display_authority().is_none()
-            && !self.edit.buffers.has_any_word_wrap_policy_cache()
-        {
+        // B16 / MEDIUM-2 pre-side-effect pinned-certificate check: if any
+        // non-memo (`CertificateHolder::Pinned`) observation certificate or
+        // active capture is live, return `ObservationCertificatesHeld`
+        // immediately with zero `close_alloc_regions`, zero seat parking, zero
+        // drain, zero full-heap walk, zero memo-cache eviction, zero keeper
+        // spawn, and zero `function_epoch` invalidation — even when
+        // `DisplayAuthority` and memoized layout/query/word-wrap caches are
+        // active.
+        if self.tagged_heap.has_live_pinned_observation_certificates() {
             return Err(LiveEraOpenError::ObservationCertificatesHeld);
         }
 
@@ -1825,6 +1832,9 @@ impl Context {
         if self.prepare_parked_root_retirement().is_err() {
             return Err(LiveEraOpenError::DrainFailed);
         }
+
+        #[cfg(test)]
+        ERA_OPEN_PARKS.fetch_add(1, Ordering::Relaxed);
 
         // SAFETY: `LiveEraOpenGuard` unconditionally resumes `parked` onto `self`
         // on every success, error, and panic-unwind exit path.
@@ -2333,8 +2343,17 @@ impl Context {
         }
 
         // Open the live era on first opt-in (or reuse an already-open era).
-        self.ensure_live_parallel_era()
-            .map_err(SpawnParallelError::Refused)?;
+        // Latch permanent refusals (e.g. `HeapInvariantViolated`) on the batch
+        // path too so subsequent `neomacs-make-parallel-thread` calls do not
+        // redo park, drain, and full-heap preflight.
+        if let Err(err) = self.ensure_live_parallel_era() {
+            if let super::between_commands::EraOpenErrorClass::Permanent(refusal) =
+                super::between_commands::classify_era_open_error(err)
+            {
+                self.record_activation_refusal(refusal);
+            }
+            return Err(SpawnParallelError::Refused(err));
+        }
 
         // Create the ordinary Lisp thread object.
         let current = self.edit.buffers.current_buffer_id();

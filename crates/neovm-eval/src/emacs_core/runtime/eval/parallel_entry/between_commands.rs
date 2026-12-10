@@ -453,9 +453,10 @@ impl Context {
         }
 
         // B16 / MEDIUM-2: honor exponential backoff skips while a leaked
-        // observation certificate remains live. If the certificate has already
-        // been dropped, clear backoff immediately so activation recovers on the
-        // very next quiescent boundary.
+        // pinned observation certificate remains live. Releasable memo
+        // certificates (re-leased by redisplay) do not count, so clearing the
+        // pinned certificate resumes activation on the very next quiescent
+        // boundary without waiting for the backoff countdown to expire.
         {
             let mut state = self.world_lease().lock_parallel_activation();
             if let ParallelActivationState::PendingUpgrade {
@@ -464,7 +465,7 @@ impl Context {
             } = &mut *state
                 && *obs_cert_skip_remaining > 0
             {
-                if self.tagged_heap.has_live_observation_certificates() {
+                if self.tagged_heap.has_live_pinned_observation_certificates() {
                     *obs_cert_skip_remaining -= 1;
                     return;
                 }
@@ -579,7 +580,7 @@ impl Context {
         }
     }
 
-    fn record_activation_refusal(&self, refusal: ActivationRefusal) {
+    pub(super) fn record_activation_refusal(&self, refusal: ActivationRefusal) {
         tracing::warn!(
             ?refusal,
             "E7-P.2 BetweenCommands activation permanently refused; falling back to Baton"

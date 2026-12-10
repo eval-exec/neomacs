@@ -96,9 +96,11 @@ fn era_open_and_teardown_release_display_authority_and_word_wrap_certificates() 
 
     let mut ctx =
         Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
-    let (_, display_cert) = collection_reads::capture(|| ());
+    let (_, display_cert) =
+        collection_reads::capture_for_memo(collection_reads::ReleasableMemoKind::Layout, || ());
     let display_cert = display_cert.expect("canonical pre-era display certificate");
-    let (_, wrap_cert) = collection_reads::capture(|| ());
+    let (_, wrap_cert) =
+        collection_reads::capture_for_memo(collection_reads::ReleasableMemoKind::WordWrap, || ());
     let wrap_cert = wrap_cert.expect("canonical pre-era word-wrap certificate");
 
     let authority = Rc::new(CertAuthority {
@@ -189,7 +191,8 @@ fn era_open_and_teardown_release_display_authority_and_word_wrap_certificates() 
     );
 
     // Re-populate an era-minted certificate to prove teardown releases it too.
-    let (_, era_cert) = collection_reads::capture(|| ());
+    let (_, era_cert) =
+        collection_reads::capture_for_memo(collection_reads::ReleasableMemoKind::Layout, || ());
     *authority.held.borrow_mut() = era_cert;
     ctx.green_teardown();
     assert!(

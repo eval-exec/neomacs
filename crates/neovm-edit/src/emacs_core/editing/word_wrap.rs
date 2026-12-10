@@ -134,9 +134,12 @@ impl CachedWordWrapPolicy {
     pub fn new(
         table: usize,
         reclamation: u64,
-        dependencies: CollectionReads,
+        mut dependencies: CollectionReads,
         policy: WordWrapPolicy,
     ) -> Self {
+        dependencies.mark_releasable_memo(
+            neovm_value::tagged::collection_reads::ReleasableMemoKind::WordWrap,
+        );
         Self {
             source: CategoryProjectionSource { table, reclamation },
             dependencies,
