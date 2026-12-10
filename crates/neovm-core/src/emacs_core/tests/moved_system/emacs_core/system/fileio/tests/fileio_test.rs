@@ -2280,7 +2280,17 @@ fn builtin_make_symbolic_link_directory_target_uses_target_basename() {
 
     let link = dst_dir.join("source.txt");
     assert!(link.exists());
-    assert_eq!(fs::read_link(&link).unwrap(), target);
+    let linked = fs::read_link(&link).unwrap();
+    // GNU `symlink(2)` stores the target bytes verbatim. `Path` equality
+    // folds `.` and repeated separators, so the Unix row keeps the byte
+    // comparison. Windows compares the decoded path.
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        assert_eq!(linked.as_os_str().as_bytes(), target.as_os_str().as_bytes());
+    }
+    #[cfg(windows)]
+    assert_eq!(linked, target);
 
     let _ = fs::remove_dir_all(&dir);
 }
