@@ -3147,6 +3147,46 @@ fn exposed_ranges_skip_unrelated_nodes() {
 }
 
 #[test]
+fn seated_interval_answers_bounded_exposure_queries_without_descent() {
+    let key = Value::symbol("face");
+    let table = TextPropertyTable::from_interval_runs_preserving_shape(
+        (0..3)
+            .map(|index| {
+                IntervalRun::new_in_char_range(
+                    CharRange::from_usize(index * 4, (index + 1) * 4),
+                    Value::list(vec![key, Value::fixnum(index as i64)]),
+                )
+            })
+            .collect(),
+    );
+    table.expose_properties_plist_at_char_pos(CharPos0::new(5));
+
+    // A point read has already seated the first interval. Its exclusive end
+    // borders the exposed interval, which matters only once the query enters it.
+    assert!(table.intervals.find_id(CharPos0::new(1)).is_some());
+    table.intervals.exposed_search_visits.set(0);
+    assert!(table.plist_facts_are_current_in_range(CharRange::from_usize(1, 4)));
+    assert_eq!(table.intervals.exposed_search_visits.get(), 0);
+    assert!(!table.plist_facts_are_current_in_range(CharRange::from_usize(1, 5)));
+
+    // The syntax refill has already read the live interval at this point.
+    // The coalesced run must stop at its edge without searching the tree again.
+    assert!(table.intervals.find_id(CharPos0::new(5)).is_some());
+    table.intervals.exposed_search_visits.set(0);
+    assert_eq!(
+        table.syntax_prop_free_run_end(CharPos0::new(5), CharPos0::new(11)),
+        CharPos0::new(8)
+    );
+    assert_eq!(table.intervals.exposed_search_visits.get(), 0);
+
+    // The same seat must see a newly exposed spine without a geometry edit.
+    table.expose_properties_plist_at_char_pos(CharPos0::new(1));
+    table.intervals.exposed_search_visits.set(0);
+    assert!(!table.plist_facts_are_current_in_range(CharRange::from_usize(1, 4)));
+    assert_eq!(table.intervals.exposed_search_visits.get(), 0);
+}
+
+#[test]
 fn exposed_ranges_follow_shifts_and_compaction_remaps_sparse_ids() {
     let mut table = TextPropertyTable::new();
     table.put_property_in_char_range(CharRange::from_usize(0, 2), Value::symbol("left"), Value::T);
@@ -3161,7 +3201,7 @@ fn exposed_ranges_follow_shifts_and_compaction_remaps_sparse_ids() {
     original.expose_plist_at(id);
     original.insert_default_at(CharPos0::ZERO, CharLen::new(3));
     assert_eq!(
-        original.exposed_range_at_or_after(CharPos0::ZERO),
+        original.exposed_range_in(CharRange::from_usize(0, 7)),
         Some(CharRange::from_usize(5, 7))
     );
     original.compact(original.live_node_count());

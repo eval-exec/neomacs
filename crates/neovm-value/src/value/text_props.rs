@@ -1492,8 +1492,31 @@ impl IntervalTree {
         }
     }
 
-    fn exposed_range_at_or_after(&self, pos: CharPos0) -> Option<CharRange> {
-        self.first_exposed_range(self.root, CharPos0::ZERO, pos)
+    /// Return the full bounds of the first exposed interval touching the query.
+    fn exposed_range_in(&self, range: CharRange) -> Option<CharRange> {
+        debug_assert!(!range.is_empty());
+        let root = self.root?;
+        if !self.nodes[root].subtree_exposed.get() {
+            return None;
+        }
+        let pos = range.start();
+        // A nearby point read may already have seated the query's start.
+        // The position memo covers only geometry. Read the node's current
+        // exposure, which can change without moving any interval boundary.
+        if self.cache_gen.get() == self.version.load(Ordering::Relaxed) {
+            let start = CharPos0::new(self.cache_start.load(Ordering::Relaxed));
+            let end = CharPos0::new(self.cache_end.load(Ordering::Relaxed));
+            if start <= pos && pos < end {
+                if self.nodes[self.cache_id.load()].plist_is_exposed() {
+                    return Some(CharRange::new(start, end));
+                }
+                if range.end() <= end {
+                    return None;
+                }
+            }
+        }
+        self.first_exposed_range(Some(root), CharPos0::ZERO, pos)
+            .filter(|exposed| exposed.start() < range.end())
     }
 
     /// Find the first exposed interval whose end is past `pos`. The
@@ -4379,10 +4402,7 @@ impl TextPropertyTable {
         self.plist_revisions.typed_writes_are_current()
             && self.plist_revisions.exposures_are_current()
             && ((syntax_only && self.intervals.exposed_plists_are_syntax_neutral())
-                || self
-                    .intervals
-                    .exposed_range_at_or_after(range.start())
-                    .is_none_or(|exposed| range.end() <= exposed.start()))
+                || self.intervals.exposed_range_in(range).is_none())
     }
 
     /// True when `name` is not provably absent from every interval. Used by
@@ -5183,7 +5203,7 @@ impl TextPropertyTable {
         if !self.plist_revisions.typed_writes_are_current() {
             return self.next_watched_property_state_change(pos, cap, &syntax_relevant_names());
         }
-        let cap = match self.intervals.exposed_range_at_or_after(pos) {
+        let cap = match self.intervals.exposed_range_in(CharRange::new(pos, cap)) {
             Some(exposed) if exposed.start() <= pos => {
                 // Resolve the live interval, then refill at its edge.
                 return cap.min(exposed.end());
