@@ -59,7 +59,15 @@ fn oracle_profile_pins_every_host_keyed_input() {
         ["LANGUAGE", "EMACSLOADPATH", "SHELL", "ESHELL"]
     );
     #[cfg(not(windows))]
-    assert_eq!(environment.removed_vars(), ["LANGUAGE", "EMACSLOADPATH"]);
+    {
+        assert_eq!(environment.removed_vars(), ["LANGUAGE", "EMACSLOADPATH"]);
+        assert!(
+            !pairs
+                .iter()
+                .any(|(name, _)| *name == "NEOMACS_W32_ISOLATED_CLIPBOARD"),
+            "the desktop-clipboard pin is Windows-only"
+        );
+    }
 }
 
 #[cfg(windows)]
@@ -93,6 +101,14 @@ fn windows_oracle_command_removes_ambient_shell_and_eshell() {
         "in-process lisp_environment_form must preserve startup-synthesized SHELL"
     );
     assert!(form.contains("(setenv \"ESHELL\" nil)"));
+    let pairs = environment.env_pairs();
+    assert!(
+        pairs
+            .iter()
+            .any(|(name, value)| { *name == "NEOMACS_W32_ISOLATED_CLIPBOARD" && value == "1" }),
+        "Windows canonical command must isolate the desktop clipboard"
+    );
+    assert!(form.contains("(setenv \"NEOMACS_W32_ISOLATED_CLIPBOARD\" \"1\")"));
 }
 
 #[test]
@@ -375,6 +391,7 @@ fn every_profile_pair_is_a_typed_pin() {
         CanonicalPin::TestWorkspaceRoot,
         CanonicalPin::TestScratchRoot,
         CanonicalPin::MimeTypes,
+        CanonicalPin::W32IsolatedClipboard,
     ] {
         for name in pin.names() {
             assert!(names.insert(*name), "{name} is owned by two pins");

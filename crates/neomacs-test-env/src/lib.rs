@@ -213,6 +213,9 @@ pub enum CanonicalPin {
     TestScratchRoot,
     /// `MIMETYPES` (the suite's own mailcap database).
     MimeTypes,
+    /// `NEOMACS_W32_ISOLATED_CLIPBOARD` (Windows test editors stay off the
+    /// desktop clipboard; `0` is the real-clipboard opt-out).
+    W32IsolatedClipboard,
 }
 
 impl CanonicalPin {
@@ -241,6 +244,7 @@ impl CanonicalPin {
             Self::TestWorkspaceRoot => &["NEOMACS_TEST_WORKSPACE_ROOT"],
             Self::TestScratchRoot => &["NEOMACS_TEST_SCRATCH_ROOT"],
             Self::MimeTypes => &["MIMETYPES"],
+            Self::W32IsolatedClipboard => &["NEOMACS_W32_ISOLATED_CLIPBOARD"],
         }
     }
 
@@ -269,6 +273,7 @@ impl CanonicalPin {
             "NEOMACS_TEST_WORKSPACE_ROOT" => Some(Self::TestWorkspaceRoot),
             "NEOMACS_TEST_SCRATCH_ROOT" => Some(Self::TestScratchRoot),
             "MIMETYPES" => Some(Self::MimeTypes),
+            "NEOMACS_W32_ISOLATED_CLIPBOARD" => Some(Self::W32IsolatedClipboard),
             _ => None,
         }
     }
@@ -601,6 +606,14 @@ impl CanonicalEnvironment {
             }
             CanonicalProfile::Tui => {}
         }
+        // Every spawned test editor on Windows must stay off the desktop
+        // clipboard. `0` is the opt-out used by `clipboard_windows.rs`, the
+        // one test that has to read and write the real clipboard. The
+        // in-process evaluator does not honor this through `setenv`: the
+        // backend is chosen from the process environment at first use, and
+        // `test-support` builds select the in-memory backend themselves.
+        #[cfg(windows)]
+        pairs.push(("NEOMACS_W32_ISOLATED_CLIPBOARD", OsString::from("1")));
         pairs
     }
 
