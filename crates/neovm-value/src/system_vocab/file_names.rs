@@ -23,8 +23,7 @@ use crate::heap_types::LispString;
 ///
 /// Safe on Emacs multibyte/UTF-8 bytes because ASCII bytes `0x00..=0x7F` never
 /// appear as continuation bytes of any multibyte sequence.
-#[cfg(any(windows, test))]
-fn dostounix_filename_bytes(bytes: &mut [u8]) {
+pub fn dostounix_filename_bytes(bytes: &mut [u8]) {
     if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_uppercase() {
         bytes[0] = bytes[0].to_ascii_lowercase();
     }
@@ -35,11 +34,23 @@ fn dostounix_filename_bytes(bytes: &mut [u8]) {
     }
 }
 
-#[cfg(any(windows, test))]
-fn dostounix_filename_str(input: &str) -> String {
-    let mut bytes = input.as_bytes().to_vec();
-    dostounix_filename_bytes(&mut bytes);
-    String::from_utf8(bytes).expect("ASCII-only dostounix normalization preserves UTF-8")
+/// String twin of [`dostounix_filename_bytes`].
+pub fn dostounix_filename_str(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars();
+    if let Some(first) = chars.next() {
+        if first.is_ascii_uppercase() && chars.as_str().starts_with(':') {
+            out.push(first.to_ascii_lowercase());
+        } else if first == '\\' {
+            out.push('/');
+        } else {
+            out.push(first);
+        }
+        for ch in chars {
+            out.push(if ch == '\\' { '/' } else { ch });
+        }
+    }
+    out
 }
 
 /// Strip a Windows verbatim path prefix (`\\?\C:\...` -> `C:\...`,

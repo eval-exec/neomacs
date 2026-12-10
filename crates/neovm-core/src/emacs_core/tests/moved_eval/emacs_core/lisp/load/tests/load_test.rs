@@ -15948,17 +15948,45 @@ fn exec_path_dirs_split_on_semicolon_and_normalize_separators() {
     let dirs = super::exec_path_dirs_from_os(Some(OsString::from(
         r"C:\Windows\system32;C:\Program Files\Git\cmd;",
     )));
-    // Split on ';' (not ':' — drive letters must survive), backslashes
-    // normalized to '/' and drive letter lowercased (dostounix_filename,
-    // src/w32.c:2496-2526), trailing empty -> ".".
+    // Split on ';' (not ':' — drive letters must survive); GNU decode_env_path
+    // (src/emacs.c:3346) runs dostounix_filename once on the whole joined PATH
+    // before splitting, so every '\' becomes '/' while only the first
+    // element's drive letter is lowercased. Trailing empty -> ".".
     assert_eq!(
         dirs,
         vec![
             "c:/Windows/system32".to_string(),
-            "c:/Program Files/Git/cmd".to_string(),
+            "C:/Program Files/Git/cmd".to_string(),
             ".".to_string(),
         ]
     );
+    // When the joined PATH starts with ';', byte 0 is not a drive letter so no
+    // element's drive letter is lowercased.
+    let leading_empty =
+        super::exec_path_dirs_from_os(Some(OsString::from(r";C:\Program Files\Git\cmd")));
+    assert_eq!(
+        leading_empty,
+        vec![".".to_string(), "C:/Program Files/Git/cmd".to_string()]
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn runtime_load_path_entries_from_os_matches_gnu_decode_env_path() {
+    use std::ffi::OsString;
+    let _eval = crate::test_utils::new_context();
+    let lisp_dir = std::path::Path::new(r"C:\neomacs\lisp");
+    let entries = neovm_eval::emacs_core::load::runtime_load_path_entries_from_os(
+        lisp_dir,
+        Some(OsString::from(r"C:\Extra\One;D:\Extra\Two")),
+        &[],
+    );
+    let strings: Vec<String> = entries
+        .iter()
+        .filter_map(|v| v.as_utf8_str().map(str::to_string))
+        .collect();
+    assert_eq!(strings[0], "c:/Extra/One");
+    assert_eq!(strings[1], "D:/Extra/Two");
 }
 
 #[test]
