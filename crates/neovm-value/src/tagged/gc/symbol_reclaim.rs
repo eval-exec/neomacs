@@ -185,7 +185,10 @@ impl TaggedHeap {
             || self.is_partition_first_cycle();
         let mut pushed_children = false;
         reclaim_lock.visit_heap_only_names(heap_id, |id, birth, name_val| {
-            if keep_all || birth >= cycle_start || self.marked_symbols.contains(id) {
+            if keep_all
+                || birth.is_none_or(|b| b >= cycle_start)
+                || self.marked_symbols.contains(id)
+            {
                 self.debug_assert_heap_tag_matches_header(name_val, "heap-only-symbol-name");
                 if self.mark_string_value(name_val) {
                     pushed_children = true;
@@ -317,6 +320,21 @@ impl TaggedHeap {
     #[doc(hidden)]
     pub fn released_symbol_count(&self) -> u64 {
         self.symbol_reclaim.released
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_value_marked_for_test(&self, value: TaggedValue) -> bool {
+        self.is_value_marked(value)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mark_all_for_test(&mut self) {
+        self.mark_all();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn verify_marked_objects_owned_for_test(&self) -> usize {
+        self.verify_marked_objects_owned()
     }
 }
 

@@ -2020,22 +2020,6 @@ impl TaggedHeap {
         self.finalize_collection(stopped, mark_us, bytes_before, t0);
     }
 
-    /// Post-mark adapters shared by `complete_collection` and
-    /// `incremental_finish`.
-    ///
-    /// The order is fixed: ephemeron fixpoint, doomed finalizers, fixpoint,
-    /// weak sweep, the explicit reclaims, then the uninterned-symbol
-    /// condemnation, which reads the final symbol marks. This method is the only
-    /// caller of those steps, except the era path's test permit, which still
-    /// calls `mark_and_sweep_weak_tables` by itself.
-    ///
-    /// Does not run `mark_all_on_gc_thread` or `finalize_collection`. Does
-    /// not run queued Lisp finalizers or host destroy. Empty explicit maps
-    /// reclaim nothing.
-    ///
-    /// Returns the microseconds spent in the finalizer scan and the weak
-    /// sweep, so incremental termination can keep its handshake split. The
-    /// ephemeron fixpoints and the reclaims sit outside those two timers.
     /// Same as [`Self::is_value_marked`], consulting `reclaim_lock` for
     /// symbol canonicality so weak-table mark/sweep never re-locks the symbol
     /// registry while `finish_stopped_mark_adapters` holds the write guard.
@@ -2053,6 +2037,23 @@ impl TaggedHeap {
         self.is_value_marked(value)
     }
 
+    /// Post-mark adapters shared by `complete_collection` and
+    /// `incremental_finish`.
+    ///
+    /// The order is fixed: ephemeron fixpoint, doomed finalizers, fixpoint,
+    /// weak sweep, the uninterned-symbol condemnation (which reads the final
+    /// symbol marks under the already-held `SymbolReclaimLock`), then the
+    /// explicit reclaims. This method is the only caller of those steps,
+    /// except the era path's test permit, which still calls
+    /// `mark_and_sweep_weak_tables` by itself.
+    ///
+    /// Does not run `mark_all_on_gc_thread` or `finalize_collection`. Does
+    /// not run queued Lisp finalizers or host destroy. Empty explicit maps
+    /// reclaim nothing.
+    ///
+    /// Returns the microseconds spent in the finalizer scan and the weak
+    /// sweep, so incremental termination can keep its handshake split. The
+    /// ephemeron fixpoints and the reclaims sit outside those two timers.
     pub(super) fn finish_stopped_mark_adapters(&mut self) -> (u64, u64) {
         assert!(
             !self.has_unfinished_concurrent_mark(),

@@ -9,8 +9,9 @@
 //!    heap that created it and a birth sequence number.
 //! 2. Condemnation: at the end of a full collection's mark, that heap hands
 //!    over every collectable symbol of its own that was born before the cycle
-//!    started and is unmarked ([`condemn_unmarked_symbols`]). A condemned
-//!    symbol leaves the collectable set, so no later cycle condemns it again.
+//!    started and is unmarked ([`SymbolReclaimLock::condemn_unmarked`]). A
+//!    condemned symbol leaves the collectable set, so no later cycle condemns
+//!    it again.
 //! 3. Release: the World resets the obarray cells of the condemned symbols it
 //!    can release and returns them here ([`release_unreached_slots`]). The
 //!    registry drops their name objects and puts their ids on the free list
@@ -20,6 +21,17 @@
 //! not intern a permanent `StringInterner` atom on creation, so repeated unique
 //! uninterned names leak zero process-global atoms. Canonical/interned symbols
 //! and legacy `&'static` name readers use deduplicated process-lifetime atoms.
+//!
+//! # Cross-heap ownership contract
+//!
+//! A [`SymbolLifetime::Collectable`] uninterned symbol belongs to its birth
+//! [`TaggedHeap`]. Reading its name from a foreign heap pins it permanent
+//! (keeping its exact `HeapOnly` name alive across any in-flight collection on
+//! the birth heap via [`BirthState::PinnedAwaitingBirthScan`]). Holding a bare
+//! uninterned `SymId` as an immediate on a second `TaggedHeap` without pinning
+//! it (via a name read or explicit `pin_collectable_symbol`) is unsupported
+//! because only the birth heap's collector traces its symbols; in the shipped
+//! runtime all green/parallel owners of a World share one `TaggedHeap`.
 
 use super::*;
 use rustc_hash::FxHashSet;
@@ -40,6 +52,59 @@ static LIVE_HEAP_ONLY_SYMBOLS: AtomicUsize = AtomicUsize::new(0);
 /// consulting TLS or the global symbol registry.
 static FIRST_COLLECTABLE_SYM_ID: AtomicU32 = AtomicU32::new(u32::MAX);
 
+#[cfg(debug_assertions)]
+static SYMBOL_RECLAIM_WRITE_OWNER: parking_lot::Mutex<Option<std::thread::ThreadId>> =
+    parking_lot::Mutex::new(None);
+
+/// Debug tripwire asserting that the current thread does not already hold
+/// [`SymbolReclaimLock`]'s exclusive write guard on `global_symbol_registry()`.
+///
+/// With `parking_lot::RwLock`, re-entering `read()` or `read_recursive()` from
+/// the thread that holds a write guard deadlocks; failing loudly in debug
+/// builds catches any future regression in `finish_stopped_mark_adapters`.
+#[inline]
+pub(super) fn debug_assert_not_holding_reclaim_write_lock(caller: &str) {
+    #[cfg(debug_assertions)]
+    {
+        let owner = *SYMBOL_RECLAIM_WRITE_OWNER.lock();
+        debug_assert_ne!(
+            owner,
+            Some(std::thread::current().id()),
+            "re-entrant symbol registry read in `{caller}` while current thread holds SymbolReclaimLock write guard"
+        );
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = caller;
+}
+
+struct HeldSymbolReclaimWriteGuard {
+    guard: parking_lot::RwLockWriteGuard<'static, SymbolRegistry>,
+}
+
+impl HeldSymbolReclaimWriteGuard {
+    fn new(guard: parking_lot::RwLockWriteGuard<'static, SymbolRegistry>) -> Self {
+        #[cfg(debug_assertions)]
+        {
+            *SYMBOL_RECLAIM_WRITE_OWNER.lock() = Some(std::thread::current().id());
+        }
+        Self { guard }
+    }
+}
+
+impl Drop for HeldSymbolReclaimWriteGuard {
+    fn drop(&mut self) {
+        #[cfg(debug_assertions)]
+        {
+            *SYMBOL_RECLAIM_WRITE_OWNER.lock() = None;
+        }
+    }
+}
+
+enum SymbolReclaimLockInner {
+    Locked(HeldSymbolReclaimWriteGuard),
+    KeepAll,
+}
+
 /// Collector-side registry lock held across `finish_stopped_mark_adapters`.
 ///
 /// Decides contention ONCE at the start of the post-mark adapters before
@@ -53,10 +118,15 @@ static FIRST_COLLECTABLE_SYM_ID: AtomicU32 = AtomicU32::new(u32::MAX);
 ///   symbol cell and `HeapOnly` name string belonging to this heap is marked
 ///   inside the ordinary ephemeron/weak fixpoint before weak sweep runs, and
 ///   condemnation is skipped until a later cycle.
-pub(crate) enum SymbolReclaimLock {
-    Locked(parking_lot::RwLockWriteGuard<'static, SymbolRegistry>),
-    KeepAll,
-}
+///
+/// # Re-entrancy invariant
+///
+/// While a `Locked` guard is live on the current thread, nothing called within
+/// `finish_stopped_mark_adapters` may lock `global_symbol_registry()` directly
+/// (neither `read()`, `read_recursive()`, nor `write()`). All collector-side
+/// queries inside that window MUST route through `&SymbolReclaimLock`. In debug
+/// builds, [`debug_assert_not_holding_reclaim_write_lock`] enforces this rule.
+pub(crate) struct SymbolReclaimLock(SymbolReclaimLockInner);
 
 impl SymbolReclaimLock {
     /// Acquire the registry lock for `finish_stopped_mark_adapters`.
@@ -64,11 +134,13 @@ impl SymbolReclaimLock {
     /// attempt a write lock.
     pub(crate) fn acquire_for_gc(can_condemn: bool) -> Self {
         if !can_condemn {
-            return Self::KeepAll;
+            return Self(SymbolReclaimLockInner::KeepAll);
         }
         match global_symbol_registry().try_write() {
-            Some(guard) => Self::Locked(guard),
-            None => Self::KeepAll,
+            Some(guard) => Self(SymbolReclaimLockInner::Locked(
+                HeldSymbolReclaimWriteGuard::new(guard),
+            )),
+            None => Self(SymbolReclaimLockInner::KeepAll),
         }
     }
 
@@ -77,34 +149,41 @@ impl SymbolReclaimLock {
     /// alive across the imminent sweep.
     #[inline]
     pub(crate) fn keep_all(&self) -> bool {
-        matches!(self, Self::KeepAll)
+        matches!(self.0, SymbolReclaimLockInner::KeepAll)
     }
 
     /// Check whether `id` is canonical without re-locking when `Locked`, or
     /// via `read_recursive()` when `KeepAll`.
     #[inline]
     pub(crate) fn is_canonical_id(&self, id: SymId) -> bool {
-        match self {
-            Self::Locked(registry) => registry.is_canonical_id(id),
-            Self::KeepAll => is_canonical_id_for_gc(id),
+        match &self.0 {
+            SymbolReclaimLockInner::Locked(held) => held.guard.is_canonical_id(id),
+            SymbolReclaimLockInner::KeepAll => is_canonical_id_for_gc(id),
         }
     }
 
-    /// Visit every live `HeapOnly` collectable symbol born on `heap` without
-    /// re-locking when `Locked`, or via `read_recursive()` when `KeepAll`.
+    /// Visit every live `HeapOnly` collectable or pending-pin symbol born on
+    /// `heap` without re-locking when `Locked`, or via `read_recursive()` when
+    /// `KeepAll`.
+    ///
+    /// Passes `Some(birth)` for still-collectable symbols and `None` for
+    /// symbols pinned mid-cycle ([`BirthState::PinnedAwaitingBirthScan`]) whose
+    /// exact heap name string must be marked unconditionally on this cycle.
     pub(crate) fn visit_heap_only_names(
         &self,
         heap: usize,
-        visit: impl FnMut(SymId, SymbolBirth, TaggedValue),
+        visit: impl FnMut(SymId, Option<SymbolBirth>, TaggedValue),
     ) {
         if live_heap_only_symbol_count() == 0 {
             return;
         }
-        match self {
-            Self::Locked(registry) => {
-                registry.visit_heap_only_names(SymbolNameHeapId(heap), visit);
+        match &self.0 {
+            SymbolReclaimLockInner::Locked(held) => {
+                held.guard
+                    .visit_heap_only_names(SymbolNameHeapId(heap), visit);
             }
-            Self::KeepAll => {
+            SymbolReclaimLockInner::KeepAll => {
+                debug_assert_not_holding_reclaim_write_lock("visit_heap_only_names");
                 let registry = global_symbol_registry().read_recursive();
                 registry.visit_heap_only_names(SymbolNameHeapId(heap), visit);
             }
@@ -112,18 +191,20 @@ impl SymbolReclaimLock {
     }
 
     /// Condemn every unreached collectable symbol born on `heap` before
-    /// `cycle_start` when `Locked`; no-op when `KeepAll`.
+    /// `cycle_start` (and drain any [`BirthState::PinnedAwaitingBirthScan`]
+    /// entries whose names were just marked) when `Locked`; no-op when `KeepAll`.
     pub(crate) fn condemn_unmarked(
         &mut self,
         heap: usize,
         cycle_start: SymbolBirth,
         is_marked: impl FnMut(SymId) -> bool,
     ) -> Vec<(SymId, SymbolBirth)> {
-        match self {
-            Self::Locked(registry) => {
-                registry.condemn_unmarked(SymbolNameHeapId(heap), cycle_start, is_marked)
+        match &mut self.0 {
+            SymbolReclaimLockInner::Locked(held) => {
+                held.guard
+                    .condemn_unmarked(SymbolNameHeapId(heap), cycle_start, is_marked)
             }
-            Self::KeepAll => Vec::new(),
+            SymbolReclaimLockInner::KeepAll => Vec::new(),
         }
     }
 }
@@ -143,11 +224,27 @@ static FREE_SYMBOL_ID_COUNT: AtomicUsize = AtomicUsize::new(0);
 #[doc(hidden)]
 pub struct SymbolBirth(u64);
 
+/// Lifecycle state of an entry in `CollectableSymbols::births`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum BirthState {
+    /// Normal collectable uninterned symbol eligible for condemnation if
+    /// unmarked on its birth heap.
+    Collectable,
+    /// A `HeapOnly` symbol that was pinned permanent (e.g. by a foreign heap
+    /// calling `materialize_symbol_name_value`), possibly AFTER the birth heap
+    /// already snapshotted `name_value_roots` for an in-flight collection.
+    /// Retained in `births` (keeping `LIVE_HEAP_ONLY_SYMBOLS` non-zero) until
+    /// the birth heap's `visit_heap_only_names` marks its exact `StringObj`
+    /// unconditionally and its `Locked` `condemn_unmarked` drains the entry.
+    PinnedAwaitingBirthScan,
+}
+
 /// The heap and birth of one collectable symbol.
 #[derive(Clone, Copy, Debug)]
 struct CollectableBirth {
     heap: SymbolNameHeapId,
     birth: SymbolBirth,
+    state: BirthState,
     /// Exact heap string object for [`SymbolNameOrigin::HeapOnly`] symbols,
     /// traced conditionally by the birth heap's collector instead of being
     /// unconditionally rooted in `name_value_roots`.
@@ -180,6 +277,7 @@ impl CollectableSymbols {
             CollectableBirth {
                 heap,
                 birth,
+                state: BirthState::Collectable,
                 heap_only_name,
             },
         );
@@ -207,33 +305,43 @@ impl SymbolRegistry {
     /// foreign heap reads its name or the World attaches non-releasable cell
     /// state such as a BLV, watcher, alias, or constant flag).
     pub(super) fn pin_collectable_symbol(&mut self, id: SymId) {
-        let Some(entry) = self.collectable.births.remove(&id) else {
+        let Some(entry) = self.collectable.births.get_mut(&id) else {
             return;
         };
+        if entry.state == BirthState::PinnedAwaitingBirthScan {
+            return;
+        }
+        let has_heap_only_name = entry.heap_only_name.is_some();
         if let Some(slot) = self.symbols.get_mut(id.0 as usize)
             && slot.state == SymbolSlotState::Live
         {
             slot.lifetime = SymbolLifetime::Permanent;
-            if entry.heap_only_name.is_some() {
-                LIVE_HEAP_ONLY_SYMBOLS.fetch_sub(1, Ordering::Relaxed);
+            if has_heap_only_name {
+                // Keep the birth record in `PinnedAwaitingBirthScan` (without
+                // decrementing `LIVE_HEAP_ONLY_SYMBOLS` yet) so an in-flight
+                // collection on the birth heap that already snapshotted
+                // `name_value_roots` still marks this exact `StringObj` during
+                // `visit_heap_only_names` before sweep, then drains the entry
+                // under `Locked` `condemn_unmarked`.
+                entry.state = BirthState::PinnedAwaitingBirthScan;
                 slot.name_origin = SymbolNameOrigin::LispObject;
                 if let Some(name_value) = self.name_values.get(&id).copied() {
                     self.name_value_roots.insert(name_value);
                 }
+                return;
             }
-        } else if entry.heap_only_name.is_some() {
+        }
+        let removed = self.collectable.births.remove(&id);
+        if removed.is_some_and(|e| e.heap_only_name.is_some()) {
             LIVE_HEAP_ONLY_SYMBOLS.fetch_sub(1, Ordering::Relaxed);
         }
     }
 
     /// Make ID permanent when a heap other than its birth heap uses it.
     pub(super) fn pin_if_foreign(&mut self, id: SymId, heap: SymbolNameHeapId) {
-        if self
-            .collectable
-            .births
-            .get(&id)
-            .is_some_and(|collectable| collectable.heap != heap)
-        {
+        if self.collectable.births.get(&id).is_some_and(|collectable| {
+            collectable.state == BirthState::Collectable && collectable.heap != heap
+        }) {
             self.pin_collectable_symbol(id);
         }
     }
@@ -241,13 +349,17 @@ impl SymbolRegistry {
     fn visit_heap_only_names(
         &self,
         heap: SymbolNameHeapId,
-        mut visit: impl FnMut(SymId, SymbolBirth, TaggedValue),
+        mut visit: impl FnMut(SymId, Option<SymbolBirth>, TaggedValue),
     ) {
         for (&id, collectable) in &self.collectable.births {
             if collectable.heap == heap
                 && let Some(word) = collectable.heap_only_name
             {
-                visit(id, collectable.birth, word.value());
+                let birth = match collectable.state {
+                    BirthState::Collectable => Some(collectable.birth),
+                    BirthState::PinnedAwaitingBirthScan => None,
+                };
+                visit(id, birth, word.value());
             }
         }
     }
@@ -260,19 +372,38 @@ impl SymbolRegistry {
     ) -> Vec<(SymId, SymbolBirth)> {
         let mut condemned = Vec::new();
         let mut condemned_heap_only = 0usize;
+        let mut drained_pinned_heap_only = 0usize;
         self.collectable.births.retain(|&id, collectable| {
-            let unreached =
-                collectable.heap == heap && collectable.birth < cycle_start && !is_marked(id);
-            if unreached {
-                if collectable.heap_only_name.is_some() {
-                    condemned_heap_only += 1;
-                }
-                condemned.push((id, collectable.birth));
+            if collectable.heap != heap {
+                return true;
             }
-            !unreached
+            match collectable.state {
+                BirthState::PinnedAwaitingBirthScan => {
+                    // `visit_heap_only_names` already marked this name string
+                    // unconditionally in this cycle's fixpoint, and the next
+                    // cycle will root it via `name_value_roots`. Drain now.
+                    if collectable.heap_only_name.is_some() {
+                        drained_pinned_heap_only += 1;
+                    }
+                    false
+                }
+                BirthState::Collectable => {
+                    let unreached = collectable.birth < cycle_start && !is_marked(id);
+                    if unreached {
+                        if collectable.heap_only_name.is_some() {
+                            condemned_heap_only += 1;
+                        }
+                        condemned.push((id, collectable.birth));
+                    }
+                    !unreached
+                }
+            }
         });
+        let total_removed_heap_only = condemned_heap_only + drained_pinned_heap_only;
+        if total_removed_heap_only > 0 {
+            LIVE_HEAP_ONLY_SYMBOLS.fetch_sub(total_removed_heap_only, Ordering::Relaxed);
+        }
         if condemned_heap_only > 0 {
-            LIVE_HEAP_ONLY_SYMBOLS.fetch_sub(condemned_heap_only, Ordering::Relaxed);
             // Detach `HeapOnly` name pointers BEFORE sweep can free the
             // unmarked `StringObj`s so `name_values` never holds a dangling
             // heap pointer across sweep.
@@ -377,7 +508,10 @@ impl SymbolRegistry {
             if let Some(slot) = self.symbols.get_mut(id.0 as usize)
                 && slot.state == SymbolSlotState::Live
             {
-                if slot.name_origin == SymbolNameOrigin::HeapOnly {
+                if matches!(
+                    slot.name_origin,
+                    SymbolNameOrigin::HeapOnly | SymbolNameOrigin::LispObject
+                ) {
                     if slot.name == NO_NAME_ATOM
                         && let Some(nv) = self.name_values.get(&id).copied()
                     {
@@ -525,11 +659,12 @@ pub(crate) fn visit_collectable_symbol_births(
     if ids.is_empty() {
         return;
     }
+    debug_assert_not_holding_reclaim_write_lock("visit_collectable_symbol_births");
     let heap_id = SymbolNameHeapId(heap);
     let registry = global_symbol_registry().read_recursive();
     for &id in ids {
         if let Some(entry) = registry.collectable.births.get(&id) {
-            if entry.heap == heap_id {
+            if entry.state == BirthState::Collectable && entry.heap == heap_id {
                 visit(id, Some(entry.birth));
             } else {
                 visit(id, None);
@@ -543,6 +678,7 @@ pub(crate) fn visit_collectable_symbol_births(
 /// The birth sequence a collection starting now records: every collectable
 /// symbol born before this point belongs to the cycle's snapshot.
 pub(crate) fn symbol_birth_watermark() -> SymbolBirth {
+    debug_assert_not_holding_reclaim_write_lock("symbol_birth_watermark");
     global_symbol_registry()
         .read_recursive()
         .collectable
@@ -594,7 +730,7 @@ pub(crate) fn release_unreached_symbols(heap: usize, ids: &[SymId]) {
     return_released_ids_to_free_list(&released);
 }
 
-/// Whether ID is still on the collectable set (born, not yet condemned).
+/// Whether ID is still on the collectable set (born, not yet pinned or condemned).
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn is_collectable_for_test(id: SymId) -> bool {
@@ -602,7 +738,8 @@ pub fn is_collectable_for_test(id: SymId) -> bool {
         .read()
         .collectable
         .births
-        .contains_key(&id)
+        .get(&id)
+        .is_some_and(|entry| entry.state == BirthState::Collectable)
 }
 
 /// Test-only helper that acquires a shared read guard on the process-global

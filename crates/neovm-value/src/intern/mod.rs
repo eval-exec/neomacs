@@ -2516,13 +2516,25 @@ pub fn lookup_interned_lisp_string(s: &LispString) -> Option<SymId> {
     registry.lookup_lisp_string(s)
 }
 
+#[derive(Clone, Copy)]
+enum RegistryReadMode {
+    Shared,
+    Recursive,
+}
+
 #[inline]
-pub fn is_canonical_id(id: SymId) -> bool {
+fn is_canonical_id_with_mode(id: SymId, mode: RegistryReadMode) -> bool {
     ensure_thread_local_cache_epoch_current();
     if let Some(is_canonical) = thread_local_is_canonical(id) {
         return is_canonical;
     }
-    let registry = global_symbol_registry().read();
+    let registry = match mode {
+        RegistryReadMode::Shared => global_symbol_registry().read(),
+        RegistryReadMode::Recursive => {
+            reclaim::debug_assert_not_holding_reclaim_write_lock("is_canonical_id_for_gc");
+            global_symbol_registry().read_recursive()
+        }
+    };
     let is_canonical = registry.is_canonical_id(id);
     let cacheable = registry.is_tls_cacheable_id(id);
     drop(registry);
@@ -2532,23 +2544,17 @@ pub fn is_canonical_id(id: SymId) -> bool {
     is_canonical
 }
 
+#[inline]
+pub fn is_canonical_id(id: SymId) -> bool {
+    is_canonical_id_with_mode(id, RegistryReadMode::Shared)
+}
+
 /// Collector-side [`is_canonical_id`] that acquires a recursive read lock on
 /// TLS cache miss so a stopped collector never blocks behind a parked writer
 /// waiting on a stopped mutator's read guard.
 #[inline]
 pub(crate) fn is_canonical_id_for_gc(id: SymId) -> bool {
-    ensure_thread_local_cache_epoch_current();
-    if let Some(is_canonical) = thread_local_is_canonical(id) {
-        return is_canonical;
-    }
-    let registry = global_symbol_registry().read_recursive();
-    let is_canonical = registry.is_canonical_id(id);
-    let cacheable = registry.is_tls_cacheable_id(id);
-    drop(registry);
-    if cacheable {
-        thread_local_record_canonical(id, is_canonical);
-    }
-    is_canonical
+    is_canonical_id_with_mode(id, RegistryReadMode::Recursive)
 }
 
 #[inline]

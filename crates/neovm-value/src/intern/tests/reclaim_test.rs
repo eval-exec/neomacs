@@ -519,3 +519,74 @@ fn arm_collectable_symbol_cell_ephemerons_preserves_multiple_mutator_obarrays() 
     assert_eq!(got2.cons_car().as_fixnum(), Some(333));
     assert_eq!(got2.cons_cdr().as_fixnum(), Some(444));
 }
+
+#[test]
+fn foreign_pin_mid_cycle_preserves_heap_only_symbol_name_across_sweep() {
+    let mut heap = TestHeap::new();
+    let heap_id = heap.tagged_heap_identity();
+    let name = TaggedValue::string("pin-mid-cycle-exact-name");
+    let sym = make_collectable_uninterned_symbol_with_name_value(name);
+    assert!(is_collectable_for_test(sym));
+    assert_eq!(
+        live_heap_only_symbol_count(),
+        1,
+        "test exercises the LIVE_HEAP_ONLY_SYMBOLS == 0 early-out path"
+    );
+
+    // 1. Start a full STW cycle on heap A and seed A's symbol-name roots
+    //    (which deliberately omit unpinned `HeapOnly` names).
+    heap.begin_stw_collection_for_test();
+    let mut roots = Vec::new();
+    collect_symbol_name_gc_roots(&mut roots, heap_id);
+    for root in roots {
+        heap.seed_root(root);
+    }
+
+    // 2. Simulate a foreign heap B calling `materialize_symbol_name_value`
+    //    mid-cycle (after A seeded roots, before A runs `finish_stopped_mark_adapters`).
+    global_symbol_registry()
+        .write()
+        .pin_if_foreign(sym, SymbolNameHeapId(heap_id + 1));
+    assert!(!is_collectable_for_test(sym));
+
+    // 3. Complete collection (`mark_all` + `finish_stopped_mark_adapters` + sweep):
+    //    `name` MUST have been marked and kept alive across sweep.
+    heap.complete_collection_for_test();
+    assert!(
+        heap.is_value_marked_for_test(name),
+        "HeapOnly name pinned by foreign heap mid-cycle must be marked before sweep"
+    );
+
+    // Churn string slots to expose any UAF if `name` had been swept.
+    for i in 0..64 {
+        let _ = TaggedValue::string(&format!("churn-mid-pin-{i}-xxxxxxxxxxxxxxxxxxxx"));
+    }
+    let vis = resolve_lisp_visible_symbol_name(sym);
+    assert_eq!(vis.text().as_bytes(), b"pin-mid-cycle-exact-name");
+
+    // 4. Next full GC: `name` is now rooted in `name_value_roots`, ownership
+    //    verification must report 0 problems, and the spelling survives.
+    heap.begin_stw_collection_for_test();
+    let mut next_roots = Vec::new();
+    collect_symbol_name_gc_roots(&mut next_roots, heap_id);
+    for root in next_roots {
+        heap.seed_root(root);
+    }
+    heap.mark_all_for_test();
+    assert_eq!(
+        heap.verify_marked_objects_owned_for_test(),
+        0,
+        "post-mark ownership verifier must report 0 problems on follow-up GC"
+    );
+    heap.complete_collection_for_test();
+    let vis_after = resolve_lisp_visible_symbol_name(sym);
+    assert_eq!(vis_after.text().as_bytes(), b"pin-mid-cycle-exact-name");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "re-entrant symbol registry read")]
+fn reclaim_write_lock_tripwire_catches_same_thread_reentrant_read() {
+    let _lock = SymbolReclaimLock::acquire_for_gc(true);
+    let _ = symbol_birth_watermark();
+}

@@ -747,9 +747,15 @@ fn contended_gc_sweeps_weak_table_reached_through_rescued_gensym_cell() {
 
     // On a subsequent uncontended collection, the unreferenced gensym is
     // condemned and released cleanly.
+    let released_before = ctx.tagged_heap.released_symbol_count();
     ctx.gc_collect_exact();
     assert!(
         !neovm_value::intern::is_collectable_for_test(sym),
         "uncontended follow-up cycle must condemn and release the gensym"
+    );
+    assert_eq!(
+        ctx.tagged_heap.released_symbol_count(),
+        released_before + 1,
+        "uncontended follow-up cycle must release the previously rescued gensym slot"
     );
 }

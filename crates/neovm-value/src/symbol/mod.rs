@@ -2559,7 +2559,8 @@ impl Obarray {
             return true;
         };
         let flags = sym.flags();
-        if sym.interned_global
+        let is_global = sym.interned_global;
+        if is_global
             || sym.display_affecting
             || flags.redirect() != SymbolRedirect::Plainval
             || flags.trapped_write() != SymbolTrappedWrite::Untrapped
@@ -2571,11 +2572,14 @@ impl Obarray {
             );
             // Every mutator path that sets a non-releasable cell flag already
             // pins the symbol permanent before condemnation. Never pin an
-            // untraced cell whose values may have been swept; reset it cleanly.
+            // untraced cell whose values may have been swept; reset it cleanly
+            // while preserving `interned_global` if set so `global_member_count`
+            // and `member_order` stay consistent.
             self.clear_function_silent_id(id);
             self.collectable_cell_ids.remove(&id);
             if let Some(slot) = self.slot_mut(id) {
                 *slot = LispSymbol::empty();
+                slot.interned_global = is_global;
             }
             return false;
         }
