@@ -2823,8 +2823,6 @@ pub struct FontSpecResolveRequest {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FontSpecListQuery {
     pub specification: FontSpecResolveRequest,
-    /// GNU compares driver symbols by identity, including uninterned symbols.
-    pub driver: Option<SymId>,
     pub foundry: Option<neovm_value::heap_types::LispString>,
     pub adstyle: Option<neovm_value::heap_types::LispString>,
     pub spacing: Option<i32>,
@@ -2838,7 +2836,6 @@ pub struct FontSpecListQuery {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedFontEntity {
     pub font: ResolvedFontSpecMatch,
-    pub driver: Option<SymId>,
     pub pixel_size: Option<u32>,
     pub average_width: Option<i32>,
 }

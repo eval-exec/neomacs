@@ -3142,9 +3142,6 @@ fn listed_font_entity(listed: &neovm_eval::emacs_core::eval::ListedFontEntity) -
         drop(fields.drain(index..index + 2));
     }
     let _ = entity.replace_vector_data(fields);
-    if let Some(driver) = listed.driver {
-        font_put_entity_field(entity, "type", Value::from_sym_id(driver));
-    }
     if let Some(size) = listed.pixel_size {
         font_put_entity_field(entity, "size", Value::fixnum(i64::from(size)));
     }
@@ -3210,9 +3207,6 @@ fn font_list_query(
     specification.frame_id = frame_id;
     Ok(neovm_eval::emacs_core::eval::FontSpecListQuery {
         specification,
-        driver: field("type")
-            .filter(|value| !value.is_nil())
-            .and_then(|value| value.as_bare_symbol_id()),
         foundry: field("foundry").and_then(|value| font_value_text_lisp_string(&value)),
         adstyle: field("adstyle").and_then(|value| font_value_text_lisp_string(&value)),
         spacing: field("spacing")
@@ -3988,12 +3982,10 @@ fn finish_opened_font(
     // GNU `font_build_object` (src/font.c:260) stores the owning driver's
     // FONT_TYPE_INDEX symbol on every opened font object; `describe-char`
     // formats `(font-get font :type)` as the `<driver>:` prefix.
-    if font_vector_get_flexible(&fields, "type").is_none() {
-        fields.push(Value::keyword("type"));
-        fields.push(Value::from_sym_id(intern(
-            identity.backend.gnu_font_driver_name(),
-        )));
-    }
+    fields.push(Value::keyword("type"));
+    fields.push(Value::from_sym_id(intern(
+        identity.backend.gnu_font_driver_name(),
+    )));
     fields.push(Value::keyword("name"));
     fields.push(name);
     fields.push(Value::keyword("full-name"));

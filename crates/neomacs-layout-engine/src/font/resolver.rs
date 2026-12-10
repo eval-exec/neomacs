@@ -123,8 +123,11 @@ fn non_empty_query_text(value: String) -> Option<String> {
 }
 
 // GNU `FONT_TYPE_INDEX` driver symbol for the active platform backend.
-fn font_driver_symbol(kind: FontBackendKind) -> Option<neovm_core::emacs_core::intern::SymId> {
-    Some(intern(kind.gnu_font_driver_name()))
+// On Windows, GNU Emacs 31.1 (`src/w32fns.c:6414-6420`) registers `harfbuzz`
+// first ahead of `uniscribe` and `gdi`, so DirectWrite reports `harfbuzz`
+// rather than `uniscribe` or `nil`.
+fn font_driver_symbol(kind: FontBackendKind) -> neovm_core::emacs_core::intern::SymId {
+    intern(kind.gnu_font_driver_name())
 }
 
 /// One exact entity returned by the active platform backend.
@@ -553,7 +556,7 @@ impl FontResolver {
     pub fn resolve_entity(&self, query: &FontEntityQuery) -> Option<ResolvedFontEntity> {
         if query
             .driver
-            .is_some_and(|driver| Some(driver) != font_driver_symbol(self.backend.kind()))
+            .is_some_and(|driver| driver != font_driver_symbol(self.backend.kind()))
         {
             return None;
         }
@@ -602,7 +605,7 @@ impl FontResolver {
         let resolved = selected.map(|selected| ResolvedFontEntity {
             matched: selected,
             registry: Some("iso10646-1".to_owned()),
-            driver: font_driver_symbol(self.backend.kind()),
+            driver: Some(font_driver_symbol(self.backend.kind())),
         });
         if let Ok(mut cache) = self.entity_cache.lock() {
             cache.insert(query.clone(), resolved.clone());
@@ -654,7 +657,7 @@ impl FontResolver {
         }
         if constraints
             .driver
-            .is_some_and(|driver| Some(driver) != font_driver_symbol(self.backend.kind()))
+            .is_some_and(|driver| driver != font_driver_symbol(self.backend.kind()))
         {
             return Ok(());
         }
@@ -680,7 +683,7 @@ impl FontResolver {
                     && constraints.adstyle.as_ref().is_none_or(String::is_empty)
                     && constraints.spacing.is_none_or(|spacing| metadata.spacing.is_none_or(|actual| actual == spacing))
             });
-        let driver = font_driver_symbol(self.backend.kind());
+        let driver = Some(font_driver_symbol(self.backend.kind()));
         let mut admit = |candidate: FontCandidate| -> Result<Option<ListedFontCandidate>, E> {
             let listed = ListedFontCandidate {
                 candidate: candidate.matched,

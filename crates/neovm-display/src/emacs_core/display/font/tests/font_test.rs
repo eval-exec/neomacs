@@ -3705,14 +3705,14 @@ impl DisplayHost for ListingFontDisplayHost {
         Vec<neovm_eval::emacs_core::eval::ListedFontEntity>,
         neovm_eval::emacs_core::eval::FontListError,
     > {
-        let driver = query.driver;
+        let driver = query.specification.driver;
         self.queries.borrow_mut().push(query);
         let mut accepted = Vec::new();
         for listed in &self.fonts {
             if maximum.is_some_and(|maximum| accepted.len() >= maximum) {
                 break;
             }
-            if driver.is_some_and(|driver| listed.driver != Some(driver)) {
+            if driver.is_some_and(|driver| listed.font.driver != Some(driver)) {
                 continue;
             }
             if let Some(filter) = filter.as_mut() {
@@ -3733,7 +3733,6 @@ fn x_list_fonts_returns_sized_catalog_names_and_filters_ignored_fonts_before_lim
     ensure_selected_gui_frame(&mut eval);
     let queries = Rc::new(RefCell::new(Vec::new()));
     let listed = |family, weight| neovm_eval::emacs_core::eval::ListedFontEntity {
-        driver: Some(intern("ftcrhb")),
         font: ResolvedFontSpecMatch {
             coverage_handle: None,
             driver: Some(intern("ftcrhb")),
@@ -3797,13 +3796,13 @@ fn x_list_fonts_returns_sized_catalog_names_and_filters_ignored_fonts_before_lim
         list_fonts_for_pattern(&mut eval, vec![driver_spec, Value::NIL, Value::fixnum(1)]).unwrap();
     assert!(list_to_vec(&entities).unwrap().is_empty());
     assert_eq!(
-        queries.borrow().last().unwrap().driver,
+        queries.borrow().last().unwrap().specification.driver,
         uninterned.as_bare_symbol_id()
     );
     let unrestricted = font_spec(vec![Value::keyword("type"), Value::NIL]).unwrap();
     list_fonts_for_pattern(&mut eval, vec![unrestricted, Value::NIL, Value::fixnum(1)]).unwrap();
     assert_eq!(
-        queries.borrow().last().unwrap().driver,
+        queries.borrow().last().unwrap().specification.driver,
         None,
         "nil means no driver restriction"
     );
@@ -3844,7 +3843,6 @@ fn list_fonts_forwards_the_otf_requirement_and_returns_entities() {
     ensure_selected_gui_frame(&mut eval);
     let queries = Rc::new(RefCell::new(Vec::new()));
     let listed = neovm_eval::emacs_core::eval::ListedFontEntity {
-        driver: Some(intern("ftcrhb")),
         font: ResolvedFontSpecMatch {
             coverage_handle: None,
             driver: Some(intern("ftcrhb")),
@@ -5743,5 +5741,25 @@ fn find_font_forwards_driver_type_and_exposes_entity_type() {
         last_request.borrow().as_ref().and_then(|req| req.driver),
         Some(uninterned),
         "find-font must preserve uninterned :type symbol identity on the request"
+    );
+
+    // GNU `font_intern_prop` (src/font.c:586-595) interns string values for `:type`.
+    let string_type_spec = font_spec(vec![
+        Value::keyword("family"),
+        Value::string("Menlo"),
+        Value::keyword("type"),
+        Value::string("ftcrhb"),
+    ])
+    .unwrap();
+    assert_eq!(
+        font_get(vec![string_type_spec, Value::keyword("type")]).unwrap(),
+        Value::from_sym_id(intern("ftcrhb")),
+        "string :type must be interned to a symbol"
+    );
+    let _ = find_font(&mut eval, vec![string_type_spec]).unwrap();
+    assert_eq!(
+        last_request.borrow().as_ref().and_then(|req| req.driver),
+        Some(intern("ftcrhb")),
+        "find-font must forward interned string :type symbol"
     );
 }

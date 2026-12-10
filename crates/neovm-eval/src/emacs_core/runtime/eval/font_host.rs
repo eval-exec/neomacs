@@ -1165,12 +1165,12 @@ impl Context {
 }
 
 /// `FontSpecListQuery` on the encoded wire (class 1c). The driver symbol
-/// crosses as its id: the hop stays inside one process interner, and GNU
-/// compares drivers by identity (uninterned symbols included).
+/// crosses on `specification.driver` as its id: the hop stays inside one
+/// process interner, and GNU compares drivers by identity (uninterned symbols
+/// included).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct FontSpecListQueryWire {
     specification: FontSpecRequestWire,
-    driver: Option<neovm_value::intern::SymId>,
     foundry: Option<WireText>,
     adstyle: Option<WireText>,
     spacing: Option<i32>,
@@ -1183,7 +1183,6 @@ impl FontSpecListQueryWire {
     fn from_query(query: &super::FontSpecListQuery) -> Self {
         Self {
             specification: FontSpecRequestWire::from_request(&query.specification),
-            driver: query.driver,
             foundry: wire_text(&query.foundry),
             adstyle: wire_text(&query.adstyle),
             spacing: query.spacing,
@@ -1196,7 +1195,6 @@ impl FontSpecListQueryWire {
     fn into_query(self) -> Option<super::FontSpecListQuery> {
         Some(super::FontSpecListQuery {
             specification: self.specification.into_request()?,
-            driver: self.driver,
             foundry: self.foundry.map(WireText::into_lisp),
             adstyle: self.adstyle.map(WireText::into_lisp),
             spacing: self.spacing,
@@ -1243,7 +1241,6 @@ impl FontListRequestWire {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct ListedFontWire {
     font: FontSpecMatchWire,
-    driver: Option<neovm_value::intern::SymId>,
     pixel_size: Option<u32>,
     average_width: Option<i32>,
 }
@@ -1252,7 +1249,6 @@ impl ListedFontWire {
     fn from_listed(listed: &super::ListedFontEntity) -> Self {
         Self {
             font: FontSpecMatchWire::from_match(&listed.font),
-            driver: listed.driver,
             pixel_size: listed.pixel_size,
             average_width: listed.average_width,
         }
@@ -1271,7 +1267,6 @@ impl ListedFontsWire {
             .map(|wire| {
                 Some(super::ListedFontEntity {
                     font: wire.font.into_match()?,
-                    driver: wire.driver,
                     pixel_size: wire.pixel_size,
                     average_width: wire.average_width,
                 })
