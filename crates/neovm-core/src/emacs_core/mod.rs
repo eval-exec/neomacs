@@ -614,5 +614,9 @@ mod architecture_test_scratch_repository_test;
 mod architecture_qsbr_blocking_wait_guard_test;
 
 #[cfg(test)]
+#[path = "tests/architecture/wait_minimum_drain_guard_test.rs"]
+mod architecture_wait_minimum_drain_guard_test;
+
+#[cfg(test)]
 #[path = "tests/architecture/sym_id_map_guard_test.rs"]
 mod architecture_sym_id_map_guard_test;

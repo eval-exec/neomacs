@@ -57,7 +57,7 @@ use super::NetworkSocketIo;
 use super::reap::{ChildOwnershipIo, ReapableChildIo};
 use super::sys::ChildStatusSourceIo;
 use super::sys::serial::SerialPortIo;
-use crate::emacs_core::wait::WaitContextExt;
+use crate::emacs_core::wait::{WaitContextExt, WaitMinimumDrain};
 use neovm_edit::emacs_core::edit_host::EditHost;
 use neovm_text::emacs_core::text_host::TextHost;
 /// Unique identifier for a process.
@@ -135,65 +135,85 @@ impl ProcessOutputWaitRequest {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) enum ProcessOutputServiceRequest {
+pub(crate) struct ProcessOutputServiceRequest {
+    scope: ProcessOutputServiceScope,
+    minimum_drain: Option<WaitMinimumDrain>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProcessOutputServiceScope {
     None,
     Any { target: Option<ProcessId> },
     TargetOnly(ProcessId),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ProcessOutputServicePass {
-    Readiness,
+enum ProcessOutputServicePass<'a> {
+    Readiness(Option<&'a WaitMinimumDrain>),
     StatusNotification,
 }
 
 impl ProcessOutputServiceRequest {
+    fn with_scope(scope: ProcessOutputServiceScope) -> Self {
+        Self {
+            scope,
+            minimum_drain: None,
+        }
+    }
+
+    pub(in crate::emacs_core) fn with_minimum_drain(mut self, drain: WaitMinimumDrain) -> Self {
+        self.minimum_drain = Some(drain);
+        self
+    }
+
+    pub(in crate::emacs_core) fn minimum_drain(&self) -> Option<&WaitMinimumDrain> {
+        self.minimum_drain.as_ref()
+    }
+
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn none() -> Self {
-        Self::None
+        Self::with_scope(ProcessOutputServiceScope::None)
     }
 
     pub(crate) fn any(target: Option<ProcessId>) -> Self {
-        Self::Any { target }
+        Self::with_scope(ProcessOutputServiceScope::Any { target })
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn target_only(target: ProcessId) -> Self {
-        Self::TargetOnly(target)
+        Self::with_scope(ProcessOutputServiceScope::TargetOnly(target))
     }
 
-    pub(super) fn target_process(self) -> Option<ProcessId> {
-        match self {
-            Self::None | Self::Any { target: None } => None,
-            Self::Any {
-                target: Some(target),
-            }
-            | Self::TargetOnly(target) => Some(target),
+    pub(super) fn target_process(&self) -> Option<ProcessId> {
+        match self.scope {
+            ProcessOutputServiceScope::None => None,
+            ProcessOutputServiceScope::Any { target } => target,
+            ProcessOutputServiceScope::TargetOnly(target) => Some(target),
         }
     }
 
-    pub(super) fn just_this_one_target(self) -> Option<ProcessId> {
-        match self {
-            Self::TargetOnly(target) => Some(target),
-            Self::None | Self::Any { .. } => None,
+    pub(super) fn just_this_one_target(&self) -> Option<ProcessId> {
+        match self.scope {
+            ProcessOutputServiceScope::TargetOnly(target) => Some(target),
+            ProcessOutputServiceScope::None | ProcessOutputServiceScope::Any { .. } => None,
         }
     }
 
-    pub(super) fn live_processes(self, live_processes: Vec<ProcessId>) -> Vec<ProcessId> {
-        match self {
-            Self::None => Vec::new(),
-            Self::Any { .. } => live_processes,
-            Self::TargetOnly(target) => vec![target],
+    pub(super) fn live_processes(&self, live_processes: Vec<ProcessId>) -> Vec<ProcessId> {
+        match self.scope {
+            ProcessOutputServiceScope::None => Vec::new(),
+            ProcessOutputServiceScope::Any { .. } => live_processes,
+            ProcessOutputServiceScope::TargetOnly(target) => vec![target],
         }
     }
 
-    pub(super) fn ready_processes(self, ready_processes: Vec<ProcessId>) -> Vec<ProcessId> {
-        match self {
-            Self::None => Vec::new(),
-            Self::Any { .. } => dedupe_process_ids(ready_processes),
-            Self::TargetOnly(target) => ready_processes
+    pub(super) fn ready_processes(&self, ready_processes: Vec<ProcessId>) -> Vec<ProcessId> {
+        match self.scope {
+            ProcessOutputServiceScope::None => Vec::new(),
+            ProcessOutputServiceScope::Any { .. } => dedupe_process_ids(ready_processes),
+            ProcessOutputServiceScope::TargetOnly(target) => ready_processes
                 .contains(&target)
                 .then_some(target)
                 .into_iter()
@@ -8389,7 +8409,7 @@ pub trait ProcessContextExt {
         target_process: Option<ProcessId>,
         just_this_one_target: Option<ProcessId>,
         publish_status_before_readable_output: bool,
-        pass: ProcessOutputServicePass,
+        pass: ProcessOutputServicePass<'_>,
     ) -> Result<ProcessOutputServiceOutcome, Flow>;
     fn run_process_status_notification(
         &mut self,
@@ -9606,7 +9626,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
             target_process,
             just_this_one_target,
             true,
-            ProcessOutputServicePass::Readiness,
+            ProcessOutputServicePass::Readiness(request.minimum_drain()),
         )?);
         Ok(outcome)
     }
@@ -9697,7 +9717,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
             target_process,
             just_this_one_target,
             true,
-            ProcessOutputServicePass::Readiness,
+            ProcessOutputServicePass::Readiness(request.minimum_drain()),
         )?);
         Ok(outcome)
     }
@@ -9913,8 +9933,15 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
             target_process,
             just_this_one_target,
             false,
-            ProcessOutputServicePass::Readiness,
+            ProcessOutputServicePass::Readiness(request.minimum_drain()),
         )?);
+
+        // A successful normal read of wait_proc restarts GNU's loop in
+        // MINIMUM (:6021-6024). Leave the child-status wake for that turn so
+        // timers armed by the filter run before status_notify.
+        if request.minimum_drain().is_some() && outcome.has_target_process_activity() {
+            return Ok(outcome);
+        }
 
         if !child_status_processes.is_empty() {
             let mut saw_child_status = false;
@@ -9968,7 +9995,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
             target_process,
             None,
             publish_status_before_readable_output,
-            ProcessOutputServicePass::Readiness,
+            ProcessOutputServicePass::Readiness(None),
         )
     }
 
@@ -9978,7 +10005,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         target_process: Option<ProcessId>,
         just_this_one_target: Option<ProcessId>,
         publish_status_before_readable_output: bool,
-        pass: ProcessOutputServicePass,
+        pass: ProcessOutputServicePass<'_>,
     ) -> Result<ProcessOutputServiceOutcome, Flow> {
         let mut proc_ids = dedupe_process_ids(proc_ids);
 
@@ -9986,7 +10013,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
             return Ok(ProcessOutputServiceOutcome::default());
         }
         match pass {
-            ProcessOutputServicePass::Readiness => {
+            ProcessOutputServicePass::Readiness(_) => {
                 // GNU's select masks leave out descriptors locked to or
                 // claimed by another thread (src/process.c:585-676), so this
                 // wait never reads them. `status_notify` is not masked: the
@@ -10018,7 +10045,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
                     proc_ids.insert(0, target);
                 }
             }
-            ProcessOutputServicePass::Readiness => {}
+            ProcessOutputServicePass::Readiness(_) => {}
         }
 
         let mut outcome = ProcessOutputServiceOutcome::default();
@@ -10026,7 +10053,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
 
         for pid in proc_ids {
             match pass {
-                ProcessOutputServicePass::Readiness => {
+                ProcessOutputServicePass::Readiness(_) => {
                     // GNU clears Available after a successful read: a filter can
                     // run arbitrary Lisp, including a recursive process wait.
                     // Return to the wait loop to check timers/input and obtain
@@ -10183,7 +10210,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
                         // and a change IT discovers has not been visited yet.
                         outcome.absorb(self.run_process_status_notification(pid, target_process)?);
                     }
-                    ProcessOutputServicePass::Readiness => {
+                    ProcessOutputServicePass::Readiness(_) => {
                         // A READINESS pass discovered the change: the initial poll,
                         // or a readiness wake where the pidfd fired before the pipe
                         // became readable.  GNU has one publication path for that
@@ -10470,6 +10497,12 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
                         ProcessOutputReadPolicy::Live,
                     )?;
                     outcome.absorb(stderr_outcome);
+                }
+
+                if matches!(pass, ProcessOutputServicePass::Readiness(Some(_)))
+                    && target_process == Some(pid)
+                {
+                    continue;
                 }
 
                 // The pass got here because output was available; GNU then

@@ -201,7 +201,7 @@ fn context_services_source_events_directly() {
     let request = WaitRequest::service_once(false);
 
     let outcome = context
-        .service_wait_request_source_events_outcome(&request, ProcessWaitEvents::default())
+        .service_wait_request_source_events_outcome_for_test(&request, ProcessWaitEvents::default())
         .expect("service source events");
 
     assert!(!outcome.has_command_input_pending());

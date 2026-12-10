@@ -4890,18 +4890,27 @@ pub(super) fn parse_accept_process_output_request(
         ));
     }
 
-    if let Some(process) = args.first()
+    let target_id = if let Some(process) = args.first()
         && !process.is_nil()
-        && resolve_live_process_designator_in_manager(processes, process).is_none()
     {
-        if is_stale_process_id_designator_in_manager(processes, process) {
-            return Ok(None);
+        if let Some(id) = resolve_live_process_designator_in_manager(processes, process) {
+            Some(id)
+        } else if is_stale_process_id_designator_in_manager(processes, process) {
+            // GNU `Faccept_process_output` (src/process.c:4896-4964) accepts
+            // any process object — including already-exited or deleted
+            // processes — validates `seconds`/`millisec`, and enters
+            // `wait_reading_process_output`, where loop-top `timer_check` runs
+            // before the non-running `wait_proc` break (:5487-5506, :5561-5601).
+            process_value_to_id(process)
+        } else {
+            return Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("processp"), *process],
+            ));
         }
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("processp"), *process],
-        ));
-    }
+    } else {
+        None
+    };
 
     if let Some(seconds) = args.get(1) {
         if let Some(milliseconds) = args.get(2) {
@@ -4931,16 +4940,6 @@ pub(super) fn parse_accept_process_output_request(
             ));
         }
     }
-
-    let target_id = if let Some(process) = args.first() {
-        if !process.is_nil() {
-            resolve_live_process_designator_in_manager(processes, process)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
 
     let just_this_one = target_id.is_some() && args.get(3).is_some_and(|value| value.is_truthy());
     let allow_timers = if target_id.is_some() {
@@ -6191,6 +6190,11 @@ pub(crate) fn builtin_accept_process_output(
     if let Some(process) = args.first()
         && !process.is_nil()
         && let Some(id) = resolve_live_process_designator_in_manager(eval.processes_mut(), process)
+            .or_else(|| {
+                is_stale_process_id_designator_in_manager(eval.processes(), process)
+                    .then(|| process_value_to_id(process))
+                    .flatten()
+            })
     {
         signal_if_process_locked_to_other_thread(eval, id)?;
     }
@@ -6211,7 +6215,7 @@ fn signal_if_process_locked_to_other_thread(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     id: ProcessId,
 ) -> Result<(), Flow> {
-    let Some(thread) = eval.processes().get(id).map(|proc| proc.thread) else {
+    let Some(thread) = eval.processes().get_any(id).map(|proc| proc.thread) else {
         return Ok(());
     };
     if thread.is_nil() || thread == current_thread_handle(eval.threads()) {
