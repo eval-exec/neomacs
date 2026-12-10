@@ -312,6 +312,8 @@ impl BufferSyntaxParseCache for Buffer {
         &self,
         f: impl FnOnce(&mut SyntaxParseCache, Invalidation) -> R,
     ) -> R {
+        #[cfg(test)]
+        PARSE_CACHE_CHECKOUTS.with(|count| count.set(count.get() + 1));
         self.with_syntax_parse_body(|slot, invalidation| {
             let cache = cache_from_slot(slot);
             cache.apply_invalidation(invalidation);
@@ -325,6 +327,11 @@ impl BufferSyntaxParseCache for Buffer {
                 .is_some_and(|cache| cache.has_run_from(from_char))
         })
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static PARSE_CACHE_CHECKOUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -1411,13 +1418,122 @@ pub(super) fn parse_partial_sexp_cached(
         commentstop,
         env: EnvKey::of(buf, table, props, escape_policy),
     };
+
+    enum L1Answer {
+        Short(PartialParseState),
+        Recorded(PartialParseState, i64),
+        Cached(PartialParseState, i64),
+    }
+
+    let record_l1 = |found, key: RunKey, checked_out: Option<&mut SyntaxParseCache>| {
+        let (entry, record_from, grid_frontier, resumed) = match found {
+            Found::Exact(state, stop) => {
+                count(|stats| stats.exact += 1);
+                return L1Answer::Cached(state, stop);
+            }
+            Found::Resume { at, grid_frontier } => {
+                let record_from = at.char_pos;
+                count(|stats| {
+                    stats.resumes += 1;
+                    stats.skipped_chars += (record_from - from_char) as u64;
+                });
+                (
+                    Entry::Resume {
+                        at,
+                        first_syntax: None,
+                    },
+                    record_from,
+                    grid_frontier,
+                    true,
+                )
+            }
+            Found::Miss {
+                run_exists,
+                grid_frontier,
+            } => {
+                if !run_exists && to_char - from_char < min_span_chars() {
+                    count(|stats| stats.short += 1);
+                    return L1Answer::Short(key.start);
+                }
+                count(|stats| stats.recorded += 1);
+                (
+                    Entry::Fresh {
+                        from_char,
+                        state: key.start.clone(),
+                        from_oldstate,
+                    },
+                    from_char,
+                    grid_frontier,
+                    false,
+                )
+            }
+        };
+        let mut record = Record::new(record_from, grid_frontier, to_char);
+        let finish = finished(run_parse_loop_with_direct_syntax(
+            buf,
+            table,
+            entry,
+            to_char,
+            target_depth,
+            stop_before,
+            commentstop,
+            props,
+            escape_policy,
+            direct_scan.as_ref(),
+            &mut record,
+        ));
+        let result = ExactResult::of(&finish, to_char);
+        if let Some(cache) = checked_out {
+            cache.store(key, record, Some(result));
+        } else {
+            buf.with_syntax_parse_cache(|cache, _| cache.store(key, record, Some(result)));
+        }
+        if resumed {
+            L1Answer::Cached(finish.state, finish.stop)
+        } else {
+            L1Answer::Recorded(finish.state, finish.stop)
+        }
+    };
+    let finish_l1 = |answer, verify_start| match answer {
+        L1Answer::Short(state) => {
+            let finish = plain(state);
+            maybe_write_stats_file();
+            (finish.state, finish.stop)
+        }
+        L1Answer::Recorded(state, stop) => {
+            maybe_write_stats_file();
+            (state, stop)
+        }
+        L1Answer::Cached(state, stop) => verified(
+            state,
+            stop,
+            verify_start,
+            &plain,
+            from,
+            to,
+            target_depth,
+            stop_before,
+            commentstop,
+        ),
+    };
+
+    // L1 recording is synchronous and uses no parse-cache operation in its
+    // scan. Restore the checked-out body before plain fallback or verification.
+    if l2_mode == CanonMode::Off {
+        let answer = buf.with_syntax_parse_cache(|cache, _| {
+            let found = cache.lookup(&key, to_char);
+            record_l1(found, key, Some(cache))
+        });
+        return finish_l1(answer, verify_start);
+    }
+
     let found = buf.with_syntax_parse_cache(|cache, _| cache.lookup(&key, to_char));
     // Exact L1 answers are already the least-work path. Other option-free
     // queries may use the canonical run; optioned queries retain their current
     // L1 recording/resume paths, with their complete keys and original options.
     let l2 = match &found {
         Found::Exact(..) => None,
-        _ if l2_mode != CanonMode::Off && canon::has_no_options(&key) && to_char > from_char => {
+        _ if canon::has_no_options(&key) && to_char > from_char => {
             if canon::is_absolute(&key) {
                 Some(canon::absolute_answer(
                     buf,
@@ -1462,11 +1578,7 @@ pub(super) fn parse_partial_sexp_cached(
     // A query may agree with the canonical scan only after the form or
     // string containing FROM ends. Scan the actual query once, retaining
     // its L1 recorder, and reuse only on complete live-state agreement.
-    if l2_mode != CanonMode::Off
-        && canon::has_no_options(&key)
-        && to_char > from_char
-        && !matches!(found, Found::Exact(..))
-    {
+    if canon::has_no_options(&key) && to_char > from_char && !matches!(found, Found::Exact(..)) {
         let (entry, grid_frontier) = match found {
             Found::Resume { at, grid_frontier } => {
                 count(|stats| {
@@ -1539,84 +1651,7 @@ pub(super) fn parse_partial_sexp_cached(
             commentstop,
         );
     }
-    let answer = match found {
-        Found::Exact(state, stop) => {
-            count(|stats| stats.exact += 1);
-            Some((state, stop))
-        }
-        Found::Resume { at, grid_frontier } => {
-            count(|stats| {
-                stats.resumes += 1;
-                stats.skipped_chars += (at.char_pos - from_char) as u64;
-            });
-            let mut record = Record::new(at.char_pos, grid_frontier, to_char);
-            let finish = finished(run_parse_loop_with_direct_syntax(
-                buf,
-                table,
-                Entry::Resume {
-                    at,
-                    first_syntax: None,
-                },
-                to_char,
-                target_depth,
-                stop_before,
-                commentstop,
-                props,
-                escape_policy,
-                direct_scan.as_ref(),
-                &mut record,
-            ));
-            let result = ExactResult::of(&finish, to_char);
-            buf.with_syntax_parse_cache(|cache, _| cache.store(key, record, Some(result)));
-            Some((finish.state, finish.stop))
-        }
-        Found::Miss {
-            run_exists,
-            grid_frontier,
-        } => {
-            if !run_exists && to_char - from_char < min_span_chars() {
-                count(|stats| stats.short += 1);
-                let finish = plain(key.start);
-                maybe_write_stats_file();
-                return (finish.state, finish.stop);
-            }
-            count(|stats| stats.recorded += 1);
-            let mut record = Record::new(from_char, grid_frontier, to_char);
-            let finish = finished(run_parse_loop_with_direct_syntax(
-                buf,
-                table,
-                Entry::Fresh {
-                    from_char,
-                    state: key.start.clone(),
-                    from_oldstate,
-                },
-                to_char,
-                target_depth,
-                stop_before,
-                commentstop,
-                props,
-                escape_policy,
-                direct_scan.as_ref(),
-                &mut record,
-            ));
-            let result = ExactResult::of(&finish, to_char);
-            buf.with_syntax_parse_cache(|cache, _| cache.store(key, record, Some(result)));
-            maybe_write_stats_file();
-            return (finish.state, finish.stop);
-        }
-    };
-    let (state, stop) = answer.expect("a cached answer");
-    verified(
-        state,
-        stop,
-        verify_start,
-        &plain,
-        from,
-        to,
-        target_depth,
-        stop_before,
-        commentstop,
-    )
+    finish_l1(record_l1(found, key, None), verify_start)
 }
 
 /// Canonical BEGV state for a back-comment lossage query. `None` preserves
