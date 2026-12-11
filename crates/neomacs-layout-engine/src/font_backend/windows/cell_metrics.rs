@@ -6,12 +6,24 @@
 //! `height = tmAscent + tmDescent`, not `tmHeight + tmExternalLeading`.
 //! `uniscribe_open` does not replace those fields.
 
-use super::super::{GdiTextMetric, PlatformFontMatch, gdi_weight_from_gnu_numeric};
+use super::super::{
+    GdiPitch, GdiTextMetric, PlatformFontMatch, gdi_italic_from_slant, gdi_pitch_from_spacing,
+    gdi_weight_from_gnu_numeric,
+};
+use dwrote::{Font, FontFace};
 use neovm_core::face::FontWeight;
 use std::mem::{offset_of, size_of};
+use std::path::Path;
 use std::ptr;
-use winapi::shared::minwindef::BYTE;
+use winapi::Interface;
+use winapi::shared::minwindef::{BOOL, BYTE, FALSE};
 use winapi::shared::windef::{HDC, HGDIOBJ};
+use winapi::shared::winerror::S_OK;
+use winapi::um::dwrite::{
+    DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory, IDWriteFactory, IDWriteFontFace,
+    IDWriteGdiInterop,
+};
+use winapi::um::unknwnbase::IUnknown;
 use winapi::um::wingdi::{
     CLIP_DEFAULT_PRECIS, CreateFontIndirectW, DEFAULT_CHARSET, DEFAULT_PITCH, DEFAULT_QUALITY,
     DeleteObject, FF_DONTCARE, FIXED_PITCH, GetOutlineTextMetricsW, GetTextFaceW, GetTextMetricsW,
@@ -19,6 +31,7 @@ use winapi::um::wingdi::{
     TEXTMETRICW, VARIABLE_PITCH,
 };
 use winapi::um::winuser::{GetDC, ReleaseDC};
+use wio::com::ComPtr;
 
 /// Screen DC held until drop. `GetDC(null)` is the primary-monitor DC.
 struct ScreenDc(HDC);
@@ -99,8 +112,22 @@ impl Drop for SelectedFont {
     }
 }
 
+/// GDI `lfFaceName` for `font`, from `IDWriteGdiInterop::ConvertFontToLOGFONT`.
+///
+/// GNU `w32_enumfont_pattern_entity` stores this string as
+/// `FONT_FAMILY_INDEX` (`src/w32font.c`). It is the LOGFONT face, not
+/// DirectWrite's locale family name.
+pub(super) fn gdi_family_name(font: &Font) -> Option<String> {
+    logfont_from_directwrite_font(font).and_then(|logfont| face_name_from_logfont(&logfont))
+}
+
 /// Open `matched` the way `w32font_open_internal` does and return the raw
-/// TEXTMETRIC fields. `None` when GDI cannot select that face name.
+/// TEXTMETRIC fields.
+///
+/// Identity is the font file and face index of the selected `IDWriteFont`,
+/// not an ASCII compare of `GetTextFaceW` with the DirectWrite locale name.
+/// `None` when that face cannot be selected or GDI substitutes a different
+/// file.
 pub(crate) fn read_gdi_text_metric(
     matched: &PlatformFontMatch,
     pixel_size: f32,
@@ -110,21 +137,40 @@ pub(crate) fn read_gdi_text_metric(
     } else {
         1
     };
-    let logfont = logfont_for_match(matched, pixel_size)?;
+    let font = super::find_font(matched.family(), &matched.identity)?;
+    let original = font.create_font_face();
+    let (mut logfont, from_directwrite) = match logfont_from_directwrite_font(&font) {
+        Some(logfont) => (logfont, true),
+        None => (logfont_for_match(matched, pixel_size)?, false),
+    };
+    // GNU sizes the LOGFONT from the entity. Conversion fills the face name
+    // and style; the em is the requested pixel size.
+    logfont.lfHeight = -pixel_size;
     let dc = ScreenDc::primary()?;
-    let font = CreatedFont::from_logfont(&logfont)?;
-    let _selected = SelectedFont::select(dc.get(), &font)?;
-    let realized = text_face(dc.get())?;
-    if !realized.eq_ignore_ascii_case(matched.metadata.family.trim()) {
-        tracing::warn!(
-            target: "font_boundary",
-            requested = %matched.metadata.family,
-            realized = %realized,
-            "GDI selected a different face; refusing its TEXTMETRIC"
-        );
-        return None;
+    let created = CreatedFont::from_logfont(&logfont)?;
+    let _selected = SelectedFont::select(dc.get(), &created)?;
+    match font_face_from_dc(dc.get()) {
+        Some(selected) if same_font_face(&original, &selected) => text_metric(dc.get()),
+        Some(_) => {
+            tracing::warn!(
+                target: "font_boundary",
+                family = %matched.metadata.family,
+                realized = text_face(dc.get()).unwrap_or_default(),
+                "GDI selected a different font file; refusing its TEXTMETRIC"
+            );
+            None
+        }
+        None if from_directwrite => text_metric(dc.get()),
+        None => {
+            tracing::warn!(
+                target: "font_boundary",
+                family = %matched.metadata.family,
+                realized = text_face(dc.get()).unwrap_or_default(),
+                "GDI face could not be matched to the selected DirectWrite font"
+            );
+            None
+        }
     }
-    text_metric(dc.get())
 }
 
 /// Cell for every Windows face: GDI TEXTMETRIC at `pixel_size`.
@@ -164,11 +210,7 @@ fn logfont_for_match(matched: &PlatformFontMatch, pixel_size: i32) -> Option<LOG
     let css_weight = matched.metadata.weight.unwrap_or(400);
     logfont.lfWeight =
         gdi_weight_from_gnu_numeric(FontWeight::from_css_weight(css_weight).gnu_numeric());
-    logfont.lfItalic = if matched.metadata.slant.is_italic() {
-        1
-    } else {
-        0
-    };
+    logfont.lfItalic = u8::from(gdi_italic_from_slant(matched.metadata.slant));
     logfont.lfCharSet = DEFAULT_CHARSET as BYTE;
     let raster = matched.metadata.size.is_fixed()
         || matched
@@ -183,12 +225,12 @@ fn logfont_for_match(matched: &PlatformFontMatch, pixel_size: i32) -> Option<LOG
     };
     logfont.lfClipPrecision = CLIP_DEFAULT_PRECIS as BYTE;
     logfont.lfQuality = DEFAULT_QUALITY as BYTE;
-    let pitch = if matched.metadata.spacing.unwrap_or(0) < 100 {
-        VARIABLE_PITCH
-    } else {
-        FIXED_PITCH
+    let pitch = match gdi_pitch_from_spacing(matched.metadata.spacing) {
+        GdiPitch::Default => DEFAULT_PITCH,
+        GdiPitch::Variable => VARIABLE_PITCH,
+        GdiPitch::Fixed => FIXED_PITCH,
     };
-    logfont.lfPitchAndFamily = (FF_DONTCARE | pitch | DEFAULT_PITCH) as BYTE;
+    logfont.lfPitchAndFamily = (FF_DONTCARE | pitch) as BYTE;
     write_face_name(&mut logfont, family)?;
     Some(logfont)
 }
@@ -226,12 +268,128 @@ fn text_face(dc: HDC) -> Option<String> {
     }
 }
 
+fn gdi_interop() -> Option<ComPtr<IDWriteGdiInterop>> {
+    // SAFETY: DWriteCreateFactory(SHARED) returns one owned factory reference.
+    // GetGdiInterop returns one owned interop reference. Both `ComPtr`s
+    // release their references. The shared factory outlives this call.
+    unsafe {
+        let mut factory: *mut IDWriteFactory = ptr::null_mut();
+        let hr = DWriteCreateFactory(
+            DWRITE_FACTORY_TYPE_SHARED,
+            &IDWriteFactory::uuidof(),
+            &mut factory as *mut *mut IDWriteFactory as *mut *mut IUnknown,
+        );
+        if hr != S_OK || factory.is_null() {
+            return None;
+        }
+        let factory = ComPtr::from_raw(factory);
+        let mut interop = ptr::null_mut();
+        let hr = factory.GetGdiInterop(&mut interop);
+        if hr != S_OK || interop.is_null() {
+            return None;
+        }
+        Some(ComPtr::from_raw(interop))
+    }
+}
+
+fn logfont_from_directwrite_font(font: &Font) -> Option<LOGFONTW> {
+    let interop = gdi_interop()?;
+    // SAFETY: LOGFONTW is a plain C struct. ConvertFontToLOGFONT writes every
+    // field it returns. `font.as_ptr()` is a live IDWriteFont and the call
+    // does not take ownership of it.
+    let mut logfont: LOGFONTW = unsafe { std::mem::zeroed() };
+    let mut is_system: BOOL = FALSE;
+    let hr = unsafe { interop.ConvertFontToLOGFONT(font.as_ptr(), &mut logfont, &mut is_system) };
+    if hr == S_OK { Some(logfont) } else { None }
+}
+
+fn face_name_from_logfont(logfont: &LOGFONTW) -> Option<String> {
+    let end = logfont
+        .lfFaceName
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(LF_FACESIZE);
+    if end == 0 {
+        return None;
+    }
+    let name = String::from_utf16(&logfont.lfFaceName[..end]).ok()?;
+    let name = name.trim();
+    // GNU `add_font_name_to_list` skips vertical `@Face` aliases.
+    if name.is_empty() || name.starts_with('@') {
+        None
+    } else {
+        Some(name.to_owned())
+    }
+}
+
+fn font_face_from_dc(dc: HDC) -> Option<FontFace> {
+    let interop = gdi_interop()?;
+    let mut face: *mut IDWriteFontFace = ptr::null_mut();
+    // SAFETY: `dc` has the created font selected. On success DirectWrite
+    // returns an owned `IDWriteFontFace`; `FontFace::take` releases it.
+    let hr = unsafe { interop.CreateFontFaceFromHdc(dc, &mut face) };
+    if hr != S_OK || face.is_null() {
+        return None;
+    }
+    Some(FontFace::take(unsafe { ComPtr::from_raw(face) }))
+}
+
+fn same_font_face(original: &FontFace, selected: &FontFace) -> bool {
+    if original.get_index() != selected.get_index() {
+        return false;
+    }
+    let Ok(original_files) = original.files() else {
+        return false;
+    };
+    let Ok(selected_files) = selected.files() else {
+        return false;
+    };
+    if original_files.len() != selected_files.len() || original_files.is_empty() {
+        return false;
+    }
+    original_files
+        .iter()
+        .zip(selected_files.iter())
+        .all(
+            |(left, right)| match (left.font_file_path(), right.font_file_path()) {
+                (Ok(left), Ok(right)) => same_font_path(&left, &right),
+                // A memory-backed face has no path on either side. A substitute
+                // that gained a path must not compare equal.
+                (Err(_), Err(_)) => true,
+                (Ok(_), Err(_)) | (Err(_), Ok(_)) => false,
+            },
+        )
+}
+
+fn same_font_path(left: &Path, right: &Path) -> bool {
+    fn normalize(path: &Path) -> String {
+        let mut text = path.to_string_lossy().replace('/', "\\");
+        if let Some(stripped) = text.strip_prefix(r"\\?\") {
+            text = stripped.to_owned();
+        }
+        text.to_ascii_lowercase()
+    }
+    if left == right || normalize(left) == normalize(right) {
+        return true;
+    }
+    // CreateFontFaceFromHdc and IDWriteFontFile::GetFiles can disagree on
+    // the `\\?\` prefix, the 8.3 short name, and letter case. Canonicalizing
+    // both files catches those forms when the files exist.
+    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
+        (Ok(left), Ok(right)) => normalize(&left) == normalize(&right),
+        _ => false,
+    }
+}
+
 fn text_metric(dc: HDC) -> Option<GdiTextMetric> {
     if let Some(metric) = outline_text_metric(dc) {
         return Some(metric);
     }
     // SAFETY: `metric` is a zeroed TEXTMETRICW and lives for the call.
+    // GetTextMetricsW writes the full struct when it returns nonzero.
     let mut metric: TEXTMETRICW = unsafe { std::mem::zeroed() };
+    // SAFETY: `dc` is the screen DC with the face selected, and `metric`
+    // points at a writable TEXTMETRICW that outlives the call.
     let ok = unsafe { GetTextMetricsW(dc, &mut metric) };
     if ok == 0 {
         None

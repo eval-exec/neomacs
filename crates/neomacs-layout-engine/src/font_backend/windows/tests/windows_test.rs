@@ -322,3 +322,96 @@ fn a_face_with_external_leading_keeps_gdi_cell_height() {
     }
     panic!("no installed DirectWrite face reported tmExternalLeading >= 2");
 }
+
+fn assert_family_is_gdi_logfont(matched: &PlatformFontMatch) {
+    let font = super::find_font(matched.family(), &matched.identity).unwrap_or_else(|| {
+        panic!(
+            "DirectWrite face for GDI family {}",
+            matched.metadata.family
+        )
+    });
+    let gdi_name = super::cell_metrics::gdi_family_name(&font)
+        .unwrap_or_else(|| panic!("ConvertFontToLOGFONT for {}", matched.metadata.family));
+    assert_eq!(
+        matched.metadata.family, gdi_name,
+        "font-get :family must be LOGFONT lfFaceName"
+    );
+    let localized = font.family_name();
+    if localized != gdi_name {
+        assert_ne!(matched.metadata.family, localized);
+    }
+}
+
+/// Installed CJK faces must keep the GDI cell. A localized DirectWrite family
+/// name must not make `read_gdi_text_metric` return `None`.
+#[test]
+fn installed_cjk_faces_keep_gdi_cell_and_logfont_family() {
+    use crate::font::metrics::FontMetricsService;
+
+    let backend = DirectWriteBackend::default();
+    let families = [
+        "SimSun",
+        "Microsoft YaHei",
+        "MS Gothic",
+        "LXGW WenKai Mono GB",
+    ];
+    let mut svc = FontMetricsService::new();
+    for family in families {
+        let Some(matched) = regular_face(&backend, family) else {
+            continue;
+        };
+        let tm = read_gdi_text_metric(&matched, 13.0).unwrap_or_else(|| {
+            panic!("{family} is installed but GDI TEXTMETRIC was refused");
+        });
+        assert_cell_omits_external_leading(&backend, &matched, 13.0);
+        assert_family_is_gdi_logfont(&matched);
+        let metrics = svc.font_metrics(&matched.metadata.family, 400, false, 13.0);
+        let cell = tm.cell(13);
+        assert_eq!(
+            metrics.line_height, cell.height as f32,
+            "{family} line height"
+        );
+        assert_eq!(metrics.ascent, cell.ascent as f32, "{family} ascent");
+        assert_eq!(metrics.descent, cell.descent as f32, "{family} descent");
+        assert_eq!(
+            metrics.space_width, cell.space_width as f32,
+            "{family} space"
+        );
+        for ch in ['市', '中', 'あ'] {
+            let Ok(measured) =
+                svc.font_glyph_metrics_in_identity(&matched.identity, 13.0, &[u32::from(ch)])
+            else {
+                continue;
+            };
+            let Some(glyph) = measured.first().and_then(|entry| entry.as_ref()) else {
+                continue;
+            };
+            let width = svc.char_width(ch, &matched.metadata.family, 400, false, 13.0);
+            assert_eq!(
+                width,
+                glyph.extents.advance_px,
+                "{family} U+{:04X} layout advance must be the DirectWrite round",
+                u32::from(ch)
+            );
+            let snap = neomacs_display_protocol::font::ResolvedFontAdvance::monospace_cells(
+                cell.max_width.max(1) as f32,
+            )
+            .resolve(glyph.extents.advance_px);
+            if (snap - glyph.extents.advance_px).abs() > f32::EPSILON {
+                assert_ne!(
+                    width,
+                    snap,
+                    "{family} U+{:04X} must not use the monospace cell snap",
+                    u32::from(ch)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn courier_new_family_is_the_gdi_logfont_face_name() {
+    let backend = DirectWriteBackend::default();
+    let matched = regular_face(&backend, "Courier New").expect("Courier New is a Windows face");
+    assert_family_is_gdi_logfont(&matched);
+}
