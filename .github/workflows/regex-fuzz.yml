@@ -75,6 +75,11 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           set +e
+          # -timeout=10 stays. The target stops the pure backtracker at the
+          # production 8000-pop budget and still runs the Pike VM, so this
+          # timeout means a slow Pike VM. Raising it would hide that.
+          # A polynomial backtracker (adjacent .*) is backtracker-budget-exceeded,
+          # not a target failure. See crates/neovm-core/fuzz/README.md.
           cargo +nightly fuzz run regex_pike_vm \
             --fuzz-dir crates/neovm-core/fuzz -- \
             -max_total_time=300 -max_len=512 -timeout=10 \
