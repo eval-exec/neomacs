@@ -155,12 +155,11 @@ fn slots() -> &'static std::sync::Mutex<std::collections::HashMap<isize, Install
     SLOTS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
+/// `HHOOK` is `*mut c_void`, which is not `Send`. A static `Mutex` has to be
+/// `Sync`, so the hook is stored as the pointer's bits.
 #[cfg(target_os = "windows")]
-fn hook_slot()
--> &'static std::sync::Mutex<Option<windows_sys::Win32::UI::WindowsAndMessaging::HHOOK>> {
-    static HOOK: std::sync::OnceLock<
-        std::sync::Mutex<Option<windows_sys::Win32::UI::WindowsAndMessaging::HHOOK>>,
-    > = std::sync::OnceLock::new();
+fn hook_slot() -> &'static std::sync::Mutex<Option<usize>> {
+    static HOOK: std::sync::OnceLock<std::sync::Mutex<Option<usize>>> = std::sync::OnceLock::new();
     HOOK.get_or_init(|| std::sync::Mutex::new(None))
 }
 
@@ -229,12 +228,13 @@ fn ensure_size_move_hook() -> bool {
     if hook.is_some() {
         // SAFETY: a hook installed on this same thread was recorded while
         // this call was in flight. Drop the spare. `UnhookWindowsHookEx`
-        // does not dispatch messages.
+        // does not dispatch messages. `installed` is the `HHOOK` just
+        // returned for this thread.
         unsafe {
             windows_sys::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx(installed);
         }
     } else {
-        *hook = Some(installed);
+        *hook = Some(installed as usize);
     }
     true
 }
@@ -272,10 +272,14 @@ fn observe_size_move(hwnd: windows_sys::Win32::Foundation::HWND, message: u32) {
         if empty {
             let mut hook = hook_slot().lock().unwrap_or_else(|err| err.into_inner());
             if let Some(installed) = hook.take() {
-                // SAFETY: this is the hook `ensure_size_move_hook` installed
-                // on this thread, and no frame window still needs it.
+                // SAFETY: `installed` is the bit pattern of the `HHOOK`
+                // `ensure_size_move_hook` stored for this thread. No frame
+                // window still needs it. The pointer is only passed back to
+                // `UnhookWindowsHookEx`.
                 unsafe {
-                    windows_sys::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx(installed);
+                    windows_sys::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx(
+                        installed as windows_sys::Win32::UI::WindowsAndMessaging::HHOOK,
+                    );
                 }
             }
         }
