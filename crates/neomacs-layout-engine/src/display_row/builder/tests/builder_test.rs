@@ -1008,6 +1008,57 @@ fn text_row_height_follows_produced_glyph_fonts_not_the_frame_default() {
 }
 
 #[test]
+fn second_writer_keeps_a_produced_text_row_off_the_frame_seed() {
+    struct ShortFont;
+
+    impl DisplayGlyphMeasurer for ShortFont {
+        fn glyph_advance_px(
+            &mut self,
+            _ch: char,
+            _face_id: FaceId,
+            _columns: u8,
+            _fallback_advance_px: f32,
+        ) -> Option<f32> {
+            Some(13.0)
+        }
+
+        fn glyph_vertical_metrics_px(
+            &mut self,
+            _ch: char,
+            _face_id: FaceId,
+        ) -> Option<DisplayRowVerticalMetrics> {
+            Some(DisplayRowVerticalMetrics::new(15.0, 12.0))
+        }
+    }
+
+    let mut row_layout = layout();
+    row_layout.height_px = 20.0;
+    row_layout.ascent_px = 16.0;
+    let mut row = GlyphRow::new(GlyphRowRole::Text);
+    {
+        let mut measurer = ShortFont;
+        let mut writer =
+            DisplayRowWriter::with_glyph_measurer(&row_layout, &mut row, &mut measurer);
+        writer.push_item(text_item("A"));
+    }
+    assert_eq!(
+        row.height_px, 15.0,
+        "the first face replaces the frame seed"
+    );
+    {
+        let mut measurer = ShortFont;
+        let mut writer =
+            DisplayRowWriter::with_glyph_measurer(&row_layout, &mut row, &mut measurer);
+        writer.push_item(text_item("B"));
+    }
+    assert_eq!(
+        row.height_px, 15.0,
+        "a second writer must not max the frame seed back onto the row"
+    );
+    assert_eq!(row.ascent_px, 12.0);
+}
+
+#[test]
 fn display_row_append_cursor_updates_position_after_append() {
     let row_layout = layout();
     let mut matrix = DisplayOutputBuilder::new();

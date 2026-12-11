@@ -331,6 +331,9 @@ pub(crate) struct TextWindowPendingRowFinish<'a> {
     pub(crate) text_y: f32,
     pub(crate) char_height: f32,
     pub(crate) charpos: i64,
+    /// Buffer `line-spacing` in pixels. Applied when this finish closes a row
+    /// that produced glyphs and never took a line-break transition.
+    pub(crate) extra_line_spacing: f32,
     pub(crate) row_source_start: &'a mut DisplayRowSourceStart,
 }
 
@@ -637,7 +640,11 @@ pub(crate) fn finish_pending_text_window_row(
         request.char_height,
     );
     let row_cursor = request.row_geometry.with_row_y(row_y_start).cursor();
-    finish_text_window_row(output, output_emitter, row_cursor.finish_current_row());
+    finish_text_window_row(
+        output,
+        output_emitter,
+        row_cursor.finish_open_row_with_line_spacing(request.extra_line_spacing),
+    );
     true
 }
 

@@ -1163,6 +1163,39 @@ impl Glyph {
     }
 }
 
+/// Whether a text row still shows the frame seed or the glyphs it produced.
+///
+/// A later `DisplayRowWriter` must not max the frame height back into a row
+/// that already replaced that seed. Display equality ignores this bookkeeping:
+/// the visible height and ascent are the row's metrics.
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub enum TextRowExtent {
+    #[default]
+    FrameSeed,
+    Produced,
+}
+
+/// Layout-only extent state. Two rows with the same glyphs and metrics compare
+/// equal whether or not a later writer has observed the produced extent.
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct TextRowExtentState(pub TextRowExtent);
+
+impl PartialEq for TextRowExtentState {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl TextRowExtentState {
+    pub fn is_frame_seed(self) -> bool {
+        matches!(self.0, TextRowExtent::FrameSeed)
+    }
+
+    pub fn mark_produced(&mut self) {
+        self.0 = TextRowExtent::Produced;
+    }
+}
+
 /// One screen row. Equivalent to GNU's `struct glyph_row`.
 ///
 /// Contains three glyph areas (left margin, text, right margin) matching
@@ -1245,6 +1278,9 @@ pub struct GlyphRow {
     ///
     /// Mirrors GNU `struct glyph_row::height`. `0.0` means unset.
     pub height_px: f32,
+    /// Frame seed versus glyphs already produced. Not part of row equality.
+    #[serde(default, skip)]
+    pub text_row_extent: TextRowExtentState,
     /// Additional logical descent from line spacing. Ordinary point glyphs do
     /// not inherit it; GNU's synthetic newline cursor uses the full row.
     #[serde(default)]
@@ -1453,6 +1489,7 @@ impl GlyphRow {
             start_col: 0,
             pixel_y: 0.0,
             height_px: 0.0,
+            text_row_extent: TextRowExtentState::default(),
             line_spacing_px: 0.0,
             ascent_px: 0.0,
             start_charpos: 0,

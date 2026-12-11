@@ -1120,6 +1120,30 @@ impl DisplayRowGeometryCursor {
         self.metrics.finish_current_row(self.y)
     }
 
+    /// Finish a row the walk left open, including buffer `line-spacing`.
+    ///
+    /// GNU adds `extra_line_spacing` to every produced glyph inside
+    /// `gui_produce_glyphs` (`src/xdisp.c:34348`), so `window_text_pixel_size`
+    /// already includes it when TO stops before the newline. The line-break
+    /// transition is the other place that spacing is applied; this open row
+    /// never took that transition. A default-seed row has produced no glyph,
+    /// and a terminal row discards spacing, so neither grows.
+    pub(crate) fn finish_open_row_with_line_spacing(
+        &self,
+        line_spacing: f32,
+    ) -> DisplayTextRowMetrics {
+        let spacing = match (self.measurement_mode, self.metrics.extent()) {
+            (DisplayRowMeasurementMode::ConcreteFont, DisplayRowVerticalExtent::Content) => {
+                line_spacing.max(0.0)
+            }
+            _ => 0.0,
+        };
+        let mut finished = self.metrics.finish_current_row(self.y);
+        finished.height += spacing;
+        finished.line_spacing = spacing;
+        finished
+    }
+
     pub(crate) fn finish_and_advance_to_next_row(
         &mut self,
         defaults: DisplayRowGeometryDefaults,

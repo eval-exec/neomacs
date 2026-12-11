@@ -1332,6 +1332,46 @@ impl MeasurePropEnv {
 /// at it; `y_limit` is GNU's Y-LIMIT in PIXELS, and it both stops the walk and
 /// clamps the returned height.
 #[allow(clippy::too_many_arguments)] // measurement bounds and display policy are independent inputs
+/// Pixels of buffer `line-spacing`, matching GNU `init_iterator`
+/// (`src/xdisp.c:3336-3363`): a fixnum is pixels, a float is a ratio of the
+/// frame line height, and a cons is an above/below pair of the same kind.
+fn extra_line_spacing_px(val: &Value, base_line_height: f32) -> f32 {
+    let base = base_line_height.max(1.0) as f64;
+    if let Some(n) = val.as_fixnum() {
+        return if (0..=i32::MAX as i64).contains(&n) {
+            n as f32
+        } else {
+            0.0
+        };
+    }
+    if let Some(f) = val.as_float() {
+        return if f.is_finite() && f >= 0.0 {
+            (f * base) as f32
+        } else {
+            0.0
+        };
+    }
+    if val.is_cons() {
+        let above = val.cons_car();
+        let below = val.cons_cdr();
+        if let (Some(a), Some(b)) = (above.as_fixnum(), below.as_fixnum())
+            && (0..=i32::MAX as i64).contains(&a)
+            && (0..=i32::MAX as i64).contains(&b)
+        {
+            return a.saturating_add(b) as f32;
+        }
+        if let (Some(a), Some(b)) = (above.as_float(), below.as_float())
+            && a.is_finite()
+            && b.is_finite()
+            && a >= 0.0
+            && b >= 0.0
+        {
+            return ((a + b) * base) as f32;
+        }
+    }
+    0.0
+}
+
 pub(crate) fn region_text_metrics_with_display(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame: FrameId,
@@ -1383,6 +1423,13 @@ pub(crate) fn region_text_metrics_with_display(
         let origin_not_after_buffer_newline = range.from <= accessible_start
             || buf.emacs_byte_at_pos(EmacsBytePos::new(range.from.get() - 1)) != Some(b'\n');
         let mut prop_env = MeasurePropEnv::read(eval, buffer_id);
+        let spacing_base = cell.height.max(1.0);
+        let spacing_value = eval
+            .edit
+            .buffers
+            .get(buffer_id)
+            .and_then(|buf| buf.buffer_local_value("line-spacing"))
+            .unwrap_or(Value::NIL);
         let mut state = ScanState::new(
             cell,
             char_width,
@@ -1392,6 +1439,7 @@ pub(crate) fn region_text_metrics_with_display(
             y_limit,
             range.from,
             origin_is_newline,
+            extra_line_spacing_px(&spacing_value, spacing_base),
         );
 
         // GNU rewinds to the beginning of FROM's display line and walks forward to
@@ -1998,6 +2046,10 @@ struct ScanState {
     /// would make an empty row one line tall where GNU reports none.
     line_ascent: f32,
     line_descent: f32,
+    /// Buffer `line-spacing` in pixels. GNU adds it inside `gui_produce_glyphs`
+    /// (`src/xdisp.c:34348`) once a glyph exists, including when the walk stops
+    /// before the newline.
+    extra_line_spacing: f32,
     last_code: Option<u32>,
     /// Monotonic count of screen-line breaks (`\n` or soft wrap) taken by this
     /// scan state, used to detect breaks inside overlay/display strings at `FROM`.
@@ -2020,6 +2072,7 @@ impl ScanState {
         y_limit: Option<f32>,
         origin: EmacsBytePos,
         origin_is_newline: bool,
+        extra_line_spacing: f32,
     ) -> Self {
         let cell = TextCellPixels::new(cell.width, cell.height, cell.ascent);
         Self {
@@ -2041,6 +2094,7 @@ impl ScanState {
             line: LineAdvance::default(),
             line_ascent: 0.0,
             line_descent: 0.0,
+            extra_line_spacing: extra_line_spacing.max(0.0),
             last_code: None,
             line_breaks: 0,
             glyphs_after_last_break: false,
@@ -2164,7 +2218,14 @@ impl ScanState {
     }
 
     fn line_height(&self) -> f32 {
-        self.line_ascent + self.line_descent
+        let body = self.line_ascent + self.line_descent;
+        // Spacing is part of a produced glyph (`src/xdisp.c:34348`), not of a
+        // row the walk never entered.
+        if body > 0.0 {
+            body + self.extra_line_spacing
+        } else {
+            0.0
+        }
     }
 
     /// Whether the current line has reached the row edge, in which case no

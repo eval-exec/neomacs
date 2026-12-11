@@ -160,7 +160,16 @@ pub(crate) fn read_gdi_text_metric(
             );
             None
         }
-        None if from_directwrite => text_metric(dc.get()),
+        None if from_directwrite => {
+            // CreateFontFaceFromHdc failed. Accepting the TEXTMETRIC here
+            // would publish GDI metrics with no file or face proof. Fail closed.
+            tracing::warn!(
+                target: "font_boundary",
+                family = %matched.metadata.family,
+                "CreateFontFaceFromHdc failed; refusing the DirectWrite LOGFONT's TEXTMETRIC"
+            );
+            None
+        }
         None => {
             tracing::warn!(
                 target: "font_boundary",
@@ -294,11 +303,12 @@ fn gdi_interop() -> Option<ComPtr<IDWriteGdiInterop>> {
 
 fn logfont_from_directwrite_font(font: &Font) -> Option<LOGFONTW> {
     let interop = gdi_interop()?;
-    // SAFETY: LOGFONTW is a plain C struct. ConvertFontToLOGFONT writes every
-    // field it returns. `font.as_ptr()` is a live IDWriteFont and the call
-    // does not take ownership of it.
+    // SAFETY: LOGFONTW is a plain C struct. Zeroing it is the required initial
+    // state before ConvertFontToLOGFONT writes every field it returns.
     let mut logfont: LOGFONTW = unsafe { std::mem::zeroed() };
     let mut is_system: BOOL = FALSE;
+    // SAFETY: `font.as_ptr()` is a live IDWriteFont. The call writes `logfont`
+    // and `is_system` and does not take ownership of the font.
     let hr = unsafe { interop.ConvertFontToLOGFONT(font.as_ptr(), &mut logfont, &mut is_system) };
     if hr == S_OK { Some(logfont) } else { None }
 }
@@ -326,11 +336,13 @@ fn font_face_from_dc(dc: HDC) -> Option<FontFace> {
     let interop = gdi_interop()?;
     let mut face: *mut IDWriteFontFace = ptr::null_mut();
     // SAFETY: `dc` has the created font selected. On success DirectWrite
-    // returns an owned `IDWriteFontFace`; `FontFace::take` releases it.
+    // writes an owned `IDWriteFontFace` pointer into `face`.
     let hr = unsafe { interop.CreateFontFaceFromHdc(dc, &mut face) };
     if hr != S_OK || face.is_null() {
         return None;
     }
+    // SAFETY: `face` is the owned pointer just returned. `FontFace::take`
+    // releases it. A null pointer was rejected above.
     Some(FontFace::take(unsafe { ComPtr::from_raw(face) }))
 }
 
