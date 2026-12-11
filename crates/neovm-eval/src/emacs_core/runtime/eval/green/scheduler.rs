@@ -8721,7 +8721,7 @@ impl Control {
                 let seat = state.era.park(me);
                 match receiver.try_recv() {
                     Ok(wake) => {
-                        state.era.leave(seat, signal.recv());
+                        state.era.leave(seat, &signal);
                         drop(state);
                         self.withhold_processes_on_select(&pre_withhold);
                         wake.baton().enter();
@@ -8734,7 +8734,7 @@ impl Control {
                 // Signaling it and then aborting on the next pass turned that
                 // into a process abort. Resume on the Wake slot instead.
                 let Some(turn) = state.era.open_turn() else {
-                    state.era.leave(seat, signal.recv());
+                    state.era.leave(seat, &signal);
                     drop(state);
                     self.withhold_processes_on_select(&pre_withhold);
                     #[cfg(test)]
@@ -8808,7 +8808,7 @@ impl Control {
                 let held = if matches!(action, Action::BlockOnChannel) {
                     Some(seat)
                 } else {
-                    state.era.leave(seat, signal.recv());
+                    state.era.leave(seat, &signal);
                     None
                 };
                 (action, pre_withhold, held)
@@ -8839,10 +8839,9 @@ impl Control {
                     self.recv_era_signal(signal.recv());
                     {
                         let mut state = self.state();
-                        state.era.leave(
-                            held.expect("BlockOnChannel keeps the parked seat"),
-                            signal.recv(),
-                        );
+                        state
+                            .era
+                            .leave(held.unwrap_or_else(|| std::process::abort()), &signal);
                     }
                     match receiver.try_recv() {
                         Ok(wake) => {

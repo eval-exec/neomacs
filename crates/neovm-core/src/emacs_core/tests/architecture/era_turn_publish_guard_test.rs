@@ -60,6 +60,7 @@ fn allows(kind: &str, file: &str, func: &str, impl_ty: &str) -> bool {
         "wake_send" => wait && func == "deliver" && impl_ty == "WakeSlot",
         "wake_slot_from_sender" => sched && (func == "register_main" || func == "register_worker"),
         "detach_thread" => sched && func == "remove_key",
+        "park" | "leave" => sched && func == "wait_while_era_idle" && impl_ty == "Control",
         _ => false,
     }
 }
@@ -436,6 +437,8 @@ impl<'ast> Visit<'ast> for Scanner {
             "baton_sender" => self.note("baton_sender"),
             "deliver" => self.note("deliver_call"),
             "detach_thread" => self.note("detach_thread"),
+            "park" => self.note("park"),
+            "leave" => self.note("leave"),
             "remove_thread" => self.note("remove_thread"),
             "remove_parked" => self.note("remove_parked"),
             "insert_parked" => self.note("insert_parked"),
@@ -662,6 +665,8 @@ const EXPECTED: &[(&str, usize)] = &[
     ("wake_plan_path", 0),
     ("turn_cell_lit", 1),
     ("include_file", 0),
+    ("park", 1),
+    ("leave", 4),
 ];
 
 fn violations(events: &[Event]) -> Vec<Event> {

@@ -150,9 +150,14 @@ impl EraSlot {
     }
 
     /// Leave the parked set and drain the signal that `seat` was waiting on.
-    pub(super) fn leave(&mut self, seat: ParkedSeat, signal: &mpsc::Receiver<()>) {
+    /// `signal` is the waiter's own receiver. A seat for a different thread
+    /// aborts, so a producer cannot drop someone else's park.
+    pub(super) fn leave(&mut self, seat: ParkedSeat, signal: &super::EraSignalRx<'_>) {
+        if seat.key != signal.key {
+            std::process::abort();
+        }
         self.parked.remove(&seat.key);
-        while signal.try_recv().is_ok() {}
+        while signal.recv().try_recv().is_ok() {}
     }
 
     /// The plan for one wake of `target`. Fields stay private to this module.
