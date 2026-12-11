@@ -6117,9 +6117,9 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         frame: Option<ir::FrameId>,
     ) -> Result<ClifValue, ParallelCompileError> {
         use neovm_value::symbol::{
-            LISP_SYMBOL_FLAGS_OFFSET, LISP_SYMBOL_SIZE, LISP_SYMBOL_VAL_OFFSET,
-            OBARRAY_CHUNK_BITS, OBARRAY_CHUNK_SLOTS, OBARRAY_JIT_LEN_OFFSET,
-            OBARRAY_JIT_SPINE_OFFSET, SYMBOL_FLAGS_REDIRECT_MASK,
+            LISP_SYMBOL_FLAGS_OFFSET, LISP_SYMBOL_SIZE, LISP_SYMBOL_VAL_OFFSET, OBARRAY_CHUNK_BITS,
+            OBARRAY_CHUNK_SLOTS, OBARRAY_JIT_LEN_OFFSET, OBARRAY_JIT_SPINE_OFFSET,
+            SYMBOL_FLAGS_REDIRECT_MASK,
         };
         let obarray_off = std::mem::offset_of!(crate::emacs_core::eval::Context, obarray) as i64;
         let sym_raw = sym_id.to_raw() as usize;
@@ -6161,9 +6161,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             .ins()
             .icmp_imm(IntCC::UnsignedGreaterThan, len, sym_raw as i64);
         let cell_blk = self.fb.create_block();
-        self.fb
-            .ins()
-            .brif(in_range, cell_blk, &[], slow_blk, &[]);
+        self.fb.ins().brif(in_range, cell_blk, &[], slow_blk, &[]);
 
         self.fb.switch_to_block(cell_blk);
         let spine = self.fb.ins().load(
@@ -6221,9 +6219,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             .varref
             .expect("varref helper declared for inline varref fallback");
         let slow_val = self.emit_helper_call_1(helper, sym_bits, frame)?;
-        self.fb
-            .ins()
-            .jump(cont_blk, &[BlockArg::Value(slow_val)]);
+        self.fb.ins().jump(cont_blk, &[BlockArg::Value(slow_val)]);
 
         self.fb.switch_to_block(cont_blk);
         self.restore_block_cache(saved_cache);
