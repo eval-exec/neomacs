@@ -417,6 +417,10 @@ struct SourceEscape {
 
 struct DeclWalk {
     current_key: PathBuf,
+    /// The file whose source is being parsed. Inline modules re-key
+    /// `current_key` for child `#[path]` literals. `include!` is relative to
+    /// this file, including inside an inline module.
+    file_key: PathBuf,
     src_root: PathBuf,
     test_only: bool,
     /// `current_key` was installed for an inline module body. Child `#[path]`
@@ -462,9 +466,9 @@ impl DeclWalk {
                 return;
             }
             let dir = self
-                .current_key
+                .file_key
                 .parent()
-                .unwrap_or(&self.current_key)
+                .unwrap_or(&self.file_key)
                 .to_path_buf();
             self.note_target(dir.join(&relative), format!("include!(\"{relative}\")"));
             return;
@@ -478,9 +482,10 @@ impl DeclWalk {
 
     /// `parse_items` is true for an invocation's own token stream and for a
     /// brace group. Both are parsed when they flat-hold `mod` or `include!`
-    /// and contain no `$`. A `$` template fails closed only for the shapes
-    /// that hide a declaration. Other groups are walked so a nested brace can
-    /// still be parsed (`cfg_select!` arms).
+    /// and contain no `$`. A `$` template fails closed when that same group
+    /// hides `include!`, a `path` ident inside `#[]`, or an out-of-line `mod`.
+    /// A `$` in one group does not hide a sibling group. Other groups are
+    /// walked so a nested brace can still be parsed (`cfg_select!` arms).
     fn walk_macro_groups(&mut self, stream: &proc_macro2::TokenStream) {
         self.consider_macro_stream(stream, true);
     }
@@ -506,7 +511,10 @@ impl DeclWalk {
             // A nested `include!("...")` inside a brace is parsed by the child
             // group. A `use` alias, a bare `include` ident, or `include!` in a
             // non-brace group has no declaration to follow, so it fails closed.
-            let nested_bang = matches!(hit, HiddenInclude::Bang) && parse_items;
+            let nested_bang = matches!(
+                hit,
+                super::architecture_hidden_include_scan::HiddenIncludeHit::Bang
+            ) && parse_items;
             if !nested_bang {
                 self.note_opaque_macro();
                 return;
@@ -776,10 +784,15 @@ fn flat_has_path_attr(trees: &[proc_macro2::TokenTree]) -> bool {
         if group.delimiter() != proc_macro2::Delimiter::Bracket {
             return false;
         }
-        matches!(
-            group.stream().into_iter().next(),
-            Some(proc_macro2::TokenTree::Ident(ident)) if ident.unraw() == "path"
-        )
+        group_contains_ident(&group.stream(), "path")
+    })
+}
+
+fn group_contains_ident(stream: &proc_macro2::TokenStream, name: &str) -> bool {
+    stream.clone().into_iter().any(|tree| match tree {
+        proc_macro2::TokenTree::Ident(ident) => ident.unraw() == name,
+        proc_macro2::TokenTree::Group(group) => group_contains_ident(&group.stream(), name),
+        proc_macro2::TokenTree::Punct(_) | proc_macro2::TokenTree::Literal(_) => false,
     })
 }
 
@@ -791,10 +804,10 @@ fn stream_has_path_attr(stream: &proc_macro2::TokenStream) -> bool {
         })
 }
 
-/// `mod $name;` pulls in a file whose name is not known until expansion.
-/// `mod $name { ... }` is inline and stays exempt.
-fn flat_outline_mod_dollar(stream: &proc_macro2::TokenStream) -> bool {
-    let trees: Vec<_> = stream.clone().into_iter().collect();
+/// An out-of-line `mod name;` or `mod $name;`. `mod name { ... }` is inline
+/// and stays exempt: a brace group at this level comes before the item's
+/// semicolon.
+fn flat_has_outline_mod(trees: &[proc_macro2::TokenTree]) -> bool {
     trees.iter().enumerate().any(|(index, tree)| {
         let proc_macro2::TokenTree::Ident(ident) = tree else {
             return false;
@@ -808,108 +821,78 @@ fn flat_outline_mod_dollar(stream: &proc_macro2::TokenStream) -> bool {
         if preceded {
             return false;
         }
-        let Some(proc_macro2::TokenTree::Punct(dollar)) = trees.get(index + 1) else {
-            return false;
-        };
-        if dollar.as_char() != '$' {
-            return false;
+        for later in trees.iter().skip(index + 1) {
+            match later {
+                proc_macro2::TokenTree::Punct(punct) if punct.as_char() == ';' => return true,
+                proc_macro2::TokenTree::Group(group)
+                    if group.delimiter() == proc_macro2::Delimiter::Brace =>
+                {
+                    return false;
+                }
+                _ => {}
+            }
         }
-        let Some(proc_macro2::TokenTree::Ident(_)) = trees.get(index + 2) else {
-            return false;
-        };
-        matches!(
-            trees.get(index + 3),
-            Some(proc_macro2::TokenTree::Punct(semi)) if semi.as_char() == ';'
-        )
+        false
     })
 }
 
-fn stream_has_outline_mod_dollar(stream: &proc_macro2::TokenStream) -> bool {
-    flat_outline_mod_dollar(stream)
-        || stream.clone().into_iter().any(|tree| {
-            matches!(tree, proc_macro2::TokenTree::Group(group) if stream_has_outline_mod_dollar(&group.stream()))
+fn stream_has_outline_mod(stream: &proc_macro2::TokenStream) -> bool {
+    let trees: Vec<_> = stream.clone().into_iter().collect();
+    flat_has_outline_mod(&trees)
+        || trees.iter().any(|tree| {
+            matches!(tree, proc_macro2::TokenTree::Group(group) if stream_has_outline_mod(&group.stream()))
         })
 }
 
+fn flat_has_dollar(trees: &[proc_macro2::TokenTree]) -> bool {
+    trees
+        .iter()
+        .any(|tree| matches!(tree, proc_macro2::TokenTree::Punct(punct) if punct.as_char() == '$'))
+}
+
+fn flat_hides_decl(trees: &[proc_macro2::TokenTree]) -> bool {
+    let stream = proc_macro2::TokenStream::from_iter(trees.iter().cloned());
+    flat_has_include_bang(&stream) || flat_has_path_attr(trees) || flat_has_outline_mod(trees)
+}
+
+/// A `$` and a hidden declaration fail closed only when one group contains
+/// both. A matcher group that holds `$` does not hide an undollared sibling
+/// brace, which is still parsed.
 fn stream_hides_dollar_decl(stream: &proc_macro2::TokenStream) -> bool {
-    stream_has_dollar(stream)
-        && (stream_has_include_bang(stream)
-            || stream_has_path_attr(stream)
-            || stream_has_outline_mod_dollar(stream))
-}
-
-enum HiddenInclude {
-    Bang,
-    UseAlias,
-    BareIdent,
-}
-
-/// Same cursor walk as `macro_contains_hidden_include` in
-/// `transmute_guard_test.rs`. That function is private to its test, so this
-/// copy is the guard's own scanner. Comments and string literals are ignored
-/// by `Cursor`.
-fn macro_contains_hidden_include(stream: &proc_macro2::TokenStream) -> Option<HiddenInclude> {
-    let buffer = syn::buffer::TokenBuffer::new2(stream.clone());
-    hidden_include_from_cursor(buffer.begin())
-}
-
-fn hidden_include_from_cursor(mut cursor: syn::buffer::Cursor<'_>) -> Option<HiddenInclude> {
-    let mut prev_was_dot = false;
-    let mut in_use_stmt = false;
-    while !cursor.eof() {
-        if let Some((ident, next)) = cursor.ident() {
-            let unraw = ident.unraw();
-            if unraw == "use" {
-                in_use_stmt = true;
-            } else if unraw == "include" {
-                if next
-                    .punct()
-                    .is_some_and(|(punct, _)| punct.as_char() == '!')
-                {
-                    return Some(HiddenInclude::Bang);
-                }
-                if in_use_stmt {
-                    return Some(HiddenInclude::UseAlias);
-                }
-                let followed_by_parens = next.group(proc_macro2::Delimiter::Parenthesis).is_some();
-                let followed_by_eq = next
-                    .punct()
-                    .is_some_and(|(punct, _)| punct.as_char() == '=');
-                let followed_by_single_colon = next.punct().is_some_and(|(punct, after)| {
-                    punct.as_char() == ':'
-                        && punct.spacing() == proc_macro2::Spacing::Alone
-                        && !after
-                            .punct()
-                            .is_some_and(|(next_punct, _)| next_punct.as_char() == ':')
-                });
-                if !prev_was_dot
-                    && !followed_by_parens
-                    && !followed_by_eq
-                    && !followed_by_single_colon
-                {
-                    return Some(HiddenInclude::BareIdent);
-                }
-            }
-            prev_was_dot = false;
-            cursor = next;
-        } else if let Some((group, _, _, next)) = cursor.any_group() {
-            if let Some(hit) = hidden_include_from_cursor(group) {
-                return Some(hit);
-            }
-            prev_was_dot = false;
-            cursor = next;
-        } else if let Some((punct, next)) = cursor.punct() {
-            if punct.as_char() == ';' {
-                in_use_stmt = false;
-            }
-            prev_was_dot = punct.as_char() == '.';
-            cursor = next;
-        } else {
-            prev_was_dot = false;
-            cursor = cursor.token_tree().expect("nonempty token cursor").1;
+    let trees: Vec<_> = stream.clone().into_iter().collect();
+    let flat_dollar = flat_has_dollar(&trees);
+    let flat_danger = flat_hides_decl(&trees);
+    if flat_dollar && flat_danger {
+        return true;
+    }
+    let mut child_dollar = false;
+    let mut child_danger = false;
+    for tree in &trees {
+        let proc_macro2::TokenTree::Group(group) = tree else {
+            continue;
+        };
+        let child = group.stream();
+        if stream_hides_dollar_decl(&child) {
+            return true;
+        }
+        if stream_has_dollar(&child) {
+            child_dollar = true;
+        }
+        if stream_has_include_bang(&child)
+            || stream_has_path_attr(&child)
+            || stream_has_outline_mod(&child)
+        {
+            child_danger = true;
         }
     }
-    None
+    (flat_dollar && child_danger) || (flat_danger && child_dollar)
+}
+
+fn macro_contains_hidden_include(
+    stream: &proc_macro2::TokenStream,
+) -> Option<super::architecture_hidden_include_scan::HiddenIncludeHit> {
+    let buffer = syn::buffer::TokenBuffer::new2(stream.clone());
+    super::architecture_hidden_include_scan::hidden_include_hit(buffer.begin())
 }
 
 fn use_tree_names_include(tree: &syn::UseTree) -> bool {
@@ -959,6 +942,7 @@ fn declaration_graph(files: &[ProductionSourceFile]) -> DeclGraph {
         let key = normalize_lexical(file.path.clone());
         let mut walk = DeclWalk {
             current_key: key.clone(),
+            file_key: key.clone(),
             src_root: normalize_lexical(src_root_of(file)),
             test_only: false,
             inline_body: false,
@@ -1529,5 +1513,70 @@ fn architecture_canonicalize_declaration_graph_probes() {
             .any(|escape| escape.contains("aliases include")),
         "a use alias of include must fail closed: {:?}",
         f11.escapes
+    );
+
+    let g3 = graph_from_sources(
+        "g3",
+        &[(
+            "a.rs",
+            "pub mod inline { include!(\"../outside/g3.rs\"); }\n",
+        )],
+    );
+    assert!(
+        g3.escapes.iter().any(|escape| escape.contains("g3.rs")),
+        "include! inside an inline module is relative to the source file: {:?}",
+        g3.escapes
+    );
+
+    let g3b = graph_from_sources(
+        "g3b",
+        &[(
+            "lib.rs",
+            "mod x3 { mod y3 { include!(\"../outside/g3b.rs\"); } }\n",
+        )],
+    );
+    assert!(
+        g3b.escapes.iter().any(|escape| escape.contains("g3b.rs")),
+        "include! inside a nested inline module is relative to the source file: {:?}",
+        g3b.escapes
+    );
+
+    let g4 = graph_from_sources(
+        "g4",
+        &[(
+            "lib.rs",
+            "macro_rules! g4 {\n($v:vis) => { #[cfg_attr(all(), path = \"../outside/g4.rs\")] $v mod g4m; }\n}\n\
+             g4!(pub);\n",
+        )],
+    );
+    assert!(
+        g4.escapes
+            .iter()
+            .any(|escape| escape.contains("macro hides")),
+        "a dollar template with path inside cfg_attr must fail closed: {:?}",
+        g4.escapes
+    );
+
+    let g5 = graph_from_sources(
+        "g5",
+        &[
+            (
+                "lib.rs",
+                "macro_rules! g5 {\n($v:vis) => { $v mod test_g5; }\n}\n\
+                 g5!(pub);\n\
+                 #[cfg(test)]\n#[path = \"test_g5.rs\"]\nmod g5_t;\n",
+            ),
+            (
+                "test_g5.rs",
+                "fn hit() { let _ = std::path::Path::new(\".\").canonicalize(); }\n",
+            ),
+        ],
+    );
+    assert!(
+        g5.escapes
+            .iter()
+            .any(|escape| escape.contains("macro hides")),
+        "a dollar template with an out-of-line mod must fail closed: {:?}",
+        g5.escapes
     );
 }

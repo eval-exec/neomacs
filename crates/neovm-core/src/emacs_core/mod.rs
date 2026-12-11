@@ -388,6 +388,10 @@ pub fn eval_source(input: &str) -> Result<Value, EvalError> {
 }
 
 #[cfg(test)]
+#[path = "tests/architecture/hidden_include_scan.rs"]
+mod architecture_hidden_include_scan;
+
+#[cfg(test)]
 #[path = "tests/architecture/transmute_guard_test.rs"]
 mod architecture_transmute_guard_test;
 
