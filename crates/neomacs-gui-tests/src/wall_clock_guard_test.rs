@@ -374,6 +374,19 @@ const SLEEP_ALLOWLIST: &[SleepAllowance] = &[
         reason: "800 ms focus settle before warping the pointer; then the drag's move/press/move cadence",
     },
     SleepAllowance {
+        file: "tests/mouse_absolute_divider_drag_gui_oracle.rs",
+        scope: "inject_divider_drag",
+        kinds: &[
+            SleepKind::InputCadence,
+            SleepKind::InputCadence,
+            SleepKind::InputCadence,
+            SleepKind::InputCadence,
+            SleepKind::InputCadence,
+            SleepKind::InputCadence,
+        ],
+        reason: "xdotool pointer cadence: focus before the warp, a gap so the fixture samples that warp, then press, drag steps, and release. The drag distance is read from the fixture record",
+    },
+    SleepAllowance {
         file: "tests/native_menus/interaction.rs",
         scope: "stable_screen",
         kinds: &[SleepKind::BlindSettle],
@@ -563,7 +576,7 @@ const SLEEP_PINS: &[(&str, SleepPin)] = &[
     (
         "neomacs-gui-tests",
         SleepPin {
-            total: 41,
+            total: 47,
             blind_settle: 16,
         },
     ),
