@@ -918,6 +918,6 @@ pub fn builtin_make_symbol_1(_eval: &mut super::eval::Context, arg: Value) -> Ev
 fn make_symbol_value(arg: Value) -> EvalResult {
     expect_lisp_string(&arg)?;
     Ok(Value::from_sym_id(
-        neovm_value::intern::make_uninterned_symbol_with_name_value(arg),
+        neovm_value::intern::make_collectable_uninterned_symbol_with_name_value(arg),
     ))
 }

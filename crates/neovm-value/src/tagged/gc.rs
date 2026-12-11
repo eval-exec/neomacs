@@ -1131,6 +1131,10 @@ pub struct TaggedHeap {
     /// pending-lease visibility for `has_owner_cons_reserves()`.
     /// Trailing, so no pinned offset in `store_layout.rs` or `cold_gc.rs` moves.
     era_pool_shared: Option<std::sync::Arc<era_cons_pool::EraPoolShared>>,
+    /// Uninterned symbols this heap's full collections found unreachable,
+    /// waiting for the World to release them (`symbol_reclaim`). Trailing,
+    /// so no pinned offset in `store_layout.rs` or `cold_gc.rs` moves.
+    symbol_reclaim: symbol_reclaim::SymbolReclaim,
     /// Always-on QSBR/epoch reclamation registry (G6). Trailing, so no pinned offset moves.
     reclaim: std::sync::Arc<qsbr_reclaim::ReclaimRegistry>,
     /// Active concurrent mark cycle registered with [`Self::reclaim`], if any.
@@ -1353,6 +1357,7 @@ impl TaggedHeap {
             sweep_bignum_page_end: 0,
             sweep_bool_vector_page_end: 0,
             era_pool_shared: None,
+            symbol_reclaim: symbol_reclaim::SymbolReclaim::default(),
             cons_write_sink: std::sync::OnceLock::new(),
             itu_engaged: Cell::new(0),
             sweep_cons_live_cells: 0,
@@ -1954,84 +1959,6 @@ impl TaggedHeap {
         if let Some(shared) = &self.era_pool_shared {
             shared.debit_bytes(bytes);
         }
-    }
-
-    fn vector_storage_bytes<T>(values: &Vec<T>) -> usize {
-        values.capacity().saturating_mul(size_of::<T>())
-    }
-
-    fn lisp_value_vec_storage_bytes(values: &LispValueVec) -> usize {
-        values
-            .owned_capacity()
-            .saturating_mul(size_of::<TaggedValue>())
-    }
-
-    fn hash_table_object_bytes(obj: &HashTableObj) -> usize {
-        size_of::<HashTableObj>().saturating_add(obj.table.data.known_storage_bytes())
-    }
-
-    fn lambda_object_bytes(obj: &LambdaObj) -> usize {
-        size_of::<LambdaObj>().saturating_add(Self::lisp_value_vec_storage_bytes(&obj.data))
-    }
-
-    fn macro_object_bytes(obj: &MacroObj) -> usize {
-        size_of::<MacroObj>().saturating_add(Self::lisp_value_vec_storage_bytes(&obj.data))
-    }
-
-    fn bytecode_object_bytes(obj: &ByteCodeObj) -> usize {
-        let data = &obj.data;
-        size_of::<ByteCodeObj>()
-            .saturating_add(data.resident_ops_capacity().saturating_mul(size_of::<Op>()))
-            .saturating_add(
-                data.constants()
-                    .owned_capacity()
-                    .saturating_mul(size_of::<TaggedValue>()),
-            )
-            .saturating_add(data.params().named().map_or(0, |params| {
-                params
-                    .required
-                    .capacity()
-                    .saturating_add(params.optional.capacity())
-                    .saturating_mul(size_of::<SymId>())
-            }))
-            .saturating_add(
-                data.resident_gnu_byte_offset_map_capacity()
-                    .saturating_mul(size_of::<GnuByteOffsetMapEntry>()),
-            )
-            .saturating_add(
-                data.gnu_bytecode_bytes()
-                    .map_or(0, |bytes| bytes.owned_bytes()),
-            )
-            .saturating_add(Self::vector_storage_bytes(&data.extra_slots))
-            .saturating_add(data.docstring.as_ref().map_or(0, |doc| doc.sbytes()))
-    }
-
-    fn record_object_bytes(obj: &RecordObj) -> usize {
-        size_of::<RecordObj>().saturating_add(Self::lisp_value_vec_storage_bytes(&obj.data))
-    }
-
-    fn font_object_bytes(obj: &FontObj) -> usize {
-        let identity = &obj.data.identity;
-        size_of::<FontObj>()
-            .saturating_add(Self::lisp_value_vec_storage_bytes(&obj.data.fields))
-            .saturating_add(identity.stable_key.capacity())
-            .saturating_add(identity.file_path.as_ref().map_or(0, String::capacity))
-            .saturating_add(
-                identity
-                    .postscript_name
-                    .as_ref()
-                    .map_or(0, String::capacity),
-            )
-            .saturating_add(
-                identity
-                    .variation_coords
-                    .capacity()
-                    .saturating_mul(size_of::<neovm_display_identity::font::FontVariationCoord>()),
-            )
-    }
-
-    fn obarray_object_bytes(obj: &ObarrayObj) -> usize {
-        size_of::<ObarrayObj>().saturating_add(Self::lisp_value_vec_storage_bytes(&obj.buckets))
     }
 
     /// # Safety
@@ -2698,6 +2625,7 @@ pub mod arena_pages;
 pub use arena_pages::*;
 
 pub(crate) mod gc_thread;
+pub(crate) mod symbol_reclaim;
 #[cfg(any(test, feature = "test-support"))]
 pub use gc_thread::set_tagged_heap;
 pub use gc_thread::*;

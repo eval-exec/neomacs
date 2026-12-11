@@ -259,6 +259,11 @@ fn classify(sym: u32) -> Option<VarSite> {
     with_env(|obarray, mask| {
         // SAFETY: round-trip of interned ids stored in inline-var sites (peer seal N8).
         let id = unsafe { SymId::from_raw(sym) };
+        // Never bake raw Obarray cell or BLV pointers for non-canonical
+        // (uninterned) symbols whose slots can be reset and recycled.
+        if !neovm_value::intern::is_canonical_id(id) {
+            return None;
+        }
         let cell = obarray.jit_symbol_cell_addr(id)?;
         // The `*-consed` DEFVAR_INTs are derived from live allocation
         // accounting on every read; no cached cell is authoritative. `Plain`

@@ -1562,6 +1562,13 @@ obarray_method_proxies! {
         );
 }
 
+// Emptying a dead uninterned symbol's cell clears its function binding
+// through the function clock (`Obarray::release_unreached_symbol`).
+obarray_method_proxies! {
+    function; view_only;
+    pub(crate) fn release_unreached_symbol(id: SymId) -> bool;
+}
+
 /// Pure Context-bound owner-header read; no manager reference spans Lisp.
 #[must_use]
 pub(crate) struct DispatchReadProjection<'ctx> {

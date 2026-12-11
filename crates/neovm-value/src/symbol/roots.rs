@@ -3,33 +3,49 @@ use super::*;
 
 /// Serial termination can omit barrier-covered cells; a parallel stop cannot.
 pub(super) enum SymbolRootSet {
+    /// Serial STW / start seed: unconditional permanent symbol cells plus BLV
+    /// and forwarder pools. Collectable uninterned cells are armed separately
+    /// as ephemerons so unreachable self-referencing gensyms are reclaimed.
     Complete,
+    /// Parallel stopped keeper census: all present cells (including
+    /// collectable cells) plus BLV and forwarder pools.
+    CompleteIncludeCollectable,
     Pools,
 }
 
 impl Obarray {
     #[inline(always)]
     pub(super) fn append_symbol_roots(&self, selection: SymbolRootSet, roots: &mut Vec<Value>) {
-        for sym in self.symbols.iter().filter(|s| s.is_present()) {
-            if matches!(selection, SymbolRootSet::Pools) {
-                continue;
-            }
-            // Acquire loads: a concurrent mutator may publish into the
-            // same word (`CellWrite`).
-            match sym.value_cell_acquire() {
-                ValueCell::Plain(v) => {
-                    if v != Value::UNBOUND {
-                        roots.push(v);
-                    }
+        if !matches!(selection, SymbolRootSet::Pools) {
+            let include_collectable =
+                matches!(selection, SymbolRootSet::CompleteIncludeCollectable);
+            for sym in self.symbols.iter().filter(|s| {
+                if include_collectable {
+                    s.is_present()
+                } else {
+                    s.is_unconditional_root()
                 }
-                // Alias:     a SymId, not a heap ref.
-                // Forwarded: 'static forwarder metadata (owned values are
-                //            traced from `value_fwds` below).
-                // Localized: BLV contents traced via self.blvs below.
-                ValueCell::Alias(_) | ValueCell::Forwarded(_) | ValueCell::Localized(_) => {}
+            }) {
+                // Acquire loads: a concurrent mutator may publish into the
+                // same word (`CellWrite`).
+                match sym.value_cell_acquire() {
+                    ValueCell::Plain(v) => {
+                        if v != Value::UNBOUND {
+                            roots.push(v);
+                        }
+                    }
+                    // Alias: GNU `mark_object` marks the target symbol
+                    // (alloc.c, SYMBOL_VARALIAS), which keeps an uninterned
+                    // target from being reclaimed under its alias.
+                    ValueCell::Alias(target) => roots.push(Value::from_sym_id(target)),
+                    // Forwarded: 'static forwarder metadata (owned values are
+                    //            traced from `value_fwds` below).
+                    // Localized: BLV contents traced via self.blvs below.
+                    ValueCell::Forwarded(_) | ValueCell::Localized(_) => {}
+                }
+                roots.push(sym.function.load_atomic());
+                roots.push(sym.plist.load_atomic());
             }
-            roots.push(sym.function.load_atomic());
-            roots.push(sym.plist.load_atomic());
         }
         // BLV contents for LOCALIZED symbols. Unchanged.
         for &blv_ptr in &self.blvs {

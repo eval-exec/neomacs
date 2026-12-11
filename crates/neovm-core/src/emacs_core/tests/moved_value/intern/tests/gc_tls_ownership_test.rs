@@ -12,25 +12,46 @@ use std::collections::HashMap;
 #[test]
 fn gc_tls_ownership_symbol_names_are_rooted_only_in_their_heap() {
     let mut first = crate::emacs_core::eval_hook_installers::new_context();
-    let symbol = first
-        .eval_str(r#"(make-symbol (copy-sequence "gc-tls-name"))"#)
+    // Permanent symbol (`intern`) roots its exact string name object in
+    // `name_value_roots` for its birth heap only, never for a second heap.
+    let perm_symbol = first
+        .eval_str(r#"(intern (copy-sequence "gc-tls-perm-name"))"#)
         .unwrap();
-    let id = symbol.as_bare_symbol_id().unwrap();
-    let name = materialize_symbol_name_value(id);
+    let perm_id = perm_symbol.as_bare_symbol_id().unwrap();
+    let perm_name = materialize_symbol_name_value(perm_id);
+    // Collectable uninterned symbol (`make-symbol`, `HeapOnly`) is NOT
+    // unconditionally rooted in `name_value_roots` for either heap; while
+    // rooted in `first`, its name survives both heaps' collections.
+    let uninterned = first
+        .eval_str(r#"(defvar gc-tls-held-gensym (make-symbol (copy-sequence "gc-tls-name")))"#)
+        .unwrap();
+    let _ = uninterned;
+    let gen_id = first
+        .eval_str("gc-tls-held-gensym")
+        .unwrap()
+        .as_bare_symbol_id()
+        .unwrap();
+    let gen_name = materialize_symbol_name_value(gen_id);
     let parked_first = first.park_for_test();
     let mut second = crate::emacs_core::eval_hook_installers::new_context();
     let mut roots = Vec::new();
     collect_symbol_name_gc_roots(&mut roots, second.tagged_heap().tagged_heap_identity());
-    assert!(roots.iter().all(|root| root.bits() != name.bits()));
+    assert!(roots.iter().all(|root| root.bits() != perm_name.bits()));
+    assert!(roots.iter().all(|root| root.bits() != gen_name.bits()));
     second.gc_collect_exact();
     drop(second);
     let mut first = parked_first.resume_for_test().expect("resume first");
     first.setup_thread_locals();
     let mut roots = Vec::new();
     collect_symbol_name_gc_roots(&mut roots, first.tagged_heap().tagged_heap_identity());
-    assert!(roots.iter().any(|root| root.bits() == name.bits()));
+    assert!(roots.iter().any(|root| root.bits() == perm_name.bits()));
+    assert!(
+        roots.iter().all(|root| root.bits() != gen_name.bits()),
+        "collectable HeapOnly symbol name must not be unconditionally rooted in name_value_roots"
+    );
     first.gc_collect_exact();
-    assert_eq!(name.as_utf8_str(), Some("gc-tls-name"));
+    assert_eq!(perm_name.as_utf8_str(), Some("gc-tls-perm-name"));
+    assert_eq!(gen_name.as_utf8_str(), Some("gc-tls-name"));
 }
 
 #[test]

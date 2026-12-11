@@ -736,55 +736,7 @@ impl TaggedHeap {
                 break;
             }
         } else if val.is_string() {
-            let ptr = val.gc_string_ptr().unwrap() as *mut StringObj;
-            // Dump-span fast-reject first, then exact mapped-table probe with
-            // fall-through to owned-heap marking if `ptr` sits inside a gap of
-            // a non-contiguous `[dump_addr_lo, dump_addr_hi)` span.
-            let addr = ptr as usize;
-            if addr >= self.dump_addr_lo && addr < self.dump_addr_hi {
-                match self.mark_mapped_string(ptr) {
-                    MappedMark::NewlyMarked => {
-                        unsafe {
-                            let intervals = (*ptr).data.intervals();
-                            if !intervals.is_empty() {
-                                intervals.for_each_root(|root| {
-                                    self.mark_or_push_child(root, "mapped-string-interval");
-                                });
-                            }
-                        }
-                        return;
-                    }
-                    MappedMark::AlreadyMarked => return,
-                    MappedMark::NotMapped => {}
-                }
-            }
-            if !self.owns_string_object(ptr as *const u8) {
-                return;
-            }
-            unsafe {
-                // TENURED SHORT-CIRCUIT before the bit read: tenured objects
-                // stay in `non_cons_object_addrs`, so this owned arm sees them
-                // too. Their bit froze at promotion; interpreting it against
-                // the current parity would read "unmarked" every other cycle
-                // and re-trace the old generation (and trip the partition/
-                // tricolor verifiers). Tenured ≡ permanently marked, never
-                // re-traced — identical to the frozen-`true` behavior the
-                // parity scheme replaced.
-                if (*ptr).header.black_by_generation(self.collection_scope()) {
-                    return;
-                }
-                if (*ptr).header.is_marked_at(self.mark_parity) {
-                    return;
-                }
-                (*ptr).header.set_marked(self.mark_parity);
-                self.note_minor_survivor(ptr.cast());
-                let intervals = (*ptr).data.intervals();
-                if !intervals.is_empty() {
-                    intervals.for_each_root(|root| {
-                        self.mark_or_push_child(root, "string-interval");
-                    });
-                }
-            };
+            let _ = self.mark_string_value(val);
         } else if val.is_float() {
             let ptr = val.as_float_ptr().unwrap() as *mut FloatObj;
             let addr = ptr as usize;
@@ -847,6 +799,68 @@ impl TaggedHeap {
                 self.trace_veclike(ptr);
             }
         }
+    }
+
+    /// Mark a string `TaggedValue` in place and push any text-property
+    /// interval roots onto the gray queue. Returns `true` iff any interval
+    /// children were visited (i.e., the string was not a plain leaf).
+    #[inline(always)]
+    pub(super) fn mark_string_value(&mut self, val: TaggedValue) -> bool {
+        let Some(ptr) = val.gc_string_ptr() else {
+            return false;
+        };
+        let ptr = ptr as *mut StringObj;
+        // Dump-span fast-reject first, then exact mapped-table probe with
+        // fall-through to owned-heap marking if `ptr` sits inside a gap of
+        // a non-contiguous `[dump_addr_lo, dump_addr_hi)` span.
+        let addr = ptr as usize;
+        if addr >= self.dump_addr_lo && addr < self.dump_addr_hi {
+            match self.mark_mapped_string(ptr) {
+                MappedMark::NewlyMarked => {
+                    unsafe {
+                        let intervals = (*ptr).data.intervals();
+                        if !intervals.is_empty() {
+                            intervals.for_each_root(|root| {
+                                self.mark_or_push_child(root, "mapped-string-interval");
+                            });
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+                MappedMark::AlreadyMarked => return false,
+                MappedMark::NotMapped => {}
+            }
+        }
+        if !self.owns_string_object(ptr as *const u8) {
+            return false;
+        }
+        unsafe {
+            // TENURED SHORT-CIRCUIT before the bit read: tenured objects
+            // stay in `non_cons_object_addrs`, so this owned arm sees them
+            // too. Their bit froze at promotion; interpreting it against
+            // the current parity would read "unmarked" every other cycle
+            // and re-trace the old generation (and trip the partition/
+            // tricolor verifiers). Tenured ≡ permanently marked, never
+            // re-traced — identical to the frozen-`true` behavior the
+            // parity scheme replaced.
+            if (*ptr).header.black_by_generation(self.collection_scope()) {
+                return false;
+            }
+            if (*ptr).header.is_marked_at(self.mark_parity) {
+                return false;
+            }
+            (*ptr).header.set_marked(self.mark_parity);
+            self.note_minor_survivor(ptr.cast());
+            let intervals = (*ptr).data.intervals();
+            if !intervals.is_empty() {
+                intervals.for_each_root(|root| {
+                    self.mark_or_push_child(root, "string-interval");
+                });
+                return true;
+            }
+        }
+        false
     }
 
     /// Mark a cons cell. Returns true if newly marked (not previously marked).
@@ -2354,7 +2368,10 @@ impl TaggedHeap {
     /// `NEOVM_GC_VERIFY_MARKED=1` or a test turns it on: the walk is O(live
     /// objects) per collection. It was dead code with an `#[allow(dead_code)]`
     /// "delete or wire up" note until ledger 162 wired it up.
-    #[cfg(debug_assertions)]
+    /// Test builds call this through `verify_marked_objects_owned_for_test`,
+    /// including release-fast where `debug_assertions` is off. The production
+    /// call in `mark_sweep` stays behind `debug_assertions`.
+    #[cfg(any(debug_assertions, test))]
     pub(super) fn verify_marked_objects_owned(&self) -> usize {
         let mut problems = 0usize;
         // Build a set of all owned non-cons object addresses

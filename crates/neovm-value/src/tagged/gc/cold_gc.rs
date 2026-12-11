@@ -279,6 +279,7 @@ const _: () = {
                 + size_of::<super::ObjectArena<super::BoolVectorObj>>()
                 + 2 * size_of::<usize>()
                 + size_of::<Option<std::sync::Arc<super::era_cons_pool::EraPoolShared>>>()
+                + size_of::<super::symbol_reclaim::SymbolReclaim>()
                 + size_of::<std::sync::Arc<super::qsbr_reclaim::ReclaimRegistry>>()
                 + size_of::<Option<std::num::NonZeroU64>>()
                 + size_of::<std::sync::OnceLock<super::super::cons_cell::sink::BoundConsWriteSink>>(

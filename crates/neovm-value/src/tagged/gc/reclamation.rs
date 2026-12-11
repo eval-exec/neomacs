@@ -117,6 +117,9 @@ impl Drop for TaggedHeap {
             collector.join();
         }
         self._satb_layout_reserve.abandon();
+        // Detach any symbol-registry references to string objects in this
+        // heap BEFORE `string_arena` and intrusive objects drop below.
+        crate::intern::on_tagged_heap_drop(self.tagged_heap_identity());
         // No marker is active, so Tier-H's snapshot and retired originals are
         // freed with the claims state when the census carrier drops below;
         // Drop takes none of its locks.

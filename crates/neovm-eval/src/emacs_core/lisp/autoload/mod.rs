@@ -136,6 +136,9 @@ pub(crate) struct AutoloadManager {
     obsolete_functions: HashMap<SymId, ObsoleteInfo>,
     /// Obsolete variable warnings: old-name -> (new-name, when).
     obsolete_variables: HashMap<SymId, ObsoleteInfo>,
+    /// True once any non-canonical (uninterned) symbol key has been inserted
+    /// into `entries`, `obsolete_functions`, or `obsolete_variables`.
+    has_non_canonical_keys: bool,
 }
 
 impl Default for AutoloadManager {
@@ -152,6 +155,7 @@ impl AutoloadManager {
             loaded_files: Vec::new(),
             obsolete_functions: HashMap::new(),
             obsolete_variables: HashMap::new(),
+            has_non_canonical_keys: false,
         }
     }
 
@@ -162,6 +166,9 @@ impl AutoloadManager {
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn register_symbol(&mut self, name: SymId, entry: AutoloadEntry) {
+        if !neovm_value::intern::is_canonical_id(name) {
+            self.has_non_canonical_keys = true;
+        }
         self.entries.insert(name, entry);
     }
 
@@ -260,6 +267,9 @@ impl AutoloadManager {
         new_name: LispString,
         when: LispString,
     ) {
+        if !neovm_value::intern::is_canonical_id(old_name) {
+            self.has_non_canonical_keys = true;
+        }
         self.obsolete_functions.insert(old_name, (new_name, when));
     }
 
@@ -306,6 +316,9 @@ impl AutoloadManager {
         new_name: LispString,
         when: LispString,
     ) {
+        if !neovm_value::intern::is_canonical_id(old_name) {
+            self.has_non_canonical_keys = true;
+        }
         self.obsolete_variables.insert(old_name, (new_name, when));
     }
 
@@ -367,12 +380,18 @@ impl AutoloadManager {
         obsolete_functions: HashMap<SymId, ObsoleteInfo>,
         obsolete_variables: HashMap<SymId, ObsoleteInfo>,
     ) -> Self {
+        let has_non_canonical_keys = entries
+            .keys()
+            .chain(obsolete_functions.keys())
+            .chain(obsolete_variables.keys())
+            .any(|&sym| !neovm_value::intern::is_canonical_id(sym));
         Self {
             entries,
             after_load,
             loaded_files,
             obsolete_functions,
             obsolete_variables,
+            has_non_canonical_keys,
         }
     }
 }
@@ -781,8 +800,12 @@ impl GcTrace for AutoloadManager {
             loaded_files,
             obsolete_functions,
             obsolete_variables,
+            has_non_canonical_keys,
         } = self;
-        for entry in entries.values() {
+        for (&sym, entry) in entries {
+            if *has_non_canonical_keys && !neovm_value::intern::is_canonical_id(sym) {
+                visit(Value::from_sym_id(sym));
+            }
             let AutoloadEntry {
                 file,
                 docstring,
@@ -795,6 +818,13 @@ impl GcTrace for AutoloadManager {
             }
             match autoload_type {
                 AutoloadType::Function | AutoloadType::Macro | AutoloadType::Keymap => {}
+            }
+        }
+        if *has_non_canonical_keys {
+            for &sym in obsolete_functions.keys().chain(obsolete_variables.keys()) {
+                if !neovm_value::intern::is_canonical_id(sym) {
+                    visit(Value::from_sym_id(sym));
+                }
             }
         }
         for (key, values) in after_load {

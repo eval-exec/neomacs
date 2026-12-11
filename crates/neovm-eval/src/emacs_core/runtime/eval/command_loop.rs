@@ -2549,6 +2549,11 @@ impl Context {
             thread_local_roots.roots(),
         );
         close_group();
+        // Arm collectable uninterned symbol cells as ephemerons (O(1) no-op
+        // when no uninterned symbol holds an obarray cell) so live gensym
+        // cells are traced conditionally while self-referencing unreachable
+        // gensyms are reclaimed in the same GC cycle (GNU alloc.c:6997).
+        unsafe { (*heap_ptr).arm_collectable_symbol_cell_ephemerons(&self.obarray) };
         let mut groups = groups.into_inner();
         // A JIT leaf may keep addresses inside the obarray it was compiled
         // against; drop the cache before its roots are walked if this

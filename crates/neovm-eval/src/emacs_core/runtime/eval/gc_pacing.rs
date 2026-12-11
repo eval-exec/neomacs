@@ -285,7 +285,9 @@ impl Context {
             }
         }
         for frame in &self.bc_frames {
-            if frame.fun.is_heap_object() {
+            if frame.fun.is_heap_object()
+                || (frame.fun.is_bare_symbol() && !frame.fun.is_nil() && !frame.fun.is_t())
+            {
                 visit(frame.fun);
             }
         }
@@ -321,14 +323,28 @@ impl Context {
                 .iter()
                 .flat_map(|state| state.specpdl.iter()),
         ) {
+            // GNU `mark_specpdl` marks each binding's symbol with its saved
+            // value (eval.c): unwinding writes the symbol's cell, so a bound
+            // uninterned symbol must not be reclaimed while bound.
             match entry {
-                SpecBinding::Let { old_value, .. } => {
+                SpecBinding::Let {
+                    sym_id, old_value, ..
+                } => {
+                    visit(Value::from_sym_id(*sym_id));
                     if let Some(value) = old_value.get() {
                         visit(value);
                     }
                 }
-                SpecBinding::LetLocal { old_value, .. } => visit(*old_value),
-                SpecBinding::LetDefault { old_value, .. } => {
+                SpecBinding::LetLocal {
+                    sym_id, old_value, ..
+                } => {
+                    visit(Value::from_sym_id(*sym_id));
+                    visit(*old_value);
+                }
+                SpecBinding::LetDefault {
+                    sym_id, old_value, ..
+                } => {
+                    visit(Value::from_sym_id(*sym_id));
                     if let Some(value) = old_value.get() {
                         visit(value);
                     }
@@ -544,6 +560,9 @@ impl Context {
             self.global_state().trace_world_manager_roots(group, visit);
             group("watchers");
             self.watchers.trace_roots_with(visit);
+            for &sym in &self.active_variable_watchers {
+                visit(Value::from_sym_id(sym));
+            }
         }
         group("custom");
         self.custom.trace_roots_with(visit);

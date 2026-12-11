@@ -588,32 +588,31 @@ fn inlined_callee_result_flows_fixnum_into_header() {
 #[test]
 fn never_needs_gc_root_matches_runtime_skip_set() {
     use LispType::*;
-    for ty in [Fixnum, Nil, True, Boolean, Symbol] {
+    for ty in [Fixnum, Nil, True, Boolean] {
         assert!(
             ty.never_needs_gc_root(),
-            "{ty:?} is immediate/obarray-rooted"
+            "{ty:?} is a permanently-live immediate"
         );
     }
-    for ty in [Cons, Str, Float, Veclike, Unknown, Any] {
+    for ty in [Symbol, Cons, Str, Float, Veclike, Unknown, Any] {
         assert!(
             !ty.never_needs_gc_root(),
-            "{ty:?} can be heap (or unknown) and MUST be rooted"
+            "{ty:?} can be a heap object or an uninterned symbol and MUST be rooted"
         );
     }
     // The three GC-root codegen buckets must partition the type lattice:
     // provably-immediate (skip), provably-heap (unconditional push), and
-    // Unknown/Any (inlined runtime tag test). No type may fall in two
-    // buckets, or the codegen would both skip and unconditionally push it.
+    // Symbol/Unknown/Any (runtime rooted). No type may fall in two buckets.
     for ty in [Fixnum, Nil, True, Boolean, Symbol] {
-        assert!(!ty.provably_heap(), "{ty:?} is immediate, not heap");
+        assert!(!ty.provably_heap(), "{ty:?} is not a heap pointer");
     }
     for ty in [Cons, Str, Float, Veclike] {
         assert!(ty.provably_heap(), "{ty:?} is always a heap object");
     }
-    for ty in [Unknown, Any] {
+    for ty in [Symbol, Unknown, Any] {
         assert!(
             !ty.never_needs_gc_root() && !ty.provably_heap(),
-            "{ty:?} is ambiguous — runtime tag test, neither skip nor unconditional push"
+            "{ty:?} must be rooted at runtime without being provably heap"
         );
     }
 }

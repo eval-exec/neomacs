@@ -2775,11 +2775,13 @@ impl<'a> Reader<'a> {
                 self.bump();
                 let token = self.read_symbol_token()?;
                 Ok(Value::from_sym_id(
-                    neovm_value::intern::make_uninterned_reader_symbol(if token.bytes.is_empty() {
-                        neovm_value::heap_types::LispString::from_unibyte_slice(b"")
-                    } else {
-                        token.to_lisp_string()
-                    }),
+                    neovm_value::intern::make_collectable_uninterned_reader_symbol(
+                        if token.bytes.is_empty() {
+                            neovm_value::heap_types::LispString::from_unibyte_slice(b"")
+                        } else {
+                            token.to_lisp_string()
+                        },
+                    ),
                 ))
             }
             x if x == b'$' as u32 => {
