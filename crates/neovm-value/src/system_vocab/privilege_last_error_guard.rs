@@ -24,10 +24,11 @@ struct Located {
 /// closure's block.
 fn audit_privilege_last_error(source: &str) -> Result<(), String> {
     let located = locate_privilege_last_error(source)?;
-    // The position check is the next commit. This revision still accepts a
-    // `GetLastError` or `last_os_error` outside the drop closure.
-    let _ = located.violations;
-    Ok(())
+    if located.violations.is_empty() {
+        Ok(())
+    } else {
+        Err(located.violations.join("\n"))
+    }
 }
 
 fn locate_privilege_last_error(source: &str) -> Result<Located, String> {
