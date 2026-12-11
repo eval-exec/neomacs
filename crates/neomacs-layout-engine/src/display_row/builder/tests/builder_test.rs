@@ -940,6 +940,191 @@ fn measured_text_glyph_carries_the_selected_font_vertical_metrics() {
     assert_eq!(glyph.pixel_ascent, 9.0);
 }
 
+/// GNU `window_text_pixel_size` (`src/xdisp.c:12005`) reports
+/// `it.max_ascent + it.max_descent` of the glyphs it produced. The frame
+/// default is not a floor under a shorter glyph font.
+#[test]
+fn text_row_height_follows_produced_glyph_fonts_not_the_frame_default() {
+    struct GlyphFontMeasurer;
+
+    impl DisplayGlyphMeasurer for GlyphFontMeasurer {
+        fn glyph_advance_px(
+            &mut self,
+            _ch: char,
+            _face_id: FaceId,
+            _columns: u8,
+            _fallback_advance_px: f32,
+        ) -> Option<f32> {
+            Some(13.0)
+        }
+
+        fn glyph_vertical_metrics_px(
+            &mut self,
+            ch: char,
+            _face_id: FaceId,
+        ) -> Option<DisplayRowVerticalMetrics> {
+            if ch == '\u{5e02}' {
+                Some(DisplayRowVerticalMetrics::new(15.0, 12.0))
+            } else {
+                Some(DisplayRowVerticalMetrics::new(17.0, 13.0))
+            }
+        }
+    }
+
+    let mut row_layout = layout();
+    row_layout.height_px = 20.0;
+    row_layout.ascent_px = 16.0;
+
+    let mut cjk_row = GlyphRow::new(GlyphRowRole::Text);
+    {
+        let mut measurer = GlyphFontMeasurer;
+        let mut writer =
+            DisplayRowWriter::with_glyph_measurer(&row_layout, &mut cjk_row, &mut measurer);
+        writer.push_item(text_item("\u{5e02}"));
+    }
+    assert_eq!(cjk_row.height_px, 15.0);
+    assert_eq!(cjk_row.ascent_px, 12.0);
+
+    let mut mixed_row = GlyphRow::new(GlyphRowRole::Text);
+    {
+        let mut measurer = GlyphFontMeasurer;
+        let mut writer =
+            DisplayRowWriter::with_glyph_measurer(&row_layout, &mut mixed_row, &mut measurer);
+        writer.push_item(text_item("\u{5e02}"));
+        writer.push_item(text_item("A"));
+    }
+    assert_eq!(mixed_row.height_px, 17.0);
+    assert_eq!(mixed_row.ascent_px, 13.0);
+
+    let mut ascii_row = GlyphRow::new(GlyphRowRole::Text);
+    {
+        let mut measurer = GlyphFontMeasurer;
+        let mut writer =
+            DisplayRowWriter::with_glyph_measurer(&row_layout, &mut ascii_row, &mut measurer);
+        writer.push_item(text_item("A"));
+    }
+    assert_eq!(ascii_row.height_px, 17.0);
+    assert_eq!(ascii_row.ascent_px, 13.0);
+}
+
+#[test]
+fn second_writer_keeps_a_produced_text_row_off_the_frame_seed() {
+    struct ShortFont;
+
+    impl DisplayGlyphMeasurer for ShortFont {
+        fn glyph_advance_px(
+            &mut self,
+            _ch: char,
+            _face_id: FaceId,
+            _columns: u8,
+            _fallback_advance_px: f32,
+        ) -> Option<f32> {
+            Some(13.0)
+        }
+
+        fn glyph_vertical_metrics_px(
+            &mut self,
+            _ch: char,
+            _face_id: FaceId,
+        ) -> Option<DisplayRowVerticalMetrics> {
+            Some(DisplayRowVerticalMetrics::new(15.0, 12.0))
+        }
+    }
+
+    let mut row_layout = layout();
+    row_layout.height_px = 20.0;
+    row_layout.ascent_px = 16.0;
+    let mut row = GlyphRow::new(GlyphRowRole::Text);
+    {
+        let mut measurer = ShortFont;
+        let mut writer =
+            DisplayRowWriter::with_glyph_measurer(&row_layout, &mut row, &mut measurer);
+        writer.push_item(text_item("A"));
+    }
+    assert_eq!(
+        row.height_px, 15.0,
+        "the first face replaces the frame seed"
+    );
+    {
+        let mut measurer = ShortFont;
+        let mut writer =
+            DisplayRowWriter::with_glyph_measurer(&row_layout, &mut row, &mut measurer);
+        writer.push_item(text_item("B"));
+    }
+    assert_eq!(
+        row.height_px, 15.0,
+        "a second writer must not max the frame seed back onto the row"
+    );
+    assert_eq!(row.ascent_px, 12.0);
+}
+
+/// A rollback that puts the frame-seed height back must also put the extent
+/// back. Otherwise the next glyph `include_in_row`s into that seed and the
+/// row stays 20 instead of the glyph's 15.
+///
+/// `row_layout/program.rs` restores a [`DisplayRowGlyphCheckpoint`] and then
+/// resets `height_px` / `ascent_px` to the pre-item values. The checkpoint is
+/// the rollback authority for `text_row_extent`, the same way it restores
+/// `omitted_visible_extents`.
+#[test]
+fn glyph_checkpoint_restore_lets_the_next_glyph_replace_the_frame_seed() {
+    struct ShortFont;
+
+    impl DisplayGlyphMeasurer for ShortFont {
+        fn glyph_advance_px(
+            &mut self,
+            _ch: char,
+            _face_id: FaceId,
+            _columns: u8,
+            _fallback_advance_px: f32,
+        ) -> Option<f32> {
+            Some(13.0)
+        }
+
+        fn glyph_vertical_metrics_px(
+            &mut self,
+            _ch: char,
+            _face_id: FaceId,
+        ) -> Option<DisplayRowVerticalMetrics> {
+            Some(DisplayRowVerticalMetrics::new(15.0, 12.0))
+        }
+    }
+
+    let mut row_layout = layout();
+    row_layout.height_px = 20.0;
+    row_layout.ascent_px = 16.0;
+    let mut row = new_display_row(&row_layout);
+    assert_eq!(row.height_px, 20.0);
+    assert!(row.text_row_extent.is_frame_seed());
+    let checkpoint = DisplayRowGlyphCheckpoint::capture(&row);
+    {
+        let mut measurer = ShortFont;
+        let mut writer =
+            DisplayRowWriter::with_glyph_measurer(&row_layout, &mut row, &mut measurer);
+        writer.push_item(text_item("A"));
+    }
+    assert_eq!(
+        row.height_px, 15.0,
+        "the first glyph replaces the frame seed"
+    );
+    assert!(!row.text_row_extent.is_frame_seed());
+
+    checkpoint.restore(&mut row);
+    row.height_px = 20.0;
+    row.ascent_px = 16.0;
+    {
+        let mut measurer = ShortFont;
+        let mut writer =
+            DisplayRowWriter::with_glyph_measurer(&row_layout, &mut row, &mut measurer);
+        writer.push_item(text_item("A"));
+    }
+    assert_eq!(
+        row.height_px, 15.0,
+        "restoring the checkpoint must let the re-produced glyph replace the seed, not keep 20"
+    );
+    assert_eq!(row.ascent_px, 12.0);
+}
+
 #[test]
 fn display_row_append_cursor_updates_position_after_append() {
     let row_layout = layout();
@@ -1283,7 +1468,10 @@ fn display_row_builder_emits_space_width_as_primary_face_stretch() {
     assert_eq!(glyphs[1].pixel_ascent, 8.0);
     assert_eq!(glyphs[0].vertical_offset_px, -1.0);
     assert_eq!(glyphs[1].vertical_offset_px, -1.0);
-    assert_eq!(row.height_px, 12.0);
+    // The frame seed is 12. GNU's line height is the produced glyphs'
+    // ascent+descent (`src/xdisp.c:34356`), and a raise of -1 px on a
+    // 10 px face is 11, not the taller seed.
+    assert_eq!(row.height_px, 11.0);
     assert_eq!(row.ascent_px, 9.0);
 }
 

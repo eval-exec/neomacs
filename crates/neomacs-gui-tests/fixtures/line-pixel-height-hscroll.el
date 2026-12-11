@@ -96,6 +96,107 @@ Only missing geometry is a readiness retry; a wrong non-nil height is recorded."
     `((first . ,(caar rows))
       (second . ,(caadr rows)))))
 
+(defun lph-row-probe (setup)
+  "Apply SETUP, then measure the line GNU `line-pixel-height' and
+`window-text-pixel-size' see.
+
+`line-pixel-height' (`src/xdisp.c:Fline_pixel_height') walks the whole
+screen line from its start (`move_it_by_lines` 0, then `line_bottom_y`).
+`window-text-pixel-size' (`src/xdisp.c:window_text_pixel_size') stops at
+TO, so a TO before the newline omits that glyph. A newline uses its own
+font unless its `line-height' property is t (`src/xdisp.c:33754'). An
+integer `line-height' is a pixel value (`calc_line_height_property`).
+Buffer `line-spacing' is added by the iterator (`src/xdisp.c:3336')."
+  (erase-buffer)
+  (remove-overlays)
+  (setq-local truncate-lines t
+              line-spacing nil
+              selective-display nil
+              auto-hscroll-mode t)
+  (set-window-hscroll nil 0)
+  (funcall setup)
+  (goto-char (point-min))
+  (redisplay t)
+  (let* ((nl (save-excursion
+               (goto-char (point-min))
+               (when (search-forward "\n" nil t)
+                 (point))))
+         (text-end (if nl (1- nl) (point-max)))
+         (line-end (or nl (point-max)))
+         (text-size (window-text-pixel-size nil (point-min) text-end))
+         (line-size (window-text-pixel-size nil (point-min) line-end)))
+    `((lph . ,(line-pixel-height))
+      (text-w . ,(car text-size))
+      (text-h . ,(cdr text-size))
+      (line-w . ,(car line-size))
+      (line-h . ,(cdr line-size))
+      (nl . ,nl)
+      (text-end . ,text-end)
+      (line-end . ,line-end))))
+
+(defun lph-produced-rows ()
+  "Rows whose height comes from the glyphs the line produced.
+A face shorter than the default, the same line with and without a
+newline, a mixed taller face, an empty line, non-nil `line-spacing',
+and a `line-height' text property."
+  `((char-height . ,(frame-char-height))
+    (default . ,(lph-row-probe (lambda () (insert "A\n"))))
+    (short-plain . ,(lph-row-probe
+                     (lambda ()
+                       (insert (propertize "Abc" 'face '(:height 0.7))))))
+    (short-two-faces . ,(lph-row-probe
+                         (lambda ()
+                           (insert (propertize "A" 'face '(:height 0.7))
+                                   (propertize "B" 'face '(:height 0.7 :foreground "red"))))))
+    (short-nl . ,(lph-row-probe
+                  (lambda ()
+                    (insert (propertize "Abc" 'face '(:height 0.7)) "\n"))))
+    (mixed . ,(lph-row-probe
+               (lambda ()
+                 (insert "A" (propertize "B" 'face '(:height 2.0)) "\n"))))
+    (empty . ,(lph-row-probe (lambda () (insert "\n"))))
+    (spaced . ,(lph-row-probe
+                (lambda ()
+                  (setq-local line-spacing 4)
+                  (insert "A\n"))))
+    (line-height-px . ,(lph-row-probe
+                        (lambda ()
+                          (insert "A\n")
+                          (put-text-property 2 3 'line-height 40))))
+    (line-height-t . ,(lph-row-probe
+                       (lambda ()
+                         (insert (propertize "Abc" 'face '(:height 0.7)) "\n")
+                         (put-text-property 4 5 'line-height t))))
+    ;; GNU `handle_stop` (`src/xdisp.c:4200`) saves the preceding face for a
+    ;; selective-display ellipsis, and `gui_produce_glyphs` (`src/xdisp.c:34356`)
+    ;; still maxes those dots. The dots are the default face's ASCII font.
+    ;; U+03B1..U+03B2 come from a shorter fontset font inside that same face,
+    ;; so a `:height` spec on the Greek text would shrink the dots too.
+    (sd2-body . ,(lph-with-short-greek-fontset
+                  (lambda () (insert "αβ"))))
+    (sd2 . ,(lph-with-short-greek-fontset
+             (lambda ()
+               (setq-local selective-display t)
+               (insert "αβ\rhidden\nαβ"))))
+    ;; The hscroll `$` is the buffer default face (`produce_special_glyphs`),
+    ;; not the preceding fallback character.
+    (hscroll-marker . ,(lph-with-short-greek-fontset
+                        (lambda ()
+                          (setq-local auto-hscroll-mode nil)
+                          (insert (make-string 40 ?α) "\n")
+                          (set-window-hscroll nil 2))))))
+
+(defun lph-with-short-greek-fontset (setup)
+  "Measure SETUP with Noto Sans Mono CJK SC at 10pt and Hack for U+03B1..U+03B2."
+  (let ((saved (frame-parameter nil 'font)))
+    (set-frame-font (font-spec :family "Noto Sans Mono CJK SC" :size 10.0) nil t)
+    (set-fontset-font t '(#x3b1 . #x3b2) (font-spec :family "Hack"))
+    (unwind-protect
+        (lph-row-probe setup)
+      (set-fontset-font t '(#x3b1 . #x3b2) nil)
+      (when saved
+        (set-frame-font saved nil t)))))
+
 (defun lph-hscroll-case (name)
   (pcase name
     ("tall" (lph-hscroll-sample t))
@@ -157,7 +258,9 @@ Only missing geometry is a readiness retry; a wrong non-nil height is recorded."
                       '("tall" "tall-content" "tall-before-string" "tall-overlay"
                         "tall-replacement" "tall-replacement-boundary"
                         "following-row")))
-             (state `((plain . ,(lph-hscroll-sample nil)))))
+             (state (if (equal selected "produced-row")
+                        nil
+                      `((plain . ,(lph-hscroll-sample nil))))))
         (dolist (name cases)
           (cond
            ((equal name "following-row")
@@ -171,6 +274,9 @@ Only missing geometry is a readiness retry; a wrong non-nil height is recorded."
            ((equal name "line-spacing-scroll-margin")
             (setq state (append state
                                 `((line-spacing-scroll-margin . ,(lph-line-spacing-scroll-margin))))))
+           ((equal name "produced-row")
+            (setq state (append state
+                                `((produced-row . ,(lph-produced-rows))))))
            (t
             (setq state (append state
                                 (list (cons (intern name) (lph-hscroll-case name))))))))

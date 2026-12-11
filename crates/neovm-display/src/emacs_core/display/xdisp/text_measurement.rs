@@ -93,6 +93,13 @@ impl TextMeasurement {
         let start = source.emacs_byte_pos_to_lisp_char_pos(range.line_start);
         let from = source.emacs_byte_pos_to_lisp_char_pos(range.from);
         let end = source.emacs_byte_pos_to_lisp_char_pos(end_byte);
+        // GNU `window_text_pixel_size` returns `(0 . 0)` when FROM == TO at the
+        // first position of the display line: the iterator produces no glyph,
+        // so `max_ascent` and `max_descent` stay 0 (`src/xdisp.c:12005`). The
+        // layout row that contains that position is not part of the measurement.
+        if from == end && from == start {
+            return Ok(RegionTextMetrics::EMPTY);
+        }
         let measure_width = edge.map(|edge| edge.x.ceil().max(0.0) as usize);
         let rewind_width = rewind_edge.map(|edge| edge.x.ceil().max(0.0) as usize);
 

@@ -1399,6 +1399,7 @@ fn finishing_a_pending_text_window_row_publishes_its_measured_row_metrics() {
             text_y: 4.0,
             char_height: 18.0,
             charpos: 5,
+            extra_line_spacing: 0.0,
             row_source_start: &mut row_source_start,
         },
     );

@@ -356,10 +356,12 @@ fn installed_cjk_faces_keep_gdi_cell_and_logfont_family() {
         "LXGW WenKai Mono GB",
     ];
     let mut svc = FontMetricsService::new();
+    let mut opened = 0usize;
     for family in families {
         let Some(matched) = regular_face(&backend, family) else {
             continue;
         };
+        opened += 1;
         let tm = read_gdi_text_metric(&matched, 13.0).unwrap_or_else(|| {
             panic!("{family} is installed but GDI TEXTMETRIC was refused");
         });
@@ -407,6 +409,10 @@ fn installed_cjk_faces_keep_gdi_cell_and_logfont_family() {
             }
         }
     }
+    assert!(
+        opened > 0,
+        "no CJK family opened; this test would otherwise pass having measured nothing"
+    );
 }
 
 #[test]

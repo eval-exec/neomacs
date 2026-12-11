@@ -849,6 +849,7 @@ impl<'a> TextWindowTailFinalizeRequest<'a> {
                         text_y: context.text_y,
                         char_height: context.char_h,
                         charpos: context.charpos,
+                        extra_line_spacing: context.params.extra_line_spacing,
                         row_source_start,
                     },
                 );

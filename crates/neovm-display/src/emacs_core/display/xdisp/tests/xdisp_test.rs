@@ -9279,6 +9279,14 @@ fn window_text_pixel_size_subtracts_from_only_within_one_display_line() {
         (0, 0),
         "GNU: (0 . 0) -- FROM is the row's first position, so nothing was produced"
     );
+    // The same empty range on a buffer whose only character is the newline.
+    // GNU `window_text_pixel_size` produces no glyph, so max_ascent and
+    // max_descent stay 0 (src/xdisp.c:12005).
+    assert_eq!(
+        probe_text_region("\n", true, Some(1), Some(1), Value::NIL, Value::NIL),
+        (0, 0),
+        "GNU: (0 . 0) for an empty range at the newline"
+    );
     // Two rows, FROM mid-row-1, TO mid-row-2: the walk crosses and reports the
     // first row whole.
     assert_eq!(
@@ -9304,6 +9312,63 @@ fn window_text_pixel_size_subtracts_from_only_within_one_display_line() {
         ),
         (20, 20),
         "GNU: (18 . 20) -- same row, so FROM IS subtracted"
+    );
+}
+
+/// Buffer `line-spacing` is added inside `gui_produce_glyphs`
+/// (`src/xdisp.c:34348`), so a `window-text-pixel-size` that stops before the
+/// newline already includes it. The reference frame's cell is 10x20, so
+/// spacing 4 makes the partial glyph 24 tall, the same height as the line
+/// that consumes the newline.
+#[test]
+fn window_text_pixel_size_includes_line_spacing_before_the_newline() {
+    crate::test_utils::init_test_tracing();
+    let measure = |to: i64| {
+        let (mut eval, selected_window) = pixel_size_image_context();
+        let buf_id = eval
+            .edit
+            .buffers
+            .current_buffer()
+            .expect("current buffer")
+            .id();
+        eval.edit
+            .buffers
+            .get_mut(buf_id)
+            .expect("buffer")
+            .insert("A\n");
+        eval.edit
+            .buffers
+            .set_buffer_local_property(buf_id, "truncate-lines", Value::T)
+            .expect("truncate-lines");
+        eval.edit
+            .buffers
+            .set_buffer_local_property(buf_id, "line-spacing", Value::fixnum(4))
+            .expect("line-spacing");
+        let size = builtin_window_text_pixel_size_ctx(
+            &mut eval,
+            vec![
+                Value::make_window(selected_window as u64),
+                Value::fixnum(1),
+                Value::fixnum(to),
+                Value::NIL,
+                Value::NIL,
+            ],
+        )
+        .expect("window-text-pixel-size");
+        (
+            size.cons_car().as_int().expect("width"),
+            size.cons_cdr().as_int().expect("height"),
+        )
+    };
+    assert_eq!(
+        measure(2),
+        (10, 24),
+        "GNU adds line-spacing to the produced glyph, before the newline"
+    );
+    assert_eq!(
+        measure(3),
+        (10, 24),
+        "the newline must not add that same spacing a second time"
     );
 }
 
