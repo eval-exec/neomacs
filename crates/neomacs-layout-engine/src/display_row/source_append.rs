@@ -437,6 +437,26 @@ impl<'a> BufferSyntheticTextRenderContext<'a> {
         self.metrics
     }
 
+    /// Fold glyphs already on the current text row into both extent authorities.
+    ///
+    /// GNU `gui_produce_glyphs` takes `max_ascent`/`max_descent` of every
+    /// produced glyph, including an invisible-text ellipsis
+    /// (`src/xdisp.c:34356-34357`). The row walk's geometry is what finish
+    /// writes onto the glyph row. An ellipsis appended after the row is
+    /// already produced must update that geometry, or finish publishes the
+    /// shorter face that preceded the dots.
+    pub(crate) fn fold_visible_glyph_extents_into_row<FS: crate::neovm_bridge::FaceServices>(
+        &self,
+        source_render: &mut TextRowSourceRenderState<'_, FS>,
+        geometry: &mut DisplayRowGeometryState,
+    ) {
+        source_render.include_current_row_visible_content_metrics(
+            &self.face_attempt,
+            self.metrics,
+            geometry,
+        );
+    }
+
     pub(crate) fn text_area_left(&self) -> f32 {
         self.append_surface.text_area_left()
     }
