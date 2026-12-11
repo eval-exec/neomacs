@@ -6363,13 +6363,31 @@ fn decode_non_hook_bytes_core<H: TextHost>(
         let resolution = decoded_eol.resolve_for_decode(bytes, conversion);
         run.record(SourceConsumed::all(bytes));
         reported_coding = adjusted_coding_name(ctx.coding_systems(), reported_coding, resolution);
-        let text = decoded_core_text_for_destination(
-            bytes.to_vec(),
-            Vec::new(),
-            resolution.eol(),
-            dst_multibyte,
-            run,
-        );
+        // GNU `decode_coding_gap` (src/coding.c:7963-8003) rewrites EOL in the
+        // gap and inserts with `produced_char` equal to the remaining byte
+        // length. Pure ASCII is one character per byte, so that length is the
+        // count. Walking the buffer again in `from_emacs_bytes` is the cost
+        // v0.0.22 avoided. DOS/Mac still rewrite. Unix, including an inhibited
+        // or unseen eol (both resolve as Unix), does not.
+        let text = if dst_multibyte {
+            let mut owned = bytes.to_vec();
+            let eol = resolution.eol();
+            if !matches!(eol, crate::emacs_core::coding::ResolvedEol::Unix) {
+                decode_eol_bytes_in_place(&mut owned, eol);
+            }
+            let chars = owned.len();
+            DecodedCoreText::Owned(
+                neovm_value::heap_types::LispString::from_emacs_bytes_with_chars(owned, chars),
+            )
+        } else {
+            decoded_core_text_for_destination(
+                bytes.to_vec(),
+                Vec::new(),
+                resolution.eol(),
+                false,
+                run,
+            )
+        };
         return Ok((text, reported_coding));
     }
 

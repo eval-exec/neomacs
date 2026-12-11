@@ -1990,6 +1990,59 @@ fn insert_file_contents_detects_as_though_more_bytes_were_coming() {
     );
 }
 
+/// File-gap ASCII stays on GNU `decode_coding_gap`'s shortcut (src/coding.c:7930-8003):
+/// the text is the EOL-rewritten bytes, with no charset run, and the reported
+/// coding follows the resolved eol. Fixed DOS/Mac still convert when
+/// `inhibit-eol-conversion` is set. `disable-ascii-optimization` leaves that
+/// shortcut but the same bytes still decode.
+///
+/// Measured on the pinned GNU Emacs 31.1 oracle (`linux-gtk3`,
+/// `a360712c9d272d950d8d8255ef74570f7e90b7d9`) with this test's form.
+#[test]
+fn insert_file_contents_ascii_gap_eol_matches_gnu_shortcut() {
+    crate::test_utils::init_test_tracing();
+    let result = crate::test_utils::runtime_startup_eval_one(
+        r#"(progn
+             (defun jf (bytes coding inhibit disable)
+               (let ((f (make-temp-file "jf")))
+                 (unwind-protect
+                     (progn
+                       (let ((coding-system-for-write 'binary))
+                         (with-temp-file f
+                           (set-buffer-multibyte nil)
+                           (insert (apply #'unibyte-string bytes))))
+                       (let ((inhibit-eol-conversion inhibit)
+                             (disable-ascii-optimization disable)
+                             (coding-system-for-read coding))
+                         (with-temp-buffer
+                           (insert-file-contents f)
+                           (list (append (buffer-string) nil)
+                                 last-coding-system-used
+                                 buffer-file-coding-system))))
+                   (delete-file f))))
+             (list
+              (jf '(97 10 98 10) 'utf-8-unix nil nil)
+              (jf '(97 13 10 98 13 10) 'utf-8-dos nil nil)
+              (jf '(97 13 98 13) 'utf-8-mac nil nil)
+              (jf '(97 10 98 10) 'utf-8 nil nil)
+              (jf '(97 13 10 98 13 10) 'utf-8-dos t nil)
+              (jf '(97 10 98 10) 'utf-8-unix nil t)))"#,
+    );
+
+    assert_eq!(
+        result,
+        concat!(
+            "OK (",
+            "((97 10 98 10) utf-8-unix utf-8-unix) ",
+            "((97 10 98 10) utf-8-dos utf-8-dos) ",
+            "((97 10 98 10) utf-8-mac utf-8-mac) ",
+            "((97 10 98 10) utf-8-unix utf-8-unix) ",
+            "((97 10 98 10) utf-8-dos utf-8-dos) ",
+            "((97 10 98 10) utf-8-unix utf-8-unix))",
+        )
+    );
+}
+
 /// DIVERGENCES.md entry 156: the `no_more_source:` LAST_BLOCK conjunct guards
 /// EVERY `ONE_MORE_BYTE` in a detector's loop, not only the first.
 ///
