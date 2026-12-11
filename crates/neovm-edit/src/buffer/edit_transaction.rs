@@ -415,9 +415,9 @@ impl Buffer {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(in crate::buffer) fn execute_delete_text_plan(
         &mut self,
-        plan: DeleteTextPlan,
+        mut plan: DeleteTextPlan,
     ) -> TextEditRange {
-        self.execute_delete_text_plan_extracting(plan).0
+        self.commit_delete_text_plan(&mut plan, DeletionString::IfRecorded)
     }
 
     /// Execute a delete plan and hand back its deleted text (present when
@@ -428,9 +428,18 @@ impl Buffer {
         &mut self,
         mut plan: DeleteTextPlan,
     ) -> (TextEditRange, Option<LispString>) {
+        let range = self.commit_delete_text_plan(&mut plan, DeletionString::Wanted);
+        (range, plan.take_deleted_text())
+    }
+
+    fn commit_delete_text_plan(
+        &mut self,
+        plan: &mut DeleteTextPlan,
+        deletion_string: DeletionString,
+    ) -> TextEditRange {
         let edit = plan.edit();
         if edit.is_empty() {
-            return (edit.range(), plan.take_deleted_text());
+            return edit.range();
         }
 
         // GNU `record_delete` (undo.c) runs `record_point` FIRST, then the
@@ -446,12 +455,12 @@ impl Buffer {
             for (marker, adjustment) in self.text.marker_adjustments_for_delete(plan.range()) {
                 undo::undo_list_record_marker_adjustment(&mut ul, marker, adjustment);
             }
-            // Undo was disabled when the plan was made only if something
-            // enabled it since; build the record's text then.
-            let deleted = plan
-                .deleted_text()
-                .cloned()
-                .unwrap_or_else(|| self.buffer_region_lisp_string(plan.range().byte_range()));
+            // If undo became enabled after preparation, capture the text now.
+            let deleted = match deletion_string {
+                DeletionString::IfRecorded => plan.take_deleted_text(),
+                DeletionString::Wanted => plan.deleted_text().cloned(),
+            }
+            .unwrap_or_else(|| self.buffer_region_lisp_string(plan.range().byte_range()));
             undo::undo_list_record_delete(
                 &mut ul,
                 plan.range().char_start(),
@@ -463,7 +472,7 @@ impl Buffer {
 
         self.text.delete_measured_range(plan.range());
         self.apply_byte_delete_side_effects(edit, DeleteSideEffectPolicy::current_buffer());
-        (plan.range(), plan.take_deleted_text())
+        plan.range()
     }
 
     /// Execute a fully measured replacement plan.
