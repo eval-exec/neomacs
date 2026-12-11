@@ -573,17 +573,18 @@ impl RenderApp {
                 super::frame_stats::count(&super::frame_stats::REDRAW_EVENTS);
                 if let Some(emacs_fid) = self.frame_windows.event_frame_for_winit(window_id) {
                     // Win32's modal sizing loop delivers this paint and does
-                    // not return to about_to_wait. Install a queued
-                    // presentation here. Drawing the retained scene would
-                    // stretch it across the swapchain, which is already the
-                    // new size.
+                    // not return to about_to_wait. Drain a queued
+                    // presentation before the coordinator draws. The
+                    // coordinator still runs: while the resize is withheld
+                    // the draw refuses the old scene and asks for another
+                    // paint, and once the matching frame is installed the
+                    // same paint presents it.
                     if self
                         .frame_windows
                         .get(emacs_fid)
                         .is_some_and(|window| window.render.native_resize_withheld())
                     {
                         self.present_withheld_native_resize();
-                        return;
                     }
                 }
                 if let Some(emacs_fid) = self.frame_windows.event_frame_for_winit(window_id) {

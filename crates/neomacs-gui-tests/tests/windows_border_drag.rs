@@ -111,14 +111,18 @@ fn native_border_drag_keeps_the_mode_line_height() {
     let mut baseline_toolbar = 0u32;
     let mut previous_mode = 0u32;
     let mut stable = 0u32;
+    let mut last_mode = 0u32;
+    let mut last_toolbar = 0u32;
     while stable < 2 {
         cap.assert_not_expired(format!(
-            "settled rows before the drag, last mode {baseline_mode}px toolbar {baseline_toolbar}px"
+            "settled rows before the drag, last mode {last_mode}px toolbar {last_toolbar}px (accepted {baseline_mode}x{baseline_toolbar})"
         ));
         let bands = frame_bands(hwnd).unwrap_or(FrameBands {
             toolbar: 0,
             mode_line: 0,
         });
+        last_mode = bands.mode_line;
+        last_toolbar = bands.toolbar;
         if (8..=24).contains(&bands.mode_line)
             && (24..=48).contains(&bands.toolbar)
             && previous_mode != 0
