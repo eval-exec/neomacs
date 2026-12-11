@@ -15,6 +15,9 @@ use neovm_core::face::FontWeight;
 use std::mem::{offset_of, size_of};
 use std::path::Path;
 use std::ptr;
+use std::sync::OnceLock;
+#[cfg(test)]
+use std::sync::atomic::{AtomicU32, Ordering};
 use winapi::Interface;
 use winapi::shared::minwindef::{BOOL, BYTE, FALSE};
 use winapi::shared::windef::{HDC, HGDIOBJ};
@@ -277,10 +280,35 @@ fn text_face(dc: HDC) -> Option<String> {
     }
 }
 
+/// Successful `DWriteCreateFactory` calls made by [`gdi_interop`].
+///
+/// Enumeration asks for a LOGFONT once per font. The shared factory is one
+/// process-wide object, so this stays at 1 after the first success.
+#[cfg(test)]
+pub(super) static GDI_INTEROP_FACTORY_CREATES: AtomicU32 = AtomicU32::new(0);
+
 fn gdi_interop() -> Option<ComPtr<IDWriteGdiInterop>> {
-    // SAFETY: DWriteCreateFactory(SHARED) returns one owned factory reference.
-    // GetGdiInterop returns one owned interop reference. Both `ComPtr`s
-    // release their references. The shared factory outlives this call.
+    static INTEROP: OnceLock<usize> = OnceLock::new();
+    let cached = *INTEROP.get_or_init(create_shared_gdi_interop);
+    let interop = cached as *mut IDWriteGdiInterop;
+    if interop.is_null() {
+        return None;
+    }
+    // SAFETY: `interop` is the process-wide `IDWriteGdiInterop` from
+    // `DWRITE_FACTORY_TYPE_SHARED`. That object is free-threaded. AddRef
+    // gives this `ComPtr` its own reference; the cache keeps one.
+    unsafe {
+        (*(interop as *mut IUnknown)).AddRef();
+        Some(ComPtr::from_raw(interop))
+    }
+}
+
+fn create_shared_gdi_interop() -> usize {
+    // SAFETY: DWriteCreateFactory(SHARED) returns one owned reference to the
+    // process-wide factory. GetGdiInterop returns one owned interop reference.
+    // The factory `ComPtr` releases its reference; the interop keeps the
+    // factory alive. The raw interop pointer is stored for the process and
+    // is never released.
     unsafe {
         let mut factory: *mut IDWriteFactory = ptr::null_mut();
         let hr = DWriteCreateFactory(
@@ -289,15 +317,17 @@ fn gdi_interop() -> Option<ComPtr<IDWriteGdiInterop>> {
             &mut factory as *mut *mut IDWriteFactory as *mut *mut IUnknown,
         );
         if hr != S_OK || factory.is_null() {
-            return None;
+            return 0;
         }
+        #[cfg(test)]
+        GDI_INTEROP_FACTORY_CREATES.fetch_add(1, Ordering::SeqCst);
         let factory = ComPtr::from_raw(factory);
         let mut interop = ptr::null_mut();
         let hr = factory.GetGdiInterop(&mut interop);
         if hr != S_OK || interop.is_null() {
-            return None;
+            return 0;
         }
-        Some(ComPtr::from_raw(interop))
+        interop as usize
     }
 }
 
