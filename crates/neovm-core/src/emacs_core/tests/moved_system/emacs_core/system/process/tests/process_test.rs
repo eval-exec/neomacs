@@ -20713,17 +20713,6 @@ fn automatic_consing_collections_reclaim_a_dead_processes_fields() {
     unsafe { ev.tagged_heap_mut() }.set_gc_threshold(saved_threshold);
 }
 
-/// Same parse as `GenerationalPacingKnobs::from_values`. The heap read
-/// `NEOVM_GC_STRESS_MAJOR_EVERY` when it was built. Zero means every stressed
-/// cycle is a major.
-fn stress_major_every_bound() -> usize {
-    std::env::var("NEOVM_GC_STRESS_MAJOR_EVERY")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(8)
-        .max(1)
-}
-
 /// One allocation-bearing safe point completes one synchronous stress cycle.
 fn complete_one_stress_cycle(ev: &mut Context) {
     let before = ev.gc_count_for_test();
@@ -20739,7 +20728,8 @@ fn complete_one_stress_cycle(ev: &mut Context) {
 /// stride. The stride major frees it; the next install starts after that major
 /// resets the stress counter, so a minor shows up inside the bound.
 fn assert_empty_batch_admits_minor_within_stress_stride(ev: &mut Context) {
-    let every = stress_major_every_bound();
+    // The heap's own knob, not a second parse of the environment variable.
+    let every = ev.tagged_heap().stress_major_every_for_test();
     let mut saw_minor = false;
     for _ in 0..every {
         ev.with_gc_inhibited(|ev| {
