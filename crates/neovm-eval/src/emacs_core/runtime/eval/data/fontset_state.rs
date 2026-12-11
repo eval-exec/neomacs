@@ -10,6 +10,23 @@ use neovm_value::display_vocab::{FontSlant, FontWeight, FontWidth};
 use neovm_value::heap_types::LispString;
 use neovm_value::intern::SymId;
 
+/// `:size` as `font-spec` stored it.
+///
+/// GNU `font_pixel_size` (`src/font.c`) returns a fixnum unchanged (pixels,
+/// including zero) and keeps a float as points. The point value is the
+/// `f64` bit pattern so this record stays `Eq` without a NaN hole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoredFontSize {
+    Pixels(i64),
+    Points {
+        bits: u64,
+        /// Explicit integer `:dpi` on the same spec. `None` means the frame
+        /// resolution, which is what `font_pixel_size` uses when `FONT_DPI_INDEX`
+        /// is not a fixnum.
+        dpi: Option<i64>,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredFontSpec {
     pub family: Option<SymId>,
@@ -18,6 +35,9 @@ pub struct StoredFontSpec {
     pub weight: Option<FontWeight>,
     pub slant: Option<FontSlant>,
     pub width: Option<FontWidth>,
+    /// GNU `FONT_SIZE_INDEX`. Absent, nil, and non-positive sizes leave the
+    /// face height in charge (`font_find_for_lface` when `pixel_size == 0`).
+    pub size: Option<StoredFontSize>,
     /// GNU `:otf` requirement (`src/font.c` `font_prop_validate_otf` shape):
     /// `(SCRIPT [LANGSYS [GSUB-FEATURES [GPOS-FEATURES]]])`. A font must
     /// advertise the named OpenType script/lang-system features or it does not

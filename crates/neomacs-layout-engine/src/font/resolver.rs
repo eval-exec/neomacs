@@ -30,13 +30,14 @@ use crate::font_backend::{
 use neomacs_display_protocol::font::{FontBackendKind, FontFileAsset, ResolvedFontIdentity};
 use neovm_core::emacs_core::eval::FontSpecSelection;
 use neovm_core::emacs_core::fontset::{
-    FontSpecEntry, StoredFontSpec, StoredOtfSpec, fontset_generation,
+    FontSpecEntry, StoredFontSize, StoredFontSpec, StoredOtfSpec, fontset_generation,
     rendering_groups_for_fontset_char,
 };
 use neovm_core::emacs_core::intern::intern;
 use neovm_core::face::{FontSlant, FontWeight, FontWidth};
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Platform-neutral request for GNU entity enumeration or driver matching.
 /// Optional fields remain optional all the way to the native adapter; no
@@ -399,6 +400,10 @@ pub struct FontResolver {
     /// font spec, not the character, so a later character covered by an
     /// opened fallback does not get a new equal-score pick.
     opened_fallbacks: Mutex<HashMap<OpenedFallbackKey, Vec<PlatformFontMatch>>>,
+    /// Frame resolution for a float font-spec `:size`. Zero means unset, so
+    /// a point size keeps the face size instead of inventing a pixel size.
+    /// An integer `:size` does not read this.
+    point_dpi_bits: AtomicU32,
 }
 
 /// Normalize an optional face `:fontset` name so empty strings and default
@@ -431,7 +436,24 @@ impl FontResolver {
             opened_entity_cache: Mutex::new(BoundedLruCache::new(OPENED_ENTITY_CACHE_CAP)),
             opened_identity_cache: Mutex::new(BoundedLruCache::new(OPENED_ENTITY_CACHE_CAP)),
             opened_fallbacks: Mutex::new(HashMap::default()),
+            point_dpi_bits: AtomicU32::new(0),
         }
+    }
+
+    /// Record the frame resolution used for a float font-spec `:size`.
+    /// Returns whether the value changed. Callers drop character-font caches
+    /// only then; an integer `:size` never reads this.
+    pub(crate) fn set_point_dpi(&self, dpi: f32) -> bool {
+        let bits = if dpi.is_finite() && dpi > 0.0 {
+            dpi.to_bits()
+        } else {
+            0
+        };
+        self.point_dpi_bits.swap(bits, Ordering::Relaxed) != bits
+    }
+
+    fn point_dpi(&self) -> f32 {
+        f32::from_bits(self.point_dpi_bits.load(Ordering::Relaxed))
     }
 
     #[cfg(target_os = "linux")]
@@ -798,6 +820,7 @@ impl FontResolver {
             .as_ref()
             .and_then(|family| FontFamilyName::new(self.resolve_family(family.as_str())));
         let spec = StoredFontSpec {
+            size: None,
             family: family.as_ref().map(|family| intern(family.as_str())),
             registry: query
                 .registry
@@ -1409,7 +1432,7 @@ impl FontResolver {
             return cached;
         }
         if self.backend.catalog_known_uncovered_char(ch) {
-            self.store_character(key, None, None);
+            self.store_character(key, None, None, None);
             return CharacterResolution::none();
         }
 
@@ -1421,6 +1444,7 @@ impl FontResolver {
         let mut fallback_stamp = None;
         let mut base_allows_fallback = true;
         let mut default_allows_fallback = true;
+        let mut opened_px = None;
 
         // Stage 1: base fontset's character-specific entries.
         for entry in groups.base_specific {
@@ -1437,6 +1461,7 @@ impl FontResolver {
                 generation,
                 &mut base_allows_fallback,
                 &mut resolution,
+                &mut opened_px,
             );
             if let Some(found) = resolution.take()
                 && let Some(font) = self.finish_character_resolution(Some(found))
@@ -1444,6 +1469,7 @@ impl FontResolver {
                 selected = Some(font);
                 break;
             }
+            opened_px = None;
             if !keep_going {
                 break;
             }
@@ -1465,6 +1491,7 @@ impl FontResolver {
                     generation,
                     &mut default_allows_fallback,
                     &mut resolution,
+                    &mut opened_px,
                 );
                 if let Some(found) = resolution.take()
                     && let Some(font) = self.finish_character_resolution(Some(found))
@@ -1472,6 +1499,7 @@ impl FontResolver {
                     selected = Some(font);
                     break;
                 }
+                opened_px = None;
                 if !keep_going {
                     break;
                 }
@@ -1498,6 +1526,7 @@ impl FontResolver {
                     generation,
                     &mut base_allows_fallback,
                     &mut resolution,
+                    &mut opened_px,
                 );
                 if let Some(found) = resolution.take()
                     && let Some(font) = self.finish_character_resolution(Some(found))
@@ -1512,6 +1541,7 @@ impl FontResolver {
                     });
                     break;
                 }
+                opened_px = None;
                 if !keep_going {
                     break;
                 }
@@ -1543,6 +1573,7 @@ impl FontResolver {
                     generation,
                     &mut default_allows_fallback,
                     &mut resolution,
+                    &mut opened_px,
                 );
                 if let Some(found) = resolution.take()
                     && let Some(font) = self.finish_character_resolution(Some(found))
@@ -1557,6 +1588,7 @@ impl FontResolver {
                     });
                     break;
                 }
+                opened_px = None;
                 if !keep_going {
                     break;
                 }
@@ -1578,6 +1610,7 @@ impl FontResolver {
                 requested_width,
                 size,
                 &StoredFontSpec {
+                    size: None,
                     family: None,
                     registry: None,
                     lang: None,
@@ -1594,10 +1627,12 @@ impl FontResolver {
                 generation,
             ));
         }
-        self.store_character(key, fallback_stamp.clone(), selected.clone());
+        let open_layout_px = selected.as_ref().and(opened_px);
+        self.store_character(key, fallback_stamp.clone(), selected.clone(), opened_px);
         CharacterResolution {
             font: selected,
             fallback: fallback_stamp,
+            open_layout_px,
         }
     }
 
@@ -1650,6 +1685,11 @@ impl FontResolver {
     }
 
     /// Try one fontset entry. Returns false when the walk must stop.
+    ///
+    /// A positive `:size` replaces the face size for this entry only
+    /// (`font_pixel_size` / `font_open_for_lface`). `opened_px` records that
+    /// layout size when the opened size differs from the face; the caller
+    /// clears it when the entry does not finish.
     #[allow(clippy::too_many_arguments)]
     fn consider_fontset_entry(
         &self,
@@ -1665,6 +1705,7 @@ impl FontResolver {
         generation: u64,
         allow_generic_fallback: &mut bool,
         resolution: &mut Option<SpecResolution>,
+        opened_px: &mut Option<f32>,
     ) -> bool {
         match entry {
             FontSpecEntry::ExplicitNone => {
@@ -1672,6 +1713,7 @@ impl FontResolver {
                 false
             }
             FontSpecEntry::Font(spec) => {
+                let open_size = fontset_entry_open_size(size, spec.size, self.point_dpi());
                 let policy = CapturedCharacterPolicy::capture(
                     family,
                     foundry,
@@ -1679,10 +1721,11 @@ impl FontResolver {
                     requested_weight,
                     requested_slant,
                     requested_width,
-                    size,
+                    open_size,
                     spec,
                 );
                 if let Some(found) = self.resolve_spec(policy, prefer_monospace, generation) {
+                    *opened_px = (open_size != size).then_some(open_size.layout_px());
                     *resolution = Some(found);
                 }
                 true
@@ -2387,11 +2430,15 @@ struct PrimaryCacheKey {
 struct CachedCharResolution {
     fallback: Option<crate::font::fallback_order::FallbackAnswerStamp>,
     font: Option<PlatformFontMatch>,
+    /// Layout pixels of a font-spec `:size` that replaced the face size.
+    open_layout_px: Option<f32>,
 }
 
 pub(crate) struct CharacterResolution {
     pub(crate) font: Option<PlatformFontMatch>,
     pub(crate) fallback: Option<crate::font::fallback_order::FallbackAnswerStamp>,
+    /// Set when the winning fontset entry opened at its own `:size`.
+    pub(crate) open_layout_px: Option<f32>,
 }
 
 impl CharacterResolution {
@@ -2399,6 +2446,7 @@ impl CharacterResolution {
         Self {
             font: None,
             fallback: None,
+            open_layout_px: None,
         }
     }
 }
@@ -2420,6 +2468,7 @@ impl FontResolver {
         Some(CharacterResolution {
             font: cached.font.clone(),
             fallback: cached.fallback.clone(),
+            open_layout_px: cached.open_layout_px,
         })
     }
 
@@ -2428,10 +2477,49 @@ impl FontResolver {
         key: CharCacheKey,
         fallback: Option<crate::font::fallback_order::FallbackAnswerStamp>,
         font: Option<PlatformFontMatch>,
+        open_layout_px: Option<f32>,
     ) {
         if let Ok(mut cache) = self.char_cache.lock() {
-            cache.insert(key, CachedCharResolution { fallback, font });
+            cache.insert(
+                key,
+                CachedCharResolution {
+                    fallback,
+                    font,
+                    open_layout_px,
+                },
+            );
         }
+    }
+}
+
+/// Pixel size a fontset entry opens at.
+///
+/// GNU `font_pixel_size` (`src/font.c`) returns a positive fixnum as pixels
+/// and converts a positive float with `POINT_TO_PIXEL` (`src/font.h`,
+/// `PT_PER_INCH` 72.27) after truncating the dpi to an integer. Zero, nil,
+/// and a non-positive result keep the face size, which is the
+/// `pixel_size == 0` arm of `font_find_for_lface`.
+fn fontset_entry_open_size(
+    face: FontSelectionSize,
+    spec_size: Option<StoredFontSize>,
+    frame_dpi: f32,
+) -> FontSelectionSize {
+    let pixels = match spec_size {
+        Some(StoredFontSize::Pixels(px)) if px > 0 => Some(px),
+        Some(StoredFontSize::Points { bits, dpi }) => {
+            let points = f64::from_bits(bits);
+            let dpi = match dpi {
+                Some(spec_dpi) if spec_dpi > 0 => spec_dpi as f64,
+                Some(_) => return face,
+                None => f64::from(frame_dpi),
+            };
+            crate::font::sizing::font_pixel_size_from_points(points, dpi)
+        }
+        _ => None,
+    };
+    match pixels {
+        Some(px) => FontSelectionSize::new(px as f32, face.device_scale()),
+        None => face,
     }
 }
 

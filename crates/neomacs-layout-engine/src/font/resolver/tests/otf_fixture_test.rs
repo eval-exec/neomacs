@@ -186,6 +186,7 @@ fn otf_script_only_uses_gnu_script_representative_chars() {
 #[test]
 fn captured_character_policy_adds_the_otf_representative_charset() {
     let spec = StoredFontSpec {
+        size: None,
         family: Some(intern("DejaVu Sans")),
         registry: None,
         lang: None,

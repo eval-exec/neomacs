@@ -77,6 +77,9 @@ pub struct FontsetRenderingSpec {
     pub width: Option<FontWidth>,
     /// GNU `:otf` requirement; a detached worker must reject fonts that fail it.
     pub otf: Option<super::StoredOtfSpec>,
+    /// GNU `:size` carried to the detached opener. Integer pixels and point
+    /// sizes stay distinct until the resolver applies `font_pixel_size`.
+    pub size: Option<super::StoredFontSize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,6 +114,7 @@ impl From<FontSpecEntry> for StoredFontsetEntry {
                     slant: spec.slant,
                     width: spec.width,
                     otf: spec.otf.clone(),
+                    size: spec.size,
                 })
             }
             FontSpecEntry::ExplicitNone => FontsetRenderingEntry::ExplicitNone,

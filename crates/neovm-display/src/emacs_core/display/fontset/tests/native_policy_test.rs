@@ -7,6 +7,7 @@ use neovm_value::intern::intern;
 
 fn family_entry(family: &str) -> FontSpecEntry {
     FontSpecEntry::Font(StoredFontSpec {
+        size: None,
         family: Some(intern(family)),
         registry: None,
         lang: None,
@@ -287,6 +288,7 @@ fn raw_unibyte_setter_and_snapshot_restore_keep_exact_informational_names() {
 
 fn encoded_entry(family: &str, encoding: &str) -> FontSpecEntry {
     FontSpecEntry::Font(StoredFontSpec {
+        size: None,
         family: Some(intern(family)),
         registry: None,
         lang: None,
@@ -360,6 +362,7 @@ fn shared_capture_keeps_an_otf_spec_ahead_of_a_penalized_encoding() {
         encoded_entry("gb", "chinese-gb2312"),
         encoded_entry("jis", "japanese-jisx0208"),
         FontSpecEntry::Font(StoredFontSpec {
+            size: None,
             family: Some(intern("otf")),
             registry: None,
             lang: Some(intern("ja")),

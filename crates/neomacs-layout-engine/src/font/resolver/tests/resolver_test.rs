@@ -961,6 +961,7 @@ fn an_exact_native_miss_does_not_survive_backend_replacement() {
 #[test]
 fn captured_character_policy_selects_on_a_thread_without_evaluator_state() {
     let mut spec = StoredFontSpec {
+        size: None,
         family: Some(intern("Fixture Sans")),
         registry: None,
         lang: Some(intern("ja")),

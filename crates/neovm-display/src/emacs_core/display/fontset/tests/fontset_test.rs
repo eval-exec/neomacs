@@ -21,6 +21,7 @@ fn install_loadup_unicode_bmp() {
 
 fn registry_spec(name: &str) -> FontSpecEntry {
     FontSpecEntry::Font(StoredFontSpec {
+        size: None,
         family: None,
         registry: Some(intern(name)),
         lang: None,
@@ -30,6 +31,62 @@ fn registry_spec(name: &str) -> FontSpecEntry {
         otf: None,
         definition: None,
     })
+}
+
+#[test]
+fn font_spec_vector_keeps_pixel_and_point_sizes() {
+    crate::test_utils::init_test_tracing();
+    let pixels = parse_font_spec_entry(
+        &Value::vector(vec![
+            Value::keyword("font-spec"),
+            Value::keyword("family"),
+            Value::string("Sarasa Mono SC"),
+            Value::keyword("size"),
+            Value::fixnum(9),
+        ]),
+        None,
+    )
+    .expect("pixel font spec");
+    let FontSpecEntry::Font(spec) = pixels else {
+        panic!("vector must produce a font spec");
+    };
+    assert_eq!(spec.size, Some(StoredFontSize::Pixels(9)));
+
+    let points = parse_font_spec_entry(
+        &Value::vector(vec![
+            Value::keyword("font-spec"),
+            Value::keyword("size"),
+            Value::make_float(9.0),
+            Value::keyword("dpi"),
+            Value::fixnum(96),
+        ]),
+        None,
+    )
+    .expect("point font spec");
+    let FontSpecEntry::Font(spec) = points else {
+        panic!("vector must produce a font spec");
+    };
+    assert_eq!(
+        spec.size,
+        Some(StoredFontSize::Points {
+            bits: 9.0_f64.to_bits(),
+            dpi: Some(96),
+        })
+    );
+
+    let absent = parse_font_spec_entry(
+        &Value::vector(vec![
+            Value::keyword("font-spec"),
+            Value::keyword("family"),
+            Value::string("DejaVu Sans Mono"),
+        ]),
+        None,
+    )
+    .expect("unsized font spec");
+    let FontSpecEntry::Font(spec) = absent else {
+        panic!("vector must produce a font spec");
+    };
+    assert_eq!(spec.size, None);
 }
 
 #[test]
@@ -93,6 +150,7 @@ fn font_encoding_entry_distinguishes_nil_and_explicit_repertory() {
     reset_charset_registry();
     install_loadup_unicode_bmp();
     let spec = StoredFontSpec {
+        size: None,
         family: Some(intern("Fixture")),
         registry: None,
         lang: None,
@@ -548,6 +606,7 @@ fn encoding_charset_filters_informational_patterns() {
     data.update_target(
         FontsetTarget::Range(0x80, 0x10FFFF),
         FontSpecEntry::Font(StoredFontSpec {
+            size: None,
             family: None,
             registry: Some(intern("iso8859-1")),
             lang: None,
@@ -565,6 +624,7 @@ fn encoding_charset_filters_informational_patterns() {
     data.update_target(
         FontsetTarget::Range(0x80, 0x10FFFF),
         FontSpecEntry::Font(StoredFontSpec {
+            size: None,
             family: None,
             registry: Some(intern("iso10646-1")),
             lang: None,
@@ -622,6 +682,7 @@ fn encoding_subset_charset_filters_informational_patterns() {
     data.update_target(
         FontsetTarget::Range(0x80, 0x10FFFF),
         FontSpecEntry::Font(StoredFontSpec {
+            size: None,
             family: None,
             registry: Some(intern("iso8859-2")),
             lang: None,
@@ -639,6 +700,7 @@ fn encoding_subset_charset_filters_informational_patterns() {
     data.update_target(
         FontsetTarget::Range(0x80, 0x10FFFF),
         FontSpecEntry::Font(StoredFontSpec {
+            size: None,
             family: None,
             registry: Some(intern("iso10646-1")),
             lang: None,
@@ -966,6 +1028,7 @@ fn fontset_registry_pdump_uses_symbol_identity_for_charset_repertories() {
                     from: 0x80,
                     to: 0x10FFFF,
                     entries: vec![FontSpecEntry::Font(StoredFontSpec {
+                        size: None,
                         family: Some(family_sym),
                         registry: Some(registry_sym),
                         lang: Some(lang_sym),

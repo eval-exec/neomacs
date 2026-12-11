@@ -503,6 +503,17 @@ impl FontSelectionSize {
         self.device_px_26_6
     }
 
+    /// Logical pixel size requested for this realization. Device scale is
+    /// applied later, when the backend opens the face.
+    pub fn layout_px(self) -> f32 {
+        f32::from_bits(self.layout_px_bits)
+    }
+
+    pub fn device_scale(self) -> neomacs_display_protocol::geometry::DeviceScale {
+        neomacs_display_protocol::geometry::DeviceScale::new(f32::from_bits(self.device_scale_bits))
+            .unwrap_or(neomacs_display_protocol::geometry::DeviceScale::ONE)
+    }
+
     /// Nearest whole device-pixel size used by GNU's Cairo/FreeType font
     /// realization.  Keep this conversion on the typed selection size so a
     /// logical font size can never accidentally enter a device-metric probe.

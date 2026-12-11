@@ -411,6 +411,7 @@ pub fn find_font_for_spec(
         )
         .map(|family| intern(&family));
     let spec = StoredFontSpec {
+        size: None,
         family: resolved_family,
         registry: registry.map(|registry| intern(&registry.to_ascii_lowercase())),
         lang: lang.map(|lang| intern(&lang.to_ascii_lowercase())),

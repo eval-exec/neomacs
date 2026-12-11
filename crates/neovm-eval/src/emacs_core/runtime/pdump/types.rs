@@ -1324,7 +1324,21 @@ pub struct DumpStoredFontSpec {
     /// GNU `:otf` requirement; `None` for a spec without one.
     #[serde(default)]
     pub(crate) otf: Option<DumpStoredOtfSpec>,
+    /// GNU `:size`. Absent on images written before the field existed.
+    #[serde(default)]
+    pub size: Option<DumpStoredFontSize>,
     pub definition: Option<DumpFontDefinitionMetadata>,
+}
+
+/// Pixel fixnum or point-size bits from `font_pixel_size`'s two arms.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DumpStoredFontSize {
+    Pixels(i64),
+    Points {
+        bits: u64,
+        #[serde(default)]
+        dpi: Option<i64>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]

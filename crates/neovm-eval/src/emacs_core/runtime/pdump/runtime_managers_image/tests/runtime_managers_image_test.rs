@@ -94,6 +94,7 @@ fn runtime_managers_section_round_trips_representative_state() {
                         from: 0,
                         to: 127,
                         entries: vec![DumpFontSpecEntry::Font(DumpStoredFontSpec {
+                            size: Some(DumpStoredFontSize::Pixels(9)),
                             family_sym: Some(DumpSymId(17)),
                             family: None,
                             registry_sym: None,
@@ -219,6 +220,7 @@ fn runtime_managers_section_round_trips_representative_state() {
             gpos: None,
         })
     );
+    assert_eq!(spec.size, Some(DumpStoredFontSize::Pixels(9)));
     let definition = spec.definition.as_ref().expect("font definition metadata");
     assert_eq!(definition.encoding, DumpSymId(23));
     assert!(matches!(

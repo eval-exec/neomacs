@@ -1834,6 +1834,7 @@ fn record_primary_window_resize(shared: &SharedPrimaryWindowSize, event: &Displa
 impl PrimaryWindowDisplayHost {
     fn synchronized_font_metrics(&mut self) -> &mut FontMetricsService {
         let binding = &self.display_identity;
+        let dpi = self.font_sizing.layout_dpi();
         let service = self.font_metrics.get_or_insert_with(|| {
             let mut service = FontMetricsService::new();
             if let Some(identity) = binding {
@@ -1841,6 +1842,9 @@ impl PrimaryWindowDisplayHost {
             }
             service
         });
+        // `font-at` opens through this host service, not the layout engine.
+        // A float font-spec `:size` uses this dpi; an integer `:size` does not.
+        service.set_point_dpi(dpi);
         let _ = service.synchronize_font_catalog();
         service
     }

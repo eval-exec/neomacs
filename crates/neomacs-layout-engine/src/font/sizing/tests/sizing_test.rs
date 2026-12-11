@@ -1,6 +1,6 @@
 use super::{
     FontSizing, FrameFontScalePolicy, FrameFontScaleSource, LogicalFontScale,
-    points_to_layout_pixels, resolve_frame_font_scale,
+    font_pixel_size_from_points, points_to_layout_pixels, resolve_frame_font_scale,
 };
 use neomacs_display_protocol::{
     DisplayHeightGeometry, DisplayObservation, Dpi, X11DisplayObservation, XServerKind,
@@ -195,6 +195,20 @@ fn open_font_point_pixels_keeps_fractional_frame_res_like_gnu() {
         FontSizing::gnu_cocoa().open_font_point_pixels(12.0),
         Some(12)
     );
+}
+
+#[test]
+fn fontset_float_size_uses_font_pixel_size_not_open_font() {
+    // GNU font_pixel_size (src/font.c) truncates dpi to int, then
+    // POINT_TO_PIXEL (src/font.h, PT_PER_INCH 72.27) truncates toward zero
+    // after +0.5. 9pt at 96 dpi is 12; the same points at 96.9 dpi stay 12
+    // because the dpi is stored in an int first. A non-positive result keeps
+    // the face size, so this helper returns None.
+    assert_eq!(font_pixel_size_from_points(9.0, 96.0), Some(12));
+    assert_eq!(font_pixel_size_from_points(9.0, 96.9), Some(12));
+    assert_eq!(font_pixel_size_from_points(0.0, 96.0), None);
+    assert_eq!(font_pixel_size_from_points(9.0, 0.0), None);
+    assert_eq!(font_pixel_size_from_points(-1.0, 96.0), None);
 }
 
 #[test]
