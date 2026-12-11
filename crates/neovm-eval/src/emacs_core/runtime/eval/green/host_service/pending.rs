@@ -141,6 +141,11 @@ impl<R: PendingReservation> NativePendingCalls<R> {
         self.insert_authorized(operation, reservation, InsertAdmission::New)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn contains(&self, key: HostRequestKey) -> bool {
+        self.entries.contains_key(&key)
+    }
+
     pub(crate) fn insert_continuation(
         &mut self,
         operation: PendingNativeOperation,

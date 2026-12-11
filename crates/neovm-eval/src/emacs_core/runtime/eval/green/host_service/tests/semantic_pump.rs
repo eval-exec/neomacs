@@ -1,5 +1,28 @@
 //! Driver-boundary controls; full owner/root histories live in runtime tests.
 use super::*;
+
+#[test]
+fn earlier_pump_wait_does_not_take_the_delayed_selection_action() {
+    use std::sync::atomic::AtomicBool;
+    let mut pump = MainNativePump::default();
+    let fired = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&fired);
+    pump.install_delayed_selection_for_test(
+        std::time::Duration::from_millis(10),
+        Some(Box::new(move || {
+            flag.store(true, Ordering::SeqCst);
+        })),
+    );
+    assert!(
+        pump.take_delayed_selection_on_enter_for_wait().is_none(),
+        "no delayed-selection request is pending yet"
+    );
+    assert!(!fired.load(Ordering::SeqCst));
+    assert!(
+        pump.delayed_selection_on_enter.is_some(),
+        "an earlier wait must leave the action bound to the request"
+    );
+}
 use crate::host_effect::owner_step::{OwnerInvocationId, OwnerStepKey, OwnerStepSequence};
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicUsize, Ordering};
