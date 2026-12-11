@@ -988,6 +988,64 @@ fn native_resize_withholding_is_bounded() {
     );
 }
 
+/// The size/move follow-up is a timer wait only while the withhold is still
+/// live. At the deadline the wait is over, and neither state asks the paint
+/// to schedule another paint.
+#[test]
+fn native_size_move_rearm_stops_at_the_withhold_deadline() {
+    use super::super::native_size_move::{NativeSizeMove, SizeMoveFollowUp, size_move_follow_up};
+
+    let mut render = GuiFrameRenderState::new_without_device(
+        0x42,
+        false,
+        neomacs_display_protocol::frame_time::observe_platform_now(),
+    );
+    render.set_current_frame(
+        Some(make_frame(0x42, 0)),
+        None,
+        Default::default(),
+        Default::default(),
+    );
+    render.native_size_move.force(NativeSizeMove::InLoop);
+    let first = neomacs_display_protocol::frame_time::observe_platform_now();
+    render.note_native_resize_at(900, 650, first);
+    assert!(render.native_resize_withheld_at(first));
+    assert_eq!(
+        size_move_follow_up(
+            render.native_size_move(),
+            render.native_resize_withheld_at(first)
+        ),
+        SizeMoveFollowUp::WaitForTimer
+    );
+    assert!(
+        !size_move_follow_up(
+            render.native_size_move(),
+            render.native_resize_withheld_at(first)
+        )
+        .requests_redraw()
+    );
+
+    let expired = first.plus(NATIVE_RESIZE_WITHHOLD_LIMIT);
+    assert!(
+        !render.native_resize_withheld_at(expired),
+        "the withhold ends at its deadline, so the follow-up must stop"
+    );
+    assert_eq!(
+        size_move_follow_up(
+            render.native_size_move(),
+            render.native_resize_withheld_at(expired)
+        ),
+        SizeMoveFollowUp::None
+    );
+    assert!(
+        !size_move_follow_up(
+            render.native_size_move(),
+            render.native_resize_withheld_at(expired)
+        )
+        .requests_redraw()
+    );
+}
+
 /// The wait is anchored to the first unanswered report. Later reports of a
 /// changed extent update the target but must not push the deadline forward:
 /// a continuous drag, or a stream of state-only reports while the evaluator
