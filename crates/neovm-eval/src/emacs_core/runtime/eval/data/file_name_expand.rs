@@ -18,7 +18,6 @@ use neovm_value::value::OrderedRuntimeBindingMap;
 use std::ffi::{CStr, CString};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
 
 /// Expand FILE relative to DEFAULT_DIR (or the current working directory).
 /// Handles `~` expansion and absolute path detection.

@@ -1,14 +1,8 @@
 use super::*;
 
-use neovm_value::error::LispCondition;
-use neovm_value::error::{expect_args, expect_args_range};
-
 use neovm_edit::buffer::{EmacsByteRange, LispCharPos1};
-use neovm_eval::emacs_core::eval::Context;
 use neovm_value::error::EvalResult;
 use neovm_value::value::Value;
-
-use neovm_edit::emacs_core::marker::*;
 
 use crate::emacs_core::moved_edit::emacs_core::marker::builtin_marker_position;
 use std::cell::RefCell;

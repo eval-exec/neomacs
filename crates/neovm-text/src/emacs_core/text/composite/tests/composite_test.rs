@@ -2,9 +2,7 @@ use super::*;
 
 use neovm_edit::buffer::CharPos0;
 
-use neovm_value::error::{FlowKind, FlowResultExt as _};
-
-use neovm_value::value::{equal_value, get_string_text_properties_table_for_value};
+use neovm_value::value::get_string_text_properties_table_for_value;
 
 #[test]
 fn compose_string_internal_returns_string() {

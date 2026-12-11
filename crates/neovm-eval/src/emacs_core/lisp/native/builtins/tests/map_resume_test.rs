@@ -3,7 +3,7 @@
 //! a callback changes the tail read AFTER that callback, and must not cause a
 //! second proper-list prewalk on resume.
 
-use super::{MapCallee, MapSink, map_sequence_length, mapcar1_eval, mapcar1_eval_from};
+use super::{MapSink, map_sequence_length, mapcar1_eval, mapcar1_eval_from};
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::print::print_value;
 use neovm_value::error::{Flow, FlowKind, FlowResultExt};

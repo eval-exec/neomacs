@@ -16,8 +16,6 @@
 #![allow(dead_code)]
 
 use std::io::{ErrorKind, Write};
-#[cfg(unix)]
-use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
 

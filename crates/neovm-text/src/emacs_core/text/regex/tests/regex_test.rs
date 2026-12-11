@@ -1,6 +1,6 @@
 use super::*;
 
-use neovm_edit::buffer::{Buffer, BufferId, BufferTextBackendKind, EmacsByteRange};
+use neovm_edit::buffer::{Buffer, BufferId, EmacsByteRange};
 
 use neovm_value::heap_types::LispString;
 

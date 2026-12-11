@@ -1,11 +1,5 @@
 //! Direct-display regressions with rows collected from a fresh live GNU PTY
 //! run. Only terminal fill after the final `|` was removed from the fixture.
-use super::*;
-use crate::test_utils::mode_line_numeric_padding_shared_helpers::PaddingPolicyGuard;
-
-use crate::test_utils::mode_line_min_width_boundary_test_upper_layer_helpers::{
-    GNU_ROWS, expected, format_for,
-};
 
 fn compare_fresh_gnu_row(kind: &str) {
     crate::test_utils::mode_line_min_width_boundary_test_upper_layer_helpers::compare_fresh_gnu_row(

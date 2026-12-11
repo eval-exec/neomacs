@@ -309,7 +309,7 @@ fn publish_at_stop_returns_unhanded_suffix_exactly() {
 /// distinct and both publications leave one coherent catalog.
 #[test]
 fn two_owners_carve_disjoint_exclusive_tails() {
-    use contended::{activate, complete, retire, retry, retry_registration, with_run};
+    use contended::{complete, retry, retry_registration, with_run};
 
     Context::with_test_collection_era(roots, |era, (cars, nil)| {
         era.start_cons_storage().unwrap();

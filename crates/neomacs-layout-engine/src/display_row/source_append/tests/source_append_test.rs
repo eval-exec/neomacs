@@ -136,7 +136,7 @@ use neomacs_display_protocol::types::{Color, Rect};
 use neovm_core::buffer::{Buffer, BufferId, CharPos0, EmacsBytePos, EmacsByteRange, LispCharPos1};
 use neovm_core::emacs_core::eval::{DisplayHost, GuiFrameHostRequest};
 use neovm_core::emacs_core::image_catalog::{
-    ImageCatalog, ImageLookup, ImageResolveRequest, ImageSizeLimit, PendingImage, ReadyImage,
+    ImageCatalog, ImageLookup, ImageResolveRequest, ImageSizeLimit, PendingImage,
 };
 use neovm_core::emacs_core::value::StringTextPropertyRun;
 use neovm_core::emacs_core::{Context, Value};

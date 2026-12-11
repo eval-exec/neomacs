@@ -1,6 +1,5 @@
 use super::super::{
-    ModeLineRendered, format_mode_line_for_target, format_mode_line_recursive_in_state,
-    format_mode_line_recursive_in_state_with_eval_rooted, mode_line_gc, mode_line_string::Risk,
+    ModeLineRendered, format_mode_line_recursive_in_state_with_eval_rooted, mode_line_gc,
     mode_line_symbol_value_in_state,
 };
 use super::*;

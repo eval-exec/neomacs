@@ -13,8 +13,6 @@
 //! one (the same contract as the numeric feedback beside it).
 
 pub(crate) use neovm_value::value::jit_runtime::retreat::{RetreatBit, SiteRetreat};
-use std::sync::OnceLock;
-use std::sync::atomic::Ordering;
 
 #[cfg(test)]
 #[path = "retreat/tests/retreat_test.rs"]

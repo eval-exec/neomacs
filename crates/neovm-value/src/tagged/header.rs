@@ -17,7 +17,6 @@ use crate::intern::SymId;
 use malachite::integer::Integer;
 use neovm_display_identity::{VideoId, WebViewId};
 use num_enum::{IntoPrimitive, TryFromPrimitive};
-use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
 mod atomic_value;

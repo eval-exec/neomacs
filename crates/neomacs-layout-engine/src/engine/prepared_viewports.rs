@@ -9,7 +9,7 @@ mod export;
 mod measurement;
 pub(super) use measurement::measure_retained_rows;
 
-pub(in crate::engine) use export::{ContiguousHeadroom, StagedAuxiliaryLastExport};
+pub(in crate::engine) use export::StagedAuxiliaryLastExport;
 
 #[cfg(test)]
 #[path = "prepared_viewports/tests/certificate_test.rs"]

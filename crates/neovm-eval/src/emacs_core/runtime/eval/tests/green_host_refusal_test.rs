@@ -3,7 +3,6 @@
 //! them. Before C4c these rows pinned the ThreadAffineHost refusal in its
 //! three shapes; the lift removed exactly that behaviour.
 
-use super::GreenStartError;
 use crate::emacs_core::eval::host_input::HostInputReceiver;
 use crate::emacs_core::eval::{Context, ThreadingMode};
 use neomacs_display_protocol::SelectionOwner;

@@ -1,22 +1,10 @@
 use super::*;
 use neovm_value::intern::intern;
 use neovm_value::value::positions::{CharPos0, CharRange};
-use std::path::PathBuf;
-
-use neovm_value::error::LispCondition;
-use neovm_value::error::expect_args;
-use neovm_value::error::expect_min_args;
-use neovm_value::error::{EvalResult, Flow, signal};
-use neovm_value::gc_trace::GcTrace;
-use std::fs;
-use std::time::{SystemTime, UNIX_EPOCH};
-use strum::{EnumString, IntoStaticStr};
 
 use neovm_edit::buffer::LispCharPos1;
 use neovm_value::value::Value;
 use std::collections::HashMap;
-
-use neovm_edit::emacs_core::bookmark::*;
 
 use neovm_value::heap_types::LispString;
 

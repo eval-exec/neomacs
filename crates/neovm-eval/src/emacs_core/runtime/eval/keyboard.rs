@@ -20,7 +20,6 @@ use neovm_value::keyboard_pure::KEY_CHAR_META;
 // decode_storage_char_codes import removed — now using emacs_char directly
 use neovm_value::heap_types::LispString;
 use neovm_value::value::{Value, ValueKind, VecLikeType};
-use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 mod diagnostic_knobs;

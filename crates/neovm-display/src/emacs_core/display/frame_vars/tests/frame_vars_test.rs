@@ -1,4 +1,3 @@
-use super::*;
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::value::Value;
 

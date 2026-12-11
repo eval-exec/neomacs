@@ -1,29 +1,11 @@
 use super::*;
-use std::mem;
-use std::sync::atomic::AtomicUsize;
-use std::time::Duration;
-use std::time::Instant;
 
-use neovm_text::emacs_core::casefiddle::apply_replace_match_case;
-use neovm_text::emacs_core::casefiddle::{
-    apply_replace_match_case_lisp, apply_replace_match_case_lisp_with,
-};
-use neovm_text::emacs_core::regex_emacs::{
-    self, BufferSyntaxLookup, CaseTranslation, CompiledPattern, DefaultSyntaxLookup,
-    MatchRegisters, SyntaxCacheKey, SyntaxLookup,
-};
-use neovm_value::emacs_char::char_to_byte_pos;
-use neovm_value::tagged::SymbolMode;
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use neovm_text::emacs_core::regex_emacs::{self, DefaultSyntaxLookup, SyntaxLookup};
 
 use neovm_edit::buffer::{Buffer, BufferId, BufferTextBackendKind, EmacsByteRange};
-use neovm_eval::emacs_core::eval::Context;
 use neovm_text::emacs_core::regex::replace_match_buffer;
 use neovm_value::heap_types::byte_positions::EmacsBytePos;
 use neovm_value::value::positions::CharRange;
-
-use neovm_text::emacs_core::regex::*;
 
 use neovm_value::heap_types::LispString;
 

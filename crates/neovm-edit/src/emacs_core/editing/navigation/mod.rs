@@ -14,7 +14,6 @@ use malachite::integer::Integer;
 use neovm_value::error::LispCondition;
 use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::error::{expect_args, expect_fixnum, expect_max_args, expect_min_args};
-use neovm_value::intern::intern;
 use neovm_value::value::{Value, ValueKind, VecLikeType};
 use num_enum::{IntoPrimitive, TryFromPrimitive};
 

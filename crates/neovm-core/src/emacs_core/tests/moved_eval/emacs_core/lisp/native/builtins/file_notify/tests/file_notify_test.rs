@@ -20,7 +20,6 @@ use neovm_eval::test_support::authority::{
     drain_batch_for_test, file_notify_register_for_test, file_notify_unregister_for_test,
     reset_file_notify_thread_locals_for_test,
 };
-use neovm_value::intern::intern;
 use neovm_value::value::Value;
 
 fn workspace_temp_dir() -> tempfile::TempDir {
