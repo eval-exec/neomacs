@@ -2608,3 +2608,216 @@ fn green_p5a_void_variable_read_on_a_thread() {
         ]],
     );
 }
+
+/// PVM step 5b: a parallel owner `let`-binds and unbinds plain specials
+/// between tickets (`parallel_exec::plain_reads`,
+/// `owner_bindings::DetachedOwnerBindings`). The creator is chosen with
+/// `fboundp` as in the step 5a rows; every thread function and callee is
+/// byte-compiled, so on Neomacs the `let`s are `varbind`/`unbind` opcodes
+/// on the owner's serial VM owner mode (`plain_binds_test` pins the counts).
+///
+/// GNU contract: `specbind` of a `SYMBOL_PLAINVAL` variable records a
+/// `SPECPDL_LET` and stores the value (`src/eval.c:3664-3671`,
+/// `do_specbind` `:3618-3620`); `unbind_to` pops the entries in reverse
+/// order (`:3940-3962`), `do_one_unbind` restoring the saved value
+/// (`:3849-3858`), or through `set_default_internal` once the variable is no
+/// longer `SYMBOL_PLAINVAL` (`:3859-3865`), or through `set_internal`, which
+/// notifies `unlet` watchers, when it is trapped (`:3855`). A thread's `let`
+/// is its own: the thread switch swaps it out and back
+/// (`src/thread.c:87-127`, `specpdl_unrewind` `src/eval.c:4134`). Catch tags
+/// and handlers are per thread, so a `throw` with no `catch` in the thread
+/// signals `no-catch` there.
+const P5B_PRELUDE: &str = r#"
+  (require 'bytecomp)
+  (setq byte-compile-warnings nil)
+  (defvar p5b-x 'global)
+  (defvar p5b-y 'gy)
+  (defun p5b-read-x () p5b-x)
+  (byte-compile 'p5b-read-x)
+  (defun p5b-spawn (fn)
+    (funcall (if (fboundp 'neomacs-make-parallel-thread)
+                 #'neomacs-make-parallel-thread #'make-thread)
+             fn "p5b"))
+"#;
+
+#[test]
+fn green_p5b_owner_let_is_invisible_to_main_and_to_other_threads() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        &format!(
+            r##"
+(progn
+  {P5B_PRELUDE}
+  (let* ((binder (byte-compile (lambda ()
+                                 (let ((p5b-x 'mine)) (list p5b-x (p5b-read-x))))))
+         (reader (byte-compile (lambda () (p5b-read-x))))
+         (a (p5b-spawn binder))
+         (b (p5b-spawn reader)))
+    (list (thread-join a) (thread-join b) p5b-x
+          (let ((p5b-x 'main-let))
+            (list (thread-join (p5b-spawn binder))
+                  (thread-join (p5b-spawn reader))
+                  p5b-x))
+          (progn (set-default 'p5b-x 'd1)
+                 (list (thread-join (p5b-spawn binder))
+                       (thread-join (p5b-spawn reader))))
+          p5b-x)))
+"##
+        ),
+        expect_test::expect![[
+            r#""OK ((mine mine) global global ((mine mine) global main-let) ((mine mine) d1) d1)""#
+        ]],
+    );
+}
+
+#[test]
+fn green_p5b_nested_lets_unwind_in_order_on_a_thread() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        &format!(
+            r##"
+(progn
+  {P5B_PRELUDE}
+  (let ((th (p5b-spawn
+             (byte-compile
+              (lambda ()
+                (let ((log nil))
+                  (let ((p5b-x 1))
+                    (push (p5b-read-x) log)
+                    (let ((p5b-x 2) (p5b-y 'y2))
+                      (push (list (p5b-read-x) p5b-y) log)
+                      (let ((p5b-x 3))
+                        (push (p5b-read-x) log)))
+                    (push (list (p5b-read-x) p5b-y) log))
+                  (push (list (p5b-read-x) p5b-y) log)
+                  (nreverse log)))))))
+    (list (thread-join th) p5b-x p5b-y)))
+"##
+        ),
+        expect_test::expect![[r#""OK ((1 (2 y2) 3 (1 gy) (global gy)) global gy)""#]],
+    );
+}
+
+#[test]
+fn green_p5b_condition_case_on_a_thread_unwinds_the_bindings_it_catches() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        &format!(
+            r##"
+(progn
+  {P5B_PRELUDE}
+  (defun p5b-signal-under-let ()
+    (let ((p5b-x 'inner)) (error "boom %S" (p5b-read-x))))
+  (byte-compile 'p5b-signal-under-let)
+  (let ((th (p5b-spawn
+             (byte-compile
+              (lambda ()
+                (let ((p5b-x 'outer))
+                  (list (condition-case e (p5b-signal-under-let)
+                          (error (list 'caught (cadr e) (p5b-read-x))))
+                        (p5b-read-x))))))))
+    (list (thread-join th) p5b-x)))
+"##
+        ),
+        expect_test::expect![[r#""OK (((caught \"boom inner\" outer) outer) global)""#]],
+    );
+}
+
+#[test]
+fn green_p5b_an_error_or_throw_escaping_a_thread_with_bindings() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        &format!(
+            r##"
+(progn
+  {P5B_PRELUDE}
+  (thread-last-error t)
+  (list
+   (let ((th (p5b-spawn
+              (byte-compile
+               (lambda ()
+                 (let ((p5b-x 'a))
+                   (let ((p5b-x 'b)) (error "escape %S" (p5b-read-x)))))))))
+     (list (condition-case e (thread-join th) (error (list 'join-error e)))
+           (thread-last-error t) p5b-x (thread-live-p th)))
+   (catch 'p5b-tag
+     (let ((th (p5b-spawn
+                (byte-compile
+                 (lambda ()
+                   (let ((p5b-x 'thrown)) (throw 'p5b-tag (p5b-read-x))))))))
+       (list (thread-join th) (thread-last-error t) p5b-x)))))
+"##
+        ),
+        expect_test::expect![[
+            r#""OK ((nil (error \"escape b\") global nil) (nil (no-catch p5b-tag thrown) global))""#
+        ]],
+    );
+}
+
+#[test]
+fn green_p5b_make_local_variable_and_a_watcher_during_a_thread_let() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        &format!(
+            r##"
+(progn
+  {P5B_PRELUDE}
+  (defvar p5b-m 'global)
+  (defvar p5b-buf (get-buffer-create " p5b-buf"))
+  (defvar p5b-v 'global)
+  (defvar p5b-v-log nil)
+  (defun p5b-mlv ()
+    (with-current-buffer p5b-buf (make-local-variable 'p5b-m) (setq p5b-m 'local)))
+  (defun p5b-watch ()
+    (add-variable-watcher 'p5b-v (lambda (s n op _w) (push (list s n op) p5b-v-log))))
+  (list
+   (thread-join (p5b-spawn (byte-compile
+                            (lambda () (list (let ((p5b-m 'tlet)) (p5b-mlv) p5b-m) p5b-m)))))
+   (default-value 'p5b-m)
+   (buffer-local-value 'p5b-m p5b-buf)
+   (thread-join (p5b-spawn (byte-compile
+                            (lambda () (list (let ((p5b-v 'tlet)) (p5b-watch) p5b-v) p5b-v)))))
+   p5b-v
+   (reverse p5b-v-log)))
+"##
+        ),
+        expect_test::expect![[
+            r#""OK ((tlet global) global local (tlet global) global ((p5b-v global unlet)))""#
+        ]],
+    );
+}
+
+/// The bound variable's shape changes as the last call of a thread's `let`
+/// body, with no read of it between the change and the unbind (5b review
+/// MEDIUM-1): the unbind restores the default of a variable made
+/// buffer-local meanwhile, and a watcher added meanwhile sees the `unlet`.
+#[test]
+fn green_p5b_a_shape_change_right_before_the_unbind_with_no_read_between() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        &format!(
+            r##"
+(progn
+  {P5B_PRELUDE}
+  (defvar p5b-n 'global)
+  (defvar p5b-nbuf (get-buffer-create " p5b-nbuf"))
+  (defvar p5b-w 'global)
+  (defvar p5b-w-log nil)
+  (defun p5b-mlv-n ()
+    (with-current-buffer p5b-nbuf (make-local-variable 'p5b-n) (setq p5b-n 'local)))
+  (defun p5b-watch-w ()
+    (add-variable-watcher 'p5b-w (lambda (s n op _w) (push (list s n op) p5b-w-log))))
+  (list
+   (thread-join (p5b-spawn (byte-compile (lambda () (let ((p5b-n 'tlet)) (p5b-mlv-n)) p5b-n))))
+   (default-value 'p5b-n)
+   (buffer-local-value 'p5b-n p5b-nbuf)
+   (thread-join (p5b-spawn (byte-compile (lambda () (let ((p5b-w 'tlet)) (p5b-watch-w)) p5b-w))))
+   p5b-w
+   (reverse p5b-w-log)))
+"##
+        ),
+        expect_test::expect![[
+            r#""OK (global global local global global ((p5b-w global unlet)))""#
+        ]],
+    );
+}

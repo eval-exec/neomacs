@@ -68,6 +68,9 @@ mod parallel_select_wait_tests;
 #[path = "tests/parallel_world_roots_test.rs"]
 mod parallel_world_roots_tests;
 #[cfg(test)]
+#[path = "tests/plain_binds_test.rs"]
+mod plain_binds_tests;
+#[cfg(test)]
 #[path = "tests/plain_reads_test.rs"]
 mod plain_reads_tests;
 #[cfg(test)]
