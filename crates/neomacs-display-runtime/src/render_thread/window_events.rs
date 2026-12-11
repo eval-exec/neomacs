@@ -658,24 +658,14 @@ impl RenderApp {
                     {
                         window_state.request_redraw();
                     }
-                    // Still awaiting the matching frame inside the size/move
-                    // loop: the frame-window timer paces the next drain.
-                    // Requesting a redraw here spins, because winit re-arms
-                    // `WM_PAINT` as soon as this handler returns.
-                    let phase = self
-                        .frame_windows
-                        .get(emacs_fid)
-                        .map(|window| window.render.native_size_move())
-                        .unwrap_or(super::native_size_move::NativeSizeMove::Outside);
-                    let withheld = self
-                        .frame_windows
-                        .get(emacs_fid)
-                        .is_some_and(|window| window.render.native_resize_withheld());
-                    if super::native_size_move::size_move_follow_up(phase, withheld)
-                        .requests_redraw()
-                        && let Some(window_state) = self.frame_windows.get(emacs_fid)
-                    {
-                        window_state.request_redraw();
+                    // A paint after the withhold deadline stops the timer. The
+                    // timer itself is what invalidates while the size is unmet.
+                    if let Some(window_state) = self.frame_windows.get_mut(emacs_fid) {
+                        let withheld = window_state.render.native_resize_withheld();
+                        window_state
+                            .render
+                            .native_size_move
+                            .sync_withheld_timer(withheld);
                     }
                 }
             }
