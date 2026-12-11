@@ -4850,8 +4850,13 @@ impl TextPropertyTable {
                 && self.indexed_property_names_cover_all_plists())
     }
 
-    /// Whether the table's revisions cover all spines it still references.
+    /// Whether cached facts cover all spines the table still references.
     pub fn plist_facts_are_current(&self) -> bool {
+        // Tracking covers publication, writable sibling aliases, and
+        // pending copies. An old family revision can outlive those spines.
+        if !self.intervals.has_tracking() {
+            return true;
+        }
         self.refresh_plist_observations();
         self.intervals.is_empty()
             || (self.plist_revisions.typed_writes_are_current()
@@ -4863,6 +4868,7 @@ impl TextPropertyTable {
     pub fn plist_facts_are_current_in_range(&self, range: CharRange) -> bool {
         range.is_empty()
             || self.intervals.is_empty()
+            || !self.intervals.has_tracking()
             || (self.plist_range_revisions_are_current()
                 && self.intervals.exposed_range_in(range).is_none())
     }
@@ -5762,6 +5768,15 @@ impl TextPropertyTable {
     pub fn syntax_prop_run_end(&self, pos: CharPos0, cap: CharPos0) -> SyntaxPropertyRunEnd {
         if cap <= pos {
             return SyntaxPropertyRunEnd::Private(cap);
+        }
+        if !self.intervals.has_tracking() {
+            let end = self.native_syntax_prop_run_end(pos, cap);
+            // Exhausted exposure keys disable run memoization.
+            return if self.plist_revisions.exposure_count() == u64::MAX {
+                SyntaxPropertyRunEnd::Untracked(end)
+            } else {
+                SyntaxPropertyRunEnd::Private(end)
+            };
         }
         self.refresh_plist_observations();
         if !self.plist_revisions.typed_writes_are_current() {

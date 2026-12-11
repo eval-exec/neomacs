@@ -579,6 +579,60 @@ fn appending_to_a_shared_spine_invalidates_the_siblings_absence_proof() {
 }
 
 #[test]
+fn independent_interval_facts_survive_changes_to_the_old_family() {
+    let face = Value::symbol("face");
+    let category = Value::symbol("category");
+    let syntax = Value::symbol("syntax-table");
+    let range = CharRange::from_usize(0, 4);
+    let syntax_range = CharRange::from_usize(2, 3);
+    let object_len = range.len();
+    let mut original = make_table(&[(0, 4, Value::list(vec![face, Value::T]))]);
+    let shared = original.clone();
+    let mut detached = original.clone();
+
+    detached.adjust_for_delete_char_range(range);
+    detached.put_property_for_object_char_len(range, object_len, face, Value::T);
+    detached.put_property_for_object_char_len(syntax_range, object_len, syntax, Value::T);
+    assert!(!detached.intervals.has_tracking());
+    let private_run = SyntaxPropertyRunEnd::Private(syntax_range.start());
+    assert_eq!(
+        detached.syntax_prop_run_end(range.start(), range.end()),
+        private_run
+    );
+
+    // The old tables share the appended and published spine. The rebuilt
+    // table owns independent plists.
+    assert!(original.put_property_appending_new_in_char_range(range, category, Value::T));
+    original
+        .expose_properties_plist_at_char_pos(range.start())
+        .set_car(syntax);
+    assert!(!detached.plist_revisions.typed_writes_are_current());
+    assert!(!detached.plist_revisions.exposures_are_current());
+    assert!(!shared.plist_facts_are_current());
+    assert!(!shared.plist_facts_are_current_in_range(range));
+    assert_eq!(
+        shared.syntax_prop_run_end(range.start(), range.end()),
+        SyntaxPropertyRunEnd::Untracked(range.end())
+    );
+    assert_eq!(
+        shared.get_property_at_char_pos(range.start(), syntax),
+        Some(Value::T)
+    );
+    assert_eq!(
+        detached.get_property_at_char_pos(range.start(), syntax),
+        None
+    );
+    assert_eq!(
+        (
+            detached.plist_facts_are_current(),
+            detached.plist_facts_are_current_in_range(range),
+            detached.syntax_prop_run_end(range.start(), range.end()),
+        ),
+        (true, true, private_run)
+    );
+}
+
+#[test]
 fn updating_a_stale_sibling_keeps_its_other_derived_facts_stale() {
     let first = Value::symbol("sibling-first-key");
     let second = Value::symbol("sibling-second-key");
