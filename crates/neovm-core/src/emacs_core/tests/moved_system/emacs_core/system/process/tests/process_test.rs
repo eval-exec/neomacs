@@ -20566,6 +20566,13 @@ fn a_dropped_reference_to_a_decided_dead_process_frees_at_the_next_due_major() {
 /// therefore makes the automatic cycle a major even when minor admission is
 /// due. No explicit `(garbage-collect)` runs here and the generational switch
 /// stays at its default.
+///
+/// Ordinary pacing honors the raised threshold around the kill, so that owed
+/// major is the first automatic cycle after the reference is dropped. Stress
+/// mode collects at every allocation-bearing safe point and can spend the
+/// owed major while the variable is still live. The fields stay reachable,
+/// the debt is settled, and the dropped reference then waits for a naturally
+/// due major.
 #[test]
 fn automatic_consing_collections_reclaim_a_dead_processes_fields() {
     crate::test_utils::init_test_tracing();
@@ -20656,23 +20663,42 @@ fn automatic_consing_collections_reclaim_a_dead_processes_fields() {
                    (mapcar #'hash-table-count retired-field-payloads)))"#,
     );
     assert_eq!(killed, "OK (t \"retired-fields-auto\" (1 1 1))");
+    // Kill and the sentinel allocate. Ordinary pacing can collect before the
+    // process retires and still owe the major; stress collects often enough
+    // to spend that major while this variable is live. Branch on the mode,
+    // not on whether `gc_count` moved.
+    let stress = ev.gc_stress_for_test();
     ev.eval_str_each("(setq retired-fields-proc nil)");
-    assert_eq!(ev.processes().deleted_process_map().len(), 1);
 
     // Only automatic collections from here: a tiny threshold plus consing,
     // driven through the evaluator's safe points. No `garbage-collect`.
     // SAFETY: same test-only setup contract as above.
     unsafe { ev.tagged_heap_mut() }.set_gc_threshold(1);
-    let gc_start = ev.gc_count_for_test();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while ev.gc_count_for_test() == gc_start && std::time::Instant::now() < deadline {
-        ev.eval_str_each("(make-list 64 0)");
-        ev.gc_safe_point();
+    if !stress {
+        assert_eq!(ev.processes().deleted_process_map().len(), 1);
+        let gc_start = ev.gc_count_for_test();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while ev.gc_count_for_test() == gc_start && std::time::Instant::now() < deadline {
+            ev.eval_str_each("(make-list 64 0)");
+            ev.gc_safe_point();
+        }
+        assert!(
+            ev.gc_count_for_test() > gc_start,
+            "consing past gc-cons-threshold must complete the automatic cycle"
+        );
+    } else if ev.processes().deleted_process_map().len() > 0 {
+        // The owed major already ran while the variable was live. A minor
+        // keeps the promoted record; reclamation waits for a due major.
+        let mut cycles = 0;
+        while ev.processes().deleted_process_map().len() > 0 && cycles < 400 {
+            drive_one_automatic_cycle(&mut ev);
+            cycles += 1;
+        }
+        assert!(
+            cycles < 400,
+            "a naturally due major must reclaim the decided record"
+        );
     }
-    assert!(
-        ev.gc_count_for_test() > gc_start,
-        "consing past gc-cons-threshold must complete the automatic cycle"
-    );
 
     let counts = ev.eval_str_each("(mapcar #'hash-table-count retired-field-payloads)");
     assert_eq!(format_eval_result(&counts[0]), "OK (0 0 0)");
