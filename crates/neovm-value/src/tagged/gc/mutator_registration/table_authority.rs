@@ -23,7 +23,6 @@ use super::super::mutator_gc::MutatorGcState;
 #[cfg(any(test, feature = "test-support", debug_assertions))]
 use super::super::mutator_gc::TrackedRememberedSet;
 use super::root_slot::OwnerRootSlot;
-use super::token::Mutator;
 use super::{AllStopped, RegistrationError, RunAccess};
 use crate::tagged::header::HashTableObj;
 use crate::tagged::value::{TAG_MASK, TaggedValue};

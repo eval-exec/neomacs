@@ -18,8 +18,6 @@ use super::{
 use crate::host_effect::contracts::OwnedNativeData;
 use crate::host_effect::native_pending::{NativeAdapterStep, PendingNativeOperation};
 use std::collections::BTreeMap;
-use std::marker::PhantomData;
-use std::rc::Rc;
 use std::sync::mpsc::Receiver;
 
 use crate::host_effect::wake::native_wait::NativeWaitHandoff;

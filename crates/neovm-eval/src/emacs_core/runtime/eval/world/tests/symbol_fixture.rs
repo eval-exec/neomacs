@@ -312,7 +312,7 @@ impl Baton {
         &self,
         stopped: &mut neovm_value::tagged::gc::AllStopped<'_>,
     ) -> Result<(Vec<usize>, Vec<usize>), neovm_value::tagged::gc::RendezvousError> {
-        use neovm_value::tagged::gc::{RegistrationError, RendezvousError};
+        use neovm_value::tagged::gc::RegistrationError;
 
         if !self.held_here() {
             return Err(RegistrationError::WrongThread.into());

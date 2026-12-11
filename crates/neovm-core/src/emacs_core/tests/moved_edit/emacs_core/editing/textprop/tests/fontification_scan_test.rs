@@ -3,26 +3,9 @@
 
 use super::*;
 
-use neovm_edit::emacs_core::display_metrics::WindowId;
-use neovm_edit::emacs_core::edit_host::{EditHost, EditVariableRead};
-use neovm_value::error::LispCondition;
-use neovm_value::error::{EvalResult, Flow, signal};
-use neovm_value::error::{expect_max_args, expect_min_args};
-use neovm_value::intern::SymId;
-use neovm_value::intern::WellKnown;
-use neovm_value::intern::{NIL_SYM_ID, T_SYM_ID};
-use neovm_value::symbol::CanonicalAccess;
-use neovm_value::symbol::Obarray;
-use neovm_value::tagged::value::SymbolMode;
-use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
-use strum::IntoStaticStr;
-
 use crate::emacs_core::eval::Context;
 use neovm_value::value::Value;
 use neovm_value::value::positions::LispCharPos1;
-
-use neovm_edit::emacs_core::textprop::*;
 
 #[test]
 fn fontification_scan_dense_representations_and_all_nonnil_values() {

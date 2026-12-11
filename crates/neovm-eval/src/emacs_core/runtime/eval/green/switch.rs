@@ -13,8 +13,7 @@ use super::host_service::{
     RestoredHostOwner, StepKey,
 };
 use super::scheduler::{
-    Control, Handoff, Lifecycle, NativeRelease, SchedulerIndexInconsistency, ServiceReturn,
-    ThreadKey, Wait, Wake,
+    Control, Handoff, Lifecycle, NativeRelease, ServiceReturn, ThreadKey, Wait, Wake,
 };
 use crate::host_effect::contracts::OwnedNativeData;
 use crate::host_effect::native_outcome::{CancelReason, NativeOutcome, NativeReply};

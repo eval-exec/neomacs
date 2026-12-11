@@ -1,6 +1,6 @@
 use super::*;
 
-use neovm_value::intern::{intern, resolve_sym};
+use neovm_value::intern::intern;
 
 #[test]
 fn new_registry_has_fundamental_mode() {

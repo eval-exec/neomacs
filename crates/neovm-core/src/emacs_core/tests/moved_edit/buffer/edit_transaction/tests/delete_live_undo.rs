@@ -3,16 +3,7 @@
 //! insdel.c:2023-2037 relocates markers even when undo is disabled.
 use neovm_value::intern::intern;
 
-use super::*;
-
-use neovm_edit::buffer::text::TextExtentDelta;
-use neovm_edit::buffer::undo;
-use neovm_edit::buffer::{
-    BufferId, BufferText, CharLen, CharPos0, EmacsByteLen, EmacsBytePos, EmacsByteRange,
-    TextEditRange, TextExtent, TextInsertion, TextPositionAnchor, TextPropertyTable,
-    TextReplacement, TextTransposition,
-};
-use neovm_value::heap_types::LispString;
+use neovm_edit::buffer::{CharPos0, TextPositionAnchor};
 
 use crate::emacs_core::print::print_value;
 use neovm_value::value::Value;

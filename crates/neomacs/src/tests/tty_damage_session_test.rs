@@ -11,7 +11,6 @@ use neomacs_display_runtime::backend::tty::rif::TtyRif;
 use neomacs_display_runtime::backend::tty::rif::damage::{
     ScreenMatch, TtyDamageMode, TtyFullFrameReason, TtyRowIdentity,
 };
-use neomacs_display_runtime::redisplay::RedisplayRuntime;
 use neovm_core::emacs_core::Context;
 use neovm_core::emacs_core::load_boot::create_bootstrap_evaluator_cached_with_features;
 

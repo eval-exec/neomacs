@@ -4,7 +4,6 @@
 //! A helper that crosses TLS/barriers must borrow TestHeap, not TaggedHeap:
 //! keeping a payload loan alive across a root-derived sibling is still invalid.
 
-use super::TestHeap;
 use super::*;
 
 /// A consistent no-worker SATB scope for native/Lisp store probes. Automatic

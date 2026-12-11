@@ -8,7 +8,7 @@ use crate::host_effect::contracts::{
     DisplayEventReply, DisplayEventRequest, OwnedNativeData, SelectionHostReply, SelectionRequest,
 };
 use neomacs_display_protocol::{ImageStateEvent, SelectionOwner};
-use neovm_value::error::{EvalResult, Flow};
+use neovm_value::error::EvalResult;
 use neovm_value::value::Value;
 use std::cell::RefCell;
 use std::num::NonZeroU64;

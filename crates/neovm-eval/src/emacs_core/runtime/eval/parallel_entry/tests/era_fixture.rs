@@ -10,7 +10,7 @@ pub(in crate::emacs_core::eval::parallel_entry) use super::super::keeper_service
 };
 use super::super::{
     Effect, Keeper, OwnedSourceCompilerClosed, OwnedSourceHeapDrained, OwnedSourceRegistries,
-    SourceEntryRefusal, SourceFrame, SourceWithdrawalFailure,
+    SourceFrame, SourceWithdrawalFailure,
 };
 use super::{KeeperExported, ReturnedMainBacking};
 use neovm_value::tagged::gc::{MutatorPermit, RegistrationError, RendezvousError};

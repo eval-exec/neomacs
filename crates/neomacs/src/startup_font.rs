@@ -2,7 +2,7 @@
 
 use super::{
     BootstrapDisplayConfig, BootstrapDisplayKind, BootstrapFrameMetrics, FontMetricsService,
-    FontWeight, FrameFontRequest, FrontendKind, SelectedFontInfo,
+    FontWeight, FrontendKind, SelectedFontInfo,
 };
 use neomacs_display_runtime::font_defaults::InitialFontFamilyMatch;
 use neovm_core::emacs_core::display_host::FrameFontSize;

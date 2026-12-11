@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::tagged::gc::{CONS_BLOCK_SIZE, ConsBlock};
-use crate::tagged::header::{ConsCdrWord, ConsWord};
 use crate::tagged::value::TaggedValue;
 
 fn make_block(count: usize) -> ConsBlock {

@@ -2,9 +2,9 @@ use super::*;
 
 use neovm_edit::buffer::buffer::{Buffer, BufferId};
 
-use neovm_edit::buffer::{CharPos0, LispCharPos1};
+use neovm_edit::buffer::CharPos0;
 
-use neovm_value::error::{FlowKind, FlowResultExt as _};
+use neovm_value::error::FlowResultExt as _;
 
 use neovm_value::value::eq_value;
 

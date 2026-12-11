@@ -184,7 +184,7 @@ use neomacs_webview::{
     StoragePartition, WebContentSize, WebProfileId, WebViewCommand, WebViewCreate, WebViewPolicy,
 };
 
-use neovm_core::buffer::{BufferId, EmacsBytePos, EmacsByteRange, LispCharPos1};
+use neovm_core::buffer::{BufferId, EmacsBytePos, LispCharPos1};
 use neovm_core::emacs_core::Value;
 use neovm_core::emacs_core::display::gui_window_system_symbol;
 use neovm_core::emacs_core::display_host::{
@@ -206,9 +206,7 @@ use neovm_core::emacs_core::eval::{
     ShaderSurfaceUniformInit, SurfaceChannelKind, SurfaceResolveRequest, VideoResolveRequest,
     WebKitResolveRequest, WebKitResolveSource,
 };
-use neovm_core::emacs_core::image_catalog::{
-    ImageCatalog, ImageResolveRequest, ImageSizeLimit, ReadyImage,
-};
+use neovm_core::emacs_core::image_catalog::{ImageCatalog, ImageResolveRequest, ImageSizeLimit};
 use neovm_core::emacs_core::intern::intern;
 use neovm_core::emacs_core::load::{
     BuildDetails, LoadupDumpInvocation, LoadupDumpMode, LoadupInvocation, RuntimeImageRole,

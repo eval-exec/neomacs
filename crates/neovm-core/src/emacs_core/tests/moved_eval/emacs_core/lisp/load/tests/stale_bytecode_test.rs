@@ -37,7 +37,7 @@
 
 use neovm_eval::emacs_core::load::{
     StaleBytecodePolicy, loadup_dump_branch_seeded_variables, seed_loadup_dump_branch_state,
-    stale_lisp_bytecode, withdraw_shipped_editor_announcement,
+    stale_lisp_bytecode,
 };
 use neovm_value::value::Value;
 

@@ -110,7 +110,6 @@ fn disasm_constant(
     next: Option<&Op>,
 ) -> String {
     use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt as _;
-    use neovm_value::value::Value;
 
     let Some(value) = constants.get(idx).copied() else {
         return "???".to_string();

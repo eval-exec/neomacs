@@ -2,7 +2,6 @@
 //! Performance is measured separately; these tests exercise the actual stores
 //! and their SATB, tracking and remembered-set effects without new TLS counters.
 
-use super::fake_image::FakeImage;
 use super::knobs::set_chunk_map_for_test;
 use super::*;
 use crate::tagged::mutate::{set_cons_car, set_cons_cdr, set_vector_slot};

@@ -3,7 +3,7 @@
 //! Startup does not call [`Context::admit_condition_snapshots`]. The field
 //! stays [`ConditionSnapshotAdmission::Dormant`] until a test does.
 
-use super::{ConditionSnapshotAdmission, ConditionSnapshotAdmitError, Context};
+use super::{ConditionSnapshotAdmitError, Context};
 
 impl Context {
     /// Mint one publisher for this context's obarray.

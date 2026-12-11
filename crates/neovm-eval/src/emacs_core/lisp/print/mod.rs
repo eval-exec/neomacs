@@ -53,10 +53,7 @@ use std::fmt::Write as _;
 use self::string_format::format_lisp_string_bytes_emacs;
 use neovm_edit::buffer::EmacsBytePos;
 use neovm_text::emacs_core::chartable::{bool_vector_length, char_table_external_slots};
-use neovm_value::intern::{
-    SymId, intern, lookup_interned_lisp_string, resolve_sym, resolve_sym_lisp_string,
-    symbol_name_confusing,
-};
+use neovm_value::intern::{SymId, intern, resolve_sym, symbol_name_confusing};
 use neovm_value::value::{
     HashKey, HashTableTest, LispHashTable, StringTextPropertyRun, Value,
     get_string_text_properties_for_value, list_to_vec,

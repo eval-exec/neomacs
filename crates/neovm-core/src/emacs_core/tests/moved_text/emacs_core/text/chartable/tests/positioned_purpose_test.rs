@@ -1,13 +1,6 @@
 use super::*;
 
-use neovm_edit::emacs_core::edit_host::EditVariableRead;
-use neovm_text::emacs_core::coding::{TextQuotingStyle, effective_text_quoting_style};
-use neovm_value::error::LispCondition;
-use neovm_value::error::{expect_args, expect_max_args, expect_min_args};
-use neovm_value::intern::{SymId, intern};
-
 use neovm_eval::emacs_core::eval::Context;
-use neovm_text::emacs_core::chartable::*;
 use neovm_value::chartab::assq_cell_eq;
 use neovm_value::chartab::set_char_table_contents;
 use neovm_value::error::EvalResult;

@@ -4,7 +4,6 @@
 //! #[test] per former value row, generated from the same list the
 //! completeness check compares with the typed case ALL.
 use crate::emacs_core::eval::Context;
-use neovm_eval::emacs_core::eval::Baton;
 use neovm_eval::test_support::authority::{
     admit_owned_weak_tables_parallel_for_test, baton_collect_parallel_world_roots,
     with_weak_sweep_keeper_for_test,

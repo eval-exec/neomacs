@@ -54,7 +54,6 @@ pub use execution::{
     ImmediateResult, ImmediateResultError,
 };
 mod wrappers;
-pub(crate) use wrappers::EraFinishFailure;
 pub use wrappers::ParallelHeapEra;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
