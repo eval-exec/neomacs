@@ -416,6 +416,67 @@ fn installed_cjk_faces_keep_gdi_cell_and_logfont_family() {
 }
 
 #[test]
+fn simsun_and_yahei_queries_keep_the_gdi_face_name() {
+    let backend = DirectWriteBackend::default();
+    for family in ["SimSun", "Microsoft YaHei"] {
+        let name = FontFamilyName::new(family).expect("family name");
+        let candidates = backend.list_candidates(&FontCandidateQuery {
+            scope: FontCandidateScope::Family(name),
+            required: RequiredFontCoverage::Any,
+            charset_ranges: Vec::new(),
+            languages: Vec::new(),
+            requested_weight: 400,
+            requested_slant: FontSlant::Normal,
+            requested_width: FontWidth::Normal,
+            direction: TextDirection::LeftToRight,
+        });
+        assert!(
+            !candidates.is_empty(),
+            "{family} must yield a GDI face; an empty list would hide the Light-face bug"
+        );
+        for candidate in &candidates {
+            assert!(
+                candidate
+                    .matched
+                    .metadata
+                    .family
+                    .eq_ignore_ascii_case(family),
+                "font-get :family for {family} admitted {}",
+                candidate.matched.metadata.family
+            );
+        }
+    }
+}
+
+#[test]
+fn directwrite_gdi_interop_is_one_factory_for_enumerated_fonts() {
+    use std::sync::atomic::Ordering;
+
+    let collection = FontCollection::system();
+    let mut seen = 0usize;
+    let mut named = 0usize;
+    for family in collection.families_iter().take(12) {
+        let count = family.get_font_count().min(2);
+        for index in 0..count {
+            let Ok(font) = family.font(index) else {
+                continue;
+            };
+            seen += 1;
+            if super::cell_metrics::gdi_family_name(&font).is_some() {
+                named += 1;
+            }
+        }
+    }
+    assert!(seen > 1, "enumeration must cover more than one font");
+    assert!(named > 0, "ConvertFontToLOGFONT named no enumerated font");
+    assert_eq!(
+        super::cell_metrics::GDI_INTEROP_FACTORY_CREATES.load(Ordering::SeqCst),
+        1,
+        "DWriteCreateFactory must run once, not once per enumerated font"
+    );
+}
+
+#[test]
 fn courier_new_family_is_the_gdi_logfont_face_name() {
     let backend = DirectWriteBackend::default();
     let matched = regular_face(&backend, "Courier New").expect("Courier New is a Windows face");
