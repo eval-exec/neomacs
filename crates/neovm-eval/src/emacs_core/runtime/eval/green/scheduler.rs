@@ -7729,17 +7729,11 @@ impl Control {
         target: ThreadKey,
         wake: Wake,
     ) -> Result<(), (Wake, WakeAuthorityError)> {
-        // The payload is queued before the mutex drops. The futex runs after.
-        // A waiter already in the parked set is blocked on its signal, so
-        // queueing does not unpark it. A solo waiter is blocked on the Wake
-        // receiver; that unpark stays outside the mutex so the wakee does not
-        // bounce on `Control.state`. A waiter that joins the parked set in
-        // the gap is signaled by the recheck below.
-        let parked_signal = {
-            let state = self.state();
-            if let Err(error) = Self::check_turn_authority(&state, wake.baton()) {
-                return Err((wake, error));
-            }
+        // `WakeSlot::deliver` owns the order. This function only names the
+        // target and the authority check. The slot queues under the lock when
+        // the target is parked, drops the guard, and runs the futex after.
+        let state = self.state();
+        let slot = {
             let Some(slot) = state
                 .participants
                 .get(&target)
@@ -7747,29 +7741,28 @@ impl Control {
             else {
                 std::process::abort()
             };
-            if state.era.is_parked(target) {
-                if slot.try_queue(wake).is_err() {
-                    std::process::abort()
+            slot.duplicate()
+        };
+        slot.deliver(
+            wake,
+            state,
+            |state, wake| {
+                Self::check_turn_authority(state, wake.baton())?;
+                if state.era.is_parked(target) {
+                    Ok(wait_core::WakePlan::Parked(state.era.signal_handle(target)))
+                } else {
+                    Ok(wait_core::WakePlan::Unparked)
                 }
-                state.era.signal_handle(target)
-            } else {
-                let sender = slot.clone_sender();
-                drop(state);
-                if sender.try_send(wake).is_err() {
-                    std::process::abort()
-                }
+            },
+            || {
                 let state = self.state();
                 if state.era.is_parked(target) {
                     state.era.signal_handle(target)
                 } else {
                     None
                 }
-            }
-        };
-        if let Some(signal) = parked_signal {
-            let _ = signal.send(());
-        }
-        Ok(())
+            },
+        )
     }
 
     pub(crate) fn send_wake(&self, target: ThreadKey, wake: Wake) {
