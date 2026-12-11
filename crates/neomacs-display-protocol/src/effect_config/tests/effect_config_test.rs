@@ -304,10 +304,15 @@ fn buffer_transition_is_the_canonical_transition_configuration() {
 }
 
 #[test]
-fn buffer_transition_defaults_to_slide() {
+fn dormant_transition_defaults_match_lisp() {
+    // lisp/neomacs-effects.el: `neomacs-buffer-transition-effect' is
+    // `crossfade', and `neomacs-cursor-size-transition-duration' is 0.1s.
+    // Both ship disabled; the values apply once the user enables them.
+    let config = VisualConfig::default();
+    assert_eq!(config.buffer_transition.effect, TransitionEffect::Crossfade);
     assert_eq!(
-        VisualConfig::default().buffer_transition.effect,
-        TransitionEffect::Slide
+        config.cursor_size_transition.duration,
+        Duration::from_millis(100)
     );
 }
 

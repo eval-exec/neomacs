@@ -50,12 +50,18 @@ cycle are already on and are tuned in place:
 ```
 
 Each option has a Custom type, so `M-x customize-group RET neomacs RET` shows
-the accepted values.  Gallery plists use the kebab-case property names
+the accepted values.  The customization group is `neomacs`.  There is no group
+named `neomacs-effects`.  The groups under it are `neomacs-window-animation`,
+`neomacs-child-frame`, `neomacs-cursor`, `neomacs-transitions`, and
+`neomacs-effects-gallery`.  Gallery plists use the kebab-case property names
 reported by `neomacs-effect-schema`; colors are sRGB `#RRGGBB` or
-`#RRGGBBAA` strings, durations are seconds except fields named `-ms`, and
-bounded quantities such as opacity, cursor trail size and colors are clamped
-by the renderer.  Time fields are converted to and from the renderer's
-`Duration` at the protocol boundary.
+`#RRGGBBAA` strings, and durations are seconds except fields named `-ms`.
+`neomacs--effect-set` rejects a bad value (wrong type, invalid color, out of
+range).  The option setter wraps that call in `ignore-errors`, so the
+rejection is dropped and `setopt` does not signal.  Time fields are converted
+to and from the renderer's `Duration` at the protocol boundary.  The window
+and child-frame slowdown multipliers are separate: the renderer clamps those
+sampled values to 0.05–20.
 
 ## Defaults
 
@@ -63,7 +69,11 @@ Only cursor motion, cursor blink and the cursor color cycle animate by
 default.  Window and child-frame animations, buffer and scroll transitions,
 cursor-size transitions and the decorative gallery all start off, so an
 ordinary configuration gets GNU's instant layout changes.  Cursor blink
-follows GNU's `blink-cursor-mode` rather than an effect default.
+follows GNU's `blink-cursor-mode` rather than an effect default.  Setting
+`neomacs-cursor-blink-enabled` directly overrides that mirror until
+`blink-cursor-mode` or `blink-cursor-interval` next changes.
+`(blink-cursor-mode -1)` turns blinking off.  `neomacs-window-animations-off`
+also frees the offscreen texture ring; clearing one window slot does not.
 
 ## Cursor color cycling
 

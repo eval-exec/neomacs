@@ -98,7 +98,28 @@ to use one.  **21 scroll animation effects** organized into categories:
 
 Every option below is an ordinary `defcustom` in `neomacs-effects.el`; there is
 no profile function to call.  `M-x customize-group RET neomacs RET` exposes the
-same options with typed widgets.
+same options with typed widgets.  The customization group is `neomacs`.  There
+is no group named `neomacs-effects`.  The groups under it are
+`neomacs-window-animation`, `neomacs-child-frame`, `neomacs-cursor`,
+`neomacs-transitions`, and `neomacs-effects-gallery`.
+
+`neomacs-window-animations-off` also drops the offscreen texture ring (two
+full-frame textures and one extra blit per frame).  Clearing one slot's
+enabled flag does not, because the other slots still need the previous
+picture.  `neomacs-child-frame-animations-off` is the same kind of switch for
+popups.
+
+`neomacs-window-animations-slowdown` and
+`neomacs-child-frame-animations-slowdown` multiply every animation in that
+family.  `1.0` is normal speed.  The renderer clamps the value to 0.05–20.
+
+Cursor blink follows `blink-cursor-mode`.  `(blink-cursor-mode -1)` turns it
+off.  `neomacs-cursor-blink-enabled` overrides that mirror until
+`blink-cursor-mode` or `blink-cursor-interval` next changes.
+
+Each option's setter calls `neomacs--effect-set` inside `ignore-errors`.  The
+renderer rejects a bad value, and the setter drops that error, so `setopt`
+does not signal.
 
 ```elisp
 ;; Window animations are off by default.  Clearing the master switch enables

@@ -824,7 +824,7 @@ Applied at the render level."
 
 (defvar-local neomacs-cursor-effect nil
   "Per-buffer cursor effect profile.
-The value is one entry or a list of entries in `neomacs-effects' format.
+The value is one entry or a list of entries in the effect/plist format.
 Only cursor effects are used when rendering this buffer's cursor.")
 
 ;;; Display / cursor debug state dump (issue #855)
