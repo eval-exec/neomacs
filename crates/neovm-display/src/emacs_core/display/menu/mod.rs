@@ -110,7 +110,7 @@ pub(crate) fn resolve_popup(
     is_tty: bool,
     keymap_pane_title: bool,
 ) -> Result<ResolvedMenu, Flow> {
-    let mut result = ResolvedMenu {
+    let result = ResolvedMenu {
         entries: Vec::new(),
         events: Vec::new(),
         keymap_title: None,

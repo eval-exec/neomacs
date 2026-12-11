@@ -703,7 +703,7 @@ fn b18_row7_multi_round_symbol_table_growth_bounded_on_production_driver() {
                         .expect("final stop succeeded");
 
                     {
-                        let mut run = loop {
+                        let run = loop {
                             match owner.run_access() {
                                 Ok(run) => break run,
                                 Err(RegistrationError::Busy) => std::thread::yield_now(),

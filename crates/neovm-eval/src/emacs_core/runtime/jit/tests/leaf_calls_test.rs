@@ -1237,7 +1237,7 @@ fn value_shim_return_site_does_not_treat_dead_word_as_signal() {
         .eval_str("(make-char-table 'generic)")
         .expect("char-table");
     assert!(
-        ct.with_char_table_mut(|mut t| {
+        ct.with_char_table_mut(|t| {
             t.set_default(dead);
         })
         .is_some()
