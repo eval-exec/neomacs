@@ -164,8 +164,9 @@ use neomacs_display_runtime::thread_comm::VideoSessionCommand;
 use neomacs_display_runtime::thread_comm::{
     AssetCommand, ClipboardCommand, ClipboardSelection, ConfigCommand, EmacsComms, FrameRef,
     FrameShaderAvailability, FrameShaderExecution, FrameShaderRequestId,
-    InputEvent as DisplayInputEvent, LifecycleCommand, RenderCommand, SharedRenderCapabilities,
-    SurfaceSource, ThreadComms, UiCommand, WindowCommand, WindowFullscreenMode,
+    InputEvent as DisplayInputEvent, LifecycleCommand, RenderCommand, RenderComms,
+    SharedRenderCapabilities, SurfaceSource, ThreadComms, UiCommand, WindowCommand,
+    WindowFullscreenMode,
 };
 #[cfg(feature = "neo-term")]
 use neomacs_display_runtime::{
@@ -1593,6 +1594,14 @@ static NEXT_OPENING_GUI_FRAME_CLAIM: std::sync::atomic::AtomicU64 =
 struct GuiStartupParameters {
     display: BootstrapDisplayConfig,
     preferred_font: Option<String>,
+    /// Owns the first-window handshake the render loop waits on. It lives HERE,
+    /// beside `publisher`, because that is only a weak reference into it:
+    /// keeping both in one struct is what stops a later edit from storing the
+    /// weak half without the strong one. Dropping the owner disconnects the
+    /// render loop, which reads that as "the evaluator exited before creating a
+    /// GUI frame" and asks Emacs to shut down. Held, never read.
+    #[allow(dead_code)]
+    initial_window: startup_frame::InitialWindowOwner,
     publisher: startup_frame::InitialWindowPublisher,
     primary_frame: Arc<Mutex<Option<FrameId>>>,
     pending_request: Option<GuiFrameHostRequest>,
@@ -4962,18 +4971,28 @@ fn load_neomacs_gui_term_layer(evaluator: &mut Context) {
 
 /// Run native dispatch on its owning thread, join the evaluator on shutdown,
 /// and preserve daemon re-exec semantics when Lisp requests a restart.
-fn run_gui_main_thread(
-    event_loop: RenderEventLoop,
-    mode: RuntimeMode,
-    startup: StartupOptions,
-    daemon_notifier: Option<neovm_core::emacs_core::eval::DaemonNotifier>,
-    bootstrap_display: BootstrapDisplayConfig,
-    font_observer: neomacs_display_runtime::font_defaults::FontDefaultsObserver,
-) {
-    let daemon_args = startup
-        .daemon
-        .as_ref()
-        .map(|_| std::env::args_os().collect::<Vec<_>>());
+/// The channels and shared state a GUI connection needs, built from an event
+/// loop. A connection opened at startup and one opened later differ only in the
+/// loop they are built from and the thread that runs the render loop, so both
+/// callers build this the same way.
+struct GuiRuntime {
+    render_waker: GuiEventLoopWaker,
+    emacs_comms: EmacsComms,
+    render_comms: RenderComms,
+    startup_reply: neomacs_display_runtime::render_thread::InitialWindowReply,
+    startup_ready: neomacs_display_runtime::render_thread::InitialWindowReceiver,
+    image_decode_client: neomacs_display_runtime::render_thread::ImageDecodeClient,
+    gui_image_metadata: SharedImageRenderState,
+    shared_monitors: SharedMonitorInfo,
+}
+
+/// `None` when the renderer cannot accept the initial font preferences, which
+/// is the condition the startup path treats as a failed launch.
+fn build_gui_runtime(
+    event_loop: &RenderEventLoop,
+    bootstrap_display: &BootstrapDisplayConfig,
+    font_observer: &neomacs_display_runtime::font_defaults::FontDefaultsObserver,
+) -> Option<GuiRuntime> {
     let render_waker = GuiEventLoopWaker::new(event_loop.create_proxy());
     let image_decoder = neomacs_display_runtime::render_thread::ImageDecoder::new();
     let image_decode_client = image_decoder.client();
@@ -4994,16 +5013,52 @@ fn run_gui_main_thread(
                 )))
         {
             tracing::error!(%error, "failed to queue initial font rendering preferences");
-            return;
+            return None;
         }
     }
     let (startup_reply, startup_ready) =
         neomacs_display_runtime::render_thread::InitialWindowReply::channel(
             event_loop.create_proxy(),
         );
-    let gui_image_metadata: SharedImageRenderState =
-        Arc::new(neomacs_display_runtime::render_thread::ImageRenderState::default());
-    let shared_monitors: SharedMonitorInfo = Arc::new((Mutex::new(Vec::new()), Condvar::new()));
+    Some(GuiRuntime {
+        render_waker,
+        emacs_comms,
+        render_comms,
+        startup_reply,
+        startup_ready,
+        image_decode_client,
+        gui_image_metadata: Arc::new(
+            neomacs_display_runtime::render_thread::ImageRenderState::default(),
+        ),
+        shared_monitors: Arc::new((Mutex::new(Vec::new()), Condvar::new())),
+    })
+}
+
+fn run_gui_main_thread(
+    event_loop: RenderEventLoop,
+    mode: RuntimeMode,
+    startup: StartupOptions,
+    daemon_notifier: Option<neovm_core::emacs_core::eval::DaemonNotifier>,
+    bootstrap_display: BootstrapDisplayConfig,
+    font_observer: neomacs_display_runtime::font_defaults::FontDefaultsObserver,
+) {
+    let daemon_args = startup
+        .daemon
+        .as_ref()
+        .map(|_| std::env::args_os().collect::<Vec<_>>());
+    let Some(gui) = build_gui_runtime(&event_loop, &bootstrap_display, &font_observer) else {
+        return;
+    };
+    let GuiRuntime {
+        render_waker,
+        emacs_comms,
+        render_comms,
+        startup_reply,
+        startup_ready,
+        image_decode_client,
+        gui_image_metadata,
+        shared_monitors,
+    } = gui;
     #[cfg(feature = "neo-term")]
     let shared_terminals = new_shared_terminals();
 
@@ -5289,33 +5344,34 @@ fn maybe_report_jit_stats(evaluator: &Context) {
 #[cfg(not(feature = "jit"))]
 fn maybe_report_jit_stats(_evaluator: &Context) {}
 
-/// Own the Lisp context for the graphical connection's lifetime. Daemons keep
-/// their initial terminal state until a client requests a graphical frame.
-fn run_gui_evaluator_worker(
-    mode: RuntimeMode,
-    startup: StartupOptions,
-    daemon_notifier: Option<neovm_core::emacs_core::eval::DaemonNotifier>,
+/// The terminal registry a GUI host publishes, absent without `neo-term`.
+#[cfg(feature = "neo-term")]
+type GuiTerminals = SharedTerminals;
+#[cfg(not(feature = "neo-term"))]
+type GuiTerminals = ();
+
+/// Install the GUI display host into `evaluator`. Returns the input publisher,
+/// the host input publisher the bridge thread drains, and the display identity
+/// the command loop reports font and raster changes against.
+///
+/// The process-global terminal resets stay with the caller: they belong to a
+/// fresh launch, not to a connection opened later.
+#[allow(clippy::too_many_arguments)]
+fn install_gui_host(
+    evaluator: &mut Context,
+    startup: &StartupOptions,
+    bootstrap_display: &BootstrapDisplayConfig,
     startup_reply: neomacs_display_runtime::render_thread::InitialWindowReply,
-    bootstrap_display: BootstrapDisplayConfig,
-    mut font_observer: neomacs_display_runtime::font_defaults::FontDefaultsObserver,
-    emacs_comms: EmacsComms,
+    emacs_comms: &EmacsComms,
+    render_waker: &GuiEventLoopWaker,
     image_decode_client: neomacs_display_runtime::render_thread::ImageDecodeClient,
-    gui_image_metadata: SharedImageRenderState,
-    shared_monitors: SharedMonitorInfo,
-    #[cfg(feature = "neo-term")] shared_terminals: SharedTerminals,
-    render_waker: GuiEventLoopWaker,
-) -> EvaluatorExit {
-    let mut evaluator = create_startup_evaluator_for_mode(mode, &startup);
-    evaluator.setup_thread_locals();
-    if let Some(options) = &startup.daemon {
-        evaluator.configure_daemon(options.name.clone(), daemon_notifier);
-    }
-    // The native event loop publishes connection metadata before it creates
-    // any window. Install it synchronously so init.el can query the display
-    // even before the command loop starts draining native input events.
-    prime_initial_monitor_snapshot(&shared_monitors);
-    reset_terminal_host();
-    reset_terminal_runtime();
+    gui_image_metadata: &SharedImageRenderState,
+    terminals: GuiTerminals,
+) -> (
+    InputPublisher,
+    neovm_core::host_input::HostInputPublisher,
+    neomacs_display_protocol::GraphicalDisplayIdentity,
+) {
     // GNU's `x_term_init'/`pgtk_term_init' create an output_x_window/output_pgtk
     // terminal and name it after the display connection (":0", "wayland-0", …),
     // not "initial_terminal". Both halves matter: Elisp that keys off
@@ -5347,35 +5403,38 @@ fn run_gui_evaluator_worker(
     if startup.daemon.is_none() {
         evaluator.set_variable("baud-rate", Value::fixnum(19200));
     }
-    load_neomacs_gui_term_layer(&mut evaluator);
+    load_neomacs_gui_term_layer(evaluator);
     tracing::info!("GUI evaluator context initialized");
 
     let (resources, preferred_font) = startup.gui.prepare(&invocation_name());
     let native_startup = startup_frame::InitialWindowOwner::new(startup_reply);
+    let initial_window_publisher = native_startup.publisher();
     let primary_frame = Arc::new(Mutex::new(None));
     let primary_window_size: SharedPrimaryWindowSize = Arc::new(Mutex::new(PrimaryWindowSize {
         width: 0,
         height: 0,
     }));
-    let frame_id = bootstrap_gui_startup_terminal(&mut evaluator);
+    let frame_id = bootstrap_gui_startup_terminal(evaluator);
     if startup.daemon.is_some() {
-        neovm_core::emacs_core::terminal::pure::retire_unattached_initial_terminal(&mut evaluator)
+        neovm_core::emacs_core::terminal::pure::retire_unattached_initial_terminal(evaluator)
             .expect("daemon bootstrap reserved the graphical terminal without attached frames");
     }
-    seed_gnu_default_gui_chrome_modes(&mut evaluator);
-    configure_gnu_startup_state(&mut evaluator, frame_id, &startup);
-    maybe_install_startup_phase_trace(&mut evaluator);
+    seed_gnu_default_gui_chrome_modes(evaluator);
+    configure_gnu_startup_state(evaluator, frame_id, startup);
+    maybe_install_startup_phase_trace(evaluator);
 
     // Created before the display host: the image catalog resolves geometry
     // off-thread and must be able to ask for the redisplay that publishes it.
-    let input = neovm_core::host_input::HostInputPublisher::install(&mut evaluator);
-    let mut input_publisher = InputPublisher::new(
+    let input = neovm_core::host_input::HostInputPublisher::install(evaluator);
+    let input_publisher = InputPublisher::new(
         input.clone(),
         InputRoute::gui(Arc::clone(&primary_frame)),
         Arc::clone(&primary_window_size),
         evaluator.quit_requested.clone(),
     );
     let image_redisplay_waker = RedisplayWaker::new(input.clone());
+    #[cfg(feature = "neo-term")]
+    let terminal_state = TerminalHostState::new(terminals);
     evaluator.set_display_host(Box::new(PrimaryWindowDisplayHost {
         resources,
         system_fonts: bootstrap_display.font_defaults.system_fonts(),
@@ -5389,7 +5448,8 @@ fn run_gui_evaluator_worker(
         gui_startup: Some(GuiStartupParameters {
             display: bootstrap_display.clone(),
             preferred_font,
-            publisher: native_startup.publisher(),
+            initial_window: native_startup,
+            publisher: initial_window_publisher,
             primary_frame: Arc::clone(&primary_frame),
             pending_request: None,
             pending_position: None,
@@ -5407,7 +5467,7 @@ fn run_gui_evaluator_worker(
         image_catalog: Rc::new(AsyncImageCatalog::new(
             emacs_comms.cmd_tx.clone(),
             Some(render_waker.clone()),
-            Arc::clone(&gui_image_metadata),
+            Arc::clone(gui_image_metadata),
             Some(image_redisplay_waker),
             image_decode_client,
         )),
@@ -5419,15 +5479,32 @@ fn run_gui_evaluator_worker(
         frame_opacity: Arc::clone(&emacs_comms.frame_opacity),
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
-        terminal_state: TerminalHostState::new(shared_terminals),
+        terminal_state,
         #[cfg(target_os = "linux")]
         x11_monitor_tracker,
     }));
     evaluator.set_native_menu_bar_refresh_handler(
         neovm_core::emacs_core::menu::native_menu_bar::build_deep_snapshot,
     );
-    let secondary_ttys = secondary_tty::SecondaryTtyRegistry::default();
-    let display_input_rx = emacs_comms.input_rx;
+    (input_publisher, input, font_display)
+}
+
+/// Carry native input, font changes and raster changes from the render side
+/// into Emacs, and keep the publishers alive for as long as it runs. The
+/// caller keeps `font_observer`: it owns the sending ends of both change
+/// channels, so dropping it stops the native settings owner.
+///
+/// A connection opened after startup needs the same bridge the startup path
+/// runs, so both callers start it through here.
+#[allow(clippy::too_many_arguments)]
+fn spawn_gui_input_bridge(
+    display_input_rx: crossbeam_channel::Receiver<neomacs_display_runtime::thread_comm::InputEvent>,
+    mut input_publisher: InputPublisher,
+    font_observer: &mut neomacs_display_runtime::font_defaults::FontDefaultsObserver,
+    cmd_tx: neomacs_display_runtime::thread_comm::RenderCommandSender,
+    render_waker: GuiEventLoopWaker,
+    font_display: neomacs_display_protocol::GraphicalDisplayIdentity,
+) {
     let mut font_changes = font_observer.take_changes();
     #[cfg(target_os = "linux")]
     let mut font_render_changes = font_observer.take_raster_changes();
@@ -5435,10 +5512,8 @@ fn run_gui_evaluator_worker(
     let mut font_render_changes: crossbeam_channel::Receiver<
         neomacs_display_protocol::DesktopFontRenderOptions,
     > = crossbeam_channel::never();
-    let font_render_tx = emacs_comms.cmd_tx.clone();
-    let font_render_waker = render_waker.clone();
-    let secondary_input_tx = input;
-    let secondary_quit_requested = evaluator.quit_requested.clone();
+    let font_render_tx = cmd_tx;
+    let font_render_waker = render_waker;
     std::thread::Builder::new()
         .name("input-bridge".to_string())
         .spawn(move || {
@@ -5537,9 +5612,7 @@ fn run_gui_evaluator_worker(
                                         },
                                     ..
                                 },
-                            ) if next_pos.target_frame_id == target_fid => {
-                                current = next;
-                            }
+                            ) if next_pos.target_frame_id == target_fid => current = next,
                             _ => {
                                 trailing = Some(next);
                                 break;
@@ -5560,24 +5633,34 @@ fn run_gui_evaluator_worker(
             }
         })
         .expect("Failed to spawn input bridge thread");
+}
 
-    evaluator.init_input_system();
-    evaluator.set_tty_frame_host_factory(Box::new(secondary_tty::SecondaryTtyFactory::new(
-        secondary_ttys.clone(),
-        secondary_input_tx,
-        secondary_quit_requested,
-    )));
-    install_diagnostics_eval_hooks(&mut evaluator);
-
+/// Install the redisplay that sends frames to one graphical connection's
+/// render thread, with the layout runtime, scroll preview and idle maintenance
+/// that go with it. A selected secondary TTY frame (`neomacsclient -t`) still
+/// renders through `secondary_ttys`; every other pass publishes to `frame_tx`.
+///
+/// The snapshot, layout-query and font-driver seams are not part of this: they
+/// do not depend on the connection. Idle maintenance is
+/// [`install_gui_idle_maintenance`], which the startup path installs after
+/// those seams.
+fn install_gui_redisplay(
+    evaluator: &mut Context,
+    bootstrap_display: &BootstrapDisplayConfig,
+    frame_tx: neomacs_display_runtime::thread_comm::FrameSender,
+    cmd_tx: &neomacs_display_runtime::thread_comm::RenderCommandSender,
+    render_waker: &GuiEventLoopWaker,
+    secondary_ttys: secondary_tty::SecondaryTtyRegistry,
+) {
     frame_layout::configure_gui_runtime(
-        &evaluator,
+        evaluator,
         bootstrap_display.font_sizing(),
         match &bootstrap_display.kind {
             BootstrapDisplayKind::Gui { identity, .. } => Some(identity.clone()),
             BootstrapDisplayKind::Tty { .. } => None,
         },
     );
-    let preview_tx = emacs_comms.cmd_tx.clone();
+    let preview_tx = cmd_tx.clone();
     let preview_waker = render_waker.clone();
     evaluator.scroll_preview_fn = Some(Box::new(move |eval, frame, window, inputs| {
         let intent = frame_layout::resolved_scroll_preview(eval, frame, window, inputs);
@@ -5591,9 +5674,7 @@ fn run_gui_evaluator_worker(
             preview_waker.wake();
         }
     }));
-    let frame_tx = emacs_comms.frame_tx;
     let redisplay_waker = render_waker.clone();
-    let secondary_ttys_for_redisplay = secondary_ttys.clone();
     let display_thread = std::thread::current().id();
     evaluator.install_frontend_redisplay(move |eval: &mut Context| {
         // A secondary TTY selected on another owner's thread has the same
@@ -5607,33 +5688,128 @@ fn run_gui_evaluator_worker(
             return neovm_core::emacs_core::eval::RedisplayOutcome::Busy;
         }
         frame_layout::frontend_redisplay_outcome(eval, |eval| {
-            if !secondary_ttys_for_redisplay.render_selected(eval) {
+            if !secondary_ttys.render_selected(eval) {
                 publish_gui_frame(eval, &frame_tx, Some(&redisplay_waker));
             }
         })
     });
+}
+
+/// Install idle maintenance that publishes auxiliary scroll coverage to one
+/// graphical connection's render thread.
+fn install_gui_idle_maintenance(
+    evaluator: &mut Context,
+    cmd_tx: &neomacs_display_runtime::thread_comm::RenderCommandSender,
+    auxiliary_scroll_coverage: &Arc<
+        Mutex<
+            HashMap<
+                neomacs_display_protocol::DisplayFrameId,
+                neomacs_display_protocol::scroll_coverage::AuxiliaryScrollCoverage,
+            >,
+        >,
+    >,
+    render_waker: &GuiEventLoopWaker,
+) {
+    let aux_tx = cmd_tx.clone();
+    let aux_slots = Arc::clone(auxiliary_scroll_coverage);
+    let aux_waker = render_waker.clone();
+    frame_layout::install_gui_display_idle_maintenance(evaluator, move |update| {
+        match aux_tx.publish_scroll_coverage(&aux_slots, update) {
+            Ok(woken) => {
+                if woken {
+                    aux_waker.wake();
+                }
+                neomacs_display_runtime::redisplay::AuxiliaryCoverageDelivery::Delivered
+            }
+            Err(crossbeam_channel::TrySendError::Full(_)) => {
+                neomacs_display_runtime::redisplay::AuxiliaryCoverageDelivery::QueueFull
+            }
+            Err(crossbeam_channel::TrySendError::Disconnected(_)) => {
+                neomacs_display_runtime::redisplay::AuxiliaryCoverageDelivery::Disconnected
+            }
+        }
+    });
+}
+
+/// Own the Lisp context for the graphical connection's lifetime. Daemons keep
+/// their initial terminal state until a client requests a graphical frame.
+fn run_gui_evaluator_worker(
+    mode: RuntimeMode,
+    startup: StartupOptions,
+    daemon_notifier: Option<neovm_core::emacs_core::eval::DaemonNotifier>,
+    startup_reply: neomacs_display_runtime::render_thread::InitialWindowReply,
+    bootstrap_display: BootstrapDisplayConfig,
+    mut font_observer: neomacs_display_runtime::font_defaults::FontDefaultsObserver,
+    emacs_comms: EmacsComms,
+    image_decode_client: neomacs_display_runtime::render_thread::ImageDecodeClient,
+    gui_image_metadata: SharedImageRenderState,
+    shared_monitors: SharedMonitorInfo,
+    #[cfg(feature = "neo-term")] shared_terminals: SharedTerminals,
+    render_waker: GuiEventLoopWaker,
+) -> EvaluatorExit {
+    let mut evaluator = create_startup_evaluator_for_mode(mode, &startup);
+    evaluator.setup_thread_locals();
+    if let Some(options) = &startup.daemon {
+        evaluator.configure_daemon(options.name.clone(), daemon_notifier);
+    }
+    // The native event loop publishes connection metadata before it creates
+    // any window. Install it synchronously so init.el can query the display
+    // even before the command loop starts draining native input events.
+    prime_initial_monitor_snapshot(&shared_monitors);
+    reset_terminal_host();
+    reset_terminal_runtime();
+    #[cfg(feature = "neo-term")]
+    let terminals = shared_terminals;
+    #[cfg(not(feature = "neo-term"))]
+    let terminals = ();
+    let (input_publisher, input, font_display) = install_gui_host(
+        &mut evaluator,
+        &startup,
+        &bootstrap_display,
+        startup_reply,
+        &emacs_comms,
+        &render_waker,
+        image_decode_client,
+        &gui_image_metadata,
+        terminals,
+    );
+    let secondary_ttys = secondary_tty::SecondaryTtyRegistry::default();
+    let secondary_input_tx = input;
+    let secondary_quit_requested = evaluator.quit_requested.clone();
+    spawn_gui_input_bridge(
+        emacs_comms.input_rx,
+        input_publisher,
+        &mut font_observer,
+        emacs_comms.cmd_tx.clone(),
+        render_waker.clone(),
+        font_display,
+    );
+
+    evaluator.init_input_system();
+    evaluator.set_tty_frame_host_factory(Box::new(secondary_tty::SecondaryTtyFactory::new(
+        secondary_ttys.clone(),
+        secondary_input_tx,
+        secondary_quit_requested,
+    )));
+    install_diagnostics_eval_hooks(&mut evaluator);
+
+    install_gui_redisplay(
+        &mut evaluator,
+        &bootstrap_display,
+        emacs_comms.frame_tx,
+        &emacs_comms.cmd_tx,
+        &render_waker,
+        secondary_ttys.clone(),
+    );
     frame_layout::install_frame_snapshot_fn(&mut evaluator);
     frame_layout::install_window_layout_query_fn(&mut evaluator);
     frame_layout::install_font_driver(&mut evaluator);
-    let aux_tx = emacs_comms.cmd_tx.clone();
-    let aux_slots = Arc::clone(&emacs_comms.auxiliary_scroll_coverage);
-    let aux_waker = render_waker.clone();
-    frame_layout::install_gui_display_idle_maintenance(&mut evaluator, move |update| match aux_tx
-        .publish_scroll_coverage(&aux_slots, update)
-    {
-        Ok(woken) => {
-            if woken {
-                aux_waker.wake();
-            }
-            neomacs_display_runtime::redisplay::AuxiliaryCoverageDelivery::Delivered
-        }
-        Err(crossbeam_channel::TrySendError::Full(_)) => {
-            neomacs_display_runtime::redisplay::AuxiliaryCoverageDelivery::QueueFull
-        }
-        Err(crossbeam_channel::TrySendError::Disconnected(_)) => {
-            neomacs_display_runtime::redisplay::AuxiliaryCoverageDelivery::Disconnected
-        }
-    });
+    install_gui_idle_maintenance(
+        &mut evaluator,
+        &emacs_comms.cmd_tx,
+        &emacs_comms.auxiliary_scroll_coverage,
+        &render_waker,
+    );
     // Lisp's frame-initialize will create the first GUI frame. Publishing the
     // startup terminal as a GUI scene would expose the same premature frame.
 
