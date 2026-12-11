@@ -452,13 +452,37 @@ impl MainNativePump {
     /// still pending. An earlier pump wait leaves the action in place.
     #[cfg(any(test, feature = "test-support"))]
     fn take_delayed_selection_on_enter_for_wait(&mut self) -> Option<Box<dyn FnOnce() + Send>> {
-        let Some(key) = self.delayed_selection_key else {
-            return None;
-        };
+        let key = self.delayed_selection_key?;
         if !self.pending.contains(key) {
             return None;
         }
         self.delayed_selection_on_enter.take()
+    }
+
+    /// Place `key` in the real pending map. The delayed-selection key is not
+    /// recorded here; the caller sets that field when the request identity is
+    /// known before the request itself is pending.
+    #[cfg(test)]
+    fn insert_pending_request_for_test(
+        &mut self,
+        key: HostRequestKey,
+    ) -> crate::host_effect::native_pending::NativeCompletionPublisher {
+        let wake = ControlWake::paired().0;
+        let route = NativeCompletionRoute::new(wake.handle(), wake.handle());
+        let (operation, publisher) =
+            crate::host_effect::native_pending::pair(key, ReadDeadline::Unbounded, route);
+        let reservation = PendingCallReservation {
+            slice: ReservedServiceSlice::for_test(key),
+            ticket: DispatchTicket::for_test(key),
+            continuation: PendingContinuation::Requester(SemanticContinuation::NativeOnly),
+        };
+        match self.pending.insert(operation, reservation) {
+            Ok(()) => publisher,
+            Err(rejected) => {
+                let _preserved = rejected.into_parts();
+                panic!("test pending insert refused a fresh key");
+            }
+        }
     }
 
     #[cfg(test)]
