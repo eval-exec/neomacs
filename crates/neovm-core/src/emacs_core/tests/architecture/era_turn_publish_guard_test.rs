@@ -349,10 +349,28 @@ fn expr_is_state_call(expr: &syn::Expr) -> bool {
     matches!(peel_group(expr), syn::Expr::MethodCall(call) if call.method == "state")
 }
 
+fn expr_is_path_call_named(expr: &syn::Expr, name: &str) -> bool {
+    let syn::Expr::Call(call) = peel_group(expr) else {
+        return false;
+    };
+    call_path(&call.func).is_some_and(|path| {
+        path.path
+            .segments
+            .last()
+            .is_some_and(|segment| segment.ident == name)
+    })
+}
+
+/// A `.state()` method or a path call whose tail is `state`, such as
+/// `Control::state(self)`.
+fn expr_is_state_producer(expr: &syn::Expr) -> bool {
+    expr_is_state_call(expr) || expr_is_path_call_named(expr, "state")
+}
+
 fn expr_is_deref_of_state_call(expr: &syn::Expr) -> bool {
     match peel_group(expr) {
         syn::Expr::Unary(op) if matches!(op.op, syn::UnOp::Deref(_)) => {
-            expr_is_state_call(&op.expr)
+            expr_is_state_producer(&op.expr)
         }
         _ => false,
     }
@@ -366,7 +384,7 @@ fn ident_is_state(expr: &syn::Expr, locals: &HashMap<String, &'static str>) -> b
 fn place_is_whole_state(expr: &syn::Expr, locals: &HashMap<String, &'static str>) -> bool {
     match expr {
         syn::Expr::Unary(op) if matches!(op.op, syn::UnOp::Deref(_)) => {
-            ident_is_state(&op.expr, locals)
+            ident_is_state(&op.expr, locals) || expr_is_state_producer(&op.expr)
         }
         syn::Expr::Paren(paren) => place_is_whole_state(&paren.expr, locals),
         syn::Expr::Group(group) => place_is_whole_state(&group.expr, locals),
@@ -753,26 +771,38 @@ impl<'ast> Visit<'ast> for Scanner {
         if macro_assigns_slot(node.tokens.clone()) {
             self.note("macro_turn_store");
         }
-        self.note_unparsed_park_leave(node.tokens.clone());
+        self.note_unparsed_method_calls(node.tokens.clone());
         self.visit_token_exprs(node.tokens.clone());
         visit::visit_macro(self, node);
     }
 }
 
 impl Scanner {
-    /// A `macro_rules` body that does not parse still counts `.park(`,
-    /// `.leave(`, `::park`, and `::leave`. The call parenthesis is a token
-    /// group, not a punctuation mark. A body that parses is visited as an
+    /// A `macro_rules` body that does not parse still counts the method names
+    /// [`Visit::visit_expr_method_call`] counts, in `.name(` and `::name`
+    /// form, plus `era_signal_rx` followed by `.insert(`. The call
+    /// parenthesis is a token group. A body that parses is visited as an
     /// expression, so this walk skips it and does not double-count.
-    fn note_unparsed_park_leave(&mut self, stream: proc_macro2::TokenStream) {
+    /// `saw_rx` stays set across groups so the receiver name and the insert
+    /// can sit in different token groups.
+    fn note_unparsed_method_calls(&mut self, stream: proc_macro2::TokenStream) {
         if syn::parse2::<syn::Expr>(stream.clone()).is_ok()
             || syn::parse2::<syn::Block>(stream.clone()).is_ok()
         {
             return;
         }
         let trees: Vec<proc_macro2::TokenTree> = stream.into_iter().collect();
+        self.walk_unparsed_method_calls(&trees, &mut false);
+    }
+
+    fn walk_unparsed_method_calls(&mut self, trees: &[proc_macro2::TokenTree], saw_rx: &mut bool) {
         let mut index = 0;
         while index < trees.len() {
+            if let proc_macro2::TokenTree::Ident(ident) = &trees[index]
+                && ident.to_string() == "era_signal_rx"
+            {
+                *saw_rx = true;
+            }
             if index + 2 < trees.len() {
                 if let (proc_macro2::TokenTree::Punct(dot), proc_macro2::TokenTree::Ident(ident)) =
                     (&trees[index], &trees[index + 1])
@@ -785,11 +815,7 @@ impl Scanner {
                         _ => false,
                     };
                     if dot.as_char() == '.' && call {
-                        match ident.to_string().as_str() {
-                            "park" => self.note("park"),
-                            "leave" => self.note("leave"),
-                            _ => {}
-                        }
+                        self.note_counted_method(&ident.to_string(), *saw_rx);
                     }
                 }
                 if let (
@@ -802,18 +828,51 @@ impl Scanner {
                         && second.as_char() == ':'
                         && first.spacing() == proc_macro2::Spacing::Joint
                     {
-                        match ident.to_string().as_str() {
-                            "park" => self.note("park"),
-                            "leave" => self.note("leave"),
-                            _ => {}
-                        }
+                        self.note_counted_method(&ident.to_string(), *saw_rx);
                     }
                 }
             }
             if let proc_macro2::TokenTree::Group(group) = &trees[index] {
-                self.note_unparsed_park_leave(group.stream());
+                let nested = group.stream();
+                let parsed = syn::parse2::<syn::Expr>(nested.clone()).is_ok()
+                    || syn::parse2::<syn::Block>(nested.clone()).is_ok();
+                if !parsed {
+                    let nested_trees: Vec<proc_macro2::TokenTree> = nested.into_iter().collect();
+                    self.walk_unparsed_method_calls(&nested_trees, saw_rx);
+                }
             }
             index += 1;
+        }
+    }
+
+    /// Method names [`Visit::visit_expr_method_call`] counts, plus the path
+    /// tails that visitor's path arm counts under the same names. `insert`
+    /// counts only after the walk has seen `era_signal_rx`.
+    fn note_counted_method(&mut self, name: &str, saw_rx: bool) {
+        match name {
+            "store_published_turn" => self.note("store_published_turn"),
+            "publish_turn" => self.note("publish_turn"),
+            "install_signaled" => self.note("install_signaled"),
+            "try_queue" => self.note("try_queue"),
+            "clone_sender" => self.note("clone_sender"),
+            "duplicate" => self.note("duplicate"),
+            "as_baton" => self.note("as_baton"),
+            "publish" => self.note("publish_method"),
+            "baton_sender" => self.note("baton_sender"),
+            "deliver" | "deliver_era_wake" => self.note("deliver_call"),
+            "detach_thread" => self.note("detach_thread"),
+            "park" => self.note("park"),
+            "leave" => self.note("leave"),
+            "insert_signal" => self.note("insert_signal"),
+            "queue" => self.note("queue_call"),
+            "insert" if saw_rx => self.note("signal_rx_insert"),
+            "check_authority" => self.note("authority_check"),
+            "remove_thread" => self.note("remove_thread"),
+            "remove_parked" => self.note("remove_parked"),
+            "insert_parked" => self.note("insert_parked"),
+            "idle_era_link" => self.note("idle_era_link_call"),
+            "replace_era" => self.note("replace_era"),
+            _ => {}
         }
     }
 
@@ -1029,11 +1088,11 @@ fn architecture_era_turn_store_and_wake_send_stay_in_the_publisher() {
 
 #[test]
 fn architecture_era_turn_guard_rejects_bypass_probes() {
-    // The first 27 are the r3 probes. The rest are the r7 bypasses: a
-    // whole-state assign, the ptr arms, park/leave outside home, an
-    // impl-keyed move, the raw queue calls, and a `macro_rules` body whose
-    // `.park(` parenthesis is a token group. `..` is filled in so each
-    // string parses; the visitor keys off the path, the field, and the call.
+    // The first 27 are the r3 probes. The rest are the r7 bypasses, then the
+    // r9 holes: unparsed `queue` / `insert_signal` / receiver-map `insert`,
+    // and the `.state()` forms that are not a bare identifier. `..` is filled
+    // in so each string parses; the visitor keys off the path, the field, and
+    // the call.
     let probes = [
         "fn probe() { era.turn = era_turn::TurnCell::new(turn); }",
         "fn probe() { *(&mut era.turn) = TurnCell::new(turn); }",
@@ -1072,8 +1131,14 @@ fn architecture_era_turn_guard_rejects_bypass_probes() {
         "fn probe() { slot.queue(wake); }",
         "fn probe() { if let Some(Participant::Baton(s)) = state.participants.get(&target) { s.queue(wake); } }",
         "macro_rules! park_leave { ($era:expr, $k:expr, $rx:expr) => {{ let seat = $era.park($k); $era.leave(seat, $rx); }}; } fn probe() {}",
+        "macro_rules! raw_queue { ($slot:expr, $wake:expr, $right:expr) => { $slot.queue($wake, $right) }; } fn probe() {}",
+        "macro_rules! raw_insert { ($era:expr, $k:expr, $tx:expr) => { $era.insert_signal($k, $tx) }; } fn probe() {}",
+        "macro_rules! raw_rx { ($c:expr, $k:expr, $rx:expr) => { $c.era_signal_rx.lock().unwrap().insert($k, $rx) }; } fn probe() {}",
+        "fn probe() { std::mem::replace(&mut *self.state(), ControlState::default()); }",
+        "fn probe() { let g = &mut *self.state(); *g = ControlState::default(); }",
+        "fn probe() { *Control::state(self) = ControlState::default(); }",
     ];
-    assert_eq!(probes.len(), 37);
+    assert_eq!(probes.len(), 43);
     for (index, probe) in probes.iter().enumerate() {
         let events = scan_source("probe.rs", probe);
         let bad = violations(&events);
@@ -1109,6 +1174,93 @@ fn architecture_era_turn_guard_rejects_bypass_probes() {
     );
 }
 
+fn cond_is_seat_signal_key_mismatch(expr: &syn::Expr) -> bool {
+    let syn::Expr::Binary(bin) = peel_group(expr) else {
+        return false;
+    };
+    if !matches!(bin.op, syn::BinOp::Ne(_)) {
+        return false;
+    }
+    let seat_key = |expr: &syn::Expr| is_key_field(expr, "seat");
+    let signal_key = |expr: &syn::Expr| is_key_field(expr, "signal");
+    (seat_key(&bin.left) && signal_key(&bin.right))
+        || (signal_key(&bin.left) && seat_key(&bin.right))
+}
+
+fn is_key_field(expr: &syn::Expr, base: &str) -> bool {
+    let syn::Expr::Field(field) = peel_group(expr) else {
+        return false;
+    };
+    member_name(&field.member).as_deref() == Some("key")
+        && single_ident(&field.base).as_deref() == Some(base)
+}
+
+fn block_calls_abort(block: &syn::Block) -> bool {
+    struct Walk {
+        hit: bool,
+    }
+    impl Visit<'_> for Walk {
+        fn visit_expr_call(&mut self, node: &syn::ExprCall) {
+            if call_path(&node.func).is_some_and(|path| {
+                path.path
+                    .segments
+                    .last()
+                    .is_some_and(|segment| segment.ident == "abort")
+            }) {
+                self.hit = true;
+            }
+            visit::visit_expr_call(self, node);
+        }
+    }
+    let mut walk = Walk { hit: false };
+    walk.visit_block(block);
+    walk.hit
+}
+
+fn leave_body_aborts_on_key_mismatch(block: &syn::Block) -> bool {
+    struct Walk {
+        hit: bool,
+    }
+    impl Visit<'_> for Walk {
+        fn visit_expr_if(&mut self, node: &syn::ExprIf) {
+            if cond_is_seat_signal_key_mismatch(&node.cond) && block_calls_abort(&node.then_branch)
+            {
+                self.hit = true;
+            }
+            visit::visit_expr_if(self, node);
+        }
+    }
+    let mut walk = Walk { hit: false };
+    walk.visit_block(block);
+    walk.hit
+}
+
+/// True when some `fn leave` aborts from the then-branch of
+/// `seat.key != signal.key` (either order). A `debug_assert` or a
+/// comparison that does not call `abort` does not count.
+fn source_leave_aborts_on_key_mismatch(source: &str) -> bool {
+    let file = syn::parse_file(source).unwrap_or_else(|err| panic!("parse leave source: {err}"));
+    struct Found(bool);
+    impl Visit<'_> for Found {
+        fn visit_item_fn(&mut self, node: &syn::ItemFn) {
+            if node.sig.ident == "leave" && leave_body_aborts_on_key_mismatch(&node.block) {
+                self.0 = true;
+            }
+            visit::visit_item_fn(self, node);
+        }
+
+        fn visit_impl_item_fn(&mut self, node: &syn::ImplItemFn) {
+            if node.sig.ident == "leave" && leave_body_aborts_on_key_mismatch(&node.block) {
+                self.0 = true;
+            }
+            visit::visit_impl_item_fn(self, node);
+        }
+    }
+    let mut found = Found(false);
+    found.visit_file(&file);
+    found.0
+}
+
 #[test]
 fn architecture_era_leave_compares_the_seat_key_with_the_signal() {
     let path = production_file_in(
@@ -1117,14 +1269,26 @@ fn architecture_era_leave_compares_the_seat_key_with_the_signal() {
     );
     let source =
         fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
-    let start = source.find("fn leave(").expect("leave");
-    let rest = &source[start + 1..];
-    let end = rest
-        .find("\n    pub(super) fn ")
-        .expect("function after leave");
-    let body = &source[start..start + 1 + end];
     assert!(
-        body.contains("seat.key != signal.key"),
+        source_leave_aborts_on_key_mismatch(&source),
         "leave must abort when the seat and the signal name different threads"
+    );
+    assert!(
+        !source_leave_aborts_on_key_mismatch(
+            "fn leave() { debug_assert!(!(seat.key != signal.key)); }"
+        ),
+        "a debug_assert around the comparison is not the abort"
+    );
+    assert!(
+        !source_leave_aborts_on_key_mismatch(
+            "fn leave() { if seat.key != signal.key { let _ = signal.key; } }"
+        ),
+        "the comparison without abort must not pass"
+    );
+    assert!(
+        source_leave_aborts_on_key_mismatch(
+            "fn leave() { if signal.key != seat.key { std::process::abort(); } }"
+        ),
+        "either operand order aborts from the then-branch"
     );
 }
