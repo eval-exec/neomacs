@@ -1,7 +1,7 @@
 //! GNU condition-case VAR bindings ignore both global and local special declarations.
 //! Threading: every test owns its evaluator and lexical environment on its mutator.
 
-use super::{Context, format_eval_result, runtime_startup_context};
+use super::{format_eval_result, runtime_startup_context};
 
 fn eval_condition_var(source: &str, lexical: bool) -> String {
     crate::test_utils::init_test_tracing();

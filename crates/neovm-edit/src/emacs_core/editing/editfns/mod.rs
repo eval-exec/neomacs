@@ -767,7 +767,7 @@ fn run_before_change_hooks<H: crate::emacs_core::edit_host::EditHost>(
         // `delete-region-undo-markers-2`); they are unchained once the
         // callbacks return normally, so the change's own deletion records
         // none. On a non-local exit GNU keeps them chained (insdel.c
-        // 2363-2380), so a caught error leaves them in the buffer.
+        // 2363-2368), so a caught error leaves them in the buffer.
         let mut preserve_start_end = |host: &mut H| {
             if start_end_markers.is_none() {
                 let start = crate::emacs_core::marker::make_registered_buffer_marker(
@@ -796,20 +796,19 @@ fn run_before_change_hooks<H: crate::emacs_core::edit_host::EditHost>(
         if hook_symbol_value_truthy(host, before_change_functions_symbol()) {
             preserve_start_end(host);
         }
-        // GNU passes FETCH_START/FETCH_END: the markers' positions after
-        // `first-change-hook` ran (insdel.c 2277-2281, 2350-2351).
-        let fetch = |markers: &Option<(Value, Value)>| {
-            markers.and_then(|(start, end)| {
-                let pos = |marker: &Value| {
-                    crate::emacs_core::marker::marker_logical_fields(marker)
-                        .and_then(|(_, position, _)| position)
-                        .map(|position| position.as_i64())
-                };
-                Some((pos(&start)?, pos(&end)?))
-            })
+        // GNU passes FETCH_START/FETCH_END: `Fmarker_position` of the markers
+        // after `first-change-hook` ran (insdel.c 2277-2281, 2350-2351), which
+        // is nil for a marker that points nowhere (its buffer killed, or the
+        // hook detached it).
+        let fetch = |marker: &Value| match crate::emacs_core::marker::marker_logical_fields(marker)
+        {
+            Some((Some(_), Some(position), _)) => Value::fixnum(position.as_i64()),
+            _ => Value::NIL,
         };
-        let (hook_beg, hook_end) = fetch(&start_end_markers).unwrap_or((lisp_beg, lisp_end));
-        let hook_args = [Value::fixnum(hook_beg), Value::fixnum(hook_end)];
+        let hook_args = match start_end_markers {
+            Some((start, end)) => [fetch(&start), fetch(&end)],
+            None => [Value::fixnum(lisp_beg), Value::fixnum(lisp_end)],
+        };
         run_named_hook_reset_on_error(host, before_change_functions_symbol(), &hook_args)?;
 
         host.edit_and_vars().0.last_overlay_modification_hooks = collect_overlay_change_hooks(

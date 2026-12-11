@@ -3885,11 +3885,17 @@ fn a2b_panicking_owner_unwind_retires_live_book_and_finishes_cleanly() {
                 drop(inbox_tx);
                 let handle = scope.spawn(move || {
                     let mut permit = permit;
+                    let activate_deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(10);
                     let mutator = loop {
                         match permit.activate(heap_id, 77) {
                             Ok(m) => break m,
                             Err(f) if f.reason == RegistrationError::Busy => {
                                 permit = f.into_permit();
+                                assert!(
+                                    std::time::Instant::now() < activate_deadline,
+                                    "activate Busy exceeded 10s"
+                                );
                                 std::thread::yield_now();
                             }
                             Err(f) => panic!("activate failed: {:?}", f.reason),
@@ -3904,10 +3910,18 @@ fn a2b_panicking_owner_unwind_retires_live_book_and_finishes_cleanly() {
                     // `KeeperEra::with_batch` services the non-collecting grant.
                     assert!(book.alloc_cons(Value::fixnum(1), Value::fixnum(2)).is_none());
                     let _closed = book.close(port.mutator_view()).expect("close empty book");
+                    let retry_deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(10);
                     let (grant, lend) = loop {
                         match port.request_turn_rootless(&RootlessTurnWitness::for_test()) {
                             Ok(pair) => break pair,
-                            Err(PortRefusal::Retry) => std::thread::yield_now(),
+                            Err(PortRefusal::Retry) => {
+                                assert!(
+                                    std::time::Instant::now() < retry_deadline,
+                                    "request_turn_rootless Retry exceeded 10s"
+                                );
+                                std::thread::yield_now();
+                            }
                             Err(err) => panic!("request_turn_rootless failed: {err:?}"),
                         }
                     };
@@ -3940,6 +3954,8 @@ fn a2b_panicking_owner_unwind_retires_live_book_and_finishes_cleanly() {
                     // Exit port (dropping the last `inbox` sender so `Driver::run`
                     // drains) and retire mutator without any trailing GC.
                     let mut mutator = port.exit();
+                    let retire_deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(10);
                     loop {
                         match mutator.retire_rooted(&[]) {
                             Ok(()) => break,
@@ -3948,6 +3964,10 @@ fn a2b_panicking_owner_unwind_retires_live_book_and_finishes_cleanly() {
                                     == neovm_value::tagged::gc::RendezvousError::Busy =>
                             {
                                 mutator = f.into_owner();
+                                assert!(
+                                    std::time::Instant::now() < retire_deadline,
+                                    "retire Busy exceeded 10s"
+                                );
                                 std::thread::yield_now();
                             }
                             Err(f) => panic!("retire failed: {:?}", f.reason),
@@ -4015,11 +4035,17 @@ fn a2b_real_grant_path_refusal_escalates_and_collection_clears_ticket_only() {
             std::thread::scope(|scope| {
                 let handle = scope.spawn(move || {
                     let mut permit = permit;
+                    let activate_deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(10);
                     let mut mutator = loop {
                         match permit.activate(heap_id, 78) {
                             Ok(m) => break m,
                             Err(f) if f.reason == RegistrationError::Busy => {
                                 permit = f.into_permit();
+                                assert!(
+                                    std::time::Instant::now() < activate_deadline,
+                                    "activate Busy exceeded 10s"
+                                );
                                 std::thread::yield_now();
                             }
                             Err(f) => panic!("activate failed: {:?}", f.reason),
@@ -4077,6 +4103,8 @@ fn a2b_real_grant_path_refusal_escalates_and_collection_clears_ticket_only() {
                     assert!(cons.is_cons());
 
                     drop(book);
+                    let retire_deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(10);
                     loop {
                         match mutator.retire_rooted(&[]) {
                             Ok(()) => break,
@@ -4084,6 +4112,10 @@ fn a2b_real_grant_path_refusal_escalates_and_collection_clears_ticket_only() {
                                 if f.reason == neovm_value::tagged::gc::RendezvousError::Busy =>
                             {
                                 mutator = f.into_owner();
+                                assert!(
+                                    std::time::Instant::now() < retire_deadline,
+                                    "retire Busy exceeded 10s"
+                                );
                                 std::thread::yield_now();
                             }
                             Err(f) => panic!("retire failed: {:?}", f.reason),

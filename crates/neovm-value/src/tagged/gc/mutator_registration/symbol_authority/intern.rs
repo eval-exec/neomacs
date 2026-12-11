@@ -2,7 +2,6 @@
 use super::*;
 use crate::intern::parallel::{ExistingCanonicalSymbol, PreparedFreshCanonical, RetainedBytes};
 use crate::symbol::parallel::InitialMembership;
-use crate::tagged::gc::mark_word::MarkWord;
 use crate::tagged::value::TaggedValue as Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

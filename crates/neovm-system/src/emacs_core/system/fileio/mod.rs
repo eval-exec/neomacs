@@ -28,7 +28,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use neovm_edit::buffer::{
     BufferId, CharPos0, EmacsByteLen, EmacsBytePos, EmacsByteRange, LispCharPos1,
-    TextPositionAnchor, VisitedFileModtime, text_props::TextPropertyTable,
+    TextPositionAnchor, VisitedFileModtime,
 };
 use neovm_value::heap_types::LispString;
 
@@ -1028,6 +1028,53 @@ pub struct FileAttributes {
     pub is_symlink: bool,
     pub modified: Option<f64>, // seconds since epoch
     pub modes: u32,
+}
+
+/// Platform-neutral lstat identity fields (`st_nlink`, `st_ino`, `st_dev`)
+/// for `file-attributes` (GNU `src/dired.c` + `src/w32.c:5427-5481, 5726-5735`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LstatFileIdentity {
+    pub nlinks: u64,
+    pub inode: u64,
+    pub device: u64,
+}
+
+/// Query lstat identity (`nlinks`, `inode`, `device`) without following symlinks.
+pub fn lstat_file_identity(path: &Path, sym_meta: &fs::Metadata) -> LstatFileIdentity {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let _ = path;
+        LstatFileIdentity {
+            nlinks: sym_meta.nlink(),
+            inode: sym_meta.ino(),
+            device: sym_meta.dev(),
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = sym_meta;
+        crate::emacs_core::w32::filesystem::lstat_identity(path)
+            .map(|id| LstatFileIdentity {
+                nlinks: id.nlinks,
+                inode: id.inode,
+                device: id.device,
+            })
+            .unwrap_or(LstatFileIdentity {
+                nlinks: 1,
+                inode: 0,
+                device: 0,
+            })
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (path, sym_meta);
+        LstatFileIdentity {
+            nlinks: 1,
+            inode: 0,
+            device: 0,
+        }
+    }
 }
 
 /// Return file attributes for FILENAME, or None if the file doesn't exist.
@@ -3996,6 +4043,28 @@ pub(crate) fn builtin_delete_directory(eval: &mut Context, args: Vec<Value>) -> 
     Ok(Value::NIL)
 }
 
+/// One `symlink` attempt. `Ok(())` is GNU's zero return. `Err` is the POSIX
+/// errno GNU would leave in `errno`, including Windows codes already mapped
+/// by `w32::filesystem::symlink` (`src/w32.c:6190-6220`).
+#[cfg(unix)]
+fn symlink_errno_attempt(
+    target: &LispString,
+    link_path: &Path,
+) -> Result<(), crate::emacs_core::errno::Errno> {
+    std::os::unix::fs::symlink(lisp_file_name_to_path_buf(target), link_path)
+        .map_err(|err| crate::emacs_core::errno::Errno::from_io(&err))
+}
+
+#[cfg(windows)]
+fn symlink_errno_attempt(
+    target: &LispString,
+    link_path: &Path,
+) -> Result<(), crate::emacs_core::errno::Errno> {
+    let target_str = neovm_value::emacs_char::to_utf8_lossy(target.as_bytes());
+    crate::emacs_core::w32::filesystem::symlink(&target_str, link_path)
+        .map_err(crate::emacs_core::errno::Errno::new)
+}
+
 /// `(make-symbolic-link TARGET LINKNAME &optional OK-IF-EXISTS)`
 #[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -4037,42 +4106,58 @@ pub(crate) fn builtin_make_symbolic_link(eval: &mut Context, args: Vec<Value>) -
     )? {
         return Ok(result);
     }
-    let ok_if_exists = args.get(2).is_some_and(|value| value.is_truthy());
+    // GNU `Fmake_symbolic_link` (`src/fileio.c:2951-2963`): EEXIST with nil or a
+    // fixnum calls `barf_or_query_if_file_exists(linkname, true, "make it a
+    // link", FIXNUMP, false)`. Nil signals
+    // `(file-already-exists "File already exists" LINKNAME)` and does not
+    // return (`src/fileio.c:2210-2212`). A fixnum asks `yes-or-no-p`. `t`
+    // skips that call. The caller then `emacs_unlink` (result ignored),
+    // retries, and on failure `report_file_error`, whose EEXIST data is
+    // `(file-already-exists STRERROR TARGET LINKNAME)` (`src/fileio.c:265-275`).
+    // Windows produces EEXIST when `CreateSymbolicLinkW` fails and privilege
+    // restore leaves `ERROR_SUCCESS` (`src/w32.c:1240-1242`, then `6188-6196`).
+    let ok_arg = args.get(2).copied().unwrap_or(Value::NIL);
+    let interactive = matches!(ok_arg.kind(), ValueKind::Fixnum(_));
     let link_path = lisp_file_name_to_path_buf(&linkname);
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
-        if fs::symlink_metadata(&link_path).is_ok() {
-            if !ok_if_exists {
-                return Err(signal_existing_path_value(
-                    &link_path,
+        let report = |errno| {
+            get_file_errno_data_from_errno(
+                errno,
+                "Making symbolic link",
+                vec![
+                    Value::heap_string(target.clone()),
                     Value::heap_string(linkname.clone()),
-                ));
+                ],
+            )
+        };
+        match symlink_errno_attempt(&target, &link_path) {
+            Ok(()) => Ok(Value::NIL),
+            Err(err) if err.get() == libc::EEXIST => {
+                if ok_arg.is_nil() || interactive {
+                    barf_or_query_if_file_exists(
+                        eval,
+                        &linkname,
+                        true,
+                        "make it a link",
+                        interactive,
+                        false,
+                    )?;
+                }
+                let _ = unlink_file_path(&link_path);
+                match symlink_errno_attempt(&target, &link_path) {
+                    Ok(()) => Ok(Value::NIL),
+                    Err(err) => Err(report(err)),
+                }
             }
-            fs::remove_file(&link_path).map_err(|err| {
-                signal_file_action_error_value(
-                    err,
-                    "Removing old name",
-                    Value::heap_string(linkname.clone()),
-                )
-            })?;
+            Err(err) => Err(report(err)),
         }
-        std::os::unix::fs::symlink(lisp_file_name_to_path_buf(&target), &link_path).map_err(
-            |err| {
-                signal_file_action_error_pair_values(
-                    err,
-                    "Making symbolic link",
-                    Value::heap_string(target),
-                    Value::heap_string(linkname),
-                )
-            },
-        )?;
-        Ok(Value::NIL)
     }
 
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     {
-        let _ = (target, linkname, ok_if_exists);
+        let _ = (target, linkname, ok_arg, interactive, link_path);
         Err(signal(
             LispCondition::FileError,
             vec![Value::string(

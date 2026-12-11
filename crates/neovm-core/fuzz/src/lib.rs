@@ -2,8 +2,9 @@ use libfuzzer_sys::{
     Corpus,
     arbitrary::{self, Arbitrary},
 };
-use neovm_core::fuzz_support::{
+use neovm_text::fuzz_support::{
     RegexCase, RegexCheck, RegexDifferential, SearchTarget, check_regex_differential,
+    check_regex_differential_with_backtracker_budget,
 };
 
 /// Compact libFuzzer wire format for a semantic regexp differential case.
@@ -36,7 +37,16 @@ pub fn check(case: ArbitraryRegexCase<'_>, differential: RegexDifferential) -> C
     } else {
         SearchTarget::Multibyte
     });
-    match check_regex_differential(semantic_case, differential) {
+    // The Pike target's oracle is the pure backtracker. Past the production
+    // step budget that leg is `backtracker-budget-exceeded` and the Pike VM
+    // still runs, so libFuzzer's timeout still means a slow Pike VM. The
+    // other targets compare engines that are not that backtracker.
+    let checked = if differential == RegexDifferential::PikeVm {
+        check_regex_differential_with_backtracker_budget(semantic_case, differential)
+    } else {
+        check_regex_differential(semantic_case, differential)
+    };
+    match checked {
         Ok(RegexCheck::Equivalent { .. }) => Corpus::Keep,
         Ok(RegexCheck::NotApplicable(_)) => Corpus::Reject,
         Err(divergence) => panic!("{divergence}; case={case:?}"),

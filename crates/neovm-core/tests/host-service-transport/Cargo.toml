@@ -14,6 +14,13 @@ crossbeam-channel = "=0.5.15"
 static_assertions = "=1.1.0"
 polling = "=3.11.0"
 
+# Named so `cfg(feature = "test-support")` in the included evaluator sources
+# is a known feature. Left disabled: `--all-targets` already builds the tests
+# under `cfg(test)`.
+[features]
+test-support = []
+contract-fixtures = []
+
 [[test]]
 name = "channel"
 path = "tests/channel.rs"

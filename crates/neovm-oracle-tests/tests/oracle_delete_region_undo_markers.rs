@@ -36,7 +36,7 @@ fn before_change_functions_range_markers_are_recorded_by_a_nested_delete() {
 fn before_change_hook_error_leaves_range_markers_chained() {
     return_if_neovm_enable_oracle_proptest_not_set!();
     // A hook that deletes over the range and then signals: GNU leaves the three markers chained
-    // (insdel.c 2363-2380), so a caught error still sees `marker-buffer` non-nil.
+    // (insdel.c 2363-2368), so a caught error still sees `marker-buffer` non-nil.
     common::assert_oracle_parity_expect(
         r#"(let (results)
  (with-temp-buffer
@@ -97,5 +97,51 @@ fn first_change_hook_alone_records_range_markers_in_an_unmodified_buffer() {
         expect_test::expect![[
             r#""OK ((\"90\" ((\"678\" . 1) (\"12345\" . 1) (marker -1 nil) (marker -1 nil) (marker -4 nil) (t . 0))) (\"90\" ((\"678\" . 1) (\"12345\" . 1) (marker -1 nil) (marker -1 nil) (marker -4 nil) (t . 0))))""#
         ]],
+    );
+}
+
+#[test]
+fn before_change_functions_gets_nil_for_markers_of_a_buffer_first_change_hook_killed() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    // FETCH_START/FETCH_END are `Fmarker_position` of the start/end markers, so
+    // when `first-change-hook` kills the buffer the hook gets nil, not the old
+    // numbers; GNU then signals "Marker does not point anywhere".
+    common::assert_oracle_parity_expect(
+        r#"(let (got err)
+ (let ((b (generate-new-buffer "fetch-killed")))
+   (with-current-buffer b
+     (insert "1234567890")
+     (set-buffer-modified-p nil)
+     (setq buffer-undo-list nil)
+     (let ((first-change-hook (list (lambda () (kill-buffer b))))
+           (before-change-functions
+            (list (lambda (s e) (setq got (list s e (buffer-live-p b)))))))
+       (setq err (condition-case nil (progn (delete-region 2 5) nil) (error t))))))
+ (list got err))"#,
+        expect_test::expect![[r#""OK ((nil nil nil) t)""#]],
+    );
+}
+
+#[test]
+fn before_change_functions_gets_nil_for_an_end_marker_first_change_hook_detached() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    // first-change-hook finds the end marker through its undo entry and detaches
+    // it, so FETCH_END is nil while FETCH_START is still a position.
+    common::assert_oracle_parity_expect(
+        r#"(with-temp-buffer
+ (insert "1234567890")
+ (set-buffer-modified-p nil)
+ (setq buffer-undo-list nil)
+ (let* (args
+        (first-change-hook
+         (list (lambda ()
+                 (delete-region 1 6)
+                 (dolist (e buffer-undo-list)
+                   (when (and (markerp (car-safe e)) (eql (cdr e) -4))
+                     (set-marker (car e) nil))))))
+        (before-change-functions (list (lambda (b e) (push (list b e) args)))))
+   (list (condition-case err (progn (delete-region 2 5) 'ok) (error err))
+         args (buffer-string))))"#,
+        expect_test::expect![[r#""OK (ok ((1 nil)) \"90\")""#]],
     );
 }

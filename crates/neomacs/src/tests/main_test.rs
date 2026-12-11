@@ -30,7 +30,7 @@ use neomacs_display_runtime::render_thread::{
 use neomacs_display_runtime::thread_comm::{
     AssetCommand, ClipboardCommand, ClipboardSelection, ConfigCommand, FrameRef,
     FrameShaderAvailability, LifecycleCommand, RenderCommand, SharedRenderCapabilities, UiCommand,
-    VideoSessionCommand, WindowCommand, WindowFullscreenMode,
+    WindowCommand, WindowFullscreenMode,
 };
 #[cfg(feature = "neo-term")]
 use neomacs_display_runtime::{
@@ -7500,6 +7500,7 @@ fn neo_selection_backend_forwards_nil_to_disown_clipboard_and_primary() {
           (require 'cl-lib)
           (load "term/neo-win.el" nil t)
           (let ((window-system 'neo)
+                (system-type 'gnu/linux)
                 (calls nil))
             (cl-letf (((symbol-function 'neomacs-clipboard-set)
                        (lambda (value) (push (list 'clipboard value) calls)))
@@ -7529,6 +7530,8 @@ fn neo_selection_backend_decodes_foreign_string_preserves_own_object_and_rejects
           (require 'cl-lib)
           (load "term/neo-win.el" nil t)
           (let* ((window-system 'neo)
+                 (system-type 'gnu/linux)
+                 (selection-coding-system nil)
                  (host-clip nil)
                  (stored (propertize "a\r\nb\r\n" 'yank-handler '(my-handler)))
                  (foreign-raw (propertize
@@ -7586,6 +7589,7 @@ fn neo_selection_backend_uses_backend_owned_primary_ownership_state() {
           (require 'cl-lib)
           (load "term/neo-win.el" nil t)
           (let ((window-system 'neo)
+                (system-type 'gnu/linux)
                 (native-owner 'this-process))
             (cl-letf (((symbol-function 'neomacs-primary-selection-set)
                        (lambda (_value) nil))
@@ -7622,7 +7626,8 @@ fn neo_selection_backend_treats_an_owned_empty_primary_as_existing() {
         (progn
           (require 'cl-lib)
           (load "term/neo-win.el" nil t)
-          (let ((window-system 'neo))
+          (let ((window-system 'neo)
+                (system-type 'gnu/linux))
             (cl-letf (((symbol-function 'neomacs-primary-selection-get)
                        (lambda () "")))
               (and (gui-backend-selection-exists-p 'PRIMARY) t))))

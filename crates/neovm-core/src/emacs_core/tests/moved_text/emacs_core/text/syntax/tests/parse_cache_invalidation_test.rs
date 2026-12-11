@@ -3,17 +3,7 @@
 //! their first character, wholesale changes as "everything", and a change
 //! that bypassed the notes as "everything" too.
 
-use super::*;
-
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex};
-
 use neovm_edit::buffer::syntax_cache::Invalidation;
-use neovm_edit::buffer::syntax_cache::SyntaxMutationNotes;
-use neovm_eval::emacs_core::eval::Context;
-
-use neovm_text::emacs_core::syntax::parse_cache::*;
 
 #[test]
 fn buffer_changes_reach_the_cache() {

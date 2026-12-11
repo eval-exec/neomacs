@@ -450,7 +450,7 @@ enum YoungLoanRetentionGeneration {
 }
 
 fn young_loan_retention_heap(generation: YoungLoanRetentionGeneration) -> TaggedHeap {
-    let mut heap = TaggedHeap::new();
+    let heap = TaggedHeap::new();
     // SAFETY: serial fixture heap; the caller holds the only heap view and no
     // collector or compiled leaf runs.
     heap

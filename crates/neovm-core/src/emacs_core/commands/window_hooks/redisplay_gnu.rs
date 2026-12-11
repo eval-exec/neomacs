@@ -297,7 +297,7 @@ fn run_inner(pass: &mut ChangePass<'_>) -> EvalResult {
             let saved = pass.eval.edit.buffers.current_buffer_id();
             // A separate &mut scope restores current-buffer on throw/panic,
             // while deliberately preserving changed window/frame selection.
-            let mut scope = BufferContext {
+            let scope = BufferContext {
                 eval: &mut *pass.eval,
                 saved,
             };

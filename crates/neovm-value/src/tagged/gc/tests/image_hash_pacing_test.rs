@@ -71,7 +71,7 @@ fn deferred_first(heap: &mut TaggedHeap, roots: &[TaggedValue]) {
 fn image_hash_pacing_counts_owned_backing_before_and_after_promotion() {
     for generational in [true] {
         for deferred in [false, true] {
-            let mut raw = TaggedHeap::new();
+            let raw = TaggedHeap::new();
             // SAFETY: construction precedes publication and any other heap view.
             let mut heap = TestHeap::from_heap(raw);
             full(&mut heap, &[]);
@@ -284,7 +284,7 @@ fn image_hash_pacing_pending_replacement_keeps_one_net_charge_on_unwind() {
 #[test]
 fn image_hash_pacing_minor_first_excludes_stamped_header_and_pending() {
     for pending in [false, true] {
-        let mut raw = TaggedHeap::new();
+        let raw = TaggedHeap::new();
         // SAFETY: construction precedes publication and any other heap view.
         let mut heap = TestHeap::from_heap(raw);
         full(&mut heap, &[]);
@@ -335,7 +335,7 @@ fn image_hash_pacing_minor_first_excludes_stamped_header_and_pending() {
 
 #[test]
 fn image_hash_pacing_minor_census_visits_only_registered_tables() {
-    let mut raw = TaggedHeap::new();
+    let raw = TaggedHeap::new();
     // SAFETY: construction precedes publication and any other heap view.
     let mut heap = TestHeap::from_heap(raw);
     let first = heap.alloc_hash_table(table(8));

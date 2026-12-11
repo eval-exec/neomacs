@@ -8,10 +8,6 @@
 use super::*;
 use neovm_text::emacs_core::syntax::BufferSyntaxParseCache;
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex};
-
 use crate::emacs_core::print::print_value;
 use neovm_text::emacs_core::syntax::CommentEndEscapePolicy;
 use neovm_text::emacs_core::syntax::SyntaxProperties;
@@ -25,7 +21,6 @@ use std::cell::Cell;
 
 use neovm_text::emacs_core::syntax::BACK_COMMENT_SAFE_BYPASS;
 use neovm_text::emacs_core::syntax::BACK_COMMENT_SAFE_REPARSES;
-use neovm_text::emacs_core::syntax::parse_cache::*;
 use neovm_text::emacs_core::syntax::parse_loop::LoopState;
 use neovm_text::test_support::authority::reset_parse_cache_stats;
 

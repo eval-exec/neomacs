@@ -12,7 +12,7 @@ use crate::emacs_core::jit::compile::{
 };
 use crate::heap_types::LispString;
 use crate::tagged::gc::{BarrierWindow, neovm_jit_unobserved_collection_owner};
-use crate::tagged::header::{ConsCell, ConsWord};
+use crate::tagged::header::ConsCell;
 use crate::tagged::value::TAG_MASK;
 use neovm_value::test_support::authority::{
     set_concurrent_active_for_test, take_satb_shared_for_test,

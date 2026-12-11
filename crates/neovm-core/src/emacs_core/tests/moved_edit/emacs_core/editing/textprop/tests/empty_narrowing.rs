@@ -1,4 +1,3 @@
-use super::*;
 use neovm_value::value::Value;
 
 #[test]

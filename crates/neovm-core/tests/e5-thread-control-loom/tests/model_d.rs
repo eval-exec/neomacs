@@ -31,7 +31,7 @@ use driver_core::{
     Attempt, Batch, BatchVisitor, BreachOf, CustodyRefused, Driver, DriverEnd, GrantMsg, GroupMsg,
     Head, IntervalEnd, KeeperMsg, KeeperOps, Refusal, Settle,
 };
-use wait_core::{ParallelParticipant, Participant};
+use wait_core::{ParallelParticipant, Participant, WakeSlot};
 
 fn key(owner: u64) -> MutatorKey {
     MutatorKey {
@@ -460,7 +460,7 @@ impl ControlModel {
         let mut waits = BTreeMap::new();
         for &tid in baton_threads {
             let (tx, _rx) = mpsc::sync_channel(1);
-            participants.insert(tid, Participant::Baton(tx));
+            participants.insert(tid, Participant::Baton(WakeSlot::from_sender(tid, tx)));
             waits.insert(tid, BatonWait::Condition(1));
         }
         participants.insert(

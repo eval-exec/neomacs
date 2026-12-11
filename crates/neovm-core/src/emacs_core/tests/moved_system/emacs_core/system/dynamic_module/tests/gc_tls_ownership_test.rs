@@ -78,7 +78,7 @@ fn gc_tls_ownership_module_global_refs_exclude_a_dropped_heap() {
 
 #[test]
 fn gc_tls_ownership_module_global_refs_preserve_each_live_heap() {
-    let mut first = crate::emacs_core::eval_hook_installers::new_context();
+    let first = crate::emacs_core::eval_hook_installers::new_context();
     let mut env = Environment::new();
     let a = Value::vector(vec![Value::fixnum(1)]);
     let a_ref = env.global_ref(a);
@@ -110,7 +110,7 @@ fn gc_tls_ownership_module_global_refs_preserve_each_live_heap() {
 
 #[test]
 fn gc_tls_ownership_module_active_environment_excludes_another_live_heap() {
-    let mut first = crate::emacs_core::eval_hook_installers::new_context();
+    let first = crate::emacs_core::eval_hook_installers::new_context();
     let mut env = Environment::new();
     let value = Value::vector(vec![Value::fixnum(42)]);
     unsafe {
@@ -189,7 +189,7 @@ fn gc_tls_ownership_module_global_refs_keep_equal_but_distinct_objects() {
 
 #[test]
 fn gc_tls_ownership_module_global_refs_follow_owner_context_reactivation() {
-    let mut first = crate::emacs_core::eval_hook_installers::new_context();
+    let first = crate::emacs_core::eval_hook_installers::new_context();
     let mut env = Environment::new();
     let value = Value::vector(vec![Value::fixnum(42)]);
     let reference = env.global_ref(value);

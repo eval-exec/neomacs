@@ -131,7 +131,7 @@ fn exact_identity_miss_does_not_read_unrelated_font_files() {
         requested_width: FontWidth::Normal,
         direction: TextDirection::LeftToRight,
     };
-    assert!(!super::core_text_calls::candidates(&query).is_empty());
+    assert!(!super::core_text_calls::candidates(&super::CandidateQueryKey::of(&query)).is_empty());
     let identity = ResolvedFontIdentity::from_native_with_variations(
         FontBackendKind::CoreText,
         "coretext:missing-fixture#0".into(),
@@ -259,4 +259,266 @@ fn coretext_does_not_intercept_sans_serif_ahead_of_face_alternatives() {
     assert_eq!(backend.resolve_family("sans-serif"), "sans-serif");
     assert_eq!(backend.resolve_family("sans"), "sans");
     assert_ne!(backend.resolve_family("monospace"), "monospace");
+}
+
+/// Per-character resolution (`FontResolver::resolve_character`, driven by
+/// `char_width_for_realized_face` on cache misses) asks the backend for the
+/// family's monospace preference and for candidate lists. Both used to
+/// re-enumerate CoreText on every call: `family_fonts` is an XPC round trip
+/// to the font daemon, and an empty family match additionally enumerates
+/// every available family name. Repeated calls in one catalog generation
+/// must collapse to one enumeration each.
+#[test]
+fn repeated_monospace_and_candidate_queries_enumerate_once_per_generation() {
+    use crate::font_backend::{
+        FontBackend, FontCandidateQuery, FontCandidateScope, RequiredFontCoverage, TextDirection,
+    };
+
+    let backend = CoreTextBackend::default();
+    let family = FontFamilyName::new(backend.resolve_family("monospace"))
+        .expect("resolved macOS monospace family");
+
+    super::reset_font_enumerations_for_test();
+    let expected_monospace = backend.family_prefers_monospace("monospace");
+    for _ in 0..7 {
+        assert_eq!(
+            backend.family_prefers_monospace("monospace"),
+            expected_monospace,
+            "cached family_prefers_monospace must preserve the uncached result"
+        );
+    }
+    assert_eq!(
+        super::family_font_enumerations_for_test(),
+        1,
+        "family_prefers_monospace must enumerate the family once per generation, not per call"
+    );
+
+    let query = FontCandidateQuery {
+        scope: FontCandidateScope::Family(family),
+        required: RequiredFontCoverage::Any,
+        charset_ranges: Vec::new(),
+        languages: Vec::new(),
+        requested_weight: 400,
+        requested_slant: FontSlant::Normal,
+        requested_width: FontWidth::Normal,
+        direction: TextDirection::LeftToRight,
+    };
+    super::reset_font_enumerations_for_test();
+    let mut first = None;
+    for _ in 0..8 {
+        let got = backend.list_candidates(&query);
+        match &first {
+            None => first = Some(got),
+            Some(expected) => assert_eq!(&got, expected, "cached candidates must not change"),
+        }
+    }
+    assert_eq!(
+        super::candidate_enumerations_for_test(),
+        1,
+        "repeated identical candidate queries must enumerate CoreText once per generation"
+    );
+
+    // CoreText enumeration ignores weight/slant/width/direction, so differing
+    // only in those fields must reuse the cached entry without re-enumerating.
+    let bold_rtl_query = FontCandidateQuery {
+        requested_weight: 700,
+        requested_slant: FontSlant::Italic,
+        requested_width: FontWidth::Condensed,
+        direction: TextDirection::RightToLeft,
+        ..query.clone()
+    };
+    assert_eq!(
+        backend.list_candidates(&bold_rtl_query),
+        *first.as_ref().expect("warm candidate vector")
+    );
+    assert_eq!(super::candidate_enumerations_for_test(), 1);
+
+    // On a warm candidate cache, identity lookup filters in memory without
+    // re-enumerating CoreText.
+    let target_identity = first
+        .as_ref()
+        .and_then(|candidates| candidates.first())
+        .expect("at least one monospace candidate")
+        .matched
+        .identity
+        .clone();
+    let identity_matches = backend.list_candidates_for_identity(&query, &target_identity);
+    assert!(
+        !identity_matches.is_empty()
+            && identity_matches
+                .iter()
+                .all(|candidate| candidate.matched.identity == target_identity)
+    );
+    assert_eq!(super::candidate_enumerations_for_test(), 1);
+
+    // On a cold cache, an identity miss must not populate candidate_cache
+    // with a partially filtered list.
+    let cold_backend = CoreTextBackend::default();
+    super::reset_font_enumerations_for_test();
+    let cold_identity_matches = cold_backend.list_candidates_for_identity(&query, &target_identity);
+    assert_eq!(cold_identity_matches, identity_matches);
+    assert_eq!(super::candidate_enumerations_for_test(), 1);
+    let cold_all = cold_backend.list_candidates(&query);
+    assert_eq!(cold_all, *first.as_ref().expect("warm candidate vector"));
+    assert_eq!(
+        super::candidate_enumerations_for_test(),
+        2,
+        "identity miss must not populate candidate_cache for later unfiltered queries"
+    );
+}
+
+/// A font installed (or removed) mid-session advances the catalog
+/// generation; both caches above must drop their entries there, or a family
+/// that just gained a font would keep serving the stale answer until
+/// restart. The next call after the bump re-enumerates.
+#[test]
+fn catalog_generation_advance_invalidates_monospace_and_candidate_caches() {
+    use crate::font_backend::{
+        FontBackend, FontCandidateQuery, FontCandidateScope, RequiredFontCoverage, TextDirection,
+    };
+
+    let mut backend = CoreTextBackend::default();
+    let family = FontFamilyName::new(backend.resolve_family("monospace"))
+        .expect("resolved macOS monospace family");
+    let query = FontCandidateQuery {
+        scope: FontCandidateScope::Family(family),
+        required: RequiredFontCoverage::Any,
+        charset_ranges: Vec::new(),
+        languages: Vec::new(),
+        requested_weight: 400,
+        requested_slant: FontSlant::Normal,
+        requested_width: FontWidth::Normal,
+        direction: TextDirection::LeftToRight,
+    };
+
+    let _ = backend.family_prefers_monospace("monospace");
+    let _ = backend.list_candidates(&query);
+    super::reset_font_enumerations_for_test();
+    let _ = backend.family_prefers_monospace("monospace");
+    let _ = backend.list_candidates(&query);
+    assert_eq!(super::family_font_enumerations_for_test(), 0);
+    assert_eq!(super::candidate_enumerations_for_test(), 0);
+
+    backend.advance_catalog_generation();
+    assert_eq!(
+        backend.family_prefers_monospace("monospace"),
+        backend.family_prefers_monospace("monospace")
+    );
+    assert_eq!(
+        super::family_font_enumerations_for_test(),
+        1,
+        "generation advance must invalidate the monospace cache"
+    );
+    let _ = backend.list_candidates(&query);
+    assert_eq!(
+        super::candidate_enumerations_for_test(),
+        1,
+        "generation advance must invalidate the candidate cache"
+    );
+}
+
+#[test]
+fn candidate_cache_evicts_lru_characters_while_retaining_any_entries() {
+    use std::sync::Arc;
+
+    let mut cache = super::CandidateCache::default();
+    let any_key = super::CandidateQueryKey {
+        scope: super::CandidateScopeKey::All,
+        required: super::CandidateRequiredKey::Any,
+        charset_ranges: Vec::new(),
+        languages: Vec::new(),
+    };
+    let char_key = |ch: char| super::CandidateQueryKey {
+        scope: super::CandidateScopeKey::All,
+        required: super::CandidateRequiredKey::Character(ch),
+        charset_ranges: Vec::new(),
+        languages: Vec::new(),
+    };
+
+    cache.insert(any_key.clone(), Arc::from([]));
+    for idx in 0..super::MAX_CANDIDATE_CACHE_ENTRIES {
+        let ch = char::from_u32(0x4E00 + idx as u32).expect("valid CJK scalar");
+        cache.insert(char_key(ch), Arc::from([]));
+    }
+    // Touch the oldest character key so `\u{4E01}` becomes the LRU victim.
+    assert!(cache.get(&char_key('\u{4E00}')).is_some());
+    let overflow_ch =
+        char::from_u32(0x4E00 + super::MAX_CANDIDATE_CACHE_ENTRIES as u32).expect("valid scalar");
+    cache.insert(char_key(overflow_ch), Arc::from([]));
+
+    assert_eq!(cache.any.len(), 1);
+    assert!(
+        cache.get(&any_key).is_some(),
+        "RequiredFontCoverage::Any entries must survive > MAX_CANDIDATE_CACHE_ENTRIES per-character inserts"
+    );
+    // Bound Any entries independently so synthetic language tags cannot grow
+    // the Any partition without limit.
+    let lang_any_key = |idx: usize| super::CandidateQueryKey {
+        scope: super::CandidateScopeKey::All,
+        required: super::CandidateRequiredKey::Any,
+        charset_ranges: Vec::new(),
+        languages: vec![format!("en-x-{idx}")],
+    };
+    for idx in 0..super::MAX_ANY_CANDIDATE_CACHE_ENTRIES {
+        cache.insert(lang_any_key(idx), Arc::from([]));
+    }
+    assert_eq!(cache.any.len(), super::MAX_ANY_CANDIDATE_CACHE_ENTRIES);
+    assert!(
+        cache.get(&any_key).is_none(),
+        "Any partition must evict LRU entries once MAX_ANY_CANDIDATE_CACHE_ENTRIES is exceeded"
+    );
+    assert_eq!(cache.specific.len(), super::MAX_CANDIDATE_CACHE_ENTRIES);
+    assert!(
+        cache.get(&char_key('\u{4E00}')).is_some(),
+        "recently accessed character entry must survive LRU eviction"
+    );
+    assert!(
+        cache.get(&char_key('\u{4E01}')).is_none(),
+        "least recently used character entry must be evicted at capacity"
+    );
+    assert!(cache.get(&char_key(overflow_ch)).is_some());
+}
+
+#[test]
+fn candidates_for_query_uncached_bypasses_candidate_cache() {
+    use crate::font_backend::{
+        FontBackend, FontCandidateQuery, FontCandidateScope, RequiredFontCoverage, TextDirection,
+    };
+
+    let backend = CoreTextBackend::default();
+    let family = FontFamilyName::new(backend.resolve_family("monospace"))
+        .expect("resolved macOS monospace family");
+    let query = FontCandidateQuery {
+        scope: FontCandidateScope::Family(family),
+        required: RequiredFontCoverage::Any,
+        charset_ranges: Vec::new(),
+        languages: Vec::new(),
+        requested_weight: 400,
+        requested_slant: FontSlant::Normal,
+        requested_width: FontWidth::Normal,
+        direction: TextDirection::LeftToRight,
+    };
+
+    super::reset_font_enumerations_for_test();
+    let cached = backend.list_candidates(&query);
+    assert_eq!(super::candidate_enumerations_for_test(), 1);
+    let uncached = backend.candidates_for_query_uncached(&query);
+    assert_eq!(uncached, cached);
+    assert_eq!(
+        super::candidate_enumerations_for_test(),
+        2,
+        "candidates_for_query_uncached must bypass a warm candidate_cache"
+    );
+
+    let cold_backend = CoreTextBackend::default();
+    super::reset_font_enumerations_for_test();
+    let cold_uncached = cold_backend.candidates_for_query_uncached(&query);
+    assert_eq!(cold_uncached, cached);
+    assert_eq!(super::candidate_enumerations_for_test(), 1);
+    let _ = cold_backend.list_candidates(&query);
+    assert_eq!(
+        super::candidate_enumerations_for_test(),
+        2,
+        "candidates_for_query_uncached must not populate candidate_cache"
+    );
 }

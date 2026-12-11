@@ -115,9 +115,7 @@ fn computed_rows_keep_original_reads_instead_of_recapturing_at_admission() {
 #[test]
 fn shorter_destination_completes_a_prefix_that_fills_the_viewport() {
     use crate::frame_face_arena::{FrameFaceArena, FrameFaceGeneration};
-    use crate::incremental_layout::{
-        MatrixValidity, RetainedWindowKey, RetainedWindowMatrix, ScrollReplay,
-    };
+    use crate::incremental_layout::{MatrixValidity, RetainedWindowMatrix, ScrollReplay};
     use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
     use neomacs_display_protocol::glyph_matrix::{GlyphMatrix, GlyphRow, MatrixRow};
     use neomacs_display_protocol::types::Rect;

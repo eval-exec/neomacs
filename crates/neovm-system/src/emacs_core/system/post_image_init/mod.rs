@@ -1283,4 +1283,9 @@ pub fn apply_post_image_init(eval: &mut Context) {
             }
         }
     }
+    // GNU `globals_of_w32select` (`src/emacs.c:2516`, `src/w32select.c:1349-1363`):
+    // seed `selection-coding-system` to `utf-16le-dos` on Windows NT for all
+    // frontends (GUI, `-nw`, and `--batch`).
+    #[cfg(windows)]
+    crate::emacs_core::w32::select::globals_of_w32select(eval);
 }

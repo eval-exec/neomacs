@@ -3,7 +3,6 @@
 //! uses the existing cold detached catalog. The Sim allocator stays unchanged.
 
 use super::super::MemoryUseCountSlot;
-use super::super::mark_word::MarkWord;
 use super::{OwnerRootSlot, RegistrationError, RunAccess, TableRef};
 use crate::tagged::header::HashTableObj;
 use crate::tagged::value::TaggedValue;

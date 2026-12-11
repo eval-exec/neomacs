@@ -27,7 +27,6 @@ pub use crate::host_effect::frame_host::{
 use neovm_value::display_vocab::{FrameFullscreen, FrameId, FrameVisibility};
 use neovm_value::error::{Flow, signal};
 use neovm_value::value::Value;
-use std::num::NonZeroU64;
 
 /// Non-borrowing host-routing classification of the current [`Context`]
 /// (`PARALLEL-IN-HOSTED-r6` §2.3).

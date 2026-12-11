@@ -1439,7 +1439,7 @@ fn builtin_make_directory_internal_handles_raw_unibyte_paths() {
     let _ = fs::remove_dir_all(&path);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn test_builtin_make_symbolic_link_core_semantics() {
     let fileio_scratch =
@@ -1492,7 +1492,307 @@ fn test_builtin_make_symbolic_link_core_semantics() {
     let _ = fs::remove_dir_all(base);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
+fn symbolic_link_signal_parts(err: neovm_value::error::Flow) -> (String, Vec<String>) {
+    match err.into_kind() {
+        FlowKind::Signal(sig) => {
+            let data = sig
+                .data
+                .iter()
+                .map(|value| value.as_utf8_str().unwrap_or("<non-utf8>").to_string())
+                .collect();
+            (sig.symbol_name().to_string(), data)
+        }
+        other => panic!("expected a signal, got {other:?}"),
+    }
+}
+
+/// GNU `Fmake_symbolic_link` (`src/fileio.c:2951-2963`): nil barfs with one
+/// name, `t` reports `(file-already-exists "File exists" TARGET LINKNAME)`
+/// when unlink cannot remove a non-empty directory, and a fixnum asks
+/// `yes-or-no-p` before replacing an existing link.
+#[cfg(any(unix, windows))]
+#[test]
+fn make_symbolic_link_eexist_ok_if_exists_matches_gnu_order() {
+    let fileio_scratch =
+        neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
+    crate::test_utils::init_test_tracing();
+    let root = fileio_scratch.path().join("c3-ok");
+    let dir = root.join("adir");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("keep"), b"").unwrap();
+    let link = root.join("alink");
+    let dir_s = dir.to_string_lossy().to_string();
+    let link_s = link.to_string_lossy().to_string();
+
+    let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+    builtin_make_symbolic_link(
+        &mut eval,
+        vec![Value::string("old"), Value::string(&link_s)],
+    )
+    .expect("create the existing link");
+
+    let (symbol, data) = symbolic_link_signal_parts(
+        builtin_make_symbolic_link(&mut eval, vec![Value::string("x"), Value::string(&dir_s)])
+            .expect_err("nil on an existing directory must signal"),
+    );
+    assert_eq!(symbol, "file-already-exists", "{data:?}");
+    assert_eq!(
+        data.first().map(String::as_str),
+        Some("File already exists"),
+        "{data:?}"
+    );
+    assert_eq!(data.len(), 2, "{data:?}");
+    assert!(data[1].contains("adir"), "{data:?}");
+
+    let (symbol, data) = symbolic_link_signal_parts(
+        builtin_make_symbolic_link(
+            &mut eval,
+            vec![Value::string("x"), Value::string(&dir_s), Value::T],
+        )
+        .expect_err("t on a non-empty directory must report file-exists"),
+    );
+    assert_eq!(symbol, "file-already-exists", "{data:?}");
+    assert_eq!(
+        data.first().map(String::as_str),
+        Some("File exists"),
+        "{data:?}"
+    );
+    assert_eq!(data.get(1).map(String::as_str), Some("x"), "{data:?}");
+    assert_eq!(data.len(), 3, "{data:?}");
+    assert!(data[2].contains("adir"), "{data:?}");
+
+    eval.eval_str(
+        "(progn \
+            (defvar c3-answer nil) \
+            (defvar c3-prompts nil) \
+            (fset 'yes-or-no-p \
+                  (lambda (p) (setq c3-prompts (cons p c3-prompts)) c3-answer)) \
+            nil)",
+    )
+    .expect("stub yes-or-no-p");
+
+    let (symbol, data) = symbolic_link_signal_parts(
+        builtin_make_symbolic_link(
+            &mut eval,
+            vec![Value::string("x"), Value::string(&link_s), Value::fixnum(1)],
+        )
+        .expect_err("a negative fixnum answer must signal"),
+    );
+    assert_eq!(symbol, "file-already-exists", "{data:?}");
+    assert_eq!(
+        data.first().map(String::as_str),
+        Some("File already exists"),
+        "{data:?}"
+    );
+    assert_eq!(data.len(), 2, "{data:?}");
+    assert_eq!(
+        fs::read_link(&link).unwrap().to_string_lossy(),
+        "old",
+        "a negative answer must keep the old link"
+    );
+    let prompt = eval
+        .eval_str("(car c3-prompts)")
+        .expect("prompt")
+        .as_utf8_str()
+        .expect("prompt string")
+        .to_string();
+    assert!(
+        prompt.contains("already exists; make it a link anyway? "),
+        "{prompt}"
+    );
+
+    eval.eval_str("(progn (setq c3-answer t) (setq c3-prompts nil) nil)")
+        .unwrap();
+    assert_eq!(
+        builtin_make_symbolic_link(
+            &mut eval,
+            vec![Value::string("x"), Value::string(&link_s), Value::fixnum(1),],
+        )
+        .expect("a positive fixnum answer replaces the link"),
+        Value::NIL
+    );
+    assert_eq!(fs::read_link(&link).unwrap().to_string_lossy(), "x");
+    let prompt = eval
+        .eval_str("(car c3-prompts)")
+        .expect("yes prompt")
+        .as_utf8_str()
+        .expect("yes prompt string")
+        .to_string();
+    assert!(
+        prompt.contains("already exists; make it a link anyway? "),
+        "{prompt}"
+    );
+
+    let _ = fs::remove_dir_all(root);
+}
+
+/// Missing link parent at the Lisp signal, matching the Windows errno rows.
+/// The admin row is evidence only when the token holds
+/// `SeCreateSymbolicLinkPrivilege`. The non-admin row removes that privilege
+/// in-process and must signal `EPERM`, not `file-already-exists`.
+#[cfg(windows)]
+#[test]
+fn make_symbolic_link_missing_parent_lisp_rows() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+    let link_name = |label: &str| {
+        std::env::temp_dir()
+            .join(format!("neomacs-c3-missing-{}-{label}", std::process::id()))
+            .join("l")
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+
+    if neovm_value::system_vocab::w32_security::thread_privilege_available(
+        "SeCreateSymbolicLinkPrivilege",
+    ) {
+        let nil_link = link_name("lisp-nil");
+        let (symbol, data) = symbolic_link_signal_parts(
+            builtin_make_symbolic_link(
+                &mut eval,
+                vec![Value::string("x"), Value::string(&nil_link)],
+            )
+            .expect_err("admin nil"),
+        );
+        assert_eq!(symbol, "file-already-exists", "{data:?}");
+        assert_eq!(
+            data.first().map(String::as_str),
+            Some("File already exists"),
+            "{data:?}"
+        );
+        assert_eq!(data.len(), 2, "{data:?}");
+
+        let t_link = link_name("lisp-t");
+        let (symbol, data) = symbolic_link_signal_parts(
+            builtin_make_symbolic_link(
+                &mut eval,
+                vec![Value::string("x"), Value::string(&t_link), Value::T],
+            )
+            .expect_err("admin t"),
+        );
+        assert_eq!(symbol, "file-already-exists", "{data:?}");
+        assert_eq!(
+            data.first().map(String::as_str),
+            Some("File exists"),
+            "{data:?}"
+        );
+        assert_eq!(data.get(1).map(String::as_str), Some("x"), "{data:?}");
+        assert_eq!(data.len(), 3, "{data:?}");
+    } else {
+        eprintln!("admin lisp row not taken: SeCreateSymbolicLinkPrivilege is not enabled");
+    }
+
+    let _denied = neovm_value::system_vocab::w32_security::deny_thread_privilege(
+        "SeCreateSymbolicLinkPrivilege",
+    )
+    .expect("ImpersonateSelf should install a thread token");
+    let link = link_name("lisp-nonadmin");
+    let (symbol, data) = symbolic_link_signal_parts(
+        builtin_make_symbolic_link(&mut eval, vec![Value::string("x"), Value::string(&link)])
+            .expect_err("forced non-admin"),
+    );
+    assert_eq!(symbol, "file-error", "{data:?}");
+    assert_eq!(
+        data.first().map(String::as_str),
+        Some("Making symbolic link"),
+        "{data:?}"
+    );
+    let eperm = neovm_value::system_vocab::errno::Errno::new(libc::EPERM).message();
+    assert_eq!(
+        data.get(1).map(String::as_str),
+        Some(eperm.as_str()),
+        "{data:?}"
+    );
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn builtin_make_symbolic_link_directory_symlink_replace_and_delete() {
+    let fileio_scratch =
+        neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
+    crate::test_utils::init_test_tracing();
+    let base = fileio_scratch.path().join("neovm-dir-symlink-test");
+    let _ = fs::remove_dir_all(&base);
+    let target_dir = base.join("real-dir");
+    let target_dir2 = base.join("real-dir-2");
+    fs::create_dir_all(&target_dir).unwrap();
+    fs::create_dir_all(&target_dir2).unwrap();
+    fs::write(target_dir.join("inside.txt"), b"ok1").unwrap();
+    fs::write(target_dir2.join("inside.txt"), b"ok2").unwrap();
+
+    let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+    eval.set_variable(
+        "default-directory",
+        Value::string(format!("{}/", base.to_string_lossy().replace('\\', "/"))),
+    );
+
+    builtin_make_symbolic_link(
+        &mut eval,
+        vec![Value::string("real-dir"), Value::string("dlink")],
+    )
+    .expect("create relative directory symlink");
+    let link = base.join("dlink");
+    assert!(file_symlink_p(&link.to_string_lossy()));
+    assert_eq!(fs::read(link.join("inside.txt")).unwrap(), b"ok1");
+
+    // Replacing an existing directory symlink with OK-IF-EXISTS must remove
+    // the old symlink (via RemoveDirectoryW on Windows) without touching real-dir.
+    builtin_make_symbolic_link(
+        &mut eval,
+        vec![
+            Value::string("real-dir-2"),
+            Value::string("dlink"),
+            Value::T,
+        ],
+    )
+    .expect("replace directory symlink with ok-if-exists");
+    assert_eq!(fs::read(link.join("inside.txt")).unwrap(), b"ok2");
+    assert!(target_dir.join("inside.txt").exists());
+
+    // `delete-file` must remove the directory symlink without removing real-dir-2.
+    delete_file(&link.to_string_lossy()).expect("delete directory symlink");
+    assert!(fs::symlink_metadata(&link).is_err());
+    assert!(target_dir2.join("inside.txt").exists());
+
+    // `file-attributes` on a file symlink must report link mode ("l...") and a
+    // distinct inode from its target (GNU src/w32.c:5427-5481, 5512-5515, 5752-5753).
+    let file_target = base.join("attr-target.txt");
+    fs::write(&file_target, b"hello").unwrap();
+    builtin_make_symbolic_link(
+        &mut eval,
+        vec![Value::string("attr-target.txt"), Value::string("attr-link")],
+    )
+    .expect("create file symlink for file-attributes check");
+    let link_attrs = crate::emacs_core::dired::builtin_file_attributes(
+        &mut eval,
+        vec![Value::string("attr-link"), Value::symbol("integer")],
+    )
+    .expect("file-attributes on symlink");
+    let target_attrs = crate::emacs_core::dired::builtin_file_attributes(
+        &mut eval,
+        vec![Value::string("attr-target.txt"), Value::symbol("integer")],
+    )
+    .expect("file-attributes on target");
+    let link_items = crate::emacs_core::value::list_to_vec(&link_attrs).expect("link attrs list");
+    let target_items =
+        crate::emacs_core::value::list_to_vec(&target_attrs).expect("target attrs list");
+    assert_eq!(link_items.len(), 12);
+    assert_eq!(link_items[0].as_utf8_str(), Some("attr-target.txt"));
+    let mode_str = link_items[8].as_utf8_str().expect("mode string");
+    assert!(
+        mode_str.starts_with('l'),
+        "symlink file-attributes mode string should start with 'l', got {mode_str:?}"
+    );
+    assert_ne!(
+        link_items[10], target_items[10],
+        "symlink file-attributes inode (nth 10) must differ from target inode"
+    );
+
+    let _ = fs::remove_dir_all(base);
+}
+
+#[cfg(any(unix, windows))]
 #[test]
 fn test_builtin_make_symbolic_link_eval_uses_default_directory() {
     let fileio_scratch =
@@ -2167,7 +2467,7 @@ fn builtin_add_name_to_file_directory_target_uses_source_basename() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn builtin_make_symbolic_link_directory_target_uses_target_basename() {
     let fileio_scratch =
@@ -2194,10 +2494,17 @@ fn builtin_make_symbolic_link_directory_target_uses_target_basename() {
 
     let link = dst_dir.join("source.txt");
     assert!(link.exists());
-    assert_eq!(
-        fs::read_link(&link).unwrap().as_os_str().as_bytes(),
-        target.as_os_str().as_bytes()
-    );
+    let linked = fs::read_link(&link).unwrap();
+    // GNU `symlink(2)` stores the target bytes verbatim. `Path` equality
+    // folds `.` and repeated separators, so the Unix row keeps the byte
+    // comparison. Windows compares the decoded path.
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        assert_eq!(linked.as_os_str().as_bytes(), target.as_os_str().as_bytes());
+    }
+    #[cfg(windows)]
+    assert_eq!(linked, target);
 
     let _ = fs::remove_dir_all(&dir);
 }

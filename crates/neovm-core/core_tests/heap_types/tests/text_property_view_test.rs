@@ -1,7 +1,7 @@
 use super::LispString;
 use crate::buffer::text_props::{EmptyTextProperties, text_property_table_clones_for_test};
 use crate::buffer::{CharLen, CharPos0};
-use crate::emacs_core::{Context, value::Value};
+use crate::emacs_core::value::Value;
 use neovm_value::test_support::authority::reset_text_property_table_clones_for_test;
 
 #[test]

@@ -8827,8 +8827,6 @@ pub use green::{
 mod keyboard_forwarding;
 mod owner_bindings;
 pub(crate) use owner_bindings::{Channel, UndoTarget};
-#[cfg(not(feature = "contract-fixtures"))]
-pub(crate) use owner_bindings::{OwnerSlabHandle, OwnerSlabLease, OwnerSlabLeaseError};
 #[cfg(feature = "contract-fixtures")]
 #[doc(hidden)]
 pub use owner_bindings::{OwnerSlabHandle, OwnerSlabLease, OwnerSlabLeaseError};
@@ -8837,7 +8835,6 @@ pub(crate) use owner_mirrors::ParkedOwner;
 mod variable_access;
 #[doc(hidden)]
 pub use command_error::builtin_command_error_default_function;
-pub(crate) use variable_access::RawVariableView;
 pub use variable_access::{VariableStore, VariableView};
 #[doc(hidden)]
 pub use variable_access::{

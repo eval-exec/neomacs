@@ -403,3 +403,44 @@ fn arboard_backend_keeps_primary_in_process_local_state() {
         Ok(text_policy::TextRead::NoSelection)
     );
 }
+
+/// The Windows `cfg_select` arm must not call arboard. A second owner
+/// breaks `w32select`'s sequence-number tracking.
+#[test]
+fn windows_clipboard_arm_does_not_call_arboard() {
+    let source = include_str!("../../clipboard.rs");
+    assert!(
+        windows_cfg_arm_os_calls(source).is_empty(),
+        "windows clipboard arm calls the OS clipboard: {:?}",
+        windows_cfg_arm_os_calls(source)
+    );
+    let leak = "target_os = \"windows\" => { self.clipboard.set_text(text.to_owned()) }\n_ => {}";
+    assert_eq!(windows_cfg_arm_os_calls(leak), vec!["set_text".to_string()]);
+}
+
+fn windows_cfg_arm_os_calls(source: &str) -> Vec<String> {
+    let mut hits = Vec::new();
+    let mut in_windows = false;
+    for line in source.lines() {
+        let trimmed = line.trim_start();
+        if in_windows
+            && (trimmed.starts_with("target_os =") || trimmed.starts_with("_ =>"))
+            && !trimmed.contains("windows")
+        {
+            in_windows = false;
+        }
+        if trimmed.contains("target_os = \"windows\" =>") {
+            in_windows = true;
+        }
+        if !in_windows {
+            continue;
+        }
+        for needle in ["set_text(", "get_text(", ".clear(", "Clipboard::new"] {
+            if line.contains(needle) {
+                let name = needle.trim_end_matches('(').trim_start_matches('.');
+                hits.push(name.to_string());
+            }
+        }
+    }
+    hits
+}

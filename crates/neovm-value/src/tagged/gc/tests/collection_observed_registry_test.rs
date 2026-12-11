@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::tagged::gc::ConsBlock;
-use crate::tagged::header::{ConsCdrWord, ConsWord, HeapObjectKind};
+use crate::tagged::header::HeapObjectKind;
 use crate::tagged::value::TaggedValue;
 use std::sync::mpsc;
 use std::time::Duration;

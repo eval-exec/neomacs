@@ -2769,7 +2769,7 @@ impl<'a> MiniDisplaySource<'a> {
             None
         };
         let binding_count = eval.specpdl.len();
-        let mut scope = Self {
+        let scope = Self {
             eval,
             request,
             old_window,
@@ -3001,7 +3001,7 @@ pub enum NamedHookCall {
 pub fn named_hook_value(
     eval: &mut crate::emacs_core::eval::Context,
     symbol: neovm_value::intern::SymId,
-    mut value: Value,
+    value: Value,
     args: &[Value],
     inherit: bool,
     mode: NamedHookCall,

@@ -2620,7 +2620,7 @@ fn l67a_slow_owner_delays_empty_ring_collect_then_completes() {
     with_live_era("l67a-k5-d8e", |era| {
         let (inbox, inbox_rx) = mpsc::channel();
         let (notices_tx, notices) = mpsc::channel();
-        let mut driver = Driver::new(era, inbox_rx).observe_pending(
+        let driver = Driver::new(era, inbox_rx).observe_pending(
             Duration::from_millis(5),
             move |pending: &StopPending, queued| {
                 let _ = notices_tx.send((pending.epoch(), queued));

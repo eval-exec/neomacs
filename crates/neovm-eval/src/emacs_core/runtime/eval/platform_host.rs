@@ -16,6 +16,7 @@
 
 use super::Context;
 use super::protocol::{DisplayHost, GuiResourceQuery};
+use crate::host_effect::contracts::NsColorListEntry;
 #[cfg(target_os = "macos")]
 pub use crate::host_effect::platform_host::{
     NsFilePanelKindRepr, NsFilePanelRequestRepr, NsHideActionRepr, NsPanelKindRepr,
@@ -45,9 +46,12 @@ pub(crate) fn perform_platform_host(
         PlatformHostRequest::PlatformLogicalColors => {
             PlatformHostReply::LogicalColors(host.platform_logical_colors())
         }
-        PlatformHostRequest::NsColorListEntries => {
-            PlatformHostReply::NsColorListEntries(host.ns_color_list_entries())
-        }
+        PlatformHostRequest::NsColorListEntries => PlatformHostReply::NsColorListEntries(
+            host.ns_color_list_entries()
+                .into_iter()
+                .map(ns_color_list_entry_from_display)
+                .collect(),
+        ),
         #[cfg(target_os = "macos")]
         PlatformHostRequest::NsGetResource { name } => {
             PlatformHostReply::Resource(host.ns_resource(&name))
@@ -75,6 +79,24 @@ pub(crate) fn perform_platform_host(
             host.ns_show_panel(ns_panel_kind_from_repr(panel));
             PlatformHostReply::Done
         }
+    }
+}
+
+fn ns_color_list_entry_from_display(
+    entry: neomacs_display_protocol::NsColorEntry,
+) -> NsColorListEntry {
+    NsColorListEntry {
+        name: entry.name,
+        xw_rgb16: entry.xw_rgb16,
+        defined_rgb16: entry.defined_rgb16,
+    }
+}
+
+fn ns_color_entry_from_hop(entry: NsColorListEntry) -> neomacs_display_protocol::NsColorEntry {
+    neomacs_display_protocol::NsColorEntry {
+        name: entry.name,
+        xw_rgb16: entry.xw_rgb16,
+        defined_rgb16: entry.defined_rgb16,
     }
 }
 
@@ -248,7 +270,9 @@ impl Context {
         &mut self,
     ) -> Result<Vec<neomacs_display_protocol::NsColorEntry>, Flow> {
         match self.platform_host(PlatformHostRequest::NsColorListEntries)? {
-            PlatformHostOutcome::Ran(PlatformHostReply::NsColorListEntries(entries)) => Ok(entries),
+            PlatformHostOutcome::Ran(PlatformHostReply::NsColorListEntries(entries)) => {
+                Ok(entries.into_iter().map(ns_color_entry_from_hop).collect())
+            }
             PlatformHostOutcome::NoHost => Ok(Vec::new()),
             PlatformHostOutcome::Ran(_) => Err(signal(
                 "error",

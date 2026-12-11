@@ -38,7 +38,7 @@ fn shared_source_identity_ignores_enrichment_and_transient_ids() {
     // The same identity reaches the arena: the memo answers by source
     // without re-rendering the canonical projection (GNU `lookup_face`
     // keys the frame face cache by the merged lface, src/xfaces.c:5064).
-    let mut arena = crate::frame_face_arena::FrameFaceArena::default();
+    let arena = crate::frame_face_arena::FrameFaceArena::default();
     let mut attempt = arena.begin_attempt();
     let id = crate::display_row::face_state::stable_face_id_for_resolved(&mut attempt, &face);
     assert_eq!(

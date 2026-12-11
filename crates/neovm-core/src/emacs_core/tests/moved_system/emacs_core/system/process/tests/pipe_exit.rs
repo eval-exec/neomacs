@@ -8,8 +8,7 @@ use neovm_eval::emacs_core::eval::data::process_state::pipe_exit_test_support::{
 use neovm_system::emacs_core::process::*;
 use neovm_value::value::Value;
 use std::collections::VecDeque;
-use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, RawFd};
+use std::io::Write;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},

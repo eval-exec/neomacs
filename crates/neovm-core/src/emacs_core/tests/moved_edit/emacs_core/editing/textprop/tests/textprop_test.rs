@@ -2,20 +2,6 @@ use super::*;
 use neovm_value::intern::intern;
 
 use neovm_display::window::DisplayFrameManagerExt;
-use neovm_edit::emacs_core::display_metrics::WindowId;
-use neovm_edit::emacs_core::edit_host::{EditHost, EditVariableRead};
-use neovm_value::error::LispCondition;
-use neovm_value::error::{EvalResult, Flow, signal};
-use neovm_value::error::{expect_max_args, expect_min_args};
-use neovm_value::intern::SymId;
-use neovm_value::intern::WellKnown;
-use neovm_value::intern::{NIL_SYM_ID, T_SYM_ID};
-use neovm_value::symbol::CanonicalAccess;
-use neovm_value::symbol::Obarray;
-use neovm_value::tagged::value::SymbolMode;
-use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
-use strum::IntoStaticStr;
 
 use crate::emacs_core::eval::Context;
 use neovm_value::heap_types::byte_positions::EmacsByteRange;
@@ -38,8 +24,6 @@ use neovm_edit::emacs_core::buffer::{
     builtin_overlay_properties, builtin_overlay_put, builtin_overlay_start, builtin_overlayp,
     builtin_overlays_at, builtin_overlays_in, builtin_previous_overlay_change,
 };
-
-use neovm_edit::emacs_core::textprop::*;
 
 use crate::emacs_core::textprop_entries::{
     builtin_get_char_property, builtin_get_char_property_and_overlay,

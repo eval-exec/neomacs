@@ -2744,437 +2744,462 @@ fn upper_subr_0671(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::w32-shell-execute");
 }
 
+#[cfg(windows)]
 fn upper_subr_0672(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-create");
+    s::absent_layer_panic("ABSENT-LAYER system::w32-set-clipboard-data");
 }
 
+#[cfg(windows)]
 fn upper_subr_0673(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-write");
+    s::absent_layer_panic("ABSENT-LAYER system::w32-get-clipboard-data");
 }
 
+#[cfg(windows)]
 fn upper_subr_0674(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-resize");
+    s::absent_layer_panic("ABSENT-LAYER system::w32-selection-exists-p");
 }
 
+#[cfg(windows)]
 fn upper_subr_0675(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-destroy");
+    s::absent_layer_panic("ABSENT-LAYER system::w32-selection-targets");
 }
 
+#[cfg(windows)]
 fn upper_subr_0676(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-set-float");
+    s::absent_layer_panic("ABSENT-LAYER system::w32--get-clipboard-data-media");
 }
 
 fn upper_subr_0677(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-get-text");
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-create");
 }
 
 fn upper_subr_0678(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-create");
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-write");
 }
 
 fn upper_subr_0679(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-set-uniform");
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-resize");
 }
 
 fn upper_subr_0680(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-destroy");
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-destroy");
 }
 
 fn upper_subr_0681(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-available-p");
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-set-float");
 }
 
 fn upper_subr_0682(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-frame-shader");
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-terminal-get-text");
 }
 
 fn upper_subr_0683(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-frame-shader-set-uniform");
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-create");
 }
 
 fn upper_subr_0684(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-p");
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-set-uniform");
 }
 
 fn upper_subr_0685(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-load");
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-destroy");
 }
 
 fn upper_subr_0686(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-play");
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-surface-available-p");
 }
 
 fn upper_subr_0687(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-pause");
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-frame-shader");
 }
 
 fn upper_subr_0688(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-stop");
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-frame-shader-set-uniform");
 }
 
 fn upper_subr_0689(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-set-loop");
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-p");
 }
 
 fn upper_subr_0690(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-destroy");
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-load");
 }
 
 fn upper_subr_0691(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
-    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-diagnostics");
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-play");
 }
 
 fn upper_subr_0692(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-pause");
+}
+
+fn upper_subr_0693(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-stop");
+}
+
+fn upper_subr_0694(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-set-loop");
+}
+
+fn upper_subr_0695(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-destroy");
+}
+
+fn upper_subr_0696(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+    s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-diagnostics");
+}
+
+fn upper_subr_0697(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::neomacs-video-begin-measurement-epoch");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0693(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0698(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::make-xwidget");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0694(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0699(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::xwidgetp");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0695(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0700(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-p");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0696(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0701(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::xwidget-live-p");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0697(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0702(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::xwidget-info");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0698(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0703(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-info");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0699(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0704(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-model");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0700(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0705(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-window");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0701(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0706(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::xwidget-view-lookup");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0702(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0707(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::delete-xwidget-view");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0703(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0708(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::xwidget-plist");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0704(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0709(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::set-xwidget-plist");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0705(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0710(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::xwidget-buffer");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0706(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0711(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::set-xwidget-buffer");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0707(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0712(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::xwidget-query-on-exit-flag");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0708(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0713(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::set-xwidget-query-on-exit-flag");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0709(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0714(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::get-buffer-xwidgets");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0710(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0715(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::kill-xwidget");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0711(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0716(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::xwidget-resize");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0712(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0717(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::xwidget-size-request");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0713(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0718(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-uri");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0714(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0719(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-title");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0715(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0720(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-goto-uri");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0716(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0721(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-execute-script");
 }
 
 // host-cfg: xwidgets
-fn upper_subr_0717(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0722(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::xwidget-webkit-estimated-load-progress");
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0718(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0723(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::dbus--init-bus");
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0719(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0724(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::dbus-get-unique-name");
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0720(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0725(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::dbus-message-internal");
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0721(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0726(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::dbus--fd-open");
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0722(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0727(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::dbus--fd-close");
 }
 
 #[cfg(neomacs_have_dbus)]
-fn upper_subr_0723(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0728(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::dbus--registered-fds");
 }
 
 // host-cfg: sqlite
-fn upper_subr_0724(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0729(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::sqlite-open");
 }
 
 // host-cfg: sqlite
-fn upper_subr_0725(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0730(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::sqlite-close");
 }
 
 // host-cfg: sqlite
-fn upper_subr_0726(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0731(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::sqlite-execute");
 }
 
 // host-cfg: sqlite
-fn upper_subr_0727(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0732(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::sqlite-select");
 }
 
 // host-cfg: sqlite
-fn upper_subr_0728(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0733(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::sqlite-execute-batch");
 }
 
 // host-cfg: sqlite
-fn upper_subr_0729(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0734(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::sqlite-transaction");
 }
 
 // host-cfg: sqlite
-fn upper_subr_0730(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0735(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::sqlite-commit");
 }
 
 // host-cfg: sqlite
-fn upper_subr_0731(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0736(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::sqlite-rollback");
 }
 
 // host-cfg: sqlite
-fn upper_subr_0732(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0737(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::sqlite-pragma");
 }
 
 // host-cfg: sqlite
-fn upper_subr_0733(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0738(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::sqlite-load-extension");
 }
 
 // host-cfg: sqlite
-fn upper_subr_0734(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0739(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::sqlite-next");
 }
 
 // host-cfg: sqlite
-fn upper_subr_0735(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0740(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::sqlite-columns");
 }
 
 // host-cfg: sqlite
-fn upper_subr_0736(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0741(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::sqlite-more-p");
 }
 
 // host-cfg: sqlite
-fn upper_subr_0737(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0742(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::sqlite-finalize");
 }
 
 // host-cfg: sqlite
-fn upper_subr_0738(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0743(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::sqlite-version");
 }
 
-fn upper_subr_0739(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0744(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::sqlitep");
 }
 
-fn upper_subr_0740(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0745(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER system::sqlite-available-p");
 }
 
-fn upper_subr_0741(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0746(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::fontp");
 }
 
-fn upper_subr_0742(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0747(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::font-spec");
 }
 
-fn upper_subr_0743(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0748(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::font-get");
 }
 
-fn upper_subr_0744(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0749(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::font-face-attributes");
 }
 
-fn upper_subr_0745(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0750(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::font-put");
 }
 
-fn upper_subr_0746(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0751(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::list-fonts");
 }
 
-fn upper_subr_0747(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0752(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::font-family-list");
 }
 
-fn upper_subr_0748(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0753(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::find-font");
 }
 
-fn upper_subr_0749(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0754(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::font-xlfd-name");
 }
 
-fn upper_subr_0750(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0755(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::clear-font-cache");
 }
 
-fn upper_subr_0751(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0756(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::font-shape-gstring");
 }
 
-fn upper_subr_0752(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0757(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::font-variation-glyphs");
 }
 
-fn upper_subr_0753(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0758(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::internal-char-font");
 }
 
-fn upper_subr_0754(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0759(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::close-font");
 }
 
-fn upper_subr_0755(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0760(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::query-font");
 }
 
-fn upper_subr_0756(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0761(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::font-get-glyphs");
 }
 
-fn upper_subr_0757(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0762(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::font-has-char-p");
 }
 
-fn upper_subr_0758(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0763(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::font-match-p");
 }
 
-fn upper_subr_0759(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0764(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::font-at");
 }
 
-fn upper_subr_0760(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0765(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::font-info");
 }
 
-fn upper_subr_0761(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0766(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::neomacs--effect-set");
 }
 
-fn upper_subr_0762(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0767(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::neomacs-effect-get");
 }
 
-fn upper_subr_0763(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0768(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::neomacs--effects-apply");
 }
 
-fn upper_subr_0764(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0769(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::neomacs-effect-schema");
 }
 
-fn upper_subr_0765(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0770(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::neomacs-effect-names");
 }
 
-fn upper_subr_0766(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0771(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::neomacs-set-modifier-policy");
 }
 
-fn upper_subr_0767(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0772(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::neomacs-set-scroll-indicators");
 }
 
-fn upper_subr_0768(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+fn upper_subr_0773(_ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
     s::absent_layer_panic("ABSENT-LAYER display::neomacs-set-extra-spacing");
 }
 
@@ -3902,147 +3927,157 @@ static UPPER_SUBRS: &[(&str, u16, Option<u16>, fn(&mut Context, Vec<Value>) -> E
     ("w32-get-codepage-charset", 1, Some(1), upper_subr_0670),
     #[cfg(windows)]
     ("w32-shell-execute", 2, Some(4), upper_subr_0671),
-    ("neomacs-terminal-create", 3, Some(4), upper_subr_0672),
-    ("neomacs-terminal-write", 2, Some(2), upper_subr_0673),
-    ("neomacs-terminal-resize", 3, Some(3), upper_subr_0674),
-    ("neomacs-terminal-destroy", 1, Some(1), upper_subr_0675),
-    ("neomacs-terminal-set-float", 4, Some(4), upper_subr_0676),
-    ("neomacs-terminal-get-text", 1, Some(1), upper_subr_0677),
-    ("neomacs-surface-create", 0, None, upper_subr_0678),
-    ("neomacs-surface-set-uniform", 3, Some(3), upper_subr_0679),
-    ("neomacs-surface-destroy", 1, Some(1), upper_subr_0680),
-    ("neomacs-surface-available-p", 0, Some(0), upper_subr_0681),
-    ("neomacs-frame-shader", 1, Some(3), upper_subr_0682),
-    ("neomacs-frame-shader-set-uniform", 2, Some(2), upper_subr_0683),
-    ("neomacs-video-p", 1, Some(1), upper_subr_0684),
-    ("neomacs-video-load", 1, Some(3), upper_subr_0685),
-    ("neomacs-video-play", 1, Some(1), upper_subr_0686),
-    ("neomacs-video-pause", 1, Some(1), upper_subr_0687),
-    ("neomacs-video-stop", 1, Some(1), upper_subr_0688),
-    ("neomacs-video-set-loop", 2, Some(2), upper_subr_0689),
-    ("neomacs-video-destroy", 1, Some(1), upper_subr_0690),
-    ("neomacs-video-diagnostics", 0, Some(1), upper_subr_0691),
-    ("neomacs-video-begin-measurement-epoch", 0, Some(0), upper_subr_0692),
+    #[cfg(windows)]
+    ("w32-set-clipboard-data", 1, Some(2), upper_subr_0672),
+    #[cfg(windows)]
+    ("w32-get-clipboard-data", 0, Some(1), upper_subr_0673),
+    #[cfg(windows)]
+    ("w32-selection-exists-p", 0, Some(2), upper_subr_0674),
+    #[cfg(windows)]
+    ("w32-selection-targets", 0, Some(2), upper_subr_0675),
+    #[cfg(windows)]
+    ("w32--get-clipboard-data-media", 3, Some(3), upper_subr_0676),
+    ("neomacs-terminal-create", 3, Some(4), upper_subr_0677),
+    ("neomacs-terminal-write", 2, Some(2), upper_subr_0678),
+    ("neomacs-terminal-resize", 3, Some(3), upper_subr_0679),
+    ("neomacs-terminal-destroy", 1, Some(1), upper_subr_0680),
+    ("neomacs-terminal-set-float", 4, Some(4), upper_subr_0681),
+    ("neomacs-terminal-get-text", 1, Some(1), upper_subr_0682),
+    ("neomacs-surface-create", 0, None, upper_subr_0683),
+    ("neomacs-surface-set-uniform", 3, Some(3), upper_subr_0684),
+    ("neomacs-surface-destroy", 1, Some(1), upper_subr_0685),
+    ("neomacs-surface-available-p", 0, Some(0), upper_subr_0686),
+    ("neomacs-frame-shader", 1, Some(3), upper_subr_0687),
+    ("neomacs-frame-shader-set-uniform", 2, Some(2), upper_subr_0688),
+    ("neomacs-video-p", 1, Some(1), upper_subr_0689),
+    ("neomacs-video-load", 1, Some(3), upper_subr_0690),
+    ("neomacs-video-play", 1, Some(1), upper_subr_0691),
+    ("neomacs-video-pause", 1, Some(1), upper_subr_0692),
+    ("neomacs-video-stop", 1, Some(1), upper_subr_0693),
+    ("neomacs-video-set-loop", 2, Some(2), upper_subr_0694),
+    ("neomacs-video-destroy", 1, Some(1), upper_subr_0695),
+    ("neomacs-video-diagnostics", 0, Some(1), upper_subr_0696),
+    ("neomacs-video-begin-measurement-epoch", 0, Some(0), upper_subr_0697),
     // host-cfg: xwidgets
-    ("make-xwidget", 4, Some(7), upper_subr_0693),
+    ("make-xwidget", 4, Some(7), upper_subr_0698),
     // host-cfg: xwidgets
-    ("xwidgetp", 1, Some(1), upper_subr_0694),
+    ("xwidgetp", 1, Some(1), upper_subr_0699),
     // host-cfg: xwidgets
-    ("xwidget-view-p", 1, Some(1), upper_subr_0695),
+    ("xwidget-view-p", 1, Some(1), upper_subr_0700),
     // host-cfg: xwidgets
-    ("xwidget-live-p", 1, Some(1), upper_subr_0696),
+    ("xwidget-live-p", 1, Some(1), upper_subr_0701),
     // host-cfg: xwidgets
-    ("xwidget-info", 1, Some(1), upper_subr_0697),
+    ("xwidget-info", 1, Some(1), upper_subr_0702),
     // host-cfg: xwidgets
-    ("xwidget-view-info", 1, Some(1), upper_subr_0698),
+    ("xwidget-view-info", 1, Some(1), upper_subr_0703),
     // host-cfg: xwidgets
-    ("xwidget-view-model", 1, Some(1), upper_subr_0699),
+    ("xwidget-view-model", 1, Some(1), upper_subr_0704),
     // host-cfg: xwidgets
-    ("xwidget-view-window", 1, Some(1), upper_subr_0700),
+    ("xwidget-view-window", 1, Some(1), upper_subr_0705),
     // host-cfg: xwidgets
-    ("xwidget-view-lookup", 1, Some(2), upper_subr_0701),
+    ("xwidget-view-lookup", 1, Some(2), upper_subr_0706),
     // host-cfg: xwidgets
-    ("delete-xwidget-view", 1, Some(1), upper_subr_0702),
+    ("delete-xwidget-view", 1, Some(1), upper_subr_0707),
     // host-cfg: xwidgets
-    ("xwidget-plist", 1, Some(1), upper_subr_0703),
+    ("xwidget-plist", 1, Some(1), upper_subr_0708),
     // host-cfg: xwidgets
-    ("set-xwidget-plist", 2, Some(2), upper_subr_0704),
+    ("set-xwidget-plist", 2, Some(2), upper_subr_0709),
     // host-cfg: xwidgets
-    ("xwidget-buffer", 1, Some(1), upper_subr_0705),
+    ("xwidget-buffer", 1, Some(1), upper_subr_0710),
     // host-cfg: xwidgets
-    ("set-xwidget-buffer", 2, Some(2), upper_subr_0706),
+    ("set-xwidget-buffer", 2, Some(2), upper_subr_0711),
     // host-cfg: xwidgets
-    ("xwidget-query-on-exit-flag", 1, Some(1), upper_subr_0707),
+    ("xwidget-query-on-exit-flag", 1, Some(1), upper_subr_0712),
     // host-cfg: xwidgets
-    ("set-xwidget-query-on-exit-flag", 2, Some(2), upper_subr_0708),
+    ("set-xwidget-query-on-exit-flag", 2, Some(2), upper_subr_0713),
     // host-cfg: xwidgets
-    ("get-buffer-xwidgets", 1, Some(1), upper_subr_0709),
+    ("get-buffer-xwidgets", 1, Some(1), upper_subr_0714),
     // host-cfg: xwidgets
-    ("kill-xwidget", 1, Some(1), upper_subr_0710),
+    ("kill-xwidget", 1, Some(1), upper_subr_0715),
     // host-cfg: xwidgets
-    ("xwidget-resize", 3, Some(3), upper_subr_0711),
+    ("xwidget-resize", 3, Some(3), upper_subr_0716),
     // host-cfg: xwidgets
-    ("xwidget-size-request", 1, Some(1), upper_subr_0712),
+    ("xwidget-size-request", 1, Some(1), upper_subr_0717),
     // host-cfg: xwidgets
-    ("xwidget-webkit-uri", 1, Some(1), upper_subr_0713),
+    ("xwidget-webkit-uri", 1, Some(1), upper_subr_0718),
     // host-cfg: xwidgets
-    ("xwidget-webkit-title", 1, Some(1), upper_subr_0714),
+    ("xwidget-webkit-title", 1, Some(1), upper_subr_0719),
     // host-cfg: xwidgets
-    ("xwidget-webkit-goto-uri", 2, Some(2), upper_subr_0715),
+    ("xwidget-webkit-goto-uri", 2, Some(2), upper_subr_0720),
     // host-cfg: xwidgets
-    ("xwidget-webkit-execute-script", 2, Some(3), upper_subr_0716),
+    ("xwidget-webkit-execute-script", 2, Some(3), upper_subr_0721),
     // host-cfg: xwidgets
-    ("xwidget-webkit-estimated-load-progress", 1, Some(1), upper_subr_0717),
+    ("xwidget-webkit-estimated-load-progress", 1, Some(1), upper_subr_0722),
     #[cfg(neomacs_have_dbus)]
-    ("dbus--init-bus", 1, Some(2), upper_subr_0718),
+    ("dbus--init-bus", 1, Some(2), upper_subr_0723),
     #[cfg(neomacs_have_dbus)]
-    ("dbus-get-unique-name", 1, Some(1), upper_subr_0719),
+    ("dbus-get-unique-name", 1, Some(1), upper_subr_0724),
     #[cfg(neomacs_have_dbus)]
-    ("dbus-message-internal", 3, None, upper_subr_0720),
+    ("dbus-message-internal", 3, None, upper_subr_0725),
     #[cfg(neomacs_have_dbus)]
-    ("dbus--fd-open", 1, Some(1), upper_subr_0721),
+    ("dbus--fd-open", 1, Some(1), upper_subr_0726),
     #[cfg(neomacs_have_dbus)]
-    ("dbus--fd-close", 1, Some(1), upper_subr_0722),
+    ("dbus--fd-close", 1, Some(1), upper_subr_0727),
     #[cfg(neomacs_have_dbus)]
-    ("dbus--registered-fds", 0, Some(0), upper_subr_0723),
+    ("dbus--registered-fds", 0, Some(0), upper_subr_0728),
     // host-cfg: sqlite
-    ("sqlite-open", 0, Some(3), upper_subr_0724),
+    ("sqlite-open", 0, Some(3), upper_subr_0729),
     // host-cfg: sqlite
-    ("sqlite-close", 1, Some(1), upper_subr_0725),
+    ("sqlite-close", 1, Some(1), upper_subr_0730),
     // host-cfg: sqlite
-    ("sqlite-execute", 2, Some(3), upper_subr_0726),
+    ("sqlite-execute", 2, Some(3), upper_subr_0731),
     // host-cfg: sqlite
-    ("sqlite-select", 2, Some(4), upper_subr_0727),
+    ("sqlite-select", 2, Some(4), upper_subr_0732),
     // host-cfg: sqlite
-    ("sqlite-execute-batch", 2, Some(2), upper_subr_0728),
+    ("sqlite-execute-batch", 2, Some(2), upper_subr_0733),
     // host-cfg: sqlite
-    ("sqlite-transaction", 1, Some(1), upper_subr_0729),
+    ("sqlite-transaction", 1, Some(1), upper_subr_0734),
     // host-cfg: sqlite
-    ("sqlite-commit", 1, Some(1), upper_subr_0730),
+    ("sqlite-commit", 1, Some(1), upper_subr_0735),
     // host-cfg: sqlite
-    ("sqlite-rollback", 1, Some(1), upper_subr_0731),
+    ("sqlite-rollback", 1, Some(1), upper_subr_0736),
     // host-cfg: sqlite
-    ("sqlite-pragma", 2, Some(2), upper_subr_0732),
+    ("sqlite-pragma", 2, Some(2), upper_subr_0737),
     // host-cfg: sqlite
-    ("sqlite-load-extension", 2, Some(2), upper_subr_0733),
+    ("sqlite-load-extension", 2, Some(2), upper_subr_0738),
     // host-cfg: sqlite
-    ("sqlite-next", 1, Some(1), upper_subr_0734),
+    ("sqlite-next", 1, Some(1), upper_subr_0739),
     // host-cfg: sqlite
-    ("sqlite-columns", 1, Some(1), upper_subr_0735),
+    ("sqlite-columns", 1, Some(1), upper_subr_0740),
     // host-cfg: sqlite
-    ("sqlite-more-p", 1, Some(1), upper_subr_0736),
+    ("sqlite-more-p", 1, Some(1), upper_subr_0741),
     // host-cfg: sqlite
-    ("sqlite-finalize", 1, Some(1), upper_subr_0737),
+    ("sqlite-finalize", 1, Some(1), upper_subr_0742),
     // host-cfg: sqlite
-    ("sqlite-version", 0, Some(0), upper_subr_0738),
-    ("sqlitep", 1, Some(1), upper_subr_0739),
-    ("sqlite-available-p", 0, Some(0), upper_subr_0740),
-    ("fontp", 1, Some(2), upper_subr_0741),
-    ("font-spec", 0, None, upper_subr_0742),
-    ("font-get", 2, Some(2), upper_subr_0743),
-    ("font-face-attributes", 1, Some(2), upper_subr_0744),
-    ("font-put", 3, Some(3), upper_subr_0745),
-    ("list-fonts", 1, Some(4), upper_subr_0746),
-    ("font-family-list", 0, Some(1), upper_subr_0747),
-    ("find-font", 1, Some(2), upper_subr_0748),
-    ("font-xlfd-name", 1, Some(3), upper_subr_0749),
-    ("clear-font-cache", 0, Some(0), upper_subr_0750),
-    ("font-shape-gstring", 2, Some(2), upper_subr_0751),
-    ("font-variation-glyphs", 2, Some(2), upper_subr_0752),
-    ("internal-char-font", 1, Some(2), upper_subr_0753),
-    ("close-font", 1, Some(2), upper_subr_0754),
-    ("query-font", 1, Some(1), upper_subr_0755),
-    ("font-get-glyphs", 3, Some(4), upper_subr_0756),
-    ("font-has-char-p", 2, Some(3), upper_subr_0757),
-    ("font-match-p", 2, Some(2), upper_subr_0758),
-    ("font-at", 1, Some(3), upper_subr_0759),
-    ("font-info", 1, Some(2), upper_subr_0760),
-    ("neomacs--effect-set", 1, None, upper_subr_0761),
-    ("neomacs-effect-get", 1, Some(1), upper_subr_0762),
-    ("neomacs--effects-apply", 1, Some(1), upper_subr_0763),
-    ("neomacs-effect-schema", 1, Some(1), upper_subr_0764),
-    ("neomacs-effect-names", 0, Some(1), upper_subr_0765),
-    ("neomacs-set-modifier-policy", 0, Some(0), upper_subr_0766),
-    ("neomacs-set-scroll-indicators", 1, Some(1), upper_subr_0767),
-    ("neomacs-set-extra-spacing", 2, Some(2), upper_subr_0768),
+    ("sqlite-version", 0, Some(0), upper_subr_0743),
+    ("sqlitep", 1, Some(1), upper_subr_0744),
+    ("sqlite-available-p", 0, Some(0), upper_subr_0745),
+    ("fontp", 1, Some(2), upper_subr_0746),
+    ("font-spec", 0, None, upper_subr_0747),
+    ("font-get", 2, Some(2), upper_subr_0748),
+    ("font-face-attributes", 1, Some(2), upper_subr_0749),
+    ("font-put", 3, Some(3), upper_subr_0750),
+    ("list-fonts", 1, Some(4), upper_subr_0751),
+    ("font-family-list", 0, Some(1), upper_subr_0752),
+    ("find-font", 1, Some(2), upper_subr_0753),
+    ("font-xlfd-name", 1, Some(3), upper_subr_0754),
+    ("clear-font-cache", 0, Some(0), upper_subr_0755),
+    ("font-shape-gstring", 2, Some(2), upper_subr_0756),
+    ("font-variation-glyphs", 2, Some(2), upper_subr_0757),
+    ("internal-char-font", 1, Some(2), upper_subr_0758),
+    ("close-font", 1, Some(2), upper_subr_0759),
+    ("query-font", 1, Some(1), upper_subr_0760),
+    ("font-get-glyphs", 3, Some(4), upper_subr_0761),
+    ("font-has-char-p", 2, Some(3), upper_subr_0762),
+    ("font-match-p", 2, Some(2), upper_subr_0763),
+    ("font-at", 1, Some(3), upper_subr_0764),
+    ("font-info", 1, Some(2), upper_subr_0765),
+    ("neomacs--effect-set", 1, None, upper_subr_0766),
+    ("neomacs-effect-get", 1, Some(1), upper_subr_0767),
+    ("neomacs--effects-apply", 1, Some(1), upper_subr_0768),
+    ("neomacs-effect-schema", 1, Some(1), upper_subr_0769),
+    ("neomacs-effect-names", 0, Some(1), upper_subr_0770),
+    ("neomacs-set-modifier-policy", 0, Some(0), upper_subr_0771),
+    ("neomacs-set-scroll-indicators", 1, Some(1), upper_subr_0772),
+    ("neomacs-set-extra-spacing", 2, Some(2), upper_subr_0773),
 ];

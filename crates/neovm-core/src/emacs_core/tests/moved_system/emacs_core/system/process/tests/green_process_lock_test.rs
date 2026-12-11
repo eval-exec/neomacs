@@ -25,12 +25,45 @@ fn splice_gated_sigstop(form: &str) -> String {
     form.replace("GATED_SIGSTOP_SHELL", gated_sigstop_shell())
 }
 
-/// Dup `m2-p`'s stdin and write `go\n` when the pump enters its physical wait.
+/// `go\n` writer for the first `PumpHandoff` physical block after arming.
+struct M2OnEnter {
+    hook: Box<dyn FnOnce() + Send>,
+    /// `process-status` name sampled before `go` is written. `None` until the
+    /// hook fires, and on hosts that have no `/proc` stat line.
+    status_at_fire: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+}
+
+/// Linux `/proc/<pid>/stat` state as the Emacs status name this row prints.
+///
+/// A child blocked in `read` is `S` and `process-status` is `run`. `T`/`t`
+/// is stopped, which `process-status` reports as `stop`.
+#[cfg(target_os = "linux")]
+fn linux_child_status_name(pid: u32) -> String {
+    let text = match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(text) => text,
+        Err(_) => return "missing".to_string(),
+    };
+    // `comm` is wrapped in parentheses and may itself contain ')'.
+    let Some(paren) = text.rfind(')') else {
+        return "missing".to_string();
+    };
+    let state = text[paren + 1..].split_whitespace().next().unwrap_or("");
+    match state {
+        "R" | "S" | "D" => "run".to_string(),
+        "T" | "t" => "stop".to_string(),
+        "" => "missing".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Dup `m2-p`'s stdin and write `go\n` when the delayed-selection wait blocks.
 ///
 /// Lisp cannot send during that wait: Main is inside `MainNativePump::run`.
 /// Sending earlier stops the child before `SIGNAL_KEY` is this wait's to drain.
+/// The action is bound to that request, so an earlier pump wait does not
+/// write `go`. The sample is taken before the write.
 #[cfg(unix)]
-fn m2_go_on_pump_enter(ev: &mut Context) -> Box<dyn FnOnce() + Send> {
+fn m2_go_on_pump_enter(ev: &mut Context) -> M2OnEnter {
     use neovm_system::emacs_core::process::reap::ChildOwnershipIo;
     use std::os::fd::{AsFd, OwnedFd};
     let id = ev
@@ -38,22 +71,37 @@ fn m2_go_on_pump_enter(ev: &mut Context) -> Box<dyn FnOnce() + Send> {
         .expect("m2-p bound")
         .as_process_id()
         .expect("m2-p is a process");
-    let stdin = ev
-        .processes()
-        .get(id)
-        .and_then(|proc| proc.live_io().child().stdin())
-        .expect("m2 child stdin");
+    let proc = ev.processes().get(id).expect("m2 process");
+    let pid = proc.os_pid.expect("m2 os pid");
+    let stdin = proc.live_io().child().stdin().expect("m2 child stdin");
     let fd: OwnedFd = stdin.as_fd().try_clone_to_owned().expect("dup m2 stdin");
-    Box::new(move || {
+    let status_at_fire = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let slot = std::sync::Arc::clone(&status_at_fire);
+    let hook = Box::new(move || {
+        #[cfg(target_os = "linux")]
+        {
+            *slot.lock().expect("m2 status") = Some(linux_child_status_name(pid));
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (&slot, pid);
+        }
         use std::io::Write;
         let mut file = std::fs::File::from(fd);
         let _ = file.write_all(b"go\n");
-    })
+    });
+    M2OnEnter {
+        hook,
+        status_at_fire,
+    }
 }
 
 #[cfg(not(unix))]
-fn m2_go_on_pump_enter(_ev: &mut Context) -> Box<dyn FnOnce() + Send> {
-    Box::new(|| {})
+fn m2_go_on_pump_enter(_ev: &mut Context) -> M2OnEnter {
+    M2OnEnter {
+        hook: Box::new(|| {}),
+        status_at_fire: std::sync::Arc::new(std::sync::Mutex::new(None)),
+    }
 }
 
 fn green_context() -> Context {
@@ -2154,7 +2202,12 @@ fn p2b_r12_m1_parallel_worker_observes_child_stop_while_main_sits_for() {
 ///
 /// `go\n` is not sent from Lisp. Main cannot run Lisp while it is inside the
 /// pump, and a send before `neomacs-clipboard-get` stops the child before
-/// this wait. The dup'd stdin is written from the pump's physical-block hook.
+/// this wait. The dup'd stdin is written from the physical block of the
+/// wait that still has the delayed-selection request pending. An earlier
+/// pump wait does not take that action. The hook records the child as
+/// `run` before the write, so a wait that finds the child already stopped
+/// cannot keep this coverage. The setup form's `unwind-protect` deletes
+/// `m2-p` when setup exits early.
 #[test]
 fn p2b_r12_m2_host_service_pump_after_sigchld_does_not_spin() {
     let mut ev = green_context();
@@ -2174,39 +2227,45 @@ fn p2b_r12_m2_host_service_pump_after_sigchld_does_not_spin() {
                    m2-sh-ready nil
                    m2-wait-res nil
                    m2-p nil
-                   m2-wait nil)
-             (setq m2-p (make-process
-                         :name "m2-stop"
-                         :connection-type 'pipe
-                         :command '("sh" "-c" "GATED_SIGSTOP_SHELL")
-                         :filter (lambda (_proc chunk)
-                                   (when (string-match-p "READY" chunk)
-                                     (setq m2-sh-ready t)))))
-             (let ((deadline (+ (float-time) 5.0)))
-               (while (and (null m2-sh-ready) (< (float-time) deadline))
-                 (accept-process-output m2-p 0.1)))
-             (unless m2-sh-ready
-               (error "m2 child shell did not signal READY"))
-             (set-process-filter m2-p nil)
-             (set-process-thread m2-p nil)
-             (setq m2-wait (make-thread
-                            (lambda ()
-                              (setq m2-ready t)
-                              (let ((t0 (float-time)))
-                                (accept-process-output m2-p 3)
-                                (setq m2-wait-res
-                                      (list (process-status m2-p)
-                                            (< (- (float-time) t0) 1.2)))))
-                            "m2-wait-W"))
-             (while (null m2-ready) (thread-yield))
-             t)"#,
+                   m2-wait nil
+                   m2-setup-ok nil)
+             (unwind-protect
+                 (progn
+                   (setq m2-p (make-process
+                               :name "m2-stop"
+                               :connection-type 'pipe
+                               :command '("sh" "-c" "GATED_SIGSTOP_SHELL")
+                               :filter (lambda (_proc chunk)
+                                         (when (string-match-p "READY" chunk)
+                                           (setq m2-sh-ready t)))))
+                   (let ((deadline (+ (float-time) 5.0)))
+                     (while (and (null m2-sh-ready) (< (float-time) deadline))
+                       (accept-process-output m2-p 0.1)))
+                   (unless m2-sh-ready
+                     (error "m2 child shell did not signal READY"))
+                   (set-process-filter m2-p nil)
+                   (set-process-thread m2-p nil)
+                   (setq m2-wait (make-thread
+                                  (lambda ()
+                                    (setq m2-ready t)
+                                    (let ((t0 (float-time)))
+                                      (accept-process-output m2-p 3)
+                                      (setq m2-wait-res
+                                            (list (process-status m2-p)
+                                                  (< (- (float-time) t0) 1.2)))))
+                                  "m2-wait-W"))
+                   (while (null m2-ready) (thread-yield))
+                   (setq m2-setup-ok t))
+               (unless m2-setup-ok
+                 (when m2-p (delete-process m2-p))))
+             m2-setup-ok)"#,
         ),
     );
     assert_eq!(setup, "t", "m2 setup failed: {setup}");
     let on_enter = m2_go_on_pump_enter(&mut ev);
     ev.green_install_delayed_selection_pump_for_test(
         std::time::Duration::from_millis(500),
-        Some(on_enter),
+        Some(on_enter.hook),
     );
     let blocks_before = ev.green_main_native_block_entries_for_test();
     let out = eval_lexical(
@@ -2220,6 +2279,15 @@ fn p2b_r12_m2_host_service_pump_after_sigchld_does_not_spin() {
     );
     let blocks_delta = ev.green_main_native_block_entries_for_test() - blocks_before;
     eprintln!("[p2b_r12_m2] GREEN main_native_blocks_delta={blocks_delta} (bound: <= 16)");
+    let status_at_fire = on_enter.status_at_fire.lock().expect("m2 status").clone();
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        status_at_fire.as_deref(),
+        Some("run"),
+        "M2: the delayed-selection wait fires the hook while the child is still run (saw {status_at_fire:?})"
+    );
+    #[cfg(not(target_os = "linux"))]
+    let _ = status_at_fire;
     assert_eq!(out, r#"("m2-pump-ok" (stop t))"#);
     assert!(
         blocks_delta > 0 && blocks_delta <= 16,
