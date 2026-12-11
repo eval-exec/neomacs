@@ -98,6 +98,7 @@ impl RenderApp {
             return;
         }
         self.poll_frame();
+        super::frame_windows::trace_resize("present_withheld after poll");
         let now = neomacs_display_protocol::frame_time::observe_platform_now();
         let frame_ids: Vec<u64> = self
             .frame_windows
