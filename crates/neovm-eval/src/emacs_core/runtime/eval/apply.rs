@@ -1847,6 +1847,25 @@ impl Context {
             unsafe { self.specpdl.set_len(count) };
             return result;
         }
+        self.unbind_plain_suffix_or_full(count, result)
+    }
+
+    /// Unwind a `let` / `let*` whose suffix is only plain untrapped bindings
+    /// and the one saved lexical environment, with GNU `do_one_unbind`'s
+    /// `SET_SYMBOL_VAL` arm ([`Self::pop_simple_specpdl_suffix`]).
+    ///
+    /// A quit flag or a nonlocal exit stays on [`Self::unbind_to_with_result`],
+    /// which suspends quit and runs cleanup. The plain pop stops at the first
+    /// entry it cannot restore, and that remainder takes the same unwinder.
+    #[inline(never)]
+    #[doc(hidden)]
+    pub fn unbind_plain_suffix_or_full(&mut self, count: usize, result: EvalResult) -> EvalResult {
+        if result.is_ok() && self.quit_flag_value().is_nil() {
+            self.pop_simple_specpdl_suffix(count);
+            if self.specpdl.len() <= count {
+                return result;
+            }
+        }
         self.unbind_to_with_result(count, result)
     }
 

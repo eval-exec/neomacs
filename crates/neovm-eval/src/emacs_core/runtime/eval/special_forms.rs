@@ -519,16 +519,24 @@ impl Context {
                     ));
                 };
                 let value = context.bc_buf[temps_base + index];
+                // GNU `specbind` (`src/eval.c`) takes the PLAINVAL arm before
+                // `do_specbind` ever looks at `trapped_write`. A plain
+                // untrapped cell is not `SYMBOL_NOWRITE`, so the
+                // setting-constant check is unreachable for it. NoWrite
+                // (nil, t, a keyword) refuses the swap and still hits it.
+                let lexical = lexenv_is_active(new_lexenv)
+                    && !context.obarray.is_special_id(id)
+                    && !context.lexenv_declares_special_cached_in(context.lexenv, id);
+                if !lexical && context.specbind_plain_untrapped_fast(id, value) {
+                    continue;
+                }
                 if let Some(name) = let_constant_error_name(&context.obarray, id, value) {
                     return Err(signal(
                         LispCondition::SettingConstant,
                         vec![Value::from_sym_id(intern(name.as_ref()))],
                     ));
                 }
-                if lexenv_is_active(new_lexenv)
-                    && !context.obarray.is_special_id(id)
-                    && !context.lexenv_declares_special_cached_in(context.lexenv, id)
-                {
+                if lexical {
                     let pair = Value::make_cons(Value::from_sym_id(id), value);
                     new_lexenv = Value::make_cons(pair, new_lexenv);
                     // make_cons cannot collect or run Lisp, including region
@@ -678,16 +686,24 @@ impl Context {
                 };
                 context.set_eval_temp_root_slot(val_temp_slot, value);
 
+                // Same PLAINVAL shortcut as `let`: the swap refuses NoWrite,
+                // so a constant still reaches `let_constant_error_name`.
+                let lexical = use_lexical
+                    && !context.obarray.is_special_id(id)
+                    && !context.lexenv_declares_special_cached_in(context.lexenv, id);
+                if !lexical && context.specbind_plain_untrapped_fast(id, value) {
+                    bindings = bindings.cons_cdr();
+                    cycle.check(bindings)?;
+                    context.set_eval_temp_root_slot(tortoise_slot, cycle.tortoise());
+                    continue;
+                }
                 if let Some(name) = let_constant_error_name(&context.obarray, id, value) {
                     return Err(signal(
                         LispCondition::SettingConstant,
                         vec![Value::from_sym_id(intern((&name).as_ref()))],
                     ));
                 }
-                if use_lexical
-                    && !context.obarray.is_special_id(id)
-                    && !context.lexenv_declares_special_cached_in(context.lexenv, id)
-                {
+                if lexical {
                     // Matches GNU Flet_star (eval.c:1113-1120):
                     // Direct cons onto Vinternal_interpreter_environment.
                     // The first lexical binding saves the entry env;
@@ -727,7 +743,7 @@ impl Context {
 
         // GNU FletX (eval.c:1129) reads XCDR(args) only after bindings.
         let result = context.sf_progn_value(tail.cons_cdr());
-        let result = context.unbind_to_with_result(specpdl_count, result);
+        let result = context.unbind_plain_suffix_or_full(specpdl_count, result);
         context.set_eval_temp_root_slot(tail_slot, Value::NIL);
         result
     }
