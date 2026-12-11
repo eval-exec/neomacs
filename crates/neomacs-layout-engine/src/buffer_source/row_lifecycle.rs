@@ -336,7 +336,7 @@ impl BufferSourceHscrollSkipAction {
     >(
         self,
         render_context: BufferSyntheticTextRenderContext<'ctx>,
-        row_geometry: &'ctx DisplayRowGeometryState,
+        row_geometry: &'ctx mut DisplayRowGeometryState,
         source_render: &mut TextRowSourceRenderState<'_, FS>,
         mut row_progress: DisplaySourceRowProgressState<'_>,
         content_x: f32,
@@ -1260,7 +1260,7 @@ impl<'a> BufferSourceHscrollSkipRenderContext<'a> {
         let BufferSourceLoopMutableState {
             progress,
             mut row_carryover,
-            row_build,
+            mut row_build,
             source_render,
             row_source_start,
             cursor_info,
@@ -1682,7 +1682,7 @@ impl<'a> BufferSourceSelectiveDisplayTailRenderRequest<'a> {
         let BufferSourceLoopMutableState {
             mut progress,
             source_render,
-            row_build,
+            mut row_build,
             mut row_carryover,
             row_source_start,
             row_y_positions,
@@ -2429,7 +2429,7 @@ impl BufferSourceSelectiveDisplayLineTailMarker {
     pub(crate) fn append_to_text_row_and_apply<'ctx, FS: crate::neovm_bridge::FaceServices>(
         self,
         render_context: BufferSyntheticTextRenderContext<'ctx>,
-        row_geometry: &'ctx DisplayRowGeometryState,
+        row_geometry: &'ctx mut DisplayRowGeometryState,
         source_render: &mut TextRowSourceRenderState<'_, FS>,
         mut row_progress: DisplaySourceRowProgressState<'_>,
         ellipsis_text: Option<&str>,
@@ -3515,16 +3515,26 @@ impl BufferSourceLineBreakSourceAction {
 
 pub(crate) fn append_synthetic_request_to_text_row<'ctx, FS: crate::neovm_bridge::FaceServices>(
     render_context: BufferSyntheticTextRenderContext<'ctx>,
-    row_geometry: &'ctx DisplayRowGeometryState,
+    row_geometry: &'ctx mut DisplayRowGeometryState,
     source_render: &mut TextRowSourceRenderState<'_, FS>,
     row_progress: &mut DisplaySourceRowProgressState<'_>,
     request: SyntheticTextAppendRequest,
 ) {
+    // `render_request_to_text_row` consumes its context. Clone so the fold
+    // below can still see the face attempt. GNU `gui_produce_glyphs`
+    // (`src/xdisp.c:34356`) maxes every produced glyph, including a
+    // selective-display ellipsis and the hscroll `$`. Those markers are
+    // appended after earlier glyphs have replaced the frame seed, and finish
+    // publishes this geometry. Without the fold a taller default-face marker
+    // is dropped.
     let Some(progress) =
-        render_context.render_request_to_text_row(source_render, row_geometry, request)
+        render_context
+            .clone()
+            .render_request_to_text_row(source_render, row_geometry, request)
     else {
         return;
     };
+    render_context.fold_visible_glyph_extents_into_row(source_render, row_geometry);
     row_progress.apply_position(progress.end());
 }
 
@@ -3533,7 +3543,7 @@ pub(crate) fn append_hscroll_truncation_marker_to_text_row<
     FS: crate::neovm_bridge::FaceServices,
 >(
     render_context: BufferSyntheticTextRenderContext<'ctx>,
-    row_geometry: &'ctx DisplayRowGeometryState,
+    row_geometry: &'ctx mut DisplayRowGeometryState,
     source_render: &mut TextRowSourceRenderState<'_, FS>,
     row_progress: &mut DisplaySourceRowProgressState<'_>,
     content_x: f32,

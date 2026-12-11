@@ -173,6 +173,18 @@ fn produced_glyph_row_heights_match_gnu_on_x11() {
         row_px(gnu, "line-height-t", "lph") < default_h,
         "GNU line-height t keeps the newline from raising a short row: {gnu}"
     );
+    // Selective-display dots and the hscroll `$` are produced glyphs. GNU
+    // `gui_produce_glyphs` (`src/xdisp.c:34356`) maxes them into the row.
+    // The Greek body is a shorter fontset font; the markers stay the default
+    // face, so both rows are taller than `sd2-body`.
+    assert!(
+        row_px(gnu, "sd2", "lph") > row_px(gnu, "sd2-body", "lph"),
+        "GNU selective-display dots use the default face and raise the short Greek row: {gnu}"
+    );
+    assert!(
+        row_px(gnu, "hscroll-marker", "lph") > row_px(gnu, "sd2-body", "lph"),
+        "GNU hscroll $ is the default face and raises the short Greek row: {gnu}"
+    );
     assert_eq!(
         results[1]["produced-row"], results[0]["produced-row"],
         "produced row metrics differ from GNU 31.1"

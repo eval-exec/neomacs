@@ -1613,7 +1613,7 @@ fn buffer_hscroll_skip_action_appends_left_truncation_marker_and_marks_row() {
         DisplayTabPolicy::every(8),
         DisplayRowLineWrap::Truncate,
     );
-    let geometry = DisplayRowGeometryState::new(0, 0.0, 0.0, 16.0, 12.0);
+    let mut geometry = DisplayRowGeometryState::new(0, 0.0, 0.0, 16.0, 12.0);
     let mut x = 0.0;
     let mut col = 0;
     let mut source_render = text_row_source_render_state(
@@ -1639,7 +1639,7 @@ fn buffer_hscroll_skip_action_appends_left_truncation_marker_and_marks_row() {
             DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
             face_attempt.clone(),
         ),
-        &geometry,
+        &mut geometry,
         &mut source_render,
         DisplaySourceRowProgressState::new(&mut x, &mut col),
         0.0,

@@ -110,7 +110,10 @@ Buffer `line-spacing' is added by the iterator (`src/xdisp.c:3336')."
   (erase-buffer)
   (remove-overlays)
   (setq-local truncate-lines t
-              line-spacing nil)
+              line-spacing nil
+              selective-display nil
+              auto-hscroll-mode t)
+  (set-window-hscroll nil 0)
   (funcall setup)
   (goto-char (point-min))
   (redisplay t)
@@ -163,7 +166,36 @@ and a `line-height' text property."
     (line-height-t . ,(lph-row-probe
                        (lambda ()
                          (insert (propertize "Abc" 'face '(:height 0.7)) "\n")
-                         (put-text-property 4 5 'line-height t))))))
+                         (put-text-property 4 5 'line-height t))))
+    ;; GNU `handle_stop` (`src/xdisp.c:4200`) saves the preceding face for a
+    ;; selective-display ellipsis, and `gui_produce_glyphs` (`src/xdisp.c:34356`)
+    ;; still maxes those dots. The dots are the default face's ASCII font.
+    ;; U+03B1..U+03B2 come from a shorter fontset font inside that same face,
+    ;; so a `:height` spec on the Greek text would shrink the dots too.
+    (sd2-body . ,(lph-with-short-greek-fontset
+                  (lambda () (insert "αβ"))))
+    (sd2 . ,(lph-with-short-greek-fontset
+             (lambda ()
+               (setq-local selective-display t)
+               (insert "αβ\rhidden\nαβ"))))
+    ;; The hscroll `$` is the buffer default face (`produce_special_glyphs`),
+    ;; not the preceding fallback character.
+    (hscroll-marker . ,(lph-with-short-greek-fontset
+                        (lambda ()
+                          (setq-local auto-hscroll-mode nil)
+                          (insert (make-string 40 ?α) "\n")
+                          (set-window-hscroll nil 2))))))
+
+(defun lph-with-short-greek-fontset (setup)
+  "Measure SETUP with Noto Sans Mono CJK SC at 10pt and Hack for U+03B1..U+03B2."
+  (let ((saved (frame-parameter nil 'font)))
+    (set-frame-font (font-spec :family "Noto Sans Mono CJK SC" :size 10.0) nil t)
+    (set-fontset-font t '(#x3b1 . #x3b2) (font-spec :family "Hack"))
+    (unwind-protect
+        (lph-row-probe setup)
+      (set-fontset-font t '(#x3b1 . #x3b2) nil)
+      (when saved
+        (set-frame-font saved nil t)))))
 
 (defun lph-hscroll-case (name)
   (pcase name
