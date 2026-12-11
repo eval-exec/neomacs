@@ -14083,6 +14083,21 @@ fn overlay_modification_hooks_are_collected_after_before_change_functions() {
     assert_eq!(result, "OK ((new nil 2 3 nil) (new t 2 2 1))");
 }
 
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../neovm-oracle-tests/tests/change_hook_contract.rs"
+));
+
+#[test]
+fn overlay_modification_hooks_see_fetched_positions_after_an_insert() {
+    crate::test_utils::init_test_tracing();
+    // GNU `report_overlay_modification (FETCH_START, FETCH_END)` after
+    // before-change-functions (insdel.c:2357-2361). Inserting two characters
+    // at the start moves a deletion of 2..5 to 4..7.
+    let result = eval_one(OVERLAY_FETCH_AFTER_INSERT);
+    assert_eq!(result, OVERLAY_FETCH_AFTER_INSERT_OK);
+}
+
 #[test]
 fn deleting_before_a_large_overlay_suffix_does_not_enumerate_every_overlay() {
     crate::test_utils::init_test_tracing();

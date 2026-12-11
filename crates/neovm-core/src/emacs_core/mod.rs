@@ -504,6 +504,10 @@ mod architecture_value_display_hook_guard_test;
 mod architecture_hook_walker_guard_test;
 
 #[cfg(test)]
+#[path = "tests/architecture/modification_lease_guard_test.rs"]
+mod architecture_modification_lease_guard_test;
+
+#[cfg(test)]
 #[path = "tests/architecture/in_flight_registry_guard_test.rs"]
 mod architecture_in_flight_registry_guard_test;
 

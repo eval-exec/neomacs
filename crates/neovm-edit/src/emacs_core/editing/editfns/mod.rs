@@ -757,74 +757,60 @@ fn run_before_change_hooks<H: crate::emacs_core::edit_host::EditHost>(
     let specpdl_count = host.specpdl_index();
     host.try_specbind_or_unwind_to(specpdl_count, inhibit_modification_hooks_symbol(), Value::T)?;
     let roots = host.save_specpdl_roots();
-    let mut start_end_markers: Option<(Value, Value)> = None;
+    // The lease owns PRESERVE_VALUE: the start and end markers, created
+    // before first-change-hook / before-change-functions, and the FETCH
+    // positions every hook receives (insdel.c:2310-2361).
+    let mut lease = ModificationLease::begin(current_id);
     let result = (|| -> Result<(), Flow> {
-        // GNU `signal_before_change` PRESERVE_START_END: before it runs
-        // `first-change-hook` or `before-change-functions` it creates two
-        // markers (insertion type nil) at the change's start and end. A
-        // deletion the callbacks make over the range records
-        // `(MARKER . ADJUSTMENT)` undo entries for them (ERT
-        // `delete-region-undo-markers-2`); they are unchained once the
-        // callbacks return normally, so the change's own deletion records
-        // none. On a non-local exit GNU keeps them chained (insdel.c
-        // 2363-2368), so a caught error leaves them in the buffer.
-        let mut preserve_start_end = |host: &mut H| {
-            if start_end_markers.is_none() {
-                let start = crate::emacs_core::marker::make_registered_buffer_marker(
-                    &mut host.edit_and_vars().0.buffers,
-                    current_id,
-                    range.char_start().to_lisp(),
-                    false,
-                );
-                host.push_specpdl_root(start);
-                let end = crate::emacs_core::marker::make_registered_buffer_marker(
-                    &mut host.edit_and_vars().0.buffers,
-                    current_id,
-                    range.char_end().to_lisp(),
-                    false,
-                );
-                host.push_specpdl_root(end);
-                start_end_markers = Some((start, end));
-            }
-        };
         if run_first_change && hook_symbol_value_truthy(host, first_change_hook_symbol()) {
-            preserve_start_end(host);
+            lease.preserve_start_end(host, range);
         }
         if run_first_change {
             run_named_hook_without_reset(host, first_change_hook_symbol(), &[])?;
         }
         if hook_symbol_value_truthy(host, before_change_functions_symbol()) {
-            preserve_start_end(host);
+            lease.preserve_start_end(host, range);
         }
-        // GNU passes FETCH_START/FETCH_END: `Fmarker_position` of the markers
-        // after `first-change-hook` ran (insdel.c 2277-2281, 2350-2351), which
-        // is nil for a marker that points nowhere (its buffer killed, or the
-        // hook detached it).
-        let fetch = |marker: &Value| match crate::emacs_core::marker::marker_logical_fields(marker)
-        {
-            Some((Some(_), Some(position), _)) => Value::fixnum(position.as_i64()),
-            _ => Value::NIL,
-        };
-        let hook_args = match start_end_markers {
-            Some((start, end)) => [fetch(&start), fetch(&end)],
-            None => [Value::fixnum(lisp_beg), Value::fixnum(lisp_end)],
-        };
+        // FETCH at the call (after first-change-hook). before-change-functions
+        // then run and may move the markers; overlay hooks fetch again.
+        let hook_args = [lease.fetch_start(lisp_beg), lease.fetch_end(lisp_end)];
         run_named_hook_reset_on_error(host, before_change_functions_symbol(), &hook_args)?;
 
-        host.edit_and_vars().0.last_overlay_modification_hooks = collect_overlay_change_hooks(
+        // GNU `report_overlay_modification (FETCH_START, FETCH_END, ...)`
+        // (insdel.c:2357-2361). The scan uses the post-hook character
+        // positions, not the numbers captured before the callbacks.
+        let fetch_start = lease.fetch_start(lisp_beg);
+        let fetch_end = lease.fetch_end(lisp_end);
+        let overlay_scan = match (fetch_start.as_fixnum(), fetch_end.as_fixnum()) {
+            (Some(beg), Some(end)) => host.edit_and_vars().0.buffers.current_buffer().map(|buf| {
+                (
+                    lisp_pos_to_byte(buf, LispCharPos1::new(beg)).get(),
+                    lisp_pos_to_byte(buf, LispCharPos1::new(end)).get(),
+                    beg == end,
+                )
+            }),
+            _ => None,
+        };
+        if let Some((byte_beg, byte_end, insertion)) = overlay_scan {
+            host.edit_and_vars().0.last_overlay_modification_hooks =
+                collect_overlay_change_hooks(host, byte_beg, byte_end, insertion);
+        } else {
+            // A detached marker makes FETCH nil. Do not scan with the stale
+            // pre-hook bytes; the hook arguments stay nil.
+            host.edit_and_vars().0.last_overlay_modification_hooks = Vec::new();
+        }
+        run_recorded_overlay_change_hooks(
             host,
-            byte_range.start().get(),
-            byte_range.end().get(),
-            byte_range.is_empty(),
-        );
-        run_recorded_overlay_change_hooks(host, Value::NIL, lisp_beg, lisp_end, None)?;
+            Value::NIL,
+            lease.fetch_start(lisp_beg),
+            lease.fetch_end(lisp_end),
+            None,
+        )?;
 
         Ok(())
     })();
-    if let (Some((start, end)), Ok(())) = (start_end_markers, &result) {
-        let buffers = &mut host.edit_and_vars().0.buffers;
-        crate::emacs_core::marker::unchain_marker(buffers, &start);
-        crate::emacs_core::marker::unchain_marker(buffers, &end);
+    if result.is_ok() {
+        lease.unchain_preserved(host);
     }
     host.restore_specpdl_roots(roots);
     host.unbind_to_with_result(specpdl_count, result.map(|()| Value::NIL))
@@ -1313,6 +1299,159 @@ pub(crate) fn signal_after_property_change<H: crate::emacs_core::edit_host::Edit
     )
 }
 
+/// One GNU buffer-text modification.
+///
+/// The lease owns the change range for the before-change phase: the
+/// PRESERVE_VALUE start and end markers, and the FETCH_START/FETCH_END
+/// positions handed to before-change-functions and overlay modification-hooks
+/// (insdel.c:2310-2361). `insert_coding_gap` is `prepare_to_modify_buffer
+/// (PT, PT, NULL)`, then `insert_from_gap` (point stays on the post-callback
+/// insertion position), then `signal_after_change`. Coding reads
+/// `deactivate-mark` in the caller's buffer at entry and writes that value
+/// into the destination (coding.c:8081, 8260, 8314, 8518).
+pub struct ModificationLease {
+    buffer_id: crate::buffer::BufferId,
+    /// Marker at the change start. `None` until PRESERVE_VALUE runs.
+    start_marker: Option<Value>,
+    /// Marker at the change end. `None` until PRESERVE_VALUE runs.
+    end_marker: Option<Value>,
+}
+
+impl ModificationLease {
+    fn begin(buffer_id: crate::buffer::BufferId) -> Self {
+        Self {
+            buffer_id,
+            start_marker: None,
+            end_marker: None,
+        }
+    }
+
+    /// GNU PRESERVE_START_END (insdel.c:2316-2335). Markers stay chained when
+    /// the before-change callbacks exit non-locally.
+    fn preserve_start_end<H: crate::emacs_core::edit_host::EditHost>(
+        &mut self,
+        host: &mut H,
+        range: TextEditRange,
+    ) {
+        if self.start_marker.is_some() {
+            return;
+        }
+        let start = crate::emacs_core::marker::make_registered_buffer_marker(
+            &mut host.edit_and_vars().0.buffers,
+            self.buffer_id,
+            range.char_start().to_lisp(),
+            false,
+        );
+        host.push_specpdl_root(start);
+        let end = crate::emacs_core::marker::make_registered_buffer_marker(
+            &mut host.edit_and_vars().0.buffers,
+            self.buffer_id,
+            range.char_end().to_lisp(),
+            false,
+        );
+        host.push_specpdl_root(end);
+        self.start_marker = Some(start);
+        self.end_marker = Some(end);
+    }
+
+    /// `Fmarker_position` of the preserved start, or the pre-hook position when
+    /// PRESERVE_VALUE did not run. A detached marker is nil (insdel.c:2277).
+    fn fetch_start(&self, fallback: i64) -> Value {
+        Self::fetch_marker(self.start_marker.as_ref(), fallback)
+    }
+
+    /// `Fmarker_position` of the preserved end. See [`Self::fetch_start`].
+    fn fetch_end(&self, fallback: i64) -> Value {
+        Self::fetch_marker(self.end_marker.as_ref(), fallback)
+    }
+
+    fn fetch_marker(marker: Option<&Value>, fallback: i64) -> Value {
+        match marker {
+            Some(marker) => match crate::emacs_core::marker::marker_logical_fields(marker) {
+                Some((Some(_), Some(position), _)) => Value::fixnum(position.as_i64()),
+                _ => Value::NIL,
+            },
+            None => Value::fixnum(fallback),
+        }
+    }
+
+    fn unchain_preserved<H: crate::emacs_core::edit_host::EditHost>(&self, host: &mut H) {
+        let (Some(start), Some(end)) = (self.start_marker, self.end_marker) else {
+            return;
+        };
+        let buffers = &mut host.edit_and_vars().0.buffers;
+        crate::emacs_core::marker::unchain_marker(buffers, &start);
+        crate::emacs_core::marker::unchain_marker(buffers, &end);
+    }
+
+    /// Insert `text` into `buffer_id` the way `decode_coding_object` inserts
+    /// into a different buffer. An empty string still runs both hooks and
+    /// still barfs when the buffer is read-only.
+    pub fn insert_coding_gap<H: crate::emacs_core::edit_host::EditHost>(
+        host: &mut H,
+        buffer_id: crate::buffer::BufferId,
+        text: &LispString,
+    ) -> Result<(), Flow> {
+        // GNU reads `Vdeactivate_mark` at entry, in the caller's buffer, and
+        // writes it back with the destination current (coding.c:8081/8260,
+        // 8314/8518). Reading after the switch would store the destination's
+        // own value.
+        let saved_mark = host.visible_variable_value_or_nil(deactivate_mark_symbol());
+        let saved_current = host.edit_and_vars().0.buffers.current_buffer_id();
+        let result = (|| {
+            host.set_current_buffer_unrecorded(buffer_id)?;
+            let byte_pos = host
+                .edit_and_vars()
+                .0
+                .buffers
+                .get(buffer_id)
+                .map(|buffer| buffer.point_emacs_byte_pos())
+                .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
+            signal_before_insertion_at_emacs_byte_pos(host, byte_pos)?;
+            host.set_current_buffer_unrecorded(buffer_id)?;
+            let at = host
+                .edit_and_vars()
+                .0
+                .buffers
+                .get(buffer_id)
+                .map(|buffer| buffer.point_anchor())
+                .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
+            if !text.is_empty() {
+                host.edit_and_vars()
+                    .0
+                    .buffers
+                    .insert_lisp_string_into_buffer(buffer_id, text)
+                    .ok_or_else(|| {
+                        signal("error", vec![Value::string("Selecting deleted buffer")])
+                    })?;
+                // insert_from_gap leaves PT at the insertion position when the
+                // gap was already there (insdel.c:1197). The storage insert
+                // advances point; put it back before after-change-functions.
+                host.edit_and_vars()
+                    .0
+                    .buffers
+                    .set_buffer_point_anchor(buffer_id, at)
+                    .ok_or_else(|| {
+                        signal("error", vec![Value::string("Selecting deleted buffer")])
+                    })?;
+            }
+            host.set_current_buffer_unrecorded(buffer_id)?;
+            signal_after_change_chars(
+                host,
+                at.char_pos(),
+                CharLen::ZERO,
+                CharLen::new(text.schars()),
+            )?;
+            host.set_variable(Value::from_sym_id(deactivate_mark_symbol()), saved_mark)?;
+            Ok(())
+        })();
+        if let Some(saved) = saved_current {
+            host.restore_current_buffer_if_live(saved);
+        }
+        result
+    }
+}
+
 /// Insert process or subsystem output into BUFFER-ID as one semantic edit.
 ///
 /// This is the ownership boundary for non-Lisp producers that already hold a
@@ -1715,14 +1854,20 @@ fn run_overlay_after_change_hooks<H: crate::emacs_core::edit_host::EditHost>(
     let _ = (beg, end);
     // GNU passes `t` for AFTER in the after-change phase and replays the
     // hook-list/overlay pairs recorded by the before-change scan.
-    run_recorded_overlay_change_hooks(host, Value::T, lisp_beg, lisp_end, Some(lisp_old_len))
+    run_recorded_overlay_change_hooks(
+        host,
+        Value::T,
+        Value::fixnum(lisp_beg),
+        Value::fixnum(lisp_end),
+        Some(lisp_old_len),
+    )
 }
 
 fn run_recorded_overlay_change_hooks<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
     after_flag: Value,
-    lisp_beg: i64,
-    lisp_end: i64,
+    lisp_beg: Value,
+    lisp_end: Value,
     lisp_old_len: Option<i64>,
 ) -> Result<(), Flow> {
     let hooks = host
@@ -1779,8 +1924,8 @@ fn call_overlay_hook_list<H: crate::emacs_core::edit_host::EditHost>(
     hook_list: Value,
     overlay: Value,
     after_flag: Value,
-    lisp_beg: i64,
-    lisp_end: i64,
+    lisp_beg: Value,
+    lisp_end: Value,
     lisp_old_len: Option<i64>,
 ) -> Result<(), Flow> {
     // A hook can unlink its own chain from the overlay plist (the
@@ -1795,12 +1940,7 @@ fn call_overlay_hook_list<H: crate::emacs_core::edit_host::EditHost>(
         while cursor.is_cons() {
             host.set_specpdl_root_slot(&cursor_slot, cursor);
             let func = cursor.cons_car();
-            let mut args = vec![
-                overlay,
-                after_flag,
-                Value::fixnum(lisp_beg),
-                Value::fixnum(lisp_end),
-            ];
+            let mut args = vec![overlay, after_flag, lisp_beg, lisp_end];
             if let Some(old_len) = lisp_old_len {
                 args.push(Value::fixnum(old_len));
             }

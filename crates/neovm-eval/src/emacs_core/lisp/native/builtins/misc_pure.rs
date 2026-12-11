@@ -301,10 +301,11 @@ fn message_dolog(
         // `insert_from_string` byte-level multibyte conversion (raw eight-bit
         // bytes preserved as raw-byte chars) instead of a lossy Rust-String
         // round-trip that would corrupt them.
-        let _ = ctx
-            .edit
-            .buffers
-            .insert_lisp_string_into_buffer(buf_id, &log_text);
+        let _ = neovm_edit::emacs_core::editfns::ModificationLease::insert_storage(
+            &mut ctx.edit.buffers,
+            buf_id,
+            &log_text,
+        );
         if termination == MessageLogTermination::Line {
             let _ = ctx.edit.buffers.insert_into_buffer(buf_id, "\n");
         }

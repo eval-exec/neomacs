@@ -28,6 +28,9 @@ mod oracle_buffer_local_completion;
 #[path = "oracle_circular_lists.rs"]
 mod oracle_circular_lists;
 
+#[path = "oracle_coding_change_hooks.rs"]
+mod oracle_coding_change_hooks;
+
 #[path = "oracle_coding_detection.rs"]
 mod oracle_coding_detection;
 
@@ -168,6 +171,9 @@ mod oracle_network_interface_info;
 
 #[path = "oracle_org_mode.rs"]
 mod oracle_org_mode;
+
+#[path = "oracle_overlay_modification_fetch.rs"]
+mod oracle_overlay_modification_fetch;
 
 #[path = "oracle_pixel_measurement.rs"]
 mod oracle_pixel_measurement;

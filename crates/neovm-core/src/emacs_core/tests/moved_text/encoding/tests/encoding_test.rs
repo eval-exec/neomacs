@@ -519,6 +519,63 @@ fn decode_coding_string_buffer_destination_inserts_without_moving_point() {
     assert_eq!(buf.point_emacs_byte_pos().get(), 0);
 }
 
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../neovm-oracle-tests/tests/change_hook_contract.rs"
+));
+
+#[test]
+fn coding_string_buffer_destination_runs_change_hooks() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    // GNU inserts the converted text through `insert_from_gap`, so the
+    // destination buffer's before/after-change functions run (insdel.c).
+    let got = fmt(&mut eval, CODING_STRING_BUFFER_HOOKS);
+    assert_eq!(got, CODING_STRING_BUFFER_HOOKS_OK);
+}
+
+#[test]
+fn deactivate_mark_from_caller_on_decode_into_other_buffer() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    // coding.c:8081 reads `Vdeactivate_mark` before switching buffers.
+    let got = fmt(&mut eval, DEACTIVATE_MARK_DECODE_OTHER);
+    assert_eq!(got, DEACTIVATE_MARK_OTHER_OK);
+}
+
+#[test]
+fn deactivate_mark_from_caller_on_encode_into_other_buffer() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let got = fmt(&mut eval, DEACTIVATE_MARK_ENCODE_OTHER);
+    assert_eq!(got, DEACTIVATE_MARK_OTHER_OK);
+}
+
+#[test]
+fn region_decode_into_other_buffer_keeps_previous_coding_system_in_hook() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    // coding.c:9496 publishes `last-coding-system-used` after the insert.
+    let got = fmt(&mut eval, REGION_DECODE_OTHER_CODING);
+    assert_eq!(got, REGION_DECODE_OTHER_CODING_OK);
+}
+
+#[test]
+fn region_encode_into_other_buffer_keeps_previous_coding_system_in_hook() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let got = fmt(&mut eval, REGION_ENCODE_OTHER_CODING);
+    assert_eq!(got, REGION_ENCODE_OTHER_CODING_OK);
+}
+
+#[test]
+fn region_decode_into_read_only_buffer_keeps_previous_coding_system() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let got = fmt(&mut eval, REGION_DECODE_OTHER_READONLY);
+    assert_eq!(got, REGION_DECODE_OTHER_READONLY_OK);
+}
+
 #[test]
 fn builtin_coding_string_helpers_accept_iso_8859_15_alias() {
     crate::test_utils::init_test_tracing();

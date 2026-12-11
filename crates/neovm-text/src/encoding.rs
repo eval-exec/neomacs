@@ -2123,7 +2123,6 @@ fn insert_coding_result<H: TextHost>(
     ctx: &mut H,
     buffer_id: neovm_edit::buffer::BufferId,
     text: &neovm_value::heap_types::LispString,
-    restore_point: Option<TextPositionAnchor>,
 ) -> Result<(), neovm_value::error::Flow> {
     // GNU `decode_coding_object`/`encode_coding_object` set `coding->dst_multibyte`
     // from the destination buffer's `enable-multibyte-characters` (coding.c:8144-8145),
@@ -2138,15 +2137,9 @@ fn insert_coding_result<H: TextHost>(
         .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?
         .get_multibyte();
     let stored = coding_result_for_buffer_multibyte(text, target_multibyte);
-    ctx.buffers_view_mut()
-        .insert_lisp_string_into_buffer(buffer_id, &stored)
-        .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
-    if let Some(point) = restore_point {
-        let _ = ctx
-            .buffers_view_mut()
-            .set_buffer_point_anchor(buffer_id, point);
-    }
-    Ok(())
+    // Gap insert: hooks see BEG = END = the post-callback point, after-change
+    // runs with point still there, and an empty result still notifies.
+    neovm_edit::emacs_core::editfns::ModificationLease::insert_coding_gap(ctx, buffer_id, &stored)
 }
 
 fn coding_string_destination(
@@ -7275,14 +7268,15 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
             vec![Value::symbol("stringp"), result],
         ));
     }
-    if entry.reports_coding_result() {
-        ctx.set_variable_by_name(
-            "last-coding-system-used",
-            Value::from_sym_id(reported_coding.symbol()),
-        );
-    }
-
     let Some(buffer_id) = destination else {
+        // No buffer hooks run on the string-return path. GNU still publishes
+        // last-coding-system-used after the conversion (coding.c:9643).
+        if entry.reports_coding_result() {
+            ctx.set_variable_by_name(
+                "last-coding-system-used",
+                Value::from_sym_id(reported_coding.symbol()),
+            );
+        }
         return Ok(result);
     };
     let result_text = result
@@ -7291,19 +7285,32 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
         .clone();
     if let Some(MuleDestination::Written(written)) = run.mule_destination.take() {
         written.finish(ctx, false)?;
+        if entry.reports_coding_result() {
+            ctx.set_variable_by_name(
+                "last-coding-system-used",
+                Value::from_sym_id(reported_coding.symbol()),
+            );
+        }
         return Ok(Value::fixnum(
             run.produced_chars()
                 .unwrap_or_else(|| result_text.schars() as i64),
         ));
     }
-    let restore_point = ctx.buffers().get(buffer_id).map(|buf| buf.point_anchor());
-    if restore_point.is_none() {
+    if ctx.buffers().get(buffer_id).is_none() {
         return Err(signal(
             "error",
             vec![Value::string("Selecting deleted buffer")],
         ));
     }
-    insert_coding_result(ctx, buffer_id, &result_text, restore_point)?;
+    insert_coding_result(ctx, buffer_id, &result_text)?;
+    // Hooks and a read-only barf must observe the previous value
+    // (coding.c:9643-9644). Publish only after the insertion returns.
+    if entry.reports_coding_result() {
+        ctx.set_variable_by_name(
+            "last-coding-system-used",
+            Value::from_sym_id(reported_coding.symbol()),
+        );
+    }
     let produced_chars = run
         .produced_chars()
         .unwrap_or_else(|| result_text.schars() as i64);
@@ -8112,6 +8119,12 @@ fn builtin_coding_region<H: TextHost>(
     } else {
         None
     };
+    // GNU `code_convert_region` publishes `last-coding-system-used` only after
+    // `decode_coding_object` / `encode_coding_object` returns (coding.c:9496).
+    // The inner conversion writes the name as it finishes; hold that write
+    // back across the other-buffer insert so the destination's hooks still
+    // see the previous value. The in-place path is lease stage 2.
+    let saved_last_coding = ctx.visible_variable_value_or_nil(intern("last-coding-system-used"));
     let conversion = transformed_region_string_in_context(
         ctx,
         source,
@@ -8239,22 +8252,28 @@ fn builtin_coding_region<H: TextHost>(
             Ok(Value::fixnum(produced_chars))
         }
         Some(Some(buffer_id)) => {
-            if let Some(written) = direct_written {
+            let published = ctx.visible_variable_value_or_nil(intern("last-coding-system-used"));
+            ctx.set_variable_by_name("last-coding-system-used", saved_last_coding);
+            let inserted = if let Some(written) = direct_written {
                 written.finish(ctx, false)?;
-                return Ok(Value::fixnum(
+                Ok(Value::fixnum(
                     hook_produced_chars.unwrap_or_else(|| result_text.schars() as i64),
-                ));
-            }
-            let restore_point = ctx.buffers().get(buffer_id).map(|buf| buf.point_anchor());
-            if restore_point.is_none() {
-                return Err(signal(
+                ))
+            } else if ctx.buffers().get(buffer_id).is_none() {
+                Err(signal(
                     "error",
                     vec![Value::string("Selecting deleted buffer")],
-                ));
+                ))
+            } else {
+                let produced_chars =
+                    hook_produced_chars.unwrap_or_else(|| result_text.schars() as i64);
+                insert_coding_result(ctx, buffer_id, &result_text)?;
+                Ok(Value::fixnum(produced_chars))
+            };
+            if inserted.is_ok() {
+                ctx.set_variable_by_name("last-coding-system-used", published);
             }
-            let produced_chars = hook_produced_chars.unwrap_or_else(|| result_text.schars() as i64);
-            insert_coding_result(ctx, buffer_id, &result_text, restore_point)?;
-            Ok(Value::fixnum(produced_chars))
+            inserted
         }
     }
 }
