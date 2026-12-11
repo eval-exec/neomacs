@@ -134,7 +134,62 @@ there -- the build system is meant to own them.
    that every member is owned by root and none is writable by group or others;
    see [File ownership](#file-ownership)). `build-linux` runs the same script
    with `--formats tar,appimage,deb`, which audits the `.deb` the same way and
-   checks its maintainer scripts.
+   checks its maintainer scripts. The same audit requires the dlopen
+   inventory below: the `.deb` control fields, the RPM soname dependencies,
+   and the libraries bundled into the AppImage.
+4. **`scripts/ci/check-deb-trixie.sh`** installs the `.deb` `build-linux` just
+   built into a clean `debian:trixie` container, runs `apt-get install -f`
+   with recommendations off, and requires `neomacs` to reach a known state
+   in `--batch`, in `-nw --batch`, and under Xvfb. A missing marker, or the
+   panic "could not be loaded", fails the release. Xvfb and the DejaVu fonts
+   are the harness, not package dependencies.
+
+## Libraries the binary opens with dlopen
+
+`dpkg-shlibdeps` and rpm's ELF autoreq see `DT_NEEDED` only. winit, wgpu and
+the image-color subrs open further libraries by name. A package built from
+the linked list alone installs, then panics on the first X11 display
+("Library libxkbcommon-x11.so could not be loaded", issue #980).
+
+The inventory lives in `scripts/lib/linux-dlopen-runtime.sh`. The `.deb`,
+RPM and AppImage packagers all read it. Do not add a one-off dependency in
+one of those scripts.
+
+Hard dependencies are what an X11 display opens: `libxkbcommon.so.0`,
+`libxkbcommon-x11.so.0`, `libX11.so.6`, `libX11-xcb.so.1`, `libxcb.so.1`,
+`libXi.so.6`, `libXfixes.so.3`. On Debian those are `libxkbcommon0`,
+`libxkbcommon-x11-0`, `libx11-6`, `libx11-xcb1`, `libxcb1`, `libxi6`,
+`libxfixes3`. x11rb loads `libxcb.so.1` itself (`dl-libxcb`); it is not a
+`DT_NEEDED` entry. The RPM records the SONAME with a `()(64bit)` qualifier,
+because el9 and Fedora do not share Debian package names, and both release
+arches are 64-bit.
+
+Recommends, because the process still starts without them: `libwayland-client.so.0`
+and `libwayland-egl.so.1` (an X11-only machine never opens them),
+`libvulkan.so.1`, `libEGL.so.1` and `libGLESv2.so.2` (wgpu's other device
+backends; the X11 connection still comes up), and `liblcms2.so.2` (the
+color subrs return None when it is missing). Debian's default apt installs
+Recommends. A minimal machine with recommendations off does not, and the
+X11 display still comes up.
+
+`libXcursor`, `libXrandr` and `libXrender` are not in the list. x11-dl can
+open them; this tree's winit does not. Cursors are parsed in-process, and
+RandR and XRender are XCB protocol on the connection it already holds.
+The published 0.0.22 binary does open `libXrender.so.1`; this tree opens
+`libXfixes.so.3` instead. `libwayland-cursor` is not opened either:
+`wayland-cursor` 0.31 reimplements that library in Rust. `libwayland-server`
+is not opened by the client. Fontconfig is linked, so shlibdeps already
+records it.
+
+The Nix package puts the same libraries on the binary's rpath via
+`productionBuildInputs` (`nix/dependencies.nix`). nixpkgs `libxkbcommon`
+ships `libxkbcommon-x11.so` in that output. `lcms2` is in the Linux runtime
+list for the color subrs. The runtime Docker image
+(`docker/Dockerfile.runtime`) installs the same Debian package names,
+including `libxfixes3`, `libegl1` and `libgles2`.
+
+This repository does not build the Arch or Gentoo packages. A downstream
+package that only copies `ldd` output has the same hole.
 
 When changing `scripts/package-rpm.sh`, run the command above and check
 `rpm -qp --requires dist/*.rpm`. What an el9 build records, and what to insist

@@ -157,7 +157,28 @@ case "$profile" in
         install_nerd_fonts=true
         ;;
     release)
-        profile_packages=(rpm binutils cpio file dpkg-dev)
+        # The AppImage packager resolves every dlopen SONAME with ldconfig
+        # and fails if one is missing (issue #980). The -dev packages in
+        # build_packages do not install all of those runtime names.
+        profile_packages=(
+            rpm
+            binutils
+            cpio
+            file
+            dpkg-dev
+            libegl1
+            libgles2
+            liblcms2-2
+            libvulkan1
+            libwayland-client0
+            libwayland-egl1
+            libx11-6
+            libx11-xcb1
+            libxcb1
+            libxi6
+            libxkbcommon-x11-0
+            libxkbcommon0
+        )
         required_commands=(rpm objdump cpio file dpkg-shlibdeps)
         ;;
     *)

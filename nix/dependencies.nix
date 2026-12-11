@@ -44,6 +44,10 @@ let
         libGL
         vulkan-loader
         libxkbcommon
+        # Image color subrs dlopen liblcms2.so.2 and return None when it is
+        # absent. The package rpath is what makes that open succeed;
+        # DT_NEEDED does not mention it.
+        lcms2
         mesa
         libdrm
         libgbm
