@@ -80,6 +80,7 @@ const OTHER_FRAME_SITES: &[(&str, &[&str])] = &[
             "push_backtrace_frame_from_native_args_grow",
             "push_backtrace_frame_from_bc_stack",
             "apply_internal",
+            "apply_interpreted_closure_funcall_entered",
             "apply_with_frame_function",
             "funcall_general_inner",
             "execute_nmjit_main_dispatch",

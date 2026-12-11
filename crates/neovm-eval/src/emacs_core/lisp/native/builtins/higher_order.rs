@@ -453,6 +453,13 @@ pub fn builtin_apply_slice(eval: &mut super::eval::Context, args: &[Value]) -> E
 pub fn builtin_funcall_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
     expect_min_args("funcall", args, 1)?;
     let func = args[0];
+    // `call_many_slice_from_bc_stack` already copied these words off the
+    // operand stack. An interpreted closure is staged from that copy onto
+    // a rooted span and called through the closure-form path. Symbols,
+    // subrs, and bytecode stay on `apply`.
+    if func.is_lambda() {
+        return eval.apply_interpreted_closure_funcall(func, &args[1..]);
+    }
     let mut call_args = LispArgVec::new();
     call_args.extend_from_slice(&args[1..]);
     eval.apply_from_lisp_funcall(func, call_args)
