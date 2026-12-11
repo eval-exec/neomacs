@@ -10,14 +10,14 @@ use winit::{
     window::{Window, WindowId},
 };
 
-type Reply<T> = Receiver<Result<T, String>>;
+type Reply<T, E> = Receiver<Result<T, E>>;
 
-struct WorkerReply<T> {
-    sender: Option<Sender<Result<T, String>>>,
+struct WorkerReply<T, E> {
+    sender: Option<Sender<Result<T, E>>>,
     proxy: EventLoopProxy,
 }
 
-impl<T> Drop for WorkerReply<T> {
+impl<T, E> Drop for WorkerReply<T, E> {
     fn drop(&mut self) {
         // Panic/disconnection must become visible before the native-loop wake.
         drop(self.sender.take());
@@ -25,11 +25,15 @@ impl<T> Drop for WorkerReply<T> {
     }
 }
 
-fn spawn<T: Send + 'static>(
+fn spawn<T, E>(
     name: &str,
     proxy: EventLoopProxy,
-    work: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<Reply<T>, String> {
+    work: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<Reply<T, E>, GpuStartupKind>
+where
+    T: Send + 'static,
+    E: Send + 'static,
+{
     let (sender, receiver) = crossbeam_channel::bounded(1);
     let reply = WorkerReply {
         sender: Some(sender),
@@ -42,7 +46,7 @@ fn spawn<T: Send + 'static>(
             let _ = reply.sender.as_ref().unwrap().send(result);
             drop(reply);
         })
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| GpuStartupKind::Other(error.to_string()))?;
     Ok(receiver)
 }
 
@@ -118,14 +122,162 @@ pub(super) struct PendingGpuAttempt {
     input: StartupInputReplay,
 }
 
+/// A Linux loader the GUI startup plan can dlopen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GpuLoader {
+    Egl,
+    Gles,
+    Vulkan,
+}
+
+impl GpuLoader {
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::Egl => "libEGL.so.1 (package libegl1)",
+            Self::Gles => "libGLESv2.so.2 (package libgles2)",
+            Self::Vulkan => "libvulkan.so.1 (package libvulkan1)",
+        }
+    }
+}
+
+/// Loaders named when Linux startup has no HAL backend.
+pub(super) fn linux_startup_loaders() -> Vec<GpuLoader> {
+    vec![GpuLoader::Egl, GpuLoader::Gles, GpuLoader::Vulkan]
+}
+
+/// Why GPU startup stopped. The user-facing sentence is rendered from the
+/// variant. Downstream code does not match on wgpu's or our own error text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum GpuStartupKind {
+    /// No `wgpu-hal` backend initialized on the instance.
+    NoBackendLoaded {
+        tried: Vec<GpuLoader>,
+        detail: String,
+    },
+    /// Every staged backend probe panicked before an instance existed.
+    ProbesPanicked {
+        tried: Vec<GpuLoader>,
+        panics: String,
+    },
+    /// A backend loaded, or the failure is not a missing loader.
+    Other(String),
+}
+
+impl GpuStartupKind {
+    pub(super) fn user_message(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl std::fmt::Display for GpuStartupKind {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Other(message) => formatter.write_str(message),
+            Self::NoBackendLoaded { tried, detail } => {
+                formatter.write_str(&render_missing_loader(tried, detail))
+            }
+            Self::ProbesPanicked { tried, panics } => {
+                formatter.write_str(&render_missing_loader(tried, panics))
+            }
+        }
+    }
+}
+
+impl From<String> for GpuStartupKind {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl From<&str> for GpuStartupKind {
+    fn from(message: &str) -> Self {
+        Self::Other(message.to_string())
+    }
+}
+
+fn render_missing_loader(tried: &[GpuLoader], detail: &str) -> String {
+    let names = tried
+        .iter()
+        .copied()
+        .map(GpuLoader::label)
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "no GPU backend loaded. Tried {names}. \
+         Install one loader (libegl1 or libvulkan1) and a software driver \
+         (libgl1-mesa-dri or mesa-vulkan-drivers). \
+         A terminal session works without them: neomacs -nw. ({detail})"
+    )
+}
+
+/// Plan-level failure. The variant records the exhausted probes. The wording
+/// of the detail is not what selects the variant.
+pub(super) fn backend_plan_exhausted(panic_messages: &[String]) -> GpuStartupKind {
+    let tried = linux_startup_loaders();
+    if panic_messages.is_empty() {
+        GpuStartupKind::NoBackendLoaded {
+            tried,
+            detail: "no startup GPU backend attempt succeeded".to_string(),
+        }
+    } else {
+        GpuStartupKind::ProbesPanicked {
+            tried,
+            panics: panic_messages.join("; "),
+        }
+    }
+}
+
+/// `create_surface` failed. A missing loader is "no HAL backend was
+/// initialized", not a sentence in wgpu's `Display`. wgpu 30 keeps
+/// `CreateSurfaceErrorKind` private, so the caller asks `Instance::as_hal`.
+pub(super) fn classify_surface_failure(hal_backend_loaded: bool, detail: String) -> GpuStartupKind {
+    if hal_backend_loaded {
+        GpuStartupKind::Other(detail)
+    } else {
+        GpuStartupKind::NoBackendLoaded {
+            tried: linux_startup_loaders(),
+            detail,
+        }
+    }
+}
+
+fn classify_create_surface_error(
+    instance: &wgpu::Instance,
+    error: wgpu::CreateSurfaceError,
+) -> GpuStartupKind {
+    classify_surface_failure(hal_backend_loaded(instance), error.to_string())
+}
+
+/// True when this instance initialized a real HAL backend.
+///
+/// On non-Linux the check is skipped and surface text stays `Other`: the
+/// Debian loader packages exist only for the Linux GUI.
+fn hal_backend_loaded(instance: &wgpu::Instance) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: the guard is dropped immediately. The HAL instance is not
+        // destroyed and no wgpu-hal method runs on it.
+        unsafe {
+            instance.as_hal::<wgpu_hal::api::Vulkan>().is_some()
+                || instance.as_hal::<wgpu_hal::api::Gles>().is_some()
+                || instance.as_hal::<wgpu_hal::api::Noop>().is_some()
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = instance;
+        true
+    }
+}
+
 pub(super) struct GpuStartupError {
-    pub(super) message: String,
+    pub(super) kind: GpuStartupKind,
     pub(super) choice: StartupAdapterChoice,
 }
 
-fn startup_err(choice: StartupAdapterChoice, message: impl Into<String>) -> GpuStartupError {
+fn startup_err(choice: StartupAdapterChoice, kind: impl Into<GpuStartupKind>) -> GpuStartupError {
     GpuStartupError {
-        message: message.into(),
+        kind: kind.into(),
         choice,
     }
 }
@@ -145,7 +297,7 @@ impl PendingGpuAttempt {
         descriptor: wgpu::InstanceDescriptor,
         proxy: EventLoopProxy,
         started: EventTime,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, GpuStartupKind> {
         let input = StartupInputReplay::new(window.id());
         Ok(Self {
             gpu: PendingGpu::start(window, descriptor, proxy, started)?,
@@ -195,7 +347,7 @@ pub(super) enum PendingGpu {
     Adapters {
         window: Arc<dyn Window>,
         machine: StagedFallbackMachine<WgpuStageOps>,
-        reply: Reply<OpenedStartupStage>,
+        reply: Reply<OpenedStartupStage, GpuStartupKind>,
         /// One 10s budget from [`PendingGpu::start`], shared with the device phase.
         watch_started: EventTime,
         watch_warned: bool,
@@ -203,7 +355,7 @@ pub(super) enum PendingGpu {
     Device {
         window: Arc<dyn Window>,
         machine: StagedFallbackMachine<WgpuStageOps>,
-        reply: Reply<(wgpu::Device, wgpu::Queue)>,
+        reply: Reply<(wgpu::Device, wgpu::Queue), String>,
         watch_started: EventTime,
         watch_warned: bool,
         /// The device-phase line already named this adapter. Enumeration may
@@ -226,7 +378,7 @@ impl PendingGpu {
         descriptor: wgpu::InstanceDescriptor,
         proxy: EventLoopProxy,
         started: EventTime,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, GpuStartupKind> {
         let stages = PendingBackendStages::from_descriptor(descriptor);
         let machine = StagedFallbackMachine::new(StartupAdapterChoice::Ranked);
         let worker_choice = machine.choice().clone();
@@ -435,7 +587,7 @@ impl PendingGpu {
                     stages.open_next(&choice)
                 }) {
                     Ok(reply) => reply,
-                    Err(message) => return Err(startup_err(machine.into_choice(), message)),
+                    Err(kind) => return Err(startup_err(machine.into_choice(), kind)),
                 };
                 Ok(GpuPoll::Pending(Self::Adapters {
                     window,
@@ -454,7 +606,7 @@ impl PendingGpu {
                     .map_err(|error| error.to_string())
                 }) {
                     Ok(reply) => reply,
-                    Err(message) => return Err(startup_err(machine.into_choice(), message)),
+                    Err(kind) => return Err(startup_err(machine.into_choice(), kind)),
                 };
                 Ok(GpuPoll::Pending(Self::Device {
                     window,
@@ -1161,7 +1313,10 @@ pub(super) trait StartupStageOps {
 
     fn stages_empty(stages: &Self::Stages) -> bool;
     fn empty_stages() -> Self::Stages;
-    fn create_surface(&mut self, instance: &Self::Instance) -> Result<Self::Surface, String>;
+    fn create_surface(
+        &mut self,
+        instance: &Self::Instance,
+    ) -> Result<Self::Surface, GpuStartupKind>;
     fn select_adapter(
         &mut self,
         adapters: &[Self::Adapter],
@@ -1195,7 +1350,7 @@ pub(super) enum StageStep<O: StartupStageOps> {
     RequestDevice { adapter: O::Adapter },
     /// No further stage can proceed right now.
     Failed {
-        error: String,
+        error: GpuStartupKind,
         choice: StartupAdapterChoice,
         disposition: StartupFailureDisposition,
     },
@@ -1212,7 +1367,7 @@ pub(super) enum AsyncStepAction<O: StartupStageOps> {
         adapter: O::Adapter,
     },
     Fail {
-        error: String,
+        error: GpuStartupKind,
         choice: StartupAdapterChoice,
     },
 }
@@ -1231,7 +1386,7 @@ pub(super) fn map_stage_step_to_async_action<O: StartupStageOps>(
 
 pub(super) fn advance_async_adapters_reply<O: StartupStageOps>(
     machine: &mut StagedFallbackMachine<O>,
-    reply: Result<OpenedStageData<O>, String>,
+    reply: Result<OpenedStageData<O>, GpuStartupKind>,
     ops: &mut O,
 ) -> AsyncStepAction<O> {
     map_stage_step_to_async_action(machine.on_stage_opened(reply, ops))
@@ -1326,7 +1481,7 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
 
     pub(super) fn on_stage_opened(
         &mut self,
-        result: Result<OpenedStageData<O>, String>,
+        result: Result<OpenedStageData<O>, GpuStartupKind>,
         ops: &mut O,
     ) -> StageStep<O> {
         match result {
@@ -1414,14 +1569,18 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
                     self.enter_stage(fb.instance, fb.adapters, ops)
                 } else {
                     StageStep::Failed {
-                        error: "no GPU adapter supports the native surface".to_string(),
+                        error: GpuStartupKind::Other(
+                            "no GPU adapter supports the native surface".to_string(),
+                        ),
                         choice: self.choice.clone(),
                         disposition: self.exhaustion_disposition(),
                     }
                 }
             }
             StageFallbackAction::Exhausted => StageStep::Failed {
-                error: "no GPU adapter supports the native surface".to_string(),
+                error: GpuStartupKind::Other(
+                    "no GPU adapter supports the native surface".to_string(),
+                ),
                 choice: self.choice.clone(),
                 disposition: self.exhaustion_disposition(),
             },
@@ -1431,7 +1590,7 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
     fn advance_after_stage_failure(
         &mut self,
         preserved: Option<PreservedSoftware<O::Instance, O::Adapter>>,
-        error: String,
+        error: GpuStartupKind,
         ops: &mut O,
     ) -> StageStep<O> {
         self.merge_software_fallback(preserved);
@@ -1461,6 +1620,7 @@ impl<O: StartupStageOps> StagedFallbackMachine<O> {
     }
 
     pub(super) fn on_device_failed(&mut self, error: String, ops: &mut O) -> StageStep<O> {
+        let error = GpuStartupKind::Other(error);
         let Some(active) = self.active.take() else {
             return StageStep::Failed {
                 error,
@@ -1536,7 +1696,7 @@ pub(super) enum SyncDeviceError {
 
 #[derive(Debug)]
 pub(super) struct SyncStartupFailure {
-    pub error: String,
+    pub error: GpuStartupKind,
     pub choice: StartupAdapterChoice,
     pub disposition: StartupFailureDisposition,
 }
@@ -1552,7 +1712,7 @@ pub(super) fn run_sync_staged_startup<O, D, Open, Req>(
 ) -> Result<(ActiveStage<O>, D, StartupAdapterChoice), SyncStartupFailure>
 where
     O: StartupStageOps,
-    Open: FnMut(O::Stages, &StartupAdapterChoice) -> Result<OpenedStageData<O>, String>,
+    Open: FnMut(O::Stages, &StartupAdapterChoice) -> Result<OpenedStageData<O>, GpuStartupKind>,
     Req: FnMut(&O::Adapter) -> Result<D, SyncDeviceError>,
 {
     let mut machine = StagedFallbackMachine::new(initial_choice);
@@ -1571,8 +1731,9 @@ where
                     return match machine.finish_active() {
                         Ok((active, choice)) => Ok((active, device, choice)),
                         Err((choice, disposition)) => Err(SyncStartupFailure {
-                            error: "sync device request completed without an active stage"
-                                .to_string(),
+                            error: GpuStartupKind::Other(
+                                "sync device request completed without an active stage".to_string(),
+                            ),
                             disposition,
                             choice,
                         }),
@@ -1583,7 +1744,7 @@ where
                 }
                 Err(SyncDeviceError::PostPresent(error)) => {
                     return Err(SyncStartupFailure {
-                        error,
+                        error: GpuStartupKind::Other(error),
                         choice: machine.into_choice(),
                         disposition: StartupFailureDisposition::Retryable,
                     });
@@ -1628,10 +1789,13 @@ impl StartupStageOps for WgpuStageOps {
         PendingBackendStages::empty()
     }
 
-    fn create_surface(&mut self, instance: &Self::Instance) -> Result<Self::Surface, String> {
+    fn create_surface(
+        &mut self,
+        instance: &Self::Instance,
+    ) -> Result<Self::Surface, GpuStartupKind> {
         instance
             .create_surface(self.window.clone())
-            .map_err(|error| error.to_string())
+            .map_err(|error| classify_create_surface_error(instance, error))
     }
 
     fn select_adapter(
@@ -1689,7 +1853,7 @@ pub(super) fn run_startup_backend_plan<I, A, D, Probe, Classify>(
     mut display: Option<D>,
     mut probe: Probe,
     mut classify: Classify,
-) -> Result<OpenedStartupInstance<I, A, D>, String>
+) -> Result<OpenedStartupInstance<I, A, D>, GpuStartupKind>
 where
     Probe: FnMut(wgpu::Backends, Option<D>) -> (I, Vec<A>),
     Classify: FnMut(&[A]) -> StartupAttemptTier,
@@ -1770,14 +1934,7 @@ where
                 preserved_software: None,
             });
         }
-        return Err(if panic_messages.is_empty() {
-            "no startup GPU backend attempt succeeded".to_string()
-        } else {
-            format!(
-                "all startup GPU backend probes panicked ({})",
-                panic_messages.join("; ")
-            )
-        });
+        return Err(backend_plan_exhausted(&panic_messages));
     };
     if matches!(
         tiers[index],
@@ -1815,7 +1972,9 @@ where
             })
     });
     let Some((instance, adapters)) = opened[index].take() else {
-        return Err("chosen startup GPU instance slot was unexpectedly empty".to_string());
+        return Err(GpuStartupKind::Other(
+            "chosen startup GPU instance slot was unexpectedly empty".to_string(),
+        ));
     };
     Ok(OpenedStartupInstance {
         instance,
@@ -1878,7 +2037,7 @@ impl PendingBackendStages {
     pub(super) fn open_next(
         self,
         choice: &StartupAdapterChoice,
-    ) -> Result<OpenedStartupStage, String> {
+    ) -> Result<OpenedStartupStage, GpuStartupKind> {
         let Self {
             attempts,
             descriptor,

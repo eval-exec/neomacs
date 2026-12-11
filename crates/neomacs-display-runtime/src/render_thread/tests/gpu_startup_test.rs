@@ -6,6 +6,91 @@ use winit::{
     keyboard::ModifiersState,
 };
 
+fn assert_loader_message(message: &str, detail: &str) {
+    assert!(message.contains("libEGL.so.1"), "{message}");
+    assert!(message.contains("libegl1"), "{message}");
+    assert!(message.contains("libGLESv2.so.2"), "{message}");
+    assert!(message.contains("libgles2"), "{message}");
+    assert!(message.contains("libvulkan.so.1"), "{message}");
+    assert!(message.contains("libvulkan1"), "{message}");
+    assert!(message.contains("libgl1-mesa-dri"), "{message}");
+    assert!(message.contains("mesa-vulkan-drivers"), "{message}");
+    assert!(message.contains("neomacs -nw"), "{message}");
+    assert!(message.contains(detail), "{message}");
+}
+
+#[test]
+fn no_backend_loaded_names_packages_and_terminal_fallback() {
+    let detail = "driver init returned nothing";
+    let kind = GpuStartupKind::NoBackendLoaded {
+        tried: linux_startup_loaders(),
+        detail: detail.to_string(),
+    };
+    assert_loader_message(&kind.user_message(), detail);
+    assert!(
+        matches!(kind, GpuStartupKind::NoBackendLoaded { tried, .. } if tried == linux_startup_loaders())
+    );
+}
+
+#[test]
+fn probes_panicked_keeps_panic_text_beside_the_loader_message() {
+    let kind = backend_plan_exhausted(&["VULKAN: boom in Vulkan".to_string()]);
+    let GpuStartupKind::ProbesPanicked { tried, panics } = kind.clone() else {
+        panic!("all-panic plan must be ProbesPanicked, got {kind:?}");
+    };
+    assert_eq!(tried, linux_startup_loaders());
+    assert!(panics.contains("boom in Vulkan"), "{panics}");
+    assert_loader_message(&kind.user_message(), "boom in Vulkan");
+}
+
+#[test]
+fn no_attempt_succeeded_is_no_backend_loaded() {
+    let kind = backend_plan_exhausted(&[]);
+    let GpuStartupKind::NoBackendLoaded { tried, detail } = kind.clone() else {
+        panic!("empty plan must be NoBackendLoaded, got {kind:?}");
+    };
+    assert_eq!(tried, linux_startup_loaders());
+    assert_eq!(detail, "no startup GPU backend attempt succeeded");
+    assert_loader_message(&kind.user_message(), &detail);
+}
+
+#[test]
+fn surface_failure_kind_follows_hal_presence_not_error_text() {
+    let sentence = "Failed to create surface for any enabled backend: {}".to_string();
+    let missing = classify_surface_failure(false, "driver init returned nothing".to_string());
+    assert!(
+        matches!(missing, GpuStartupKind::NoBackendLoaded { .. }),
+        "a sentence is not required to select NoBackendLoaded: {missing:?}"
+    );
+    assert_loader_message(&missing.user_message(), "driver init returned nothing");
+    let loaded = classify_surface_failure(true, sentence.clone());
+    assert_eq!(
+        loaded,
+        GpuStartupKind::Other(sentence),
+        "a loaded HAL keeps wgpu's text, including the empty-map sentence"
+    );
+    assert_eq!(
+        GpuStartupKind::Other("GPU device worker exited without a result".to_string())
+            .user_message(),
+        "GPU device worker exited without a result"
+    );
+}
+
+#[test]
+fn first_present_probe_is_opt_in() {
+    use std::ffi::OsStr;
+    assert!(super::super::frame_stats::report_first_present(Some(
+        OsStr::new("1")
+    )));
+    assert!(!super::super::frame_stats::report_first_present(None));
+    assert!(!super::super::frame_stats::report_first_present(Some(
+        OsStr::new("0")
+    )));
+    assert!(!super::super::frame_stats::report_first_present(Some(
+        OsStr::new("true")
+    )));
+}
+
 #[test]
 fn startup_input_preserves_focus_modifier_and_ime_order() {
     let mut input = StartupInputReplay::new(WindowId::from_raw(1));
@@ -851,9 +936,14 @@ impl StartupStageOps for FakeStageOps {
         }
     }
 
-    fn create_surface(&mut self, instance: &Self::Instance) -> Result<Self::Surface, String> {
+    fn create_surface(
+        &mut self,
+        instance: &Self::Instance,
+    ) -> Result<Self::Surface, GpuStartupKind> {
         if self.fail_surface_backends.contains(instance) {
-            Err(format!("simulated create_surface failure on {instance:?}"))
+            Err(GpuStartupKind::Other(format!(
+                "simulated create_surface failure on {instance:?}"
+            )))
         } else {
             Ok(*instance)
         }
@@ -904,7 +994,7 @@ where
     Open: FnMut(
         RemainingStartupPlan<&'static str>,
         &StartupAdapterChoice,
-    ) -> Result<OpenedStageData<FakeStageOps>, String>,
+    ) -> Result<OpenedStageData<FakeStageOps>, GpuStartupKind>,
     Req: FnMut(&FakeAdapter) -> Result<(), String>,
 {
     let mut machine = StagedFallbackMachine::new(initial_choice);
@@ -928,7 +1018,7 @@ where
                     action = advance_async_device_error(&mut machine, error, ops);
                 }
             },
-            AsyncStepAction::Fail { error, choice } => return Err((error, choice)),
+            AsyncStepAction::Fail { error, choice } => return Err((error.to_string(), choice)),
         }
     }
 }
@@ -938,7 +1028,7 @@ fn open_fake_stages<Probe>(
     choice: &StartupAdapterChoice,
     display_is_x11: bool,
     probe: Probe,
-) -> Result<OpenedStageData<FakeStageOps>, String>
+) -> Result<OpenedStageData<FakeStageOps>, GpuStartupKind>
 where
     Probe: FnMut(wgpu::Backends, Option<&'static str>) -> (wgpu::Backends, Vec<FakeAdapter>),
 {
@@ -2403,7 +2493,10 @@ fn software_vulkan_falls_through_to_gl_and_survives_panicking_egl() {
         |tiers| tiers[0],
     )
     .expect_err("all-panicking stages must return Err");
-    assert!(err.contains("boom in"), "{err}");
+    let GpuStartupKind::ProbesPanicked { panics, .. } = err else {
+        panic!("all-panicking stages must be ProbesPanicked, got {err:?}");
+    };
+    assert!(panics.contains("boom in"), "{panics}");
 }
 
 #[test]

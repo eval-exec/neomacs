@@ -157,9 +157,12 @@ case "$profile" in
         install_nerd_fonts=true
         ;;
     release)
-        # The AppImage packager resolves every dlopen SONAME with ldconfig
-        # and fails if one is missing (issue #980). The -dev packages in
-        # build_packages do not install all of those runtime names.
+        # The AppImage packager resolves the bundle column with ldconfig
+        # (xkbcommon, xkbcommon-x11, Xi, Xfixes, lcms2) and fails if one
+        # of those is missing. Host-column libraries are not copied into
+        # the image; they are installed here so the runner can still open
+        # them (issue #980). The -dev packages in build_packages do not
+        # install all of those runtime names.
         profile_packages=(
             rpm
             binutils
@@ -178,6 +181,7 @@ case "$profile" in
             libxi6
             libxkbcommon-x11-0
             libxkbcommon0
+            libxrender1
         )
         required_commands=(rpm objdump cpio file dpkg-shlibdeps)
         ;;

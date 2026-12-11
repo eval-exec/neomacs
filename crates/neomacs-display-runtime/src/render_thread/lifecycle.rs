@@ -543,7 +543,7 @@ impl RenderApp {
                             self.gpu_startup = Some(pending);
                             self.observe_pending_content(phys);
                         }
-                        Err(error) => self.startup_error = Some(error),
+                        Err(error) => self.startup_error = Some(error.user_message()),
                     }
 
                     if let Some(geometry_hints) = self
@@ -621,7 +621,14 @@ impl RenderApp {
                     if self.startup_adapter_choice.exclusion_len() > 0 {
                         self.startup_adapter_exhausted = true;
                     }
-                    self.startup_error = Some(error.message);
+                    // Reverts fd05174cf1. A missing loader used to log and
+                    // keep the X11 session, which left a window that never
+                    // painted and let the trixie check report GUI OK.
+                    // `error.kind` is the typed failure. The sentence is
+                    // rendered from that variant.
+                    let message = error.kind.user_message();
+                    tracing::error!(error = %message, "GPU startup failed");
+                    self.startup_error = Some(message);
                     event_loop.exit();
                     return;
                 }
