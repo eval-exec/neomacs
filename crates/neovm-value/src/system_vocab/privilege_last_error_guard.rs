@@ -1,5 +1,5 @@
-//! `GetLastError` in `create_symbolic_link_with_privilege` stays inside the
-//! post-drop closure.
+//! The raw last-error read in `w32_security.rs` has one home: the body of
+//! `observe_after_privilege_drop`.
 //!
 //! GNU `create_symbolic_link` restores the privilege and reverts impersonation
 //! before returning (`src/w32.c:1240-1242`). The caller then reads
@@ -19,9 +19,10 @@ struct Located {
 }
 
 /// Fail closed. A missing function, a missing or extra drop call, a closure
-/// that is not a block, or an unbalanced delimiter is an error. `GetLastError`
-/// and `last_os_error` inside the function are errors unless they sit in that
-/// closure's block.
+/// that is not a block, or an unbalanced delimiter is an error. In the whole
+/// file, `GetLastError` and `last_os_error` may appear once, inside that
+/// closure's block. A helper, alias, or macro outside the block rejects
+/// the audit.
 fn audit_privilege_last_error(source: &str) -> Result<(), String> {
     let located = locate_privilege_last_error(source)?;
     if located.violations.is_empty() {
@@ -36,9 +37,11 @@ fn locate_privilege_last_error(source: &str) -> Result<Located, String> {
     let (fn_open, fn_close) = function_span(&blanked)?;
     let closure = drop_closure_span(&blanked, fn_open, fn_close)?;
     let mut violations = Vec::new();
+    let mut inside = 0usize;
     for name in ["GetLastError", "last_os_error"] {
-        for at in ident_hits(&blanked, fn_open + 1, fn_close, name) {
+        for at in ident_hits(&blanked, 0, blanked.len(), name) {
             if at > closure.0 && at < closure.1 {
+                inside += 1;
                 continue;
             }
             let (line, _col) = line_col(source, at);
@@ -46,6 +49,11 @@ fn locate_privilege_last_error(source: &str) -> Result<Located, String> {
                 "{name} at line {line} is outside the {DROP_CALL} closure"
             ));
         }
+    }
+    if inside != 1 {
+        violations.push(format!(
+            "last-error read must appear exactly once inside the {DROP_CALL} closure (found {inside})"
+        ));
     }
     Ok(Located { violations })
 }
@@ -288,7 +296,7 @@ fn blank_non_code(source: &str) -> Result<String, String> {
                 }
                 QuoteEnd::Unclosed => return Err("unclosed string (fail closed)".to_string()),
             }
-            if let QuoteEnd::Closed(end) = quoted_end(bytes, i, b'\'') {
+            if let QuoteEnd::Closed(end) = char_literal_end(bytes, i) {
                 push_spaces(&mut out, end - i);
                 i = end;
                 continue;
@@ -377,6 +385,70 @@ fn raw_string_end(bytes: &[u8], i: usize) -> RawEnd {
         k += 1;
     }
     RawEnd::Unclosed
+}
+
+/// A lifetime `'a` is not a character literal. Only `'x'`, `'\xNN'`,
+/// `'\u{...}'`, and a one-byte escape are blanked.
+fn char_literal_end(bytes: &[u8], i: usize) -> QuoteEnd {
+    if ident_continues(bytes, i) {
+        return QuoteEnd::NotHere;
+    }
+    let mut j = i;
+    if bytes.get(j) == Some(&b'b') || bytes.get(j) == Some(&b'c') {
+        j += 1;
+    }
+    if bytes.get(j) != Some(&b'\'') {
+        return QuoteEnd::NotHere;
+    }
+    j += 1;
+    if bytes.get(j) == Some(&b'\\')
+        && bytes.get(j + 1) == Some(&b'u')
+        && bytes.get(j + 2) == Some(&b'{')
+    {
+        let Some(rel) = bytes[j + 3..].iter().position(|byte| *byte == b'}') else {
+            return QuoteEnd::NotHere;
+        };
+        if rel > 6 {
+            return QuoteEnd::NotHere;
+        }
+        let end = j + 3 + rel;
+        if bytes.get(end + 1) == Some(&b'\'') {
+            return QuoteEnd::Closed(end + 2);
+        }
+        return QuoteEnd::NotHere;
+    }
+    if bytes.get(j) == Some(&b'\\') {
+        if bytes.get(j + 1) == Some(&b'x') {
+            if j + 4 < bytes.len()
+                && bytes[j + 2].is_ascii_hexdigit()
+                && bytes[j + 3].is_ascii_hexdigit()
+                && bytes.get(j + 4) == Some(&b'\'')
+            {
+                return QuoteEnd::Closed(j + 5);
+            }
+            return QuoteEnd::NotHere;
+        }
+        if let Some(&esc) = bytes.get(j + 1) {
+            if esc != b'\n' && bytes.get(j + 2) == Some(&b'\'') {
+                return QuoteEnd::Closed(j + 3);
+            }
+        }
+        return QuoteEnd::NotHere;
+    }
+    if j >= bytes.len() || bytes[j] == b'\'' || bytes[j] == b'\n' {
+        return QuoteEnd::NotHere;
+    }
+    let width = match bytes[j] {
+        0x00..=0x7F => 1,
+        0xC0..=0xDF => 2,
+        0xE0..=0xEF => 3,
+        0xF0..=0xF7 => 4,
+        _ => 1,
+    };
+    if j + width < bytes.len() && bytes[j + width] == b'\'' {
+        return QuoteEnd::Closed(j + width + 1);
+    }
+    QuoteEnd::NotHere
 }
 
 fn quoted_end(bytes: &[u8], i: usize, quote: u8) -> QuoteEnd {
