@@ -608,7 +608,7 @@ fn prepare_reused_window_histories(
                 incoming_buffer_id,
             } => {
                 let run_buffer_list_hook = {
-                    let (frames, mut buffers, minibuffers) =
+                    let (frames, buffers, minibuffers) =
                         eval.frame_manager_buffer_view_and_minibuffers_mut();
                     crate::emacs_core::window_cmds::record_window_buffer_change_history_in_state(
                         frames,

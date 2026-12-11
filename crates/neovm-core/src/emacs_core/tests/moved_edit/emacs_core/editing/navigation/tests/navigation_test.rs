@@ -254,7 +254,7 @@ fn count_lines_accepts_marker_bounds_like_gnu() {
 #[test]
 fn count_lines_reports_narrow_to_region_range_errors_like_gnu() {
     crate::test_utils::init_test_tracing();
-    let mut ev = eval_with_text("abc");
+    let ev = eval_with_text("abc");
 
     let err =
         super::builtin_count_lines(&ev.edit.buffers, vec![Value::fixnum(0), Value::fixnum(2)])

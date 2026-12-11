@@ -152,7 +152,7 @@ fn terminal_creation_order_survives_native_manager_rebuild_and_reactivation() {
     let parked_ctx = ctx.park_for_test();
     let other = Context::new(crate::test_utils::unit_runtime());
     let _parked_other = other.park_for_test();
-    let mut ctx = parked_ctx.resume_for_test().expect("resume owner");
+    let ctx = parked_ctx.resume_for_test().expect("resume owner");
     assert_eq!(terminal_list_ids(), creation_order);
     assert_eq!(live_terminal_ids_in_keyboard_poll_order(), poll_order);
     let _ctx = ctx.park_for_test().resume_for_test().expect("resume owner");

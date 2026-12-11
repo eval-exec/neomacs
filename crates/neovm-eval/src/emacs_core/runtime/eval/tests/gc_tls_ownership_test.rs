@@ -25,7 +25,7 @@ fn storefast_world_certificate_survives_another_worlds_journal_wrap() {
     }
 
     let _parked_second = second.park_for_test();
-    let mut first = parked_first.resume_for_test().expect("resume first");
+    let first = parked_first.resume_for_test().expect("resume first");
     assert!(
         certificate.unchanged(),
         "another World's writes must not consume this World's journal"
@@ -57,7 +57,7 @@ fn storefast_world_capture_rejects_a_local_world_switch_without_stranding_its_gu
         first_slot = Some(parked.resume_for_test().expect("resume first"));
     });
     assert!(certificate.is_none());
-    let mut first = first_slot.take().unwrap();
+    let first = first_slot.take().unwrap();
     let (_, certificate) = capture(|| source.cons_car());
     assert!(certificate.unwrap().unchanged());
 }
@@ -79,7 +79,7 @@ fn storefast_world_capture_rejects_foreign_reads_after_return_to_its_owner() {
     let (_, certificate) = capture(|| {
         first_source.cons_car();
         let parked_first = first_slot.take().unwrap().park_for_test();
-        let mut second = second_slot
+        let second = second_slot
             .take()
             .unwrap()
             .resume_for_test()
@@ -88,7 +88,7 @@ fn storefast_world_capture_rejects_foreign_reads_after_return_to_its_owner() {
         second_slot = Some(second.park_for_test());
         first_slot = Some(parked_first.resume_for_test().expect("resume first"));
     });
-    let mut first = first_slot.take().unwrap();
+    let first = first_slot.take().unwrap();
     assert!(
         certificate.is_none(),
         "a World-local certificate must not omit foreign dependency reads"

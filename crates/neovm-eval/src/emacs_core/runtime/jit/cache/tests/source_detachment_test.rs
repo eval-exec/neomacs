@@ -61,7 +61,7 @@ fn pentry_e2b_source_jit_cache_real_leaf_relocation_and_executable_retention() {
     crate::emacs_core::jit::compile::force_deopt_for_test(false);
     let mut source = context();
     let value = Value::string("source-cache-relocation");
-    let mut function = function(value);
+    let function = function(value);
     function.jit_runtime().set_hot_for_test();
     assert_eq!(
         crate::emacs_core::jit::test_support::run_compiled(
@@ -216,7 +216,7 @@ fn pentry_e2b_source_jit_cache_real_pending_job_is_not_cancelled_by_refusal() {
     let mut source = context();
     bg::force_deferred_install_for_test(true);
     bg::hold_publish_for_test(true);
-    let mut function = function(Value::fixnum(53));
+    let function = function(Value::fixnum(53));
     function.jit_runtime().set_hot_for_test();
     unsafe { prepare_entry_for_test(std::ptr::from_mut(&mut *source), &function) };
     let pending = bg::pending_count();

@@ -162,7 +162,7 @@ fn forced_collection_after_two_world_marks(join: MarkerJoin) {
     let a = Context::new(crate::test_utils::unit_runtime());
     let mut parked_a = a.park_for_test();
     let b = Context::new(crate::test_utils::unit_runtime());
-    let mut parked_b = b.park_for_test();
+    let parked_b = b.park_for_test();
     {
         let mut a = parked_a.resume_for_test().expect("resume a");
         start_mark_without_safe_points(&mut a);
