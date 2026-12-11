@@ -294,7 +294,7 @@ fn repeated_monospace_and_candidate_queries_enumerate_once_per_generation() {
     );
 
     let query = FontCandidateQuery {
-        scope: FontCandidateScope::Family(family.clone()),
+        scope: FontCandidateScope::Family(family),
         required: RequiredFontCoverage::Any,
         charset_ranges: Vec::new(),
         languages: Vec::new(),
@@ -353,10 +353,9 @@ fn repeated_monospace_and_candidate_queries_enumerate_once_per_generation() {
 
     // On a cold cache, an identity miss must not populate candidate_cache
     // with a partially filtered list.
-    let mut cold_backend = CoreTextBackend::default();
+    let cold_backend = CoreTextBackend::default();
     super::reset_font_enumerations_for_test();
-    let cold_identity_matches =
-        cold_backend.list_candidates_for_identity(&query, &target_identity);
+    let cold_identity_matches = cold_backend.list_candidates_for_identity(&query, &target_identity);
     assert_eq!(cold_identity_matches, identity_matches);
     assert_eq!(super::candidate_enumerations_for_test(), 1);
     let cold_all = cold_backend.list_candidates(&query);
@@ -366,8 +365,6 @@ fn repeated_monospace_and_candidate_queries_enumerate_once_per_generation() {
         2,
         "identity miss must not populate candidate_cache for later unfiltered queries"
     );
-    let _ = &mut cold_backend;
-    let _ = family;
 }
 
 /// A font installed (or removed) mid-session advances the catalog
