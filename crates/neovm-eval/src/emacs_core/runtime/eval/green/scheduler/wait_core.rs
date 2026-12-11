@@ -201,27 +201,23 @@ impl<W> WakeSlot<W> {
     }
 
     /// Enqueue `wake`. `right` is the token [`super::era_turn::WakeQueueRight`]
-    /// that only `EraSlot::wake_plan` mints, so a raw send cannot skip the
-    /// parked-signal protocol. A full or disconnected channel aborts. The
-    /// caller decides whether the scheduler mutex is held.
+    /// that only `EraSlot::wake_plan` mints for this slot's key. `queue`
+    /// consumes it and aborts when the key differs, so one plan queues one
+    /// wake to one slot. A full or disconnected channel aborts. The caller
+    /// decides whether the scheduler mutex is held.
     ///
-    /// The Loom copy of this file has no `era_turn` module, so that build
-    /// uses a local token of the same shape. Loom tests do not call `queue`.
-    pub(super) fn queue(&self, wake: W, _right: &QueueRight) {
+    /// The Loom copy of this file has no `era_turn` module. That crate's
+    /// `build.rs` replaces the alias below with a local stand-in, and this
+    /// file stays free of `cfg(loom)`. Loom tests do not call `queue`.
+    pub(super) fn queue(&self, wake: W, right: QueueRight) {
+        right.accept_for(self.key);
         if self.tx.try_send(wake).is_err() {
             std::process::abort();
         }
     }
 }
 
-#[cfg(not(loom))]
-type QueueRight = super::era_turn::WakeQueueRight;
-
-/// Stand-in for [`super::era_turn::WakeQueueRight`] when this file is copied
-/// into the Loom test crate. The product build does not see this type.
-#[cfg(loom)]
-#[derive(Copy, Clone)]
-struct QueueRight;
+pub(super) type QueueRight = super::era_turn::WakeQueueRight;
 
 /// One participant registered with Green `Control` (E5.3 D1).
 pub(crate) enum Participant<W> {

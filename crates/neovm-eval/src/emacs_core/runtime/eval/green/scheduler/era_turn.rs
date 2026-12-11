@@ -8,10 +8,11 @@
 //!
 //! The futex that wakes one target is not this module's job. `WakeSlot::queue`
 //! enqueues the payload only for a [`WakeQueueRight`] minted by
-//! [`EraSlot::wake_plan`]. `Control::deliver_era_wake` drops the scheduler
-//! mutex before every signal send. A target that was not parked is queued
-//! after the unlock; the relock only reads whether it published parked, and
-//! the send runs after that guard drops.
+//! [`EraSlot::wake_plan`] for that target. The right is not `Copy`: `queue`
+//! consumes it and aborts when the slot key differs. `Control::deliver_era_wake`
+//! drops the scheduler mutex before every signal send. A target that was not
+//! parked is queued after the unlock; the relock only reads whether it
+//! published parked, and the send runs after that guard drops.
 //!
 //! [`EraSignalRx`] lives here, with private fields. `scheduler.rs` can take
 //! one through [`EraSignalRx::take`] and cannot write the literal.
@@ -189,14 +190,13 @@ impl EraSlot {
         self.check_authority(right)?;
         let parked = self.parked.contains(&target);
         Ok(WakePlan {
-            key: target.id(),
             parked,
             signal: if parked {
                 self.signals.get(&target).cloned()
             } else {
                 None
             },
-            right: WakeQueueRight::mint(),
+            right: WakeQueueRight::mint(target.id()),
         })
     }
 
@@ -225,44 +225,41 @@ pub(super) struct ParkedSeat {
 
 /// One target's wake decision. Only [`EraSlot::wake_plan`] builds it.
 pub(super) struct WakePlan {
-    key: u64,
     parked: bool,
     signal: Option<mpsc::Sender<()>>,
     right: WakeQueueRight,
 }
 
 impl WakePlan {
-    pub(super) fn key(&self) -> u64 {
-        self.key
-    }
-
     pub(super) fn is_parked(&self) -> bool {
         self.parked
     }
 
-    /// Copy of the token [`EraSlot::wake_plan`] minted. Take it before
-    /// [`Self::into_parked_signal`] consumes the plan.
-    pub(super) fn queue_right(&self) -> WakeQueueRight {
-        self.right
-    }
-
-    /// Move the parked sender out. The plan was built with the one clone.
-    pub(super) fn into_parked_signal(self) -> Option<mpsc::Sender<()>> {
-        self.signal
+    /// Consume the plan. The right queues one wake to the plan's target.
+    /// The sender is the clone taken while the target was parked.
+    pub(super) fn into_parts(self) -> (WakeQueueRight, Option<mpsc::Sender<()>>) {
+        (self.right, self.signal)
     }
 }
 
-/// Proof that [`EraSlot::wake_plan`] built this wake. The field is private
-/// and [`Self::mint`] is private to this module, so `scheduler.rs` cannot
-/// construct a right for [`super::wait_core::WakeSlot::queue`].
-#[derive(Copy, Clone)]
+/// Proof that [`EraSlot::wake_plan`] built this wake for one target.
+/// The field is private and [`Self::mint`] is private to this module, so
+/// `scheduler.rs` cannot construct a right. The right is not `Copy`:
+/// [`super::wait_core::WakeSlot::queue`] consumes it.
 pub(super) struct WakeQueueRight {
-    _private: (),
+    key: u64,
 }
 
 impl WakeQueueRight {
-    fn mint() -> Self {
-        Self { _private: () }
+    fn mint(key: u64) -> Self {
+        Self { key }
+    }
+
+    /// Abort unless this right was minted for `slot_key`.
+    pub(super) fn accept_for(self, slot_key: u64) {
+        if self.key != slot_key {
+            std::process::abort();
+        }
     }
 }
 

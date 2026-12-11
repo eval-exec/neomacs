@@ -7741,10 +7741,11 @@ impl Control {
     /// Queue `wake` for `slot` and signal a parked target.
     ///
     /// `wake_plan` checks turn authority while `state` is held and returns the
-    /// plan. A parked target is queued before the unlock, and its signal is
-    /// sent after the unlock. An unparked target is queued after the unlock.
-    /// The relock only reads a sender if that target published parked in the
-    /// gap; the send runs after that guard drops.
+    /// plan. The plan's right names the target, and `queue` aborts when the
+    /// slot key differs. A parked target is queued before the unlock, and its
+    /// signal is sent after the unlock. An unparked target is queued after
+    /// the unlock. The relock only reads a sender if that target published
+    /// parked in the gap; the send runs after that guard drops.
     fn deliver_era_wake(
         &self,
         slot: wait_core::WakeSlot<Wake>,
@@ -7756,13 +7757,9 @@ impl Control {
             Ok(plan) => plan,
             Err(error) => return Err((wake, error)),
         };
-        if plan.key() != slot.key() {
-            std::process::abort();
-        }
         if plan.is_parked() {
-            let right = plan.queue_right();
-            let signal = plan.into_parked_signal();
-            slot.queue(wake, &right);
+            let (right, signal) = plan.into_parts();
+            slot.queue(wake, right);
             drop(state);
             if let Some(signal) = signal {
                 let _ = signal.send(());
@@ -7773,8 +7770,11 @@ impl Control {
             if let Some(hook) = self.take_deliver_after_unlock() {
                 hook();
             }
-            let right = plan.queue_right();
-            slot.queue(wake, &right);
+            // The plan's sender is the one observed before the unlock. This
+            // arm re-reads the parked set after the queue, so that sender is
+            // dropped here.
+            let (right, _signal) = plan.into_parts();
+            slot.queue(wake, right);
             // The temporary guard ends at this statement. The send below
             // does not hold `Control.state`.
             let signal = self.state().era.signal_if_parked(target);
