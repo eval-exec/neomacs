@@ -987,7 +987,7 @@ impl Context {
             }
             iters += 1;
             if iters == 1_000_000 {
-                let cond_str = super::super::print::print_value(&test_form);
+                let cond_str = super::super::print::diagnostic_repr(&test_form).to_string();
                 tracing::warn!(
                     "while loop exceeded 1M iterations, cond: {}",
                     &cond_str[..cond_str.len().min(300)]

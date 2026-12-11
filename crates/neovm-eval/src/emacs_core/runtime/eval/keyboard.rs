@@ -5166,7 +5166,7 @@ impl crate::emacs_core::eval::Context {
 
                 tracing::debug!(
                     "read_key_sequence: event={} starting translation",
-                    crate::emacs_core::print::print_value(&emacs_event)
+                    crate::emacs_core::print::diagnostic_repr(&emacs_event)
                 );
             }
 
@@ -5337,13 +5337,15 @@ impl crate::emacs_core::eval::Context {
             let lookup_position =
                 Self::key_sequence_lookup_position(&translated_events, self.symbol_mode());
 
-            tracing::debug!(
-                "read_key_sequence: looking up binding for {:?}",
-                translated_events
+            {
+                // Own the rendered keys for the log. `diagnostic_repr` borrows
+                // each event, and the tracing macro formats after the call.
+                let rendered_events: Vec<_> = translated_events
                     .iter()
-                    .map(crate::emacs_core::print::print_value)
-                    .collect::<Vec<_>>()
-            );
+                    .map(crate::emacs_core::print::diagnostic_repr)
+                    .collect();
+                tracing::debug!("read_key_sequence: looking up binding for {rendered_events:?}");
+            }
             let mut resolved = match command_binding_resolution {
                 CommandBindingResolution::Current(resolved) => resolved,
                 CommandBindingResolution::Stale => {
@@ -5370,9 +5372,10 @@ impl crate::emacs_core::eval::Context {
                 || self.symbol_mode().unwrap(binding.executed())
                     == Value::symbol(&UNDEFINED_SYMBOL);
             let mut sequence_is_undefined = lookup_is_undefined || binding_is_undefined;
+            let executed = binding.executed();
             tracing::debug!(
                 "read_key_sequence: binding={}",
-                crate::emacs_core::print::print_value(&binding.executed())
+                crate::emacs_core::print::diagnostic_repr(&executed)
             );
 
             if sequence_is_undefined {
@@ -5391,13 +5394,15 @@ impl crate::emacs_core::eval::Context {
                             events,
                             resolved: rewritten_resolution,
                         } => {
-                            tracing::debug!(
-                                "read_key_sequence: simplifying undefined mouse event to {:?}",
-                                events
+                            {
+                                let rendered_events: Vec<_> = events
                                     .iter()
-                                    .map(crate::emacs_core::print::print_value)
-                                    .collect::<Vec<_>>()
-                            );
+                                    .map(crate::emacs_core::print::diagnostic_repr)
+                                    .collect();
+                                tracing::debug!(
+                                    "read_key_sequence: simplifying undefined mouse event to {rendered_events:?}"
+                                );
+                            }
                             self.command_loop
                                 .keyboard
                                 .rewrite_key_sequence_mouse_fallback(events.clone());
@@ -5422,13 +5427,15 @@ impl crate::emacs_core::eval::Context {
                             sequence_is_undefined = lookup_is_undefined || binding_is_undefined;
                         }
                         UndefinedMouseSequenceFallback::Drop { retained_events } => {
-                            tracing::debug!(
-                                "read_key_sequence: dropping undefined mouse event and retaining {:?}",
-                                retained_events
+                            {
+                                let rendered_events: Vec<_> = retained_events
                                     .iter()
-                                    .map(crate::emacs_core::print::print_value)
-                                    .collect::<Vec<_>>()
-                            );
+                                    .map(crate::emacs_core::print::diagnostic_repr)
+                                    .collect();
+                                tracing::debug!(
+                                    "read_key_sequence: dropping undefined mouse event and retaining {rendered_events:?}"
+                                );
+                            }
                             self.command_loop
                                 .keyboard
                                 .rewrite_key_sequence_events(retained_events);

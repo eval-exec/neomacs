@@ -1295,7 +1295,7 @@ impl CommandLoopHost for Context {
 
     fn this_command_name_for_log(&self) -> String {
         self.eval_symbol_by_id(CommandLoopSymbol::ThisCommand.id())
-            .map(|value| format!("{}", value))
+            .map(Self::command_value_for_log)
             .unwrap_or_else(|_| "<unbound>".to_string())
     }
 
@@ -1303,7 +1303,7 @@ impl CommandLoopHost for Context {
         value
             .as_bare_symbol_name()
             .map(str::to_owned)
-            .unwrap_or_else(|| crate::emacs_core::print::print_value(&value))
+            .unwrap_or_else(|| crate::emacs_core::print::diagnostic_repr(&value).to_string())
     }
 
     fn command_keys_for_log(keys: &[Value]) -> String {
@@ -1315,7 +1315,7 @@ impl CommandLoopHost for Context {
                     crate::tagged::SymbolMode::Bare,
                 )
                 .map(|description| crate::emacs_core::emacs_char::to_utf8_lossy(&description))
-                .unwrap_or_else(|_| crate::emacs_core::print::print_value(key))
+                .unwrap_or_else(|_| crate::emacs_core::print::diagnostic_repr(key).to_string())
             })
             .collect::<Vec<_>>()
             .join(" ")

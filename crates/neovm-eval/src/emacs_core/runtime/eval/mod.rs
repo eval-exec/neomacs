@@ -8698,7 +8698,7 @@ impl Context {
 #[doc(hidden)]
 pub fn format_startup_value(value: Option<&Value>) -> String {
     value
-        .map(super::print::print_value)
+        .map(|value| super::print::diagnostic_repr(value).to_string())
         .unwrap_or_else(|| "<unbound>".to_string())
 }
 

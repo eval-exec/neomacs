@@ -442,7 +442,7 @@ fn log_streaming_load_form_error(
         const ELLIPSIS: &str = "...";
         tracing::error!("  Lisp backtrace:");
         for (j, (function, frame_args)) in bt_frames.iter().enumerate() {
-            let func_name = super::print::print_value(function);
+            let func_name = super::print::diagnostic_repr(function).to_string();
             let args = eval.backtrace_args_values(frame_args);
             let args_str = args
                 .iter()
@@ -454,7 +454,7 @@ fn log_streaming_load_form_error(
                     // contain multi-byte UTF-8 (e.g. a bytecode/raw-byte string prints
                     // with `�`), so a byte slice would panic ("not a char boundary")
                     // when the cut lands inside a multi-byte char.
-                    let s = super::print::print_value(a);
+                    let s = super::print::diagnostic_repr(a).to_string();
                     if s.chars().count() > MAX_ARG_CHARS {
                         let kept: String = s.chars().take(MAX_ARG_CHARS - ELLIPSIS.len()).collect();
                         format!("{kept}{ELLIPSIS}")
@@ -1832,7 +1832,7 @@ pub(crate) fn eager_expand_toplevel_forms(
         }
         Err(e) => {
             // Building an image: use the one-level-expanded form.
-            let form_str = super::print::print_value(&val);
+            let form_str = super::print::diagnostic_repr(&val).to_string();
             let form_preview: String = form_str.chars().take(200).collect();
             tracing::debug!("eager_expand step3 failed: {e:?} form={form_preview}");
             val
@@ -1848,7 +1848,7 @@ pub(crate) fn eager_expand_toplevel_forms(
         } else {
             "<atom>"
         };
-        let form_str = super::print::print_value(&val);
+        let form_str = super::print::diagnostic_repr(&val).to_string();
         let form_preview: String = form_str.chars().take(200).collect();
         tracing::warn!(
             "eager_expand step3 (full-expand) took {d3:.2?} head={head} form={form_preview}"
