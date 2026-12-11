@@ -2456,7 +2456,7 @@ impl LayoutEngine {
     /// accurate font measurement. TTY binaries should use
     /// `new_without_font_metrics()` to skip the scan.
     pub fn new() -> Self {
-        Self {
+        let mut engine = Self {
             text_buf: Vec::with_capacity(64 * 1024), // 64KB initial
             window_snapshots: Vec::new(),
             query_restart_rows: Vec::new(),
@@ -2511,7 +2511,12 @@ impl LayoutEngine {
             bar_item_caches: BarItemCaches::default(),
             cached_gui_menu_bar: None,
             cached_gui_compact_bar: None,
-        }
+        };
+        // The service is built before any redisplay. A float `:size` needs
+        // this frame's dpi on that first open; integer pixels do not.
+        let sizing = engine.font_sizing;
+        engine.set_font_sizing(sizing);
+        engine
     }
 
     /// Drop every retained layout, viewport, query, and scroll cache that holds
@@ -2685,11 +2690,17 @@ impl LayoutEngine {
             }
             self.font_metrics = Some(service);
         }
+        if let Some(service) = self.font_metrics.as_mut() {
+            service.set_point_dpi(self.font_sizing.layout_dpi());
+        }
     }
 
     pub fn set_font_sizing(&mut self, font_sizing: FontSizing) {
         self.query_cache.clear();
         self.font_sizing = font_sizing;
+        if let Some(service) = self.font_metrics.as_mut() {
+            service.set_point_dpi(font_sizing.layout_dpi());
+        }
     }
 
     /// Snapshot only the accepted geometry a stack-local query must inherit.

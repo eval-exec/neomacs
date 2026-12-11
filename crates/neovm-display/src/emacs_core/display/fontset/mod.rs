@@ -1,8 +1,8 @@
 use super::font::FontNameSpelling;
 use crate::face::{FontSlant, FontWeight, FontWidth};
 pub use neovm_eval::emacs_core::eval::data::fontset_state::{
-    FontDefinitionMetadata, FontRepertory, FontSpecEntry, StoredFontSpec, StoredOtfFeatures,
-    StoredOtfLangsys, StoredOtfSpec,
+    FontDefinitionMetadata, FontRepertory, FontSpecEntry, StoredFontSize, StoredFontSpec,
+    StoredOtfFeatures, StoredOtfLangsys, StoredOtfSpec,
 };
 use neovm_eval::emacs_core::eval::data::fontset_state::{
     FontsetDataSnapshot, FontsetRangeEntrySnapshot, FontsetRegistrySnapshot,
@@ -632,6 +632,7 @@ impl StoredFontSpecExt for StoredFontSpec {
             // The :otf requirement is a matching constraint, not informational
             // metadata: rendering must keep rejecting fonts that fail it.
             otf: self.otf.clone(),
+            size: self.size,
             definition: None,
         }
     }
@@ -1238,6 +1239,7 @@ fn parse_font_spec_entry(
                 slant: None,
                 width: None,
                 otf: None,
+                size: None,
                 definition: None,
             };
             spec.definition = Some(resolve_font_definition(&spec, font_encoding_alist));
@@ -1291,6 +1293,7 @@ fn parse_font_vector(items: &[Value]) -> StoredFontSpec {
         .and_then(|width| FontWidth::from_symbol(&width));
     let otf =
         font_vector_get_flexible(items, "otf").and_then(|value| parse_stored_otf_spec(&value));
+    let size = parse_stored_font_size(items);
 
     StoredFontSpec {
         family,
@@ -1300,8 +1303,28 @@ fn parse_font_vector(items: &[Value]) -> StoredFontSpec {
         slant,
         width,
         otf,
+        size,
         definition: None,
     }
+}
+
+/// GNU `font_pixel_size` (`src/font.c`): a fixnum is already pixels, nil is
+/// absent, and a float is points. DPI is recorded only for the point form;
+/// the frame resolution supplies it at open time when the spec has none.
+fn parse_stored_font_size(items: &[Value]) -> Option<StoredFontSize> {
+    let size = font_vector_get_flexible(items, "size")?;
+    if size.is_nil() {
+        return None;
+    }
+    if let Some(pixels) = size.as_fixnum() {
+        return Some(StoredFontSize::Pixels(pixels));
+    }
+    let points = size.as_float()?;
+    let dpi = font_vector_get_flexible(items, "dpi").and_then(|value| value.as_fixnum());
+    Some(StoredFontSize::Points {
+        bits: points.to_bits(),
+        dpi,
+    })
 }
 
 /// GNU `font_prop_validate_otf` value shape -> the stored requirement.
@@ -1439,6 +1462,7 @@ fn parse_font_name_string(name: &neovm_value::heap_types::LispString) -> StoredF
                 slant: None,
                 width: None,
                 otf: None,
+                size: None,
                 definition: None,
             };
         }
@@ -1452,6 +1476,7 @@ fn parse_font_name_string(name: &neovm_value::heap_types::LispString) -> StoredF
         slant: None,
         width: None,
         otf: None,
+        size: None,
         definition: None,
     }
 }

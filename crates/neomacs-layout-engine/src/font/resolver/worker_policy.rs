@@ -368,12 +368,13 @@ impl CapturedCharacterPolicy {
         inherited: &FrozenFontFamilies,
         style: &WorkerFontStyle,
         spec: &FontsetRenderingSpec,
+        point_dpi: f32,
     ) -> Self {
         let families = match &spec.family {
             Some(family) => CapturedFontFamilyPolicy::Explicit(family.to_string()),
             None => CapturedFontFamilyPolicy::Inherited(inherited.clone()),
         };
-        Self {
+        let mut policy = Self {
             requested_family: key.family.clone(),
             foundry: key.foundry.clone(),
             ch: key.ch,
@@ -386,7 +387,9 @@ impl CapturedCharacterPolicy {
             size: key.size,
             otf: None,
         }
-        .with_spec(spec.into())
+        .with_spec(spec.into());
+        policy.size = super::fontset_entry_open_size(key.size, spec.size, point_dpi);
+        policy
     }
 }
 
@@ -458,11 +461,14 @@ impl FontResolver {
         if let Some(cached) = self.cached_character(&key) {
             return cached;
         }
-        let (selected, fallback) = self.resolve_frozen_query(&key, query, &style, &base_order_key);
-        self.store_character(key, fallback.clone(), selected.clone());
+        let (selected, fallback, opened_px) =
+            self.resolve_frozen_query(&key, query, &style, &base_order_key);
+        let open_layout_px = selected.as_ref().and(opened_px);
+        self.store_character(key, fallback.clone(), selected.clone(), opened_px);
         super::CharacterResolution {
             font: selected,
             fallback,
+            open_layout_px,
         }
     }
 
@@ -477,6 +483,7 @@ impl FontResolver {
     ) -> (
         Option<PlatformFontMatch>,
         Option<crate::font::fallback_order::FallbackAnswerStamp>,
+        Option<f32>,
     ) {
         let prefer_monospace = self.family_prefers_monospace(&key.family);
         let groups = query.chain.rendering_stage_groups();
@@ -490,10 +497,10 @@ impl FontResolver {
                     break;
                 }
                 FontsetRenderingEntry::Font(spec) => {
-                    if let Some(font) =
+                    if let Some((font, opened_px)) =
                         self.open_rendering_entry(key, query, style, &spec, prefer_monospace)
                     {
-                        return (Some(font), None);
+                        return (Some(font), None, opened_px);
                     }
                 }
             }
@@ -506,10 +513,10 @@ impl FontResolver {
                         break;
                     }
                     FontsetRenderingEntry::Font(spec) => {
-                        if let Some(font) =
+                        if let Some((font, opened_px)) =
                             self.open_rendering_entry(key, query, style, &spec, prefer_monospace)
                         {
-                            return (Some(font), None);
+                            return (Some(font), None, opened_px);
                         }
                     }
                 }
@@ -524,7 +531,7 @@ impl FontResolver {
                         break;
                     }
                     FontsetRenderingEntry::Font(rendering) => {
-                        if let Some(font) = self.open_rendering_entry(
+                        if let Some((font, opened_px)) = self.open_rendering_entry(
                             key,
                             query,
                             style,
@@ -542,6 +549,7 @@ impl FontResolver {
                                     winner: spec,
                                     generation,
                                 }),
+                                opened_px,
                             );
                         }
                     }
@@ -561,7 +569,7 @@ impl FontResolver {
                         break;
                     }
                     FontsetRenderingEntry::Font(rendering) => {
-                        if let Some(font) = self.open_rendering_entry(
+                        if let Some((font, opened_px)) = self.open_rendering_entry(
                             key,
                             query,
                             style,
@@ -579,6 +587,7 @@ impl FontResolver {
                                     winner: spec,
                                     generation,
                                 }),
+                                opened_px,
                             );
                         }
                     }
@@ -591,9 +600,10 @@ impl FontResolver {
             base_allows_fallback
         };
         if !allow_generic_fallback {
-            return (None, None);
+            return (None, None, None);
         }
         let fallback = FontsetRenderingSpec {
+            size: None,
             family: None,
             registry: None,
             lang: None,
@@ -602,8 +612,10 @@ impl FontResolver {
             width: None,
             otf: None,
         };
-        let font = self.open_rendering_entry(key, query, style, &fallback, prefer_monospace);
-        (font, None)
+        match self.open_rendering_entry(key, query, style, &fallback, prefer_monospace) {
+            Some((font, opened_px)) => (Some(font), None, opened_px),
+            None => (None, None, None),
+        }
     }
 
     fn open_rendering_entry(
@@ -613,11 +625,18 @@ impl FontResolver {
         style: &WorkerFontStyle,
         spec: &FontsetRenderingSpec,
         prefer_monospace: bool,
-    ) -> Option<PlatformFontMatch> {
-        let policy =
-            CapturedCharacterPolicy::from_rendering_spec(key, &query.inherited, style, spec);
+    ) -> Option<(PlatformFontMatch, Option<f32>)> {
+        let policy = CapturedCharacterPolicy::from_rendering_spec(
+            key,
+            &query.inherited,
+            style,
+            spec,
+            self.point_dpi(),
+        );
+        let opened_px = (policy.size != key.size).then_some(policy.size.layout_px());
         self.resolve_spec(policy, prefer_monospace, key.fontset_generation)
             .and_then(|resolution| self.finish_character_resolution(Some(resolution)))
+            .map(|font| (font, opened_px))
     }
 }
 

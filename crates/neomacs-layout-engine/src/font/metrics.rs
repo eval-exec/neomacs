@@ -698,6 +698,9 @@ struct ResolvedCharFont {
     /// Set when this answer came from the fontset fallback group. It stays
     /// valid only while that entry is still the group's front.
     fallback: Option<crate::font::fallback_order::FallbackAnswerStamp>,
+    /// Layout pixels from the fontset entry's `:size`. `None` keeps the face
+    /// size. GNU opens that entry with `font_pixel_size`, not the face height.
+    open_layout_px: Option<f32>,
 }
 
 struct OrderStamped<T> {
@@ -2052,6 +2055,19 @@ impl FontMetricsService {
             self.font_instances.invalidate_catalog_records();
         }
         self.display_identity = Some(identity);
+    }
+
+    /// Frame resolution for a float font-spec `:size`.
+    ///
+    /// Integer `:size` values are already pixels and do not read this. A
+    /// change drops the character-font caches that stored the previous
+    /// point-to-pixel opening; an unchanged dpi leaves them in place.
+    pub fn set_point_dpi(&mut self, dpi: f32) {
+        if self.font_resolver.set_point_dpi(dpi) {
+            self.resolved_char_font_cache.clear();
+            self.interned_char_font_cache.clear();
+            self.char_cache.clear();
+        }
     }
 
     /// Publish an actual successful exact-font probe through this service's
@@ -4655,6 +4671,9 @@ impl FontMetricsService {
         selection: RealizedFaceFontSelection<'_>,
         resolved: ResolvedCharFont,
     ) -> Option<LayoutFontHandle> {
+        // A fontset `:size` opens this character's font at that pixel size.
+        // The face size still selects the face's own font and the cache key.
+        let font_size = resolved.open_layout_px.unwrap_or(selection.font_size);
         let spacing = resolved
             .platform
             .as_ref()
@@ -4676,7 +4695,7 @@ impl FontMetricsService {
                 matched,
                 &resolved.family,
                 resolved.weight,
-                selection.font_size,
+                font_size,
                 FontResolutionSource::FontsetFallback,
             );
         }
@@ -4685,7 +4704,7 @@ impl FontMetricsService {
             .as_ref()
             .map(|platform| InternedCharFontKey {
                 identity: platform.identity.clone(),
-                pixel_size_bits: selection.font_size.to_bits(),
+                pixel_size_bits: font_size.to_bits(),
                 weight: resolved.weight,
                 slant: platform.slant(),
                 spacing,
@@ -4727,16 +4746,16 @@ impl FontMetricsService {
                 return cached_handle.clone();
             }
         }
-        let attrs = self.build_attrs_for_resolved_char(&resolved, selection.font_size)?;
+        let attrs = self.build_attrs_for_resolved_char(&resolved, font_size)?;
         if self.font_system.db().is_empty() {
             return None;
         }
-        let metrics = safe_metrics(selection.font_size, selection.font_size * 1.3);
+        let metrics = safe_metrics(font_size, font_size * 1.3);
         let mut buffer = Buffer::new_empty(metrics);
         buffer.set_size(
             &mut self.font_system,
-            Some(selection.font_size * 4.0),
-            Some(selection.font_size * 2.0),
+            Some(font_size * 4.0),
+            Some(font_size * 2.0),
         );
         let text = String::from(ch);
         buffer.set_text(
@@ -4816,12 +4835,12 @@ impl FontMetricsService {
                 }
             };
         let observed_px_metrics = self
-            .probe_resolved_font_metrics(&identity, resolved.platform.as_ref(), selection.font_size)
+            .probe_resolved_font_metrics(&identity, resolved.platform.as_ref(), font_size)
             .map(ObservedFontPxMetrics::Native)
             .or_else(|| {
                 self.font_px_metrics_from_selected_face(
                     font_id,
-                    selection.font_size,
+                    font_size,
                     &identity.variation_coords,
                 )
                 .map(ObservedFontPxMetrics::Tables)
@@ -4833,14 +4852,13 @@ impl FontMetricsService {
                 descent: metrics.descent.max(0) as f32,
                 line_height: metrics.height.max(1) as f32,
             })
-            .or_else(|| self.font_metrics_from_selected_face(font_id, selection.font_size));
+            .or_else(|| self.font_metrics_from_selected_face(font_id, font_size));
         let replay = FontReplay::Swash { asset };
         let glyph_advance = resolved_font_advance(spacing, px_metrics, &replay);
         self.observe_opened_font_vertical_metrics(vertical);
-        let font = self
-            .font_instances
-            .intern(identity, replay, selection.font_size, || {
-                FontInstanceProperties {
+        let font =
+            self.font_instances
+                .intern(identity, replay, font_size, || FontInstanceProperties {
                     family: opened_family,
                     full_name: None,
                     postscript_name,
@@ -4857,8 +4875,7 @@ impl FontMetricsService {
                         .platform
                         .as_ref()
                         .and_then(|matched| matched.metadata.spacing),
-                }
-            });
+                });
         let handle = LayoutFontHandle {
             font,
             resolution: FontResolutionSource::FontsetFallback,
@@ -5365,6 +5382,7 @@ impl FontMetricsService {
                 slant: resolved_slant,
                 platform,
                 fallback: None,
+                open_layout_px: None,
             };
         }
 
@@ -5397,6 +5415,7 @@ impl FontMetricsService {
                 slant: resolved_slant,
                 platform,
                 fallback: resolution.fallback,
+                open_layout_px: resolution.open_layout_px,
             };
         }
 
@@ -5406,6 +5425,7 @@ impl FontMetricsService {
             slant: requested_slant,
             platform: None,
             fallback: resolution.fallback,
+            open_layout_px: None,
         }
     }
 
