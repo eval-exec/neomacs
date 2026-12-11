@@ -512,10 +512,18 @@ fn nmjit_oracle_byte_compiled_rem_closure_factory_matches_gnu() {
     );
 }
 
+/// How many uncounted calls the background row may spend waiting for a
+/// published leaf. The loop stops when `:nmjit-bg-completed` moves. This
+/// cap is only the path where publication never happens.
+const NMJIT_BG_PUBLISH_ATTEMPTS: u32 = 10_000;
+
 /// Slice 3.2c background-default (`NEOVM_NMJIT_BG` unset -> `Background`)
-/// oracle parity row: runs an open-era loop workload long enough for the
-/// off-thread `neomacs-nmjit-bg` worker to compile and publish, then checks
-/// exact GNU 31.1 parity AND `:nmjit-dispatches >= 1`.
+/// oracle parity row. Neomacs waits, bounded, until `:nmjit-bg-completed`
+/// increases (the background worker published a leaf), then runs the
+/// measured 500 calls. The row still requires exact GNU 31.1 parity and
+/// `:nmjit-dispatches >= 1`. Calls made while waiting are not added to
+/// `total`. GNU has no `neomacs-parallel-stats`, so the wait does not run
+/// there.
 #[test]
 fn nmjit_oracle_background_default_compiles_and_matches_gnu() {
     return_if_neovm_enable_oracle_proptest_not_set!();
@@ -530,20 +538,38 @@ fn nmjit_oracle_background_default_compiles_and_matches_gnu() {
         ("NEOVM_NMJIT_ERA", "1"),
         ("NEOVM_NMJIT_WITNESS", witness_path.as_str()),
     ];
-    let form = r##"
+    let form = format!(
+        r##"
 (let ((f (make-byte-code 257
            (apply #'unibyte-string '(192 137 137 3 87 131 19 0 1 1 193 166 92 178 2 84 130 2 0 1 135))
            [0 256] 6))
       (total 0)
-      (k 0))
-  ;; Warm past hot_threshold, then keep calling long enough for the default
-  ;; background compiler thread to finish and publish native code.
+      (k 0)
+      (published 0))
+  ;; Record publications before the warm call. A leaf that finishes during
+  ;; that call counts. Further calls wait for the counter to move and are
+  ;; not added to `total`, so the measured loop stays GNU's 500 calls.
+  (when (and (getenv "NEOVM_NMJIT_ERA")
+             (fboundp 'neomacs-parallel-stats))
+    (setq published (or (plist-get (funcall 'neomacs-parallel-stats) :nmjit-bg-completed) 0)))
   (funcall f 40000)
+  (when (and (getenv "NEOVM_NMJIT_ERA")
+             (fboundp 'neomacs-parallel-stats))
+    (let ((n 0))
+      (while (and (< n {NMJIT_BG_PUBLISH_ATTEMPTS})
+                  (<= (or (plist-get (funcall 'neomacs-parallel-stats) :nmjit-bg-completed) 0)
+                      published))
+        (funcall f 2000)
+        (setq n (1+ n)))
+      (when (<= (or (plist-get (funcall 'neomacs-parallel-stats) :nmjit-bg-completed) 0)
+                published)
+        (error "nmjit background compile was not published"))))
   (while (< k 500)
     (setq total (+ total (funcall f 2000)))
     (setq k (1+ k)))
   (list total (funcall f 1000) (funcall f 3.5)))
-"##;
+"##
+    );
     let wrapped = format!("(progn {NMJIT_ERA_PRELUDE} (prog1 {form} {NMJIT_WITNESS_EPILOGUE}))");
     common::assert_oracle_parity_under_envs_expect(
         &wrapped,
