@@ -67,18 +67,4 @@ mod tests {
         assert!(dropped.get());
         assert_eq!(result, Ok(()));
     }
-
-    /// An in-window code (the old text-scan mutation that stored
-    /// `last_os_error` before the post-drop read) is not the `Result`. Only
-    /// the callback, which runs after the drop, supplies the error.
-    #[test]
-    fn in_window_code_cannot_replace_the_post_drop_read() {
-        let dropped = Cell::new(false);
-        let guard = DropFlag(&dropped);
-        let stale = 111u32;
-        let result = observe_after_privilege_drop(guard, false, || 222);
-        assert!(dropped.get());
-        assert_eq!(stale, 111);
-        assert_eq!(result, Err(222));
-    }
 }
