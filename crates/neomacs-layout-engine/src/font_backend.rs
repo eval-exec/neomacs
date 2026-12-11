@@ -6,7 +6,8 @@
 //! coverage/spacing/metrics, and preserve an exact identity.
 
 use neomacs_display_protocol::font::{
-    FontBackendKind, FontFileAsset, FontMemoryAsset, FontOutlineAsset, ResolvedFontIdentity,
+    FontBackendKind, FontFileAsset, FontMemoryAsset, FontOutlineAsset, ResolvedFontAdvance,
+    ResolvedFontIdentity,
 };
 use neomacs_display_protocol::geometry::DeviceScale;
 use neovm_core::face::{FontSlant, FontWidth};
@@ -178,6 +179,79 @@ pub(crate) fn gdi_weight_from_gnu_numeric(gnu_numeric: u16) -> i32 {
     } else {
         0
     }
+}
+
+/// GNU `fill_in_logfont` sets `lfItalic` when `FONT_SLANT_NUMERIC > 150`
+/// (`src/w32font.c` at emacs-31.1 `a360712c9d`). Oblique is above that
+/// threshold; reverse-italic is not.
+#[cfg(any(windows, test))]
+pub(crate) fn gdi_italic_from_slant(slant: FontSlant) -> bool {
+    slant.gnu_numeric() > 150
+}
+
+/// Pitch bits for a hand-built LOGFONT. GNU sets `DEFAULT_PITCH` when the
+/// font spec has no spacing property, and replaces only the pitch nibble
+/// when spacing is present (`fill_in_logfont`).
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GdiPitch {
+    Default,
+    Variable,
+    Fixed,
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn gdi_pitch_from_spacing(spacing: Option<i32>) -> GdiPitch {
+    match spacing {
+        None => GdiPitch::Default,
+        Some(spacing) if spacing < 100 => GdiPitch::Variable,
+        Some(_) => GdiPitch::Fixed,
+    }
+}
+
+/// GNU `text_extents_internal` (`src/w32dwrite.c`): sum unrounded
+/// `advanceWidth * font_size / designUnitsPerEm`, then `round` once.
+///
+/// The display iterator asks for one glyph, so that round is the per-glyph
+/// advance `window-text-pixel-size` sums. A run of several glyphs still
+/// rounds the sum, not each glyph.
+#[cfg(any(windows, test))]
+pub(crate) fn w32_dwrite_text_width(
+    advance_widths: &[u32],
+    font_size: f32,
+    units_per_em: u32,
+) -> f32 {
+    if units_per_em == 0 || !font_size.is_finite() || font_size <= 0.0 {
+        return 0.0;
+    }
+    let upem = units_per_em as f32;
+    let width = advance_widths.iter().fold(0.0f32, |sum, advance| {
+        sum + (*advance as f32) * font_size / upem
+    });
+    if width == 0.0 { 0.0 } else { width.round() }
+}
+
+/// Layout advance for one glyph.
+///
+/// GNU `w32font_text_extents` uses the DirectWrite extent when it succeeds
+/// and does not run the macOS monospace cell snap. Fontconfig and CoreText
+/// keep [`ResolvedFontAdvance::resolve`]. A missing DirectWrite measurement
+/// falls through to that policy so a GDI miss still approximates
+/// `GetTextExtentPoint32W`.
+pub(crate) fn outline_layout_advance(
+    backend: FontBackendKind,
+    directwrite_advance: Option<f32>,
+    policy: ResolvedFontAdvance,
+    outline_advance: f32,
+) -> f32 {
+    if backend == FontBackendKind::DirectWrite
+        && let Some(advance) = directwrite_advance
+        && advance.is_finite()
+        && advance >= 0.0
+    {
+        return advance;
+    }
+    policy.resolve(outline_advance)
 }
 
 /// Selector metadata for one exact native font.
@@ -383,7 +457,10 @@ impl PlatformFontMatch {
         self.metadata.slant
     }
 
-    pub fn pixel_metrics(&self, pixel_size: f32) -> Option<crate::font::probe::FontPxMetrics> {
+    pub(in crate::font_backend) fn pixel_metrics(
+        &self,
+        pixel_size: f32,
+    ) -> Option<crate::font::probe::FontPxMetrics> {
         self.metadata
             .design_metrics
             .and_then(|metrics| metrics.at_pixel_size(pixel_size))
@@ -766,10 +843,12 @@ pub trait FontBackend: Send {
 
     /// Cell metrics of one already selected face at `pixel_size`.
     ///
-    /// The default scales [`PlatformFontDesignMetrics`] and is what macOS
-    /// publishes. Windows overrides this with one GDI TEXTMETRIC read so
-    /// every face, not only the default, shares that source. Callers must
-    /// use this method rather than [`PlatformFontMatch::pixel_metrics`].
+    /// The default scales [`PlatformFontDesignMetrics`] when the backend
+    /// published them. macOS does. Fontconfig leaves design metrics empty,
+    /// and the caller probes FreeType instead of scaling design units.
+    /// Windows overrides this with one GDI TEXTMETRIC read. Callers outside
+    /// this module use this method rather than
+    /// [`PlatformFontMatch::pixel_metrics`].
     fn cell_metrics(
         &self,
         matched: &PlatformFontMatch,
