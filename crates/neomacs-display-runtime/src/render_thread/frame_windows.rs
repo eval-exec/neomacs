@@ -46,6 +46,27 @@ use crate::thread_comm::{WindowFullscreenMode, WindowVisibility};
 /// How close together two titlebar clicks must be to count as a double click.
 const TITLEBAR_DOUBLE_CLICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(400);
 
+/// Append one resize observation when `NEOMACS_RESIZE_TRACE` names a file.
+///
+/// The Windows border-drag row sets that variable. Unset, this is a no-op.
+pub(super) fn trace_resize(message: &str) {
+    let Ok(path) = std::env::var("NEOMACS_RESIZE_TRACE") else {
+        return;
+    };
+    if path.is_empty() {
+        return;
+    }
+    let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    else {
+        return;
+    };
+    use std::io::Write;
+    let _ = writeln!(file, "{message}");
+}
+
 /// Unique across resize, device loss, destruction and recreation (no handle ABA).
 pub(super) fn next_surface_generation() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -1934,6 +1955,10 @@ impl GuiFrameRenderState {
     /// failsafe exists for), and reusing it would keep its past deadline and
     /// leave every later resize unwithheld, reinstating the #178 staleness.
     fn note_native_resize_at(&mut self, width: u32, height: u32, now: EventTime) {
+        trace_resize(&format!(
+            "note {width}x{height} retained_match={}",
+            self.retained_extent_matches(width, height)
+        ));
         if self.retained_extent_matches(width, height) {
             self.native_resize_awaiting = None;
             return;
@@ -2218,11 +2243,15 @@ impl GuiFrameRenderState {
             // size report. A frame already in flight when the resize was sent
             // still describes the old geometry, however recently it arrived.
             let (width, height) = (frame.width.round() as u32, frame.height.round() as u32);
-            if self
-                .native_resize_awaiting
-                .is_some_and(|awaiting| awaiting.width == width && awaiting.height == height)
-            {
-                self.native_resize_awaiting = None;
+            if let Some(awaiting) = self.native_resize_awaiting {
+                let clears = awaiting.width == width && awaiting.height == height;
+                trace_resize(&format!(
+                    "frame {width}x{height} awaited {}x{} clear={clears}",
+                    awaiting.width, awaiting.height
+                ));
+                if clears {
+                    self.native_resize_awaiting = None;
+                }
             }
         }
         self.compositor.current_frame = frame;

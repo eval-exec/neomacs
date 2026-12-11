@@ -572,6 +572,22 @@ impl RenderApp {
                 self.complete_pending_scale_change(window_id);
                 super::frame_stats::count(&super::frame_stats::REDRAW_EVENTS);
                 if let Some(emacs_fid) = self.frame_windows.event_frame_for_winit(window_id) {
+                    // Win32's modal sizing loop delivers this paint and does
+                    // not return to about_to_wait. Drain a queued
+                    // presentation before the coordinator draws. The
+                    // coordinator still runs: while the resize is withheld
+                    // the draw refuses the old scene and asks for another
+                    // paint, and once the matching frame is installed the
+                    // same paint presents it.
+                    if self
+                        .frame_windows
+                        .get(emacs_fid)
+                        .is_some_and(|window| window.render.native_resize_withheld())
+                    {
+                        self.present_withheld_native_resize();
+                    }
+                }
+                if let Some(emacs_fid) = self.frame_windows.event_frame_for_winit(window_id) {
                     use super::frame_sched::{
                         ClockSource, FrameTick, NativeWindowId, PacingAction,
                     };
@@ -644,6 +660,22 @@ impl RenderApp {
                         && let Some(window_state) = self.frame_windows.get(emacs_fid)
                     {
                         window_state.request_redraw();
+                    }
+                    // Win32's modal sizing loop does not deliver the
+                    // evaluator's wake, and `AwaitingContent` does not ask
+                    // for another paint. Without one, the frame for the
+                    // latest size stays queued and the swapchain keeps the
+                    // stretched buffer. Keep painting until that frame
+                    // matches or the withhold deadline passes.
+                    if self
+                        .frame_windows
+                        .get(emacs_fid)
+                        .is_some_and(|window| window.render.native_resize_withheld())
+                    {
+                        super::frame_windows::trace_resize("redraw while withheld");
+                        if let Some(window_state) = self.frame_windows.get(emacs_fid) {
+                            window_state.request_redraw();
+                        }
                     }
                 }
             }
