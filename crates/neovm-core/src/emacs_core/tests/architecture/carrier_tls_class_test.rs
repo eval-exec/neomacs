@@ -1356,9 +1356,9 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         TlsClass::SourceOnly,
     ),
     // Test-support heap graveyard (value test_support/authority.rs): the
-    // TestHeapScope route retires heaps at thread exit; feature-only, absent
-    // from the shipped census, and no per-job reset applies (heaps are not
-    // Lisp Values).
+    // TestHeapScope route parks heaps in ThreadExitLeak, so thread exit
+    // does not drop them. Feature-only, absent from the shipped census, and
+    // no per-job reset applies (heaps are not Lisp Values).
     (
         "neovm-value/src/test_support/authority.rs",
         "TEST_HEAP_GRAVEYARD",

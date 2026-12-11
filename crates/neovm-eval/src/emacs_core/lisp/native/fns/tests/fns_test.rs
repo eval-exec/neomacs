@@ -25,15 +25,21 @@ macro_rules! call_fns_builtin {
     ($builtin:ident, $args:expr) => {{
         use std::cell::RefCell;
         thread_local! {
-            static TEST_CTX: RefCell<Option<Box<Context>>> = const { RefCell::new(None) };
+            // ThreadExitLeak, not Box: dropping a Context from this
+            // thread-local joins its collector during TLS destruction.
+            static TEST_CTX: RefCell<
+                Option<neovm_value::thread_exit_leak::ThreadExitLeak<Context>>,
+            > = const { RefCell::new(None) };
         }
         TEST_CTX.with(|slot| {
-            let mut new_ctx = Box::new(Context::new(crate::test_utils::unit_runtime()));
+            let mut new_ctx = Context::new(crate::test_utils::unit_runtime());
             let result = $builtin(&mut new_ctx, $args);
             // Replace any prior held context (previous test calls
             // in the same thread) — the new one owns the heap
-            // that holds the returned Value.
-            *slot.borrow_mut() = Some(new_ctx);
+            // that holds the returned Value. The previous wrapper leaks
+            // its Context rather than dropping it here; nextest is one
+            // process per test.
+            *slot.borrow_mut() = Some(neovm_value::thread_exit_leak::ThreadExitLeak::new(new_ctx));
             result
         })
     }};

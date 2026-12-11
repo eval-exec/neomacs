@@ -135,7 +135,13 @@ fn shared_primary_window_size(width: u32, height: u32) -> Arc<Mutex<PrimaryWindo
 }
 
 thread_local! {
-    static IMAGE_SPEC_TEST_CONTEXT: Context = neovm_core::emacs_core::eval_hook_installers::new_context();
+    /// Kept for the thread so image-spec `Value`s stay allocated. Wrapped in
+    /// `ThreadExitLeak` so thread exit does not drop the `Context` (and join
+    /// its collector) from a TLS destructor.
+    static IMAGE_SPEC_TEST_CONTEXT: neovm_value::thread_exit_leak::ThreadExitLeak<Context> =
+        neovm_value::thread_exit_leak::ThreadExitLeak::new(
+            neovm_core::emacs_core::eval_hook_installers::new_context(),
+        );
 }
 
 /// The declared type and subject GNU would use for a test image source.
