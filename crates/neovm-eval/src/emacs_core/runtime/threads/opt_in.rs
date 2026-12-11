@@ -168,6 +168,8 @@ pub fn builtin_neomacs_thread_parallel_p(eval: &mut Context, args: Vec<Value>) -
 ///   `:section-refused`, `:proof-mismatch`, `:debug-on-next-call` (the owner
 ///   path refused an admitted body). Each is also one entry refusal in
 ///   `:escape-class-*`.
+/// - `:nmjit-bg-completed` counts background `nmjit` jobs that published a
+///   leaf. Sync compiles, attempts, and dropped jobs do not move it.
 /// - Counters use lock-free `Relaxed` atomics: mid-run snapshots across active
 ///   owners are approximate; post-`thread-join` snapshots are exact.
 /// Neomacs-only; GNU has no parallel era.
@@ -204,12 +206,19 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
     );
     // Main's `DirectCall`-only leaves installed and evicted (#45 step 1);
     // `:nmjit-direct-call-compiles` counts installs, not attempts.
+    // `:nmjit-bg-completed` is `NmjitBgStats::completed`: a background job
+    // that installed a loop, OSR leaf, or direct-call leaf. The counter
+    // moves only after that install returns `Some`, which publishes the
+    // slot first.
     #[cfg(feature = "jit")]
-    let (direct_call_compiles, direct_call_evictions) = eval
+    let (direct_call_compiles, direct_call_evictions, bg_completed) = eval
         .live_era_nmjit_registry()
-        .map_or((0, 0), |registry| registry.direct_call_target_counts());
+        .map_or((0, 0, 0), |registry| {
+            let (compiles, evictions) = registry.direct_call_target_counts();
+            (compiles, evictions, registry.bg_stats().completed)
+        });
     #[cfg(not(feature = "jit"))]
-    let (direct_call_compiles, direct_call_evictions) = (0usize, 0usize);
+    let (direct_call_compiles, direct_call_evictions, bg_completed) = (0usize, 0usize, 0usize);
     let usize_count = |n: usize| Value::fixnum(i64::try_from(n).unwrap_or(i64::MAX));
     let class_plist = |values: &[u64; crate::emacs_core::eval::parallel_entry::driver_core::TicketEscapeClass::COUNT]| {
         let mut items = Vec::with_capacity(
@@ -259,6 +268,8 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
         usize_count(direct_call_compiles),
         Value::keyword_by_name(":nmjit-direct-call-evictions"),
         usize_count(direct_call_evictions),
+        Value::keyword_by_name(":nmjit-bg-completed"),
+        usize_count(bg_completed),
         Value::keyword_by_name(":escapes"),
         count(stats.escapes),
         Value::keyword_by_name(":turn-free-share"),
