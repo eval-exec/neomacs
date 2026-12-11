@@ -19,3 +19,7 @@ pub mod privilege_window;
 pub mod time;
 #[cfg(windows)]
 pub mod w32_security;
+
+/// Linux-hosted source guard. `w32_security` itself is `cfg(windows)`.
+#[cfg(test)]
+mod privilege_last_error_guard;
