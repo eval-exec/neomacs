@@ -188,8 +188,9 @@ impl SchedulerState {
     }
 }
 
-/// Compile-only mirror of the production drop guard. `completion_exit`
-/// builds one around `remove_key` and drops it after the state guard.
+/// Compile-only mirror of the production drop guard. `remove_key` returns
+/// it, and `completion_exit` drops it after the state guard.
+#[must_use = "drop it after the scheduler mutex is released"]
 struct EraReceiverDrop<'a> {
     control: &'a Control,
     key: ThreadKey,
@@ -201,7 +202,7 @@ pub(crate) struct Control {
 }
 
 impl Control {
-    fn remove_key(_: &mut SchedulerState, _: ThreadKey) {
+    fn remove_key<'a>(&'a self, _: &mut SchedulerState, _: ThreadKey) -> EraReceiverDrop<'a> {
         unreachable!("compile-only indexed scheduler retirement")
     }
 

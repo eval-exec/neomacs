@@ -6,10 +6,16 @@
 //! only whole-era replacement. Both signal threads that have published
 //! themselves in the parked set before the caller drops `Control.state`.
 //!
-//! The futex that wakes one target is not this module's job. `WakeSlot::deliver`
-//! queues the payload, drops the scheduler mutex, and sends the signal only
-//! when the target is in the parked set. A target that was not parked is
-//! queued after the unlock, then checked again.
+//! The futex that wakes one target is not this module's job. `WakeSlot::queue`
+//! enqueues the payload only for a [`WakeQueueRight`] minted by
+//! [`EraSlot::wake_plan`] for that target. The right is not `Copy`: `queue`
+//! consumes it and aborts when the slot key differs. `Control::deliver_era_wake`
+//! drops the scheduler mutex before every signal send. A target that was not
+//! parked is queued after the unlock; the relock only reads whether it
+//! published parked, and the send runs after that guard drops.
+//!
+//! [`EraSignalRx`] lives here, with private fields. `scheduler.rs` can take
+//! one through [`EraSignalRx::take`] and cannot write the literal.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -150,23 +156,48 @@ impl EraSlot {
     }
 
     /// Leave the parked set and drain the signal that `seat` was waiting on.
-    pub(super) fn leave(&mut self, seat: ParkedSeat, signal: &mpsc::Receiver<()>) {
+    /// `signal` is the waiter's own receiver. A seat for a different thread
+    /// aborts, so a producer cannot drop someone else's park.
+    pub(super) fn leave(&mut self, seat: ParkedSeat, signal: &EraSignalRx<'_>) {
+        if seat.key != signal.key {
+            std::process::abort();
+        }
         self.parked.remove(&seat.key);
-        while signal.try_recv().is_ok() {}
+        while signal.recv().try_recv().is_ok() {}
     }
 
-    /// The plan for one wake of `target`. Fields stay private to this module.
-    pub(super) fn wake_plan(&self, target: ThreadKey) -> WakePlan {
+    /// QD1: `EraOpen` takes an era right, `SoloActive` takes a solo right.
+    pub(super) fn check_authority(
+        &self,
+        right: &super::TurnRight,
+    ) -> Result<(), super::WakeAuthorityError> {
+        match (self.get(), right.is_solo()) {
+            (EraState::SoloActive, true) | (EraState::EraOpen(_), false) => Ok(()),
+            (EraState::EraOpen(_), true) => Err(super::WakeAuthorityError::SoloWakeInOpenEra),
+            (EraState::SoloActive, false) => Err(super::WakeAuthorityError::EraWakeOutsideEra),
+            (EraState::SoloSurrendered, _) => Err(super::WakeAuthorityError::SoloSurrendered),
+        }
+    }
+
+    /// The plan for one wake of `target`. The authority check is part of
+    /// building the plan, so a plan is proof the check passed. Fields stay
+    /// private to this module.
+    pub(super) fn wake_plan(
+        &self,
+        target: ThreadKey,
+        right: &super::TurnRight,
+    ) -> Result<WakePlan, super::WakeAuthorityError> {
+        self.check_authority(right)?;
         let parked = self.parked.contains(&target);
-        WakePlan {
-            key: target.id(),
+        Ok(WakePlan {
             parked,
             signal: if parked {
                 self.signals.get(&target).cloned()
             } else {
                 None
             },
-        }
+            right: WakeQueueRight::mint(target.id()),
+        })
     }
 
     /// Signal handle if `target` has published parked. Used after the relock.
@@ -194,23 +225,84 @@ pub(super) struct ParkedSeat {
 
 /// One target's wake decision. Only [`EraSlot::wake_plan`] builds it.
 pub(super) struct WakePlan {
-    key: u64,
     parked: bool,
     signal: Option<mpsc::Sender<()>>,
+    right: WakeQueueRight,
 }
 
-impl super::wait_core::plan_seal::Sealed for WakePlan {}
-
-impl super::wait_core::WakePlanView for WakePlan {
-    fn key(&self) -> u64 {
-        self.key
-    }
-
-    fn is_parked(&self) -> bool {
+impl WakePlan {
+    pub(super) fn is_parked(&self) -> bool {
         self.parked
     }
 
-    fn parked_signal(&self) -> Option<mpsc::Sender<()>> {
-        self.signal.clone()
+    /// Consume the plan. The right queues one wake to the plan's target.
+    /// The sender is the clone taken while the target was parked.
+    pub(super) fn into_parts(self) -> (WakeQueueRight, Option<mpsc::Sender<()>>) {
+        (self.right, self.signal)
+    }
+}
+
+/// Proof that [`EraSlot::wake_plan`] built this wake for one target.
+/// The field is private and [`Self::mint`] is private to this module, so
+/// `scheduler.rs` cannot construct a right. The right is not `Copy`:
+/// [`super::wait_core::WakeSlot::queue`] consumes it.
+pub(super) struct WakeQueueRight {
+    key: u64,
+}
+
+impl WakeQueueRight {
+    fn mint(key: u64) -> Self {
+        Self { key }
+    }
+
+    /// Abort unless this right was minted for `slot_key`.
+    pub(super) fn accept_for(self, slot_key: u64) {
+        if self.key != slot_key {
+            std::process::abort();
+        }
+    }
+}
+
+/// The era-idle wait object for one baton thread, taken out of
+/// [`super::Control::era_signal_rx`] for the duration of `wait_while_era_idle`.
+///
+/// Fields stay private to this module. The only constructor is [`Self::take`].
+pub(super) struct EraSignalRx<'a> {
+    control: &'a super::Control,
+    key: ThreadKey,
+    rx: Option<mpsc::Receiver<()>>,
+}
+
+impl<'a> EraSignalRx<'a> {
+    pub(super) fn take(control: &'a super::Control, key: ThreadKey) -> Self {
+        let rx = control
+            .era_signal_rx
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&key);
+        let Some(rx) = rx else {
+            std::process::abort();
+        };
+        Self {
+            control,
+            key,
+            rx: Some(rx),
+        }
+    }
+
+    pub(super) fn recv(&self) -> &mpsc::Receiver<()> {
+        self.rx.as_ref().unwrap_or_else(|| std::process::abort())
+    }
+}
+
+impl Drop for EraSignalRx<'_> {
+    fn drop(&mut self) {
+        if let Some(rx) = self.rx.take() {
+            self.control
+                .era_signal_rx
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(self.key, rx);
+        }
     }
 }
