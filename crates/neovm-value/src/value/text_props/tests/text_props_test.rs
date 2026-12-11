@@ -707,6 +707,40 @@ fn property_name_presence_never_turns_a_possible_property_into_an_absent_one() {
 }
 
 #[test]
+fn disjoint_property_name_bucket_skips_the_exact_probe() {
+    let present = Value::fixnum(0);
+    let disjoint = Value::fixnum(2);
+    let colliding = Value::fixnum(130);
+    let mut names = ConservativePropertyNames::default();
+    names.observe(present);
+
+    PROPERTY_NAME_HASH_PROBES.with(|probes| probes.set(0));
+    assert_eq!(
+        names.presence(disjoint),
+        PropertyNamePresence::DefinitelyAbsent
+    );
+    assert_eq!(PROPERTY_NAME_HASH_PROBES.with(Cell::get), 0);
+
+    assert_eq!(
+        names.presence(colliding),
+        PropertyNamePresence::DefinitelyAbsent
+    );
+    assert_eq!(PROPERTY_NAME_HASH_PROBES.with(Cell::get), 1);
+
+    let mut incoming = ConservativePropertyNames::default();
+    incoming.observe(disjoint);
+    names.include(&incoming);
+    assert_eq!(
+        names.presence(present),
+        PropertyNamePresence::PossiblyPresent
+    );
+    assert_eq!(
+        names.presence(disjoint),
+        PropertyNamePresence::PossiblyPresent
+    );
+}
+
+#[test]
 fn merging_equal_intervals_preserves_the_shared_property_name_summary() {
     let face = Value::symbol("face");
     let bold = Value::symbol("bold");

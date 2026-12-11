@@ -40,6 +40,7 @@ thread_local! {
     static SYNTAX_IGNORE_CAPTURE_CHECKS: Cell<usize> = const { Cell::new(0) };
     static EXPOSED_ID_LOANS: Cell<usize> = const { Cell::new(0) };
     static SUBTREE_EXPOSURE_UPDATES: Cell<usize> = const { Cell::new(0) };
+    static PROPERTY_NAME_HASH_PROBES: Cell<usize> = const { Cell::new(0) };
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -3551,6 +3552,13 @@ impl SyntaxNeutralPlists<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct PropertyNameIdentity(usize);
 
+impl PropertyNameIdentity {
+    fn membership_bit(self) -> u64 {
+        let bits = self.0 >> crate::tagged::value::TAG_BITS;
+        1 << ((bits ^ (bits >> 6)) & 63)
+    }
+}
+
 impl From<Value> for PropertyNameIdentity {
     fn from(value: Value) -> Self {
         Self(value.bits())
@@ -3569,7 +3577,31 @@ enum ConservativePropertyNames {
     #[default]
     Empty,
     /// Snapshots share the summary in O(1); the next mutation detaches it.
-    Assigned(Arc<FxHashSet<PropertyNameIdentity>>),
+    Assigned(Arc<AssignedPropertyNames>),
+}
+
+#[derive(Clone, Debug, Default)]
+struct AssignedPropertyNames {
+    identities: FxHashSet<PropertyNameIdentity>,
+    membership_mask: u64,
+}
+
+impl AssignedPropertyNames {
+    fn insert(&mut self, identity: PropertyNameIdentity) {
+        self.membership_mask |= identity.membership_bit();
+        self.identities.insert(identity);
+    }
+
+    fn contains(&self, identity: PropertyNameIdentity) -> bool {
+        // A set bit can belong to another identity. Keep the exact lookup
+        // for every occupied bit.
+        if self.membership_mask & identity.membership_bit() == 0 {
+            return false;
+        }
+        #[cfg(test)]
+        PROPERTY_NAME_HASH_PROBES.with(|probes| probes.set(probes.get() + 1));
+        self.identities.contains(&identity)
+    }
 }
 
 impl ConservativePropertyNames {
@@ -3585,7 +3617,7 @@ impl ConservativePropertyNames {
         let identity = name.into();
         match self {
             Self::Empty => {
-                let mut assigned = FxHashSet::default();
+                let mut assigned = AssignedPropertyNames::default();
                 assigned.insert(identity);
                 *self = Self::Assigned(Arc::new(assigned));
             }
@@ -3594,7 +3626,7 @@ impl ConservativePropertyNames {
                 // (font-lock writes the same few names over and over): a
                 // read probe answers it without `make_mut`'s reference-count
                 // check and the insert's write path.
-                if !assigned.contains(&identity) {
+                if !assigned.identities.contains(&identity) {
                     Arc::make_mut(assigned).insert(identity);
                 }
             }
@@ -3620,7 +3652,9 @@ impl ConservativePropertyNames {
         match self {
             Self::Empty => *self = Self::Assigned(Arc::clone(other)),
             Self::Assigned(assigned) if !Arc::ptr_eq(assigned, other) => {
-                Arc::make_mut(assigned).extend(other.iter().copied());
+                let assigned = Arc::make_mut(assigned);
+                assigned.membership_mask |= other.membership_mask;
+                assigned.identities.extend(other.identities.iter().copied());
             }
             Self::Assigned(_) => {}
         }
@@ -3629,7 +3663,7 @@ impl ConservativePropertyNames {
     fn presence(&self, name: Value) -> PropertyNamePresence {
         let is_known = match self {
             Self::Empty => false,
-            Self::Assigned(assigned) => assigned.contains(&name.into()),
+            Self::Assigned(assigned) => assigned.contains(name.into()),
         };
         if is_known {
             PropertyNamePresence::PossiblyPresent
@@ -4282,9 +4316,11 @@ impl TextPropertyTable {
             shared_property_name_owners,
         ) = match &*self.property_names.borrow() {
             ConservativePropertyNames::Empty => (0, 0, 0),
-            ConservativePropertyNames::Assigned(names) => {
-                (names.len(), names.capacity(), Arc::strong_count(names))
-            }
+            ConservativePropertyNames::Assigned(names) => (
+                names.identities.len(),
+                names.identities.capacity(),
+                Arc::strong_count(names),
+            ),
         };
         let cached_ranges = self.syntax_prop_ranges.try_lock().ok().map(|guard| {
             (
