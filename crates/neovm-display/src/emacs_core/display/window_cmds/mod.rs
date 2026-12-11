@@ -1906,68 +1906,55 @@ fn window_width_pixels(w: &Window) -> i64 {
     w.bounds().width.max(0.0) as i64
 }
 
-fn window_body_horizontal_offsets_pixels(
-    frames: &FrameManager,
-    fid: FrameId,
-    w: &Window,
-) -> (i64, i64) {
+/// Text-area width of a leaf window in pixels (total minus scroll bars,
+/// fringes, margins, and the right divider or terminal separator), clamped to
+/// `>= 0` (GNU `window.c:1138`).  Shared with auto-hscroll (`super::hscroll`)
+/// so the column geometry it follows matches what `window-body-width` reports
+/// and what the layout engine renders.
+pub(crate) fn window_body_width_pixels(frames: &FrameManager, fid: FrameId, w: &Window) -> i64 {
     let Some(frame) = frames.get(fid) else {
-        return (0, 0);
+        return window_width_pixels(w).max(0);
     };
     match w {
         Window::Leaf { margins, .. } => {
             let char_width = frame.char_width.max(1.0);
-            let left_margin = (margins.left() as f32 * char_width).round().max(0.0) as i64;
-            let right_margin = (margins.right() as f32 * char_width).round().max(0.0) as i64;
+            let left_margin = margins.left() as f32 * char_width;
+            let right_margin = margins.right() as f32 * char_width;
             let graphical = frame.effective_window_system().is_some();
             let (left_fringe, right_fringe) = if graphical {
                 let (left, right, _, _) = frames
                     .window_fringes(w.id())
                     .unwrap_or((0, 0, false, false));
-                (left, right)
+                (left.max(0) as f32, right.max(0) as f32)
             } else {
-                (0, 0)
+                (0.0, 0.0)
             };
-            let left_scroll_bar = frames.window_left_scroll_bar_area_width(w.id());
-            let right_scroll_bar = frames.window_right_scroll_bar_area_width(w.id());
-            // GNU `window_body_width` (`src/window.c`) removes the explicit
-            // right divider from every non-rightmost window.  On text
-            // terminals without such a divider it instead reserves one
-            // canonical column for the vertical separator.
+            let left_scroll_bar = frames.window_left_scroll_bar_area_width(w.id()).max(0) as f32;
+            let right_scroll_bar = frames.window_right_scroll_bar_area_width(w.id()).max(0) as f32;
             let right_divider_or_tty_separator = if window_is_rightmost(frame, w.id()) {
-                0
+                0.0
             } else {
                 let divider = frame.effective_divider_width(FrameDivider::Right);
                 if divider > 0 {
-                    divider
+                    divider as f32
                 } else if graphical {
-                    0
+                    0.0
                 } else {
-                    char_width.round().max(1.0) as i64
+                    char_width.round().max(1.0)
                 }
             };
-            (
-                left_scroll_bar
-                    .saturating_add(left_fringe)
-                    .saturating_add(left_margin),
-                right_scroll_bar
-                    .saturating_add(right_fringe)
-                    .saturating_add(right_margin)
-                    .saturating_add(right_divider_or_tty_separator),
-            )
+            (w.bounds().width.max(0.0)
+                - left_scroll_bar
+                - right_scroll_bar
+                - left_fringe
+                - right_fringe
+                - left_margin
+                - right_margin
+                - right_divider_or_tty_separator)
+                .max(0.0) as i64
         }
-        Window::Internal { .. } => (0, 0),
+        Window::Internal { .. } => window_width_pixels(w).max(0),
     }
-}
-
-/// Text-area width of a leaf window in pixels (total minus scroll bars,
-/// fringes, margins, and the right divider or terminal separator).  Shared
-/// with auto-hscroll (`super::hscroll`) so the column geometry it follows
-/// matches what `window-body-width` reports and what the layout engine renders.
-pub(crate) fn window_body_width_pixels(frames: &FrameManager, fid: FrameId, w: &Window) -> i64 {
-    let total = window_width_pixels(w);
-    let (left, right) = window_body_horizontal_offsets_pixels(frames, fid, w);
-    total.saturating_sub(left.saturating_add(right))
 }
 
 /// Body width in pixels for Lisp queries. GNU `window_body_width`

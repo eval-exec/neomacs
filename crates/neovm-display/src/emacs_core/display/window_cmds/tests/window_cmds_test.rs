@@ -916,13 +916,14 @@ fn gui_window_body_width_reads_new_margins_before_redisplay() {
         vec![Value::NIL, Value::fixnum(1), Value::fixnum(2)],
     )
     .expect("set margins");
+    // 800 - (8+12) fringes - (1+2)*8 margins - 16 default scroll bar = 740.
     publish_selected_gui_window_regions(
         &mut ev,
         fid,
         1,
         crate::window::PresentedWindowRegions {
             outer: neomacs_display_protocol::types::Rect::new(0.0, 0.0, 800.0, 600.0),
-            text_body: neomacs_display_protocol::types::Rect::new(16.0, 0.0, 748.0, 568.0),
+            text_body: neomacs_display_protocol::types::Rect::new(16.0, 0.0, 740.0, 568.0),
             left_margin_columns: 1,
             right_margin_columns: 2,
             ..Default::default()
@@ -934,7 +935,7 @@ fn gui_window_body_width_reads_new_margins_before_redisplay() {
     assert_eq!(
         super::builtin_window_body_width(&mut ev, &vec![Value::NIL, Value::T])
             .expect("window-body-width"),
-        Value::fixnum(748)
+        Value::fixnum(740)
     );
 
     // No redisplay has run since this change, exactly as when
@@ -1004,6 +1005,42 @@ fn gui_window_body_width_reads_new_margins_before_redisplay() {
         super::builtin_window_body_width(&mut ev, &vec![Value::NIL, Value::T])
             .expect("window-body-width cleared margins"),
         Value::fixnum(764)
+    );
+
+    // Margins wider than the window clamp to 0 (GNU `window.c:1138`), never
+    // negative.
+    super::builtin_set_window_margins(
+        &mut ev,
+        vec![Value::NIL, Value::fixnum(60), Value::fixnum(60)],
+    )
+    .expect("set excessive margins");
+    assert_eq!(
+        super::builtin_window_body_width(&mut ev, &vec![Value::NIL, Value::T])
+            .expect("window-body-width clamped to zero"),
+        Value::fixnum(0)
+    );
+    assert_eq!(
+        super::builtin_window_text_width(&mut ev, vec![Value::NIL])
+            .expect("window-text-width clamped to zero"),
+        Value::fixnum(0)
+    );
+
+    // Fractional char_width subtracts unrounded margins to match the layout
+    // publisher (`neovm_bridge.rs`): 800 - 20 (fringes) - 16 (scroll bar) -
+    // (1 * 8.5 + 1 * 8.5) = 747 (rounding each margin to 9 would give 746).
+    ev.frame_manager_mut()
+        .get_mut(fid)
+        .expect("frame")
+        .char_width = 8.5;
+    super::builtin_set_window_margins(
+        &mut ev,
+        vec![Value::NIL, Value::fixnum(1), Value::fixnum(1)],
+    )
+    .expect("set 1/1 margins with fractional char_width");
+    assert_eq!(
+        super::builtin_window_body_width(&mut ev, &vec![Value::NIL, Value::T])
+            .expect("window-body-width fractional char_width"),
+        Value::fixnum(747)
     );
 }
 
