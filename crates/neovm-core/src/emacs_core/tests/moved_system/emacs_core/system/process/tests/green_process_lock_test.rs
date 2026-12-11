@@ -56,12 +56,12 @@ fn linux_child_status_name(pid: u32) -> String {
     }
 }
 
-/// Dup `m2-p`'s stdin and write `go\n` when the pump enters its physical wait.
+/// Dup `m2-p`'s stdin and write `go\n` when the delayed-selection wait blocks.
 ///
 /// Lisp cannot send during that wait: Main is inside `MainNativePump::run`.
 /// Sending earlier stops the child before `SIGNAL_KEY` is this wait's to drain.
-/// The hook is the first pump wait after arming, so the sample is taken
-/// before the write.
+/// The action is bound to that request, so an earlier pump wait does not
+/// write `go`. The sample is taken before the write.
 #[cfg(unix)]
 fn m2_go_on_pump_enter(ev: &mut Context) -> M2OnEnter {
     use neovm_system::emacs_core::process::reap::ChildOwnershipIo;
@@ -2202,8 +2202,9 @@ fn p2b_r12_m1_parallel_worker_observes_child_stop_while_main_sits_for() {
 ///
 /// `go\n` is not sent from Lisp. Main cannot run Lisp while it is inside the
 /// pump, and a send before `neomacs-clipboard-get` stops the child before
-/// this wait. The dup'd stdin is written from the pump's physical-block hook.
-/// That hook is the first pump wait after arming. It records the child as
+/// this wait. The dup'd stdin is written from the physical block of the
+/// wait that still has the delayed-selection request pending. An earlier
+/// pump wait does not take that action. The hook records the child as
 /// `run` before the write, so a wait that finds the child already stopped
 /// cannot keep this coverage. The setup form's `unwind-protect` deletes
 /// `m2-p` when setup exits early.
@@ -2283,7 +2284,7 @@ fn p2b_r12_m2_host_service_pump_after_sigchld_does_not_spin() {
     assert_eq!(
         status_at_fire.as_deref(),
         Some("run"),
-        "M2: the on-enter hook fires on the first pump wait after arming; the child must still be run then (saw {status_at_fire:?})"
+        "M2: the delayed-selection wait fires the hook while the child is still run (saw {status_at_fire:?})"
     );
     #[cfg(not(target_os = "linux"))]
     let _ = status_at_fire;

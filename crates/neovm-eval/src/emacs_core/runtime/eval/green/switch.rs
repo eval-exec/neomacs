@@ -3371,10 +3371,10 @@ impl Context {
     /// adapter on Main's `MainNativePump` so a worker's `(neomacs-clipboard-get)`
     /// parks Main inside `MainNativePump::run`'s native poller wait for `delay`.
     ///
-    /// `on_enter` runs once on the pump thread, inside the first physical
-    /// block of that wait (scheduler already released, `poll` not yet
-    /// entered). That is the moment a child `SIGSTOP` still lands on this
-    /// wait's `SIGNAL_KEY` drain. `None` arms nothing.
+    /// `on_enter` is bound to the delayed-selection request. It runs once on
+    /// the pump thread, inside the physical block of a wait that still has
+    /// that request pending (scheduler already released, `poll` not yet
+    /// entered). An earlier pump wait does not take it. `None` stores nothing.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn green_install_delayed_selection_pump_for_test(
@@ -3430,13 +3430,8 @@ impl Context {
         let installed = seat
             .receiver
             .as_mut()
-            .is_some_and(|receiver| receiver.install_delayed_selection_for_test(delay));
+            .is_some_and(|receiver| receiver.install_delayed_selection_for_test(delay, on_enter));
         assert!(installed, "Main receiver must host MainNativePump");
-        if let Some(on_enter) = on_enter {
-            self.green_control_if_started()
-                .expect("delayed selection pump requires a started Green runtime")
-                .arm_pump_on_enter_for_test(on_enter);
-        }
     }
 
     /// Arm the next Main select park for one pending TCP connect.
