@@ -6,10 +6,8 @@
 //! signatures cannot express array element types or non-null relationships;
 //! those contracts are checked here once rather than at every resolver call.
 
-use super::super::{
-    CoreTextCoverageBitmap, FontCandidateQuery, FontCandidateScope, FontSlant, FontWidth,
-    PlatformFontDesignMetrics,
-};
+use super::super::{CoreTextCoverageBitmap, FontSlant, FontWidth, PlatformFontDesignMetrics};
+use super::{CandidateQueryKey, CandidateRequiredKey, CandidateScopeKey};
 use neomacs_display_protocol::font::{FontBackendKind, FontVariationCoord, ResolvedFontIdentity};
 use objc2_core_foundation::{
     CFArray, CFCharacterSet, CFDictionary, CFMutableCharacterSet, CFNumber, CFRange, CFRetained,
@@ -112,16 +110,16 @@ pub(super) fn family_prefers_monospace(family: &str) -> bool {
         })
 }
 
-pub(super) fn candidates(query: &FontCandidateQuery) -> Vec<Candidate> {
+pub(super) fn candidates(query: &CandidateQueryKey) -> Vec<Candidate> {
     #[cfg(test)]
     CANDIDATE_ENUMERATIONS.with(|count| count.set(count.get() + 1));
     let Some(coverage) = CoverageFilter::new(query) else {
         return Vec::new();
     };
     let fonts = match &query.scope {
-        FontCandidateScope::Family(family) => family_fonts(family.as_str()),
-        FontCandidateScope::All => all_fonts(),
-        FontCandidateScope::NativeFallback { base_family } => {
+        CandidateScopeKey::Family(family) => family_fonts(family.as_str()),
+        CandidateScopeKey::All => all_fonts(),
+        CandidateScopeKey::NativeFallback { base_family } => {
             fallback_fonts(base_family.as_str(), query)
         }
     };
@@ -141,7 +139,7 @@ pub(super) fn candidates(query: &FontCandidateQuery) -> Vec<Candidate> {
 /// returned by `CTFontManagerCreateFontDescriptorsFromURL(url)` — keeps the
 /// exact character-set coverage CoreText attached to the listed `CTFont`.
 pub(super) fn candidates_with_coverage(
-    query: &FontCandidateQuery,
+    query: &CandidateQueryKey,
 ) -> Vec<(Candidate, Option<CoreTextCoverageBitmap>)> {
     #[cfg(test)]
     CANDIDATE_ENUMERATIONS.with(|count| count.set(count.get() + 1));
@@ -149,9 +147,9 @@ pub(super) fn candidates_with_coverage(
         return Vec::new();
     };
     let fonts = match &query.scope {
-        FontCandidateScope::Family(family) => family_fonts(family.as_str()),
-        FontCandidateScope::All => all_fonts(),
-        FontCandidateScope::NativeFallback { base_family } => {
+        CandidateScopeKey::Family(family) => family_fonts(family.as_str()),
+        CandidateScopeKey::All => all_fonts(),
+        CandidateScopeKey::NativeFallback { base_family } => {
             fallback_fonts(base_family.as_str(), query)
         }
     };
@@ -321,7 +319,7 @@ fn cascade_fonts(family: &str, languages: &[String]) -> Vec<CFRetained<CTFont>> 
     descriptors.map_or_else(Vec::new, fonts_from_descriptors)
 }
 
-fn fallback_fonts(family: &str, query: &FontCandidateQuery) -> Vec<CFRetained<CTFont>> {
+fn fallback_fonts(family: &str, query: &CandidateQueryKey) -> Vec<CFRetained<CTFont>> {
     let name = CFString::from_str(family);
     // SAFETY: null is the documented identity matrix.
     let base = unsafe { CTFont::with_name(&name, 0.0, ptr::null()) };
@@ -345,7 +343,7 @@ fn fallback_fonts(family: &str, query: &FontCandidateQuery) -> Vec<CFRetained<CT
     vec![fallback]
 }
 
-fn font_supports_query_languages(font: &CTFont, query: &FontCandidateQuery) -> bool {
+fn font_supports_query_languages(font: &CTFont, query: &CandidateQueryKey) -> bool {
     if query.languages.is_empty() {
         return true;
     }
@@ -390,10 +388,8 @@ enum CoverageFilter {
 }
 
 impl CoverageFilter {
-    fn new(query: &FontCandidateQuery) -> Option<Self> {
-        if matches!(&query.required, super::super::RequiredFontCoverage::Any)
-            && query.charset_ranges.is_empty()
-        {
+    fn new(query: &CandidateQueryKey) -> Option<Self> {
+        if matches!(&query.required, CandidateRequiredKey::Any) && query.charset_ranges.is_empty() {
             return Some(Self::Any);
         }
         // SAFETY: `None` requests CoreFoundation's default allocator.

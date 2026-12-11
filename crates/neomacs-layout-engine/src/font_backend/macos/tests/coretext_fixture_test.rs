@@ -131,7 +131,7 @@ fn exact_identity_miss_does_not_read_unrelated_font_files() {
         requested_width: FontWidth::Normal,
         direction: TextDirection::LeftToRight,
     };
-    assert!(!super::core_text_calls::candidates(&query).is_empty());
+    assert!(!super::core_text_calls::candidates(&super::CandidateQueryKey::of(&query)).is_empty());
     let identity = ResolvedFontIdentity::from_native_with_variations(
         FontBackendKind::CoreText,
         "coretext:missing-fixture#0".into(),
@@ -418,23 +418,91 @@ fn catalog_generation_advance_invalidates_monospace_and_candidate_caches() {
 }
 
 #[test]
-fn candidate_cache_evicts_oldest_entries_at_capacity() {
+fn candidate_cache_evicts_lru_characters_while_retaining_any_entries() {
+    use std::sync::Arc;
+
     let mut cache = super::CandidateCache::default();
-    let make_key = |ch: char| super::CandidateQueryKey {
-        scope_family: None,
-        scope_is_fallback: false,
+    let any_key = super::CandidateQueryKey {
+        scope: super::CandidateScopeKey::All,
+        required: super::CandidateRequiredKey::Any,
+        charset_ranges: Vec::new(),
+        languages: Vec::new(),
+    };
+    let char_key = |ch: char| super::CandidateQueryKey {
+        scope: super::CandidateScopeKey::All,
         required: super::CandidateRequiredKey::Character(ch),
         charset_ranges: Vec::new(),
         languages: Vec::new(),
     };
-    let total = super::MAX_CANDIDATE_CACHE_ENTRIES + 5;
-    for idx in 0..total {
+
+    cache.insert(any_key.clone(), Arc::from([]));
+    for idx in 0..super::MAX_CANDIDATE_CACHE_ENTRIES {
         let ch = char::from_u32(0x4E00 + idx as u32).expect("valid CJK scalar");
-        cache.insert(make_key(ch), Vec::new());
+        cache.insert(char_key(ch), Arc::from([]));
     }
-    assert_eq!(cache.entries.len(), super::MAX_CANDIDATE_CACHE_ENTRIES);
-    assert_eq!(cache.order.len(), super::MAX_CANDIDATE_CACHE_ENTRIES);
-    assert!(cache.get(&make_key('\u{4E00}')).is_none());
-    let last = char::from_u32(0x4E00 + (total - 1) as u32).expect("valid CJK scalar");
-    assert!(cache.get(&make_key(last)).is_some());
+    // Touch the oldest character key so `\u{4E01}` becomes the LRU victim.
+    assert!(cache.get(&char_key('\u{4E00}')).is_some());
+    let overflow_ch =
+        char::from_u32(0x4E00 + super::MAX_CANDIDATE_CACHE_ENTRIES as u32).expect("valid scalar");
+    cache.insert(char_key(overflow_ch), Arc::from([]));
+
+    assert_eq!(cache.any.len(), 1);
+    assert!(
+        cache.get(&any_key).is_some(),
+        "RequiredFontCoverage::Any entries must survive > MAX_CANDIDATE_CACHE_ENTRIES per-character inserts"
+    );
+    assert_eq!(cache.specific.len(), super::MAX_CANDIDATE_CACHE_ENTRIES);
+    assert!(
+        cache.get(&char_key('\u{4E00}')).is_some(),
+        "recently accessed character entry must survive LRU eviction"
+    );
+    assert!(
+        cache.get(&char_key('\u{4E01}')).is_none(),
+        "least recently used character entry must be evicted at capacity"
+    );
+    assert!(cache.get(&char_key(overflow_ch)).is_some());
+}
+
+#[test]
+fn candidates_for_query_uncached_bypasses_candidate_cache() {
+    use crate::font_backend::{
+        FontBackend, FontCandidateQuery, FontCandidateScope, RequiredFontCoverage, TextDirection,
+    };
+
+    let backend = CoreTextBackend::default();
+    let family = FontFamilyName::new(backend.resolve_family("monospace"))
+        .expect("resolved macOS monospace family");
+    let query = FontCandidateQuery {
+        scope: FontCandidateScope::Family(family),
+        required: RequiredFontCoverage::Any,
+        charset_ranges: Vec::new(),
+        languages: Vec::new(),
+        requested_weight: 400,
+        requested_slant: FontSlant::Normal,
+        requested_width: FontWidth::Normal,
+        direction: TextDirection::LeftToRight,
+    };
+
+    super::reset_font_enumerations_for_test();
+    let cached = backend.list_candidates(&query);
+    assert_eq!(super::candidate_enumerations_for_test(), 1);
+    let uncached = backend.candidates_for_query_uncached(&query);
+    assert_eq!(uncached, cached);
+    assert_eq!(
+        super::candidate_enumerations_for_test(),
+        2,
+        "candidates_for_query_uncached must bypass a warm candidate_cache"
+    );
+
+    let cold_backend = CoreTextBackend::default();
+    super::reset_font_enumerations_for_test();
+    let cold_uncached = cold_backend.candidates_for_query_uncached(&query);
+    assert_eq!(cold_uncached, cached);
+    assert_eq!(super::candidate_enumerations_for_test(), 1);
+    let _ = cold_backend.list_candidates(&query);
+    assert_eq!(
+        super::candidate_enumerations_for_test(),
+        2,
+        "candidates_for_query_uncached must not populate candidate_cache"
+    );
 }
