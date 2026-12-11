@@ -5,5 +5,5 @@
 
 pub use neovm_text::fuzz_support::{
     RegexCase, RegexCheck, RegexDifferential, RegexDivergence, RegexNotApplicable, RegexOperation,
-    SearchTarget, check_regex_differential,
+    SearchTarget, check_regex_differential, check_regex_differential_with_backtracker_budget,
 };
