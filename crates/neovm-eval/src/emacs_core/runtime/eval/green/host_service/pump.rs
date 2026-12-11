@@ -453,9 +453,7 @@ impl MainNativePump {
     #[cfg(any(test, feature = "test-support"))]
     fn take_delayed_selection_on_enter_for_wait(&mut self) -> Option<Box<dyn FnOnce() + Send>> {
         let key = self.delayed_selection_key?;
-        // The pending check is the next commit. This revision still hands the
-        // action to a wait whose delayed-selection key is not pending.
-        if false && !self.pending.contains(key) {
+        if !self.pending.contains(key) {
             return None;
         }
         self.delayed_selection_on_enter.take()
