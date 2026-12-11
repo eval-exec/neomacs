@@ -2750,13 +2750,19 @@ fn every_window_animation_slot_reaches_the_registry_as_scalars() {
     // is validated against the value already stored, so a shape holding only
     // the active variant's fields would make switching kind unreachable.
     let sprung = config
-        .apply_effects(&[EffectOperation::set(
-            "window-open",
-            [
-                ("kind", EffectValue::Symbol("spring".into())),
-                ("stiffness", EffectValue::Number(1000.0)),
-            ],
-        )])
+        .apply_effects(&[
+            // The window-animation master ships off; clear it so the slot's
+            // curve is observable. This test is about the slot's registry
+            // shape, not the product default.
+            EffectOperation::set("window-animations", [("off", EffectValue::Bool(false))]),
+            EffectOperation::set(
+                "window-open",
+                [
+                    ("kind", EffectValue::Symbol("spring".into())),
+                    ("stiffness", EffectValue::Number(1000.0)),
+                ],
+            ),
+        ])
         .expect("an easing slot accepts spring properties");
     assert!(matches!(
         sprung.window_open.motion(sprung.window_animations),
@@ -2795,6 +2801,92 @@ fn the_master_switch_and_a_zero_duration_both_resolve_to_instant() {
         instant.window_open.motion(instant.window_animations),
         MotionSpec::Instant
     );
+}
+
+#[test]
+fn default_visual_config_animates_only_the_cursor_and_its_color_cycle() {
+    use crate::motion_spec::MotionSpec;
+
+    let config = VisualConfig::default();
+
+    // The exceptions: cursor motion, the cursor color cycle, and GNU's own
+    // cursor blink (which follows `blink-cursor-mode' rather than an effect
+    // default). Decorative and layout animations all ship off.
+    assert!(config.cursor_motion.enabled, "cursor motion stays on");
+    assert!(
+        config.cursor_blink.enabled,
+        "cursor blink keeps GNU's blink-cursor-mode default"
+    );
+    assert!(
+        config.effects.cursor_color_cycle.enabled,
+        "the cursor color cycle stays on"
+    );
+    assert!(
+        config.window_animations.off,
+        "window animations ship off through the master switch"
+    );
+    assert!(
+        config.child_frame_animations.off,
+        "child-frame animations ship off through the master switch"
+    );
+    assert!(!config.cursor_size_transition.enabled);
+    assert!(!config.buffer_transition.enabled);
+    assert!(!config.scroll_transition.enabled);
+    assert!(
+        !config
+            .effects
+            .has_enabled_effects_other_than_cursor_color_cycle(),
+        "no decorative shader effect besides the cursor color cycle ships on"
+    );
+
+    // The flags above are only the control plane; assert the motion the
+    // renderer actually receives. The four window and four child-frame slots
+    // must all resolve to Instant even though their per-slot defaults are
+    // preserved for the day the master is cleared.
+    for (label, motion) in [
+        (
+            "window-open",
+            config.window_open.motion(config.window_animations),
+        ),
+        (
+            "window-close",
+            config.window_close.motion(config.window_animations),
+        ),
+        (
+            "window-resize",
+            config.window_resize.motion(config.window_animations),
+        ),
+        (
+            "window-movement",
+            config.window_movement.motion(config.window_animations),
+        ),
+        (
+            "child-frame-open",
+            config
+                .child_frame_open
+                .motion(config.child_frame_animations),
+        ),
+        (
+            "child-frame-close",
+            config
+                .child_frame_close
+                .motion(config.child_frame_animations),
+        ),
+        (
+            "child-frame-movement",
+            config
+                .child_frame_movement
+                .motion(config.child_frame_animations),
+        ),
+        (
+            "child-frame-resize",
+            config
+                .child_frame_resize
+                .motion(config.child_frame_animations),
+        ),
+    ] {
+        assert_eq!(motion, MotionSpec::Instant, "{label} ships instant");
+    }
 }
 
 #[test]

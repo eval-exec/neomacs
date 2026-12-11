@@ -176,9 +176,12 @@ pub struct VisualConfig {
 
 /// Written out rather than derived, because the four window-animation slots do
 /// not share a default: opening and closing are easings, resizing and moving
-/// are springs, and closing ships disabled. A `#[derive(Default)]` would give
-/// all four the same value and silently ignore the `#[serde(default = ...)]`
-/// attributes above, which only apply to deserialization.
+/// are springs, and closing ships disabled. Those per-slot values are what a
+/// user gets after clearing the master, which itself ships off so that an
+/// ordinary configuration has instant layout changes. A `#[derive(Default)]`
+/// would give all four the same value and silently ignore the
+/// `#[serde(default = ...)]` attributes above, which only apply to
+/// deserialization.
 impl Default for VisualConfig {
     fn default() -> Self {
         Self {

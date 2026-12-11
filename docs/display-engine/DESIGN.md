@@ -287,17 +287,18 @@ region, excluding mode-lines and fringes.
 ## Configuration Pipeline
 
 ```
-Elisp                    Evaluator / protocol              Render thread
-─────                    ────────────────────              ─────────────
-(neomacs-effect-set      validate named properties        ConfigCommand::
- 'cursor-glow              against VisualConfig             SetVisualConfig(snapshot)
- :enabled t                apply to cloned snapshot              ↓
- :radius 48)               commit atomically              effect/cursor/transition state
+Elisp option             Evaluator / protocol              Render thread
+────────────             ────────────────────              ─────────────
+(setopt neomacs-effect-  validate named properties        ConfigCommand::
+ cursor-glow              against VisualConfig             SetVisualConfig(snapshot)
+ '(:enabled t :radius 48)) apply to cloned snapshot             ↓
+                          commit atomically                effect/cursor/transition state
 ```
 
-Each effect keeps its own typed property schema.  Profiles validate completely
-before one authoritative snapshot is published, and `VisualConfig` supplies
-the defaults and registry names.  See [EFFECTS.md](EFFECTS.md) for the Elisp
+Each effect keeps its own typed property schema.  Option setters validate
+completely before one authoritative snapshot is published, and `VisualConfig`
+supplies the defaults and registry names.  See [EFFECTS.md](EFFECTS.md) for the
+Elisp
 surface, ownership rules, and extension contract.
 
 ---

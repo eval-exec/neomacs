@@ -4,7 +4,39 @@ use crate::effect_command::{EffectOperation, EffectValue};
 use crate::motion_spec::MotionSpec;
 
 fn globals() -> ChildFrameAnimationsConfig {
-    ChildFrameAnimationsConfig::default()
+    // The curve tests are about a slot's own behaviour; the product master
+    // ships off, so opt it back in here rather than letting the default hide
+    // every tween and spring under `MotionSpec::Instant`.
+    ChildFrameAnimationsConfig {
+        off: false,
+        slowdown: 1.0,
+    }
+}
+
+#[test]
+fn the_child_frame_animation_master_ships_off() {
+    let defaults = ChildFrameAnimationsConfig::default();
+    assert!(defaults.off, "child-frame animations are opt-in");
+    for (label, motion) in [
+        (
+            "child-frame-open",
+            default_child_frame_open().motion(defaults),
+        ),
+        (
+            "child-frame-close",
+            default_child_frame_close().motion(defaults),
+        ),
+        (
+            "child-frame-movement",
+            default_child_frame_movement().motion(defaults),
+        ),
+        (
+            "child-frame-resize",
+            default_child_frame_resize().motion(defaults),
+        ),
+    ] {
+        assert_eq!(motion, MotionSpec::Instant, "{label} ships instant");
+    }
 }
 
 #[test]

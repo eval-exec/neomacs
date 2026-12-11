@@ -180,6 +180,11 @@ impl ChildFrameAnimation {
 
 /// Global controls over every child-frame slot, matching
 /// [`crate::window_animation::WindowAnimationsConfig`].
+///
+/// Like the window-animation master, this ships **off**: popups appear and
+/// vanish instantly until the user opts in by clearing `off` (or
+/// `neomacs-child-frame-animations-off` from Lisp). The four child-frame slots
+/// then use their own defaults.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ChildFrameAnimationsConfig {
     /// Master off switch. Every slot resolves to `MotionSpec::Instant`.
@@ -191,19 +196,25 @@ pub struct ChildFrameAnimationsConfig {
 impl Default for ChildFrameAnimationsConfig {
     fn default() -> Self {
         Self {
-            off: false,
+            off: true,
             slowdown: 1.0,
         }
     }
 }
 
 /// A child frame appearing: 150ms ease-out-expo with an 8px rise.
+///
+/// The master switch ships off, so this slot's settings are dormant until the
+/// user clears `ChildFrameAnimationsConfig::off`.
 #[must_use]
 pub fn default_child_frame_open() -> ChildFrameAnimation {
     ChildFrameAnimation::easing(150, TransitionEasing::EaseOutExpo, 8.0)
 }
 
 /// A child frame going away: 150ms ease-out quad, pure fade.
+///
+/// The master switch ships off, so this slot's settings are dormant until the
+/// user clears `ChildFrameAnimationsConfig::off`.
 #[must_use]
 pub fn default_child_frame_close() -> ChildFrameAnimation {
     ChildFrameAnimation::easing(150, TransitionEasing::EaseOutQuad, 0.0)
