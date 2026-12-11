@@ -20,7 +20,9 @@ use self::keymap_lookup::{list_keymap_define, list_keymap_set_parent, make_spars
 use self::protocol::tty_host::TtyFrameHostFactory;
 pub use self::protocol::{
     CharFontQuery, DisplayHost, FrameFontQuery, FrameFontRequest, FrameFontSelection,
-    OpeningGuiFrameClaim, OpeningGuiFrameToken, SymbolFontPolicyInputs,
+    GraphicalConnectionEstablisher, OpenedGraphicalConnection, OpeningGuiFrameClaim,
+    OpeningGuiFrameToken, SymbolFontPolicyInputs, reset_graphical_connection_establisher,
+    set_graphical_connection_establisher,
 };
 pub use self::protocol::{
     FontOpeningSize, FrameFontSize, TerminalCreateRequest, TerminalDisplayTarget,

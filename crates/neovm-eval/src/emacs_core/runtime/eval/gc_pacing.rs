@@ -1249,6 +1249,25 @@ impl Context {
     pub fn set_tty_frame_host_factory(&mut self, factory: Box<dyn TtyFrameHostFactory>) {
         self.tty_frame_host_factory = Some(factory);
     }
+
+    /// Ask the frontend's establisher to open a graphical connection that
+    /// appeared after startup. `Ok(None)` means nothing was opened and the
+    /// caller keeps its refusal. See `GraphicalConnectionEstablisher`.
+    ///
+    /// The establisher is consulted rather than a display host because the
+    /// frontend that needs this has no host yet: a daemon runs at
+    /// `HostRouteTier::NoHost` until the connection's installation sets one.
+    pub fn open_graphical_connection(
+        &mut self,
+        display: Option<&str>,
+    ) -> Result<Option<super::protocol::OpenedGraphicalConnection>, String> {
+        match super::protocol::with_graphical_connection_establisher(|establisher| {
+            establisher.open(display)
+        }) {
+            Some(result) => result,
+            None => Ok(None),
+        }
+    }
 }
 
 #[cfg(test)]

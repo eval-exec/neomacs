@@ -467,6 +467,68 @@ pub struct FontResolveRequest {
     pub frame_font: bool,
 }
 
+/// A graphical connection opened after startup.
+///
+/// `install` runs on the Lisp thread with the evaluator the connection is for,
+/// and installs the host that owns it.
+///
+/// The installation is a callback because it belongs to the frontend. The GUI
+/// host type and the Lisp it needs sit above this crate's dependents, so the
+/// admission path can ask for a connection but cannot finish installing one.
+pub struct OpenedGraphicalConnection {
+    pub identity: neomacs_display_protocol::GraphicalDisplayIdentity,
+    pub install: Box<dyn FnOnce(&mut crate::emacs_core::eval::Context)>,
+}
+
+/// Opens a graphical connection for a frontend that starts without one.
+///
+/// A daemon refuses graphical frames unless it hosted a display connection at
+/// startup, because `graphical_connection_identity` is a read-only query and
+/// nothing establishes a connection through it. A compositor hosted in the same
+/// process inverts that: Emacs starts on a TTY and boots the compositor
+/// afterwards, so the display exists only once the first graphical frame is
+/// asked for. Such a frontend installs an establisher, and the admission path
+/// asks it on `NoConnection`/`NoHost`.
+///
+/// This is a Lisp-thread-local installer rather than a `DisplayHost` method
+/// because the case that needs it is precisely the one with no host: a daemon
+/// runs at `HostRouteTier::NoHost` until a connection installs one, so the
+/// admission path never reaches a host to ask. `set_terminal_host` is the same
+/// shape for the same reason. Once the installation has set a display host,
+/// admission goes through that host and the establisher is not asked again.
+pub trait GraphicalConnectionEstablisher {
+    /// `Ok(None)` keeps the refusal, which is what a frontend that cannot reach
+    /// a display at all reports.
+    fn open(&mut self, display: Option<&str>) -> Result<Option<OpenedGraphicalConnection>, String>;
+}
+
+thread_local! {
+    static GRAPHICAL_CONNECTION_ESTABLISHER: std::cell::RefCell<
+        Option<Box<dyn GraphicalConnectionEstablisher>>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+/// Install the establisher for the calling Lisp thread.
+pub fn set_graphical_connection_establisher(establisher: Box<dyn GraphicalConnectionEstablisher>) {
+    GRAPHICAL_CONNECTION_ESTABLISHER.with(|slot| *slot.borrow_mut() = Some(establisher));
+}
+
+pub fn reset_graphical_connection_establisher() {
+    GRAPHICAL_CONNECTION_ESTABLISHER.with(|slot| *slot.borrow_mut() = None);
+}
+
+/// Run `open` with this thread's establisher, or return `None` without one.
+/// The establisher stays in its slot, so a panic in `open` cannot lose it.
+pub(crate) fn with_graphical_connection_establisher<R>(
+    open: impl FnOnce(&mut dyn GraphicalConnectionEstablisher) -> R,
+) -> Option<R> {
+    GRAPHICAL_CONNECTION_ESTABLISHER.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let establisher = slot.as_mut()?;
+        Some(open(establisher.as_mut()))
+    })
+}
+
 pub trait DisplayHost {
     /// Concrete host identity for the closed numeric Rows authority check.
     ///
