@@ -356,60 +356,17 @@ fn macro_references(mut cursor: syn::buffer::Cursor<'_>, symbol: &str) -> usize 
 // wrapper macro invocations) for hidden `include!` invocations, `use ... include`
 // aliases, or `include` macro identifiers forwarded as macro arguments.
 // Comments and string/raw-string literals are ignored automatically by `Cursor`.
-fn macro_contains_hidden_include(mut cursor: syn::buffer::Cursor<'_>) -> Option<&'static str> {
-    let mut prev_was_dot = false;
-    let mut in_use_stmt = false;
-    while !cursor.eof() {
-        if let Some((ident, next)) = cursor.ident() {
-            let unraw = ident.unraw();
-            if unraw == "use" {
-                in_use_stmt = true;
-            } else if unraw == "include" {
-                if next.punct().is_some_and(|(p, _)| p.as_char() == '!') {
-                    return Some(
-                        "macro token stream invokes `include!` (hidden from static include! path walking)",
-                    );
-                }
-                if in_use_stmt {
-                    return Some("macro token stream imports or aliases `include` via `use`");
-                }
-                let followed_by_parens = next.group(proc_macro2::Delimiter::Parenthesis).is_some();
-                let followed_by_eq = next.punct().is_some_and(|(p, _)| p.as_char() == '=');
-                let followed_by_single_colon = next.punct().is_some_and(|(p, after)| {
-                    p.as_char() == ':'
-                        && p.spacing() == proc_macro2::Spacing::Alone
-                        && !after.punct().is_some_and(|(p2, _)| p2.as_char() == ':')
-                });
-                if !prev_was_dot
-                    && !followed_by_parens
-                    && !followed_by_eq
-                    && !followed_by_single_colon
-                {
-                    return Some(
-                        "macro token stream passes `include` as a non-call identifier (possible macro-forwarded include!)",
-                    );
-                }
-            }
-            prev_was_dot = false;
-            cursor = next;
-        } else if let Some((group, _, _, next)) = cursor.any_group() {
-            if let Some(reason) = macro_contains_hidden_include(group) {
-                return Some(reason);
-            }
-            prev_was_dot = false;
-            cursor = next;
-        } else if let Some((punct, next)) = cursor.punct() {
-            if punct.as_char() == ';' {
-                in_use_stmt = false;
-            }
-            prev_was_dot = punct.as_char() == '.';
-            cursor = next;
-        } else {
-            prev_was_dot = false;
-            cursor = cursor.token_tree().expect("nonempty token cursor").1;
+fn macro_contains_hidden_include(cursor: syn::buffer::Cursor<'_>) -> Option<&'static str> {
+    use super::architecture_hidden_include_scan::{HiddenIncludeHit, hidden_include_hit};
+    hidden_include_hit(cursor).map(|hit| match hit {
+        HiddenIncludeHit::Bang => {
+            "macro token stream invokes `include!` (hidden from static include! path walking)"
         }
-    }
-    None
+        HiddenIncludeHit::UseAlias => "macro token stream imports or aliases `include` via `use`",
+        HiddenIncludeHit::BareIdent => {
+            "macro token stream passes `include` as a non-call identifier (possible macro-forwarded include!)"
+        }
+    })
 }
 
 fn format_syn_path(path: &syn::Path) -> String {
