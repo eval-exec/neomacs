@@ -657,11 +657,31 @@ impl RetiredCollector {
     /// `recv`, which fails at once now that the channel is closed. A panic
     /// on the collector already failed its heap's request; teardown only
     /// logs it.
+    ///
+    /// Windows thread teardown (`LdrShutdownThread`) holds the loader lock
+    /// for the whole TLS-destructor pass. The collector cannot leave its own
+    /// `LdrShutdownThread` until that lock is free, so `JoinHandle::join`
+    /// from a heap dropped at thread exit never returns. The heap-scope rows
+    /// hang there, nextest's timeout leaves `neovm_value-*.exe` alive, and
+    /// the next link fails with `LNK1104`. `retire_collector` has already
+    /// closed the request channel, and this method runs only while the
+    /// collector is idle in `recv`, so it no longer reads the heap. Drop the
+    /// handle and let the thread exit after the lock is released. No tracing
+    /// call here: a subscriber lock or thread start under the loader lock
+    /// would stick the same way.
     pub(super) fn join(self) {
-        if self.thread.join().is_err() {
-            tracing::error!(target: "neovm::gc", heap = self.heap.get(), "collector panicked");
-        } else {
-            tracing::debug!(target: "neovm::gc", heap = self.heap.get(), "collector joined");
+        #[cfg(windows)]
+        {
+            let _ = self.heap;
+            drop(self.thread);
+        }
+        #[cfg(not(windows))]
+        {
+            if self.thread.join().is_err() {
+                tracing::error!(target: "neovm::gc", heap = self.heap.get(), "collector panicked");
+            } else {
+                tracing::debug!(target: "neovm::gc", heap = self.heap.get(), "collector joined");
+            }
         }
     }
 

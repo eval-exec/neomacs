@@ -108,8 +108,11 @@ impl Drop for TaggedHeap {
             unsafe { crate::tagged::gc::clear_tagged_heap_if_installed(self) };
             return;
         }
-        // No job is in flight, so the heap's collector is idle in `recv`:
-        // joining it returns at once, and no collector outlives its heap.
+        // No job is in flight, so the heap's collector is idle in `recv`.
+        // `RetiredCollector::join` waits for that thread, except on Windows,
+        // where a wait from this `Drop` during TLS teardown deadlocks on the
+        // loader lock; there the handle is detached and the thread exits
+        // once `LdrShutdownThread` can run.
         // SAFETY: `!self.has_unfinished_concurrent_mark()` held at entry above,
         // so no concurrent mark is active on `self.identity`.
         unsafe { mark_channel::retire_heap(self.identity) };

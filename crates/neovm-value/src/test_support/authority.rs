@@ -32,6 +32,9 @@ thread_local! {
     /// still runs; this is the pre-split thread-lifetime fallback semantics.
     /// Each `TaggedHeap::drop` at thread teardown detaches the store protocol
     /// and pointer-check-clears the slot if it still names that heap.
+    /// On Windows that `Drop` must not wait for the collector: thread-exit
+    /// TLS destructors hold the loader lock, and the collector cannot finish
+    /// its own thread teardown until the lock is released (`RetiredCollector::join`).
     static TEST_HEAP_GRAVEYARD: std::cell::RefCell<
         Vec<crate::tagged::gc::AliasableBox<crate::tagged::gc::TaggedHeap>>,
     > = const { std::cell::RefCell::new(Vec::new()) };

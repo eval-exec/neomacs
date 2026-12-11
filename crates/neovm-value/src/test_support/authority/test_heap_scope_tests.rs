@@ -10,8 +10,55 @@ use crate::tagged::gc::with_tagged_heap;
 use crate::tagged::value::TaggedValue;
 use crate::test_support::authority::TestHeapScope;
 
+/// Abort the process if one of these rows is still inside the test body.
+///
+/// nextest's slow-timeout notices a hang and returns, but on Windows the
+/// timed-out `neovm_value` process keeps running and the next link fails
+/// with `LNK1104`. `abort` ends that process. The watcher is joined from
+/// `Drop`, including on panic, so a row that finishes does not abort.
+struct HeapScopeDeadline {
+    done: Option<std::sync::mpsc::Sender<()>>,
+    watcher: Option<std::thread::JoinHandle<()>>,
+}
+
+impl HeapScopeDeadline {
+    fn arm() -> Self {
+        let (done, rx) = std::sync::mpsc::channel();
+        let watcher = std::thread::Builder::new()
+            .name("heap-scope-deadline".to_owned())
+            .spawn(move || {
+                if rx
+                    .recv_timeout(std::time::Duration::from_secs(30))
+                    .is_err()
+                {
+                    eprintln!(
+                        "heap-scope test still running after 30s; aborting the process so it cannot outlive nextest"
+                    );
+                    std::process::abort();
+                }
+            })
+            .expect("spawn heap-scope deadline");
+        Self {
+            done: Some(done),
+            watcher: Some(watcher),
+        }
+    }
+}
+
+impl Drop for HeapScopeDeadline {
+    fn drop(&mut self) {
+        if let Some(done) = self.done.take() {
+            let _ = done.send(());
+        }
+        if let Some(watcher) = self.watcher.take() {
+            let _ = watcher.join();
+        }
+    }
+}
+
 #[test]
 fn install_and_restore() {
+    let _deadline = HeapScopeDeadline::arm();
     let before = current_tagged_heap_identity();
     {
         let scope = TestHeapScope::install();
@@ -26,6 +73,7 @@ fn install_and_restore() {
 
 #[test]
 fn nested_scopes_restore_in_lifo_order() {
+    let _deadline = HeapScopeDeadline::arm();
     let before = current_tagged_heap_identity();
     let outer = TestHeapScope::install();
     let outer_id = outer.identity();
@@ -46,6 +94,7 @@ fn nested_scopes_restore_in_lifo_order() {
 
 #[test]
 fn panic_inside_the_scope_restores_the_slot() {
+    let _deadline = HeapScopeDeadline::arm();
     let before = current_tagged_heap_identity();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _scope = TestHeapScope::install();
@@ -62,6 +111,7 @@ fn panic_inside_the_scope_restores_the_slot() {
 
 #[test]
 fn allocation_inside_the_scope_lands_in_the_scope_heap() {
+    let _deadline = HeapScopeDeadline::arm();
     let before = current_tagged_heap_identity();
     let scope = TestHeapScope::install();
     let id = scope.identity();
@@ -82,6 +132,7 @@ fn allocation_inside_the_scope_lands_in_the_scope_heap() {
 
 #[test]
 fn value_allocated_in_a_scope_stays_readable_after_the_scope_ends() {
+    let _deadline = HeapScopeDeadline::arm();
     // LEAD 15:2xZ (e): Values are Copy tagged words with no borrow of their
     // heap. The scope must not free the heap on drop, exactly like the
     // pre-split thread-lifetime fallback heap, or this read would be a
@@ -102,6 +153,7 @@ fn value_allocated_in_a_scope_stays_readable_after_the_scope_ends() {
 
 #[test]
 fn a_collect_in_a_nested_scope_leaves_the_outer_heap_untouched() {
+    let _deadline = HeapScopeDeadline::arm();
     // LEAD 15:2xZ (f): a collection runs against exactly one heap. The inner
     // collect below admits only the inner heap, so it must not trace, mark,
     // sweep or move the outer heap's objects.
@@ -135,6 +187,7 @@ fn a_collect_in_a_nested_scope_leaves_the_outer_heap_untouched() {
 
 #[test]
 fn a_cross_heap_store_is_never_traced_or_moved_by_the_other_heap() {
+    let _deadline = HeapScopeDeadline::arm();
     // LEAD 15:2xZ (g): storing an outer-heap Value inside an inner-heap
     // object is not allowed. Allocation does not reject the word; the
     // enforced rule is that the inner collector never traces, marks, sweeps
