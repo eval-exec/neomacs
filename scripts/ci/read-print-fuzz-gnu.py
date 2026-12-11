@@ -429,10 +429,13 @@ def form(case):
         f"        ({name} {elisp_value(settings[name])})"
         for name in DEFAULT_PRINT)
     shorthands = f"'{SHORTHAND_ALIST}" if case.get("shorthand") else "nil"
-    # The inner let is the print configuration under test. The outer prin1
-    # keeps the record on one line even when that configuration does not.
+    # let* is required. A plain let evaluates every init form before any
+    # binding is visible, so (read input) signalled void-variable on both
+    # editors and the records matched without reading. The inner let is the
+    # print configuration under test. The outer prin1 keeps the record on
+    # one line even when that configuration does not.
     return f""";; -*- lexical-binding: t; -*-
-(let ((coding-system-for-write 'utf-8-unix)
+(let* ((coding-system-for-write 'utf-8-unix)
       (read-symbol-shorthands {shorthands})
       (input {source}) (spec {spec})
       (outcome
