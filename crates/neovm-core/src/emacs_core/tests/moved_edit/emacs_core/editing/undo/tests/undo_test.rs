@@ -304,7 +304,7 @@ fn before_change_hook_error_leaves_range_markers_chained_like_gnu() {
     crate::test_utils::init_test_tracing();
 
     // A hook that deletes over the range and then signals: GNU leaves the three markers chained
-    // (insdel.c 2363-2380), so a caught error still sees `marker-buffer` non-nil.
+    // (insdel.c 2363-2368), so a caught error still sees `marker-buffer` non-nil.
     let result = crate::test_utils::runtime_startup_eval_one(
         r#"(let (results)
  (with-temp-buffer
@@ -348,6 +348,57 @@ fn before_change_functions_gets_marker_positions_after_first_change_hook_like_gn
         result,
         r#"OK (((4 7)) "ab1567890" (("234" . 4) (1 . 3) (t . 0)))"#
     );
+}
+
+#[test]
+fn before_change_functions_gets_nil_for_markers_of_a_killed_buffer_like_gnu() {
+    crate::test_utils::init_test_tracing();
+
+    // first-change-hook kills the buffer, so the start/end markers point nowhere
+    // and GNU's FETCH_START/FETCH_END give before-change-functions nil.
+    let result = crate::test_utils::runtime_startup_eval_one(
+        r#"(let (got err)
+ (let ((b (generate-new-buffer "fetch-killed")))
+   (with-current-buffer b
+     (insert "1234567890")
+     (set-buffer-modified-p nil)
+     (setq buffer-undo-list nil)
+     (let ((first-change-hook (list (lambda () (kill-buffer b))))
+           (before-change-functions
+            (list (lambda (s e) (setq got (list s e (buffer-live-p b)))))))
+       (setq err (condition-case nil (progn (delete-region 2 5) nil) (error t))))))
+ (list got err))"#,
+    );
+
+    // Same form on GNU Emacs 31.1 (oracle build).
+    assert_eq!(result, "OK ((nil nil nil) t)");
+}
+
+#[test]
+fn before_change_functions_gets_nil_for_a_detached_end_marker_like_gnu() {
+    crate::test_utils::init_test_tracing();
+
+    // first-change-hook detaches the end marker (found through its undo entry):
+    // GNU's FETCH_END is nil, FETCH_START still a position.
+    let result = crate::test_utils::runtime_startup_eval_one(
+        r#"(with-temp-buffer
+ (insert "1234567890")
+ (set-buffer-modified-p nil)
+ (setq buffer-undo-list nil)
+ (let* (args
+        (first-change-hook
+         (list (lambda ()
+                 (delete-region 1 6)
+                 (dolist (e buffer-undo-list)
+                   (when (and (markerp (car-safe e)) (eql (cdr e) -4))
+                     (set-marker (car e) nil))))))
+        (before-change-functions (list (lambda (b e) (push (list b e) args)))))
+   (list (condition-case err (progn (delete-region 2 5) 'ok) (error err))
+         args (buffer-string))))"#,
+    );
+
+    // Same form on GNU Emacs 31.1 (oracle build).
+    assert_eq!(result, r#"OK (ok ((1 nil)) "90")"#);
 }
 
 #[test]
