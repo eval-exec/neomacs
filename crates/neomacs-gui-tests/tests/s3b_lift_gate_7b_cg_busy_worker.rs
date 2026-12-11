@@ -1097,9 +1097,19 @@ const COMMAND_LOOP_REDISPLAY_PROBE1_EL: &str = r#";;; -*- lexical-binding: nil; 
      ;; with NO timer driving redisplay (Probe 1).
      (setq s3b-p1-armed t)
      (force-mode-line-update t)
+     ;; The 1.6s timer used to sample `worker_status` on a fixed clock. Under
+     ;; CPU saturation the worker starts late, its 1.2s yield loop is still
+     ;; running, and the sample stays "unset" (rd_saw_qf was already true).
+     ;; Stay until the worker publishes a terminal status, then record it.
      (run-at-time
       1.6 nil
       (lambda ()
+        (let ((deadline (+ (float-time) 8)))
+          (while (and (string= s3b-p1-worker-status "unset")
+                      (< (float-time) deadline))
+            (thread-yield)
+            (let ((inhibit-quit t))
+              (sleep-for 0.05))))
         (setq s3b-p1-stop t)
         (let* ((msgs (if (get-buffer "*Messages*")
                          (with-current-buffer "*Messages*"
@@ -1148,7 +1158,8 @@ fn s3b_7b_cg_during_command_loop_redisplay_without_timer_owned_by_main() {
         .start_session(&artifacts.join("session"))
         .expect("start headless Xvfb");
     let session = &session;
-    let cap = HangCap::from_secs(25);
+    // The result timer may wait up to 8s for the worker to publish status.
+    let cap = HangCap::from_secs(40);
 
     let mut cmd = Command::new(neomacs_binary(&root));
     cmd.args(["-Q", "-l"])
