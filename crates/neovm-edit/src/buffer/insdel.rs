@@ -426,7 +426,11 @@ impl BufferManager {
         })
     }
 
-    pub fn insert_lisp_string_into_buffer(
+    /// Storage insert. Callers outside this crate go through
+    /// `ModificationLease`; the test-support widen exists so buffer-manager
+    /// tests can still reach the primitive.
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn insert_lisp_string_into_buffer(
         &mut self,
         id: BufferId,
         text: &LispString,
@@ -478,7 +482,8 @@ impl BufferManager {
         })
     }
 
-    pub fn insert_lisp_string_into_buffer_before_markers(
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn insert_lisp_string_into_buffer_before_markers(
         &mut self,
         id: BufferId,
         text: &LispString,

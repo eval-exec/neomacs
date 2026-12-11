@@ -157,9 +157,12 @@ impl Written {
         ctx.buffers_view_mut()
             .goto_buffer_emacs_byte_pos(self.buffer, self.end)
             .ok_or_else(deleted)?;
-        ctx.buffers_view_mut()
-            .insert_lisp_string_into_buffer(self.buffer, &stored)
-            .ok_or_else(deleted)?;
+        neovm_edit::emacs_core::editfns::ModificationLease::insert_storage_in_view(
+            &mut ctx.buffers_view_mut(),
+            self.buffer,
+            &stored,
+        )
+        .ok_or_else(deleted)?;
         self.end = ctx
             .buffers()
             .get(self.buffer)
@@ -206,9 +209,12 @@ impl Written {
                 ctx.buffers_view_mut()
                     .goto_buffer_emacs_byte_pos(self.buffer, self.before.byte_start())
                     .ok_or_else(deleted)?;
-                ctx.buffers_view_mut()
-                    .insert_lisp_string_into_buffer(self.buffer, &stored)
-                    .ok_or_else(deleted)?;
+                neovm_edit::emacs_core::editfns::ModificationLease::insert_storage_in_view(
+                    &mut ctx.buffers_view_mut(),
+                    self.buffer,
+                    &stored,
+                )
+                .ok_or_else(deleted)?;
             } else if current != stored {
                 ctx.buffers_view_mut()
                     .replace_buffer_emacs_byte_range_lisp_string(
