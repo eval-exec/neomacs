@@ -3,8 +3,9 @@
 //! `TurnCell::new` and the `EraLink` literal live only in `open_era`.
 //! `store_published_turn` lives only in `publish_turn`, which lives only in
 //! `set_era_turn`. `install_signaled` lives only in `install_era`.
-//! `WakeSlot::{try_queue, clone_sender}` and the one `Wake` send live only in
-//! `try_send_wake`. `WakeSlot::from_sender` lives only in the two register
+//! `WakeSlot::duplicate` lives only in `try_send_wake`. Both `Wake` sends live
+//! only in `WakeSlot::deliver`, which also drops the scheduler mutex before
+//! the futex. `WakeSlot::from_sender` lives only in the two register
 //! paths. A syn visitor counts those sites over `scheduler.rs`, every file
 //! under `scheduler/`, and the `#[path]` index module. An unknown file, a
 //! missing module file, or a site outside its function fails the guard.
@@ -39,10 +40,8 @@ fn allows(kind: &str, func: &str) -> bool {
             | ("store_published_turn", "publish_turn")
             | ("publish_turn", "set_era_turn")
             | ("install_signaled", "install_era")
-            | (
-                "try_queue" | "clone_sender" | "as_baton" | "wake_send",
-                "try_send_wake"
-            )
+            | ("duplicate" | "as_baton", "try_send_wake")
+            | ("wake_send", "deliver")
             | ("wake_slot_from_sender", "register_main" | "register_worker")
             | ("mem_era_turn", "install_signaled")
     )
@@ -290,6 +289,7 @@ impl<'ast> Visit<'ast> for Scanner {
             "install_signaled" => self.note("install_signaled"),
             "try_queue" => self.note("try_queue"),
             "clone_sender" => self.note("clone_sender"),
+            "duplicate" => self.note("duplicate"),
             "as_baton" => self.note("as_baton"),
             "publish" => self.note("publish_method"),
             "baton_sender" => self.note("baton_sender"),
@@ -463,10 +463,11 @@ const EXPECTED: &[(&str, usize)] = &[
     ("store_published_turn", 1),
     ("publish_turn", 1),
     ("install_signaled", 1),
-    ("try_queue", 1),
-    ("clone_sender", 1),
+    ("try_queue", 0),
+    ("clone_sender", 0),
+    ("duplicate", 1),
     ("as_baton", 1),
-    ("wake_send", 1),
+    ("wake_send", 2),
     ("wake_slot_from_sender", 2),
     ("mem_era_turn", 0),
     ("publish_method", 0),
@@ -546,10 +547,15 @@ fn architecture_era_turn_guard_rejects_bypass_probes() {
             index + 1
         );
     }
-    let allowed = scan_source("fn try_send_wake() { sender.try_send(wake); }");
+    let allowed = scan_source("fn deliver() { sender.try_send(wake); }");
     assert!(
         violations(&allowed).is_empty(),
-        "the try_send_wake send must stay legal: {allowed:?}"
+        "the WakeSlot::deliver send must stay legal: {allowed:?}"
+    );
+    let in_caller = scan_source("fn try_send_wake() { sender.try_send(wake); }");
+    assert!(
+        !violations(&in_caller).is_empty(),
+        "a Wake send in try_send_wake must be rejected: {in_caller:?}"
     );
     let busy = scan_source("fn other() { let _ = reply.try_send(IdleStatus::Busy); }");
     assert!(
