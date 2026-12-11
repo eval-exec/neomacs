@@ -460,7 +460,7 @@ impl ControlModel {
         let mut waits = BTreeMap::new();
         for &tid in baton_threads {
             let (tx, _rx) = mpsc::sync_channel(1);
-            participants.insert(tid, Participant::Baton(WakeSlot::from_sender(tx)));
+            participants.insert(tid, Participant::Baton(WakeSlot::from_sender(tid, tx)));
             waits.insert(tid, BatonWait::Condition(1));
         }
         participants.insert(
