@@ -24,7 +24,19 @@ cargo +nightly fuzz run regex_pike_vm --fuzz-dir crates/neovm-core/fuzz -- \
 ```
 
 `regex_pike_vm` compares the pure backtracker with the eligible Pike VM for
-anchored matching and forward/backward search. `regex_search_optimizations`
+anchored matching and forward/backward search. The backtracker leg stops
+after the production failure-stack budget (`BACKTRACK_STEP_BUDGET`, 8000
+pops) for the whole operation. Past that budget the case is
+`backtracker-budget-exceeded`: the Pike VM still runs, and the target does
+not fail. Keep libFuzzer's `-timeout=10` on this target. That timeout is
+what reports a slow or stuck Pike VM. It is not a backtracker limit. The
+known slow class is adjacent `.*` blocks (`.*2?.*.*2?.*0?` plus a short
+tail). Under sanitizers and debug assertions the unbounded backtracker took
+about 36 seconds; unsanitized it was a few hundred milliseconds, and the
+Pike VM was microseconds. GNU's backtracker is polynomial on the same class
+(about 3.2 seconds for a 118-byte run of `A`). Do not raise `-timeout` to
+hide a Pike VM regression.
+`regex_search_optimizations`
 compares exhaustive candidate scanning with production fastmap and prefilter
 skips, for forward and backward search, with the lazily built scanners
 forced even on short texts. Each case searches a multibyte or a unibyte text
@@ -78,9 +90,23 @@ commands and profile/features, each case's exact Elisp and inputs, both editors'
 commands, exit codes and raw output, plus phase logs and `outcomes.json`. A
 successful comparison phase means the requested report completed; inspect its
 candidate count and case records for semantic differences. A skipped comparison
-has no GNU evidence. For a local invocation, use
-`python3 scripts/ci/regex-fuzz-gnu.py --help` and supply the exact oracle binary
-and build manifest accepted by `scripts/ci/check-gnu-oracle.sh`.
+has no GNU evidence. `result.json` records `editor_git_commit` from the editor
+binary's `--version` line (`Git commit:`), which is the commit that built that
+binary. The output directory must not already exist. Required arguments are
+`--editor`, `--oracle`, `--manifest`, and `--output-dir`:
+
+```sh
+python3 scripts/ci/regex-fuzz-gnu.py \
+  --editor target/release-fast/neomacs \
+  --oracle "$ORACLE/bin/emacs" \
+  --manifest "$ORACLE/share/gnu-emacs-oracle/build-manifest" \
+  --runtime-root . \
+  --output-dir "$OUT" \
+  --budget-secs 120 --cases 128 --process-timeout-secs 10
+```
+
+`$ORACLE` is a prefix `scripts/ci/check-gnu-oracle.sh` has accepted. `$OUT` is
+a new directory.
 
 Generated corpora, crash artifacts, coverage output, and fuzz build products are
 intentionally ignored. When a target finds a divergence:

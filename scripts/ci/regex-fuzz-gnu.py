@@ -4,6 +4,20 @@
 This complements the three internal differential fuzz targets. It does not
 consume their arbitrary internal bytes: all cases here are public Elisp strings
 and character positions. No snapshots are read or refreshed. Python >=3.11.
+
+Required arguments: --editor, --oracle, --manifest, --output-dir. The output
+directory must not already exist. The report records editor_git_commit from
+the editor binary's `--version` output (`Git commit:`), not from the source
+tree HEAD.
+
+Example:
+  python3 scripts/ci/regex-fuzz-gnu.py \\
+    --editor target/release-fast/neomacs \\
+    --oracle "$ORACLE/bin/emacs" \\
+    --manifest "$ORACLE/share/gnu-emacs-oracle/build-manifest" \\
+    --runtime-root . \\
+    --output-dir "$OUT" \\
+    --budget-secs 120 --cases 128 --process-timeout-secs 10
 """
 
 import argparse
@@ -121,6 +135,27 @@ def form(case):
 """
 
 
+def parse_editor_git_commit(version_text):
+    """Return `(commit, dirty)` from a Neomacs `--version` listing.
+
+    `commit` is `unknown` or a 40- or 64-digit hexadecimal object id. A dirty
+    worktree keeps that id and sets `dirty`.
+    """
+    for line in version_text.splitlines():
+        prefix = "Git commit: "
+        if not line.startswith(prefix):
+            continue
+        rest = line[len(prefix):]
+        dirty = rest.endswith(" (dirty)")
+        revision = rest[: -len(" (dirty)")] if dirty else rest
+        hexadecimal = len(revision) in (40, 64) and all(
+            character in "0123456789abcdefABCDEF" for character in revision)
+        if revision != "unknown" and not hexadecimal:
+            raise ValueError(f"unrecognized editor git commit line: {line}")
+        return revision, dirty
+    raise ValueError("editor --version did not report a Git commit")
+
+
 def record(stdout):
     if stdout.count(BEGIN) != 1 or stdout.count(END) != 1:
         raise ValueError("missing or duplicate result markers")
@@ -221,6 +256,15 @@ def main():
         env.update(LC_ALL="C.UTF-8", TZ="UTC", EMACSNATIVELOADPATH="/dev/null")
         result["environment"] = {key: env.get(key) for key in
                                  ("LC_ALL", "TZ", "EMACSNATIVELOADPATH", "PATH", "LD_LIBRARY_PATH")}
+        version_dir = out / "editor-version"
+        version_dir.mkdir()
+        version_text = command([inputs["editor"]["path"], "--version"], version_dir, env,
+                               deadline, args.process_timeout_secs).decode("utf-8", "strict")
+        editor_commit, editor_dirty = parse_editor_git_commit(version_text)
+        if editor_commit == "unknown":
+            raise RuntimeError("editor --version reported Git commit: unknown")
+        result["editor_git_commit"] = editor_commit
+        result["editor_worktree_dirty"] = editor_dirty
         attestation = out / "attestation"
         attestation.mkdir()
         attested = command(["bash", str(checker), inputs["oracle"]["path"], pins["emacs_version"],
@@ -260,7 +304,8 @@ def main():
     finally:
         save(out / "result.json", result)
     print(json.dumps({"status": result["status"], "result": str(out / "result.json"),
-                      "candidates": result.get("candidates")}))
+                      "candidates": result.get("candidates"),
+                      "editor_git_commit": result.get("editor_git_commit")}))
     return 0 if result["status"] == "COMPLETE_REPORT_ONLY" else 1
 
 

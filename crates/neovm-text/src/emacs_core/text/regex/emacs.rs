@@ -1684,6 +1684,11 @@ pub(crate) fn take_matcher_overflow() -> bool {
 // A test/fuzz-only typed override lets differential checks pin one engine and
 // compare it with another (bypassing the budget heuristic). One enum makes
 // contradictory "force both engines" states unrepresentable.
+//
+// `BudgetedBacktracker` keeps the pure backtracker, but the remaining count
+// is the whole operation (every candidate of one search), not one attempt.
+// The differential records an exhausted count instead of failing the fuzz
+// target, then runs the Pike VM itself. Production never sets this variant.
 thread_local! {
     /// Set by the budgeted backtracker when it gives up so the caller
     /// re-runs the match on the Pike VM.
@@ -1983,6 +1988,12 @@ pub(crate) fn take_fail_stack_probe() -> FailStackProbe {
     FAIL_STACK_PROBE.with(|probe| probe.replace(FailStackProbe::default()))
 }
 
+/// Failure-stack pops one pike-eligible attempt may spend before production
+/// reruns it on the Pike VM. The Pike differential uses the same number as a
+/// cap on a whole search, so a polynomial backtracker cannot consume the
+/// libFuzzer timeout.
+pub(crate) const BACKTRACK_STEP_BUDGET: u32 = 8_000;
+
 fn set_pike_fallback() {
     PIKE_FALLBACK.with(|f| f.set(true));
     #[cfg(any(test, feature = "test-support"))]
@@ -2002,6 +2013,10 @@ pub(crate) enum RegexEngineOverride {
     #[default]
     Production,
     Backtracker,
+    /// Pure backtracker with this many failure-stack pops left for the
+    /// current operation. Exhausting it sets the Pike-fallback flag and
+    /// returns no match; it does not run the Pike VM.
+    BudgetedBacktracker(u32),
     PikeVm,
 }
 
@@ -2027,6 +2042,36 @@ fn force_backtrack() -> bool {
 #[inline]
 fn force_pike() -> bool {
     REGEX_ENGINE_OVERRIDE.with(|slot| slot.get() == RegexEngineOverride::PikeVm)
+}
+
+#[cfg(any(test, feature = "fuzzing", feature = "test-support"))]
+#[inline]
+fn force_budgeted_backtrack() -> bool {
+    REGEX_ENGINE_OVERRIDE
+        .with(|slot| matches!(slot.get(), RegexEngineOverride::BudgetedBacktracker(_)))
+}
+
+/// One differential backtrack step. `true` means the operation's shared
+/// budget is already spent, so this pop must give up.
+#[cfg(any(test, feature = "fuzzing", feature = "test-support"))]
+fn budgeted_operation_step_exhausted() -> bool {
+    REGEX_ENGINE_OVERRIDE.with(|slot| match slot.get() {
+        RegexEngineOverride::BudgetedBacktracker(0) => true,
+        RegexEngineOverride::BudgetedBacktracker(left) => {
+            slot.set(RegexEngineOverride::BudgetedBacktracker(left - 1));
+            false
+        }
+        RegexEngineOverride::Production
+        | RegexEngineOverride::Backtracker
+        | RegexEngineOverride::PikeVm => false,
+    })
+}
+
+/// Read-and-clear the flag a budgeted differential backtracker raises when
+/// it gives up. Production consumes the same flag inside the match attempt.
+#[cfg(any(test, feature = "fuzzing", feature = "test-support"))]
+pub(crate) fn take_backtracker_budget_exceeded() -> bool {
+    take_pike_fallback()
 }
 
 #[cfg(not(any(test, feature = "fuzzing", feature = "test-support")))]
@@ -6939,6 +6984,15 @@ fn re_match_candidate_in<H: Haystack + ?Sized>(
     // The budgeted backtracker gave up on a catastrophic match: recompute it
     // linearly (and byte-exactly) with the Pike VM.
     if budgeted && take_pike_fallback() {
+        // The differential wants the pure backtracker's own result. Giving
+        // up restores the flag for the search loop and the caller; it must
+        // not hand the attempt to the Pike VM, and it must not count as a
+        // second fallback.
+        #[cfg(any(test, feature = "fuzzing", feature = "test-support"))]
+        if force_budgeted_backtrack() {
+            PIKE_FALLBACK.with(|flag| flag.set(true));
+            return None;
+        }
         return pike_fallback_into(scratch, pattern, text, pos, stop, syntax, point, regs);
     }
     result
@@ -7134,10 +7188,9 @@ fn re_match_loop<const SEALED: bool, H: Haystack + ?Sized>(
     // (`a*a*b`, `.*x` with no `x`) backtracks a number of times that grows
     // with the input, blows past the cap, and is handed to the linear Pike
     // VM.  Counting only at backtracks (not every op) keeps the well-behaved
-    // hot path free of per-op overhead.
-    const BACKTRACK_BUDGET: u64 = 8_000;
+    // hot path free of per-op overhead. The cap is [`BACKTRACK_STEP_BUDGET`].
     let backtrack_budget: u64 = if enable_pike_fallback {
-        BACKTRACK_BUDGET
+        u64::from(BACKTRACK_STEP_BUDGET)
     } else {
         u64::MAX
     };
@@ -7237,6 +7290,13 @@ fn re_match_loop<const SEALED: bool, H: Haystack + ?Sized>(
             // evaluated only at backtracks, not per op.
             backtrack_count += 1;
             if backtrack_count > backtrack_budget {
+                set_pike_fallback();
+                return None;
+            }
+            // Differential-only: one shared pop budget for every candidate
+            // of this operation. Production builds omit the read.
+            #[cfg(any(test, feature = "fuzzing", feature = "test-support"))]
+            if budgeted_operation_step_exhausted() {
                 set_pike_fallback();
                 return None;
             }
@@ -11030,6 +11090,13 @@ pub(crate) fn re_search_with_quit(
                     if matcher_overflow_pending() {
                         return None;
                     }
+                    // A budgeted differential backtracker that gave up must
+                    // not continue as a no-match: a later candidate would be
+                    // a partial oracle. Production builds omit this branch.
+                    #[cfg(any(test, feature = "fuzzing", feature = "test-support"))]
+                    if force_budgeted_backtrack() && PIKE_FALLBACK.with(|flag| flag.get()) {
+                        return None;
+                    }
                     // A classic zero-span attempt still decides assertions
                     // and overflow, but cannot seed useful DFA scan work.
                     // In particular, the sparse scan's EOF failure should
@@ -11818,6 +11885,13 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                         return None;
                     }
                     if matcher_overflow_pending() {
+                        return None;
+                    }
+                    // A budgeted differential backtracker that gave up must
+                    // not continue as a no-match: a later candidate would be
+                    // a partial oracle. Production builds omit this branch.
+                    #[cfg(any(test, feature = "fuzzing", feature = "test-support"))]
+                    if force_budgeted_backtrack() && PIKE_FALLBACK.with(|flag| flag.get()) {
                         return None;
                     }
                     // A classic zero-span attempt still decides assertions

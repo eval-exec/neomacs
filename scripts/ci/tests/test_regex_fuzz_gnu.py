@@ -37,6 +37,16 @@ class RegexGnuReportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 report.record(invalid)
 
+    def test_editor_git_commit_accepts_the_version_line(self):
+        clean = "Neomacs 0.0.0\nGit commit: " + ("ab" * 20) + "\nSource date: x\n"
+        self.assertEqual(report.parse_editor_git_commit(clean), ("ab" * 20, False))
+        dirty = "Git commit: " + ("cd" * 32) + " (dirty)\n"
+        self.assertEqual(report.parse_editor_git_commit(dirty), ("cd" * 32, True))
+        self.assertEqual(report.parse_editor_git_commit("Git commit: unknown\n"), ("unknown", False))
+        for invalid in ("no commit line\n", "Git commit: short\n", "Git commit: " + ("zz" * 20) + "\n"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                report.parse_editor_git_commit(invalid)
+
     def test_record_requires_a_generated_outcome(self):
         error = b"(error (invalid-regexp) 1 nil)"
         self.assertEqual(report.record(report.BEGIN + error + report.END), error.decode())

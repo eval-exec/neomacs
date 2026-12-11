@@ -125,6 +125,10 @@ pub enum RegexNotApplicable {
     PikeIneligible,
     OracleOverflow,
     DfaIneligible,
+    /// The pure backtracker spent the production failure-stack budget on this
+    /// operation. The Pike VM still ran. This is not a semantic mismatch and
+    /// not a Pike VM failure.
+    BacktrackerBudgetExceeded,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -172,6 +176,26 @@ impl std::error::Error for RegexDivergence {}
 pub fn check_regex_differential(
     case: RegexCase<'_>,
     differential: RegexDifferential,
+) -> Result<RegexCheck, RegexDivergence> {
+    check_regex_differential_inner(case, differential, false)
+}
+
+/// Pike VM differential that stops the pure backtracker after the production
+/// step budget for the whole operation. The Pike VM still runs, so a slow or
+/// stuck Pike VM remains visible to the fuzzer timeout. Exceeding the budget
+/// is [`RegexNotApplicable::BacktrackerBudgetExceeded`]. Other differentials
+/// ignore the bound.
+pub fn check_regex_differential_with_backtracker_budget(
+    case: RegexCase<'_>,
+    differential: RegexDifferential,
+) -> Result<RegexCheck, RegexDivergence> {
+    check_regex_differential_inner(case, differential, true)
+}
+
+fn check_regex_differential_inner(
+    case: RegexCase<'_>,
+    differential: RegexDifferential,
+    bound_backtracker: bool,
 ) -> Result<RegexCheck, RegexDivergence> {
     // Every search optimization is on for the candidate side, the opt-in
     // ones included (they are read when the pattern compiles).
@@ -227,6 +251,7 @@ pub fn check_regex_differential(
     }
 
     let mut comparisons = 0;
+    let mut backtracker_budget_exceeded = false;
     for operation in RegexOperation::iter() {
         if matches!(
             differential,
@@ -238,7 +263,20 @@ pub fn check_regex_differential(
         }
 
         let comparison = match differential {
-            RegexDifferential::PikeVm => compare_engines(&compiled, case, operation),
+            RegexDifferential::PikeVm => {
+                match compare_engines(&compiled, case, operation, bound_backtracker) {
+                    PikeOracle::Overflow => {
+                        return Ok(RegexCheck::NotApplicable(
+                            RegexNotApplicable::OracleOverflow,
+                        ));
+                    }
+                    PikeOracle::BudgetExceeded => {
+                        backtracker_budget_exceeded = true;
+                        continue;
+                    }
+                    PikeOracle::Compared(oracle, candidate) => Some((oracle, candidate)),
+                }
+            }
             RegexDifferential::SearchOptimizations => {
                 compare_search_optimizations(&compiled, case, operation)
             }
@@ -283,28 +321,53 @@ pub fn check_regex_differential(
         }
     }
 
+    if backtracker_budget_exceeded {
+        return Ok(RegexCheck::NotApplicable(
+            RegexNotApplicable::BacktrackerBudgetExceeded,
+        ));
+    }
     Ok(RegexCheck::Equivalent { comparisons })
+}
+
+enum PikeOracle {
+    Overflow,
+    BudgetExceeded,
+    Compared(MatchResult, MatchResult),
 }
 
 fn compare_engines(
     compiled: &regex_emacs::CompiledPattern,
     case: RegexCase<'_>,
     operation: RegexOperation,
-) -> Option<(MatchResult, MatchResult)> {
+    bound_backtracker: bool,
+) -> PikeOracle {
     let _ = regex_emacs::take_matcher_overflow();
-    let oracle = normalize(regex_emacs::with_regex_engine_override(
-        RegexEngineOverride::Backtracker,
-        || run_operation(compiled, case, operation),
-    ));
-    if regex_emacs::take_matcher_overflow() {
-        return None;
+    let _ = regex_emacs::take_backtracker_budget_exceeded();
+    let backtracker = if bound_backtracker {
+        RegexEngineOverride::BudgetedBacktracker(regex_emacs::BACKTRACK_STEP_BUDGET)
+    } else {
+        RegexEngineOverride::Backtracker
+    };
+    let oracle = normalize(regex_emacs::with_regex_engine_override(backtracker, || {
+        run_operation(compiled, case, operation)
+    }));
+    let overflow = regex_emacs::take_matcher_overflow();
+    let exceeded = regex_emacs::take_backtracker_budget_exceeded();
+    if overflow {
+        return PikeOracle::Overflow;
     }
-
+    // Always run the Pike VM after a completed or budget-stopped backtracker.
+    // A slow Pike VM must still reach the fuzzer timeout. The budget stop is
+    // not a result that can be compared.
     let candidate = normalize(regex_emacs::with_regex_engine_override(
         RegexEngineOverride::PikeVm,
         || run_operation(compiled, case, operation),
     ));
-    Some((oracle, candidate))
+    let _ = regex_emacs::take_matcher_overflow();
+    if bound_backtracker && exceeded {
+        return PikeOracle::BudgetExceeded;
+    }
+    PikeOracle::Compared(oracle, candidate)
 }
 
 fn compare_search_optimizations(
@@ -501,5 +564,68 @@ impl SyntaxLookup for PropertyRunSyntax {
         (pos..self.classes.len())
             .find(|&at| self.classes[at].is_some())
             .unwrap_or(usize::MAX)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_pike_case_stays_equivalent_under_the_backtracker_budget() {
+        let case = RegexCase::new("abc", b"zzabczz", false, 0, 0);
+        let bounded =
+            check_regex_differential_with_backtracker_budget(case, RegexDifferential::PikeVm)
+                .expect("short case");
+        let unbounded =
+            check_regex_differential(case, RegexDifferential::PikeVm).expect("short case");
+        assert_eq!(bounded, RegexCheck::Equivalent { comparisons: 3 });
+        assert_eq!(unbounded, bounded);
+    }
+
+    #[test]
+    fn catastrophic_backtracker_is_a_budget_not_a_failure() {
+        // `a*a*b` is the production catastrophic example. Eighty `a`s still
+        // finish inside the pop budget and agree with the Pike VM. The
+        // production linear-time row uses 20_000, which crosses the budget.
+        // The unbounded checker is not invoked: it would redo that search.
+        let text = vec![b'a'; 20_000];
+        let case = RegexCase::new("a*a*b", &text, false, 0, 0);
+        let started = std::time::Instant::now();
+        let check =
+            check_regex_differential_with_backtracker_budget(case, RegexDifferential::PikeVm)
+                .expect("budget exceeded is not a divergence");
+        let elapsed = started.elapsed();
+        assert_eq!(
+            check,
+            RegexCheck::NotApplicable(RegexNotApplicable::BacktrackerBudgetExceeded)
+        );
+        assert!(
+            elapsed < std::time::Duration::from_secs(2),
+            "budgeted a*a*b took {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn adjacent_dot_star_class_stops_at_the_backtracker_budget() {
+        // The weekly libFuzzer timeout was this shape: the pure backtracker
+        // under sanitizers, not the Pike VM. GNU is polynomial on it too.
+        let pattern = ".*2?.*.*2?.*0?\u{6}\u{0}S";
+        let text = vec![b'A'; 118];
+        let case = RegexCase::new(pattern, &text, false, 0, 0);
+        let started = std::time::Instant::now();
+        let check =
+            check_regex_differential_with_backtracker_budget(case, RegexDifferential::PikeVm)
+                .expect("budget exceeded is not a divergence");
+        let elapsed = started.elapsed();
+        assert_eq!(
+            check,
+            RegexCheck::NotApplicable(RegexNotApplicable::BacktrackerBudgetExceeded),
+            "the known polynomial class must hit the backtracker budget, not run it out"
+        );
+        assert!(
+            elapsed < std::time::Duration::from_secs(2),
+            "budgeted dot-star class took {elapsed:?}"
+        );
     }
 }
