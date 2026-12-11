@@ -187,6 +187,19 @@ struct SyntaxCharRunMemoEntry {
     requires_neutral_exposures: bool,
 }
 
+/// Content and syntax revisions captured after pending plist copies are
+/// reconciled. Reuse only within the same synchronous buffer refill.
+#[derive(Clone, Copy)]
+pub(super) struct SyntaxRunMemoKey {
+    epoch: u64,
+    tick: u64,
+}
+
+pub(super) enum SyntaxRunMemoLookup {
+    Hit((usize, usize, Option<Value>)),
+    Miss(SyntaxRunMemoKey),
+}
+
 pub(super) enum SyntaxScanAdmission<'a> {
     Private,
     NeutralExposures(NeutralSyntaxRuns<'a>),
@@ -197,14 +210,12 @@ pub(super) enum SyntaxScanAdmission<'a> {
 pub(super) struct NeutralSyntaxRuns<'a> {
     pub(super) plists: SyntaxNeutralPlists<'a>,
     storage: Ref<'a, BufferTextStorage>,
-    key: OnceCell<(u64, u64)>,
+    key: OnceCell<SyntaxRunMemoKey>,
 }
 
 impl NeutralSyntaxRuns<'_> {
-    fn memo_key(&self) -> (u64, u64) {
-        *self
-            .key
-            .get_or_init(|| self.storage.syntax_char_run_memo_key())
+    fn memo_key(&self) -> SyntaxRunMemoKey {
+        *self.key.get_or_init(|| self.storage.syntax_run_memo_key())
     }
 
     pub(super) fn memo_lookup(&self, pos: usize) -> Option<(usize, usize, Option<Value>)> {
@@ -620,15 +631,18 @@ pub struct SyntaxSafePositions {
 }
 
 impl BufferTextStorage {
-    fn syntax_char_run_memo_key(&self) -> (u64, u64) {
+    fn syntax_run_memo_key(&self) -> SyntaxRunMemoKey {
         #[cfg(test)]
         SYNTAX_CHAR_RUN_MEMO_KEY_READS.with(|reads| reads.set(reads.get() + 1));
-        (self.content_epoch, self.text_props.syntax_prop_tick())
+        SyntaxRunMemoKey {
+            epoch: self.content_epoch,
+            tick: self.text_props.syntax_prop_tick(),
+        }
     }
 
     fn find_syntax_char_run(
         &self,
-        (epoch, tick): (u64, u64),
+        SyntaxRunMemoKey { epoch, tick }: SyntaxRunMemoKey,
         pos: usize,
         admits_exposures: bool,
     ) -> Option<(usize, usize, Option<Value>)> {
@@ -648,7 +662,7 @@ impl BufferTextStorage {
 
     fn store_syntax_char_run(
         &self,
-        (epoch, tick): (u64, u64),
+        SyntaxRunMemoKey { epoch, tick }: SyntaxRunMemoKey,
         start: CharPos0,
         end: CharPos0,
         value: Option<Value>,
@@ -2588,20 +2602,21 @@ impl BufferText {
     }
 
     pub fn syntax_prop_free_run_end_at_char_pos(&self, pos: CharPos0, cap: CharPos0) -> CharPos0 {
-        self.syntax_prop_run_end_at_char_pos(pos, cap).position()
+        self.syntax_prop_run_end_at_char_pos(pos, cap, None)
+            .position()
     }
 
-    pub(crate) fn syntax_prop_run_end_at_char_pos(
+    pub(super) fn syntax_prop_run_end_at_char_pos(
         &self,
         pos: CharPos0,
         cap: CharPos0,
+        key: Option<SyntaxRunMemoKey>,
     ) -> SyntaxPropertyRunEnd {
         if cap <= pos {
             return SyntaxPropertyRunEnd::Private(cap);
         }
         let storage = self.storage.borrow();
-        let epoch = storage.content_epoch;
-        let tick = storage.text_props.syntax_prop_tick();
+        let SyntaxRunMemoKey { epoch, tick } = key.unwrap_or_else(|| storage.syntax_run_memo_key());
         for entry in storage.syntax_run_memo.borrow().iter() {
             if entry.epoch == epoch && entry.tick == tick && pos >= entry.start && pos < entry.end {
                 let end = entry.end.min(cap);
@@ -2646,36 +2661,42 @@ impl BufferText {
         }
     }
 
-    /// Byte-run memo lookup for `Buffer::resolve_syntax_byte_run`: on a hit
-    /// the refill needs no conversion and no interval lookup. Returns
-    /// `(start_byte, end_byte, resolved_value)`.
-    pub(crate) fn syntax_byte_run_memo_lookup(
+    /// A byte-run hit needs no conversion and no interval lookup. A miss
+    /// carries the key for the remaining work in this refill.
+    pub(super) fn syntax_byte_run_memo_lookup(
         &self,
         byte_pos: EmacsBytePos,
-    ) -> Option<(u64, u64, Option<Value>)> {
+    ) -> SyntaxRunMemoLookup {
         let storage = self.storage.borrow();
-        let epoch = storage.content_epoch;
-        let tick = storage.text_props.syntax_prop_tick();
+        let key @ SyntaxRunMemoKey { epoch, tick } = storage.syntax_run_memo_key();
         let pos = byte_pos.get() as u64;
         for entry in storage.syntax_byte_run_memo.borrow().iter() {
             if entry.epoch == epoch && entry.tick == tick && pos >= entry.start && pos < entry.end {
-                return Some((entry.start, entry.end, entry.value));
+                return SyntaxRunMemoLookup::Hit((
+                    entry.start as usize,
+                    entry.end as usize,
+                    entry.value,
+                ));
             }
         }
-        None
+        SyntaxRunMemoLookup::Miss(key)
     }
 
     /// Store a computed byte run (see `syntax_byte_run_memo_lookup`).
     /// Crate-private: external callers must go through
     /// `Buffer::resolve_syntax_byte_run`, which enforces direct-property
     /// memoization preconditions.
-    pub(crate) fn syntax_byte_run_memo_store(&self, start: u64, end: u64, value: Option<Value>) {
+    pub(super) fn syntax_byte_run_memo_store(
+        &self,
+        SyntaxRunMemoKey { epoch, tick }: SyntaxRunMemoKey,
+        start: u64,
+        end: u64,
+        value: Option<Value>,
+    ) {
         if end <= start {
             return;
         }
         let storage = self.storage.borrow();
-        let epoch = storage.content_epoch;
-        let tick = storage.text_props.syntax_prop_tick();
         let mut memo = storage.syntax_byte_run_memo.borrow_mut();
         let slot = storage.syntax_byte_run_memo_cursor.get() % memo.len();
         memo[slot] = SyntaxByteRunMemoEntry {
@@ -2688,35 +2709,29 @@ impl BufferText {
         storage.syntax_byte_run_memo_cursor.set(slot + 1);
     }
 
-    /// Char-run memo lookup for `Buffer::resolve_syntax_char_run` (see
-    /// [`Self::syntax_byte_run_memo_lookup`] — same contract in char
-    /// coordinates). Returns `(start_char, end_char, resolved_value)`.
-    pub(crate) fn syntax_char_run_memo_lookup(
-        &self,
-        pos: usize,
-    ) -> Option<(usize, usize, Option<Value>)> {
+    /// Char-coordinate counterpart of [`Self::syntax_byte_run_memo_lookup`].
+    pub(super) fn syntax_char_run_memo_lookup(&self, pos: usize) -> SyntaxRunMemoLookup {
         let storage = self.storage.borrow();
-        storage.find_syntax_char_run(storage.syntax_char_run_memo_key(), pos, false)
+        let key = storage.syntax_run_memo_key();
+        match storage.find_syntax_char_run(key, pos, false) {
+            Some(run) => SyntaxRunMemoLookup::Hit(run),
+            None => SyntaxRunMemoLookup::Miss(key),
+        }
     }
 
     /// Store a computed char run (see [`Self::syntax_char_run_memo_lookup`]).
     /// Ordinary scans can only publish private runs. Exposed runs can only
     /// be published through the admitted view carrying their neutrality proof.
-    pub(crate) fn syntax_char_run_memo_store(
+    pub(super) fn syntax_char_run_memo_store(
         &self,
+        key: SyntaxRunMemoKey,
         start: CharPos0,
         end: CharPos0,
         value: Option<Value>,
     ) {
         if start < end {
             let storage = self.storage.borrow();
-            storage.store_syntax_char_run(
-                storage.syntax_char_run_memo_key(),
-                start,
-                end,
-                value,
-                false,
-            );
+            storage.store_syntax_char_run(key, start, end, value, false);
         }
     }
 

@@ -22,7 +22,9 @@ use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 use std::sync::OnceLock;
 
-use super::buffer_text::{BufferText, NeutralSyntaxRuns, SyntaxScanAdmission};
+use super::buffer_text::{
+    BufferText, NeutralSyntaxRuns, SyntaxRunMemoKey, SyntaxRunMemoLookup, SyntaxScanAdmission,
+};
 use super::manager_view::BufferManagerMut;
 use super::marker_data::{marker_data_anchor, positioned_marker_data, set_marker_data_anchor};
 use super::position::{
@@ -4294,10 +4296,14 @@ impl Buffer {
         &self,
         char_pos: CharPos0,
         resolver: &CharPropertyResolver<'_>,
+        memo_key: Option<SyntaxRunMemoKey>,
     ) -> SyntaxPropertyRunEnd {
         let run = if resolver.supports_presence_coalescing() {
-            self.text
-                .syntax_prop_run_end_at_char_pos(char_pos, self.syntax_run_cap(char_pos))
+            self.text.syntax_prop_run_end_at_char_pos(
+                char_pos,
+                self.syntax_run_cap(char_pos),
+                memo_key,
+            )
         } else {
             SyntaxPropertyRunEnd::Untracked(
                 self.with_interval_plist_run_at_char_pos(char_pos, |_, _, end| end),
@@ -4319,12 +4325,16 @@ impl Buffer {
         byte_pos: EmacsBytePos,
         resolver: &crate::emacs_core::textprop::CharPropertyResolver<'_>,
     ) -> (usize, usize, Option<Value>) {
-        let memo_ok = self.syntax_run_memo_eligible(resolver);
-        if memo_ok
-            && let Some((start, end, value)) = self.text.syntax_byte_run_memo_lookup(byte_pos)
-        {
-            return (start as usize, end as usize, value);
-        }
+        let memo_key = if self.syntax_run_memo_eligible(resolver) {
+            match self.text.syntax_byte_run_memo_lookup(byte_pos) {
+                SyntaxRunMemoLookup::Hit(run) => return run,
+                SyntaxRunMemoLookup::Miss(key) => Some(key),
+            }
+        } else {
+            None
+        };
+        // Conversions and resolution run synchronously with no storage loan
+        // carried from the lookup and no Lisp callbacks before the store.
         let char_pos = self.emacs_byte_pos_to_char_pos_clamped(byte_pos);
         let (value, start) =
             self.with_interval_plist_run_at_char_pos(char_pos, |plist, start, _| {
@@ -4333,7 +4343,7 @@ impl Buffer {
                     start,
                 )
             });
-        let run = self.coalesced_syntax_run_end(char_pos, resolver);
+        let run = self.coalesced_syntax_run_end(char_pos, resolver, memo_key);
         let end_byte = self
             .char_pos_to_emacs_byte_pos_clamped(run.position())
             .get();
@@ -4344,9 +4354,11 @@ impl Buffer {
         };
         // The start returned by the point read is in the same interval as
         // char_pos, so its spine has the same exposure status.
-        if memo_ok && matches!(run, SyntaxPropertyRunEnd::Private(_)) {
+        if let Some(key) = memo_key
+            && matches!(run, SyntaxPropertyRunEnd::Private(_))
+        {
             self.text
-                .syntax_byte_run_memo_store(start_byte as u64, end_byte as u64, value);
+                .syntax_byte_run_memo_store(key, start_byte as u64, end_byte as u64, value);
         }
         (start_byte, end_byte, value)
     }
@@ -4371,9 +4383,14 @@ impl Buffer {
         resolver: &CharPropertyResolver<'_>,
         memo_ok: bool,
     ) -> (usize, usize, Option<Value>) {
-        if memo_ok && let Some(run) = self.text.syntax_char_run_memo_lookup(pos) {
-            return run;
-        }
+        let memo_key = if memo_ok {
+            match self.text.syntax_char_run_memo_lookup(pos) {
+                SyntaxRunMemoLookup::Hit(run) => return run,
+                SyntaxRunMemoLookup::Miss(key) => Some(key),
+            }
+        } else {
+            None
+        };
         let char_pos = CharPos0::new(pos);
         let (value, start) =
             self.with_interval_plist_run_at_char_pos(char_pos, |plist, start, _| {
@@ -4382,9 +4399,9 @@ impl Buffer {
                     start,
                 )
             });
-        let run = self.coalesced_syntax_run_end(char_pos, resolver);
-        if memo_ok && let SyntaxPropertyRunEnd::Private(end) = run {
-            self.text.syntax_char_run_memo_store(start, end, value);
+        let run = self.coalesced_syntax_run_end(char_pos, resolver, memo_key);
+        if let (Some(key), SyntaxPropertyRunEnd::Private(end)) = (memo_key, run) {
+            self.text.syntax_char_run_memo_store(key, start, end, value);
         }
         (start.get(), run.position().get(), value)
     }
