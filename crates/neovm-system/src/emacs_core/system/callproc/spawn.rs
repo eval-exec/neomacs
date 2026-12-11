@@ -274,10 +274,27 @@ impl ChildCommand {
     }
 
     fn forking_command(&self) -> std::process::Command {
+        // GNU `sys_spawnve` (`src/w32proc.c:2746-2756`) converts `cmdname` /
+        // `argv[0]` with `unixtodos_filename` (swapping `/` -> `\` and
+        // lower-casing a leading drive letter without stripping `\\?\`).
+        // Without this, passing `c:/windows/system32/cmd.exe` causes `cmd.exe`
+        // to parse `/c` inside `/cmd.exe` as a command switch.
+        // GNU `create_child` (`src/w32proc.c:2134-2141`) separately converts
+        // `/` -> `\` on `dir` without altering drive case or prefixes.
+        #[cfg(windows)]
+        let mut command = std::process::Command::new(
+            neovm_value::system_vocab::file_names::unixtodos_filename_os(self.program.as_os_str()),
+        );
+        #[cfg(not(windows))]
         let mut command = std::process::Command::new(&self.program);
         command.args(&self.args);
         self.env.apply_to_command(&mut command);
         if let Some(dir) = &self.cwd {
+            #[cfg(windows)]
+            command.current_dir(
+                neovm_value::system_vocab::file_names::swap_unix_slashes_to_dos_os(dir.as_os_str()),
+            );
+            #[cfg(not(windows))]
             command.current_dir(dir);
         }
         super::isolate_child_command(&mut command);
@@ -1088,3 +1105,7 @@ mod posix {
 #[cfg(all(test, unix))]
 #[path = "tests/spawn_test.rs"]
 mod tests;
+
+#[cfg(all(test, windows))]
+#[path = "tests/windows_spawn_test.rs"]
+mod windows_tests;
