@@ -1082,7 +1082,7 @@ pub(super) struct RenderApp {
     /// was already told a size.
     pub(super) requested_content_size: Option<super::startup::RequestedContentSize>,
     pub(super) gpu_startup_cancelled: Arc<std::sync::atomic::AtomicBool>,
-    pub(super) startup_error: Option<String>,
+    pub(super) startup_error: Option<super::gpu_startup::GpuStartupError>,
     pub(super) startup_commands: std::collections::VecDeque<crate::thread_comm::RenderCommand>,
     pub(super) renderer: Option<WgpuRenderer>,
     /// Native decoder workers signal this callback after replacing a latest

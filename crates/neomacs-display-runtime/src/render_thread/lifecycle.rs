@@ -548,7 +548,12 @@ impl RenderApp {
                             self.gpu_startup = Some(pending);
                             self.observe_pending_content(phys);
                         }
-                        Err(error) => self.startup_error = Some(error),
+                        Err(kind) => {
+                            self.startup_error = Some(super::gpu_startup::GpuStartupError {
+                                kind,
+                                choice: super::gpu_startup::StartupAdapterChoice::Ranked,
+                            });
+                        }
                     }
 
                     if let Some(geometry_hints) = self
@@ -565,8 +570,12 @@ impl RenderApp {
                         .apply(window.as_ref(), event_loop.owned_display_handle());
                 }
                 Err(e) => {
-                    tracing::error!("Failed to create window: {:?}", e);
-                    self.startup_error = Some(e.to_string());
+                    self.startup_error = Some(super::gpu_startup::GpuStartupError {
+                        kind: super::gpu_startup::GpuStartupKind::WindowCreateFailed {
+                            detail: e.to_string(),
+                        },
+                        choice: super::gpu_startup::StartupAdapterChoice::Ranked,
+                    });
                 }
             }
         }
@@ -622,11 +631,13 @@ impl RenderApp {
                     self.startup_input = Some(input);
                 }
                 Err(error) => {
-                    self.startup_adapter_choice = error.choice;
+                    self.startup_adapter_choice = error.choice.clone();
                     if self.startup_adapter_choice.exclusion_len() > 0 {
                         self.startup_adapter_exhausted = true;
                     }
-                    self.startup_error = Some(error.message);
+                    // A missing loader fails closed. Keeping the window would
+                    // leave a frame that never paints. main prints this once.
+                    self.startup_error = Some(error);
                     event_loop.exit();
                     return;
                 }

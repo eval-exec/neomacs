@@ -1,5 +1,6 @@
 //! Native event-loop startup before font-owned window geometry is available.
 
+use super::gpu_startup::GpuStartupError;
 use super::{RenderApp, RenderEventLoopProxy, SharedMonitorInfo};
 use crate::thread_comm::{
     COMMAND_CHANNEL_CAPACITY, LifecycleCommand, RenderCommand, WindowCommand,
@@ -167,6 +168,25 @@ impl Drop for InitialWindowReply {
     }
 }
 
+/// Why the native loop stopped before a frame was shown.
+///
+/// `Gpu` is a typed startup failure. `Closed` is the loop ending with no GPU
+/// error recorded. Callers match the GPU kind instead of parsing the sentence.
+#[derive(Debug)]
+pub enum StartupInterrupt {
+    Gpu(GpuStartupError),
+    Closed { detail: String },
+}
+
+impl std::fmt::Display for StartupInterrupt {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Gpu(error) => std::fmt::Display::fmt(error, formatter),
+            Self::Closed { detail } => formatter.write_str(detail),
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum RenderLoopError {
     #[error("{0}")]
@@ -174,7 +194,7 @@ pub enum RenderLoopError {
     /// The evaluator may still be in external I/O. The caller must not join it
     /// before ending the process in response to this native startup failure.
     #[error("native event loop closed during GUI preparation: {0}")]
-    StartupInterrupted(String),
+    StartupInterrupted(StartupInterrupt),
     #[error("event loop error: {0}")]
     EventLoop(String),
 }
@@ -238,7 +258,7 @@ enum Outcome {
     Running,
     EvaluatorExited,
     Failed(String),
-    GpuFailed(String),
+    GpuFailed(GpuStartupError),
 }
 
 impl Outcome {
@@ -283,21 +303,38 @@ impl Outcome {
         };
         match self {
             Self::Preparing => Err(RenderLoopError::StartupInterrupted(
-                result
-                    .err()
-                    .map_or_else(|| "event loop exited".into(), |error| error.to_string()),
+                StartupInterrupt::Closed {
+                    detail: result
+                        .err()
+                        .map_or_else(|| "event loop exited".into(), |error| error.to_string()),
+                },
             )),
             Self::Failed(error) => Err(RenderLoopError::Preparation(error)),
-            Self::GpuFailed(error) => Err(RenderLoopError::StartupInterrupted(error)),
+            Self::GpuFailed(error) => Err(RenderLoopError::StartupInterrupted(
+                StartupInterrupt::Gpu(error),
+            )),
             Self::EvaluatorExited => Ok(successful_exit()),
             Self::Running => result.map(|()| successful_exit()).map_err(|error| {
                 if gpu_cancelled {
-                    RenderLoopError::StartupInterrupted(error.to_string())
+                    RenderLoopError::StartupInterrupted(StartupInterrupt::Closed {
+                        detail: error.to_string(),
+                    })
                 } else {
                     RenderLoopError::EventLoop(error.to_string())
                 }
             }),
         }
+    }
+}
+
+/// The event loop records a lifecycle `startup_error` as
+/// [`Outcome::GpuFailed`] and `finish` turns that into
+/// [`RenderLoopError::StartupInterrupted`]. Tests use this instead of
+/// building the interrupt by hand.
+pub(super) fn render_error_for_gpu_startup(error: GpuStartupError) -> RenderLoopError {
+    match Outcome::GpuFailed(error).finish(Ok::<(), String>(()), false) {
+        Err(error) => error,
+        Ok(_) => panic!("a GPU startup failure finishes as StartupInterrupted"),
     }
 }
 

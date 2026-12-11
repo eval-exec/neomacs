@@ -154,10 +154,13 @@ if [[ -z "$shlibs" ]]; then
   exit 1
 fi
 # A name shlibdeps already recorded is kept, version constraint included.
-shlibs="$(linux_dlopen_join_csv "$shlibs" "${linux_dlopen_deb_depends[@]}")"
+shlibs="$(linux_dlopen_join_csv "$shlibs" \
+  "${linux_dlopen_deb_depends[@]}" \
+  "$linux_dlopen_deb_loader_alternative")"
 dlopen_recommends="$(linux_dlopen_join_csv \
   "gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav" \
-  "${linux_dlopen_deb_recommends[@]}")"
+  "${linux_dlopen_deb_recommends[@]}" \
+  "${linux_dlopen_deb_driver_recommends[@]}")"
 
 cat >"$pkg_dir/DEBIAN/control" <<CONTROL
 Package: neomacs
