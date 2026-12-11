@@ -105,7 +105,7 @@ pub fn runtime_project_root() -> PathBuf {
     let compile_root = compile_time_project_root();
     let exe = std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.canonicalize().ok());
+        .and_then(|exe| crate::system_vocab::host_path::canonicalize_host_path(&exe).ok());
     let nextest_root = std::env::var_os("NEXTEST_WORKSPACE_ROOT").map(PathBuf::from);
     if let Some(root) =
         runtime_project_root_from_paths(&compile_root, exe.as_deref(), nextest_root.as_deref())

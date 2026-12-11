@@ -206,7 +206,8 @@ pub fn expect_integer_or_marker_in_buffers(
 /// `position::fix_position_eval`, which additionally clamps bignums and so
 /// is not behavior-equivalent here.
 fn canonicalize_or_self(path: &std::path::Path) -> std::path::PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    neovm_value::system_vocab::host_path::canonicalize_host_path(path)
+        .unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Run a named hook through the host seam — the C13 editfns idiom: resolve
