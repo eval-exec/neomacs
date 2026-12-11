@@ -146,16 +146,20 @@ scripts/install-linux-desktop-assets.sh "$payload/usr"
 # rpmbuild's ELF autoreq has the same blind spot as dpkg-shlibdeps: a
 # library opened with dlopen is not a Requires. Record the SONAME, with
 # the 64-bit qualifier, so el9 and Fedora each resolve their own package
-# (issue #980). Optional backends are Recommends for the same reason the
-# .deb uses Recommends.
+# (issue #980). One GPU loader is a rich Requires. Optional backends and
+# the Mesa driver packages are Recommends, matching the .deb.
 rpm_bits="$(linux_dlopen_rpm_bits "$target_triple")"
 dlopen_requires=""
 dlopen_recommends=""
 for soname in "${linux_dlopen_depends_sonames[@]}"; do
   dlopen_requires+="Requires:       ${soname}${rpm_bits}"$'\n'
 done
+dlopen_requires+="Requires:       $(linux_dlopen_rpm_loader_require "$rpm_bits")"$'\n'
 for soname in "${linux_dlopen_recommends_sonames[@]}"; do
   dlopen_recommends+="Recommends:     ${soname}${rpm_bits}"$'\n'
+done
+for pkg in "${linux_dlopen_rpm_driver_recommends[@]}"; do
+  dlopen_recommends+="Recommends:     ${pkg}"$'\n'
 done
 
 neomacs_verify_archlib \

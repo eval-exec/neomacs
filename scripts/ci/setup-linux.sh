@@ -157,28 +157,25 @@ case "$profile" in
         install_nerd_fonts=true
         ;;
     release)
-        # The AppImage packager resolves every dlopen SONAME with ldconfig
-        # and fails if one is missing (issue #980). The -dev packages in
-        # build_packages do not install all of those runtime names.
+        # Runtime libraries come from scripts/lib/linux-dlopen-runtime.sh.
+        # The AppImage packager resolves the bundle column with ldconfig and
+        # fails if one of those is missing. Host-column libraries are not
+        # copied into the image; they are installed here so the runner can
+        # still open them (issue #980). libxfixes3 is already in
+        # build_packages, and the final apt list keeps one copy.
+        repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+        # shellcheck source=./scripts/lib/linux-dlopen-runtime.sh
+        source "$repo_root/scripts/lib/linux-dlopen-runtime.sh"
         profile_packages=(
             rpm
             binutils
             cpio
             file
             dpkg-dev
-            libegl1
-            libgles2
-            liblcms2-2
-            libvulkan1
-            libwayland-client0
-            libwayland-egl1
-            libx11-6
-            libx11-xcb1
-            libxcb1
-            libxi6
-            libxkbcommon-x11-0
-            libxkbcommon0
         )
+        while IFS= read -r pkg; do
+            profile_packages+=("$pkg")
+        done < <(linux_dlopen_setup_linux_runtime_packages)
         required_commands=(rpm objdump cpio file dpkg-shlibdeps)
         ;;
     *)
@@ -190,11 +187,27 @@ esac
 
 # Every product this repo ships declares `video`, so the GStreamer development
 # files are part of every profile's build environment.
-declare -a packages=(
-    "${build_packages[@]}"
-    "${video_backend_packages[@]}"
-    "${profile_packages[@]}"
-)
+# build_packages and the generated release list both name libxfixes3.
+# apt would accept the repeat; the printed list should not.
+declare -a packages=()
+append_unique() {
+    local pkg existing found
+    for pkg in "$@"; do
+        found=0
+        if ((${#packages[@]})); then
+            for existing in "${packages[@]}"; do
+                if [[ $existing == "$pkg" ]]; then
+                    found=1
+                    break
+                fi
+            done
+        fi
+        if ((found == 0)); then
+            packages+=("$pkg")
+        fi
+    done
+}
+append_unique "${build_packages[@]}" "${video_backend_packages[@]}" "${profile_packages[@]}"
 if $list_only; then
     printf '%s\n' "${packages[@]}"
     exit 0

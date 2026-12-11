@@ -76,10 +76,13 @@ pub use crate::window_identity::WindowIdentity;
 pub use bootstrap::run_render_loop_current_thread_with_terminals;
 pub(crate) use bootstrap::{RenderExitCancellation, retire_render_command_obligations};
 pub use bootstrap::{build_render_event_loop, run_render_loop, run_render_loop_current_thread};
+pub use gpu_startup::{
+    GpuStartupError, GpuStartupKind, ProbedLoader, StartupOs, StartupWorkerPhase,
+};
 pub(crate) use lifecycle::PopupCommit;
 pub use startup::{
     InitialWindowLifetime, InitialWindowPreparation, InitialWindowReceiver, InitialWindowReply,
-    InitialWindowSize, RenderLoopError, RenderLoopExit,
+    InitialWindowSize, RenderLoopError, RenderLoopExit, StartupInterrupt,
 };
 use state::{FpsCounter, ImeCursorArea, RenderApp};
 pub use state::{

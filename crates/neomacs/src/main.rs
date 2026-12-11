@@ -151,7 +151,8 @@ use neomacs_display_runtime::render_thread::run_render_loop_current_thread;
 #[cfg(feature = "neo-term")]
 use neomacs_display_runtime::render_thread::run_render_loop_current_thread_with_terminals;
 use neomacs_display_runtime::render_thread::{
-    RenderEventLoop, RenderEventLoopProxy, SharedImageRenderState, SharedMonitorInfo,
+    RenderEventLoop, RenderEventLoopProxy, RenderLoopError, SharedImageRenderState,
+    SharedMonitorInfo, StartupInterrupt,
 };
 use neomacs_display_runtime::shader_surface::{
     SurfaceChannelSource as RendererChannelSource, SurfaceContract,
@@ -5012,18 +5013,28 @@ fn run_gui_main_thread(
         }
     };
     if let Err(err) = &render_result {
-        tracing::error!("GUI event loop exited with error: {err}");
-        eprintln!("neomacs: {err}");
-    }
-    if matches!(
-        render_result,
-        Err(neomacs_display_runtime::render_thread::RenderLoopError::StartupInterrupted(_))
-    ) {
-        // Native display loss can happen while the evaluator is inside an
-        // external font/image read. Joining it would reintroduce the startup
-        // hang. Main-thread native cleanup has completed; remaining preparation
-        // workers must not delay termination of the failed process.
-        exit_cancelled_gui_startup(1);
+        match err {
+            RenderLoopError::StartupInterrupted(interrupt) => {
+                // One line. The render loop does not also log this failure.
+                eprintln!("neomacs: {err}");
+                // Native display loss can happen while the evaluator is inside an
+                // external font/image read. Joining it would reintroduce the startup
+                // hang. Main-thread native cleanup has completed; remaining preparation
+                // workers must not delay termination of the failed process.
+                match interrupt {
+                    // One status for every GpuStartupKind. The line printed
+                    // above names the kind. These failures all mean the GUI
+                    // did not start, so they share the cancelled-startup exit.
+                    StartupInterrupt::Gpu(_) | StartupInterrupt::Closed { .. } => {
+                        exit_cancelled_gui_startup(1)
+                    }
+                }
+            }
+            RenderLoopError::Preparation(_) | RenderLoopError::EventLoop(_) => {
+                tracing::error!("GUI event loop exited with error: {err}");
+                eprintln!("neomacs: {err}");
+            }
+        }
     }
 
     let evaluator_exit = match evaluator_handle.join() {

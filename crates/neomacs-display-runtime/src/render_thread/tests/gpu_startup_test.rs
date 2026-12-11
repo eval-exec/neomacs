@@ -6,6 +6,198 @@ use winit::{
     keyboard::ModifiersState,
 };
 
+fn assert_message_row(message: &str, must: &[&str], must_not: &[&str]) {
+    for needle in must {
+        assert!(message.contains(needle), "missing {needle} in {message}");
+    }
+    for needle in must_not {
+        assert!(
+            !message.contains(needle),
+            "unexpected {needle} in {message}"
+        );
+    }
+}
+
+/// One row per platform and failure kind. Debian package names appear only
+/// on a Linux missing loader. A panic names the driver, not an install hint.
+#[test]
+fn startup_message_matches_platform_and_cause() {
+    let debian = [
+        "libegl1",
+        "libvulkan1",
+        "libgl1-mesa-dri",
+        "mesa-vulkan-drivers",
+    ];
+    let rows: [(StartupOs, &[ProbedLoader], &[&str], &[&str]); 6] = [
+        (
+            StartupOs::Other,
+            &[ProbedLoader::Vulkan, ProbedLoader::Egl],
+            &[
+                "no GPU backend loaded",
+                "Tried libvulkan.so.1, libEGL.so.1",
+                "Install one loader (libegl1 | libvulkan1)",
+                "libgl1-mesa-dri",
+                "mesa-vulkan-drivers",
+                "neomacs -nw",
+                "driver init returned nothing",
+            ],
+            &["libgles2", "libGLESv2"],
+        ),
+        (
+            StartupOs::MacOs,
+            &[ProbedLoader::Metal],
+            &[
+                "no GPU backend loaded",
+                "Tried Metal",
+                "driver init returned nothing",
+            ],
+            debian.as_slice(),
+        ),
+        (
+            StartupOs::Windows,
+            &[ProbedLoader::Dx12, ProbedLoader::Gl, ProbedLoader::Vulkan],
+            &[
+                "no GPU backend loaded",
+                "Tried DX12, OpenGL, Vulkan",
+                "driver init returned nothing",
+            ],
+            debian.as_slice(),
+        ),
+        (
+            StartupOs::Other,
+            &[ProbedLoader::Vulkan, ProbedLoader::Egl],
+            &[
+                "the GPU driver is present but broken",
+                "Every startup probe panicked",
+                "Tried libvulkan.so.1, libEGL.so.1",
+                "boom in Vulkan",
+            ],
+            &[
+                "Install one loader",
+                "libegl1",
+                "libvulkan1",
+                "libgl1-mesa-dri",
+                "neomacs -nw",
+            ],
+        ),
+        (
+            StartupOs::MacOs,
+            &[ProbedLoader::Metal],
+            &[
+                "the GPU driver is present but broken",
+                "Tried Metal",
+                "boom in Vulkan",
+            ],
+            &["Install one loader", "libegl1", "libvulkan1"],
+        ),
+        (
+            StartupOs::Windows,
+            &[ProbedLoader::Dx12, ProbedLoader::Gl],
+            &[
+                "the GPU driver is present but broken",
+                "Tried DX12, OpenGL",
+                "boom in Vulkan",
+            ],
+            &["Install one loader", "libegl1", "libvulkan1"],
+        ),
+    ];
+    for (index, (os, tried, must, must_not)) in rows.into_iter().enumerate() {
+        let kind = if index < 3 {
+            GpuStartupKind::NoBackendLoaded {
+                os,
+                tried: tried.to_vec(),
+                detail: "driver init returned nothing".to_string(),
+            }
+        } else {
+            GpuStartupKind::ProbesPanicked {
+                os,
+                tried: tried.to_vec(),
+                panics: "boom in Vulkan".to_string(),
+            }
+        };
+        assert_message_row(&kind.user_message(), must, must_not);
+    }
+
+    let empty = backend_plan_exhausted(StartupOs::Other, Vec::new(), &[]);
+    let GpuStartupKind::NoBackendLoaded { tried, detail, .. } = &empty else {
+        panic!("an empty panic list is NoBackendLoaded, got {empty:?}");
+    };
+    assert!(tried.is_empty());
+    assert_eq!(detail, "no startup GPU backend attempt succeeded");
+    assert_message_row(
+        &empty.user_message(),
+        &[
+            "Tried no backend",
+            "Install one loader (libegl1 | libvulkan1)",
+        ],
+        &["libGLESv2"],
+    );
+}
+
+#[test]
+fn surface_failure_kind_follows_hal_presence_not_error_text() {
+    let sentence = "Failed to create surface for any enabled backend: {}".to_string();
+    let tried = vec![ProbedLoader::Vulkan];
+    let missing = classify_surface_failure(
+        StartupOs::Other,
+        tried.clone(),
+        false,
+        "driver init returned nothing".to_string(),
+    );
+    assert!(
+        matches!(
+            missing,
+            GpuStartupKind::NoBackendLoaded {
+                os: StartupOs::Other,
+                ..
+            }
+        ),
+        "a sentence is not required to select NoBackendLoaded: {missing:?}"
+    );
+    let missing_text = missing.user_message();
+    assert!(
+        missing_text.contains("Install one loader (libegl1 | libvulkan1)"),
+        "{missing_text}"
+    );
+    assert!(missing_text.contains("libvulkan.so.1"), "{missing_text}");
+    assert!(
+        !missing_text.contains("libEGL.so.1"),
+        "an unprobed loader is not listed as tried: {missing_text}"
+    );
+    let loaded = classify_surface_failure(StartupOs::Windows, tried, true, sentence.clone());
+    assert_eq!(
+        loaded,
+        GpuStartupKind::SurfaceCreateFailed { detail: sentence },
+        "a loaded HAL keeps wgpu's text, including the empty-map sentence"
+    );
+    assert!(
+        !loaded.user_message().contains("libegl1"),
+        "a Windows surface failure must not name a Debian package"
+    );
+    assert_eq!(
+        GpuStartupKind::WorkerExited {
+            phase: StartupWorkerPhase::Device
+        }
+        .user_message(),
+        "GPU device worker exited without a result"
+    );
+}
+
+#[test]
+fn first_present_probe_is_opt_in() {
+    use std::ffi::OsStr;
+    assert!(super::super::frame_stats::report_first_present(Some(
+        OsStr::new("1")
+    )));
+    assert!(!super::super::frame_stats::report_first_present(None));
+    assert!(!super::super::frame_stats::report_first_present(Some(
+        OsStr::new("0")
+    )));
+    assert!(!super::super::frame_stats::report_first_present(Some(
+        OsStr::new("true")
+    )));
+}
+
 #[test]
 fn startup_input_preserves_focus_modifier_and_ime_order() {
     let mut input = StartupInputReplay::new(WindowId::from_raw(1));
@@ -653,6 +845,7 @@ fn linux_hardware_vulkan_never_probes_gl_or_takes_display_handle() {
     );
     let mut probed = Vec::new();
     let opened = run_startup_backend_plan(
+        StartupOs::Other,
         plan,
         Some("display-handle"),
         |backends, display| {
@@ -664,6 +857,11 @@ fn linux_hardware_vulkan_never_probes_gl_or_takes_display_handle() {
     .expect("hardware Vulkan succeeds");
     assert_eq!(opened.instance, wgpu::Backends::VULKAN);
     assert_eq!(opened.adapters, vec![StartupAttemptTier::Hardware]);
+    assert_eq!(
+        opened.probed,
+        vec![ProbedLoader::Vulkan],
+        "a Vulkan hardware hit must not record the GL loader that was not opened"
+    );
     assert_eq!(
         opened.remaining,
         RemainingStartupPlan {
@@ -712,6 +910,7 @@ fn linux_surface_incompatible_or_failed_device_vulkan_advances_lazily_to_same_gp
 
     // Stage 0: Vulkan enumerates hardware NVK and stops before probing GL.
     let stage0 = run_startup_backend_plan(
+        StartupOs::Other,
         plan,
         Some("display-handle"),
         |backends, display| {
@@ -781,6 +980,7 @@ fn linux_surface_incompatible_or_failed_device_vulkan_advances_lazily_to_same_gp
     );
 
     let stage1 = run_startup_backend_plan(
+        StartupOs::Other,
         stage0.remaining.attempts,
         stage0.remaining.display,
         |backends, display| {
@@ -832,6 +1032,7 @@ struct FakeStageOps {
     os: StartupOs,
     display_is_x11: bool,
     fail_surface_backends: Vec<wgpu::Backends>,
+    missing_loader_backends: Vec<wgpu::Backends>,
 }
 
 impl StartupStageOps for FakeStageOps {
@@ -851,9 +1052,23 @@ impl StartupStageOps for FakeStageOps {
         }
     }
 
-    fn create_surface(&mut self, instance: &Self::Instance) -> Result<Self::Surface, String> {
+    fn create_surface(
+        &mut self,
+        instance: &Self::Instance,
+        probed: &[ProbedLoader],
+    ) -> Result<Self::Surface, GpuStartupKind> {
+        if self.missing_loader_backends.contains(instance) {
+            return Err(classify_surface_failure(
+                self.os,
+                probed.to_vec(),
+                false,
+                format!("simulated missing loader on {instance:?}"),
+            ));
+        }
         if self.fail_surface_backends.contains(instance) {
-            Err(format!("simulated create_surface failure on {instance:?}"))
+            Err(GpuStartupKind::SurfaceCreateFailed {
+                detail: format!("simulated create_surface failure on {instance:?}"),
+            })
         } else {
             Ok(*instance)
         }
@@ -904,7 +1119,7 @@ where
     Open: FnMut(
         RemainingStartupPlan<&'static str>,
         &StartupAdapterChoice,
-    ) -> Result<OpenedStageData<FakeStageOps>, String>,
+    ) -> Result<OpenedStageData<FakeStageOps>, GpuStartupKind>,
     Req: FnMut(&FakeAdapter) -> Result<(), String>,
 {
     let mut machine = StagedFallbackMachine::new(initial_choice);
@@ -928,7 +1143,7 @@ where
                     action = advance_async_device_error(&mut machine, error, ops);
                 }
             },
-            AsyncStepAction::Fail { error, choice } => return Err((error, choice)),
+            AsyncStepAction::Fail { error, choice } => return Err((error.to_string(), choice)),
         }
     }
 }
@@ -938,19 +1153,26 @@ fn open_fake_stages<Probe>(
     choice: &StartupAdapterChoice,
     display_is_x11: bool,
     probe: Probe,
-) -> Result<OpenedStageData<FakeStageOps>, String>
+) -> Result<OpenedStageData<FakeStageOps>, GpuStartupKind>
 where
     Probe: FnMut(wgpu::Backends, Option<&'static str>) -> (wgpu::Backends, Vec<FakeAdapter>),
 {
-    let opened = run_startup_backend_plan(stages.attempts, stages.display, probe, |adapters| {
-        let infos: Vec<wgpu::AdapterInfo> = adapters.iter().map(|a| a.info.clone()).collect();
-        classify_startup_attempt_infos(&infos, display_is_x11, choice)
-    })?;
+    let opened = run_startup_backend_plan(
+        StartupOs::Other,
+        stages.attempts,
+        stages.display,
+        probe,
+        |adapters| {
+            let infos: Vec<wgpu::AdapterInfo> = adapters.iter().map(|a| a.info.clone()).collect();
+            classify_startup_attempt_infos(&infos, display_is_x11, choice)
+        },
+    )?;
     Ok(OpenedStageData {
         instance: opened.instance,
         adapters: opened.adapters,
         remaining: opened.remaining,
         preserved_software: opened.preserved_software,
+        probed: opened.probed,
     })
 }
 
@@ -1036,6 +1258,7 @@ fn vulkan_software_plus_gl_hardware_falls_back_to_lavapipe_when_gl_fails() {
             } else {
                 vec![]
             },
+            missing_loader_backends: vec![],
         };
         let (async_active, _) = run_async_machine_driver(
             initial,
@@ -1074,6 +1297,7 @@ fn vulkan_software_plus_gl_hardware_falls_back_to_lavapipe_when_gl_fails() {
             } else {
                 vec![]
             },
+            missing_loader_backends: vec![],
         };
         let (sync_active, (), _) = run_sync_staged_startup(
             RemainingStartupPlan {
@@ -1149,6 +1373,7 @@ fn async_and_sync_drivers_advance_from_failed_vulkan_device_to_same_gpu_gl() {
         os: StartupOs::Other,
         display_is_x11: false,
         fail_surface_backends: vec![],
+        missing_loader_backends: vec![],
     };
     let (async_active, async_choice) = run_async_machine_driver(
         RemainingStartupPlan {
@@ -1192,6 +1417,7 @@ fn async_and_sync_drivers_advance_from_failed_vulkan_device_to_same_gpu_gl() {
         os: StartupOs::Other,
         display_is_x11: false,
         fail_surface_backends: vec![],
+        missing_loader_backends: vec![],
     };
     let (sync_active, (), sync_choice) = run_sync_staged_startup(
         RemainingStartupPlan {
@@ -1271,6 +1497,7 @@ fn async_and_sync_drivers_recover_software_fallback_when_gl_probe_errors() {
         os: StartupOs::Other,
         display_is_x11: false,
         fail_surface_backends: vec![],
+        missing_loader_backends: vec![],
     };
     let (async_active, _) = run_async_machine_driver(
         RemainingStartupPlan {
@@ -1303,6 +1530,7 @@ fn async_and_sync_drivers_recover_software_fallback_when_gl_probe_errors() {
         os: StartupOs::Other,
         display_is_x11: false,
         fail_surface_backends: vec![],
+        missing_loader_backends: vec![],
     };
     let (sync_active, (), _) = run_sync_staged_startup(
         RemainingStartupPlan {
@@ -1380,6 +1608,7 @@ fn weston_pixman_radv_plus_llvmpipe_keeps_vulkan_llvmpipe_over_gl_llvmpipe() {
         os: StartupOs::Other,
         display_is_x11: false,
         fail_surface_backends: vec![],
+        missing_loader_backends: vec![],
     };
     let (active, _) = run_async_machine_driver(
         RemainingStartupPlan {
@@ -1466,6 +1695,7 @@ fn windows_three_stage_lazy_fallback_dx12_to_gl_to_vulkan_to_warp() {
         os: StartupOs::Windows,
         display_is_x11: false,
         fail_surface_backends: vec![],
+        missing_loader_backends: vec![],
     };
     let (active, _) = run_async_machine_driver(
         RemainingStartupPlan {
@@ -1508,6 +1738,7 @@ fn windows_three_stage_lazy_fallback_dx12_to_gl_to_vulkan_to_warp() {
         os: StartupOs::Windows,
         display_is_x11: false,
         fail_surface_backends: vec![],
+        missing_loader_backends: vec![],
     };
     let (warp_active, ()) = run_sync_staged_startup(
         RemainingStartupPlan {
@@ -1563,6 +1794,7 @@ fn sync_post_present_device_error_does_not_exclude_adapter_or_mark_exhausted() {
         os: StartupOs::Other,
         display_is_x11: false,
         fail_surface_backends: vec![],
+        missing_loader_backends: vec![],
     };
     let failure = run_sync_staged_startup::<_, (), _, _>(
         RemainingStartupPlan {
@@ -1633,6 +1865,7 @@ fn software_vulkan_and_software_gl_falls_back_to_gl_when_vulkan_fails() {
             os: StartupOs::Other,
             display_is_x11: false,
             fail_surface_backends: vec![],
+            missing_loader_backends: vec![],
         };
         let open = |stages, choice: &StartupAdapterChoice| {
             open_fake_stages(stages, choice, false, |backends, _| {
@@ -1682,6 +1915,7 @@ fn software_vulkan_and_software_gl_falls_back_to_gl_when_vulkan_fails() {
             os: StartupOs::Other,
             display_is_x11: false,
             fail_surface_backends: vec![wgpu::Backends::VULKAN],
+            missing_loader_backends: vec![],
         };
         let open = |stages, choice: &StartupAdapterChoice| {
             open_fake_stages(stages, choice, false, |backends, _| {
@@ -1727,6 +1961,7 @@ fn software_vulkan_and_software_gl_falls_back_to_gl_when_vulkan_fails() {
             os: StartupOs::Other,
             display_is_x11: false,
             fail_surface_backends: vec![],
+            missing_loader_backends: vec![],
         };
         let open = |stages, choice: &StartupAdapterChoice| {
             open_fake_stages(stages, choice, false, |backends, _| {
@@ -1798,6 +2033,7 @@ fn software_vulkan_and_software_gl_falls_back_to_gl_when_vulkan_fails() {
         os: StartupOs::Other,
         display_is_x11: true,
         fail_surface_backends: vec![wgpu::Backends::GL],
+        missing_loader_backends: vec![],
     };
     let (active, (), _choice) = run_sync_staged_startup(
         RemainingStartupPlan {
@@ -1865,6 +2101,7 @@ fn sync_create_surface_failure_under_skip_failed_remains_retryable() {
         os: StartupOs::Other,
         display_is_x11: false,
         fail_surface_backends: vec![wgpu::Backends::VULKAN, wgpu::Backends::GL],
+        missing_loader_backends: vec![],
     };
     let failure = run_sync_staged_startup::<_, (), _, _>(
         RemainingStartupPlan {
@@ -1903,6 +2140,7 @@ fn sync_create_surface_failure_under_skip_failed_remains_retryable() {
         os: StartupOs::Other,
         display_is_x11: false,
         fail_surface_backends: vec![wgpu::Backends::VULKAN],
+        missing_loader_backends: vec![],
     };
     let failure_b = run_sync_staged_startup::<_, (), _, _>(
         RemainingStartupPlan {
@@ -1979,6 +2217,7 @@ fn windows_warp_preserved_over_later_vulkan_software_after_gl_hardware_fails() {
         os: StartupOs::Windows,
         display_is_x11: false,
         fail_surface_backends: vec![],
+        missing_loader_backends: vec![],
     };
     let (active, (), _choice) = run_sync_staged_startup(
         RemainingStartupPlan {
@@ -2036,6 +2275,7 @@ fn async_step_action_mapping_and_device_error_routing() {
         os: StartupOs::Other,
         display_is_x11: false,
         fail_surface_backends: vec![],
+        missing_loader_backends: vec![],
     };
     let mut machine = StagedFallbackMachine::new(StartupAdapterChoice::Ranked);
 
@@ -2240,6 +2480,7 @@ fn linux_pre_present_vulkan_failure_reopens_into_same_gpu_gl_then_exhausts() {
     // proceeds immediately to stage 1 (same-GPU GL) with the display handle.
     let mut probed = Vec::new();
     let reopened = run_startup_backend_plan(
+        StartupOs::Other,
         plan.clone(),
         Some("display-handle"),
         |backends, display| {
@@ -2267,6 +2508,7 @@ fn linux_pre_present_vulkan_failure_reopens_into_same_gpu_gl_then_exhausts() {
     // excluded and reopening leaves no eligible adapter (clean exhaustion).
     choice.record_failure(AdapterIdentity::from_info(&gl_gpu));
     let exhausted = run_startup_backend_plan(
+        StartupOs::Other,
         plan,
         Some("display-handle"),
         |backends, _display| {
@@ -2315,6 +2557,7 @@ fn panicking_backend_probe_falls_through_to_next_stage() {
     );
     let mut probed = Vec::new();
     let opened = run_startup_backend_plan(
+        StartupOs::Other,
         plan,
         Some("display-handle"),
         |backends, display| {
@@ -2348,6 +2591,7 @@ fn software_vulkan_falls_through_to_gl_and_survives_panicking_egl() {
 
     // Subcase 1: Vulkan software-only + GL hardware -> GL hardware wins.
     let opened_hw = run_startup_backend_plan(
+        StartupOs::Other,
         plan.clone(),
         Some("display-handle"),
         |backends, _display| {
@@ -2365,6 +2609,7 @@ fn software_vulkan_falls_through_to_gl_and_survives_panicking_egl() {
 
     // Subcase 2: Vulkan software-only + panicking EGL -> Vulkan software survives.
     let opened_sw = run_startup_backend_plan(
+        StartupOs::Other,
         plan.clone(),
         Some("display-handle"),
         |backends, _display| {
@@ -2380,6 +2625,7 @@ fn software_vulkan_falls_through_to_gl_and_survives_panicking_egl() {
 
     // Subcase 3: Degraded Vulkan lavapipe (< Mesa 24.0.2 on X11) + GL software -> GL software wins.
     let opened_gl_sw = run_startup_backend_plan(
+        StartupOs::Other,
         plan.clone(),
         Some("display-handle"),
         |backends, _display| {
@@ -2397,13 +2643,25 @@ fn software_vulkan_falls_through_to_gl_and_survives_panicking_egl() {
 
     // Subcase 4: Every stage panics -> clean Err instead of aborting the worker thread.
     let err = run_startup_backend_plan::<wgpu::Backends, StartupAttemptTier, &str, _, _>(
+        StartupOs::Other,
         plan,
         Some("display-handle"),
         |backends, _display| panic!("boom in {backends:?}"),
         |tiers| tiers[0],
     )
     .expect_err("all-panicking stages must return Err");
-    assert!(err.contains("boom in"), "{err}");
+    let GpuStartupKind::ProbesPanicked { os, tried, panics } = err else {
+        panic!("all-panicking stages must be ProbesPanicked, got {err:?}");
+    };
+    assert_eq!(os, StartupOs::Other);
+    assert_eq!(tried, vec![ProbedLoader::Vulkan, ProbedLoader::Egl]);
+    assert!(panics.contains("boom in"), "{panics}");
+    let text = GpuStartupKind::ProbesPanicked { os, tried, panics }.user_message();
+    assert!(
+        text.contains("the GPU driver is present but broken"),
+        "{text}"
+    );
+    assert!(!text.contains("Install one loader"), "{text}");
 }
 
 #[test]
@@ -2634,4 +2892,205 @@ fn explicit_vulkan_backend_keeps_vulkan_on_windows() {
     .expect("explicit Vulkan remains");
     assert_eq!(pick.index, 1);
     assert_eq!(adapters[pick.index].identity.backend, wgpu::Backend::Vulkan);
+}
+
+fn panicking_plan(
+    os: StartupOs,
+    policy: StartupBackendPolicy,
+    backends: wgpu::Backends,
+) -> GpuStartupKind {
+    let plan = instance_backend_plan(os, policy, backends);
+    run_startup_backend_plan::<wgpu::Backends, StartupAttemptTier, &str, _, _>(
+        os,
+        plan,
+        Some("display"),
+        |attempt_backends, _| panic!("boom {attempt_backends:?}"),
+        |tiers| tiers[0],
+    )
+    .expect_err("every probe panics")
+}
+
+#[test]
+fn tried_records_only_the_backends_the_plan_opened() {
+    let linux_vulkan = panicking_plan(
+        StartupOs::Other,
+        StartupBackendPolicy::Explicit(wgpu::Backend::Vulkan),
+        wgpu::Backends::all(),
+    );
+    assert!(
+        matches!(
+            linux_vulkan,
+            GpuStartupKind::ProbesPanicked {
+                os: StartupOs::Other,
+                ref tried,
+                ..
+            } if tried == &vec![ProbedLoader::Vulkan]
+        ),
+        "{linux_vulkan:?}"
+    );
+
+    let windows = panicking_plan(
+        StartupOs::Windows,
+        StartupBackendPolicy::Default,
+        wgpu::Backends::all(),
+    );
+    assert!(
+        matches!(
+            windows,
+            GpuStartupKind::ProbesPanicked {
+                os: StartupOs::Windows,
+                ref tried,
+                ..
+            } if tried == &vec![ProbedLoader::Dx12, ProbedLoader::Gl, ProbedLoader::Vulkan]
+        ),
+        "{windows:?}"
+    );
+    assert!(
+        !windows.user_message().contains("libegl1"),
+        "{}",
+        windows.user_message()
+    );
+
+    let macos = panicking_plan(
+        StartupOs::MacOs,
+        StartupBackendPolicy::Default,
+        wgpu::Backends::METAL,
+    );
+    assert!(
+        matches!(
+            macos,
+            GpuStartupKind::ProbesPanicked {
+                os: StartupOs::MacOs,
+                ref tried,
+                ..
+            } if tried == &vec![ProbedLoader::Metal]
+        ),
+        "{macos:?}"
+    );
+    assert!(
+        !macos.user_message().contains("libegl1"),
+        "{}",
+        macos.user_message()
+    );
+}
+
+#[test]
+fn hal_backend_loaded_is_false_for_an_empty_backend_set() {
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    descriptor.backends = wgpu::Backends::empty();
+    let instance = wgpu::Instance::new(descriptor);
+    #[cfg(target_os = "linux")]
+    assert!(
+        !hal_backend_loaded(&instance),
+        "an instance with no backends has not loaded a HAL"
+    );
+    #[cfg(not(target_os = "linux"))]
+    assert!(
+        hal_backend_loaded(&instance),
+        "non-Linux skips the HAL probe and keeps the surface-failure wording"
+    );
+}
+
+#[test]
+fn missing_loader_fails_the_startup_machine_as_startup_interrupted() {
+    let mut ops = FakeStageOps {
+        os: StartupOs::Other,
+        display_is_x11: false,
+        fail_surface_backends: vec![],
+        missing_loader_backends: vec![wgpu::Backends::VULKAN],
+    };
+    let mut machine = StagedFallbackMachine::new(StartupAdapterChoice::Ranked);
+    let opened = open_fake_stages(
+        RemainingStartupPlan {
+            attempts: vec![InstanceBackendAttempt {
+                backends: wgpu::Backends::VULKAN,
+                fallback: false,
+            }],
+            display: None,
+        },
+        machine.choice(),
+        false,
+        |backends, _| (backends, Vec::new()),
+    )
+    .expect("the probe returns an instance");
+    assert_eq!(opened.probed, vec![ProbedLoader::Vulkan]);
+    let step = machine.on_stage_opened(Ok(opened), &mut ops);
+    let StageStep::Failed { error, choice, .. } = step else {
+        panic!("missing loader must fail the machine");
+    };
+    assert!(
+        matches!(
+            &error,
+            GpuStartupKind::NoBackendLoaded {
+                os: StartupOs::Other,
+                tried,
+                ..
+            } if tried == &vec![ProbedLoader::Vulkan]
+        ),
+        "{error:?}"
+    );
+    let render_error = super::super::startup::render_error_for_gpu_startup(GpuStartupError {
+        kind: error,
+        choice,
+    });
+    let text = render_error.to_string();
+    assert!(
+        text.contains("native event loop closed during GUI preparation"),
+        "{text}"
+    );
+    assert!(text.contains("no GPU backend loaded"), "{text}");
+    assert!(
+        text.contains("Install one loader (libegl1 | libvulkan1)"),
+        "{text}"
+    );
+    assert!(text.contains("Tried libvulkan.so.1"), "{text}");
+    assert!(
+        !text.contains("libEGL.so.1"),
+        "the unprobed EGL loader is not what this plan tried: {text}"
+    );
+}
+
+/// Default Linux plan, both loaders missing, every probe returns no adapters.
+/// `tried` is both loaders, not only the last slot.
+#[test]
+fn default_linux_plan_names_every_loader_when_both_are_missing() {
+    let plan = instance_backend_plan(
+        StartupOs::Other,
+        StartupBackendPolicy::Default,
+        wgpu::Backends::all(),
+    );
+    let mut ops = FakeStageOps {
+        os: StartupOs::Other,
+        display_is_x11: false,
+        fail_surface_backends: vec![],
+        missing_loader_backends: vec![wgpu::Backends::VULKAN, wgpu::Backends::GL],
+    };
+    let Err(failure) = run_sync_staged_startup(
+        RemainingStartupPlan {
+            attempts: plan,
+            display: None,
+        },
+        StartupAdapterChoice::Ranked,
+        &mut ops,
+        |stages, choice| {
+            open_fake_stages(stages, choice, false, |backends, _| (backends, Vec::new()))
+        },
+        |_| Ok(()),
+    ) else {
+        panic!("both missing loaders fail startup");
+    };
+    assert!(
+        matches!(
+            &failure.error,
+            GpuStartupKind::NoBackendLoaded {
+                os: StartupOs::Other,
+                tried,
+                ..
+            } if tried == &vec![ProbedLoader::Vulkan, ProbedLoader::Egl]
+        ),
+        "{:?}",
+        failure.error
+    );
+    let text = failure.error.user_message();
+    assert!(text.contains("Tried libvulkan.so.1, libEGL.so.1"), "{text}");
 }

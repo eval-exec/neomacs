@@ -1075,7 +1075,7 @@ pub(super) struct RenderApp {
     /// Last usable editor area for recreating a window during GPU startup.
     pub(super) pending_content_size: super::startup::InitialWindowSize,
     pub(super) gpu_startup_cancelled: Arc<std::sync::atomic::AtomicBool>,
-    pub(super) startup_error: Option<String>,
+    pub(super) startup_error: Option<super::gpu_startup::GpuStartupError>,
     pub(super) startup_commands: std::collections::VecDeque<crate::thread_comm::RenderCommand>,
     pub(super) renderer: Option<WgpuRenderer>,
     /// Native decoder workers signal this callback after replacing a latest
