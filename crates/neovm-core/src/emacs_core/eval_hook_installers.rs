@@ -219,11 +219,15 @@ static CANONICAL_FILE_NOTIFY_QUERIES: FileNotifyHostQueries = FileNotifyHostQuer
 /// to construct the evaluator without naming the individual tables.
 pub fn new_context() -> Context {
     let proof = install_eval_hooks();
-    let mut ctx = Context::new(proof);
     // `Context::new` runs `syms_of_w32select` (nil). GNU then calls
     // `globals_of_w32select` on every dumped startup (`src/emacs.c:2516`),
     // which this constructor is for core callers that do not load a pdump.
     // Image restore still repeats the seed from `apply_post_image_init`.
+    // The `mut` exists only on Windows, where the seed writes the variable.
+    #[cfg(windows)]
+    let mut ctx = Context::new(proof);
+    #[cfg(not(windows))]
+    let ctx = Context::new(proof);
     #[cfg(windows)]
     crate::emacs_core::w32::globals_of_w32select(&mut ctx);
     ctx
