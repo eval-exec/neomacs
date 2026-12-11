@@ -11,20 +11,25 @@
 # Two grades:
 #
 #   Depends / Requires
-#     Opened while bringing up the X11 display. Missing one of them panics
-#     (libxkbcommon, libxkbcommon-x11) or refuses the connection (the X
-#     libraries). A minimal machine that only runs `apt -f install` must
-#     receive these. `apt` with Install-Recommends=false still installs
-#     Depends, which is the configuration that reproduced #980.
+#     Opened while bringing up the X11 display, plus one GPU loader.
+#     Missing libxkbcommon or libxkbcommon-x11 panics. Missing an X
+#     library refuses the connection. Missing every GPU loader leaves a
+#     window that never paints, so that case is a missing dependency, not
+#     a session that continues. Debian records it as one alternative item,
+#     `libegl1 | libvulkan1`: either loader satisfies the package. A
+#     minimal machine that only runs `apt -f install` must receive these.
+#     `apt` with Install-Recommends=false still installs Depends, which is
+#     the configuration that reproduced #980.
 #
 #   Recommends
-#     A backend the process can start without. Wayland is unused on an
-#     X11-only machine. Vulkan, EGL and GLES are wgpu's other device
-#     backends: the X11 connection still comes up, and a frame falls across
-#     whichever of them is present. liblcms2 is the image-color helper; the
-#     subrs return None when it is absent. Debian installs Recommends by
-#     default, so a normal install still receives them. An X11-only box
-#     that disables Recommends still starts.
+#     A backend the process can start without, once one loader is present.
+#     Wayland is unused on an X11-only machine. GLES is a second GL entry
+#     point; the EGL loader is the one the package requires. liblcms2 is
+#     the image-color helper; the subrs return None when it is absent.
+#     libXrender changes subpixel order. The Mesa driver packages are not
+#     sonames the binary dlopens by name. They provide llvmpipe and
+#     lavapipe so a VM with no GPU can paint, and Debian installs
+#     Recommends by default.
 #
 # Not in this inventory, on purpose, for the tree this file is maintained
 # with (winit 0.31.0-beta.5, x11-dl 2.21.0, xkbcommon-dl 0.4.2, wayland-sys
@@ -70,16 +75,33 @@
     libxfixes3
   )
 
-  # Optional backends and the color helper. Kept in Recommends so an
-  # X11-only install with recommendations disabled still starts.
+  # One GPU loader. A single Debian dependency item: apt installs the
+  # first alternative when neither package is already present. RPM cannot
+  # use this package name; it uses linux_dlopen_one_loader_sonames.
+  linux_dlopen_deb_loader_alternative="libegl1 | libvulkan1"
+
+  # Optional backends and the color helper. The loaders themselves are not
+  # optional: a GUI with neither of them never paints.
   linux_dlopen_deb_recommends=(
     libwayland-client0
     libwayland-egl1
-    libvulkan1
-    libegl1
     libgles2
     liblcms2-2
     libxrender1
+  )
+
+  # Driver packages. No SONAME: the binary asks the loader for a device,
+  # and the loader searches these. Recommends, so a default apt install on
+  # a GPU-less VM gets llvmpipe or lavapipe. The trixie check does not
+  # install Recommends; Xvfb pulls the DRI package on its own.
+  linux_dlopen_deb_driver_recommends=(
+    libgl1-mesa-dri
+    mesa-vulkan-drivers
+  )
+  # Fedora and el9 package names for the same drivers.
+  linux_dlopen_rpm_driver_recommends=(
+    mesa-dri-drivers
+    mesa-vulkan-drivers
   )
 
   # SONAMEs, parallel to the Debian lists. RPM records these as
@@ -96,11 +118,16 @@
     libXfixes.so.3
   )
 
+  # Either loader satisfies the package. Both stay on the host AppImage
+  # column: bundling them skips the host driver stack.
+  linux_dlopen_one_loader_sonames=(
+    libEGL.so.1
+    libvulkan.so.1
+  )
+
   linux_dlopen_recommends_sonames=(
     libwayland-client.so.0
     libwayland-egl.so.1
-    libvulkan.so.1
-    libEGL.so.1
     libGLESv2.so.2
     liblcms2.so.2
     libXrender.so.1
@@ -111,7 +138,8 @@
   # libxcb or libwayland-client is loaded ahead of the host Mesa stack
   # (the xcb_send_fd failure). Only sonames that are absent from that
   # excludelist and are not GPU or display-server ABI may be copied in.
-  # Every depends and recommends soname is in exactly one of these lists.
+  # Every depends, one-loader, and recommends soname is in exactly one of
+  # these lists. Driver packages have no soname and are not listed here.
   linux_dlopen_appimage_bundle_sonames=(
     libxkbcommon.so.0
     libxkbcommon-x11.so.0
@@ -151,7 +179,9 @@ linux_dlopen_assert_appimage_partition() {
     fi
     column[$soname]=host
   done
-  for soname in "${linux_dlopen_depends_sonames[@]}" "${linux_dlopen_recommends_sonames[@]}"; do
+  for soname in "${linux_dlopen_depends_sonames[@]}" \
+    "${linux_dlopen_one_loader_sonames[@]}" \
+    "${linux_dlopen_recommends_sonames[@]}"; do
     where=${column[$soname]-}
     if [[ -z $where ]]; then
       echo "AppImage column missing $soname" >&2
@@ -217,6 +247,21 @@ linux_dlopen_field_has_package() {
   local field=$1 pkg=$2
   local padded=", $field,"
   [[ $padded == *", $pkg,"* || $padded == *", $pkg ("* ]]
+}
+
+# One rich dependency: either loader SONAME. The qualifier comes from
+# linux_dlopen_rpm_bits. RPM has no Debian alternative syntax.
+linux_dlopen_rpm_loader_require() {
+  local bits=$1
+  local out="" soname
+  for soname in "${linux_dlopen_one_loader_sonames[@]}"; do
+    if [[ -z $out ]]; then
+      out="${soname}${bits}"
+    else
+      out+=" or ${soname}${bits}"
+    fi
+  done
+  printf '(%s)' "$out"
 }
 
 # RPM soname dependencies carry an arch qualifier. Both release arches are

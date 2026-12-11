@@ -167,17 +167,27 @@ Hard dependencies are what an X11 display opens: `libxkbcommon.so.0`,
 because el9 and Fedora do not share Debian package names, and both release
 arches are 64-bit.
 
-Recommends, because the process still starts without them: `libwayland-client.so.0`
-and `libwayland-egl.so.1` (an X11-only machine never opens them),
-`libvulkan.so.1`, `libEGL.so.1` and `libGLESv2.so.2` (wgpu's other device
-backends; the X11 connection still comes up), `liblcms2.so.2` (the
-color subrs return None when it is missing), and `libXrender.so.1`
-(`display_scale` reads `XRenderQuerySubpixelOrder` and leaves the order
-UNKNOWN when the library is absent). Debian's default apt installs
-Recommends. A minimal machine with recommendations off does not, and the
-X11 display still comes up. EGL and Vulkan stay Recommends rather than a
-`Depends: libegl1 | libvulkan1` alternative: a machine with neither loader
-still reaches the X11 marker.
+One GPU loader is a hard dependency. Debian records
+`Depends: libegl1 | libvulkan1`: either package satisfies it, and a
+machine with neither does not keep a blank window open. The RPM records
+the same choice as
+`(libEGL.so.1()(64bit) or libvulkan.so.1()(64bit))`. The Nix closure has
+no alternative syntax, so `libGL` and `vulkan-loader` are both on the
+production rpath. When neither loader can be opened the process exits
+with a message that names the loaders, the packages, and `neomacs -nw`.
+
+Recommends, because the process still starts without them once a loader
+is present: `libwayland-client.so.0` and `libwayland-egl.so.1` (an
+X11-only machine never opens them), `libGLESv2.so.2` (a second GL entry
+point), `liblcms2.so.2` (the color subrs return None when it is missing),
+and `libXrender.so.1` (`display_scale` reads `XRenderQuerySubpixelOrder`
+and leaves the order UNKNOWN when the library is absent). The Mesa
+driver packages are Recommends too, and they are not sonames:
+`libgl1-mesa-dri` and `mesa-vulkan-drivers` on Debian,
+`mesa-dri-drivers` and `mesa-vulkan-drivers` on Fedora and el9. They
+provide llvmpipe and lavapipe so a VM with no GPU can paint. Debian's
+default apt installs Recommends. A minimal machine with recommendations
+off still has one loader.
 
 The AppImage copies only `libxkbcommon.so.0`, `libxkbcommon-x11.so.0`,
 `libXi.so.6`, `libXfixes.so.3` and `liblcms2.so.2`. `linuxdeploy --library`
@@ -197,9 +207,11 @@ The Nix package puts the same libraries on the binary's rpath via
 `productionBuildInputs` (`nix/dependencies.nix`). nixpkgs `libxkbcommon`
 ships `libxkbcommon-x11.so` in that output. `lcms2` is in the Linux runtime
 list for the color subrs, and `libxrender` is there for the subpixel
-probe. The runtime Docker image
+probe. `libGL`, `vulkan-loader`, and `mesa` are the loader and software
+driver closure. The runtime Docker image
 (`docker/Dockerfile.runtime`) installs the same Debian package names,
-including `libxfixes3`, `libegl1` and `libgles2`.
+including `libxfixes3`, `libegl1`, `libvulkan1`, `libgl1-mesa-dri`, and
+`mesa-vulkan-drivers`.
 
 This repository does not build the Arch or Gentoo packages. A downstream
 package that only copies `ldd` output has the same hole.

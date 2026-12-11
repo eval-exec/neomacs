@@ -24,17 +24,35 @@ got="$(linux_dlopen_join_csv "  libc6 (>= 2.35) , libgcc-s1 (>= 4.2) " libxfixes
 want="libc6 (>= 2.35), libgcc-s1 (>= 4.2), libxfixes3"
 [[ $got == "$want" ]] || fail "join did not trim blanks: [$got]"
 
-depends_field="$(linux_dlopen_join_csv "libc6 (>= 2.35)" "${linux_dlopen_deb_depends[@]}")"
+depends_field="$(linux_dlopen_join_csv "libc6 (>= 2.35)" \
+  "${linux_dlopen_deb_depends[@]}" \
+  "$linux_dlopen_deb_loader_alternative")"
 for pkg in "${linux_dlopen_deb_depends[@]}"; do
   linux_dlopen_field_has_package "$depends_field" "$pkg" || fail "Depends inventory missing $pkg"
 done
 linux_dlopen_field_has_package "$depends_field" "libc6" || fail "join dropped the existing libc6 token"
+linux_dlopen_field_has_package "$depends_field" "$linux_dlopen_deb_loader_alternative" ||
+  fail "Depends is missing the loader alternative [$linux_dlopen_deb_loader_alternative]"
+if linux_dlopen_field_has_package "$depends_field" libegl1; then
+  fail "libegl1 is a separate Depends token; one loader is the alternative"
+fi
+if linux_dlopen_field_has_package "$depends_field" libvulkan1; then
+  fail "libvulkan1 is a separate Depends token; one loader is the alternative"
+fi
 
 recommends_field="$(linux_dlopen_join_csv \
   "gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav" \
-  "${linux_dlopen_deb_recommends[@]}")"
-for pkg in "${linux_dlopen_deb_recommends[@]}" gstreamer1.0-plugins-base gstreamer1.0-libav; do
+  "${linux_dlopen_deb_recommends[@]}" \
+  "${linux_dlopen_deb_driver_recommends[@]}")"
+for pkg in "${linux_dlopen_deb_recommends[@]}" \
+  "${linux_dlopen_deb_driver_recommends[@]}" \
+  gstreamer1.0-plugins-base gstreamer1.0-libav; do
   linux_dlopen_field_has_package "$recommends_field" "$pkg" || fail "Recommends inventory missing $pkg"
+done
+for pkg in libegl1 libvulkan1; do
+  if linux_dlopen_field_has_package "$recommends_field" "$pkg"; then
+    fail "$pkg is still a Recommends token; a missing loader must be Depends"
+  fi
 done
 
 # A backend that is optional stays out of Depends. A library this tree
@@ -84,6 +102,9 @@ done
 
 [[ $(linux_dlopen_rpm_bits x86_64-unknown-linux-gnu) == '()(64bit)' ]] || fail "x86_64 rpm bits"
 [[ $(linux_dlopen_rpm_bits aarch64-unknown-linux-gnu) == '()(64bit)' ]] || fail "aarch64 rpm bits"
+[[ $(linux_dlopen_rpm_loader_require '()(64bit)') == '(libEGL.so.1()(64bit) or libvulkan.so.1()(64bit))' ]] ||
+  fail "rpm loader alternative: [$(linux_dlopen_rpm_loader_require '()(64bit)')]"
+[[ ${#linux_dlopen_rpm_driver_recommends[@]} -ge 2 ]] || fail "rpm driver recommends are missing"
 if linux_dlopen_rpm_bits armv7-unknown-linux-gnueabihf >/dev/null 2>&1; then
   fail "armv7 was accepted as a 64-bit rpm arch"
 fi

@@ -434,7 +434,14 @@ assert_deb_dlopen_fields() {
       return 1
     fi
   done
-  for pkg in "${linux_dlopen_deb_recommends[@]}" gstreamer1.0-plugins-base gstreamer1.0-libav; do
+  if ! linux_dlopen_field_has_package "$depends" "$linux_dlopen_deb_loader_alternative"; then
+    echo "$artifact Depends is missing $linux_dlopen_deb_loader_alternative" >&2
+    echo "Depends: $depends" >&2
+    return 1
+  fi
+  for pkg in "${linux_dlopen_deb_recommends[@]}" \
+    "${linux_dlopen_deb_driver_recommends[@]}" \
+    gstreamer1.0-plugins-base gstreamer1.0-libav; do
     if ! linux_dlopen_field_has_package "$recommends" "$pkg"; then
       echo "$artifact Recommends is missing $pkg" >&2
       echo "Recommends: $recommends" >&2
@@ -455,9 +462,24 @@ assert_rpm_dlopen_sonames() {
       return 1
     fi
   done
+  local loader_require
+  loader_require="$(linux_dlopen_rpm_loader_require "$bits")"
+  if ! grep -Fxq -- "$loader_require" <<<"$requires"; then
+    echo "$artifact is missing Requires $loader_require" >&2
+    printf '%s\n' "$requires" >&2
+    return 1
+  fi
   for soname in "${linux_dlopen_recommends_sonames[@]}"; do
     if ! grep -Fxq -- "${soname}${bits}" <<<"$recommends"; then
       echo "$artifact is missing Recommends ${soname}${bits}" >&2
+      printf '%s\n' "$recommends" >&2
+      return 1
+    fi
+  done
+  local pkg
+  for pkg in "${linux_dlopen_rpm_driver_recommends[@]}"; do
+    if ! grep -Fxq -- "$pkg" <<<"$recommends"; then
+      echo "$artifact is missing Recommends $pkg" >&2
       printf '%s\n' "$recommends" >&2
       return 1
     fi

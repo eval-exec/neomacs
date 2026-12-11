@@ -7,6 +7,29 @@ use winit::{
 };
 
 #[test]
+fn missing_loader_message_names_packages_and_terminal_fallback() {
+    let underlying = "Failed to create surface for any enabled backend: {}";
+    let message = gpu_startup_failure_message(underlying);
+    assert!(message.contains("libEGL.so.1"), "{message}");
+    assert!(message.contains("libegl1"), "{message}");
+    assert!(message.contains("libGLESv2.so.2"), "{message}");
+    assert!(message.contains("libgles2"), "{message}");
+    assert!(message.contains("libvulkan.so.1"), "{message}");
+    assert!(message.contains("libvulkan1"), "{message}");
+    assert!(message.contains("neomacs -nw"), "{message}");
+    assert!(message.contains(underlying), "{message}");
+    let populated = "Failed to create surface for any enabled backend: {Gl: \"no display\"}";
+    assert!(
+        !gpu_loader_missing(populated),
+        "a backend that loaded keeps its own error"
+    );
+    assert_eq!(
+        gpu_startup_failure_message("GPU device worker exited without a result"),
+        "GPU device worker exited without a result"
+    );
+}
+
+#[test]
 fn startup_input_preserves_focus_modifier_and_ime_order() {
     let mut input = StartupInputReplay::new(WindowId::from_raw(1));
     let events = vec![

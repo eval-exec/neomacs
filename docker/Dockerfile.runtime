@@ -27,6 +27,7 @@ RUN apt-get update \
         libfontconfig1 \
         libfreetype6 \
         libgl1 \
+        libgl1-mesa-dri \
         libgles2 \
         libglib2.0-0 \
         libgnutls30 \

@@ -130,6 +130,30 @@ fn startup_err(choice: StartupAdapterChoice, message: impl Into<String>) -> GpuS
     }
 }
 
+/// A surface error with an empty backend map, or a plan where no backend
+/// probe succeeded. Other GPU failures keep their own text.
+pub(super) fn gpu_loader_missing(message: &str) -> bool {
+    (message.contains("Failed to create surface for any enabled backend") && message.contains("{}"))
+        || message.contains("no startup GPU backend attempt succeeded")
+        || message.contains("all startup GPU backend probes panicked")
+}
+
+/// User-facing text when no GPU loader produced a backend. Names the
+/// loaders that were tried, the packages that provide them, and the
+/// terminal command that still works.
+pub(super) fn gpu_startup_failure_message(underlying: &str) -> String {
+    if !gpu_loader_missing(underlying) {
+        return underlying.to_string();
+    }
+    format!(
+        "no GPU backend loaded. Tried libEGL.so.1 (package libegl1), \
+         libGLESv2.so.2 (package libgles2), and libvulkan.so.1 (package libvulkan1). \
+         Install one loader (libegl1 or libvulkan1) and a software driver \
+         (libgl1-mesa-dri or mesa-vulkan-drivers). \
+         A terminal session works without them: neomacs -nw. ({underlying})"
+    )
+}
+
 pub(super) enum GpuAttemptPoll {
     Pending(PendingGpuAttempt),
     Ready {

@@ -621,16 +621,14 @@ impl RenderApp {
                     if self.startup_adapter_choice.exclusion_len() > 0 {
                         self.startup_adapter_exhausted = true;
                     }
-                    // A missing EGL or Vulkan loader leaves the instance with
-                    // no backend, and surface creation fails at once. Exiting
-                    // here is StartupInterrupted, which aborts GUI preparation
-                    // before --eval. X11 is already connected. Keep the loop
-                    // so the session can finish; painting waits for a later
-                    // successful startup.
-                    tracing::error!(
-                        error = %error.message,
-                        "GPU startup failed; continuing without a renderer"
-                    );
+                    // Reverts fd05174cf1. A missing loader used to log and
+                    // keep the X11 session, which left a window that never
+                    // painted and let the trixie check report GUI OK.
+                    let message = super::gpu_startup::gpu_startup_failure_message(&error.message);
+                    tracing::error!(error = %message, "GPU startup failed");
+                    self.startup_error = Some(message);
+                    event_loop.exit();
+                    return;
                 }
             }
         }

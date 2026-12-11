@@ -219,7 +219,13 @@ pub(super) fn note_scene_commit(now: EventTime) {
 /// Record a top-level submission; closes the commit-to-submission measurement when
 /// a commit is pending.
 pub(super) fn note_submission(now: EventTime) {
-    count(&SURFACE_SUBMISSIONS);
+    let previous = SURFACE_SUBMISSIONS.fetch_add(1, Ordering::Relaxed);
+    // Printed once, after queue().present has handed the first frame to the
+    // compositor. The release GUI check greps this line. Default tracing is
+    // warn, so this does not go through the log filter.
+    if previous == 0 {
+        eprintln!("neomacs-frame-presented");
+    }
     let pending = PENDING_COMMIT_TICK_US.swap(0, Ordering::Relaxed);
     if pending != 0 {
         let latency_us = tick_us(now).saturating_sub(pending);

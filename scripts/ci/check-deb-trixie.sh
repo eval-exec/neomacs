@@ -15,11 +15,12 @@
 # a non-zero exit, or the xkbcommon-dl panic "could not be loaded" fails
 # the run. There is no skip.
 #
-# The GUI marker proves the X11 dlopen path, not that a frame was drawn.
-# A run can log "no adapter enumerated" and still exit 0. EGL and Vulkan
-# stay Recommends: the X11 connection comes up with neither loader, and
-# `Depends: libegl1 | libvulkan1` would reject that machine. Drivers stay
-# on the host either way.
+# The GUI step has to prove a frame was presented. `neomacs-gui-ok` only
+# means the evaluator ran. `neomacs-frame-presented` is printed once, after
+# the first `queue().present`. A missing renderer fails this step.
+# `Depends: libegl1 | libvulkan1` installs one loader even when Recommends
+# are off. The Mesa driver packages stay Recommends; Xvfb pulls the DRI
+# driver, which is what lets llvmpipe paint in this container.
 #
 # The image is the library/debian:trixie index digest from 2026-11-24.
 # Docker on the ubuntu-22.04-arm runner has not been exercised here; the
@@ -56,6 +57,14 @@ inside() {
     echo "Depends did not install libxkbcommon-x11-0" >&2
     exit 1
   fi
+  # The alternative Depends. apt installs the first one when neither is
+  # already present. Checked before the harness, so Xvfb cannot be what
+  # provided the loader.
+  if ! dpkg-query -W -f '${Status}' libegl1 2>/dev/null | grep -q 'install ok installed' \
+    && ! dpkg-query -W -f '${Status}' libvulkan1 2>/dev/null | grep -q 'install ok installed'; then
+    echo "Depends did not install libegl1 or libvulkan1" >&2
+    exit 1
+  fi
   apt-get -o APT::Install-Recommends=false install -y xvfb xauth fonts-dejavu-core
 
   run_one() {
@@ -65,7 +74,7 @@ inside() {
     local status=0
     timeout 120s "$@" >"$log" 2>&1 || status=$?
     cat "$log"
-    if grep -E 'could not be loaded|failed to load libxcb|Failed to load one of xlib' "$log"; then
+    if grep -E 'could not be loaded|failed to load libxcb|Failed to load one of xlib|continuing without a renderer' "$log"; then
       echo "FAIL: $name panicked while loading a dlopen library" >&2
       exit 1
     fi
@@ -94,8 +103,31 @@ inside() {
   tty_quoted="$(printf '%q ' neomacs -nw --batch --eval "$tty_eval")"
   run_one tty neomacs-tty-ok \
     script -eqc "$tty_quoted" /dev/null
-  run_one gui neomacs-gui-ok \
-    xvfb-run -a neomacs --eval "${eval_prefix}neomacs-gui-ok\n${eval_suffix}"
+  # sit-for yields so the render thread can submit the first frame before
+  # kill-emacs. The session marker alone does not prove that happened.
+  local gui_eval
+  gui_eval='(progn (sit-for 8) (princ "neomacs-gui-ok\n" '"'"'external-debugging-output) (kill-emacs 0))'
+  local gui_log="/tmp/neomacs-gui.log"
+  local gui_status=0
+  timeout 120s xvfb-run -a neomacs --eval "$gui_eval" >"$gui_log" 2>&1 || gui_status=$?
+  cat "$gui_log"
+  if grep -E 'could not be loaded|failed to load libxcb|Failed to load one of xlib|continuing without a renderer' "$gui_log"; then
+    echo "FAIL: gui panicked or continued without a renderer" >&2
+    exit 1
+  fi
+  if ! grep -F neomacs-gui-ok "$gui_log"; then
+    echo "FAIL: gui did not reach neomacs-gui-ok (exit $gui_status)" >&2
+    exit 1
+  fi
+  if ! grep -F neomacs-frame-presented "$gui_log"; then
+    echo "FAIL: gui connected but did not present a frame (exit $gui_status)" >&2
+    exit 1
+  fi
+  if [[ $gui_status -ne 0 ]]; then
+    echo "FAIL: gui exited $gui_status after presenting a frame" >&2
+    exit 1
+  fi
+  echo "OK: gui"
 }
 
 if [[ ${CHECK_DEB_INSIDE:-} == 1 ]]; then
