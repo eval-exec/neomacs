@@ -2081,6 +2081,7 @@ impl Drop for ControlStateGuard<'_> {
 /// Drops the era-idle signal receiver after `Control.state` is released.
 /// [`Control::remove_key`] builds it. Drop it after that guard: this locks
 /// `era_signal_rx`, which is never held together with `Control.state`.
+#[must_use = "drop it after the scheduler mutex is released"]
 pub(crate) struct EraReceiverDrop<'a> {
     control: &'a Control,
     key: ThreadKey,
@@ -2089,32 +2090,6 @@ pub(crate) struct EraReceiverDrop<'a> {
 impl Drop for EraReceiverDrop<'_> {
     fn drop(&mut self) {
         self.control.drop_era_signal_receiver(self.key);
-    }
-}
-
-/// The era-idle wait object for one baton thread, taken out of
-/// [`Control::era_signal_rx`] for the duration of `wait_while_era_idle`.
-struct EraSignalRx<'a> {
-    control: &'a Control,
-    key: ThreadKey,
-    rx: Option<mpsc::Receiver<()>>,
-}
-
-impl EraSignalRx<'_> {
-    fn recv(&self) -> &mpsc::Receiver<()> {
-        self.rx.as_ref().unwrap_or_else(|| std::process::abort())
-    }
-}
-
-impl Drop for EraSignalRx<'_> {
-    fn drop(&mut self) {
-        if let Some(rx) = self.rx.take() {
-            self.control
-                .era_signal_rx
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(self.key, rx);
-        }
     }
 }
 
@@ -7766,9 +7741,10 @@ impl Control {
     /// Queue `wake` for `slot` and signal a parked target.
     ///
     /// `wake_plan` checks turn authority while `state` is held and returns the
-    /// plan. A parked target is queued before the unlock. An unparked target
-    /// is queued after the unlock, and the relock then signals only if that
-    /// target published parked in the gap.
+    /// plan. A parked target is queued before the unlock, and its signal is
+    /// sent after the unlock. An unparked target is queued after the unlock.
+    /// The relock only reads a sender if that target published parked in the
+    /// gap; the send runs after that guard drops.
     fn deliver_era_wake(
         &self,
         slot: wait_core::WakeSlot<Wake>,
@@ -7784,8 +7760,9 @@ impl Control {
             std::process::abort();
         }
         if plan.is_parked() {
+            let right = plan.queue_right();
             let signal = plan.into_parked_signal();
-            slot.queue(wake);
+            slot.queue(wake, &right);
             drop(state);
             if let Some(signal) = signal {
                 let _ = signal.send(());
@@ -7796,9 +7773,12 @@ impl Control {
             if let Some(hook) = self.take_deliver_after_unlock() {
                 hook();
             }
-            slot.queue(wake);
-            let state = self.state();
-            if let Some(signal) = state.era.signal_if_parked(target) {
+            let right = plan.queue_right();
+            slot.queue(wake, &right);
+            // The temporary guard ends at this statement. The send below
+            // does not hold `Control.state`.
+            let signal = self.state().era.signal_if_parked(target);
+            if let Some(signal) = signal {
                 let _ = signal.send(());
             }
         }
@@ -7940,11 +7920,11 @@ impl Control {
     /// counts, the sender and the physical location together. Before discarding
     /// an observed exit, retain in-flight continuation authority in its service
     /// record. Arbitrary absence cannot authorize native cleanup.
-    pub(crate) fn remove_key(
+    pub(crate) fn remove_key<'a>(
         &self,
-        state: &mut ControlState,
+        state: &mut ControlStateGuard<'a>,
         key: ThreadKey,
-    ) -> EraReceiverDrop<'_> {
+    ) -> EraReceiverDrop<'a> {
         debug_assert!(
             matches!(state.waits.get(&key), Some(Wait::Exited) | None),
             "remove_key follows the exit publication, not a pause"
@@ -7984,8 +7964,13 @@ impl Control {
         state.bump_deadlock_epoch();
         Self::check_invariants(state);
         // The caller drops this after `state`. Dropping it here would lock
-        // `era_signal_rx` while `Control.state` is still held.
-        EraReceiverDrop { control: self, key }
+        // `era_signal_rx` while `Control.state` is still held. The receiver
+        // belongs to the control that owns this guard.
+        debug_assert!(std::ptr::eq(self, state.control));
+        EraReceiverDrop {
+            control: state.control,
+            key,
+        }
     }
 
     /// Queue KEY's ready turn at the back if it has none. The caller already
@@ -8674,20 +8659,8 @@ impl Control {
         }
     }
 
-    fn take_era_signal(&self, me: ThreadKey) -> EraSignalRx<'_> {
-        let rx = self
-            .era_signal_rx
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&me);
-        let Some(rx) = rx else {
-            std::process::abort();
-        };
-        EraSignalRx {
-            control: self,
-            key: me,
-            rx: Some(rx),
-        }
+    fn take_era_signal(&self, me: ThreadKey) -> era_turn::EraSignalRx<'_> {
+        era_turn::EraSignalRx::take(self, me)
     }
 
     #[cfg(test)]
@@ -10672,24 +10645,31 @@ mod tests {
             ServicePhase::Resuming(ContinuationEligibility::Reserved),
             ServicePhase::Resuming(ContinuationEligibility::Released),
         ] {
-            let mut state = ControlState::default();
-            state.services.insert(
-                key,
-                ServiceMetadata {
-                    tier: ServiceTier::Baton,
-                    requester,
-                    kind: ServiceKind::NativeHost,
-                    phase,
-                },
-            );
             let scratch = Control::default();
-            let _receiver = scratch.remove_key(&mut state, requester);
-            assert_eq!(state.services[&key].phase, phase);
-            assert_eq!(Control::pending_native(&state), NativeWork::Idle);
-            assert_eq!(
-                Control::validate_ended_continuation(&state, &continuation_slice(key, requester)),
-                Err(ServiceRefusal::WrongServiceState)
-            );
+            let receiver = {
+                let mut state = scratch.state();
+                state.services.insert(
+                    key,
+                    ServiceMetadata {
+                        tier: ServiceTier::Baton,
+                        requester,
+                        kind: ServiceKind::NativeHost,
+                        phase,
+                    },
+                );
+                let receiver = scratch.remove_key(&mut state, requester);
+                assert_eq!(state.services[&key].phase, phase);
+                assert_eq!(Control::pending_native(&state), NativeWork::Idle);
+                assert_eq!(
+                    Control::validate_ended_continuation(
+                        &state,
+                        &continuation_slice(key, requester)
+                    ),
+                    Err(ServiceRefusal::WrongServiceState)
+                );
+                receiver
+            };
+            drop(receiver);
         }
     }
 
@@ -10990,45 +10970,49 @@ mod tests {
         let ended = ThreadKey::Worker(NonZeroU64::MIN);
         let key = host_key();
         for purpose in [NativePumpPurpose::Serving, NativePumpPurpose::Draining] {
-            let mut state = ControlState::default();
-            Control::set_wait(&mut state, ThreadKey::Main, Wait::Runnable);
-            Control::enqueue_ready(&mut state, ThreadKey::Main);
-            Control::set_wait(&mut state, ended, Wait::Exited);
-            state
-                .physical
-                .insert(ThreadKey::Main, OwnerLocation::NativeDriving);
-            state.services.insert(
-                key,
-                ServiceMetadata {
-                    requester: ended,
-                    kind: ServiceKind::NativeHost,
-                    tier: ServiceTier::Baton,
-                    phase: ServicePhase::Continuing(ContinuationEligibility::Reserved),
-                },
-            );
             let scratch = Control::default();
-            let _receiver = scratch.remove_key(&mut state, ended);
-            assert!(matches!(
-                Control::choose_native_metadata(&mut state, purpose),
-                NativePumpChoice::Native(NativeTurn::Pump)
-            ));
-            assert_eq!(state.ready.front(), Some(&ThreadKey::Main));
-            // This tests only the scheduler transition, not a manufactured actor
-            // receipt. Production removes it through finish_ended_continuation.
-            Control::finish_ended_continuation_metadata(
-                &mut state,
-                &continuation_slice(key, ended),
-            )
-            .unwrap();
-            assert!(matches!(
-                Control::choose_native_metadata(&mut state, purpose),
-                NativePumpChoice::OriginalMain
-            ));
-            assert!(state.services.is_empty());
-            assert!(state.ready.is_empty());
-            assert_eq!(state.waits[&ThreadKey::Main], Wait::Runnable);
-            assert_eq!(state.physical[&ThreadKey::Main], OwnerLocation::Running);
-            assert!(!state.waits.contains_key(&ended));
+            let receiver = {
+                let mut state = scratch.state();
+                Control::set_wait(&mut state, ThreadKey::Main, Wait::Runnable);
+                Control::enqueue_ready(&mut state, ThreadKey::Main);
+                Control::set_wait(&mut state, ended, Wait::Exited);
+                state
+                    .physical
+                    .insert(ThreadKey::Main, OwnerLocation::NativeDriving);
+                state.services.insert(
+                    key,
+                    ServiceMetadata {
+                        requester: ended,
+                        kind: ServiceKind::NativeHost,
+                        tier: ServiceTier::Baton,
+                        phase: ServicePhase::Continuing(ContinuationEligibility::Reserved),
+                    },
+                );
+                let receiver = scratch.remove_key(&mut state, ended);
+                assert!(matches!(
+                    Control::choose_native_metadata(&mut state, purpose),
+                    NativePumpChoice::Native(NativeTurn::Pump)
+                ));
+                assert_eq!(state.ready.front(), Some(&ThreadKey::Main));
+                // This tests only the scheduler transition, not a manufactured actor
+                // receipt. Production removes it through finish_ended_continuation.
+                Control::finish_ended_continuation_metadata(
+                    &mut state,
+                    &continuation_slice(key, ended),
+                )
+                .unwrap();
+                assert!(matches!(
+                    Control::choose_native_metadata(&mut state, purpose),
+                    NativePumpChoice::OriginalMain
+                ));
+                assert!(state.services.is_empty());
+                assert!(state.ready.is_empty());
+                assert_eq!(state.waits[&ThreadKey::Main], Wait::Runnable);
+                assert_eq!(state.physical[&ThreadKey::Main], OwnerLocation::Running);
+                assert!(!state.waits.contains_key(&ended));
+                receiver
+            };
+            drop(receiver);
         }
     }
 

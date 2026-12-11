@@ -200,14 +200,28 @@ impl<W> WakeSlot<W> {
         }
     }
 
-    /// Enqueue `wake`. A full or disconnected channel aborts. The caller
-    /// decides whether the scheduler mutex is held.
-    pub(super) fn queue(&self, wake: W) {
+    /// Enqueue `wake`. `right` is the token [`super::era_turn::WakeQueueRight`]
+    /// that only `EraSlot::wake_plan` mints, so a raw send cannot skip the
+    /// parked-signal protocol. A full or disconnected channel aborts. The
+    /// caller decides whether the scheduler mutex is held.
+    ///
+    /// The Loom copy of this file has no `era_turn` module, so that build
+    /// uses a local token of the same shape. Loom tests do not call `queue`.
+    pub(super) fn queue(&self, wake: W, _right: &QueueRight) {
         if self.tx.try_send(wake).is_err() {
             std::process::abort();
         }
     }
 }
+
+#[cfg(not(loom))]
+type QueueRight = super::era_turn::WakeQueueRight;
+
+/// Stand-in for [`super::era_turn::WakeQueueRight`] when this file is copied
+/// into the Loom test crate. The product build does not see this type.
+#[cfg(loom)]
+#[derive(Copy, Clone)]
+struct QueueRight;
 
 /// One participant registered with Green `Control` (E5.3 D1).
 pub(crate) enum Participant<W> {

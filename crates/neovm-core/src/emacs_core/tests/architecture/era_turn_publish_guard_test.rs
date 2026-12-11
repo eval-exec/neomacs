@@ -4,12 +4,15 @@
 //! `store_published_turn` lives only in `publish_turn`, which lives only in
 //! `set_era_turn`. `install_signaled` lives only in `install_era`.
 //! `WakeSlot::duplicate` lives only in `try_send_wake`. The `Wake` send lives
-//! only in `WakeSlot::queue`. `Control::deliver_era_wake` drops the scheduler
-//! mutex before the futex and is called only from `try_send_wake`.
-//! `WakeSlot::from_sender` lives only in the two register paths.
-//! `detach_thread` lives only in `remove_key`. `park` and `leave` live only
-//! in `wait_while_era_idle`. The allow-list is the file, the impl type, and
-//! the function. A syn visitor counts those sites over `scheduler.rs`, every
+//! only in `WakeSlot::queue`. Calls to `queue` live only in
+//! `Control::deliver_era_wake`, which drops the scheduler mutex before the
+//! futex and is called only from `try_send_wake`. `WakeSlot::from_sender`
+//! lives only in the two register paths. `detach_thread` lives only in
+//! `remove_key`. `park` and `leave` live only in `wait_while_era_idle`.
+//! `insert_signal` and the era-receiver map insert live only in the two
+//! register paths, plus the receiver's `Drop`. The allow-list is the file,
+//! the impl type, and the function. A trait impl is not the inherent impl of
+//! the same type. A syn visitor counts those sites over `scheduler.rs`, every
 //! file under `scheduler/` (including modules nested in inline mods), and
 //! `#[path]` modules. The guard rejects every `include!`. An unknown file,
 //! a missing module file, or a site outside its home fails the guard.
@@ -66,6 +69,16 @@ fn allows(kind: &str, file: &str, func: &str, impl_ty: &str) -> bool {
         }
         "detach_thread" => sched && func == "remove_key" && impl_ty == "Control",
         "park" | "leave" => sched && func == "wait_while_era_idle" && impl_ty == "Control",
+        "queue_call" => sched && func == "deliver_era_wake" && impl_ty == "Control",
+        "insert_signal" => {
+            sched && impl_ty == "Control" && (func == "register_main" || func == "register_worker")
+        }
+        "signal_rx_insert" => {
+            (sched
+                && impl_ty == "Control"
+                && (func == "register_main" || func == "register_worker"))
+                || (era && func == "drop" && impl_ty == "trait:EraSignalRx")
+        }
         "idle_era_link_call" => sched && func == "open_era" && impl_ty == "Control",
         "authority_check" => {
             (era && func == "wake_plan" && impl_ty == "EraSlot")
@@ -324,6 +337,27 @@ fn expr_contains_mut_era_ref(expr: &syn::Expr) -> bool {
     walk.hit
 }
 
+fn peel_group(expr: &syn::Expr) -> &syn::Expr {
+    match expr {
+        syn::Expr::Paren(paren) => peel_group(&paren.expr),
+        syn::Expr::Group(group) => peel_group(&group.expr),
+        other => other,
+    }
+}
+
+fn expr_is_state_call(expr: &syn::Expr) -> bool {
+    matches!(peel_group(expr), syn::Expr::MethodCall(call) if call.method == "state")
+}
+
+fn expr_is_deref_of_state_call(expr: &syn::Expr) -> bool {
+    match peel_group(expr) {
+        syn::Expr::Unary(op) if matches!(op.op, syn::UnOp::Deref(_)) => {
+            expr_is_state_call(&op.expr)
+        }
+        _ => false,
+    }
+}
+
 fn ident_is_state(expr: &syn::Expr, locals: &HashMap<String, &'static str>) -> bool {
     single_ident(expr)
         .is_some_and(|name| name == "state" || locals.get(&name).copied() == Some("state"))
@@ -435,6 +469,11 @@ fn bind_pat(pat: &syn::Pat, init: &syn::Expr, locals: &mut HashMap<String, &'sta
     {
         locals.insert(name, "state");
     }
+    if expr_is_state_call(init)
+        && let Some(name) = pat_ident(pat)
+    {
+        locals.insert(name, "state");
+    }
     if let Some(name) = pat_ident(pat) {
         if pat_mentions_type(pat, "EraSlot") {
             locals.insert(name.clone(), "era");
@@ -492,10 +531,14 @@ impl<'ast> Visit<'ast> for Scanner {
                 self.note("seal_impl");
             }
         }
-        let prev = std::mem::replace(
-            &mut self.impl_ty,
-            type_tail(&node.self_ty).unwrap_or_default(),
-        );
+        let self_ty = type_tail(&node.self_ty).unwrap_or_default();
+        // A trait impl is not the inherent home of the same self type.
+        let recorded = if node.trait_.is_some() {
+            format!("trait:{self_ty}")
+        } else {
+            self_ty
+        };
+        let prev = std::mem::replace(&mut self.impl_ty, recorded);
         visit::visit_item_impl(self, node);
         self.impl_ty = prev;
     }
@@ -550,6 +593,9 @@ impl<'ast> Visit<'ast> for Scanner {
         if deref_ident(&node.left)
             .is_some_and(|name| name == "state" || self.locals.get(&name).copied() == Some("state"))
         {
+            self.note("state_assign");
+        }
+        if expr_is_deref_of_state_call(&node.left) {
             self.note("state_assign");
         }
         visit::visit_expr_assign(self, node);
@@ -618,6 +664,13 @@ impl<'ast> Visit<'ast> for Scanner {
         if tail == Some("check_authority") {
             self.note("authority_check");
         }
+        match tail {
+            Some("park") => self.note("park"),
+            Some("leave") => self.note("leave"),
+            Some("insert_signal") => self.note("insert_signal"),
+            Some("queue") => self.note("queue_call"),
+            _ => {}
+        }
         visit::visit_expr_path(self, node);
     }
 
@@ -637,6 +690,13 @@ impl<'ast> Visit<'ast> for Scanner {
             "detach_thread" => self.note("detach_thread"),
             "park" => self.note("park"),
             "leave" => self.note("leave"),
+            "insert_signal" => self.note("insert_signal"),
+            "queue" => self.note("queue_call"),
+            "insert" => {
+                if expr_mentions(&node.receiver, &["era_signal_rx"], true, false) {
+                    self.note("signal_rx_insert");
+                }
+            }
             "check_authority" => self.note("authority_check"),
             "remove_thread" => self.note("remove_thread"),
             "remove_parked" => self.note("remove_parked"),
@@ -693,12 +753,70 @@ impl<'ast> Visit<'ast> for Scanner {
         if macro_assigns_slot(node.tokens.clone()) {
             self.note("macro_turn_store");
         }
+        self.note_unparsed_park_leave(node.tokens.clone());
         self.visit_token_exprs(node.tokens.clone());
         visit::visit_macro(self, node);
     }
 }
 
 impl Scanner {
+    /// A `macro_rules` body that does not parse still counts `.park(`,
+    /// `.leave(`, `::park`, and `::leave`. The call parenthesis is a token
+    /// group, not a punctuation mark. A body that parses is visited as an
+    /// expression, so this walk skips it and does not double-count.
+    fn note_unparsed_park_leave(&mut self, stream: proc_macro2::TokenStream) {
+        if syn::parse2::<syn::Expr>(stream.clone()).is_ok()
+            || syn::parse2::<syn::Block>(stream.clone()).is_ok()
+        {
+            return;
+        }
+        let trees: Vec<proc_macro2::TokenTree> = stream.into_iter().collect();
+        let mut index = 0;
+        while index < trees.len() {
+            if index + 2 < trees.len() {
+                if let (proc_macro2::TokenTree::Punct(dot), proc_macro2::TokenTree::Ident(ident)) =
+                    (&trees[index], &trees[index + 1])
+                {
+                    let call = match &trees[index + 2] {
+                        proc_macro2::TokenTree::Punct(paren) => paren.as_char() == '(',
+                        proc_macro2::TokenTree::Group(group) => {
+                            group.delimiter() == proc_macro2::Delimiter::Parenthesis
+                        }
+                        _ => false,
+                    };
+                    if dot.as_char() == '.' && call {
+                        match ident.to_string().as_str() {
+                            "park" => self.note("park"),
+                            "leave" => self.note("leave"),
+                            _ => {}
+                        }
+                    }
+                }
+                if let (
+                    proc_macro2::TokenTree::Punct(first),
+                    proc_macro2::TokenTree::Punct(second),
+                    proc_macro2::TokenTree::Ident(ident),
+                ) = (&trees[index], &trees[index + 1], &trees[index + 2])
+                {
+                    if first.as_char() == ':'
+                        && second.as_char() == ':'
+                        && first.spacing() == proc_macro2::Spacing::Joint
+                    {
+                        match ident.to_string().as_str() {
+                            "park" => self.note("park"),
+                            "leave" => self.note("leave"),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            if let proc_macro2::TokenTree::Group(group) = &trees[index] {
+                self.note_unparsed_park_leave(group.stream());
+            }
+            index += 1;
+        }
+    }
+
     fn visit_token_exprs(&mut self, stream: proc_macro2::TokenStream) {
         if let Ok(expr) = syn::parse2::<syn::Expr>(stream.clone()) {
             self.visit_expr(&expr);
@@ -873,6 +991,9 @@ const EXPECTED: &[(&str, usize)] = &[
     ("include_file", 0),
     ("park", 1),
     ("leave", 4),
+    ("queue_call", 2),
+    ("insert_signal", 2),
+    ("signal_rx_insert", 3),
     ("idle_era_link_call", 1),
     ("authority_check", 2),
     ("state_assign", 0),
@@ -908,7 +1029,10 @@ fn architecture_era_turn_store_and_wake_send_stay_in_the_publisher() {
 
 #[test]
 fn architecture_era_turn_guard_rejects_bypass_probes() {
-    // Same shapes as the r3 review's 27 probes. `..` is filled in so each
+    // The first 27 are the r3 probes. The rest are the r7 bypasses: a
+    // whole-state assign, the ptr arms, park/leave outside home, an
+    // impl-keyed move, the raw queue calls, and a `macro_rules` body whose
+    // `.park(` parenthesis is a token group. `..` is filled in so each
     // string parses; the visitor keys off the path, the field, and the call.
     let probes = [
         "fn probe() { era.turn = era_turn::TurnCell::new(turn); }",
@@ -938,8 +1062,18 @@ fn architecture_era_turn_guard_rejects_bypass_probes() {
         "fn probe() { std::mem::swap(&mut state.era, &mut next); }",
         "fn probe() { sender.try_send(wake); }",
         "fn probe() { state.era = next; }",
+        "fn probe() { *state = ControlState::default(); }",
+        "fn probe() { unsafe { std::ptr::swap(&mut state.era, &mut other) }; }",
+        "fn probe() { let old = unsafe { std::ptr::replace(&mut state.era, era_turn::EraSlot::default()) }; }",
+        "fn probe() { let seat = state.era.park(target); state.era.leave(seat, &dummy_rx); }",
+        "impl EraReceiverDrop { fn try_send_wake(&self) { self.control.deliver_era_wake(slot, wake, state, target); } }",
+        "impl EraSignalRx { fn wait_while_era_idle(&self) { state.era.leave(seat, self); } }",
+        "impl ControlState { fn wait_while_era_idle(&mut self) { self.era.park(me); } }",
+        "fn probe() { slot.queue(wake); }",
+        "fn probe() { if let Some(Participant::Baton(s)) = state.participants.get(&target) { s.queue(wake); } }",
+        "macro_rules! park_leave { ($era:expr, $k:expr, $rx:expr) => {{ let seat = $era.park($k); $era.leave(seat, $rx); }}; } fn probe() {}",
     ];
-    assert_eq!(probes.len(), 27);
+    assert_eq!(probes.len(), 37);
     for (index, probe) in probes.iter().enumerate() {
         let events = scan_source("probe.rs", probe);
         let bad = violations(&events);
@@ -972,5 +1106,25 @@ fn architecture_era_turn_guard_rejects_bypass_probes() {
     assert!(
         violations(&busy).is_empty(),
         "a non-wake try_send must stay legal: {busy:?}"
+    );
+}
+
+#[test]
+fn architecture_era_leave_compares_the_seat_key_with_the_signal() {
+    let path = production_file_in(
+        "neovm-eval",
+        "emacs_core/runtime/eval/green/scheduler/era_turn.rs",
+    );
+    let source =
+        fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+    let start = source.find("fn leave(").expect("leave");
+    let rest = &source[start + 1..];
+    let end = rest
+        .find("\n    pub(super) fn ")
+        .expect("function after leave");
+    let body = &source[start..start + 1 + end];
+    assert!(
+        body.contains("seat.key != signal.key"),
+        "leave must abort when the seat and the signal name different threads"
     );
 }

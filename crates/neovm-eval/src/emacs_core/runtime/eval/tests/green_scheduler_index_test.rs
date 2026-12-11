@@ -1005,7 +1005,7 @@ fn production_wait_writes_go_through_the_seams() {
         1,
         "production may remove wait-map entries only inside remove_key"
     );
-    let remove_key = production.find("fn remove_key(").expect("remove_key seam");
+    let remove_key = production.find("fn remove_key").expect("remove_key seam");
     let remove_key_end = remove_key
         + production[remove_key..]
             .find("\n    }")
