@@ -28,6 +28,8 @@ pub mod navigation;
 pub mod position;
 #[path = "editing/rect/mod.rs"]
 pub mod rect;
+#[path = "editing/storage_insert.rs"]
+mod storage_insert;
 #[path = "editing/textprop/mod.rs"]
 pub mod textprop;
 #[path = "editing/undo/mod.rs"]

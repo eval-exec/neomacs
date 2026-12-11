@@ -1,78 +1,436 @@
-//! The coding buffer insert goes through `ModificationLease`, and overlay
-//! modification-hooks are invoked with the fetched change bounds.
+//! The coding insert goes through `ModificationLease`, and the lease owns the
+//! change markers handed to overlay modification-hooks.
+//!
+//! The check parses Rust. Comments are not syntax, and a function name matches
+//! the identifier exactly, so a decoy prefix cannot stand in for the real item.
 
 use std::path::PathBuf;
 
+use syn::visit::{self, Visit};
+
+const RAW_INSERTS: &[&str] = &[
+    "insert_lisp_string_into_buffer",
+    "insert_lisp_string_into_buffer_before_markers",
+    "insert_lisp_string_with_change_hooks_in_buffer",
+];
+
+const STORAGE_DOORS: &[&str] = &[
+    "insert_storage",
+    "insert_storage_in_view",
+    "insert_storage_before_markers",
+];
+
+const INSERTERS: &[&str] = &[
+    "insert_lisp_string_into_buffer",
+    "insert_lisp_string_into_buffer_before_markers",
+];
+
+const CALLERS: &[&str] = &[
+    "neovm-text/src/encoding/mule_destination.rs",
+    "neovm-text/src/emacs_core/text/json/mod.rs",
+    "neovm-system/src/emacs_core/system/process/builtins.rs",
+    "neovm-system/src/emacs_core/system/fileio/mod.rs",
+    "neovm-core/src/emacs_core/commands/minibuffer/mod.rs",
+    "neovm-eval/src/emacs_core/lisp/native/builtins/misc_pure.rs",
+    "neovm-eval/src/emacs_core/lisp/native/builtins/treesit.rs",
+    "neovm-eval/src/emacs_core/lisp/native/builtins/misc_eval.rs",
+];
+
 #[test]
 fn coding_insert_uses_the_modification_lease() {
-    let encoding = read_repo("neovm-text/src/encoding.rs");
-    let function = function_body(&encoding, "insert_coding_result");
+    let file = parse_repo("neovm-text/src/encoding.rs");
+    let violations = coding_violations(&file);
     assert!(
-        function.contains("ModificationLease::insert_coding_gap"),
-        "insert_coding_result must take ModificationLease"
-    );
-    assert!(
-        !function.contains("insert_lisp_string_into_buffer")
-            && !function.contains("insert_lisp_string_with_change_hooks_in_buffer"),
-        "insert_coding_result rejects a raw or Finsert-shaped inserter"
+        violations.is_empty(),
+        "encoding.rs must insert through the lease, got {violations:?}"
     );
 }
 
 #[test]
 fn before_change_hands_fetched_bounds_to_overlay_hooks() {
-    let editfns = read_repo("neovm-edit/src/emacs_core/editing/editfns/mod.rs");
-    let function = function_body(&editfns, "run_before_change_hooks");
+    let file = parse_repo("neovm-edit/src/emacs_core/editing/editfns/mod.rs");
     assert!(
-        function.contains("fetch_start") && function.contains("fetch_end"),
-        "before-change must fetch the change markers for overlay hooks"
-    );
-    let call = function
-        .find("run_recorded_overlay_change_hooks")
-        .and_then(|start| {
-            function[start..]
-                .find(';')
-                .map(|end| &function[start..start + end])
-        });
-    let call = call.expect("overlay hook call");
-    assert!(
-        call.contains("fetch_start") && call.contains("fetch_end"),
-        "overlay modification-hooks must receive fetch_start and fetch_end, got {call}"
+        overlay_call_error(&file).is_none(),
+        "overlay hooks must receive fetch_start and fetch_end: {:?}",
+        overlay_call_error(&file)
     );
     assert!(
-        editfns.contains("struct ModificationLease"),
-        "the modification lease type is missing"
+        lease_marker_error(&file).is_none(),
+        "the lease must own the preserved markers: {:?}",
+        lease_marker_error(&file)
     );
 }
 
-fn read_repo(relative: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join(relative);
-    std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+#[test]
+fn raw_inserters_stay_crate_private() {
+    for relative in [
+        "neovm-edit/src/buffer/insdel.rs",
+        "neovm-edit/src/buffer/manager_view.rs",
+    ] {
+        let file = parse_repo(relative);
+        let violations = inserter_visibility_violations(&file);
+        assert!(
+            violations.is_empty(),
+            "{relative} rejects a public raw inserter, got {violations:?}"
+        );
+    }
 }
 
-fn function_body<'a>(source: &'a str, name: &str) -> &'a str {
-    let marker = format!("fn {name}");
-    let start = source
-        .find(&marker)
-        .unwrap_or_else(|| panic!("missing {name}"));
-    let after = &source[start + marker.len()..];
-    let brace = after
-        .find('{')
-        .unwrap_or_else(|| panic!("{name} has no body"));
-    let mut depth = 0;
-    for (index, ch) in after[brace..].char_indices() {
-        match ch {
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return &after[brace..brace + index + 1];
+#[test]
+fn production_callers_use_the_lease_door() {
+    for relative in CALLERS {
+        let file = parse_repo(relative);
+        let violations = banned_mentions(&file, RAW_INSERTS);
+        assert!(
+            violations.is_empty(),
+            "{relative} rejects a raw buffer insert, got {violations:?}"
+        );
+    }
+}
+
+#[test]
+fn b1_helper_raw_insert_rejects() {
+    // The lease name survives only as a comment. A helper holds the raw insert.
+    let source = r#"
+        fn insert_coding_result() {
+            // ModificationLease::insert_coding_gap
+            raw_put();
+        }
+        fn raw_put() {
+            ctx.buffers_view_mut().insert_lisp_string_into_buffer(id, text);
+        }
+    "#;
+    let violations = coding_violations(&parse(source));
+    assert!(
+        !violations.is_empty(),
+        "b1 helper raw insert rejects the lease"
+    );
+}
+
+#[test]
+fn b2_region_branch_raw_insert_rejects() {
+    let source = r#"
+        fn insert_coding_result() {
+            ModificationLease::insert_coding_gap(ctx, buffer_id, text);
+        }
+        fn builtin_coding_region() {
+            ctx.buffers_view_mut().insert_lisp_string_into_buffer(buffer_id, text);
+        }
+    "#;
+    let violations = coding_violations(&parse(source));
+    assert!(
+        !violations.is_empty(),
+        "b2 other-buffer raw insert rejects the lease"
+    );
+}
+
+#[test]
+fn b3_decoy_function_prefix_rejects() {
+    let source = r#"
+        fn insert_coding_result_decoy() {
+            let _ = "ModificationLease::insert_coding_gap";
+        }
+        fn insert_coding_result() {
+            ctx.buffers_view_mut().insert_lisp_string_into_buffer(buffer_id, text);
+        }
+    "#;
+    let violations = coding_violations(&parse(source));
+    assert!(
+        !violations.is_empty(),
+        "b3 decoy prefix rejects the lease; the real function raw-inserts"
+    );
+}
+
+#[test]
+fn b4_comment_only_fetch_names_rejects() {
+    let source = r#"
+        fn run_before_change_hooks() {
+            run_recorded_overlay_change_hooks(
+                host,
+                Value::NIL,
+                /* fetch_start */ Value::fixnum(lisp_beg),
+                /* fetch_end */ Value::fixnum(lisp_end),
+                None,
+            );
+        }
+        struct ModificationLease {
+            start_marker: Option<Value>,
+            end_marker: Option<Value>,
+        }
+    "#;
+    let error = overlay_call_error(&parse(source));
+    assert!(
+        error.is_some(),
+        "b4 comment-only fetch names rejects the overlay call"
+    );
+}
+
+#[test]
+fn public_raw_inserter_rejects() {
+    let source = r#"
+        impl BufferManager {
+            pub fn insert_lisp_string_into_buffer(&mut self) {}
+            pub fn insert_lisp_string_into_buffer_before_markers(&mut self) {}
+        }
+    "#;
+    let violations = inserter_visibility_violations(&parse(source));
+    assert!(
+        violations.len() == 2,
+        "a public raw inserter rejects the crate-private door, got {violations:?}"
+    );
+}
+
+fn coding_violations(file: &syn::File) -> Vec<String> {
+    let mut violations = banned_mentions(file, &joined_ban());
+    let mut found = false;
+    for_each_fn(file, &mut |func| {
+        if func.sig.ident != "insert_coding_result" {
+            return;
+        }
+        found = true;
+        if !block_mentions(&func.block, "insert_coding_gap") {
+            violations.push("insert_coding_result does not call insert_coding_gap".to_string());
+        }
+    });
+    if !found {
+        violations.push("missing fn insert_coding_result".to_string());
+    }
+    violations
+}
+
+fn joined_ban() -> Vec<&'static str> {
+    RAW_INSERTS.iter().chain(STORAGE_DOORS).copied().collect()
+}
+
+fn overlay_call_error(file: &syn::File) -> Option<String> {
+    let mut found = false;
+    let mut error = None;
+    for_each_fn(file, &mut |func| {
+        if func.sig.ident != "run_before_change_hooks" {
+            return;
+        }
+        found = true;
+        let mut calls = OverlayCalls::default();
+        calls.visit_block(&func.block);
+        if calls.calls == 0 {
+            error = Some("run_before_change_hooks never calls the overlay hooks".to_string());
+        } else if !calls.errors.is_empty() {
+            error = Some(calls.errors.join("; "));
+        }
+    });
+    if !found {
+        return Some("missing fn run_before_change_hooks".to_string());
+    }
+    error
+}
+
+fn lease_marker_error(file: &syn::File) -> Option<String> {
+    let mut found = false;
+    let mut ok = false;
+    for item in &file.items {
+        let syn::Item::Struct(item) = item else {
+            continue;
+        };
+        if item.ident != "ModificationLease" {
+            continue;
+        }
+        found = true;
+        let syn::Fields::Named(fields) = &item.fields else {
+            continue;
+        };
+        let names: Vec<_> = fields
+            .named
+            .iter()
+            .filter_map(|field| field.ident.as_ref().map(ToString::to_string))
+            .collect();
+        ok = names.iter().any(|name| name == "start_marker")
+            && names.iter().any(|name| name == "end_marker");
+    }
+    if !found {
+        return Some("missing struct ModificationLease".to_string());
+    }
+    if !ok {
+        return Some("ModificationLease is missing start_marker and end_marker".to_string());
+    }
+    None
+}
+
+fn inserter_visibility_violations(file: &syn::File) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut violations = Vec::new();
+    for_each_method(file, &mut |method| {
+        if !INSERTERS.iter().any(|name| method.sig.ident == name) {
+            return;
+        }
+        found.push(method.sig.ident.to_string());
+        if !is_pub_crate(&method.vis) {
+            violations.push(format!(
+                "{} is {}, not pub(crate)",
+                method.sig.ident,
+                visibility_label(&method.vis)
+            ));
+        }
+    });
+    for name in INSERTERS {
+        if !found.iter().any(|found| found == name) {
+            violations.push(format!("missing {name}"));
+        }
+    }
+    violations
+}
+
+fn banned_mentions(file: &syn::File, banned: &[&str]) -> Vec<String> {
+    let mut scan = MentionScan {
+        banned,
+        hits: Vec::new(),
+    };
+    scan.visit_file(file);
+    scan.hits
+}
+
+fn block_mentions(block: &syn::Block, name: &str) -> bool {
+    let mut scan = MentionScan {
+        banned: &[name],
+        hits: Vec::new(),
+    };
+    scan.visit_block(block);
+    !scan.hits.is_empty()
+}
+
+struct MentionScan<'a> {
+    banned: &'a [&'a str],
+    hits: Vec<String>,
+}
+
+impl<'ast> Visit<'ast> for MentionScan<'_> {
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        self.note(&call.method);
+        visit::visit_expr_method_call(self, call);
+    }
+
+    fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
+        if let Some(segment) = path.path.segments.last() {
+            self.note(&segment.ident);
+        }
+        visit::visit_expr_path(self, path);
+    }
+}
+
+impl MentionScan<'_> {
+    fn note(&mut self, ident: &syn::Ident) {
+        if self.banned.iter().any(|name| ident == name) {
+            self.hits.push(ident.to_string());
+        }
+    }
+}
+
+#[derive(Default)]
+struct OverlayCalls {
+    calls: usize,
+    errors: Vec<String>,
+}
+
+impl<'ast> Visit<'ast> for OverlayCalls {
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if path_last(&call.func).as_deref() == Some("run_recorded_overlay_change_hooks") {
+            self.calls += 1;
+            let start_ok = call
+                .args
+                .get(2)
+                .is_some_and(|arg| is_method(arg, "fetch_start"));
+            let end_ok = call
+                .args
+                .get(3)
+                .is_some_and(|arg| is_method(arg, "fetch_end"));
+            if !start_ok || !end_ok {
+                self.errors
+                    .push("overlay hook arguments are not fetch_start and fetch_end".to_string());
+            }
+        }
+        visit::visit_expr_call(self, call);
+    }
+}
+
+fn path_last(expr: &syn::Expr) -> Option<String> {
+    let syn::Expr::Path(path) = expr else {
+        return None;
+    };
+    path.path
+        .segments
+        .last()
+        .map(|segment| segment.ident.to_string())
+}
+
+fn is_method(expr: &syn::Expr, name: &str) -> bool {
+    matches!(expr, syn::Expr::MethodCall(call) if call.method == name)
+}
+
+fn is_pub_crate(vis: &syn::Visibility) -> bool {
+    let syn::Visibility::Restricted(restricted) = vis else {
+        return false;
+    };
+    restricted.path.segments.len() == 1 && restricted.path.segments[0].ident == "crate"
+}
+
+fn visibility_label(vis: &syn::Visibility) -> &'static str {
+    match vis {
+        syn::Visibility::Public(_) => "pub",
+        syn::Visibility::Restricted(_) => "restricted",
+        syn::Visibility::Inherited => "private",
+    }
+}
+
+fn for_each_fn<'a>(file: &'a syn::File, visit: &mut dyn FnMut(&'a syn::ItemFn)) {
+    walk_items(&file.items, visit);
+}
+
+fn walk_items<'a>(items: &'a [syn::Item], visit: &mut dyn FnMut(&'a syn::ItemFn)) {
+    for item in items {
+        match item {
+            syn::Item::Fn(func) => visit(func),
+            syn::Item::Mod(module) => {
+                if let Some((_, nested)) = &module.content {
+                    walk_items(nested, visit);
                 }
             }
             _ => {}
         }
     }
-    panic!("{name} body did not close");
+}
+
+fn for_each_method<'a>(file: &'a syn::File, visit: &mut dyn FnMut(&'a syn::ImplItemFn)) {
+    walk_methods(&file.items, visit);
+}
+
+fn walk_methods<'a>(items: &'a [syn::Item], visit: &mut dyn FnMut(&'a syn::ImplItemFn)) {
+    for item in items {
+        match item {
+            syn::Item::Impl(item) => {
+                for member in &item.items {
+                    if let syn::ImplItem::Fn(method) = member {
+                        visit(method);
+                    }
+                }
+            }
+            syn::Item::Mod(module) => {
+                if let Some((_, nested)) = &module.content {
+                    walk_methods(nested, visit);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn parse(source: &str) -> syn::File {
+    syn::parse_file(source).unwrap_or_else(|error| panic!("parse fixture: {error}"))
+}
+
+fn parse_repo(relative: &str) -> syn::File {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(relative);
+    let source = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+    syn::parse_file(&source).unwrap_or_else(|error| panic!("parse {}: {error}", path.display()))
 }

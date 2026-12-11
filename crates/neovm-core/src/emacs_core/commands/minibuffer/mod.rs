@@ -204,9 +204,10 @@ pub(crate) fn install_minibuffer_buffer_contents(
         .goto_buffer_emacs_byte_pos(buffer_id, EmacsBytePos::new(0))
         .expect("minibuffer buffer goto");
 
-    buffers
-        .insert_lisp_string_into_buffer(buffer_id, prompt)
-        .expect("minibuffer prompt insert");
+    neovm_edit::emacs_core::editfns::ModificationLease::insert_storage_in_view(
+        buffers, buffer_id, prompt,
+    )
+    .expect("minibuffer prompt insert");
     let prompt_end = buffers
         .get(buffer_id)
         .expect("minibuffer buffer")
@@ -242,9 +243,12 @@ pub(crate) fn install_minibuffer_buffer_contents(
     }
 
     if let Some(initial) = initial {
-        buffers
-            .insert_lisp_string_into_buffer(buffer_id, initial.text())
-            .expect("minibuffer initial input insert");
+        neovm_edit::emacs_core::editfns::ModificationLease::insert_storage_in_view(
+            buffers,
+            buffer_id,
+            initial.text(),
+        )
+        .expect("minibuffer initial input insert");
     }
 
     let full_end = buffers

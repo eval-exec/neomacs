@@ -8119,6 +8119,12 @@ fn builtin_coding_region<H: TextHost>(
     } else {
         None
     };
+    // GNU `code_convert_region` publishes `last-coding-system-used` only after
+    // `decode_coding_object` / `encode_coding_object` returns (coding.c:9496).
+    // The inner conversion writes the name as it finishes; hold that write
+    // back across the other-buffer insert so the destination's hooks still
+    // see the previous value. The in-place path is lease stage 2.
+    let saved_last_coding = ctx.visible_variable_value_or_nil(intern("last-coding-system-used"));
     let conversion = transformed_region_string_in_context(
         ctx,
         source,
@@ -8246,21 +8252,28 @@ fn builtin_coding_region<H: TextHost>(
             Ok(Value::fixnum(produced_chars))
         }
         Some(Some(buffer_id)) => {
-            if let Some(written) = direct_written {
+            let published = ctx.visible_variable_value_or_nil(intern("last-coding-system-used"));
+            ctx.set_variable_by_name("last-coding-system-used", saved_last_coding);
+            let inserted = if let Some(written) = direct_written {
                 written.finish(ctx, false)?;
-                return Ok(Value::fixnum(
+                Ok(Value::fixnum(
                     hook_produced_chars.unwrap_or_else(|| result_text.schars() as i64),
-                ));
-            }
-            if ctx.buffers().get(buffer_id).is_none() {
-                return Err(signal(
+                ))
+            } else if ctx.buffers().get(buffer_id).is_none() {
+                Err(signal(
                     "error",
                     vec![Value::string("Selecting deleted buffer")],
-                ));
+                ))
+            } else {
+                let produced_chars =
+                    hook_produced_chars.unwrap_or_else(|| result_text.schars() as i64);
+                insert_coding_result(ctx, buffer_id, &result_text)?;
+                Ok(Value::fixnum(produced_chars))
+            };
+            if inserted.is_ok() {
+                ctx.set_variable_by_name("last-coding-system-used", published);
             }
-            let produced_chars = hook_produced_chars.unwrap_or_else(|| result_text.schars() as i64);
-            insert_coding_result(ctx, buffer_id, &result_text)?;
-            Ok(Value::fixnum(produced_chars))
+            inserted
         }
     }
 }

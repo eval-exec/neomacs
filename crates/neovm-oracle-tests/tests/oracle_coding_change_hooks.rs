@@ -2,26 +2,72 @@
 use crate::common;
 use common::return_if_neovm_enable_oracle_proptest_not_set;
 
+include!("change_hook_contract.rs");
+
+fn attested(ok: &'static str) -> expect_test::Expect {
+    // `assert_oracle_parity_expect` compares the Debug form of the transcript.
+    expect_test::Expect {
+        position: expect_test::Position {
+            file: file!(),
+            line: line!(),
+            column: column!(),
+        },
+        data: Box::leak(format!("{ok:?}").into_boxed_str()),
+        indent: false,
+    }
+}
+
 #[test]
 fn coding_string_into_buffer_runs_change_hooks() {
     return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
-        r#"(with-temp-buffer
-             (let (log)
-               (add-hook 'before-change-functions
-                         (lambda (b e) (push (list 'before b e (buffer-size)) log)) nil t)
-               (add-hook 'after-change-functions
-                         (lambda (b e l) (push (list 'after b e l (buffer-size)) log)) nil t)
-               (insert "<")
-               (setq log nil)
-               (decode-coding-string "h\303\251 " 'utf-8 nil (current-buffer))
-               (let ((decode (reverse log)))
-                 (setq log nil)
-                 (encode-coding-string "ab" 'utf-8 nil (current-buffer))
-                 (list decode (reverse log)))))"#,
-        expect_test::expect![[
-            r#""OK (((before 2 2 1) (after 2 5 0 4)) ((before 2 2 4) (after 2 4 0 6)))""#
-        ]],
+        CODING_STRING_BUFFER_HOOKS,
+        attested(CODING_STRING_BUFFER_HOOKS_OK),
+    );
+}
+
+#[test]
+fn deactivate_mark_from_caller_on_decode_into_other_buffer() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        DEACTIVATE_MARK_DECODE_OTHER,
+        attested(DEACTIVATE_MARK_OTHER_OK),
+    );
+}
+
+#[test]
+fn deactivate_mark_from_caller_on_encode_into_other_buffer() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        DEACTIVATE_MARK_ENCODE_OTHER,
+        attested(DEACTIVATE_MARK_OTHER_OK),
+    );
+}
+
+#[test]
+fn region_decode_into_other_buffer_keeps_previous_coding_system_in_hook() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        REGION_DECODE_OTHER_CODING,
+        attested(REGION_DECODE_OTHER_CODING_OK),
+    );
+}
+
+#[test]
+fn region_encode_into_other_buffer_keeps_previous_coding_system_in_hook() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        REGION_ENCODE_OTHER_CODING,
+        attested(REGION_ENCODE_OTHER_CODING_OK),
+    );
+}
+
+#[test]
+fn region_decode_into_read_only_buffer_keeps_previous_coding_system() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        REGION_DECODE_OTHER_READONLY,
+        attested(REGION_DECODE_OTHER_READONLY_OK),
     );
 }
 
