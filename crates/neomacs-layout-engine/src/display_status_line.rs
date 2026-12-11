@@ -192,6 +192,8 @@ pub(crate) struct ChromeRowRenderServices<'emit, 'face> {
     face_ids: &'emit mut FrameFaceAttempt,
     face_realizer: Option<&'emit dyn Fn(&mut ResolvedFace)>,
     root_scope: StringSourceRootScope,
+    /// Cold header/mode-line images recorded for a post-walk size retry.
+    pending_sync_images: Option<crate::types::PendingSyncImageQueue>,
 }
 
 impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
@@ -221,7 +223,16 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
             face_ids,
             face_realizer: None,
             root_scope,
+            pending_sync_images: None,
         }
+    }
+
+    pub(crate) fn with_pending_sync_images(
+        mut self,
+        queue: Option<crate::types::PendingSyncImageQueue>,
+    ) -> Self {
+        self.pending_sync_images = queue;
+        self
     }
 
     pub(crate) fn with_face_realizer(
@@ -242,6 +253,7 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
             face_ids: self.face_ids,
             face_realizer: self.face_realizer,
             root_scope: self.root_scope.clone(),
+            pending_sync_images: self.pending_sync_images.clone(),
         }
     }
 
@@ -283,7 +295,8 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
             self.root_scope.clone(),
         )
         .with_face_realizer(self.face_realizer)
-        .with_automatic_composition(self.automatic_composition);
+        .with_automatic_composition(self.automatic_composition)
+        .with_pending_sync_images(self.pending_sync_images.as_ref());
         render_executor.render_lisp_string_source_request(request)
     }
 
@@ -1387,7 +1400,7 @@ pub(crate) struct CapturedChromeOutputs {
 }
 
 impl CapturedChromeOutputs {
-    pub(crate) fn record(
+    pub(crate) fn remember(
         &mut self,
         key: (
             neomacs_display_protocol::types::DisplayWindowId,
@@ -1400,8 +1413,20 @@ impl CapturedChromeOutputs {
             std::iter::once(output.value())
                 .chain(output.source_spans().iter().map(|span| span.source())),
         );
-        self.captures += 1;
         self.entries.insert(key, (output, roots));
+    }
+
+    pub(crate) fn record(
+        &mut self,
+        key: (
+            neomacs_display_protocol::types::DisplayWindowId,
+            WindowChromeKind,
+        ),
+        output: ModeLineDisplayOutput,
+        retainer: &neovm_core::emacs_core::owned_roots::OwnedRootRetainer,
+    ) {
+        self.captures += 1;
+        self.remember(key, output, retainer);
     }
 
     pub(crate) fn get(
@@ -1422,6 +1447,9 @@ impl CapturedChromeOutputs {
 pub(crate) enum WindowChromeEvalMode<'a> {
     Converging {
         captured: Option<&'a mut CapturedChromeOutputs>,
+        /// `record` (counts an exhaustion capture) versus `remember` (keeps
+        /// the string for an image-geometry retry without counting one).
+        count_capture: bool,
     },
     /// Replay a previously captured chrome output for `(window, kind)` if
     /// present; otherwise evaluate once and retain it (with ledger-owned
@@ -1438,8 +1466,12 @@ pub(crate) enum WindowChromeEvalMode<'a> {
 impl WindowChromeEvalMode<'_> {
     pub(crate) fn reborrow(&mut self) -> WindowChromeEvalMode<'_> {
         match self {
-            Self::Converging { captured } => WindowChromeEvalMode::Converging {
+            Self::Converging {
+                captured,
+                count_capture,
+            } => WindowChromeEvalMode::Converging {
                 captured: captured.as_deref_mut(),
+                count_capture: *count_capture,
             },
             Self::ReplayOrCapture { captured } => WindowChromeEvalMode::ReplayOrCapture {
                 captured: &mut **captured,
@@ -1502,7 +1534,10 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
             kind,
         );
         match &mut self.eval_mode {
-            WindowChromeEvalMode::Converging { captured } => {
+            WindowChromeEvalMode::Converging {
+                captured,
+                count_capture,
+            } => {
                 let output = eval_status_line_format_output(
                     self.evaluator,
                     self.pass_records,
@@ -1516,7 +1551,11 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
                     && let Some(captured) = captured.as_deref_mut()
                 {
                     let retainer = self.evaluator.owned_root_retainer();
-                    captured.record(key, output.clone(), &retainer);
+                    if *count_capture {
+                        captured.record(key, output.clone(), &retainer);
+                    } else {
+                        captured.remember(key, output.clone(), &retainer);
+                    }
                 }
                 output
             }

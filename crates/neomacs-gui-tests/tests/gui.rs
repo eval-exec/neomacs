@@ -113,6 +113,9 @@ mod posn_at_point_gui_oracle;
 #[path = "header_line_recenter_gui_oracle.rs"]
 mod header_line_recenter_gui_oracle;
 
+#[path = "header_line_svg_height_gui_oracle.rs"]
+mod header_line_svg_height_gui_oracle;
+
 #[path = "tall_point_row_scroll_gui_oracle.rs"]
 mod tall_point_row_scroll_gui_oracle;
 

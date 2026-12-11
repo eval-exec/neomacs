@@ -166,6 +166,12 @@ mod viewport_retry_depth_probe;
 /// never publish mismatched geometry or spin forever.
 const MAX_FRAME_LAYOUT_RETRIES: usize = 12;
 
+/// GNU `lookup_image` sizes a cold image before the row that displays it is
+/// kept. A walk cannot block while it borrows Lisp values, so redisplay and
+/// a synchronous query record `Pending` and retry after
+/// `image_host_resolve_sync`. Eight passes is the query loop's cap.
+const MAX_SYNC_IMAGE_RESOLVE_PASSES: usize = 8;
+
 /// Text properties that can change row structure across a localized edit.
 ///
 /// This is a closed enum rather than a string slice so adding a new structural
@@ -1405,6 +1411,16 @@ enum RelayoutDecision {
     Abort { settle_no_safe: bool },
 }
 
+/// What to do with a frame attempt that walked a still-unsized image.
+enum PendingImageDecodeRetry {
+    /// No cold image, or the host could not size one. Keep this attempt.
+    NotNeeded,
+    /// The catalog now has a decoded or failed extent. Discard this attempt.
+    Retry { pass: u8 },
+    /// Image resolution signalled. Do not publish the placeholder frame.
+    Abort,
+}
+
 /// Bounded leaf-local recollection state after pre-walk Lisp (`Prepass`
 /// fontification or pre-walk `display (when ...)`). Transitions strictly
 /// forward at most once per leaf per pass so it can never loop.
@@ -1591,17 +1607,20 @@ struct RedisplayLispLedger {
     /// Number of post-prepass freshness rechecks executed during this frame.
     prepass_freshness_rechecks: usize,
     /// Pending image load tokens already handed to `Context::image_host_resolve_sync`
-    /// in an earlier pass of the enclosing synchronous layout query.
+    /// in an earlier pass of this frame or synchronous layout query.
     attempted_sync_images: rustc_hash::FxHashSet<neomacs_display_protocol::ImageLoadToken>,
+    /// Redisplay and snapshot passes that already waited for a cold image.
+    /// The synchronous-query loop keeps its own pass counter.
+    sync_image_resolve_passes: u8,
     /// Pending image load tokens whose `Context::image_host_resolve_sync` call
     /// returned a terminal decoded/failed layout geometry (`Ready` or `LoadFailed`).
     /// `AsyncImageCatalog` keeps decoded-but-not-yet-uploaded images as `Pending`
     /// with their true layout extent, so only tokens NOT in this set carry a
     /// placeholder extent that must inhibit `query_cache` admission.
     resolved_sync_images: rustc_hash::FxHashSet<neomacs_display_protocol::ImageLoadToken>,
-    /// True while the enclosing synchronous layout query has remaining image-resolve
-    /// retry passes (so a walk that encounters an unattempted `Pending` image will
-    /// be discarded and retried after host resolution).
+    /// True while this frame or synchronous query still has an image-resolve
+    /// retry left. A walk that records an unattempted `Pending` image is
+    /// discarded and retried after host resolution.
     query_pass_allows_sync_image_retry: bool,
 }
 
@@ -2284,6 +2303,70 @@ impl LayoutEngine {
                     settle_no_safe: purpose == LayoutPurpose::Redisplay,
                 }
             }
+        }
+    }
+
+    /// Size cold images before this window's placeholder chrome is accepted.
+    ///
+    /// GNU `lookup_image` (`src/image.c`) loads on the cache miss, inside the
+    /// display walk, and `display_line` then uses the decoded height. This
+    /// walk only records `Pending`. The wait runs here, after the walk has
+    /// returned its borrowed Lisp values.
+    fn resolve_pending_redisplay_images(
+        &mut self,
+        evaluator: &mut neovm_core::emacs_core::Context,
+        lisp_ledger: &mut RedisplayLispLedger,
+        purpose: LayoutPurpose,
+        attempt_mode: FrameAttemptMode,
+    ) -> PendingImageDecodeRetry {
+        if !matches!(purpose, LayoutPurpose::Redisplay | LayoutPurpose::Snapshot)
+            || attempt_mode != FrameAttemptMode::Converging
+            || !lisp_ledger.query_pass_allows_sync_image_retry
+            || !self
+                .pending_sync_images
+                .has_any_unattempted(&lisp_ledger.attempted_sync_images)
+        {
+            return PendingImageDecodeRetry::NotNeeded;
+        }
+        let batch: Vec<_> = self
+            .pending_sync_images
+            .take()
+            .into_iter()
+            .filter(|(load, _, _)| lisp_ledger.attempted_sync_images.insert(*load))
+            .collect();
+        if batch.is_empty() {
+            return PendingImageDecodeRetry::NotNeeded;
+        }
+        let mut sized = false;
+        for (load, request, limit) in batch {
+            match evaluator.image_host_resolve_sync(request, limit) {
+                Ok(Some((resolution, diagnostics))) => {
+                    evaluator.log_image_diagnostics(diagnostics);
+                    if matches!(
+                        resolution,
+                        neovm_core::emacs_core::image_catalog::ImageSyncResolution::Ready(_)
+                            | neovm_core::emacs_core::image_catalog::ImageSyncResolution::LoadFailed(
+                                _
+                            )
+                    ) {
+                        lisp_ledger.resolved_sync_images.insert(load);
+                        sized = true;
+                    }
+                }
+                Ok(None) => {}
+                Err(flow) => {
+                    evaluator.defer_redisplay_hook_flow(flow);
+                    return PendingImageDecodeRetry::Abort;
+                }
+            }
+        }
+        if !sized {
+            return PendingImageDecodeRetry::NotNeeded;
+        }
+        lisp_ledger.sync_image_resolve_passes =
+            lisp_ledger.sync_image_resolve_passes.saturating_add(1);
+        PendingImageDecodeRetry::Retry {
+            pass: lisp_ledger.sync_image_resolve_passes,
         }
     }
 
@@ -3344,6 +3427,14 @@ impl LayoutEngine {
         ) = 'frame_layout: loop {
             lisp_ledger.completed_body_inputs.clear();
             lisp_ledger.source_only_retry = None;
+            if matches!(purpose, LayoutPurpose::Redisplay | LayoutPurpose::Snapshot) {
+                // Record only the loads this attempt walks. Tokens already
+                // handed to `image_host_resolve_sync` stay on the ledger.
+                self.pending_sync_images.clear();
+                lisp_ledger.query_pass_allows_sync_image_retry =
+                    usize::from(lisp_ledger.sync_image_resolve_passes) + 1
+                        < MAX_SYNC_IMAGE_RESOLVE_PASSES;
+            }
             let chrome_remeasured = std::mem::take(&mut chrome_remeasured_next_round);
             // Re-entering this loop means the preceding physical frame walk
             // was rejected. Restore every leaf publication before collecting
@@ -5517,6 +5608,51 @@ impl LayoutEngine {
                     };
                 lisp_ledger.finish_hook_resume(window_id);
                 let params = &live_inputs.window;
+                let image_window_id = DisplayWindowId::new(params.window_id);
+                match self.resolve_pending_redisplay_images(
+                    evaluator,
+                    lisp_ledger,
+                    purpose,
+                    attempt_mode,
+                ) {
+                    PendingImageDecodeRetry::NotNeeded => {}
+                    PendingImageDecodeRetry::Abort => {
+                        frame_window_end_attempts.reject_all(evaluator);
+                        evaluator.retire_interaction_presentation(presentation_id);
+                        self.last_frame_display_state = None;
+                        self.reset_frame_attempt_state();
+                        return FrameLayoutInnerOutcome::Aborted {
+                            settle_no_safe: false,
+                        };
+                    }
+                    PendingImageDecodeRetry::Retry { pass } => {
+                        // Do not keep the placeholder chrome height. The next
+                        // pass measures the decoded extent.
+                        let request = FrameRelayoutRequest::PendingImageGeometry {
+                            window_id: image_window_id,
+                            pass,
+                        };
+                        match self.decide_frame_relayout(
+                            &mut layout_coordinator,
+                            evaluator,
+                            frame_id,
+                            purpose,
+                            attempt_mode,
+                            &mut frame_window_end_attempts,
+                            presentation_id,
+                            request,
+                        ) {
+                            RelayoutDecision::Retry => continue 'frame_layout,
+                            RelayoutDecision::EnterExhaustionSnapshot => {
+                                attempt_mode = FrameAttemptMode::ExhaustionSnapshot;
+                                continue 'frame_layout;
+                            }
+                            RelayoutDecision::Abort { settle_no_safe } => {
+                                return FrameLayoutInnerOutcome::Aborted { settle_no_safe };
+                            }
+                        }
+                    }
+                }
                 let (accepted_layout_box, effective_default_face) = match window_layout {
                     WindowLayoutOutcome::Stable {
                         layout_box,
@@ -7508,7 +7644,6 @@ impl LayoutEngine {
                 return Ok(query);
             }
         }
-        const MAX_SYNC_IMAGE_RESOLVE_PASSES: usize = 8;
         // Retained chrome outputs and display-when answers inside
         // `query_lisp_ledger` own `OwnedRoots` leases directly for the ledger's
         // lifetime, independent of any nested `ScratchGcRootScope`.
@@ -9968,15 +10103,23 @@ impl LayoutEngine {
             source_walk,
         );
         let chrome_eval_mode = match attempt_mode {
-            FrameAttemptMode::Converging if position_publication.is_synchronous_query() => {
+            FrameAttemptMode::Converging
+                if position_publication.is_synchronous_query()
+                    || !lisp_ledger.attempted_sync_images.is_empty() =>
+            {
+                // The image-geometry retry must reuse the header string the
+                // first pass evaluated. A second `:eval` would be a different
+                // GNU redisplay, and a regenerated SVG would be a new image.
                 crate::display_status_line::WindowChromeEvalMode::ReplayOrCapture {
                     captured: &mut lisp_ledger.captured_chrome_outputs,
                 }
             }
             FrameAttemptMode::Converging => {
+                let count_capture = capture_chrome_for_exhaustion;
                 crate::display_status_line::WindowChromeEvalMode::Converging {
-                    captured: capture_chrome_for_exhaustion
+                    captured: (count_capture || lisp_ledger.query_pass_allows_sync_image_retry)
                         .then_some(&mut lisp_ledger.captured_chrome_outputs),
+                    count_capture,
                 }
             }
             FrameAttemptMode::ExhaustionSnapshot => {
