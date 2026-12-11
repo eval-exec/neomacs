@@ -22,10 +22,12 @@
 //! roots (`src/lib.rs`, `src/main.rs`, `src/bin/<name>.rs`, and
 //! `src/bin/<name>/main.rs`) reaches it, and the production walk, which stops
 //! at test gates, does not. A file no root reaches is scanned. Inline modules
-//! resolve their children from the module path, and `mod` / `include!` items
-//! nested in macro bodies are parsed. A macro body that hides one of those
-//! items and does not parse fails closed, except an unexpanded `macro_rules`
-//! template (it contains `$`).
+//! resolve their children from the module path. A macro invocation's own
+//! tokens are parsed the same way as a brace group inside it. A `$` template
+//! fails closed when it holds `include!`, an out-of-line `mod $name;`, or
+//! `#[path`. An inline `mod $name { ... }` stays unexpanded. A `use` that
+//! names `include` fails closed. `#[path]` inside an inline module resolves
+//! from that module's directory.
 //!
 //! `include!(concat!(env!("OUT_DIR"), ...))` is a generated binding, not a
 //! sibling source file, so it is not an escape. Any other `include!` whose
@@ -347,8 +349,6 @@ fn children_live_beside_file(current_file: &Path) -> bool {
             .is_some_and(|grand| grand == "bin")
 }
 
-/// Crate roots the declaration walk seeds. `bin/<name>.rs` and
-/// `bin/<name>/main.rs` are cargo bin targets; a nested `main.rs` is not.
 fn workspace_relative_is_test_path(workspace_relative: &str) -> bool {
     let relative = workspace_relative
         .split_once("/src/")
@@ -361,6 +361,8 @@ fn workspace_relative_is_test_path(workspace_relative: &str) -> bool {
             .is_some_and(|name| name.starts_with("test_"))
 }
 
+/// Crate roots the declaration walk seeds. `bin/<name>.rs` and
+/// `bin/<name>/main.rs` are cargo bin targets; a nested `main.rs` is not.
 fn is_declaration_root(relative: &str) -> bool {
     if relative == "lib.rs" || relative == "main.rs" {
         return true;
@@ -376,10 +378,23 @@ fn is_declaration_root(relative: &str) -> bool {
     parts.next() == Some("main.rs") && parts.next().is_none()
 }
 
-fn resolve_mod_file(current_file: &Path, mod_name: &str, path_lit: Option<&str>) -> PathBuf {
-    let dir = current_file.parent().unwrap_or(current_file);
+fn resolve_mod_file(
+    current_file: &Path,
+    mod_name: &str,
+    path_lit: Option<&str>,
+    inline_body: bool,
+) -> PathBuf {
     if let Some(relative) = path_lit {
-        return normalize_lexical(dir.join(relative));
+        // The Rust Reference ("The path attribute") makes a path inside an
+        // inline module block relative to that module's directory. `mod name;`
+        // already resolves from `module_directory`. A path on a file module
+        // stays relative to the source file's directory.
+        let base = if inline_body {
+            module_directory(current_file)
+        } else {
+            current_file.parent().unwrap_or(current_file).to_path_buf()
+        };
+        return normalize_lexical(base.join(relative));
     }
     let base = module_directory(current_file);
     let as_file = base.join(format!("{mod_name}.rs"));
@@ -404,6 +419,11 @@ struct DeclWalk {
     current_key: PathBuf,
     src_root: PathBuf,
     test_only: bool,
+    /// `current_key` was installed for an inline module body. Child `#[path]`
+    /// literals resolve from `module_directory(current_key)`, which is the
+    /// inline module's directory rather than the parent of a synthetic
+    /// `<name>.rs` key.
+    inline_body: bool,
     edges: Vec<DeclEdge>,
     escapes: Vec<SourceEscape>,
 }
@@ -456,27 +476,48 @@ impl DeclWalk {
         });
     }
 
+    /// `parse_items` is true for an invocation's own token stream and for a
+    /// brace group. Both are parsed when they flat-hold `mod` or `include!`
+    /// and contain no `$`. A `$` template fails closed only for the shapes
+    /// that hide a declaration. Other groups are walked so a nested brace can
+    /// still be parsed (`cfg_select!` arms).
     fn walk_macro_groups(&mut self, stream: &proc_macro2::TokenStream) {
+        self.consider_macro_stream(stream, true);
+    }
+
+    fn consider_macro_stream(&mut self, stream: &proc_macro2::TokenStream, parse_items: bool) {
+        let flat_decl = flat_has_mod_item(stream) || flat_has_include_bang(stream);
+        if parse_items && flat_decl && !stream_has_dollar(stream) {
+            match syn::parse2::<syn::File>(stream.clone()) {
+                Ok(file) => {
+                    for item in &file.items {
+                        self.visit_item(item);
+                    }
+                }
+                Err(_) => self.note_opaque_macro(),
+            }
+            return;
+        }
+        if stream_hides_dollar_decl(stream) {
+            self.note_opaque_macro();
+            return;
+        }
+        if let Some(hit) = macro_contains_hidden_include(stream) {
+            // A nested `include!("...")` inside a brace is parsed by the child
+            // group. A `use` alias, a bare `include` ident, or `include!` in a
+            // non-brace group has no declaration to follow, so it fails closed.
+            let nested_bang = matches!(hit, HiddenInclude::Bang) && parse_items;
+            if !nested_bang {
+                self.note_opaque_macro();
+                return;
+            }
+        }
         for tree in stream.clone() {
             let proc_macro2::TokenTree::Group(group) = tree else {
                 continue;
             };
-            let inner = group.stream();
-            let try_parse = group.delimiter() == proc_macro2::Delimiter::Brace
-                && (flat_has_mod_item(&inner) || flat_has_include_bang(&inner))
-                && !stream_has_dollar(&inner);
-            if try_parse {
-                match syn::parse2::<syn::File>(inner.clone()) {
-                    Ok(file) => {
-                        for item in &file.items {
-                            self.visit_item(item);
-                        }
-                    }
-                    Err(_) => self.note_opaque_macro(),
-                }
-                continue;
-            }
-            self.walk_macro_groups(&inner);
+            let parse_group = group.delimiter() == proc_macro2::Delimiter::Brace;
+            self.consider_macro_stream(&group.stream(), parse_group);
         }
     }
 }
@@ -485,6 +526,7 @@ impl<'ast> Visit<'ast> for DeclWalk {
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
         let saved_test = self.test_only;
         let saved_key = self.current_key.clone();
+        let saved_inline = self.inline_body;
         if attrs_are_test_only(&node.attrs) {
             self.test_only = true;
         }
@@ -498,7 +540,7 @@ impl<'ast> Visit<'ast> for DeclWalk {
         }
         let path_lit = path_attr_literal(&node.attrs);
         if node.content.is_none() || path_lit.is_some() {
-            let target = resolve_mod_file(&saved_key, &mod_name, path_lit.as_deref());
+            let target = resolve_mod_file(&saved_key, &mod_name, path_lit.as_deref(), saved_inline);
             let rendered = path_lit
                 .clone()
                 .unwrap_or_else(|| format!("mod {mod_name}"));
@@ -506,14 +548,16 @@ impl<'ast> Visit<'ast> for DeclWalk {
         }
         if let Some((_, items)) = &node.content {
             self.current_key = if let Some(relative) = &path_lit {
-                resolve_mod_file(&saved_key, &mod_name, Some(relative))
+                resolve_mod_file(&saved_key, &mod_name, Some(relative), saved_inline)
             } else {
                 module_directory(&saved_key).join(format!("{mod_name}.rs"))
             };
+            self.inline_body = true;
             for item in items {
                 self.visit_item(item);
             }
             self.current_key = saved_key;
+            self.inline_body = saved_inline;
         }
         self.test_only = saved_test;
     }
@@ -524,6 +568,31 @@ impl<'ast> Visit<'ast> for DeclWalk {
             self.test_only = true;
         }
         syn::visit::visit_item_fn(self, node);
+        self.test_only = saved;
+    }
+
+    fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
+        let saved = self.test_only;
+        if attrs_are_test_only(&node.attrs) {
+            self.test_only = true;
+        }
+        if use_tree_names_include(&node.tree) {
+            self.escapes.push(SourceEscape {
+                parent_key: self.current_key.clone(),
+                test_only: self.test_only,
+                detail: "use aliases include".to_string(),
+            });
+        }
+        syn::visit::visit_item_use(self, node);
+        self.test_only = saved;
+    }
+
+    fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
+        let saved = self.test_only;
+        if attrs_are_test_only(&node.attrs) {
+            self.test_only = true;
+        }
+        syn::visit::visit_item_macro(self, node);
         self.test_only = saved;
     }
 
@@ -686,6 +755,173 @@ fn flat_has_include_bang(stream: &proc_macro2::TokenStream) -> bool {
     })
 }
 
+fn stream_has_include_bang(stream: &proc_macro2::TokenStream) -> bool {
+    flat_has_include_bang(stream)
+        || stream.clone().into_iter().any(|tree| {
+            matches!(tree, proc_macro2::TokenTree::Group(group) if stream_has_include_bang(&group.stream()))
+        })
+}
+
+fn flat_has_path_attr(trees: &[proc_macro2::TokenTree]) -> bool {
+    trees.iter().enumerate().any(|(index, tree)| {
+        let proc_macro2::TokenTree::Punct(hash) = tree else {
+            return false;
+        };
+        if hash.as_char() != '#' {
+            return false;
+        }
+        let Some(proc_macro2::TokenTree::Group(group)) = trees.get(index + 1) else {
+            return false;
+        };
+        if group.delimiter() != proc_macro2::Delimiter::Bracket {
+            return false;
+        }
+        matches!(
+            group.stream().into_iter().next(),
+            Some(proc_macro2::TokenTree::Ident(ident)) if ident.unraw() == "path"
+        )
+    })
+}
+
+fn stream_has_path_attr(stream: &proc_macro2::TokenStream) -> bool {
+    let trees: Vec<_> = stream.clone().into_iter().collect();
+    flat_has_path_attr(&trees)
+        || trees.iter().any(|tree| {
+            matches!(tree, proc_macro2::TokenTree::Group(group) if stream_has_path_attr(&group.stream()))
+        })
+}
+
+/// `mod $name;` pulls in a file whose name is not known until expansion.
+/// `mod $name { ... }` is inline and stays exempt.
+fn flat_outline_mod_dollar(stream: &proc_macro2::TokenStream) -> bool {
+    let trees: Vec<_> = stream.clone().into_iter().collect();
+    trees.iter().enumerate().any(|(index, tree)| {
+        let proc_macro2::TokenTree::Ident(ident) = tree else {
+            return false;
+        };
+        if ident.unraw() != "mod" {
+            return false;
+        }
+        let preceded = trees.get(index.wrapping_sub(1)).is_some_and(|previous| {
+            matches!(previous, proc_macro2::TokenTree::Punct(punct) if punct.as_char() == ':' || punct.as_char() == '.')
+        });
+        if preceded {
+            return false;
+        }
+        let Some(proc_macro2::TokenTree::Punct(dollar)) = trees.get(index + 1) else {
+            return false;
+        };
+        if dollar.as_char() != '$' {
+            return false;
+        }
+        let Some(proc_macro2::TokenTree::Ident(_)) = trees.get(index + 2) else {
+            return false;
+        };
+        matches!(
+            trees.get(index + 3),
+            Some(proc_macro2::TokenTree::Punct(semi)) if semi.as_char() == ';'
+        )
+    })
+}
+
+fn stream_has_outline_mod_dollar(stream: &proc_macro2::TokenStream) -> bool {
+    flat_outline_mod_dollar(stream)
+        || stream.clone().into_iter().any(|tree| {
+            matches!(tree, proc_macro2::TokenTree::Group(group) if stream_has_outline_mod_dollar(&group.stream()))
+        })
+}
+
+fn stream_hides_dollar_decl(stream: &proc_macro2::TokenStream) -> bool {
+    stream_has_dollar(stream)
+        && (stream_has_include_bang(stream)
+            || stream_has_path_attr(stream)
+            || stream_has_outline_mod_dollar(stream))
+}
+
+enum HiddenInclude {
+    Bang,
+    UseAlias,
+    BareIdent,
+}
+
+/// Same cursor walk as `macro_contains_hidden_include` in
+/// `transmute_guard_test.rs`. That function is private to its test, so this
+/// copy is the guard's own scanner. Comments and string literals are ignored
+/// by `Cursor`.
+fn macro_contains_hidden_include(stream: &proc_macro2::TokenStream) -> Option<HiddenInclude> {
+    let buffer = syn::buffer::TokenBuffer::new2(stream.clone());
+    hidden_include_from_cursor(buffer.begin())
+}
+
+fn hidden_include_from_cursor(mut cursor: syn::buffer::Cursor<'_>) -> Option<HiddenInclude> {
+    let mut prev_was_dot = false;
+    let mut in_use_stmt = false;
+    while !cursor.eof() {
+        if let Some((ident, next)) = cursor.ident() {
+            let unraw = ident.unraw();
+            if unraw == "use" {
+                in_use_stmt = true;
+            } else if unraw == "include" {
+                if next
+                    .punct()
+                    .is_some_and(|(punct, _)| punct.as_char() == '!')
+                {
+                    return Some(HiddenInclude::Bang);
+                }
+                if in_use_stmt {
+                    return Some(HiddenInclude::UseAlias);
+                }
+                let followed_by_parens = next.group(proc_macro2::Delimiter::Parenthesis).is_some();
+                let followed_by_eq = next
+                    .punct()
+                    .is_some_and(|(punct, _)| punct.as_char() == '=');
+                let followed_by_single_colon = next.punct().is_some_and(|(punct, after)| {
+                    punct.as_char() == ':'
+                        && punct.spacing() == proc_macro2::Spacing::Alone
+                        && !after
+                            .punct()
+                            .is_some_and(|(next_punct, _)| next_punct.as_char() == ':')
+                });
+                if !prev_was_dot
+                    && !followed_by_parens
+                    && !followed_by_eq
+                    && !followed_by_single_colon
+                {
+                    return Some(HiddenInclude::BareIdent);
+                }
+            }
+            prev_was_dot = false;
+            cursor = next;
+        } else if let Some((group, _, _, next)) = cursor.any_group() {
+            if let Some(hit) = hidden_include_from_cursor(group) {
+                return Some(hit);
+            }
+            prev_was_dot = false;
+            cursor = next;
+        } else if let Some((punct, next)) = cursor.punct() {
+            if punct.as_char() == ';' {
+                in_use_stmt = false;
+            }
+            prev_was_dot = punct.as_char() == '.';
+            cursor = next;
+        } else {
+            prev_was_dot = false;
+            cursor = cursor.token_tree().expect("nonempty token cursor").1;
+        }
+    }
+    None
+}
+
+fn use_tree_names_include(tree: &syn::UseTree) -> bool {
+    match tree {
+        syn::UseTree::Path(path) => use_tree_names_include(&path.tree),
+        syn::UseTree::Name(name) => name.ident.unraw() == "include",
+        syn::UseTree::Rename(rename) => rename.ident.unraw() == "include",
+        syn::UseTree::Glob(_) => false,
+        syn::UseTree::Group(group) => group.items.iter().any(use_tree_names_include),
+    }
+}
+
 struct DeclGraph {
     /// Workspace-relative files reachable from a crate root without a test gate.
     production: HashSet<String>,
@@ -725,6 +961,7 @@ fn declaration_graph(files: &[ProductionSourceFile]) -> DeclGraph {
             current_key: key.clone(),
             src_root: normalize_lexical(src_root_of(file)),
             test_only: false,
+            inline_body: false,
             edges: Vec::new(),
             escapes: Vec::new(),
         };
@@ -1007,8 +1244,8 @@ fn graph_from_sources(crate_dir: &str, sources: &[(&str, &str)]) -> DeclGraph {
     declaration_graph(&files)
 }
 
-/// Generated shapes from the r4 probe: bin roots, inline modules, and a
-/// non-literal `include!`. The trees exist only in the test process.
+/// Generated shapes from the r4 and r6 probes. The trees exist only in the
+/// test process.
 #[test]
 fn architecture_canonicalize_declaration_graph_probes() {
     let p1 = graph_from_sources(
@@ -1199,5 +1436,98 @@ fn architecture_canonicalize_declaration_graph_probes() {
             .any(|path| path.ends_with("orphan.rs")),
         "a file reached from no root stays scanned: {:?}",
         orphan.test_only_skips
+    );
+
+    let f1 = graph_from_sources(
+        "f1",
+        &[(
+            "lib.rs",
+            "macro_rules! wrap {\n($($t:tt)*) => { $($t)* }\n}\n\
+             wrap! { #[path = \"../outside/f1.rs\"] mod f1; }\n",
+        )],
+    );
+    assert!(
+        f1.escapes.iter().any(|escape| escape.contains("f1.rs")),
+        "top-level macro tokens must see #[path]: {:?}",
+        f1.escapes
+    );
+
+    let f2 = graph_from_sources(
+        "f2",
+        &[(
+            "lib.rs",
+            "macro_rules! wrap {\n($($t:tt)*) => { $($t)* }\n}\n\
+             wrap! { include!(\"../outside/f2.rs\"); }\n",
+        )],
+    );
+    assert!(
+        f2.escapes.iter().any(|escape| escape.contains("f2.rs")),
+        "top-level macro tokens must see include!: {:?}",
+        f2.escapes
+    );
+
+    let f3 = graph_from_sources(
+        "f3",
+        &[(
+            "lib.rs",
+            "macro_rules! inc_lit {\n($p:literal) => { include!($p); }\n}\n\
+             inc_lit!(\"../outside/f3.rs\");\n",
+        )],
+    );
+    assert!(
+        f3.escapes
+            .iter()
+            .any(|escape| escape.contains("macro hides")),
+        "$ template include! must fail closed: {:?}",
+        f3.escapes
+    );
+
+    let f8 = graph_from_sources(
+        "f8",
+        &[
+            (
+                "lib.rs",
+                "pub mod inl8 {\n#[path = \"test_f8.rs\"]\npub mod f8;\n}\n\
+                 #[cfg(test)]\n#[path = \"inl8/test_f8.rs\"]\nmod f8_t;\n",
+            ),
+            (
+                "inl8/test_f8.rs",
+                "fn hit() { let _ = std::path::Path::new(\".\").canonicalize(); }\n",
+            ),
+        ],
+    );
+    assert!(
+        f8.production.contains("f8/src/inl8/test_f8.rs"),
+        "#[path] inside an inline module resolves from the module directory: prod={:?} skipped={:?} escapes={:?}",
+        f8.production,
+        f8.test_only_skips,
+        f8.escapes
+    );
+    assert!(
+        !f8.test_only_skips
+            .iter()
+            .any(|path| path.ends_with("test_f8.rs")),
+        "F8 was skipped via the cfg(test) decoy: {:?}",
+        f8.test_only_skips
+    );
+    assert!(
+        f8.escapes.is_empty(),
+        "F8 must resolve inside src/: {:?}",
+        f8.escapes
+    );
+
+    let f11 = graph_from_sources(
+        "f11",
+        &[(
+            "lib.rs",
+            "use core::include as load;\nload!(\"../outside/f11.rs\");\n",
+        )],
+    );
+    assert!(
+        f11.escapes
+            .iter()
+            .any(|escape| escape.contains("aliases include")),
+        "a use alias of include must fail closed: {:?}",
+        f11.escapes
     );
 }
