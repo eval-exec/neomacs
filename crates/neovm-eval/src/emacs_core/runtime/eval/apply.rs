@@ -6293,6 +6293,10 @@ impl Context {
     /// inside the span the calling `eval_sub_cons` owns and truncates, so
     /// that slot roots it for the whole call and no GC root is pushed.  Not
     /// for VM or JIT callers, which truncate or overwrite the function slot.
+    ///
+    /// Inlined at both callers. A second caller outlined this body out of
+    /// `eval_cons_form` and left a call on every interpreted closure.
+    #[inline(always)]
     #[doc(hidden)]
     pub fn apply_closure_from_bc_stack(
         &mut self,

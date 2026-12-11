@@ -1047,16 +1047,13 @@ impl Context {
                 let rest = cursor.cons_cdr();
                 cursor = rest;
                 // A successful atom lookup does not run Lisp, collect, or
-                // park (`eval_symbol_by_id`). The captured rest stays
-                // reachable from the last published continuation, which
-                // still names a prefix of this unmutated spine. Publish
-                // before a cons or a signal: either can run Lisp.
-                if let Some(Ok(value)) = self.try_eval_atom_undispatched(form) {
-                    last = value;
-                    continue;
-                }
-                self.set_saved_continuation(continuation, rest);
-                match self.eval_sub(form).kinded() {
+                // park. Publish before a cons or a signal: either can run
+                // Lisp. The cons arm enters `eval_cons_dispatch` directly so
+                // the one tag test replaces `eval_sub`'s test.
+                match self
+                    .eval_sequence_owner_form(form, continuation, rest)
+                    .kinded()
+                {
                     Ok(value) => last = value,
                     Err(FlowKind::ThreadBlocked(blocked)) => {
                         let remaining_forms = crate::emacs_core::threads::chain_sim_blocked_forms(

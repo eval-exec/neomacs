@@ -2,6 +2,7 @@
 //! per-form path, moved out of `eval/mod.rs` unchanged so it can be worked on
 //! without the parent module's line ceiling.
 
+use super::apply::SavedContinuationRoot;
 use super::*;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 
@@ -252,15 +253,13 @@ impl Context {
                 let form = cursor.cons_car();
                 let rest = cursor.cons_cdr();
                 cursor = rest;
-                // Same atom shortcut as `sf_progn_value`: lookup cannot run
-                // Lisp, so the captured rest stays reachable from the last
-                // published continuation. A cons or a signal publishes first.
-                if let Some(Ok(value)) = self.try_eval_atom_undispatched(form) {
-                    last = value;
-                    continue;
-                }
-                self.set_saved_continuation(continuation, rest);
-                match self.eval_sub(form).kinded() {
+                // Same atom shortcut as `sf_progn_value`. The cons arm does
+                // not call `eval_sub`: that call repeated the tag test the
+                // shortcut had already performed.
+                match self
+                    .eval_sequence_owner_form(form, continuation, rest)
+                    .kinded()
+                {
                     Ok(value) => last = value,
                     Err(FlowKind::ThreadBlocked(blocked)) => {
                         let remaining_forms = crate::emacs_core::threads::chain_sim_blocked_forms(
@@ -278,6 +277,61 @@ impl Context {
         result
     }
 
+    /// One form of a progn or lambda body.
+    ///
+    /// A cons pays one tag test and then [`Self::eval_cons_dispatch`], which
+    /// is the work `eval_sub` does after its own tag test. Calling `eval_sub`
+    /// as well repeated that test on every body form. Symbol lookup stays in
+    /// [`Self::eval_sequence_atom`] so its registers are not live on the cons
+    /// path. A fixnum is self-evaluating under either symbol mode
+    /// (`SymbolMode::unwrap` returns it unchanged), and that arm stays here
+    /// because the progn microbenchmark is fixnums. Nil and symbols publish
+    /// before a signal: nil's lexical binding and a void variable can run
+    /// Lisp. A successful lookup does not publish.
+    #[inline(always)]
+    pub(super) fn eval_sequence_owner_form(
+        &mut self,
+        form: Value,
+        continuation: SavedContinuationRoot,
+        rest: Value,
+    ) -> EvalResult {
+        if form.is_cons() {
+            self.debug_assert_eval_entry();
+            self.set_saved_continuation(continuation, rest);
+            return self.eval_cons_dispatch(form);
+        }
+        if form.is_fixnum() {
+            return Ok(form);
+        }
+        self.eval_sequence_atom(form, continuation, rest)
+    }
+
+    /// Nil, symbols, and other non-cons forms of a sequence. Out of line so
+    /// the cons path does not allocate registers for symbol projection.
+    #[cold]
+    #[inline(never)]
+    fn eval_sequence_atom(
+        &mut self,
+        form: Value,
+        continuation: SavedContinuationRoot,
+        rest: Value,
+    ) -> EvalResult {
+        // Same entry checks as `eval_sub`. A successful lookup below does not
+        // publish; a signal and the defensive cons arm do, before Lisp runs.
+        self.debug_assert_eval_entry();
+        match self.try_eval_atom_undispatched(form) {
+            Some(Ok(value)) => Ok(value),
+            Some(Err(flow)) => {
+                self.set_saved_continuation(continuation, rest);
+                self.dispatch_signal_result_if_needed(Err(flow))
+            }
+            None => {
+                self.set_saved_continuation(continuation, rest);
+                self.eval_cons_dispatch(form)
+            }
+        }
+    }
+
     /// Evaluate a runtime Value form, matching GNU Emacs's `eval_sub` in eval.c.
     ///
     /// Dispatch order (matching GNU eval.c:2585-2766):
@@ -286,15 +340,7 @@ impl Context {
     /// 3. Cons → special form / macro / function call
     #[inline(never)]
     pub fn eval_sub(&mut self, form: Value) -> EvalResult {
-        debug_assert!(
-            !self.quit_requested.is_idle_in_read_char(),
-            "eval_sub entered while Main is marked idle in read_char (#18052 S4)"
-        );
-        debug_assert!(
-            !self.is_native_main_job_forbidding_lisp(),
-            "production NativeMainJob must never evaluate Lisp (#21549 Condition 4)"
-        );
-        crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("eval");
+        self.debug_assert_eval_entry();
         match self.try_eval_atom_undispatched(form) {
             Some(result) => self.dispatch_signal_result_if_needed(result),
             None => self.eval_cons_dispatch(form),
@@ -418,6 +464,20 @@ impl Context {
             return Ok(());
         }
         self.enter_interpreted_eval_depth_slow()
+    }
+
+    /// The three `eval_sub` prologue asserts, shared with the sequence walk.
+    #[inline(always)]
+    fn debug_assert_eval_entry(&self) {
+        debug_assert!(
+            !self.quit_requested.is_idle_in_read_char(),
+            "eval_sub entered while Main is marked idle in read_char (#18052 S4)"
+        );
+        debug_assert!(
+            !self.is_native_main_job_forbidding_lisp(),
+            "production NativeMainJob must never evaluate Lisp (#21549 Condition 4)"
+        );
+        crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("eval");
     }
 
     /// The tail of [`Self::enter_interpreted_eval_depth`]: `depth` is already
