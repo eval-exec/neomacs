@@ -6633,14 +6633,19 @@ fn presented_fringe_geometry_and_scrollbar_tuple_keep_live_gnu_configuration() {
         ev.frame_manager_mut()
             .set_window_fringes(window_id, Some(8), Some(0), true, true)
     );
-    assert!(ev.frame_manager_mut().set_window_scroll_bars(
-        window_id,
-        Some(0),
-        Value::symbol("left"),
-        Some(0),
-        Value::symbol("bottom"),
-        true,
-    ));
+    assert!(
+        ev.frame_manager_mut()
+            .set_window_scroll_bars(
+                window_id,
+                Some(0),
+                Value::symbol("left"),
+                &Value::fixnum(0),
+                Value::symbol("bottom"),
+                true,
+                crate::window::display::ScrollBarFitChrome(0),
+            )
+            .expect("zero scroll bars fit")
+    );
     // Exercise a valid published zero-width realization while retaining the
     // live Lisp configuration fields.  The geometry tuple must not infer
     // these non-geometric values from absence of a positive-area rectangle.

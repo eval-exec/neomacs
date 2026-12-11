@@ -4328,31 +4328,12 @@ pub fn builtin_set_window_fringes(
     {
         return Ok(Value::NIL);
     }
-    let left = if args[1].is_nil() {
-        None
-    } else {
-        Some(i32::try_from(expect_int(&args[1])?).map_err(|_| {
-            signal(
-                LispCondition::ArgsOutOfRange,
-                vec![
-                    args[1],
-                    Value::fixnum(0),
-                    Value::fixnum(i64::from(i32::MAX)),
-                ],
-            )
-        })?)
-    };
+    // GNU `extract_dimension` (`window.c:8430`) runs after the TTY return
+    // and rejects a negative width before `set_window_fringes` stores anything.
+    // An omitted right width still copies the left width (`window.c:8592`).
+    let left = live_geometry::extract_optional_dimension(&args[1])?;
     let right = if let Some(arg) = args.get(2) {
-        if arg.is_nil() {
-            None
-        } else {
-            Some(i32::try_from(expect_int(arg)?).map_err(|_| {
-                signal(
-                    LispCondition::ArgsOutOfRange,
-                    vec![*arg, Value::fixnum(0), Value::fixnum(i64::from(i32::MAX))],
-                )
-            })?)
-        }
+        live_geometry::extract_optional_dimension(arg)?
     } else {
         left
     };
@@ -4427,56 +4408,28 @@ pub fn builtin_set_window_scroll_bars(
     {
         return Ok(Value::NIL);
     }
+    // Width is `extract_dimension` before any store (`window.c:8751`). Height
+    // stays a Lisp value: GNU extracts it only after the vertical axis is
+    // stored (`window.c:8781`). Type checks live in the setter so a zero
+    // width and a minibuffer can force nil before the type check.
     let width = if let Some(arg) = args.get(1) {
-        if arg.is_nil() {
-            None
-        } else {
-            Some(i32::try_from(expect_int(arg)?).map_err(|_| {
-                signal(
-                    LispCondition::ArgsOutOfRange,
-                    vec![*arg, Value::fixnum(0), Value::fixnum(i64::from(i32::MAX))],
-                )
-            })?)
-        }
+        live_geometry::extract_optional_dimension(arg)?
     } else {
         None
     };
     let vertical_type = args.get(2).copied().unwrap_or(Value::NIL);
-    if !valid_vertical_scroll_bar_type(vertical_type) {
-        return Err(signal(
-            "error",
-            vec![Value::string("Invalid type of vertical scroll bar")],
-        ));
-    }
-    let height = if let Some(arg) = args.get(3) {
-        if arg.is_nil() {
-            None
-        } else {
-            Some(i32::try_from(expect_int(arg)?).map_err(|_| {
-                signal(
-                    LispCondition::ArgsOutOfRange,
-                    vec![*arg, Value::fixnum(0), Value::fixnum(i64::from(i32::MAX))],
-                )
-            })?)
-        }
-    } else {
-        None
-    };
+    let height = args.get(3).copied().unwrap_or(Value::NIL);
     let horizontal_type = args.get(4).copied().unwrap_or(Value::NIL);
-    if !valid_horizontal_scroll_bar_type(horizontal_type) {
-        return Err(signal(
-            "error",
-            vec![Value::string("Invalid type of horizontal scroll bar")],
-        ));
-    }
+    let chrome = live_geometry::scroll_bar_fit_chrome(frames, &buffers, fid, wid)?;
     let changed = frames.set_window_scroll_bars(
         wid,
         width,
         vertical_type,
-        height,
+        &height,
         horizontal_type,
         args.get(5).is_some_and(|value| value.is_truthy()),
-    );
+        chrome,
+    )?;
     let is_gui = frames
         .find_window_frame_id(wid)
         .and_then(|frame| frames.get(frame))
@@ -6334,7 +6287,8 @@ pub fn builtin_set_window_buffer(
                 fringes: next_fringes,
                 scroll_bars: next_scroll_bars,
             },
-        );
+            &buffers,
+        )?;
         // GNU clears current rows even for the same buffer when margins are
         // reset. Adjustment can then repopulate only a changed real allocation;
         // the entire operation precedes eager window-scroll-functions.

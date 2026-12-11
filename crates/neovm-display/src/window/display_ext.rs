@@ -6,7 +6,7 @@
 //! types once eval is a crate).
 
 use super::display::{
-    canon_y_from_pixel_y, frame_line_height, left_scroll_bar_area_width,
+    ScrollBarFitChrome, canon_y_from_pixel_y, frame_line_height, left_scroll_bar_area_width,
     right_scroll_bar_area_width, vertical_scroll_bar_cols,
 };
 use super::parameters::alist_from_parameters;
@@ -23,6 +23,7 @@ use neovm_eval::emacs_core::eval::data::window_state::{
     horizontal_scroll_bar_area_height, horizontal_scroll_bar_lines, vertical_scroll_bar_area_width,
 };
 use neovm_value::display_vocab::GuiResizeRequestId;
+use neovm_value::error::{Flow, LispCondition, signal};
 use neovm_value::intern::intern;
 use neovm_value::value::Value;
 use neovm_value::value::eq_value;
@@ -1091,10 +1092,9 @@ impl DisplayFrameExt for Frame {
             .filter(|publication| publication.live_window_snapshot().is_none())
             .map(WindowPresentationSnapshot::window_id)
             .collect();
-        self.redisplay_cache
-            .retain(|window_id, _| geometry_only_windows.contains(window_id));
+        self.retain_redisplay_cache(|window_id, _| geometry_only_windows.contains(window_id));
         self.scroll_carried_cache.clear();
-        self.redisplay_cache.extend(
+        self.extend_redisplay_cache(
             prepared
                 .publications
                 .iter()
@@ -1287,7 +1287,7 @@ impl DisplayFrameExt for Frame {
     }
 
     fn remove_redisplay_snapshot(&mut self, id: WindowId) {
-        self.redisplay_cache.remove(&id);
+        self.remove_redisplay_cache_entry(id);
         self.scroll_carried_cache.remove(&id);
     }
 
@@ -1985,10 +1985,11 @@ pub trait DisplayFrameManagerExt {
         window_id: WindowId,
         width: Option<i32>,
         vertical_type: Value,
-        height: Option<i32>,
+        height: &Value,
         horizontal_type: Value,
         persistent: bool,
-    ) -> bool;
+        chrome: ScrollBarFitChrome,
+    ) -> Result<bool, Flow>;
 
     fn live_window_parameters(&self, window_id: WindowId) -> Option<&[(Value, Value)]>;
 
@@ -3356,40 +3357,53 @@ impl DisplayFrameManagerExt for FrameManager {
 
     /// Set raw window scroll-bar settings.
     ///
-    /// GNU `set_window_scroll_bars` (`window.c:8754-8824`): each axis is
-    /// stored only when it leaves a minimum text area. A failed axis does
-    /// not roll back the other axis. `persistent` is stored only when both
-    /// axes fit. The returned flag compares the raw requested dimension
-    /// (`nil` is -1) with the previous scroll-bar area.
+    /// GNU `set_window_scroll_bars` (`window.c:8740-8825`): width is already
+    /// a `extract_dimension` result. A zero width forces the vertical type to
+    /// nil before the type check, and that check signals before either axis
+    /// is stored. The vertical axis is then stored on its own. Height is
+    /// extracted only after that store, so a bad height leaves the vertical
+    /// axis in place. A zero height, or a non-bottom type on a minibuffer,
+    /// forces the horizontal type to nil before its type check. `persistent`
+    /// is stored only when both axes fit and neither type check signalled.
+    /// `chrome` is the live tab, header, and mode line total.
     fn set_window_scroll_bars(
         &mut self,
         window_id: WindowId,
         width: Option<i32>,
         vertical_type: Value,
-        height: Option<i32>,
+        height: &Value,
         horizontal_type: Value,
         persistent: bool,
-    ) -> bool {
+        chrome: ScrollBarFitChrome,
+    ) -> Result<bool, Flow> {
         let previous = self.window_scroll_bars(window_id);
         let Some((frame_id, is_minibuffer)) = self.window_display_location(window_id) else {
-            return false;
+            return Ok(false);
         };
         if self
             .get(frame_id)
             .is_none_or(|frame| frame.effective_window_system().is_none())
         {
-            return false;
+            return Ok(false);
+        }
+        if let Some(width) = width.filter(|width| *width < 0) {
+            return Err(signal(
+                LispCondition::ArgsOutOfRange,
+                vec![
+                    Value::fixnum(i64::from(width)),
+                    Value::fixnum(0),
+                    Value::fixnum(i64::from(i32::MAX)),
+                ],
+            ));
         }
         let mut next_vertical_type = vertical_type;
         if width == Some(0) {
             next_vertical_type = Value::NIL;
-        }
-        let mut next_horizontal_type = horizontal_type;
-        if height == Some(0)
-            || (is_minibuffer
-                && HorizontalScrollBarType::from_symbol_value(&next_horizontal_type).is_none())
-        {
-            next_horizontal_type = Value::NIL;
+        } else if !is_valid_vertical_scroll_bar_value(next_vertical_type) {
+            return Err(signal(
+                "error",
+                vec![Value::string("Invalid type of vertical scroll bar")],
+            ));
         }
         let old_vertical = previous
             .as_ref()
@@ -3404,15 +3418,7 @@ impl DisplayFrameManagerExt for FrameManager {
         let width_fits = crate::emacs_core::window_cmds::live_geometry::scroll_bar_width_fits(
             self, window_id, width,
         );
-        let chrome = self
-            .get(frame_id)
-            .map(|frame| fit_scroll_bar_chrome_pixels(frame, window_id, is_minibuffer))
-            .unwrap_or(0);
-        let height_fits = crate::emacs_core::window_cmds::live_geometry::scroll_bar_height_fits(
-            self, window_id, height, chrome,
-        );
         let new_width_raw = width.map(i64::from).unwrap_or(-1);
-        let new_height_raw = height.map(i64::from).unwrap_or(-1);
         let mut changed = false;
         let mut failed = false;
         if let Some(display) = self
@@ -3428,6 +3434,32 @@ impl DisplayFrameManagerExt for FrameManager {
             } else {
                 failed = true;
             }
+        }
+        // GNU extracts height only after the vertical axis has been stored
+        // (`window.c:8781`). A signal here keeps that store.
+        let height =
+            crate::emacs_core::window_cmds::live_geometry::extract_optional_dimension(height)?;
+        let mut next_horizontal_type = horizontal_type;
+        if height == Some(0)
+            || (is_minibuffer
+                && HorizontalScrollBarType::from_symbol_value(&next_horizontal_type).is_none())
+        {
+            next_horizontal_type = Value::NIL;
+        } else if !is_valid_horizontal_scroll_bar_value(next_horizontal_type) {
+            return Err(signal(
+                "error",
+                vec![Value::string("Invalid type of horizontal scroll bar")],
+            ));
+        }
+        let height_fits = crate::emacs_core::window_cmds::live_geometry::scroll_bar_height_fits(
+            self, window_id, height, chrome.0,
+        );
+        let new_height_raw = height.map(i64::from).unwrap_or(-1);
+        if let Some(display) = self
+            .get_mut(frame_id)
+            .and_then(|frame| frame.find_window_mut(window_id))
+            .and_then(Window::display_mut)
+        {
             if height_fits {
                 changed = changed
                     || !eq_value(&next_horizontal_type, &old_horizontal)
@@ -3441,7 +3473,7 @@ impl DisplayFrameManagerExt for FrameManager {
                 display.scroll_bars_persistent = persistent;
             }
         }
-        changed
+        Ok(changed)
     }
 
     fn live_window_parameters(&self, window_id: WindowId) -> Option<&[(Value, Value)]> {
@@ -3641,7 +3673,8 @@ pub(crate) trait DisplayFrameManagerCrateExt {
         point: LispCharPos1,
         preserve_display_state: bool,
         defaults: WindowBufferDisplayDefaults,
-    );
+        buffers: &BufferManager,
+    ) -> Result<(), Flow>;
 }
 
 impl DisplayFrameManagerCrateExt for FrameManager {
@@ -3816,9 +3849,10 @@ impl DisplayFrameManagerCrateExt for FrameManager {
         point: LispCharPos1,
         preserve_display_state: bool,
         defaults: WindowBufferDisplayDefaults,
-    ) {
+        buffers: &BufferManager,
+    ) -> Result<(), Flow> {
         let Some(frame_id) = self.find_window_frame_id(window_id) else {
-            return;
+            return Ok(());
         };
         let (fringes_persistent, scroll_bars_persistent) = self
             .get(frame_id)
@@ -3893,39 +3927,27 @@ impl DisplayFrameManagerCrateExt for FrameManager {
         if let Some(next_scroll_bars) = defaults.scroll_bars
             && !scroll_bars_persistent
         {
+            // The buffer install above is GNU's `wset_buffer` before
+            // `set_window_scroll_bars`, so the chrome sum sees the buffer
+            // that is now shown.
+            let chrome = crate::emacs_core::window_cmds::live_geometry::scroll_bar_fit_chrome(
+                self, buffers, frame_id, window_id,
+            )?;
+            let height = match next_scroll_bars.horizontal_height {
+                Some(height) => Value::fixnum(i64::from(height)),
+                None => Value::NIL,
+            };
             let _ = self.set_window_scroll_bars(
                 window_id,
                 next_scroll_bars.vertical_width,
                 next_scroll_bars.vertical_type,
-                next_scroll_bars.horizontal_height,
+                &height,
                 next_scroll_bars.horizontal_type,
                 false,
-            );
+                chrome,
+            )?;
         }
-    }
-}
-
-/// Chrome lines subtracted by GNU's horizontal scroll-bar fit
-/// (`window.c:8793-8796`): tab, header, and mode line. A minibuffer has
-/// none. Before redisplay measures a requested line, GNU estimates one
-/// canonical line; this uses that estimate when the snapshot has no
-/// positive chrome.
-fn fit_scroll_bar_chrome_pixels(frame: &Frame, window_id: WindowId, is_minibuffer: bool) -> i64 {
-    if is_minibuffer {
-        return 0;
-    }
-    let measured = frame
-        .redisplay_snapshot(window_id)
-        .map(|snapshot| {
-            snapshot.mode_line_height.max(0)
-                + snapshot.header_line_height.max(0)
-                + snapshot.tab_line_height.max(0)
-        })
-        .unwrap_or(0);
-    if measured > 0 {
-        measured
-    } else {
-        frame.char_height.max(1.0) as i64
+        Ok(())
     }
 }
 
@@ -3989,12 +4011,12 @@ pub(crate) fn replace_redisplay_cache_for_test(
     frame: &mut Frame,
     snapshots: Vec<WindowDisplaySnapshot>,
 ) {
-    frame.redisplay_cache = snapshots
+    let entries: Vec<_> = snapshots
         .into_iter()
         .filter(|snapshot| frame.find_window(snapshot.window_id).is_some())
         .map(|snapshot| (snapshot.window_id, std::sync::Arc::new(snapshot)))
         .collect();
-    frame.scroll_carried_cache.clear();
+    frame.replace_redisplay_cache(entries);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

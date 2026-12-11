@@ -2805,7 +2805,7 @@ fn same_pixel_size_font_change_on_single_window_frame_without_minibuffer_invalid
             window_id: root_id,
             ..Default::default()
         });
-        frame.redisplay_cache.insert(root_id, snapshot.clone());
+        frame.insert_redisplay_cache_entry(root_id, snapshot.clone());
         frame.scroll_carried_cache.insert(root_id, snapshot);
         if let Some(root) = frame.find_window_mut(root_id) {
             root.set_window_end_from_positions(
@@ -2854,7 +2854,7 @@ fn same_pixel_size_font_change_on_single_window_frame_without_minibuffer_invalid
         "inhibited font change must preserve frame pixel allocation"
     );
     assert!(
-        frame.redisplay_cache.get(&root_id).is_none(),
+        frame.redisplay_cache_get(root_id).is_none(),
         "font change at unchanged pixel size must clear redisplay_cache"
     );
     assert!(

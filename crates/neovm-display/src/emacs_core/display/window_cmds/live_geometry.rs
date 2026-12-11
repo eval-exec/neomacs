@@ -238,6 +238,41 @@ pub(crate) fn scroll_bar_height_fits(
     )
 }
 
+/// Sum of the live tab, header, and mode lines for one scroll-bar fit.
+///
+/// GNU `WINDOW_{TAB,HEADER,MODE}_LINE_HEIGHT` (`window.h:1020-1043`) is zero
+/// unless the window currently wants that line. A minibuffer wants none, so
+/// this sum is zero there without a separate branch.
+pub(crate) fn scroll_bar_fit_chrome(
+    frames: &FrameManager,
+    buffers: &BufferManager,
+    fid: FrameId,
+    wid: WindowId,
+) -> Result<crate::window::display::ScrollBarFitChrome, Flow> {
+    let mut sum = 0i64;
+    for line in CHROME_LINES {
+        sum = sum.saturating_add(chrome_height_pixels(frames, buffers, fid, wid, line)?);
+    }
+    Ok(crate::window::display::ScrollBarFitChrome(sum))
+}
+
+/// GNU `extract_dimension` (`window.c:8430-8434`). `nil` is the stored
+/// sentinel, reported to the fit check as `None`. Any other value must be an
+/// integer in `0..=INT_MAX`.
+pub(crate) fn extract_optional_dimension(value: &Value) -> Result<Option<i32>, Flow> {
+    if value.is_nil() {
+        return Ok(None);
+    }
+    let n = super::expect_int(value)?;
+    if !(0..=i64::from(i32::MAX)).contains(&n) {
+        return Err(signal(
+            LispCondition::ArgsOutOfRange,
+            vec![*value, Value::fixnum(0), Value::fixnum(i64::from(i32::MAX))],
+        ));
+    }
+    Ok(Some(n as i32))
+}
+
 /// Text-area width of a leaf window in pixels.
 ///
 /// GNU `window_body_width` (`src/window.c:1096-1138`): total minus the right
