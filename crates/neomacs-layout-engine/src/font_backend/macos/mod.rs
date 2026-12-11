@@ -46,11 +46,6 @@ pub(super) enum CandidateScopeKey {
     NativeFallback { base_family: String },
 }
 
-/// Owned key for the built-candidate cache and CoreText enumeration leaf.
-/// `FontCandidateQuery` carries layout/scoring fields (`requested_weight`,
-/// `requested_slant`, `requested_width`, `direction`) that CoreText enumeration
-/// never reads; passing this narrower key directly into `core_text_calls`
-/// guarantees by construction that enumeration cannot depend on unkeyed fields.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum CandidateRequiredKey {
     Any,
@@ -82,6 +77,11 @@ impl CandidateRequiredKey {
     }
 }
 
+/// Owned key for the built-candidate cache and CoreText enumeration leaf.
+/// `FontCandidateQuery` carries layout/scoring fields (`requested_weight`,
+/// `requested_slant`, `requested_width`, `direction`) that CoreText enumeration
+/// never reads; passing this narrower key directly into `core_text_calls`
+/// guarantees by construction that enumeration cannot depend on unkeyed fields.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct CandidateQueryKey {
     pub(super) scope: CandidateScopeKey,

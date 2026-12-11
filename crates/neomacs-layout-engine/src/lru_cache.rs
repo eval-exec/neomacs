@@ -115,3 +115,7 @@ impl<K: Eq + std::hash::Hash + Clone, V> BoundedLruCache<K, V> {
         self.head = Some(slot_idx);
     }
 }
+
+#[cfg(test)]
+#[path = "lru_cache/tests/lru_cache_test.rs"]
+mod tests;
