@@ -7,21 +7,25 @@
 use crate::common;
 use common::return_if_neovm_enable_oracle_proptest_not_set;
 
+include!("change_hook_contract.rs");
+
+fn attested(ok: &'static str) -> expect_test::Expect {
+    expect_test::Expect {
+        position: expect_test::Position {
+            file: file!(),
+            line: line!(),
+            column: column!(),
+        },
+        data: Box::leak(format!("{ok:?}").into_boxed_str()),
+        indent: false,
+    }
+}
+
 #[test]
 fn overlay_modification_hooks_see_positions_after_before_change() {
     return_if_neovm_enable_oracle_proptest_not_set!();
     common::assert_oracle_parity_expect(
-        r#"(with-temp-buffer
-             (insert "abcdefghij")
-             (let ((ov (make-overlay 2 5))
-                   (log nil))
-               (overlay-put ov 'modification-hooks
-                            (list (lambda (o after beg end &rest len)
-                                    (setq log (cons (list after beg end (point)) log)))))
-               (add-hook 'before-change-functions
-                         (lambda (b e) (goto-char 1) (insert "XY")) nil t)
-               (delete-region 2 5)
-               (reverse log)))"#,
-        expect_test::expect![[r#""OK ((nil 4 7 3) (t 4 4 3))""#]],
+        OVERLAY_FETCH_AFTER_INSERT,
+        attested(OVERLAY_FETCH_AFTER_INSERT_OK),
     );
 }

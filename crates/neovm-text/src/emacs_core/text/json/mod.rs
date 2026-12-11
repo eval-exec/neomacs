@@ -1579,9 +1579,11 @@ pub fn builtin_json_insert<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalR
             let _ = edit.buffers.insert_into_buffer(current_id, &json);
         } else {
             let bytes = neovm_value::heap_types::LispString::from_unibyte_slice(json.as_bytes());
-            let _ = edit
-                .buffers
-                .insert_lisp_string_into_buffer(current_id, &bytes);
+            let _ = neovm_edit::emacs_core::editfns::ModificationLease::insert_storage(
+                &mut edit.buffers,
+                current_id,
+                &bytes,
+            );
         }
         change
     };
