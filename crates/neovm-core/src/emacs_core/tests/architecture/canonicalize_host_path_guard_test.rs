@@ -16,10 +16,26 @@
 //! The walk is `crates/<name>/src` for each direct workspace member. Nested
 //! crate directories and `build.rs` are outside it. Today's `build.rs`
 //! canonicalizations compare a workspace root with `git rev-parse` or serve
-//! tooling; they do not feed a path into Lisp. `include!(concat!(env!("OUT_DIR"),
-//! ...))` is a generated binding, not a sibling source file, so it is not an
-//! escape. A `#[path]` or `include!("...")` that resolves outside `src/`
-//! without a `cfg(test)` / `test-support` gate fails this guard.
+//! tooling; they do not feed a path into Lisp.
+//!
+//! A file is skipped only when it is proven test-only: a walk from the crate
+//! roots (`src/lib.rs`, `src/main.rs`, `src/bin/<name>.rs`, and
+//! `src/bin/<name>/main.rs`) reaches it, and the production walk, which stops
+//! at test gates, does not. A file no root reaches is scanned. Inline modules
+//! resolve their children from the module path, and `mod` / `include!` items
+//! nested in macro bodies are parsed. A macro body that hides one of those
+//! items and does not parse fails closed, except an unexpanded `macro_rules`
+//! template (it contains `$`).
+//!
+//! `include!(concat!(env!("OUT_DIR"), ...))` is a generated binding, not a
+//! sibling source file, so it is not an escape. Any other `include!` whose
+//! argument is not a string literal fails closed. A `#[path]` or
+//! `include!("...")` that resolves outside `src/` without a `cfg(test)` /
+//! `test-support` gate fails this guard when the declaring file is production
+//! or is an unreached file that is not a test path, and so does
+//! `#[cfg_attr(..., path = ...)]`. An unreached file under `tests/` is not a
+//! crate module (trybuild inputs live there); it is scanned, and its paths
+//! are not product edges.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
@@ -238,6 +254,24 @@ fn nested_metas(list: &syn::MetaList) -> Option<Vec<syn::Meta>> {
         .map(|items| items.into_iter().collect())
 }
 
+fn cfg_attr_sets_path(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path().is_ident("cfg_attr")
+            && match &attr.meta {
+                syn::Meta::List(list) => tokens_contain_ident(&list.tokens, "path"),
+                syn::Meta::Path(_) | syn::Meta::NameValue(_) => false,
+            }
+    })
+}
+
+fn tokens_contain_ident(stream: &proc_macro2::TokenStream, name: &str) -> bool {
+    stream.clone().into_iter().any(|tree| match tree {
+        proc_macro2::TokenTree::Ident(ident) => ident.unraw() == name,
+        proc_macro2::TokenTree::Group(group) => tokens_contain_ident(&group.stream(), name),
+        proc_macro2::TokenTree::Punct(_) | proc_macro2::TokenTree::Literal(_) => false,
+    })
+}
+
 fn path_attr_literal(attrs: &[syn::Attribute]) -> Option<String> {
     let attr = attrs.iter().find(|attr| attr.path().is_ident("path"))?;
     // `#[path = "file.rs"]` is a name-value meta. `parse_args` only reads
@@ -274,16 +308,14 @@ fn normalize_lexical(path: PathBuf) -> PathBuf {
 
 /// Directory that holds `current_file`'s child modules.
 ///
-/// `mod.rs` and a crate root (`src/lib.rs`, `src/main.rs`) keep children in
-/// the same directory. Every other file keeps them in a directory named
-/// after its stem. `src/bin/<name>.rs` is a crate root whose children live
-/// in `src/bin/<name>/`, which is the stem rule, so it stays on that path.
+/// `mod.rs`, `src/lib.rs`, `src/main.rs`, and a cargo bin root
+/// `src/bin/<name>/main.rs` keep children in the same directory. Every other
+/// file keeps them in a directory named after its stem. `src/bin/<name>.rs`
+/// is a crate root whose children live in `src/bin/<name>/`, which is the
+/// stem rule, so it stays on that path.
 fn module_directory(current_file: &Path) -> PathBuf {
     let dir = current_file.parent().unwrap_or(current_file).to_path_buf();
-    let name = current_file.file_name().and_then(|name| name.to_str());
-    let crate_root = name.is_some_and(|name| name == "lib.rs" || name == "main.rs")
-        && dir.file_name().is_some_and(|parent| parent == "src");
-    if name.is_some_and(|name| name == "mod.rs") || crate_root {
+    if children_live_beside_file(current_file) {
         return dir;
     }
     let mut beside = dir;
@@ -291,6 +323,57 @@ fn module_directory(current_file: &Path) -> PathBuf {
         beside.push(stem);
     }
     beside
+}
+
+fn children_live_beside_file(current_file: &Path) -> bool {
+    let Some(name) = current_file.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if name == "mod.rs" {
+        return true;
+    }
+    let Some(parent) = current_file.parent() else {
+        return false;
+    };
+    if (name == "lib.rs" || name == "main.rs") && parent.file_name().is_some_and(|dir| dir == "src")
+    {
+        return true;
+    }
+    // `src/bin/<name>/main.rs`: cargo's bin root. Children live in `<name>/`.
+    name == "main.rs"
+        && parent
+            .parent()
+            .and_then(|grand| grand.file_name())
+            .is_some_and(|grand| grand == "bin")
+}
+
+/// Crate roots the declaration walk seeds. `bin/<name>.rs` and
+/// `bin/<name>/main.rs` are cargo bin targets; a nested `main.rs` is not.
+fn workspace_relative_is_test_path(workspace_relative: &str) -> bool {
+    let relative = workspace_relative
+        .split_once("/src/")
+        .map(|(_, rest)| rest)
+        .unwrap_or(workspace_relative);
+    relative.split('/').any(|component| component == "tests")
+        || relative
+            .rsplit('/')
+            .next()
+            .is_some_and(|name| name.starts_with("test_"))
+}
+
+fn is_declaration_root(relative: &str) -> bool {
+    if relative == "lib.rs" || relative == "main.rs" {
+        return true;
+    }
+    let Some(rest) = relative.strip_prefix("bin/") else {
+        return false;
+    };
+    if !rest.contains('/') {
+        return true;
+    }
+    let mut parts = rest.split('/');
+    let _crate_name = parts.next();
+    parts.next() == Some("main.rs") && parts.next().is_none()
 }
 
 fn resolve_mod_file(current_file: &Path, mod_name: &str, path_lit: Option<&str>) -> PathBuf {
@@ -341,26 +424,98 @@ impl DeclWalk {
             detail: rendered,
         });
     }
+
+    fn note_opaque_macro(&mut self) {
+        self.escapes.push(SourceEscape {
+            parent_key: self.current_key.clone(),
+            test_only: self.test_only,
+            detail: "macro hides mod or include!".to_string(),
+        });
+    }
+
+    fn note_include(&mut self, tokens: &proc_macro2::TokenStream) {
+        if is_explicit_out_dir_include(tokens) {
+            return;
+        }
+        if let Some(relative) = plain_include_literal(tokens) {
+            if relative.contains("OUT_DIR") {
+                return;
+            }
+            let dir = self
+                .current_key
+                .parent()
+                .unwrap_or(&self.current_key)
+                .to_path_buf();
+            self.note_target(dir.join(&relative), format!("include!(\"{relative}\")"));
+            return;
+        }
+        self.escapes.push(SourceEscape {
+            parent_key: self.current_key.clone(),
+            test_only: self.test_only,
+            detail: "include!(<non-literal>)".to_string(),
+        });
+    }
+
+    fn walk_macro_groups(&mut self, stream: &proc_macro2::TokenStream) {
+        for tree in stream.clone() {
+            let proc_macro2::TokenTree::Group(group) = tree else {
+                continue;
+            };
+            let inner = group.stream();
+            let try_parse = group.delimiter() == proc_macro2::Delimiter::Brace
+                && (flat_has_mod_item(&inner) || flat_has_include_bang(&inner))
+                && !stream_has_dollar(&inner);
+            if try_parse {
+                match syn::parse2::<syn::File>(inner.clone()) {
+                    Ok(file) => {
+                        for item in &file.items {
+                            self.visit_item(item);
+                        }
+                    }
+                    Err(_) => self.note_opaque_macro(),
+                }
+                continue;
+            }
+            self.walk_macro_groups(&inner);
+        }
+    }
 }
 
 impl<'ast> Visit<'ast> for DeclWalk {
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
-        let saved = self.test_only;
+        let saved_test = self.test_only;
+        let saved_key = self.current_key.clone();
         if attrs_are_test_only(&node.attrs) {
             self.test_only = true;
         }
+        let mod_name = node.ident.unraw().to_string();
+        if cfg_attr_sets_path(&node.attrs) {
+            self.escapes.push(SourceEscape {
+                parent_key: saved_key.clone(),
+                test_only: self.test_only,
+                detail: format!("cfg_attr sets path on mod {mod_name}"),
+            });
+        }
         let path_lit = path_attr_literal(&node.attrs);
         if node.content.is_none() || path_lit.is_some() {
-            let target = resolve_mod_file(
-                &self.current_key,
-                &node.ident.to_string(),
-                path_lit.as_deref(),
-            );
-            let rendered = path_lit.unwrap_or_else(|| format!("mod {}", node.ident));
+            let target = resolve_mod_file(&saved_key, &mod_name, path_lit.as_deref());
+            let rendered = path_lit
+                .clone()
+                .unwrap_or_else(|| format!("mod {mod_name}"));
             self.note_target(target, rendered);
         }
-        syn::visit::visit_item_mod(self, node);
-        self.test_only = saved;
+        if let Some((_, items)) = &node.content {
+            self.current_key = if let Some(relative) = &path_lit {
+                resolve_mod_file(&saved_key, &mod_name, Some(relative))
+            } else {
+                module_directory(&saved_key).join(format!("{mod_name}.rs"))
+            };
+            for item in items {
+                self.visit_item(item);
+            }
+            self.current_key = saved_key;
+        }
+        self.test_only = saved_test;
     }
 
     fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
@@ -373,32 +528,169 @@ impl<'ast> Visit<'ast> for DeclWalk {
     }
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        let is_include = mac
+        let name = mac
             .path
             .segments
             .last()
-            .is_some_and(|segment| segment.ident == "include");
-        if is_include {
-            if let Some(proc_macro2::TokenTree::Literal(lit)) =
-                mac.tokens.clone().into_iter().next()
-            {
-                let text = lit.to_string();
-                let relative = text.trim().trim_matches('"');
-                if !relative.is_empty() && !relative.contains("OUT_DIR") {
-                    let dir = self.current_key.parent().unwrap_or(&self.current_key);
-                    self.note_target(dir.join(relative), format!("include!(\"{relative}\")"));
-                }
-            }
+            .map(|segment| segment.ident.unraw().to_string())
+            .unwrap_or_default();
+        if name == "include" {
+            self.note_include(&mac.tokens);
+            return;
         }
-        syn::visit::visit_macro(self, mac);
+        self.walk_macro_groups(&mac.tokens);
     }
+}
+
+fn plain_include_literal(tokens: &proc_macro2::TokenStream) -> Option<String> {
+    let meaningful: Vec<_> = tokens
+        .clone()
+        .into_iter()
+        .filter(
+            |tree| !matches!(tree, proc_macro2::TokenTree::Punct(punct) if punct.as_char() == ','),
+        )
+        .collect();
+    if meaningful.len() != 1 {
+        return None;
+    }
+    let proc_macro2::TokenTree::Literal(lit) = &meaningful[0] else {
+        return None;
+    };
+    let value = syn::parse_str::<syn::LitStr>(&lit.to_string())
+        .ok()?
+        .value();
+    if value.is_empty() { None } else { Some(value) }
+}
+
+/// `concat!(env!("OUT_DIR"), <string literals>...)`, the generated-binding shape.
+fn is_explicit_out_dir_include(tokens: &proc_macro2::TokenStream) -> bool {
+    let trees: Vec<_> = tokens.clone().into_iter().collect();
+    if trees.len() != 3 {
+        return false;
+    }
+    let proc_macro2::TokenTree::Ident(name) = &trees[0] else {
+        return false;
+    };
+    if name.unraw() != "concat" {
+        return false;
+    }
+    let proc_macro2::TokenTree::Punct(bang) = &trees[1] else {
+        return false;
+    };
+    if bang.as_char() != '!' {
+        return false;
+    }
+    let proc_macro2::TokenTree::Group(group) = &trees[2] else {
+        return false;
+    };
+    if group.delimiter() != proc_macro2::Delimiter::Parenthesis {
+        return false;
+    }
+    out_dir_concat_args(&group.stream())
+}
+
+fn out_dir_concat_args(stream: &proc_macro2::TokenStream) -> bool {
+    let trees: Vec<_> = stream.clone().into_iter().collect();
+    if trees.len() < 4 {
+        return false;
+    }
+    let proc_macro2::TokenTree::Ident(env_name) = &trees[0] else {
+        return false;
+    };
+    if env_name.unraw() != "env" {
+        return false;
+    }
+    let proc_macro2::TokenTree::Punct(bang) = &trees[1] else {
+        return false;
+    };
+    if bang.as_char() != '!' {
+        return false;
+    }
+    let proc_macro2::TokenTree::Group(group) = &trees[2] else {
+        return false;
+    };
+    if group.delimiter() != proc_macro2::Delimiter::Parenthesis {
+        return false;
+    }
+    let inner: Vec<_> = group.stream().into_iter().collect();
+    let Some(proc_macro2::TokenTree::Literal(lit)) = inner.first() else {
+        return false;
+    };
+    if inner.len() != 1 {
+        return false;
+    }
+    let Ok(text) = syn::parse_str::<syn::LitStr>(&lit.to_string()) else {
+        return false;
+    };
+    if text.value() != "OUT_DIR" {
+        return false;
+    }
+    let mut index = 3;
+    let mut saw_literal = false;
+    while index < trees.len() {
+        let proc_macro2::TokenTree::Punct(comma) = &trees[index] else {
+            return false;
+        };
+        if comma.as_char() != ',' {
+            return false;
+        }
+        index += 1;
+        if index == trees.len() {
+            return saw_literal;
+        }
+        let proc_macro2::TokenTree::Literal(lit) = &trees[index] else {
+            return false;
+        };
+        if syn::parse_str::<syn::LitStr>(&lit.to_string()).is_err() {
+            return false;
+        }
+        saw_literal = true;
+        index += 1;
+    }
+    saw_literal
+}
+
+fn stream_has_dollar(stream: &proc_macro2::TokenStream) -> bool {
+    stream.clone().into_iter().any(|tree| match tree {
+        proc_macro2::TokenTree::Punct(punct) => punct.as_char() == '$',
+        proc_macro2::TokenTree::Group(group) => stream_has_dollar(&group.stream()),
+        proc_macro2::TokenTree::Ident(_) | proc_macro2::TokenTree::Literal(_) => false,
+    })
+}
+
+fn flat_has_mod_item(stream: &proc_macro2::TokenStream) -> bool {
+    let trees: Vec<_> = stream.clone().into_iter().collect();
+    trees.iter().enumerate().any(|(index, tree)| {
+        let proc_macro2::TokenTree::Ident(ident) = tree else {
+            return false;
+        };
+        if ident.unraw() != "mod" {
+            return false;
+        }
+        !trees.get(index.wrapping_sub(1)).is_some_and(|previous| {
+            matches!(previous, proc_macro2::TokenTree::Punct(punct) if punct.as_char() == ':' || punct.as_char() == '.')
+        })
+    })
+}
+
+fn flat_has_include_bang(stream: &proc_macro2::TokenStream) -> bool {
+    let trees: Vec<_> = stream.clone().into_iter().collect();
+    trees.iter().enumerate().any(|(index, tree)| {
+        let proc_macro2::TokenTree::Ident(ident) = tree else {
+            return false;
+        };
+        ident.unraw() == "include"
+            && trees.get(index + 1).is_some_and(|next| {
+                matches!(next, proc_macro2::TokenTree::Punct(punct) if punct.as_char() == '!')
+            })
+    })
 }
 
 struct DeclGraph {
     /// Workspace-relative files reachable from a crate root without a test gate.
     production: HashSet<String>,
-    /// Workspace-relative files that are `is_test_path` and reached only
-    /// through a test gate. Those are the only path-named files the guard skips.
+    /// Files a crate-root walk can reach and the production walk cannot.
+    /// The guard skips these and nothing else. A file no root reaches is scanned.
     test_only_skips: HashSet<String>,
     escapes: Vec<String>,
 }
@@ -421,7 +713,6 @@ fn declaration_graph(files: &[ProductionSourceFile]) -> DeclGraph {
     }
     let mut edges: HashMap<PathBuf, Vec<DeclEdge>> = HashMap::new();
     let mut raw_escapes = Vec::new();
-    let mut declared: HashSet<PathBuf> = HashSet::new();
     for file in files {
         let source = std::fs::read_to_string(&file.path).unwrap_or_else(|error| {
             panic!("read {}: {error}", file.path.display());
@@ -438,23 +729,18 @@ fn declaration_graph(files: &[ProductionSourceFile]) -> DeclGraph {
             escapes: Vec::new(),
         };
         walk.visit_file(&parsed);
-        for edge in &walk.edges {
-            declared.insert(edge.child_key.clone());
-        }
         raw_escapes.append(&mut walk.escapes);
         edges.insert(key, walk.edges);
     }
 
-    let mut production: HashSet<PathBuf> = HashSet::new();
-    let mut queue: VecDeque<PathBuf> = files
+    let roots: VecDeque<PathBuf> = files
         .iter()
-        .filter(|file| {
-            file.relative == "lib.rs"
-                || file.relative == "main.rs"
-                || (file.relative.starts_with("bin/") && !file.relative[4..].contains('/'))
-        })
+        .filter(|file| is_declaration_root(&file.relative))
         .map(|file| normalize_lexical(file.path.clone()))
         .collect();
+
+    let mut production: HashSet<PathBuf> = HashSet::new();
+    let mut queue = roots.clone();
     while let Some(parent) = queue.pop_front() {
         if !production.insert(parent.clone()) {
             continue;
@@ -466,21 +752,46 @@ fn declaration_graph(files: &[ProductionSourceFile]) -> DeclGraph {
         }
     }
 
+    let mut test_reachable: HashSet<PathBuf> = HashSet::new();
+    let mut queue = roots;
+    while let Some(parent) = queue.pop_front() {
+        if !test_reachable.insert(parent.clone()) {
+            continue;
+        }
+        for edge in edges.get(&parent).into_iter().flatten() {
+            queue.push_back(edge.child_key.clone());
+        }
+    }
+
     let mut test_only_skips = HashSet::new();
     for file in files {
-        if !file.is_test_path() {
-            continue;
-        }
         let key = normalize_lexical(file.path.clone());
-        if production.contains(&key) || !declared.contains(&key) {
-            continue;
+        if test_reachable.contains(&key) && !production.contains(&key) {
+            test_only_skips.insert(file.workspace_relative());
         }
-        test_only_skips.insert(file.workspace_relative());
     }
 
     let escapes = raw_escapes
         .into_iter()
-        .filter(|escape| production.contains(&escape.parent_key) && !escape.test_only)
+        .filter(|escape| {
+            if escape.test_only {
+                return false;
+            }
+            if production.contains(&escape.parent_key) {
+                return true;
+            }
+            // Proven test-only: the second walk reached it and production did not.
+            if test_reachable.contains(&escape.parent_key) {
+                return false;
+            }
+            // Unreached. A test-path file that no crate root names is not a
+            // module (trybuild inputs live under `src/**/tests/`). It is still
+            // scanned for canonicalize. An unreached file that is not a test
+            // path fails closed: the graph missed a production file.
+            by_key
+                .get(&escape.parent_key)
+                .is_none_or(|parent| !workspace_relative_is_test_path(parent))
+        })
         .map(|escape| {
             let parent = by_key
                 .get(&escape.parent_key)
@@ -602,10 +913,10 @@ fn architecture_canonicalize_host_path_guard() {
 
     for file in files {
         let relative = file.workspace_relative();
+        if graph.test_only_skips.contains(&relative) {
+            continue;
+        }
         if file.is_test_path() {
-            if graph.test_only_skips.contains(&relative) {
-                continue;
-            }
             scanned_test_paths.push(relative.clone());
         }
         if relative == SEAM_OWNER_SUFFIX {
@@ -640,11 +951,27 @@ fn architecture_canonicalize_host_path_guard() {
     for required in [
         "neovm-core/src/emacs_core/tests/compat_regressions/mod.rs",
         "neovm-value/src/tagged/gc/mutator_registration/restricted_lisp/test_support.rs",
+        // Cargo bin roots. `src/bin/<name>/main.rs` is not `src/main.rs`, and its
+        // children live beside `main.rs`.
+        "neomacs/src/bin/cmdproxy/main.rs",
+        "neomacs/src/bin/runneomacs/main.rs",
+        // `std::cfg_select!` arms in the video platform module are real items.
+        "neomacs-video/src/platform/windows.rs",
+        "neomacs-video/src/platform/linux/mod.rs",
     ] {
         assert!(
             graph.production.contains(required),
             "path-named production module {required} is not reachable from a crate root"
         );
+        assert!(
+            !graph.test_only_skips.contains(required),
+            "path-named production module {required} was skipped; declaring mod is not cfg(test)"
+        );
+    }
+    for required in [
+        "neovm-core/src/emacs_core/tests/compat_regressions/mod.rs",
+        "neovm-value/src/tagged/gc/mutator_registration/restricted_lisp/test_support.rs",
+    ] {
         assert!(
             scanned_test_paths.iter().any(|path| path == required),
             "path-named production module {required} was skipped; declaring mod is not cfg(test)"
@@ -654,5 +981,223 @@ fn architecture_canonicalize_host_path_guard() {
         unexpected.is_empty(),
         "production code must call neovm_value::system_vocab::host_path::canonicalize_host_path instead of raw canonicalize:\n{}",
         unexpected.join("\n")
+    );
+}
+
+fn graph_from_sources(crate_dir: &str, sources: &[(&str, &str)]) -> DeclGraph {
+    let directory =
+        neomacs_test_env::TestScratchDir::new("canonicalize-decl-graph").expect("temp crate");
+    let src = directory.path().join("src");
+    let mut files = Vec::new();
+    for (relative, body) in sources {
+        // A loop variable is not a path literal. The absolute constructor is
+        // required: the scratch-owner index only accepts a nested-block
+        // `RelativeTestPath::new` when the path is crate-absolute.
+        let child = ::neomacs_test_env::RelativeTestPath::new(relative).expect("relative module");
+        let path = src.join(&child);
+        let parent = path.parent().expect("module parent");
+        std::fs::create_dir_all(parent).expect("create module directory");
+        std::fs::write(&path, body).expect("write module");
+        files.push(ProductionSourceFile {
+            crate_dir: crate_dir.to_owned(),
+            path,
+            relative: (*relative).to_owned(),
+        });
+    }
+    declaration_graph(&files)
+}
+
+/// Generated shapes from the r4 probe: bin roots, inline modules, and a
+/// non-literal `include!`. The trees exist only in the test process.
+#[test]
+fn architecture_canonicalize_declaration_graph_probes() {
+    let p1 = graph_from_sources(
+        "p1",
+        &[
+            (
+                "bin/cmdproxy/main.rs",
+                "#[path = \"tests/zz_probe1.rs\"]\nmod zz_probe1;\nfn main() {}\n",
+            ),
+            (
+                "bin/cmdproxy/tests/zz_probe1.rs",
+                "fn hit() { let _ = std::path::Path::new(\".\").canonicalize(); }\n",
+            ),
+        ],
+    );
+    assert!(
+        p1.production.contains("p1/src/bin/cmdproxy/main.rs"),
+        "bin/<name>/main.rs is a crate root"
+    );
+    assert!(
+        p1.production
+            .contains("p1/src/bin/cmdproxy/tests/zz_probe1.rs"),
+        "ungated #[path] under cmdproxy is production: {:?}",
+        p1.production
+    );
+    assert!(
+        !p1.test_only_skips
+            .iter()
+            .any(|path| path.ends_with("zz_probe1.rs")),
+        "P1 was skipped: {:?}",
+        p1.test_only_skips
+    );
+
+    let p7 = graph_from_sources(
+        "p7",
+        &[
+            ("bin/tool/main.rs", "mod helper;\nfn main() {}\n"),
+            ("bin/tool/helper.rs", "pub mod test_support;\n"),
+            (
+                "bin/tool/helper/test_support.rs",
+                "fn hit() { let _ = std::path::Path::new(\".\").canonicalize(); }\n",
+            ),
+        ],
+    );
+    assert!(
+        p7.production
+            .contains("p7/src/bin/tool/helper/test_support.rs"),
+        "ungated test_support under a bin helper is production: prod={:?} skipped={:?}",
+        p7.production,
+        p7.test_only_skips
+    );
+    assert!(
+        !p7.test_only_skips
+            .iter()
+            .any(|path| path.ends_with("test_support.rs")),
+        "P7 was skipped: {:?}",
+        p7.test_only_skips
+    );
+
+    let p9 = graph_from_sources(
+        "p9",
+        &[
+            ("lib.rs", "pub mod a { pub mod b; }\n"),
+            ("a/b.rs", "pub mod test_helpers;\n"),
+            (
+                "a/b/test_helpers.rs",
+                "fn hit() { let _ = std::path::Path::new(\".\").canonicalize(); }\n",
+            ),
+        ],
+    );
+    assert!(
+        p9.production.contains("p9/src/a/b.rs"),
+        "inline `mod a {{ mod b; }}` must reach a/b.rs: {:?}",
+        p9.production
+    );
+    assert!(
+        p9.production.contains("p9/src/a/b/test_helpers.rs"),
+        "ungated test_helpers under an inline module is production: {:?}",
+        p9.production
+    );
+    assert!(
+        !p9.test_only_skips
+            .iter()
+            .any(|path| path.ends_with("test_helpers.rs")),
+        "P9 was skipped: {:?}",
+        p9.test_only_skips
+    );
+
+    let p3 = graph_from_sources(
+        "p3",
+        &[(
+            "lib.rs",
+            "include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/outside/p3.rs\"));\n",
+        )],
+    );
+    assert!(
+        p3.escapes
+            .iter()
+            .any(|escape| escape.contains("non-literal")),
+        "P3 concat!(env!(CARGO_MANIFEST_DIR)) must fail closed: {:?}",
+        p3.escapes
+    );
+
+    let out_dir = graph_from_sources(
+        "out_dir",
+        &[(
+            "lib.rs",
+            "include!(concat!(env!(\"OUT_DIR\"), \"/generated.rs\"));\n",
+        )],
+    );
+    assert!(
+        out_dir.escapes.is_empty(),
+        "concat!(env!(OUT_DIR), ...) is a generated binding: {:?}",
+        out_dir.escapes
+    );
+
+    let p8 = graph_from_sources(
+        "p8",
+        &[
+            (
+                "lib.rs",
+                "#[cfg_attr(not(test), path = \"tests/p8.rs\")]\nmod p8;\n\
+                 #[cfg(test)]\n#[path = \"tests/p8.rs\"]\nmod p8_tests;\n",
+            ),
+            (
+                "tests/p8.rs",
+                "fn hit() { let _ = std::path::Path::new(\".\").canonicalize(); }\n",
+            ),
+        ],
+    );
+    assert!(
+        p8.escapes.iter().any(|escape| escape.contains("cfg_attr")),
+        "cfg_attr path must fail closed: {:?}",
+        p8.escapes
+    );
+
+    let missed = graph_from_sources(
+        "missed",
+        &[
+            ("lib.rs", "fn lib() {}\n"),
+            (
+                "helper.rs",
+                "include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/outside.rs\"));\n",
+            ),
+        ],
+    );
+    assert!(
+        missed
+            .escapes
+            .iter()
+            .any(|escape| escape.contains("non-literal")),
+        "an unreached non-test file must fail closed: {:?}",
+        missed.escapes
+    );
+
+    let gated = graph_from_sources(
+        "gated",
+        &[
+            ("lib.rs", "#[cfg(test)]\nmod helper;\n"),
+            (
+                "helper.rs",
+                "fn hit() { let _ = std::path::Path::new(\".\").canonicalize(); }\n",
+            ),
+        ],
+    );
+    assert!(
+        gated.test_only_skips.contains("gated/src/helper.rs"),
+        "cfg(test) module is proven test-only: skipped={:?} prod={:?}",
+        gated.test_only_skips,
+        gated.production
+    );
+    assert!(!gated.production.contains("gated/src/helper.rs"));
+
+    let orphan = graph_from_sources(
+        "orphan",
+        &[
+            ("lib.rs", "fn lib() {}\n"),
+            (
+                "tests/orphan.rs",
+                "fn hit() { let _ = std::path::Path::new(\".\").canonicalize(); }\n",
+            ),
+        ],
+    );
+    assert!(
+        !orphan
+            .test_only_skips
+            .iter()
+            .any(|path| path.ends_with("orphan.rs")),
+        "a file reached from no root stays scanned: {:?}",
+        orphan.test_only_skips
     );
 }
