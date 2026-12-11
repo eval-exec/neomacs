@@ -151,7 +151,10 @@ fn measure_then_capture_next_leaf(source: ChromeSource) {
             face_attempt,
             &mut snapshot,
             body_completion,
-            crate::display_status_line::WindowChromeEvalMode::Converging { captured: None },
+            crate::display_status_line::WindowChromeEvalMode::Converging {
+                captured: None,
+                count_capture: false,
+            },
             &mut saved_force_start_point,
         ),
         request,

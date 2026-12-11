@@ -63,6 +63,13 @@ pub(crate) enum FrameRelayoutRequest {
         before: u64,
         after: u64,
     },
+    /// A cold image was sized outside the walk. The attempt that measured the
+    /// placeholder extent is discarded. `pass` distinguishes each decode so
+    /// one window can size a later image without looking like a repeated cause.
+    PendingImageGeometry {
+        window_id: DisplayWindowId,
+        pass: u8,
+    },
 }
 
 /// Grouping key for bounding repeated identical relayout causes within one
@@ -85,6 +92,7 @@ enum RelayoutCauseKey {
     DisplayWhenAnswerChanged(DisplayWindowId),
     WindowTopologyChanged,
     FaceRealizationInputsChanged,
+    PendingImageGeometry(DisplayWindowId, u8),
 }
 
 fn chrome_metrics_bits(metrics: WindowChromeMetrics) -> [u32; 3] {
@@ -122,6 +130,9 @@ impl FrameRelayoutRequest {
             Self::FaceRealizationInputsChanged { .. } => {
                 RelayoutCauseKey::FaceRealizationInputsChanged
             }
+            Self::PendingImageGeometry { window_id, pass } => {
+                RelayoutCauseKey::PendingImageGeometry(window_id, pass)
+            }
         }
     }
 
@@ -153,7 +164,8 @@ impl FrameRelayoutRequest {
             Self::WindowChromeInputsChanged { .. }
             | Self::PostWalkDisplayWhenInputsChanged { .. }
             | Self::FaceRealizationInputsChanged { .. }
-            | Self::SourceOnlyRetry { .. } => 1,
+            | Self::SourceOnlyRetry { .. }
+            | Self::PendingImageGeometry { .. } => 1,
             Self::FrameTabBar { .. } | Self::WindowTopologyChanged { .. } => 2,
             Self::WindowChrome { .. }
             | Self::LogicalInputsChanged { .. }

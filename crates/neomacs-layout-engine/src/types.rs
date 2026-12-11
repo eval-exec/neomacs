@@ -182,14 +182,16 @@ impl std::fmt::Debug for SharedImageCatalog {
 }
 
 /// Nonblocking collector for cold `ImageLookup::Pending` requests observed
-/// during a `SynchronousQuery` layout walk.
+/// during a layout walk.
 ///
 /// Layout walks borrow Lisp `&Value`s while Main holds its QSBR pin, so they
-/// must never block inside `DisplayHost::resolve_image_sync`. Instead, a
-/// synchronous query walk records any pending image requests here, and
-/// `LayoutEngine::query_window_for_purpose` resolves them outside layout via
+/// must never block inside `DisplayHost::resolve_image_sync`. A synchronous
+/// query, a redisplay, or a snapshot records pending requests here.
+/// `LayoutEngine` resolves them outside the walk via
 /// `Context::image_host_resolve_sync` (which suspends QSBR reclaim across the
-/// blocking host wait) before retrying the layout pass.
+/// blocking host wait) and retries the frame before publishing the
+/// placeholder extent. That is GNU `lookup_image` sizing the image before
+/// `display_line` keeps the row (`src/image.c`).
 #[derive(Clone, Default)]
 pub struct PendingSyncImageQueue(
     std::rc::Rc<

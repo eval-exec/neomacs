@@ -774,7 +774,8 @@ impl BufferSourceOutputSetup {
                 evaluator.owned_root_retainer(),
             ),
             params.overline_margin,
-        );
+        )
+        .with_pending_sync_images(params.pending_sync_images.clone());
         let measured = render_or_retain_window_chrome(
             output.reborrow(),
             &mut emitter,
@@ -1171,7 +1172,8 @@ impl BufferSourceOutputSetup {
                     evaluator.owned_root_retainer(),
                 ),
                 params.overline_margin,
-            );
+            )
+            .with_pending_sync_images(params.pending_sync_images.clone());
 
             // Install retained body rows verbatim (already bidi-finalized), with
             // the prior cursor decoration stripped — the new cursor is set below.
@@ -1592,7 +1594,8 @@ impl BufferSourceOutputSetup {
                     evaluator.owned_root_retainer(),
                 ),
                 params.overline_margin,
-            );
+            )
+            .with_pending_sync_images(params.pending_sync_images.clone());
 
             // Redisplay positions: window_end is the LAST visible row.
             //  - SCROLL: reused rows sit ABOVE the exposed (bottom) rows, so the
@@ -2342,7 +2345,8 @@ impl BufferSourceOutputSetup {
                 evaluator.owned_root_retainer(),
             ),
             params.overline_margin,
-        );
+        )
+        .with_pending_sync_images(params.pending_sync_images.clone());
         let mut output_emitter = output_emitter;
         let redisplay_positions = walk_setup.install_body(
             output.reborrow(),

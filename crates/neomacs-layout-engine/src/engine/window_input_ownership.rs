@@ -173,9 +173,7 @@ pub(super) fn resolve_window_display_source_params_legacy(
         .local_display_host_ref()
         .and_then(|host| host.image_catalog_shared())
         .map(crate::types::SharedImageCatalog);
-    params.pending_sync_images = matches!(purpose, WindowLayoutWalkPurpose::SynchronousQuery(_))
-        .then(|| pending_sync_images.cloned())
-        .flatten();
+    params.pending_sync_images = pending_sync_images_for_walk(purpose, pending_sync_images);
     keep_row_cursor_for_text_overlay_arrows(evaluator, &mut params);
     let params = &params;
 
@@ -373,9 +371,7 @@ pub(super) fn resolve_window_display_source_params(
         .local_display_host_ref()
         .and_then(|host| host.image_catalog_shared())
         .map(crate::types::SharedImageCatalog);
-    params.pending_sync_images = matches!(purpose, WindowLayoutWalkPurpose::SynchronousQuery(_))
-        .then(|| pending_sync_images.cloned())
-        .flatten();
+    params.pending_sync_images = pending_sync_images_for_walk(purpose, pending_sync_images);
     keep_row_cursor_for_text_overlay_arrows(evaluator, params);
 
     if matches!(
@@ -424,6 +420,21 @@ pub(super) fn resolve_window_display_source_params(
     params.buffer_begv = 0;
     params.buffer_size = buffer_size;
     WindowDisplaySource::InactiveEchoArea
+}
+
+/// Cold images are sized before publication for redisplay, snapshot, and
+/// synchronous queries. The walk records `Pending`; the frame resolves it
+/// outside the Lisp borrow. Mini-window preparation does not size images.
+fn pending_sync_images_for_walk(
+    purpose: WindowLayoutWalkPurpose,
+    pending_sync_images: Option<&crate::types::PendingSyncImageQueue>,
+) -> Option<crate::types::PendingSyncImageQueue> {
+    match purpose {
+        WindowLayoutWalkPurpose::Redisplay
+        | WindowLayoutWalkPurpose::Snapshot
+        | WindowLayoutWalkPurpose::SynchronousQuery(_) => pending_sync_images.cloned(),
+        WindowLayoutWalkPurpose::MiniPreparation => None,
+    }
 }
 
 #[cfg(test)]
