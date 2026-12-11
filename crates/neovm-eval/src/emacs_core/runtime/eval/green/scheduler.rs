@@ -561,6 +561,17 @@ impl ReservedServiceSlice {
     pub fn requester(&self) -> ThreadKey {
         self.requester
     }
+
+    /// A pending-map key with no live service. The pump unit row uses it so
+    /// `pending.contains` sees a real entry.
+    #[cfg(test)]
+    pub(super) fn for_test(key: HostRequestKey) -> Self {
+        Self {
+            key,
+            requester: ThreadKey::Main,
+            _confined: PhantomData,
+        }
+    }
 }
 
 static_assertions::assert_not_impl_any!(ReservedServiceSlice: Send, Sync, Clone, Copy);
