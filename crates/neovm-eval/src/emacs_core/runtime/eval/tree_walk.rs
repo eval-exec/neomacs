@@ -251,8 +251,15 @@ impl Context {
             while cursor.is_cons() {
                 let form = cursor.cons_car();
                 let rest = cursor.cons_cdr();
-                self.set_saved_continuation(continuation, rest);
                 cursor = rest;
+                // Same atom shortcut as `sf_progn_value`: lookup cannot run
+                // Lisp, so the captured rest stays reachable from the last
+                // published continuation. A cons or a signal publishes first.
+                if let Some(Ok(value)) = self.try_eval_atom_undispatched(form) {
+                    last = value;
+                    continue;
+                }
+                self.set_saved_continuation(continuation, rest);
                 match self.eval_sub(form).kinded() {
                     Ok(value) => last = value,
                     Err(FlowKind::ThreadBlocked(blocked)) => {

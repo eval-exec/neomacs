@@ -9040,6 +9040,9 @@ mod apply1_bytecode_tests;
 #[path = "tests/apply2_bytecode_test.rs"]
 mod apply2_bytecode_tests;
 #[cfg(test)]
+#[path = "tests/progn_atom_test.rs"]
+mod progn_atom_tests;
+#[cfg(test)]
 #[path = "tests/quote_arity_test.rs"]
 mod quote_arity_tests;
 #[cfg(test)]
