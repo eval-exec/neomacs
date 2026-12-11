@@ -621,9 +621,16 @@ impl RenderApp {
                     if self.startup_adapter_choice.exclusion_len() > 0 {
                         self.startup_adapter_exhausted = true;
                     }
-                    self.startup_error = Some(error.message);
-                    event_loop.exit();
-                    return;
+                    // A missing EGL or Vulkan loader leaves the instance with
+                    // no backend, and surface creation fails at once. Exiting
+                    // here is StartupInterrupted, which aborts GUI preparation
+                    // before --eval. X11 is already connected. Keep the loop
+                    // so the session can finish; painting waits for a later
+                    // successful startup.
+                    tracing::error!(
+                        error = %error.message,
+                        "GPU startup failed; continuing without a renderer"
+                    );
                 }
             }
         }
