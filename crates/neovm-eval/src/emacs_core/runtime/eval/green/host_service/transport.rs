@@ -300,6 +300,11 @@ pub(super) struct DispatchTicket {
 }
 
 impl DispatchTicket {
+    #[cfg(test)]
+    pub(super) fn for_test(key: HostRequestKey) -> Self {
+        Self { key }
+    }
+
     pub(crate) fn settle(self, outcome: NativeOutcome) -> NativeCompletion {
         NativeCompletion {
             key: self.key,
