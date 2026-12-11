@@ -831,6 +831,48 @@ fn current_source_slice_and_graft_skip_run_provenance_reads() {
 }
 
 #[test]
+fn slice_reuses_current_syntax_flags_and_refreshes_live_copies_once() {
+    let syntax = Value::symbol("syntax-table");
+    let name = Value::symbol("slice-cached-flag");
+    let category = Value::symbol("category");
+    let source = make_table(&[
+        (0, 2, Value::list(vec![syntax, Value::T])),
+        (2, 4, Value::list(vec![name, Value::T])),
+    ]);
+    let range = CharRange::from_usize(1, 3);
+    let copy_and_check = |right_has_syntax| {
+        INTERVAL_RUN_SYNTAX_REFRESHES.set(0);
+        let copy = source.slice_char_range(range);
+        let refreshes = INTERVAL_RUN_SYNTAX_REFRESHES.get();
+        assert!(
+            copy.find_interval(CharPos0::ZERO)
+                .unwrap()
+                .1
+                .has_syntax_prop
+        );
+        assert_eq!(
+            copy.find_interval(CharPos0::new(1))
+                .unwrap()
+                .1
+                .has_syntax_prop,
+            right_has_syntax
+        );
+        (copy, refreshes)
+    };
+
+    let (_, current_refreshes) = copy_and_check(false);
+    let published = source.expose_properties_plist_at_char_pos(CharPos0::new(2));
+    published.set_car(category);
+    let (copy, live_refreshes) = copy_and_check(true);
+    published.set_car(name);
+    assert_eq!(
+        copy.get_property_at_char_pos(CharPos0::new(1), category),
+        Some(Value::T)
+    );
+    assert_eq!([current_refreshes, live_refreshes], [0, 2]);
+}
+
+#[test]
 fn exposed_point_lookup_does_not_build_a_table_name_summary() {
     let face = Value::symbol("face");
     let category = Value::symbol("category");

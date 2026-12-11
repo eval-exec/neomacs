@@ -43,6 +43,7 @@ thread_local! {
     static INTERVAL_RUN_NORMALIZATIONS: Cell<usize> = const { Cell::new(0) };
     static PROPERTY_NAME_HASH_PROBES: Cell<usize> = const { Cell::new(0) };
     static PLIST_PROVENANCE_READS: Cell<usize> = const { Cell::new(0) };
+    static INTERVAL_RUN_SYNTAX_REFRESHES: Cell<usize> = const { Cell::new(0) };
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1077,6 +1078,8 @@ impl IntervalRun {
     }
 
     fn refresh_cache(&mut self) {
+        #[cfg(test)]
+        INTERVAL_RUN_SYNTAX_REFRESHES.with(|refreshes| refreshes.set(refreshes.get() + 1));
         self.has_syntax_prop = IntervalNode::plist_has_syntax_property(self.plist);
     }
 
@@ -7340,9 +7343,11 @@ impl TextPropertyTable {
                     provenance,
                 );
                 let copied = copy_plist_value(node.plist);
-                run.replace_with_copied_plist(copied);
-                if !source_is_current {
-                    run.refresh_cache();
+                if source_is_current {
+                    // Copying the complete pairs preserves the known syntax flag.
+                    run.plist = copied;
+                } else {
+                    run.replace_with_copied_plist(copied);
                 }
                 runs.push(run);
             }
