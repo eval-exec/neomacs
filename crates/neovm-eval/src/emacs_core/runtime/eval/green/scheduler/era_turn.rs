@@ -12,19 +12,22 @@
 //! queued after the unlock, then checked again.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use super::sync::mpsc;
-use super::{EraLink, EraState, GroupTurn, ThreadKey};
+use super::{
+    EraLink, EraState, EraWorldHandle, GroupPort, GroupRequestSender, GroupTurn, RingWaiter,
+    ThreadKey,
+};
 
-/// `GroupTurn` storage. Not `Copy`: a second cell requires [`TurnCell::new`],
-/// and that constructor is only reachable from `Control::open_era`.
+/// `GroupTurn` storage. Not `Copy`. The only cell is built by [`idle_era_link`].
 #[derive(Debug)]
 pub(super) struct TurnCell {
     turn: GroupTurn,
 }
 
 impl TurnCell {
-    pub(super) fn new(turn: GroupTurn) -> Self {
+    fn new(turn: GroupTurn) -> Self {
         Self { turn }
     }
 
@@ -32,8 +35,25 @@ impl TurnCell {
         self.turn
     }
 
-    pub(super) fn store_published_turn(&mut self, turn: GroupTurn) {
+    fn store_published_turn(&mut self, turn: GroupTurn) {
         self.turn = turn;
+    }
+}
+
+/// The open-era link. `TurnCell` is built here, so callers cannot mint a second cell.
+pub(super) fn idle_era_link(
+    world: EraWorldHandle,
+    waiter: Arc<RingWaiter>,
+    requester: Option<GroupRequestSender>,
+    port: Option<GroupPort>,
+) -> EraLink {
+    EraLink {
+        world,
+        waiter,
+        idle_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        requester,
+        port,
+        turn: TurnCell::new(GroupTurn::Idle),
     }
 }
 
@@ -113,27 +133,49 @@ impl EraSlot {
         self.signals.insert(key, sender);
     }
 
-    pub(super) fn remove_thread(&mut self, key: ThreadKey) {
+    /// Drop the parked membership and the signal sender together.
+    /// The receiver is dropped by [`super::EraReceiverDrop`] after the mutex.
+    pub(super) fn detach_thread(&mut self, key: ThreadKey) {
         self.parked.remove(&key);
         self.signals.remove(&key);
     }
 
-    pub(super) fn insert_parked(&mut self, key: ThreadKey) {
+    /// Publish `key` as parked. The signal sender was registered with the thread.
+    pub(super) fn park(&mut self, key: ThreadKey) -> ParkedSeat {
+        if !self.signals.contains_key(&key) {
+            std::process::abort();
+        }
         self.parked.insert(key);
+        ParkedSeat { key }
     }
 
-    pub(super) fn remove_parked(&mut self, key: ThreadKey) {
-        self.parked.remove(&key);
+    /// Leave the parked set and drain the signal that `seat` was waiting on.
+    pub(super) fn leave(&mut self, seat: ParkedSeat, signal: &mpsc::Receiver<()>) {
+        self.parked.remove(&seat.key);
+        while signal.try_recv().is_ok() {}
     }
 
-    pub(super) fn is_parked(&self, key: ThreadKey) -> bool {
-        self.parked.contains(&key)
+    /// The plan for one wake of `target`. Fields stay private to this module.
+    pub(super) fn wake_plan(&self, target: ThreadKey) -> WakePlan {
+        let parked = self.parked.contains(&target);
+        WakePlan {
+            key: target.id(),
+            parked,
+            signal: if parked {
+                self.signals.get(&target).cloned()
+            } else {
+                None
+            },
+        }
     }
 
-    /// Clone of the target's signal sender. The clone keeps the channel open
-    /// across the scheduler-mutex drop so the futex can run outside the lock.
-    pub(super) fn signal_handle(&self, key: ThreadKey) -> Option<mpsc::Sender<()>> {
-        self.signals.get(&key).cloned()
+    /// Signal handle if `target` has published parked. Used after the relock.
+    pub(super) fn signal_if_parked(&self, target: ThreadKey) -> Option<mpsc::Sender<()>> {
+        if self.parked.contains(&target) {
+            self.signals.get(&target).cloned()
+        } else {
+            None
+        }
     }
 
     fn signal_parked(&self) {
@@ -142,5 +184,33 @@ impl EraSlot {
                 let _ = signal.send(());
             }
         }
+    }
+}
+
+/// Proof that `key` was inserted into the parked set by [`EraSlot::park`].
+pub(super) struct ParkedSeat {
+    key: ThreadKey,
+}
+
+/// One target's wake decision. Only [`EraSlot::wake_plan`] builds it.
+pub(super) struct WakePlan {
+    key: u64,
+    parked: bool,
+    signal: Option<mpsc::Sender<()>>,
+}
+
+impl super::wait_core::plan_seal::Sealed for WakePlan {}
+
+impl super::wait_core::WakePlanView for WakePlan {
+    fn key(&self) -> u64 {
+        self.key
+    }
+
+    fn is_parked(&self) -> bool {
+        self.parked
+    }
+
+    fn parked_signal(&self) -> Option<mpsc::Sender<()>> {
+        self.signal.clone()
     }
 }

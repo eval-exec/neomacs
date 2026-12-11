@@ -172,76 +172,95 @@ impl ParallelParticipant {
     }
 }
 
-/// The single-slot `Wake` sender. The channel is private. The only send
-/// operation is [`WakeSlot::deliver`]: it checks authority, queues while the
-/// scheduler mutex is held only when the target is already parked, drops that
-/// mutex, and only then runs the futex. Callers cannot queue and signal in
-/// the other order, because they never see the sender.
+/// The single-slot `Wake` sender. The channel is private. [`WakeSlot::deliver`]
+/// queues while the scheduler mutex is held only when the target is already
+/// parked, drops that mutex, and only then runs the futex. The authority
+/// check stays with the caller. The parked-or-not decision is a
+/// [`WakePlanView`] minted by `EraSlot`, not a value the caller can build.
 pub(crate) struct WakeSlot<W> {
+    key: u64,
     tx: mpsc::SyncSender<W>,
 }
 
-/// How [`WakeSlot::deliver`] uses the scheduler mutex for one wake.
-///
-/// The send order lives in `deliver`. A caller only names which arm applies.
-pub(super) enum WakePlan {
-    /// The target has published parked. Queue before the unlock, then signal.
-    Parked(Option<mpsc::Sender<()>>),
-    /// The target is not parked. Drop the mutex, queue, then lock again and
-    /// signal if the target published parked in that gap.
-    Unparked,
+/// Seals [`WakePlanView`] so only `EraSlot::wake_plan` can satisfy `deliver`.
+pub(super) mod plan_seal {
+    pub trait Sealed {}
+}
+
+/// The parked-or-not decision for the slot's own target.
+pub(super) trait WakePlanView: plan_seal::Sealed {
+    fn key(&self) -> u64;
+    fn is_parked(&self) -> bool;
+    fn parked_signal(&self) -> Option<mpsc::Sender<()>>;
+}
+
+/// Seals [`HeldSchedulerLock`] so only `ControlStateGuard` can be the lock.
+pub(super) mod lock_seal {
+    pub trait Sealed {}
+}
+
+/// Re-locks the scheduler mutex after [`WakeSlot::deliver`] has dropped it.
+pub(super) trait RelockSignal {
+    fn before_unparked_queue(&self);
+    fn signal_if_parked(&self, key: u64) -> Option<mpsc::Sender<()>>;
+}
+
+/// The real scheduler guard, taken by value. `()` does not implement this.
+pub(super) trait HeldSchedulerLock: lock_seal::Sealed {
+    type Relock: RelockSignal;
+    fn relock_token(&self) -> Self::Relock;
 }
 
 impl<W> WakeSlot<W> {
-    pub(crate) fn from_sender(tx: mpsc::SyncSender<W>) -> Self {
-        Self { tx }
+    pub(crate) fn from_sender(key: u64, tx: mpsc::SyncSender<W>) -> Self {
+        Self { key, tx }
     }
 
-    /// A second handle that shares the channel. `Control::try_send_wake`
-    /// clones once so it can move the scheduler guard into [`Self::deliver`].
+    /// A second handle that shares the channel and the target.
+    /// `Control::try_send_wake` clones once so it can move the scheduler
+    /// guard into [`Self::deliver`].
     pub(super) fn duplicate(&self) -> Self {
         Self {
+            key: self.key,
             tx: self.tx.clone(),
         }
     }
 
     /// Queue `wake` and signal a parked target.
     ///
-    /// `prepare` runs while `lock` is held and returns the arm. [`WakePlan::Parked`]
-    /// queues before the unlock and signals after it. [`WakePlan::Unparked`]
-    /// drops the mutex first; the payload send is the unpark, then
-    /// `relock_signal` runs. One post-unlock `send` covers both arms, so a
-    /// caller cannot signal while the mutex is still held.
-    pub(super) fn deliver<G, E, P, R>(
-        &self,
-        wake: W,
-        lock: G,
-        prepare: P,
-        relock_signal: R,
-    ) -> Result<(), (W, E)>
+    /// `prepare` runs while `lock` is held. It returns the plan `EraSlot`
+    /// minted for this slot's target. A parked target is queued before the
+    /// unlock. An unparked target is queued after the unlock, and the relock
+    /// token then signals only if that target published parked in the gap.
+    /// The token is produced by the guard, so the caller cannot skip it.
+    pub(super) fn deliver<G, E, P, Q>(&self, wake: W, lock: G, prepare: P) -> Result<(), (W, E)>
     where
-        P: FnOnce(&G, &W) -> Result<WakePlan, E>,
-        R: FnOnce() -> Option<mpsc::Sender<()>>,
+        G: HeldSchedulerLock,
+        P: FnOnce(&G, &W) -> Result<Q, E>,
+        Q: WakePlanView,
     {
         let plan = match prepare(&lock, &wake) {
             Ok(plan) => plan,
             Err(error) => return Err((wake, error)),
         };
-        let signal = match plan {
-            WakePlan::Parked(signal) => {
-                if self.tx.try_send(wake).is_err() {
-                    std::process::abort();
-                }
-                drop(lock);
-                signal
+        if plan.key() != self.key {
+            std::process::abort();
+        }
+        let signal = if plan.is_parked() {
+            let signal = plan.parked_signal();
+            if self.tx.try_send(wake).is_err() {
+                std::process::abort();
             }
-            WakePlan::Unparked => {
-                drop(lock);
-                if self.tx.try_send(wake).is_err() {
-                    std::process::abort();
-                }
-                relock_signal()
+            drop(lock);
+            signal
+        } else {
+            let relock = lock.relock_token();
+            drop(lock);
+            relock.before_unparked_queue();
+            if self.tx.try_send(wake).is_err() {
+                std::process::abort();
             }
+            relock.signal_if_parked(self.key)
         };
         if let Some(signal) = signal {
             let _ = signal.send(());
