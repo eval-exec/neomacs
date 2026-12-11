@@ -712,7 +712,7 @@ impl Context {
     /// which stalls on the narrow stores every cons form pays.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn push_unevalled_form_frame(&mut self, function: Value, original_args: Value) {
+    pub(super) fn push_unevalled_form_frame(&mut self, function: Value, original_args: Value) {
         let count = self.specpdl.len();
         self.specpdl.reserve(1);
         self.specpdl.spare_capacity_mut()[0].write(SpecBinding::Backtrace {
@@ -1290,7 +1290,7 @@ impl Context {
     /// every evaluated call.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn set_backtrace_args_evalled_bc_span(
+    pub(super) fn set_backtrace_args_evalled_bc_span(
         &mut self,
         count: usize,
         args_start: usize,
@@ -1313,7 +1313,7 @@ impl Context {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn set_backtrace_args_evalled_bc_span_slow(
+    fn set_backtrace_args_evalled_bc_span_slow(
         &mut self,
         count: usize,
         args_start: usize,

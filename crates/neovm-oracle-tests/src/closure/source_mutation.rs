@@ -1021,6 +1021,98 @@ fn oracle_source_mutation_fixed_subr_backtrace_original_argument_count() {
     );
 }
 
+// The worker is still evaluating the parent's operand when the inner call
+// parks on the mutex. Collect while it is parked, then inspect both frames
+// from the worker after resumption. GNU's Fmapbacktrace (eval.c:4050) exposes
+// the parent's raw form and the inner call's evaluated argument.
+#[test]
+fn oracle_source_mutation_backtrace_frames_survive_park_and_resume() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check_named(
+        r###"(progn
+  (defun tw-frame-parent (value) value)
+  (defun tw-frame-park-call (lock token)
+    (mutex-lock lock)
+    (unwind-protect
+        (let (parent parked)
+          (mapbacktrace
+           (lambda (evaluated function args _flags)
+             (cond
+              ((eq function 'tw-frame-parent)
+               (setq parent (cons evaluated args)))
+              ((eq function 'tw-frame-park-call)
+               (setq parked (list evaluated (nth 1 args)))))))
+          (list parent parked))
+      (mutex-unlock lock)))
+  (let ((lock (make-mutex "treewalk-backtrace")) worker blocked)
+    (mutex-lock lock)
+    (unwind-protect
+        (progn
+          (setq worker
+                (make-thread
+                 (lambda () (tw-frame-parent (tw-frame-park-call lock 'rooted)))
+                 "treewalk-backtrace"))
+          (let ((attempts 0))
+            (while (and (< attempts 512)
+                        (not (setq blocked (eq (thread--blocker worker) lock))))
+              (setq attempts (1+ attempts))
+              (thread-yield)))
+          (when blocked (garbage-collect)))
+      (mutex-unlock lock))
+    (cons blocked (thread-join worker))))"###,
+        "tw-frame-park-call",
+        expect_test::expect![[
+            r###""OK (t (nil (tw-frame-park-call lock 'rooted)) (t rooted))""###
+        ]],
+    );
+}
+
+#[test]
+fn oracle_source_mutation_debugger_can_replace_a_cached_source_head() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check_named(
+        r#"(let* ((source '(tw-frame-cache-target 41))
+        (armed (list 'progn '(setq debug-on-next-call t) source))
+        (one-more (symbol-function '1+))
+        entry)
+   (fset 'tw-frame-cache-target (symbol-function 'identity))
+   (let ((before (eval source t))
+         (debugger
+          (lambda (&rest call)
+            (cond
+             ((eq (car call) t)
+              (setq entry (backtrace-frame 0 'tw-frame-cache-target))
+              (fset 'tw-frame-cache-target one-more))
+             ((eq (car call) 'exit) (cadr call))))))
+     (unwind-protect
+         (let ((rebound (eval armed t))
+               (after (eval source t)))
+           (setcar source 'list)
+           (list before rebound after (eval source t) entry))
+       (setq debug-on-next-call nil))))"#,
+        "tw-frame-cache-target",
+        expect_test::expect![[r#""OK (41 42 42 (41) (nil tw-frame-cache-target 41))""#]],
+    );
+}
+
+#[test]
+fn oracle_source_mutation_fixed_zero_subr_backtrace_is_evaluated() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check_named(
+        r#"(let ((seen 'missing))
+  (let ((post-gc-hook
+         (list (lambda ()
+                 (mapbacktrace
+                  (lambda (evaluated function args _flags)
+                    (when (eq function 'garbage-collect)
+                      (setq seen (list evaluated args)))))))))
+    (eval '(garbage-collect) t))
+  seen)"#,
+        "garbage-collect",
+        expect_test::expect![[r#""OK (t nil)""#]],
+    );
+}
+
 #[test]
 fn oracle_source_mutation_fixed_optional_padding_keeps_native_defaults() {
     return_if_neovm_enable_oracle_proptest_not_set!();

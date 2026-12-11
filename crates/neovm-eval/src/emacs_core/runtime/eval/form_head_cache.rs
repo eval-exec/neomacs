@@ -54,14 +54,12 @@ impl Default for FormHeadCache {
 
 impl FormHeadCache {
     #[inline]
-    #[doc(hidden)]
-    pub fn slot(sym_id: SymId) -> usize {
+    fn slot(sym_id: SymId) -> usize {
         (sym_id.to_raw() as usize).wrapping_mul(0x9E37_79B1) >> 13 & (FORM_HEAD_CACHE_CAPACITY - 1)
     }
 
-    #[inline]
-    #[doc(hidden)]
-    pub fn find(&self, sym_id: SymId, epoch: u64) -> Option<FormHead> {
+    #[inline(always)]
+    pub(super) fn find(&self, sym_id: SymId, epoch: u64) -> Option<FormHead> {
         let slot = &self.slots[Self::slot(sym_id)];
         if slot.epoch.get() != epoch || slot.sym.get() != sym_id {
             return None;
@@ -70,8 +68,7 @@ impl FormHeadCache {
     }
 
     #[inline]
-    #[doc(hidden)]
-    pub fn push(&self, sym_id: SymId, epoch: u64, head: FormHead) {
+    pub(super) fn push(&self, sym_id: SymId, epoch: u64, head: FormHead) {
         let slot = &self.slots[Self::slot(sym_id)];
         slot.epoch.set(epoch);
         slot.sym.set(sym_id);

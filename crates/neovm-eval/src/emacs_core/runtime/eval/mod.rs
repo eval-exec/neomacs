@@ -8971,7 +8971,7 @@ mod dispatch_class;
 mod form_head_cache;
 mod ns_surface;
 mod tree_walk;
-use dispatch_class::{CallTarget, EvalDispatch, FormHead};
+use dispatch_class::FormHead;
 pub(crate) use form_head_cache::FormHeadCache;
 
 #[cfg(test)]
