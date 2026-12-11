@@ -4844,7 +4844,7 @@ fn worker_frame_switch_keeps_the_main_fallback_order() {
     // The worker service is rebuilt from this catalog, so the primary receipt
     // has to be that catalog's DejaVu Sans. A stand-in backend would fail the
     // receipt check and never reach the order map.
-    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut main = make_svc();
     assert!(
         main.synchronize_symbol_font_policy(true, None).changed(),
@@ -4957,7 +4957,7 @@ fn worker_epoch_churn_past_the_query_cap_keeps_the_moved_front() {
     use crate::display_row::face_state::DisplayRowFace;
     use crate::row_layout::font_measurement::{FontMeasurementSnapshot, WorkerFontMeasurements};
 
-    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut main = make_svc();
     assert!(main.synchronize_symbol_font_policy(true, None).changed());
     let mut face = DisplayRowFace::from_resolved(
@@ -5027,7 +5027,7 @@ fn worker_epoch_advance_prunes_its_own_fontset_caches() {
     // Main records the epoch before the worker exists. The worker's snapshot
     // therefore never advances the process mark, and its own caches still
     // have to drop the epoch it just left.
-    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut main = make_svc();
     assert!(main.synchronize_symbol_font_policy(true, None).changed());
     let mut face = DisplayRowFace::from_resolved(

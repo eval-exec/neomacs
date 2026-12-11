@@ -4100,7 +4100,7 @@ fn buffer_text_overflow_render_request_handles_character_wrap_transition() {
     let row_limit = context.row_limit;
     let table = FaceTable::new();
     let face_resolver = FaceResolver::new(&table, 0x00ffffff, 0x000000, 14.0, None);
-    let mut font_metrics: Option<FontMetricsService> = None;
+    let font_metrics: Option<FontMetricsService> = None;
     let mut cursor_info = CursorCaptureState::new();
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
     context.builder.set_face_attempt(face_ids.clone());

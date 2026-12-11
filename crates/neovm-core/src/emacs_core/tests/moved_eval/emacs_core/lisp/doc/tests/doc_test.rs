@@ -1999,7 +1999,7 @@ fn a_position_that_does_not_point_at_a_doc_record_answers_nil() {
 #[test]
 fn every_doc_image_record_round_trips_through_its_position() {
     crate::test_utils::init_test_tracing();
-    let mut evaluator = crate::test_utils::new_context();
+    let evaluator = crate::test_utils::new_context();
     let obarray = &mut evaluator.obarray();
     let mut checked = 0_usize;
     for (name, doc) in neovm_eval::emacs_core::var_docs::gnu_table::GNU_VAR_DOCS {

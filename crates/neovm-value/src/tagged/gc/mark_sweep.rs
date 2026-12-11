@@ -492,7 +492,7 @@ impl TaggedHeap {
         //    full collection traces and sweeps it. Neither path ever sets the
         //    permanent bit, and no reader freezes their mark against a later
         //    parity: only the permanent generation is skipped.
-        let mut young_head: *mut GcHeader = std::ptr::null_mut();
+        let young_head: *mut GcHeader = std::ptr::null_mut();
         let mut obj = self.all_objects;
         while !obj.is_null() {
             // SAFETY: the sweep completed, so every node is a live

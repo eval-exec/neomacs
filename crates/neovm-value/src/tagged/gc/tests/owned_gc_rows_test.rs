@@ -110,7 +110,7 @@ fn owned_gc_rows_exclude_mapped_and_loader_image_residents() {
     for generational in [true] {
         for deferred in [false, true] {
             let mut mapped = MappedFixture::new();
-            let mut raw = TaggedHeap::new();
+            let raw = TaggedHeap::new();
             // SAFETY: construction precedes publication or another heap view.
             let mut heap = TestHeap::from_heap(raw);
             let mapped_values = mapped.register(&mut heap);

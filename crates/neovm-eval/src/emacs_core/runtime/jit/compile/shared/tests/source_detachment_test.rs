@@ -40,7 +40,7 @@ fn fixture() -> DetachedSourceCache {
     source.setup_thread_locals();
     source.gc_collect_exact();
     let prior = PERSISTENT_TEST_OVERRIDE.with(|slot| slot.replace(Some(true)));
-    let mut function = function();
+    let function = function();
     function.jit_runtime().set_hot_for_test();
     crate::emacs_core::jit::compile::force_deopt_for_test(false);
     let compiled = crate::emacs_core::jit::test_support::run_compiled(

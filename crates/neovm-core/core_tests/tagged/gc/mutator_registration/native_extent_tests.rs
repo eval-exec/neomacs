@@ -1003,7 +1003,7 @@ fn a7_extent_handle_grants_no_thread_or_capability_escape() {
             native_tx
                 .send(NativeSignal::Collect)
                 .unwrap_or_else(|_| panic!("native channel closed"));
-            let mut stopped = retry_rv(|| era.stop());
+            let stopped = retry_rv(|| era.stop());
             assert_eq!(stopped.epoch().get(), next_epoch);
             next_epoch += 1;
             retry_reg(|| era.return_cons_storage(&stopped));

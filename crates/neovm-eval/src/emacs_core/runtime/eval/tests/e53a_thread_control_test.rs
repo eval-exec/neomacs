@@ -859,7 +859,7 @@ fn e53a_row2_signal_wakes_parallel_owner_in_mutex_condition_and_join_waits() {
             // Register the synthetic join target as live so `begin_parallel_wait`
             // does not treat it as an already-exited thread (E8-P.4 #17140).
             let join_target = ThreadKey::Worker(NonZeroU64::new(503).unwrap());
-            let mut join_target_owner =
+            let join_target_owner =
                 ParallelOwnerControl::register(Arc::clone(control), join_target);
             *peer_key_slot.lock().unwrap() = Some(key);
 
@@ -1773,7 +1773,7 @@ fn e53a_blocker1_parked_stack_roots_survive_gc_across_all_six_park_kinds() {
             let mut owner = ParallelOwnerControl::register(Arc::clone(control), key);
             // Register the synthetic join target as live so `begin_parallel_wait`
             // does not treat it as an already-exited thread (E8-P.4 #17140).
-            let mut join_target_owner = ParallelOwnerControl::register(
+            let join_target_owner = ParallelOwnerControl::register(
                 Arc::clone(control),
                 ThreadKey::Worker(NonZeroU64::new(8103).unwrap()),
             );

@@ -2766,10 +2766,7 @@ impl Control {
         matches!(self.state().waits.get(&key), Some(Wait::ParallelActive))
     }
 
-    fn wait_metadata_changed<'a>(
-        &'a self,
-        mut state: ControlStateGuard<'a>,
-    ) -> ControlStateGuard<'a> {
+    fn wait_metadata_changed<'a>(&'a self, state: ControlStateGuard<'a>) -> ControlStateGuard<'a> {
         let raw = state.into_raw_synced();
         let next = self
             .metadata_changed
@@ -2788,7 +2785,7 @@ impl Control {
 
     fn wait_metadata_changed_timeout<'a>(
         &'a self,
-        mut state: ControlStateGuard<'a>,
+        state: ControlStateGuard<'a>,
         dur: std::time::Duration,
     ) -> ControlStateGuard<'a> {
         let raw = state.into_raw_synced();

@@ -1003,7 +1003,7 @@ pub fn note_linux_toolkit_tool_bar_allocation(
         // eats text rows. This is not a host request: the pixels already
         // match the window that omitted the bar.
         {
-            let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+            let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
             if let Some(frame) = frames.get_mut(fid) {
                 frame.resize_pixelwise_with_buffer_constraints(&buffers, outer_width, outer_height);
             }
