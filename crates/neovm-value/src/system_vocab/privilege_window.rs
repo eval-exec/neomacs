@@ -13,6 +13,17 @@
 /// The read callback runs after `guard` has dropped. The Windows symlink retry
 /// passes `|| GetLastError()` here. `created` is only a `bool`, so an
 /// in-window last-error value cannot replace the code this function returns.
+/// Thread last-error slot for token setup in `w32_security`.
+///
+/// The symlink retry does not use this. Its one raw `GetLastError` stays in
+/// the closure passed to [`observe_after_privilege_drop`].
+#[cfg(windows)]
+pub(super) fn thread_last_error() -> u32 {
+    use windows_sys::Win32::Foundation::GetLastError;
+    // SAFETY: reads the calling thread's last-error slot.
+    unsafe { GetLastError() }
+}
+
 pub fn observe_after_privilege_drop<G>(
     guard: G,
     created: bool,
