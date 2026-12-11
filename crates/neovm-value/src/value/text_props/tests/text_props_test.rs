@@ -1379,9 +1379,9 @@ fn partial_render_reuses_interval_arena_and_preserves_header() {
 fn retired_interval_id_rejects_reused_and_compacted_slots() {
     let mut tree = IntervalTree::default();
     let create_node = || IntervalNode::new(CharLen::new(1), CharPos0::ZERO, Value::T);
-    let retired = tree.push_node(create_node());
+    let retired = tree.push_node(create_node(), PlistProvenance::Native);
     tree.recycle_unlinked_node(retired);
-    let reused = tree.push_node(create_node());
+    let reused = tree.push_node(create_node(), PlistProvenance::Native);
     assert_eq!(retired.0, reused.0);
     assert_ne!(retired, reused);
     assert!(

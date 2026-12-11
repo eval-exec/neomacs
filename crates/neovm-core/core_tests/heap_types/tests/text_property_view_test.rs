@@ -2,9 +2,12 @@ use super::LispString;
 use crate::buffer::text_props::{
     EmptyTextProperties, TextPropertyTable, text_property_table_clones_for_test,
 };
-use crate::buffer::{CharLen, CharPos0};
+use crate::buffer::{CharLen, CharPos0, CharRange, EmacsByteRange};
 use crate::emacs_core::value::Value;
 use neovm_value::test_support::authority::reset_text_property_table_clones_for_test;
+use neovm_value::value::{
+    HashTableTest, HashTableWeakness, borrow_string_text_properties_table_for_value,
+};
 
 #[test]
 fn empty_text_properties_can_cross_threads_without_a_table() {
@@ -81,6 +84,99 @@ fn clearing_an_attached_table_restores_the_empty_state() {
     string.clear_intervals();
     assert!(!string.has_intervals());
     assert!(string.intervals().as_table().is_none());
+}
+
+#[test]
+fn buffer_read_view_roots_shared_plist_after_string_sweep() {
+    let mut eval = Box::new(crate::test_utils::new_context());
+    eval.setup_thread_locals();
+    let buffer_id = eval.edit.buffers.create_buffer("read-view-gc");
+    let name = Value::symbol("read-view-gc-property");
+    let (table, buffer_plist, payload) = {
+        let buffer = eval.edit.buffers.get_mut(buffer_id).unwrap();
+        buffer.insert("abc");
+        let payload = Value::vector(vec![Value::string("retained plist operand")]);
+        assert!(buffer.text_props_put_property_in_emacs_byte_range(
+            EmacsByteRange::from_usize(0, 3),
+            name,
+            payload,
+        ));
+        let runs = buffer.expose_text_props_object_interval_plist_runs();
+        assert_eq!(runs.len(), 1);
+        (buffer.text_props_snapshot(), runs[0].2, payload)
+    };
+    // The snapshot is a native shallow copy of real buffer storage.
+    let view = table.read_view();
+    let view_roots = eval
+        .owned_root_retainer()
+        .retain_text_property_read_view(Some(&view))
+        .unwrap();
+    let published = Value::heap_string(LispString::from_utf8("abc").with_text_properties(table));
+    let string_root = eval.retain_gc_roots([published]);
+    let string_plist = borrow_string_text_properties_table_for_value(published)
+        .unwrap()
+        .expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    assert_eq!(buffer_plist.bits(), string_plist.bits());
+
+    // Weak values expose actual sweep results without reading freed objects.
+    let witnesses = Value::hash_table_with_options(
+        HashTableTest::Eq,
+        4,
+        Some(HashTableWeakness::Value),
+        1.5,
+        0.8125,
+    );
+    let _witness_root = eval.retain_gc_roots([witnesses]);
+    let slots = [1, 2, 3, 4].map(Value::fixnum);
+    let values = [published, buffer_plist, buffer_plist.cons_cdr(), payload];
+    witnesses
+        .with_hash_table_mut(|table| {
+            for (slot, value) in slots.into_iter().zip(values) {
+                table.insert(slot.to_hash_key(&HashTableTest::Eq), slot, value);
+            }
+        })
+        .unwrap();
+    let surviving = || {
+        let table = witnesses.as_hash_table().unwrap();
+        slots.map(|slot| {
+            table
+                .data
+                .get(&slot.to_hash_key(&HashTableTest::Eq))
+                .map(|value| value.bits())
+        })
+    };
+    let all_live = values.map(|value| Some(value.bits()));
+    eval.gc_collect_exact();
+    assert_eq!(surviving(), all_live);
+
+    drop(string_root);
+    eval.gc_collect_exact();
+    let plist_live = [None, all_live[1], all_live[2], all_live[3]];
+    assert_eq!(surviving(), plist_live, "the published string is swept");
+
+    // Detach the buffer's spine without an undo record retaining it. Only
+    // the view's root lease now owns the detached plist graph.
+    eval.edit
+        .buffers
+        .clear_inserted_plain_text_properties_in_char_range(buffer_id, CharRange::from_usize(0, 3))
+        .unwrap();
+    eval.gc_collect_exact();
+    assert_eq!(surviving(), plist_live);
+    let retained = view.get_property_at_char_pos(CharPos0::ZERO, name).unwrap();
+    assert_eq!(retained.bits(), payload.bits());
+    assert_eq!(
+        retained.as_vector_data().unwrap().at(0).as_utf8_str(),
+        Some("retained plist operand")
+    );
+
+    drop(view);
+    drop(view_roots);
+    eval.gc_collect_exact();
+    assert_eq!(
+        surviving(),
+        [None; 4],
+        "dropping the view releases its plist"
+    );
 }
 
 #[test]

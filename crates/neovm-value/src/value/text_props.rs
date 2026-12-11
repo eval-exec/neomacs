@@ -296,6 +296,27 @@ impl<'a> BorrowedIntervalPlist<'a> {
     }
 }
 
+/// Probe related property names at one character, seating its interval on
+/// demand. Subsequent probes read the actual plist of the same interval.
+#[doc(hidden)]
+pub struct PointPropertyRead<'a> {
+    table: &'a TextPropertyTable,
+    pos: CharPos0,
+    node: OnceCell<Option<&'a IntervalNode>>,
+}
+
+impl PointPropertyRead<'_> {
+    #[inline]
+    pub fn get(&self, name: Value) -> Option<Value> {
+        if self.node.get().is_none() && self.table.can_prove_name_absent_without_plist_read(name) {
+            return None;
+        }
+        self.node
+            .get_or_init(|| self.table.find_interval(self.pos).map(|(_, node)| node))
+            .and_then(|node| plist_value_get(node.plist, name))
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct BorrowedObjectIntervalPlistRun<'a> {
     source: &'a TextPropertyTable,
@@ -889,16 +910,6 @@ struct IntervalNode {
     /// Whether the plist contains a syntax-table or category key.
     has_syntax_prop: bool,
     plist: IntervalPlist,
-    // Promotion is lazy: private spines allocate no Rc. A real shallow tree
-    // clone promotes and shares this cell before duplicating its nodes.
-    plist_exposed: OnceCell<Rc<Cell<bool>>>,
-    // Aggregate of local exposure and the two child aggregates. Positions
-    // can shift without changing it. Only link changes and publication
-    // update the affected ancestor paths.
-    subtree_exposed: Cell<bool>,
-    // Independent spine copied from live/uncertain data: table summaries must
-    // observe its actual names before this fresh node can enable fast proofs.
-    copied_exposed_plist: Cell<bool>,
 }
 
 impl IntervalNode {
@@ -914,9 +925,6 @@ impl IntervalNode {
             parent: None,
             has_syntax_prop,
             plist,
-            plist_exposed: OnceCell::new(),
-            subtree_exposed: Cell::new(false),
-            copied_exposed_plist: Cell::new(false),
         }
     }
 
@@ -936,41 +944,11 @@ impl IntervalNode {
             parent: None,
             has_syntax_prop,
             plist,
-            plist_exposed: OnceCell::new(),
-            subtree_exposed: Cell::new(false),
-            copied_exposed_plist: Cell::new(false),
         }
     }
 
     fn is_empty_plist(&self) -> bool {
         self.plist.is_nil()
-    }
-
-    fn plist_is_exposed(&self) -> bool {
-        !self.plist.is_nil()
-            && self
-                .plist_exposed
-                .get()
-                .is_some_and(|exposed| exposed.get())
-    }
-
-    fn promote_plist_exposure(&self) {
-        if !self.plist.is_nil() {
-            self.plist_exposed.get_or_init(|| Rc::new(Cell::new(false)));
-        }
-    }
-
-    /// Only for a newly allocated independent spine, or nil. A same-spine
-    /// move must carry its exposure cell instead of calling this method.
-    fn replace_with_fresh_plist(&mut self, plist: IntervalPlist) {
-        self.plist = plist;
-        self.plist_exposed = OnceCell::new();
-        self.copied_exposed_plist.set(false);
-        self.refresh_cache();
-    }
-
-    fn plist_copy_needs_reconciliation(&self) -> bool {
-        self.plist_is_exposed() || self.copied_exposed_plist.get()
     }
 
     fn plist_has_syntax_property(mut plist: Value) -> bool {
@@ -997,17 +975,46 @@ impl IntervalNode {
     }
 }
 
+/// The origin of a nonempty spine. A shallow native copy shares the marker.
+/// Independent copies may need indexing before native facts cover their names.
+#[derive(Clone, Debug, Default)]
+enum PlistProvenance {
+    #[default]
+    Native,
+    Shared(Rc<Cell<bool>>),
+    CopiedLive,
+}
+
+impl PlistProvenance {
+    fn is_exposed(&self) -> bool {
+        matches!(self, Self::Shared(marker) if marker.get())
+    }
+
+    fn for_copy(&self, copy: IntervalPlist) -> Self {
+        if !copy.is_nil() && (matches!(self, Self::CopiedLive) || self.is_exposed()) {
+            Self::CopiedLive
+        } else {
+            Self::Native
+        }
+    }
+
+    fn share(&mut self) -> &Rc<Cell<bool>> {
+        if matches!(self, Self::Native) {
+            *self = Self::Shared(Rc::new(Cell::new(false)));
+        }
+        let Self::Shared(marker) = self else {
+            unreachable!("a copied plist must be indexed before publication or cloning");
+        };
+        marker
+    }
+}
+
 #[derive(Clone, Debug)]
 struct IntervalRun {
     range: CharRange,
     has_syntax_prop: bool,
     plist: IntervalPlist,
-    // Carried when rebuilding/moving existing native runs. Independent spine
-    // copies clear it with replace_with_fresh_plist.
-    plist_exposed: OnceCell<Rc<Cell<bool>>>,
-    // Independent spine copied from live/uncertain data: table summaries must
-    // observe its actual names before this fresh node can enable fast proofs.
-    copied_exposed_plist: Cell<bool>,
+    provenance: PlistProvenance,
 }
 
 impl IntervalRun {
@@ -1021,18 +1028,21 @@ impl IntervalRun {
             range,
             has_syntax_prop,
             plist,
-            plist_exposed: OnceCell::new(),
-            copied_exposed_plist: Cell::new(false),
+            provenance: PlistProvenance::Native,
         }
     }
 
-    fn from_node(start: CharPos0, node: &IntervalNode, length: CharLen) -> Self {
+    fn from_node(
+        start: CharPos0,
+        node: &IntervalNode,
+        length: CharLen,
+        provenance: PlistProvenance,
+    ) -> Self {
         Self {
             range: CharRange::from_start_len(start, length),
             has_syntax_prop: node.has_syntax_prop,
             plist: node.plist,
-            plist_exposed: node.plist_exposed.clone(),
-            copied_exposed_plist: Cell::new(node.copied_exposed_plist.get()),
+            provenance,
         }
     }
 
@@ -1070,38 +1080,23 @@ impl IntervalRun {
 
     fn replace_with_fresh_plist(&mut self, plist: IntervalPlist) {
         self.plist = plist;
-        self.plist_exposed = OnceCell::new();
-        self.copied_exposed_plist.set(false);
+        self.provenance = PlistProvenance::Native;
         self.refresh_cache();
     }
 
-    fn plist_copy_needs_reconciliation(&self) -> bool {
-        self.copied_exposed_plist.get()
-            || self
-                .plist_exposed
-                .get()
-                .is_some_and(|exposed| exposed.get())
-    }
-
     fn replace_with_copied_plist(&mut self, plist: IntervalPlist) {
-        let reconcile = self.plist_copy_needs_reconciliation();
-        self.replace_with_fresh_plist(plist);
-        self.copied_exposed_plist.set(reconcile && !plist.is_nil());
+        self.provenance = self.provenance.for_copy(plist);
+        self.plist = plist;
+        self.refresh_cache();
     }
 
     fn to_node(&self) -> IntervalNode {
-        let mut node = IntervalNode::with_cached(
+        IntervalNode::with_cached(
             self.len(),
             self.range.start(),
             self.has_syntax_prop,
             self.plist,
-        );
-        if !self.plist.is_nil() {
-            node.plist_exposed = self.plist_exposed.clone();
-            node.copied_exposed_plist
-                .set(self.copied_exposed_plist.get());
-        }
-        node
+        )
     }
 }
 
@@ -1125,6 +1120,112 @@ pub(crate) fn intervals_live_from(allocated: u64) -> u64 {
     allocated.saturating_sub(INTERVALS_RETIRED.load(Ordering::Relaxed))
 }
 
+#[derive(Clone, Debug, Default)]
+struct TrackedPlistSlot {
+    provenance: PlistProvenance,
+    subtree_exposed: bool,
+}
+
+/// Allocated on publication, a real shallow clone, or import of a spine with
+/// unresolved names. Slots follow the node arena, including its vacant slots.
+/// The index owns provenance and derived facts. Lisp roots stay in the nodes.
+#[derive(Debug, Default)]
+struct TrackedPlists {
+    slots: Vec<TrackedPlistSlot>,
+    native_owners: Option<Rc<()>>,
+    exposed: FxHashSet<IntervalId>,
+    pending_copies: FxHashSet<IntervalId>,
+    names: ExposedNameCache,
+}
+
+impl TrackedPlists {
+    fn with_slots(len: usize) -> Self {
+        Self {
+            slots: vec![TrackedPlistSlot::default(); len],
+            ..Self::default()
+        }
+    }
+
+    fn can_release(&self) -> bool {
+        self.exposed.is_empty()
+            && self.pending_copies.is_empty()
+            && self
+                .native_owners
+                .as_ref()
+                .is_none_or(|owners| Rc::strong_count(owners) == 1)
+            && !self.slots.iter().any(|slot| {
+                matches!(&slot.provenance, PlistProvenance::Shared(marker)
+                    if Rc::strong_count(marker) != 1)
+            })
+    }
+
+    fn subtree_has_exposure(&self, id: Option<IntervalId>) -> bool {
+        id.is_some_and(|id| self.slots[id.0].subtree_exposed)
+    }
+
+    fn update_subtree_exposure(&mut self, nodes: &[IntervalNode], id: IntervalId) -> bool {
+        #[cfg(test)]
+        SUBTREE_EXPOSURE_UPDATES.with(|updates| updates.set(updates.get() + 1));
+        let node = &nodes[id.0];
+        id.assert_current(node);
+        let exposed = self.slots[id.0].provenance.is_exposed()
+            || self.subtree_has_exposure(node.left)
+            || self.subtree_has_exposure(node.right);
+        std::mem::replace(&mut self.slots[id.0].subtree_exposed, exposed) != exposed
+    }
+
+    fn propagate(&mut self, nodes: &[IntervalNode], mut id: Option<IntervalId>) {
+        while let Some(current) = id {
+            if !self.update_subtree_exposure(nodes, current) {
+                break;
+            }
+            id = nodes[current.0].parent;
+        }
+    }
+
+    fn rebuild(&mut self, nodes: &[IntervalNode], root: Option<IntervalId>) {
+        self.exposed.clear();
+        self.pending_copies.clear();
+        self.rebuild_subtree(nodes, root);
+        self.names.clear();
+    }
+
+    fn rebuild_subtree(&mut self, nodes: &[IntervalNode], root: Option<IntervalId>) {
+        let Some(id) = root else { return };
+        let node = &nodes[id.0];
+        self.rebuild_subtree(nodes, node.left);
+        self.rebuild_subtree(nodes, node.right);
+        let provenance = &self.slots[id.0].provenance;
+        if provenance.is_exposed() {
+            self.exposed.insert(id);
+        }
+        if matches!(provenance, PlistProvenance::CopiedLive) {
+            self.pending_copies.insert(id);
+        }
+        self.update_subtree_exposure(nodes, id);
+    }
+
+    fn sync_node_membership(&mut self, id: IntervalId) -> bool {
+        let provenance = &self.slots[id.0].provenance;
+        let exposed = provenance.is_exposed();
+        let changed = if exposed {
+            self.exposed.insert(id)
+        } else {
+            self.exposed.remove(&id)
+        };
+        // A new root can keep the same membership when it retains the tail.
+        if exposed || changed {
+            self.names.clear();
+        }
+        if matches!(provenance, PlistProvenance::CopiedLive) {
+            self.pending_copies.insert(id);
+        } else {
+            self.pending_copies.remove(&id);
+        }
+        changed
+    }
+}
+
 #[derive(Debug, Default)]
 struct IntervalTree {
     root: Option<IntervalId>,
@@ -1133,11 +1234,7 @@ struct IntervalTree {
     /// free list, as in GNU's interval allocator.
     free_head: Option<IntervalId>,
     free_len: usize,
-    // Sparse, tree-local membership. IDs are removed before recycling and
-    // rebuilt on compaction. Parent positions are derived when queried.
-    exposed_plists: RefCell<FxHashSet<IntervalId>>,
-    fresh_plist_copies: RefCell<FxHashSet<IntervalId>>,
-    exposed_names: ExposedNameCache,
+    tracked_plists: RefCell<Option<Box<TrackedPlists>>>,
     #[cfg(test)]
     exposed_search_visits: Cell<usize>,
     /// Positional last-descent memo for `find_id`: `(start, end, id)` of the most
@@ -1222,34 +1319,30 @@ impl Clone for IntervalTree {
             crate::tagged::gc::MemoryUseCountSlot::Intervals,
             self.live_node_count() as u64,
         );
-        // This is a real native shallow clone, unlike a read-view capture.
-        // Promote before cloning so both owners share future publication.
-        // Vacant nodes have nil plists and are deliberately not promoted.
-        for node in &self.nodes {
-            node.promote_plist_exposure();
-        }
-        let nodes: Vec<_> = self.nodes.clone();
-        let exposed_plists = nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, node)| node.plist_is_exposed())
-            .map(|(index, node)| IntervalId::assigned(index, node))
-            .collect();
-        let fresh_plist_copies = nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, node)| node.copied_exposed_plist.get())
-            .map(|(index, node)| IntervalId::assigned(index, node))
-            .collect();
+        let tracking = (!self.is_empty()).then(|| {
+            // A real native clone can publish or edit the same spines.
+            let mut entry = self.tracked_plists.borrow_mut();
+            let tracked =
+                entry.get_or_insert_with(|| Box::new(TrackedPlists::with_slots(self.nodes.len())));
+            let owners = tracked.native_owners.get_or_insert_with(|| Rc::new(()));
+            for (node, slot) in self.nodes.iter().zip(&mut tracked.slots) {
+                if !node.plist.is_nil() {
+                    slot.provenance.share();
+                }
+            }
+            Box::new(TrackedPlists {
+                slots: tracked.slots.clone(),
+                native_owners: Some(Rc::clone(owners)),
+                ..TrackedPlists::default()
+            })
+        });
         // A clone starts with a fresh (empty) memo; it will populate its own.
-        Self {
+        let cloned = Self {
             root: self.root,
-            nodes,
+            nodes: self.nodes.clone(),
             free_head: self.free_head,
             free_len: self.free_len,
-            exposed_plists: RefCell::new(exposed_plists),
-            fresh_plist_copies: RefCell::new(fresh_plist_copies),
-            exposed_names: ExposedNameCache::default(),
+            tracked_plists: RefCell::new(tracking),
             #[cfg(test)]
             exposed_search_visits: Cell::new(0),
             version: AtomicU64::new(0),
@@ -1259,7 +1352,9 @@ impl Clone for IntervalTree {
             cache_id: IntervalIdMemo::default(),
             rightmost_gen: MemoGeneration::default(),
             rightmost_id_cache: IntervalIdMemo::default(),
-        }
+        };
+        cloned.refresh_exposed_nodes();
+        cloned
     }
 }
 
@@ -1378,115 +1473,167 @@ impl IntervalTree {
         Self::default()
     }
 
-    /// Publish one live node's original spine. The caller must advance the
-    /// table-family exposure revision when this returns true, BEFORE any Lisp
-    /// callback or published return value can escape. Publication of another
-    /// alias may already have set the shared cell; local membership is still
-    /// synchronized even when the return value is false.
+    fn has_tracking(&self) -> bool {
+        self.tracked_plists.borrow().is_some()
+    }
+
+    /// The caller has reconciled its revisions and every pending copy.
+    fn release_unused_tracking(&self) {
+        let mut tracking = self.tracked_plists.borrow_mut();
+        if tracking.as_deref().is_some_and(TrackedPlists::can_release) {
+            *tracking = None;
+        }
+    }
+
+    fn plist_provenance(&self, id: IntervalId) -> PlistProvenance {
+        self.tracked_plists
+            .borrow()
+            .as_deref()
+            .map_or(PlistProvenance::Native, |tracked| {
+                tracked.slots[id.0].provenance.clone()
+            })
+    }
+
+    fn copied_plist_provenance(&self, id: IntervalId, copy: IntervalPlist) -> PlistProvenance {
+        self.tracked_plists
+            .borrow()
+            .as_deref()
+            .map_or(PlistProvenance::Native, |tracked| {
+                tracked.slots[id.0].provenance.for_copy(copy)
+            })
+    }
+
+    /// Publish the original spine before handing it to Lisp. A marker shared
+    /// by native owners can publish more than one local node.
     fn expose_plist_at(&self, id: IntervalId) -> bool {
-        let node = &self.nodes[id];
-        if node.plist.is_nil() {
+        if self.nodes[id].plist.is_nil() {
             return false;
         }
-        if self.exposed_plists.borrow().contains(&id) {
+        let mut entry = self.tracked_plists.borrow_mut();
+        let tracked =
+            entry.get_or_insert_with(|| Box::new(TrackedPlists::with_slots(self.nodes.len())));
+        if tracked.exposed.contains(&id) {
             return false;
         }
-        let exposure = node.plist_exposed.get_or_init(|| Rc::new(Cell::new(false)));
-        // Inspect BEFORE cloning any Rc. A unique token proves that no other
-        // node/run/tree can acquire exposure through this publication.
-        let unique = Rc::strong_count(exposure) == 1;
-        exposure.set(true);
+        let marker = tracked.slots[id.0].provenance.share();
+        let unique = Rc::strong_count(marker) == 1;
+        marker.set(true);
         if unique {
-            self.exposed_plists.borrow_mut().insert(id);
-            self.exposed_names.clear();
-            self.propagate_subtree_exposure(Some(id));
+            tracked.exposed.insert(id);
+            tracked.names.clear();
+            tracked.propagate(&self.nodes, Some(id));
         } else {
-            // A native same-spine move can leave multiple nodes in this tree
-            // sharing a head/tail domain. Include every such local alias.
-            self.refresh_exposed_nodes();
+            tracked.rebuild(&self.nodes, self.root);
         }
         true
     }
 
-    /// Call after detecting a changed table-family exposure revision. Foreign
-    /// sibling publication can change a shared cell without touching this tree.
-    /// Free slots are nil; every non-nil entry here is live. No raw ID survives
-    /// recycling or compaction through this reconstruction.
+    /// Batch publication rebuilds membership at most once.
+    fn expose_plists_at_runs(&self, runs: &[ObjectIntervalPlistRun]) -> bool {
+        let mut runs = runs.iter().filter(|run| run.plist().is_cons()).peekable();
+        if runs.peek().is_none() {
+            return false;
+        }
+        let mut entry = self.tracked_plists.borrow_mut();
+        let tracked =
+            entry.get_or_insert_with(|| Box::new(TrackedPlists::with_slots(self.nodes.len())));
+        let mut published = false;
+        for run in runs {
+            let (_, id) = self
+                .find_id(run.start())
+                .expect("a published run is seated in its original table");
+            published |= !tracked.slots[id.0].provenance.share().replace(true);
+        }
+        if published {
+            tracked.rebuild(&self.nodes, self.root);
+        }
+        published
+    }
+
+    /// Reconcile a foreign publication or remap membership after compaction.
     fn refresh_exposed_nodes(&self) {
-        let mut exposed = self.exposed_plists.borrow_mut();
-        let mut copies = self.fresh_plist_copies.borrow_mut();
-        exposed.clear();
-        copies.clear();
-        self.rebuild_exposure(self.root, &mut exposed, &mut copies);
-        self.exposed_names.clear();
+        if let Some(tracked) = self.tracked_plists.borrow_mut().as_deref_mut() {
+            tracked.rebuild(&self.nodes, self.root);
+        }
     }
 
-    fn rebuild_exposure(
-        &self,
-        root: Option<IntervalId>,
-        exposed: &mut FxHashSet<IntervalId>,
-        copies: &mut FxHashSet<IntervalId>,
-    ) {
-        let Some(id) = root else { return };
-        let node = &self.nodes[id];
-        self.rebuild_exposure(node.left, exposed, copies);
-        self.rebuild_exposure(node.right, exposed, copies);
-        if node.plist_is_exposed() {
-            exposed.insert(id);
-        }
-        if node.copied_exposed_plist.get() {
-            copies.insert(id);
-        }
-        self.update_subtree_exposure(id);
-    }
-
-    /// Table reconciliation observes names and invalidates syntax-range
-    /// caches for these fresh independent nodes BEFORE accepting any proof.
+    /// Table reconciliation observes copied names before accepting a proof.
     fn with_fresh_copy_nodes<R>(&self, f: impl FnOnce(&FxHashSet<IntervalId>) -> R) -> R {
-        f(&self.fresh_plist_copies.borrow())
+        match self.tracked_plists.borrow().as_deref() {
+            Some(tracked) => f(&tracked.pending_copies),
+            None => f(&FxHashSet::default()),
+        }
     }
 
     fn finish_fresh_copy_nodes(&self) {
-        for id in self.fresh_plist_copies.borrow_mut().drain() {
-            self.nodes[id].copied_exposed_plist.set(false);
+        if let Some(tracked) = self.tracked_plists.borrow_mut().as_deref_mut() {
+            for id in tracked.pending_copies.drain() {
+                tracked.slots[id.0].provenance = PlistProvenance::Native;
+            }
         }
     }
 
     fn has_exposed_nodes(&self) -> bool {
-        self.subtree_has_exposure(self.root)
+        self.tracked_plists
+            .borrow()
+            .as_deref()
+            .is_some_and(|tracked| tracked.subtree_has_exposure(self.root))
     }
 
-    /// Allocation-free sparse access. Reconcile foreign publication first.
-    /// The callback must not publish, assign, recycle, or compact tree nodes.
+    fn has_unindexed_plists(&self) -> bool {
+        self.tracked_plists
+            .borrow()
+            .as_deref()
+            .is_some_and(|tracked| {
+                tracked.subtree_has_exposure(self.root) || !tracked.pending_copies.is_empty()
+            })
+    }
+
+    /// Sparse access after reconciliation. The callback reads the named
+    /// nodes while their membership is borrowed.
     fn with_exposed_nodes<R>(&self, f: impl FnOnce(&FxHashSet<IntervalId>) -> R) -> R {
-        #[cfg(test)]
-        EXPOSED_ID_LOANS.with(|loans| loans.set(loans.get() + 1));
-        f(&self.exposed_plists.borrow())
+        match self.tracked_plists.borrow().as_deref() {
+            Some(tracked) => {
+                #[cfg(test)]
+                EXPOSED_ID_LOANS.with(|loans| loans.set(loans.get() + 1));
+                f(&tracked.exposed)
+            }
+            None => f(&FxHashSet::default()),
+        }
     }
 
     fn exposed_may_contain_any(&self, names: &[Value]) -> bool {
-        self.has_exposed_nodes()
-            && self
-                .exposed_names
-                .may_contain_any(names, || self.summarize_exposed_plists())
+        let tracking = self.tracked_plists.borrow();
+        tracking.as_deref().is_some_and(|tracked| {
+            tracked.subtree_has_exposure(self.root)
+                && tracked
+                    .names
+                    .may_contain_any(names, || self.summarize_exposed_plists(tracked))
+        })
     }
 
     fn inspect_exposed_names<R>(
         &self,
         query: impl FnOnce(&ConservativePropertyNames, bool) -> R,
     ) -> Option<R> {
-        self.exposed_names
-            .inspect(|| self.summarize_exposed_plists(), query)
+        let tracking = self.tracked_plists.borrow();
+        let tracked = tracking.as_deref()?;
+        tracked
+            .names
+            .inspect(|| self.summarize_exposed_plists(tracked), query)
     }
 
     #[cold]
-    fn summarize_exposed_plists(&self) -> (ConservativePropertyNames, bool) {
-        self.with_exposed_nodes(|ids| {
-            ExposedNameCache::summarize(ids.iter().map(|&id| {
-                let node = &self.nodes[id];
-                (node.plist, node.has_syntax_prop)
-            }))
-        })
+    fn summarize_exposed_plists(
+        &self,
+        tracked: &TrackedPlists,
+    ) -> (ConservativePropertyNames, bool) {
+        #[cfg(test)]
+        EXPOSED_ID_LOANS.with(|loans| loans.set(loans.get() + 1));
+        ExposedNameCache::summarize(tracked.exposed.iter().map(|&id| {
+            let node = &self.nodes[id];
+            (node.plist, node.has_syntax_prop)
+        }))
     }
 
     /// Whether both the live plists and the indexed facts agree that exposed
@@ -1511,26 +1658,9 @@ impl IntervalTree {
         .flatten()
     }
 
-    fn subtree_has_exposure(&self, id: Option<IntervalId>) -> bool {
-        id.is_some_and(|id| self.nodes[id].subtree_exposed.get())
-    }
-
-    fn update_subtree_exposure(&self, id: IntervalId) -> bool {
-        #[cfg(test)]
-        SUBTREE_EXPOSURE_UPDATES.with(|updates| updates.set(updates.get() + 1));
-        let node = &self.nodes[id];
-        let exposed = node.plist_is_exposed()
-            || self.subtree_has_exposure(node.left)
-            || self.subtree_has_exposure(node.right);
-        node.subtree_exposed.replace(exposed) != exposed
-    }
-
-    fn propagate_subtree_exposure(&self, mut id: Option<IntervalId>) {
-        while let Some(current) = id {
-            if !self.update_subtree_exposure(current) {
-                break;
-            }
-            id = self.nodes[current].parent;
+    fn propagate_subtree_exposure(&mut self, id: Option<IntervalId>) {
+        if let Some(tracked) = self.tracked_plists.get_mut().as_deref_mut() {
+            tracked.propagate(&self.nodes, id);
         }
     }
 
@@ -1538,18 +1668,22 @@ impl IntervalTree {
     fn exposed_range_in(&self, range: CharRange) -> Option<CharRange> {
         debug_assert!(!range.is_empty());
         let root = self.root?;
-        if !self.nodes[root].subtree_exposed.get() {
+        let tracking = self.tracked_plists.borrow();
+        let tracked = tracking.as_deref()?;
+        if !tracked.slots[root.0].subtree_exposed {
             return None;
         }
         let pos = range.start();
-        // A nearby point read may already have seated the query's start.
-        // The position memo covers only geometry. Read the node's current
-        // exposure, which can change without moving any interval boundary.
+        // The position memo covers geometry. Read the node's current
+        // exposure separately because publication moves no boundaries.
         if self.cache_gen.get() == self.version.load(Ordering::Relaxed) {
             let start = CharPos0::new(self.cache_start.load(Ordering::Relaxed));
             let end = CharPos0::new(self.cache_end.load(Ordering::Relaxed));
             if start <= pos && pos < end {
-                if self.nodes[self.cache_id.load()].plist_is_exposed() {
+                if tracked.slots[self.cache_id.load().0]
+                    .provenance
+                    .is_exposed()
+                {
                     return Some(CharRange::new(start, end));
                 }
                 if range.end() <= end {
@@ -1557,15 +1691,15 @@ impl IntervalTree {
                 }
             }
         }
-        self.first_exposed_range(Some(root), CharPos0::ZERO, pos)
+        self.first_exposed_range(tracked, Some(root), CharPos0::ZERO, pos)
             .filter(|exposed| exposed.start() < range.end())
     }
 
-    /// Find the first exposed interval whose end is past `pos`. The
-    /// contiguous in-order partition and subtree bits restrict the walk to
-    /// the search path for `pos` and the path to the next exposed node.
+    /// The contiguous in-order partition restricts the walk to the search
+    /// path for pos and the path to the next exposed node.
     fn first_exposed_range(
         &self,
+        tracked: &TrackedPlists,
         root: Option<IntervalId>,
         subtree_start: CharPos0,
         pos: CharPos0,
@@ -1575,31 +1709,34 @@ impl IntervalTree {
         self.exposed_search_visits
             .set(self.exposed_search_visits.get() + 1);
         let node = &self.nodes[id];
+        let slot = &tracked.slots[id.0];
         let subtree_end = subtree_start.add_len(node.total_length);
-        if !node.subtree_exposed.get() || subtree_end <= pos {
+        if !slot.subtree_exposed || subtree_end <= pos {
             return None;
         }
         let start = subtree_start.add_len(self.subtree_len(node.left));
         if pos < start
-            && let Some(range) = self.first_exposed_range(node.left, subtree_start, pos)
+            && let Some(range) = self.first_exposed_range(tracked, node.left, subtree_start, pos)
         {
             return Some(range);
         }
         let end = subtree_end.saturating_sub_len(self.subtree_len(node.right));
-        if pos < end && node.plist_is_exposed() {
+        if pos < end && slot.provenance.is_exposed() {
             return Some(CharRange::new(start, end));
         }
-        self.first_exposed_range(node.right, end, pos)
+        self.first_exposed_range(tracked, node.right, end, pos)
     }
 
     fn exposed_range_at_or_before(&self, pos: CharPos0) -> Option<CharRange> {
-        self.last_exposed_range(self.root, CharPos0::ZERO, pos)
+        let tracking = self.tracked_plists.borrow();
+        self.last_exposed_range(tracking.as_deref()?, self.root, CharPos0::ZERO, pos)
     }
 
-    /// Reverse counterpart to `first_exposed_range`. A position at a
-    /// boundary belongs to the interval on its right.
+    /// Reverse counterpart of first_exposed_range. A boundary belongs to the
+    /// interval on its right.
     fn last_exposed_range(
         &self,
+        tracked: &TrackedPlists,
         root: Option<IntervalId>,
         subtree_start: CharPos0,
         pos: CharPos0,
@@ -1609,7 +1746,8 @@ impl IntervalTree {
         self.exposed_search_visits
             .set(self.exposed_search_visits.get() + 1);
         let node = &self.nodes[id];
-        if !node.subtree_exposed.get() || pos < subtree_start {
+        let slot = &tracked.slots[id.0];
+        if !slot.subtree_exposed || pos < subtree_start {
             return None;
         }
         let start = subtree_start.add_len(self.subtree_len(node.left));
@@ -1617,43 +1755,33 @@ impl IntervalTree {
             .add_len(node.total_length)
             .saturating_sub_len(self.subtree_len(node.right));
         if end <= pos
-            && let Some(range) = self.last_exposed_range(node.right, end, pos)
+            && let Some(range) = self.last_exposed_range(tracked, node.right, end, pos)
         {
             return Some(range);
         }
-        if start <= pos && node.plist_is_exposed() {
+        if start <= pos && slot.provenance.is_exposed() {
             return Some(CharRange::new(start, end));
         }
-        self.last_exposed_range(node.left, subtree_start, pos)
+        self.last_exposed_range(tracked, node.left, subtree_start, pos)
     }
 
-    fn sync_node_membership(&mut self, id: IntervalId) -> bool {
-        let exposed = self.nodes[id].plist_is_exposed();
-        let ids = self.exposed_plists.get_mut();
-        let changed = if exposed {
-            ids.insert(id)
-        } else {
-            ids.remove(&id)
-        };
-        // An exposed node can change its head even if it keeps membership.
-        if exposed || changed {
-            self.exposed_names.clear();
+    /// Install an arena slot's provenance and update exposure membership.
+    /// Ordinary assignments return before doing any slot or index work.
+    fn attach_plist_provenance(&mut self, id: IntervalId, provenance: PlistProvenance) {
+        let tracking = self.tracked_plists.get_mut();
+        if tracking.is_none() && matches!(provenance, PlistProvenance::Native) {
+            return;
         }
-        let pending = self.nodes[id].copied_exposed_plist.get();
-        let copies = self.fresh_plist_copies.get_mut();
-        if pending {
-            copies.insert(id);
-        } else {
-            copies.remove(&id);
+        let tracked =
+            tracking.get_or_insert_with(|| Box::new(TrackedPlists::with_slots(self.nodes.len())));
+        if tracked.slots.len() < self.nodes.len() {
+            tracked
+                .slots
+                .resize_with(self.nodes.len(), TrackedPlistSlot::default);
         }
-        changed
-    }
-
-    fn sync_node_exposure(&mut self, id: IntervalId) {
-        // Plist assignment leaves the interval links in place. Only a local
-        // membership change can alter their cached exposure flags.
-        if self.sync_node_membership(id) {
-            self.propagate_subtree_exposure(Some(id));
+        tracked.slots[id.0].provenance = provenance;
+        if tracked.sync_node_membership(id) {
+            tracked.propagate(&self.nodes, Some(id));
         }
     }
 
@@ -1661,11 +1789,12 @@ impl IntervalTree {
         let node = &mut self.nodes[id];
         let had_syntax_prop = node.has_syntax_prop;
         node.refresh_cache();
-        if node.plist_is_exposed()
+        if let Some(tracked) = self.tracked_plists.get_mut().as_deref_mut()
+            && tracked.slots[id.0].provenance.is_exposed()
             && (node.plist.bits() != previous.bits() || node.has_syntax_prop != had_syntax_prop)
         {
             // The cons journal does not cover root moves or cached bits.
-            self.exposed_names.clear();
+            tracked.names.clear();
         }
     }
 
@@ -1677,6 +1806,21 @@ impl IntervalTree {
     fn from_runs_preserving_shape(runs: Vec<IntervalRun>) -> Self {
         let runs = Self::normalize_runs_preserving_shape(runs);
         Self::from_normalized_runs(runs)
+    }
+
+    fn replace_runs_preserving_aliases(&mut self, runs: Vec<IntervalRun>) {
+        let mut replacement = Self::from_runs_preserving_shape(runs);
+        if !replacement.is_empty()
+            && let Some(old) = self.tracked_plists.get_mut().as_deref_mut()
+        {
+            let len = replacement.nodes.len();
+            let tracked = replacement
+                .tracked_plists
+                .get_mut()
+                .get_or_insert_with(|| Box::new(TrackedPlists::with_slots(len)));
+            tracked.native_owners = old.native_owners.take();
+        }
+        *self = replacement;
     }
 
     fn from_normalized_runs(runs: Vec<IntervalRun>) -> Self {
@@ -1749,7 +1893,7 @@ impl IntervalTree {
         // node allocated; this balanced build is one allocation site.
         crate::value::add_wrapping(crate::tagged::gc::MemoryUseCountSlot::Intervals, 1);
         self.nodes.push(node);
-        self.sync_node_membership(id);
+        self.attach_plist_provenance(id, runs[mid].provenance.clone());
 
         let left = self.build_balanced(runs, start, mid, Some(id));
         let right = self.build_balanced(runs, mid + 1, end, Some(id));
@@ -1763,7 +1907,9 @@ impl IntervalTree {
         node.parent = parent;
         node.total_length = CharLen::new(left_len.get() + node_len + right_len.get());
         node.position = runs[mid].start();
-        self.update_subtree_exposure(id);
+        if let Some(tracked) = self.tracked_plists.get_mut().as_deref_mut() {
+            tracked.update_subtree_exposure(&self.nodes, id);
+        }
 
         Some(id)
     }
@@ -1792,25 +1938,26 @@ impl IntervalTree {
         )
     }
 
-    fn push_node(&mut self, mut node: IntervalNode) -> IntervalId {
+    fn push_node(&mut self, mut node: IntervalNode, provenance: PlistProvenance) -> IntervalId {
         self.invalidate_find_cache();
         // GNU's allocation counter advances even when it reuses a slot.
         crate::value::add_wrapping(crate::tagged::gc::MemoryUseCountSlot::Intervals, 1);
-        if let Some(vacant) = self.free_head {
+        let id = if let Some(vacant) = self.free_head {
             self.free_head = self.nodes[vacant.0].parent;
             self.free_len -= 1;
             let id = IntervalId::assign(vacant.0, &mut node);
             self.nodes[vacant.0] = node;
-            self.sync_node_membership(id);
-            self.update_subtree_exposure(id);
             id
         } else {
             let id = IntervalId::assign(self.nodes.len(), &mut node);
             self.nodes.push(node);
-            self.sync_node_membership(id);
-            self.update_subtree_exposure(id);
             id
+        };
+        self.attach_plist_provenance(id, provenance);
+        if let Some(tracked) = self.tracked_plists.get_mut().as_deref_mut() {
+            tracked.update_subtree_exposure(&self.nodes, id);
         }
+        id
     }
 
     fn live_node_count(&self) -> usize {
@@ -1826,19 +1973,19 @@ impl IntervalTree {
 
     /// Return a slot only after repairing the root and all links to it.
     fn recycle_unlinked_node(&mut self, id: IntervalId) {
-        if self.exposed_plists.get_mut().remove(&id) {
-            self.exposed_names.clear();
+        if let Some(tracked) = self.tracked_plists.get_mut().as_deref_mut() {
+            if tracked.exposed.remove(&id) {
+                tracked.names.clear();
+            }
+            tracked.pending_copies.remove(&id);
+            tracked.slots[id.0] = TrackedPlistSlot::default();
         }
-        self.fresh_plist_copies.get_mut().remove(&id);
         let vacant = &mut self.nodes[id];
         vacant.left = None;
         vacant.right = None;
         vacant.parent = self.free_head;
         vacant.total_length = CharLen::ZERO;
         vacant.plist = Value::NIL;
-        vacant.plist_exposed = OnceCell::new();
-        vacant.subtree_exposed.set(false);
-        vacant.copied_exposed_plist.set(false);
         #[cfg(debug_assertions)]
         {
             vacant.generation = 0;
@@ -1854,9 +2001,7 @@ impl IntervalTree {
         self.invalidate_find_cache();
         self.root = None;
         self.nodes = Vec::new();
-        self.exposed_plists.get_mut().clear();
-        self.fresh_plist_copies.get_mut().clear();
-        self.exposed_names.clear();
+        *self.tracked_plists.get_mut() = None;
         self.free_head = None;
         self.free_len = 0;
     }
@@ -1880,6 +2025,12 @@ impl IntervalTree {
         };
 
         let mut dense = Vec::with_capacity(live);
+        let mut tracking = self.tracked_plists.get_mut().take();
+        let mut dense_slots = tracking.as_ref().map(|old| {
+            let mut slots = Vec::with_capacity(live);
+            slots.push(old.slots[root.0].clone());
+            slots
+        });
         let mut root_node = self.nodes[root].clone();
         let new_root = IntervalId::assign(0, &mut root_node);
         root_node.parent = None;
@@ -1895,6 +2046,9 @@ impl IntervalTree {
                 let new_id = IntervalId::assign(dense.len(), &mut node);
                 node.parent = Some(parent);
                 dense.push(node);
+                if let (Some(old), Some(slots)) = (&tracking, &mut dense_slots) {
+                    slots.push(old.slots[child.0].clone());
+                }
                 new_id
             };
             let left = left.map(&mut copy_child);
@@ -1908,7 +2062,11 @@ impl IntervalTree {
         self.invalidate_find_cache();
         self.root = Some(new_root);
         self.nodes = dense;
-        self.refresh_exposed_nodes();
+        if let (Some(tracked), Some(slots)) = (&mut tracking, dense_slots) {
+            tracked.slots = slots;
+            tracked.rebuild(&self.nodes, self.root);
+        }
+        *self.tracked_plists.get_mut() = tracking;
         self.free_head = None;
         self.free_len = 0;
     }
@@ -2050,7 +2208,7 @@ impl IntervalTree {
         }
     }
 
-    fn rotate_right(&mut self, a: IntervalId) -> IntervalId {
+    fn rotate_right<const TRACKED: bool>(&mut self, a: IntervalId) -> IntervalId {
         let b = self
             .linked(a)
             .left
@@ -2083,12 +2241,13 @@ impl IntervalTree {
         if let Some(c) = c {
             self.linked_mut(c).parent = Some(a);
         }
-        self.update_subtree_exposure(a);
-        self.update_subtree_exposure(b);
+        if TRACKED {
+            self.refresh_rotation_exposure(a, b);
+        }
         b
     }
 
-    fn rotate_left(&mut self, a: IntervalId) -> IntervalId {
+    fn rotate_left<const TRACKED: bool>(&mut self, a: IntervalId) -> IntervalId {
         let b = self
             .linked(a)
             .right
@@ -2121,12 +2280,23 @@ impl IntervalTree {
         if let Some(c) = c {
             self.linked_mut(c).parent = Some(a);
         }
-        self.update_subtree_exposure(a);
-        self.update_subtree_exposure(b);
+        if TRACKED {
+            self.refresh_rotation_exposure(a, b);
+        }
         b
     }
 
-    fn balance_an_interval(&mut self, mut id: IntervalId) -> IntervalId {
+    fn refresh_rotation_exposure(&mut self, lower: IntervalId, upper: IntervalId) {
+        let tracked = self
+            .tracked_plists
+            .get_mut()
+            .as_deref_mut()
+            .expect("tracked rotation has an exposure index");
+        tracked.update_subtree_exposure(&self.nodes, lower);
+        tracked.update_subtree_exposure(&self.nodes, upper);
+    }
+
+    fn balance_an_interval<const TRACKED: bool>(&mut self, mut id: IntervalId) -> IntervalId {
         #[cfg(any(test, feature = "test-support"))]
         INTERVAL_BALANCE_CALLS.with(|calls| calls.set(calls.get() + 1));
         loop {
@@ -2142,9 +2312,9 @@ impl IntervalTree {
                 if new_diff.abs() >= old_diff {
                     break;
                 }
-                id = self.rotate_right(id);
+                id = self.rotate_right::<TRACKED>(id);
                 if let Some(right) = self.linked(id).right {
-                    self.balance_an_interval(right);
+                    self.balance_an_interval::<TRACKED>(right);
                 }
             } else if old_diff < 0 {
                 let right = right.expect("negative left/right diff requires right child");
@@ -2155,9 +2325,9 @@ impl IntervalTree {
                 if new_diff.abs() >= -old_diff {
                     break;
                 }
-                id = self.rotate_left(id);
+                id = self.rotate_left::<TRACKED>(id);
                 if let Some(left) = self.linked(id).left {
-                    self.balance_an_interval(left);
+                    self.balance_an_interval::<TRACKED>(left);
                 }
             } else {
                 break;
@@ -2166,9 +2336,17 @@ impl IntervalTree {
         id
     }
 
-    fn balance_upwards(&mut self, mut id: Option<IntervalId>) {
+    fn balance_upwards(&mut self, id: Option<IntervalId>) {
+        if self.tracked_plists.get_mut().is_some() {
+            self.balance_upwards_impl::<true>(id);
+        } else {
+            self.balance_upwards_impl::<false>(id);
+        }
+    }
+
+    fn balance_upwards_impl<const TRACKED: bool>(&mut self, mut id: Option<IntervalId>) {
         while let Some(current) = id {
-            let balanced = self.balance_an_interval(current);
+            let balanced = self.balance_an_interval::<TRACKED>(current);
             id = self.nodes[balanced].parent;
             if id.is_none() {
                 self.root = Some(balanced);
@@ -2196,9 +2374,17 @@ impl IntervalTree {
     /// walk splits the default tail once per put, and while the tail keeps
     /// the same weight the root never rotates, so the pieces hung off it one
     /// level deeper each time (depth 2001 for 4000 intervals in the test).
-    fn balance_after_split(&mut self, mut id: IntervalId) {
+    fn balance_after_split(&mut self, id: IntervalId) {
+        if self.tracked_plists.get_mut().is_some() {
+            self.balance_after_split_impl::<true>(id);
+        } else {
+            self.balance_after_split_impl::<false>(id);
+        }
+    }
+
+    fn balance_after_split_impl<const TRACKED: bool>(&mut self, mut id: IntervalId) {
         loop {
-            let balanced = self.balance_an_interval(id);
+            let balanced = self.balance_an_interval::<TRACKED>(id);
             let rotated = balanced != id;
             match self.nodes[balanced].parent {
                 Some(parent) if rotated => id = parent,
@@ -2217,13 +2403,19 @@ impl IntervalTree {
         }
 
         if self.root.is_none() {
-            let root = self.push_node(IntervalNode::new(range.len(), range.start(), Value::NIL));
+            let root = self.push_node(
+                IntervalNode::new(range.len(), range.start(), Value::NIL),
+                PlistProvenance::Native,
+            );
             self.root = Some(root);
             return;
         }
 
         let rightmost = self.rightmost_id(self.root.expect("root checked above"));
-        let id = self.push_node(IntervalNode::new(range.len(), range.start(), Value::NIL));
+        let id = self.push_node(
+            IntervalNode::new(range.len(), range.start(), Value::NIL),
+            PlistProvenance::Native,
+        );
         self.nodes[id].parent = Some(rightmost);
         self.nodes[rightmost].right = Some(id);
         self.add_length_to_ancestors(Some(rightmost), range.len().get() as isize);
@@ -2278,7 +2470,10 @@ impl IntervalTree {
     /// the in-order predecessor of `before` (or at the very end when `None`),
     /// shifting every later interval by `len`.  Local: O(log n), no rebuild.
     fn insert_default_node_before(&mut self, before: Option<IntervalId>, len: CharLen) {
-        let d_id = self.push_node(IntervalNode::new(len, CharPos0::ZERO, Value::NIL));
+        let d_id = self.push_node(
+            IntervalNode::new(len, CharPos0::ZERO, Value::NIL),
+            PlistProvenance::Native,
+        );
         match before {
             Some(n) => {
                 if let Some(left) = self.nodes[n].left {
@@ -2323,7 +2518,7 @@ impl IntervalTree {
             runs.push(IntervalRun::default_in_char_range(
                 CharRange::from_start_len(pos, len),
             ));
-            *self = Self::from_runs_preserving_shape(runs);
+            self.replace_runs_preserving_aliases(runs);
             return;
         }
 
@@ -2374,7 +2569,7 @@ impl IntervalTree {
             inserted = true;
         }
 
-        *self = Self::from_runs_preserving_shape(adjusted);
+        self.replace_runs_preserving_aliases(adjusted);
     }
 
     pub(crate) fn split_at(&mut self, pos: CharPos0) -> Option<IntervalId> {
@@ -2397,14 +2592,14 @@ impl IntervalTree {
         let plist = copy_plist_value(self.nodes[id].plist);
         let mut new =
             IntervalNode::with_cached(new_len, pos, self.nodes[id].has_syntax_prop, plist);
-        if self.nodes[id].plist_copy_needs_reconciliation() && !plist.is_nil() {
+        let provenance = self.copied_plist_provenance(id, plist);
+        if matches!(provenance, PlistProvenance::CopiedLive) {
             new.refresh_cache();
-            new.copied_exposed_plist.set(true);
         }
         new.parent = Some(id);
         new.right = old_right;
         new.total_length = CharLen::new(new.total_length.get() + self.subtree_len(old_right).get());
-        let new_id = self.push_node(new);
+        let new_id = self.push_node(new, provenance);
 
         if let Some(old_right) = old_right {
             self.nodes[old_right].parent = Some(new_id);
@@ -2427,7 +2622,7 @@ impl IntervalTree {
         id: IntervalId,
         node_start: CharPos0,
         pos: CharPos0,
-        mut right: IntervalNode,
+        (mut right, provenance): (IntervalNode, PlistProvenance),
     ) -> IntervalId {
         let len = self.node_len(id);
         let offset = pos.saturating_offset_from(node_start);
@@ -2439,7 +2634,7 @@ impl IntervalTree {
         right.left = None;
         right.right = old_right;
         right.total_length = CharLen::new(new_len.get() + self.subtree_len(old_right).get());
-        let new_id = self.push_node(right);
+        let new_id = self.push_node(right, provenance);
         if let Some(old_right) = old_right {
             self.nodes[old_right].parent = Some(new_id);
         }
@@ -2450,21 +2645,27 @@ impl IntervalTree {
 
     /// A detached node carrying `id`'s cached flags and `plist` (the shape a
     /// raw split hands to the remainder that keeps its plist object).
-    fn node_shaped_like(&self, id: IntervalId, plist: IntervalPlist) -> IntervalNode {
+    fn node_shaped_like(
+        &self,
+        id: IntervalId,
+        plist: IntervalPlist,
+    ) -> (IntervalNode, PlistProvenance) {
         let node = &self.nodes[id];
         let mut result =
             IntervalNode::with_cached(CharLen::ZERO, CharPos0::ZERO, node.has_syntax_prop, plist);
+        let tracking = self.tracked_plists.borrow();
+        let Some(tracked) = tracking.as_deref() else {
+            return (result, PlistProvenance::Native);
+        };
+        let previous = &tracked.slots[id.0].provenance;
         if !plist.is_nil() && eq_value(&plist, &node.plist) {
-            // A raw split preserves this original spine on one remainder.
-            result.plist_exposed = node.plist_exposed.clone();
-            result
-                .copied_exposed_plist
-                .set(node.copied_exposed_plist.get());
-        } else if !plist.is_nil() && node.plist_copy_needs_reconciliation() {
-            result.refresh_cache();
-            result.copied_exposed_plist.set(true);
+            return (result, previous.clone());
         }
-        result
+        let provenance = previous.for_copy(plist);
+        if matches!(provenance, PlistProvenance::CopiedLive) {
+            result.refresh_cache();
+        }
+        (result, provenance)
     }
 
     /// `copy_properties (over, this)`: node `id` takes `plist` (already a fresh
@@ -2473,15 +2674,13 @@ impl IntervalTree {
     fn set_node_plist_from_run(&mut self, id: IntervalId, run: &IntervalRun, plist: IntervalPlist) {
         let node = &mut self.nodes[id];
         node.plist = plist;
-        node.plist_exposed = OnceCell::new();
-        let reconcile = run.plist_copy_needs_reconciliation() && !plist.is_nil();
-        node.copied_exposed_plist.set(reconcile);
-        if reconcile {
+        let provenance = run.provenance.for_copy(plist);
+        if matches!(provenance, PlistProvenance::CopiedLive) {
             node.refresh_cache();
         } else {
             node.has_syntax_prop = run.has_syntax_prop;
         }
-        self.sync_node_exposure(id);
+        self.attach_plist_provenance(id, provenance);
     }
 
     /// GNU `graft_intervals_into_buffer` (src/intervals.c) over the contiguous
@@ -2607,7 +2806,7 @@ impl IntervalTree {
         // capture them before any link changes.
         let lens: Vec<usize> = spine.iter().map(|&id| self.node_len(id).get()).collect();
 
-        fn build(
+        fn build<const TRACKED: bool>(
             tree: &mut IntervalTree,
             spine: &[IntervalId],
             lens: &[usize],
@@ -2621,25 +2820,36 @@ impl IntervalTree {
             }
             let mid = lo + (hi - lo) / 2;
             let id = spine[mid];
-            let (left, left_total) = build(tree, spine, lens, tail, lo, mid, Some(id));
+            let (left, left_total) = build::<TRACKED>(tree, spine, lens, tail, lo, mid, Some(id));
             let (right, right_total) = if mid + 1 == spine.len() {
                 if let Some(tail) = tail {
                     tree.nodes[tail].parent = Some(id);
                 }
                 (tail, tree.subtree_len(tail).get())
             } else {
-                build(tree, spine, lens, tail, mid + 1, hi, Some(id))
+                build::<TRACKED>(tree, spine, lens, tail, mid + 1, hi, Some(id))
             };
             let node = &mut tree.nodes[id];
             node.left = left;
             node.right = right;
             node.parent = parent;
             node.total_length = CharLen::new(lens[mid] + left_total + right_total);
-            tree.update_subtree_exposure(id);
+            if TRACKED {
+                let tracked = tree
+                    .tracked_plists
+                    .get_mut()
+                    .as_deref_mut()
+                    .expect("tracked spine rebuild has an exposure index");
+                tracked.update_subtree_exposure(&tree.nodes, id);
+            }
             (Some(id), lens[mid] + left_total + right_total)
         }
 
-        let (root, total) = build(self, spine, &lens, tail, 0, spine.len(), Some(anchor));
+        let (root, total) = if self.tracked_plists.get_mut().is_some() {
+            build::<true>(self, spine, &lens, tail, 0, spine.len(), Some(anchor))
+        } else {
+            build::<false>(self, spine, &lens, tail, 0, spine.len(), Some(anchor))
+        };
         debug_assert_eq!(
             total,
             lens.iter().sum::<usize>() + self.subtree_len(tail).get()
@@ -2736,33 +2946,30 @@ impl IntervalTree {
     /// Assign a fresh independent spine, or nil. Existing-spine moves must
     /// use set_node_plist_from_node or carry provenance through IntervalRun.
     fn set_node_plist(&mut self, id: IntervalId, plist: Value) {
-        self.nodes[id].replace_with_fresh_plist(plist);
-        self.sync_node_exposure(id);
+        let node = &mut self.nodes[id];
+        node.plist = plist;
+        node.refresh_cache();
+        self.attach_plist_provenance(id, PlistProvenance::Native);
     }
 
     /// The fresh spine was copied from this node's previous original spine.
     fn set_node_plist_from_copy(&mut self, id: IntervalId, plist: Value) {
-        let reconcile = self.nodes[id].plist_copy_needs_reconciliation();
-        self.nodes[id].replace_with_fresh_plist(plist);
-        self.nodes[id]
-            .copied_exposed_plist
-            .set(reconcile && !plist.is_nil());
-        self.sync_node_exposure(id);
+        let provenance = self.copied_plist_provenance(id, plist);
+        let node = &mut self.nodes[id];
+        node.plist = plist;
+        node.refresh_cache();
+        self.attach_plist_provenance(id, provenance);
     }
 
     fn set_node_plist_from_node(&mut self, target: IntervalId, source: IntervalId) {
-        // Also sound if the two nodes survive independently: promote the source
-        // before carrying its original spine to another native node.
-        self.nodes[source].promote_plist_exposure();
+        // The successor is retired in this edit. Move its provenance with
+        // the original spine that survives the merge.
         let plist = self.nodes[source].plist;
-        let exposure = self.nodes[source].plist_exposed.clone();
-        let copied = self.nodes[source].copied_exposed_plist.get();
+        let provenance = self.plist_provenance(source);
         let node = &mut self.nodes[target];
         node.plist = plist;
-        node.plist_exposed = exposure;
-        node.copied_exposed_plist.set(copied && !plist.is_nil());
         node.refresh_cache();
-        self.sync_node_exposure(target);
+        self.attach_plist_provenance(target, provenance);
     }
 
     /// Re-home the interval ending exactly at `boundary` (the in-order
@@ -3116,7 +3323,8 @@ impl IntervalTree {
 
     fn runs(&self) -> Vec<IntervalRun> {
         let mut runs = Vec::new();
-        self.push_runs(self.root, CharPos0::ZERO, &mut runs);
+        let tracked = self.tracked_plists.borrow();
+        self.push_runs(self.root, CharPos0::ZERO, tracked.as_deref(), &mut runs);
         runs
     }
 
@@ -3124,16 +3332,20 @@ impl IntervalTree {
         &self,
         id: Option<IntervalId>,
         base: CharPos0,
+        tracked: Option<&TrackedPlists>,
         runs: &mut Vec<IntervalRun>,
     ) -> CharPos0 {
         let Some(id) = id else {
             return base;
         };
         let node = &self.nodes[id];
-        let after_left = self.push_runs(node.left, base, runs);
+        let after_left = self.push_runs(node.left, base, tracked, runs);
         let length = self.node_len(id);
-        runs.push(IntervalRun::from_node(after_left, node, length));
-        self.push_runs(node.right, after_left.add_len(length), runs)
+        let provenance = tracked.map_or(PlistProvenance::Native, |tracked| {
+            tracked.slots[id.0].provenance.clone()
+        });
+        runs.push(IntervalRun::from_node(after_left, node, length, provenance));
+        self.push_runs(node.right, after_left.add_len(length), tracked, runs)
     }
 
     fn find(&self, pos: CharPos0) -> Option<(CharPos0, &IntervalNode)> {
@@ -4488,6 +4700,9 @@ impl TextPropertyTable {
     }
 
     fn refresh_plist_observations(&self) {
+        if !self.intervals.has_tracking() {
+            return;
+        }
         #[cfg(test)]
         PLIST_OBSERVATION_REFRESHES.with(|refreshes| refreshes.set(refreshes.get() + 1));
         if !self.plist_revisions.exposures_are_current() {
@@ -4520,6 +4735,11 @@ impl TextPropertyTable {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .0 = 0;
+        }
+        if self.plist_revisions.typed_writes_are_current()
+            && self.plist_revisions.exposures_are_current()
+        {
+            self.intervals.release_unused_tracking();
         }
     }
 
@@ -4554,10 +4774,16 @@ impl TextPropertyTable {
     }
 
     fn indexed_property_names_cover_all_plists(&self) -> bool {
-        self.plist_revisions.typed_writes_are_current()
+        if !self.intervals.has_tracking() {
+            return true;
+        }
+        let covered = self.plist_revisions.typed_writes_are_current()
             && self.plist_revisions.exposures_are_current()
-            && !self.intervals.has_exposed_nodes()
-            && self.intervals.with_fresh_copy_nodes(FxHashSet::is_empty)
+            && !self.intervals.has_unindexed_plists();
+        if covered {
+            self.intervals.release_unused_tracking();
+        }
+        covered
     }
 
     /// Take the cheap absence path before seating a single interval.
@@ -4710,7 +4936,7 @@ impl TextPropertyTable {
     fn for_each_interval_overlapping(
         &self,
         range: CharRange,
-        mut f: impl FnMut(usize, usize, &IntervalNode),
+        mut f: impl FnMut(usize, usize, IntervalId, &IntervalNode),
     ) {
         let Some((mut node_start, mut id)) = self.first_interval_overlapping(range) else {
             return;
@@ -4722,7 +4948,7 @@ impl TextPropertyTable {
             let node_end = self.intervals.interval_end(node_start, id);
             if node_end > range.start() {
                 let node = &self.intervals.nodes[id];
-                f(node_start.get(), node_end.get(), node);
+                f(node_start.get(), node_end.get(), id, node);
             }
             let Some(next_id) = self.intervals.next_id(id) else {
                 break;
@@ -4908,7 +5134,7 @@ impl TextPropertyTable {
                 self.property_names.get_mut().include(names)
             }
         }
-        self.intervals = IntervalTree::from_runs_preserving_shape(runs);
+        self.intervals.replace_runs_preserving_aliases(runs);
     }
 
     fn split_runs_at(runs: &mut Vec<IntervalRun>, pos: CharPos0) {
@@ -5250,6 +5476,16 @@ impl TextPropertyTable {
         }
         let (_, node) = self.find_interval(pos)?;
         plist_value_get(node.plist, name)
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    pub fn point_property_read(&self, pos: CharPos0) -> PointPropertyRead<'_> {
+        PointPropertyRead {
+            table: self,
+            pos,
+            node: OnceCell::new(),
+        }
     }
 
     /// Returns property `name` at `pos` together with the `[start, end)` char
@@ -6813,25 +7049,7 @@ impl TextPropertyTable {
         self.refresh_plist_observations();
         let published = match publication {
             IntervalPlistPublication::Point(id) => self.intervals.expose_plist_at(id),
-            IntervalPlistPublication::Runs(runs) => {
-                let mut published = false;
-                for run in runs.iter().filter(|run| run.plist().is_cons()) {
-                    let (_, id) = self
-                        .intervals
-                        .find_id(run.start())
-                        .expect("a published run is seated in its original table");
-                    let marker = self.intervals.nodes[id]
-                        .plist_exposed
-                        .get_or_init(|| Rc::new(Cell::new(false)));
-                    published |= !marker.replace(true);
-                }
-                if published {
-                    // The returned spines may belong to a shallow copy. Rebuild
-                    // membership once for the whole batch.
-                    self.intervals.refresh_exposed_nodes();
-                }
-                published
-            }
+            IntervalPlistPublication::Runs(runs) => self.intervals.expose_plists_at_runs(runs),
         };
         if published {
             self.plist_revisions.note_exposure();
@@ -7052,7 +7270,7 @@ impl TextPropertyTable {
         // second cons walk, a flag re-extraction and a name-summary walk per
         // interval (~500 Ir each; a 50-line kill slices ~170 of them twice).
         let mut runs: Vec<IntervalRun> = Vec::new();
-        self.for_each_interval_overlapping(range, |interval_start, node_end, node| {
+        self.for_each_interval_overlapping(range, |interval_start, node_end, id, node| {
             let new_start = interval_start.max(start) - start;
             let new_end = node_end.min(end) - start;
             if new_start < new_end {
@@ -7060,6 +7278,7 @@ impl TextPropertyTable {
                     CharPos0::new(new_start),
                     node,
                     CharLen::new(new_end - new_start),
+                    self.intervals.plist_provenance(id),
                 );
                 let copied = copy_plist_value(node.plist);
                 run.replace_with_copied_plist(copied);
@@ -7096,7 +7315,7 @@ impl TextPropertyTable {
         let end = range.end().get();
 
         let mut table = TextPropertyTable::new();
-        self.for_each_interval_overlapping(range, |interval_start, node_end, node| {
+        self.for_each_interval_overlapping(range, |interval_start, node_end, _, node| {
             let new_start = interval_start.max(start) - start;
             let new_end = node_end.min(end) - start;
             if new_start >= new_end {
@@ -7154,7 +7373,7 @@ impl TextPropertyTable {
         let end = range.end().get();
         let mut runs = Vec::new();
         if !range.is_empty() {
-            source.for_each_interval_overlapping(range, |interval_start, node_end, node| {
+            source.for_each_interval_overlapping(range, |interval_start, node_end, id, node| {
                 let new_start = interval_start.max(start) - start;
                 let new_end = node_end.min(end) - start;
                 if new_start < new_end {
@@ -7162,6 +7381,7 @@ impl TextPropertyTable {
                         CharPos0::new(new_start),
                         node,
                         CharLen::new(new_end - new_start),
+                        source.intervals.plist_provenance(id),
                     );
                     // `copy_plist_value` drops a dangling odd key or dotted
                     // tail. A plist with no complete pair therefore becomes

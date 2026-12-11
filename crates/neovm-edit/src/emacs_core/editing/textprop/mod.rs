@@ -752,19 +752,15 @@ fn lookup_buffer_text_property_at_char_pos<'a, Vars: EditVariableRead<'a>>(
     // The widened get_local_map lookup (intervals.c:2191-2200) uses FullBuffer.
     let no_accessible_text = domain == BufferPropertyLookupDomain::Accessible
         && buf.accessible_emacs_byte_region().range().is_empty();
-    lookup_char_property_from_direct(
-        vars,
-        buffers,
-        |name| {
-            if no_accessible_text {
-                None
-            } else {
-                buf.text_props_get_property_at_char_pos(char_pos, name)
-            }
-        },
-        prop,
-        CharPropertyCarrier::Text,
-    )
+    buf.with_point_text_property_read(char_pos, |point| {
+        lookup_char_property_from_direct(
+            vars,
+            buffers,
+            |name| (!no_accessible_text).then(|| point.get(name)).flatten(),
+            prop,
+            CharPropertyCarrier::Text,
+        )
+    })
 }
 
 pub(crate) fn lookup_buffer_text_property<'a, Vars: EditVariableRead<'a>>(

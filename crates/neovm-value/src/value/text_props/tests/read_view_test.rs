@@ -10,6 +10,15 @@ fn make_table(runs: &[(usize, usize, Value)]) -> TextPropertyTable {
     )
 }
 
+fn has_exposed_name_synopsis(table: &TextPropertyTable) -> bool {
+    table
+        .intervals
+        .tracked_plists
+        .borrow()
+        .as_deref()
+        .is_some_and(|tracked| tracked.names.0.borrow().is_some())
+}
+
 fn assert_same_queries(table: &TextPropertyTable, view: &TextPropertyReadView, keys: &[Value]) {
     let end = table.intervals.len().get();
     assert_eq!(view.is_empty(), table.is_empty());
@@ -178,6 +187,90 @@ fn read_view_retains_old_ranges_and_original_plist_aliasing_like_table_clone() {
     );
     // This value-layer test deliberately performs NO GC. An upper-layer
     // owner must lease source + old plist operands before callback/GC tests.
+}
+
+#[test]
+fn read_view_preserves_detached_and_surviving_plists_across_compaction() {
+    crate::test_utils::init_test_tracing();
+    let key = Value::symbol("read-view-compact-original");
+    let deleted_key = Value::symbol("read-view-compact-deleted");
+    let surviving_key = Value::symbol("read-view-compact-surviving");
+    let mut table = make_table(
+        &(0..24)
+            .map(|index| {
+                (
+                    index,
+                    index + 1,
+                    Value::list(vec![key, Value::fixnum(index as i64)]),
+                )
+            })
+            .collect::<Vec<_>>(),
+    );
+    let deleted_pos = CharPos0::new(3);
+    let old_surviving_pos = CharPos0::new(22);
+    let new_surviving_pos = CharPos0::new(1);
+    let deleted = table.expose_properties_plist_at_char_pos(deleted_pos);
+    let surviving = table.expose_properties_plist_at_char_pos(old_surviving_pos);
+    let view = table.read_view();
+    assert_eq!(
+        view.get_property_at_char_pos(deleted_pos, deleted_key),
+        None
+    );
+    assert_eq!(
+        view.get_property_at_char_pos(old_surviving_pos, surviving_key),
+        None
+    );
+
+    table.adjust_for_delete_char_range(CharRange::from_usize(0, 21));
+    assert_eq!(
+        table.intervals.nodes.len(),
+        3,
+        "deletion compacts the arena"
+    );
+    deleted.set_car(deleted_key);
+    surviving.set_car(surviving_key);
+
+    assert_eq!(
+        table.property_name_presence(deleted_key),
+        PropertyNamePresence::DefinitelyAbsent
+    );
+    assert_eq!(
+        table.property_name_presence(surviving_key),
+        PropertyNamePresence::PossiblyPresent
+    );
+    assert_eq!(
+        table.get_property_at_char_pos(new_surviving_pos, surviving_key),
+        Some(Value::fixnum(22))
+    );
+    assert_eq!(
+        view.get_property_at_char_pos(new_surviving_pos, key),
+        Some(Value::fixnum(1))
+    );
+    assert_eq!(
+        view.get_property_at_char_pos(old_surviving_pos, surviving_key),
+        Some(Value::fixnum(22))
+    );
+    assert_eq!(
+        view.get_property_at_char_pos(deleted_pos, deleted_key),
+        Some(Value::fixnum(3))
+    );
+
+    let mut live_roots = Vec::new();
+    table.trace_roots(&mut live_roots);
+    assert!(
+        live_roots
+            .iter()
+            .any(|root| root.bits() == surviving.bits())
+    );
+    assert!(live_roots.iter().all(|root| root.bits() != deleted.bits()));
+    let mut view_roots = Vec::new();
+    view.trace_roots(&mut view_roots);
+    assert!(view_roots.iter().any(|root| root.bits() == deleted.bits()));
+    assert!(
+        view_roots
+            .iter()
+            .any(|root| root.bits() == surviving.bits())
+    );
 }
 
 #[test]
@@ -509,6 +602,33 @@ fn updating_a_stale_sibling_keeps_its_other_derived_facts_stale() {
 }
 
 #[test]
+fn ordinary_interval_edits_balance_without_exposure_updates() {
+    let mut table = TextPropertyTable::new();
+    let len = CharLen::new(32);
+    let face = Value::symbol("face");
+    let foreground = Value::symbol("ordinary-edit-color");
+    table.put_property_for_object_char_len(CharRange::from_usize(0, 32), len, face, Value::T);
+
+    reset_interval_balance_calls_for_test();
+    SUBTREE_EXPOSURE_UPDATES.with(|updates| updates.set(0));
+    for start in 1..16 {
+        assert!(table.put_property_for_object_char_len(
+            CharRange::from_usize(start, start + 1),
+            len,
+            foreground,
+            Value::fixnum(start as i64),
+        ));
+    }
+
+    assert!(interval_balance_calls_for_test() > 0);
+    assert_eq!(
+        table.get_property_at_char_pos(CharPos0::new(7), foreground),
+        Some(Value::fixnum(7))
+    );
+    assert_eq!(SUBTREE_EXPOSURE_UPDATES.with(Cell::get), 0);
+}
+
+#[test]
 fn private_property_replacement_leaves_subtree_exposure_alone() {
     let private_name = Value::symbol("private-property");
     let live_name = Value::symbol("published-property");
@@ -580,6 +700,77 @@ fn replacing_an_exposed_spine_recovers_the_known_ranges() {
 }
 
 #[test]
+fn last_exposed_detach_releases_tracking_when_sibling_is_gone() {
+    let face = Value::symbol("face");
+    let published_name = Value::symbol("renamed-before-detach");
+    let added = Value::symbol("detached-copy-added");
+    let mut table = make_table(&[(0, 4, Value::list(vec![face, Value::T]))]);
+    let left = CharRange::from_usize(0, 2);
+    let right = CharRange::from_usize(2, 4);
+    let sibling = table.clone();
+    let live = table.expose_properties_plist_at_char_pos(left.start());
+    live.set_car(published_name);
+    table.put_property_for_object_char_len(right, CharLen::new(4), added, Value::T);
+    table.set_properties_for_object_char_len(left, CharLen::new(4), vec![(face, Value::T)]);
+
+    assert!(!table.intervals.has_exposed_nodes());
+    assert!(table.intervals.has_tracking());
+    drop(sibling);
+    assert!(table.plist_facts_are_current());
+    assert!(table.intervals.tracked_plists.borrow().is_none());
+
+    live.set_car(face);
+    assert_eq!(
+        table.get_property_at_char_pos(right.start(), published_name),
+        Some(Value::T)
+    );
+    assert!(table.intervals.tracked_plists.borrow().is_none());
+}
+
+#[test]
+fn graft_of_exposed_spine_reconciles_an_ordinary_destination() {
+    let face = Value::symbol("face");
+    let renamed = Value::symbol("grafted-live-name");
+    let source = make_table(&[(0, 2, Value::list(vec![face, Value::T]))]);
+    let live = source.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    live.set_car(renamed);
+
+    let mut destination = make_table(&[(0, 6, Value::list(vec![face, Value::T]))]);
+    assert!(!destination.intervals.has_tracking());
+    destination.append_shifted_at_char_offset(&source, CharLen::new(1));
+    assert!(destination.intervals.has_unindexed_plists());
+    assert!(!destination.intervals.has_exposed_nodes());
+
+    live.set_car(face);
+    assert!(destination.plist_facts_are_current());
+    assert!(destination.intervals.tracked_plists.borrow().is_none());
+    assert_eq!(
+        destination.get_property_at_char_pos(CharPos0::new(1), renamed),
+        Some(Value::T)
+    );
+}
+
+#[test]
+fn scoped_point_reads_seat_once_and_observe_later_publication() {
+    let old = Value::symbol("old-point-name");
+    let live_name = Value::symbol("live-point-name");
+    let alias = Value::symbol("point-alias");
+    let table = make_table(&[(0, 1, Value::list(vec![old, Value::T, alias, Value::NIL]))]);
+    let point = table.point_property_read(CharPos0::ZERO);
+
+    INTERVAL_POINT_LOOKUPS.set(0);
+    assert_eq!(point.get(live_name), None);
+    assert_eq!(INTERVAL_POINT_LOOKUPS.get(), 0);
+    let plist = table.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    plist.set_car(live_name);
+    INTERVAL_POINT_LOOKUPS.set(0);
+    assert_eq!(point.get(live_name), Some(Value::T));
+    assert_eq!(point.get(alias), Some(Value::NIL));
+    assert_eq!(point.get(old), None);
+    assert_eq!(INTERVAL_POINT_LOOKUPS.get(), 1);
+}
+
+#[test]
 fn copying_part_of_an_exposed_interval_indexes_its_live_names() {
     let old = Value::symbol("scoped-before-split");
     let syntax = Value::symbol("syntax-table");
@@ -617,12 +808,12 @@ fn exposed_point_lookup_does_not_build_a_table_name_summary() {
         .expose_properties_plist_at_char_pos(pos)
         .set_car(category);
 
-    assert!(table.intervals.exposed_names.0.borrow().is_none());
+    assert!(!has_exposed_name_synopsis(&table));
     assert_eq!(
         table.get_property_at_char_pos(pos, category),
         Some(Value::T)
     );
-    assert!(table.intervals.exposed_names.0.borrow().is_none());
+    assert!(!has_exposed_name_synopsis(&table));
 }
 
 #[test]
@@ -639,10 +830,10 @@ fn bounded_removal_preflight_checks_live_names_without_building_a_table_summary(
         .expose_properties_plist_at_char_pos(exposed.start())
         .set_car(excluded);
 
-    assert!(table.intervals.exposed_names.0.borrow().is_none());
+    assert!(!has_exposed_name_synopsis(&table));
     assert!(!table.range_has_any_property_named_in_char_range(other, &[excluded]));
     assert!(table.range_has_any_property_named_in_char_range(exposed, &[excluded]));
-    assert!(table.intervals.exposed_names.0.borrow().is_none());
+    assert!(!has_exposed_name_synopsis(&table));
     assert!(table.remove_properties_in_char_range(exposed, &[excluded]));
     assert!(!table.range_has_any_property_named_in_char_range(exposed, &[excluded]));
     assert_eq!(

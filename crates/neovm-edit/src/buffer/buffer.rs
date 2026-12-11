@@ -44,7 +44,8 @@ pub use super::text::{BufferTextBackendKind, ImplementedBufferTextBackendKind};
 use super::overlay::{OverlayList, OverlaySnapshot};
 use super::shared::{SavedPointBeforeCommand, SharedUndoState};
 use super::text_props::{
-    BorrowedIntervalPlist, SyntaxNeutralRun, SyntaxPropertyRunEnd, TextPropertyTable,
+    BorrowedIntervalPlist, PointPropertyRead, SyntaxNeutralRun, SyntaxPropertyRunEnd,
+    TextPropertyTable,
 };
 use super::undo;
 #[cfg(any(test, feature = "test-support"))]
@@ -4093,6 +4094,15 @@ impl Buffer {
     pub fn text_props_get_property_at_char_pos(&self, pos: CharPos0, name: Value) -> Option<Value> {
         self.text
             .text_props_get_property_at_char_pos(pos.min(self.total_char_end_pos()), name)
+    }
+
+    #[inline]
+    pub(crate) fn with_point_text_property_read<R>(
+        &self,
+        pos: CharPos0,
+        read: impl FnOnce(PointPropertyRead<'_>) -> R,
+    ) -> R {
+        self.text.with_point_text_property_read(pos, read)
     }
 
     pub(crate) fn text_props_can_prove_name_absent_without_plist_read(&self, name: Value) -> bool {

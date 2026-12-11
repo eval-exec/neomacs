@@ -63,8 +63,8 @@ use super::text::{
 use super::text::{GapDebugLayout, TextBackendDebugLayout};
 use super::text_index::TextLineIndex;
 use super::text_props::{
-    BorrowedIntervalPlist, PropertyInterval, SyntaxNeutralPlists, SyntaxPropertyRunEnd,
-    SyntaxScanPlists, TextPropertyTable,
+    BorrowedIntervalPlist, PointPropertyRead, PropertyInterval, SyntaxNeutralPlists,
+    SyntaxPropertyRunEnd, SyntaxScanPlists, TextPropertyTable,
 };
 
 #[cfg(not(any(test, feature = "test-support")))]
@@ -2404,6 +2404,17 @@ impl BufferText {
             .borrow()
             .text_props
             .get_property_at_char_pos(pos, name)
+    }
+
+    #[inline]
+    pub(crate) fn with_point_text_property_read<R>(
+        &self,
+        pos: CharPos0,
+        read: impl FnOnce(PointPropertyRead<'_>) -> R,
+    ) -> R {
+        let storage = self.storage.borrow();
+        let end = CharPos0::ZERO.add_len(storage.metrics.char_len());
+        read(storage.text_props.point_property_read(pos.min(end)))
     }
 
     pub(crate) fn text_props_can_prove_name_absent_without_plist_read(&self, name: Value) -> bool {
