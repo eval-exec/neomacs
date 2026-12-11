@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-use super::fixture_helpers::*;
 use super::*;
 
 fn keeper_case(body: impl FnOnce() + Send + 'static) {

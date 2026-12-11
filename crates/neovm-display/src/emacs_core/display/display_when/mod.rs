@@ -18,7 +18,7 @@ use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::eval::data::display_spec::{
     DisplayEval, DisplayPropertySpecs, display_spec_when_parts,
 };
-use neovm_value::error::{Flow, FlowKind, FlowResultExt as _};
+use neovm_value::error::{Flow, FlowResultExt as _};
 use neovm_value::intern::WellKnown;
 use neovm_value::value::Value;
 use rustc_hash::FxHashMap;

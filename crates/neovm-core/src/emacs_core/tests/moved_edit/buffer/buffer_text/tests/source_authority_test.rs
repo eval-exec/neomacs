@@ -1,17 +1,5 @@
 use super::*;
 
-use neovm_edit::buffer::Buffer;
-use std::cell::{Ref, RefCell};
-
-use neovm_edit::buffer::buffer_text::*;
-use neovm_eval::emacs_core::eval::Context;
-
-use neovm_edit::buffer::{
-    BufferId, BufferManager, CharPos0, CharRange, EmacsBytePos, EmacsByteRange,
-};
-
-use neovm_value::heap_types::LispString;
-
 use neovm_value::value::Value;
 
 #[test]

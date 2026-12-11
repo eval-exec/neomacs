@@ -5,7 +5,7 @@ use super::{
 };
 use crate::emacs_core::eval::AllocationFailureContextExt;
 use crate::emacs_core::print::map_flow;
-use crate::emacs_core::{Context, Value, alloc::AllocationFailure};
+use crate::emacs_core::{Value, alloc::AllocationFailure};
 use crate::tagged::SymbolMode;
 
 #[test]

@@ -5,7 +5,6 @@
 //! modified and unmodified states.
 
 use neovm_value::args::LispArgsExt;
-use neovm_value::error::LispCondition;
 use neovm_value::error::{expect_args, expect_args_range};
 use std::fs;
 use std::io;
@@ -14,7 +13,6 @@ use std::path::{Path, PathBuf};
 use super::fileio::{
     NativeFileRoots, find_file_name_handler_lisp_for_eval, lisp_file_name_to_path_buf,
 };
-use neovm_edit::buffer::BufferId;
 use neovm_edit::emacs_core::edit_host::EditHost;
 use neovm_value::error::{EvalResult, Flow, FlowKind, FlowResultExt, signal};
 use neovm_value::value::{Value, ValueKind};

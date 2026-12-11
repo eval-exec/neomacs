@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 use crate::emacs_core::eval::Context;
 use neovm_value::heap_types::GnuStringCharPos;
 use neovm_value::value::Value;

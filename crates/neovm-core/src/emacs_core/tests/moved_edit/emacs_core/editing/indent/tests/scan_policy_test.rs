@@ -1,25 +1,10 @@
 use super::*;
 
-use neovm_edit::emacs_core::edit_host::{EditHost, EditVariableRead};
-use neovm_edit::emacs_core::word_wrap::{WordWrapDirection, WordWrapOpportunity, WordWrapPolicy};
-use neovm_value::error::LispCondition;
-use neovm_value::error::{EvalResult, Flow, signal};
-use neovm_value::error::{
-    expect_args, expect_args_range, expect_fixnum, expect_max_args, expect_min_args,
-};
-use neovm_value::heap_types::LispString;
-use neovm_value::value::ValueKind;
-use std::cell::Cell;
-use std::collections::VecDeque;
-use std::sync::OnceLock;
-
 use crate::emacs_core::eval::Context;
 use neovm_edit::emacs_core::display_metrics::LineWrap;
 use neovm_value::heap_types::byte_positions::EmacsBytePos;
 use neovm_value::heap_types::byte_positions::EmacsByteRange;
 use neovm_value::value::buffer_vocab::BufferId;
-
-use neovm_edit::emacs_core::indent::*;
 
 #[test]
 fn exactly_full_text_followed_by_newline_stays_one_row_in_every_policy() {

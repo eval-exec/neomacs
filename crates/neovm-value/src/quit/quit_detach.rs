@@ -5,7 +5,6 @@
 use super::{QUIT_REQUESTED_TLS, QuitRequest};
 use std::marker::PhantomData;
 use std::rc::Rc;
-use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[doc(hidden)]

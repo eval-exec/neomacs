@@ -1,12 +1,5 @@
 use super::*;
 
-use neovm_value::error::EvalResult;
-use neovm_value::error::LispCondition;
-use neovm_value::error::{Flow, signal};
-use neovm_value::error::{expect_max_args, expect_min_args};
-use neovm_value::gc_trace::GcTrace;
-use neovm_value::value::ValueKind;
-
 use crate::emacs_core::bytecode::executable_ops_for_test;
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::heap_types::LispString;
@@ -23,8 +16,6 @@ use crate::test_utils::{
 };
 
 use crate::emacs_core::autoload::is_autoload_value;
-
-use neovm_edit::emacs_core::rect::*;
 
 use std::fs;
 

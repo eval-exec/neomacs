@@ -2,8 +2,6 @@ use super::*;
 
 use crate::buffer::{EmacsByteRange, LispCharPos1};
 
-use std::cell::RefCell;
-
 #[test]
 fn is_marker_rejects_non_markers() {
     crate::test_utils::init_test_tracing();

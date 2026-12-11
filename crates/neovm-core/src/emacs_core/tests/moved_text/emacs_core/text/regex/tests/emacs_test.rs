@@ -1,19 +1,10 @@
 use super::*;
 
-use neovm_value::tagged::SymbolMode;
-use regex_automata::{MatchKind, Span};
-use rustc_hash::FxHashMap;
-use smallvec::SmallVec;
-use std::collections::HashSet;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
 use crate::fuzz_support::{
     RegexCase, RegexCheck, RegexDifferential, SearchTarget, check_regex_differential,
 };
 use neovm_edit::buffer::syntax_class::SyntaxClass;
 use neovm_value::value::Value;
-
-use neovm_text::emacs_core::regex_emacs::*;
 
 #[test]
 fn prepared_search_context_preserves_marker_bounds_narrowing_and_zero_counts() {

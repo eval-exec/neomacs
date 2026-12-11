@@ -4,7 +4,6 @@ use super::super::tests::jump_table_lookup::{
     Rng, TESTS, key_pool, list, probe_pool, random_table,
 };
 use super::*;
-use crate::emacs_core::eval::Context;
 use crate::emacs_core::intern::intern;
 use crate::emacs_core::value::{HashTableWeakness, VecLikeType};
 use malachite::integer::Integer;

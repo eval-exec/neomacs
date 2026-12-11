@@ -8,8 +8,8 @@
 //! - `mapatoms`, `unintern`
 
 use crate::error::LispCondition;
+use crate::error::expect_args;
 use crate::error::{EvalResult, Flow, signal};
-use crate::error::{expect_args, expect_max_args, expect_min_args};
 use crate::intern::{RecordedSymbolName, recorded_symbol_name, resolve_sym_lisp_string};
 use crate::tagged::SymbolMode;
 use crate::tagged::gc::with_tagged_heap;

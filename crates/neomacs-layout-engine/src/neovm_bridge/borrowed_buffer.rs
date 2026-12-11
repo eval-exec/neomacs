@@ -6,9 +6,7 @@ use super::buffer_snapshot::{
     capture_automatic_composition_spans, capture_string_composition_rules, resolve_layout_vars,
 };
 use super::{LayoutBufferView, LayoutVar};
-use neovm_core::buffer::{
-    Buffer, CharPos0, CharRange, EmacsByteLen, EmacsBytePos, EmacsByteRange, overlay::OverlayList,
-};
+use neovm_core::buffer::{Buffer, CharPos0, CharRange, EmacsByteLen, EmacsBytePos, EmacsByteRange};
 use neovm_core::emacs_core::{Value, symbol::Obarray};
 
 pub(crate) struct BorrowedLayoutBuffer<'a> {

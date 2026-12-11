@@ -1,6 +1,5 @@
 //! Tests for the evaluator-to-renderer chrome controls.
 
-use super::*;
 use crate::emacs_core::display_host::DisplayHost;
 use neovm_eval::emacs_core::eval::{Context, GuiFrameHostRequest};
 use neovm_value::value::Value;

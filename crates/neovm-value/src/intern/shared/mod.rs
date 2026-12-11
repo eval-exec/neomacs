@@ -13,23 +13,6 @@ mod slot;
 mod snapshot;
 mod sync;
 
-pub(crate) use facets::{HeapVisibleNames, ReaderTemplates};
-pub(crate) use native::{
-    NativeAtomRefusal, NativeIndex, NativeIndexBuilder, NativeIndexError, NativeUtf8Atom,
-};
-pub(crate) use pages::{CacheProbe, CanonicalSlot, PagedRows, SnapshotError, TableSpan};
-pub(crate) use snapshot::{
-    AtomKeyword, CanonicalClass, DeferredPublication, DescriptorGeneration, InternSnapshot,
-    MaterializationEpoch, NativeIndexShape, NativeQueryClass, NativeSlotCount, PreparedSnapshot,
-    ReadySnapshot, RegistryEpoch, SnapshotEpochs, SymbolRow,
-};
-
-pub(crate) use domain::{
-    DrainRefusal, ForeignDomain, InternDrain, InternGrace, InternReadDomain, InternReadScope,
-    InternView, ReadRefusal,
-};
-pub(crate) use slot::{InstalledScope, ScopeInstallation, ScopeSlot, ScopeStillInstalled};
-
 #[cfg(test)]
 #[path = "tests/domain.rs"]
 mod domain_tests;
