@@ -808,15 +808,24 @@ fn s3b_lift_gate_6d_worker_frame_controls_move_real_window() {
   (defun s3b-await-file (path)
     (while (not (file-exists-p path))
       (sit-for 0.02)))
+  ;; Task ids, not a count. A length drops when a short-lived thread exits
+  ;; between the two samples (seen: before 138, inside 80) even though the
+  ;; worker's own id is new.
+  (defun s3b-task-ids ()
+    (let (ids)
+      (dolist (name (directory-files "/proc/self/task"))
+        (unless (or (string= name ".") (string= name ".."))
+          (setq ids (cons name ids))))
+      (vconcat ids)))
   (let* ((steps (getenv "S3B_STEPS"))
-         (before-tasks (length (directory-files "/proc/self/task")))
+         (before-tasks (s3b-task-ids))
          (f (selected-frame)))
     (redisplay t)
     (let ((w-out
            (thread-join
             (make-thread
              (lambda ()
-               (let ((inside-tasks (length (directory-files "/proc/self/task"))))
+               (let ((inside-tasks (s3b-task-ids)))
                  (set-frame-position f 120 80)
                  (with-temp-file (expand-file-name "pos-done" steps) (insert "1"))
                  (s3b-await-file (expand-file-name "pos-ack" steps))
@@ -895,9 +904,11 @@ fn s3b_lift_gate_6d_worker_frame_controls_move_real_window() {
 
         wait_for_exit(&cap, "6(d) X11 editor exit", &artifacts, &mut editor);
         let data = read_json_file(&result_path);
+        let before = data["before_tasks"].as_array().expect("before_tasks ids");
+        let inside = data["inside_tasks"].as_array().expect("inside_tasks ids");
         assert!(
-            data["inside_tasks"].as_u64().unwrap() > data["before_tasks"].as_u64().unwrap(),
-            "{data}"
+            inside.iter().any(|tid| !before.contains(tid)),
+            "worker added no task id; {data}"
         );
         assert_eq!(data["pos_x"], JsonValue::from(120), "{data}");
         assert_eq!(data["pos_y"], JsonValue::from(80), "{data}");
@@ -918,8 +929,12 @@ fn s3b_lift_gate_6d_worker_frame_controls_move_real_window() {
             &script_path,
             r#";; -*- lexical-binding: t; -*-
 (progn
+  ;; The worker waits here while the main thread is inside `thread-join`.
+  ;; Yield so the display loop can ack the compositor configure; otherwise
+  ;; Sway keeps the old fullscreen size until the hang cap.
   (defun s3b-await-file (path)
     (while (not (file-exists-p path))
+      (thread-yield)
       (sit-for 0.02)))
   (let* ((steps (getenv "S3B_STEPS"))
          (f (selected-frame)))
@@ -956,7 +971,10 @@ fn s3b_lift_gate_6d_worker_frame_controls_move_real_window() {
         )
         .unwrap();
 
-        let cap = HangCap::from_secs(45);
+        // One cap for the whole Sway half. 45s expired once under CPU
+        // saturation while fullscreen had already turned on and the
+        // unfullscreen configure had not landed yet.
+        let cap = HangCap::from_secs(90);
         let mut cmd = Command::new(&binary);
         cmd.args(["-Q", "-l"])
             .arg(&script_path)
