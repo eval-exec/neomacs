@@ -68,6 +68,8 @@ cd "$repo_root"
 
 # shellcheck source=./scripts/lib/archlib.sh
 source "$repo_root/scripts/lib/archlib.sh"
+# shellcheck source=./scripts/lib/linux-dlopen-runtime.sh
+source "$repo_root/scripts/lib/linux-dlopen-runtime.sh"
 
 dist_dir="$repo_root/dist"
 version="$(get_version)"
@@ -120,9 +122,10 @@ scripts/install-linux-desktop-assets.sh "$pkg_dir/usr"
 
 installed_size="$(du -sk "$pkg_dir" | cut -f1)"
 
-# Let Debian's shlibs/symbols database derive the complete ELF dependency
-# closure. This includes GStreamer for the full product and automatically
-# follows SONAME/package transitions instead of duplicating them here.
+# Let Debian's shlibs/symbols database derive the DT_NEEDED closure. This
+# includes GStreamer for the full product and follows SONAME transitions.
+# It cannot see dlopen. Those packages are merged from
+# scripts/lib/linux-dlopen-runtime.sh afterwards (issue #980).
 mkdir -p "$pkg_dir/debian"
 cat >"$pkg_dir/debian/control" <<CONTROL
 Source: neomacs
@@ -150,6 +153,11 @@ if [[ -z "$shlibs" ]]; then
   echo "dpkg-shlibdeps did not resolve the Neomacs runtime closure" >&2
   exit 1
 fi
+# A name shlibdeps already recorded is kept, version constraint included.
+shlibs="$(linux_dlopen_join_csv "$shlibs" "${linux_dlopen_deb_depends[@]}")"
+dlopen_recommends="$(linux_dlopen_join_csv \
+  "gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav" \
+  "${linux_dlopen_deb_recommends[@]}")"
 
 cat >"$pkg_dir/DEBIAN/control" <<CONTROL
 Package: neomacs
@@ -164,7 +172,7 @@ Description: NEO Emacs
  Extensible, programmable text editor based on Emacs Lisp
  and the Neovim virtual machine, built with Rust.
 Depends: ${shlibs}
-Recommends: gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav
+Recommends: ${dlopen_recommends}
 CONTROL
 
 cat >"$pkg_dir/DEBIAN/postinst" <<'POSTINST'
