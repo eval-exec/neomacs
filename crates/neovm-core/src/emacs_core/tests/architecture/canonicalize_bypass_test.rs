@@ -45,8 +45,24 @@ fn reference_syn_source_guard_bypass_classes() {
             "let binding",
             "fn f(p: &std::path::Path) { let g = std::fs::canonicalize; let _ = g(p); }",
         ),
+        (
+            "raw function path",
+            "fn f(p: &std::path::Path) { let _ = std::fs::r#canonicalize(p); }",
+        ),
+        (
+            "raw method call",
+            "fn f(p: &std::path::Path) { let _ = p.r#canonicalize(); }",
+        ),
+        (
+            "raw renamed import",
+            "use std::fs::r#canonicalize as c; fn f(p: &std::path::Path) { let _ = c(p); }",
+        ),
     ];
-    assert_eq!(caught.len(), 9, "the review's nine bypass classes");
+    assert_eq!(
+        caught.len(),
+        12,
+        "nine bypass classes plus three raw-ident forms"
+    );
 
     let mut missed = Vec::new();
     for (name, source) in caught {

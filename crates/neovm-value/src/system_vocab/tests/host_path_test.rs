@@ -96,6 +96,44 @@ fn component_longer_than_255_utf16_units_stays_verbatim() {
 }
 
 #[test]
+fn max_path_boundary_uses_short_components() {
+    // 255-unit components must not be what rejects these. The stripped drive
+    // path is `C:\` plus the body. 259 units simplifies; 260 stays verbatim.
+    let drive_259 = format!(r"\\?\C:\{}a", r"ab\".repeat(85));
+    assert_eq!(wide(&drive_259).len(), 4 + 259, "drive input length");
+    let simplified = simplify_windows_verbatim_units(&wide(&drive_259))
+        .expect("259-unit stripped drive path simplifies");
+    assert_eq!(simplified.len(), 259);
+
+    let drive_260 = format!(r"\\?\C:\{}ab", r"ab\".repeat(85));
+    assert_eq!(wide(&drive_260).len(), 4 + 260, "drive input length");
+    assert_eq!(simplify_windows_verbatim_units(&wide(&drive_260)), None);
+
+    // Stripped UNC is `\\` + `server\share\` + body. 259 simplifies; 260 does not.
+    let unc_body = format!(r"server\share\{}a", r"ab\".repeat(81));
+    let unc_259 = format!(r"\\?\UNC\{unc_body}");
+    let unc_simplified = simplify_windows_verbatim_units(&wide(&unc_259))
+        .expect("259-unit stripped UNC path simplifies");
+    assert_eq!(unc_simplified.len(), 259);
+
+    let unc_260 = format!(r"\\?\UNC\server\share\{}ab", r"ab\".repeat(81));
+    assert_eq!(simplify_windows_verbatim_units(&wide(&unc_260)), None);
+}
+
+#[test]
+fn unc_without_a_share_stays_verbatim() {
+    assert_eq!(
+        simplify_windows_verbatim_units(&wide(r"\\?\UNC\server")),
+        None
+    );
+    assert_eq!(
+        simplify_windows_verbatim_units(&wide(r"\\?\UNC\server\")),
+        None
+    );
+    assert_eq!(simplify_windows_verbatim_units(&wide(r"\\?\UNC\.\x")), None);
+}
+
+#[test]
 fn preserves_unpaired_wtf8_surrogates_losslessly() {
     let mut input = wide(r"\\?\C:\dir\");
     input.push(0xD800); // lone high surrogate
