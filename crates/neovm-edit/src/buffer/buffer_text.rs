@@ -2436,6 +2436,14 @@ impl BufferText {
             .property_name_presence(name)
     }
 
+    #[inline]
+    pub(crate) fn text_props_property_names_are_absent(&self, names: &[Value]) -> bool {
+        self.storage
+            .borrow()
+            .text_props
+            .property_names_are_absent(names)
+    }
+
     /// See [`text_props::TextPropertyTable::interval_plist_at_char_pos`].
     pub fn with_interval_plist_at_char_pos<R>(
         &self,

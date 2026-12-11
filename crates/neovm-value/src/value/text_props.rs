@@ -3912,9 +3912,14 @@ enum ExposedNameSummary {
 #[derive(Debug, Default)]
 struct ExposedNameCache(RefCell<Option<Box<ExposedNameSummary>>>);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static EXPOSED_NAME_INSPECTIONS: Cell<usize> = const { Cell::new(0) };
+}
+
+#[cfg(feature = "test-support")]
+pub fn exposed_name_inspections_for_test() -> usize {
+    EXPOSED_NAME_INSPECTIONS.with(Cell::get)
 }
 
 impl Clone for ExposedNameCache {
@@ -3979,7 +3984,7 @@ impl ExposedNameCache {
         if collection_reads::is_active() {
             return None;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         EXPOSED_NAME_INSPECTIONS.with(|inspections| inspections.set(inspections.get() + 1));
         let mut cached = self.0.borrow_mut();
         match cached.as_deref_mut() {
@@ -4777,20 +4782,38 @@ impl TextPropertyTable {
         {
             return indexed;
         }
-        self.property_name_presence_with_plist_observations(name)
+        if self.property_names_absent_with_plist_observations(&[name]) {
+            PropertyNamePresence::DefinitelyAbsent
+        } else {
+            PropertyNamePresence::PossiblyPresent
+        }
+    }
+
+    /// Prove all requested names absent with the same exposed-plist observation.
+    #[doc(hidden)]
+    #[inline]
+    pub fn property_names_are_absent(&self, names: &[Value]) -> bool {
+        names.is_empty()
+            || self.intervals.is_empty()
+            || (self.indexed_property_names_are_absent(names)
+                && (self.indexed_property_names_cover_all_plists()
+                    || self.property_names_absent_with_plist_observations(names)))
+    }
+
+    #[inline]
+    fn indexed_property_names_are_absent(&self, names: &[Value]) -> bool {
+        let indexed = self.property_names.borrow();
+        names
+            .iter()
+            .all(|&name| indexed.presence(name) == PropertyNamePresence::DefinitelyAbsent)
     }
 
     #[cold]
-    fn property_name_presence_with_plist_observations(&self, name: Value) -> PropertyNamePresence {
+    fn property_names_absent_with_plist_observations(&self, names: &[Value]) -> bool {
         self.refresh_plist_observations();
-        if !self.plist_revisions.typed_writes_are_current()
-            || self.property_names.borrow().presence(name) == PropertyNamePresence::PossiblyPresent
-            || self.intervals.exposed_may_contain_any(&[name])
-        {
-            PropertyNamePresence::PossiblyPresent
-        } else {
-            PropertyNamePresence::DefinitelyAbsent
-        }
+        self.plist_revisions.typed_writes_are_current()
+            && self.indexed_property_names_are_absent(names)
+            && !self.intervals.exposed_may_contain_any(names)
     }
 
     fn indexed_property_names_cover_all_plists(&self) -> bool {

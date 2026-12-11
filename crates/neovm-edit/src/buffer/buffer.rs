@@ -4118,6 +4118,11 @@ impl Buffer {
         self.text.text_props_property_name_presence(name)
     }
 
+    #[inline]
+    pub(crate) fn text_props_property_names_are_absent(&self, names: &[Value]) -> bool {
+        self.text.text_props_property_names_are_absent(names)
+    }
+
     /// Property `name` at char `pos` plus the `[start, end)` char run over
     /// which it is constant.  See
     /// [`BufferText::get_property_run_at_char_pos`].
