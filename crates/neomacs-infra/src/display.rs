@@ -99,6 +99,11 @@ impl DisplaySession {
         &self.env
     }
 
+    /// The compositor's process id, when this session owns one.
+    pub fn pid(&self) -> Option<u32> {
+        self.child.as_ref().map(Child::id)
+    }
+
     /// The degenerate session: no owned process and no environment, for
     /// scenarios that run on the machine's current desktop (macOS, Windows)
     /// rather than a harness-owned display.
