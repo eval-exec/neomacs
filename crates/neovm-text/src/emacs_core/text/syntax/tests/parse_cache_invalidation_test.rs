@@ -27,7 +27,7 @@ fn the_knob_is_on_unless_switched_off() {
 }
 
 #[test]
-fn synchronous_l1_recording_checks_out_the_parse_cache_once() {
+fn synchronous_l1_recording_checks_out_and_searches_the_parse_cache_once() {
     use neovm_edit::buffer::{BufferId, SavedPointBeforeCommand};
 
     crate::test_utils::init_test_tracing();
@@ -40,8 +40,9 @@ fn synchronous_l1_recording_checks_out_the_parse_cache_once() {
     buf.widen();
     let table = SyntaxTable::new_standard();
     let previous = canon::CANON_MODE_OVERRIDE.replace(Some(CanonMode::Off));
-    let checkouts = [4097, 6145, 6145].map(|to| {
+    let operations = [4097, 6145, 6145].map(|to| {
         PARSE_CACHE_CHECKOUTS.set(0);
+        L1_RUN_KEY_SEARCHES.set(0);
         let (_, stop) = parse_partial_sexp_cached(
             &buf,
             &table,
@@ -56,10 +57,10 @@ fn synchronous_l1_recording_checks_out_the_parse_cache_once() {
             ParseCacheMode::On,
         );
         assert_eq!(stop, to);
-        PARSE_CACHE_CHECKOUTS.get()
+        [PARSE_CACHE_CHECKOUTS.get(), L1_RUN_KEY_SEARCHES.get()]
     });
     canon::CANON_MODE_OVERRIDE.set(previous);
-    assert_eq!(checkouts, [1, 1, 1]);
+    assert_eq!(operations, [[1, 1], [1, 1], [1, 1]]);
 }
 
 #[test]
@@ -101,7 +102,7 @@ fn extending_l1_recording_does_not_search_previous_checkpoints() {
         };
         let (previous, last) = (previous.char_pos, last.char_pos);
         let key = run.key.clone();
-        let Found::Resume { at, .. } = cache.lookup(&key, last) else {
+        let (Found::Resume { at, .. }, _) = cache.lookup(&key, last) else {
             panic!("a query on the last checkpoint should resume from its predecessor");
         };
         assert_eq!(at.char_pos, previous);

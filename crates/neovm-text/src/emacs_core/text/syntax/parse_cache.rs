@@ -353,6 +353,7 @@ static MIN_SPAN: AtomicUsize = AtomicUsize::new(0);
 #[cfg(test)]
 thread_local! {
     static L1_RESUME_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static L1_RUN_KEY_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static L1_SNAPSHOT_INSERT_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -990,18 +991,28 @@ enum Found {
 }
 
 impl SyntaxParseCache {
-    fn lookup(&mut self, key: &RunKey, to_char: usize) -> Found {
+    fn find_run(&self, key: &RunKey) -> Option<usize> {
+        #[cfg(test)]
+        L1_RUN_KEY_SEARCHES.set(L1_RUN_KEY_SEARCHES.get() + 1);
+        self.runs.iter().position(|run| run.key == *key)
+    }
+
+    fn lookup(&mut self, key: &RunKey, to_char: usize) -> (Found, Option<usize>) {
         self.clock += 1;
         let clock = self.clock;
-        let Some(run) = self.runs.iter_mut().find(|run| run.key == *key) else {
-            return Found::Miss {
-                run_exists: false,
-                grid_frontier: key.from_char,
-            };
+        let Some(index) = self.find_run(key) else {
+            return (
+                Found::Miss {
+                    run_exists: false,
+                    grid_frontier: key.from_char,
+                },
+                None,
+            );
         };
+        let run = &mut self.runs[index];
         run.last_used = clock;
         // A changed descriptor truncates the run: look again at what is left.
-        loop {
+        let found = loop {
             if let Some(result) = run.results.iter().find(|result| result.to_char == to_char) {
                 let upto = result.dep_end_char.saturating_sub(1);
                 if !run.validate(upto) {
@@ -1012,7 +1023,7 @@ impl SyntaxParseCache {
                     .iter()
                     .find(|result| result.to_char == to_char)
                     .expect("validated just now");
-                return Found::Exact(result.state.clone(), result.stop);
+                break Found::Exact(result.state.clone(), result.stop);
             }
             // An extending query can resume from the tail. A checkpoint at
             // TO itself still needs the strict predecessor search.
@@ -1028,25 +1039,29 @@ impl SyntaxParseCache {
                 if !run.validate(at) {
                     continue;
                 }
-                return Found::Resume {
+                break Found::Resume {
                     at: run.snaps[below - 1].clone(),
                     grid_frontier: run.grid_frontier,
                 };
             }
-            return Found::Miss {
+            break Found::Miss {
                 run_exists: true,
                 grid_frontier: run.grid_frontier,
             };
-        }
+        };
+        (found, Some(index))
     }
 
-    /// Find or create one L1 run, preserving the current selective FROM-filter
-    /// updates and least-recently-used eviction policy.
-    fn run_for(&mut self, key: RunKey) -> usize {
+    /// Update the LRU stamp of the run selected by the caller's search.
+    /// A missing run is inserted under the usual capacity and FROM-filter rules.
+    fn touch_or_insert_run(&mut self, key: RunKey, index: Option<usize>) -> usize {
         self.clock += 1;
         let clock = self.clock;
-        let index = match self.runs.iter().position(|run| run.key == key) {
-            Some(index) => index,
+        let index = match index {
+            Some(index) => {
+                debug_assert!(self.runs[index].key == key);
+                index
+            }
             None => {
                 if self.runs.len() >= MAX_RUNS
                     && let Some(oldest) = self
@@ -1070,7 +1085,19 @@ impl SyntaxParseCache {
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn store(&mut self, key: RunKey, record: Record, result: Option<ExactResult>) {
-        let index = self.run_for(key);
+        let index = self.find_run(&key);
+        self.store_after_lookup(key, index, record, result);
+    }
+
+    /// Record using a slot selected in this cache's current checkout.
+    fn store_after_lookup(
+        &mut self,
+        key: RunKey,
+        index: Option<usize>,
+        record: Record,
+        result: Option<ExactResult>,
+    ) {
+        let index = self.touch_or_insert_run(key, index);
         let run = &mut self.runs[index];
 
         // The descriptors this scan read. One already known but no longer
@@ -1182,7 +1209,8 @@ impl SyntaxParseCache {
         if result.dep_end_char > dep_limit || descriptors.len() > DESCRIPTOR_LOG_CAP {
             return;
         }
-        let index = self.run_for(key);
+        let found = self.find_run(&key);
+        let index = self.touch_or_insert_run(key, found);
         let run = &mut self.runs[index];
         let stale = descriptors
             .iter()
@@ -1455,7 +1483,13 @@ pub(super) fn parse_partial_sexp_cached(
         Cached(PartialParseState, i64),
     }
 
-    let record_l1 = |found, key: RunKey, checked_out: Option<&mut SyntaxParseCache>| {
+    // The slot is valid for as long as this recording keeps the checkout.
+    struct CheckedOutRun<'a> {
+        cache: &'a mut SyntaxParseCache,
+        index: Option<usize>,
+    }
+
+    let record_l1 = |found, key: RunKey, checked_out: Option<CheckedOutRun<'_>>| {
         let (entry, record_from, grid_frontier, resumed) = match found {
             Found::Exact(state, stop) => {
                 count(|stats| stats.exact += 1);
@@ -1513,8 +1547,8 @@ pub(super) fn parse_partial_sexp_cached(
             &mut record,
         ));
         let result = ExactResult::of(&finish, to_char);
-        if let Some(cache) = checked_out {
-            cache.store(key, record, Some(result));
+        if let Some(CheckedOutRun { cache, index }) = checked_out {
+            cache.store_after_lookup(key, index, record, Some(result));
         } else {
             buf.with_syntax_parse_cache(|cache, _| cache.store(key, record, Some(result)));
         }
@@ -1551,13 +1585,13 @@ pub(super) fn parse_partial_sexp_cached(
     // scan. Restore the checked-out body before plain fallback or verification.
     if l2_mode == CanonMode::Off {
         let answer = buf.with_syntax_parse_cache(|cache, _| {
-            let found = cache.lookup(&key, to_char);
-            record_l1(found, key, Some(cache))
+            let (found, index) = cache.lookup(&key, to_char);
+            record_l1(found, key, Some(CheckedOutRun { cache, index }))
         });
         return finish_l1(answer, verify_start);
     }
 
-    let found = buf.with_syntax_parse_cache(|cache, _| cache.lookup(&key, to_char));
+    let (found, _) = buf.with_syntax_parse_cache(|cache, _| cache.lookup(&key, to_char));
     // Exact L1 answers are already the least-work path. Other option-free
     // queries may use the canonical run; optioned queries retain their current
     // L1 recording/resume paths, with their complete keys and original options.
