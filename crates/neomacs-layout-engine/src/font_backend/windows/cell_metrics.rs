@@ -152,20 +152,44 @@ pub(crate) fn read_gdi_text_metric(
     let dc = ScreenDc::primary()?;
     let created = CreatedFont::from_logfont(&logfont)?;
     let _selected = SelectedFont::select(dc.get(), &created)?;
-    match font_face_from_dc(dc.get()) {
-        Some(selected) if same_font_face(&original, &selected) => text_metric(dc.get()),
+    let requested = face_name_from_logfont(&logfont);
+    let realized = text_face(dc.get());
+    // GNU `w32font_open_internal` copies `otmTextMetrics` of the LOGFONT it
+    // selected (`src/w32font.c:1086-1129`) and sets `max_width` from
+    // `tmMaxCharWidth`. A DirectWrite file compare can miss that same face
+    // (CreateFontFaceFromHdc, or two spellings of one user-font path). The
+    // design-unit fallback then publishes the ASCII max advance, which is
+    // `tmAveCharWidth` for these monospace faces, so font-info index 7
+    // collapses onto the average. GetTextFaceW matching `lfFaceName` is the
+    // selection GNU already trusted.
+    let face_selected = match (requested.as_deref(), realized.as_deref()) {
+        (Some(requested), Some(realized)) => requested.eq_ignore_ascii_case(realized),
+        _ => false,
+    };
+    let selected = font_face_from_dc(dc.get());
+    let proven = matches!(&selected, Some(face) if same_font_face(&original, face));
+    if proven || face_selected {
+        if !proven {
+            tracing::debug!(
+                target: "font_boundary",
+                family = %matched.metadata.family,
+                realized = realized.as_deref().unwrap_or(""),
+                "GDI file proof missed this face; using TEXTMETRIC because GetTextFaceW matches lfFaceName"
+            );
+        }
+        return text_metric(dc.get());
+    }
+    match selected {
         Some(_) => {
             tracing::warn!(
                 target: "font_boundary",
                 family = %matched.metadata.family,
-                realized = text_face(dc.get()).unwrap_or_default(),
+                realized = realized.unwrap_or_default(),
                 "GDI selected a different font file; refusing its TEXTMETRIC"
             );
             None
         }
         None if from_directwrite => {
-            // CreateFontFaceFromHdc failed. Accepting the TEXTMETRIC here
-            // would publish GDI metrics with no file or face proof. Fail closed.
             tracing::warn!(
                 target: "font_boundary",
                 family = %matched.metadata.family,
@@ -177,7 +201,7 @@ pub(crate) fn read_gdi_text_metric(
             tracing::warn!(
                 target: "font_boundary",
                 family = %matched.metadata.family,
-                realized = text_face(dc.get()).unwrap_or_default(),
+                realized = realized.unwrap_or_default(),
                 "GDI face could not be matched to the selected DirectWrite font"
             );
             None

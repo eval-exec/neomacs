@@ -415,6 +415,71 @@ fn installed_cjk_faces_keep_gdi_cell_and_logfont_family() {
     );
 }
 
+/// font-info index 7 is `tmMaxCharWidth`, including on a realized face.
+/// Faces whose widest glyph is wider than the ASCII average lock the
+/// design-unit fallback, which publishes that average as max-width.
+#[test]
+fn realized_and_opened_max_width_is_tm_max_char_width() {
+    use crate::font::metrics::FontMetricsService;
+    use crate::font::resolver::FontEntityQuery;
+    use neovm_core::emacs_core::eval::FontSpecSelection;
+
+    let backend = DirectWriteBackend::default();
+    let mut svc = FontMetricsService::new();
+    let mut saw_simsun = false;
+    for family in [
+        "SimSun",
+        "Microsoft YaHei",
+        "Courier New",
+        "LXGW WenKai Mono GB",
+        "Maple Mono NF CN",
+    ] {
+        let Some(matched) = regular_face(&backend, family) else {
+            continue;
+        };
+        let Some(tm) = read_gdi_text_metric(&matched, 13.0) else {
+            continue;
+        };
+        let name = FontFamilyName::new(family).expect("family");
+        let query = FontEntityQuery::new(Some(name))
+            .with_selection(FontSpecSelection::OpenBySpec)
+            .with_weight(400)
+            .with_slant(FontSlant::Normal)
+            .with_width(FontWidth::Normal);
+        let opened = svc
+            .open_font_entity(&query, 13)
+            .unwrap_or_else(|| panic!("{family} font-info open"));
+        assert_eq!(
+            opened.metrics.max_width, tm.max_char_width,
+            "{family} opened max-width"
+        );
+        assert_eq!(
+            opened.metrics.average_width, tm.ave_char_width,
+            "{family} opened average"
+        );
+        let selected = svc
+            .select_font_for_char('A', family, 400, false, 13.0)
+            .unwrap_or_else(|| panic!("{family} realized face"));
+        assert_eq!(
+            selected.metrics.max_width, tm.max_char_width,
+            "{family} realized max-width"
+        );
+        if family == "SimSun" {
+            saw_simsun = true;
+        }
+        if tm.max_char_width > tm.ave_char_width {
+            assert_ne!(
+                selected.metrics.max_width, selected.metrics.average_width,
+                "{family} max-width collapsed onto the average"
+            );
+        }
+    }
+    assert!(
+        saw_simsun,
+        "SimSun must be measured; skipping it would hide a refused TEXTMETRIC"
+    );
+}
+
 #[test]
 fn simsun_and_yahei_queries_keep_the_gdi_face_name() {
     let backend = DirectWriteBackend::default();
