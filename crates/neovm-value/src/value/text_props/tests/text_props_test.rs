@@ -3443,14 +3443,19 @@ fn syntax_ignore_rejects_current_indexed_presence_without_refreshing_plists() {
         Some(SyntaxScanPlists::NeutralExposures(_))
     ));
     EXPOSED_ID_LOANS.set(0);
+    PLIST_OBSERVATION_REFRESHES.with(|refreshes| refreshes.set(0));
     assert!(matches!(
         TextPropertyTable::syntax_scan_plists(table.borrow(), range),
         Some(SyntaxScanPlists::NeutralExposures(_))
     ));
     assert_eq!(
-        [SYNTAX_IGNORE_CAPTURE_CHECKS.get(), EXPOSED_ID_LOANS.get()],
-        [0, 0],
-        "a warm rejection and a current synopsis need neither of these cold-path checks"
+        [
+            SYNTAX_IGNORE_CAPTURE_CHECKS.get(),
+            EXPOSED_ID_LOANS.get(),
+            PLIST_OBSERVATION_REFRESHES.with(Cell::get),
+        ],
+        [0, 0, 0],
+        "a warm rejection and a current synopsis need no cold-path checks"
     );
 }
 

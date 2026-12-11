@@ -4699,10 +4699,27 @@ impl TextPropertyTable {
             .is_some_and(|id| id == ids.syntax_table || id == ids.category)
     }
 
+    #[inline]
     fn refresh_plist_observations(&self) {
-        if !self.intervals.has_tracking() {
+        let tracking = self.intervals.tracked_plists.borrow();
+        let Some(tracked) = tracking.as_deref() else {
+            return;
+        };
+        // A populated, current exposure index cannot be released. A warm
+        // reader can validate its plist journal without reconciling the tree.
+        if !tracked.exposed.is_empty()
+            && tracked.pending_copies.is_empty()
+            && self.plist_revisions.exposures_are_current()
+        {
             return;
         }
+        drop(tracking);
+        self.reconcile_plist_observations();
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn reconcile_plist_observations(&self) {
         #[cfg(test)]
         PLIST_OBSERVATION_REFRESHES.with(|refreshes| refreshes.set(refreshes.get() + 1));
         if !self.plist_revisions.exposures_are_current() {
