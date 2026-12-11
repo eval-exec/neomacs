@@ -79,3 +79,17 @@ fn pending_gpu_evaluator_shutdown_finishes_gracefully() {
         Ok(RenderLoopExit::Finished)
     ));
 }
+
+#[test]
+fn a_created_size_the_compositor_chose_is_published_over_a_queued_resize() {
+    let requested = InitialWindowSize {
+        width: 672,
+        height: 663,
+    };
+    // Nothing queued: the creation size is always published.
+    assert!(requested.publishes_created_size(false, 672, 663));
+    // A queued resize supersedes a creation size Emacs asked for.
+    assert!(!requested.publishes_created_size(true, 672, 663));
+    // A size the compositor chose is news even with a resize queued.
+    assert!(requested.publishes_created_size(true, 1920, 1200));
+}

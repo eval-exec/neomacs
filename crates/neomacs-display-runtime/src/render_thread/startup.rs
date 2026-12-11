@@ -22,6 +22,25 @@ pub struct InitialWindowSize {
 }
 
 impl InitialWindowSize {
+    /// Whether the size the native window was created at must be published
+    /// when the renderer becomes ready.
+    ///
+    /// A primary resize already queued normally supersedes it: the creation
+    /// size is the one Emacs asked for, and publishing it would settle the
+    /// newer request early. A compositor that picks the size at the first
+    /// configure (weston's kiosk shell makes the window fullscreen, for
+    /// example) creates the window at a size Emacs never asked for, and keeps
+    /// that size when the queued resize arrives, so no later event would tell
+    /// Emacs. That size is news and is published regardless.
+    pub(super) fn publishes_created_size(
+        self,
+        queued_primary_resize: bool,
+        created_width: u32,
+        created_height: u32,
+    ) -> bool {
+        !queued_primary_resize || (created_width, created_height) != (self.width, self.height)
+    }
+
     pub(super) fn observe_content(&mut self, width: u32, height: u32) {
         // A suspended or fully covered surface cannot replace the dimensions
         // needed to recreate the editor when native surfaces become available.

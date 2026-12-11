@@ -1514,3 +1514,61 @@ fn daemon_invalid_wayland_descriptor_does_not_use_an_owned_wayland_name() {
         Some(name),
     );
 }
+
+#[test]
+// Prerequisites: fresh-built editor/client, Weston and Vulkan.
+//
+// weston's kiosk shell picks a window's size at its first configure, so the
+// native window is created at the output's size rather than the size Emacs
+// asked for. A resize Emacs queues before the renderer is ready is then never
+// acknowledged, because the compositor keeps the size it chose. Emacs must
+// still learn the size the window was created at, or the frame keeps its
+// requested size and draws into part of the window.
+fn daemon_frame_takes_the_size_the_compositor_chose_at_creation() {
+    let artifacts = identity_artifacts("compositor-chosen-size");
+    let isolation =
+        neomacs_test_env::TestScratchDir::bounded("gui-compositor-chosen-size-").unwrap();
+    let display = neomacs_infra::display::start_weston_with_desktop(
+        &artifacts.join("wayland"),
+        neomacs_infra::display::WaylandOutput::Standard,
+        neomacs_infra::display::WestonDesktop::Kiosk,
+    )
+    .expect("start owned kiosk Wayland display");
+    let (environment, _) = named_wayland_environment(&display);
+    let mut fixture = Fixture::with_display_environment(
+        &display,
+        isolation.path(),
+        artifacts.clone(),
+        environment,
+        DisplaySelection::FromEnvironment,
+        None,
+    );
+    fixture.wait_for_socket();
+    // The resize is queued before the renderer is ready.
+    assert_eq!(
+        fixture.evaluate(
+            "(progn (setq chosen-size-frame (make-frame '((visibility . t) \
+                                                          (window-system . neo)))) \
+                    (set-frame-size chosen-size-frame 80 24) t)"
+        ),
+        "t"
+    );
+    // WaylandOutput::Standard is a 1280x800 output, which kiosk-shell fills.
+    let mut observed = String::new();
+    let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(10));
+    while !deadline.is_expired() {
+        observed = fixture.evaluate(
+            "(list (frame-outer-width chosen-size-frame) \
+                   (frame-outer-height chosen-size-frame))",
+        );
+        if observed == "(1280 800)" {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!(
+        "the frame must take the 1280x800 its window was created at; \
+         Emacs reports {observed}; artifacts: {}",
+        fixture.artifacts.display()
+    );
+}

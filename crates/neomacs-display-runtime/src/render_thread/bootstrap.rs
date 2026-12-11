@@ -299,7 +299,9 @@ impl RenderApp {
             // Skip emitting the initial creation size when a queued resize
             // command for the primary frame is about to run in
             // `process_commands()`, so that stale creation geometry cannot
-            // prematurely retire the newer pending resize request.
+            // prematurely retire the newer pending resize request, unless the
+            // compositor created the window at a size Emacs did not ask for
+            // (see `InitialWindowSize::publishes_created_size`).
             let emacs_frame_id = state.render.emacs_frame_id;
             let has_queued_primary_resize = self.startup_commands.iter().any(|command| {
                 matches!(
@@ -312,10 +314,13 @@ impl RenderApp {
                     RenderCommand::Window(WindowCommand::SetWindowSize { .. })
                 )
             });
-            if !has_queued_primary_resize {
-                let (width, height) = native.content_size();
-                let (width, height) =
-                    super::state::emacs_pixels_from_window_size(width, height, native.scale_factor);
+            let (width, height) = native.content_size();
+            let (width, height) =
+                super::state::emacs_pixels_from_window_size(width, height, native.scale_factor);
+            // Consumed here: a later re-creation records its own size.
+            if self.requested_content_size.take().is_none_or(|requested| {
+                requested.publishes_created_size(has_queued_primary_resize, width, height)
+            }) {
                 native.note_published_content_size(
                     emacs_frame_id,
                     width,

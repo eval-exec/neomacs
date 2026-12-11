@@ -76,6 +76,10 @@ pub enum WaylandOutput {
 pub enum WestonDesktop {
     Solid,
     DefaultPattern,
+    /// kiosk-shell: the compositor picks each toplevel's size at its first
+    /// configure (fullscreen on the output) instead of the size the client
+    /// asked for.
+    Kiosk,
 }
 
 #[derive(Debug)]
@@ -286,6 +290,9 @@ pub fn start_weston_with_desktop(
         WestonDesktop::DefaultPattern => {
             command.arg("--no-config");
         }
+        WestonDesktop::Kiosk => {
+            command.arg("--no-config").arg("--shell=kiosk");
+        }
     }
     command
         .arg("--backend=headless")
@@ -413,6 +420,9 @@ impl WestonBenchSession {
             }
             WestonDesktop::DefaultPattern => {
                 command.arg("--no-config");
+            }
+            WestonDesktop::Kiosk => {
+                command.arg("--no-config").arg("--shell=kiosk");
             }
         }
         let child = command
