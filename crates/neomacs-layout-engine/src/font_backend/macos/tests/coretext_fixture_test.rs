@@ -279,8 +279,13 @@ fn repeated_monospace_and_candidate_queries_enumerate_once_per_generation() {
         .expect("resolved macOS monospace family");
 
     super::reset_font_enumerations_for_test();
-    for _ in 0..8 {
-        let _ = backend.family_prefers_monospace("monospace");
+    let expected_monospace = backend.family_prefers_monospace("monospace");
+    for _ in 0..7 {
+        assert_eq!(
+            backend.family_prefers_monospace("monospace"),
+            expected_monospace,
+            "cached family_prefers_monospace must preserve the uncached result"
+        );
     }
     assert_eq!(
         super::family_font_enumerations_for_test(),
@@ -289,7 +294,7 @@ fn repeated_monospace_and_candidate_queries_enumerate_once_per_generation() {
     );
 
     let query = FontCandidateQuery {
-        scope: FontCandidateScope::Family(family),
+        scope: FontCandidateScope::Family(family.clone()),
         required: RequiredFontCoverage::Any,
         charset_ranges: Vec::new(),
         languages: Vec::new(),
@@ -312,6 +317,57 @@ fn repeated_monospace_and_candidate_queries_enumerate_once_per_generation() {
         1,
         "repeated identical candidate queries must enumerate CoreText once per generation"
     );
+
+    // CoreText enumeration ignores weight/slant/width/direction, so differing
+    // only in those fields must reuse the cached entry without re-enumerating.
+    let bold_rtl_query = FontCandidateQuery {
+        requested_weight: 700,
+        requested_slant: FontSlant::Italic,
+        requested_width: FontWidth::Condensed,
+        direction: TextDirection::RightToLeft,
+        ..query.clone()
+    };
+    assert_eq!(
+        backend.list_candidates(&bold_rtl_query),
+        *first.as_ref().expect("warm candidate vector")
+    );
+    assert_eq!(super::candidate_enumerations_for_test(), 1);
+
+    // On a warm candidate cache, identity lookup filters in memory without
+    // re-enumerating CoreText.
+    let target_identity = first
+        .as_ref()
+        .and_then(|candidates| candidates.first())
+        .expect("at least one monospace candidate")
+        .matched
+        .identity
+        .clone();
+    let identity_matches = backend.list_candidates_for_identity(&query, &target_identity);
+    assert!(
+        !identity_matches.is_empty()
+            && identity_matches
+                .iter()
+                .all(|candidate| candidate.matched.identity == target_identity)
+    );
+    assert_eq!(super::candidate_enumerations_for_test(), 1);
+
+    // On a cold cache, an identity miss must not populate candidate_cache
+    // with a partially filtered list.
+    let mut cold_backend = CoreTextBackend::default();
+    super::reset_font_enumerations_for_test();
+    let cold_identity_matches =
+        cold_backend.list_candidates_for_identity(&query, &target_identity);
+    assert_eq!(cold_identity_matches, identity_matches);
+    assert_eq!(super::candidate_enumerations_for_test(), 1);
+    let cold_all = cold_backend.list_candidates(&query);
+    assert_eq!(cold_all, *first.as_ref().expect("warm candidate vector"));
+    assert_eq!(
+        super::candidate_enumerations_for_test(),
+        2,
+        "identity miss must not populate candidate_cache for later unfiltered queries"
+    );
+    let _ = &mut cold_backend;
+    let _ = family;
 }
 
 /// A font installed (or removed) mid-session advances the catalog
@@ -347,7 +403,10 @@ fn catalog_generation_advance_invalidates_monospace_and_candidate_caches() {
     assert_eq!(super::candidate_enumerations_for_test(), 0);
 
     backend.advance_catalog_generation();
-    let _ = backend.family_prefers_monospace("monospace");
+    assert_eq!(
+        backend.family_prefers_monospace("monospace"),
+        backend.family_prefers_monospace("monospace")
+    );
     assert_eq!(
         super::family_font_enumerations_for_test(),
         1,
@@ -359,4 +418,26 @@ fn catalog_generation_advance_invalidates_monospace_and_candidate_caches() {
         1,
         "generation advance must invalidate the candidate cache"
     );
+}
+
+#[test]
+fn candidate_cache_evicts_oldest_entries_at_capacity() {
+    let mut cache = super::CandidateCache::default();
+    let make_key = |ch: char| super::CandidateQueryKey {
+        scope_family: None,
+        scope_is_fallback: false,
+        required: super::CandidateRequiredKey::Character(ch),
+        charset_ranges: Vec::new(),
+        languages: Vec::new(),
+    };
+    let total = super::MAX_CANDIDATE_CACHE_ENTRIES + 5;
+    for idx in 0..total {
+        let ch = char::from_u32(0x4E00 + idx as u32).expect("valid CJK scalar");
+        cache.insert(make_key(ch), Vec::new());
+    }
+    assert_eq!(cache.entries.len(), super::MAX_CANDIDATE_CACHE_ENTRIES);
+    assert_eq!(cache.order.len(), super::MAX_CANDIDATE_CACHE_ENTRIES);
+    assert!(cache.get(&make_key('\u{4E00}')).is_none());
+    let last = char::from_u32(0x4E00 + (total - 1) as u32).expect("valid CJK scalar");
+    assert!(cache.get(&make_key(last)).is_some());
 }
