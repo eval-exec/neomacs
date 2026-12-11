@@ -1947,6 +1947,7 @@ impl GuiFrameRenderState {
     fn note_native_resize_at(&mut self, width: u32, height: u32, now: EventTime) {
         if self.retained_extent_matches(width, height) {
             self.native_resize_awaiting = None;
+            self.native_size_move.sync_withheld_timer(false);
             return;
         }
         match self.native_resize_awaiting {
@@ -1962,6 +1963,8 @@ impl GuiFrameRenderState {
                 });
             }
         }
+        self.native_size_move
+            .sync_withheld_timer(self.native_resize_withheld_at(now));
     }
 
     /// Whether drawing the retained presentation would put a layout for a
@@ -2235,6 +2238,8 @@ impl GuiFrameRenderState {
             {
                 self.native_resize_awaiting = None;
             }
+            self.native_size_move
+                .sync_withheld_timer(self.native_resize_withheld());
         }
         self.compositor.current_frame = frame;
         #[cfg(feature = "neo-term")]

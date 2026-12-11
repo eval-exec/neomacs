@@ -988,12 +988,12 @@ fn native_resize_withholding_is_bounded() {
     );
 }
 
-/// The size/move follow-up is a timer wait only while the withhold is still
-/// live. At the deadline the wait is over, and neither state asks the paint
-/// to schedule another paint.
+/// The frame-window timer is armed only while the modal loop is waiting for
+/// the awaited size. At the deadline the paint stops it. `WM_EXITSIZEMOVE`
+/// stops it even if a withhold is still recorded.
 #[test]
-fn native_size_move_rearm_stops_at_the_withhold_deadline() {
-    use super::super::native_size_move::{NativeSizeMove, SizeMoveFollowUp, size_move_follow_up};
+fn native_size_move_timer_stops_at_the_withhold_deadline() {
+    use super::super::native_size_move::NativeSizeMove;
 
     let mut render = GuiFrameRenderState::new_without_device(
         0x42,
@@ -1010,39 +1010,29 @@ fn native_size_move_rearm_stops_at_the_withhold_deadline() {
     let first = neomacs_display_protocol::frame_time::observe_platform_now();
     render.note_native_resize_at(900, 650, first);
     assert!(render.native_resize_withheld_at(first));
-    assert_eq!(
-        size_move_follow_up(
-            render.native_size_move(),
-            render.native_resize_withheld_at(first)
-        ),
-        SizeMoveFollowUp::WaitForTimer
-    );
     assert!(
-        !size_move_follow_up(
-            render.native_size_move(),
-            render.native_resize_withheld_at(first)
-        )
-        .requests_redraw()
+        render.native_size_move.timer_is_armed(),
+        "a withheld resize inside the loop arms the timer"
     );
 
     let expired = first.plus(NATIVE_RESIZE_WITHHOLD_LIMIT);
     assert!(
         !render.native_resize_withheld_at(expired),
-        "the withhold ends at its deadline, so the follow-up must stop"
+        "the withhold ends at its deadline"
     );
-    assert_eq!(
-        size_move_follow_up(
-            render.native_size_move(),
-            render.native_resize_withheld_at(expired)
-        ),
-        SizeMoveFollowUp::None
-    );
+    render
+        .native_size_move
+        .sync_withheld_timer(render.native_resize_withheld_at(expired));
     assert!(
-        !size_move_follow_up(
-            render.native_size_move(),
-            render.native_resize_withheld_at(expired)
-        )
-        .requests_redraw()
+        !render.native_size_move.timer_is_armed(),
+        "the deadline stops the timer"
+    );
+
+    render.native_size_move.force(NativeSizeMove::Outside);
+    render.native_size_move.sync_withheld_timer(true);
+    assert!(
+        !render.native_size_move.timer_is_armed(),
+        "WM_EXITSIZEMOVE stops the timer"
     );
 }
 
