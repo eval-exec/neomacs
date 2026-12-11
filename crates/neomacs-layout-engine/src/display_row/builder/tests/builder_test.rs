@@ -1058,6 +1058,73 @@ fn second_writer_keeps_a_produced_text_row_off_the_frame_seed() {
     assert_eq!(row.ascent_px, 12.0);
 }
 
+/// A rollback that puts the frame-seed height back must also put the extent
+/// back. Otherwise the next glyph `include_in_row`s into that seed and the
+/// row stays 20 instead of the glyph's 15.
+///
+/// `row_layout/program.rs` restores a [`DisplayRowGlyphCheckpoint`] and then
+/// resets `height_px` / `ascent_px` to the pre-item values. The checkpoint is
+/// the rollback authority for `text_row_extent`, the same way it restores
+/// `omitted_visible_extents`.
+#[test]
+fn glyph_checkpoint_restore_lets_the_next_glyph_replace_the_frame_seed() {
+    struct ShortFont;
+
+    impl DisplayGlyphMeasurer for ShortFont {
+        fn glyph_advance_px(
+            &mut self,
+            _ch: char,
+            _face_id: FaceId,
+            _columns: u8,
+            _fallback_advance_px: f32,
+        ) -> Option<f32> {
+            Some(13.0)
+        }
+
+        fn glyph_vertical_metrics_px(
+            &mut self,
+            _ch: char,
+            _face_id: FaceId,
+        ) -> Option<DisplayRowVerticalMetrics> {
+            Some(DisplayRowVerticalMetrics::new(15.0, 12.0))
+        }
+    }
+
+    let mut row_layout = layout();
+    row_layout.height_px = 20.0;
+    row_layout.ascent_px = 16.0;
+    let mut row = new_display_row(&row_layout);
+    assert_eq!(row.height_px, 20.0);
+    assert!(row.text_row_extent.is_frame_seed());
+    let checkpoint = DisplayRowGlyphCheckpoint::capture(&row);
+    {
+        let mut measurer = ShortFont;
+        let mut writer =
+            DisplayRowWriter::with_glyph_measurer(&row_layout, &mut row, &mut measurer);
+        writer.push_item(text_item("A"));
+    }
+    assert_eq!(
+        row.height_px, 15.0,
+        "the first glyph replaces the frame seed"
+    );
+    assert!(!row.text_row_extent.is_frame_seed());
+
+    checkpoint.restore(&mut row);
+    row.height_px = 20.0;
+    row.ascent_px = 16.0;
+    {
+        let mut measurer = ShortFont;
+        let mut writer =
+            DisplayRowWriter::with_glyph_measurer(&row_layout, &mut row, &mut measurer);
+        writer.push_item(text_item("A"));
+    }
+    assert_eq!(
+        row.height_px, 15.0,
+        "restoring the checkpoint must let the re-produced glyph replace the seed, not keep 20"
+    );
+    assert_eq!(row.ascent_px, 12.0);
+}
+
 #[test]
 fn display_row_append_cursor_updates_position_after_append() {
     let row_layout = layout();

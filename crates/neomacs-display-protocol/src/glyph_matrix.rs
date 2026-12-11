@@ -1168,7 +1168,7 @@ impl Glyph {
 /// A later `DisplayRowWriter` must not max the frame height back into a row
 /// that already replaced that seed. Display equality ignores this bookkeeping:
 /// the visible height and ascent are the row's metrics.
-#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TextRowExtent {
     #[default]
     FrameSeed,
@@ -1191,6 +1191,7 @@ impl TextRowExtentState {
         matches!(self.0, TextRowExtent::FrameSeed)
     }
 
+    /// The only legal caller is `DisplayRowVerticalMetrics::replace_text_row_seed`.
     pub fn mark_produced(&mut self) {
         self.0 = TextRowExtent::Produced;
     }
@@ -1279,6 +1280,9 @@ pub struct GlyphRow {
     /// Mirrors GNU `struct glyph_row::height`. `0.0` means unset.
     pub height_px: f32,
     /// Frame seed versus glyphs already produced. Not part of row equality.
+    ///
+    /// Public because `GlyphRow` is shared across crates. The only legal
+    /// writer is `DisplayRowVerticalMetrics::replace_text_row_seed`.
     #[serde(default, skip)]
     pub text_row_extent: TextRowExtentState,
     /// Additional logical descent from line spacing. Ordinary point glyphs do

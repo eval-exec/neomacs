@@ -28,7 +28,7 @@ use crate::row_layout::{ResolvedMappedTextInput, ResolvedTextInput};
 use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
 use neomacs_display_protocol::glyph_matrix::{
     Glyph, GlyphArea, GlyphProvenance, GlyphRow, GlyphStringSource, GlyphType,
-    NO_BUFFER_POSITION_CHARPOS, TerminalComposition,
+    NO_BUFFER_POSITION_CHARPOS, TerminalComposition, TextRowExtent, TextRowExtentState,
 };
 use neomacs_display_protocol::types::FaceId;
 
@@ -262,7 +262,9 @@ impl DisplayRowLayout {
         }
         // A produced text row already replaced the frame seed. A later writer
         // must not max that seed back in (`DisplayRowLayout::apply_to_row` runs
-        // for every new writer). Chrome rows still take the frame floor.
+        // for every new writer). `text_row_extent_is_frame_seed` is false for
+        // every non-text row, so the role test stays: chrome still takes the
+        // frame floor.
         if !text_row_extent_is_frame_seed(row) && row.role == GlyphRowRole::Text {
             return;
         }
@@ -995,6 +997,10 @@ pub(crate) struct DisplayRowGlyphCheckpoint {
     image_margins_len: usize,
     string_sources_len: usize,
     omitted_visible_extents: neomacs_display_protocol::glyph_matrix::OmittedRowVisibleExtents,
+    /// Frame seed versus produced glyphs. A rollback that restores the
+    /// pre-item height must restore this too, or the next glyph includes
+    /// into the seed instead of replacing it (`replace_text_row_seed`).
+    text_row_extent: TextRowExtent,
 }
 
 impl DisplayRowGlyphCheckpoint {
@@ -1012,6 +1018,7 @@ impl DisplayRowGlyphCheckpoint {
             image_margins_len: row.image_margins_table().len(),
             string_sources_len: row.string_sources().len(),
             omitted_visible_extents: row.omitted_visible_extents,
+            text_row_extent: row.text_row_extent.0,
         }
     }
 
@@ -1030,6 +1037,7 @@ impl DisplayRowGlyphCheckpoint {
         row.truncate_image_margins(self.image_margins_len);
         row.truncate_string_sources(self.string_sources_len);
         row.omitted_visible_extents = self.omitted_visible_extents;
+        row.text_row_extent = TextRowExtentState(self.text_row_extent);
     }
 
     /// Keep only glyphs appended after this checkpoint while retaining the
@@ -1094,6 +1102,11 @@ impl DisplayRowGlyphCheckpoint {
                 after_append.omitted_visible_extents
             } else {
                 self.omitted_visible_extents
+            },
+            text_row_extent: if added > 0 {
+                after_append.text_row_extent
+            } else {
+                self.text_row_extent
             },
         }
     }
