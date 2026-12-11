@@ -298,7 +298,9 @@ impl Context {
     ) -> EvalResult {
         let saved_depth = self.depth;
         let result = match handler {
-            // Forms that report the surface name in their signals.
+            // Quote names the surface symbol only below its minimum of one
+            // argument. Extra arguments name `quote` (eval.c:520-521). The
+            // other forms in this group report the surface name.
             SpecialFormHandler::Quote => self.sf_quote_value_named(surface_id, tail),
             SpecialFormHandler::Function => self.sf_function_value_named(surface_id, tail),
             SpecialFormHandler::Let => self.sf_let_value_named(surface_id, tail),
@@ -386,7 +388,17 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn sf_quote_value_named(&mut self, call_name: SymId, tail: Value) -> EvalResult {
-        self.one_unevalled_arg(call_name, tail)
+        // eval.c:2645-2649 signals the surface symbol when the count is below
+        // the subr minimum. Quote's minimum is 1, so `(cf-qa)` names cf-qa.
+        // A longer list reaches Fquote, which signals Qquote (eval.c:520-521),
+        // so `(cf-qa a b)` names quote. A dotted tail stays on the listp path.
+        if tail.is_nil() {
+            return Err(signal(
+                LispCondition::WrongNumberOfArguments,
+                vec![Value::from_sym_id(call_name), Value::fixnum(0)],
+            ));
+        }
+        self.one_unevalled_arg(quote_symbol(), tail)
     }
 
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up

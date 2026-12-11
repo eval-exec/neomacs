@@ -9040,6 +9040,9 @@ mod apply1_bytecode_tests;
 #[path = "tests/apply2_bytecode_test.rs"]
 mod apply2_bytecode_tests;
 #[cfg(test)]
+#[path = "tests/quote_arity_test.rs"]
+mod quote_arity_tests;
+#[cfg(test)]
 #[path = "tests/varset_plain_fast_path_test.rs"]
 mod varset_plain_fast_path_tests;
 // Every variable shape through bytecode read/setq/let/unbind, both engines.
