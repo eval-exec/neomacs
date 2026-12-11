@@ -43,6 +43,6 @@ fn private_wayland_compositor_accepts_native_toplevel_icon() {
         }
     }
     event_loop
-        .run_app(IconTest)
+        .run_app(Box::new(IconTest))
         .expect("run private Wayland icon test");
 }

@@ -283,7 +283,7 @@ itoa = "1.0"
 
 # GPU / windowing
 # The fork revision and branch are documented in [patch.crates-io].
-winit = "=0.31.0-beta.3"
+winit = "=0.31.0-beta.5"
 # "glsl" gates ShaderSource::Glsl, which the render thread needs to compile
 # composed Shadertoy-dialect surface shaders (shader_surface.rs).
 wgpu = { version = "30", features = ["glsl"] }
@@ -544,22 +544,21 @@ debug = false
 strip = "none"
 
 [patch.crates-io]
-# Never vendor dependencies into this repository. Every patched crate is forked
-# into the `neomacs-deps` organization (https://github.com/neomacs-deps), and
-# Neomacs's changes live on that fork's `neomacs` branch. Reference an exact Git
-# revision here and say what the branch changes beside each dependency. The
-# branch may run ahead of the revision pinned here.
-# `neomacs` branch (includes Wayland/X11 fixes, continuous XI2 units,
-# Windows precision touchpad panning, Windows Ctrl+Alt command-chord key
-# values, native input event timestamps, X11 connection-loss routing, X11
-# XDND drag-state reset/flush, the focused seat's Wayland clipboard offer
-# exposed through `ActiveEventLoopExtWayland::clipboard_offer`, macOS
-# `MainRunLoop::queue_closure` calling `CFRunLoopWakeUp` after
-# `CFRunLoopPerformBlock` so closures queued from `BeforeWaiting` /
-# `AboutToWait` wake `ControlFlow::Wait` without an extra event, and macOS
-# `WindowDelegate::is_zoomed`/`set_maximized` checking/updating borderless
-# frames without mutating `NSWindow.styleMask` inside `is_maximized()`).
-winit = { git = "https://github.com/neomacs-deps/winit", rev = "5a3420e71a9efda74e46b40cfd98e884b6c21a83" }
+# Never vendor dependencies into this repository. Patched crates live in the
+# `neomacs-deps` organization (https://github.com/neomacs-deps). Reference an
+# exact Git revision and describe the fork branch and its patches beside it.
+# `neomacs-0.31.0-beta.5` branch (upstream v0.31.0-beta.5, b3ae1823).
+# Wayland retains inner surface size hints and exposes the focused seat's raw
+# clipboard offer via `ActiveEventLoopExtWayland::clipboard_offer`, including
+# keyboard-only seats. X11 wakes for events buffered by concurrent XCB calls,
+# preserves continuous XI2 units and device identity, routes connection loss
+# through the owned terminal policy, and preserves XDND source/timestamp,
+# error completion, and explicit flushes. Windows retains opt-in precision
+# touchpad panning and named Ctrl+Alt command chords. Native input events keep
+# their backend timestamps. AppKit wakes the run loop after queuing a closure
+# and queries borderless maximize state without changing the style mask.
+# Android preserves named keys, modifier changes, and IME context transitions.
+winit = { git = "https://github.com/neomacs-deps/winit", rev = "1910639dd69bb4d434a53a3dcfe6fe5919ecf79c" }
 # `neomacs` branch (based on the 0.12.0 release, 1bddc226).
 # hide() pins the decoration buffer scale to 1 before detaching, so Weston does
 # not reject the coalesced state with wl_surface invalid_size at scale 2 (decorated fullscreen).

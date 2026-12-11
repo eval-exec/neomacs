@@ -53,7 +53,7 @@ fn run_replacement_stress(policy: CommitPolicy) {
     builder.with_wayland().with_any_thread(true);
     let event_loop = builder.build().expect("Wayland event loop");
     event_loop
-        .run_app(ReplacementStress {
+        .run_app(Box::new(ReplacementStress {
             smoke: Smoke {
                 policy,
                 menus: MenuPresentation::default(),
@@ -67,7 +67,7 @@ fn run_replacement_stress(policy: CommitPolicy) {
             },
             pending: false,
             replacements: 0,
-        })
+        }))
         .expect("replacement must not dispatch a scale update to a destroyed popup");
 }
 
@@ -135,7 +135,7 @@ fn run_smoke(with_tooltips: bool) {
     let painted = Arc::new(Mutex::new(HashSet::new()));
     let observed = painted.clone();
     event_loop
-        .run_app(Smoke {
+        .run_app(Box::new(Smoke {
             policy: CommitPolicy::PostEvent,
             menus: MenuPresentation::default(),
             graphics: None,
@@ -145,7 +145,7 @@ fn run_smoke(with_tooltips: bool) {
             painted,
             with_tooltips,
             submenu: None,
-        })
+        }))
         .expect("native popup event loop");
     assert_eq!(
         observed.lock().unwrap().len(),

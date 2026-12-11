@@ -1,10 +1,8 @@
 //! Drag-and-drop file transfer state machine for the render thread.
 //!
 //! Coordinates `DragEntered`, `DragPosition`, `DragLeft`, `DragDropped`, and
-//! `DataTransferReceived` across both drop-time-fetch backends (X11, macOS,
-//! Windows) and Wayland, where winit destroys `receive_drag` in
-//! `drop_performed` before invoking `WindowEvent::DragDropped` (the same
-//! lifecycle constraint GNU Emacs handles in `lisp/pgtk-dnd.el:378-387`).
+//! `DataTransferReceived` across drop-time fetches (X11, macOS, Windows)
+//! and Wayland prefetches that can complete before or after the drop.
 
 use std::collections::HashMap;
 use winit::data_transfer::{DataTransferId, TypedData};
@@ -182,28 +180,73 @@ impl FileDropState {
 /// Extract dropped filesystem paths (or fallback non-comment URIs) from winit's
 /// `TypedData` payload for `TypeHint::UriList`.
 pub(super) fn extract_dropped_paths(value: &dyn TypedData) -> Vec<String> {
-    if let Ok(paths) = value.try_as_file_paths() {
-        let strings: Vec<String> = paths
-            .into_iter()
-            .filter_map(|path| path.to_str().map(str::to_owned))
+    value
+        .try_as_uris()
+        .map(dropped_paths_from_uris)
+        .unwrap_or_default()
+}
+
+fn dropped_paths_from_uris(uris: Vec<String>) -> Vec<String> {
+    #[cfg(any(
+        unix,
+        windows,
+        target_os = "redox",
+        target_os = "wasi",
+        target_os = "hermit"
+    ))]
+    {
+        // Match the previous TypedData conversion: use local paths only if
+        // the entire list converts. Mixed lists go through the URI fallback.
+        let paths: Option<Vec<_>> = uris
+            .iter()
+            .map(|uri| url::Url::parse(uri).ok()?.to_file_path().ok())
             .collect();
-        if !strings.is_empty() {
-            return strings;
+        if let Some(paths) = paths {
+            let strings: Vec<_> = paths
+                .into_iter()
+                .filter_map(|path| path.into_os_string().into_string().ok())
+                .collect();
+            if !strings.is_empty() {
+                return strings;
+            }
         }
     }
-    if let Ok(uris) = value.try_as_uris() {
-        return uris
-            .into_iter()
-            .map(|uri| uri.trim().to_owned())
-            .filter(|uri| !uri.is_empty() && !uri.starts_with('#'))
-            .collect();
-    }
-    Vec::new()
+    uris.into_iter()
+        .map(|uri| uri.trim().to_owned())
+        .filter(|uri| !uri.is_empty() && !uri.starts_with('#'))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn dropped_file_uris_decode_to_paths() {
+        let path = if cfg!(windows) {
+            r"C:\Users\me\café #1.txt"
+        } else {
+            "/home/me/café #1.txt"
+        };
+        let uri = url::Url::from_file_path(path).unwrap().to_string();
+        assert_eq!(dropped_paths_from_uris(vec![uri]), [path]);
+    }
+
+    #[test]
+    fn mixed_file_and_remote_drops_keep_the_uri_list() {
+        let file = "file:///C:/my%20file";
+        let remote = "https://example.com/resource";
+        assert_eq!(
+            dropped_paths_from_uris(vec![
+                file.to_owned(),
+                format!(" {remote} "),
+                " # comment ".to_owned(),
+                " ".to_owned(),
+            ]),
+            [file, remote]
+        );
+    }
 
     fn target(x: f32, y: f32, frame_id: u64) -> ResolvedDropTarget {
         ResolvedDropTarget {

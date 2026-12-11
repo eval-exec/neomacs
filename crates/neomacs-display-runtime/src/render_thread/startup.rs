@@ -422,7 +422,7 @@ pub(super) fn run(
     event_loop.set_control_flow(ControlFlow::Wait);
     let outcome = Rc::new(RefCell::new(Outcome::Preparing));
     let gpu_cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let result = event_loop.run_app(StartingApp {
+    let result = event_loop.run_app(Box::new(StartingApp {
         phase: Phase::Preparing {
             initial,
             create,
@@ -436,7 +436,7 @@ pub(super) fn run(
         outcome: Rc::clone(&outcome),
         evaluator: None,
         gpu_cancelled: gpu_cancelled.clone(),
-    });
+    }));
     std::mem::take(&mut *outcome.borrow_mut()).finish(
         result,
         gpu_cancelled.load(std::sync::atomic::Ordering::Relaxed),

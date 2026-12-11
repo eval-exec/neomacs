@@ -781,11 +781,8 @@ impl RenderApp {
                 let mut prefetch_serial = None;
                 if has_uri_list {
                     let _ = event_loop.set_valid_dnd_actions(id, &[DndAction::Copy]);
-                    // On Wayland, winit destroys `receive_drag` in
-                    // `drop_performed` before `WindowEvent::DragDropped` runs
-                    // (`winit-wayland/src/dnd.rs`), so pre-fetch `UriList`
-                    // while the offer is live (matching GNU
-                    // `lisp/pgtk-dnd.el:378-387`).
+                    // Preserve Wayland prefetch while the offer is live.
+                    // The transfer can complete on either side of DragDropped.
                     let is_wayland = event_loop.display_handle().is_ok_and(|handle| {
                         matches!(handle.as_raw(), RawDisplayHandle::Wayland(_))
                     });
