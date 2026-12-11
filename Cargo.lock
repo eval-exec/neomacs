@@ -284,8 +284,8 @@ checksum = "c3d036a3c4ab069c7b410a2ce876bd74808d2d0888a82667669f8e783a898bf1"
 
 [[package]]
 name = "arboard"
-version = "3.6.1"
-source = "git+https://github.com/neomacs-deps/arboard?rev=ec7cdd607fa24ee7b16a705faf7ad6d7300051f4#ec7cdd607fa24ee7b16a705faf7ad6d7300051f4"
+version = "3.7.0"
+source = "git+https://github.com/neomacs-deps/arboard?rev=488ee7bb9d546f1e4d20eff8b3509115a742acaa#488ee7bb9d546f1e4d20eff8b3509115a742acaa"
 dependencies = [
  "clipboard-win",
  "image",
@@ -297,7 +297,7 @@ dependencies = [
  "objc2-foundation",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
  "x11rb 0.13.2",
 ]
 
