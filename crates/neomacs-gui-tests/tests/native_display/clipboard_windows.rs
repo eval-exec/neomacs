@@ -8,14 +8,14 @@
 //! when `native_display` runs under `--test-threads num-cpus`.
 
 use neomacs_gui_tests::{
-    GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
+    GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, HangCap, ProcessGuiCommandRunner,
 };
 use serde_json::Value;
 use std::{
     fs,
     path::{Path, PathBuf},
     ptr, thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use windows_sys::Win32::{
     Foundation::{GetLastError, GlobalFree, HANDLE, HGLOBAL},
@@ -35,18 +35,22 @@ struct OpenClipboardGuard;
 
 impl OpenClipboardGuard {
     fn open() -> Self {
-        for attempt in 0..20 {
+        // Another owner may hold the clipboard. The old 20×10 ms retry is
+        // under `MIN_HANG_CAP`, so the cap is that floor. The loop returns
+        // as soon as `OpenClipboard` succeeds.
+        let cap = HangCap::from_secs(5);
+        loop {
             if unsafe { OpenClipboard(ptr::null_mut()) } != 0 {
                 return Self;
             }
-            if attempt + 1 < 20 {
-                thread::sleep(Duration::from_millis(10));
+            if cap.is_expired() {
+                panic!(
+                    "OpenClipboard failed before the hang cap (Win32 error {})",
+                    unsafe { GetLastError() }
+                );
             }
+            thread::sleep(Duration::from_millis(10));
         }
-        panic!(
-            "OpenClipboard failed after retries (Win32 error {})",
-            unsafe { GetLastError() }
-        );
     }
 }
 
@@ -256,16 +260,16 @@ fn read_win32_unicodetext() -> String {
 }
 
 fn wait_for_json(path: &Path, timeout: Duration) -> Value {
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
+    let cap = HangCap::new(timeout);
+    loop {
         if let Ok(bytes) = fs::read(path)
             && let Ok(val) = serde_json::from_slice(&bytes)
         {
             return val;
         }
+        cap.assert_not_expired(path.display());
         thread::sleep(Duration::from_millis(20));
     }
-    panic!("timed out waiting for {}", path.display());
 }
 
 fn eval_step(artifacts: &Path, label: &str, elisp: &str) -> Result<Value, String> {
