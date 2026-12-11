@@ -524,6 +524,10 @@ mod architecture_interval_syntax_mutation_guard_test;
 mod architecture_interval_plist_access_guard_test;
 
 #[cfg(test)]
+#[path = "tests/architecture/modification_lease_guard_test.rs"]
+mod architecture_modification_lease_guard_test;
+
+#[cfg(test)]
 #[path = "tests/architecture/in_flight_registry_guard_test.rs"]
 mod architecture_in_flight_registry_guard_test;
 
