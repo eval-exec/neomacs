@@ -2416,10 +2416,22 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         {
             return;
         }
-        let _ = self
+        // A window the compositor has not mapped within GNU's default
+        // `pgtk-wait-for-event-timeout` counts as unmapped, and the resize that
+        // asked stays queued for the renderer; see
+        // `wait_until_renderer_ready_once_mapped`.
+        let phase = self
             .image_catalog
             .render_state()
-            .wait_until_renderer_ready(std::time::Duration::from_secs(5));
+            .wait_until_renderer_ready_once_mapped(
+                std::time::Duration::from_millis(100),
+                std::time::Duration::from_secs(5),
+            );
+        if phase == neomacs_display_runtime::render_thread::RendererPhase::NotStarted {
+            tracing::info!(
+                "renderer not ready (window unmapped or GPU still starting); frame-size request stays queued"
+            );
+        }
     }
 
     fn remove_gui_child_frame(

@@ -114,3 +114,35 @@ fn ready_publication_follows_xg_frame_resized() {
         publish
     );
 }
+
+#[test]
+fn the_renderer_wait_ends_at_the_map_timeout_while_the_window_is_unmapped() {
+    let state = crate::render_thread::ImageRenderState::default();
+    let start = std::time::Instant::now();
+    let phase = state.wait_until_renderer_ready_once_mapped(
+        std::time::Duration::from_millis(50),
+        std::time::Duration::from_secs(5),
+    );
+    assert_eq!(phase, crate::render_thread::RendererPhase::NotStarted);
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(2),
+        "an unmapped window must not hold the caller for the GPU timeout"
+    );
+}
+
+#[test]
+fn a_mapped_window_waits_for_the_renderer_past_the_map_timeout() {
+    let state = std::sync::Arc::new(crate::render_thread::ImageRenderState::default());
+    state.mark_primary_window_mapped();
+    let ready = std::sync::Arc::clone(&state);
+    let marker = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        ready.mark_renderer_ready();
+    });
+    let phase = state.wait_until_renderer_ready_once_mapped(
+        std::time::Duration::from_millis(50),
+        std::time::Duration::from_secs(5),
+    );
+    marker.join().unwrap();
+    assert_eq!(phase, crate::render_thread::RendererPhase::Ready);
+}

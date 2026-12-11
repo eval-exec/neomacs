@@ -128,6 +128,9 @@ pub struct ImageRenderState {
     renderer_phase: std::sync::atomic::AtomicU8,
     renderer_phase_lock: Mutex<()>,
     renderer_phase_changed: Condvar,
+    /// Set once the compositor has configured the primary native window and
+    /// `create_window` has returned it, which is before the GPU is ready.
+    primary_window_mapped: std::sync::atomic::AtomicBool,
 }
 
 /// Lifecycle of the renderer that owns the image cache.
@@ -174,6 +177,7 @@ impl Default for ImageRenderState {
             renderer_phase: std::sync::atomic::AtomicU8::new(RendererPhase::NotStarted as u8),
             renderer_phase_lock: Mutex::new(()),
             renderer_phase_changed: Condvar::new(),
+            primary_window_mapped: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
@@ -349,9 +353,53 @@ impl ImageRenderState {
     /// `Ready` or `Exited`) or `timeout` elapses.
     #[must_use]
     pub fn wait_until_renderer_ready(&self, timeout: std::time::Duration) -> RendererPhase {
-        let phase = self.renderer_phase();
-        if phase != RendererPhase::NotStarted {
-            return phase;
+        self.wait_for_phase_change(timeout, || {
+            self.renderer_phase() != RendererPhase::NotStarted
+        });
+        self.renderer_phase()
+    }
+
+    /// Record that the compositor configured the primary native window.
+    pub fn mark_primary_window_mapped(&self) {
+        let _guard = self
+            .renderer_phase_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.primary_window_mapped.store(true, Ordering::Release);
+        self.renderer_phase_changed.notify_all();
+    }
+
+    /// [`Self::wait_until_renderer_ready`] for a window that may not be mapped
+    /// yet: give up after `map_timeout` unless the compositor has configured
+    /// the primary native window by then.
+    ///
+    /// A compositor may configure a new window only after Emacs acts on it.
+    /// EWM sends the first configure once Lisp has placed the frame, and Lisp
+    /// cannot place it while it waits here, so an unbounded wait for the GPU
+    /// would stall until `ready_timeout`. GNU's pgtk build bounds the wait for
+    /// a new frame's map by `pgtk-wait-for-event-timeout` the same way, and
+    /// treats a frame that has not mapped by then as invisible.
+    pub fn wait_until_renderer_ready_once_mapped(
+        &self,
+        map_timeout: std::time::Duration,
+        ready_timeout: std::time::Duration,
+    ) -> RendererPhase {
+        let start = std::time::Instant::now();
+        let mapped = self.wait_for_phase_change(map_timeout, || {
+            self.primary_window_mapped.load(Ordering::Acquire)
+                || self.renderer_phase() != RendererPhase::NotStarted
+        });
+        if !mapped {
+            return self.renderer_phase();
+        }
+        self.wait_until_renderer_ready(ready_timeout.saturating_sub(start.elapsed()))
+    }
+
+    /// Wait on the phase condition variable until `done` holds or `timeout`
+    /// elapses. Returns whether `done` held.
+    fn wait_for_phase_change(&self, timeout: std::time::Duration, done: impl Fn() -> bool) -> bool {
+        if done() {
+            return true;
         }
         let deadline = std::time::Instant::now() + timeout;
         let mut guard = self
@@ -359,25 +407,17 @@ impl ImageRenderState {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         loop {
-            let phase = self.renderer_phase();
-            if phase != RendererPhase::NotStarted {
-                return phase;
+            if done() {
+                return true;
             }
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
             if remaining.is_zero() {
-                return phase;
+                return false;
             }
-            match self.renderer_phase_changed.wait_timeout(guard, remaining) {
-                Ok((next, result)) => {
-                    guard = next;
-                    if result.timed_out() {
-                        return self.renderer_phase();
-                    }
-                }
-                Err(poisoned) => {
-                    guard = poisoned.into_inner().0;
-                }
-            }
+            guard = match self.renderer_phase_changed.wait_timeout(guard, remaining) {
+                Ok((next, _)) => next,
+                Err(poisoned) => poisoned.into_inner().0,
+            };
         }
     }
 
