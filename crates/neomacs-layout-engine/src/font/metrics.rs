@@ -2797,7 +2797,9 @@ impl FontMetricsService {
         platform: Option<&crate::font_backend::PlatformFontMatch>,
         font_size: f32,
     ) -> Option<crate::font::probe::FontPxMetrics> {
-        if let Some(metrics) = platform.and_then(|matched| matched.pixel_metrics(font_size)) {
+        if let Some(metrics) =
+            platform.and_then(|matched| self.font_resolver.cell_metrics(matched, font_size))
+        {
             return Some(metrics);
         }
         let file = identity.file_path.as_deref()?;
@@ -3950,7 +3952,7 @@ impl FontMetricsService {
             });
         let platform_px_metrics = platform
             .as_ref()
-            .and_then(|matched| matched.pixel_metrics(font_size));
+            .and_then(|matched| self.font_resolver.cell_metrics(matched, font_size));
         if let Some(matched) = platform.as_ref()
             && matched.metadata.size.is_fixed()
         {

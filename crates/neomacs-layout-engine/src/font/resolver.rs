@@ -969,8 +969,9 @@ impl FontResolver {
             return *cached;
         }
         let enriched = self.with_native_metrics(matched.clone());
-        let metrics = enriched
-            .pixel_metrics(pixel_size as f32)
+        let metrics = self
+            .backend
+            .cell_metrics(&enriched, pixel_size as f32)
             .or_else(|| {
                 let identity = &enriched.identity;
                 let file = identity.file_path.as_deref()?;
@@ -1724,6 +1725,17 @@ impl FontResolver {
             matched.metadata.design_metrics = self.backend.design_metrics(&matched);
         }
         matched
+    }
+
+    /// Cell metrics from the backend that owns `matched`. Windows reads GDI
+    /// here; other backends scale design units. This is the only opening
+    /// path layout and `font-info` should use.
+    pub(crate) fn cell_metrics(
+        &self,
+        matched: &PlatformFontMatch,
+        pixel_size: f32,
+    ) -> Option<crate::font::probe::FontPxMetrics> {
+        self.backend.cell_metrics(matched, pixel_size)
     }
 
     /// Complete a partial native size on an already-selected match before

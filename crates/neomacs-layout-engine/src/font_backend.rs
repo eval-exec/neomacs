@@ -103,6 +103,9 @@ impl PlatformFontDesignMetrics {
         let line_gap = scaled(self.line_gap).max(0);
         Some(crate::font::probe::FontPxMetrics {
             pixel_size: pixel_size.round().max(1.0) as u32,
+            // macOS and the shared design-unit scaler keep the line gap.
+            // Windows cell height does not: DirectWriteBackend::cell_metrics
+            // reads GDI TEXTMETRIC and ignores tmExternalLeading.
             height: (ascent + descent + line_gap).max(1),
             ascent,
             descent,
@@ -110,6 +113,70 @@ impl PlatformFontDesignMetrics {
             space_width: scaled(self.space_advance).max(0),
             average_width: scaled(self.average_advance).max(0),
         })
+    }
+}
+
+/// TEXTMETRIC fields GNU `w32font_open_internal` copies into the font object
+/// (`src/w32font.c` at emacs-31.1 `a360712c9d`).
+///
+/// Uniscribe and HarfBuzz do not recompute these. `uniscribe_open` calls
+/// `w32font_open_internal` and then only installs the glyph-index cache.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GdiTextMetric {
+    pub ascent: i32,
+    pub descent: i32,
+    /// `tmExternalLeading`. The cell height does not include this.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub external_leading: i32,
+    pub ave_char_width: i32,
+    pub max_char_width: i32,
+}
+
+#[cfg(any(windows, test))]
+impl GdiTextMetric {
+    /// GNU sets `ascent = tmAscent`, `descent = tmDescent`,
+    /// `height = ascent + descent` (the `tmHeight + tmExternalLeading`
+    /// assignment is commented out), `max_width = tmMaxCharWidth`, and
+    /// `space_width = average_width = tmAveCharWidth`.
+    pub(crate) fn cell(self, pixel_size: u32) -> crate::font::probe::FontPxMetrics {
+        let pixel_size = pixel_size.max(1);
+        crate::font::probe::FontPxMetrics {
+            pixel_size,
+            height: self.ascent.saturating_add(self.descent).max(1),
+            ascent: self.ascent.max(0),
+            descent: self.descent.max(0),
+            max_width: self.max_char_width.max(0),
+            space_width: self.ave_char_width.max(0),
+            average_width: self.ave_char_width.max(0),
+        }
+    }
+}
+
+/// GNU `w32_encode_weight` (`src/w32font.c`). `gnu_numeric` is
+/// [`neovm_core::face::FontWeight::gnu_numeric`], not a CSS weight.
+#[cfg(any(windows, test))]
+pub(crate) fn gdi_weight_from_gnu_numeric(gnu_numeric: u16) -> i32 {
+    if gnu_numeric >= 210 {
+        900
+    } else if gnu_numeric >= 205 {
+        800
+    } else if gnu_numeric >= 200 {
+        700
+    } else if gnu_numeric >= 180 {
+        600
+    } else if gnu_numeric >= 100 {
+        500
+    } else if gnu_numeric >= 80 {
+        400
+    } else if gnu_numeric >= 50 {
+        300
+    } else if gnu_numeric >= 40 {
+        200
+    } else if gnu_numeric >= 20 {
+        100
+    } else {
+        0
     }
 }
 
@@ -695,6 +762,20 @@ pub trait FontBackend: Send {
     /// exact identity (Fontconfig/FreeType) may return `None`.
     fn design_metrics(&self, _matched: &PlatformFontMatch) -> Option<PlatformFontDesignMetrics> {
         None
+    }
+
+    /// Cell metrics of one already selected face at `pixel_size`.
+    ///
+    /// The default scales [`PlatformFontDesignMetrics`] and is what macOS
+    /// publishes. Windows overrides this with one GDI TEXTMETRIC read so
+    /// every face, not only the default, shares that source. Callers must
+    /// use this method rather than [`PlatformFontMatch::pixel_metrics`].
+    fn cell_metrics(
+        &self,
+        matched: &PlatformFontMatch,
+        pixel_size: f32,
+    ) -> Option<crate::font::probe::FontPxMetrics> {
+        matched.pixel_metrics(pixel_size)
     }
 
     /// Observe whether the native catalog changed since the previous safe
