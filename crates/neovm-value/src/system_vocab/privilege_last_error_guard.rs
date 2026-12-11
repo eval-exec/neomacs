@@ -457,4 +457,93 @@ mod tests {
             "{error}"
         );
     }
+
+    fn with_function(before: &str, body: &str) -> String {
+        format!("{before}\nfn create_symbolic_link_with_privilege() {{\n{body}\n}}\n")
+    }
+
+    #[test]
+    fn helper_last_error_read_outside_the_function_is_rejected() {
+        let source = with_function(
+            "fn helper() -> u32 { unsafe { GetLastError() } }",
+            "let _ = helper();\nobserve_after_privilege_drop(guard, created, || {\n    unsafe { GetLastError() }\n});",
+        );
+        let error = audit_privilege_last_error(&source)
+            .expect_err("a helper that reads last-error must be rejected");
+        assert!(
+            error.contains("GetLastError") && error.contains("outside"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn module_scope_last_error_alias_is_rejected() {
+        let source = with_function(
+            "use windows_sys::Win32::Foundation::GetLastError as gle;",
+            "let _ = unsafe { gle() };\nobserve_after_privilege_drop(guard, created, || {\n    unsafe { GetLastError() }\n});",
+        );
+        let error = audit_privilege_last_error(&source)
+            .expect_err("a module-scope last-error alias must be rejected");
+        assert!(
+            error.contains("GetLastError") && error.contains("outside"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn macro_last_error_read_outside_the_function_is_rejected() {
+        let source = with_function(
+            "macro_rules! read_err { () => { unsafe { GetLastError() } }; }",
+            "let _ = read_err!();\nobserve_after_privilege_drop(guard, created, || {\n    unsafe { GetLastError() }\n});",
+        );
+        let error = audit_privilege_last_error(&source)
+            .expect_err("a macro that reads last-error must be rejected");
+        assert!(
+            error.contains("GetLastError") && error.contains("outside"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn lifetimes_on_one_line_do_not_hide_a_last_error_read() {
+        let source = with_function(
+            "",
+            "let _x: &'a u8 = r; let e = unsafe { GetLastError() }; let _y: &'b u8 = r;\nobserve_after_privilege_drop(guard, created, || {\n    unsafe { GetLastError() }\n});",
+        );
+        let error = audit_privilege_last_error(&source)
+            .expect_err("lifetimes on one line must not hide a last-error read");
+        assert!(
+            error.contains("GetLastError") && error.contains("outside"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn missing_privilege_function_is_rejected() {
+        let error = audit_privilege_last_error("fn other() {}")
+            .expect_err("a missing privilege function must be rejected");
+        assert!(error.contains("not in the scanned source"), "{error}");
+    }
+
+    #[test]
+    fn two_privilege_drop_calls_are_rejected() {
+        let source = with_function(
+            "",
+            "observe_after_privilege_drop(guard, created, || { unsafe { GetLastError() } });\nobserve_after_privilege_drop(guard, created, || { unsafe { GetLastError() } });",
+        );
+        let error = audit_privilege_last_error(&source)
+            .expect_err("two privilege-drop calls must be rejected");
+        assert!(error.contains("exactly once"), "{error}");
+    }
+
+    #[test]
+    fn non_block_privilege_closure_is_rejected() {
+        let source = with_function(
+            "",
+            "observe_after_privilege_drop(guard, created, || unsafe { GetLastError() });",
+        );
+        let error = audit_privilege_last_error(&source)
+            .expect_err("a non-block privilege closure must be rejected");
+        assert!(error.contains("not a block"), "{error}");
+    }
 }
