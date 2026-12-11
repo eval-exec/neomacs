@@ -84,7 +84,11 @@ impl ApplicationHandler for RenderApp {
 
 impl RenderApp {
     /// Install and present only while some window is waiting on a native resize.
-    fn present_withheld_native_resize(&mut self) {
+    ///
+    /// Called from the evaluator wake and from `RedrawRequested`. Both run
+    /// inside Win32's modal sizing loop, which does not return to
+    /// `about_to_wait`.
+    pub(super) fn present_withheld_native_resize(&mut self) {
         let withheld = self
             .frame_windows
             .windows

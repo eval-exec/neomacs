@@ -2148,6 +2148,76 @@ fn modal_resize_wake_installs_the_matching_presentation() {
     }
 }
 
+/// Win32's modal sizing loop delivers `WM_PAINT` as `RedrawRequested` while
+/// `about_to_wait` is not running. That paint has to install a queued
+/// presentation; otherwise the resized swapchain keeps the previous buffer
+/// and the toolbar and mode line stretch until the button comes up.
+#[test]
+fn modal_resize_paint_installs_the_matching_presentation() {
+    let comms = ThreadComms::new();
+    let (emacs, render) = comms.split();
+    let mut app = RenderApp::new(
+        render,
+        800,
+        600,
+        "test".to_string(),
+        Arc::new(crate::render_thread::ImageRenderState::default()),
+        Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new())),
+        true,
+        #[cfg(feature = "neo-term")]
+        crate::terminal::new_shared_terminals(),
+    );
+    let window_id = winit::window::WindowId::from_raw(7);
+    app.frame_windows.adopt_primary_frame_id(1);
+    app.frame_windows.primary_winit_id = Some(window_id);
+    {
+        let window = app
+            .frame_windows
+            .primary_window_mut()
+            .expect("primary window");
+        let mut retained = FrameGlyphBuffer::with_size(800.0, 600.0);
+        retained.presentation_id = neomacs_display_protocol::PresentationId::new(1);
+        window.render.set_current_frame(
+            Some(retained),
+            None,
+            Default::default(),
+            Default::default(),
+        );
+        window.render.note_native_resize(800, 1000);
+        assert!(window.render.native_resize_withheld());
+    }
+
+    emacs
+        .frame_tx
+        .submit(resize_presentation(800.0, 1000.0, 2))
+        .expect("queue matching presentation");
+    winit::application::ApplicationHandler::window_event(
+        &mut app,
+        &PanicLoop,
+        window_id,
+        winit::event::WindowEvent::RedrawRequested,
+    );
+    {
+        let window = app.frame_windows.primary_window().expect("primary window");
+        let frame = window
+            .render
+            .compositor
+            .current_frame
+            .as_ref()
+            .expect("matching presentation");
+        assert_eq!(
+            frame.presentation_id.get(),
+            2,
+            "a paint during a withheld native resize must ingest the queued presentation"
+        );
+        assert_eq!(frame.height, 1000.0);
+        assert!(
+            !window.render.native_resize_withheld(),
+            "a paint of the requested extent releases the native resize"
+        );
+    }
+}
+
 /// `ActiveEventLoop` values are not constructable outside winit. This wake
 /// test never asks the loop to create a window or a display handle.
 #[derive(Debug)]

@@ -572,6 +572,21 @@ impl RenderApp {
                 self.complete_pending_scale_change(window_id);
                 super::frame_stats::count(&super::frame_stats::REDRAW_EVENTS);
                 if let Some(emacs_fid) = self.frame_windows.event_frame_for_winit(window_id) {
+                    // Win32's modal sizing loop delivers this paint and does
+                    // not return to about_to_wait. Install a queued
+                    // presentation here. Drawing the retained scene would
+                    // stretch it across the swapchain, which is already the
+                    // new size.
+                    if self
+                        .frame_windows
+                        .get(emacs_fid)
+                        .is_some_and(|window| window.render.native_resize_withheld())
+                    {
+                        self.present_withheld_native_resize();
+                        return;
+                    }
+                }
+                if let Some(emacs_fid) = self.frame_windows.event_frame_for_winit(window_id) {
                     use super::frame_sched::{
                         ClockSource, FrameTick, NativeWindowId, PacingAction,
                     };
