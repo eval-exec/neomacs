@@ -1069,6 +1069,8 @@ pub(crate) struct GuiFrameRenderState {
     /// bounds the wait so a size the evaluator clamps (min-size policy,
     /// rounding) cannot freeze the window forever.
     native_resize_awaiting: Option<NativeResizeAwaiting>,
+    /// Win32 modal size/move phase. Stays `Outside` where that loop does not exist.
+    pub(super) native_size_move: super::native_size_move::NativeSizeMoveWatch,
 }
 
 /// How long a requested native extent may be withheld before the retained
@@ -1299,7 +1301,16 @@ impl GuiFrameRenderState {
             scroll_input: super::scroll_input::ScrollInput::default(),
             pointer_inside: false,
             native_resize_awaiting: None,
+            native_size_move: super::native_size_move::NativeSizeMoveWatch::default(),
         }
+    }
+
+    pub(super) fn native_size_move(&self) -> super::native_size_move::NativeSizeMove {
+        self.native_size_move.phase()
+    }
+
+    pub(super) fn bind_native_size_move(&mut self, phase: Arc<std::sync::atomic::AtomicU8>) {
+        self.native_size_move.bind_observed(phase);
     }
 
     pub(super) fn populate_glyph_atlas(&mut self, device: &wgpu::Device, scale_factor: f64) {
@@ -2218,9 +2229,9 @@ impl GuiFrameRenderState {
             // size report. A frame already in flight when the resize was sent
             // still describes the old geometry, however recently it arrived.
             let (width, height) = (frame.width.round() as u32, frame.height.round() as u32);
-            if self
-                .native_resize_awaiting
-                .is_some_and(|awaiting| awaiting.width == width && awaiting.height == height)
+            if let Some(awaiting) = self.native_resize_awaiting
+                && awaiting.width == width
+                && awaiting.height == height
             {
                 self.native_resize_awaiting = None;
             }
@@ -3418,6 +3429,12 @@ impl GuiFrameWindowManager {
                 window.focus_window();
             }
             window_state.render.set_surface_state(surface_state);
+            let native_window = window_state.window().cloned();
+            if let Some(native_window) = native_window
+                && let Some(phase) = super::native_size_move::install(native_window.as_ref())
+            {
+                window_state.render.bind_native_size_move(phase);
+            }
             self.sync_primary_mapping();
         }
         #[cfg(target_os = "macos")]
@@ -3756,6 +3773,9 @@ impl GuiFrameWindowManager {
                         neomacs_display_protocol::frame_time::observe_platform_now(),
                     );
                     render.set_font_raster_options(self.font_raster_options);
+                    if let Some(phase) = super::native_size_move::install(window.as_ref()) {
+                        render.bind_native_size_move(phase);
+                    }
                     render.set_surface_state(
                         SurfaceState::from_device_size(
                             phys.width,

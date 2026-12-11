@@ -572,6 +572,19 @@ impl RenderApp {
                 self.complete_pending_scale_change(window_id);
                 super::frame_stats::count(&super::frame_stats::REDRAW_EVENTS);
                 if let Some(emacs_fid) = self.frame_windows.event_frame_for_winit(window_id) {
+                    // A paint inside the modal size/move loop is the one
+                    // place that still runs while `about_to_wait` cannot.
+                    // Drain before the coordinator draws. The coordinator
+                    // remains the only present.
+                    let in_size_move = self.frame_windows.get(emacs_fid).is_some_and(|window| {
+                        window.render.native_size_move()
+                            == super::native_size_move::NativeSizeMove::InLoop
+                    });
+                    if in_size_move {
+                        self.poll_frame();
+                    }
+                }
+                if let Some(emacs_fid) = self.frame_windows.event_frame_for_winit(window_id) {
                     use super::frame_sched::{
                         ClockSource, FrameTick, NativeWindowId, PacingAction,
                     };
@@ -641,6 +654,25 @@ impl RenderApp {
                         neomacs_display_protocol::frame_time::observe_platform_now(),
                     );
                     if action == PacingAction::RequestRedraw
+                        && let Some(window_state) = self.frame_windows.get(emacs_fid)
+                    {
+                        window_state.request_redraw();
+                    }
+                    // Still awaiting the matching frame inside the size/move
+                    // loop: the frame-window timer paces the next drain.
+                    // Requesting a redraw here spins, because winit re-arms
+                    // `WM_PAINT` as soon as this handler returns.
+                    let phase = self
+                        .frame_windows
+                        .get(emacs_fid)
+                        .map(|window| window.render.native_size_move())
+                        .unwrap_or(super::native_size_move::NativeSizeMove::Outside);
+                    let withheld = self
+                        .frame_windows
+                        .get(emacs_fid)
+                        .is_some_and(|window| window.render.native_resize_withheld());
+                    if super::native_size_move::size_move_follow_up(phase, withheld)
+                        .requests_redraw()
                         && let Some(window_state) = self.frame_windows.get(emacs_fid)
                     {
                         window_state.request_redraw();
