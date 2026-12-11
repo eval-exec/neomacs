@@ -40,8 +40,8 @@ use crate::emacs_core::eval::data::face::{
 use crate::emacs_core::eval::data::face::{Face, FaceDecoration, FaceTable};
 use crate::emacs_core::eval::data::fontset_state::{
     FontDefinitionMetadata, FontRepertory, FontSpecEntry, FontsetDataSnapshot,
-    FontsetRangeEntrySnapshot, FontsetRegistrySnapshot, StoredFontSpec, StoredOtfFeatures,
-    StoredOtfLangsys, StoredOtfSpec,
+    FontsetRangeEntrySnapshot, FontsetRegistrySnapshot, StoredFontSize, StoredFontSpec,
+    StoredOtfFeatures, StoredOtfLangsys, StoredOtfSpec,
 };
 use crate::emacs_core::eval::data::register::{RegisterContent, RegisterManager};
 use crate::emacs_core::eval::interactive_registry::{InteractiveRegistry, InteractiveSpec};
@@ -4903,6 +4903,20 @@ fn dump_font_repertory(repertory: FontRepertory) -> DumpFontRepertory {
     }
 }
 
+fn dump_stored_font_size(size: StoredFontSize) -> DumpStoredFontSize {
+    match size {
+        StoredFontSize::Pixels(px) => DumpStoredFontSize::Pixels(px),
+        StoredFontSize::Points { bits, dpi } => DumpStoredFontSize::Points { bits, dpi },
+    }
+}
+
+fn load_stored_font_size(size: DumpStoredFontSize) -> StoredFontSize {
+    match size {
+        DumpStoredFontSize::Pixels(px) => StoredFontSize::Pixels(px),
+        DumpStoredFontSize::Points { bits, dpi } => StoredFontSize::Points { bits, dpi },
+    }
+}
+
 fn dump_stored_font_spec(spec: StoredFontSpec) -> DumpStoredFontSpec {
     DumpStoredFontSpec {
         family_sym: spec.family.map(dump_sym_id),
@@ -4915,6 +4929,7 @@ fn dump_stored_font_spec(spec: StoredFontSpec) -> DumpStoredFontSpec {
         slant: spec.slant.map(|slant| dump_font_slant(&slant)),
         width: spec.width.map(|width| dump_font_width(&width)),
         otf: spec.otf.map(dump_stored_otf_spec),
+        size: spec.size.map(dump_stored_font_size),
         definition: spec
             .definition
             .map(|definition| DumpFontDefinitionMetadata {
@@ -7633,6 +7648,7 @@ fn load_font_spec_entry(entry: &DumpFontSpecEntry) -> FontSpecEntry {
             slant: spec.slant.as_ref().map(load_font_slant),
             width: spec.width.as_ref().map(load_font_width),
             otf: spec.otf.as_ref().map(load_stored_otf_spec),
+            size: spec.size.map(load_stored_font_size),
             definition: spec
                 .definition
                 .as_ref()

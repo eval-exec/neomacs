@@ -17,14 +17,16 @@ pub(crate) use super::types::{
     DumpFontsetData, DumpFontsetRangeEntry, DumpFontsetRegistry, DumpInteractiveRegistry,
     DumpInteractiveSpec, DumpKmacroManager, DumpLispString, DumpMajorMode, DumpMinorMode,
     DumpModeCustomGroup, DumpModeCustomType, DumpModeCustomVariable, DumpModeRegistry,
-    DumpRectangleState, DumpRegisterContent, DumpRegisterManager, DumpStoredFontSpec,
-    DumpStoredOtfFeatures, DumpStoredOtfSpec, DumpSymId, DumpValue, DumpVariableWatcherList,
+    DumpRectangleState, DumpRegisterContent, DumpRegisterManager, DumpStoredFontSize,
+    DumpStoredFontSpec, DumpStoredOtfFeatures, DumpStoredOtfSpec, DumpSymId, DumpValue,
+    DumpVariableWatcherList,
 };
 
 const RUNTIME_MANAGERS_MAGIC: [u8; 16] = *b"NEORUNTIME\0\0\0\0\0\0";
+// Version 3 appends the font-spec :size tag after the definition flag.
 // Version 2 preserves font definition encoding independently of repertory.
 // Version 1 discarded encoding and cannot be reconstructed losslessly.
-const RUNTIME_MANAGERS_FORMAT_VERSION: u32 = 2;
+const RUNTIME_MANAGERS_FORMAT_VERSION: u32 = 3;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -752,7 +754,59 @@ fn write_stored_font_spec(out: &mut Vec<u8>, spec: &DumpStoredFontSpec) -> Resul
         }
         None => write_bool(out, false),
     }
+    write_stored_font_size(out, spec.size)?;
     Ok(())
+}
+
+fn write_stored_font_size(
+    out: &mut Vec<u8>,
+    size: Option<DumpStoredFontSize>,
+) -> Result<(), DumpError> {
+    match size {
+        None => write_u8(out, 0),
+        Some(DumpStoredFontSize::Pixels(px)) => {
+            write_u8(out, 1);
+            write_i64(out, px);
+        }
+        Some(DumpStoredFontSize::Points { bits, dpi }) => {
+            write_u8(out, 2);
+            write_i64(out, i64::from_ne_bytes(bits.to_ne_bytes()));
+            match dpi {
+                Some(dpi) => {
+                    write_bool(out, true);
+                    write_i64(out, dpi);
+                }
+                None => write_bool(out, false),
+            }
+        }
+    }
+    Ok(())
+}
+
+fn read_stored_font_size(cursor: &mut Cursor<'_>) -> Result<Option<DumpStoredFontSize>, DumpError> {
+    Ok(match cursor.read_u8("font spec size tag")? {
+        0 => None,
+        1 => Some(DumpStoredFontSize::Pixels(
+            cursor.read_i64("font spec pixel size")?,
+        )),
+        2 => {
+            let bits = cursor.read_i64("font spec point size bits")?;
+            let dpi = if cursor.read_bool("font spec dpi present")? {
+                Some(cursor.read_i64("font spec dpi")?)
+            } else {
+                None
+            };
+            Some(DumpStoredFontSize::Points {
+                bits: u64::from_ne_bytes(bits.to_ne_bytes()),
+                dpi,
+            })
+        }
+        tag => {
+            return Err(DumpError::ImageFormatError(format!(
+                "font spec size tag {tag} is unknown"
+            )));
+        }
+    })
 }
 
 fn read_stored_font_spec(cursor: &mut Cursor<'_>) -> Result<DumpStoredFontSpec, DumpError> {
@@ -775,6 +829,7 @@ fn read_stored_font_spec(cursor: &mut Cursor<'_>) -> Result<DumpStoredFontSpec, 
         } else {
             None
         },
+        size: read_stored_font_size(cursor)?,
     })
 }
 
