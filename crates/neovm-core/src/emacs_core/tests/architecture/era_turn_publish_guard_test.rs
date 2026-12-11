@@ -7,11 +7,12 @@
 //! only in `WakeSlot::queue`. `Control::deliver_era_wake` drops the scheduler
 //! mutex before the futex and is called only from `try_send_wake`.
 //! `WakeSlot::from_sender` lives only in the two register paths.
-//! `detach_thread` lives only in `remove_key`. The allow-list is the file,
-//! the impl type, and the function. A syn visitor counts those sites over
-//! `scheduler.rs`, every file under `scheduler/` (including modules nested
-//! in inline mods), `include!` targets, and `#[path]` modules. An unknown
-//! file, a missing module file, or a site outside its home fails the guard.
+//! `detach_thread` lives only in `remove_key`. `park` and `leave` live only
+//! in `wait_while_era_idle`. The allow-list is the file, the impl type, and
+//! the function. A syn visitor counts those sites over `scheduler.rs`, every
+//! file under `scheduler/` (including modules nested in inline mods), and
+//! `#[path]` modules. The guard rejects every `include!`. An unknown file,
+//! a missing module file, or a site outside its home fails the guard.
 //!
 //! Negative cases are source strings run through the same visitor.
 
@@ -36,7 +37,7 @@ struct Scanner {
     fns: Vec<String>,
     impl_ty: String,
     imports: HashMap<String, Vec<String>>,
-    /// Function-scoped names bound to `&mut ….era`.
+    /// Function-scoped names bound to a mut era slot or to the whole state.
     locals: HashMap<String, &'static str>,
     events: Vec<Event>,
 }
@@ -50,17 +51,26 @@ fn allows(kind: &str, file: &str, func: &str, impl_ty: &str) -> bool {
     let wait = file_is(file, "scheduler/wait_core.rs");
     let sched = file_is(file, "green/scheduler.rs");
     match kind {
-        "turn_cell_new" | "era_link_expr" => era && func == "idle_era_link",
+        "turn_cell_new" | "era_link_expr" => era && func == "idle_era_link" && impl_ty.is_empty(),
         "turn_cell_lit" => era && func == "new" && impl_ty == "TurnCell",
-        "turn_assign" => era && func == "store_published_turn",
-        "store_published_turn" => era && func == "publish_turn",
-        "publish_turn" => sched && func == "set_era_turn",
-        "install_signaled" => sched && func == "install_era",
-        "duplicate" | "as_baton" | "deliver_call" => sched && func == "try_send_wake",
+        "turn_assign" => era && func == "store_published_turn" && impl_ty == "TurnCell",
+        "store_published_turn" => era && func == "publish_turn" && impl_ty == "EraSlot",
+        "publish_turn" => sched && func == "set_era_turn" && impl_ty == "ControlState",
+        "install_signaled" => sched && func == "install_era" && impl_ty == "ControlState",
+        "duplicate" | "as_baton" | "deliver_call" => {
+            sched && func == "try_send_wake" && impl_ty == "Control"
+        }
         "wake_send" => wait && func == "queue" && impl_ty == "WakeSlot",
-        "wake_slot_from_sender" => sched && (func == "register_main" || func == "register_worker"),
-        "detach_thread" => sched && func == "remove_key",
+        "wake_slot_from_sender" => {
+            sched && impl_ty == "Control" && (func == "register_main" || func == "register_worker")
+        }
+        "detach_thread" => sched && func == "remove_key" && impl_ty == "Control",
         "park" | "leave" => sched && func == "wait_while_era_idle" && impl_ty == "Control",
+        "idle_era_link_call" => sched && func == "open_era" && impl_ty == "Control",
+        "authority_check" => {
+            (era && func == "wake_plan" && impl_ty == "EraSlot")
+                || (sched && func == "check_turn_authority" && impl_ty == "Control")
+        }
         _ => false,
     }
 }
@@ -158,7 +168,7 @@ fn is_mem_slot_op(resolved: &[String]) -> bool {
     let has_mem = resolved.iter().any(|seg| seg == "mem");
     let has_ptr = resolved.iter().any(|seg| seg == "ptr");
     (matches!(tail.as_str(), "replace" | "swap" | "take") && has_mem)
-        || (tail == "write" && has_ptr)
+        || (matches!(tail.as_str(), "write" | "swap" | "replace" | "read") && has_ptr)
 }
 
 fn member_name(member: &syn::Member) -> Option<String> {
@@ -297,6 +307,144 @@ fn single_ident(expr: &syn::Expr) -> Option<String> {
     }
 }
 
+fn expr_contains_mut_era_ref(expr: &syn::Expr) -> bool {
+    struct Walk {
+        hit: bool,
+    }
+    impl Visit<'_> for Walk {
+        fn visit_expr(&mut self, node: &syn::Expr) {
+            if expr_is_mut_era_ref(node) {
+                self.hit = true;
+            }
+            visit::visit_expr(self, node);
+        }
+    }
+    let mut walk = Walk { hit: false };
+    walk.visit_expr(expr);
+    walk.hit
+}
+
+fn ident_is_state(expr: &syn::Expr, locals: &HashMap<String, &'static str>) -> bool {
+    single_ident(expr)
+        .is_some_and(|name| name == "state" || locals.get(&name).copied() == Some("state"))
+}
+
+fn place_is_whole_state(expr: &syn::Expr, locals: &HashMap<String, &'static str>) -> bool {
+    match expr {
+        syn::Expr::Unary(op) if matches!(op.op, syn::UnOp::Deref(_)) => {
+            ident_is_state(&op.expr, locals)
+        }
+        syn::Expr::Paren(paren) => place_is_whole_state(&paren.expr, locals),
+        syn::Expr::Group(group) => place_is_whole_state(&group.expr, locals),
+        other => ident_is_state(other, locals),
+    }
+}
+
+fn expr_is_whole_state_mut(expr: &syn::Expr, locals: &HashMap<String, &'static str>) -> bool {
+    match expr {
+        syn::Expr::Reference(reference) if reference.mutability.is_some() => {
+            place_is_whole_state(&reference.expr, locals)
+        }
+        syn::Expr::Paren(paren) => expr_is_whole_state_mut(&paren.expr, locals),
+        syn::Expr::Group(group) => expr_is_whole_state_mut(&group.expr, locals),
+        other => ident_is_state(other, locals),
+    }
+}
+
+fn nested_idents(pat: &syn::Pat, out: &mut Vec<String>) {
+    match pat {
+        syn::Pat::Ident(ident) => out.push(ident.ident.to_string()),
+        syn::Pat::Type(ty) => nested_idents(&ty.pat, out),
+        syn::Pat::Reference(reference) => nested_idents(&reference.pat, out),
+        syn::Pat::Paren(paren) => nested_idents(&paren.pat, out),
+        syn::Pat::Tuple(tuple) => {
+            for elem in &tuple.elems {
+                nested_idents(elem, out);
+            }
+        }
+        syn::Pat::TupleStruct(tuple) => {
+            for elem in &tuple.elems {
+                nested_idents(elem, out);
+            }
+        }
+        syn::Pat::Struct(pat) => {
+            for field in &pat.fields {
+                nested_idents(&field.pat, out);
+            }
+        }
+        syn::Pat::Slice(slice) => {
+            for elem in &slice.elems {
+                nested_idents(elem, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn pat_mentions_type(pat: &syn::Pat, name: &str) -> bool {
+    match pat {
+        syn::Pat::Type(ty) => type_mentions(&ty.ty, name),
+        syn::Pat::Reference(reference) => pat_mentions_type(&reference.pat, name),
+        syn::Pat::Paren(paren) => pat_mentions_type(&paren.pat, name),
+        _ => false,
+    }
+}
+
+fn type_mentions(ty: &syn::Type, name: &str) -> bool {
+    match ty {
+        syn::Type::Path(path) => path
+            .path
+            .segments
+            .iter()
+            .any(|segment| segment.ident == name),
+        syn::Type::Reference(reference) => type_mentions(&reference.elem, name),
+        syn::Type::Group(group) => type_mentions(&group.elem, name),
+        syn::Type::Paren(paren) => type_mentions(&paren.elem, name),
+        syn::Type::Tuple(tuple) => tuple.elems.iter().any(|elem| type_mentions(elem, name)),
+        _ => false,
+    }
+}
+
+fn bind_pat(pat: &syn::Pat, init: &syn::Expr, locals: &mut HashMap<String, &'static str>) {
+    if expr_contains_mut_era_ref(init) {
+        let mut names = Vec::new();
+        nested_idents(pat, &mut names);
+        for name in names {
+            locals.insert(name, "era");
+        }
+    }
+    if let syn::Pat::Struct(structure) = pat {
+        let tail = structure
+            .path
+            .segments
+            .last()
+            .map(|segment| segment.ident.to_string());
+        if tail.as_deref() == Some("ControlState") && expr_is_whole_state_mut(init, locals) {
+            for field in &structure.fields {
+                if member_name(&field.member).as_deref() == Some("era")
+                    && let Some(name) = pat_ident(&field.pat)
+                {
+                    locals.insert(name, "era");
+                }
+            }
+        }
+    }
+    if expr_is_whole_state_mut(init, locals)
+        && let Some(name) = pat_ident(pat)
+        && !expr_contains_mut_era_ref(init)
+    {
+        locals.insert(name, "state");
+    }
+    if let Some(name) = pat_ident(pat) {
+        if pat_mentions_type(pat, "EraSlot") {
+            locals.insert(name.clone(), "era");
+        }
+        if pat_mentions_type(pat, "ControlState") {
+            locals.insert(name, "state");
+        }
+    }
+}
+
 fn macro_assigns_slot(stream: proc_macro2::TokenStream) -> bool {
     fn walk(trees: &[proc_macro2::TokenTree]) -> bool {
         for window in trees.windows(3) {
@@ -330,6 +478,20 @@ impl<'ast> Visit<'ast> for Scanner {
     }
 
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
+        // syn's `ItemImpl::trait_` is `(Path, For)`. The `!` of a negative
+        // impl is no longer a third element.
+        if let Some((trait_path, _)) = &node.trait_ {
+            let tail = trait_path
+                .segments
+                .last()
+                .map(|segment| segment.ident.to_string());
+            if matches!(
+                tail.as_deref(),
+                Some("Sealed" | "HeldSchedulerLock" | "WakePlanView" | "RelockSignal")
+            ) {
+                self.note("seal_impl");
+            }
+        }
         let prev = std::mem::replace(
             &mut self.impl_ty,
             type_tail(&node.self_ty).unwrap_or_default(),
@@ -349,12 +511,29 @@ impl<'ast> Visit<'ast> for Scanner {
     }
 
     fn visit_local(&mut self, node: &'ast syn::Local) {
-        if let (Some(name), Some(init)) = (pat_ident(&node.pat), node.init.as_ref()) {
-            if expr_is_mut_era_ref(&init.expr) {
-                self.locals.insert(name, "era");
-            }
+        if let Some(init) = node.init.as_ref() {
+            bind_pat(&node.pat, &init.expr, &mut self.locals);
         }
         visit::visit_local(self, node);
+    }
+
+    fn visit_expr_let(&mut self, node: &'ast syn::ExprLet) {
+        bind_pat(&node.pat, &node.expr, &mut self.locals);
+        visit::visit_expr_let(self, node);
+    }
+
+    fn visit_expr_closure(&mut self, node: &'ast syn::ExprClosure) {
+        for input in &node.inputs {
+            if let Some(name) = pat_ident(input) {
+                if pat_mentions_type(input, "EraSlot") {
+                    self.locals.insert(name.clone(), "era");
+                }
+                if pat_mentions_type(input, "ControlState") {
+                    self.locals.insert(name, "state");
+                }
+            }
+        }
+        visit::visit_expr_closure(self, node);
     }
 
     fn visit_expr_assign(&mut self, node: &'ast syn::ExprAssign) {
@@ -367,6 +546,11 @@ impl<'ast> Visit<'ast> for Scanner {
             .is_some_and(|name| self.locals.get(&name).copied() == Some("era"))
         {
             self.note("era_assign");
+        }
+        if deref_ident(&node.left)
+            .is_some_and(|name| name == "state" || self.locals.get(&name).copied() == Some("state"))
+        {
+            self.note("state_assign");
         }
         visit::visit_expr_assign(self, node);
     }
@@ -422,6 +606,18 @@ impl<'ast> Visit<'ast> for Scanner {
         if tail == Some("as_baton") {
             self.note("as_baton");
         }
+        if tail == Some("detach_thread") {
+            self.note("detach_thread");
+        }
+        if tail == Some("duplicate") {
+            self.note("duplicate");
+        }
+        if tail == Some("idle_era_link") {
+            self.note("idle_era_link_call");
+        }
+        if tail == Some("check_authority") {
+            self.note("authority_check");
+        }
         visit::visit_expr_path(self, node);
     }
 
@@ -441,6 +637,7 @@ impl<'ast> Visit<'ast> for Scanner {
             "detach_thread" => self.note("detach_thread"),
             "park" => self.note("park"),
             "leave" => self.note("leave"),
+            "check_authority" => self.note("authority_check"),
             "remove_thread" => self.note("remove_thread"),
             "remove_parked" => self.note("remove_parked"),
             "insert_parked" => self.note("insert_parked"),
@@ -450,7 +647,8 @@ impl<'ast> Visit<'ast> for Scanner {
                     .iter()
                     .any(|arg| expr_mentions(arg, &["wake", "Wake", "w"], false, true));
                 let on_tx = expr_ends_with_field(&node.receiver, "tx");
-                if mentions || on_tx {
+                let in_wait = file_is(&self.file, "scheduler/wait_core.rs");
+                if mentions || on_tx || in_wait {
                     self.note("wake_send");
                 }
             }
@@ -471,6 +669,13 @@ impl<'ast> Visit<'ast> for Scanner {
             });
             if is_mem_slot_op(&resolved) && (mentions || era_local) {
                 self.note("mem_era_turn");
+            }
+            let whole_state = node
+                .args
+                .iter()
+                .any(|arg| expr_is_whole_state_mut(arg, &self.locals));
+            if is_mem_slot_op(&resolved) && whole_state {
+                self.note("state_assign");
             }
         }
         visit::visit_expr_call(self, node);
@@ -562,11 +767,14 @@ fn child_module_file(owner: &Path, module: &syn::ItemMod) -> PathBuf {
 }
 
 fn collect_modules(file: &Path, declared: &mut Vec<PathBuf>) {
+    declared.push(file.to_path_buf());
+    if !file.is_file() {
+        return;
+    }
     let source =
         fs::read_to_string(file).unwrap_or_else(|err| panic!("read {}: {err}", file.display()));
     let parsed =
         syn::parse_file(&source).unwrap_or_else(|err| panic!("parse {}: {err}", file.display()));
-    declared.push(file.to_path_buf());
     walk_items(file, &parsed.items, declared);
 }
 
@@ -581,12 +789,8 @@ fn walk_items(owner: &Path, items: &[syn::Item], declared: &mut Vec<PathBuf>) {
         }
         let child = child_module_file(owner, module);
         if !child.is_file() {
-            panic!(
-                "declared module file is missing: {} (mod {} in {})",
-                child.display(),
-                module.ident,
-                owner.display()
-            );
+            declared.push(child);
+            continue;
         }
         collect_modules(&child, declared);
     }
@@ -619,6 +823,11 @@ fn scheduler_sources() -> Vec<PathBuf> {
     let scheduler = production_file_in("neovm-eval", "emacs_core/runtime/eval/green/scheduler.rs");
     let mut declared = Vec::new();
     collect_modules(&scheduler, &mut declared);
+    let missing: Vec<_> = declared.iter().filter(|path| !path.is_file()).collect();
+    assert!(
+        missing.is_empty(),
+        "declared module file is missing: {missing:?}"
+    );
     let scheduler_dir = scheduler
         .parent()
         .expect("scheduler.rs parent")
@@ -631,11 +840,6 @@ fn scheduler_sources() -> Vec<PathBuf> {
     assert!(
         unknown.is_empty(),
         "scheduler directory has a file that is not a declared module: {unknown:?}"
-    );
-    let missing: Vec<_> = declared.iter().filter(|path| !path.is_file()).collect();
-    assert!(
-        missing.is_empty(),
-        "declared module file is missing: {missing:?}"
     );
     declared
 }
@@ -669,6 +873,10 @@ const EXPECTED: &[(&str, usize)] = &[
     ("include_file", 0),
     ("park", 1),
     ("leave", 4),
+    ("idle_era_link_call", 1),
+    ("authority_check", 2),
+    ("state_assign", 0),
+    ("seal_impl", 0),
 ];
 
 fn violations(events: &[Event]) -> Vec<Event> {

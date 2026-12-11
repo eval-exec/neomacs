@@ -846,7 +846,9 @@ fn the_no_owner_verdict_carries_the_index_state_that_produced_it() {
     let control = Control::default();
     {
         let mut state = control.state();
-        *state = stale_state();
+        // Copy the wait index only. Replacing the whole `ControlState`
+        // would also replace the era slot, which the publish guard rejects.
+        state.waits = stale_state().waits;
     }
     match control.pick_next() {
         PickNext::NoRunnable(Err(error)) => {
