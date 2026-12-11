@@ -98,7 +98,7 @@ jobs:
         if: ${{ !cancelled() && (runner.os == 'macOS' || matrix.label == 'windows-msvc-x86_64') }}
         uses: ./.github/actions/setup-font-fixtures
 
-      # Build all four Windows build-gate lib-test binaries once in a single
+      # Build all five Windows build-gate lib-test binaries once in a single
       # unified Cargo graph so shared crates (neovm-core, neovm-eval,
       # neovm-display, neomacs-layout-engine) are not recompiled per step under
       # divergent dev-dependency feature sets. neomacs-webview/webview is
