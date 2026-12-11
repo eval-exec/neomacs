@@ -9,7 +9,7 @@ use neovm_value::intern::{SymId, lookup_interned};
 use neovm_value::symbol::FunctionEpochBump;
 use neovm_value::tagged::gc::{
     CanonicalHofSeed, CompilerActivity, FunctionWriteHooks, HofOperation, HofPreparationError,
-    HofRegistrationEpoch, InitialDefinition,
+    InitialDefinition,
 };
 use neovm_value::tagged::gc::{KeeperSymbols, SymbolWriteToken};
 use neovm_value::tagged::header::{SubrDispatchKind, VecLikeType};

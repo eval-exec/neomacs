@@ -1,7 +1,6 @@
 use super::super::{MAX_DEPTH, NODE_BUDGET, NotPlain, PlainEncoder, PropertyScope, tag};
 use super::*;
 use neovm_core::buffer::{CharLen, CharPos0};
-use neovm_core::emacs_core::Context;
 use neovm_core::emacs_core::emacs_char::{EmacsChar, MAX_5_BYTE_CHAR};
 use neovm_core::emacs_core::value::{StringTextPropertyRun, Value, ValueKind, VecLikeType};
 use neovm_core::heap_types::{LispMarker, LispString};

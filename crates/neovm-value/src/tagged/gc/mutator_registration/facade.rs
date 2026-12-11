@@ -8,9 +8,7 @@ pub use super::{
     FrozenFunctionRoots, FrozenLegacyRoots, HofError, HofScratch, HofSingleton, ImmediateResult,
     ImmediateResultError, SymbolRootDesignators, SymbolWriteToken, WorldIdentity, WorldLoan,
 };
-pub(crate) use super::{
-    EraFinishFailure, OwnerRootAdmission, StoppedRootAdmission, SymbolReadToken,
-};
+pub(crate) use super::{OwnerRootAdmission, StoppedRootAdmission, SymbolReadToken};
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use super::{GenericProofEra, GenericProofEraFinishFailure};

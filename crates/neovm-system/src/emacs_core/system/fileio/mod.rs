@@ -28,7 +28,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use neovm_edit::buffer::{
     BufferId, CharPos0, EmacsByteLen, EmacsBytePos, EmacsByteRange, LispCharPos1,
-    TextPositionAnchor, VisitedFileModtime, text_props::TextPropertyTable,
+    TextPositionAnchor, VisitedFileModtime,
 };
 use neovm_value::heap_types::LispString;
 

@@ -16,7 +16,6 @@ use crate::emacs_core::casefiddle::{
 };
 use crate::emacs_core::casetab_entries::case_table_override_for_current_buffer;
 use neovm_value::error::{EvalResult, Flow, LispCondition, expect_args, signal};
-use neovm_value::intern::intern;
 use neovm_value::value::*;
 
 fn casify_region_in_state(

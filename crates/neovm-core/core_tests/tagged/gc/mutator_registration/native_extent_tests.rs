@@ -8,7 +8,6 @@ use super::{
     AllStopped, HeapIdentity, Mode, Mutator, MutatorEntry, MutatorKey, MutatorPermit, NativeRoots,
     RegistrationError, RendezvousError, Request,
 };
-use crate::emacs_core::eval::Context;
 use crate::tagged::transport::SharedRoot;
 use crate::tagged::value::TaggedValue;
 use neovm_eval::test_support::authority::WorldProofEra as ParallelHeapEra;

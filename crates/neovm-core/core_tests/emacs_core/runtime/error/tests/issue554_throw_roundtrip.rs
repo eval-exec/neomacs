@@ -2,7 +2,7 @@
 use super::{Flow, collect_in_flight_flow_gc_roots, flow_from_eval_error};
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::print::map_flow;
-use crate::emacs_core::{Context, Value, print::print_value};
+use crate::emacs_core::{Value, print::print_value};
 use crate::tagged::SymbolMode;
 use neovm_eval::test_support::authority::seal_hand_assembled_ops_for_test;
 

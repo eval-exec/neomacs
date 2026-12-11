@@ -1,7 +1,6 @@
 //! GNU GC rows describe owned sweep survivors, excluding dump residents.
 use super::*;
 use crate::heap_types::LispString;
-use crate::tagged::header::{ConsCdrWord, ConsWord};
 
 struct MappedFixture {
     cons: Box<[ConsCell; 1]>,

@@ -6,7 +6,7 @@ use super::pixel_input::SpaceInputExt;
 use crate::emacs_core::image_catalog::ImageSpecIdentity;
 use neovm_edit::buffer::{CharPos0, text_props::TextPropertiesRef};
 use neovm_eval::emacs_core::eval::data::display_spec::{
-    DisplayEval, DisplayPropertySpecs, display_spec_when_parts,
+    DisplayPropertySpecs, display_spec_when_parts,
 };
 use neovm_value::plist::plist_get;
 use neovm_value::value::Value;

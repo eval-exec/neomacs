@@ -1,6 +1,5 @@
 //! The actual minimal retained World; no bootstrap or setup collection.
 use super::*;
-use crate::emacs_core::eval::Context;
 use crate::tagged::gc::{Mutator, PlainSymbolBacking};
 use crate::tagged::transport::SharedRoot;
 use crate::tagged::value::TaggedValue as Value;

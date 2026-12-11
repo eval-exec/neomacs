@@ -30,7 +30,6 @@ use crate::emacs_core::load_boot::create_bootstrap_evaluator_cached;
 use crate::host_input::HostInputPublisher;
 use crate::keyboard::*;
 use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
-use neovm_value::error::{EvalResult, Flow};
 use neovm_value::system_vocab::input::TtyInputDecoding;
 use neovm_value::value::Value;
 

@@ -417,7 +417,7 @@ fn blv_bind_and_restore_use_the_cons_gate_across_an_explicit_major() {
 #[test]
 fn mapped_blv_default_never_uses_the_owned_cons_trailer_or_a_baked_remembered_fact() {
     use super::shims::VARSET_SHIM_CALLS;
-    use neovm_value::tagged::header::{ConsCdrWord, ConsCell, ConsWord};
+    use neovm_value::tagged::header::ConsCell;
     let mut context = blv_fixture(false);
     let old_default = blv_cell(&context, false);
     // One process-lifetime image cell keeps the mapped span exact. It has no

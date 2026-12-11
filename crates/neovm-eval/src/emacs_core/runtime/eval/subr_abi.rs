@@ -170,7 +170,7 @@ fn allocate_static_subr_object(sym_id: SymId) -> TaggedValue {
 
 // Compile-time assertions run on BOTH supported hosts, not a Linux-only cfg.
 const _: () = {
-    use std::mem::{align_of, needs_drop, offset_of, size_of};
+    use std::mem::{align_of, needs_drop, size_of};
     assert!(size_of::<Option<SubrFn>>() == size_of::<[usize; 2]>());
     assert!(align_of::<Option<SubrFn>>() == align_of::<[usize; 2]>());
     assert!(size_of::<SubrObj>() == size_of::<SubrStorageLayout>());

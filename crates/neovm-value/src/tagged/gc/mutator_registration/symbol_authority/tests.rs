@@ -1,6 +1,5 @@
 use super::super::EraKeeper;
 use super::*;
-use crate::intern::intern;
 use crate::tagged::gc::ProofEra as ParallelHeapEra;
 use crate::value::Value;
 

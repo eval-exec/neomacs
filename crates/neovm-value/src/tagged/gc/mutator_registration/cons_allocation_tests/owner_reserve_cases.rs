@@ -532,7 +532,6 @@ pub(super) fn owner_cons_reserve_refuses_foreign_book_without_mutation<K>(
 ) where
     K: EraKeeper + std::fmt::Debug,
 {
-    use crate::tagged::header::{ConsCdrWord, ConsWord};
     use std::mem::size_of;
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -1026,7 +1025,6 @@ pub(super) fn owner_cons_reserve_ordinary_gc_refuses_a_live_lease<K, W>(
             RendezvousError,
         >,
 {
-    use crate::tagged::header::{ConsCdrWord, ConsWord};
     use std::mem::size_of;
     use std::panic::{AssertUnwindSafe, catch_unwind};
 

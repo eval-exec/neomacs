@@ -1,5 +1,5 @@
 use super::{LispString, StringCharacterCountKind};
-use crate::emacs_char::{EmacsChar, MAX_MULTIBYTE_LENGTH, char_string};
+use crate::emacs_char::{EmacsChar, MAX_MULTIBYTE_LENGTH};
 
 #[test]
 fn auto_emacs_bytes_classifies_the_entire_payload_like_gnu_make_string() {

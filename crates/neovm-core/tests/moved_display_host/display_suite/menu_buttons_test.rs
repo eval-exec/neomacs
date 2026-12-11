@@ -1,6 +1,5 @@
 //! Menu state is resolved anew when a GUI menu is opened.
 use super::menu_test_support::publish;
-use super::*;
 use neomacs_display_protocol::menu::{MenuCheckState, MenuIndicator};
 
 #[test]

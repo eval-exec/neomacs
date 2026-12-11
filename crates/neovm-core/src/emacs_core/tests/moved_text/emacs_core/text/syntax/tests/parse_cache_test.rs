@@ -11,15 +11,9 @@
 
 use super::*;
 use neovm_text::emacs_core::syntax::BufferSyntaxParseCache;
-use std::collections::BTreeMap;
-
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex};
 
 use crate::emacs_core::print::print_value;
 use neovm_edit::buffer::syntax_cache::Invalidation;
-use neovm_eval::emacs_core::eval::Context;
 use neovm_text::emacs_core::syntax::builtin_modify_syntax_entry;
 use neovm_text::emacs_core::syntax::builtin_parse_partial_sexp_6;
 use neovm_text::emacs_core::syntax::parse_cache::Record;
@@ -29,7 +23,6 @@ use neovm_value::value::list_to_vec;
 
 use neovm_text::emacs_core::syntax::DESCRIPTOR_LOG_CAP;
 use neovm_text::emacs_core::syntax::parse_cache::MAX_RUNS;
-use neovm_text::emacs_core::syntax::parse_cache::*;
 use neovm_text::test_support::authority::reset_parse_cache_stats;
 
 #[test]

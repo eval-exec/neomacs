@@ -1,7 +1,6 @@
 //! GNU alloc.c's percentage census excludes immortal dump storage.
 use super::*;
 use crate::heap_types::LispString;
-use crate::tagged::header::{ConsCdrWord, ConsWord};
 use crate::value::{HashTableTest, LispHashTable};
 
 fn full(heap: &mut TaggedHeap, roots: &[TaggedValue]) {
