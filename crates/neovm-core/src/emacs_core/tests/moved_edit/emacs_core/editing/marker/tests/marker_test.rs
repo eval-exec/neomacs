@@ -61,7 +61,7 @@ fn builtin_marker_position_returns_nil_when_unset() {
 #[test]
 fn builtin_marker_buffer_returns_live_buffer() {
     crate::test_utils::init_test_tracing();
-    let mut eval = crate::test_utils::new_context();
+    let eval = crate::test_utils::new_context();
     let buffer_id = eval
         .edit
         .buffers

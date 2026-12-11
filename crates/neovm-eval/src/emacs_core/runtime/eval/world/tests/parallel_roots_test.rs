@@ -51,13 +51,13 @@ fn frozen_legacy_capture_rejects_a_foreign_world_keeper() {
         second_keeper.parallel_heap_identity()
     );
     let parked_second = second.park_for_test();
-    let mut first = parked_first.resume_for_test().expect("resume first");
+    let first = parked_first.resume_for_test().expect("resume first");
     assert!(matches!(
         first.capture_parallel_legacy_roots(&second_keeper),
         Err(RendezvousError::Identity)
     ));
     let _parked_first = first.park_for_test();
-    let mut second = parked_second.resume_for_test().expect("resume second");
+    let second = parked_second.resume_for_test().expect("resume second");
     assert!(matches!(
         second.capture_parallel_legacy_roots(&first_keeper),
         Err(RendezvousError::Identity)

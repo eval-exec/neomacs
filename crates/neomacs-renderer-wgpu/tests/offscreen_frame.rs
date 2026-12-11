@@ -107,7 +107,7 @@ fn probe_adapter_conversion(h: &mut Harness) -> [u8; 4] {
     let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
     frame.background = Color::BLUE;
     frame.background_alpha = 0.5;
-    let mut render_probe = |h: &mut Harness| {
+    let render_probe = |h: &mut Harness| {
         h.renderer.render_frame_glyphs(
             &h.view,
             &frame,
