@@ -380,7 +380,12 @@ fn default_state_size_transition_disabled() {
     let state = CursorState::new(t0());
     assert!(!state.size_transition_enabled);
     assert!(!state.size_animating);
-    assert_eq!(state.size_transition_duration, 0.15);
+    assert_eq!(
+        state.size_transition_duration,
+        neomacs_display_protocol::CursorSizeTransitionConfig::default()
+            .duration
+            .as_secs_f32()
+    );
 }
 
 #[test]

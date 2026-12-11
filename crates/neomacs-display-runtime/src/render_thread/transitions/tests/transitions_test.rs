@@ -9,14 +9,17 @@ use std::time::Duration;
 fn default_transition_state_has_expected_policy_defaults() {
     let ts = TransitionState::default();
     // BOTH transitions are off by default (stock-Emacs-like instant repaint);
-    // opt in via `(setq neomacs-buffer-transition-enabled t)` or
-    // `(setq neomacs-scroll-transition-enabled t)`.  The
+    // opt in via `(setopt neomacs-buffer-transition-enabled t)` or
+    // `(setopt neomacs-scroll-transition-enabled t)`.  The
     // effect/duration/easing asserted below are the values used once enabled.
     assert!(!ts.policy.buffer.enabled);
     assert!(!ts.policy.scroll.enabled);
     assert_eq!(ts.policy.buffer.duration, Duration::from_millis(200));
     assert_eq!(ts.policy.scroll.duration, Duration::from_millis(150));
-    assert_eq!(ts.policy.buffer.effect, TransitionEffect::Slide);
+    assert_eq!(
+        ts.policy.buffer.effect,
+        neomacs_display_protocol::BufferTransitionConfig::default().effect
+    );
     assert_eq!(ts.policy.scroll.effect, TransitionEffect::Slide);
 }
 
