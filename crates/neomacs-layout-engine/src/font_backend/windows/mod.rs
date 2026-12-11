@@ -4,6 +4,7 @@
 //! fontset ordering and style scoring remain in the parent module.
 
 mod catalog;
+mod cell_metrics;
 mod glyph_metrics;
 pub(crate) use glyph_metrics::DirectWriteFaceCache;
 #[cfg(test)]
@@ -168,6 +169,24 @@ impl FontBackend for DirectWriteBackend {
     fn design_metrics(&self, matched: &PlatformFontMatch) -> Option<PlatformFontDesignMetrics> {
         find_font(matched.family(), &matched.identity)
             .and_then(|font| font_design_metrics(&font.create_font_face()))
+    }
+
+    fn cell_metrics(
+        &self,
+        matched: &PlatformFontMatch,
+        pixel_size: f32,
+    ) -> Option<crate::font::probe::FontPxMetrics> {
+        // One Windows cell source: GDI TEXTMETRIC via w32font_open_internal.
+        // Design-unit scaling remains only when that read cannot name the face.
+        cell_metrics::gdi_cell_metrics(matched, pixel_size).or_else(|| {
+            tracing::warn!(
+                target: "font_boundary",
+                family = %matched.metadata.family,
+                pixel_size,
+                "Windows cell metrics fell back from GDI TEXTMETRIC to design units"
+            );
+            matched.pixel_metrics(pixel_size)
+        })
     }
 
     fn advance_catalog_generation(&mut self) {
@@ -641,6 +660,9 @@ impl TextAnalysisSourceMethods for SingleLocaleAnalysis {
         }
     }
 }
+
+#[cfg(test)]
+pub(crate) use cell_metrics::{read_gdi_text_metric, screen_log_pixels_y};
 
 #[cfg(test)]
 #[path = "tests/windows_test.rs"]

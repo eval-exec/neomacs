@@ -75,6 +75,29 @@ fn native_design_metrics_scale_at_the_layout_boundary() {
 }
 
 #[test]
+fn gdi_cell_height_excludes_external_leading() {
+    let metric = super::GdiTextMetric {
+        ascent: 20,
+        descent: 6,
+        external_leading: 11,
+        ave_char_width: 8,
+        max_char_width: 14,
+    };
+    let cell = metric.cell(13);
+    assert_eq!(cell.pixel_size, 13);
+    assert_eq!(cell.ascent, 20);
+    assert_eq!(cell.descent, 6);
+    assert_eq!(cell.height, 26);
+    assert_ne!(cell.height, 26 + metric.external_leading);
+    assert_eq!(cell.average_width, 8);
+    assert_eq!(cell.space_width, 8);
+    assert_eq!(cell.max_width, 14);
+    assert_eq!(super::gdi_weight_from_gnu_numeric(80), 400);
+    assert_eq!(super::gdi_weight_from_gnu_numeric(200), 700);
+    assert_eq!(super::gdi_weight_from_gnu_numeric(0), 0);
+}
+
+#[test]
 fn native_fallback_direction_uses_unicode_bidi_class() {
     assert_eq!(
         super::TextDirection::for_char('א'),

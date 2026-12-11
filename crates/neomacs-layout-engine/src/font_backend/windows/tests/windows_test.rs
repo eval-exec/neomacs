@@ -158,3 +158,167 @@ fn directwrite_find_font_prefers_exact_weight_over_lighter_relaxed_candidate() {
         "find-font on DirectWrite family {family} must select exact requested weight {target_weight}, not an earlier relaxed candidate"
     );
 }
+
+fn regular_face(backend: &DirectWriteBackend, family: &str) -> Option<PlatformFontMatch> {
+    let name = FontFamilyName::new(family)?;
+    let candidates = backend.list_candidates(&FontCandidateQuery {
+        scope: FontCandidateScope::Family(name),
+        required: RequiredFontCoverage::Any,
+        charset_ranges: Vec::new(),
+        languages: Vec::new(),
+        requested_weight: 400,
+        requested_slant: FontSlant::Normal,
+        requested_width: FontWidth::Normal,
+        direction: TextDirection::LeftToRight,
+    });
+    let candidate = candidates.into_iter().find(|candidate| {
+        candidate.matched.weight() == Some(400) && !candidate.matched.slant().is_italic()
+    })?;
+    backend.finalize_match(candidate.matched)
+}
+
+fn assert_cell_omits_external_leading(
+    backend: &DirectWriteBackend,
+    matched: &PlatformFontMatch,
+    pixel_size: f32,
+) {
+    let tm = read_gdi_text_metric(matched, pixel_size).unwrap_or_else(|| {
+        panic!(
+            "GDI TEXTMETRIC for {} at {pixel_size}",
+            matched.metadata.family
+        )
+    });
+    let cell = backend
+        .cell_metrics(matched, pixel_size)
+        .unwrap_or_else(|| panic!("cell for {} at {pixel_size}", matched.metadata.family));
+    let opened = pixel_size.round().max(1.0) as u32;
+    assert_eq!(cell, tm.cell(opened), "{}", matched.metadata.family);
+    assert_eq!(cell.height, tm.ascent.saturating_add(tm.descent));
+    assert_eq!(cell.average_width, tm.ave_char_width);
+    assert_eq!(cell.space_width, tm.ave_char_width);
+    assert_eq!(cell.max_width, tm.max_char_width);
+    if tm.external_leading != 0 {
+        assert_ne!(
+            cell.height,
+            tm.ascent
+                .saturating_add(tm.descent)
+                .saturating_add(tm.external_leading),
+            "{} external leading {} must not enter the cell",
+            matched.metadata.family,
+            tm.external_leading
+        );
+    }
+}
+
+#[test]
+fn courier_new_cell_follows_gdi_text_metric_and_gnu_96dpi_height() {
+    use crate::font::frame_metrics::FrameFontDomain;
+    use crate::font::metrics::{FontMetricsService, FrameCellGeometry};
+    use crate::font::resolver::FontEntityQuery;
+    use neovm_core::emacs_core::eval::FontSpecSelection;
+
+    let backend = DirectWriteBackend::default();
+    let matched = regular_face(&backend, "Courier New").expect("Courier New is a Windows face");
+    assert_cell_omits_external_leading(&backend, &matched, 13.0);
+    let dpi = screen_log_pixels_y();
+    let cell = backend
+        .cell_metrics(&matched, 13.0)
+        .expect("Courier New cell");
+    if dpi == 96 {
+        assert_eq!(
+            cell.height, 16,
+            "Courier New-10 at 96 DPI is the official GNU 31.1 Windows cell (not the pinned oracle); dpi={dpi} cell={cell:?}"
+        );
+    }
+
+    let mut svc = FontMetricsService::new();
+    let family = FontFamilyName::new("Courier New").expect("family");
+    let query = FontEntityQuery::new(Some(family))
+        .with_selection(FontSpecSelection::OpenBySpec)
+        .with_weight(400)
+        .with_slant(FontSlant::Normal)
+        .with_width(FontWidth::Normal);
+    let opened = svc
+        .open_font_entity(&query, 13)
+        .expect("font-info opens Courier New");
+    assert_eq!(opened.metrics.height, cell.height);
+    assert_eq!(opened.metrics.ascent, cell.ascent);
+    assert_eq!(opened.metrics.descent, cell.descent);
+    assert_eq!(opened.metrics.average_width, cell.average_width);
+    assert_eq!(opened.metrics.space_width, cell.space_width);
+    assert_eq!(opened.metrics.max_width, cell.max_width);
+
+    let selected = svc
+        .select_font_for_char('M', "Courier New", 400, false, 13.0)
+        .expect("startup selection");
+    assert_eq!(selected.metrics.height, cell.height);
+    assert_eq!(selected.metrics.average_width, cell.average_width);
+
+    let FrameCellGeometry::Graphic(geometry) = svc.frame_cell_geometry(
+        "Courier New",
+        400,
+        false,
+        13.0,
+        FrameFontDomain::for_frame(true, 13.0),
+    ) else {
+        panic!("Courier New frame cell must be graphic");
+    };
+    assert_eq!(geometry.metrics.line_height, cell.height as f32);
+    assert_eq!(geometry.metrics.ascent, cell.ascent as f32);
+    assert_eq!(geometry.metrics.descent, cell.descent as f32);
+}
+
+#[test]
+fn a_face_with_external_leading_keeps_gdi_cell_height() {
+    let backend = DirectWriteBackend::default();
+    let preferred = [
+        "Segoe UI",
+        "Calibri",
+        "Cambria",
+        "Tahoma",
+        "Verdana",
+        "Georgia",
+        "Arial",
+        "Times New Roman",
+        "Comic Sans MS",
+        "Trebuchet MS",
+        "Palatino Linotype",
+        "Microsoft Sans Serif",
+        "Microsoft YaHei",
+        "SimSun",
+        "NSimSun",
+        "MingLiU",
+        "MS Gothic",
+        "MS Mincho",
+        "Malgun Gothic",
+        "Yu Gothic",
+        "Consolas",
+        "Courier",
+    ];
+    let sizes = [10.0, 12.0, 13.0, 16.0, 18.0, 20.0, 24.0, 32.0, 36.0, 48.0];
+    let mut families: Vec<String> = preferred.iter().map(|name| (*name).to_owned()).collect();
+    for family in backend.list_families().into_iter().take(40) {
+        let name = family.as_str().to_owned();
+        if !families
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&name))
+        {
+            families.push(name);
+        }
+    }
+    for family in &families {
+        let Some(matched) = regular_face(&backend, family) else {
+            continue;
+        };
+        for size in sizes {
+            let Some(tm) = read_gdi_text_metric(&matched, size) else {
+                continue;
+            };
+            if tm.external_leading >= 2 {
+                assert_cell_omits_external_leading(&backend, &matched, size);
+                return;
+            }
+        }
+    }
+    panic!("no installed DirectWrite face reported tmExternalLeading >= 2");
+}
