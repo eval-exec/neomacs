@@ -6,9 +6,10 @@
 //! only whole-era replacement. Both signal threads that have published
 //! themselves in the parked set before the caller drops `Control.state`.
 //!
-//! The futex that wakes one target is not this module's job. `WakeSlot` only
-//! queues the payload. `Control::try_send_wake` sends the signal after it
-//! drops the scheduler mutex, and only when the target is in the parked set.
+//! The futex that wakes one target is not this module's job. `WakeSlot::deliver`
+//! queues the payload, drops the scheduler mutex, and sends the signal only
+//! when the target is in the parked set. A target that was not parked is
+//! queued after the unlock, then checked again.
 
 use std::collections::{BTreeMap, BTreeSet};
 

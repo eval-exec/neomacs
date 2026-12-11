@@ -172,11 +172,24 @@ impl ParallelParticipant {
     }
 }
 
-/// The single-slot `Wake` sender. The inner channel is private: the only queue
-/// operation is [`WakeSlot::try_queue`], and `Control::try_send_wake` is its
-/// only caller. A raw `try_send` is not a method of this type.
+/// The single-slot `Wake` sender. The channel is private. The only send
+/// operation is [`WakeSlot::deliver`]: it checks authority, queues while the
+/// scheduler mutex is held only when the target is already parked, drops that
+/// mutex, and only then runs the futex. Callers cannot queue and signal in
+/// the other order, because they never see the sender.
 pub(crate) struct WakeSlot<W> {
     tx: mpsc::SyncSender<W>,
+}
+
+/// How [`WakeSlot::deliver`] uses the scheduler mutex for one wake.
+///
+/// The send order lives in `deliver`. A caller only names which arm applies.
+pub(super) enum WakePlan {
+    /// The target has published parked. Queue before the unlock, then signal.
+    Parked(Option<mpsc::Sender<()>>),
+    /// The target is not parked. Drop the mutex, queue, then lock again and
+    /// signal if the target published parked in that gap.
+    Unparked,
 }
 
 impl<W> WakeSlot<W> {
@@ -184,14 +197,56 @@ impl<W> WakeSlot<W> {
         Self { tx }
     }
 
-    pub(super) fn try_queue(&self, value: W) -> Result<(), mpsc::TrySendError<W>> {
-        self.tx.try_send(value)
+    /// A second handle that shares the channel. `Control::try_send_wake`
+    /// clones once so it can move the scheduler guard into [`Self::deliver`].
+    pub(super) fn duplicate(&self) -> Self {
+        Self {
+            tx: self.tx.clone(),
+        }
     }
 
-    /// Second handle for a send that must run after `Control.state` is dropped.
-    /// `Control::try_send_wake` is the only caller.
-    pub(super) fn clone_sender(&self) -> mpsc::SyncSender<W> {
-        self.tx.clone()
+    /// Queue `wake` and signal a parked target.
+    ///
+    /// `prepare` runs while `lock` is held and returns the arm. [`WakePlan::Parked`]
+    /// queues before the unlock and signals after it. [`WakePlan::Unparked`]
+    /// drops the mutex first; the payload send is the unpark, then
+    /// `relock_signal` runs. One post-unlock `send` covers both arms, so a
+    /// caller cannot signal while the mutex is still held.
+    pub(super) fn deliver<G, E, P, R>(
+        &self,
+        wake: W,
+        lock: G,
+        prepare: P,
+        relock_signal: R,
+    ) -> Result<(), (W, E)>
+    where
+        P: FnOnce(&G, &W) -> Result<WakePlan, E>,
+        R: FnOnce() -> Option<mpsc::Sender<()>>,
+    {
+        let plan = match prepare(&lock, &wake) {
+            Ok(plan) => plan,
+            Err(error) => return Err((wake, error)),
+        };
+        let signal = match plan {
+            WakePlan::Parked(signal) => {
+                if self.tx.try_send(wake).is_err() {
+                    std::process::abort();
+                }
+                drop(lock);
+                signal
+            }
+            WakePlan::Unparked => {
+                drop(lock);
+                if self.tx.try_send(wake).is_err() {
+                    std::process::abort();
+                }
+                relock_signal()
+            }
+        };
+        if let Some(signal) = signal {
+            let _ = signal.send(());
+        }
+        Ok(())
     }
 }
 
