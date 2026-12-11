@@ -338,11 +338,10 @@ fn live_source_list_marker_reconcile_handles_first_store_rejection_and_never_evi
     assert!(list.is_empty());
 }
 
-#[test]
-fn focused_clipboard_offer_takes_precedence_over_the_secondary_device() {
-    // Allocate distinct live client proxies without a compositor. Only the
-    // choice of proxy and its advertised MIME types matters here.
-    let (client, _server) = std::os::unix::net::UnixStream::pair().unwrap();
+// Two live client proxies with different text MIME types. Keep the peer
+// socket open so it can hold a file descriptor sent by the client.
+fn clipboard_offers() -> (SeatEntry, ClipboardOffer, std::os::unix::net::UnixStream) {
+    let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
     let connection = Connection::from_socket(client).unwrap();
     let queue = connection.new_event_queue::<WorkerState>();
     let qh = queue.handle();
@@ -351,24 +350,84 @@ fn focused_clipboard_offer_takes_precedence_over_the_secondary_device() {
     let mimes = OfferMimes::default();
     mimes.push("text/plain".into());
     let secondary = registry.bind::<wl_data_offer::WlDataOffer, _, _>(2, 1, &qh, mimes);
-    seat.selection_offer = Some(secondary.clone());
+    seat.selection_offer = Some(secondary);
     let focused =
         registry.bind::<wl_data_offer::WlDataOffer, _, _>(3, 1, &qh, OfferMimes::default());
-    let snapshot = || winit::platform::wayland::ClipboardOffer {
-        connection: connection.clone(),
-        offer: focused.clone(),
+    let snapshot = ClipboardOffer {
+        connection,
+        offer: focused,
         mime_types: vec!["text/plain;charset=utf-8".into()],
+    };
+    (seat, snapshot, server)
+}
+
+#[test]
+fn focused_clipboard_offer_takes_precedence_over_the_secondary_device() {
+    let (seat, focused, _server) = clipboard_offers();
+    let secondary = seat.selection_offer.as_ref().unwrap();
+    let snapshot = || ClipboardOffer {
+        connection: focused.connection.clone(),
+        offer: focused.offer.clone(),
+        mime_types: focused.mime_types.clone(),
     };
 
     let (offer, types) = seat.clipboard_offer(Some(snapshot())).unwrap();
-    assert_eq!(offer, focused);
+    assert_eq!(offer, focused.offer);
     assert_eq!(TextMime::choose(&types), Some(TextMime::TextPlainUtf8));
 
     // A new selection can retire the snapshot while the request is queued.
-    focused.destroy();
+    focused.offer.destroy();
     for stale_or_missing in [Some(snapshot()), None] {
         let (offer, types) = seat.clipboard_offer(stale_or_missing).unwrap();
-        assert_eq!(offer, secondary);
+        assert_eq!(&offer, secondary);
         assert_eq!(TextMime::choose(&types), Some(TextMime::TextPlain));
     }
+}
+
+#[test]
+fn focused_offer_retired_after_selection_retries_the_secondary_receive() {
+    let (seat, focused, _server) = clipboard_offers();
+    let connection = focused.connection.clone();
+    let (offer, types) = seat.clipboard_offer(Some(focused)).unwrap();
+    let mime = TextMime::choose(&types).unwrap();
+    assert_eq!(mime, TextMime::TextPlainUtf8);
+    offer.destroy();
+
+    let (mut reader, writer) = std::io::pipe().unwrap();
+    let received = seat
+        .receive_clipboard(&offer, mime, writer.as_fd())
+        .unwrap();
+    drop(writer);
+    assert_eq!(received, TextMime::TextPlain);
+
+    // Only a successful receive on the remaining proxy can send a copy of
+    // the writer to the peer. A silently dropped request would give EOF.
+    connection.flush().unwrap();
+    set_non_blocking(reader.as_fd()).unwrap();
+    assert_eq!(
+        reader.read(&mut [0]).unwrap_err().kind(),
+        ErrorKind::WouldBlock
+    );
+}
+
+#[test]
+fn retired_clipboard_offers_do_not_synthesize_empty_text() {
+    let (mut seat, focused, _server) = clipboard_offers();
+    let _connection = focused.connection.clone();
+    let (offer, types) = seat.clipboard_offer(Some(focused)).unwrap();
+    let mime = TextMime::choose(&types).unwrap();
+    let (_reader, writer) = std::io::pipe().unwrap();
+    offer.destroy();
+    let secondary = seat.selection_offer.as_ref().unwrap();
+    assert!(secondary.is_alive());
+    secondary.destroy();
+    assert_eq!(
+        seat.receive_clipboard(&offer, mime, writer.as_fd()),
+        Err(TextRead::NotObservable)
+    );
+    seat.selection_offer = None;
+    assert_eq!(
+        seat.receive_clipboard(&offer, mime, writer.as_fd()),
+        Err(TextRead::NoSelection)
+    );
 }

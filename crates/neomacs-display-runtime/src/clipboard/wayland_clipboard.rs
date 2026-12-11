@@ -38,7 +38,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use wayland_backend::client::{Backend, ObjectId, WaylandError};
+use wayland_backend::client::{Backend, InvalidId, ObjectId, WaylandError};
 use wayland_client::protocol::{
     wl_callback, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source,
     wl_keyboard, wl_pointer, wl_registry, wl_seat,
@@ -262,9 +262,14 @@ impl SeatEntry {
         }
     }
 
-    /// Weston sends a selection to both devices but only services the last
-    /// offer (Winit's on WSLg). Reading the other one can yield a successful
-    /// zero-byte transfer, indistinguishable from intentionally empty text.
+    /// Weston (including WSLg) sends a selection to both devices but only
+    /// services the last offer. Reading the other can look like empty text.
+    ///
+    /// Winit snapshots the most recently focused seat before our display
+    /// sync. We assume both queues picked the same seat (the snapshot has
+    /// no seat identifier). A live proxy can still be superseded if Winit
+    /// has not dispatched a replacement yet. On compositors that notify both
+    /// devices the secondary offer may then be newer.
     fn clipboard_offer(
         &self,
         focused: Option<ClipboardOffer>,
@@ -278,6 +283,36 @@ impl SeatEntry {
             .map(OfferMimes::snapshot)
             .unwrap_or_default();
         Some((offer.clone(), mimes))
+    }
+
+    fn receive_clipboard(
+        &self,
+        offer: &wl_data_offer::WlDataOffer,
+        mime: TextMime,
+        writer: BorrowedFd<'_>,
+    ) -> Result<TextMime, TextRead> {
+        // Winit can retire the proxy after is_alive(). The generated receive()
+        // discards InvalidId, making that race look like a valid empty transfer.
+        let send = |offer: &wl_data_offer::WlDataOffer, mime: TextMime| {
+            offer.send_request(wl_data_offer::Request::Receive {
+                mime_type: mime.as_str().to_owned(),
+                fd: writer,
+            })
+        };
+        match send(offer, mime) {
+            Ok(()) => return Ok(mime),
+            Err(InvalidId) => {}
+        }
+
+        // No request was queued. Retry once with the worker's own offer and
+        // its own encoding. Never retry based on the contents of the pipe.
+        let (secondary, types) = self.clipboard_offer(None).ok_or(TextRead::NoSelection)?;
+        if &secondary == offer {
+            return Err(TextRead::NotObservable);
+        }
+        let mime = TextMime::choose(&types).ok_or(TextRead::TargetUnavailable)?;
+        send(&secondary, mime).map_err(|InvalidId| TextRead::NotObservable)?;
+        Ok(mime)
     }
 
     fn clear_data_offers(&mut self) {
@@ -826,7 +861,13 @@ impl WorkerState {
                         return;
                     }
                 };
-                offer.receive(mime.as_str().to_owned(), writer.as_fd());
+                let mime = match seat.receive_clipboard(&offer, mime, writer.as_fd()) {
+                    Ok(mime) => mime,
+                    Err(absence) => {
+                        let _ = reply.send(Ok(absence));
+                        return;
+                    }
+                };
                 // Only the selection owner may hold the write end, or EOF never arrives.
                 drop(writer);
                 (reader, mime)

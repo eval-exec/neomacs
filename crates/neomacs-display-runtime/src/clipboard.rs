@@ -117,7 +117,7 @@ impl ClipboardService {
     pub(crate) fn submit_from_event_loop(
         &self,
         command: ClipboardCommand,
-        _event_loop: Option<&dyn winit::event_loop::ActiveEventLoop>,
+        event_loop: Option<&dyn winit::event_loop::ActiveEventLoop>,
     ) {
         #[cfg(target_os = "linux")]
         let context = {
@@ -126,13 +126,16 @@ impl ClipboardService {
                 ClipboardCommand::GetText {
                     selection: ClipboardSelection::Clipboard,
                     ..
-                } if !command.is_expired() => _event_loop.and_then(|el| el.clipboard_offer()),
+                } if !command.is_expired() => event_loop.and_then(|el| el.clipboard_offer()),
                 _ => None,
             };
             ReadContext { focused_offer }
         };
         #[cfg(not(target_os = "linux"))]
-        let context = ReadContext::default();
+        let context = {
+            let _ = event_loop;
+            ReadContext::default()
+        };
         match self
             .commands
             .try_send(ServiceCommand::Request(command, context))
