@@ -13,8 +13,8 @@ use super::super::{
     RuntimeMode, StartupOptions, adopt_existing_primary_gui_frame, bootstrap_buffers,
     bootstrap_frame_metrics, bootstrap_frame_metrics_for_font_sizing, bootstrap_gui_display_config,
     bootstrap_tty_display_config, classify_early_cli_action, configure_gnu_startup_state,
-    gui_frame_font_scale_from_observation, load_neomacs_gui_term_layer, parse_startup_options,
-    publish_gui_frame, raw_dump_loadup_invocation, raw_loadup_command_line,
+    gui_frame_font_scale_from_observation, install_gui_redisplay, load_neomacs_gui_term_layer,
+    parse_startup_options, publish_gui_frame, raw_dump_loadup_invocation, raw_loadup_command_line,
     render_fingerprint_text, render_help_text, render_startup_image_error, render_version_text,
     run_gnu_startup, runtime_mode_from_program_name, source_bootstrap_loadup_invocation,
     startup_dimensions_for_gui, startup_dimensions_for_tty, sync_live_gui_frame_titles,
@@ -5593,6 +5593,166 @@ fn publish_gui_frame_sends_opening_frame_before_startup_lisp() {
     let frame = eval.frame_manager().get(frame_id).expect("published frame");
     assert_eq!(frame.active_presentation(), active_before);
     assert!(frame.is_display_presentation_prepared(presentation));
+}
+
+/// A daemon boots with the headless redisplay, which renders only auxiliary
+/// terminals. When a graphical connection opens later, its install has to
+/// replace that redisplay with one that publishes GUI frames. Before it did,
+/// the window was created but the render thread never received a frame.
+#[test]
+fn late_gui_install_publishes_frames_that_the_daemon_redisplay_did_not() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+    let _bootstrap = bootstrap_buffers(&mut eval, 960, 640, gui_display());
+    let frame_id = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame after bootstrap")
+        .id;
+    configure_gnu_startup_state(&mut eval, frame_id, &gui_startup());
+
+    // What a daemon installs at boot.
+    let secondary_ttys = super::super::secondary_tty::SecondaryTtyRegistry::default();
+    let boot_registry = secondary_ttys.clone();
+    super::super::frame_layout::install_headless_tty_redisplay(
+        &mut eval,
+        Some(Box::new(move |eval| boot_registry.render_selected(eval))),
+    );
+    let comms = neomacs_display_runtime::thread_comm::ThreadComms::new();
+    eval.redisplay_with_force(true)
+        .expect("daemon boot redisplay");
+
+    // What the late connection's install runs.
+    install_gui_redisplay(
+        &mut eval,
+        &gui_display(),
+        comms.frame_tx.clone(),
+        &comms.cmd_tx,
+        None,
+        secondary_ttys,
+    );
+    eval.redisplay_with_force(true)
+        .expect("redisplay after the late install");
+    let published = comms
+        .frame_rx
+        .try_recv()
+        .expect("the late install's redisplay publishes the GUI frame");
+    assert_eq!(FrameId(published.frame_placement.frame().get()), frame_id);
+}
+
+/// The redisplay a late connection installs replaces the daemon's, so it has
+/// to keep painting `neomacsclient -t` terminals itself: a selected frame on
+/// such a terminal goes to its device, and the render thread gets nothing.
+#[cfg(target_os = "linux")]
+#[test]
+fn late_gui_redisplay_still_renders_a_selected_secondary_tty() {
+    use neovm_core::emacs_core::terminal::pure::TtyFrameHostFactory as _;
+    use std::io::Read as _;
+    use std::os::fd::AsRawFd as _;
+
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+    let _bootstrap = bootstrap_buffers(&mut eval, 960, 640, gui_display());
+    let gui_frame = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame after bootstrap")
+        .id;
+    configure_gnu_startup_state(&mut eval, gui_frame, &gui_startup());
+
+    let mut master = std::fs::File::from(
+        rustix::pty::openpt(rustix::pty::OpenptFlags::RDWR | rustix::pty::OpenptFlags::NOCTTY)
+            .expect("posix_openpt"),
+    );
+    rustix::pty::grantpt(&master).expect("grantpt");
+    rustix::pty::unlockpt(&master).expect("unlockpt");
+    let path = rustix::pty::ptsname(&master, Vec::new())
+        .expect("ptsname")
+        .to_string_lossy()
+        .into_owned();
+    let slave = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .expect("open slave");
+    // Small enough that one paint fits in the PTY buffer without a reader.
+    rustix::termios::tcsetwinsize(
+        &slave,
+        rustix::termios::Winsize {
+            ws_row: 4,
+            ws_col: 10,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        },
+    )
+    .expect("set PTY size");
+    // SAFETY: `master` is a live owned descriptor; adding O_NONBLOCK keeps
+    // its other flags.
+    unsafe {
+        let flags = libc::fcntl(master.as_raw_fd(), libc::F_GETFL);
+        assert!(flags >= 0);
+        assert_eq!(
+            libc::fcntl(master.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK),
+            0
+        );
+    }
+    let mut drain = || {
+        let mut bytes = Vec::new();
+        let mut chunk = [0u8; 4096];
+        while let Ok(n) = master.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+            bytes.extend_from_slice(&chunk[..n]);
+        }
+        bytes
+    };
+
+    const TERMINAL: u64 = 11;
+    let secondary_ttys = super::super::secondary_tty::SecondaryTtyRegistry::default();
+    let input = neovm_core::host_input::HostInputPublisher::install(&mut eval);
+    let mut factory = super::super::secondary_tty::SecondaryTtyFactory::new(
+        secondary_ttys.clone(),
+        input,
+        eval.quit_requested.clone(),
+    );
+    let buffer = eval.buffer_manager_view_mut().create_buffer("*client*");
+    let tty_frame = eval
+        .frame_manager_mut()
+        .create_frame_on_terminal("client", TERMINAL, 10, 4, buffer);
+    let request = neovm_core::emacs_core::terminal::pure::TtyFrameOpenRequest::new(
+        TERMINAL,
+        tty_frame,
+        path,
+        "xterm-256color".to_string(),
+    )
+    .expect("TTY open request");
+    let _host = factory.open_tty(request).expect("open the client terminal");
+    assert!(eval.frame_manager_mut().select_frame(tty_frame));
+    let _ = drain();
+
+    let comms = neomacs_display_runtime::thread_comm::ThreadComms::new();
+    install_gui_redisplay(
+        &mut eval,
+        &gui_display(),
+        comms.frame_tx.clone(),
+        &comms.cmd_tx,
+        None,
+        secondary_ttys.clone(),
+    );
+    eval.redisplay_with_force(true)
+        .expect("redisplay with the client terminal selected");
+
+    assert!(
+        !drain().is_empty(),
+        "the shared GUI redisplay paints the selected client terminal"
+    );
+    assert!(
+        comms.frame_rx.try_recv().is_err(),
+        "a client terminal pass publishes nothing to the render thread"
+    );
+    secondary_ttys.close_all();
+    drop(slave);
 }
 
 #[test]

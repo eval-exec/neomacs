@@ -79,6 +79,7 @@ pub use crate::window_identity::WindowIdentity;
 pub(crate) use bootstrap::RenderExitCancellation;
 #[cfg(feature = "neo-term")]
 pub use bootstrap::run_render_loop_current_thread_with_terminals;
+pub(crate) use bootstrap::build_render_event_loop_any_thread;
 pub use bootstrap::{build_render_event_loop, run_render_loop, run_render_loop_current_thread};
 pub use gpu_startup::{
     GpuStartupError, GpuStartupKind, ProbedLoader, StartupOs, StartupWorkerPhase,
@@ -177,10 +178,30 @@ pub fn open_gui_connection_host_with_display(
     system_name: &str,
     explicit_display: Option<&crate::display_identity::ExplicitDisplayRequest>,
 ) -> Result<NativeGuiHost, String> {
+    open_gui_connection_host_with(system_name, || {
+        bootstrap::build_render_event_loop_with_display(explicit_display)
+    })
+}
+
+/// Open the native connection from a thread that is not the process main
+/// thread.
+///
+/// A daemon that acquires a display after startup opens its connection from a
+/// thread of its own, because the winit event loop cannot leave the thread that
+/// built it. winit refuses an off-main-thread loop unless the builder opts in,
+/// which is what this selects.
+pub fn open_gui_connection_host_any_thread(system_name: &str) -> Result<NativeGuiHost, String> {
+    open_gui_connection_host_with(system_name, build_render_event_loop_any_thread)
+}
+
+fn open_gui_connection_host_with(
+    system_name: &str,
+    build_event_loop: impl FnOnce() -> Result<RenderEventLoop, String>,
+) -> Result<NativeGuiHost, String> {
     // Wayland can consume WAYLAND_SOCKET while opening the connection.
     let resolver = crate::display_identity::DisplayIdentityResolver::capture_environment();
-    let event_loop = bootstrap::build_render_event_loop_with_display(explicit_display)
-        .map_err(|error| format!("failed to build GUI event loop: {error}"))?;
+    let event_loop =
+        build_event_loop().map_err(|error| format!("failed to build GUI event loop: {error}"))?;
     let observation = event_loop.display_observation();
     let identity = event_loop
         .display_identity(resolver, system_name)

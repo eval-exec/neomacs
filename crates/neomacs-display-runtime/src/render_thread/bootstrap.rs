@@ -715,7 +715,7 @@ pub(crate) fn build_render_event_loop_with_display(
     build_render_event_loop_impl(false, explicit_display).map(super::RenderEventLoop)
 }
 
-/// Build a render event loop for the legacy render-thread helper.
+/// Build a render event loop for a thread that is not the process main thread.
 pub(crate) fn build_render_event_loop_any_thread() -> Result<super::RenderEventLoop, String> {
     build_render_event_loop_impl(true, None).map(super::RenderEventLoop)
 }

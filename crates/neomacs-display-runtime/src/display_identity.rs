@@ -357,6 +357,23 @@ pub(crate) fn wayland_display_socket_exists(
     socket.is_some_and(|socket| socket.exists())
 }
 
+/// Whether an interactive daemon that started without a graphical host may
+/// open one later, when its first graphical frame is asked for.
+///
+/// An inherited WAYLAND_SOCKET is decided once, at startup: a valid one opened
+/// a host, and an invalid one is refused for the life of the daemon, as
+/// [`should_open_daemon_gui_host`] says. Only Linux opens a late connection.
+pub fn daemon_may_open_gui_host_later() -> bool {
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+    #[cfg(target_os = "linux")]
+    {
+        LinuxDisplayEnv::capture().wayland_socket.is_none()
+    }
+}
+
 impl DisplayIdentityResolver {
     pub fn capture_environment() -> Self {
         let environment = LinuxDisplayEnv::capture();
