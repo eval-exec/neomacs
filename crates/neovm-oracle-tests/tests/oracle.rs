@@ -80,6 +80,7 @@ mod oracle_delete_region_undo_markers;
 
 #[path = "oracle_eob_overlay_motion.rs"]
 mod oracle_eob_overlay_motion;
+mod oracle_overlay_modification_fetch;
 
 #[path = "oracle_echo_clear_callback.rs"]
 mod oracle_echo_clear_callback;
