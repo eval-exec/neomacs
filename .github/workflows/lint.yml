@@ -93,7 +93,8 @@ jobs:
             scripts/test-linux-release-artifacts.sh \
             scripts/ci/build-main-cache.sh \
             scripts/test-main-cache.sh \
-            scripts/ci/setup-linux.sh
+            scripts/ci/setup-linux.sh \
+            scripts/ci/assert-nextest-summary.sh
           sh -n install.sh
           bash -n \
             scripts/dispatch-release-event.sh \
