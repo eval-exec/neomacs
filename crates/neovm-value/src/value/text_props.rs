@@ -169,6 +169,11 @@ impl ObjectIntervalPlistRun {
     }
 }
 
+enum IntervalPlistPublication<'a> {
+    Point(IntervalId),
+    Runs(&'a [ObjectIntervalPlistRun]),
+}
+
 /// A plist spine borrowed from an interval table.
 ///
 /// Keys and values are readable without handing out the mutable conses that
@@ -873,7 +878,7 @@ impl IntervalIdMemo {
 /// and the Lisp plist.  A node's own length is derived from `total_length`
 /// minus the left and right subtree lengths, just like GNU's `LENGTH` macro.
 #[derive(Clone, Debug)]
-pub(crate) struct IntervalNode {
+struct IntervalNode {
     #[cfg(debug_assertions)]
     generation: u64,
     total_length: CharLen,
@@ -883,7 +888,7 @@ pub(crate) struct IntervalNode {
     parent: Option<IntervalId>,
     /// Whether the plist contains a syntax-table or category key.
     has_syntax_prop: bool,
-    pub(crate) plist: IntervalPlist,
+    plist: IntervalPlist,
     // Promotion is lazy: private spines allocate no Rc. A real shallow tree
     // clone promotes and shares this cell before duplicating its nodes.
     plist_exposed: OnceCell<Rc<Cell<bool>>>,
@@ -1121,9 +1126,9 @@ pub(crate) fn intervals_live_from(allocated: u64) -> u64 {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct IntervalTree {
+struct IntervalTree {
     root: Option<IntervalId>,
-    pub(crate) nodes: Vec<IntervalNode>,
+    nodes: Vec<IntervalNode>,
     /// Vacant slots are unreachable from root. Their parent field links the
     /// free list, as in GNU's interval allocator.
     free_head: Option<IntervalId>,
@@ -2730,7 +2735,7 @@ impl IntervalTree {
 
     /// Assign a fresh independent spine, or nil. Existing-spine moves must
     /// use set_node_plist_from_node or carry provenance through IntervalRun.
-    pub(crate) fn set_node_plist(&mut self, id: IntervalId, plist: Value) {
+    fn set_node_plist(&mut self, id: IntervalId, plist: Value) {
         self.nodes[id].replace_with_fresh_plist(plist);
         self.sync_node_exposure(id);
     }
@@ -4012,7 +4017,7 @@ enum JournalMark {
 
 #[derive(Debug)]
 pub struct TextPropertyTable {
-    pub(crate) intervals: IntervalTree,
+    intervals: IntervalTree,
     /// GNU `buffer_intervals (buffer) != NULL`: the interval tree EXISTS.
     ///
     /// GNU creates the tree on the first property store and keeps it after
@@ -6007,7 +6012,7 @@ impl TextPropertyTable {
         };
         let plist = self.intervals.nodes[id].plist;
         if plist.is_cons() {
-            self.mark_plist_exposure(id);
+            self.publish_interval_plists(IntervalPlistPublication::Point(id));
         }
         plist
     }
@@ -6784,27 +6789,7 @@ impl TextPropertyTable {
     ) -> Vec<(CharPos0, CharPos0, Value)> {
         let mut runs = Vec::new();
         self.for_each_object_interval_plist_run(len, |run| runs.push(run));
-        self.refresh_plist_observations();
-        let mut published = false;
-        for run in &runs {
-            if !run.plist().is_cons() {
-                continue;
-            }
-            let (_, id) = self
-                .intervals
-                .find_id(run.start())
-                .expect("a published run is seated in its original table");
-            let marker = self.intervals.nodes[id]
-                .plist_exposed
-                .get_or_init(|| Rc::new(Cell::new(false)));
-            published |= !marker.replace(true);
-        }
-        if published {
-            // Batched publication needs one reconciliation even when each
-            // of the returned spines also belongs to a shallow copy.
-            self.intervals.refresh_exposed_nodes();
-            self.plist_revisions.note_exposure();
-        }
+        self.publish_interval_plists(IntervalPlistPublication::Runs(&runs));
         runs.into_iter()
             .map(ObjectIntervalPlistRun::into_parts)
             .collect()
@@ -6819,12 +6804,36 @@ impl TextPropertyTable {
             .find_id(position)
             .expect("the borrowed plist remains seated in its table");
         debug_assert!(eq_value(&self.intervals.nodes[id].plist, &plist));
-        self.mark_plist_exposure(id);
+        self.publish_interval_plists(IntervalPlistPublication::Point(id));
     }
 
-    fn mark_plist_exposure(&self, id: IntervalId) {
+    /// Submit only interval IDs or runs seated in this table. Finish marking
+    /// the spines and advancing the family revision before they escape to Lisp.
+    fn publish_interval_plists(&self, publication: IntervalPlistPublication<'_>) {
         self.refresh_plist_observations();
-        if self.intervals.expose_plist_at(id) {
+        let published = match publication {
+            IntervalPlistPublication::Point(id) => self.intervals.expose_plist_at(id),
+            IntervalPlistPublication::Runs(runs) => {
+                let mut published = false;
+                for run in runs.iter().filter(|run| run.plist().is_cons()) {
+                    let (_, id) = self
+                        .intervals
+                        .find_id(run.start())
+                        .expect("a published run is seated in its original table");
+                    let marker = self.intervals.nodes[id]
+                        .plist_exposed
+                        .get_or_init(|| Rc::new(Cell::new(false)));
+                    published |= !marker.replace(true);
+                }
+                if published {
+                    // The returned spines may belong to a shallow copy. Rebuild
+                    // membership once for the whole batch.
+                    self.intervals.refresh_exposed_nodes();
+                }
+                published
+            }
+        };
+        if published {
             self.plist_revisions.note_exposure();
         }
     }

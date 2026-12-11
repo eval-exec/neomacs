@@ -589,7 +589,7 @@ impl EchoAreaMessageText {
         if message.is_multibyte() == buffer_is_multibyte {
             return message.clone();
         }
-        let mut converted = if buffer_is_multibyte {
+        let converted = if buffer_is_multibyte {
             neovm_value::heap_types::LispString::from_emacs_bytes(
                 neovm_value::emacs_char::str_to_multibyte(message.as_bytes()),
             )
@@ -599,9 +599,10 @@ impl EchoAreaMessageText {
             )
         };
         if message.has_intervals() {
-            *converted.intervals_mut() = message.intervals().to_owned_table();
+            converted.with_text_properties(message.intervals().to_owned_table())
+        } else {
+            converted
         }
-        converted
     }
 }
 

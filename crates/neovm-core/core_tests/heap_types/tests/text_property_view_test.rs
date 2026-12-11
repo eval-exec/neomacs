@@ -1,5 +1,7 @@
 use super::LispString;
-use crate::buffer::text_props::{EmptyTextProperties, text_property_table_clones_for_test};
+use crate::buffer::text_props::{
+    EmptyTextProperties, TextPropertyTable, text_property_table_clones_for_test,
+};
 use crate::buffer::{CharLen, CharPos0};
 use crate::emacs_core::value::Value;
 use neovm_value::test_support::authority::reset_text_property_table_clones_for_test;
@@ -44,8 +46,7 @@ fn interval_free_reads_never_attach_table_storage() {
 
 #[test]
 fn attached_empty_table_stays_distinct_from_absence() {
-    let mut string = LispString::from_utf8("abc");
-    let _ = string.intervals_mut();
+    let string = LispString::from_utf8("abc").with_text_properties(TextPropertyTable::new());
     let view = string.intervals();
     assert!(view.is_empty());
     assert!(view.as_table().is_some());

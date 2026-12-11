@@ -202,7 +202,7 @@ fn last_segment(path: &syn::Path) -> Option<String> {
 }
 
 /// Statement-level attributes live on the `Expr` variant in syn 2.
-fn expr_attrs(expression: &syn::Expr) -> &[syn::Attribute] {
+pub(super) fn expr_attrs(expression: &syn::Expr) -> &[syn::Attribute] {
     match expression {
         syn::Expr::Array(item) => &item.attrs,
         syn::Expr::Assign(item) => &item.attrs,

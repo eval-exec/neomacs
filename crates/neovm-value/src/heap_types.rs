@@ -1250,8 +1250,19 @@ impl LispString {
     /// dirty-owner tracking for the OWNER value. Direct calls are only
     /// appropriate on strings not yet reachable from the Lisp graph (fresh
     /// locals under construction).
-    pub fn intervals_mut(&mut self) -> &mut TextPropertyTable {
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn intervals_mut(&mut self) -> &mut TextPropertyTable {
         self.ensure_intervals()
+    }
+
+    /// Attach an owned property table before publishing this string. An empty
+    /// table still installs interval storage. Published Lisp values use the
+    /// value-level text property operations.
+    #[doc(hidden)]
+    #[inline]
+    pub fn with_text_properties(mut self, table: TextPropertyTable) -> Self {
+        *self.intervals_mut() = table;
+        self
     }
 
     /// Backward-compat accessor matching the old `pub multibyte` field.
@@ -1519,16 +1530,16 @@ impl LispString {
         char_start: usize,
         char_end: usize,
     ) -> Option<Self> {
-        let mut result =
-            self.slice_no_properties_with_char_bounds(start, end, char_start, char_end)?;
+        let result = self.slice_no_properties_with_char_bounds(start, end, char_start, char_end)?;
         let intervals = self.intervals().slice_char_range(CharRange::new(
             CharPos0::new(char_start),
             CharPos0::new(char_end),
         ));
-        if !intervals.is_empty() {
-            *result.intervals_mut() = intervals;
-        }
-        Some(result)
+        Some(if intervals.is_empty() {
+            result
+        } else {
+            result.with_text_properties(intervals)
+        })
     }
 
     pub fn concat(&self, other: &Self) -> Self {
@@ -1547,7 +1558,7 @@ impl LispString {
         } else {
             data.extend_from_slice(other.as_bytes());
         }
-        let mut result = if multibyte {
+        let result = if multibyte {
             Self::from_emacs_bytes(data)
         } else {
             Self::from_unibyte(data)
@@ -1565,10 +1576,11 @@ impl LispString {
             }
         };
         intervals.append_shifted_at_char_offset(other_intervals, CharLen::new(self.schars()));
-        if !intervals.is_empty() {
-            *result.intervals_mut() = intervals;
+        if intervals.is_empty() {
+            result
+        } else {
+            result.with_text_properties(intervals)
         }
-        result
     }
 
     /// Replace the entire contents with a UTF-8 string, preserving the

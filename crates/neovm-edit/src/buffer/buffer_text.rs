@@ -1852,6 +1852,15 @@ impl BufferText {
         Self::from_backend(TextBackend::from_snapshot(snapshot, kind))
     }
 
+    /// Install the decoded property table on fresh, unpublished buffer text.
+    #[doc(hidden)]
+    pub fn with_restored_text_properties(mut self, table: TextPropertyTable) -> Self {
+        let storage = Rc::get_mut(&mut self.storage)
+            .expect("restoring text properties requires unique buffer storage");
+        Self::install_text_properties(storage.get_mut(), table);
+        self
+    }
+
     pub fn set_modification_state(
         &self,
         modified_tick: i64,
@@ -2122,13 +2131,14 @@ impl BufferText {
         self.storage.borrow().text_props.as_ref().clone()
     }
 
-    /// Install a prepared table after a byte-content mutation, or while
-    /// constructing fresh unpublished text. This raw operation does not
-    /// publish a standalone live property edit: table-local mutation numbers
-    /// can collide. Live callers must pair it with the existing content epoch;
-    /// the test-only raw replacement helper intentionally bypasses that rule.
-    pub fn text_props_replace(&self, mut table: TextPropertyTable) {
-        let mut storage = self.storage.borrow_mut();
+    /// Install a prepared table after a byte-content mutation. Table-local
+    /// mutation numbers can collide, so live callers must pair this operation
+    /// with the content epoch. The test fixture can replace a table directly.
+    pub(in crate::buffer) fn text_props_replace(&self, table: TextPropertyTable) {
+        Self::install_text_properties(&mut self.storage.borrow_mut(), table);
+    }
+
+    fn install_text_properties(storage: &mut BufferTextStorage, mut table: TextPropertyTable) {
         // GNU's interval tree is persistent across edits; a table rebuilt
         // from runs must not drop the presence bit.  The explicit
         // whole-text-delete clear runs after the replacement.

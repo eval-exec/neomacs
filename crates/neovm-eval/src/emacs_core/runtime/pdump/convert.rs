@@ -6522,7 +6522,7 @@ fn load_buffer(
             .map(|interval| load_property_interval(decoder, interval))
             .collect::<Result<Vec<_>, DumpError>>()?,
     );
-    text.text_props_replace(text_props);
+    let text = text.with_restored_text_properties(text_props);
 
     text.set_modification_state(db.modified_tick, db.chars_modified_tick, save_modified_tick);
 

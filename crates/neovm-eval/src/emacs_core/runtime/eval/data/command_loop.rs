@@ -17,7 +17,7 @@ use neovm_value::system_vocab::input::{ExecutingKbdMacroRuntimeSnapshot, InputPe
 use crate::emacs_core::eval::frontend_events::FrontendEventQueue;
 use crate::emacs_core::eval::keyboard::{InputEvent, KeyEvent, MouseButton};
 use crate::emacs_core::eval::keyboard_input::KeyboardInputDecoder;
-use neovm_edit::buffer::{CharLen, CharPos0, CharRange};
+use neovm_edit::buffer::{CharLen, CharPos0, CharRange, TextPropertyTable};
 use neovm_value::intern::{WellKnown, intern};
 use neovm_value::tagged::value::SymbolMode;
 use neovm_value::value::Value;
@@ -300,15 +300,16 @@ pub(crate) fn help_event_echo_suffix() -> LispString {
         }
     }
 
-    let mut suffix = LispString::from_utf8(&text);
+    let suffix = LispString::from_utf8(&text);
+    let mut properties = TextPropertyTable::new();
     for range in key_binding_ranges {
-        suffix.intervals_mut().put_property_in_char_range(
+        properties.put_property_in_char_range(
             range,
             Value::symbol("face"),
             Value::symbol("help-key-binding"),
         );
     }
-    suffix
+    suffix.with_text_properties(properties)
 }
 
 /// Keyboard-local state owned by the active terminal/keyboard.

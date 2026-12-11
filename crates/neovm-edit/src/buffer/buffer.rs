@@ -4958,14 +4958,15 @@ impl Buffer {
         &self,
         range: EmacsByteRange,
     ) -> neovm_value::heap_types::LispString {
-        let mut string = self.buffer_substring_lisp_string_no_properties_range(range);
+        let string = self.buffer_substring_lisp_string_no_properties_range(range);
         let props = self
             .text
             .text_props_slice_emacs_byte_range(self.clamped_emacs_byte_range(range));
-        if !props.is_empty() {
-            *string.intervals_mut() = props;
+        if props.is_empty() {
+            string
+        } else {
+            string.with_text_properties(props)
         }
-        string
     }
 
     /// Return the range `[start, end)` as a Lisp string without copying the

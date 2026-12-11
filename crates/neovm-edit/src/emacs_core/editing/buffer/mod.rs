@@ -2437,11 +2437,12 @@ impl InsertPiece {
     /// pipeline. Lisp string properties normally live beside a tagged Value;
     /// `ReplaceTextPlan` deliberately owns both in one `LispString`.
     #[doc(hidden)]
-    pub fn into_replacement_text(mut self) -> neovm_value::heap_types::LispString {
+    pub fn into_replacement_text(self) -> neovm_value::heap_types::LispString {
         if let Some(properties) = self.text_props {
-            *self.text.intervals_mut() = properties;
+            self.text.with_text_properties(properties)
+        } else {
+            self.text
         }
-        self.text
     }
 }
 

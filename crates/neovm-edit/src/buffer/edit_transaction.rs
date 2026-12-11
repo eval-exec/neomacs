@@ -241,11 +241,11 @@ pub(in crate::buffer) fn convert_lisp_string_for_buffer_mode(
     for code in codes {
         bytes.extend_from_slice(&encode_char_code_for_buffer_bytes(code, target_multibyte));
     }
-    let mut converted = lisp_string_from_buffer_bytes(bytes, target_multibyte);
+    let converted = lisp_string_from_buffer_bytes(bytes, target_multibyte);
     if text.has_intervals() {
         let intervals = text.intervals().to_owned_table();
         if !intervals.is_empty() {
-            *converted.intervals_mut() = intervals;
+            return converted.with_text_properties(intervals);
         }
     }
     converted
@@ -314,12 +314,13 @@ impl Buffer {
     pub(in crate::buffer) fn buffer_region_lisp_string(&self, range: EmacsByteRange) -> LispString {
         let mut bytes = Vec::new();
         self.text.copy_emacs_byte_range_to(range, &mut bytes);
-        let mut string = lisp_string_from_buffer_bytes(bytes, self.get_multibyte());
+        let string = lisp_string_from_buffer_bytes(bytes, self.get_multibyte());
         let props = self.text.text_props_slice_emacs_byte_range(range);
-        if !props.is_empty() {
-            *string.intervals_mut() = props;
+        if props.is_empty() {
+            string
+        } else {
+            string.with_text_properties(props)
         }
-        string
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -881,16 +882,18 @@ impl Buffer {
             let mut ul = self.get_undo_list();
             if !undo::undo_list_is_disabled(&ul) {
                 for changed_range in plan.changed_ranges().iter().copied() {
-                    let mut deleted = lisp_string_from_buffer_bytes(
+                    let deleted = lisp_string_from_buffer_bytes(
                         region_bytes[changed_range.byte_index_range_relative_to(range)].to_vec(),
                         self.get_multibyte(),
                     );
                     let props = self
                         .text
                         .text_props_slice_emacs_byte_range(changed_range.byte_range());
-                    if !props.is_empty() {
-                        *deleted.intervals_mut() = props;
-                    }
+                    let deleted = if props.is_empty() {
+                        deleted
+                    } else {
+                        deleted.with_text_properties(props)
+                    };
                     undo::undo_list_record_delete(
                         &mut ul,
                         changed_range.char_start(),
