@@ -46,27 +46,6 @@ use crate::thread_comm::{WindowFullscreenMode, WindowVisibility};
 /// How close together two titlebar clicks must be to count as a double click.
 const TITLEBAR_DOUBLE_CLICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(400);
 
-/// Append one resize observation when `NEOMACS_RESIZE_TRACE` names a file.
-///
-/// The Windows border-drag row sets that variable. Unset, this is a no-op.
-pub(super) fn trace_resize(message: &str) {
-    let Ok(path) = std::env::var("NEOMACS_RESIZE_TRACE") else {
-        return;
-    };
-    if path.is_empty() {
-        return;
-    }
-    let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    else {
-        return;
-    };
-    use std::io::Write;
-    let _ = writeln!(file, "{message}");
-}
-
 /// Unique across resize, device loss, destruction and recreation (no handle ABA).
 pub(super) fn next_surface_generation() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -1090,6 +1069,8 @@ pub(crate) struct GuiFrameRenderState {
     /// bounds the wait so a size the evaluator clamps (min-size policy,
     /// rounding) cannot freeze the window forever.
     native_resize_awaiting: Option<NativeResizeAwaiting>,
+    /// Win32 modal size/move phase. Stays `Outside` where that loop does not exist.
+    pub(super) native_size_move: super::native_size_move::NativeSizeMoveWatch,
 }
 
 /// How long a requested native extent may be withheld before the retained
@@ -1320,7 +1301,16 @@ impl GuiFrameRenderState {
             scroll_input: super::scroll_input::ScrollInput::default(),
             pointer_inside: false,
             native_resize_awaiting: None,
+            native_size_move: super::native_size_move::NativeSizeMoveWatch::default(),
         }
+    }
+
+    pub(super) fn native_size_move(&self) -> super::native_size_move::NativeSizeMove {
+        self.native_size_move.phase()
+    }
+
+    pub(super) fn bind_native_size_move(&mut self, phase: Arc<std::sync::atomic::AtomicU8>) {
+        self.native_size_move.bind_observed(phase);
     }
 
     pub(super) fn populate_glyph_atlas(&mut self, device: &wgpu::Device, scale_factor: f64) {
@@ -1955,10 +1945,6 @@ impl GuiFrameRenderState {
     /// failsafe exists for), and reusing it would keep its past deadline and
     /// leave every later resize unwithheld, reinstating the #178 staleness.
     fn note_native_resize_at(&mut self, width: u32, height: u32, now: EventTime) {
-        trace_resize(&format!(
-            "note {width}x{height} retained_match={}",
-            self.retained_extent_matches(width, height)
-        ));
         if self.retained_extent_matches(width, height) {
             self.native_resize_awaiting = None;
             return;
@@ -2243,15 +2229,11 @@ impl GuiFrameRenderState {
             // size report. A frame already in flight when the resize was sent
             // still describes the old geometry, however recently it arrived.
             let (width, height) = (frame.width.round() as u32, frame.height.round() as u32);
-            if let Some(awaiting) = self.native_resize_awaiting {
-                let clears = awaiting.width == width && awaiting.height == height;
-                trace_resize(&format!(
-                    "frame {width}x{height} awaited {}x{} clear={clears}",
-                    awaiting.width, awaiting.height
-                ));
-                if clears {
-                    self.native_resize_awaiting = None;
-                }
+            if let Some(awaiting) = self.native_resize_awaiting
+                && awaiting.width == width
+                && awaiting.height == height
+            {
+                self.native_resize_awaiting = None;
             }
         }
         self.compositor.current_frame = frame;
@@ -3447,6 +3429,12 @@ impl GuiFrameWindowManager {
                 window.focus_window();
             }
             window_state.render.set_surface_state(surface_state);
+            let native_window = window_state.window().cloned();
+            if let Some(native_window) = native_window
+                && let Some(phase) = super::native_size_move::install(native_window.as_ref())
+            {
+                window_state.render.bind_native_size_move(phase);
+            }
             self.sync_primary_mapping();
         }
         #[cfg(target_os = "macos")]
@@ -3785,6 +3773,9 @@ impl GuiFrameWindowManager {
                         neomacs_display_protocol::frame_time::observe_platform_now(),
                     );
                     render.set_font_raster_options(self.font_raster_options);
+                    if let Some(phase) = super::native_size_move::install(window.as_ref()) {
+                        render.bind_native_size_move(phase);
+                    }
                     render.set_surface_state(
                         SurfaceState::from_device_size(
                             phys.width,

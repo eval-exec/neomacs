@@ -572,19 +572,16 @@ impl RenderApp {
                 self.complete_pending_scale_change(window_id);
                 super::frame_stats::count(&super::frame_stats::REDRAW_EVENTS);
                 if let Some(emacs_fid) = self.frame_windows.event_frame_for_winit(window_id) {
-                    // Win32's modal sizing loop delivers this paint and does
-                    // not return to about_to_wait. Drain a queued
-                    // presentation before the coordinator draws. The
-                    // coordinator still runs: while the resize is withheld
-                    // the draw refuses the old scene and asks for another
-                    // paint, and once the matching frame is installed the
-                    // same paint presents it.
-                    if self
-                        .frame_windows
-                        .get(emacs_fid)
-                        .is_some_and(|window| window.render.native_resize_withheld())
-                    {
-                        self.present_withheld_native_resize();
+                    // A paint inside the modal size/move loop is the one
+                    // place that still runs while `about_to_wait` cannot.
+                    // Drain before the coordinator draws. The coordinator
+                    // remains the only present.
+                    let in_size_move = self.frame_windows.get(emacs_fid).is_some_and(|window| {
+                        window.render.native_size_move()
+                            == super::native_size_move::NativeSizeMove::InLoop
+                    });
+                    if in_size_move {
+                        self.poll_frame();
                     }
                 }
                 if let Some(emacs_fid) = self.frame_windows.event_frame_for_winit(window_id) {
@@ -661,21 +658,24 @@ impl RenderApp {
                     {
                         window_state.request_redraw();
                     }
-                    // Win32's modal sizing loop does not deliver the
-                    // evaluator's wake, and `AwaitingContent` does not ask
-                    // for another paint. Without one, the frame for the
-                    // latest size stays queued and the swapchain keeps the
-                    // stretched buffer. Keep painting until that frame
-                    // matches or the withhold deadline passes.
-                    if self
+                    // Still awaiting the matching frame inside the size/move
+                    // loop: the frame-window timer paces the next drain.
+                    // Requesting a redraw here spins, because winit re-arms
+                    // `WM_PAINT` as soon as this handler returns.
+                    let phase = self
                         .frame_windows
                         .get(emacs_fid)
-                        .is_some_and(|window| window.render.native_resize_withheld())
+                        .map(|window| window.render.native_size_move())
+                        .unwrap_or(super::native_size_move::NativeSizeMove::Outside);
+                    let withheld = self
+                        .frame_windows
+                        .get(emacs_fid)
+                        .is_some_and(|window| window.render.native_resize_withheld());
+                    if super::native_size_move::size_move_follow_up(phase, withheld)
+                        .requests_redraw()
+                        && let Some(window_state) = self.frame_windows.get(emacs_fid)
                     {
-                        super::frame_windows::trace_resize("redraw while withheld");
-                        if let Some(window_state) = self.frame_windows.get(emacs_fid) {
-                            window_state.request_redraw();
-                        }
+                        window_state.request_redraw();
                     }
                 }
             }

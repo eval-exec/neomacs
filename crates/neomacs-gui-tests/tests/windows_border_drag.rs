@@ -1,15 +1,16 @@
 //! A native border drag must keep the mode-line band at its laid-out height.
 //!
-//! Win32 enters a modal sizing loop on the border. That loop delivers
-//! `WM_SIZE` and the evaluator wake without returning to `about_to_wait`.
-//! The DXGI flip swapchain is created with `DXGI_SCALING_STRETCH`, so a
-//! resized surface that has not been presented shows the previous buffer
-//! stretched until the button is released. This row drags the bottom border
-//! and blits the screen (a window DC does not show flip-model contents).
-//! One blit, then memory reads: `GetPixel` on the screen DC takes long
-//! enough that a single sample burns the hang cap. The mode-line text
-//! punches one-row holes in an otherwise gray band, so runs separated by
-//! at most two rows are one band.
+//! Win32 enters a modal sizing loop on the border and does not return to
+//! `about_to_wait`. The DXGI flip swapchain is created with
+//! `DXGI_SCALING_STRETCH`, so a resized surface that has not been presented
+//! shows the previous buffer stretched. This row drags the bottom border and,
+//! after every cursor step while the button is still down, waits until the
+//! bands match before the next step. A stretch that lasts through the motion
+//! fails here, not only after the last move. It blits the screen (a window
+//! DC does not show flip-model contents). One blit, then memory reads:
+//! `GetPixel` on the screen DC takes long enough that a single sample burns
+//! the hang cap. The mode-line text punches one-row holes in an otherwise
+//! gray band, so runs separated by at most two rows are one band.
 //!
 //! `SendInput` reaches the interactive session only. A session-0 run fails
 //! the client-growth check instead of skipping.
@@ -99,6 +100,8 @@ fn native_border_drag_keeps_the_mode_line_height() {
         "SetWindowPos: {}",
         std::io::Error::last_os_error()
     );
+    // SAFETY: hwnd is the frame window of this test's child. This is what
+    // attaches the interactive desktop's foreground before SendInput.
     let focused = unsafe { SetForegroundWindow(hwnd) };
     assert_ne!(
         focused,
@@ -152,33 +155,44 @@ fn native_border_drag_keeps_the_mode_line_height() {
     let _button = ButtonGuard;
 
     let mut step = 0i32;
+    let mut during_mode = 0u32;
+    let mut during_toolbar = 0u32;
+    let mut matched_during_motion = 0u32;
     while step < 16 {
         cap.assert_not_expired("native border drag");
         step += 1;
+        // SAFETY: the cursor stays on this interactive desktop. The y offset
+        // is the next border sample while the button is still held.
         assert_ne!(
             unsafe { SetCursorPos(x, border_y + step * 36) },
             0,
             "SetCursorPos during the drag"
         );
         std::thread::sleep(Duration::from_millis(40));
+        // Recover before the next move. A stretch that survives the motion
+        // fails this wait; the sample is taken while the button is down.
+        during_mode = 0;
+        during_toolbar = 0;
+        while during_mode.abs_diff(baseline_mode) > MODE_LINE_TOLERANCE_PX
+            || during_toolbar.abs_diff(baseline_toolbar) > MODE_LINE_TOLERANCE_PX
+        {
+            cap.assert_not_expired(format!(
+                "rows during motion step {step} while the border button is down: mode {baseline_mode}->{during_mode} toolbar {baseline_toolbar}->{during_toolbar}"
+            ));
+            let bands = frame_bands(hwnd).unwrap_or(FrameBands {
+                toolbar: 0,
+                mode_line: 0,
+            });
+            during_mode = bands.mode_line;
+            during_toolbar = bands.toolbar;
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        matched_during_motion += 1;
     }
-
-    let mut during_mode = 0u32;
-    let mut during_toolbar = 0u32;
-    while during_mode.abs_diff(baseline_mode) > MODE_LINE_TOLERANCE_PX
-        || during_toolbar.abs_diff(baseline_toolbar) > MODE_LINE_TOLERANCE_PX
-    {
-        cap.assert_not_expired(format!(
-            "rows while the border button is down: mode {baseline_mode}->{during_mode} toolbar {baseline_toolbar}->{during_toolbar}"
-        ));
-        let bands = frame_bands(hwnd).unwrap_or(FrameBands {
-            toolbar: 0,
-            mode_line: 0,
-        });
-        during_mode = bands.mode_line;
-        during_toolbar = bands.toolbar;
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    assert_eq!(
+        matched_during_motion, 16,
+        "every drag step must recover the bands before the next move"
+    );
     let dragged_client = client_height(hwnd).expect("client height during the drag");
     assert!(
         dragged_client > start_client.saturating_mul(2),
@@ -203,7 +217,7 @@ fn native_border_drag_keeps_the_mode_line_height() {
         std::thread::sleep(Duration::from_millis(50));
     }
     println!(
-        "mode-line baseline={baseline_mode} during={during_mode} after={after_mode} toolbar={baseline_toolbar}/{during_toolbar}/{after_toolbar} client={start_client}->{dragged_client}"
+        "mode-line baseline={baseline_mode} during={during_mode} after={after_mode} toolbar={baseline_toolbar}/{during_toolbar}/{after_toolbar} client={start_client}->{dragged_client} matched_during_motion={matched_during_motion}"
     );
     drop(child);
 }

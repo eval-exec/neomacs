@@ -73,51 +73,37 @@ impl ApplicationHandler for RenderApp {
     }
 
     fn proxy_wake_up(&mut self, _event_loop: &dyn ActiveEventLoop) {
-        // Win32's modal sizing loop does not return to about_to_wait, and the
-        // swapchain is already the new size. A queued presentation has to be
-        // installed and presented from this wake or the last buffer stays
-        // stretched until the mouse button comes up. The full about_to_wait
-        // pass creates and destroys surfaces, so it must not run here.
-        self.present_withheld_native_resize();
-    }
-}
-
-impl RenderApp {
-    /// Install and present only while some window is waiting on a native resize.
-    ///
-    /// Called from the evaluator wake and from `RedrawRequested`. Both run
-    /// inside Win32's modal sizing loop, which does not return to
-    /// `about_to_wait`.
-    pub(super) fn present_withheld_native_resize(&mut self) {
-        let withheld = self
-            .frame_windows
-            .windows
-            .values()
-            .any(|window| window.render.native_resize_withheld());
-        if !withheld {
+        // Outside Win32's size/move loop this stays a no-op, which is what
+        // X11, Wayland, and macOS already depended on: the frame-ready wake
+        // is consumed by `about_to_wait`. Inside the loop, `about_to_wait`
+        // is not running. Drain the queued presentation and ask the
+        // coordinator for one paint when a window can show it. Do not present
+        // here. The sizing loop often never dispatches this wake once the
+        // mouse stops; the frame-window timer covers that gap.
+        let in_size_move = self.frame_windows.windows.values().any(|window| {
+            window.render.native_size_move() == super::native_size_move::NativeSizeMove::InLoop
+        });
+        if !in_size_move {
             return;
         }
         self.poll_frame();
-        super::frame_windows::trace_resize("present_withheld after poll");
         let now = neomacs_display_protocol::frame_time::observe_platform_now();
         let frame_ids: Vec<u64> = self
             .frame_windows
             .windows
             .iter()
-            .filter(|(_, window)| window.has_presentable_dirty_content_at(now))
+            .filter(|(_, window)| {
+                window.render.native_size_move() == super::native_size_move::NativeSizeMove::InLoop
+                    && window.has_presentable_dirty_content_at(now)
+            })
             .map(|(key, _)| match key {
                 super::frame_windows::FrameKey::Pending => 0,
                 super::frame_windows::FrameKey::Adopted(id) => *id,
             })
             .collect();
         for emacs_frame_id in frame_ids {
-            if self.render_frame_window_hinted(emacs_frame_id, false)
-                == super::frame_sched::SubmissionResult::Submitted
-            {
-                tracing::info!(
-                    emacs_frame_id,
-                    "presented the frame that answers a withheld native resize"
-                );
+            if let Some(window) = self.frame_windows.get(emacs_frame_id) {
+                window.request_redraw();
             }
         }
     }

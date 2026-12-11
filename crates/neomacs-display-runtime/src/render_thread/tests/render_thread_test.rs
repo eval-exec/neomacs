@@ -2065,9 +2065,10 @@ fn resize_presentation(width: f32, height: f32, presentation: u64) -> SealedFram
     seal_state(FrameDisplayState::from_frame_glyph_buffer(&frame))
 }
 
-/// Win32 dispatches the evaluator wake inside the modal sizing loop, before
-/// `about_to_wait` runs again. The wake must install a queued presentation:
-/// an old extent stays withheld, and the requested extent releases it.
+/// Inside the typed size/move loop the evaluator wake installs a queued
+/// presentation before `about_to_wait` runs again. An old extent stays
+/// withheld, and the requested extent releases it. The wake does not present;
+/// a cleared withhold asks the coordinator for one paint.
 #[test]
 fn modal_resize_wake_installs_the_matching_presentation() {
     let comms = ThreadComms::new();
@@ -2099,6 +2100,10 @@ fn modal_resize_wake_installs_the_matching_presentation() {
         );
         window.render.note_native_resize(800, 1000);
         assert!(window.render.native_resize_withheld());
+        window
+            .render
+            .native_size_move
+            .force(super::native_size_move::NativeSizeMove::InLoop);
     }
 
     emacs
@@ -2148,10 +2153,10 @@ fn modal_resize_wake_installs_the_matching_presentation() {
     }
 }
 
-/// Win32's modal sizing loop delivers `WM_PAINT` as `RedrawRequested` while
-/// `about_to_wait` is not running. That paint has to install a queued
-/// presentation; otherwise the resized swapchain keeps the previous buffer
-/// and the toolbar and mode line stretch until the button comes up.
+/// A paint inside the typed size/move loop installs a queued presentation.
+/// `about_to_wait` is not running, and the coordinator is what later draws.
+/// Outside the loop a paint does not drain, so other platforms stay on the
+/// frame-ready wake.
 #[test]
 fn modal_resize_paint_installs_the_matching_presentation() {
     let comms = ThreadComms::new();
@@ -2185,6 +2190,10 @@ fn modal_resize_paint_installs_the_matching_presentation() {
         );
         window.render.note_native_resize(800, 1000);
         assert!(window.render.native_resize_withheld());
+        window
+            .render
+            .native_size_move
+            .force(super::native_size_move::NativeSizeMove::InLoop);
     }
 
     emacs
@@ -2216,6 +2225,122 @@ fn modal_resize_paint_installs_the_matching_presentation() {
             "a paint of the requested extent releases the native resize"
         );
     }
+}
+
+/// A wake outside the size/move loop must not drain. That is the path X11,
+/// Wayland, and macOS use: ingestion stays in `about_to_wait`.
+#[test]
+fn modal_resize_wake_outside_the_size_move_loop_leaves_the_queue() {
+    let comms = ThreadComms::new();
+    let (emacs, render) = comms.split();
+    let mut app = RenderApp::new(
+        render,
+        800,
+        600,
+        "test".to_string(),
+        Arc::new(crate::render_thread::ImageRenderState::default()),
+        Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new())),
+        true,
+        #[cfg(feature = "neo-term")]
+        crate::terminal::new_shared_terminals(),
+    );
+    app.frame_windows.adopt_primary_frame_id(1);
+    {
+        let window = app
+            .frame_windows
+            .primary_window_mut()
+            .expect("primary window");
+        let mut retained = FrameGlyphBuffer::with_size(800.0, 600.0);
+        retained.presentation_id = neomacs_display_protocol::PresentationId::new(1);
+        window.render.set_current_frame(
+            Some(retained),
+            None,
+            Default::default(),
+            Default::default(),
+        );
+        window.render.note_native_resize(800, 1000);
+        assert_eq!(
+            window.render.native_size_move(),
+            super::native_size_move::NativeSizeMove::Outside
+        );
+    }
+    emacs
+        .frame_tx
+        .submit(resize_presentation(800.0, 1000.0, 2))
+        .expect("queue matching presentation");
+    winit::application::ApplicationHandler::proxy_wake_up(&mut app, &PanicLoop);
+    let window = app.frame_windows.primary_window().expect("primary window");
+    let frame = window
+        .render
+        .compositor
+        .current_frame
+        .as_ref()
+        .expect("retained presentation");
+    assert_eq!(
+        frame.presentation_id.get(),
+        1,
+        "a wake outside the size/move loop must leave the queued presentation for about_to_wait"
+    );
+    assert!(window.render.native_resize_withheld());
+}
+
+/// A paint outside the size/move loop must not drain either.
+#[test]
+fn modal_resize_paint_outside_the_size_move_loop_leaves_the_queue() {
+    let comms = ThreadComms::new();
+    let (emacs, render) = comms.split();
+    let mut app = RenderApp::new(
+        render,
+        800,
+        600,
+        "test".to_string(),
+        Arc::new(crate::render_thread::ImageRenderState::default()),
+        Arc::new((Mutex::new(Vec::new()), std::sync::Condvar::new())),
+        true,
+        #[cfg(feature = "neo-term")]
+        crate::terminal::new_shared_terminals(),
+    );
+    let window_id = winit::window::WindowId::from_raw(7);
+    app.frame_windows.adopt_primary_frame_id(1);
+    app.frame_windows.primary_winit_id = Some(window_id);
+    {
+        let window = app
+            .frame_windows
+            .primary_window_mut()
+            .expect("primary window");
+        let mut retained = FrameGlyphBuffer::with_size(800.0, 600.0);
+        retained.presentation_id = neomacs_display_protocol::PresentationId::new(1);
+        window.render.set_current_frame(
+            Some(retained),
+            None,
+            Default::default(),
+            Default::default(),
+        );
+        window.render.note_native_resize(800, 1000);
+    }
+    emacs
+        .frame_tx
+        .submit(resize_presentation(800.0, 1000.0, 2))
+        .expect("queue matching presentation");
+    winit::application::ApplicationHandler::window_event(
+        &mut app,
+        &PanicLoop,
+        window_id,
+        winit::event::WindowEvent::RedrawRequested,
+    );
+    let window = app.frame_windows.primary_window().expect("primary window");
+    let frame = window
+        .render
+        .compositor
+        .current_frame
+        .as_ref()
+        .expect("retained presentation");
+    assert_eq!(
+        frame.presentation_id.get(),
+        1,
+        "a paint outside the size/move loop must leave the queued presentation for about_to_wait"
+    );
+    assert!(window.render.native_resize_withheld());
 }
 
 /// `ActiveEventLoop` values are not constructable outside winit. This wake
