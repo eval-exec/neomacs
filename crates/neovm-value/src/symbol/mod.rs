@@ -3104,6 +3104,16 @@ impl Obarray {
         if !write.symbol().interned_global {
             return None;
         }
+        // Owners only read a forwarded projection of their own cell. This
+        // fires if `plain_untrapped_unprojected` ever accepts one: the store
+        // below would write past that projection.
+        debug_assert!(
+            !(write.symbol().flags().is_plain_untrapped_unprojected()
+                && !write.symbol().display_affecting())
+                || (!write.symbol().flags().runtime_projected()
+                    && write.symbol().redirect() == SymbolRedirect::Plainval),
+            "a plain fast store reached a projected or forwarded cell"
+        );
         let plain = write.plain_untrapped_unprojected()?;
         #[cfg(any(test, feature = "test-support"))]
         note_plain_value_slot_visit();
@@ -3125,6 +3135,16 @@ impl Obarray {
         if !write.symbol().interned_global {
             return None;
         }
+        // Owners only read a forwarded projection of their own cell. This
+        // fires if `plain_untrapped_unprojected` ever accepts one: the store
+        // below would write past that projection.
+        debug_assert!(
+            !(write.symbol().flags().is_plain_untrapped_unprojected()
+                && !write.symbol().display_affecting())
+                || (!write.symbol().flags().runtime_projected()
+                    && write.symbol().redirect() == SymbolRedirect::Plainval),
+            "a plain fast store reached a projected or forwarded cell"
+        );
         let plain = write.plain_untrapped_unprojected()?;
         #[cfg(any(test, feature = "test-support"))]
         note_plain_value_slot_visit();
@@ -3151,6 +3171,14 @@ impl Obarray {
         if !write.symbol().interned_global {
             return false;
         }
+        // Same pin as `swap_plain_untrapped_value_id`.
+        debug_assert!(
+            !(write.symbol().flags().is_plain_untrapped_unprojected()
+                && !write.symbol().display_affecting())
+                || (!write.symbol().flags().runtime_projected()
+                    && write.symbol().redirect() == SymbolRedirect::Plainval),
+            "a plain fast store reached a projected or forwarded cell"
+        );
         let Some(plain) = write.plain_untrapped_unprojected() else {
             return false;
         };

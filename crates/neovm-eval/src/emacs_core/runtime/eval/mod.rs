@@ -8297,9 +8297,17 @@ impl Context {
 
     /// Stage 2 of [`Self::assign_setq_by_id`]: SYM_ID has no lexical binding
     /// cell, so the runtime variable model takes the write.
+    ///
+    /// GNU `set_internal` (`src/data.c`) with `SYMBOL_UNTRAPPED_WRITE` and
+    /// `SYMBOL_PLAINVAL` is one flag test and `SET_SYMBOL_VAL`. That shape is
+    /// [`Self::try_set_plain_variable`]: one plain store, no alias walk, no
+    /// watcher, no buffer-local lookup. Every other shape falls through.
     #[inline(always)]
     #[doc(hidden)]
     pub fn assign_setq_dynamic_by_id(&mut self, sym_id: SymId, value: Value) -> EvalResult {
+        if self.try_set_plain_variable(sym_id, value) {
+            return Ok(value);
+        }
         let resolved_id = super::builtins::resolve_variable_alias_id(self, sym_id)?;
         if self.obarray.is_constant_id(resolved_id)
             && !self.has_local_binding_by_id(sym_id)

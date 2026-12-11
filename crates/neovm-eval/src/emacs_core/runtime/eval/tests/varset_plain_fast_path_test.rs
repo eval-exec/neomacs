@@ -151,6 +151,67 @@ fn a_plain_special_takes_the_fast_path_and_is_set() {
     }
 }
 
+/// Interpreted `setq` (`sf_setq`), not bytecode `VarSet`. The store-only path
+/// has to be the one `assign_setq_dynamic_by_id` takes for a plain special;
+/// the general path writes through `set_symbol_value_id` and does not count.
+#[test]
+fn interpreted_setq_of_a_plain_special_uses_the_store_only_path() {
+    use neovm_value::symbol::plain_value_slot_visits;
+    use neovm_value::test_support::authority::reset_plain_value_slot_visits;
+
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    ev.set_lexical_binding(true);
+    eval(&mut ev, "(defvar vfp-ispecial 0)");
+
+    reset_plain_value_slot_visits();
+    assert_eq!(eval(&mut ev, "(setq vfp-ispecial 4)"), "4");
+    assert_eq!(
+        plain_value_slot_visits(),
+        1,
+        "interpreted setq of a plain special is one plain store"
+    );
+
+    reset_plain_value_slot_visits();
+    assert_eq!(
+        eval(&mut ev, "(let ((vfp-ilex 1)) (setq vfp-ilex 2) vfp-ilex)"),
+        "2"
+    );
+    assert_eq!(
+        plain_value_slot_visits(),
+        0,
+        "a lexical setq does not write the value cell"
+    );
+    assert_eq!(eval(&mut ev, "(boundp 'vfp-ilex)"), "nil");
+
+    eval(
+        &mut ev,
+        "(progn (defvar vfp-ibase 0) (defvaralias 'vfp-ialias 'vfp-ibase))",
+    );
+    reset_plain_value_slot_visits();
+    assert_eq!(eval(&mut ev, "(setq vfp-ialias 5)"), "5");
+    assert_eq!(
+        plain_value_slot_visits(),
+        0,
+        "an alias stays on the checked path"
+    );
+    assert_eq!(eval(&mut ev, "vfp-ibase"), "5");
+
+    reset_plain_value_slot_visits();
+    let refused = eval(&mut ev, "(setq nil 1)");
+    assert!(
+        refused.contains("setting-constant") || refused.contains("SettingConstant"),
+        "{refused}"
+    );
+    assert_eq!(plain_value_slot_visits(), 0, "nil is not a plain store");
+
+    // A lambda parameter named nil is a real dynamic binding of a constant.
+    // The fast path must refuse it; the checked path performs the assignment.
+    assert_eq!(
+        eval(&mut ev, "(funcall (lambda (nil) (setq nil 8) nil) 8)"),
+        "8"
+    );
+}
+
 #[test]
 fn constants_keep_the_setting_constant_rule() {
     let mut ev = Context::new(crate::test_utils::unit_runtime());
