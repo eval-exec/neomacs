@@ -11,14 +11,15 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_INVALID_PARAMETER, ERROR_NO_TOKEN, ERROR_NOT_ALL_ASSIGNED, GetLastError,
     HANDLE, LUID,
 };
+#[cfg(any(test, feature = "test-support"))]
+use windows_sys::Win32::Security::SE_PRIVILEGE_REMOVED;
 use windows_sys::Win32::Security::{
     AdjustTokenPrivileges, GROUP_SECURITY_INFORMATION, GetFileSecurityW,
     GetSecurityDescriptorGroup, GetSecurityDescriptorOwner, GetSidSubAuthority,
     GetSidSubAuthorityCount, GetTokenInformation, ImpersonateSelf, IsValidSid, LUID_AND_ATTRIBUTES,
     LookupAccountSidW, LookupPrivilegeValueW, OWNER_SECURITY_INFORMATION, PSID, RevertToSelf,
-    SE_PRIVILEGE_ENABLED, SE_PRIVILEGE_REMOVED, SID_NAME_USE, SecurityImpersonation,
-    TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIMARY_GROUP, TOKEN_PRIVILEGES, TOKEN_QUERY, TOKEN_USER,
-    TokenPrimaryGroup, TokenUser,
+    SE_PRIVILEGE_ENABLED, SID_NAME_USE, SecurityImpersonation, TOKEN_ADJUST_PRIVILEGES,
+    TOKEN_PRIMARY_GROUP, TOKEN_PRIVILEGES, TOKEN_QUERY, TOKEN_USER, TokenPrimaryGroup, TokenUser,
 };
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentThread, OpenProcessToken, OpenThreadToken,
@@ -49,7 +50,29 @@ impl Drop for OwnedHandle {
     }
 }
 
-struct ImpersonationGuard;
+/// Per-thread impersonation. `*const ()` keeps this `!Send`: `RevertToSelf`
+/// must run on the thread that called `ImpersonateSelf`.
+struct ImpersonationGuard {
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+impl ImpersonationGuard {
+    fn new() -> Self {
+        Self {
+            _thread: std::marker::PhantomData,
+        }
+    }
+}
+
+const _: fn() = || {
+    trait AmbiguousIfSend<A> {
+        fn some_item() {}
+    }
+    impl<T: ?Sized> AmbiguousIfSend<()> for T {}
+    struct IfSend;
+    impl<T: ?Sized + Send> AmbiguousIfSend<IfSend> for T {}
+    let _ = <ImpersonationGuard as AmbiguousIfSend<_>>::some_item;
+};
 
 impl Drop for ImpersonationGuard {
     fn drop(&mut self) {
@@ -68,7 +91,10 @@ impl Drop for ImpersonationGuard {
 /// Field drop order is significant: `Drop::drop` restores `previous` through
 /// `token` first, then `token` closes via `OwnedHandle`, then `_impersonation`
 /// (if this guard impersonated self) calls `RevertToSelf()`.
-pub(crate) struct ThreadPrivilegeGuard {
+///
+/// Module-private. The only privilege window a caller can enter is
+/// [`create_symbolic_link_with_privilege`].
+struct ThreadPrivilegeGuard {
     token: OwnedHandle,
     previous: TOKEN_PRIVILEGES,
     _impersonation: Option<ImpersonationGuard>,
@@ -99,9 +125,7 @@ impl Drop for ThreadPrivilegeGuard {
 /// On failure returns the Win32 `GetLastError()` code (e.g.
 /// `ERROR_NOT_ALL_ASSIGNED` = 1300 when the account does not hold the
 /// privilege), matching GNU `src/w32.c:7307-7341`.
-pub(crate) fn try_enable_thread_privilege(
-    privilege_name: &str,
-) -> Result<ThreadPrivilegeGuard, u32> {
+fn try_enable_thread_privilege(privilege_name: &str) -> Result<ThreadPrivilegeGuard, u32> {
     if privilege_name.contains('\0') {
         return Err(ERROR_INVALID_PARAMETER);
     }
@@ -122,7 +146,7 @@ pub(crate) fn try_enable_thread_privilege(
         if err == ERROR_NO_TOKEN {
             // SAFETY: `SecurityImpersonation` is a valid impersonation level.
             if unsafe { ImpersonateSelf(SecurityImpersonation) } != 0 {
-                impersonation = Some(ImpersonationGuard);
+                impersonation = Some(ImpersonationGuard::new());
                 // SAFETY: `thread` is the current thread pseudo-handle and
                 // `raw_token` is a valid out-pointer.
                 opened = unsafe { OpenThreadToken(thread, access, 0, &mut raw_token) };
@@ -197,20 +221,29 @@ pub(crate) fn try_enable_thread_privilege(
     })
 }
 
-/// Enable `privilege_name`, run `op`, restore and revert, then read
-/// `GetLastError` when `op` returned false.
+/// Retry `CreateSymbolicLinkW` with `SeCreateSymbolicLinkPrivilege`.
+///
+/// GNU `create_symbolic_link` (`src/w32.c:1233-1242`) enables the privilege,
+/// calls `CreateSymbolicLinkW`, then `restore_privilege` and `revert_to_self`.
+/// The caller reads `GetLastError` after that (`src/w32.c:6188-6189`). This
+/// function performs that call itself. There is no caller-supplied closure, so
+/// code outside this module cannot stash an in-window `GetLastError`.
 ///
 /// A failed enable returns that Win32 code and builds no guard. After a
 /// successful enable the error is the post-drop read in
-/// [`super::privilege_window::observe_after_privilege_drop`]
-/// (`src/w32.c:1240-1242`, then `6188-6189`). `op` returns only success or
-/// failure, so an in-window last-error value cannot become this `Result`.
-pub fn retry_with_thread_privilege(
-    privilege_name: &str,
-    op: impl FnOnce() -> bool,
+/// [`super::privilege_window::observe_after_privilege_drop`].
+pub fn create_symbolic_link_with_privilege(
+    link_w: &[u16],
+    target_w: &[u16],
+    flags: u32,
 ) -> Result<(), u32> {
-    let guard = try_enable_thread_privilege(privilege_name)?;
-    let created = op();
+    use windows_sys::Win32::Storage::FileSystem::CreateSymbolicLinkW;
+
+    let guard = try_enable_thread_privilege("SeCreateSymbolicLinkPrivilege")?;
+    // SAFETY: both slices are NUL-terminated UTF-16 with no interior NULs,
+    // and they stay alive for this call. `CreateSymbolicLinkW` returns a
+    // Win32 `BOOLEAN` (`true` on success).
+    let created = unsafe { CreateSymbolicLinkW(link_w.as_ptr(), target_w.as_ptr(), flags) };
     super::privilege_window::observe_after_privilege_drop(guard, created, || {
         // SAFETY: the privilege guard has been dropped. This is the
         // post-restore last-error slot GNU reads at `w32.c:6188-6189`.
@@ -221,7 +254,8 @@ pub fn retry_with_thread_privilege(
 /// Enable `privilege_name` and restore it before returning.
 ///
 /// `true` means this thread's token holds the privilege. The guard is dropped
-/// here, so the privilege is not left enabled.
+/// here, so the privilege is not left enabled. Test-only.
+#[cfg(any(test, feature = "test-support"))]
 pub fn thread_privilege_available(privilege_name: &str) -> bool {
     try_enable_thread_privilege(privilege_name).is_ok()
 }
@@ -232,8 +266,11 @@ pub fn thread_privilege_available(privilege_name: &str) -> bool {
 /// [`try_enable_thread_privilege`] finds this thread token (no
 /// `ERROR_NO_TOKEN`) and enabling the removed privilege returns
 /// `ERROR_NOT_ALL_ASSIGNED` (1300).
+#[cfg(any(test, feature = "test-support"))]
 pub struct DeniedThreadPrivilege {
     _impersonation: ImpersonationGuard,
+    /// `*const ()` keeps `RevertToSelf` on the impersonating thread.
+    _thread: std::marker::PhantomData<*const ()>,
 }
 
 /// `ImpersonateSelf`, then `AdjustTokenPrivileges` with `SE_PRIVILEGE_REMOVED`.
@@ -241,6 +278,7 @@ pub struct DeniedThreadPrivilege {
 /// A token that does not list the privilege still counts as success: the
 /// thread token exists, and a later enable fails with `ERROR_NOT_ALL_ASSIGNED`.
 /// `ImpersonateSelf` failure returns that Win32 code.
+#[cfg(any(test, feature = "test-support"))]
 pub fn deny_thread_privilege(privilege_name: &str) -> Result<DeniedThreadPrivilege, u32> {
     if privilege_name.contains('\0') {
         return Err(ERROR_INVALID_PARAMETER);
@@ -250,10 +288,11 @@ pub fn deny_thread_privilege(privilege_name: &str) -> Result<DeniedThreadPrivile
         // SAFETY: `GetLastError` reads the calling thread's last-error slot.
         return Err(unsafe { GetLastError() });
     }
-    let impersonation = ImpersonationGuard;
+    let impersonation = ImpersonationGuard::new();
     match remove_privilege_from_current_thread_token(privilege_name) {
         Ok(()) => Ok(DeniedThreadPrivilege {
             _impersonation: impersonation,
+            _thread: std::marker::PhantomData,
         }),
         Err(err) => {
             drop(impersonation);
@@ -262,6 +301,18 @@ pub fn deny_thread_privilege(privilege_name: &str) -> Result<DeniedThreadPrivile
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+const _: fn() = || {
+    trait AmbiguousIfSend<A> {
+        fn some_item() {}
+    }
+    impl<T: ?Sized> AmbiguousIfSend<()> for T {}
+    struct IfSend;
+    impl<T: ?Sized + Send> AmbiguousIfSend<IfSend> for T {}
+    let _ = <DeniedThreadPrivilege as AmbiguousIfSend<_>>::some_item;
+};
+
+#[cfg(any(test, feature = "test-support"))]
 fn remove_privilege_from_current_thread_token(privilege_name: &str) -> Result<(), u32> {
     let access = TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES;
     // SAFETY: `GetCurrentThread()` returns a pseudo-handle valid for the

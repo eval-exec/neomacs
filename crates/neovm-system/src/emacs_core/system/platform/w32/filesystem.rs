@@ -13,9 +13,9 @@
 //! - selects `SYMBOLIC_LINK_FLAG_DIRECTORY` when the target is an existing
 //!   directory (probed relative to the link's parent when relative) or ends in
 //!   a directory separator;
-//! - retries once through `w32_security::retry_with_thread_privilege`, which
-//!   enables `SeCreateSymbolicLinkPrivilege`, runs the call, restores, and
-//!   only then reads `GetLastError`;
+//! - retries once through `w32_security::create_symbolic_link_with_privilege`,
+//!   which enables `SeCreateSymbolicLinkPrivilege`, calls `CreateSymbolicLinkW`
+//!   itself, restores, and only then reads `GetLastError`;
 //! - maps Win32 `GetLastError()` codes with the exact switch from
 //!   `src/w32.c:6190-6220`, read only after the privilege guard has dropped
 //!   (`src/w32.c:1240-1242`, then `6188-6196`).
@@ -218,40 +218,21 @@ pub(crate) fn symlink(target: &str, link_path: &Path) -> Result<(), i32> {
 
     // GNU reads `GetLastError` only after `restore_privilege` and
     // `revert_to_self` (`src/w32.c:1240-1242`, then `6188-6196`).
-    // `retry_with_thread_privilege` performs that read. A successful enable
-    // whose retry still fails leaves `ERROR_SUCCESS` (0 -> `EEXIST`). A failed
-    // enable returns the captured `AdjustTokenPrivileges` code (1300 ->
-    // `EPERM`). Both branches are that one rule.
-    match create_symbolic_link_after_privilege(&link_w, &target_w, effective_flags) {
+    // `create_symbolic_link_with_privilege` performs that call and that read.
+    // A successful enable whose retry still fails leaves `ERROR_SUCCESS`
+    // (0 -> `EEXIST`). A failed enable returns the captured
+    // `AdjustTokenPrivileges` code (1300 -> `EPERM`). Both branches are that
+    // one rule.
+    match neovm_value::system_vocab::w32_security::create_symbolic_link_with_privilege(
+        &link_w,
+        &target_w,
+        effective_flags,
+    ) {
         Ok(()) => return Ok(()),
         Err(code) => w32err = code,
     }
 
     Err(map_symlink_win32_error(w32err))
-}
-
-/// Retry `CreateSymbolicLinkW` with `SeCreateSymbolicLinkPrivilege`.
-///
-/// The enable, the call, the restore, and the post-restore `GetLastError`
-/// read all live in `retry_with_thread_privilege` (`src/w32.c:1240-1242`,
-/// then `6188-6189`). This function cannot read the last-error slot itself.
-#[cfg(windows)]
-fn create_symbolic_link_after_privilege(
-    link_w: &[u16],
-    target_w: &[u16],
-    flags: u32,
-) -> Result<(), u32> {
-    use windows_sys::Win32::Storage::FileSystem::CreateSymbolicLinkW;
-
-    neovm_value::system_vocab::w32_security::retry_with_thread_privilege(
-        "SeCreateSymbolicLinkPrivilege",
-        || {
-            // SAFETY: both buffers are NUL-terminated UTF-16 with no interior
-            // NULs, and they stay alive for this call. The closure returns
-            // only whether the call succeeded.
-            unsafe { CreateSymbolicLinkW(link_w.as_ptr(), target_w.as_ptr(), flags) }
-        },
-    )
 }
 
 /// Windows lstat identity fields (`st_nlink`, `st_ino`, `st_dev`) obtained
