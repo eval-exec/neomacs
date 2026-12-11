@@ -200,6 +200,35 @@ impl DisplayRowVerticalMetrics {
         row.ascent_px = row.ascent_px.max(glyph_ascent);
         row.height_px = (row.ascent_px + row_descent.max(glyph_descent)).max(1.0);
     }
+
+    /// Install this glyph as the whole text-row extent.
+    ///
+    /// GNU clears `it->max_ascent` and `it->max_descent` at the start of a
+    /// display line (`src/xdisp.c:3936`) and then takes the max of each
+    /// produced glyph (`src/xdisp.c:34356-34357`). `window_text_pixel_size`
+    /// reports that sum (`src/xdisp.c:12005`). The frame default is the
+    /// height of an empty line, not a floor under a shorter glyph font.
+    /// Later glyphs still go through [`Self::include_in_row`].
+    pub(crate) fn replace_text_row_seed(self, row: &mut GlyphRow) {
+        if self.height_px <= 0.0 {
+            return;
+        }
+        row.height_px = self.height_px.max(1.0);
+        row.ascent_px = self.ascent_px.max(0.0);
+    }
+}
+
+/// A text row still showing the frame seed has no produced glyph and no
+/// geometry-only omitted extent. The next positive glyph replaces that seed.
+fn text_row_frame_seed_is_unclaimed(row: &GlyphRow, area_index: usize, before_len: usize) -> bool {
+    row.role == GlyphRowRole::Text
+        && before_len == 0
+        && !row.omitted_visible_extents.has_any()
+        && row
+            .glyphs
+            .iter()
+            .enumerate()
+            .all(|(index, glyphs)| index == area_index || glyphs.is_empty())
 }
 
 fn display_row_glyph_count(row: &GlyphRow) -> usize {
@@ -3136,9 +3165,18 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                         .unwrap_or(self.writer.layout.height_px);
                     let offset = item_layout.vertical_offset_px(ref_h);
                     if let Some(vmetrics) = glyph_vertical {
-                        vmetrics
-                            .with_vertical_offset(offset)
-                            .include_in_row(self.writer.row);
+                        let adjusted = vmetrics.with_vertical_offset(offset);
+                        // Geometry-only rows omit the glyphs, so the same
+                        // first-glyph replacement `apply_item_layout_since`
+                        // applies to a full row has to happen before
+                        // `record_metrics` marks the seed as claimed.
+                        if self.writer.row.role == GlyphRowRole::Text
+                            && !display_row_has_glyphs(self.writer.row)
+                        {
+                            adjusted.replace_text_row_seed(self.writer.row);
+                        } else {
+                            adjusted.include_in_row(self.writer.row);
+                        }
                         self.writer.row.omitted_visible_extents.record_metrics(
                             vmetrics.height_px,
                             vmetrics.ascent_px,
@@ -4047,6 +4085,10 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
         // Read one glyph's metrics before mutating the row extent. Keeping
         // those borrows separate avoids allocating a temporary vector for
         // every emitted character, while preserving the accumulation order.
+        // The first produced glyph on a text row replaces the frame seed
+        // (`src/xdisp.c:3936`, `src/xdisp.c:34356`). Chrome rows keep the
+        // layout floor. A later glyph only raises ascent and descent.
+        let mut replace_seed = text_row_frame_seed_is_unclaimed(self.row, area_index, before_len);
         for index in before_len..self.row.glyphs[area_index].len() {
             let metrics = {
                 let glyph = &self.row.glyphs[area_index][index];
@@ -4054,7 +4096,12 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
                     .map(|metrics| metrics.with_vertical_offset(glyph.vertical_offset_px))
             };
             if let Some(metrics) = metrics {
-                metrics.include_in_row(self.row);
+                if replace_seed {
+                    metrics.replace_text_row_seed(self.row);
+                    replace_seed = false;
+                } else {
+                    metrics.include_in_row(self.row);
+                }
             }
         }
     }
