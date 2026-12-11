@@ -11,7 +11,13 @@
 use super::*;
 use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerExt;
+use crate::window::display::frame_line_height;
 use crate::window::{WindowChromeLine, WindowChromePresence};
+use neovm_eval::emacs_core::eval::data::window_state::{
+    frame_config_scroll_bar_height, frame_config_scroll_bar_width, frame_default_left_fringe_width,
+    frame_default_right_fringe_width, frame_has_horizontal_scroll_bar,
+    frame_vertical_scroll_bar_side,
+};
 
 const CHROME_LINES: [WindowChromeLine; 3] = [
     WindowChromeLine::ModeLine,
@@ -49,6 +55,187 @@ fn live_chrome_presence(
 pub(super) fn frame_column_width(frame: &crate::window::Frame) -> i64 {
     WindowBodyCellSize::new(frame.char_width, frame.char_height)
         .along_whole_pixels(WindowBodyAxis::Width)
+}
+
+/// GNU's `total - occupied >= min_safe` (`window.h:670`).
+///
+/// `set_window_margins` (`window.c:8448`), `set_window_fringes`
+/// (`window.c:8535`), and both axes of `set_window_scroll_bars`
+/// (`window.c:8765`, `window.c:8793`) share this comparison. An exact
+/// remainder of `min_safe` fits. A negative remainder does not.
+pub(crate) fn fits_min_safe(total: i64, occupied: i64, min_safe: i64) -> bool {
+    match total.checked_sub(occupied) {
+        Some(rest) => rest >= min_safe,
+        None => false,
+    }
+}
+
+fn margin_pixels(window: &Window, column: i64) -> i64 {
+    match window {
+        Window::Leaf { margins, .. } => (margins.left() as i64)
+            .saturating_add(margins.right() as i64)
+            .saturating_mul(column),
+        Window::Internal { .. } => 0,
+    }
+}
+
+fn right_divider_pixels(frame: &crate::window::Frame, wid: WindowId) -> i64 {
+    if window_is_rightmost(frame, wid) {
+        0
+    } else {
+        frame.effective_divider_width(FrameDivider::Right).max(0)
+    }
+}
+
+/// Width reserved when a fringe or scroll-bar argument is nil.
+///
+/// GNU stores nil as -1 and the fit check substitutes the frame default
+/// (`window.c:8539`, `window.c:8769`, `frame.h:1335`).
+fn frame_scroll_bar_area_width(frame: &crate::window::Frame) -> i64 {
+    if frame_vertical_scroll_bar_side(frame).is_none() {
+        0
+    } else {
+        i64::from(frame_config_scroll_bar_width(frame)).max(0)
+    }
+}
+
+fn frame_scroll_bar_area_height(frame: &crate::window::Frame) -> i64 {
+    if frame_has_horizontal_scroll_bar(frame) {
+        i64::from(frame_config_scroll_bar_height(frame)).max(0)
+    } else {
+        0
+    }
+}
+
+/// GNU `set_window_margins` (`window.c:8448-8452`). The divider and the TTY
+/// separator are not part of this check.
+pub(super) fn margins_fit(
+    frames: &FrameManager,
+    fid: FrameId,
+    wid: WindowId,
+    left: usize,
+    right: usize,
+) -> bool {
+    let Some(frame) = frames.get(fid) else {
+        return false;
+    };
+    let Some(window) = frame.find_window(wid) else {
+        return false;
+    };
+    let column = frame_column_width(frame).max(1);
+    let fringes = frames
+        .window_fringes(wid)
+        .map(|(left_fringe, right_fringe, _, _)| left_fringe.max(0) + right_fringe.max(0))
+        .unwrap_or(0);
+    let scroll = frames.window_scroll_bar_area_width(wid).max(0);
+    let margin_px = (left as i64)
+        .saturating_add(right as i64)
+        .saturating_mul(column);
+    fits_min_safe(
+        window_width_pixels(window),
+        fringes.saturating_add(scroll).saturating_add(margin_px),
+        column.saturating_mul(2),
+    )
+}
+
+/// GNU `set_window_fringes` (`window.c:8535-8541`). `None` is nil, the frame
+/// default fringe. The right divider is included; a TTY never reaches this.
+pub(crate) fn fringe_widths_fit(
+    frames: &FrameManager,
+    wid: WindowId,
+    new_left: Option<i32>,
+    new_right: Option<i32>,
+) -> bool {
+    let Some(fid) = frames.find_window_frame_id(wid) else {
+        return false;
+    };
+    let Some(frame) = frames.get(fid) else {
+        return false;
+    };
+    let Some(window) = frame.find_window(wid) else {
+        return false;
+    };
+    let column = frame_column_width(frame).max(1);
+    let left_px = i64::from(new_left.unwrap_or_else(|| frame_default_left_fringe_width(frame)));
+    let right_px = i64::from(new_right.unwrap_or_else(|| frame_default_right_fringe_width(frame)));
+    let scroll = frames.window_scroll_bar_area_width(wid).max(0);
+    fits_min_safe(
+        window_width_pixels(window),
+        margin_pixels(window, column)
+            .saturating_add(scroll)
+            .saturating_add(right_divider_pixels(frame, wid))
+            .saturating_add(left_px)
+            .saturating_add(right_px),
+        column.saturating_mul(2),
+    )
+}
+
+/// GNU `set_window_scroll_bars` width check (`window.c:8765-8770`).
+/// `None` subtracts `FRAME_SCROLL_BAR_AREA_WIDTH`, which is 0 when the frame
+/// has no vertical scroll bar.
+pub(crate) fn scroll_bar_width_fits(
+    frames: &FrameManager,
+    wid: WindowId,
+    new_width: Option<i32>,
+) -> bool {
+    let Some(fid) = frames.find_window_frame_id(wid) else {
+        return false;
+    };
+    let Some(frame) = frames.get(fid) else {
+        return false;
+    };
+    let Some(window) = frame.find_window(wid) else {
+        return false;
+    };
+    let column = frame_column_width(frame).max(1);
+    let width_px = match new_width {
+        Some(width) => i64::from(width),
+        None => frame_scroll_bar_area_width(frame),
+    };
+    let fringes = frames
+        .window_fringes(wid)
+        .map(|(left_fringe, right_fringe, _, _)| left_fringe.max(0) + right_fringe.max(0))
+        .unwrap_or(0);
+    fits_min_safe(
+        window_width_pixels(window),
+        margin_pixels(window, column)
+            .saturating_add(fringes)
+            .saturating_add(right_divider_pixels(frame, wid))
+            .saturating_add(width_px),
+        column.saturating_mul(2),
+    )
+}
+
+/// GNU `set_window_scroll_bars` height check (`window.c:8793-8798`).
+///
+/// `chrome` is the tab, header, and mode lines. The bottom divider and the
+/// current horizontal bar are not subtracted. `None` is
+/// `FRAME_SCROLL_BAR_AREA_HEIGHT`.
+pub(crate) fn scroll_bar_height_fits(
+    frames: &FrameManager,
+    wid: WindowId,
+    new_height: Option<i32>,
+    chrome: i64,
+) -> bool {
+    let Some(fid) = frames.find_window_frame_id(wid) else {
+        return false;
+    };
+    let Some(frame) = frames.get(fid) else {
+        return false;
+    };
+    let Some(window) = frame.find_window(wid) else {
+        return false;
+    };
+    let bar = match new_height {
+        Some(height) => i64::from(height),
+        None => frame_scroll_bar_area_height(frame),
+    };
+    let min_safe = frame_line_height(frame).max(1);
+    fits_min_safe(
+        window_height_pixels(window),
+        chrome.max(0).saturating_add(bar),
+        min_safe,
+    )
 }
 
 /// Text-area width of a leaf window in pixels.
@@ -124,19 +311,6 @@ fn fringe_width_pixels(frames: &FrameManager, wid: WindowId) -> i64 {
         .unwrap_or(0)
 }
 
-/// Body height from live bounds and requested chrome.
-///
-/// The previous publication's text-body rectangle is not an input. A stale
-/// outer height or chrome bit must not freeze the answer.
-pub(super) fn body_height_pixels(
-    frames: &FrameManager,
-    buffers: &BufferManager,
-    fid: FrameId,
-    wid: WindowId,
-) -> Result<i64, Flow> {
-    current_body_height_pixels(frames, buffers, fid, wid)
-}
-
 /// GNU `window_box_height` uses committed bounds and currently requested chrome,
 /// not the rectangle of the previous presentation.
 pub(super) fn current_body_height_pixels(
@@ -165,6 +339,39 @@ pub(super) fn chrome_height_pixels(
     wid: WindowId,
     line: WindowChromeLine,
 ) -> Result<i64, Flow> {
+    // The publication read lives in this function, including the nested
+    // helper, so a Lisp geometry builtin cannot grow a second one. The
+    // architecture guard rejects the same tokens anywhere else under
+    // `window_cmds`.
+    fn published_window_regions<'a>(
+        frames: &'a FrameManager,
+        fid: FrameId,
+        wid: WindowId,
+    ) -> Result<Option<crate::window::geometry::PublishedWindowRegions<'a>>, Flow> {
+        let frame = frames
+            .get(fid)
+            .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
+        let Some(snapshot) = frame.redisplay_snapshot(wid) else {
+            return Ok(None);
+        };
+        Ok(snapshot
+            .regions_materialized
+            .then(|| crate::window::geometry::PublishedWindowRegions::new(&snapshot.regions)))
+    }
+
+    fn published_geometry<T>(
+        result: Result<T, crate::window::geometry::GeometryError>,
+    ) -> Result<T, Flow> {
+        result.map_err(|error| {
+            signal(
+                "error",
+                vec![Value::string(format!(
+                    "GUI geometry invariant violated: {error:?}"
+                ))],
+            )
+        })
+    }
+
     // GNU `WINDOW_{MODE,HEADER,TAB}_LINE_HEIGHT` (window.h:1020-1043) gates
     // recorded chrome heights behind live `window_wants_*_line`.
     let presence = live_chrome_presence(frames, buffers, fid, wid)?;

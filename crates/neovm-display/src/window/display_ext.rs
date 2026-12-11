@@ -3245,7 +3245,13 @@ impl DisplayFrameManagerExt for FrameManager {
         ))
     }
 
-    /// Set raw window fringe settings. Returns true when the visible fringe state changed.
+    /// Set raw window fringe settings.
+    ///
+    /// GNU `set_window_fringes` (`window.c:8533-8560`): widths are stored only
+    /// when they leave `MIN_SAFE_WINDOW_PIXEL_WIDTH`. `outside_margins` is
+    /// stored either way. `persistent` is stored only when the width fit
+    /// succeeded. The returned flag compares each requested raw width (`nil`
+    /// is -1) with the previous effective width.
     fn set_window_fringes(
         &mut self,
         window_id: WindowId,
@@ -3264,17 +3270,33 @@ impl DisplayFrameManagerExt for FrameManager {
         {
             return false;
         }
+        let (old_left, old_right, old_outside, _) = previous.unwrap_or((0, 0, false, false));
+        let fits = crate::emacs_core::window_cmds::live_geometry::fringe_widths_fit(
+            self,
+            window_id,
+            left_width,
+            right_width,
+        );
+        let new_left_raw = left_width.map(i64::from).unwrap_or(-1);
+        let new_right_raw = right_width.map(i64::from).unwrap_or(-1);
+        let mut changed = false;
         if let Some(display) = self
             .get_mut(frame_id)
             .and_then(|frame| frame.find_window_mut(window_id))
             .and_then(Window::display_mut)
         {
-            display.left_fringe_width = left_width.unwrap_or(-1);
-            display.right_fringe_width = right_width.unwrap_or(-1);
-            display.fringes_outside_margins = outside_margins;
-            display.fringes_persistent = persistent;
+            if fits {
+                display.left_fringe_width = left_width.unwrap_or(-1);
+                display.right_fringe_width = right_width.unwrap_or(-1);
+                display.fringes_persistent = persistent;
+                changed = new_left_raw != old_left || new_right_raw != old_right;
+            }
+            if outside_margins != old_outside {
+                display.fringes_outside_margins = outside_margins;
+                changed = true;
+            }
         }
-        self.window_fringes(window_id) != previous
+        changed
     }
 
     /// Return raw window scroll-bar settings plus effective area metrics.
@@ -3332,7 +3354,13 @@ impl DisplayFrameManagerExt for FrameManager {
             .unwrap_or(0)
     }
 
-    /// Set raw window scroll-bar settings. Returns true when the visible scroll-bar state changed.
+    /// Set raw window scroll-bar settings.
+    ///
+    /// GNU `set_window_scroll_bars` (`window.c:8754-8824`): each axis is
+    /// stored only when it leaves a minimum text area. A failed axis does
+    /// not roll back the other axis. `persistent` is stored only when both
+    /// axes fit. The returned flag compares the raw requested dimension
+    /// (`nil` is -1) with the previous scroll-bar area.
     fn set_window_scroll_bars(
         &mut self,
         window_id: WindowId,
@@ -3363,18 +3391,57 @@ impl DisplayFrameManagerExt for FrameManager {
         {
             next_horizontal_type = Value::NIL;
         }
+        let old_vertical = previous
+            .as_ref()
+            .map(|(_, _, vertical, _, _, _, _)| *vertical)
+            .unwrap_or(Value::T);
+        let old_horizontal = previous
+            .as_ref()
+            .map(|(_, _, _, _, _, horizontal, _)| *horizontal)
+            .unwrap_or(Value::T);
+        let old_area_width = self.window_scroll_bar_area_width(window_id);
+        let old_area_height = self.window_scroll_bar_area_height(window_id);
+        let width_fits = crate::emacs_core::window_cmds::live_geometry::scroll_bar_width_fits(
+            self, window_id, width,
+        );
+        let chrome = self
+            .get(frame_id)
+            .map(|frame| fit_scroll_bar_chrome_pixels(frame, window_id, is_minibuffer))
+            .unwrap_or(0);
+        let height_fits = crate::emacs_core::window_cmds::live_geometry::scroll_bar_height_fits(
+            self, window_id, height, chrome,
+        );
+        let new_width_raw = width.map(i64::from).unwrap_or(-1);
+        let new_height_raw = height.map(i64::from).unwrap_or(-1);
+        let mut changed = false;
+        let mut failed = false;
         if let Some(display) = self
             .get_mut(frame_id)
             .and_then(|frame| frame.find_window_mut(window_id))
             .and_then(Window::display_mut)
         {
-            display.scroll_bar_width = width.unwrap_or(-1);
-            display.vertical_scroll_bar_type = next_vertical_type;
-            display.scroll_bar_height = height.unwrap_or(-1);
-            display.horizontal_scroll_bar_type = next_horizontal_type;
-            display.scroll_bars_persistent = persistent;
+            if width_fits {
+                changed = !eq_value(&next_vertical_type, &old_vertical)
+                    || new_width_raw != old_area_width;
+                display.scroll_bar_width = width.unwrap_or(-1);
+                display.vertical_scroll_bar_type = next_vertical_type;
+            } else {
+                failed = true;
+            }
+            if height_fits {
+                changed = changed
+                    || !eq_value(&next_horizontal_type, &old_horizontal)
+                    || new_height_raw != old_area_height;
+                display.scroll_bar_height = height.unwrap_or(-1);
+                display.horizontal_scroll_bar_type = next_horizontal_type;
+            } else {
+                failed = true;
+            }
+            if !failed {
+                display.scroll_bars_persistent = persistent;
+            }
         }
-        self.window_scroll_bars(window_id) != previous
+        changed
     }
 
     fn live_window_parameters(&self, window_id: WindowId) -> Option<&[(Value, Value)]> {
@@ -3835,6 +3902,30 @@ impl DisplayFrameManagerCrateExt for FrameManager {
                 false,
             );
         }
+    }
+}
+
+/// Chrome lines subtracted by GNU's horizontal scroll-bar fit
+/// (`window.c:8793-8796`): tab, header, and mode line. A minibuffer has
+/// none. Before redisplay measures a requested line, GNU estimates one
+/// canonical line; this uses that estimate when the snapshot has no
+/// positive chrome.
+fn fit_scroll_bar_chrome_pixels(frame: &Frame, window_id: WindowId, is_minibuffer: bool) -> i64 {
+    if is_minibuffer {
+        return 0;
+    }
+    let measured = frame
+        .redisplay_snapshot(window_id)
+        .map(|snapshot| {
+            snapshot.mode_line_height.max(0)
+                + snapshot.header_line_height.max(0)
+                + snapshot.tab_line_height.max(0)
+        })
+        .unwrap_or(0);
+    if measured > 0 {
+        measured
+    } else {
+        frame.char_height.max(1.0) as i64
     }
 }
 

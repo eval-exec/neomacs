@@ -15,7 +15,7 @@ use crate::window::DisplayFrameManagerCrateExt;
 use crate::window::DisplayFrameManagerExt;
 use crate::window::WindowChromeLine;
 use crate::window::body::{WindowBodyAxis, WindowBodyCellSize, WindowBodyUnit};
-use crate::window::geometry::PublishedWindowRegions;
+
 use crate::window::{
     CombinationLimit, CursorTypeSymbol, DeleteResize, ForcedBodyRedisplay, FrameDeletion,
     FrameDeletionSelectionPolicy, FrameDivider, FrameFocusTracking, FrameFullscreen, FrameId,
@@ -41,7 +41,7 @@ use neovm_value::value::{Value, ValueKind, VecLikeType, list_to_vec};
 use std::collections::HashSet;
 use strum::{EnumString, IntoStaticStr};
 
-mod live_geometry;
+pub(crate) mod live_geometry;
 pub(crate) use live_geometry::window_body_width_pixels;
 pub use live_geometry::window_scroll_bar_box_y_and_height;
 mod redisplay_core_defaults;
@@ -3866,45 +3866,6 @@ pub fn builtin_window_top_line(
     Ok(Value::fixnum(w.top_line()))
 }
 
-fn geometry_invariant(message: impl Into<String>) -> Flow {
-    signal(
-        "error",
-        vec![Value::string(format!(
-            "GUI geometry invariant violated: {}",
-            message.into()
-        ))],
-    )
-}
-
-/// Return regions from the latest completed redisplay, independent of which
-/// presentation the renderer currently has active.
-///
-/// GNU `window-*` primitives query synchronous editor/current-matrix state;
-/// they do not wait for a compositor or renderer acknowledgement.
-fn published_window_regions<'a>(
-    frames: &'a FrameManager,
-    fid: FrameId,
-    wid: WindowId,
-) -> Result<Option<PublishedWindowRegions<'a>>, Flow> {
-    let frame = frames
-        .get(fid)
-        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    let Some(snapshot) = frame.redisplay_snapshot(wid) else {
-        return Ok(None);
-    };
-    Ok(snapshot
-        .regions_materialized
-        .then(|| PublishedWindowRegions::new(&snapshot.regions)))
-}
-
-/// Map a published-geometry validation failure to the same Lisp error the
-/// full `WindowRegions` conversion reported.
-fn published_geometry<T>(
-    result: Result<T, crate::window::geometry::GeometryError>,
-) -> Result<T, Flow> {
-    result.map_err(|error| geometry_invariant(format!("{error:?}")))
-}
-
 fn tty_batch_pixel_left(window: &Window, char_width: f32) -> i64 {
     if char_width > 0.0 {
         (window.bounds().x / char_width) as i64
@@ -4269,29 +4230,9 @@ pub fn builtin_set_window_margins(
     if current.left() == left && current.right() == right {
         return Ok(Value::NIL);
     }
-    // GNU `set_window_margins` (window.c:8445-8460) leaves the margins
+    // GNU `set_window_margins` (window.c:8448-8452) leaves the margins
     // unchanged when the new pair would leave fewer than two columns.
-    let unit = frames
-        .get(fid)
-        .map(live_geometry::frame_column_width)
-        .unwrap_or(1)
-        .max(1);
-    let pixel_width = frames
-        .get(fid)
-        .and_then(|frame| frame.find_window(wid))
-        .map(window_width_pixels)
-        .unwrap_or(0);
-    let fringes = frames
-        .window_fringes(wid)
-        .map(|(left_fringe, right_fringe, _, _)| left_fringe.max(0) + right_fringe.max(0))
-        .unwrap_or(0);
-    let scroll = frames.window_scroll_bar_area_width(wid).max(0);
-    let margin_px = (left as i64)
-        .saturating_add(right as i64)
-        .saturating_mul(unit);
-    let occupied = fringes.saturating_add(scroll).saturating_add(margin_px);
-    let min_safe = unit.saturating_mul(2);
-    if occupied > pixel_width || pixel_width - occupied < min_safe {
+    if !live_geometry::margins_fit(frames, fid, wid, left, right) {
         return Ok(Value::NIL);
     }
 
@@ -4415,9 +4356,6 @@ pub fn builtin_set_window_fringes(
     } else {
         left
     };
-    let before = frames
-        .window_fringes(wid)
-        .map(|(left, right, outside, _)| (left, right, outside));
     let changed = frames.set_window_fringes(
         wid,
         left,
@@ -4425,17 +4363,16 @@ pub fn builtin_set_window_fringes(
         args.get(3).is_some_and(|value| value.is_truthy()),
         args.get(4).is_some_and(|value| value.is_truthy()),
     );
-    let geometry_changed = frames
-        .window_fringes(wid)
-        .map(|(left, right, outside, _)| (left, right, outside))
-        != before;
     let is_gui = frames
         .find_window_frame_id(wid)
         .and_then(|frame| frames.get(frame))
         .is_some_and(|frame| frame.effective_window_system().is_some());
-    if geometry_changed && is_gui {
+    // GNU returns the window, and `Fset_window_fringes` adjusts, whenever
+    // `set_window_fringes` reports a change (window.c:8566-8606). That flag
+    // is not "the effective pixel widths differ": a nil width is the raw
+    // sentinel -1, compared with the previous effective width.
+    if changed && is_gui {
         adjust_frame_glyph_matrices(eval, fid);
-        // GNU set_window_fringes raises global ALL before apply_window_adjustment.
         eval.gnu_mark_windows_all();
         eval.gnu_mark_window_redisplay(wid);
     }
@@ -4532,11 +4469,6 @@ pub fn builtin_set_window_scroll_bars(
             vec![Value::string("Invalid type of horizontal scroll bar")],
         ));
     }
-    let before = frames.window_scroll_bars(wid).map(
-        |(width, cols, vertical, height, lines, horizontal, _)| {
-            (width, cols, vertical, height, lines, horizontal)
-        },
-    );
     let changed = frames.set_window_scroll_bars(
         wid,
         width,
@@ -4545,16 +4477,14 @@ pub fn builtin_set_window_scroll_bars(
         horizontal_type,
         args.get(5).is_some_and(|value| value.is_truthy()),
     );
-    let geometry_changed = frames.window_scroll_bars(wid).map(
-        |(width, cols, vertical, height, lines, horizontal, _)| {
-            (width, cols, vertical, height, lines, horizontal)
-        },
-    ) != before;
     let is_gui = frames
         .find_window_frame_id(wid)
         .and_then(|frame| frames.get(frame))
         .is_some_and(|frame| frame.effective_window_system().is_some());
-    if geometry_changed && is_gui {
+    // GNU `set_window_scroll_bars` (window.c:8821-8865) adjusts when its
+    // changed flag is set, including a raw -1 width compared with the
+    // current scroll-bar area.
+    if changed && is_gui {
         adjust_frame_glyph_matrices(eval, fid);
         eval.gnu_mark_window_redisplay(wid);
     }
@@ -4788,7 +4718,7 @@ fn window_body_height_for_window(
     unit: WindowBodyUnit,
     remapped: Option<WindowBodyCellSize>,
 ) -> EvalResult {
-    let pixels = live_geometry::body_height_pixels(frames, buffers, fid, wid)?;
+    let pixels = live_geometry::current_body_height_pixels(frames, buffers, fid, wid)?;
     Ok(Value::fixnum(unit.measure(
         WindowBodyAxis::Height,
         pixels,
@@ -4842,7 +4772,7 @@ pub fn builtin_window_text_height(
         WindowDomain::Live,
     )?;
     let pixelwise = args.get(1).is_some_and(|v| v.is_truthy());
-    let body = live_geometry::body_height_pixels(frames, &buffers, fid, wid)?;
+    let body = live_geometry::current_body_height_pixels(frames, &buffers, fid, wid)?;
     if pixelwise {
         Ok(Value::fixnum(body))
     } else {
@@ -10788,6 +10718,14 @@ pub fn builtin_force_window_update(
 #[cfg(test)]
 #[path = "tests/window_cmds_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/live_geometry_fit_test.rs"]
+mod live_geometry_fit_tests;
+
+#[cfg(test)]
+#[path = "tests/architecture_publication_guard_test.rs"]
+mod architecture_publication_guard_tests;
 
 #[cfg(test)]
 #[path = "tests/deleted_frame_gc_test.rs"]
