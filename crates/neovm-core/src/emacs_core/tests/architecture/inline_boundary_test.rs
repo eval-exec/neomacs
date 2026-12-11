@@ -714,6 +714,35 @@ fn owner_var_ref_detached_keeps_the_cold_never_boundary() {
 }
 
 #[test]
+fn owner_variable_arms_keep_the_cold_never_boundary() {
+    // PVM step 5b: the owner VarBind and Unbind arms are each one
+    // out-of-line call of the same shape as the VarRef arm's
+    // (`owner_var_ref_detached_keeps_the_cold_never_boundary`), for the same
+    // fat-LTO layout reason: nothing of the owner's variable work is inlined
+    // into the dispatch loop. The VarRef helper's miss path is a further
+    // cold call, so the hit path keeps no frame. Measured on the perf
+    // island, shipping build, owner Ir per loop iteration (lexical loop /
+    // defvar-read loop): miss inlined into the read helper 187.1 / 277.1;
+    // miss split out 187.1 / 270.1 (5a base 195.9 / 290.8).
+    let lines = read_source("emacs_core/runtime/bytecode/vm.rs");
+    for item in [
+        "Vm::owner_var_bind_detached",
+        "Vm::owner_plain_unbind",
+        "Vm::owner_var_ref_miss",
+    ] {
+        let found = find_item(&lines, item);
+        assert_eq!(found.len(), 1, "{item} must exist once");
+        let attributes = item_attributes(&lines, found[0]);
+        for required in ["#[cold]", "#[inline(never)]"] {
+            assert!(
+                attributes.iter().any(|attribute| attribute == required),
+                "{item} must carry {required}, got {attributes:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn saved_labeled_restrictions_keep_the_cold_drop_boundary() {
     use crate::buffer::{LabeledRestriction, SavedLabeledRestrictions, SavedRestrictionState};
 

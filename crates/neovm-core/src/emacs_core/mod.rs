@@ -596,6 +596,9 @@ mod architecture_parallel_cons_read_guard_test;
 mod architecture_cons_write_seal_guard_test;
 
 #[cfg(test)]
+#[path = "tests/architecture/detached_binding_seam_guard_test.rs"]
+mod architecture_detached_binding_seam_guard_test;
+#[cfg(test)]
 #[path = "tests/architecture/detached_snapshot_funnel_guard_test.rs"]
 mod architecture_detached_snapshot_funnel_guard_test;
 #[cfg(test)]
