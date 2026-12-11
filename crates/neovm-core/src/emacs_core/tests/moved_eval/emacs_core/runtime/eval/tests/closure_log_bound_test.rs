@@ -88,6 +88,7 @@ fn run_parent() {
         .env(MARKER_ENV, &marker)
         .env(READY_ENV, &ready)
         .env(REPORT_ENV, &report)
+        .env("NEOMACS_RUNTIME_ROOT", runtime_root_for_child())
         .env_remove("RUST_LOG");
     let mut guard = KillOnDrop(Some(command.spawn().expect("spawn closure-log child")));
 
@@ -153,6 +154,37 @@ impl Drop for KillOnDrop {
             let _ = child.wait();
         }
     }
+}
+
+/// A preflight scratch worktree has no generated `lisp/` tree. Bootstrap
+/// reads `NEOMACS_RUNTIME_ROOT`, so point the child at the nearest ancestor
+/// that already has `lisp/` and `etc/`.
+fn runtime_root_for_child() -> PathBuf {
+    if let Some(root) = std::env::var_os("NEOMACS_RUNTIME_ROOT") {
+        let path = PathBuf::from(root);
+        if is_runtime_root(&path) {
+            return path;
+        }
+    }
+    let mut starts = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        starts.push(cwd);
+    }
+    starts.push(PathBuf::from(env!("CARGO_WORKSPACE_DIR")));
+    for start in starts {
+        let mut dir = Some(start.as_path());
+        while let Some(candidate) = dir {
+            if is_runtime_root(candidate) {
+                return candidate.to_path_buf();
+            }
+            dir = candidate.parent();
+        }
+    }
+    panic!("closure-log test could not find a runtime root with lisp/ and etc/");
+}
+
+fn is_runtime_root(path: &Path) -> bool {
+    path.join("lisp/emacs-lisp/cl-loaddefs.el").is_file() && path.join("etc").is_dir()
 }
 
 fn test_filter() -> (bool, String) {
