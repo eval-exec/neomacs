@@ -6,10 +6,8 @@
 //! signatures cannot express array element types or non-null relationships;
 //! those contracts are checked here once rather than at every resolver call.
 
-use super::super::{
-    CoreTextCoverageBitmap, FontCandidateQuery, FontCandidateScope, FontSlant, FontWidth,
-    PlatformFontDesignMetrics,
-};
+use super::super::{CoreTextCoverageBitmap, FontSlant, FontWidth, PlatformFontDesignMetrics};
+use super::{CandidateQueryKey, CandidateRequiredKey, CandidateScopeKey};
 use neomacs_display_protocol::font::{FontBackendKind, FontVariationCoord, ResolvedFontIdentity};
 use objc2_core_foundation::{
     CFArray, CFCharacterSet, CFDictionary, CFMutableCharacterSet, CFNumber, CFRange, CFRetained,
@@ -112,14 +110,16 @@ pub(super) fn family_prefers_monospace(family: &str) -> bool {
         })
 }
 
-pub(super) fn candidates(query: &FontCandidateQuery) -> Vec<Candidate> {
+pub(super) fn candidates(query: &CandidateQueryKey) -> Vec<Candidate> {
+    #[cfg(test)]
+    CANDIDATE_ENUMERATIONS.with(|count| count.set(count.get() + 1));
     let Some(coverage) = CoverageFilter::new(query) else {
         return Vec::new();
     };
     let fonts = match &query.scope {
-        FontCandidateScope::Family(family) => family_fonts(family.as_str()),
-        FontCandidateScope::All => all_fonts(),
-        FontCandidateScope::NativeFallback { base_family } => {
+        CandidateScopeKey::Family(family) => family_fonts(family.as_str()),
+        CandidateScopeKey::All => all_fonts(),
+        CandidateScopeKey::NativeFallback { base_family } => {
             fallback_fonts(base_family.as_str(), query)
         }
     };
@@ -139,15 +139,17 @@ pub(super) fn candidates(query: &FontCandidateQuery) -> Vec<Candidate> {
 /// returned by `CTFontManagerCreateFontDescriptorsFromURL(url)` — keeps the
 /// exact character-set coverage CoreText attached to the listed `CTFont`.
 pub(super) fn candidates_with_coverage(
-    query: &FontCandidateQuery,
+    query: &CandidateQueryKey,
 ) -> Vec<(Candidate, Option<CoreTextCoverageBitmap>)> {
+    #[cfg(test)]
+    CANDIDATE_ENUMERATIONS.with(|count| count.set(count.get() + 1));
     let Some(coverage) = CoverageFilter::new(query) else {
         return Vec::new();
     };
     let fonts = match &query.scope {
-        FontCandidateScope::Family(family) => family_fonts(family.as_str()),
-        FontCandidateScope::All => all_fonts(),
-        FontCandidateScope::NativeFallback { base_family } => {
+        CandidateScopeKey::Family(family) => family_fonts(family.as_str()),
+        CandidateScopeKey::All => all_fonts(),
+        CandidateScopeKey::NativeFallback { base_family } => {
             fallback_fonts(base_family.as_str(), query)
         }
     };
@@ -267,6 +269,8 @@ fn all_fonts() -> Vec<CFRetained<CTFont>> {
 }
 
 fn family_fonts(family: &str) -> Vec<CFRetained<CTFont>> {
+    #[cfg(test)]
+    FAMILY_FONT_ENUMERATIONS.with(|count| count.set(count.get() + 1));
     let collection = available_collection();
     let requested_family = family;
     let family = CFString::from_str(requested_family);
@@ -315,7 +319,7 @@ fn cascade_fonts(family: &str, languages: &[String]) -> Vec<CFRetained<CTFont>> 
     descriptors.map_or_else(Vec::new, fonts_from_descriptors)
 }
 
-fn fallback_fonts(family: &str, query: &FontCandidateQuery) -> Vec<CFRetained<CTFont>> {
+fn fallback_fonts(family: &str, query: &CandidateQueryKey) -> Vec<CFRetained<CTFont>> {
     let name = CFString::from_str(family);
     // SAFETY: null is the documented identity matrix.
     let base = unsafe { CTFont::with_name(&name, 0.0, ptr::null()) };
@@ -339,7 +343,7 @@ fn fallback_fonts(family: &str, query: &FontCandidateQuery) -> Vec<CFRetained<CT
     vec![fallback]
 }
 
-fn font_supports_query_languages(font: &CTFont, query: &FontCandidateQuery) -> bool {
+fn font_supports_query_languages(font: &CTFont, query: &CandidateQueryKey) -> bool {
     if query.languages.is_empty() {
         return true;
     }
@@ -384,10 +388,8 @@ enum CoverageFilter {
 }
 
 impl CoverageFilter {
-    fn new(query: &FontCandidateQuery) -> Option<Self> {
-        if matches!(&query.required, super::super::RequiredFontCoverage::Any)
-            && query.charset_ranges.is_empty()
-        {
+    fn new(query: &CandidateQueryKey) -> Option<Self> {
+        if matches!(&query.required, CandidateRequiredKey::Any) && query.charset_ranges.is_empty() {
             return Some(Self::Any);
         }
         // SAFETY: `None` requests CoreFoundation's default allocator.
@@ -601,11 +603,29 @@ const MACFONT_LCD_SMOOTHING_RIGHT_MARGIN: f64 = 0.396;
 #[cfg(test)]
 thread_local! {
     static EXACT_CORETEXT_FACE_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static CANDIDATE_ENUMERATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static FAMILY_FONT_ENUMERATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
 pub(crate) fn exact_coretext_face_opens() -> usize {
     EXACT_CORETEXT_FACE_OPENS.get()
+}
+
+#[cfg(test)]
+pub(crate) fn candidate_enumerations_for_test() -> usize {
+    CANDIDATE_ENUMERATIONS.get()
+}
+
+#[cfg(test)]
+pub(crate) fn family_font_enumerations_for_test() -> usize {
+    FAMILY_FONT_ENUMERATIONS.get()
+}
+
+#[cfg(test)]
+pub(crate) fn reset_font_enumerations_for_test() {
+    CANDIDATE_ENUMERATIONS.with(|count| count.set(0));
+    FAMILY_FONT_ENUMERATIONS.with(|count| count.set(0));
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
