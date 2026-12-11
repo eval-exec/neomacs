@@ -100,6 +100,6 @@ fn main() {
         started: Instant::now(),
         window: None,
     };
-    let result = event_loop.run_app(app);
+    let result = event_loop.run_app(Box::new(app));
     tracing::info!("probe: run_app returned: {:?}", result);
 }
