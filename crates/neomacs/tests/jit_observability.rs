@@ -103,7 +103,7 @@ fn jit_stats_file_sink() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(report_lines(&stderr).is_empty(), "{stderr}");
-    let file = std::fs::read_to_string(Path::new(&path)).expect("report file");
+    let file = std::fs::read_to_string(&path).expect("report file");
     assert!(
         report_lines(&file)
             .iter()

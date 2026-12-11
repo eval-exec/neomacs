@@ -50,6 +50,8 @@ use neomacs_infra::config_env::ConfigEnvironment as _;
 use neomacs_tui_tests::{TuiLaunch, TuiSession, TuiTempDirectory};
 use std::ffi::OsString;
 use std::time::Duration;
+#[cfg(feature = "doom-repro")]
+use support::{read_both, send_both, wait_for_both};
 
 fn doom_launch(
     doom: &neomacs_infra::DoomEnvironment,
