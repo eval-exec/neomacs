@@ -2256,6 +2256,18 @@ fn assert_gnu_hangs_bounded(label: &str, marker: &str, form: &str) {
 /// owner), GNU hangs forever (marker-gated bounded hang check: no spurious
 /// return, no global closing flag, sibling blocked threads stay alive).
 ///
+/// The mutex case used to spin `thread-yield` at most 1000 times and then
+/// lock `m` anyway. `yield_callback` (`src/thread.c:725-731`) drops the
+/// global lock, calls `sched_yield`, and takes the same lock back, so the
+/// caller can win every yield. Under load those 1000 yields finished before
+/// the worker locked `m`, `mutex-lock` returned, and stdout was
+/// `SPURIOUS-MUTEX`. The worker now locks `m` and `condition-notify`s a gate
+/// Main is waiting on, then enters `condition-wait`. `condition-notify`
+/// holds the global lock until it returns (`src/thread.c:513-533`), so Main
+/// cannot resume until the worker reaches its own blocking wait. If
+/// `(thread--blocker w)` is not that condition variable, the form errors
+/// before the marker and never locks `m`.
+///
 /// Neomacs intentionally diverges on Main (`a9acf95e4b`, LOW 3): signals
 /// `all_threads_blocked()` on Main (retaking `condition-wait`'s mutex at its
 /// saved depth), leaves sibling blocked threads alive and waiting, and leaves
@@ -2294,18 +2306,26 @@ fn green_main_deadlock_verdict_when_last_runnable_worker_exits_diverges_from_gnu
     assert_gnu_hangs_bounded(
         "gnu-mutex-blocked-worker-exit",
         "GNU-MARKER-MUTEX",
-        r#"(let* ((m (make-mutex)) (mw (make-mutex))
+        r#"(let* ((m (make-mutex))
+                  (mw (make-mutex))
                   (cv (make-condition-variable mw))
-                  (w (make-thread (lambda ()
-                                    (mutex-lock m)
-                                    (mutex-lock mw)
-                                    (condition-wait cv)
-                                    (mutex-unlock mw)
-                                    (mutex-unlock m)))))
-             (let ((n 0))
-               (while (and (< n 1000) (not (eq (thread--blocker w) cv)))
-                 (setq n (1+ n))
-                 (thread-yield)))
+                  (gate (make-mutex))
+                  (ready (make-condition-variable gate))
+                  (w (make-thread
+                      (lambda ()
+                        (mutex-lock m)
+                        (mutex-lock mw)
+                        (mutex-lock gate)
+                        (condition-notify ready)
+                        (mutex-unlock gate)
+                        (condition-wait cv)
+                        (mutex-unlock mw)
+                        (mutex-unlock m)))))
+             (mutex-lock gate)
+             (condition-wait ready)
+             (mutex-unlock gate)
+             (unless (eq (thread--blocker w) cv)
+               (error "mutex hang setup: worker blocker is not the condition variable"))
              (make-thread (lambda () 'exit))
              (message "GNU-MARKER-MUTEX")
              (mutex-lock m)
@@ -2342,17 +2362,23 @@ fn green_main_deadlock_verdict_when_last_runnable_worker_exits_diverges_from_gnu
                           (thread-join w)))))
   (let* ((m (make-mutex)) (mw (make-mutex))
          (cv (make-condition-variable mw))
+         (gate (make-mutex))
+         (ready (make-condition-variable gate))
          (w (make-thread (lambda ()
                            (mutex-lock m)
                            (mutex-lock mw)
+                           (mutex-lock gate)
+                           (condition-notify ready)
+                           (mutex-unlock gate)
                            (condition-wait cv)
                            (mutex-unlock mw)
                            (mutex-unlock m)
                            'owner-done))))
-    (let ((n 0))
-      (while (and (< n 1000) (not (eq (thread--blocker w) cv)))
-        (setq n (1+ n))
-        (thread-yield)))
+    (mutex-lock gate)
+    (condition-wait ready)
+    (mutex-unlock gate)
+    (unless (eq (thread--blocker w) cv)
+      (error "mutex hang setup: worker blocker is not the condition variable"))
     (make-thread (lambda () 'exiting-peer))
     (setq r3 (list (condition-case e (mutex-lock m) (error (car (cdr e))))
                    (thread-live-p w)
