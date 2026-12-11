@@ -40,6 +40,7 @@ thread_local! {
     static SYNTAX_IGNORE_CAPTURE_CHECKS: Cell<usize> = const { Cell::new(0) };
     static EXPOSED_ID_LOANS: Cell<usize> = const { Cell::new(0) };
     static SUBTREE_EXPOSURE_UPDATES: Cell<usize> = const { Cell::new(0) };
+    static INTERVAL_RUN_NORMALIZATIONS: Cell<usize> = const { Cell::new(0) };
     static PROPERTY_NAME_HASH_PROBES: Cell<usize> = const { Cell::new(0) };
     static PLIST_PROVENANCE_READS: Cell<usize> = const { Cell::new(0) };
 }
@@ -1830,10 +1831,15 @@ impl IntervalTree {
         // Assign after `default()`: a struct-update expression cannot move
         // fields out of a type that implements `Drop`.
         let mut tree = Self::default();
-        tree.root = None;
-        tree.nodes = Vec::with_capacity(runs.len());
-        tree.root = tree.build_balanced(&runs, 0, runs.len(), None);
+        tree.build_normalized_runs(&runs);
         tree
+    }
+
+    /// Build into fresh storage from ordered, contiguous runs starting at zero.
+    fn build_normalized_runs(&mut self, runs: &[IntervalRun]) {
+        debug_assert!(self.nodes.is_empty());
+        self.nodes = Vec::with_capacity(runs.len());
+        self.root = self.build_balanced(runs, 0, runs.len(), None);
     }
 
     fn normalize_runs(mut runs: Vec<IntervalRun>) -> Vec<IntervalRun> {
@@ -1845,6 +1851,8 @@ impl IntervalTree {
     }
 
     fn normalize_runs_impl(runs: &mut Vec<IntervalRun>, preserve_empty: bool) -> Vec<IntervalRun> {
+        #[cfg(test)]
+        INTERVAL_RUN_NORMALIZATIONS.with(|calls| calls.set(calls.get() + 1));
         runs.retain(|run| run.start() < run.end());
         runs.sort_by_key(|run| run.start());
 
@@ -7307,7 +7315,8 @@ impl TextPropertyTable {
         // interval overlapping the range, each carrying `copy_properties` -- a
         // `Fcopy_sequence` of the plist -- with the cached flags carried over
         // (they depend only on the plist).  The intervals arrive in order and
-        // tile the range, so the tree is built straight from them.
+        // cover the stored prefix of the slice. The suffix past the tree is
+        // implicit, so it needs no additional run.
         //
         // History: this went through plist pairs, `TextPropertyPlistRun`, a
         // second cons walk, a flag re-extraction and a name-summary walk per
@@ -7338,16 +7347,24 @@ impl TextPropertyTable {
                 runs.push(run);
             }
         });
+        let mut slice = Self::new();
         if runs.is_empty() {
-            return TextPropertyTable::new();
+            return slice;
         }
-        // The slice's names are a subset of the source's: the conservative
-        // summary (false positives allowed) is shared in O(1).
-        if source_is_current {
-            Self::with_runs_and_names(runs, self.property_names.borrow().clone())
+        slice.interval_tree_present = true;
+        *slice.property_names.get_mut() = if source_is_current {
+            // A conservative source summary also covers the slice.
+            self.property_names.borrow().clone()
         } else {
-            Self::from_interval_runs_preserving_shape(runs)
+            ConservativePropertyNames::from_runs(&runs)
+        };
+        // The clip is already contiguous. Preserve its explicit nil runs
+        // unless copying cleared every plist, in which case only presence
+        // is retained.
+        if runs.iter().any(|run| !run.is_empty_plist()) {
+            slice.intervals.build_normalized_runs(&runs);
         }
+        slice
     }
 
     pub(crate) fn slice_copy_text_properties_char_range(
