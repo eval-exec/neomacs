@@ -162,6 +162,18 @@ jobs:
           fi
           ./scripts/test-linux-release-artifacts.sh "${args[@]}"
 
+      # Issue #980: dpkg-shlibdeps cannot see dlopen'd libraries. Install the
+      # package that was just built into a clean Debian 13 container, with
+      # recommendations off, and require a known state under Xvfb and in
+      # batch. Fail closed — a missing docker or a panic fails the release.
+      - name: Install the .deb in a clean Debian trixie container
+        run: |
+          case "${{ matrix.arch }}" in
+            aarch64) deb_arch=arm64 ;;
+            *) deb_arch=amd64 ;;
+          esac
+          ./scripts/ci/check-deb-trixie.sh dist/neomacs_*_"${deb_arch}".deb
+
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

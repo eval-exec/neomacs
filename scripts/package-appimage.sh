@@ -9,7 +9,9 @@ Build and package the NEO Emacs Linux AppImage.
 
 The AppImage carries the same product as the tarball, so it links GStreamer
 and linuxdeploy bundles that closure into the image. Codec plugin families
-still come from the host.
+still come from the host. Libraries the binary dlopens are not in that
+closure; this script passes each of them to linuxdeploy --library and
+fails if the build host cannot resolve one (issue #980).
 
 Options:
   --target TRIPLE Rust target triple. Defaults to x86_64-unknown-linux-gnu.
@@ -76,6 +78,8 @@ cd "$repo_root"
 
 # shellcheck source=./scripts/lib/archlib.sh
 source "$repo_root/scripts/lib/archlib.sh"
+# shellcheck source=./scripts/lib/linux-dlopen-runtime.sh
+source "$repo_root/scripts/lib/linux-dlopen-runtime.sh"
 
 dist_dir="$repo_root/dist"
 version="$(get_version)"
@@ -140,11 +144,19 @@ exec "$HERE/usr/bin/neomacs" "$@"
 APPRUN
 chmod 0755 "$appdir/AppRun"
 
+# linuxdeploy follows DT_NEEDED from --executable. The dlopen inventory is
+# invisible to that walk, so each SONAME is handed over as --library.
+dlopen_library_args=()
+for soname in "${linux_dlopen_depends_sonames[@]}" "${linux_dlopen_recommends_sonames[@]}"; do
+  dlopen_library_args+=(--library "$(linux_dlopen_resolve_soname "$soname")")
+done
+
 "$linuxdeploy" \
   --appdir "$appdir" \
   --executable "$appdir/usr/bin/neomacs" \
   --desktop-file "$desktop_file" \
-  --icon-file "$icon_file"
+  --icon-file "$icon_file" \
+  "${dlopen_library_args[@]}"
 
 env -u SOURCE_DATE_EPOCH ARCH="$appimage_arch" "$appimagetool" "$appdir" "$appimage"
 chmod 0755 "$appimage"

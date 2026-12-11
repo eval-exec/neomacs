@@ -25,6 +25,8 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$repo_root/scripts/lib/archlib.sh"
 # shellcheck source=./scripts/lib/info-manuals.sh
 source "$repo_root/scripts/lib/info-manuals.sh"
+# shellcheck source=./scripts/lib/linux-dlopen-runtime.sh
+source "$repo_root/scripts/lib/linux-dlopen-runtime.sh"
 dist_dir="$repo_root/dist"
 target_triple="x86_64-unknown-linux-gnu"
 tar_version="*"
@@ -270,6 +272,7 @@ test_appimage() {
     "$extracted/usr/bin/neomacs" "$extracted/usr/share/neomacs"
   audit_desktop_identity "$extracted/usr"
   audit_tree "$extracted"
+  assert_appimage_bundles_dlopen "$extracted"
   echo "smoke-testing $artifact"
   env -u NEOMACS_RUNTIME_ROOT \
     APPIMAGE_EXTRACT_AND_RUN=1 \
@@ -417,9 +420,65 @@ audit_maintainer_scripts() {
     "$tree/lisp (a symlink where the package has a directory)"
 }
 
+# Depends must name every library the binary dlopens while opening an X11
+# display, and Recommends the optional backends. shlibdeps cannot see them
+# (issue #980). The GStreamer plugin recommendations stay beside them.
+assert_deb_dlopen_fields() {
+  local artifact=$1 depends recommends pkg
+  depends="$(dpkg-deb -f "$artifact" Depends)"
+  recommends="$(dpkg-deb -f "$artifact" Recommends)"
+  for pkg in "${linux_dlopen_deb_depends[@]}"; do
+    if ! linux_dlopen_field_has_package "$depends" "$pkg"; then
+      echo "$artifact Depends is missing dlopen package $pkg" >&2
+      echo "Depends: $depends" >&2
+      return 1
+    fi
+  done
+  for pkg in "${linux_dlopen_deb_recommends[@]}" gstreamer1.0-plugins-base gstreamer1.0-libav; do
+    if ! linux_dlopen_field_has_package "$recommends" "$pkg"; then
+      echo "$artifact Recommends is missing $pkg" >&2
+      echo "Recommends: $recommends" >&2
+      return 1
+    fi
+  done
+}
+
+assert_rpm_dlopen_sonames() {
+  local artifact=$1 bits requires recommends soname
+  bits="$(linux_dlopen_rpm_bits "$target_triple")"
+  requires="$(rpm -qp --requires "$artifact")"
+  recommends="$(rpm -qp --recommends "$artifact")"
+  for soname in "${linux_dlopen_depends_sonames[@]}"; do
+    if ! grep -Fxq -- "${soname}${bits}" <<<"$requires"; then
+      echo "$artifact is missing Requires ${soname}${bits}" >&2
+      printf '%s\n' "$requires" >&2
+      return 1
+    fi
+  done
+  for soname in "${linux_dlopen_recommends_sonames[@]}"; do
+    if ! grep -Fxq -- "${soname}${bits}" <<<"$recommends"; then
+      echo "$artifact is missing Recommends ${soname}${bits}" >&2
+      printf '%s\n' "$recommends" >&2
+      return 1
+    fi
+  done
+}
+
+assert_appimage_bundles_dlopen() {
+  local extracted=$1 soname found
+  for soname in "${linux_dlopen_depends_sonames[@]}" "${linux_dlopen_recommends_sonames[@]}"; do
+    found="$(find "$extracted" -name "$soname" -print -quit)"
+    if [[ -z $found ]]; then
+      echo "AppImage is missing bundled $soname under $extracted" >&2
+      return 1
+    fi
+  done
+}
+
 test_deb() {
   local artifact root
   artifact="$(find_one Debian-package "neomacs_*_${deb_arch}.deb")"
+  assert_deb_dlopen_fields "$artifact"
   dpkg-deb --fsys-tarfile "$artifact" | audit_root_ownership "$artifact" -
   audit_maintainer_scripts "$artifact"
   root="$work_dir/deb"
@@ -454,6 +513,7 @@ test_rpm() {
     echo "no Fedora provides that symbol version; build the RPM on the target distro" >&2
     return 1
   fi
+  assert_rpm_dlopen_sonames "$artifact"
   root="$work_dir/rpm"
   mkdir -p "$root"
   rpm2cpio "$artifact" | (
