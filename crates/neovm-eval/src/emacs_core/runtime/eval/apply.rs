@@ -6444,7 +6444,7 @@ fn walk_lambda_formals(
 /// `maybe_quit` or anything else that can run Lisp without rooting the
 /// environment first.
 #[inline(always)]
-fn bind_lexical_formals(
+pub(super) fn bind_lexical_formals(
     env: Value,
     fun: Value,
     arglist: Value,

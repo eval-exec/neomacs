@@ -1612,6 +1612,10 @@ impl InterpreterFrameAuxStack {
         &mut self.current
     }
 
+    /// Always inline. An outlined copy on the inactive verified driver was
+    /// the bytecode-call-loop regression with ITU off: the helper is the
+    /// iterative `Bcall` path, and a call boundary there is paid per call.
+    #[inline(always)]
     #[doc(hidden)]
     pub fn suspend_current(&mut self, depth: InterpreterDriverDepth) {
         if self.current_occupancy == InterpreterFrameAuxOccupancy::KnownEmpty {
@@ -1628,6 +1632,9 @@ impl InterpreterFrameAuxStack {
         self.current_occupancy = InterpreterFrameAuxOccupancy::KnownEmpty;
     }
 
+    /// Always inline. Same reason as `suspend_current`: the ordinary
+    /// `Breturn` must not pay an outlined call when ITU is off.
+    #[inline(always)]
     #[doc(hidden)]
     pub fn restore_current(&mut self, depth: InterpreterDriverDepth) {
         if self
@@ -6197,9 +6204,49 @@ impl<'a> Vm<'a> {
             && Self::resume_trusts_stack_proof(func, next, post, 0)
     }
 
+    /// One active-frame load, then the matching body.
+    ///
+    /// `run_loop_tracked::<false>` owns setup and the inlined inactive
+    /// driver. Iterative calls stay there and do not load `active_frames`.
+    /// The `<true>` body is only entered when a hidden frame is already live.
     #[inline(never)]
     #[doc(hidden)]
     fn run_loop(
+        &mut self,
+        entry_func: &ByteCodeFunction,
+        frame_base: usize,
+        pc: &mut usize,
+        handlers: &mut HandlerStack,
+        bind_stack: &mut BindStack,
+        #[cfg_attr(not(feature = "jit"), allow(unused_variables))] entry_osr_tried: bool,
+        trust_stack_proof: bool,
+    ) -> EvalResult {
+        if self.ctx.itu.active_frames_is_empty() {
+            self.run_loop_tracked::<false>(
+                entry_func,
+                frame_base,
+                pc,
+                handlers,
+                bind_stack,
+                entry_osr_tried,
+                trust_stack_proof,
+            )
+        } else {
+            self.run_loop_tracked::<true>(
+                entry_func,
+                frame_base,
+                pc,
+                handlers,
+                bind_stack,
+                entry_osr_tried,
+                trust_stack_proof,
+            )
+        }
+    }
+
+    #[inline(never)]
+    #[doc(hidden)]
+    fn run_loop_tracked<const ITU_TRACK: bool>(
         &mut self,
         entry_func: &ByteCodeFunction,
         frame_base: usize,
@@ -6271,22 +6318,14 @@ impl<'a> Vm<'a> {
             stacks.suspended,
         );
 
-        // Select ITU tracking from actual activation, not the process mode.
-        // An ITU activation enters a nested VM and pops before this driver
-        // resumes; iterative bytecode calls do not push ITU activations. Thus
-        // this entry fact remains valid through calls, returns and cleanup.
-        // Inactive drivers erase both call-site tracking hooks at compile time.
-        // An ITU-3 entry guard can reuse this same activation classification.
-        let itu_active = !self.ctx.itu.active_frames_is_empty();
-        // VERIFIED removes per-push capacity guards using `verify_stack_effects`.
-        // Checked serial, verified serial and verified owner drivers each have
-        // active/inactive instances. Only inactive verified serial is inlined
-        // into run_loop; all three active copies stay behind the boundary below.
-        // The checked monomorph is a separate cold function. Inlining both
-        // into `run_loop` was one spill of the verified fetch; after the
-        // split the fetch still reloads the ops pointer and rematerializes
-        // the jump table. The verified driver stays inlined here.
-        let result = if itu_active {
+        // `ITU_TRACK` is the entry classification. An activation enters a
+        // nested VM and pops before this driver resumes; iterative bytecode
+        // calls do not push activations, so the monomorph stays valid across
+        // Bcall and Breturn. The false monomorph does not load
+        // `active_frames` and inlines the inactive verified driver next to
+        // this setup. Checked, owner, and ITU-active copies stay out of line
+        // so they do not compete for the verified fetch.
+        let result = if ITU_TRACK {
             if owner_mode {
                 self.run_itu_interpreter::<true, true>(
                     &mut callers,
@@ -6328,12 +6367,13 @@ impl<'a> Vm<'a> {
         result
     }
 
-    /// Checked driver, out of line from `run_loop`.
+    /// Checked driver, out of line from `run_loop_tracked`.
     ///
     /// `#[inline(always)]` on `run_interpreter_driver` still inlines this
-    /// monomorph into this function. It must not be inlined into `run_loop`:
-    /// the verified fetch keeps the ops pointer and the jump table in
-    /// registers only when the checked copy is not competing for them.
+    /// monomorph into this function. It must not be inlined into
+    /// `run_loop_tracked`: the verified fetch keeps the ops pointer and the
+    /// jump table in registers only when the checked copy is not competing
+    /// for them.
     #[inline(never)]
     #[cold]
     fn run_checked_interpreter(
@@ -6346,7 +6386,7 @@ impl<'a> Vm<'a> {
     }
 
     /// Owner-mode driver (INTERPRETER-r0 step 1), out of line from
-    /// `run_loop` for the same reason as the checked driver: the serial
+    /// `run_loop_tracked` for the same reason as the checked driver: the serial
     /// verified fetch keeps its registers only when no other copy competes.
     #[inline(never)]
     fn run_owner_interpreter(
@@ -6519,12 +6559,32 @@ impl<'a> Vm<'a> {
             let ops_len = ops.len();
             let ops_ptr = ops.as_ptr();
             let mut pc_local = callers.active().pc();
+            // `ITU_ACTIVE` is const. The false monomorph must not keep a
+            // runtime Option test on the opcode or frame path.
+            let itu_source_depth = if ITU_ACTIVE {
+                if callers.suspended_len() == 0 {
+                    self.ctx
+                        .bc_frames
+                        .last()
+                        .filter(|frame| frame.base == frame_base)
+                        .and_then(|frame| self.ctx.itu.vm_source_depth(frame_base, frame.fun))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             // F-I2 must visit every original instruction, including handlers
             // ordinarily combined by the straight-line dispatch shortcuts.
             #[cfg(any(test, feature = "test-support"))]
             let allow_skip_ops = !resumed_chain_probe::armed();
             #[cfg(not(any(test, feature = "test-support")))]
             let allow_skip_ops = true;
+            let allow_skip_ops = if ITU_ACTIVE {
+                allow_skip_ops && itu_source_depth.is_none()
+            } else {
+                allow_skip_ops
+            };
             let mut quitcounter = *driver_quitcounter;
             // OSR (on-stack replacement): once a hot loop is detected at a backward
             // branch, transfer the rest of this interpreted call into native code at
@@ -6909,6 +6969,7 @@ impl<'a> Vm<'a> {
                             // switch, then the heat load.
                             #[cfg(feature = "jit")]
                             if !osr_tried
+                                && (!ITU_ACTIVE || itu_source_depth.is_none())
                                 && crate::emacs_core::jit::jit_osr_on()
                                 && func.jit_runtime().is_hot()
                             {
@@ -7102,6 +7163,16 @@ impl<'a> Vm<'a> {
                         // constant pool never shrinks. GNU's Bconstant is the
                         // same unchecked vector read.
                         let value = unsafe { *constants.get_unchecked(*idx as usize) };
+                        if ITU_ACTIVE
+                            && let Some((_, frame)) = &itu_source_depth
+                            && let Some(source) = frame.source_constant_at(pc_local - 1)
+                        {
+                            self.ctx.itu.vm_note_call_pc(frame_base, pc_local - 1);
+                            release_bytecode_frame(self.ctx, bc_position);
+                            let result = vm_try!(source.evaluate(self.ctx, value));
+                            stk_push!(result);
+                            continue;
+                        }
                         stk_push!(value);
 
                         // GNU's threaded interpreter executes Bconstant and
@@ -7145,6 +7216,15 @@ impl<'a> Vm<'a> {
                     Op::Nil => stk_push!(Value::NIL),
                     Op::True => stk_push!(Value::T),
                     Op::Pop => {
+                        if ITU_ACTIVE
+                            && self.ctx.itu_request_statement_resume(
+                                frame_base,
+                                pc_local - 1,
+                                constants,
+                            )
+                        {
+                            return_value!(Value::NIL);
+                        }
                         debug_assert!(
                             !VERIFIED || depth!(frame_base) > 0,
                             "verified bytecode underflowed its proven stack depth"
@@ -7988,6 +8068,29 @@ impl<'a> Vm<'a> {
                     // unsigned byte `quitcounter` is incremented only for backward
                     // jumps, and `maybe_gc(); maybe_quit();` runs when it wraps.
                     Op::Goto(addr) => {
+                        if ITU_ACTIVE
+                            && let Some((entry_depth, frame)) = &itu_source_depth
+                            && let Some(event) = frame.source_depth_at(pc_local - 1)
+                        {
+                            use crate::emacs_core::eval::ItuSourceDepth;
+                            match event {
+                                ItuSourceDepth::Enter { parent } => {
+                                    self.ctx.depth = entry_depth + parent;
+                                    if self.ctx.depth < self.ctx.max_depth
+                                        && !self.ctx.obarray.max_lisp_eval_depth_localized()
+                                    {
+                                        self.ctx.depth += 1;
+                                    } else {
+                                        self.ctx.itu.vm_note_call_pc(frame_base, pc_local - 1);
+                                        release_bytecode_frame(self.ctx, bc_position);
+                                        vm_try!(self.ctx.enter_interpreted_eval_depth());
+                                    }
+                                }
+                                ItuSourceDepth::Restore { depth } => {
+                                    self.ctx.depth = entry_depth + depth;
+                                }
+                            }
+                        }
                         branch_to!(*addr as usize);
                     }
                     Op::GotoIfNil(addr) => {
@@ -9210,9 +9313,15 @@ impl<'a> Vm<'a> {
                             .bind_stack
                             .push(self.ctx.specpdl.len());
                         let lexenv = self.ctx.lexenv;
+                        let eval_depth = if ITU_ACTIVE && itu_source_depth.is_some() {
+                            std::num::NonZeroUsize::new(self.ctx.depth)
+                        } else {
+                            None
+                        };
                         self.ctx.push_specpdl_with(|| SpecBinding::UnwindProtect {
                             forms: cleanup,
                             lexenv,
+                            eval_depth,
                         });
                     }
                     Op::Throw => {

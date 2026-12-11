@@ -21,7 +21,7 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: 1
-      NEOVM_ORACLE_MODE: snapshot
+      NEOVM_ORACLE_MODE: ${{ inputs.suite == 'oracle' && 'verify' || 'snapshot' }}
       NEOVM_BINARY_PATH: ${{ github.workspace }}/target/release-fast/neomacs
       NEOMACS_TUI_NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
       NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
@@ -63,10 +63,9 @@ jobs:
       - name: Install suite dependencies
         run: scripts/ci/setup-linux.sh "$LINUX_PROFILE"
 
-      # TUI comparisons and native grammar oracle cases require pinned GNU, and
-      # so do the neovm-core parity tests that spawn it directly (gdm_region,
-      # diagnostic_symbols). Other oracle cases continue to use their
-      # snapshot-mode policy.
+      # The setup action attests GNU before the oracle shards compare live
+      # results. TUI comparisons and direct core parity tests use the same
+      # pinned install.
       - name: Set up GNU Emacs oracle
         if: inputs.suite == 'core' || inputs.suite == 'tui' || inputs.suite == 'oracle'
         uses: ./.github/actions/setup-gnu-emacs
@@ -75,8 +74,8 @@ jobs:
       # emacs-mirror checkout; it does not read PATH, so the action's PATH
       # export is invisible to it. Point it at the same pinned build the
       # oracle and tui suites run against.
-      - name: Point the core oracle helper at the pinned GNU build
-        if: inputs.suite == 'core'
+      - name: Point the oracle helpers at the pinned GNU build
+        if: inputs.suite == 'core' || inputs.suite == 'oracle'
         run: echo "NEOVM_FORCE_ORACLE_PATH=/opt/gnu-emacs-oracle/bin/emacs" >> "$GITHUB_ENV"
 
       - name: Set up Rust tooling
@@ -108,9 +107,11 @@ jobs:
         if: inputs.suite == 'core'
         run: cargo fetch --locked
 
-      - name: Configure libfaketime for oracle tests
+      - name: Configure ITU-on oracle verification
         if: inputs.suite == 'oracle'
         run: |
+          echo "NEOVM_ITU=on" >> "$GITHUB_ENV"
+          echo "NEOVM_ITU_TRIGGER=hybrid" >> "$GITHUB_ENV"
           libfaketime_so="$(dpkg -L libfaketime | grep -E '/libfaketime\.so\.1$' | head -n 1)"
           test -n "$libfaketime_so"
           echo "NEOVM_LIBFAKETIME_SO=$libfaketime_so" >> "$GITHUB_ENV"
@@ -148,12 +149,19 @@ jobs:
           NEOMACS_TUI_RECORD: ${{ inputs.suite == 'tui' && 'on' || 'off' }}
           NEOMACS_TUI_RECORD_DELAY_MS: "0"
         run: |
+          threads=()
+          if [ "$NEOVM_ORACLE_MODE" = verify ]; then
+            # A live comparison runs GNU and Neo. Bound concurrency to the
+            # runner's CPU count so minimax has time within its own watchdog.
+            threads=(--test-threads num-cpus --no-tests fail)
+          fi
           python3 scripts/with-oracle-zygotes.py cargo nextest run \
             --archive-file neomacs-workspace-tests.tar.zst \
             --extract-to "$TMPDIR/nextest" \
             -E "$NEXTEST_FILTER" \
             --workspace-remap "$GITHUB_WORKSPACE" \
             --partition slice:${{ matrix.partition }}/20 \
+            "${threads[@]}" \
             --no-fail-fast
 
       - name: Upload TUI recordings

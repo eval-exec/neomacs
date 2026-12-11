@@ -26,11 +26,12 @@ pub(crate) mod write_state;
 pub use write_state::WorldItuSinkStats;
 pub(crate) use write_state::WorldItuWriteState;
 
+use super::apply::bind_lexical_formals;
 use super::{Context, SpecBinding};
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use cache::{CompiledEntry, CompiledInvalidation, ItuCache, ItuKey};
 use eligibility::{HYBRID_LOOP_SCAN_CAP, ItuBindingMode, is_empty_lexical_env};
-use frame_map::{ItuActiveFrame, ItuFrameMap, ItuInlinedFault};
+use frame_map::{ItuActiveFrame, ItuBodyResume, ItuFrameMap, ItuInlinedFault};
 use neovm_value::error::{EvalResult, LispCondition, signal};
 use neovm_value::intern::{SymId, intern};
 use neovm_value::tagged::value::TAG_MASK;
@@ -38,6 +39,9 @@ use neovm_value::value::Value;
 use smallvec::SmallVec;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
+use write_state::ProtoGenId;
+
+const CAPTURE_ENV_SLOT: u16 = 0;
 
 // ---------------------------------------------------------------------------
 // Knobs: NEOVM_ITU and NEOVM_ITU_TRIGGER
@@ -169,6 +173,7 @@ pub struct ItuStats {
     pub epoch_invalidations: u64,
     pub evictions: u64,
     pub reconstructed_frames: u64,
+    pub statement_resumes: u64,
 }
 
 /// `Context`-owned ITU state (stored behind `Box<ItuState>` on `Context`).
@@ -282,6 +287,22 @@ impl ItuState {
             frame.active_pc = Some(call_pc);
             frame.inlined_fault = None;
         }
+    }
+
+    pub(crate) fn vm_source_depth(
+        &self,
+        frame_base: usize,
+        func_value: Value,
+    ) -> Option<(usize, Arc<ItuFrameMap>)> {
+        self.active_frames
+            .iter()
+            .rev()
+            .find(|frame| {
+                frame.bc_frame_base == Some(frame_base)
+                    && frame.hidden_bc_bits == func_value.bits()
+                    && frame.frame_map.has_source_operations()
+            })
+            .map(|frame| (frame.entry_depth, Arc::clone(&frame.frame_map)))
     }
 
     /// Record an arithmetic slow-path fault candidate right before
@@ -472,6 +493,16 @@ impl Context {
         false
     }
 
+    fn itu_formal_bindings_may_reenter(&self, frame_map: &ItuFrameMap) -> bool {
+        // A dynamic specbind can run a watcher before operand zero. Enter
+        // through the source interpreter if it can change the active body.
+        frame_map.dynamic_formals.iter().any(|&symbol| {
+            self.obarray
+                .indirect_variable_id(symbol)
+                .is_none_or(|target| self.watchers.has_watchers(target))
+        })
+    }
+
     /// Whether active signal/debugger hooks warrant running the hidden bytecode
     /// on Tier-0 VM (so every `Op::Call` and faulting op preserves exact PC &
     /// `bc_buf` slots) instead of an opaque native JIT leaf.
@@ -525,12 +556,7 @@ impl Context {
         if !self.itu.engaged() {
             return None;
         }
-        let mode = match env {
-            None => ItuBindingMode::Dynamic,
-            Some(e) if is_empty_lexical_env(e) => ItuBindingMode::LexicalEmptyEnv,
-            Some(_) => return None, // Captured lexical env handled in ITU-4.
-        };
-        self.itu_dispatch_core(func_value, arglist, body, mode, ItuCallArgs::Slice(args))
+        self.itu_dispatch_core(func_value, arglist, body, env, ItuCallArgs::Slice(args))
     }
 
     /// Attempt to serve an interpreted closure call whose arguments sit on
@@ -547,14 +573,11 @@ impl Context {
         if !self.itu.engaged() {
             return None;
         }
-        if !is_empty_lexical_env(env) {
-            return None;
-        }
         self.itu_dispatch_core(
             func_value,
             arglist,
             body,
-            ItuBindingMode::LexicalEmptyEnv,
+            Some(env),
             ItuCallArgs::BcStack { first_arg, nargs },
         )
     }
@@ -564,9 +587,21 @@ impl Context {
         func_value: Value,
         arglist: Value,
         body: Value,
-        binding_mode: ItuBindingMode,
+        env: Option<Value>,
         call_args: ItuCallArgs<'_>,
     ) -> Option<EvalResult> {
+        let (binding_mode, captured) = match env {
+            None => (ItuBindingMode::Dynamic, None),
+            Some(env) if is_empty_lexical_env(env) => (
+                ItuBindingMode::LexicalEmptyEnv,
+                Some(ItuCapturedCall { arglist, env }),
+            ),
+            Some(env) if env.is_cons() => (
+                ItuBindingMode::LexicalCaptured,
+                Some(ItuCapturedCall { arglist, env }),
+            ),
+            Some(_) => return None,
+        };
         let itu_mode = self.itu.mode();
         self.itu.stats.calls_seen += 1;
 
@@ -601,16 +636,22 @@ impl Context {
                 let max_args = entry.max_args;
                 let uses_unwind_protect = entry.uses_unwind_protect;
                 let pin_vm = entry.pin_vm;
+                let proto_id = entry.proto.id;
                 let frame_map = Arc::clone(&entry.frame_map);
+                if self.itu_formal_bindings_may_reenter(&frame_map) {
+                    self.itu.stats.guard_bypasses += 1;
+                    return None;
+                }
                 return Some(self.itu_execute_hidden(
                     func_value,
                     key,
-                    binding_mode,
+                    captured,
                     hidden_bc,
                     min_args,
                     max_args,
                     uses_unwind_protect,
                     pin_vm,
+                    proto_id,
                     frame_map,
                     call_args,
                 ));
@@ -720,6 +761,7 @@ impl Context {
 
         let world_itu = self.obarray.itu_write_state();
         let proto = world_itu.register_proto(watched_addrs);
+        let proto_id = proto.id;
 
         let entry = CompiledEntry {
             hidden_bc_value: hidden_bc,
@@ -745,16 +787,21 @@ impl Context {
         if itu_mode == ItuMode::Stats {
             return None;
         }
+        if self.itu_formal_bindings_may_reenter(&frame_map) {
+            self.itu.stats.guard_bypasses += 1;
+            return None;
+        }
 
         Some(self.itu_execute_hidden(
             func_value,
             key,
-            binding_mode,
+            captured,
             hidden_bc,
             min_args,
             max_args,
             uses_unwind_protect,
             false,
+            proto_id,
             frame_map,
             call_args,
         ))
@@ -765,12 +812,13 @@ impl Context {
         &mut self,
         func_value: Value,
         key: ItuKey,
-        binding_mode: ItuBindingMode,
+        captured: Option<ItuCapturedCall>,
         hidden_bc: Value,
         min_args: usize,
         max_args: Option<usize>,
         uses_unwind_protect: bool,
         pin_vm: bool,
+        proto_id: ProtoGenId,
         frame_map: Arc<ItuFrameMap>,
         call_args: ItuCallArgs<'_>,
     ) -> EvalResult {
@@ -785,26 +833,71 @@ impl Context {
             ));
         }
 
-        // Preserve exact `lexenv` isolation for dynamic functions and lexical
-        // `unwind-protect` cleanups (so cleanup never sees caller's lexenv).
-        let lexenv_specpdl_base = if binding_mode == ItuBindingMode::Dynamic || uses_unwind_protect
-        {
-            let base = self.specpdl.len();
-            let new_env = match binding_mode {
-                ItuBindingMode::Dynamic => Value::NIL,
-                ItuBindingMode::LexicalEmptyEnv => Value::cons(Value::T, Value::NIL),
+        let captured_env = if frame_map.binding_mode == ItuBindingMode::LexicalCaptured {
+            let captured = captured.as_ref().expect("lexical closure environment");
+            let args = match &call_args {
+                ItuCallArgs::Slice(args) => args,
+                ItuCallArgs::BcStack { first_arg, nargs } => {
+                    &self.bc_buf[*first_arg..*first_arg + *nargs]
+                }
             };
-            let old_lexenv = std::mem::replace(&mut self.lexenv, new_env);
-            self.push_specpdl_with(|| SpecBinding::LexicalEnv { old_lexenv });
-            Some(base)
+            Some(bind_lexical_formals(
+                captured.env,
+                func_value,
+                captured.arglist,
+                args,
+                self,
+            )?)
         } else {
             None
         };
+        let captured_arg = captured_env.map(|env| [env]);
+        let call_args = match &captured_arg {
+            Some(args) => ItuCallArgs::Slice(args),
+            None => call_args,
+        };
+
+        let new_lexenv = match frame_map.binding_mode {
+            ItuBindingMode::Dynamic => Some(Value::NIL),
+            ItuBindingMode::LexicalEmptyEnv
+                if uses_unwind_protect || frame_map.evaluates_source_constants() =>
+            {
+                captured.as_ref().map(|captured| captured.env)
+            }
+            ItuBindingMode::LexicalEmptyEnv => None,
+            ItuBindingMode::LexicalCaptured => captured_env,
+        };
+        let lexenv_specpdl_base = new_lexenv.map(|new_lexenv| {
+            let base = self.specpdl.len();
+            let old_lexenv = std::mem::replace(&mut self.lexenv, new_lexenv);
+            self.push_specpdl_with(|| SpecBinding::LexicalEnv { old_lexenv });
+            base
+        });
 
         let owner_specpdl_index = self
             .current_backtrace_specpdl_index()
             .unwrap_or_else(|| self.specpdl.len().saturating_sub(1));
         let entry_specpdl_len = self.specpdl.len();
+        let body_resume = if frame_map.statement_resumes.is_empty() {
+            None
+        } else {
+            use neovm_value::tagged::header::CLOSURE_CONSTANTS;
+            let lexical_env = captured_env.or_else(|| {
+                func_value
+                    .closure_slots()
+                    .and_then(|slots| slots.get(CLOSURE_CONSTANTS))
+            });
+            lexical_env.map(|lexical_env| ItuBodyResume {
+                proto_id,
+                lexical_env,
+                pending_tail: None,
+            })
+        };
+        let entry_depth = self.depth;
+        let tracks_source_depth = frame_map.has_source_operations();
+        let prefer_vm = self.itu_prefer_vm_for_introspection(
+            pin_vm || body_resume.is_some() || tracks_source_depth,
+        );
 
         self.itu.active_frames.push(ItuActiveFrame {
             owner_specpdl_index,
@@ -813,13 +906,14 @@ impl Context {
             hidden_bc_bits: hidden_bc.bits(),
             bc_frame_base: None,
             active_pc: None,
+            entry_depth,
             inlined_fault: None,
             frame_map,
-            lexical: binding_mode == ItuBindingMode::LexicalEmptyEnv,
+            lexical: key.mode != ItuBindingMode::Dynamic,
+            body_resume,
             virtual_debug_on_exit: SmallVec::new(),
         });
 
-        let prefer_vm = self.itu_prefer_vm_for_introspection(pin_vm);
         let Some(bc_data) = hidden_bc.get_bytecode_data() else {
             self.itu.active_frames.pop();
             if let Some(base) = lexenv_specpdl_base {
@@ -860,7 +954,34 @@ impl Context {
             }
         };
 
-        self.itu.active_frames.pop();
+        if tracks_source_depth {
+            self.depth = entry_depth;
+        }
+        let resume = self
+            .itu
+            .active_frames
+            .pop()
+            .and_then(|frame| frame.body_resume);
+        let result = if let Some(resume) = resume
+            && let Some(tail) = resume.pending_tail
+        {
+            result.and_then(|_| {
+                self.itu.stats.statement_resumes += 1;
+                let root = self.specpdl.len();
+                self.push_specpdl_with(|| SpecBinding::GcRoot { value: tail });
+                // A source handoff can prepend a local declaration to the
+                // installed lexical environment before this boundary.
+                let lexical_env = if lexenv_specpdl_base.is_some() {
+                    self.lexenv
+                } else {
+                    resume.lexical_env
+                };
+                let result = self.run_lexical_closure_body(lexical_env, tail);
+                self.unbind_to_with_result(root, result)
+            })
+        } else {
+            result
+        };
 
         if let Some(base) = lexenv_specpdl_base {
             self.unbind_to_with_result(base, result)
@@ -868,6 +989,57 @@ impl Context {
             result
         }
     }
+
+    /// Request a tree-walker continuation after a completed source statement.
+    /// The VM returns normally so its frame is retired before evaluation resumes.
+    pub(crate) fn itu_request_statement_resume(
+        &mut self,
+        frame_base: usize,
+        pc: usize,
+        constants: &[Value],
+    ) -> bool {
+        let Some(frame) = self.itu.active_frames.last_mut() else {
+            return false;
+        };
+        if frame.bc_frame_base != Some(frame_base) {
+            return false;
+        }
+        let Some(resume) = frame.body_resume.as_mut() else {
+            return false;
+        };
+        let Some(index) = frame.frame_map.statement_resume_at(pc) else {
+            return false;
+        };
+        // A preceding form can arm the debugger for the next source form.
+        // Resuming in eval_sub preserves its unevaluated-call debugger entry.
+        if !self.obarray.debug_on_next_call_armed_fast()
+            && !self.itu.cache.active_proto_invalidated(
+                self.obarray.itu_write_state(),
+                &frame.cache_key,
+                resume.proto_id,
+                self.obarray.function_epoch(),
+                self.obarray.special_var_epoch(),
+            )
+        {
+            return false;
+        }
+        resume.pending_tail = constants.get(usize::from(index)).copied();
+        resume.pending_tail.is_some()
+    }
+}
+
+impl frame_map::ItuSourceConstant {
+    pub(crate) fn evaluate(self, ctx: &mut Context, value: Value) -> EvalResult {
+        match self {
+            Self::EvalForm => ctx.eval_sub(value),
+            Self::EvalBody => ctx.eval_lambda_body_value(value),
+        }
+    }
+}
+
+struct ItuCapturedCall {
+    arglist: Value,
+    env: Value,
 }
 
 enum ItuCallArgs<'a> {
@@ -888,3 +1060,7 @@ impl ItuCallArgs<'_> {
 #[cfg(test)]
 #[path = "tests/itu_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/macro_body_test.rs"]
+mod macro_body_tests;

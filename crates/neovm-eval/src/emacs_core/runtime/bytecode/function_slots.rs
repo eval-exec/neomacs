@@ -77,7 +77,10 @@ impl ArgTemplateExt for ArgTemplate {
         }
     }
 
-    #[inline]
+    /// Always inline. The inactive verified driver outlined this arity
+    /// check after the ITU hooks landed, and bytecode-call-loop pays it
+    /// on every call.
+    #[inline(always)]
     fn stack_shape(self) -> Result<StackParamShape, ParamShapeError> {
         let nonrest = usize::try_from(self.nonrest())
             .map_err(|_| ParamShapeError::NonRest(self.nonrest()))?;
@@ -309,7 +312,9 @@ pub(crate) trait FunctionParamsExt {
 }
 
 impl FunctionParamsExt for FunctionParams {
-    #[inline]
+    /// Always inline. The inactive verified driver left this outlined, and
+    /// bytecode-call-loop sampled it at 1.45% with ITU off.
+    #[inline(always)]
     fn stack_shape(&self) -> Option<StackParamShape> {
         match self {
             Self::Stack(template) => template.stack_shape().ok(),

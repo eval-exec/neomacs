@@ -616,6 +616,10 @@ mod architecture_parallel_poll_seam_guard_test;
 mod architecture_parallel_cons_read_guard_test;
 
 #[cfg(test)]
+#[path = "tests/architecture/itu_source_call_guard_test.rs"]
+mod architecture_itu_source_call_guard_test;
+
+#[cfg(test)]
 #[path = "tests/architecture/cons_write_seal_guard_test.rs"]
 mod architecture_cons_write_seal_guard_test;
 

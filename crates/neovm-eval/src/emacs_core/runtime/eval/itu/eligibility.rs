@@ -1,4 +1,4 @@
-//! Compile-time eligibility analysis and bounded loop pre-scan for ITU-2.
+//! Compile-time eligibility analysis and bounded loop pre-scan for ITU.
 //!
 //! Enforces the "Provably Identical" rule (`ITU-1-DESIGN-r1.md` §3.1): a
 //! closure or raw cons-lambda is admitted to ITU compilation **only** when
@@ -13,11 +13,13 @@ use neovm_value::tagged::value::ValueKind;
 use neovm_value::value::Value;
 use rustc_hash::FxHashSet;
 
-/// Binding discipline of an interpreted function eligible for ITU-2.
+/// Binding discipline of an interpreted function eligible for ITU.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ItuBindingMode {
     /// Interpreted closure with empty lexical marker `env == (t)`.
     LexicalEmptyEnv,
+    /// Interpreted closure that carries live lexical bindings.
+    LexicalCaptured,
     /// Interpreted closure with `env == nil`, or raw `(lambda ...)` cons-lambda.
     Dynamic,
 }
@@ -38,6 +40,8 @@ pub(crate) enum ItuRefusalReason {
     UnsupportedSpecialForm,
     DefvarInLexicalBody,
     InnerLexicalClosure,
+    CapturedEnvironmentScope,
+    LiveSourceNeedsLexicalEnvironment,
     LexicalUnwindProtectCapturesLocal,
     NonSymbolHead,
     MalformedSpecialForm,
@@ -92,6 +96,9 @@ pub(crate) struct EligibilityPlan {
     /// (excluding quoted payload interiors, which are preserved by identity in
     /// the constant pool), registered in `WorldItuWriteState`'s exact watch map.
     pub(crate) source_conses: Vec<Value>,
+    /// Forms whose evaluation can edit the source graph or invoke Lisp. An
+    /// enclosing source special form must keep its own traversal live too.
+    pub(crate) live_source_forms: FxHashSet<usize>,
     /// True if the body contains at least one `unwind-protect` with cleanup forms.
     pub(crate) uses_unwind_protect: bool,
     /// True if any body form is lowered to an inlined primitive opcode (which
@@ -209,10 +216,7 @@ pub(crate) fn parse_params(
             if !is_bindable_symbol(ctx, sym) {
                 return Err(ItuRefusalReason::MalformedArglist);
             }
-            if mode == ItuBindingMode::LexicalEmptyEnv
-                && !ctx.obarray.is_special_id(sym)
-                && !seen_lex.insert(sym)
-            {
+            if mode == ItuBindingMode::LexicalEmptyEnv && !seen_lex.insert(sym) {
                 return Err(ItuRefusalReason::DuplicateLexicalFormal);
             }
             match state {
@@ -430,6 +434,8 @@ struct Analyzer<'a> {
     visited: FxHashSet<usize>,
     source_conses: Vec<Value>,
     lex_locals: Vec<SymId>,
+    live_source_forms: FxHashSet<usize>,
+    live_source_effects: usize,
     env_sym: SymId,
     lambda_sym: SymId,
     success_kw: SymId,
@@ -536,6 +542,7 @@ impl<'a> Analyzer<'a> {
         let ValueKind::Symbol(head_sym) = head.kind() else {
             return Err(ItuRefusalReason::NonSymbolHead);
         };
+        let before = self.live_source_effects;
         match classify_call_head(self.ctx, head_sym)? {
             CallHeadClass::Defvar => {
                 if self.mode == ItuBindingMode::LexicalEmptyEnv {
@@ -543,18 +550,39 @@ impl<'a> Analyzer<'a> {
                 }
                 Err(ItuRefusalReason::UnsupportedSpecialForm)
             }
-            CallHeadClass::SpecialForm(sf) => self.check_special_form(sf, tail),
+            CallHeadClass::SpecialForm(sf) => {
+                if matches!(
+                    sf,
+                    ItuSpecialForm::ConditionCase | ItuSpecialForm::UnwindProtect
+                ) {
+                    // Error delivery and unwind handlers can run Lisp after
+                    // a fault, while the source still owns later forms.
+                    self.live_source_effects += 1;
+                }
+                self.check_special_form(sf, tail)
+            }
             CallHeadClass::PlainCall => {
                 let args = self.collect_proper_list(tail)?;
-                if super::emit::inlined_op_for(self.ctx, head_sym, args.len()).is_some() {
+                let inline = super::emit::inlined_op_for(self.ctx, head_sym, args.len());
+                if let Some(inline) = &inline {
                     self.uses_inlined_primitives = true;
+                    if inline.changes_source() {
+                        self.live_source_effects += 1;
+                    }
+                }
+                if inline.is_none() || args.iter().any(|arg| arg.is_cons()) {
+                    self.live_source_effects += 1;
                 }
                 for arg in args {
                     self.check_form(arg)?;
                 }
                 Ok(())
             }
+        }?;
+        if self.live_source_effects != before {
+            self.live_source_forms.insert(form.bits());
         }
+        Ok(())
     }
 
     fn check_special_form(
@@ -562,6 +590,19 @@ impl<'a> Analyzer<'a> {
         sf: ItuSpecialForm,
         tail: Value,
     ) -> Result<(), ItuRefusalReason> {
+        if self.mode == ItuBindingMode::LexicalCaptured
+            && matches!(
+                sf,
+                ItuSpecialForm::Let
+                    | ItuSpecialForm::LetStar
+                    | ItuSpecialForm::ConditionCase
+                    | ItuSpecialForm::UnwindProtect
+            )
+        {
+            // These forms need to extend the environment carried by the VM
+            // or run cleanup code in the correct lexical scope.
+            return Err(ItuRefusalReason::CapturedEnvironmentScope);
+        }
         match sf {
             ItuSpecialForm::Progn
             | ItuSpecialForm::And
@@ -649,9 +690,13 @@ impl<'a> Analyzer<'a> {
                     ValueKind::Symbol(_) => Ok(()),
                     ValueKind::Cons if target.cons_car() == Value::from_sym_id(self.lambda_sym) => {
                         if self.mode == ItuBindingMode::LexicalEmptyEnv {
-                            // Inner lexical closures require closure conversion (ITU-4).
+                            // Stack-only lexical bindings need shared cells
+                            // before a nested closure can capture them.
                             return Err(ItuRefusalReason::InnerLexicalClosure);
                         }
+                        // GNU Ffunction evaluates :documentation and may
+                        // call the lexical closure construction hook.
+                        self.live_source_effects += 1;
                         self.scan_quoted_datum(target)
                     }
                     _ => Err(ItuRefusalReason::MalformedSpecialForm),
@@ -678,6 +723,11 @@ impl<'a> Analyzer<'a> {
                         return Err(ItuRefusalReason::MalformedSpecialForm);
                     }
                     self.check_form(pair[1])?;
+                    if !self.lex_locals.contains(&sym) || self.ctx.obarray.is_special_id(sym) {
+                        // Dynamic writes can run variable watchers. Captured
+                        // binding cells can also be shared with source.
+                        self.live_source_effects += 1;
+                    }
                 }
                 Ok(())
             }
@@ -841,6 +891,9 @@ impl<'a> Analyzer<'a> {
                 } else {
                     deferred_lex.push(sym);
                 }
+            } else {
+                // specbind and unbinding both run variable watchers.
+                self.live_source_effects += 1;
             }
         }
         if !is_star {
@@ -903,14 +956,11 @@ pub(crate) fn analyze_function(
     let mut source_conses = Vec::new();
     let params = parse_params(ctx, arglist, mode, &mut source_conses, &mut visited)?;
 
-    let mut lex_locals = Vec::new();
-    if mode == ItuBindingMode::LexicalEmptyEnv {
-        for sym in params.all_syms() {
-            if !ctx.obarray.is_special_id(sym) {
-                lex_locals.push(sym);
-            }
-        }
-    }
+    let lex_locals = if mode == ItuBindingMode::LexicalEmptyEnv {
+        params.all_syms().collect()
+    } else {
+        Vec::new()
+    };
 
     let mut analyzer = Analyzer {
         ctx,
@@ -918,6 +968,8 @@ pub(crate) fn analyze_function(
         visited,
         source_conses,
         lex_locals,
+        live_source_forms: FxHashSet::default(),
+        live_source_effects: 0,
         env_sym: intern("internal-interpreter-environment"),
         lambda_sym: intern("lambda"),
         success_kw: intern(":success"),
@@ -930,6 +982,7 @@ pub(crate) fn analyze_function(
     Ok(EligibilityPlan {
         params,
         source_conses: analyzer.source_conses,
+        live_source_forms: analyzer.live_source_forms,
         uses_unwind_protect: analyzer.uses_unwind_protect,
         uses_inlined_primitives: analyzer.uses_inlined_primitives,
     })

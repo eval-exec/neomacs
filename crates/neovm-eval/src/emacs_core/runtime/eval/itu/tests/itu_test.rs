@@ -113,6 +113,31 @@ fn lexical_dynamic_and_raw_cons_lambda_core_forms() {
 }
 
 #[test]
+fn lexical_formal_of_a_special_symbol_uses_a_lexical_slot() {
+    let mut ctx = new_itu_ctx(ItuMode::On, ItuTrigger::Call1);
+    eval_str(
+        &mut ctx,
+        r#"(progn
+             (defvar itu-special-formal 99)
+             (let ((args '(itu-special-formal))
+                   (body '((setq itu-special-formal (1+ itu-special-formal))
+                           (list itu-special-formal (symbol-value 'itu-special-formal)))))
+               (fset 'itu-lexical-special (make-interpreted-closure args body '(t)))
+               (fset 'itu-dynamic-special (make-interpreted-closure args body nil))))"#,
+    );
+    ctx.clear_itu_cache_for_test();
+
+    assert_eq!(
+        eval_str(
+            &mut ctx,
+            "(list (itu-lexical-special 17) (itu-dynamic-special 17) itu-special-formal)"
+        ),
+        "((18 99) (18 18) 99)"
+    );
+    assert_eq!(ctx.itu_stats_for_test().compiled, 2);
+}
+
+#[test]
 fn catch_unwind_protect_and_multi_clause_condition_case() {
     let mut ctx = new_itu_ctx(ItuMode::Verify, ItuTrigger::Call1);
     let out = eval_str(
@@ -276,6 +301,80 @@ fn live_invalidation_on_defvar_fset_and_setcar() {
 }
 
 #[test]
+fn running_body_resumes_after_a_watched_statement_changes() {
+    let mut ctx = new_itu_ctx(ItuMode::On, ItuTrigger::Call1);
+    eval_str(
+        &mut ctx,
+        r#"(progn
+             (defvar itu-statement-edit-active nil)
+             (fset 'itu-statement-edit
+                   (eval '(lambda ()
+                            (if itu-statement-edit-active
+                                (let ((body (aref (symbol-function 'itu-statement-target) 1)))
+                                  (setcar (cdr (car (cdr body))) 9))))
+                         t))
+             (fset 'itu-statement-target (eval '(lambda () (itu-statement-edit) (list 1 2)) t)))"#,
+    );
+    ctx.clear_itu_cache_for_test();
+    assert_eq!(eval_str(&mut ctx, "(itu-statement-target)"), "(1 2)");
+    assert!(ctx.itu_stats_for_test().compiled > 0);
+    assert_eq!(ctx.itu_stats_for_test().statement_resumes, 0);
+
+    assert_eq!(
+        eval_str(
+            &mut ctx,
+            "(progn (setq itu-statement-edit-active t)
+                    (list (itu-statement-target) (itu-statement-target)))",
+        ),
+        "((9 2) (9 2))",
+    );
+    assert!(ctx.itu_stats_for_test().statement_resumes > 0);
+}
+
+#[test]
+fn running_captured_body_resumes_with_bound_formals_and_shared_cells() {
+    let mut ctx = new_itu_ctx(ItuMode::On, ItuTrigger::Call1);
+    let result = eval_str(
+        &mut ctx,
+        r#"(progn
+          (defvar itu-active-capture-edits 0)
+          (defvar itu-active-capture-mutate nil)
+          (fset 'itu-active-capture-edit
+                (eval '(lambda ()
+                         (if itu-active-capture-mutate
+                             (progn
+                               (setq itu-active-capture-mutate nil
+                                     itu-active-capture-edits (1+ itu-active-capture-edits))
+                               (let* ((body (aref (symbol-function 'itu-active-capture) 1))
+                                      (form (car (cdr (cdr body)))))
+                                 (setcar (cdr (cdr (cdr (cdr (cdr form))))) '(quote after))))))
+                      t))
+          (let ((pair (eval '(let ((captured 10))
+                               (list (lambda (delta &optional bias &rest extra)
+                                       (setq captured (+ captured delta))
+                                       (itu-active-capture-edit)
+                                       (list captured delta bias extra 'before))
+                                     (lambda () captured)))
+                           t)))
+            (fset 'itu-active-capture (car pair))
+            (fset 'itu-active-capture-read (car (cdr pair))))
+          (list (itu-active-capture 2 7 8 9)
+                (progn
+                  (setq itu-active-capture-mutate t)
+                  (itu-active-capture 3))
+                (itu-active-capture-read)
+                (itu-active-capture -1 4 5)
+                itu-active-capture-edits))"#,
+    );
+
+    assert_eq!(
+        result,
+        "((12 2 7 (8 9) before) (15 3 nil nil after) 15 (14 -1 4 (5) after) 1)"
+    );
+    assert_eq!(ctx.itu_stats_for_test().statement_resumes, 1);
+}
+
+#[test]
 fn lazy_frame_reconstruction_mapbacktrace_locals_and_eval() {
     let mut ctx = new_itu_ctx(ItuMode::Verify, ItuTrigger::Call1);
     let out = eval_str(
@@ -410,7 +509,7 @@ fn jit_warmed_deopt_reconstructs_faulting_inlined_add_frames() {
 }
 
 #[test]
-fn eligibility_refuses_macros_eval_edebug_and_captured_env() {
+fn eligibility_refuses_macros_eval_edebug_and_inner_closures() {
     let mut ctx = new_itu_ctx(ItuMode::Verify, ItuTrigger::Call1);
     eval_str(
         &mut ctx,
@@ -433,9 +532,109 @@ fn eligibility_refuses_macros_eval_edebug_and_captured_env() {
         "(condition-case nil (itu-uses-env) (void-variable nil))",
     );
     assert_eq!(eval_str(&mut ctx, "(itu-uses-defvar 5)"), "6");
-    assert_eq!(eval_str(&mut ctx, "(funcall (itu-make-cap 10) 5)"), "15");
+    let _ = eval_str(&mut ctx, "(itu-make-cap 10)");
     assert_eq!(ctx.itu_compiled_count_for_test(), 0);
     assert!(ctx.itu_stats_for_test().refused >= 4);
+}
+
+#[test]
+fn inner_function_literals_allocate_and_share_interpreter_cells() {
+    let mut ctx = new_itu_ctx(ItuMode::On, ItuTrigger::Call1);
+    eval_str(
+        &mut ctx,
+        r#"
+(progn
+  (fset 'itu-inner-maker-dynamic
+        (eval '(lambda () (function (lambda () 1))) nil))
+  (fset 'itu-inner-maker-captured
+        (eval '(let ((captured 10))
+                 (lambda (delta)
+                   (list (function (lambda () (setq captured (+ captured delta))))
+                         (function (lambda () captured)))))
+              t)))"#,
+    );
+    ctx.clear_itu_cache_for_test();
+
+    let result = eval_str(
+        &mut ctx,
+        r#"
+(let* ((a (itu-inner-maker-dynamic))
+       (b (itu-inner-maker-dynamic))
+       (pair (itu-inner-maker-captured 2))
+       (writer (car pair))
+       (reader (car (cdr pair))))
+  (list (type-of a) (consp a) (eq a b) (funcall a)
+        (funcall writer) (funcall reader) (type-of writer)
+        (eq (assq 'captured (aref writer 2))
+            (assq 'captured (aref reader 2)))))"#,
+    );
+    assert_eq!(
+        result,
+        "(interpreted-function nil nil 1 12 12 interpreted-function t)"
+    );
+    // Both makers, the first dynamic closure, and the captured siblings ran.
+    assert_eq!(ctx.itu_stats_for_test().compiled, 5);
+}
+
+#[test]
+fn captured_t_nil_and_keywords_look_up_live_lexical_bindings() {
+    let mut ctx = new_itu_ctx(ItuMode::On, ItuTrigger::Call1);
+    eval_str(
+        &mut ctx,
+        r#"
+(progn
+  (fset 'itu-read-captured-t
+        (make-interpreted-closure nil '((list t 't)) '((t . 7) t)))
+  (fset 'itu-read-captured-nil
+        (make-interpreted-closure nil '((list nil 'nil)) '((nil . 9) t)))
+  (fset 'itu-read-captured-keyword
+        (make-interpreted-closure nil '((list :itu-bound ':itu-bound :itu-unbound))
+                                  '((:itu-bound . 11) t)))
+  (fset 'itu-read-captured-defaults
+        (make-interpreted-closure nil '((list t nil)) '((other . 10) t))))"#,
+    );
+    ctx.clear_itu_cache_for_test();
+
+    assert_eq!(
+        eval_str(
+            &mut ctx,
+            "(list (itu-read-captured-t) (itu-read-captured-nil) (itu-read-captured-keyword) (itu-read-captured-defaults))"
+        ),
+        "((7 t) (9 nil) (11 :itu-bound :itu-unbound) (t nil))"
+    );
+    assert_eq!(ctx.itu_stats_for_test().compiled, 4);
+}
+
+#[test]
+fn tiered_siblings_share_live_captured_binding_cells() {
+    let mut ctx = new_itu_ctx(ItuMode::On, ItuTrigger::Call1);
+    eval_str(
+        &mut ctx,
+        r#"(setq itu-captured-pair
+                 (eval '(let ((captured 10))
+                          (list (lambda (delta) (setq captured (+ captured delta)))
+                                (lambda () captured)))
+                       t))"#,
+    );
+    ctx.clear_itu_cache_for_test();
+
+    let result = eval_str(
+        &mut ctx,
+        r#"(let* ((writer (car itu-captured-pair))
+                  (reader (car (cdr itu-captured-pair)))
+                  (binding (assq 'captured (aref writer 2))))
+             (list (funcall writer 2)
+                   (funcall reader)
+                   (cdr binding)
+                   (progn (setcdr binding 40) (funcall writer 3))
+                   (funcall reader)
+                   (eq binding (assq 'captured (aref reader 2)))))"#,
+    );
+
+    assert_eq!(result, "(12 12 12 43 43 t)");
+    assert_eq!(ctx.itu_compiled_count_for_test(), 2);
+    assert_eq!(ctx.itu_stats_for_test().compiled, 2);
+    assert_eq!(ctx.itu_stats_for_test().cache_hits, 2);
 }
 
 fn require_itu_call_pc(ctx: &mut Context) -> EvalResult {
@@ -1358,4 +1557,26 @@ fn m3_p10_cons_stores_with_exact_opt_fixture(fixture: M3ConsStoreFixture) {
         ctx.tagged_heap.jit_barrier_window_for_test(),
         BarrierWindow::ALL
     );
+}
+
+#[test]
+fn running_operand_reads_next_argument_without_replaying_prefix() {
+    let mut ctx = new_itu_ctx(ItuMode::On, ItuTrigger::Call1);
+    eval_str(
+        &mut ctx,
+        r#"(progn
+             (defvar itu-operand-edits 0)
+             (fset 'itu-operand-edit
+                   (eval '(lambda ()
+                            (setq itu-operand-edits (1+ itu-operand-edits))
+                            (setcar (cdr (cdr (car (aref (symbol-function 'itu-operand-target) 1)))) 7))
+                         t))
+             (fset 'itu-operand-target (eval '(lambda () (list (itu-operand-edit) 1 2)) t)))"#,
+    );
+    ctx.clear_itu_cache_for_test();
+    assert_eq!(
+        eval_str(&mut ctx, "(list (itu-operand-target) itu-operand-edits)"),
+        "((7 7 2) 1)",
+    );
+    assert!(ctx.itu_stats_for_test().compiled > 0);
 }

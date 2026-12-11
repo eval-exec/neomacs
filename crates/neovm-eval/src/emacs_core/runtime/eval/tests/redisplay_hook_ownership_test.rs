@@ -130,6 +130,7 @@ fn redisplay_transaction_panic_fallback_never_calls_panicking_lisp() {
         eval.specpdl.push(SpecBinding::UnwindProtect {
             forms: cleanup,
             lexenv: eval.lexenv,
+            eval_depth: None,
         });
         panic!("simulate frontend panic");
     }));

@@ -4115,8 +4115,11 @@ pub(crate) unsafe extern "C" fn neovm_jit_unwind_protect(ctx: *mut u8, forms: i6
     let ctx = unsafe { &mut *(ctx as *mut Context) };
     ctx.jit_bind_stack.push(ctx.specpdl.len());
     let lexenv = ctx.lexenv;
-    ctx.specpdl
-        .push(SpecBinding::UnwindProtect { forms, lexenv });
+    ctx.specpdl.push(SpecBinding::UnwindProtect {
+        forms,
+        lexenv,
+        eval_depth: None,
+    });
 }
 
 /// `Op::PushConditionCase`: register a `condition-case` handler frame on the

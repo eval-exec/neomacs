@@ -21,3 +21,5 @@ mod fixed_dispatch_frames;
 mod fixed_slot_display_public;
 mod fixed_slot_speculation_public;
 mod fixed_width_vm_special_public;
+
+mod itu_macro_body;

@@ -33,9 +33,8 @@ pub(crate) struct ItuEnclosingForm {
     pub(crate) head: SymId,
     /// Raw tagged `Value` bits of the unevaluated argument tail `(cdr form)`.
     ///
-    /// GC-safety: this cons cell lives inside the owning interpreted function's
-    /// body, which is strongly rooted both by the caller's specpdl/bc_buf slot
-    /// and by `ItuCache`'s `CompiledEntry` root.
+    /// GC-safety: the hidden bytecode's constants root this argument spine.
+    /// Source mutation can detach it from the owning interpreted body.
     pub(crate) raw_args_bits: usize,
     /// Whether this form introduces lexical bindings in its body (`let`, `let*`,
     /// or a `condition-case` handler with a non-nil error variable).
@@ -97,18 +96,49 @@ pub(crate) struct ItuFrameMap {
     pub(crate) formal_lex_slots: SmallVec<[(SymId, u16); 4]>,
     /// Sorted by bytecode PC for O(log N) lookup.
     pub(crate) sites: Vec<(u32, ItuSiteMeta)>,
+    /// At a completed top-level form, the constant containing its already
+    /// captured next body cell. Entries are emitted in PC order.
+    pub(crate) statement_resumes: Vec<(u32, u16)>,
+    /// Hidden VM instruction PCs that change interpreted evaluation depth.
+    pub(crate) source_depth: Vec<(u32, ItuSourceDepth)>,
+    /// Hidden constant instructions interpreted as live source operations.
+    source_constants: Vec<(u32, ItuSourceConstant)>,
+    pub(crate) binding_mode: super::eligibility::ItuBindingMode,
+    pub(crate) dynamic_formals: SmallVec<[SymId; 4]>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ItuSourceConstant {
+    EvalForm,
+    EvalBody,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ItuSourceDepth {
+    Enter { parent: usize },
+    Restore { depth: usize },
 }
 
 impl ItuFrameMap {
     pub(crate) fn new(
         formal_lex_slots: SmallVec<[(SymId, u16); 4]>,
         mut sites: Vec<(u32, ItuSiteMeta)>,
+        statement_resumes: Vec<(u32, u16)>,
+        source_depth: Vec<(u32, ItuSourceDepth)>,
+        source_constants: Vec<(u32, ItuSourceConstant)>,
+        binding_mode: super::eligibility::ItuBindingMode,
+        dynamic_formals: SmallVec<[SymId; 4]>,
     ) -> Self {
         sites.sort_unstable_by_key(|(pc, _)| *pc);
         sites.dedup_by_key(|(pc, _)| *pc);
         Self {
             formal_lex_slots,
             sites,
+            statement_resumes,
+            source_depth,
+            source_constants,
+            binding_mode,
+            dynamic_formals,
         }
     }
 
@@ -118,6 +148,41 @@ impl ItuFrameMap {
         let key = u32::try_from(pc).ok()?;
         let idx = self.sites.binary_search_by_key(&key, |(p, _)| *p).ok()?;
         Some(&self.sites[idx].1)
+    }
+
+    pub(crate) fn statement_resume_at(&self, pc: usize) -> Option<u16> {
+        let pc = u32::try_from(pc).ok()?;
+        let idx = self
+            .statement_resumes
+            .binary_search_by_key(&pc, |&(offset, _)| offset)
+            .ok()?;
+        Some(self.statement_resumes[idx].1)
+    }
+
+    pub(crate) fn source_depth_at(&self, pc: usize) -> Option<ItuSourceDepth> {
+        let pc = u32::try_from(pc).ok()?;
+        let idx = self
+            .source_depth
+            .binary_search_by_key(&pc, |&(offset, _)| offset)
+            .ok()?;
+        Some(self.source_depth[idx].1)
+    }
+
+    pub(crate) fn evaluates_source_constants(&self) -> bool {
+        !self.source_constants.is_empty()
+    }
+
+    pub(crate) fn has_source_operations(&self) -> bool {
+        !self.source_depth.is_empty() || self.evaluates_source_constants()
+    }
+
+    pub(crate) fn source_constant_at(&self, pc: usize) -> Option<ItuSourceConstant> {
+        let pc = u32::try_from(pc).ok()?;
+        let idx = self
+            .source_constants
+            .binary_search_by_key(&pc, |&(offset, _)| offset)
+            .ok()?;
+        Some(self.source_constants[idx].1)
     }
 
     /// Assert structural invariants of this frame map against `ops_len` and
@@ -150,7 +215,23 @@ impl ItuFrameMap {
                 }
             }
         }
-        true
+        self.statement_resumes
+            .iter()
+            .all(|&(pc, _)| (pc as usize) < ops_len)
+            && self
+                .source_depth
+                .iter()
+                .all(|&(pc, _)| (pc as usize) < ops_len)
+            && self
+                .source_depth
+                .is_sorted_by(|left, right| left.0 < right.0)
+            && self
+                .source_constants
+                .iter()
+                .all(|&(pc, _)| (pc as usize) < ops_len)
+            && self
+                .source_constants
+                .is_sorted_by(|left, right| left.0 < right.0)
     }
 }
 
@@ -187,18 +268,35 @@ pub(crate) struct ItuActiveFrame {
     /// Latest bytecode PC recorded at `Op::Call`, `Op::CallBuiltinSym`, or a
     /// cold signal / quit site.
     pub(crate) active_pc: Option<usize>,
+    /// Caller depth before this hidden frame evaluates its first source form.
+    pub(crate) entry_depth: usize,
     /// Present when an inlined primitive op faulted and did not push its own
     /// physical `InlineErrorOp` backtrace frame.
     pub(crate) inlined_fault: Option<ItuInlinedFault>,
     /// Immutable frame map shared with `ItuCache`.
     pub(crate) frame_map: Arc<ItuFrameMap>,
-    /// True for lexical `(t)` closures, false for dynamic closures / cons-lambdas.
+    /// True for lexical closures, false for dynamic closures / cons-lambdas.
     pub(crate) lexical: bool,
+    pub(crate) body_resume: Option<ItuBodyResume>,
     /// Per-virtual-frame `debug_on_exit` flags set via `backtrace-debug`.
     pub(crate) virtual_debug_on_exit: SmallVec<[bool; 4]>,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct ItuBodyResume {
+    pub(crate) proto_id: super::write_state::ProtoGenId,
+    pub(crate) lexical_env: Value,
+    pub(crate) pending_tail: Option<Value>,
+}
+
 impl ItuActiveFrame {
+    fn captured_env(&self, bc_buf: &[Value]) -> Option<Value> {
+        if self.frame_map.binding_mode != super::eligibility::ItuBindingMode::LexicalCaptured {
+            return None;
+        }
+        self.read_lex_slot(bc_buf, super::CAPTURE_ENV_SLOT)
+    }
+
     /// Read a lexical local's live value from `bc_buf`, if this activation is
     /// currently backed by a VM frame.
     #[inline]
@@ -207,16 +305,18 @@ impl ItuActiveFrame {
         bc_buf.get(base.checked_add(usize::from(slot))?).copied()
     }
 
-    /// Build a Lisp lexical environment alist `((sym . val) ... . (t))` for the
-    /// first `count` entries in `slots` (innermost first, matching GNU's
-    /// `internal-interpreter-environment`).
+    /// Build a Lisp lexical environment alist for the first `count` entries
+    /// in `slots` (innermost first), with the live capture environment as
+    /// its tail when present.
     pub(crate) fn build_lexenv_alist(
         &self,
         bc_buf: &[Value],
         slots: &[(SymId, u16)],
         count: usize,
     ) -> Value {
-        let mut env = Value::cons(Value::T, Value::NIL);
+        let mut env = self
+            .captured_env(bc_buf)
+            .unwrap_or_else(|| Value::cons(Value::T, Value::NIL));
         let limit = count.min(slots.len());
         for &(sym, slot) in &slots[..limit] {
             if let Some(val) = self.read_lex_slot(bc_buf, slot) {
@@ -241,6 +341,15 @@ impl ItuActiveFrame {
                 result = Value::cons(Value::cons(Value::from_sym_id(sym), val), result);
             }
         }
+        let mut captured = self.captured_env(bc_buf).unwrap_or(Value::NIL);
+        while captured.is_cons() {
+            let binding = captured.cons_car();
+            if binding.is_cons() {
+                let snapshot = Value::cons(binding.cons_car(), binding.cons_cdr());
+                result = Value::cons(snapshot, result);
+            }
+            captured = captured.cons_cdr();
+        }
         result
     }
 
@@ -260,6 +369,12 @@ impl ItuActiveFrame {
 
     /// Trace GC roots held inside this active frame (the faulting operand values).
     pub(crate) fn trace_roots(&self, visit: &mut dyn FnMut(Value)) {
+        if let Some(resume) = &self.body_resume {
+            visit(resume.lexical_env);
+            if let Some(tail) = resume.pending_tail {
+                visit(tail);
+            }
+        }
         if let Some(fault) = &self.inlined_fault {
             for &arg in &fault.args {
                 visit(arg);

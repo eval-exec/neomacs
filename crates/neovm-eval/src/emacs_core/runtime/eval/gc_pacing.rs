@@ -388,7 +388,7 @@ impl Context {
                         });
                     }
                 }
-                SpecBinding::UnwindProtect { forms, lexenv } => {
+                SpecBinding::UnwindProtect { forms, lexenv, .. } => {
                     visit(*forms);
                     visit(*lexenv);
                 }

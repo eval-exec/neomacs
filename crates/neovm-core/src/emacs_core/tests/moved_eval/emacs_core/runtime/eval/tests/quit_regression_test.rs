@@ -352,6 +352,7 @@ fn discard_specpdl_restores_bindings_without_lisp_callbacks() {
     unsafe { ctx.specpdl_mut() }.push(SpecBinding::UnwindProtect {
         forms: Value::list(vec![cleanup]),
         lexenv,
+        eval_depth: None,
     });
     ctx.discard_specpdl_to(count);
     assert_eq!(

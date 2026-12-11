@@ -5452,6 +5452,7 @@ fn cleanup_flow_does_not_pop_an_outer_callers_handler() {
     ctx.specpdl.push(SpecBinding::UnwindProtect {
         forms: Value::list(vec![cleanup_form]),
         lexenv: ctx.lexenv,
+        eval_depth: None,
     });
 
     stash_pending_flow(Flow::throw(inner_tag, Value::make_int(1)));

@@ -15,7 +15,7 @@
 
 use super::eligibility::{ItuBindingMode, ItuRefusalReason};
 use super::frame_map::ItuFrameMap;
-use super::write_state::{ProtoHandle, WorldItuWriteState};
+use super::write_state::{ProtoGenId, ProtoHandle, WorldItuWriteState};
 use neovm_value::value::Value;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -90,6 +90,23 @@ pub(crate) struct ItuCache {
 }
 
 impl ItuCache {
+    /// An activation cannot use a replacement entry under the same key.
+    pub(crate) fn active_proto_invalidated(
+        &self,
+        world: &WorldItuWriteState,
+        key: &ItuKey,
+        id: ProtoGenId,
+        function_epoch: u64,
+        special_var_epoch: u64,
+    ) -> bool {
+        self.compiled.get(key).is_none_or(|entry| {
+            entry.proto.id != id
+                || world.is_proto_invalidated(&entry.proto)
+                || (entry.uses_inlined_primitives && entry.function_epoch != function_epoch)
+                || entry.special_var_epoch != special_var_epoch
+        })
+    }
+
     pub(crate) fn new() -> Self {
         Self::default()
     }

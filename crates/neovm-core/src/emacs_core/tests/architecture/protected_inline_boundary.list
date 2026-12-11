@@ -74,8 +74,8 @@ never	emacs_core/runtime/bytecode/vm.rs	Vm::osr_transfer	run_loop
 never	emacs_core/runtime/bytecode/vm.rs	Vm::pad_bytecode_frame_base	run_loop	# #[cold] #[inline(never)]: an invalid-bytecode rejoin pads a truncated frame and must stay out of the driver
 never	emacs_core/runtime/bytecode/vm.rs	Vm::drop_underflowed_frame_handlers	run_loop	# #[cold] #[inline(never)]: an underflow backstop drops this frame's handlers before the error propagates
 never	emacs_core/runtime/bytecode/vm.rs	Vm::reject_bytecode_frame_for_budget	run_loop	# #[cold] #[inline(never)]: the bytecode-stack-overflow reject is a cold exit, never inlined into run_loop
-never	emacs_core/runtime/bytecode/vm.rs	Vm::run_checked_interpreter	run_loop	# checked monomorph only; #[inline(never)] #[cold] so it does not share run_loop's registers. Verified run_interpreter_driver stays #[inline(always)] inside run_loop
-never	emacs_core/runtime/bytecode/vm.rs	Vm::run_owner_interpreter	run_loop	# INTERPRETER-r0 step 1: the owner monomorph, out of line like the checked one so the verified fetch keeps run_loop's registers; #[inline(never)]
+never	emacs_core/runtime/bytecode/vm.rs	Vm::run_checked_interpreter	run_loop	# checked monomorph only; #[inline(never)] #[cold] so it does not share run_loop_tracked's registers. Verified run_interpreter_driver stays #[inline(always)] inside run_loop_tracked
+never	emacs_core/runtime/bytecode/vm.rs	Vm::run_owner_interpreter	run_loop	# INTERPRETER-r0 step 1: the owner monomorph, out of line like the checked one so the verified fetch keeps run_loop_tracked's registers; #[inline(never)]
 always	emacs_core/runtime/bytecode/vm.rs	Vm::owner_mode_active	run_loop,inline	# INTERPRETER-r0 step 1: `owner.is_some() && !owner_attached`, two field loads once per run_loop entry; #[inline(always)]
 never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_flush_counters	run_loop	# INTERPRETER-r0 step 1: once per run_loop exit in owner mode only (folded away on Main: the call is under `if owner_mode`); #[inline(never)]
 always	emacs_core/runtime/bytecode/vm.rs	Vm::owner_has_nmjit	run_loop,inline	# INTERPRETER step (3) S3b: one Option field test on the Call arm, only after owner_mode_active; #[inline(always)]
@@ -177,7 +177,7 @@ always	emacs_core/runtime/bytecode/vm.rs	Vm::install_iterative_interpreter_frame
 always	emacs_core/runtime/bytecode/vm.rs	Vm::leave_bytecode_call_depth	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	Vm::push_dynamic_vm_root	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	Vm::resolve_interpreter_stack_call_target	run_loop,inline
-always	emacs_core/runtime/bytecode/vm.rs	Vm::run_interpreter_driver	run_loop,inline
+always	emacs_core/runtime/bytecode/vm.rs	Vm::run_interpreter_driver	run_loop_tracked,inline	# #[inline(always)] inside run_loop_tracked; the trampoline run_loop does not hold the driver
 always	emacs_core/runtime/bytecode/vm.rs	Vm::uses_interpreter_only_tier	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	Vm::with_dynamic_vm_roots	run_loop,inline
 always	emacs_core/runtime/bytecode/vm.rs	bytecode_frame_bytes	run_loop,inline
@@ -296,8 +296,8 @@ exempt	emacs_core/runtime/bytecode/vm.rs	InterpreterFrameAux::is_empty	run_loop,
 exempt	emacs_core/runtime/bytecode/vm.rs	InterpreterFrameAux::new	run_loop	# called by InterpreterFrameAuxStack::with_suspended, but leaves no code at the protected site (folded, cfg-gated or debug-only)
 exempt	emacs_core/runtime/bytecode/vm.rs	InterpreterFrameAuxStack::current_mut	run_loop,inline	# outside the verified protected-neutral subset; retain no inline attribute; extending the subset needs all protected pre-LTO bodies, inline trees and level-3 contracts to pass
 exempt	emacs_core/runtime/bytecode/vm.rs	InterpreterFrameAuxStack::into_suspended	run_loop,inline	# outside the verified protected-neutral subset; retain no inline attribute; extending the subset needs all protected pre-LTO bodies, inline trees and level-3 contracts to pass
-exempt	emacs_core/runtime/bytecode/vm.rs	InterpreterFrameAuxStack::restore_current	run_loop	# inlined in run_loop but called out of line in run_loop: no single attribute matches both
-exempt	emacs_core/runtime/bytecode/vm.rs	InterpreterFrameAuxStack::suspend_current	run_loop	# inlined in run_loop but called out of line in run_loop: no single attribute matches both
+always	emacs_core/runtime/bytecode/vm.rs	InterpreterFrameAuxStack::restore_current	run_loop,inline	# #[inline(always)]: the inactive verified driver inlines this on every Breturn
+always	emacs_core/runtime/bytecode/vm.rs	InterpreterFrameAuxStack::suspend_current	run_loop,inline	# #[inline(always)]: the inactive verified driver inlines this on every Bcall
 exempt	emacs_core/runtime/bytecode/vm.rs	InterpreterFrameAuxStack::take_entry	run_loop,inline	# outside the verified protected-neutral subset; retain no inline attribute; extending the subset needs all protected pre-LTO bodies, inline trees and level-3 contracts to pass
 exempt	emacs_core/runtime/bytecode/vm.rs	InterpreterFrameAuxStack::with_suspended	run_loop,inline	# outside the verified protected-neutral subset; retain no inline attribute; extending the subset needs all protected pre-LTO bodies, inline trees and level-3 contracts to pass
 exempt	emacs_core/runtime/bytecode/vm.rs	InterpreterStackPool::give_back	run_loop,inline	# outside the verified protected-neutral subset; retain #[inline]; extending the subset needs all protected pre-LTO bodies, inline trees and level-3 contracts to pass
@@ -497,6 +497,7 @@ exempt	emacs_core/runtime/eval/mod.rs	Context::maybe_grow_eval_stack	MapCallee::
 never	emacs_core/lisp/native/builtins/higher_order.rs	builtin_mapc_2	root
 never	emacs_core/lisp/native/builtins/higher_order.rs	builtin_mapcar_2	root
 never	emacs_core/runtime/bytecode/vm.rs	Vm::run_loop	root
+never	emacs_core/runtime/bytecode/vm.rs	Vm::run_loop_tracked	root
 exempt	emacs_core/runtime/eval/apply.rs	Context::funcall_general_untraced	root	# protected function, but also inlined at one other site; #[inline(never)] would change that caller
 exempt	emacs_core/runtime/eval/apply.rs	Context::funcall_general_with_root	funcall_general_untraced	# the shared dispatch body: the unrooted `funcall_general_untraced` entry forwards to it, the witnessed call sites call it directly; left out of line
 exempt	emacs_core/runtime/bytecode/vm.rs	InterpreterFunction::new	Vm::run_loop	# called by Vm::run_loop, but leaves no code at the protected site (folded, cfg-gated or debug-only)

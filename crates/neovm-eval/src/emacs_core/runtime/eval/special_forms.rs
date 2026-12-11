@@ -1297,6 +1297,7 @@ impl Context {
         self.push_specpdl_with(|| SpecBinding::UnwindProtect {
             forms: cleanup_forms,
             lexenv,
+            eval_depth: None,
         });
         let result = self.eval_sub(body);
         self.unbind_to_with_result(specpdl_count, result)
