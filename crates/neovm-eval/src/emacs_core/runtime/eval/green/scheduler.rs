@@ -2070,6 +2070,64 @@ impl Drop for ControlStateGuard<'_> {
     }
 }
 
+impl wait_core::lock_seal::Sealed for ControlStateGuard<'_> {}
+
+/// Re-locks `Control.state` after [`wait_core::WakeSlot::deliver`] drops the guard.
+struct ControlRelock<'a> {
+    control: &'a Control,
+}
+
+impl wait_core::RelockSignal for ControlRelock<'_> {
+    fn before_unparked_queue(&self) {
+        #[cfg(test)]
+        if let Some(hook) = DELIVER_AFTER_UNLOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            hook();
+        }
+    }
+
+    fn signal_if_parked(&self, key: u64) -> Option<mpsc::Sender<()>> {
+        let state = self.control.state();
+        state.era.signal_if_parked(ThreadKey::from_id(key))
+    }
+}
+
+impl<'a> wait_core::HeldSchedulerLock for ControlStateGuard<'a> {
+    type Relock = ControlRelock<'a>;
+
+    fn relock_token(&self) -> Self::Relock {
+        ControlRelock {
+            control: self.control,
+        }
+    }
+}
+
+/// Runs in the unparked arm after the unlock and before the Wake is queued.
+#[cfg(test)]
+static DELIVER_AFTER_UNLOCK: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
+
+/// Runs in the closed-era fallback after the waiter has left the parked set
+/// and before `recv_wake`. A row blocks here so the Wake is not visible to
+/// the earlier `try_recv`.
+#[cfg(test)]
+static CLOSED_ERA_BEFORE_RECV: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
+
+/// Drops the era-idle signal receiver after `Control.state` is released.
+/// Construct it before the state guard so this runs second.
+struct EraReceiverDrop<'a> {
+    control: &'a Control,
+    key: ThreadKey,
+}
+
+impl Drop for EraReceiverDrop<'_> {
+    fn drop(&mut self) {
+        self.control.drop_era_signal_receiver(self.key);
+    }
+}
+
 /// The era-idle wait object for one baton thread, taken out of
 /// [`Control::era_signal_rx`] for the duration of `wait_while_era_idle`.
 struct EraSignalRx<'a> {
@@ -4721,7 +4779,7 @@ impl Control {
             let mut state = self.state();
             state.participants.insert(
                 ThreadKey::Main,
-                Participant::Baton(WakeSlot::from_sender(sender)),
+                Participant::Baton(WakeSlot::from_sender(ThreadKey::Main.id(), sender)),
             );
             state.era.insert_signal(ThreadKey::Main, signal_tx);
             Self::set_wait(&mut state, ThreadKey::Main, Wait::Runnable);
@@ -4743,9 +4801,10 @@ impl Control {
         let (signal_tx, signal_rx) = mpsc::channel();
         {
             let mut state = self.state();
-            state
-                .participants
-                .insert(key, Participant::Baton(WakeSlot::from_sender(sender)));
+            state.participants.insert(
+                key,
+                Participant::Baton(WakeSlot::from_sender(key.id(), sender)),
+            );
             state.era.insert_signal(key, signal_tx);
             Self::set_wait(&mut state, key, Wait::Runnable);
             state.physical.insert(key, OwnerLocation::Receiving);
@@ -4856,6 +4915,7 @@ impl Control {
 
     /// Unregister an exited parallel owner after publishing `Wait::Exited`.
     pub(crate) fn unregister_parallel(&self, key: ThreadKey) {
+        let receiver = EraReceiverDrop { control: self, key };
         {
             let mut state = self.state();
             Self::set_wait(&mut state, key, Wait::Exited);
@@ -4875,8 +4935,7 @@ impl Control {
             state.fd_wait_table.release_dying_thread(key.id(), &[]);
             self.sync_parallel_count(&state);
         }
-        // The receiver map is locked only after `Control.state` is dropped.
-        self.drop_era_signal_receiver(key);
+        drop(receiver);
         self.metadata_changed.notify_all();
         self.notify_select();
     }
@@ -4899,6 +4958,10 @@ impl Control {
         if me != expected {
             std::process::abort();
         }
+        let receiver = EraReceiverDrop {
+            control: self,
+            key: me,
+        };
         {
             let mut state = self.state();
             Self::set_wait(&mut state, me, Wait::Exited);
@@ -4918,7 +4981,7 @@ impl Control {
             state.fd_wait_table.release_dying_thread(me.id(), &[]);
             self.sync_parallel_count(&state);
         }
-        self.drop_era_signal_receiver(me);
+        drop(receiver);
         self.metadata_changed.notify_all();
         self.notify_select();
     }
@@ -5581,13 +5644,13 @@ impl Control {
     /// stale turn is never selected. A stale Runnable turn would be picked
     /// and block the scheduler on a carrier that does not exist.
     pub(crate) fn unregister_worker(&self, key: ThreadKey) {
+        let _receiver = EraReceiverDrop { control: self, key };
         let mut state = self.state();
         Self::set_wait(&mut state, key, Wait::Exited);
         // Whole-key removal goes through the seam; this path no longer writes
         // waits/senders/physical directly beside `set_wait`.
         Self::remove_key(&mut state, key);
         drop(state);
-        self.drop_era_signal_receiver(key);
     }
 
     /// Test-only: whether any scheduler record still names KEY.
@@ -6919,14 +6982,12 @@ impl Control {
             self.era_waiter_reused
                 .store(true, std::sync::atomic::Ordering::Release);
         }
-        state.install_era(EraState::EraOpen(EraLink {
+        state.install_era(EraState::EraOpen(era_turn::idle_era_link(
             world,
             waiter,
-            idle_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-            requester: Some(requester),
-            port: Some(port),
-            turn: era_turn::TurnCell::new(GroupTurn::Idle),
-        }));
+            Some(requester),
+            Some(port),
+        )));
         Ok(())
     }
 
@@ -7743,26 +7804,10 @@ impl Control {
             };
             slot.duplicate()
         };
-        slot.deliver(
-            wake,
-            state,
-            |state, wake| {
-                Self::check_turn_authority(state, wake.baton())?;
-                if state.era.is_parked(target) {
-                    Ok(wait_core::WakePlan::Parked(state.era.signal_handle(target)))
-                } else {
-                    Ok(wait_core::WakePlan::Unparked)
-                }
-            },
-            || {
-                let state = self.state();
-                if state.era.is_parked(target) {
-                    state.era.signal_handle(target)
-                } else {
-                    None
-                }
-            },
-        )
+        slot.deliver(wake, state, |state, wake| {
+            Self::check_turn_authority(state, wake.baton())?;
+            Ok(state.era.wake_plan(target))
+        })
     }
 
     pub(crate) fn send_wake(&self, target: ThreadKey, wake: Wake) {
@@ -7932,7 +7977,7 @@ impl Control {
         // Dropping the signal sender disconnects a parked era-idle `recv`,
         // which aborts. The receiver map entry is removed after this guard
         // drops (`drop_era_signal_receiver`).
-        state.era.remove_thread(key);
+        state.era.detach_thread(key);
         state.physical.remove(&key);
         #[cfg(any(test, feature = "test-support"))]
         state.pending_test_owner_quit.remove(&key);
@@ -8612,10 +8657,6 @@ impl Control {
             .remove(&key);
     }
 
-    fn drain_era_signal(signal: &mpsc::Receiver<()>) {
-        while signal.try_recv().is_ok() {}
-    }
-
     fn recv_era_signal(&self, signal: &mpsc::Receiver<()>) {
         #[cfg(test)]
         match signal.recv_timeout(Self::TEST_WAKE_DEADLINE) {
@@ -8680,7 +8721,7 @@ impl Control {
                 WaitNativeMain,
                 CheckDeadlock,
             }
-            let (action, pre_withhold) = {
+            let (action, pre_withhold, held) = {
                 let mut state = self.state();
                 let mut pre_withhold = Vec::new();
                 if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(&state))
@@ -8695,11 +8736,10 @@ impl Control {
                 // Join the parked set before reading the slot or the turn.
                 // A producer that runs after this lock signals `me`. A Wake
                 // that was queued before this lock is still in the slot.
-                state.era.insert_parked(me);
+                let seat = state.era.park(me);
                 match receiver.try_recv() {
                     Ok(wake) => {
-                        state.era.remove_parked(me);
-                        Self::drain_era_signal(signal.recv());
+                        state.era.leave(seat, signal.recv());
                         drop(state);
                         self.withhold_processes_on_select(&pre_withhold);
                         wake.baton().enter();
@@ -8712,10 +8752,17 @@ impl Control {
                 // Signaling it and then aborting on the next pass turned that
                 // into a process abort. Resume on the Wake slot instead.
                 let Some(turn) = state.era.open_turn() else {
-                    state.era.remove_parked(me);
-                    Self::drain_era_signal(signal.recv());
+                    state.era.leave(seat, signal.recv());
                     drop(state);
                     self.withhold_processes_on_select(&pre_withhold);
+                    #[cfg(test)]
+                    if let Some(hook) = CLOSED_ERA_BEFORE_RECV
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .take()
+                    {
+                        hook();
+                    }
                     let wake = self.recv_wake(receiver, "wait_while_era_idle:closed");
                     wake.baton().enter();
                     return EraIdleWait::WokenByPeer(wake);
@@ -8776,11 +8823,13 @@ impl Control {
                         }
                     }
                 };
-                if !matches!(action, Action::BlockOnChannel) {
-                    state.era.remove_parked(me);
-                    Self::drain_era_signal(signal.recv());
-                }
-                (action, pre_withhold)
+                let held = if matches!(action, Action::BlockOnChannel) {
+                    Some(seat)
+                } else {
+                    state.era.leave(seat, signal.recv());
+                    None
+                };
+                (action, pre_withhold, held)
             };
             self.withhold_processes_on_select(&pre_withhold);
             match action {
@@ -8808,8 +8857,10 @@ impl Control {
                     self.recv_era_signal(signal.recv());
                     {
                         let mut state = self.state();
-                        state.era.remove_parked(me);
-                        Self::drain_era_signal(signal.recv());
+                        state.era.leave(
+                            held.expect("BlockOnChannel keeps the parked seat"),
+                            signal.recv(),
+                        );
                     }
                     match receiver.try_recv() {
                         Ok(wake) => {
@@ -13751,6 +13802,249 @@ mod tests {
             runtime.carried_holder.set(prev_holder);
         });
         let (_restored, _handle, _port) = control.close_era(escrowed).expect("close era");
+    }
+
+    /// A `Wake` whose prepare saw the target unparked, where the target joins
+    /// the parked set and commits to `BlockOnChannel` between the unlock and
+    /// the queue. The locked slot check already ran, so only the relock signal
+    /// ends this park.
+    #[test]
+    fn era_idle_block_on_channel_observes_wake_queued_in_unparked_gap() {
+        use crate::emacs_core::eval::parallel_entry::driver_core::GroupMsg;
+        use crate::emacs_core::eval::parallel_entry::keeper_driver::KeeperMsg;
+        use crate::emacs_core::eval::parallel_entry::world_turn::{WorldTurn, WorldTurnIdentity};
+        use crate::emacs_core::eval::{Context, ThreadingMode};
+
+        let mut owner =
+            Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+        let baton = owner.start_green_runtime().unwrap();
+        let heap = baton.parallel_heap_identity();
+        let world_handle = baton.era_world_handle().unwrap();
+        let control = owner.with_green_runtime(|runtime| Arc::clone(&runtime.control));
+        let escrowed = control
+            .surrender_solo_for_era(TurnRight::Solo(baton))
+            .expect("surrender Solo");
+
+        let (inbox_tx, inbox_rx) = mpsc::channel();
+        let (world_tx, world_rx) = mpsc::sync_channel(1);
+        let waiter = Arc::new(RingWaiter::new_for_test());
+        let port = GroupPort::from_raw_parts_for_test(inbox_tx, world_rx, Arc::clone(&waiter));
+        control.open_era(world_handle, port).expect("open era");
+
+        let prev_holder = owner.with_green_runtime(|runtime| {
+            runtime
+                .carried_holder
+                .replace(crate::emacs_core::eval::green::CarriedHolder::Stowed)
+        });
+
+        let epoch1 = NonZeroU64::new(1).unwrap();
+        let (holding_tx, holding_rx) = mpsc::channel();
+        let (go_tx, go_rx) = mpsc::channel::<()>();
+        let (start_tx, start_rx) = mpsc::channel::<()>();
+        let (entered_tx, entered_rx) = mpsc::channel::<()>();
+        let (done_tx, done_rx) = mpsc::channel();
+        let (finish_tx, finish_rx) = mpsc::channel::<()>();
+
+        let holder_ctrl = Arc::clone(&control);
+        let holder = std::thread::spawn(move || {
+            let _main_rx = holder_ctrl.register_main();
+            world_tx
+                .send(GroupMsg::World {
+                    turn: WorldTurn::cut_for_test(WorldTurnIdentity {
+                        heap,
+                        epoch: epoch1,
+                    }),
+                    epoch: epoch1,
+                })
+                .expect("grant initial WorldTurn");
+            let right = holder_ctrl
+                .acquire_initial_era_turn()
+                .expect("acquire initial era turn");
+            assert!(matches!(inbox_rx.try_recv(), Ok(KeeperMsg::BatonRequest)));
+            right.enter();
+            holding_tx.send(()).expect("signal Holding");
+            go_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("hooks installed");
+            holder_ctrl.send_wake(ThreadKey::from_id(42), Wake::Resume(right));
+            let _ = finish_rx.recv_timeout(Duration::from_secs(5));
+            drop(inbox_rx);
+        });
+
+        holding_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("holder acquired the era turn");
+        let worker_rx = control.register_worker(ThreadKey::from_id(42));
+        *control
+            .block_on_channel_before_recv
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move || {
+            entered_tx.send(()).expect("signal BlockOnChannel commit");
+        }));
+        *super::DELIVER_AFTER_UNLOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move || {
+            start_tx.send(()).expect("start the waiter in the gap");
+            entered_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("waiter parked in the unparked gap");
+        }));
+
+        let waiter_ctrl = Arc::clone(&control);
+        let waiter_thread = std::thread::spawn(move || {
+            start_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("sender reached the unparked gap");
+            match waiter_ctrl.wait_while_era_idle(ThreadKey::from_id(42), &worker_rx) {
+                EraIdleWait::WokenByPeer(Wake::Resume(right)) => {
+                    waiter_ctrl.release_era_turn_to_idle(right);
+                    done_tx.send(()).expect("signal woken");
+                }
+                EraIdleWait::WokenByPeer(_) => panic!("unexpected wake kind"),
+                EraIdleWait::Acquired(_) => panic!("unexpected Acquired"),
+                EraIdleWait::Deadlock { .. } => panic!("unexpected deadlock"),
+            }
+        });
+        go_tx.send(()).expect("release the holder");
+
+        let outcome = done_rx.recv_timeout(Duration::from_secs(3));
+        let _ = finish_tx.send(());
+        holder.join().expect("holder");
+        if outcome.is_err() {
+            std::mem::forget(waiter_thread);
+            panic!("lost Wake: waiter parked in the Unparked gap was not signaled");
+        }
+        waiter_thread.join().expect("waiter");
+        owner.with_green_runtime(|runtime| {
+            runtime.carried_holder.set(prev_holder);
+        });
+        let (_restored, _handle, _port) = control.close_era(escrowed).expect("close era");
+    }
+
+    /// MEDIUM-2: a waiter parked in `BlockOnChannel` while the turn is
+    /// `Holding` must take the closed-era fallback when another thread closes
+    /// the era, then observe `WokenByPeer(Resume(Solo))`. The Wake is sent
+    /// only after the waiter is blocked inside that arm, so the loop's
+    /// earlier `try_recv` cannot swallow it.
+    #[test]
+    fn era_idle_block_on_channel_observes_closed_era_fallback() {
+        use crate::emacs_core::eval::parallel_entry::driver_core::GroupMsg;
+        use crate::emacs_core::eval::parallel_entry::keeper_driver::KeeperMsg;
+        use crate::emacs_core::eval::parallel_entry::world_turn::{WorldTurn, WorldTurnIdentity};
+        use crate::emacs_core::eval::{Context, ThreadingMode};
+
+        let mut owner =
+            Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+        let baton = owner.start_green_runtime().unwrap();
+        let heap = baton.parallel_heap_identity();
+        let world_handle = baton.era_world_handle().unwrap();
+        let control = owner.with_green_runtime(|runtime| Arc::clone(&runtime.control));
+        let escrowed = control
+            .surrender_solo_for_era(TurnRight::Solo(baton))
+            .expect("surrender Solo");
+
+        let (inbox_tx, inbox_rx) = mpsc::channel();
+        let (world_tx, world_rx) = mpsc::sync_channel(1);
+        let waiter = Arc::new(RingWaiter::new_for_test());
+        let port = GroupPort::from_raw_parts_for_test(inbox_tx, world_rx, Arc::clone(&waiter));
+        control.open_era(world_handle, port).expect("open era");
+
+        let prev_holder = owner.with_green_runtime(|runtime| {
+            runtime
+                .carried_holder
+                .replace(crate::emacs_core::eval::green::CarriedHolder::Stowed)
+        });
+
+        let epoch1 = NonZeroU64::new(1).unwrap();
+        let (holding_tx, holding_rx) = mpsc::channel();
+        let (parked_tx, parked_rx) = mpsc::channel::<()>();
+        let (entered_tx, entered_rx) = mpsc::channel::<()>();
+        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
+        let (done_tx, done_rx) = mpsc::channel();
+        let (finish_tx, finish_rx) = mpsc::channel::<()>();
+
+        let holder_ctrl = Arc::clone(&control);
+        let holder = std::thread::spawn(move || {
+            let _main_rx = holder_ctrl.register_main();
+            world_tx
+                .send(GroupMsg::World {
+                    turn: WorldTurn::cut_for_test(WorldTurnIdentity {
+                        heap,
+                        epoch: epoch1,
+                    }),
+                    epoch: epoch1,
+                })
+                .expect("grant initial WorldTurn");
+            let right = holder_ctrl
+                .acquire_initial_era_turn()
+                .expect("acquire initial era turn");
+            assert!(matches!(inbox_rx.try_recv(), Ok(KeeperMsg::BatonRequest)));
+            right.enter();
+            holding_tx.send(()).expect("signal Holding");
+            let _ = finish_rx.recv_timeout(Duration::from_secs(5));
+            drop(right);
+            drop(inbox_rx);
+        });
+
+        holding_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("holder acquired the era turn");
+        let worker_rx = control.register_worker(ThreadKey::from_id(42));
+        *control
+            .block_on_channel_before_recv
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move || {
+            parked_tx.send(()).expect("signal BlockOnChannel commit");
+        }));
+        *super::CLOSED_ERA_BEFORE_RECV
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move || {
+            entered_tx.send(()).expect("signal closed-era fallback");
+            proceed_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("Solo wake sent while blocked in the fallback");
+        }));
+
+        let waiter_ctrl = Arc::clone(&control);
+        let waiter_thread = std::thread::spawn(move || {
+            match waiter_ctrl.wait_while_era_idle(ThreadKey::from_id(42), &worker_rx) {
+                EraIdleWait::WokenByPeer(Wake::Resume(right)) => {
+                    assert!(
+                        right.is_solo(),
+                        "closed-era fallback resumed with {:?}",
+                        right
+                    );
+                    done_tx.send(()).expect("signal woken");
+                    drop(right);
+                }
+                EraIdleWait::WokenByPeer(_) => panic!("unexpected wake kind"),
+                EraIdleWait::Acquired(_) => panic!("unexpected Acquired"),
+                EraIdleWait::Deadlock { .. } => panic!("unexpected deadlock"),
+            }
+        });
+
+        parked_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("waiter parked in BlockOnChannel");
+        let (solo, _world, _port) = control.close_era(escrowed).expect("close era");
+        assert!(solo.is_solo());
+        entered_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("waiter blocked inside the closed-era fallback");
+        control.send_wake(ThreadKey::from_id(42), Wake::Resume(solo));
+        proceed_tx.send(()).expect("release the fallback");
+
+        let outcome = done_rx.recv_timeout(Duration::from_secs(3));
+        let _ = finish_tx.send(());
+        holder.join().expect("holder");
+        if outcome.is_err() {
+            std::mem::forget(waiter_thread);
+            panic!("closed-era fallback did not resume the parked waiter with Solo");
+        }
+        waiter_thread.join().expect("waiter");
+        owner.with_green_runtime(|runtime| {
+            runtime.carried_holder.set(prev_holder);
+        });
     }
 
     /// Era P0 (#16918) regression row for `scheduler/completion_exit.rs` (`finish_era`):
