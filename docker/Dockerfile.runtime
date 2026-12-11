@@ -58,6 +58,7 @@ RUN apt-get update \
         libxkbcommon0 \
         libxml2 \
         libxrandr2 \
+        libxrender1 \
         mesa-va-drivers \
         mesa-vulkan-drivers \
         zlib1g \

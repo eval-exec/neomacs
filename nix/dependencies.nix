@@ -57,6 +57,10 @@ let
         libxpm
         libxcursor
         libxfixes
+        # display_scale opens libXrender.so.1 for the subpixel order.
+        # Absence leaves that order UNKNOWN, so this is the Nix form of
+        # the package Recommends, present on the production rpath.
+        libxrender
         libxrandr
         libxi
         libxinerama

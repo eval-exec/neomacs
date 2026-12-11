@@ -14,6 +14,16 @@
 # Fail closed. docker missing, the image unreachable, a missing marker,
 # a non-zero exit, or the xkbcommon-dl panic "could not be loaded" fails
 # the run. There is no skip.
+#
+# The GUI marker proves the X11 dlopen path, not that a frame was drawn.
+# A run can log "no adapter enumerated" and still exit 0. EGL and Vulkan
+# stay Recommends: the X11 connection comes up with neither loader, and
+# `Depends: libegl1 | libvulkan1` would reject that machine. Drivers stay
+# on the host either way.
+#
+# The image is the library/debian:trixie index digest from 2026-11-24.
+# Docker on the ubuntu-22.04-arm runner has not been exercised here; the
+# first aarch64 release run is the proof.
 set -euo pipefail
 
 usage() {
@@ -77,8 +87,13 @@ inside() {
   local eval_suffix='" '"'"'external-debugging-output) (kill-emacs 0))'
   run_one batch neomacs-batch-ok \
     neomacs --batch --eval "${eval_prefix}neomacs-batch-ok\n${eval_suffix}"
+  # -nw without a pty is another batch run. script(1) allocates a pty.
+  # -e (util-linux on trixie) returns the child's status.
+  local tty_eval="${eval_prefix}neomacs-tty-ok\n${eval_suffix}"
+  local tty_quoted
+  tty_quoted="$(printf '%q ' neomacs -nw --batch --eval "$tty_eval")"
   run_one tty neomacs-tty-ok \
-    neomacs -nw --batch --eval "${eval_prefix}neomacs-tty-ok\n${eval_suffix}"
+    script -eqc "$tty_quoted" /dev/null
   run_one gui neomacs-gui-ok \
     xvfb-run -a neomacs --eval "${eval_prefix}neomacs-gui-ok\n${eval_suffix}"
 }
@@ -113,5 +128,5 @@ docker run --rm \
   -e CHECK_DEB_INSIDE=1 \
   -v "$deb:/opt/neomacs.deb:ro" \
   -v "$script:/opt/check-deb-trixie.sh:ro" \
-  debian:trixie \
+  debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 \
   bash /opt/check-deb-trixie.sh

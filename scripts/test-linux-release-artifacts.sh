@@ -466,10 +466,18 @@ assert_rpm_dlopen_sonames() {
 
 assert_appimage_bundles_dlopen() {
   local extracted=$1 soname found
-  for soname in "${linux_dlopen_depends_sonames[@]}" "${linux_dlopen_recommends_sonames[@]}"; do
+  linux_dlopen_assert_appimage_partition
+  for soname in "${linux_dlopen_appimage_bundle_sonames[@]}"; do
     found="$(find "$extracted" -name "$soname" -print -quit)"
     if [[ -z $found ]]; then
       echo "AppImage is missing bundled $soname under $extracted" >&2
+      return 1
+    fi
+  done
+  for soname in "${linux_dlopen_appimage_host_sonames[@]}"; do
+    found="$(find "$extracted" -name "$soname" -print -quit)"
+    if [[ -n $found ]]; then
+      echo "AppImage bundled host library $soname at $found" >&2
       return 1
     fi
   done

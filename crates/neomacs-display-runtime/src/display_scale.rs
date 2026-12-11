@@ -283,6 +283,8 @@ fn query_x11_font_resources() -> raster::Resources {
         lcdfilter: resource(c"lcdfilter"),
         ..Resources::default()
     };
+    // Optional. A missing library leaves subpixel_order UNKNOWN. The Linux
+    // package inventory records libXrender.so.1 as Recommends for this open.
     if let Ok(render) = xrender::Xrender::open() {
         let (mut event, mut error) = (0, 0);
         // SAFETY: all queries use the worker-owned connection, with writable

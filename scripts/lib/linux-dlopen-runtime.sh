@@ -30,13 +30,17 @@
 # with (winit 0.31.0-beta.5, x11-dl 2.21.0, xkbcommon-dl 0.4.2, wayland-sys
 # 0.31.11, ash 0.38, wgpu-hal from neomacs-deps/wgpu):
 #
-#   libXcursor.so.1, libXrandr.so.2, libXrender.so.1
-#     x11-dl can open all three. This tree's winit-x11 does not. Cursors
-#     are parsed by x11rb, RandR and XRender travel as XCB protocol on the
-#     connection it already holds, and the Xfixes library is the one it
-#     does open. The published 0.0.22 binary (winit checkout 5a3420e) does
-#     open libXrender.so.1 and does not open libXfixes; a package built
-#     from this tree follows this tree.
+#   libXcursor.so.1, libXrandr.so.2
+#     x11-dl can open both. This tree's winit-x11 does not. Cursors are
+#     parsed by x11rb, and RandR travels as XCB protocol on the connection
+#     it already holds. Xfixes is the X11 extension library winit does open.
+#   libXrender.so.1
+#     winit does not open it. Neomacs does, in display_scale's X11 startup
+#     probe (`XRenderQuerySubpixelOrder`). The open is optional: absence
+#     leaves the subpixel order UNKNOWN and glyph rasterization changes, so
+#     the library is Recommends, not Depends. The published 0.0.22 binary
+#     opened it for the same Neomacs call, not because that winit checkout
+#     did.
 #   libwayland-cursor.so.0
 #     wayland-cursor 0.31 reimplements that library in Rust. Nothing in
 #     this tree calls wayland_sys's wayland_cursor_handle().
@@ -75,11 +79,13 @@
     libegl1
     libgles2
     liblcms2-2
+    libxrender1
   )
 
   # SONAMEs, parallel to the Debian lists. RPM records these as
   # provides-style dependencies so el9 and Fedora resolve their own
-  # package names. The AppImage bundles the files ldconfig maps them to.
+  # package names. The AppImage does not bundle this whole list: see the
+  # bundle and host columns below.
   linux_dlopen_depends_sonames=(
     libxkbcommon.so.0
     libxkbcommon-x11.so.0
@@ -97,7 +103,66 @@
     libEGL.so.1
     libGLESv2.so.2
     liblcms2.so.2
+    libXrender.so.1
   )
+
+  # AppImage column. linuxdeploy `--library` force-deploys and skips the
+  # excludelist, then rpaths the binary at the bundled copy, so a bundled
+  # libxcb or libwayland-client is loaded ahead of the host Mesa stack
+  # (the xcb_send_fd failure). Only sonames that are absent from that
+  # excludelist and are not GPU or display-server ABI may be copied in.
+  # Every depends and recommends soname is in exactly one of these lists.
+  linux_dlopen_appimage_bundle_sonames=(
+    libxkbcommon.so.0
+    libxkbcommon-x11.so.0
+    libXi.so.6
+    libXfixes.so.3
+    liblcms2.so.2
+  )
+
+  linux_dlopen_appimage_host_sonames=(
+    libX11.so.6
+    libX11-xcb.so.1
+    libxcb.so.1
+    libXrender.so.1
+    libwayland-client.so.0
+    libwayland-egl.so.1
+    libvulkan.so.1
+    libEGL.so.1
+    libGLESv2.so.2
+  )
+}
+
+# Fail when the AppImage column is not a partition of the soname lists.
+linux_dlopen_assert_appimage_partition() {
+  local -A column=()
+  local soname where
+  for soname in "${linux_dlopen_appimage_bundle_sonames[@]}"; do
+    if [[ -n ${column[$soname]+x} ]]; then
+      echo "AppImage column lists $soname twice" >&2
+      return 1
+    fi
+    column[$soname]=bundle
+  done
+  for soname in "${linux_dlopen_appimage_host_sonames[@]}"; do
+    if [[ -n ${column[$soname]+x} ]]; then
+      echo "AppImage column lists $soname twice" >&2
+      return 1
+    fi
+    column[$soname]=host
+  done
+  for soname in "${linux_dlopen_depends_sonames[@]}" "${linux_dlopen_recommends_sonames[@]}"; do
+    where=${column[$soname]-}
+    if [[ -z $where ]]; then
+      echo "AppImage column missing $soname" >&2
+      return 1
+    fi
+    unset "column[$soname]"
+  done
+  for soname in "${!column[@]}"; do
+    echo "AppImage column names $soname, which is not a dlopen dependency" >&2
+    return 1
+  done
 }
 
 # Join a comma-separated Debian dependency field with extra package names.
