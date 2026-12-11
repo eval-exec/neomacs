@@ -57,6 +57,12 @@ class ReadPrintGnuReportTests(unittest.TestCase):
         self.assertIn('READ_PRINT_RESULT_BEGIN', text)
         self.assertNotIn(hostile, text)
 
+    def test_input_binding_is_visible_to_read(self):
+        text = report.form(report.REPRESENTATIVE[0])
+        self.assertIn("(let* ((coding-system-for-write", text)
+        self.assertLess(text.index("(input "), text.index("(read input)"))
+        self.assertLess(text.index("(spec "), text.index("(format spec "))
+
     def test_circular_and_shorthand_forms_are_closed(self):
         circular = next(case for case in report.REPRESENTATIVE
                         if case["syntax"] == "#1=(a . #1#)")
