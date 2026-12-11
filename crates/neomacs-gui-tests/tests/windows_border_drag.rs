@@ -5,7 +5,11 @@
 //! The DXGI flip swapchain is created with `DXGI_SCALING_STRETCH`, so a
 //! resized surface that has not been presented shows the previous buffer
 //! stretched until the button is released. This row drags the bottom border
-//! and samples the screen DC (a window DC does not show flip-model contents).
+//! and blits the screen (a window DC does not show flip-model contents).
+//! One blit, then memory reads: `GetPixel` on the screen DC takes long
+//! enough that a single sample burns the hang cap. The mode-line text
+//! punches one-row holes in an otherwise gray band, so runs separated by
+//! at most two rows are one band.
 //!
 //! `SendInput` reaches the interactive session only. A session-0 run fails
 //! the client-growth check instead of skipping.
@@ -14,8 +18,11 @@ use neomacs_gui_tests::timing::HangCap;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 use windows_sys::Win32::{
-    Foundation::{COLORREF, HWND, LPARAM, POINT, RECT},
-    Graphics::Gdi::{ClientToScreen, GetDC, GetPixel, ReleaseDC},
+    Foundation::{HWND, LPARAM, POINT, RECT},
+    Graphics::Gdi::{
+        BITMAPINFO, BITMAPINFOHEADER, BitBlt, ClientToScreen, CreateCompatibleDC, CreateDIBSection,
+        DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, ReleaseDC, SRCCOPY, SelectObject,
+    },
     UI::{
         Input::KeyboardAndMouse::{
             INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
@@ -72,7 +79,7 @@ fn native_border_drag_keeps_the_mode_line_height() {
         .stderr(stderr)
         .spawn()
         .expect("spawn neomacs");
-    let mut child = ChildGuard(child);
+    let child = ChildGuard(child);
     let pid = child.0.id();
     let cap = HangCap::from_secs(60);
 
@@ -100,12 +107,30 @@ fn native_border_drag_keeps_the_mode_line_height() {
         std::io::Error::last_os_error()
     );
 
-    let mut baseline = 0u32;
-    while !(8..=24).contains(&baseline) {
+    let mut baseline_mode = 0u32;
+    let mut baseline_toolbar = 0u32;
+    let mut previous_mode = 0u32;
+    let mut stable = 0u32;
+    while stable < 2 {
         cap.assert_not_expired(format!(
-            "settled mode line before the drag, last band {baseline}px"
+            "settled rows before the drag, last mode {baseline_mode}px toolbar {baseline_toolbar}px"
         ));
-        baseline = mode_line_band_height(hwnd).unwrap_or(0);
+        let bands = frame_bands(hwnd).unwrap_or(FrameBands {
+            toolbar: 0,
+            mode_line: 0,
+        });
+        if (8..=24).contains(&bands.mode_line)
+            && (24..=48).contains(&bands.toolbar)
+            && previous_mode != 0
+            && bands.mode_line.abs_diff(previous_mode) <= 2
+        {
+            stable += 1;
+            baseline_mode = bands.mode_line;
+            baseline_toolbar = bands.toolbar;
+        } else {
+            stable = 0;
+        }
+        previous_mode = bands.mode_line;
         std::thread::sleep(Duration::from_millis(50));
     }
     let start_client = client_height(hwnd).expect("client height before the drag");
@@ -134,12 +159,20 @@ fn native_border_drag_keeps_the_mode_line_height() {
         std::thread::sleep(Duration::from_millis(40));
     }
 
-    let mut during = 0u32;
-    while during.abs_diff(baseline) > MODE_LINE_TOLERANCE_PX {
+    let mut during_mode = 0u32;
+    let mut during_toolbar = 0u32;
+    while during_mode.abs_diff(baseline_mode) > MODE_LINE_TOLERANCE_PX
+        || during_toolbar.abs_diff(baseline_toolbar) > MODE_LINE_TOLERANCE_PX
+    {
         cap.assert_not_expired(format!(
-            "mode line while the border button is down: baseline {baseline}px last {during}px"
+            "rows while the border button is down: mode {baseline_mode}->{during_mode} toolbar {baseline_toolbar}->{during_toolbar}"
         ));
-        during = mode_line_band_height(hwnd).unwrap_or(0);
+        let bands = frame_bands(hwnd).unwrap_or(FrameBands {
+            toolbar: 0,
+            mode_line: 0,
+        });
+        during_mode = bands.mode_line;
+        during_toolbar = bands.toolbar;
         std::thread::sleep(Duration::from_millis(50));
     }
     let dragged_client = client_height(hwnd).expect("client height during the drag");
@@ -149,16 +182,24 @@ fn native_border_drag_keeps_the_mode_line_height() {
     );
 
     drop(_button);
-    let mut after = 0u32;
-    while after.abs_diff(baseline) > MODE_LINE_TOLERANCE_PX {
+    let mut after_mode = 0u32;
+    let mut after_toolbar = 0u32;
+    while after_mode.abs_diff(baseline_mode) > MODE_LINE_TOLERANCE_PX
+        || after_toolbar.abs_diff(baseline_toolbar) > MODE_LINE_TOLERANCE_PX
+    {
         cap.assert_not_expired(format!(
-            "mode line after button release: baseline {baseline}px last {after}px"
+            "rows after button release: mode {baseline_mode}->{after_mode} toolbar {baseline_toolbar}->{after_toolbar}"
         ));
-        after = mode_line_band_height(hwnd).unwrap_or(0);
+        let bands = frame_bands(hwnd).unwrap_or(FrameBands {
+            toolbar: 0,
+            mode_line: 0,
+        });
+        after_mode = bands.mode_line;
+        after_toolbar = bands.toolbar;
         std::thread::sleep(Duration::from_millis(50));
     }
     println!(
-        "mode-line baseline={baseline} during={during} after={after} client={start_client}->{dragged_client}"
+        "mode-line baseline={baseline_mode} during={during_mode} after={after_mode} toolbar={baseline_toolbar}/{during_toolbar}/{after_toolbar} client={start_client}->{dragged_client}"
     );
     drop(child);
 }
@@ -260,7 +301,32 @@ fn client_height(hwnd: HWND) -> Result<i32, String> {
     Ok(rect.bottom - rect.top)
 }
 
-fn mode_line_band_height(hwnd: HWND) -> Result<u32, String> {
+struct FrameBands {
+    toolbar: u32,
+    mode_line: u32,
+}
+
+fn frame_bands(hwnd: HWND) -> Result<FrameBands, String> {
+    let (width, height, pixels) = capture_client(hwnd)?;
+    if width < 32 || height < 32 {
+        return Err(format!("client {width}x{height} is too small to sample"));
+    }
+    let x0 = width / 4;
+    let span = (width / 2).max(1);
+    let mut gray = Vec::with_capacity(height as usize);
+    let mut row = 0i32;
+    while row < height {
+        gray.push(row_is_gray(&pixels, width, row, x0, span));
+        row += 1;
+    }
+    Ok(FrameBands {
+        toolbar: first_run(&gray, 8).unwrap_or(0),
+        mode_line: lowest_bridged_run(&gray, gray.len() / 2, 2, 8).unwrap_or(0),
+    })
+}
+
+/// Copy the client area from the screen into a top-down 32-bit buffer.
+fn capture_client(hwnd: HWND) -> Result<(i32, i32, Vec<u8>), String> {
     let mut client = RECT::default();
     // SAFETY: hwnd belongs to this test's child.
     if unsafe { GetClientRect(hwnd, &mut client) } == 0 {
@@ -279,25 +345,90 @@ fn mode_line_band_height(hwnd: HWND) -> Result<u32, String> {
     }
     let width = client.right - client.left;
     let height = client.bottom - client.top;
-    if width < 32 || height < 32 {
-        return Err(format!("client {width}x{height} is too small to sample"));
+    if width < 1 || height < 1 || width > 4000 || height > 4000 {
+        return Err(format!("client {width}x{height} is not a frame"));
     }
-    // SAFETY: a null window asks for the screen DC, which shows DXGI flip contents.
-    // The DC is released before this function returns.
-    let hdc = unsafe { GetDC(std::ptr::null_mut()) };
-    if hdc.is_null() {
-        return Err("GetDC(screen) failed".to_string());
+    let mut info = BITMAPINFO::default();
+    info.bmiHeader = BITMAPINFOHEADER {
+        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+        biWidth: width,
+        biHeight: -height,
+        biPlanes: 1,
+        biBitCount: 32,
+        ..BITMAPINFOHEADER::default()
+    };
+    // SAFETY: the screen DC shows DXGI flip contents. The compatible DC, the
+    // DIB, and the screen DC are released before this function returns.
+    unsafe {
+        let screen = GetDC(std::ptr::null_mut());
+        if screen.is_null() {
+            return Err("GetDC(screen) failed".to_string());
+        }
+        let memory = CreateCompatibleDC(screen);
+        if memory.is_null() {
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return Err("CreateCompatibleDC failed".to_string());
+        }
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let dib = CreateDIBSection(
+            screen,
+            &info,
+            DIB_RGB_COLORS,
+            &mut bits,
+            std::ptr::null_mut(),
+            0,
+        );
+        if dib.is_null() || bits.is_null() {
+            DeleteDC(memory);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return Err("CreateDIBSection failed".to_string());
+        }
+        let previous = SelectObject(memory, dib);
+        let blitted = BitBlt(
+            memory, 0, 0, width, height, screen, origin.x, origin.y, SRCCOPY,
+        );
+        let pixels = if blitted != 0 {
+            let bytes = (width as usize)
+                .saturating_mul(height as usize)
+                .saturating_mul(4);
+            Some(std::slice::from_raw_parts(bits as *const u8, bytes).to_vec())
+        } else {
+            None
+        };
+        if !previous.is_null() {
+            SelectObject(memory, previous);
+        }
+        DeleteObject(dib);
+        DeleteDC(memory);
+        ReleaseDC(std::ptr::null_mut(), screen);
+        pixels
+            .map(|pixels| (width, height, pixels))
+            .ok_or_else(|| "BitBlt of the client area failed".to_string())
     }
-    let mut gray = Vec::with_capacity(height as usize);
-    let mut row = 0i32;
-    while row < height {
-        gray.push(row_is_gray(hdc, origin.x, origin.y + row, width));
-        row += 1;
+}
+
+fn row_is_gray(pixels: &[u8], width: i32, y: i32, x0: i32, span: i32) -> bool {
+    let mut sum = 0u32;
+    let mut count = 0u32;
+    let mut sample = 0i32;
+    while sample < 8 {
+        let x = x0 + sample * span / 8;
+        if x >= 0 && x < width && y >= 0 {
+            let index = ((y as usize) * (width as usize) + (x as usize)) * 4;
+            if index + 2 < pixels.len() {
+                let blue = u32::from(pixels[index]);
+                let green = u32::from(pixels[index + 1]);
+                let red = u32::from(pixels[index + 2]);
+                sum += (red + green + blue) / 3;
+                count += 1;
+            }
+        }
+        sample += 1;
     }
-    // SAFETY: hdc is the screen DC from the GetDC above.
-    unsafe { ReleaseDC(std::ptr::null_mut(), hdc) };
-    let half = gray.len() / 2;
-    let mut best: Option<(usize, usize)> = None;
+    count > 0 && (120..=235).contains(&(sum / count))
+}
+
+fn first_run(gray: &[bool], min_len: usize) -> Option<u32> {
     let mut index = 0usize;
     while index < gray.len() {
         if gray[index] {
@@ -306,43 +437,56 @@ fn mode_line_band_height(hwnd: HWND) -> Result<u32, String> {
                 index += 1;
             }
             let len = index - start;
-            if len >= 8 && start >= half && best.map_or(true, |(prev, _)| start >= prev) {
-                best = Some((start, len));
+            if len >= min_len {
+                return Some(len as u32);
             }
         } else {
             index += 1;
         }
     }
-    best.map(|(_, len)| len as u32)
-        .ok_or_else(|| format!("no mode-line gray band in the lower half of {width}x{height}"))
+    None
 }
 
-fn row_is_gray(
-    hdc: windows_sys::Win32::Graphics::Gdi::HDC,
-    origin_x: i32,
-    y: i32,
-    width: i32,
-) -> bool {
-    let x0 = origin_x + width / 4;
-    let span = (width / 2).max(1);
-    let mut sum = 0u32;
-    let mut count = 0u32;
-    let mut sample = 0i32;
-    while sample < 8 {
-        let x = x0 + sample * span / 8;
-        // SAFETY: hdc is the live screen DC owned by the caller.
-        let color: COLORREF = unsafe { GetPixel(hdc, x, y) };
-        if color != 0xFFFF_FFFF {
-            let red = color & 0xff;
-            let green = (color >> 8) & 0xff;
-            let blue = (color >> 16) & 0xff;
-            sum += (red + green + blue) / 3;
-            count += 1;
+/// Lowest gray span in `gray[min_start..]` that stays one span across holes
+/// of at most `max_gap` rows.
+fn lowest_bridged_run(
+    gray: &[bool],
+    min_start: usize,
+    max_gap: usize,
+    min_len: usize,
+) -> Option<u32> {
+    let mut best: Option<u32> = None;
+    let mut index = 0usize;
+    while index < gray.len() {
+        if !gray[index] {
+            index += 1;
+            continue;
         }
-        sample += 1;
+        let start = index;
+        let mut end = index;
+        while index < gray.len() && gray[index] {
+            index += 1;
+            end = index;
+        }
+        loop {
+            let gap_at = index;
+            while index < gray.len() && !gray[index] && index - gap_at < max_gap {
+                index += 1;
+            }
+            if index < gray.len() && gray[index] {
+                while index < gray.len() && gray[index] {
+                    index += 1;
+                    end = index;
+                }
+                continue;
+            }
+            break;
+        }
+        index = end;
+        let len = end - start;
+        if len >= min_len && start >= min_start {
+            best = Some(len as u32);
+        }
     }
-    if count == 0 {
-        return false;
-    }
-    (120..=235).contains(&(sum / count))
+    best
 }
