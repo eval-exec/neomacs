@@ -2079,8 +2079,9 @@ impl Drop for ControlStateGuard<'_> {
 }
 
 /// Drops the era-idle signal receiver after `Control.state` is released.
-/// Construct it before the state guard so this runs second.
-struct EraReceiverDrop<'a> {
+/// [`Control::remove_key`] builds it. Drop it after that guard: this locks
+/// `era_signal_rx`, which is never held together with `Control.state`.
+pub(crate) struct EraReceiverDrop<'a> {
     control: &'a Control,
     key: ThreadKey,
 }
@@ -4891,8 +4892,7 @@ impl Control {
 
     /// Unregister an exited parallel owner after publishing `Wait::Exited`.
     pub(crate) fn unregister_parallel(&self, key: ThreadKey) {
-        let receiver = EraReceiverDrop { control: self, key };
-        {
+        let receiver = {
             let mut state = self.state();
             Self::set_wait(&mut state, key, Wait::Exited);
             state.physical.remove(&key);
@@ -4905,12 +4905,13 @@ impl Control {
             for joiner in joiners {
                 Self::wake_locked(&mut state, joiner);
             }
-            Self::remove_key(&mut state, key);
+            let receiver = self.remove_key(&mut state, key);
             state.parallel_poll_entries.remove(&key);
             state.block_mode_fd_waiters.remove(&key.id());
             state.fd_wait_table.release_dying_thread(key.id(), &[]);
             self.sync_parallel_count(&state);
-        }
+            receiver
+        };
         drop(receiver);
         self.metadata_changed.notify_all();
         self.notify_select();
@@ -4934,11 +4935,7 @@ impl Control {
         if me != expected {
             std::process::abort();
         }
-        let receiver = EraReceiverDrop {
-            control: self,
-            key: me,
-        };
-        {
+        let receiver = {
             let mut state = self.state();
             Self::set_wait(&mut state, me, Wait::Exited);
             state.physical.remove(&me);
@@ -4951,12 +4948,13 @@ impl Control {
             for key in joiners {
                 Self::wake_locked(&mut state, key);
             }
-            Self::remove_key(&mut state, me);
+            let receiver = self.remove_key(&mut state, me);
             state.parallel_poll_entries.remove(&me);
             state.block_mode_fd_waiters.remove(&me.id());
             state.fd_wait_table.release_dying_thread(me.id(), &[]);
             self.sync_parallel_count(&state);
-        }
+            receiver
+        };
         drop(receiver);
         self.metadata_changed.notify_all();
         self.notify_select();
@@ -5605,13 +5603,14 @@ impl Control {
     /// stale turn is never selected. A stale Runnable turn would be picked
     /// and block the scheduler on a carrier that does not exist.
     pub(crate) fn unregister_worker(&self, key: ThreadKey) {
-        let _receiver = EraReceiverDrop { control: self, key };
-        let mut state = self.state();
-        Self::set_wait(&mut state, key, Wait::Exited);
-        // Whole-key removal goes through the seam; this path no longer writes
-        // waits/senders/physical directly beside `set_wait`.
-        Self::remove_key(&mut state, key);
-        drop(state);
+        let receiver = {
+            let mut state = self.state();
+            Self::set_wait(&mut state, key, Wait::Exited);
+            // Whole-key removal goes through the seam; this path no longer writes
+            // waits/senders/physical directly beside `set_wait`.
+            self.remove_key(&mut state, key)
+        };
+        drop(receiver);
     }
 
     /// Test-only: whether any scheduler record still names KEY.
@@ -7941,7 +7940,11 @@ impl Control {
     /// counts, the sender and the physical location together. Before discarding
     /// an observed exit, retain in-flight continuation authority in its service
     /// record. Arbitrary absence cannot authorize native cleanup.
-    pub(crate) fn remove_key(state: &mut ControlState, key: ThreadKey) {
+    pub(crate) fn remove_key(
+        &self,
+        state: &mut ControlState,
+        key: ThreadKey,
+    ) -> EraReceiverDrop<'_> {
         debug_assert!(
             matches!(state.waits.get(&key), Some(Wait::Exited) | None),
             "remove_key follows the exit publication, not a pause"
@@ -7980,6 +7983,9 @@ impl Control {
         state.ready.invalidate(key);
         state.bump_deadlock_epoch();
         Self::check_invariants(state);
+        // The caller drops this after `state`. Dropping it here would lock
+        // `era_signal_rx` while `Control.state` is still held.
+        EraReceiverDrop { control: self, key }
     }
 
     /// Queue KEY's ready turn at the back if it has none. The caller already
@@ -10584,7 +10590,7 @@ mod tests {
                 EndedContinuationPhase::Resuming(ContinuationEligibility::Released),
             ),
         ] {
-            {
+            let receiver = {
                 let mut state = control.state();
                 Control::set_wait(&mut state, ThreadKey::Main, original);
                 Control::set_wait(&mut state, requester, Wait::Exited);
@@ -10620,7 +10626,7 @@ mod tests {
                     },
                 );
                 state.pending_services = VecDeque::from([key, sibling]);
-                Control::remove_key(&mut state, requester);
+                let receiver = control.remove_key(&mut state, requester);
                 assert!(!state.waits.contains_key(&requester));
                 assert!(!state.participants.contains_key(&requester));
                 assert!(!state.physical.contains_key(&requester));
@@ -10637,7 +10643,9 @@ mod tests {
                 assert_eq!(Control::pick_service(&mut state), Some(NativeTurn::Pump));
                 assert_eq!(state.waits[&ThreadKey::Main], original);
                 assert!(state.ready.is_empty());
-            }
+                receiver
+            };
+            drop(receiver);
             let ended = control.ended_service_owner(&slice, &baton).unwrap();
             assert_eq!(ended.key(), key);
             assert_eq!(ended.requester(), requester);
@@ -10674,7 +10682,8 @@ mod tests {
                     phase,
                 },
             );
-            Control::remove_key(&mut state, requester);
+            let scratch = Control::default();
+            let _receiver = scratch.remove_key(&mut state, requester);
             assert_eq!(state.services[&key].phase, phase);
             assert_eq!(Control::pending_native(&state), NativeWork::Idle);
             assert_eq!(
@@ -10997,7 +11006,8 @@ mod tests {
                     phase: ServicePhase::Continuing(ContinuationEligibility::Reserved),
                 },
             );
-            Control::remove_key(&mut state, ended);
+            let scratch = Control::default();
+            let _receiver = scratch.remove_key(&mut state, ended);
             assert!(matches!(
                 Control::choose_native_metadata(&mut state, purpose),
                 NativePumpChoice::Native(NativeTurn::Pump)
@@ -12164,11 +12174,12 @@ mod tests {
         let _main_receiver = control.register_main();
         let worker = ThreadKey::Worker(NonZeroU64::MIN);
         let _worker_receiver = control.register_worker(worker);
-        {
+        let receiver = {
             let mut state = control.state();
             Control::set_wait(&mut state, worker, Wait::Exited);
-            Control::remove_key(&mut state, worker);
-        }
+            control.remove_key(&mut state, worker)
+        };
+        drop(receiver);
         assert!(control.exited(worker), "absence keeps the ended fact typed");
         assert!(!control.worker_registered_for_test(worker));
         assert_eq!(

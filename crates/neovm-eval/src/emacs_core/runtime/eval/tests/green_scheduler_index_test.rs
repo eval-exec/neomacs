@@ -395,8 +395,11 @@ impl Prod {
     #[doc(hidden)]
     pub fn finish(&self, key: Key) {
         self.control.publish_owner_exit(thread_key(key));
-        let mut state = self.control.state();
-        Control::remove_key(&mut state, thread_key(key));
+        let receiver = {
+            let mut state = self.control.state();
+            self.control.remove_key(&mut state, thread_key(key))
+        };
+        drop(receiver);
     }
 
     #[doc(hidden)]
