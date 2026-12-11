@@ -451,6 +451,22 @@ fn candidate_cache_evicts_lru_characters_while_retaining_any_entries() {
         cache.get(&any_key).is_some(),
         "RequiredFontCoverage::Any entries must survive > MAX_CANDIDATE_CACHE_ENTRIES per-character inserts"
     );
+    // Bound Any entries independently so synthetic language tags cannot grow
+    // the Any partition without limit.
+    let lang_any_key = |idx: usize| super::CandidateQueryKey {
+        scope: super::CandidateScopeKey::All,
+        required: super::CandidateRequiredKey::Any,
+        charset_ranges: Vec::new(),
+        languages: vec![format!("en-x-{idx}")],
+    };
+    for idx in 0..super::MAX_ANY_CANDIDATE_CACHE_ENTRIES {
+        cache.insert(lang_any_key(idx), Arc::from([]));
+    }
+    assert_eq!(cache.any.len(), super::MAX_ANY_CANDIDATE_CACHE_ENTRIES);
+    assert!(
+        cache.get(&any_key).is_none(),
+        "Any partition must evict LRU entries once MAX_ANY_CANDIDATE_CACHE_ENTRIES is exceeded"
+    );
     assert_eq!(cache.specific.len(), super::MAX_CANDIDATE_CACHE_ENTRIES);
     assert!(
         cache.get(&char_key('\u{4E00}')).is_some(),

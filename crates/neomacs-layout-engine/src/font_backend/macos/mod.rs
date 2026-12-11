@@ -36,6 +36,7 @@ use std::sync::{Arc, Mutex};
 /// coordinates.
 type CoreTextCoverageKey = (Option<String>, u32, Option<String>);
 
+const MAX_ANY_CANDIDATE_CACHE_ENTRIES: usize = 256;
 const MAX_CANDIDATE_CACHE_ENTRIES: usize = 2048;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -139,19 +140,21 @@ impl CandidateQueryKey {
 /// Generation-scoped cache for built CoreText candidate slices.
 ///
 /// Whole-catalog / face-policy (`RequiredFontCoverage::Any`) entries are
-/// low-cardinality and expensive to rebuild, so they live in their own map and
-/// cannot be displaced by high-churn per-character fallback queries, which are
-/// bounded with O(1) LRU eviction via [`BoundedLruCache`].
+/// bounded independently (`MAX_ANY_CANDIDATE_CACHE_ENTRIES`) from high-churn
+/// per-character fallback queries (`MAX_CANDIDATE_CACHE_ENTRIES`), both using
+/// O(1) LRU eviction via [`BoundedLruCache`], so per-character churn cannot
+/// displace expensive `Any` entries while synthetic language lists remain
+/// bounded.
 #[derive(Debug)]
 struct CandidateCache {
-    any: HashMap<CandidateQueryKey, Arc<[FontCandidate]>>,
+    any: BoundedLruCache<CandidateQueryKey, Arc<[FontCandidate]>>,
     specific: BoundedLruCache<CandidateQueryKey, Arc<[FontCandidate]>>,
 }
 
 impl Default for CandidateCache {
     fn default() -> Self {
         Self {
-            any: HashMap::new(),
+            any: BoundedLruCache::new(MAX_ANY_CANDIDATE_CACHE_ENTRIES),
             specific: BoundedLruCache::new(MAX_CANDIDATE_CACHE_ENTRIES),
         }
     }
@@ -214,12 +217,14 @@ pub struct CoreTextBackend {
     /// to the font daemon), so it must not run per resolved character.
     /// Cleared on every catalog generation bump.
     monospace_families: Mutex<HashMap<String, bool>>,
-    /// Built candidate vectors keyed by the query fields that CoreText
-    /// enumeration reads (scope, required coverage, charset ranges, languages).
-    /// Only the unfiltered (`identity == None`) enumeration is stored (capped at
-    /// `MAX_CANDIDATE_CACHE_ENTRIES`); identity queries filter the cached
-    /// vector by exact identity on a hit and keep the prefilter path on a
-    /// miss. Cleared on every catalog generation bump.
+    /// Built candidate slices keyed by the narrower query fields that CoreText
+    /// enumeration reads (`CandidateQueryKey`: scope, required coverage,
+    /// charset ranges, languages). Only unfiltered (`identity == None`)
+    /// enumerations are stored: `Any` entries are bounded at
+    /// `MAX_ANY_CANDIDATE_CACHE_ENTRIES` and `Character`/`Text` entries at
+    /// `MAX_CANDIDATE_CACHE_ENTRIES` via independent LRU caches. Identity
+    /// queries filter a cached `Arc<[FontCandidate]>` on hit and keep the
+    /// prefilter path on miss. Cleared on every catalog generation bump.
     candidate_cache: Mutex<CandidateCache>,
 }
 
