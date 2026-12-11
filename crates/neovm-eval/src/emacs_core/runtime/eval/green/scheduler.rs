@@ -1904,6 +1904,14 @@ pub(crate) struct Control {
     /// queued here must still be observed by that locked check.
     #[cfg(test)]
     era_idle_before_lock: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// One-shot test hook. Runs in the unparked arm of `deliver_era_wake`
+    /// after the scheduler mutex drops and before the Wake is queued.
+    #[cfg(test)]
+    deliver_after_unlock: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// One-shot test hook. Runs in the closed-era fallback after the waiter
+    /// has left the parked set and before `recv_wake`.
+    #[cfg(test)]
+    closed_era_before_recv: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl std::fmt::Debug for Control {
@@ -2070,51 +2078,6 @@ impl Drop for ControlStateGuard<'_> {
     }
 }
 
-impl wait_core::lock_seal::Sealed for ControlStateGuard<'_> {}
-
-/// Re-locks `Control.state` after [`wait_core::WakeSlot::deliver`] drops the guard.
-struct ControlRelock<'a> {
-    control: &'a Control,
-}
-
-impl wait_core::RelockSignal for ControlRelock<'_> {
-    fn before_unparked_queue(&self) {
-        #[cfg(test)]
-        if let Some(hook) = DELIVER_AFTER_UNLOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
-            hook();
-        }
-    }
-
-    fn signal_if_parked(&self, key: u64) -> Option<mpsc::Sender<()>> {
-        let state = self.control.state();
-        state.era.signal_if_parked(ThreadKey::from_id(key))
-    }
-}
-
-impl<'a> wait_core::HeldSchedulerLock for ControlStateGuard<'a> {
-    type Relock = ControlRelock<'a>;
-
-    fn relock_token(&self) -> Self::Relock {
-        ControlRelock {
-            control: self.control,
-        }
-    }
-}
-
-/// Runs in the unparked arm after the unlock and before the Wake is queued.
-#[cfg(test)]
-static DELIVER_AFTER_UNLOCK: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
-
-/// Runs in the closed-era fallback after the waiter has left the parked set
-/// and before `recv_wake`. A row blocks here so the Wake is not visible to
-/// the earlier `try_recv`.
-#[cfg(test)]
-static CLOSED_ERA_BEFORE_RECV: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
-
 /// Drops the era-idle signal receiver after `Control.state` is released.
 /// Construct it before the state guard so this runs second.
 struct EraReceiverDrop<'a> {
@@ -2218,6 +2181,22 @@ impl Control {
     #[cfg(test)]
     fn take_block_on_channel_hook(&self) -> Option<Box<dyn FnOnce() + Send>> {
         self.block_on_channel_before_recv
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    #[cfg(test)]
+    fn take_deliver_after_unlock(&self) -> Option<Box<dyn FnOnce() + Send>> {
+        self.deliver_after_unlock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    #[cfg(test)]
+    fn take_closed_era_before_recv(&self) -> Option<Box<dyn FnOnce() + Send>> {
+        self.closed_era_before_recv
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()
@@ -7738,12 +7717,7 @@ impl Control {
         state: &ControlState,
         right: &TurnRight,
     ) -> Result<(), WakeAuthorityError> {
-        match (state.era.get(), right.is_solo()) {
-            (EraState::SoloActive, true) | (EraState::EraOpen(_), false) => Ok(()),
-            (EraState::EraOpen(_), true) => Err(WakeAuthorityError::SoloWakeInOpenEra),
-            (EraState::SoloActive, false) => Err(WakeAuthorityError::EraWakeOutsideEra),
-            (EraState::SoloSurrendered, _) => Err(WakeAuthorityError::SoloSurrendered),
-        }
+        state.era.check_authority(right)
     }
 
     /// Debug-only QD1 guard for turn entry and seat restoration. Compiles to
@@ -7772,9 +7746,10 @@ impl Control {
         target: ThreadKey,
         wake: Wake,
     ) -> Result<(), (Wake, WakeAuthorityError)> {
-        // `WakeSlot::deliver` owns the order. This function only names the
-        // target and the authority check. The slot queues under the lock when
-        // the target is parked, drops the guard, and runs the futex after.
+        // A non-Baton target aborts before the authority check. Lisp reaches
+        // this function through `send_wake`. `deliver_era_wake` queues under
+        // the lock when the target is parked, drops the guard, and runs the
+        // futex after. The authority check is inside `EraSlot::wake_plan`.
         let state = self.state();
         let slot = {
             let Some(slot) = state
@@ -7786,10 +7761,49 @@ impl Control {
             };
             slot.duplicate()
         };
-        slot.deliver(wake, state, |state, wake| {
-            Self::check_turn_authority(state, wake.baton())?;
-            Ok(state.era.wake_plan(target))
-        })
+        self.deliver_era_wake(slot, wake, state, target)
+    }
+
+    /// Queue `wake` for `slot` and signal a parked target.
+    ///
+    /// `wake_plan` checks turn authority while `state` is held and returns the
+    /// plan. A parked target is queued before the unlock. An unparked target
+    /// is queued after the unlock, and the relock then signals only if that
+    /// target published parked in the gap.
+    fn deliver_era_wake(
+        &self,
+        slot: wait_core::WakeSlot<Wake>,
+        wake: Wake,
+        state: ControlStateGuard<'_>,
+        target: ThreadKey,
+    ) -> Result<(), (Wake, WakeAuthorityError)> {
+        let plan = match state.era.wake_plan(target, wake.baton()) {
+            Ok(plan) => plan,
+            Err(error) => return Err((wake, error)),
+        };
+        if plan.key() != slot.key() {
+            std::process::abort();
+        }
+        if plan.is_parked() {
+            let signal = plan.into_parked_signal();
+            slot.queue(wake);
+            drop(state);
+            if let Some(signal) = signal {
+                let _ = signal.send(());
+            }
+        } else {
+            drop(state);
+            #[cfg(test)]
+            if let Some(hook) = self.take_deliver_after_unlock() {
+                hook();
+            }
+            slot.queue(wake);
+            let state = self.state();
+            if let Some(signal) = state.era.signal_if_parked(target) {
+                let _ = signal.send(());
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn send_wake(&self, target: ThreadKey, wake: Wake) {
@@ -8738,11 +8752,7 @@ impl Control {
                     drop(state);
                     self.withhold_processes_on_select(&pre_withhold);
                     #[cfg(test)]
-                    if let Some(hook) = CLOSED_ERA_BEFORE_RECV
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .take()
-                    {
+                    if let Some(hook) = self.take_closed_era_before_recv() {
                         hook();
                     }
                     let wake = self.recv_wake(receiver, "wait_while_era_idle:closed");
@@ -13862,7 +13872,8 @@ mod tests {
             .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move || {
             entered_tx.send(()).expect("signal BlockOnChannel commit");
         }));
-        *super::DELIVER_AFTER_UNLOCK
+        *control
+            .deliver_after_unlock
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move || {
             start_tx.send(()).expect("start the waiter in the gap");
@@ -13977,7 +13988,8 @@ mod tests {
             .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move || {
             parked_tx.send(()).expect("signal BlockOnChannel commit");
         }));
-        *super::CLOSED_ERA_BEFORE_RECV
+        *control
+            .closed_era_before_recv
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move || {
             entered_tx.send(()).expect("signal closed-era fallback");

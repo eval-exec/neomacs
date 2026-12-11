@@ -3,9 +3,9 @@
 //! `TurnCell::new` and the `EraLink` literal live only in `idle_era_link`.
 //! `store_published_turn` lives only in `publish_turn`, which lives only in
 //! `set_era_turn`. `install_signaled` lives only in `install_era`.
-//! `WakeSlot::duplicate` lives only in `try_send_wake`. Both `Wake` sends live
-//! only in `WakeSlot::deliver`, which also drops the scheduler mutex before
-//! the futex. `deliver` itself is called only from `try_send_wake`.
+//! `WakeSlot::duplicate` lives only in `try_send_wake`. The `Wake` send lives
+//! only in `WakeSlot::queue`. `Control::deliver_era_wake` drops the scheduler
+//! mutex before the futex and is called only from `try_send_wake`.
 //! `WakeSlot::from_sender` lives only in the two register paths.
 //! `detach_thread` lives only in `remove_key`. The allow-list is the file,
 //! the impl type, and the function. A syn visitor counts those sites over
@@ -57,7 +57,7 @@ fn allows(kind: &str, file: &str, func: &str, impl_ty: &str) -> bool {
         "publish_turn" => sched && func == "set_era_turn",
         "install_signaled" => sched && func == "install_era",
         "duplicate" | "as_baton" | "deliver_call" => sched && func == "try_send_wake",
-        "wake_send" => wait && func == "deliver" && impl_ty == "WakeSlot",
+        "wake_send" => wait && func == "queue" && impl_ty == "WakeSlot",
         "wake_slot_from_sender" => sched && (func == "register_main" || func == "register_worker"),
         "detach_thread" => sched && func == "remove_key",
         "park" | "leave" => sched && func == "wait_while_era_idle" && impl_ty == "Control",
@@ -408,7 +408,9 @@ impl<'ast> Visit<'ast> for Scanner {
         if tail == Some("publish_turn") {
             self.note("publish_turn");
         }
-        if tail == Some("deliver") && resolved.iter().any(|seg| seg == "WakeSlot") {
+        if tail == Some("deliver_era_wake")
+            || (tail == Some("deliver") && resolved.iter().any(|seg| seg == "WakeSlot"))
+        {
             self.note("deliver_call");
         }
         if tail == Some("replace_era") {
@@ -435,7 +437,7 @@ impl<'ast> Visit<'ast> for Scanner {
             "as_baton" => self.note("as_baton"),
             "publish" => self.note("publish_method"),
             "baton_sender" => self.note("baton_sender"),
-            "deliver" => self.note("deliver_call"),
+            "deliver" | "deliver_era_wake" => self.note("deliver_call"),
             "detach_thread" => self.note("detach_thread"),
             "park" => self.note("park"),
             "leave" => self.note("leave"),
@@ -649,7 +651,7 @@ const EXPECTED: &[(&str, usize)] = &[
     ("clone_sender", 0),
     ("duplicate", 1),
     ("as_baton", 1),
-    ("wake_send", 2),
+    ("wake_send", 1),
     ("wake_slot_from_sender", 2),
     ("mem_era_turn", 0),
     ("publish_method", 0),
@@ -741,11 +743,11 @@ fn architecture_era_turn_guard_rejects_bypass_probes() {
     }
     let allowed = scan_source(
         "green/scheduler/wait_core.rs",
-        "impl WakeSlot<W> { fn deliver(&self) { sender.try_send(wake); } }",
+        "impl WakeSlot<W> { fn queue(&self) { sender.try_send(wake); } }",
     );
     assert!(
         violations(&allowed).is_empty(),
-        "the WakeSlot::deliver send must stay legal: {allowed:?}"
+        "the WakeSlot::queue send must stay legal: {allowed:?}"
     );
     let in_caller = scan_source(
         "green/scheduler.rs",

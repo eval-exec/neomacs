@@ -6,10 +6,10 @@
 //! only whole-era replacement. Both signal threads that have published
 //! themselves in the parked set before the caller drops `Control.state`.
 //!
-//! The futex that wakes one target is not this module's job. `WakeSlot::deliver`
-//! queues the payload, drops the scheduler mutex, and sends the signal only
-//! when the target is in the parked set. A target that was not parked is
-//! queued after the unlock, then checked again.
+//! The futex that wakes one target is not this module's job. `WakeSlot::queue`
+//! only enqueues the payload. `Control::deliver_era_wake` drops the scheduler
+//! mutex and sends the signal when the target is in the parked set. A target
+//! that was not parked is queued after the unlock, then checked again.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -160,10 +160,30 @@ impl EraSlot {
         while signal.recv().try_recv().is_ok() {}
     }
 
-    /// The plan for one wake of `target`. Fields stay private to this module.
-    pub(super) fn wake_plan(&self, target: ThreadKey) -> WakePlan {
+    /// QD1: `EraOpen` takes an era right, `SoloActive` takes a solo right.
+    pub(super) fn check_authority(
+        &self,
+        right: &super::TurnRight,
+    ) -> Result<(), super::WakeAuthorityError> {
+        match (self.get(), right.is_solo()) {
+            (EraState::SoloActive, true) | (EraState::EraOpen(_), false) => Ok(()),
+            (EraState::EraOpen(_), true) => Err(super::WakeAuthorityError::SoloWakeInOpenEra),
+            (EraState::SoloActive, false) => Err(super::WakeAuthorityError::EraWakeOutsideEra),
+            (EraState::SoloSurrendered, _) => Err(super::WakeAuthorityError::SoloSurrendered),
+        }
+    }
+
+    /// The plan for one wake of `target`. The authority check is part of
+    /// building the plan, so a plan is proof the check passed. Fields stay
+    /// private to this module.
+    pub(super) fn wake_plan(
+        &self,
+        target: ThreadKey,
+        right: &super::TurnRight,
+    ) -> Result<WakePlan, super::WakeAuthorityError> {
+        self.check_authority(right)?;
         let parked = self.parked.contains(&target);
-        WakePlan {
+        Ok(WakePlan {
             key: target.id(),
             parked,
             signal: if parked {
@@ -171,7 +191,7 @@ impl EraSlot {
             } else {
                 None
             },
-        }
+        })
     }
 
     /// Signal handle if `target` has published parked. Used after the relock.
@@ -204,18 +224,17 @@ pub(super) struct WakePlan {
     signal: Option<mpsc::Sender<()>>,
 }
 
-impl super::wait_core::plan_seal::Sealed for WakePlan {}
-
-impl super::wait_core::WakePlanView for WakePlan {
-    fn key(&self) -> u64 {
+impl WakePlan {
+    pub(super) fn key(&self) -> u64 {
         self.key
     }
 
-    fn is_parked(&self) -> bool {
+    pub(super) fn is_parked(&self) -> bool {
         self.parked
     }
 
-    fn parked_signal(&self) -> Option<mpsc::Sender<()>> {
-        self.signal.clone()
+    /// Move the parked sender out. The plan was built with the one clone.
+    pub(super) fn into_parked_signal(self) -> Option<mpsc::Sender<()>> {
+        self.signal
     }
 }
