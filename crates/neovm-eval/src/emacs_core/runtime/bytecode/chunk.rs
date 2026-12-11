@@ -430,16 +430,16 @@ impl ByteCodeFunctionExt for ByteCodeFunction {
                 MemoAnswer::Refused
             }
             BodyVerdict::VariableOp(pending) => MemoAnswer::VariableOp(pending.settle(view)),
-            BodyVerdict::AdmittedReads(fresh) => {
+            BodyVerdict::AdmittedVars(fresh) => {
                 // SAFETY: every `Some` slot `body_verdict` resolved is its
                 // symbol's admitted projection in VIEW's table, which is
-                // this World's at VIEW's clock (`resolve_varref_slots`).
+                // this World's at VIEW's clock (`resolve_var_slots`).
                 let slots = unsafe { lazy.owner_var_cells_or_init(fresh) };
                 // Slots set by an earlier admission (another clone's, or an
                 // earlier clock's) must all still hold before the word that
                 // vouches for them is published.
                 match slots_still_admitted(slots, view) {
-                    Ok(()) => MemoAnswer::AdmittedReads,
+                    Ok(()) => MemoAnswer::AdmittedVars,
                     Err(sym) => MemoAnswer::VariableOp(match view.varref(sym) {
                         // Admitted through another projection than the slot
                         // recorded: no production path re-projects an
@@ -453,7 +453,7 @@ impl ByteCodeFunctionExt for ByteCodeFunction {
         if let Some(word) = key.word(answer) {
             // SAFETY: ANSWER is `body_verdict`'s answer for exactly the
             // decoded instructions published in `lazy` and this instance's
-            // constants, under KEY; an `AdmittedReads` answer was checked
+            // constants, under KEY; an `AdmittedVars` answer was checked
             // against every slot the cell holds at KEY's clock just above.
             unsafe { lazy.publish_owner_admission_word(word) };
         }
@@ -469,12 +469,12 @@ impl ByteCodeFunctionExt for ByteCodeFunction {
         use crate::emacs_core::eval::parallel_exec::owner_ports::MemoAnswer;
         let (Some(lazy), Some(word)) = (
             self.lazy_gnu_code().as_ref(),
-            key.word(MemoAnswer::AdmittedReads),
+            key.word(MemoAnswer::AdmittedVars),
         ) else {
             return false;
         };
         // SAFETY: the caller (`owner_ports::peek_callee_admission`) found
-        // this cell's memo an `AdmittedReads` answer of the current policy
+        // this cell's memo an `AdmittedVars` answer of the current policy
         // generation (so its instructions' static half admits them), and
         // checked every slot the cell holds against the published table at
         // KEY's clock (`slots_still_admitted`); the World's clock cannot move

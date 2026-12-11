@@ -18,7 +18,9 @@
 //! Slabs are allocated by the World and registered there; the collector
 //! traces every registered slab in its root phase, so a parked owner's
 //! bindings stay rooted without reading its Context. A slot write first
-//! notes the value it overwrites for a running mark (SATB).
+//! notes the value it overwrites for a running mark (SATB), except a
+//! detached parallel owner's `let` and unbind (PVM step 5b), which run while
+//! no concurrent mark can exist (`OwnerSlab::replace_default_slot_unnoted`).
 //!
 //! The same cold per-owner allocation holds native Green-seat and file-I/O
 //! policy state. An owner may allocate its slab before binding any projected
@@ -197,6 +199,12 @@ pub(crate) struct OwnerBindingRecord {
     pub(crate) undo: UndoTarget,
     generation: NonZeroU32,
     pub(crate) display_dirty_on_unwind: bool,
+    /// The variable-shape clock at which a DETACHED owner made this binding
+    /// ([`DetachedOwnerBindings::bind`], PVM step 5b); `None` for one made on
+    /// the serial path. A detached unbind pops only a record made at the
+    /// clock in force, so a shape change since the `let` sends the unbind to
+    /// the serial path.
+    detached_clock: Option<u64>,
 }
 
 /// A record's position on its owner's binding stack plus the generation it
@@ -334,6 +342,39 @@ fn note_dropped(value: Option<SlotValue>) {
     }
 }
 
+/// What the detached owner-local pop restores for RECORD (PVM step 5b): the
+/// outer binding it hides, or none. `None` for every record that pop does
+/// not handle: a buffer-local channel or kind, a killed (`Captured`) or
+/// dropped (`Retired`) local, a binding `backtrace-eval` set aside, or one
+/// owing a deferred display update.
+#[inline]
+fn detached_restore(record: &OwnerBindingRecord) -> Option<SlotState> {
+    if record.kind != BindingKind::Let
+        || record.channel != Channel::Default
+        || record.display_dirty_on_unwind
+    {
+        return None;
+    }
+    match record.undo {
+        UndoTarget::Previous(outer) => Some(SlotState::Bound(outer)),
+        UndoTarget::Inherited { suspended: None } => Some(SlotState::NoBinding),
+        UndoTarget::Inherited { suspended: Some(_) }
+        | UndoTarget::Captured(_)
+        | UndoTarget::Retired => None,
+    }
+}
+
+/// The structural half of gcfix's rule (#23148): a detached owner's slab
+/// write runs with the carrier's heap thread-locals parked, so it cannot
+/// reach `note_root_overwrite` or any other `TAGGED_HEAP` user by mistake.
+#[inline(always)]
+fn debug_assert_carrier_tls_parked() {
+    debug_assert!(
+        !neovm_value::tagged::gc::tagged_heap_is_installed(),
+        "a detached owner-local slab write ran with a heap installed on its thread"
+    );
+}
+
 impl OwnerSlab {
     #[doc(hidden)]
     pub fn new(heap: usize) -> Self {
@@ -378,6 +419,14 @@ impl OwnerSlab {
             .iter()
             .rposition(|(rid, _)| *rid == record)?;
         Some(self.let_quit_suspension_ids.remove(pos).1)
+    }
+
+    /// Whether this owner holds any binding: every bound slot belongs to a
+    /// live record (`trace_roots`), so with none every slot is `NoBinding`
+    /// and the owner's hot read skips the page lookup.
+    #[inline(always)]
+    pub(crate) fn has_bindings(&self) -> bool {
+        !self.records.is_empty()
     }
 
     /// Whether this owner currently holds any buffer-local channel bindings.
@@ -464,6 +513,27 @@ impl OwnerSlab {
     /// its channel; ordinary specbind and unbind paths remain unchanged.
     #[inline(always)]
     pub(crate) fn replace_default_slot(&mut self, index: TlsIndex, state: SlotState) -> SlotState {
+        let old = self.replace_default_slot_unnoted(index, state);
+        note_dropped(old.value());
+        old
+    }
+
+    /// [`Self::replace_default_slot`] without the SATB pre-image note of the
+    /// value it replaces: the one slab write a DETACHED parallel owner makes
+    /// (PVM step 5b, through [`DetachedOwnerBindings`] only).
+    ///
+    /// Why no note (gcfix #23148): `note_root_overwrite` is the pre-image
+    /// barrier of a CONCURRENT mark only, and it reads the carrier's
+    /// `TAGGED_HEAP` thread-locals, which a detached owner has parked
+    /// (`park_carrier_tls`). While a parallel era is active no concurrent
+    /// mark can run: every collection is world-stopped
+    /// (`CollectorQuiescence::check` refuses a concurrent mark during an
+    /// era), and a stopped collection traces this slab as a root
+    /// (`OwnerSlabRegistry::trace_roots_for_heap`, current values and saved
+    /// values alike), so a replaced value needs no pre-image. No other caller
+    /// may skip the note.
+    #[inline(always)]
+    fn replace_default_slot_unnoted(&mut self, index: TlsIndex, state: SlotState) -> SlotState {
         let slot = index.slot();
         let old = match self
             .pages
@@ -477,13 +547,90 @@ impl OwnerSlab {
                 SlotState::NoBinding
             }
         };
-        note_dropped(old.value());
         if let Some((debugger, cell)) = self.debugger
             && debugger == index
         {
             cell.set(debugger_armed(state));
         }
         old
+    }
+
+    /// The slab half of [`DetachedOwnerBindings::bind`]: the new binding's
+    /// slot and record, made at shape clock CLOCK. Private to this module:
+    /// the seam is the only caller.
+    fn push_default_binding_detached(
+        &mut self,
+        sym: SymId,
+        index: TlsIndex,
+        clock: u64,
+        value: Value,
+    ) -> OwnerRecordId {
+        debug_assert_carrier_tls_parked();
+        let old = self.replace_default_slot_unnoted(index, SlotState::Bound(SlotValue::new(value)));
+        let undo = match old {
+            SlotState::Bound(outer) => UndoTarget::Previous(outer),
+            SlotState::NoBinding => UndoTarget::Inherited { suspended: None },
+        };
+        // Vec growth cannot collect; once pushed, the record roots the new
+        // slot and the outer binding it restores.
+        let id = self.push_record(sym, index, BindingKind::Let, Channel::Default, undo);
+        if let Some(record) = self.record_mut(id) {
+            record.detached_clock = Some(clock);
+        }
+        id
+    }
+
+    /// Whether the detached pop restores the live record ID names at shape
+    /// clock CLOCK (module-private; [`DetachedOwnerBindings::unbind_to`]):
+    /// a binding a detached owner made at CLOCK
+    /// ([`DetachedOwnerBindings::bind`]), still a `let` on the default
+    /// channel hiding this owner's outer binding or nothing. Returns its
+    /// symbol, else why the unbind takes a ticket.
+    fn detached_poppable(
+        &self,
+        id: OwnerRecordId,
+        clock: u64,
+    ) -> Result<SymId, super::parallel_entry::driver_core::PlainRefusal> {
+        use super::parallel_entry::driver_core::PlainRefusal;
+        let record = self.record(id).ok_or(PlainRefusal::RecordShape)?;
+        match record.detached_clock {
+            // Made on the serial path (a ticketed `let`, admission's
+            // commit): its shape was never checked for a detached pop.
+            None => return Err(PlainRefusal::RecordShape),
+            // Every change that can take the variable out of the admitted
+            // shape moves the clock (`plain_reads` module documentation).
+            Some(made) if made != clock => return Err(PlainRefusal::StaleGeneration),
+            Some(_) => {}
+        }
+        detached_restore(record)
+            .map(|_| record.sym)
+            .ok_or(PlainRefusal::RecordShape)
+    }
+
+    /// The slab half of [`DetachedOwnerBindings::unbind_to`] for one record
+    /// [`Self::detached_poppable`] accepted: restore this owner's outer
+    /// binding, or none so the canonical value shows. `false`, with nothing
+    /// changed, for any other record.
+    fn pop_default_binding_detached(&mut self, id: OwnerRecordId) -> bool {
+        debug_assert_carrier_tls_parked();
+        let Some((index, state)) = self
+            .record(id)
+            .and_then(|record| detached_restore(record).map(|state| (record.index, state)))
+        else {
+            return false;
+        };
+        // Validated above and not mutated since: only stack retirement.
+        let _ = self.take_record(id);
+        self.replace_default_slot_unnoted(index, state);
+        true
+    }
+
+    /// The live record ID names, for this module's writes.
+    fn record_mut(&mut self, id: OwnerRecordId) -> Option<&mut OwnerBindingRecord> {
+        self.records
+            .get_mut(id.position())?
+            .as_mut()
+            .filter(|record| record.generation == id.generation)
     }
 
     /// Restore an unwatched default binding without materializing its
@@ -686,6 +833,7 @@ impl OwnerSlab {
             undo,
             generation,
             display_dirty_on_unwind: false,
+            detached_clock: None,
         }));
         let depth = u32::try_from(self.records.len())
             .ok()
@@ -861,6 +1009,152 @@ impl OwnerSlab {
         }
         if let Some(seat) = &self.green {
             seat.trace_binding_resume_error(visit);
+        }
+    }
+}
+
+/// THE seam of a DETACHED parallel owner's dynamic bindings (PVM step 5b):
+/// its `let` and its unbind of admitted plain specials, run between tickets.
+/// It borrows exactly the two stacks a binding lives on, the owner's slab
+/// and its specpdl, so the slab record and the specpdl entry are pushed and
+/// popped together, in GNU's order, by one entry point each:
+///
+/// - [`Self::bind`]: GNU `specbind`'s `SPECPDL_LET` arm with `do_specbind`'s
+///   untrapped store (`src/eval.c:3664-3671`, `:3618-3620`);
+/// - [`Self::unbind_to`]: GNU `unbind_to` (`:3940-3962`), each entry popped
+///   before `do_one_unbind`'s `SPECPDL_LET` restore (`:3849-3858`), all or
+///   nothing.
+///
+/// The seam is private to this module: it is opened only by the private
+/// [`Context::detached_owner_bindings`], which only the two crate-visible
+/// doors call, [`Context::owner_detached_bind`] and
+/// [`Context::owner_detached_unbind_to`]. Each door takes a proof only the
+/// shape check in `parallel_exec::plain_reads` can make and nothing can copy
+/// (`AdmittedBindTarget`, `AdmittedUnbindClock`).
+///
+/// The slab writes are the only ones that skip the SATB pre-image note
+/// ([`OwnerSlab::replace_default_slot_unnoted`]); the raw detached slab
+/// operations are private to this module, and an architecture guard
+/// (`detached_binding_seam_guard_test`) keeps this seam and everything it
+/// reaches off the noted writers and `note_root_overwrite`.
+///
+/// A value bound here is held only by the slab, which a stopped collection
+/// traces (`OwnerSlabRegistry::trace_roots_for_heap`: each record's saved
+/// value and the current value of the slot it binds).
+struct DetachedOwnerBindings<'a> {
+    slab: &'a mut OwnerSlab,
+    specpdl: &'a mut Vec<SpecBinding>,
+}
+
+impl DetachedOwnerBindings<'_> {
+    /// Bind TARGET's variable to VALUE for this owner. TARGET is the shape
+    /// check's proof (`plain_reads::AdmittedBindTarget`): an admitted,
+    /// unmirrored plain special at the shape clock it names.
+    fn bind(
+        &mut self,
+        target: super::parallel_exec::plain_reads::AdmittedBindTarget,
+        value: Value,
+    ) {
+        let sym = target.sym();
+        let record =
+            self.slab
+                .push_default_binding_detached(sym, target.index(), target.clock(), value);
+        super::specpdl::push_specpdl_entry_with(self.specpdl, || SpecBinding::NativeUnwind {
+            action: NativeUnwindAction::OwnerBinding(OwnerBindingRef { sym, record }),
+        });
+    }
+
+    /// Pop every specpdl entry above COUNT when ALL of them are bindings
+    /// [`Self::bind`] made at shape clock CLOCK (the World's clock now), else
+    /// change nothing and say why the whole unbind takes a ticket. All or
+    /// nothing, so the pops run in GNU's order whichever path runs them.
+    fn unbind_to(
+        &mut self,
+        count: usize,
+        clock: u64,
+    ) -> Result<(), super::parallel_entry::driver_core::PlainRefusal> {
+        use super::parallel_entry::driver_core::PlainRefusal;
+        let Some(suffix) = self.specpdl.get(count..) else {
+            return Ok(());
+        };
+        for entry in suffix.iter().rev() {
+            let SpecBinding::NativeUnwind {
+                action: NativeUnwindAction::OwnerBinding(binding),
+            } = entry
+            else {
+                return Err(PlainRefusal::NonBindingEntry);
+            };
+            if self.slab.detached_poppable(binding.record, clock)? != binding.sym {
+                return Err(PlainRefusal::RecordShape);
+            }
+        }
+        while self.specpdl.len() > count {
+            let Some(SpecBinding::NativeUnwind {
+                action: NativeUnwindAction::OwnerBinding(binding),
+            }) = self.specpdl.last()
+            else {
+                debug_assert!(false, "the check above saw only owner bindings");
+                return Err(PlainRefusal::NonBindingEntry);
+            };
+            let record = binding.record;
+            // GNU decrements `specpdl_ptr` before `do_one_unbind`: the entry
+            // holds no value (the slab does), so retiring it first loses
+            // nothing.
+            self.specpdl.pop();
+            let popped = self.slab.pop_default_binding_detached(record);
+            debug_assert!(popped, "a checked owner binding did not pop");
+        }
+        Ok(())
+    }
+}
+
+impl Context {
+    /// This detached owner's binding seam, or `None` when it has no slab (a
+    /// parallel owner makes its slab when it is assembled). Module-private:
+    /// the seam's only constructor, called only by the two doors below.
+    #[inline]
+    fn detached_owner_bindings(&mut self) -> Option<DetachedOwnerBindings<'_>> {
+        let slab = self.owner.slab_mut()?;
+        Some(DetachedOwnerBindings {
+            slab,
+            specpdl: &mut self.specpdl,
+        })
+    }
+
+    /// A detached owner's `let` of TARGET's variable to VALUE through the
+    /// seam ([`DetachedOwnerBindings::bind`]). TARGET is the shape check's
+    /// proof (`plain_reads::AdmittedBindTarget`, made only there and spent
+    /// here). `false`, with nothing changed, when this owner has no slab.
+    #[inline]
+    pub(crate) fn owner_detached_bind(
+        &mut self,
+        target: super::parallel_exec::plain_reads::AdmittedBindTarget,
+        value: Value,
+    ) -> bool {
+        match self.detached_owner_bindings() {
+            Some(mut bindings) => {
+                bindings.bind(target, value);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// A detached owner's unbind of every specpdl entry above COUNT through
+    /// the seam ([`DetachedOwnerBindings::unbind_to`]), all or nothing, at
+    /// the shape clock CLOCK carries (`plain_reads::AdmittedUnbindClock`,
+    /// made only there). With no slab, only an empty unbind succeeds.
+    #[inline]
+    pub(crate) fn owner_detached_unbind_to(
+        &mut self,
+        count: usize,
+        clock: super::parallel_exec::plain_reads::AdmittedUnbindClock,
+    ) -> Result<(), super::parallel_entry::driver_core::PlainRefusal> {
+        let nothing_to_pop = self.specpdl.len() <= count;
+        match self.detached_owner_bindings() {
+            Some(mut bindings) => bindings.unbind_to(count, clock.clock()),
+            None if nothing_to_pop => Ok(()),
+            None => Err(super::parallel_entry::driver_core::PlainRefusal::NonBindingEntry),
         }
     }
 }
@@ -1087,6 +1381,32 @@ impl OwnerSlot {
             );
             unsafe { slab.as_ref() }
         })
+    }
+
+    /// The slab, for the owner's hot special-variable read
+    /// (`parallel_exec::plain_reads::owner_read_resolved`, PVM step 5b).
+    ///
+    /// [`Self::slab`] checks the E4-P2 C1 lease flag with a hard assertion
+    /// on every call. A parallel `OwnerSlabLease` is minted only through an
+    /// `OwnerSlabHandle`, and `Context::take_parallel_owner_slab_handle`, its
+    /// one producer, has no caller outside test and contract-fixture builds
+    /// (it is `expect(dead_code)` there), so in a shipping build no lease
+    /// can be active and the check is dead weight on the owner's hottest
+    /// read. Test, debug and contract-fixture builds keep it.
+    #[inline(always)]
+    pub(crate) fn slab_for_owner_read(&self) -> Option<&OwnerSlab> {
+        #[cfg(any(test, debug_assertions, feature = "contract-fixtures"))]
+        {
+            self.slab()
+        }
+        #[cfg(not(any(test, debug_assertions, feature = "contract-fixtures")))]
+        {
+            // SAFETY: the World's registry keeps the allocation alive while
+            // this Context holds its World lease; no parallel lease can exist
+            // in this build (above), and this shared borrow excludes
+            // `slab_mut`.
+            self.0.map(|slab| unsafe { slab.as_ref() })
+        }
     }
 
     /// The slab, for this owner's writes.
@@ -1533,7 +1853,9 @@ impl Context {
         not(test),
         expect(
             dead_code,
-            reason = "dormant E4-P2 C1; Slice 2 CanonicalPlain and E6-P wire this"
+            reason = "dormant E4-P2 C1; Slice 2 CanonicalPlain and E6-P wire this; \
+                      wiring it must restore the lease assertion that \
+                      `OwnerSlot::slab_for_owner_read` skips in shipping builds"
         )
     )]
     pub(crate) fn take_parallel_owner_slab_handle(

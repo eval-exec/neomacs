@@ -196,7 +196,7 @@ fn p5a_owner_varref_loop_of_an_admitted_special_takes_no_ticket() {
         .expect("p5a-last-g is compiled");
     assert_eq!(
         memo_answer_for_test(bc, OwnerAdmissionKey::current(&ctx.obarray)),
-        Some(MemoAnswer::AdmittedReads)
+        Some(MemoAnswer::AdmittedVars)
     );
     let scans = callee_admission_scans_for_test();
     assert_eq!(
@@ -369,11 +369,12 @@ fn p5a_owner_does_not_see_its_creators_let_and_reads_without_a_ticket() {
     ctx.green_teardown();
 }
 
-/// A thread function that binds a special (`varbind`, PVM step 5b's work)
-/// is not admitted: it runs whole under one ticket, which is the serial
-/// `let`, and its reads see the binding. Typed `:variable-op` / `:varbind`.
+/// A thread function that binds an admitted special: since PVM step 5b it
+/// is admitted and runs owner-locally (it ran whole under one ticket,
+/// `:variable-op` / `:varbind`, in step 5a), and its reads see the binding
+/// while Main's global is unchanged.
 #[test]
-fn p5a_a_thread_function_that_binds_a_special_runs_whole_under_one_ticket() {
+fn p5a_a_thread_function_that_binds_an_admitted_special_runs_owner_locally() {
     let mut ctx = with_prelude();
     // (lambda () (let ((p5a-g 99)) (p5a-last-g 10))):
     // Const0 99, Bvarbind1, Const2 p5a-last-g, Const3 10, Bcall1, Bunbind1, Return.
@@ -391,23 +392,20 @@ fn p5a_a_thread_function_that_binds_a_special_runs_whole_under_one_ticket() {
     let after = stats(&ctx);
     assert_eq!(out, "(99 t 41)");
     assert_eq!(refusals(&before, &after), [], "{after:?}");
-    assert_eq!(
-        var_body(&before, &after),
-        [(VarBodyOp::VarBind, 1)],
-        "{after:?}"
-    );
+    assert_eq!(var_body(&before, &after), [], "{after:?}");
     assert_eq!(
         entry_refusals(&before, &after, OwnerEntryRefusal::VariableOp),
-        1,
+        0,
         "{after:?}"
     );
-    assert_eq!(specials_escapes(&before, &after), 1, "{after:?}");
+    assert_eq!(specials_escapes(&before, &after), 0, "{after:?}");
     ctx.green_teardown();
 }
 
-/// R-Q1: a `setq` of a special is never owner-local in step 5a, so a body
-/// with one runs whole under one ticket: `:varset` for a global `setq`, and
-/// a body that binds before it sets is refused for its `varbind` first.
+/// R-Q1: a `setq` of a special is never owner-local before step 5c, so a
+/// body with one runs whole under one ticket, typed `:varset`, a global
+/// `setq` and a `setq` of the body's own `let` alike (since step 5b the
+/// `varbind` before it is admitted, so the `varset` is the reason).
 #[test]
 fn p5a_a_setq_body_runs_whole_under_one_ticket_typed_varset() {
     let mut ctx = with_prelude();
@@ -447,7 +445,7 @@ fn p5a_a_setq_body_runs_whole_under_one_ticket_typed_varset() {
     assert_eq!(refusals(&before, &after), [], "{after:?}");
     assert_eq!(
         var_body(&before, &after),
-        [(VarBodyOp::VarBind, 1)],
+        [(VarBodyOp::VarSet, 1)],
         "{after:?}"
     );
     ctx.green_teardown();
@@ -498,7 +496,8 @@ fn p5a_a_global_setq_loop_runs_whole_under_one_ticket_per_call() {
 
 /// The second storm row: `(dotimes (_ n) (let ((case-fold-search nil))
 /// (p5a-foo)))` as byte-code runs whole under one ticket per call (it took
-/// two per iteration), typed `:varbind`.
+/// two per iteration), typed `:varbind` (a buffer-local variable: its `let`
+/// is not owner-local in step 5b either).
 ///
 /// ```elisp
 /// (lambda (n) (let ((i 0)) (while (< i n) (let ((case-fold-search nil)) (p5a-foo)) (setq i (1+ i))) i))
@@ -964,12 +963,12 @@ fn p5a_nmjit_never_compiles_a_varref_loop_on_an_owner() {
 }
 
 /// The generation rule (owner_ports.rs), the stale-memo row: a `varref`
-/// body whose memo says "admitted" under generation 4 (step 5a's first
-/// rule, keyed on the policy alone) reads as cold under generation 5, and
-/// the owner's first call classifies it again under the new key (policy,
-/// shape clock): "admitted reads", with its slots resolved.
+/// body whose memo says "admitted" under generation 5 (step 5a's rule)
+/// reads as cold under generation 6 (step 5b's), and the owner's first call
+/// classifies it again under the new key (policy, shape clock): "admitted
+/// variables", with its slots resolved.
 #[test]
-fn p5a_a_varref_body_memoized_under_generation_four_is_classified_again() {
+fn p5a_a_varref_body_memoized_under_generation_five_is_classified_again() {
     use super::super::parallel_exec::owner_ports::{
         CalleeAdmission, MemoAnswer, OWNER_ADMISSION_POLICY, OwnerAdmissionKey,
         memo_answer_for_test, peek_callee_admission,
@@ -978,7 +977,7 @@ fn p5a_a_varref_body_memoized_under_generation_four_is_classified_again() {
     use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
     use neovm_value::tagged::bytecode::chunk::OwnerAdmissionGeneration;
     let mut ctx = with_prelude();
-    assert_eq!(OWNER_ADMISSION_POLICY, OwnerAdmissionGeneration::new(5));
+    assert_eq!(OWNER_ADMISSION_POLICY, OwnerAdmissionGeneration::new(6));
     let function = ctx
         .eval_str("(symbol-function 'p5a-last-g)")
         .expect("symbol-function");
@@ -987,11 +986,11 @@ fn p5a_a_varref_body_memoized_under_generation_four_is_classified_again() {
         .expect("p5a-last-g is compiled");
     let lazy = bc.lazy_gnu_code().as_ref().expect("a decoded LazyGnuCode");
     let old = OwnerAdmissionKey {
-        policy: OwnerAdmissionGeneration::new(4),
+        policy: OwnerAdmissionGeneration::new(5),
         shape_epoch: ctx.obarray.variable_shape_epoch(),
     };
-    // SAFETY: under generation 4 the body was admitted, and no generation-5
-    // reader trusts a generation-4 word.
+    // SAFETY: under generation 5 the body was admitted, and no generation-6
+    // reader trusts a generation-5 word.
     unsafe { lazy.publish_owner_admission_word(old.word(MemoAnswer::Admitted).unwrap()) };
     let table = ctx.plain_table_at_stop();
     let view = ShapeView::Detached {
@@ -1000,13 +999,13 @@ fn p5a_a_varref_body_memoized_under_generation_four_is_classified_again() {
     };
     assert!(
         matches!(peek_callee_admission(bc, &view), CalleeAdmission::Cold),
-        "a generation-4 answer reads as unknown under {OWNER_ADMISSION_POLICY:?}"
+        "a generation-5 answer reads as unknown under {OWNER_ADMISSION_POLICY:?}"
     );
     drop(table);
     assert_eq!(eval_printed(&mut ctx, "(p4-run 'p5a-last-g 30)"), "(41 t)");
     assert_eq!(
         memo_answer_for_test(bc, OwnerAdmissionKey::current(&ctx.obarray)),
-        Some(MemoAnswer::AdmittedReads),
+        Some(MemoAnswer::AdmittedVars),
         "the owner's first call classified the body again and admitted it"
     );
     assert!(lazy.owner_var_cells().is_some(), "its slots are resolved");
@@ -1100,7 +1099,7 @@ fn p5a_an_unrelated_shape_change_renews_the_second_reader_without_a_ticket() {
     let bc = r2.bytecode_data_if_materialized().expect("compiled");
     assert_eq!(
         memo_answer_for_test(bc, OwnerAdmissionKey::current(&ctx.obarray)),
-        Some(MemoAnswer::AdmittedReads)
+        Some(MemoAnswer::AdmittedVars)
     );
     ctx.green_teardown();
 }

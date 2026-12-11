@@ -25,7 +25,8 @@ use super::dispatch::{
 use super::fixnum_kernel::{ConsFieldKernel, IntKernel, PrimitiveArm};
 use super::frames::NmjitRootSource;
 use super::plain_reads::{
-    PendingVarOpRefusal, PlainRefusal, ShapeView, resolve_varref_slots, slots_still_admitted,
+    PendingVarOpRefusal, PlainRefusal, ShapeView, VarAccess, resolve_var_slots,
+    slots_still_admitted,
 };
 use crate::emacs_core::bytecode::chunk::ByteCodeFunctionExt;
 use crate::emacs_core::bytecode::{ByteCodeFunction, Op};
@@ -122,32 +123,40 @@ pub(crate) trait OwnerSerial {
 enum StaticOps {
     /// Every opcode owner-local and no variable opcode.
     Pure,
-    /// Every opcode owner-local; the variable opcodes are all `varref`s, each
-    /// admitted when the shape table admits its variable.
-    Reads,
+    /// Every opcode owner-local; the variable opcodes are `varref`s,
+    /// `varbind`s and `unbind`s, each `varref` and `varbind` admitted when
+    /// the shape table admits it for its variable.
+    Vars,
     /// An opcode outside the owner-local set.
     Outside,
-    /// Every other opcode owner-local, but a variable write (step 5a runs
-    /// none owner-locally).
+    /// Every other opcode owner-local, but a `setq` (no step so far runs one
+    /// owner-locally).
     Write(VarOpRefusal),
 }
 
 /// The static half of the rule. An opcode outside the owner-local set
-/// decides before a variable write: such a body would stay off the owner
-/// without its variable opcodes, so they are not why it is refused.
+/// decides before a `setq`: such a body would stay off the owner without
+/// its variable opcodes, so they are not why it is refused.
+///
+/// An `unbind` needs no shape of its own (PVM step 5b): among the
+/// owner-local opcodes only `varbind` pushes a specpdl entry
+/// (`unwind-protect`, `save-excursion`, `save-restriction`,
+/// `save-current-buffer`, `catch` and `condition-case` are World escapes,
+/// pinned by `dispatch_test`), and a frame unbinds only what it pushed
+/// (`BindStack::consume`), so in a body whose every `varbind` is admitted an
+/// `unbind` pops only owner-local `let`s that body made. A shape that moved
+/// mid-body is the unbind's per-op fail-safe (`Context::owner_plain_unbind`).
 fn static_ops(ops: &[Op]) -> StaticOps {
     let mut answer = StaticOps::Pure;
     for op in ops {
         let write = match op {
-            Op::VarRef(_) => {
+            Op::VarRef(_) | Op::VarBind(_) | Op::Unbind(_) => {
                 if answer == StaticOps::Pure {
-                    answer = StaticOps::Reads;
+                    answer = StaticOps::Vars;
                 }
                 continue;
             }
             Op::VarSet(_) => VarOpRefusal::Set,
-            Op::VarBind(_) => VarOpRefusal::Bind,
-            Op::Unbind(_) => VarOpRefusal::Unbind,
             Op::Call(_) => continue,
             // Only the four arms above may admit a variable op. Any other
             // opcode the dispatch table classifies as `PlainVar` (a future
@@ -171,16 +180,17 @@ fn static_ops(ops: &[Op]) -> StaticOps {
     answer
 }
 
-/// The owner-local admission of one byte-code body (PVM step 5a): what
-/// [`body_verdict`] answers.
+/// The owner-local admission of one byte-code body (PVM steps 5a and 5b):
+/// what [`body_verdict`] answers.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum BodyVerdict {
     /// Every opcode owner-local, no variable opcode.
     Admitted,
-    /// Every opcode owner-local and every variable opcode a `varref` of a
-    /// variable the view admits; each `varref` constant resolved to its
-    /// projection, by constant index.
-    AdmittedReads(Box<[Option<OwnerVarCell>]>),
+    /// Every opcode owner-local and every variable opcode a `varref` or
+    /// `varbind` of a variable the view admits for it, or an `unbind`; each
+    /// `varref` and `varbind` constant resolved to its projection, by
+    /// constant index.
+    AdmittedVars(Box<[Option<OwnerVarCell>]>),
     /// An opcode outside the owner-local set.
     Refused,
     /// A variable opcode an owner cannot serve owner-locally: the body runs
@@ -192,11 +202,15 @@ pub(crate) enum BodyVerdict {
 /// byte-code body runs owner-locally only when every opcode is in the
 /// owner-local set ([`admits_owner_slot`], `AdmissionContext::Opcode`) or is
 /// `Op::Call` (classified at the call), and every variable opcode is a
-/// `varref` of a variable VIEW admits (`plain_reads::ShapeView::varref`). A
-/// `varset`, `varbind` or `unbind` refuses it whatever the variable: step 5a
-/// runs no write owner-locally, and a per-op ticket for each made a global
-/// `setq` loop take one ticket per iteration. The captured environment is
-/// checked by the callers.
+/// `varref` of a variable VIEW admits (`plain_reads::ShapeView::varref`), a
+/// `varbind` of a variable VIEW admits for a `let`
+/// (`plain_reads::ShapeView::varbind`, PVM step 5b), or an `unbind`
+/// ([`static_ops`]). A `varset` refuses it whatever the variable: no `setq`
+/// is owner-local yet, and a per-op ticket for each made a global `setq`
+/// loop take one ticket per iteration; so does a `let` of a variable the
+/// table refuses (a `let` of `case-fold-search` keeps the body whole under
+/// one ticket per call). The captured environment is checked by the
+/// callers.
 pub(crate) fn body_verdict(ops: &[Op], constants: &[Value], view: &ShapeView<'_>) -> BodyVerdict {
     #[cfg(test)]
     CALLEE_ADMISSION_SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -204,24 +218,32 @@ pub(crate) fn body_verdict(ops: &[Op], constants: &[Value], view: &ShapeView<'_>
         StaticOps::Pure => BodyVerdict::Admitted,
         StaticOps::Outside => BodyVerdict::Refused,
         StaticOps::Write(write) => BodyVerdict::VariableOp(PendingVarOpRefusal::Settled(write)),
-        StaticOps::Reads => {
-            match resolve_varref_slots(varrefs(ops, constants), constants.len(), view) {
-                Ok(slots) => BodyVerdict::AdmittedReads(slots),
+        StaticOps::Vars => {
+            match resolve_var_slots(var_ops(ops, constants), constants.len(), view) {
+                Ok(slots) => BodyVerdict::AdmittedVars(slots),
                 Err(pending) => BodyVerdict::VariableOp(pending),
             }
         }
     }
 }
 
-/// The `varref`s of OPS: constant index and the symbol the VM's `VarRef` arm
-/// reads there (`vm.rs` `sym_id_at`).
-fn varrefs<'o>(ops: &'o [Op], constants: &'o [Value]) -> impl Iterator<Item = (u16, SymId)> + 'o {
-    ops.iter().filter_map(|op| match op {
-        Op::VarRef(idx) => Some((
-            *idx,
-            crate::emacs_core::bytecode::vm::sym_id_at(constants, *idx),
-        )),
-        _ => None,
+/// The `varref`s and `varbind`s of OPS: constant index, the symbol the VM's
+/// `VarRef`/`VarBind` arm names there (`vm.rs` `sym_id_at`), and which.
+fn var_ops<'o>(
+    ops: &'o [Op],
+    constants: &'o [Value],
+) -> impl Iterator<Item = (u16, SymId, VarAccess)> + 'o {
+    ops.iter().filter_map(|op| {
+        let (idx, access) = match op {
+            Op::VarRef(idx) => (*idx, VarAccess::Ref),
+            Op::VarBind(idx) => (*idx, VarAccess::Bind),
+            _ => return None,
+        };
+        Some((
+            idx,
+            crate::emacs_core::bytecode::vm::sym_id_at(constants, idx),
+            access,
+        ))
     })
 }
 
@@ -236,8 +258,10 @@ fn eager_admission(ops: &[Op], constants: &[Value], view: &ShapeView<'_>) -> Cal
         StaticOps::Pure => CalleeAdmission::Admitted,
         StaticOps::Outside => CalleeAdmission::Refused,
         StaticOps::Write(write) => CalleeAdmission::VariableOp(PendingVarOpRefusal::Settled(write)),
-        StaticOps::Reads => {
-            match varrefs(ops, constants).try_for_each(|(_, sym)| view.varref(sym).map(drop)) {
+        StaticOps::Vars => {
+            match var_ops(ops, constants)
+                .try_for_each(|(_, sym, op)| view.access(sym, op).map(drop))
+            {
                 Ok(()) => CalleeAdmission::Admitted,
                 Err(pending) => CalleeAdmission::VariableOp(pending),
             }
@@ -256,13 +280,13 @@ pub(crate) fn memo_renewals_for_test() -> u64 {
 }
 
 /// The static half of the rule over BC, for tests: `true` when every opcode
-/// is owner-local and every variable opcode a `varref` (so the body is
-/// admitted once the table admits those variables).
+/// is owner-local and no variable opcode is a `varset` (so the body is
+/// admitted once the table admits its `varref`s and `varbind`s).
 #[cfg(test)]
 pub(crate) fn static_ops_admit_for_test(bc: &ByteCodeFunction) -> bool {
     bc.env().is_none()
         && ready_bytecode_ops(bc)
-            .is_some_and(|ops| matches!(static_ops(ops), StaticOps::Pure | StaticOps::Reads))
+            .is_some_and(|ops| matches!(static_ops(ops), StaticOps::Pure | StaticOps::Vars))
 }
 
 /// The generation of [`body_verdict`]'s rule. Bump it in the same commit
@@ -278,8 +302,10 @@ pub(crate) fn static_ops_admit_for_test(bc: &ByteCodeFunction) -> bool {
 /// Generation 5: PVM step 5a admits a body only when every variable opcode
 /// is a `varref` of a variable the shape table admits; the memo answer is
 /// keyed on the shape clock too ([`OwnerAdmissionKey`]).
+/// Generation 6: PVM step 5b also admits a `varbind` of a variable the table
+/// admits for a `let`, and an `unbind`.
 pub(crate) const OWNER_ADMISSION_POLICY: OwnerAdmissionGeneration =
-    OwnerAdmissionGeneration::new(5);
+    OwnerAdmissionGeneration::new(6);
 
 /// Test-only override of [`OWNER_ADMISSION_POLICY`]: `0` means the const.
 /// A process-wide static, not TLS: nextest runs each test in its own process.
@@ -339,7 +365,7 @@ pub(crate) enum CalleeAdmission {
 impl From<MemoAnswer> for CalleeAdmission {
     fn from(answer: MemoAnswer) -> Self {
         match answer {
-            MemoAnswer::Admitted | MemoAnswer::AdmittedReads => Self::Admitted,
+            MemoAnswer::Admitted | MemoAnswer::AdmittedVars => Self::Admitted,
             MemoAnswer::Refused => Self::Refused,
             MemoAnswer::VariableOp(refusal) => {
                 Self::VariableOp(PendingVarOpRefusal::Settled(refusal))
@@ -351,7 +377,7 @@ impl From<MemoAnswer> for CalleeAdmission {
 impl From<BodyVerdict> for CalleeAdmission {
     fn from(verdict: BodyVerdict) -> Self {
         match verdict {
-            BodyVerdict::Admitted | BodyVerdict::AdmittedReads(_) => Self::Admitted,
+            BodyVerdict::Admitted | BodyVerdict::AdmittedVars(_) => Self::Admitted,
             BodyVerdict::Refused => Self::Refused,
             BodyVerdict::VariableOp(pending) => Self::VariableOp(pending),
         }
@@ -397,7 +423,7 @@ pub(crate) fn peek_callee_admission(
                 PlainRefusal::StaleGeneration,
             )))
         }
-        MemoPeek::Stale(MemoAnswer::AdmittedReads) => {
+        MemoPeek::Stale(MemoAnswer::AdmittedVars) => {
             match lazy
                 .owner_var_cells()
                 .map(|slots| slots_still_admitted(slots, view))
@@ -448,14 +474,14 @@ pub(crate) fn admission_at_stop(bc: &ByteCodeFunction, view: &ShapeView<'_>) -> 
                 return StopAdmission::Refused;
             };
             return match body_verdict(ops, bc.constants().as_slice(), view) {
-                BodyVerdict::Admitted | BodyVerdict::AdmittedReads(_) => StopAdmission::Admitted,
+                BodyVerdict::Admitted | BodyVerdict::AdmittedVars(_) => StopAdmission::Admitted,
                 BodyVerdict::Refused => StopAdmission::Refused,
                 BodyVerdict::VariableOp(pending) => StopAdmission::VariableOp(pending.settle(view)),
             };
         }
     };
     match answer {
-        Some(MemoAnswer::Admitted | MemoAnswer::AdmittedReads) => StopAdmission::Admitted,
+        Some(MemoAnswer::Admitted | MemoAnswer::AdmittedVars) => StopAdmission::Admitted,
         Some(MemoAnswer::VariableOp(refusal)) => StopAdmission::VariableOp(refusal),
         Some(MemoAnswer::Refused) | None => StopAdmission::Refused,
     }
@@ -466,14 +492,15 @@ pub(crate) fn admission_at_stop(bc: &ByteCodeFunction, view: &ShapeView<'_>) -> 
 pub(crate) enum MemoAnswer {
     /// [`BodyVerdict::Admitted`]: independent of the shape clock.
     Admitted,
-    /// [`BodyVerdict::AdmittedReads`] at the key's shape clock; the resolved
+    /// [`BodyVerdict::AdmittedVars`] at the key's shape clock; the resolved
     /// slots are in the cell's `owner_var_cells`, and every one of them is
     /// its symbol's admitted projection at that clock.
-    AdmittedReads,
+    AdmittedVars,
     /// [`BodyVerdict::Refused`]: independent of the shape clock.
     Refused,
-    /// A settled variable-opcode refusal. A write's is independent of the
-    /// shape clock; a `varref`'s holds at the key's clock only.
+    /// A settled variable-opcode refusal. A `setq`'s is independent of the
+    /// shape clock; a `varref`'s or `varbind`'s holds at the key's clock
+    /// only.
     VariableOp(VarOpRefusal),
 }
 
@@ -483,7 +510,7 @@ impl MemoAnswer {
     const fn shape_dependent(self) -> bool {
         matches!(
             self,
-            Self::AdmittedReads | Self::VariableOp(VarOpRefusal::Ref(_))
+            Self::AdmittedVars | Self::VariableOp(VarOpRefusal::Ref(_) | VarOpRefusal::Bind(_))
         )
     }
 
@@ -491,23 +518,23 @@ impl MemoAnswer {
     const fn tag(self) -> u8 {
         match self {
             Self::Admitted => 1,
-            Self::AdmittedReads => 2,
+            Self::AdmittedVars => 2,
             Self::Refused => 3,
             Self::VariableOp(VarOpRefusal::Set) => 4,
-            Self::VariableOp(VarOpRefusal::Bind) => 5,
-            Self::VariableOp(VarOpRefusal::Unbind) => 6,
             Self::VariableOp(VarOpRefusal::Ref(reason)) => MEMO_REF_TAG_BASE + reason as u8,
+            Self::VariableOp(VarOpRefusal::Bind(reason)) => MEMO_BIND_TAG_BASE + reason as u8,
         }
     }
 
     fn from_tag(tag: u8) -> Option<Self> {
         Some(match tag {
             1 => Self::Admitted,
-            2 => Self::AdmittedReads,
+            2 => Self::AdmittedVars,
             3 => Self::Refused,
             4 => Self::VariableOp(VarOpRefusal::Set),
-            5 => Self::VariableOp(VarOpRefusal::Bind),
-            6 => Self::VariableOp(VarOpRefusal::Unbind),
+            tag if tag >= MEMO_BIND_TAG_BASE => Self::VariableOp(VarOpRefusal::Bind(
+                *PlainRefusal::ALL.get(usize::from(tag - MEMO_BIND_TAG_BASE))?,
+            )),
             tag => Self::VariableOp(VarOpRefusal::Ref(
                 *PlainRefusal::ALL.get(usize::from(tag.checked_sub(MEMO_REF_TAG_BASE)?))?,
             )),
@@ -517,7 +544,9 @@ impl MemoAnswer {
 
 /// The first memo tag of a `varref` refusal: `MEMO_REF_TAG_BASE + reason`.
 const MEMO_REF_TAG_BASE: u8 = 16;
-const _: () = assert!(MEMO_REF_TAG_BASE as usize + PlainRefusal::COUNT <= u8::MAX as usize);
+/// The first memo tag of a `varbind` refusal: `MEMO_BIND_TAG_BASE + reason`.
+const MEMO_BIND_TAG_BASE: u8 = MEMO_REF_TAG_BASE + PlainRefusal::COUNT as u8;
+const _: () = assert!(MEMO_BIND_TAG_BASE as usize + PlainRefusal::COUNT <= u8::MAX as usize);
 
 /// A memo word is `shape_epoch << 16 | tag << 8 | policy generation`; a
 /// shape-independent answer stores clock `0`. A shape-dependent answer at a

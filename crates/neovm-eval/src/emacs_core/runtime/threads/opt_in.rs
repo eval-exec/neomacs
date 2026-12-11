@@ -169,13 +169,19 @@ pub fn builtin_neomacs_thread_parallel_p(eval: &mut Context, args: Vec<Value>) -
 ///   path refused an admitted body). Each is also one entry refusal in
 ///   `:escape-class-*`.
 /// - `:plain-refusals` is a plist counting the variable opcodes (`varref`,
-///   `varset`, `varbind`, `unbind`) an owner ran under a ticket instead of
-///   owner-locally (PVM step 5a), by reason: `:stale-generation`, `:void`,
-///   `:constant`, `:watched`, `:alias`, `:buffer-local`, `:forwarded`,
-///   `:host-projected`, `:unadmitted` (a `varref` the shape table refused),
-///   and `:bind`, `:unbind`, `:binding-local-set`, `:global-write` (the
-///   operations step 5a never runs owner-locally). Each is also one
-///   `:specials` escape in `:escape-class-*`.
+///   `varset`, `varbind`, `unbind`) an owner ran under a per-op ticket
+///   instead of owner-locally (PVM steps 5a and 5b), by reason:
+///   `:stale-generation`, `:void`, `:constant`, `:watched`, `:alias`,
+///   `:buffer-local`, `:forwarded`, `:host-projected`, `:unadmitted` (the
+///   variable's shape), `:non-binding-entry` and `:record-shape` (an
+///   `unbind` that pops an entry the owner-local unbind does not), and
+///   `:binding-local-set`, `:global-write` (a `setq`, never owner-local
+///   yet). Each is also one `:specials` escape in `:escape-class-*`.
+/// - `:var-body-refusals` counts the byte-code bodies that ran whole under one
+///   ticket per call because of a variable opcode, by opcode (`:varref`,
+///   `:varset`, `:varbind`); `:var-body-varref-refusals` and
+///   `:var-body-varbind-refusals` split the `varref` and `varbind` shares by
+///   the variable's reason.
 /// - Counters use lock-free `Relaxed` atomics: mid-run snapshots across active
 ///   owners are approximate; post-`thread-join` snapshots are exact.
 /// Neomacs-only; GNU has no parallel era.
@@ -269,6 +275,15 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
         }
         Value::list(items)
     };
+    let var_body_varbind_refusals = {
+        use crate::emacs_core::eval::parallel_entry::driver_core::PlainRefusal;
+        let mut items = Vec::with_capacity(PlainRefusal::COUNT * 2);
+        for reason in PlainRefusal::ALL {
+            items.push(Value::keyword_by_name(reason.keyword_name()));
+            items.push(count(stats.var_body_varbind_refusals[reason as usize]));
+        }
+        Value::list(items)
+    };
     Ok(Value::list(vec![
         Value::keyword_by_name(":tickets-granted"),
         count(stats.tickets_granted),
@@ -330,6 +345,8 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
         var_body_refusals,
         Value::keyword_by_name(":var-body-varref-refusals"),
         var_body_varref_refusals,
+        Value::keyword_by_name(":var-body-varbind-refusals"),
+        var_body_varbind_refusals,
     ]))
 }
 

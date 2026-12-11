@@ -750,8 +750,8 @@ pub(crate) struct TurnStats {
     /// `escape_class_count`.
     pub(crate) entry_refusals: [sync::atomic::AtomicU64; OwnerEntryRefusal::COUNT],
     /// Variable opcodes (`varref`, `varset`, `varbind`, `unbind`) an owner
-    /// ran under a ticket, by [`PlainRefusal`] (PVM step 5a). Each is also
-    /// one `Specials` escape in `escape_class_count`.
+    /// ran under a per-op ticket, by [`PlainRefusal`] (PVM steps 5a and 5b).
+    /// Each is also one `Specials` escape in `escape_class_count`.
     pub(crate) plain_refusals: [sync::atomic::AtomicU64; PlainRefusal::COUNT],
     /// Byte-code bodies (thread functions at entry and callees at an owner's
     /// `Call`) that ran whole under one ticket because of a variable opcode,
@@ -760,6 +760,9 @@ pub(crate) struct TurnStats {
     /// The `varref` share of `var_body_refusals`, by the variable's
     /// [`PlainRefusal`].
     pub(crate) var_body_varref_refusals: [sync::atomic::AtomicU64; PlainRefusal::COUNT],
+    /// The `varbind` share of `var_body_refusals`, by the variable's
+    /// [`PlainRefusal`] (PVM step 5b).
+    pub(crate) var_body_varbind_refusals: [sync::atomic::AtomicU64; PlainRefusal::COUNT],
     /// Sum of parallel owner thread monotonic run durations, in nanoseconds.
     pub(crate) owner_run_ns_total: sync::atomic::AtomicU64,
     /// Owner-side time in each phase of a ticket taken from owner-local code
@@ -911,9 +914,9 @@ stats_reasons! {
         /// the funcall path does that in GNU's order.
         DebugOnNextCall => ":debug-on-next-call",
         /// Every other opcode is owner-local, but a variable opcode is not
-        /// one an owner serves owner-locally (PVM step 5a: a `varset`,
-        /// `varbind` or `unbind`, or a `varref` of a variable the shape table
-        /// refuses). Which one is counted in `:var-body-refusals`.
+        /// one an owner serves owner-locally (PVM steps 5a and 5b: a `varset`,
+        /// or a `varref` or `varbind` of a variable the shape table refuses).
+        /// Which one is counted in `:var-body-refusals`.
         VariableOp => ":variable-op",
     }
 }
@@ -921,34 +924,38 @@ stats_reasons! {
 stats_reasons! {
     /// The variable opcode that kept a byte-code body (a thread function at
     /// entry, or a callee at an owner's `Call`) whole under one ticket per
-    /// call (PVM step 5a: a body runs owner-locally only when every variable
-    /// opcode in it is a `varref` of an admitted variable). A `varref`'s
-    /// reason is also counted in `:var-body-varref-refusals`.
+    /// call (PVM steps 5a and 5b: a body runs owner-locally only when every
+    /// variable opcode in it is a `varref` or `varbind` of an admitted
+    /// variable, or an `unbind`, which then pops only those bindings). A
+    /// `varref`'s reason is also counted in `:var-body-varref-refusals`, a
+    /// `varbind`'s in `:var-body-varbind-refusals`.
     enum VarBodyOp in ":var-body-refusals" {
         /// A `varref` of a variable an owner does not read owner-locally.
         VarRef => ":varref",
-        /// A `varset`: no write is owner-local in step 5a.
+        /// A `varset`: no `setq` is owner-local before step 5c.
         VarSet => ":varset",
-        /// A `varbind` (owner-local binding lands in step 5b).
+        /// A `varbind` of a variable an owner does not bind owner-locally.
         VarBind => ":varbind",
-        /// An `unbind` (step 5b).
-        Unbind => ":unbind",
     }
 }
 
 /// Why a byte-code body's variable opcodes keep it whole under one ticket
-/// per call (PVM step 5a), settled: the opcode, and for a `varref` the
-/// variable's [`PlainRefusal`].
+/// per call (PVM steps 5a and 5b), settled: the opcode, and for a `varref`
+/// or a `varbind` the variable's [`PlainRefusal`].
+///
+/// An `unbind` is never the reason: among the owner-local opcodes only
+/// `varbind` pushes a specpdl entry (`owner_ports::static_ops`), so in a body
+/// whose every `varbind` is admitted an `unbind` pops only owner bindings
+/// that body made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum VarOpRefusal {
     /// A `varref` of a variable the shape table refuses, with why.
     Ref(PlainRefusal),
     /// A `varset`.
     Set,
-    /// A `varbind`.
-    Bind,
-    /// An `unbind`.
-    Unbind,
+    /// A `varbind` of a variable the shape table refuses for a `let`, with
+    /// why.
+    Bind(PlainRefusal),
 }
 
 impl VarOpRefusal {
@@ -957,20 +964,22 @@ impl VarOpRefusal {
         match self {
             Self::Ref(_) => VarBodyOp::VarRef,
             Self::Set => VarBodyOp::VarSet,
-            Self::Bind => VarBodyOp::VarBind,
-            Self::Unbind => VarBodyOp::Unbind,
+            Self::Bind(_) => VarBodyOp::VarBind,
         }
     }
 }
 
 stats_reasons! {
     /// Why a parallel owner's variable operation took a ticket instead of
-    /// running owner-locally (PVM step 5a). The read refusals come first; the
-    /// last four are the operations step 5a never runs owner-locally. The
-    /// classifier and the read live in `parallel_exec::plain_reads`.
+    /// running owner-locally (PVM steps 5a and 5b). The shape refusals come
+    /// first (a `varref`, a `varbind` and each entry an `unbind` pops are
+    /// checked against the same shape); then the two an `unbind` adds; the
+    /// last two are the `setq`s no step so far runs owner-locally. The
+    /// classifier and the accessors live in `parallel_exec::plain_reads`.
     enum PlainRefusal in ":plain-refusals" {
         /// The World's variable shape moved since the owner's published table
-        /// was built: the ticket republishes and the next read revalidates.
+        /// was built (for an `unbind`: since the owner made a binding it
+        /// pops): the ticket republishes and the next operation revalidates.
         StaleGeneration => ":stale-generation",
         /// Void: no value (the shared VOID descriptor, an unbound canonical
         /// word, or the owner's binding made void). The serial path signals
@@ -990,15 +999,23 @@ stats_reasons! {
         /// A C `DEFVAR` (a `Forwarded` arm, projected or not, `quit-flag`
         /// included).
         Forwarded => ":forwarded",
-        /// A host-projected variable (the host mirrors it).
+        /// A host-projected variable (the host mirrors it), or for a `let`, a
+        /// variable whose binding the Context republishes to a host mirror
+        /// (`Context::runtime_binding_has_projection`).
         HostProjected => ":host-projected",
         /// A shape the classifier does not admit (an unprojected, valued,
         /// non-constant plain cell, which an admitted World does not make).
         Unadmitted => ":unadmitted",
-        /// `varbind`: owner-local binding lands in PVM step 5b.
-        Bind => ":bind",
-        /// `unbind`: owner-local unbinding lands in PVM step 5b.
-        Unbind => ":unbind",
+        /// `unbind`: an entry it pops is not an owner binding (GNU's
+        /// `unwind-protect`, `save-excursion`, `save-restriction`,
+        /// `save-current-buffer`, a backtrace frame, a `let` of an unprojected
+        /// variable), so the whole `unbind` runs on the serial path.
+        NonBindingEntry => ":non-binding-entry",
+        /// `unbind`: an owner binding the owner-local pop does not restore
+        /// (a buffer-local channel, a binding whose local was killed or
+        /// dropped, one `backtrace-eval` set aside, or one owing a deferred
+        /// display update).
+        RecordShape => ":record-shape",
         /// `setq` of a variable this owner binds: owner-local in PVM step 5c.
         BindingLocalSet => ":binding-local-set",
         /// `setq` of the canonical (global) value: keeps its ticket until PVM
@@ -1175,6 +1192,7 @@ pub(crate) struct TurnStatsSnapshot {
     pub(crate) plain_refusals: [u64; PlainRefusal::COUNT],
     pub(crate) var_body_refusals: [u64; VarBodyOp::COUNT],
     pub(crate) var_body_varref_refusals: [u64; PlainRefusal::COUNT],
+    pub(crate) var_body_varbind_refusals: [u64; PlainRefusal::COUNT],
     pub(crate) owner_run_ns_total: u64,
     pub(crate) escape_phase_ns_total: [u64; 5],
     pub(crate) escape_phase_ns_max: [u64; 5],
@@ -1252,12 +1270,18 @@ impl TurnStats {
     }
 
     /// Record one byte-code body that ran whole under one ticket because of
-    /// a variable opcode (PVM step 5a).
+    /// a variable opcode (PVM steps 5a and 5b).
     pub(crate) fn record_var_body_refusal(&self, refusal: VarOpRefusal) {
         use sync::atomic::Ordering::Relaxed;
         self.var_body_refusals[refusal.op() as usize].fetch_add(1, Relaxed);
-        if let VarOpRefusal::Ref(reason) = refusal {
-            self.var_body_varref_refusals[reason as usize].fetch_add(1, Relaxed);
+        match refusal {
+            VarOpRefusal::Ref(reason) => {
+                self.var_body_varref_refusals[reason as usize].fetch_add(1, Relaxed);
+            }
+            VarOpRefusal::Bind(reason) => {
+                self.var_body_varbind_refusals[reason as usize].fetch_add(1, Relaxed);
+            }
+            VarOpRefusal::Set => {}
         }
     }
 
@@ -1321,6 +1345,8 @@ impl TurnStats {
                 .map(|op| self.var_body_refusals[op as usize].load(Relaxed)),
             var_body_varref_refusals: PlainRefusal::ALL
                 .map(|reason| self.var_body_varref_refusals[reason as usize].load(Relaxed)),
+            var_body_varbind_refusals: PlainRefusal::ALL
+                .map(|reason| self.var_body_varbind_refusals[reason as usize].load(Relaxed)),
             owner_run_ns_total: self.owner_run_ns_total.load(Relaxed),
             escape_phase_ns_total: EscapePhase::ALL
                 .map(|phase| self.escape_phase_ns_total[phase as usize].load(Relaxed)),

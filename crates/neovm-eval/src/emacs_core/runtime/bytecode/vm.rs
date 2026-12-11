@@ -2826,6 +2826,25 @@ pub struct Vm<'a> {
     /// nested `run_loop` on this `Vm` runs the serial mode: the World is at
     /// hand and a second ticket must not be requested.
     owner_attached: bool,
+    /// Owner mode (PVM step 5b, r2 LOW-4): the specpdl base of the frame
+    /// invocation that keeps the ticket it took for a variable opcode whose
+    /// shape moved mid-body ([`Self::owner_hold_ticket_for_invocation`]);
+    /// `None` otherwise.
+    owner_hold_specpdl_base: Option<usize>,
+    /// Owner mode: why the last detached `varref` was refused
+    /// (`owner_var_ref_detached` returns `Value::UNBOUND` and parks it here),
+    /// taken by the ticket that settles it.
+    owner_var_ref_refusal:
+        Option<crate::emacs_core::eval::parallel_exec::plain_reads::PendingVarOpRefusal>,
+    /// Owner mode: why the last detached `varbind` was refused
+    /// (`owner_var_bind_detached` returns `false` and parks it here), taken by
+    /// the ticket that settles it.
+    owner_var_bind_refusal:
+        Option<crate::emacs_core::eval::parallel_exec::plain_reads::PendingVarOpRefusal>,
+    /// Owner mode: why the last detached `unbind` was refused
+    /// (`owner_plain_unbind` returns `false` and parks it here).
+    owner_unbind_refusal:
+        Option<crate::emacs_core::eval::parallel_entry::driver_core::PlainRefusal>,
     /// Owner-mode run counters, flushed to the port once per `run_loop`.
     owner_dispatches: u64,
     /// Dispatches that ended up escaping to a ticket (subtracted on flush so
@@ -3325,6 +3344,10 @@ impl<'a> Vm<'a> {
             bcall_cache_forced: knobs.bcall_cache_forced,
             owner: None,
             owner_attached: false,
+            owner_hold_specpdl_base: None,
+            owner_var_ref_refusal: None,
+            owner_var_bind_refusal: None,
+            owner_unbind_refusal: None,
             owner_dispatches: 0,
             owner_escaped_dispatches: 0,
             owner_last_escaped_dispatch: 0,
@@ -3363,6 +3386,12 @@ impl<'a> Vm<'a> {
         callee: Value,
         args: &[Value],
     ) -> Option<Result<Value, neovm_value::tagged::gc::RendezvousError>> {
+        // Holding its ticket for a frame invocation (PVM step 5b), the owner
+        // is attached: native code runs only detached, so the call is
+        // interpreted, on the serial path.
+        if self.owner_attached {
+            return None;
+        }
         let ctx: &crate::emacs_core::eval::Context = self.ctx;
         self.owner.as_mut()?.try_nmjit(ctx, callee, args)
     }
@@ -3433,23 +3462,43 @@ impl<'a> Vm<'a> {
     /// `protected_inline_boundary.list`; re-measure before changing either.
     ///
     /// [`plain_reads::owner_read_resolved`]: crate::emacs_core::eval::parallel_exec::plain_reads::owner_read_resolved
+    ///
+    /// The value comes back in a register: a refusal is `Value::UNBOUND`
+    /// (never a read's value: a void read is itself a refusal), its reason
+    /// parked in `owner_var_ref_refusal` for the ticket to settle. A
+    /// `Result` here came back through memory, a store and a reload on the
+    /// hot read (PVM step 5b, measured with the island numbers in the step's
+    /// READY).
     #[cold]
     #[inline(never)]
-    fn owner_var_ref_detached(
-        &mut self,
-        func: &ByteCodeFunction,
-        idx: u16,
-        sym: SymId,
-    ) -> Result<Value, crate::emacs_core::eval::parallel_exec::plain_reads::PendingVarOpRefusal>
-    {
+    fn owner_var_ref_detached(&mut self, func: &ByteCodeFunction, idx: u16) -> Value {
         if let Some(value) =
             crate::emacs_core::eval::parallel_exec::plain_reads::owner_read_resolved(
-                func, idx, sym, self.ctx,
+                func, idx, self.ctx,
             )
         {
-            return Ok(value);
+            return value;
         }
-        self.owner_plain_ref(sym)
+        self.owner_var_ref_miss(func, idx)
+    }
+
+    /// Owner mode, detached (PVM step 5b): the read [`Self::owner_var_ref_detached`]'s
+    /// resolved slot did not serve, through the port's table read; a refusal
+    /// is `Value::UNBOUND` with its reason parked. Out of line so the hot
+    /// read stays a frameless function that tail-calls here on a miss
+    /// (measured: the miss inlined gave the hit path a prologue and an
+    /// epilogue, about 6 Ir per read).
+    #[cold]
+    #[inline(never)]
+    fn owner_var_ref_miss(&mut self, func: &ByteCodeFunction, idx: u16) -> Value {
+        let sym = sym_id_at(func.constants().as_slice(), idx);
+        match self.owner_plain_ref(sym) {
+            Ok(value) => value,
+            Err(pending) => {
+                self.owner_var_ref_refusal = Some(pending);
+                Value::UNBOUND
+            }
+        }
     }
 
     /// Owner mode, under the `VarRef`'s ticket (PVM step 5a): settle and
@@ -3461,11 +3510,18 @@ impl<'a> Vm<'a> {
     fn owner_var_ref_under_ticket(
         &mut self,
         func: &ByteCodeFunction,
-        sym: SymId,
-        pending: crate::emacs_core::eval::parallel_exec::plain_reads::PendingVarOpRefusal,
+        idx: u16,
+        specpdl_base: usize,
     ) -> EvalResult {
+        let sym = sym_id_at(func.constants().as_slice(), idx);
         use crate::emacs_core::eval::parallel_entry::driver_core::{PlainRefusal, VarOpRefusal};
-        use crate::emacs_core::eval::parallel_exec::plain_reads::ShapeView;
+        use crate::emacs_core::eval::parallel_exec::plain_reads::{PendingVarOpRefusal, ShapeView};
+        let pending = self
+            .owner_var_ref_refusal
+            .take()
+            .unwrap_or(PendingVarOpRefusal::Settled(VarOpRefusal::Ref(
+                PlainRefusal::Unadmitted,
+            )));
         let table = self.owner_plain_table_at_stop();
         let view = ShapeView::AtStop {
             table: &table,
@@ -3474,9 +3530,7 @@ impl<'a> Vm<'a> {
         let reason = match pending.settle(&view) {
             VarOpRefusal::Ref(reason) => reason,
             // A read never settles to a write; count it as unadmitted.
-            VarOpRefusal::Set | VarOpRefusal::Bind | VarOpRefusal::Unbind => {
-                PlainRefusal::Unadmitted
-            }
+            VarOpRefusal::Set | VarOpRefusal::Bind(_) => PlainRefusal::Unadmitted,
         };
         // This is a stop: re-warm the running function's memo under the key
         // in force, so the rest of this frame reads through its resolved
@@ -3485,7 +3539,143 @@ impl<'a> Vm<'a> {
         func.warm_owner_admission(&view);
         drop(table);
         self.owner_note_plain_refusal(reason);
+        self.owner_hold_ticket_for_invocation(func, specpdl_base);
         self.fast_path_var_ref(sym)
+    }
+
+    /// Owner mode, between tickets (PVM step 5b): the `VarBind` arm's ONE
+    /// call. Bind SYM (constant IDX of FUNC) to VALUE through the slot the
+    /// body's admission resolved (`plain_reads::owner_bind_resolved`: one
+    /// clock compare), else through this owner's published shape table, both
+    /// into the one detached binding seam; or why the `let` takes a ticket
+    /// (nothing was changed). `#[cold] #[inline(never)]` like
+    /// [`Self::owner_var_ref_detached`], for the same layout reason: nothing
+    /// of the owner's variable work is inlined into the dispatch loop.
+    #[cold]
+    #[inline(never)]
+    fn owner_var_bind_detached(
+        &mut self,
+        func: &ByteCodeFunction,
+        idx: u16,
+        sym: SymId,
+        value: Value,
+    ) -> bool {
+        use crate::emacs_core::eval::parallel_entry::driver_core::{PlainRefusal, VarOpRefusal};
+        use crate::emacs_core::eval::parallel_exec::plain_reads::PendingVarOpRefusal;
+        if crate::emacs_core::eval::parallel_exec::plain_reads::owner_bind_resolved(
+            func,
+            idx,
+            sym,
+            &mut *self.ctx,
+            value,
+        ) {
+            return true;
+        }
+        let bound = match self.owner.as_mut() {
+            Some(port) => port.plain_bind(&mut *self.ctx, sym, value),
+            None => Err(PendingVarOpRefusal::Settled(VarOpRefusal::Bind(
+                PlainRefusal::Unadmitted,
+            ))),
+        };
+        match bound {
+            Ok(()) => true,
+            Err(pending) => {
+                self.owner_var_bind_refusal = Some(pending);
+                false
+            }
+        }
+    }
+
+    /// Owner mode, the `varbind` the detached `let` refused, or one made
+    /// while this owner is attached (PVM step 5b): under the ticket, settle
+    /// and count the parked refusal if there is one (a stale table is
+    /// republished at this stop), then the serial `specbind`.
+    #[cold]
+    #[inline(never)]
+    fn owner_var_bind_under_ticket(
+        &mut self,
+        func: &ByteCodeFunction,
+        sym: SymId,
+        value: Value,
+        specpdl_base: usize,
+    ) -> Result<(), Flow> {
+        use crate::emacs_core::eval::parallel_entry::driver_core::{PlainRefusal, VarOpRefusal};
+        use crate::emacs_core::eval::parallel_exec::plain_reads::ShapeView;
+        let Some(pending) = self.owner_var_bind_refusal.take() else {
+            return self.ctx.try_specbind(sym, value);
+        };
+        let table = self.owner_plain_table_at_stop();
+        let view = ShapeView::AtStop {
+            table: &table,
+            obarray: &self.ctx.obarray,
+        };
+        let reason = match pending.settle(&view) {
+            VarOpRefusal::Bind(reason) => reason,
+            // A `let` never settles to a read or a `setq`.
+            VarOpRefusal::Ref(_) | VarOpRefusal::Set => PlainRefusal::Unadmitted,
+        };
+        // As for a read: re-warm the running function's memo at this stop.
+        func.warm_owner_admission(&view);
+        drop(table);
+        self.owner_note_plain_refusal(reason);
+        self.owner_hold_ticket_for_invocation(func, specpdl_base);
+        self.ctx.try_specbind(sym, value)
+    }
+
+    /// Owner mode, between tickets (PVM step 5b): the `Unbind` arm's ONE
+    /// call. Pop the frame's TARGET through the one owner-local unbind
+    /// (`Context::owner_plain_unbind`); `false` when the `unbind` takes a
+    /// ticket instead (nothing was changed; the refusal is parked for the
+    /// ticket, or there is none for a count the frame does not own, which
+    /// signals on the serial path). `#[cold] #[inline(never)]` like
+    /// [`Self::owner_var_ref_detached`].
+    #[cold]
+    #[inline(never)]
+    fn owner_plain_unbind(
+        &mut self,
+        target: &Result<
+            Option<frame_bindings::FrameUnbindTarget>,
+            frame_bindings::FrameUnbindError,
+        >,
+    ) -> bool {
+        match target {
+            Ok(Some(target)) => match self.ctx.owner_plain_unbind(target.depth()) {
+                Ok(()) => true,
+                Err(refusal) => {
+                    self.owner_unbind_refusal = Some(refusal);
+                    false
+                }
+            },
+            Ok(None) => true,
+            Err(_) => false,
+        }
+    }
+
+    /// Owner mode, the `unbind` the detached unbind refused, or one made
+    /// while this owner is attached (PVM step 5b): under the ticket, count
+    /// the parked refusal and keep the ticket for the invocation when the
+    /// frame's shape moved, then the serial unbind.
+    #[cold]
+    #[inline(never)]
+    fn owner_unbind_under_ticket(
+        &mut self,
+        func: &ByteCodeFunction,
+        specpdl_base: usize,
+        target: Result<Option<frame_bindings::FrameUnbindTarget>, frame_bindings::FrameUnbindError>,
+    ) -> EvalResult {
+        if let Some(refusal) = self.owner_unbind_refusal.take() {
+            // As for a read: re-warm the running function's memo at this stop.
+            let table = self.owner_plain_table_at_stop();
+            let view = crate::emacs_core::eval::parallel_exec::plain_reads::ShapeView::AtStop {
+                table: &table,
+                obarray: &self.ctx.obarray,
+            };
+            func.warm_owner_admission(&view);
+            drop(table);
+            self.owner_note_plain_refusal(refusal);
+            self.owner_hold_ticket_for_invocation(func, specpdl_base);
+        }
+        self.unbind_frame_target(target)
     }
 
     /// Owner mode, under the `setq`'s ticket (PVM step 5a): count why it
@@ -3655,6 +3845,19 @@ impl<'a> Vm<'a> {
         &mut self,
         result: &R,
     ) -> Result<(), Flow> {
+        // A frame invocation that holds its ticket keeps it while it runs.
+        // Every callee frame sits one above the backtrace entry its call
+        // pushed, so the specpdl reaches the held frame's base exactly while
+        // that frame (or a callee of it) is live; once it returned or
+        // unwound, the first give-back after it ends the ticket (PVM step
+        // 5b). The dispatch loop itself carries no test for this.
+        if let Some(base) = self.owner_hold_specpdl_base {
+            debug_assert!(self.owner_attached, "a held ticket is an attached owner");
+            if self.ctx.specpdl.len() >= base {
+                return Ok(());
+            }
+            self.owner_hold_specpdl_base = None;
+        }
         match &mut self.owner {
             Some(port) => {
                 let mut carried = Vec::new();
@@ -3668,6 +3871,45 @@ impl<'a> Vm<'a> {
                 ended
             }
             None => Ok(()),
+        }
+    }
+
+    /// Owner mode, under the ticket a variable opcode took because its
+    /// shape moved mid-body (PVM step 5b, r2 LOW-4): keep the ticket for the
+    /// rest of the frame invocation whose specpdl base is SPECPDL_BASE,
+    /// unless the re-warmed memo admits the frame's body again at the new
+    /// shape clock (the change did not touch its variables, so its next
+    /// variable opcodes run owner-locally through the resolved slots). Held,
+    /// the frame's remaining opcodes run on the serial path under this one
+    /// ticket, as the whole callee did before the shape change, not one
+    /// ticket per remaining variable opcode; the first give-back after the
+    /// frame returns ends it (`owner_ticket_end`), and the driver's exit at
+    /// the latest (`owner_release_held_ticket_at_exit`).
+    #[cold]
+    #[inline(never)]
+    fn owner_hold_ticket_for_invocation(&mut self, func: &ByteCodeFunction, specpdl_base: usize) {
+        use crate::emacs_core::eval::parallel_exec::owner_ports::{MemoAnswer, OwnerAdmissionKey};
+        debug_assert!(self.owner_attached, "the hold is taken under a ticket");
+        let readmitted = func.lazy_gnu_code().as_deref().is_some_and(|lazy| {
+            Some(lazy.owner_admission_word())
+                == OwnerAdmissionKey::current(&self.ctx.obarray).word(MemoAnswer::AdmittedVars)
+        });
+        if !readmitted && self.owner_hold_specpdl_base.is_none() {
+            self.owner_hold_specpdl_base = Some(specpdl_base);
+        }
+    }
+
+    /// Owner mode: the driver returned RESULT while a frame invocation held
+    /// its ticket (the held frame was the entry frame): give the ticket back,
+    /// carrying the value. An error leaves the owner attached, as every
+    /// nonlocal exit does.
+    #[cold]
+    #[inline(never)]
+    fn owner_release_held_ticket_at_exit(&mut self, result: EvalResult) -> EvalResult {
+        self.owner_hold_specpdl_base = None;
+        match result {
+            Ok(value) => self.owner_ticket_end(&value).map(|()| value),
+            Err(flow) => Err(flow),
         }
     }
 
@@ -3695,6 +3937,12 @@ impl<'a> Vm<'a> {
         &mut self,
         cause: super::owner_mode::OwnerPollCause,
     ) -> Result<(), Flow> {
+        // Owner mode holding its ticket for a frame invocation (PVM step 5b,
+        // `owner_hold_ticket_for_invocation`): the World is at hand, so the
+        // poll's slow path is the serial `maybe_quit`, never a park.
+        if self.owner_attached {
+            return self.ctx.maybe_quit();
+        }
         match &mut self.owner {
             Some(port) => {
                 let outcome = port.stop_or_interrupt(self.ctx, cause);
@@ -4021,8 +4269,11 @@ impl<'a> Vm<'a> {
         let refusal = pending.settle(&view);
         if matches!(
             pending,
-            PendingVarOpRefusal::Unlisted(_)
-                | PendingVarOpRefusal::Settled(VarOpRefusal::Ref(PlainRefusal::StaleGeneration))
+            PendingVarOpRefusal::Unlisted { .. }
+                | PendingVarOpRefusal::Settled(
+                    VarOpRefusal::Ref(PlainRefusal::StaleGeneration)
+                        | VarOpRefusal::Bind(PlainRefusal::StaleGeneration)
+                )
         ) && let Some(code) = self.owner_bytecode_callee_under_ticket(func_val)
         {
             code.warm_owner_admission(&view);
@@ -6556,11 +6807,14 @@ impl<'a> Vm<'a> {
         aux_stack: &mut InterpreterFrameAuxStack,
         driver_quitcounter: &mut u8,
     ) -> EvalResult {
-        let result = self.run_interpreter_driver::<true, true, false>(
+        let mut result = self.run_interpreter_driver::<true, true, false>(
             callers,
             aux_stack,
             driver_quitcounter,
         );
+        if self.owner_hold_specpdl_base.is_some() {
+            result = self.owner_release_held_ticket_at_exit(result);
+        }
         self.owner_flush_counters();
         result
     }
@@ -6575,12 +6829,15 @@ impl<'a> Vm<'a> {
         aux_stack: &mut InterpreterFrameAuxStack,
         driver_quitcounter: &mut u8,
     ) -> EvalResult {
-        let result = self.run_interpreter_driver::<VERIFIED, OWNER, true>(
+        let mut result = self.run_interpreter_driver::<VERIFIED, OWNER, true>(
             callers,
             aux_stack,
             driver_quitcounter,
         );
         if OWNER {
+            if self.owner_hold_specpdl_base.is_some() {
+                result = self.owner_release_held_ticket_at_exit(result);
+            }
             self.owner_flush_counters();
         }
         result
@@ -7515,14 +7772,6 @@ impl<'a> Vm<'a> {
 
                     // -- Variable access --
                     Op::VarRef(idx) => {
-                        let name_id = sym_id_at(constants, *idx);
-                        // Task-4 profiling: class + per-symbol VarRef breakdown
-                        // (the BLV-fraction counter the T1 report flagged missing).
-                        #[cfg(feature = "vm-profile")]
-                        {
-                            let (class, via_alias) = self.vm_profile_classify_varref(name_id);
-                            vm_profile::bump_varref(name_id, class, via_alias);
-                        }
                         // Owner mode (PVM step 5a): an admitted plain
                         // special is read between tickets through the slot
                         // its body's admission resolved (one clock compare,
@@ -7534,14 +7783,29 @@ impl<'a> Vm<'a> {
                         // opcodes is taken under `OWNER &&
                         // !self.owner_attached`: exactly when the op takes a
                         // ticket from owner mode.
+                        // The owner arm passes the constant's index only: the
+                        // helper decodes the symbol where it needs it.
                         let val = if OWNER && !self.owner_attached {
-                            match self.owner_var_ref_detached(func, *idx, name_id) {
-                                Ok(value) => value,
-                                Err(pending) => {
-                                    vm_try!(self.owner_var_ref_under_ticket(func, name_id, pending))
-                                }
+                            let value = self.owner_var_ref_detached(func, *idx);
+                            if !value.is_unbound() {
+                                value
+                            } else {
+                                vm_try!(self.owner_var_ref_under_ticket(
+                                    func,
+                                    *idx,
+                                    callers.active().cleanup.specpdl_base()
+                                ))
                             }
                         } else {
+                            let name_id = sym_id_at(constants, *idx);
+                            // Task-4 profiling: class + per-symbol VarRef
+                            // breakdown (the BLV-fraction counter the T1 report
+                            // flagged missing).
+                            #[cfg(feature = "vm-profile")]
+                            {
+                                let (class, via_alias) = self.vm_profile_classify_varref(name_id);
+                                vm_profile::bump_varref(name_id, class, via_alias);
+                            }
                             vm_try!(self.fast_path_var_ref(name_id))
                         };
                         stk_push!(val);
@@ -7612,34 +7876,47 @@ impl<'a> Vm<'a> {
                         let name_id = sym_id_at(constants, *idx);
                         let val = stk!().pop().unwrap_or(Value::NIL);
                         let bind_depth = self.ctx.specpdl.len();
-                        // vm_try publishes the stack because specbind can run
-                        // variable watchers (arbitrary Lisp); publish the
-                        // active frame's bytecode-stack position for the same
-                        // reason.
-                        release_bytecode_frame(self.ctx, bc_position);
-                        // Owner mode (PVM step 5a): a bind is never
-                        // owner-local yet (5b), and a body with one is not
-                        // admitted: this arm is the fail-safe. The ticket
-                        // comes first and carries VAL, which is off the
-                        // published prefix.
-                        if OWNER && !self.owner_attached {
-                            debug_assert!(
-                                false,
-                                "an owner-local body ran a `varbind`: the admission rule (`owner_ports::body_verdict`) refuses every body with one; this arm is the release fail-safe"
-                            );
-                            self.owner_note_plain_refusal(
-                                crate::emacs_core::eval::parallel_entry::driver_core::PlainRefusal::Bind,
-                            );
-                            publish_phase!();
-                            self.owner_ticket_begin_for_op(
-                                &val,
-                                ops.get(pc_local.saturating_sub(1)),
-                                func.constants().as_slice(),
-                                owner_dispatches,
-                            );
-                            rejoin_phase_raw!();
+                        // Owner mode (PVM step 5b): a `let` of a variable the
+                        // body's admission resolved for one is this owner's
+                        // own binding, pushed between tickets through the one
+                        // detached binding seam (`plain_reads`): the resolved
+                        // slot (one clock compare), else the published table.
+                        // No Lisp runs and nothing can collect; VAL is held by
+                        // the slab from the push on. Any other shape (one
+                        // that moved mid-body) takes the ticket below, which
+                        // settles and counts why.
+                        let bound = OWNER
+                            && !self.owner_attached
+                            && self.owner_var_bind_detached(func, *idx, name_id, val);
+                        if !bound {
+                            // vm_try publishes the stack because specbind can
+                            // run variable watchers (arbitrary Lisp); publish
+                            // the active frame's bytecode-stack position for
+                            // the same reason.
+                            release_bytecode_frame(self.ctx, bc_position);
+                            // Owner mode: the ticket comes first and carries
+                            // VAL, which is off the published prefix.
+                            if OWNER && !self.owner_attached {
+                                publish_phase!();
+                                self.owner_ticket_begin_for_op(
+                                    &val,
+                                    ops.get(pc_local.saturating_sub(1)),
+                                    func.constants().as_slice(),
+                                    owner_dispatches,
+                                );
+                                rejoin_phase_raw!();
+                            }
+                            vm_try!(if OWNER {
+                                self.owner_var_bind_under_ticket(
+                                    func,
+                                    name_id,
+                                    val,
+                                    callers.active().cleanup.specpdl_base(),
+                                )
+                            } else {
+                                self.ctx.try_specbind(name_id, val)
+                            });
                         }
-                        vm_try!(self.ctx.try_specbind(name_id, val));
                         aux_stack.current_mut().bind_stack.push(bind_depth);
                     }
                     Op::Unbind(n) => {
@@ -7655,21 +7932,28 @@ impl<'a> Vm<'a> {
                         // `let` of a watched variable runs its watchers, both
                         // arbitrary Lisp that re-enters bytecode through the
                         // mirror: publish the active frame's position first.
-                        release_bytecode_frame(self.ctx, bc_position);
-                        // Owner mode (PVM step 5a): an unbind is never
-                        // owner-local yet (5b), and a body with one is not
-                        // admitted: this arm is the fail-safe. `vm_try!`
-                        // takes its ticket.
-                        if OWNER && !self.owner_attached {
-                            debug_assert!(
-                                false,
-                                "an owner-local body ran a `unbind`: the admission rule (`owner_ports::body_verdict`) refuses every body with one; this arm is the release fail-safe"
-                            );
-                            self.owner_note_plain_refusal(
-                                crate::emacs_core::eval::parallel_entry::driver_core::PlainRefusal::Unbind,
-                            );
+                        // Owner mode (PVM step 5b): when every entry it pops
+                        // is an owner-local `let` this owner made at the shape
+                        // clock in force, the unbind runs between tickets
+                        // through the one detached binding seam, all or
+                        // nothing; otherwise `vm_try!` takes its ticket below
+                        // and the serial unbind restores what GNU restores,
+                        // the refusal counted under it. A count the frame does
+                        // not own signals on the serial path.
+                        let unbound =
+                            OWNER && !self.owner_attached && self.owner_plain_unbind(&target);
+                        if !unbound {
+                            release_bytecode_frame(self.ctx, bc_position);
+                            let _ = vm_try!(if OWNER {
+                                self.owner_unbind_under_ticket(
+                                    func,
+                                    callers.active().cleanup.specpdl_base(),
+                                    target,
+                                )
+                            } else {
+                                self.unbind_frame_target(target)
+                            });
                         }
-                        let _ = vm_try!(self.unbind_frame_target(target));
                     }
 
                     // -- Function calls --
@@ -13033,6 +13317,10 @@ impl<'a> Vm<'a> {
         // boundaries the frame field is authoritative and the mirror may be
         // a few returns behind, which is GNU's `bc->fp` discipline.
         release_bytecode_frame(self.ctx, callers.active().bytecode_position);
+        // Owner mode (PVM step 5b): a nonlocal exit ends the frame invocation
+        // holding its ticket; the unwind runs attached, a resume gives the
+        // ticket back as usual and an exit leaves the owner attached.
+        self.owner_hold_specpdl_base = None;
         let func = callers.active().function.code();
         let flow = match func.executable_ops().get(pc_local.saturating_sub(1)) {
             Some(op @ (Op::Car | Op::Cdr)) => {

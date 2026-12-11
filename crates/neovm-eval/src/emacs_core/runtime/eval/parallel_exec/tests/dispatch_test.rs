@@ -156,15 +156,16 @@ fn owner_local_admission_is_typed() {
         primitive_slot_by_name("cons").expect("cons"),
         AdmissionContext::Primitive
     ));
-    // PVM step 5a (policy generation 5): `VarRef` is admitted (the body's
-    // admission further requires its variable to be one the shape table
-    // admits, `owner_ports::body_verdict`); `VarSet`, `VarBind` and `Unbind`
-    // are refused, so a body with one runs whole under one ticket per call.
+    // PVM steps 5a and 5b (policy generation 6): `VarRef`, `VarBind` and
+    // `Unbind` are admitted (the body's admission further requires each
+    // `varref` and `varbind` variable to be one the shape table admits for
+    // it, `owner_ports::body_verdict`); `VarSet` is refused, so a body with
+    // one runs whole under one ticket per call.
     for (op, admitted) in [
         (Op::VarRef(0), true),
         (Op::VarSet(0), false),
-        (Op::VarBind(0), false),
-        (Op::Unbind(1), false),
+        (Op::VarBind(0), true),
+        (Op::Unbind(1), true),
     ] {
         assert_eq!(
             admits_owner_slot(opcode_slot(&op), AdmissionContext::Opcode),
@@ -338,6 +339,36 @@ op_samples! {
     }
 }
 
+/// PVM step 5b's static half (`owner_ports::static_ops`): an `unbind` in an
+/// admitted body pops only owner-local `let`s because, among the opcodes the
+/// owner-local set admits, `VarBind` is the only one that pushes a specpdl
+/// entry. GNU's other specpdl pushers in byte-code (`Bunwind_protect`,
+/// `Bsave_excursion`, `Bsave_current_buffer`, `Bsave_restriction`,
+/// `Bsave_window_excursion`; `bytecode.c`) stay World escapes, and so do
+/// the handler pushes.
+#[test]
+fn p5b_varbind_is_the_only_owner_local_opcode_that_pushes_a_specpdl_entry() {
+    for op in [
+        Op::UnwindProtectPop,
+        Op::SaveCurrentBuffer,
+        Op::SaveExcursion,
+        Op::SaveRestriction,
+        Op::SaveWindowExcursion,
+        Op::PushCatch(0),
+        Op::PushConditionCase(0),
+        Op::PushConditionCaseRaw(0),
+    ] {
+        assert!(
+            !admits_owner_slot(opcode_slot(&op), AdmissionContext::Opcode),
+            "{op:?} pushes a specpdl entry or a handler and must stay a World escape"
+        );
+    }
+    assert!(admits_owner_slot(
+        opcode_slot(&Op::VarBind(0)),
+        AdmissionContext::Opcode
+    ));
+}
+
 /// The opcode dispatch table, the catalog inventory and the owner-local
 /// admission agree on every opcode (ported from the deleted VmExec suite,
 /// whose stepper dispatched on these rows; the serial owner admits by the
@@ -378,8 +409,8 @@ fn the_opcode_dispatch_table_and_the_inventory_agree_on_all_89_opcodes() {
         }
         // The unified `admits_owner_slot(..., AdmissionContext::Opcode)` admits
         // Scalar, ConsFieldRead (A1/A3), ConsAllocation (ALLOCATION A3),
-        // Arith, Return, and PlainVar(Ref) (PVM step 5a), and refuses
-        // ConsFieldWrite, the variable writes and Escape (A4).
+        // Arith, Return, and PlainVar(Ref | Bind | Unbind) (PVM steps 5a and
+        // 5b), and refuses ConsFieldWrite, `VarSet` and Escape (A4).
         let expected_admitted = matches!(
             slot.arm,
             ParallelArm::Scalar
@@ -389,7 +420,9 @@ fn the_opcode_dispatch_table_and_the_inventory_agree_on_all_89_opcodes() {
                 | ParallelArm::World(
                     WorldSplit::Arith(_)
                         | WorldSplit::Return(_)
-                        | WorldSplit::PlainVar(PlainVarAccess::Ref)
+                        | WorldSplit::PlainVar(
+                            PlainVarAccess::Ref | PlainVarAccess::Bind | PlainVarAccess::Unbind
+                        )
                 )
         );
         assert_eq!(

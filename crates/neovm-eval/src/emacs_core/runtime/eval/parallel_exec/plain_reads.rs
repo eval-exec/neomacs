@@ -1,5 +1,5 @@
-//! PVM step 5a: a parallel owner's ticket-free reads of plain special
-//! variables.
+//! PVM steps 5a and 5b: a parallel owner's ticket-free reads, `let`s and
+//! unbinds of plain special variables.
 //!
 //! # GNU contract
 //!
@@ -77,23 +77,39 @@
 //! from the resolving one) takes the table read ([`OwnerPlainReads::read`]),
 //! and a refusal there takes a per-op ticket: the fail-safe.
 //!
-//! Known cost, left for step 5b (r2 LOW-4): a shape change made while an
-//! admitted frame runs (Main's `make-local-variable` or
-//! `add-variable-watcher` of a variable the frame reads, at a stop) is
-//! caught per read, not per frame. Every later `varref` of that variable in
-//! the same invocation refuses at the table and takes its own per-op ticket,
-//! so a long loop in that frame pays one ticket per read until it returns
-//! (before step 5a such a body ran whole under one ticket). The next call of
-//! the function is classified again and runs whole under one ticket. The
-//! intended fix is to keep the ticket for the rest of the invocation after
-//! such a refusal.
+//! A shape change made while an admitted frame runs (Main's
+//! `make-local-variable` or `add-variable-watcher` of a variable the frame
+//! uses, at a stop) is caught at the frame's next variable opcode, which
+//! takes the ticket; the owner then keeps that ticket for the rest of the
+//! invocation (`Vm::owner_hold_ticket_for_invocation`), so the frame's
+//! remaining variable opcodes run on the serial path under it, not one
+//! ticket each (r2 LOW-4). The next call of the function is classified
+//! again.
 //!
-//! A write is never owner-local in step 5a: a body with a `varset`, `varbind`
-//! or `unbind` runs whole under one ticket per call. The owner-mode arms of
-//! those opcodes stay as a fail-safe and count a typed refusal (`varbind` and
-//! `unbind` wait for step 5b, a `setq` of the owner's own binding for 5c, and
-//! a `setq` of the canonical value keeps its ticket until step 10,
-//! [`PlainRefusal::GlobalWrite`]).
+//! # Owner-local `let` and unbind (PVM step 5b)
+//!
+//! A `varbind` of a variable the table admits for a `let` (admitted, and not
+//! one whose binding the Context republishes to a host mirror) is admitted
+//! in a body like a `varref`, its constant resolved to the same slot. The
+//! owner's `let` is then pushed on its own slab and specpdl through the one
+//! seam, `owner_bindings::DetachedOwnerBindings` ([`owner_bind_resolved`],
+//! else [`OwnerPlainReads::bind`]), which records the shape clock on the
+//! binding. An `unbind` is admitted with them: among the owner-local
+//! opcodes only `varbind` pushes a specpdl entry, so it pops only such
+//! bindings, and it runs owner-locally when every entry it pops is one made
+//! at the clock in force (`Context::owner_plain_unbind`), all or nothing.
+//! The slab writes skip the SATB pre-image note, which a detached owner
+//! cannot make and no concurrent mark needs during an era
+//! (`OwnerSlab::replace_default_slot_unnoted`). A non-local exit (`throw`,
+//! `signal`, a `condition-case` in the owner) unwinds under the ticket its
+//! flow takes, through the serial unbind.
+//!
+//! A `setq` is never owner-local yet: a body with a `varset` runs whole under
+//! one ticket per call (one of the owner's own binding waits for step 5c,
+//! and one of the canonical value keeps its ticket until step 10,
+//! [`PlainRefusal::GlobalWrite`]). The owner-mode arms of all four opcodes
+//! stay as fail-safes for a shape that moved mid-body and count a typed
+//! refusal.
 
 use crate::emacs_core::bytecode::ByteCodeFunction;
 use crate::emacs_core::eval::owner_bindings::OwnerSlab;
@@ -114,7 +130,29 @@ use std::sync::{Arc, Mutex};
 #[derive(Debug)]
 pub(crate) struct PlainAdmissionTable {
     epoch: u64,
-    admitted: FxHashMap<SymId, OwnerPlainCell>,
+    admitted: FxHashMap<SymId, AdmittedVar>,
+}
+
+/// An admitted variable as the table keeps it: its projection, and whether
+/// an owner also binds it owner-locally (PVM step 5b).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AdmittedVar {
+    cell: OwnerPlainCell,
+    bind: BindShape,
+}
+
+/// Whether an owner's `let` of an admitted variable runs owner-locally.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BindShape {
+    /// GNU `specbind`'s untrapped `SPECPDL_LET` store: owner-local.
+    Bindable,
+    /// The Context republishes a binding of it to a host mirror
+    /// (`Context::runtime_binding_has_projection`: a display-affecting
+    /// variable, a GC setting, a keyboard map, a core mirror), which reads
+    /// World state: the `let` keeps the serial path, refused as
+    /// [`PlainRefusal::HostProjected`]. Fixed per symbol: the mirrored set
+    /// is a list of names resolved at the Context's construction.
+    Mirrored,
 }
 
 static_assertions::assert_impl_all!(PlainAdmissionTable: Send, Sync);
@@ -123,13 +161,20 @@ impl PlainAdmissionTable {
     /// Collect every admitted variable of OBARRAY. Runs at a stop: Main
     /// holding the World, or an owner under its ticket. It still visits every
     /// symbol (the obarray keeps no list of projected variables), but keeps
-    /// only the admitted ones.
-    fn build(obarray: &Obarray) -> Self {
+    /// only the admitted ones. MIRRORS is the Context's mirrored-binding mask
+    /// (`Context::runtime_projection_mask`, one bit per symbol id).
+    fn build(obarray: &Obarray, mirrors: &[u64]) -> Self {
         let epoch = obarray.variable_shape_epoch();
         let admitted = obarray
             .iter_symbols()
             .filter_map(|(id, symbol)| match classify(id, symbol) {
-                Some(PlainShape::Admitted(cell)) => Some((id, cell)),
+                Some(PlainShape::Admitted(cell)) => Some((
+                    id,
+                    AdmittedVar {
+                        cell,
+                        bind: bind_shape(id, mirrors),
+                    },
+                )),
                 Some(PlainShape::Refused(_)) | None => None,
             })
             .collect();
@@ -145,7 +190,23 @@ impl PlainAdmissionTable {
     /// SYM's projection when this table admits it.
     #[inline]
     pub(crate) fn admitted(&self, sym: SymId) -> Option<OwnerPlainCell> {
-        self.admitted.get(&sym).copied()
+        self.admitted.get(&sym).map(|var| var.cell)
+    }
+
+    /// SYM's projection when this table admits a `let` of it: `None` when it
+    /// does not list SYM, `Err` when it lists it but refuses the `let`.
+    #[inline]
+    fn bindable(&self, sym: SymId) -> Option<Result<OwnerPlainCell, PlainRefusal>> {
+        self.admitted.get(&sym).map(|var| match var.bind {
+            BindShape::Bindable => Ok(var.cell),
+            BindShape::Mirrored => Err(PlainRefusal::HostProjected),
+        })
+    }
+
+    /// [`Self::build`] with a mirrored-binding mask of the test's choosing.
+    #[cfg(test)]
+    pub(crate) fn build_for_test(obarray: &Obarray, mirrors: &[u64]) -> Self {
+        Self::build(obarray, mirrors)
     }
 
     /// How many variables this table admits, for tests.
@@ -178,6 +239,21 @@ static FORCE_UNADMITTED_FOR_TEST: std::sync::atomic::AtomicBool =
 #[cfg(test)]
 pub(crate) fn force_unadmitted_for_test(force: bool) {
     FORCE_UNADMITTED_FOR_TEST.store(force, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether a `let` of the admitted variable ID runs owner-locally, by the
+/// Context's mirrored-binding mask MIRRORS.
+#[inline]
+fn bind_shape(id: SymId, mirrors: &[u64]) -> BindShape {
+    let raw = id.to_raw() as usize;
+    let mirrored = mirrors
+        .get(raw / 64)
+        .is_some_and(|word| word & (1 << (raw % 64)) != 0);
+    if mirrored {
+        BindShape::Mirrored
+    } else {
+        BindShape::Bindable
+    }
 }
 
 /// The shape of SYMBOL's variable, `None` for a void one. The single
@@ -222,16 +298,38 @@ fn classify(id: SymId, symbol: &LispSymbol) -> Option<PlainShape> {
     }
 }
 
+/// The variable opcodes the shape table answers for: a read and a `let`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VarAccess {
+    /// `varref`.
+    Ref,
+    /// `varbind` (PVM step 5b).
+    Bind,
+}
+
+impl VarAccess {
+    /// The settled refusal of this access for REASON.
+    #[inline]
+    pub(crate) const fn refused(self, reason: PlainRefusal) -> VarOpRefusal {
+        match self {
+            Self::Ref => VarOpRefusal::Ref(reason),
+            Self::Bind => VarOpRefusal::Bind(reason),
+        }
+    }
+}
+
 /// A variable-opcode refusal as the rule found it. A detached owner reads
-/// only the published table, which lists admitted variables: a `varref` of a
-/// variable it does not list is [`Self::Unlisted`], and the ticket that
-/// refusal takes runs the classifier to name why ([`Self::settle`]).
+/// only the published table, which lists admitted variables: a `varref` or
+/// `varbind` of a variable it does not list is [`Self::Unlisted`], and the
+/// ticket that refusal takes runs the classifier to name why
+/// ([`Self::settle`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PendingVarOpRefusal {
     /// The reason is known.
     Settled(VarOpRefusal),
-    /// A `varref` of SYM, which the published table does not list.
-    Unlisted(SymId),
+    /// A `varref` or `varbind` (OP) of SYM, which the published table does
+    /// not list.
+    Unlisted { sym: SymId, op: VarAccess },
 }
 
 impl PendingVarOpRefusal {
@@ -241,12 +339,12 @@ impl PendingVarOpRefusal {
     pub(crate) fn settle(self, view: &ShapeView<'_>) -> VarOpRefusal {
         match self {
             Self::Settled(refusal) => refusal,
-            Self::Unlisted(sym) => match view.varref(sym) {
-                Ok(_) => VarOpRefusal::Ref(PlainRefusal::StaleGeneration),
+            Self::Unlisted { sym, op } => match view.access(sym, op) {
+                Ok(_) => op.refused(PlainRefusal::StaleGeneration),
                 Err(Self::Settled(refusal)) => refusal,
                 // `AtStop` always settles; a detached view keeps the reason
                 // pending, and the stale table is the only thing known.
-                Err(Self::Unlisted(_)) => VarOpRefusal::Ref(PlainRefusal::StaleGeneration),
+                Err(Self::Unlisted { .. }) => op.refused(PlainRefusal::StaleGeneration),
             },
         }
     }
@@ -292,18 +390,43 @@ impl ShapeView<'_> {
 
     /// Whether an owner reads SYM without a ticket at this view's clock, and
     /// through which projection; else why not.
+    #[inline]
     pub(crate) fn varref(&self, sym: SymId) -> Result<OwnerPlainCell, PendingVarOpRefusal> {
-        let refused = |reason| Err(PendingVarOpRefusal::Settled(VarOpRefusal::Ref(reason)));
+        self.access(sym, VarAccess::Ref)
+    }
+
+    /// Whether an owner binds SYM without a ticket at this view's clock (PVM
+    /// step 5b), and through which projection; else why not.
+    #[inline]
+    pub(crate) fn varbind(&self, sym: SymId) -> Result<OwnerPlainCell, PendingVarOpRefusal> {
+        self.access(sym, VarAccess::Bind)
+    }
+
+    /// The one shape rule for OP of SYM at this view's clock.
+    pub(crate) fn access(
+        &self,
+        sym: SymId,
+        op: VarAccess,
+    ) -> Result<OwnerPlainCell, PendingVarOpRefusal> {
+        let refused = |reason| Err(PendingVarOpRefusal::Settled(op.refused(reason)));
+        let listed = |table: &PlainAdmissionTable| match op {
+            VarAccess::Ref => table.admitted(sym).map(Ok),
+            VarAccess::Bind => table.bindable(sym),
+        };
         match self {
             Self::Detached { table: None, .. } => refused(PlainRefusal::StaleGeneration),
             Self::Detached {
                 table: Some(table), ..
-            } => table
-                .admitted(sym)
-                .ok_or(PendingVarOpRefusal::Unlisted(sym)),
+            } => match listed(table) {
+                Some(Ok(cell)) => Ok(cell),
+                Some(Err(reason)) => refused(reason),
+                None => Err(PendingVarOpRefusal::Unlisted { sym, op }),
+            },
             Self::AtStop { table, obarray } => {
-                if let Some(cell) = table.admitted(sym) {
-                    return Ok(cell);
+                match listed(table) {
+                    Some(Ok(cell)) => return Ok(cell),
+                    Some(Err(reason)) => return refused(reason),
+                    None => {}
                 }
                 match obarray
                     .get_by_id(sym)
@@ -329,11 +452,11 @@ impl ShapeView<'_> {
 /// sends the read to [`OwnerPlainReads::read`] (and a refusal there to a
 /// ticket).
 ///
-/// The memo word holds the answer `AdmittedReads` for the clock it was
+/// The memo word holds the answer `AdmittedVars` for the clock it was
 /// computed at, and the slots were checked against the table at that clock
 /// before the word was published (`Release`, after the slots' `OnceLock`).
 /// Loading the clock (`Acquire`) and finding the word equal to the
-/// `AdmittedReads` word for it (`Acquire`) proves each resolved slot is its
+/// `AdmittedVars` word for it (`Acquire`) proves each resolved slot is its
 /// symbol's admitted projection at the World's clock now. The slot's symbol
 /// is compared with SYM: a `make-closure` instance shares the memo with
 /// constants of its own.
@@ -347,23 +470,27 @@ impl ShapeView<'_> {
 pub(crate) fn owner_read_resolved(
     bc: &ByteCodeFunction,
     idx: u16,
-    sym: SymId,
     ctx: &crate::emacs_core::eval::Context,
 ) -> Option<Value> {
     use crate::emacs_core::eval::parallel_exec::owner_ports::{MemoAnswer, OwnerAdmissionKey};
     let lazy = bc.lazy_gnu_code().as_deref()?;
     let obarray: &Obarray = &ctx.obarray;
     let key = OwnerAdmissionKey::current(obarray);
-    if Some(lazy.owner_admission_word()) != key.word(MemoAnswer::AdmittedReads) {
+    if Some(lazy.owner_admission_word()) != key.word(MemoAnswer::AdmittedVars) {
         return None;
     }
     let slot = (*lazy.owner_var_cells()?.get(usize::from(idx))?)?;
-    if slot.sym() != sym {
+    // The constant still names the slot's symbol (a `make-closure` instance
+    // shares the memo with constants of its own). One word compare: a bare
+    // symbol constant is `Value::from_sym_id` of its id; any other constant
+    // (a symbol with position) misses here and takes the table read.
+    let constant = *bc.constants().as_slice().get(usize::from(idx))?;
+    if constant.bits() != Value::from_sym_id(slot.sym()).bits() {
         return None;
     }
     #[cfg(debug_assertions)]
-    debug_assert_admitted_shape_is_live(obarray, sym, slot.cell());
-    let value = read_cell(slot.cell(), ctx.owner.slab()).ok();
+    debug_assert_admitted_shape_is_live(obarray, slot.sym(), slot.cell());
+    let value = read_cell(slot.cell(), ctx.owner.slab_for_owner_read()).ok();
     #[cfg(test)]
     if value.is_some() {
         RESOLVED_SLOT_HITS_FOR_TEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -391,11 +518,125 @@ pub(crate) fn owner_read_hits_for_test() -> (u64, u64) {
     )
 }
 
+/// The proof that an owner's `let` of SYM may run owner-locally (PVM step
+/// 5b): SYM's projection slot, admitted and unmirrored at shape clock CLOCK.
+/// Made here only, by the shape check ([`owner_bind_resolved`],
+/// [`OwnerPlainReads::bind`]); spent by the one detached binding seam's
+/// door, `Context::owner_detached_bind`, which records CLOCK on the binding
+/// so its unbind runs owner-locally only while the shape holds. Neither
+/// `Clone` nor `Copy`: a proof is spent once, at the clock it was made at.
+#[derive(Debug)]
+pub(crate) struct AdmittedBindTarget {
+    sym: SymId,
+    index: neovm_value::forward::TlsIndex,
+    clock: u64,
+}
+
+impl AdmittedBindTarget {
+    /// The bound variable.
+    #[inline(always)]
+    pub(crate) fn sym(&self) -> SymId {
+        self.sym
+    }
+
+    /// Its projection's slot in the owner's slab.
+    #[inline(always)]
+    pub(crate) fn index(&self) -> neovm_value::forward::TlsIndex {
+        self.index
+    }
+
+    /// The shape clock the check held at.
+    #[inline(always)]
+    pub(crate) fn clock(&self) -> u64 {
+        self.clock
+    }
+}
+
+/// The shape clock a detached owner's unbind runs at (PVM step 5b): the
+/// World's clock when [`Context::owner_plain_unbind`] read it. Made here
+/// only; spent by the seam's door `Context::owner_detached_unbind_to`, which
+/// pops only bindings made at this clock. Neither `Clone` nor `Copy`.
+#[derive(Debug)]
+pub(crate) struct AdmittedUnbindClock {
+    clock: u64,
+}
+
+impl AdmittedUnbindClock {
+    /// The clock.
+    #[inline(always)]
+    pub(crate) fn clock(&self) -> u64 {
+        self.clock
+    }
+}
+
+/// An owner's `varbind` of constant IDX (whose symbol is SYM) in BC to VALUE
+/// through the resolved slot its body's admission memoized: the hot path of
+/// the owner-local `let` (PVM step 5b). `false`, with nothing changed, sends
+/// the `let` to [`OwnerPlainReads::bind`] (and a refusal there to a ticket).
+///
+/// The memo word holding `AdmittedVars` at the World's clock proves each
+/// resolved slot is its symbol's admitted projection at that clock, and a
+/// `varbind` constant is resolved only when the table admitted its `let`
+/// ([`ShapeView::varbind`]); the slot's symbol is compared with SYM as in
+/// [`owner_read_resolved`].
+///
+/// GNU `specbind` (`src/eval.c:3664-3671`) of a `SYMBOL_PLAINVAL` variable
+/// records a `SPECPDL_LET` holding the old value and stores the new one
+/// (`do_specbind`, `:3618-3620`, untrapped: no watcher runs, no type rule
+/// applies); each thread's binding is its own (`specpdl_unrewind` at a
+/// thread switch, `:4134`, `src/thread.c:87-127`). Here it is pushed on the
+/// owner's slab and specpdl through the one seam,
+/// `owner_bindings::DetachedOwnerBindings`.
+///
+/// # Safety argument
+///
+/// The shape rests on the stop invariant of [`owner_plain_read`]. The writes
+/// are this owner's own: its slab (written only by its owner, read by the
+/// collector only at a stop this owner has not acknowledged while it runs
+/// here) and its specpdl.
+#[inline(always)]
+pub(crate) fn owner_bind_resolved(
+    bc: &ByteCodeFunction,
+    idx: u16,
+    sym: SymId,
+    ctx: &mut crate::emacs_core::eval::Context,
+    value: Value,
+) -> bool {
+    use crate::emacs_core::eval::parallel_exec::owner_ports::{MemoAnswer, OwnerAdmissionKey};
+    let Some(lazy) = bc.lazy_gnu_code().as_deref() else {
+        return false;
+    };
+    let clock = ctx.obarray.variable_shape_epoch();
+    if Some(lazy.owner_admission_word())
+        != OwnerAdmissionKey::at(clock).word(MemoAnswer::AdmittedVars)
+    {
+        return false;
+    }
+    let Some(slot) = lazy
+        .owner_var_cells()
+        .and_then(|slots| slots.get(usize::from(idx)).copied().flatten())
+    else {
+        return false;
+    };
+    if slot.sym() != sym {
+        return false;
+    }
+    #[cfg(debug_assertions)]
+    debug_assert_admitted_shape_is_live(&ctx.obarray, sym, slot.cell());
+    let target = AdmittedBindTarget {
+        sym,
+        index: slot.cell().index(),
+        clock,
+    };
+    ctx.owner_detached_bind(target, value)
+}
+
 /// The owner's value of the admitted variable CELL: its own innermost
 /// binding in SLAB, else the canonical plain word. `Err` for a void value.
 #[inline(always)]
 fn read_cell(cell: OwnerPlainCell, slab: Option<&OwnerSlab>) -> Result<Value, PlainRefusal> {
     if let Some(slab) = slab
+        && slab.has_bindings()
         && let Some(binding) = slab.default_slot(cell.index()).value()
     {
         return binding.bound().ok_or(PlainRefusal::Void);
@@ -494,24 +735,23 @@ pub(crate) fn owner_plain_set_refusal(
         Err(PendingVarOpRefusal::Settled(VarOpRefusal::Ref(reason))) => reason,
         Err(pending) => match pending.settle(view) {
             VarOpRefusal::Ref(reason) => reason,
-            VarOpRefusal::Set | VarOpRefusal::Bind | VarOpRefusal::Unbind => {
-                PlainRefusal::GlobalWrite
-            }
+            VarOpRefusal::Set | VarOpRefusal::Bind(_) => PlainRefusal::GlobalWrite,
         },
     }
 }
 
-/// Resolve the `varref` slots of a body whose every `varref` VIEW admits:
-/// one slot per constant index, `Some` where a `varref` names it. `Err` is
-/// the first refused `varref`.
-pub(crate) fn resolve_varref_slots(
-    varrefs: impl Iterator<Item = (u16, SymId)>,
+/// Resolve the variable slots of a body whose every `varref` and `varbind`
+/// VIEW admits: one slot per constant index, `Some` where a `varref` or a
+/// `varbind` names it (the projection is the same for both). `Err` is the
+/// first refused one.
+pub(crate) fn resolve_var_slots(
+    var_ops: impl Iterator<Item = (u16, SymId, VarAccess)>,
     constants_len: usize,
     view: &ShapeView<'_>,
 ) -> Result<Box<[Option<OwnerVarCell>]>, PendingVarOpRefusal> {
     let mut slots = vec![None; constants_len].into_boxed_slice();
-    for (idx, sym) in varrefs {
-        let cell = view.varref(sym)?;
+    for (idx, sym, op) in var_ops {
+        let cell = view.access(sym, op)?;
         if let Some(slot) = slots.get_mut(usize::from(idx)) {
             *slot = Some(OwnerVarCell::new(sym, cell));
         }
@@ -520,7 +760,9 @@ pub(crate) fn resolve_varref_slots(
 }
 
 /// Whether every resolved slot in SLOTS is still its symbol's admitted
-/// projection in VIEW; else the first slot's symbol that is not.
+/// projection in VIEW; else the first slot's symbol that is not. A slot a
+/// `varbind` resolved needs nothing more: whether a `let` of an admitted
+/// variable is mirrored is fixed per symbol (`BindShape`).
 pub(crate) fn slots_still_admitted(
     slots: &[Option<OwnerVarCell>],
     view: &ShapeView<'_>,
@@ -541,8 +783,35 @@ impl crate::emacs_core::eval::Context {
     pub(crate) fn publish_plain_admission_if_stale(&self) -> bool {
         self.obarray
             .plain_admission()
-            .current_at_stop(&self.obarray)
+            .current_at_stop(&self.obarray, self.runtime_projection_mask())
             .1
+    }
+
+    /// The ONE owner-local unbind (PVM step 5b), for the serial VM's owner
+    /// `Unbind` arm between tickets: pop every specpdl entry above COUNT
+    /// when ALL of them are owner-local `let`s this owner made at the World's
+    /// current shape clock, else change nothing and say why the whole unbind
+    /// takes a ticket (`owner_bindings::DetachedOwnerBindings::unbind_to`).
+    ///
+    /// GNU `unbind_to` (`src/eval.c:3940-3962`) pops each entry with
+    /// `do_one_unbind`; a `SPECPDL_LET` of a variable still
+    /// `SYMBOL_PLAINVAL` and untrapped restores the saved value with one
+    /// store (`:3849-3858`). Its `quit-flag` bracket is the identity here: no
+    /// Lisp runs between the save and the restore.
+    ///
+    /// A variable that left the admitted shape while bound (made
+    /// buffer-local, watched, aliased, forwarded: each under a stop, which
+    /// moves the shape clock) is refused here as
+    /// [`PlainRefusal::StaleGeneration`], and the serial unbind restores it
+    /// through the paths GNU takes for that shape (`do_one_unbind`'s
+    /// fall-through to `set_default_internal`, `:3859-3865`, or
+    /// `set_internal` with the `unlet` watchers, `:3855`).
+    #[inline]
+    pub(crate) fn owner_plain_unbind(&mut self, count: usize) -> Result<(), PlainRefusal> {
+        let clock = AdmittedUnbindClock {
+            clock: self.obarray.variable_shape_epoch(),
+        };
+        self.owner_detached_unbind_to(count, clock)
     }
 
     /// At a stop: the World's current owner-read table, published first if
@@ -550,7 +819,7 @@ impl crate::emacs_core::eval::Context {
     pub(crate) fn plain_table_at_stop(&self) -> Arc<PlainAdmissionTable> {
         self.obarray
             .plain_admission()
-            .current_at_stop(&self.obarray)
+            .current_at_stop(&self.obarray, self.runtime_projection_mask())
             .0
     }
 
@@ -600,7 +869,11 @@ impl PlainAdmissionSlot {
     /// At a stop (Main holding the World, or an owner under its ticket):
     /// the table for OBARRAY's current shape clock, built and published
     /// unless the published one is already at it, and whether it built one.
-    pub(crate) fn current_at_stop(&self, obarray: &Obarray) -> (Arc<PlainAdmissionTable>, bool) {
+    pub(crate) fn current_at_stop(
+        &self,
+        obarray: &Obarray,
+        mirrors: &[u64],
+    ) -> (Arc<PlainAdmissionTable>, bool) {
         let epoch = obarray.variable_shape_epoch();
         let mut slot = self
             .0
@@ -609,7 +882,7 @@ impl PlainAdmissionSlot {
         if let Some(table) = slot.as_ref().filter(|table| table.epoch == epoch) {
             return (Arc::clone(table), false);
         }
-        let table = Arc::new(PlainAdmissionTable::build(obarray));
+        let table = Arc::new(PlainAdmissionTable::build(obarray, mirrors));
         *slot = Some(Arc::clone(&table));
         (table, true)
     }
@@ -659,6 +932,39 @@ impl OwnerPlainReads {
             TABLE_READ_HITS_FOR_TEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         read
+    }
+
+    /// The owner-local `let` of SYM to VALUE against this owner's detached
+    /// view, for a `varbind` its resolved slot did not serve
+    /// ([`owner_bind_resolved`]): the same shape check
+    /// ([`ShapeView::varbind`]) and the same seam. Counts nothing: the
+    /// ticket a refusal takes counts the settled reason.
+    #[inline]
+    pub(crate) fn bind(
+        &mut self,
+        ctx: &mut crate::emacs_core::eval::Context,
+        sym: SymId,
+        value: Value,
+    ) -> Result<(), PendingVarOpRefusal> {
+        let (cell, clock) = {
+            let view = self.detached_view(ctx.obarray.plain_admission(), &ctx.obarray);
+            (view.varbind(sym)?, view.clock())
+        };
+        #[cfg(debug_assertions)]
+        debug_assert_admitted_shape_is_live(&ctx.obarray, sym, cell);
+        let target = AdmittedBindTarget {
+            sym,
+            index: cell.index(),
+            clock,
+        };
+        if ctx.owner_detached_bind(target, value) {
+            Ok(())
+        } else {
+            // A parallel owner makes its slab when it is assembled.
+            Err(PendingVarOpRefusal::Settled(VarOpRefusal::Bind(
+                PlainRefusal::Unadmitted,
+            )))
+        }
     }
 
     #[cold]

@@ -276,8 +276,21 @@ pub(crate) trait OwnerVmPort {
     /// Counts nothing: the ticket counts the settled reason.
     fn plain_ref(&mut self, ctx: &Context, sym: SymId) -> Result<Value, PendingVarOpRefusal>;
 
+    /// PVM step 5b: bind SYM to VALUE between tickets through this owner's
+    /// published shape table and the one detached binding seam
+    /// (`parallel_exec::plain_reads::OwnerPlainReads::bind`), for a
+    /// `varbind` its resolved slot did not serve; or why the `varbind` takes
+    /// a ticket (nothing was changed). Counts nothing: the ticket counts the
+    /// settled reason.
+    fn plain_bind(
+        &mut self,
+        ctx: &mut Context,
+        sym: SymId,
+        value: Value,
+    ) -> Result<(), PendingVarOpRefusal>;
+
     /// PVM step 5a: count a variable operation that took a ticket from owner
-    /// mode (a refused `varref`, and every `varset`, `varbind`, `unbind`).
+    /// mode (a refused `varref`, `varbind` or `unbind`, and every `varset`).
     fn note_plain_refusal(&mut self, refusal: PlainRefusal);
 
     /// PVM step 5a: count a byte-code body that ran whole under one ticket

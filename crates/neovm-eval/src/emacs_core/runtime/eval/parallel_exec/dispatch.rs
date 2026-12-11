@@ -95,13 +95,14 @@ pub(crate) enum AdmissionContext {
 ///   opcodes only (ALLOCATION A3, policy generation 3). The serial VM bumps
 ///   from the owner's book. The `cons`/`list` primitives reached through a
 ///   call stay ticketed (A3b).
-/// - `ParallelArm::World(PlainVar(Ref))`: admitted for the `VarRef` opcode
-///   (PVM step 5a), on the further condition the body's admission checks
-///   (`owner_ports::body_verdict`): its variable is one the published shape
-///   table admits. `PlainVar(Set | Bind | Unbind)` is refused: step 5a runs
-///   no variable write owner-locally, so such a body runs whole under one
-///   ticket per call (policy generation 5). No primitive has this arm; the
-///   Primitive context refuses it all the same.
+/// - `ParallelArm::World(PlainVar(Ref | Bind | Unbind))`: admitted for the
+///   `VarRef` opcode (PVM step 5a) and the `VarBind` and `Unbind` opcodes
+///   (PVM step 5b), on the further condition the body's admission checks
+///   (`owner_ports::body_verdict`): each `varref` and `varbind` names a
+///   variable the published shape table admits for it. `PlainVar(Set)` is
+///   refused: no `setq` runs owner-locally yet, so such a body runs whole
+///   under one ticket per call (policy generation 6). No primitive has this
+///   arm; the Primitive context refuses it all the same.
 /// - Every other `Sealed(_)` (`ConsFieldWrite`, `HashRead`,
 ///   `CanonicalSymbol`) and `World(Escape)` is refused, so an owner never
 ///   stores into an existing object owner-locally.
@@ -132,13 +133,13 @@ pub(crate) const fn admits_owner_slot(slot: DispatchSlot, ctx: AdmissionContext)
             AdmissionContext::Primitive,
         ) => false,
         (
-            ParallelArm::World(WorldSplit::PlainVar(PlainVarAccess::Ref)),
+            ParallelArm::World(WorldSplit::PlainVar(
+                PlainVarAccess::Ref | PlainVarAccess::Bind | PlainVarAccess::Unbind,
+            )),
             AdmissionContext::Opcode,
         ) => true,
         (
-            ParallelArm::World(WorldSplit::PlainVar(
-                PlainVarAccess::Set | PlainVarAccess::Bind | PlainVarAccess::Unbind,
-            )),
+            ParallelArm::World(WorldSplit::PlainVar(PlainVarAccess::Set)),
             AdmissionContext::Opcode,
         ) => false,
         (ParallelArm::World(WorldSplit::PlainVar(_)), AdmissionContext::Primitive) => false,

@@ -177,16 +177,19 @@ impl Baton {
                 .green
                 .try_borrow()
                 .map_err(|_| RendezvousError::Busy)?;
-            if let Some(runtime) = green.as_deref() {
-                if !runtime.carried_is_stowed() {
-                    return Err(RendezvousError::Publication);
-                }
-                let _ = self
-                    .world
-                    .owner_slabs
-                    .try_borrow()
-                    .map_err(|_| RendezvousError::Busy)?;
+            if let Some(runtime) = green.as_deref()
+                && !runtime.carried_is_stowed()
+            {
+                return Err(RendezvousError::Publication);
             }
+            // Every registered owner slab is traced below, Green runtime or
+            // not (PVM step 5b): a slab holds the only reference to an
+            // owner's `let` values.
+            let _ = self
+                .world
+                .owner_slabs
+                .try_borrow()
+                .map_err(|_| RendezvousError::Busy)?;
         }
         // All symbol/projection access requires the same checked receiver.
         // Drop it before any collector/table bridge can borrow the stop.
@@ -220,18 +223,24 @@ impl Baton {
                 // already traces via `collect_shared_root_gc_roots`. Here we
                 // trace `GreenRuntime`'s own World roots (`bootstrap`,
                 // `pending_starts`, `standard_case_table`, stowed `owner_carried`),
-                // all 7 shared registries in `bootstrap.registries` via the
-                // single canonical enumerator, and every registered
-                // `OwnerSlab`'s dynamic-binding roots.
+                // and all 7 shared registries in `bootstrap.registries` via
+                // the single canonical enumerator.
                 let mut registry_scratch = Vec::new();
                 runtime.trace_roots(&mut visit);
                 runtime.trace_shared_registry_roots(&mut visit, &mut registry_scratch);
-                world.owner_slabs.borrow().trace_roots_for_heap(
-                    stopped,
-                    self.parallel_heap_identity(),
-                    &mut visit,
-                )?;
             }
+            // Every registered `OwnerSlab`'s dynamic-binding roots (each
+            // record's saved value and its slot's current value), whether or
+            // not a Green runtime is installed. A live era always has one
+            // (`ensure_live_parallel_era` requires Main's Green seat, and the
+            // era lives in `GreenRuntime::live_era`), but tracing the slabs
+            // only under it left a fixture era's slabs untraced: the slabs
+            // are World roots, not Green-runtime roots (PVM step 5b).
+            world.owner_slabs.borrow().trace_roots_for_heap(
+                stopped,
+                self.parallel_heap_identity(),
+                &mut visit,
+            )?;
             (&*world.owned_roots.get()).trace_roots_with_buffers(&*world.buffers.get(), &mut visit);
             for value in (&*world.treesit.get()).roots() {
                 visit(value);

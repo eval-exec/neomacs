@@ -1198,6 +1198,16 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         )
     }
 
+    #[inline]
+    fn plain_bind(
+        &mut self,
+        ctx: &mut Context,
+        sym: SymId,
+        value: Value,
+    ) -> Result<(), PendingVarOpRefusal> {
+        self.plain.bind(ctx, sym, value)
+    }
+
     fn note_plain_refusal(&mut self, refusal: PlainRefusal) {
         self.plain.note_refusal(refusal);
     }
