@@ -317,8 +317,44 @@ pub fn should_open_daemon_gui_host() -> bool {
             }
             return true;
         }
-        environment.wayland_display.is_some() || environment.x11_display.is_some()
+        // A Wayland name with no socket behind it is not a display yet, and
+        // probing it costs more than it looks: opening the connection consumes
+        // the process's single winit event loop, so a daemon that probed a
+        // display which had not started yet could never host graphics later.
+        // A compositor hosted in the same process is exactly that case. Such a
+        // name still leaves an X11 display to host on, as at startup.
+        if environment
+            .wayland_display
+            .as_deref()
+            .is_some_and(|display| {
+                wayland_display_socket_exists(
+                    display,
+                    std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+                )
+            })
+        {
+            return true;
+        }
+        environment.x11_display.is_some()
     }
+}
+
+/// Whether the socket a WAYLAND_DISPLAY value names exists: an absolute path
+/// as given, otherwise the name under `runtime_dir` (XDG_RUNTIME_DIR), the
+/// way libwayland resolves it. Without a runtime directory a relative name
+/// names nothing. A stale socket file left by a compositor that exited still
+/// exists, so this passes it; connecting is what proves a display is there.
+#[cfg(target_os = "linux")]
+pub(crate) fn wayland_display_socket_exists(
+    display: &str,
+    runtime_dir: Option<&std::ffi::OsStr>,
+) -> bool {
+    let socket = if display.starts_with('/') {
+        Some(std::path::PathBuf::from(display))
+    } else {
+        runtime_dir.map(|runtime| std::path::Path::new(runtime).join(display))
+    };
+    socket.is_some_and(|socket| socket.exists())
 }
 
 impl DisplayIdentityResolver {

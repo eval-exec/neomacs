@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+use super::wayland_display_socket_exists;
 use super::{
     ExplicitDisplayRequest, LinuxDisplayBackend, LinuxDisplayEnv, LinuxEventLoopPlan,
     ResolvedLinuxBackend, classify_explicit_display, is_x11_display_name, plan_linux_event_loop,
@@ -285,4 +287,28 @@ fn mark_wayland_socket_cloexec_sets_flag_on_open_unix_socket() {
         "FD_CLOEXEC must be set after dropping WAYLAND_SOCKET"
     );
     assert!(!super::mark_wayland_socket_cloexec("not-a-fd"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn wayland_display_socket_exists_resolves_names_and_paths() {
+    let runtime = tempfile::tempdir().expect("runtime dir");
+    let socket = runtime.path().join("wayland-late");
+    let runtime_dir = Some(runtime.path().as_os_str());
+    // Neither form names a socket before the compositor creates it.
+    assert!(!wayland_display_socket_exists("wayland-late", runtime_dir));
+    assert!(!wayland_display_socket_exists(
+        socket.to_str().unwrap(),
+        None
+    ));
+
+    let _listener =
+        std::os::unix::net::UnixListener::bind(&socket).expect("bind the compositor socket");
+    assert!(wayland_display_socket_exists("wayland-late", runtime_dir));
+    assert!(wayland_display_socket_exists(
+        socket.to_str().unwrap(),
+        None
+    ));
+    // A relative name needs XDG_RUNTIME_DIR to resolve against.
+    assert!(!wayland_display_socket_exists("wayland-late", None));
 }
