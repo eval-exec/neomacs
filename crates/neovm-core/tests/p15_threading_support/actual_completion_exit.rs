@@ -188,6 +188,13 @@ impl SchedulerState {
     }
 }
 
+/// Compile-only mirror of the production drop guard. `completion_exit`
+/// builds one around `remove_key` and drops it after the state guard.
+struct EraReceiverDrop<'a> {
+    control: &'a Control,
+    key: ThreadKey,
+}
+
 pub(crate) struct Control {
     metadata_changed: Condvar,
     _confined: PhantomData<Rc<()>>,
