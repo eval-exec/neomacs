@@ -1,5 +1,5 @@
-//! Architecture guard: no PRODUCTION `thread_local!` may OWN a `Context`,
-//! `World` or `TaggedHeap` (peer ruling 11:5xZ G1).
+//! Architecture guard: no `thread_local!` may OWN a `Context`, `World`,
+//! `TaggedHeap`, or `ParkedContext` (peer ruling 11:5xZ G1).
 //!
 //! `Context::drop` needs live TLS by construction: it clears the thread's
 //! `TAGGED_HEAP`, retires registries and joins the heap's collector, whose
@@ -7,22 +7,29 @@
 //! inside TLS destruction, where tracing's own thread-local may already be
 //! gone, so an owning fixture dropped there panics with
 //! `cannot access a Thread Local Storage value during or after destruction`
-//! (std AccessError).  Product code therefore keeps only RAW POINTERS in
-//! thread-locals; test fixtures that genuinely need an owning Context use
-//! the one typed `ThreadExitLeak` wrapper.
+//! (std AccessError).  On Windows that join also takes the loader lock from
+//! `LdrShutdownThread` and hangs.  Product code therefore keeps only RAW
+//! POINTERS in thread-locals.  The one allowed owning fixture is the typed
+//! `ThreadExitLeak` wrapper, in production sources and in test sources.
 //!
-//! The scan covers production sources (files under `crates/*/src`, excluding
-//! `/tests/`, `/core_tests/` and `/test_support` test surfaces) and skips
-//! statics whose attributes mark them test-only (`test` or the test-only
-//! features).  Raw-pointer types are allowed.  The synthetic self-tests
-//! below are the mutation RED: a planted owning thread-local is reported.
+//! The scan covers `crates/*/src`, including `/tests/`, `/core_tests/` and
+//! `/test_support`.  A path filter that skipped those trees missed
+//! `TEST_HEAP_GRAVEYARD`.  Statics whose attributes mark them test-only
+//! (`test` or the test-only features) are still skipped: they are absent
+//! from a production build.  Raw-pointer types are allowed.  A type owns a
+//! heap when an owning name survives after every `ThreadExitLeak<...>`
+//! region is removed, so the wrapper is the only allowed owner.  The type
+//! text runs to the `=` at bracket depth zero and may span lines.  This
+//! file is not scanned: its planted fixtures are string literals, and the
+//! mutation tests below are what report them.
 
 use std::path::Path;
 
 use super::architecture_production_source_roots::crates_dir as workspace_crates_dir;
 
 /// Types whose ownership may not cross a thread-local destructor.
-const OWNING_TYPES: &[&str] = &["Context", "World", "TaggedHeap"];
+/// `ParkedContext` owns a `Context`; dropping it joins the same collector.
+const OWNING_TYPES: &[&str] = &["Context", "World", "TaggedHeap", "ParkedContext"];
 
 /// Features that mark a thread-local as test-only, so it is not present in
 /// production builds and is not the product invariant's subject.
@@ -71,15 +78,50 @@ fn is_ident_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
+/// Remove every `ThreadExitLeak<...>` region. What remains is ownership the
+/// wrapper does not cover.
+fn without_thread_exit_leak(type_text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = type_text;
+    const MARK: &str = "ThreadExitLeak<";
+    while let Some(pos) = rest.find(MARK) {
+        out.push_str(&rest[..pos]);
+        let mut depth = 1i32;
+        let mut end = None;
+        for (index, ch) in rest[pos + MARK.len()..].char_indices() {
+            match ch {
+                '<' => depth += 1,
+                '>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(pos + MARK.len() + index + ch.len_utf8());
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(end) = end else {
+            out.push_str(&rest[pos..]);
+            return out;
+        };
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// A raw-pointer type owns nothing: `*mut Context` / `*const Context` are
-/// allowed (the production GC fixtures are exactly this shape).
+/// allowed (the production GC fixtures are exactly this shape). A
+/// `ThreadExitLeak<T>` does not own `T` at thread exit.
 fn type_owns(type_text: &str) -> bool {
     if type_text.contains("*mut") || type_text.contains("*const") {
         return false;
     }
+    let stripped = without_thread_exit_leak(type_text);
     OWNING_TYPES
         .iter()
-        .any(|owning| contains_word(type_text, owning))
+        .any(|owning| contains_word(&stripped, owning))
 }
 
 /// Collect the contiguous attribute lines immediately before `index`,
@@ -105,38 +147,63 @@ fn attributes_before(lines: &[&str], index: usize) -> Vec<String> {
 
 /// Extract `static NAME: TYPE` declarations inside one `thread_local!`
 /// block, with the attributes that mark them test-only.
+///
+/// The type runs through later lines until the `=` at bracket depth zero.
+/// A graveyard written as `RefCell<` / `Vec<AliasableBox<TaggedHeap>>` /
+/// `>` is one type; stopping at the first line hid `TaggedHeap`.
 fn statics_in_block(block: &str, outer_attrs: &[String]) -> Vec<(String, String, bool)> {
     let lines: Vec<&str> = block.lines().collect();
     let mut out = Vec::new();
-    for (index, line) in lines.iter().enumerate() {
-        let trimmed = line.trim_start();
-        let Some(rest) = trimmed.strip_prefix("static ") else {
-            continue;
-        };
-        let Some(colon) = rest.find(':') else {
-            continue;
-        };
-        let name = rest[..colon].trim().to_string();
-        if name.is_empty() {
+    let mut offset = 0usize;
+    while let Some(rel) = block[offset..].find("static ") {
+        let at = offset + rel;
+        if at > 0 && is_ident_byte(block.as_bytes()[at - 1]) {
+            offset = at + "static ".len();
             continue;
         }
-        // Type text: from the colon to the `=` at zero bracket depth.
+        let rest = &block[at + "static ".len()..];
+        let Some(colon) = rest.find(':') else {
+            break;
+        };
+        let name = rest[..colon].trim();
+        if name.is_empty()
+            || name.contains('\n')
+            || !name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        {
+            offset = at + "static ".len();
+            continue;
+        }
         let type_and_more = &rest[colon + 1..];
         let mut depth = 0i32;
-        let mut type_text = String::new();
-        for ch in type_and_more.chars() {
+        let mut type_end = None;
+        for (index, ch) in type_and_more.char_indices() {
             match ch {
                 '<' | '(' | '[' => depth += 1,
                 '>' | ')' | ']' => depth -= 1,
-                '=' if depth == 0 => break,
+                '=' if depth == 0 => {
+                    type_end = Some(index);
+                    break;
+                }
                 _ => {}
             }
-            type_text.push(ch);
         }
+        let Some(type_end) = type_end else {
+            break;
+        };
+        // Newline count, not `lines().count()`: an indented `static` makes
+        // the prefix end mid-line, and `lines()` would count that partial
+        // line and skip the attributes above the static.
+        let line_index = block[..at].bytes().filter(|byte| *byte == b'\n').count();
         let mut attrs = outer_attrs.to_vec();
-        attrs.extend(attributes_before(&lines, index));
-        let test_only = test_only_attributes(&attrs);
-        out.push((name, type_text, test_only));
+        attrs.extend(attributes_before(&lines, line_index));
+        out.push((
+            name.to_string(),
+            type_and_more[..type_end].to_string(),
+            test_only_attributes(&attrs),
+        ));
+        offset = at + "static ".len() + colon + 1 + type_end;
     }
     out
 }
@@ -187,13 +254,17 @@ fn scan_source(text: &str, file: &str) -> Vec<OwnerTls> {
     found
 }
 
-/// Production sources only: under `crates/*/src`, excluding the test trees.
-fn is_production_path(path: &Path) -> bool {
+/// Sources the owner rule covers: production `src` plus test trees.
+///
+/// `thread_local_owner_guard_test.rs` is excluded. Its planted owners are
+/// string literals, and a text scan cannot tell those from declarations.
+/// The mutation tests call [`scan_source`] on those strings directly.
+fn is_owner_scan_path(path: &Path) -> bool {
     let text = path.to_string_lossy().replace('\\', "/");
-    if !text.contains("/src/") {
+    if text.ends_with("/thread_local_owner_guard_test.rs") {
         return false;
     }
-    !text.contains("/tests/") && !text.contains("/core_tests/") && !text.contains("/test_support")
+    text.contains("/src/") || text.contains("/tests/") || text.contains("/core_tests/")
 }
 
 fn visit(dir: &Path, found: &mut Vec<OwnerTls>) {
@@ -209,7 +280,7 @@ fn visit(dir: &Path, found: &mut Vec<OwnerTls>) {
         if path.extension().and_then(|e| e.to_str()) != Some("rs") {
             continue;
         }
-        if !is_production_path(&path) {
+        if !is_owner_scan_path(&path) {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(&path) else {
@@ -226,8 +297,8 @@ fn no_production_thread_local_owns_a_context_world_or_tagged_heap() {
     visit(&crates, &mut found);
     assert!(
         found.is_empty(),
-        "production thread_local! statics own a Context/World/TaggedHeap: {found:?}; \
-         store raw pointers, or a test fixture in the typed ThreadExitLeak wrapper"
+        "thread_local! statics own a Context/World/TaggedHeap/ParkedContext: {found:?}; \
+         store raw pointers, or wrap the fixture in ThreadExitLeak"
     );
 }
 
@@ -266,6 +337,36 @@ thread_local! {
 }
 "#;
     assert!(scan_source(text, "synthetic/raw.rs").is_empty());
+}
+
+#[test]
+fn mutation_red_an_owning_graveyard_is_reported() {
+    let bare = r#"
+thread_local! {
+    static TEST_HEAP_GRAVEYARD: std::cell::RefCell<
+        Vec<AliasableBox<TaggedHeap>>,
+    > = const { std::cell::RefCell::new(Vec::new()) };
+}
+"#;
+    let found = scan_source(bare, "neovm-value/src/test_support/authority.rs");
+    assert_eq!(
+        found.len(),
+        1,
+        "a multi-line owning graveyard must be reported"
+    );
+    assert_eq!(found[0].name, "TEST_HEAP_GRAVEYARD");
+
+    let leaked = r#"
+thread_local! {
+    static TEST_HEAP_GRAVEYARD: std::cell::RefCell<
+        Vec<ThreadExitLeak<AliasableBox<TaggedHeap>>>,
+    > = const { std::cell::RefCell::new(Vec::new()) };
+}
+"#;
+    assert!(
+        scan_source(leaked, "neovm-value/src/test_support/authority.rs").is_empty(),
+        "ThreadExitLeak is the only allowed graveyard owner"
+    );
 }
 
 #[test]
