@@ -84,16 +84,22 @@ impl FontBackend for DirectWriteBackend {
     fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
         match &query.scope {
             FontCandidateScope::Family(family) => {
-                let Some(family) = FontCollection::system()
+                let Some(dw_family) = FontCollection::system()
                     .font_family_by_name(family.as_str())
                     .ok()
                     .flatten()
                 else {
                     return Vec::new();
                 };
-                (0..family.get_font_count())
-                    .filter_map(|index| family.font(index).ok())
+                // DirectWrite's typographic family "Microsoft YaHei" also
+                // contains Light. GNU `EnumFontFamiliesEx` for lfFaceName
+                // "Microsoft YaHei" does not (`w32font.c`
+                // `w32_enumfont_pattern_entity`). Admit only faces whose
+                // LOGFONT name is the requested family.
+                (0..dw_family.get_font_count())
+                    .filter_map(|index| dw_family.font(index).ok())
                     .filter(|font| font_supports_required(font, &query.required))
+                    .filter(|font| gdi_face_name_is(font, family.as_str()))
                     .filter_map(font_candidate_from_font)
                     .collect()
             }
@@ -376,6 +382,10 @@ fn localized_family_names(family: FontFamily) -> Vec<String> {
     LocalizedStrings::from_family(&family)
         .map(|strings| strings.names())
         .unwrap_or_default()
+}
+
+fn gdi_face_name_is(font: &Font, requested: &str) -> bool {
+    cell_metrics::gdi_family_name(font).is_some_and(|name| name.eq_ignore_ascii_case(requested))
 }
 
 fn font_candidate_from_font(font: Font) -> Option<FontCandidate> {
