@@ -358,6 +358,10 @@ mod real_gui_smoke;
 #[path = "resize_presentation.rs"]
 mod resize_presentation;
 
+#[cfg(windows)]
+#[path = "windows_border_drag.rs"]
+mod windows_border_drag;
+
 #[path = "right_clipped_replacement_gui_oracle.rs"]
 mod right_clipped_replacement_gui_oracle;
 
