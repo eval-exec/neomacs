@@ -23,6 +23,7 @@
 
 use super::text_policy::{TextMime, TextRead};
 use crate::thread_comm::ClipboardSelection;
+use winit::platform::wayland::ClipboardOffer;
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
 use neomacs_display_protocol::{SelectionOwner, SelectionValue};
@@ -113,6 +114,7 @@ enum WorkerCommand {
     },
     Load {
         selection: ClipboardSelection,
+        focused: Option<ClipboardOffer>,
         reply: Sender<Result<TextRead, String>>,
     },
     Owner {
@@ -131,6 +133,7 @@ enum PendingSync {
     },
     Load {
         selection: ClipboardSelection,
+        focused: Option<ClipboardOffer>,
         reply: Sender<Result<TextRead, String>>,
         deadline: Instant,
     },
@@ -257,6 +260,24 @@ impl SeatEntry {
             pending_primary_offers: Vec::new(),
             primary_offer: None,
         }
+    }
+
+    /// Weston sends a selection to both devices but only services the last
+    /// offer (Winit's on WSLg). Reading the other one can yield a successful
+    /// zero-byte transfer, indistinguishable from intentionally empty text.
+    fn clipboard_offer(
+        &self,
+        focused: Option<ClipboardOffer>,
+    ) -> Option<(wl_data_offer::WlDataOffer, Vec<String>)> {
+        if let Some(focused) = focused.filter(|snapshot| snapshot.offer.is_alive()) {
+            return Some((focused.offer, focused.mime_types));
+        }
+        let offer = self.selection_offer.as_ref()?;
+        let mimes = offer
+            .data::<OfferMimes>()
+            .map(OfferMimes::snapshot)
+            .unwrap_or_default();
+        Some((offer.clone(), mimes))
     }
 
     fn clear_data_offers(&mut self) {
@@ -764,6 +785,7 @@ impl WorkerState {
     fn start_load(
         &mut self,
         selection: ClipboardSelection,
+        focused: Option<ClipboardOffer>,
         reply: Sender<Result<TextRead, String>>,
     ) {
         // Because `Load` ran a `wl_display.sync` round-trip first, any
@@ -789,14 +811,10 @@ impl WorkerState {
                     let _ = reply.send(Err("Wayland CLIPBOARD is not supported".to_owned()));
                     return;
                 }
-                let Some(offer) = &seat.selection_offer else {
+                let Some((offer, mimes)) = seat.clipboard_offer(focused) else {
                     let _ = reply.send(Ok(TextRead::NoSelection));
                     return;
                 };
-                let mimes = offer
-                    .data::<OfferMimes>()
-                    .map(OfferMimes::snapshot)
-                    .unwrap_or_default();
                 let Some(mime) = TextMime::choose(&mimes) else {
                     let _ = reply.send(Ok(TextRead::TargetUnavailable));
                     return;
@@ -1073,9 +1091,12 @@ impl Dispatch<wl_callback::WlCallback, SyncToken> for WorkerState {
                     let _ = reply.send(Ok(()));
                 }
                 PendingSync::Load {
-                    selection, reply, ..
+                    selection,
+                    focused,
+                    reply,
+                    ..
                 } => {
-                    state.start_load(selection, reply);
+                    state.start_load(selection, focused, reply);
                 }
                 PendingSync::Owner {
                     selection, reply, ..
@@ -1511,9 +1532,14 @@ fn run_worker(connection: Connection, commands: Receiver<WorkerCommand>, mut wak
                     text,
                     reply,
                 }) => state.handle_store(selection, text, reply),
-                Ok(WorkerCommand::Load { selection, reply }) => {
+                Ok(WorkerCommand::Load {
+                    selection,
+                    focused,
+                    reply,
+                }) => {
                     state.queue_sync(PendingSync::Load {
                         selection,
+                        focused,
                         reply,
                         deadline: Instant::now() + TRANSFER_IDLE_TIMEOUT,
                     });
@@ -1675,10 +1701,18 @@ impl WaylandClipboardClient {
             .map_err(|_| "Wayland clipboard worker stopped".to_owned())?
     }
 
-    pub(super) fn text(&self, selection: ClipboardSelection) -> Result<TextRead, String> {
+    pub(super) fn text(
+        &self,
+        selection: ClipboardSelection,
+        focused: Option<ClipboardOffer>,
+    ) -> Result<TextRead, String> {
         let (reply, rx) = crossbeam_channel::bounded(1);
         self.commands
-            .send(WorkerCommand::Load { selection, reply })
+            .send(WorkerCommand::Load {
+                selection,
+                focused,
+                reply,
+            })
             .map_err(|_| "Wayland clipboard worker is unavailable".to_owned())?;
         self.wake();
         rx.recv()

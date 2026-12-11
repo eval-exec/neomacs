@@ -21,17 +21,33 @@ mod wayland_data_control;
 const WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(250);
 const REQUEST_QUEUE_CAPACITY: usize = 32;
 
+/// Per-request snapshot. Only Winit's event-loop thread can obtain it, but
+/// the native worker owns the transfer and its time and size limits.
+#[derive(Default)]
+struct ReadContext {
+    #[cfg(target_os = "linux")]
+    focused_offer: Option<winit::platform::wayland::ClipboardOffer>,
+}
+
 trait ClipboardBackend: Send {
     fn set_text(&mut self, selection: ClipboardSelection, text: Option<&str>)
     -> Result<(), String>;
 
     fn text(&mut self, selection: ClipboardSelection) -> Result<text_policy::TextRead, String>;
 
+    fn text_with_context(
+        &mut self,
+        selection: ClipboardSelection,
+        _context: ReadContext,
+    ) -> Result<text_policy::TextRead, String> {
+        self.text(selection)
+    }
+
     fn owner(&mut self, selection: ClipboardSelection) -> Result<SelectionOwner, String>;
 }
 
 enum ServiceCommand {
-    Request(ClipboardCommand),
+    Request(ClipboardCommand, ReadContext),
     Shutdown { acknowledged: Sender<()> },
 }
 
@@ -93,14 +109,41 @@ impl ClipboardService {
         Self::start(backend).expect("clipboard worker should start")
     }
 
-    pub(crate) fn submit(&self, command: ClipboardCommand) {
-        match self.commands.try_send(ServiceCommand::Request(command)) {
+    #[cfg(test)]
+    fn submit(&self, command: ClipboardCommand) {
+        self.submit_from_event_loop(command, None);
+    }
+
+    pub(crate) fn submit_from_event_loop(
+        &self,
+        command: ClipboardCommand,
+        _event_loop: Option<&dyn winit::event_loop::ActiveEventLoop>,
+    ) {
+        #[cfg(target_os = "linux")]
+        let context = {
+            use winit::platform::wayland::ActiveEventLoopExtWayland;
+            let focused_offer = match &command {
+                ClipboardCommand::GetText {
+                    selection: ClipboardSelection::Clipboard,
+                    ..
+                } if !command.is_expired() => _event_loop.and_then(|el| el.clipboard_offer()),
+                _ => None,
+            };
+            ReadContext { focused_offer }
+        };
+        #[cfg(not(target_os = "linux"))]
+        let context = ReadContext::default();
+        match self
+            .commands
+            .try_send(ServiceCommand::Request(command, context))
+        {
             Ok(()) => {}
-            Err(crossbeam_channel::TrySendError::Full(ServiceCommand::Request(command))) => {
+            Err(crossbeam_channel::TrySendError::Full(ServiceCommand::Request(command, _))) => {
                 reject_command(command, "clipboard worker queue is full".to_owned());
             }
             Err(crossbeam_channel::TrySendError::Disconnected(ServiceCommand::Request(
                 command,
+                _,
             ))) => {
                 reject_command(command, "clipboard worker is unavailable".to_owned());
             }
@@ -153,13 +196,15 @@ impl Drop for ClipboardService {
 fn run_worker(mut backend: Box<dyn ClipboardBackend>, commands: Receiver<ServiceCommand>) {
     while let Ok(command) = commands.recv() {
         match command {
-            ServiceCommand::Request(command) if command.is_expired() => {
+            ServiceCommand::Request(command, _) if command.is_expired() => {
                 reject_command(
                     command,
                     "clipboard request expired before execution".to_owned(),
                 );
             }
-            ServiceCommand::Request(command) => execute_command(backend.as_mut(), command),
+            ServiceCommand::Request(command, context) => {
+                execute_command(backend.as_mut(), command, context)
+            }
             ServiceCommand::Shutdown { acknowledged } => {
                 // Acknowledgement means the native backend (including the
                 // Wayland clipboard worker) has fully stopped.
@@ -173,7 +218,11 @@ fn run_worker(mut backend: Box<dyn ClipboardBackend>, commands: Receiver<Service
     }
 }
 
-fn execute_command(backend: &mut dyn ClipboardBackend, command: ClipboardCommand) {
+fn execute_command(
+    backend: &mut dyn ClipboardBackend,
+    command: ClipboardCommand,
+    context: ReadContext,
+) {
     match command {
         ClipboardCommand::SetText {
             selection,
@@ -195,7 +244,7 @@ fn execute_command(backend: &mut dyn ClipboardBackend, command: ClipboardCommand
             // The evaluator-facing wire carries text or absence; the two
             // absence reasons stay inside the runtime (see `text_policy`).
             let result = backend
-                .text(selection)
+                .text_with_context(selection, context)
                 .map(text_policy::TextRead::into_option);
             if let Err(err) = &result {
                 tracing::warn!(?selection, "clipboard read failed: {err}");
@@ -538,6 +587,14 @@ impl ClipboardBackend for WaylandClipboard {
     }
 
     fn text(&mut self, selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
+        self.text_with_context(selection, ReadContext::default())
+    }
+
+    fn text_with_context(
+        &mut self,
+        selection: ClipboardSelection,
+        context: ReadContext,
+    ) -> Result<text_policy::TextRead, String> {
         if selection == ClipboardSelection::Primary
             && let WaylandPrimarySelection::ProcessLocal(primary) = &self.primary
         {
@@ -547,7 +604,7 @@ impl ClipboardBackend for WaylandClipboard {
         // secondary data device can report an absence while the compositor
         // holds a selection.  Which selections may then consult the
         // data-control fallback is `text_policy::wayland_read`'s business.
-        let native = self.clipboard.text(selection);
+        let native = self.clipboard.text(selection, context.focused_offer);
         text_policy::wayland_read(selection, native, || self.data_control_text())
     }
 

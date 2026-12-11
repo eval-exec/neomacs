@@ -1,9 +1,10 @@
 use super::RenderApp;
 use crate::thread_comm::{ClipboardCommand, LifecycleCommand, RenderCommand, WindowCommand};
+use winit::event_loop::ActiveEventLoop;
 
 impl RenderApp {
     /// Process pending commands from Emacs.
-    pub(super) fn process_commands(&mut self) -> bool {
+    pub(super) fn process_commands(&mut self, event_loop: Option<&dyn ActiveEventLoop>) -> bool {
         let mut should_exit = false;
 
         while let Some(cmd) = self
@@ -34,16 +35,20 @@ impl RenderApp {
                 RenderCommand::Terminal(c) => self.handle_terminal(c),
                 RenderCommand::Ui(c) => self.handle_ui(c),
                 RenderCommand::Config(c) => self.handle_config(c),
-                RenderCommand::Clipboard(c) => self.handle_clipboard(c),
+                RenderCommand::Clipboard(c) => self.handle_clipboard(c, event_loop),
             }
         }
 
         should_exit
     }
 
-    fn handle_clipboard(&mut self, command: ClipboardCommand) {
+    fn handle_clipboard(
+        &self,
+        command: ClipboardCommand,
+        event_loop: Option<&dyn ActiveEventLoop>,
+    ) {
         match &self.clipboard {
-            Ok(clipboard) => clipboard.submit(command),
+            Ok(clipboard) => clipboard.submit_from_event_loop(command, event_loop),
             Err(err) => crate::clipboard::reject_command(command, err.clone()),
         }
     }

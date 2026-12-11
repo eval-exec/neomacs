@@ -337,3 +337,38 @@ fn live_source_list_marker_reconcile_handles_first_store_rejection_and_never_evi
     assert!(list.on_cancelled(&s10));
     assert!(list.is_empty());
 }
+
+#[test]
+fn focused_clipboard_offer_takes_precedence_over_the_secondary_device() {
+    // Allocate distinct live client proxies without a compositor. Only the
+    // choice of proxy and its advertised MIME types matters here.
+    let (client, _server) = std::os::unix::net::UnixStream::pair().unwrap();
+    let connection = Connection::from_socket(client).unwrap();
+    let queue = connection.new_event_queue::<WorkerState>();
+    let qh = queue.handle();
+    let registry = connection.display().get_registry(&qh, ());
+    let mut seat = SeatEntry::new(1, registry.bind(1, 1, &qh, ()));
+    let mimes = OfferMimes::default();
+    mimes.push("text/plain".into());
+    let secondary = registry.bind::<wl_data_offer::WlDataOffer, _, _>(2, 1, &qh, mimes);
+    seat.selection_offer = Some(secondary.clone());
+    let focused =
+        registry.bind::<wl_data_offer::WlDataOffer, _, _>(3, 1, &qh, OfferMimes::default());
+    let snapshot = || winit::platform::wayland::ClipboardOffer {
+        connection: connection.clone(),
+        offer: focused.clone(),
+        mime_types: vec!["text/plain;charset=utf-8".into()],
+    };
+
+    let (offer, types) = seat.clipboard_offer(Some(snapshot())).unwrap();
+    assert_eq!(offer, focused);
+    assert_eq!(TextMime::choose(&types), Some(TextMime::TextPlainUtf8));
+
+    // A new selection can retire the snapshot while the request is queued.
+    focused.destroy();
+    for stale_or_missing in [Some(snapshot()), None] {
+        let (offer, types) = seat.clipboard_offer(stale_or_missing).unwrap();
+        assert_eq!(offer, secondary);
+        assert_eq!(TextMime::choose(&types), Some(TextMime::TextPlain));
+    }
+}

@@ -357,7 +357,7 @@ fn owned_native_progress_fixture() {
             assert_eq!(owner, command_owner);
             // This is the production command pump, on the SAME native owner that
             // published the full input burst. No independent command drainer exists.
-            while !app.process_commands() {
+            while !app.process_commands(None) {
                 thread::park();
             }
             json!({"native_publication_owner":format!("{owner:?}"),

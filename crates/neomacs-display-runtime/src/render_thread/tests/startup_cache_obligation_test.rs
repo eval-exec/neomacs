@@ -150,7 +150,7 @@ fn parked_cache_prefix_is_serviced_before_raw_commands_by_real_app() {
     retained_sender
         .send(RenderCommand::Lifecycle(LifecycleCommand::Shutdown))
         .unwrap();
-    assert!(app.process_commands());
+    assert!(app.process_commands(None));
     assert!(app.startup_commands.is_empty());
     assert!(app.comms.cmd_rx.is_empty());
     assert_eq!(reply.try_recv(), Ok(()));
