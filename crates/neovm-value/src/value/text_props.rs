@@ -41,6 +41,7 @@ thread_local! {
     static EXPOSED_ID_LOANS: Cell<usize> = const { Cell::new(0) };
     static SUBTREE_EXPOSURE_UPDATES: Cell<usize> = const { Cell::new(0) };
     static PROPERTY_NAME_HASH_PROBES: Cell<usize> = const { Cell::new(0) };
+    static PLIST_PROVENANCE_READS: Cell<usize> = const { Cell::new(0) };
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1486,6 +1487,8 @@ impl IntervalTree {
     }
 
     fn plist_provenance(&self, id: IntervalId) -> PlistProvenance {
+        #[cfg(test)]
+        PLIST_PROVENANCE_READS.with(|reads| reads.set(reads.get() + 1));
         self.tracked_plists
             .borrow()
             .as_deref()
@@ -7291,11 +7294,18 @@ impl TextPropertyTable {
             let new_start = interval_start.max(start) - start;
             let new_end = node_end.min(end) - start;
             if new_start < new_end {
+                // Current names cover every source spine. The independent
+                // copy cannot inherit a native alias or any pending names.
+                let provenance = if source_is_current {
+                    PlistProvenance::Native
+                } else {
+                    self.intervals.plist_provenance(id)
+                };
                 let mut run = IntervalRun::from_node(
                     CharPos0::new(new_start),
                     node,
                     CharLen::new(new_end - new_start),
-                    self.intervals.plist_provenance(id),
+                    provenance,
                 );
                 let copied = copy_plist_value(node.plist);
                 run.replace_with_copied_plist(copied);
@@ -7394,11 +7404,17 @@ impl TextPropertyTable {
                 let new_start = interval_start.max(start) - start;
                 let new_end = node_end.min(end) - start;
                 if new_start < new_end {
+                    // These temporary runs supply independent graft copies.
+                    let provenance = if source_is_current {
+                        PlistProvenance::Native
+                    } else {
+                        source.intervals.plist_provenance(id)
+                    };
                     let mut run = IntervalRun::from_node(
                         CharPos0::new(new_start),
                         node,
                         CharLen::new(new_end - new_start),
-                        source.intervals.plist_provenance(id),
+                        provenance,
                     );
                     // `copy_plist_value` drops a dangling odd key or dotted
                     // tail. A plist with no complete pair therefore becomes

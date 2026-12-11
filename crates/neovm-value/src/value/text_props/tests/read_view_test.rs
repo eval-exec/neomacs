@@ -796,6 +796,41 @@ fn copying_part_of_an_exposed_interval_indexes_its_live_names() {
 }
 
 #[test]
+fn current_source_slice_and_graft_skip_run_provenance_reads() {
+    let key = Value::symbol("copy-native-name");
+    let live_key = Value::symbol("copy-exposed-name");
+    let source = make_table(&[
+        (0, 2, Value::list(vec![key, Value::fixnum(7)])),
+        (2, 4, Value::list(vec![key, Value::fixnum(9)])),
+    ]);
+    let range = CharRange::from_usize(1, 3);
+
+    let copy = |name| {
+        PLIST_PROVENANCE_READS.set(0);
+        let slice = source.slice_char_range(range);
+        let slice_reads = PLIST_PROVENANCE_READS.replace(0);
+        let mut graft = TextPropertyTable::new();
+        graft.append_source_slice_at_char_offset(&source, range, CharLen::new(3));
+        let graft_reads = PLIST_PROVENANCE_READS.get();
+        assert_eq!(
+            slice.get_property_at_char_pos(CharPos0::ZERO, name),
+            Some(Value::fixnum(7))
+        );
+        assert_eq!(
+            graft.get_property_at_char_pos(CharPos0::new(3), name),
+            Some(Value::fixnum(7))
+        );
+        [slice_reads, graft_reads]
+    };
+
+    let current_reads = copy(key);
+    let live = source.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    live.set_car(live_key);
+    assert_eq!(copy(live_key), [2, 2]);
+    assert_eq!(current_reads, [0, 0]);
+}
+
+#[test]
 fn exposed_point_lookup_does_not_build_a_table_name_summary() {
     let face = Value::symbol("face");
     let category = Value::symbol("category");
